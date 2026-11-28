@@ -680,14 +680,8 @@ fn small_host_reads_are_setup_sh_s() {
 
 #[test]
 fn fine_pin_line_is_setup_sh_s() {
-    let a = between(
-        "    curl -fsI --connect-timeout",
-        "      || { echo \"ERROR: no crc32c",
-    );
-    let script = format!(
-        "c=$1\nprintf '%s' \"$2\" | {}",
-        &a[a.find("| tr -d").unwrap() + 2..]
-    );
+    let a = between("| tr -d '\\r' \\\n        | awk -v c=", ") && break");
+    let script = format!("c=$1\nprintf '%s' \"$2\" | {}", &a[2..]);
     let heads = [
         "HTTP/2 200\r\nx-goog-hash: md5=abc\r\nx-goog-hash: crc32c=Zz9w==\r\ncontent-length: 1234\r\n\r\n",
         "HTTP/1.1 200 OK\nX-Goog-Hash: crc32c=AAAA\nContent-Length: 5\nContent-Length: 6\n",
@@ -811,7 +805,7 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "ancestry_fine_pins",
-        "f63a3f7eedaf790aa17fd642741a56824b05b27baf63e7487a3a0c783ba63eec",
+        "c9a66ea71b4c3e1635f861eea2424e38d3d233a4c9c3943348757239541275d7",
     ),
     (
         "install_fine_maps",
@@ -1174,4 +1168,159 @@ fn adopt_without_a_check_is_common_sh_s() {
         let (a, b) = adopt_both(name, &setup);
         assert_eq!(a, b, "{name}: common.sh's adopt (first) and og's differ");
     }
+}
+
+// --- ancestry_fine_pins, with a stand-in bucket ------------------------------------
+
+/// A local HTTP server in place of gnomAD's bucket: each HEAD of a panel
+/// file `chrN` gets a 200 with crc32c `CN==` and size 1000 + N, except the
+/// first tries that MISSES names (N, tries, how): `Header` is a 200 without
+/// the x-goog-hash line, which the bucket gave chr11 once on a real
+/// install, and `Forbidden` a 403, which curl --retry does not retry
+/// either. Its URL and the count of HEADs per chromosome.
+#[derive(Clone, Copy)]
+enum Miss {
+    Header,
+    Forbidden,
+}
+
+type Counts = std::sync::Arc<std::sync::Mutex<BTreeMap<u32, u32>>>;
+
+fn bucket(misses: &[(u32, u32, Miss)]) -> (String, Counts) {
+    use std::io::{BufRead, BufReader, Write as _};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    let counts: Counts = Default::default();
+    let (seen, misses) = (counts.clone(), misses.to_vec());
+    std::thread::spawn(move || {
+        for s in l.incoming() {
+            let Ok(mut s) = s else { continue };
+            let mut first = String::new();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            if r.read_line(&mut first).is_err() {
+                continue;
+            }
+            let mut h = String::new();
+            while r.read_line(&mut h).is_ok_and(|n| n > 0) && h != "\r\n" {
+                h.clear();
+            }
+            let c: u32 = first
+                .split("_chr")
+                .nth(1)
+                .and_then(|t| t.split('.').next())
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            let n = {
+                let mut m = seen.lock().unwrap();
+                let e = m.entry(c).or_insert(0);
+                *e += 1;
+                *e
+            };
+            let miss = misses
+                .iter()
+                .find(|(mc, tries, _)| *mc == c && n <= *tries)
+                .map(|m| m.2);
+            let reply = match miss {
+                Some(Miss::Forbidden) => {
+                    "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n".to_owned()
+                }
+                Some(Miss::Header) => {
+                    format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", 1000 + c)
+                }
+                None => format!(
+                    "HTTP/1.1 200 OK\r\nx-goog-hash: md5=x\r\nx-goog-hash: crc32c=C{c}==\r\nContent-Length: {}\r\n",
+                    1000 + c
+                ),
+            };
+            let _ = s.write_all(format!("{reply}Connection: close\r\n\r\n").as_bytes());
+        }
+    });
+    (url, counts)
+}
+
+/// The pins.tsv lines of chromosomes 1 to LAST the stand-in bucket gives.
+fn pins_to(last: u32) -> String {
+    (1..=last)
+        .map(|c| format!("chr{c}\tC{c}==\t{}\n", 1000 + c))
+        .collect()
+}
+
+/// setup.sh's ancestry_fine_pins against a stand-in bucket at URL, without
+/// its pause between tries: its stdout and exit code.
+fn bash_pins(url: &str) -> (String, i32) {
+    let f = func("ancestry_fine_pins").replace("sleep 5", "sleep 0");
+    let script = format!(
+        "{f}BUCKET=$1\nsource_of() {{ printf '%s/hgdp1kgp_chr%s.filtered.SNV_INDEL.phased.shapeit5.bcf' \"$BUCKET\" \"$3\"; }}\n\
+         ancestry_fine_pins"
+    );
+    bash_rc(&script, "awk", &[url])
+}
+
+/// og's fine_pins against a stand-in bucket at URL, without its pause
+/// between tries: success, pins.tsv and the error text.
+fn og_pins(name: &str, url: &str) -> (bool, String, String) {
+    let (checkout, d) = fake_checkout(name, 0);
+    let t = checkout.join("assets/data-sources.tsv");
+    let gnomad = "https://storage.googleapis.com/gcp-public-data--gnomad/resources/hgdp_1kg/phased_haplotypes_v2";
+    let table = fs::read_to_string(&t).unwrap();
+    assert!(table.contains(gnomad));
+    fs::write(&t, table.replace(gnomad, url)).unwrap();
+    let r = run_in(&checkout, &d.join("og"), &d.join("genome"));
+    let pins = d.join("pins.tsv");
+    let mut err = Vec::new();
+    let ok = p::fine_pins_with(&r, &pins, std::time::Duration::ZERO, &mut err);
+    (ok, cat(&pins), String::from_utf8(err).unwrap())
+}
+
+/// A HEAD that misses once (no crc32c, or a 403) is asked again, by og and
+/// by setup.sh, and the pins are the bucket's.
+#[test]
+fn fine_pins_ask_again_after_one_miss() {
+    let once = [(11, 1, Miss::Header), (3, 1, Miss::Forbidden)];
+    let (url, counts) = bucket(&once);
+    let (out, rc) = bash_pins(&url);
+    assert_eq!((out.as_str(), rc), (pins_to(22).as_str(), 0), "setup.sh");
+    let c = counts.lock().unwrap().clone();
+    assert_eq!(
+        (c[&11], c[&3], c[&12]),
+        (2, 2, 1),
+        "setup.sh's HEADs per chromosome"
+    );
+    let (url, counts) = bucket(&once);
+    let (ok, pins, err) = og_pins("pins-once", &url);
+    assert!(ok, "og: {err}");
+    assert_eq!(pins, pins_to(22), "og");
+    let c = counts.lock().unwrap().clone();
+    assert_eq!(
+        (c[&11], c[&3], c[&12]),
+        (2, 2, 1),
+        "og's HEADs per chromosome"
+    );
+    // The pause setup.sh takes between two tries is the one this test drops.
+    assert!(func("ancestry_fine_pins").contains("sleep 5"));
+}
+
+/// A file whose HEAD always misses is asked 3 times, and then the install
+/// stops with the error that names it, by og and by setup.sh.
+#[test]
+fn fine_pins_stop_after_three_misses() {
+    let always = [(11, u32::MAX, Miss::Header)];
+    let (url, counts) = bucket(&always);
+    let (out, rc) = bash_pins(&url);
+    assert_eq!((out.as_str(), rc), (pins_to(10).as_str(), 1), "setup.sh");
+    let c = counts.lock().unwrap().clone();
+    assert_eq!((c[&11], c.get(&12)), (3, None), "setup.sh's HEADs");
+    let (url, counts) = bucket(&always);
+    let (ok, pins, err) = og_pins("pins-always", &url);
+    assert!(!ok);
+    assert_eq!(pins, pins_to(10), "og");
+    assert_eq!(
+        err,
+        format!(
+            "ERROR: no crc32c or size for the panel's chr11 file \
+             ({url}/hgdp1kgp_chr11.filtered.SNV_INDEL.phased.shapeit5.bcf)\n"
+        )
+    );
+    let c = counts.lock().unwrap().clone();
+    assert_eq!((c[&11], c.get(&12)), (3, None), "og's HEADs");
 }

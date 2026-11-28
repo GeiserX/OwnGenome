@@ -1413,6 +1413,21 @@ pub fn ancestry_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
 /// ancestry_fine_pins: one line per chromosome file of the panel (chrN,
 /// crc32c, size), from a HEAD request each, written to PINS as they come.
 fn fine_pins(r: &Run, pins: &Path, err: &mut dyn Write) -> bool {
+    fine_pins_with(r, pins, std::time::Duration::from_secs(5), err)
+}
+
+/// The tries of each file's HEAD in ancestry_fine_pins. curl --retry asks
+/// again after a timeout or a 408, 429 or 5xx answer only; the bucket can
+/// also answer once without the crc32c or the size, or with another error.
+pub const FINE_PIN_TRIES: u32 = 3;
+
+/// fine_pins with PAUSE between two tries of a file (setup.sh's is 5 s).
+pub fn fine_pins_with(
+    r: &Run,
+    pins: &Path,
+    pause: std::time::Duration,
+    err: &mut dyn Write,
+) -> bool {
     let mut lines = String::new();
     let res = (|| -> Result<(), ()> {
         if fetch::on_path("curl").is_none() {
@@ -1425,43 +1440,47 @@ fn fine_pins(r: &Run, pins: &Path, err: &mut dyn Write) -> bool {
         for c in 1..=22 {
             let part = c.to_string();
             let u = source(r, "ancestry_fine_bcf", Some(&part), "url", err).map_err(|_| ())?;
-            let o = crate::child::output(
-                Command::new("curl")
-                    .args([
-                        "-fsI",
-                        "--connect-timeout",
-                        "20",
-                        "--max-time",
-                        "60",
-                        "--retry",
-                        "3",
-                        "--retry-delay",
-                        "5",
-                        &u,
-                    ])
-                    .stdin(Stdio::null())
-                    .stderr(Stdio::inherit()),
-            );
-            // `curl | tr | awk` under pipefail: awk's line is written even
-            // when curl then fails, and either failing stops the list.
-            let (curl_ok, head) = o.map_or((false, String::new()), |o| {
-                (
-                    o.status.success(),
-                    String::from_utf8_lossy(&o.stdout).replace('\r', ""),
-                )
-            });
-            let line = fine_pin_line(&format!("chr{c}"), &head);
-            if let Some(l) = &line {
-                lines.push_str(l);
-                lines.push('\n');
+            let mut line = None;
+            for n in 1..=FINE_PIN_TRIES {
+                // `line=$(curl | tr | awk) && break` under pipefail: a try
+                // counts when curl and awk both succeed.
+                let o = crate::child::output(
+                    Command::new("curl")
+                        .args([
+                            "-fsI",
+                            "--connect-timeout",
+                            "20",
+                            "--max-time",
+                            "60",
+                            "--retry",
+                            "3",
+                            "--retry-delay",
+                            "5",
+                            &u,
+                        ])
+                        .stdin(Stdio::null())
+                        .stderr(Stdio::inherit()),
+                );
+                line = o.ok().filter(|o| o.status.success()).and_then(|o| {
+                    let head = String::from_utf8_lossy(&o.stdout).replace('\r', "");
+                    fine_pin_line(&format!("chr{c}"), &head)
+                });
+                if line.is_some() {
+                    break;
+                }
+                if n < FINE_PIN_TRIES {
+                    std::thread::sleep(pause);
+                }
             }
-            if !curl_ok || line.is_none() {
+            let Some(l) = line else {
                 let _ = writeln!(
                     err,
                     "ERROR: no crc32c or size for the panel's chr{c} file ({u})"
                 );
                 return Err(());
-            }
+            };
+            lines.push_str(&l);
+            lines.push('\n');
         }
         Ok(())
     })();

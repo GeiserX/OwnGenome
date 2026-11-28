@@ -229,8 +229,9 @@ if [ -z "$GENOME_DIR" ] && ! $PULL_ONLY; then
   echo "                Install pgsc_calc's ancestry reference panel ${PGSC_PANEL:-} (~7 GB download): step 26, and"
   echo "                percentiles instead of raw scores in step 25; then exit."
   echo "  --ancestry-fine-panel"
-  echo "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB is read, a few GB"
-  echo "                stored, hours on a home connection), and its images; then exit."
+  echo "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB download, kept in"
+  echo "                the downloads folder; the installed panel takes 1.7 GB; hours on a home connection), and its"
+  echo "                images; then exit."
   echo "  --yleaf-data  Install Yleaf ${YLEAF_DATA_VERSION:-}'s Y marker tables and trees and the current YFull tree (step 37, about 210 MB to download, 220 MB on disk), pull its image and exit."
   echo "  --consumer-sites"
   echo "                Build the site table of the raw-data export (step 40): the 23andMe v5 site list joined with"
@@ -1310,9 +1311,10 @@ install_ancestry_panel() {
 
 # --- Step 26b: the fine-grained ancestry panel (opt-in) -----------------------------
 # gnomAD's HGDP + 1000 Genomes callset, phased with SHAPEIT5 (Koenig et al.
-# 2024): 4,091 people of 80 populations, open access. setup.sh streams the
+# 2024): 4,091 people of 80 populations, open access. setup.sh reads the
 # common biallelic SNVs of chr1 to chr22 from gnomAD's public bucket (about
-# 19 GB is read; only the kept SNVs are stored) and keeps one per 2 kb.
+# 19 GB, kept in the downloads folder; the panel takes 1.7 GB) and keeps one
+# per 2 kb.
 # The 22 files are row ancestry_fine_bcf of assets/data-sources.tsv
 # (scripts/ci/check-links.sh asks each one).
 ANCESTRY_FINE_META_URL=https://storage.googleapis.com/gcp-public-data--gnomad/release/3.1/secondary_analyses/hgdp_1kg_v2/metadata_and_qc/gnomad_meta_updated.tsv
@@ -1329,15 +1331,23 @@ ANCESTRY_FINE_MAP_MIRROR_URL=https://web.archive.org/web/20260306143720id_/https
 # it. bcftools reads the panel a region at a time, so the bytes cannot be
 # checked as they stream; the bucket's own checksum of each file can.
 ancestry_fine_pins() {
-  local c u
+  local c u n line
   command -v curl >/dev/null 2>&1 || { echo "ERROR: --ancestry-fine-panel needs curl to check the panel's files" >&2; return 1; }
   for c in $(seq 1 22); do
     u=$(source_of ancestry_fine_bcf --part "$c" url) || return 1
-    curl -fsI --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 5 "$u" | tr -d '\r' \
-      | awk -v c="chr${c}" 'tolower($1) == "x-goog-hash:" && $2 ~ /^crc32c=/ {h = substr($2, 8)}
-                            tolower($1) == "content-length:" {n = $2}
-                            END {if (h == "" || n == "") exit 1; print c "\t" h "\t" n}' \
-      || { echo "ERROR: no crc32c or size for the panel's chr${c} file (${u})" >&2; return 1; }
+    # curl --retry asks again after a timeout or a 408, 429 or 5xx answer
+    # only. The bucket can also answer once without the crc32c or the size,
+    # or with another error, so each file gets 3 tries, 5 s apart.
+    for n in 1 2 3; do
+      line=$(curl -fsI --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 5 "$u" | tr -d '\r' \
+        | awk -v c="chr${c}" 'tolower($1) == "x-goog-hash:" && $2 ~ /^crc32c=/ {h = substr($2, 8)}
+                              tolower($1) == "content-length:" {n = $2}
+                              END {if (h == "" || n == "") exit 1; print c "\t" h "\t" n}') && break
+      line=
+      [ "$n" = 3 ] || sleep 5
+    done
+    [ -n "$line" ] || { echo "ERROR: no crc32c or size for the panel's chr${c} file (${u})" >&2; return 1; }
+    printf '%s\n' "$line"
   done
 }
 
