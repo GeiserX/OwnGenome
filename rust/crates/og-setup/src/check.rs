@@ -25,6 +25,7 @@
 //! literal `docker`), and from podman's `{{.Host.MemTotal}}` when
 //! `{{.MemTotal}}` gives none.
 
+use crate::child;
 use crate::components;
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
@@ -167,11 +168,6 @@ pub const NOT_CHECKED: &[(&str, &str, &str)] = &[
         "locityper-data",
         "reference/locityper-${LOCITYPER_PANEL_VERSION}/db",
         "as DONE",
-    ),
-    (
-        "annotation-scores",
-        "annotation_scores",
-        "the row names annotation_scores, but setup.sh's install_annotation_scores writes annotations/, which steps 30 and 31 read and the annotation check reads; the annotation port corrects the row",
     ),
     (
         "somatic-data",
@@ -494,12 +490,12 @@ fn or_zero(out: String) -> String {
 /// `$(NAME ARGS 2>/dev/null)`: stdout without its trailing newlines, and
 /// whether the command ran and succeeded.
 pub fn capture(name: &str, args: &[&str]) -> (bool, String) {
-    match Command::new(name)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    {
+    match child::output(
+        Command::new(name)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    ) {
         Ok(o) => (
             o.status.success(),
             String::from_utf8_lossy(&o.stdout)
@@ -810,12 +806,12 @@ impl Check {
         let Ok(a) = RunIn::default().argv(&place, &rest) else {
             return (1, String::new());
         };
-        match Command::new(&self.engine.cmd)
-            .args(&a)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-        {
+        match child::output(
+            Command::new(&self.engine.cmd)
+                .args(&a)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        ) {
             Ok(o) => (
                 o.status.code().unwrap_or(1),
                 String::from_utf8_lossy(&o.stdout)
@@ -2355,10 +2351,21 @@ impl Check {
     }
 
     /// The seven score tables of steps 30 and 31, in annotations/ (where
-    /// setup.sh --annotation-scores writes them).
+    /// setup.sh --annotation-scores writes them). The files that flag
+    /// installs come from its row; a user's own raw SpliceAI files and the
+    /// gnomAD constraint table are in no row.
     fn annotation_scores(&self, r: &mut Report) {
         let d = format!("{}/annotations", self.genome);
-        let both = |f: &str| is_file(&format!("{d}/{f}")) && is_file(&format!("{d}/{f}.tbi"));
+        // Both paths are asked for before either is tested, so each is seen
+        // whatever is on disk.
+        let both = |f: &str| {
+            let (t, i) = (
+                self.table("annotation-scores", &format!("annotations/{f}")),
+                self.table("annotation-scores", &format!("annotations/{f}.tbi")),
+            );
+            is_file(&t) && is_file(&i)
+        };
+        let own = |f: &str| is_file(&format!("{d}/{f}")) && is_file(&format!("{d}/{f}.tbi"));
         let total = 7;
         let mut count = 0;
         let mut missing: Vec<String> = Vec::new();
@@ -2378,8 +2385,8 @@ impl Check {
             "CADD indels (gnomad.genomes.r4.0.indel.tsv.gz + .tbi)".to_owned(),
         );
         for kind in ["snv", "indel"] {
-            let ok = both(&format!("spliceai_scores.raw.{kind}.hg38.vcf.gz"))
-                || both(&format!("spliceai_scores.masked.{kind}.hg38.vcf.gz"));
+            let masked = both(&format!("spliceai_scores.masked.{kind}.hg38.vcf.gz"));
+            let ok = own(&format!("spliceai_scores.raw.{kind}.hg38.vcf.gz")) || masked;
             one(
                 ok,
                 format!(
@@ -2559,16 +2566,17 @@ impl Check {
             return;
         }
         let og_sh = self.root.join("rust/og.sh");
-        let o = Command::new("bash")
-            .args([
-                "-c",
-                "exec bash \"$0\" check --required 2>&1",
-                &og_sh.to_string_lossy(),
-            ])
-            .env("OG_ARCHES", &arches)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output();
+        let o = child::output(
+            Command::new("bash")
+                .args([
+                    "-c",
+                    "exec bash \"$0\" check --required 2>&1",
+                    &og_sh.to_string_lossy(),
+                ])
+                .env("OG_ARCHES", &arches)
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        );
         let (ok, msg) = match o {
             Ok(o) => (
                 o.status.success(),
@@ -3032,13 +3040,14 @@ pub fn pgs_rows(p: &Path) -> Vec<(String, String)> {
 
 /// `gzip -t FILE 2>/dev/null`, with the host's gzip as the shell ran it.
 fn gzip_t(p: &str) -> bool {
-    Command::new("gzip")
-        .args(["-t", p])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+    child::status(
+        Command::new("gzip")
+            .args(["-t", p])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success())
 }
 
 /// consumer_sites_digest of common.sh: the sha256 of the table's content

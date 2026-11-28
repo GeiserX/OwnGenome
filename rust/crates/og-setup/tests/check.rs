@@ -90,7 +90,8 @@ fn a_new_row_whose_path_no_check_reads_fails() {
         .collect();
     let bad = uncovered(moved, &seen);
     assert!(
-        bad.iter().any(|l| l.contains("moved.dat is read by no check"))
+        bad.iter()
+            .any(|l| l.contains("moved.dat is read by no check"))
             && bad
                 .iter()
                 .any(|l| l.contains("kir.dat is read by a check but in no row")),
@@ -110,10 +111,7 @@ fn not_checked_gives_a_reason_for_each_path() {
 #[should_panic(expected = "the kir-data row has no installed path")]
 fn a_check_of_a_path_the_row_does_not_have_panics() {
     let g = scratch("panic");
-    let env = BTreeMap::from([(
-        "GENOME_DIR".to_owned(),
-        g.to_string_lossy().into_owned(),
-    )]);
+    let env = BTreeMap::from([("GENOME_DIR".to_owned(), g.to_string_lossy().into_owned())]);
     let c = Check::new(&root(), Vars::from_map(env), "").unwrap();
     c.table("kir-data", "kir/elsewhere.dat");
 }
@@ -199,8 +197,22 @@ fn vcf_samples_are_common_sh_s() {
 #[test]
 fn rounding_is_awk_s() {
     for x in [
-        0.0, 0.05, 0.15, 0.25, 0.35, 0.45, 1.25, 2.5, 3.5, 15.95, 16.0, 7.449_999, 0.5, 1.5,
-        1023.75, 3.149_999_999,
+        0.0,
+        0.05,
+        0.15,
+        0.25,
+        0.35,
+        0.45,
+        1.25,
+        2.5,
+        3.5,
+        15.95,
+        16.0,
+        7.449_999,
+        0.5,
+        1.5,
+        1023.75,
+        3.149_999_999,
     ] {
         for n in [0usize, 1] {
             let o = Command::new("awk")
@@ -216,7 +228,10 @@ fn rounding_is_awk_s() {
 fn clinvar_age_is_date_s() {
     assert_eq!(days_since("2024-02-30"), None);
     assert_eq!(days_since("2023-13-01"), None);
-    let o = Command::new("date").args(["-u", "+%Y-%m-%d"]).output().unwrap();
+    let o = Command::new("date")
+        .args(["-u", "+%Y-%m-%d"])
+        .output()
+        .unwrap();
     let today = String::from_utf8_lossy(&o.stdout).trim().to_owned();
     assert_eq!(days_since(&today), Some(0));
     assert!(days_since("2024-02-29").unwrap() > 0);
@@ -248,7 +263,10 @@ fn bash_masked(reference: &str, header: &str) -> String {
         .output()
         .unwrap();
     let fun = String::from_utf8(fun.stdout).unwrap();
-    assert!(fun.contains("_maskedGRC"), "check_bam_masked_reference not found");
+    assert!(
+        fun.contains("_maskedGRC"),
+        "check_bam_masked_reference not found"
+    );
     let o = Command::new("bash")
         .arg("-c")
         .arg(format!(
@@ -274,11 +292,23 @@ fn masked_reference_lines_are_validate_setup_s() {
     let stock = "/genome/reference/GRCh38_no_alt_analysis_set";
     let masked = format!("{stock}_maskedGRC");
     let sq = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr21\tLN:46709983";
-    let mm2 = |r: &str| format!("{sq}\n@PG\tID:minimap2\tPN:minimap2\tVN:2.28\tCL:minimap2 -t 16 -a -x sr {r}.sr.mmi R1.fq.gz R2.fq.gz\n@PG\tID:samtools\tPN:samtools\tPP:minimap2\tCL:samtools sort -o x.bam");
-    let bwa = |r: &str| format!("{sq}\n@PG\tID:bwa-mem2\tPN:bwa-mem2\tVN:2.2.1\tCL:bwa-mem2 mem -t 16 {r}.fasta R1.fq.gz R2.fq.gz");
+    let mm2 = |r: &str| {
+        format!(
+            "{sq}\n@PG\tID:minimap2\tPN:minimap2\tVN:2.28\tCL:minimap2 -t 16 -a -x sr {r}.sr.mmi R1.fq.gz R2.fq.gz\n@PG\tID:samtools\tPN:samtools\tPP:minimap2\tCL:samtools sort -o x.bam"
+        )
+    };
+    let bwa = |r: &str| {
+        format!(
+            "{sq}\n@PG\tID:bwa-mem2\tPN:bwa-mem2\tVN:2.2.1\tCL:bwa-mem2 mem -t 16 {r}.fasta R1.fq.gz R2.fq.gz"
+        )
+    };
     let none = format!("{sq}\n@PG\tID:DRAGEN\tPN:DRAGEN\tCL:dragen -r /ref");
     let nocl = format!("{sq}\n@PG\tID:minimap2\tPN:minimap2\tVN:2.28");
-    let rgname = |r: &str| format!("{sq}\n@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -a -x sr -R @RG\\tID:s_maskedGRC\\tSM:s_maskedGRC {r}.sr.mmi s_maskedGRC_R1.fastq.gz s_maskedGRC_R2.fq.gz");
+    let rgname = |r: &str| {
+        format!(
+            "{sq}\n@PG\tID:minimap2\tPN:minimap2\tCL:minimap2 -a -x sr -R @RG\\tID:s_maskedGRC\\tSM:s_maskedGRC {r}.sr.mmi s_maskedGRC_R1.fastq.gz s_maskedGRC_R2.fq.gz"
+        )
+    };
     let merged = |r: &str, id: &str| {
         mm2(r)
             .replacen("ID:minimap2", &format!("ID:{id}"), 1)
@@ -287,7 +317,11 @@ fn masked_reference_lines_are_validate_setup_s() {
     let both = format!(
         "{}\n{}",
         mm2(stock),
-        bwa(&masked).lines().filter(|l| l.starts_with("@PG")).collect::<Vec<_>>().join("\n")
+        bwa(&masked)
+            .lines()
+            .filter(|l| l.starts_with("@PG"))
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     let quoted = format!("{sq}\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem  \"{masked}.fasta\" 'R1.fq.gz'");
     let headers = [
@@ -313,7 +347,11 @@ fn masked_reference_lines_are_validate_setup_s() {
             let mut r = Report::new(&mut out, Colors::default());
             c.check_bam_masked_reference(&mut r, h, check::M5::Unknown);
             let sh = bash_masked(&reference, h);
-            assert_eq!(String::from_utf8(out).unwrap(), sh, "REF_FASTA={reference}\n{h}");
+            assert_eq!(
+                String::from_utf8(out).unwrap(),
+                sh,
+                "REF_FASTA={reference}\n{h}"
+            );
             n += usize::from(!sh.is_empty());
         }
     }
@@ -378,18 +416,30 @@ fn site_table_format_is_common_sh_s() {
         e.finish().unwrap()
     };
     let cases: Vec<(&str, Vec<u8>)> = vec![
-        ("format 2", gz("## table_format: 2\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n")),
-        ("no format line", gz("##source=x\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n")),
+        (
+            "format 2",
+            gz("## table_format: 2\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n"),
+        ),
+        (
+            "no format line",
+            gz("##source=x\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n"),
+        ),
         ("format 1", gz("## table_format: 1\n#rsid\n")),
         ("format 20", gz("## table_format: 20\n#rsid\n")),
         ("after #rsid", gz("#rsid\tchrom\n## table_format: 2\n")),
-        ("spaces and a word after", gz("##source=x\n## table_format:   2 extra\n#rsid\n")),
+        (
+            "spaces and a word after",
+            gz("##source=x\n## table_format:   2 extra\n#rsid\n"),
+        ),
         ("a tab before 2", gz("## table_format: \t2\n#rsid\n")),
         ("no space after the colon", gz("## table_format:2\n#rsid\n")),
         ("a carriage return", gz("## table_format: 2\r\n#rsid\n")),
         ("no #rsid line", gz("## table_format: 2\n")),
         ("empty", gz("")),
-        ("second gzip member", [gz("##source=x\n"), gz("## table_format: 2\n#rsid\n")].concat()),
+        (
+            "second gzip member",
+            [gz("##source=x\n"), gz("## table_format: 2\n#rsid\n")].concat(),
+        ),
         ("not gzip", b"## table_format: 2\n#rsid\n".to_vec()),
     ];
     let mut yes = 0;
@@ -403,6 +453,10 @@ fn site_table_format_is_common_sh_s() {
         yes += usize::from(ours);
     }
     // Both answers occur, so a function that always says one cannot pass.
-    assert!(yes >= 3 && yes <= cases.len() - 5, "{yes} of {} current", cases.len());
+    assert!(
+        yes >= 3 && yes <= cases.len() - 5,
+        "{yes} of {} current",
+        cases.len()
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
