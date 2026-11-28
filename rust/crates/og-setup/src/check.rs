@@ -745,6 +745,15 @@ impl Check {
         self.vars.get(name).unwrap_or("")
     }
 
+    /// [`Check::table`] when the row of KEY lists TEMPLATE, else None and
+    /// nothing is seen. For a file a check reads whether or not its row
+    /// lists it yet: the caller names it by its own path when it is None.
+    pub fn table_if_listed(&self, key: &str, template: &str) -> Option<String> {
+        components::by_key(key)
+            .is_some_and(|row| row.installed.contains(&template))
+            .then(|| self.table(key, template))
+    }
+
     /// The installed path TEMPLATE of the component KEY, expanded: the one
     /// way a check names a file an installer writes. Panics when the row
     /// has no such template (a check that drifted from the table, caught by
@@ -2047,11 +2056,20 @@ impl Check {
             ));
             r.say("       See docs/00-reference-setup.md for full instructions.");
         }
-        if is_file(&format!("{vep_dir}/{pcgr_rel}_GRCh38/info.txt")) {
+        // Step 17's VEP cache, beside step 13's: from the clinical-data row
+        // once that row lists it, by its own path before.
+        let pcgr_info = self
+            .table_if_listed(
+                "clinical-data",
+                "vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt",
+            )
+            .unwrap_or_else(|| format!("{vep_dir}/{pcgr_rel}_GRCh38/info.txt"));
+        if is_file(&pcgr_info) {
             r.pass(&format!("VEP {pcgr_rel} cache (step 17 CPSR): present"));
         } else {
             r.warn(&format!(
-                "VEP {pcgr_rel} cache not found at: {vep_dir}/{pcgr_rel}_GRCh38"
+                "VEP {pcgr_rel} cache not found at: {}",
+                dirname(&pcgr_info)
             ));
             r.say(&format!(
                 "       Required for step 17 (CPSR). {} needs VEP {pcgr_rel}, separate from step 13's VEP {vep_rel}.",

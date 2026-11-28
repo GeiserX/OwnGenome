@@ -460,3 +460,25 @@ fn site_table_format_is_common_sh_s() {
     );
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// table_if_listed: a template its row lists is table()'s path and is seen;
+/// one it does not list is None and is not seen, so the coverage test above
+/// holds whether or not a row lists a file yet.
+#[test]
+fn table_if_listed_sees_only_what_the_row_lists() {
+    let g = scratch("listed");
+    let env = BTreeMap::from([("GENOME_DIR".to_owned(), g.to_string_lossy().into_owned())]);
+    let c = Check::new(&root(), Vars::from_map(env), "").unwrap();
+    assert_eq!(c.table_if_listed("kir-data", "kir/elsewhere.dat"), None);
+    assert_eq!(c.table_if_listed("no-such-row", "x"), None);
+    assert!(c.seen.borrow().is_empty());
+    let t = "kir/IPD-KIR_${KIR_DB_RELEASE}/kir.dat";
+    let p = c.table_if_listed("kir-data", t);
+    assert_eq!(p.as_deref(), Some(c.table("kir-data", t).as_str()));
+    assert!(
+        c.seen
+            .borrow()
+            .contains(&("kir-data".to_owned(), t.to_owned()))
+    );
+    let _ = std::fs::remove_dir_all(&g);
+}
