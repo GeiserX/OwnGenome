@@ -845,7 +845,7 @@ fn a_flag_handed_back_runs_in_og_s_place() {
     use std::io::BufRead;
     const CHILD: &str = "OG_SETUP_TEST_HANDBACK";
     if std::env::var_os(CHILD).is_some() {
-        let args = ["--archaic".to_owned(), "/g".to_owned()];
+        let args = ["--og".to_owned(), "/g".to_owned()];
         let code = install::cli(&args, &mut std::io::stdout(), &mut std::io::stderr());
         println!("og went on after the hand-back (exit {code})");
         std::process::exit(i32::from(code));
