@@ -353,8 +353,18 @@ fn base_env(g: &Path, extra: &[(&str, String)]) -> BTreeMap<String, String> {
 
 /// setup.sh's bash on FLAG G: exit code, stdout, stderr.
 fn bash_side(flag: &str, g: &Path, env: &BTreeMap<String, String>) -> (u8, String, String) {
+    bash_side_in(&root(), flag, g, env)
+}
+
+/// setup.sh's bash of the checkout ROOT on FLAG G.
+fn bash_side_in(
+    root: &Path,
+    flag: &str,
+    g: &Path,
+    env: &BTreeMap<String, String>,
+) -> (u8, String, String) {
     let mut c = Command::new("bash");
-    c.arg(root().join("scripts/setup.sh"))
+    c.arg(root.join("scripts/setup.sh"))
         .args([flag, &g.to_string_lossy()])
         .env_clear()
         .envs(env)
@@ -369,13 +379,20 @@ fn bash_side(flag: &str, g: &Path, env: &BTreeMap<String, String>) -> (u8, Strin
 
 /// og's installer KEY on G with ENV: exit code, stdout, stderr.
 fn og_side(key: &str, g: &Path, env: &BTreeMap<String, String>) -> (u8, String, String) {
-    let script = root()
-        .join("scripts/setup.sh")
-        .to_string_lossy()
-        .into_owned();
+    og_side_in(&root(), key, g, env)
+}
+
+/// og's installer KEY with the checkout ROOT (its versions.env).
+fn og_side_in(
+    root: &Path,
+    key: &str,
+    g: &Path,
+    env: &BTreeMap<String, String>,
+) -> (u8, String, String) {
+    let script = root.join("scripts/setup.sh").to_string_lossy().into_owned();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let run = Run::new(
-        &root(),
+        root,
         Vars::from_map(env.clone()),
         &script,
         &g.to_string_lossy(),
@@ -577,6 +594,624 @@ fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
         }
         let _ = fs::remove_dir_all(&d);
     }
+}
+
+// --- whole runs through a fake container engine ---------------------------------------
+
+/// A container engine that does what the containers of these installers
+/// would write, in the host folders the call mounts: jellyfish's
+/// `--output`, pip's `--target` (Cyrius), `bwa index -p`'s five files, the
+/// panel read (`tabix -h ... | bgzip`, with the regions it was given in the
+/// file) and locityper target/augment (a `success` for each locus of the
+/// loci file, and the log). Every call is logged to NAME.log; any other
+/// call succeeds and prints nothing. JELLYFISH_EMPTY makes jellyfish exit 0
+/// and write nothing.
+fn fake_engine(dir: &Path, name: &str, jellyfish_empty: bool) -> (PathBuf, PathBuf) {
+    fs::create_dir_all(dir).unwrap();
+    let log = dir.join(format!("{name}.log"));
+    let path = dir.join(name);
+    let body = r#"#!/usr/bin/env bash
+set -u
+printf '%s\n' "$*" >> '@LOG@'
+[ "${1:-}" = run ] || exit 0
+shift
+maps=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --rm) shift ;;
+    --network | --user | -e) shift 2 ;;
+    -v) maps+=("$2"); shift 2 ;;
+    -*) echo "fake engine: unknown option $1" >&2; exit 125 ;;
+    *) break ;;
+  esac
+done
+shift # the image
+host() {
+  local best="" h="" m c
+  for m in "${maps[@]}"; do
+    c=${m#*:}; c=${c%%:*}
+    case "$1" in "$c" | "$c"/*) if [ ${#c} -gt ${#best} ]; then best=$c h=${m%%:*}; fi ;; esac
+  done
+  [ -n "$best" ] || { echo "fake engine: no mount holds $1" >&2; exit 125; }
+  printf '%s%s' "$h" "${1#"$best"}"
+}
+case $1 in
+  jellyfish)
+    @EMPTY@
+    while [ $# -gt 1 ]; do
+      if [ "$1" = --output ]; then f=$(host "$2"); printf 'k-mer counts\n' > "$f"; fi
+      shift
+    done ;;
+  pip)
+    while [ $# -gt 1 ]; do
+      if [ "$1" = --target ]; then t=$(host "$2"); mkdir -p "$t/cyrius"; printf 'cyrius\n' > "$t/cyrius/__init__.py"; fi
+      shift
+    done ;;
+  bwa)
+    p=$(host "$4")
+    for e in amb ann bwt pac sa; do printf 'index %s\n' "$e" > "$p.$e"; done ;;
+  bash)
+    case $5 in
+      *'tabix -h'*)
+        out=$(host "$9"); shift 9
+        printf 'panel over %s\n' "$*" > "$out"; printf 'panel index\n' > "$out.tbi" ;;
+      *'locityper target'*)
+        d=$(host "$7"); loci=$(host "$9"); log=$(host "${11}")
+        while IFS=$'\t' read -r _ _ _ name; do
+          mkdir -p "$d/db.part/loci/$name"; : > "$d/db.part/loci/$name/success"
+        done < "$loci"
+        printf 'target and augment\n' > "$log" ;;
+      *) echo "fake engine: unknown script" >&2; exit 125 ;;
+    esac ;;
+  *) echo "fake engine: unknown command $1" >&2; exit 125 ;;
+esac
+exit 0
+"#
+    .replace("@LOG@", &log.to_string_lossy())
+    .replace("@EMPTY@", if jellyfish_empty { "exit 0" } else { ":" });
+    write_exe(&path, &body);
+    (path, log)
+}
+
+/// Every entry under DIR, sorted, as `path kind mode bytes-sha256`, with
+/// G (and the folders in MASK) written as their names.
+fn tree(dir: &Path, mask: &[(&Path, &str)]) -> Vec<String> {
+    fn walk(d: &Path, base: &Path, rows: &mut Vec<String>) {
+        let mut entries: Vec<_> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for p in entries {
+            let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+            let m = fs::symlink_metadata(&p).unwrap();
+            let mode = m.permissions().mode() & 0o7777;
+            if m.file_type().is_symlink() {
+                rows.push(format!("{rel} -> {}", fs::read_link(&p).unwrap().display()));
+            } else if m.is_dir() {
+                rows.push(format!("{rel}/ {mode:o}"));
+                walk(&p, base, rows);
+            } else {
+                let bytes = fs::read(&p).unwrap();
+                rows.push(format!("{rel} {mode:o} {}", tools::sha256_of(&bytes)));
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    walk(dir, dir, &mut rows);
+    rows.into_iter().map(|r| masked(&r, mask)).collect()
+}
+
+fn masked(s: &str, mask: &[(&Path, &str)]) -> String {
+    let mut s = s.to_owned();
+    for (p, name) in mask {
+        s = s.replace(&*p.to_string_lossy(), name);
+    }
+    s
+}
+
+/// The (code, stdout, stderr) of a run with the folders in MASK named, and
+/// the size `du` gave the Locityper folder masked (two filesystems may
+/// count the same files' blocks apart).
+fn said(got: (u8, String, String), mask: &[(&Path, &str)]) -> (u8, String, String) {
+    let du = |s: String| -> String {
+        s.lines()
+            .map(
+                |l| match (l.starts_with("[OK] Locityper's database"), l.rfind(" (")) {
+                    (true, Some(i)) if l.ends_with(')') && !l[i..].contains("step") => {
+                        format!("{} (DU)", &l[..i])
+                    }
+                    _ => l.to_owned(),
+                },
+            )
+            .map(|l| l + "\n")
+            .collect()
+    };
+    (
+        got.0,
+        du(masked(&got.1, mask)),
+        // fetch's own line for a download already there: og's fetch prints
+        // it, bash's goes through the stand-in og (fetch_og), which is
+        // silent. Both are og setup fetch's code, compared with each other
+        // by tests/fake-docker/setup-port-core.sh.
+        masked(&got.2, mask)
+            .lines()
+            .filter(|l| !l.ends_with(" is already here and matches its sha256; not downloaded."))
+            .map(|l| format!("{l}\n"))
+            .collect(),
+    )
+}
+
+/// A checkout that is this one but for versions.env, whose Locityper panel
+/// is FIXTURE's panel.vcf.gz (a file:// URL) with the sha256 of the .tbi
+/// there: scripts/ is copied, so setup.sh reads the new versions.env and
+/// finds the checkout (PGP_ROOT) here; every other entry links to this one.
+fn standin_root(d: &Path, fixture: &Path) -> PathBuf {
+    let sr = d.join("checkout");
+    fs::create_dir_all(&sr).unwrap();
+    for e in fs::read_dir(root()).unwrap() {
+        let e = e.unwrap();
+        let name = e.file_name();
+        if name == "scripts" || name == "versions.env" {
+            continue;
+        }
+        std::os::unix::fs::symlink(e.path(), sr.join(&name)).unwrap();
+    }
+    let st = Command::new("cp")
+        .arg("-R")
+        .arg(root().join("scripts"))
+        .arg(sr.join("scripts"))
+        .status()
+        .unwrap();
+    assert!(st.success());
+    fs::create_dir_all(fixture).unwrap();
+    fs::write(fixture.join("panel.vcf.gz"), "fixture panel\n").unwrap();
+    fs::write(fixture.join("panel.vcf.gz.tbi"), "fixture panel index\n").unwrap();
+    let tbi_sha = tools::sha256_of(b"fixture panel index\n");
+    let url = format!("file://{}/panel.vcf.gz", fixture.display());
+    let text = fs::read_to_string(root().join("versions.env")).unwrap();
+    let mut swapped = 0;
+    let new: String = text
+        .lines()
+        .map(|l| {
+            if l.starts_with("LOCITYPER_PANEL_URL=") {
+                swapped += 1;
+                format!("LOCITYPER_PANEL_URL=\"{url}\"\n")
+            } else if l.starts_with("LOCITYPER_PANEL_TBI_SHA256=") {
+                swapped += 1;
+                format!("LOCITYPER_PANEL_TBI_SHA256=\"{tbi_sha}\"\n")
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    assert_eq!(
+        swapped, 2,
+        "versions.env no longer pins the panel's URL and .tbi"
+    );
+    fs::write(sr.join("versions.env"), new).unwrap();
+    sr
+}
+
+/// The engine calls logged in LOG since line FROM, with MASK applied.
+fn calls(log: &Path, from: usize, mask: &[(&Path, &str)]) -> Vec<String> {
+    fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .skip(from)
+        .map(|l| masked(l, mask))
+        .collect()
+}
+
+fn lines(log: &Path) -> usize {
+    fs::read_to_string(log).map_or(0, |t| t.lines().count())
+}
+
+/// The og setup.sh's bash calls for its downloads (`fetch` is `og setup
+/// fetch`, the code og's installers call in process; this crate's tests
+/// have no og binary to hand bash): for a file:// URL with a sha256, a
+/// DEST that matches is kept, else the file is copied to DEST once its
+/// sha256 matches, as fetch does. Anything else it is asked fails loudly.
+fn fetch_og(dir: &Path) -> PathBuf {
+    fs::create_dir_all(dir).unwrap();
+    let path = dir.join("og");
+    write_exe(
+        &path,
+        r#"#!/usr/bin/env bash
+set -u
+[ "${1:-} ${2:-} ${5:-}" = "setup fetch sha256" ] && [ $# -eq 6 ] && [[ $3 == file://* ]] \
+  || { echo "stand-in og: not a file:// fetch with a sha256: $*" >&2; exit 1; }
+sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+src=${3#file://} dest=$4 want=$6
+if [ -s "$dest" ] && [ "$(sum "$dest")" = "$want" ]; then exit 0; fi
+[ "$(sum "$src")" = "$want" ] || { echo "stand-in og: $3 does not match its sha256" >&2; exit 1; }
+cp "$src" "${dest}.part" && mv -f "${dest}.part" "$dest"
+"#,
+    );
+    path
+}
+
+/// One side of a whole run: the install folder G, the engine and its log.
+struct Side {
+    g: PathBuf,
+    engine: PathBuf,
+    log: PathBuf,
+    og: PathBuf,
+}
+
+impl Side {
+    fn new(d: &Path, name: &str, jellyfish_empty: bool) -> Side {
+        let g = d.join(name);
+        tiny_reference(&g);
+        let (engine, log) =
+            fake_engine(&d.join(format!("{name}-engine")), "docker", jellyfish_empty);
+        let og = fetch_og(&d.join(format!("{name}-og")));
+        Side { g, engine, log, og }
+    }
+
+    fn env(&self, extra: &[(&str, String)]) -> BTreeMap<String, String> {
+        let mut x = vec![
+            (
+                "CONTAINER_ENGINE",
+                self.engine.to_string_lossy().into_owned(),
+            ),
+            ("OG", self.og.to_string_lossy().into_owned()),
+        ];
+        x.extend(extra.iter().cloned());
+        base_env(&self.g, &x)
+    }
+}
+
+/// FLAG (setup.sh) or KEY (og) of ROOT on SIDE's G with SIDE's engine:
+/// what it said and the engine calls it made, with G named G.
+fn run_on(
+    who: &str,
+    root: &Path,
+    flag: &str,
+    side: &Side,
+    extra: &[(&str, String)],
+) -> ((u8, String, String), Vec<String>) {
+    let from = lines(&side.log);
+    let env = side.env(extra);
+    let got = if who == "bash" {
+        bash_side_in(root, flag, &side.g, &env)
+    } else {
+        og_side_in(root, flag.trim_start_matches('-'), &side.g, &env)
+    };
+    let mask: [(&Path, &str); 1] = [(&side.g, "G")];
+    (said(got, &mask), calls(&side.log, from, &mask))
+}
+
+fn tree_of(side: &Side) -> Vec<String> {
+    tree(&side.g, &[(&side.g, "G")])
+}
+
+fn no_container_ran(calls: &[String]) -> bool {
+    !calls.iter().any(|c| c.starts_with("run "))
+}
+
+/// The Locityper database, built from a tiny reference with the panel read
+/// through the fake engine: bash and og leave the same tree, byte for byte
+/// (DONE and counts.stamp included), say the same things and make the same
+/// container calls. Each then finds its own database and the other side's
+/// already built, and once DONE is gone each rebuilds on the other side's
+/// tree from its k-mer counts and saved panel, running neither jellyfish
+/// nor the panel read again.
+#[test]
+fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
+    let d = scratch("locityper");
+    let fixture = d.join("fixture");
+    let sr = standin_root(&d, &fixture);
+    let loci = d.join("loci.bed");
+    fs::write(
+        &loci,
+        "# chrom start end name\nchr1\t0\t2\tL1\nchr1\t1\t4\tL2\n",
+    )
+    .unwrap();
+    let extra = [("LOCITYPER_LOCI", loci.to_string_lossy().into_owned())];
+    let bash = Side::new(&d, "bash", false);
+    let og = Side::new(&d, "og", false);
+
+    let a = run_on("bash", &sr, "--locityper-data", &bash, &extra);
+    let b = run_on("og", &sr, "--locityper-data", &og, &extra);
+    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_eq!(a.0.0, 0, "{:?}", a.0);
+    assert!(
+        a.0.1
+            .contains("[OK] Locityper's database (step 53, 2 loci, panel "),
+        "{}",
+        a.0.1
+    );
+    assert_eq!(a.1, b.1, "the engine calls, bash first, og second");
+    for want in ["jellyfish count", "tabix -h", "locityper target"] {
+        assert!(
+            a.1.iter().any(|c| c.contains(want)),
+            "no {want} call: {:?}",
+            a.1
+        );
+    }
+    let (ta, tb) = (tree_of(&bash), tree_of(&og));
+    assert_eq!(ta, tb, "the trees, bash first, og second");
+    let dir = |s: &Side| {
+        let v = pin("LOCITYPER_PANEL_VERSION");
+        s.g.join(format!("reference/locityper-{v}"))
+    };
+    for s in [&bash, &og] {
+        // Belt and braces next to the tree compare: the two stamps as bash wrote them.
+        let done = fs::read_to_string(dir(s).join("DONE")).unwrap();
+        let jstamp = fs::read_to_string(dir(s).join("counts.stamp")).unwrap();
+        assert!(
+            done.starts_with(jstamp.trim_end_matches('\n')),
+            "{done:?} {jstamp:?}"
+        );
+        assert!(done.ends_with('\n') && !done.ends_with("\n\n"), "{done:?}");
+        // The table's paths of --locityper-data are what the install wrote.
+        for f in table_paths("--locityper-data", &s.g) {
+            assert!(Path::new(&f).exists(), "{f} is not there after the install");
+        }
+    }
+
+    // A second run on each side's own tree, then on the other side's.
+    for (who, side) in [("bash", &bash), ("og", &og), ("bash", &og), ("og", &bash)] {
+        let (got, c) = run_on(who, &sr, "--locityper-data", side, &extra);
+        assert_eq!(got.0, 0, "{who} on {}: {got:?}", side.g.display());
+        assert!(
+            got.1
+                .contains("[OK] Locityper's database (step 53, 2 loci) already built: "),
+            "{who}: {}",
+            got.1
+        );
+        assert!(
+            no_container_ran(&c),
+            "{who} ran a container on a built database: {c:?}"
+        );
+    }
+    assert_eq!(tree_of(&bash), ta, "a rerun changed bash's tree");
+    assert_eq!(tree_of(&og), tb, "a rerun changed og's tree");
+
+    // DONE gone: each rebuilds the other's tree, from the counts and the
+    // saved panel the other side left.
+    for s in [&bash, &og] {
+        fs::remove_file(dir(s).join("DONE")).unwrap();
+    }
+    let a2 = run_on("og", &sr, "--locityper-data", &bash, &extra);
+    let b2 = run_on("bash", &sr, "--locityper-data", &og, &extra);
+    assert_eq!(a2.0, b2.0, "og on bash's tree first, bash on og's second");
+    assert_eq!(a2.1, b2.1, "the engine calls, og on bash's tree first");
+    assert_eq!(a2.0.0, 0, "{:?}", a2.0);
+    assert!(
+        a2.0.1.contains("sha256 matches); not read again."),
+        "{}",
+        a2.0.1
+    );
+    assert!(
+        !a2.1
+            .iter()
+            .any(|c| c.contains("jellyfish") || c.contains("tabix -h")),
+        "the rebuild counted k-mers or read the panel again: {:?}",
+        a2.1
+    );
+    assert!(
+        a2.1.iter().any(|c| c.contains("locityper target")),
+        "{:?}",
+        a2.1
+    );
+    assert_eq!(
+        tree_of(&bash),
+        ta,
+        "og's rebuild of bash's tree differs from bash's build"
+    );
+    assert_eq!(
+        tree_of(&og),
+        tb,
+        "bash's rebuild of og's tree differs from og's build"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// jellyfish that exits 0 and writes no counts: bash and og stop the same
+/// way, with mv's own message.
+#[test]
+fn counts_jellyfish_did_not_write_stop_both_sides_alike() {
+    let d = scratch("locityper-empty");
+    let fixture = d.join("fixture");
+    let sr = standin_root(&d, &fixture);
+    let loci = d.join("loci.bed");
+    fs::write(&loci, "chr1\t0\t2\tL1\n").unwrap();
+    let extra = [("LOCITYPER_LOCI", loci.to_string_lossy().into_owned())];
+    let bash = Side::new(&d, "bash", true);
+    let og = Side::new(&d, "og", true);
+    let a = run_on("bash", &sr, "--locityper-data", &bash, &extra);
+    let b = run_on("og", &sr, "--locityper-data", &og, &extra);
+    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_ne!(a.0.0, 0);
+    assert!(
+        // The host's mv words it: coreutils `cannot stat 'X'`, BSD `rename X to Y`.
+        a.0.2.starts_with("mv: ") && a.0.2.contains("/counts.jf.part"),
+        "{:?}",
+        a.0.2
+    );
+    assert_eq!(a.1, b.1, "the engine calls, bash first, og second");
+    assert_eq!(
+        tree_of(&bash),
+        tree_of(&og),
+        "the trees, bash first, og second"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// The BWA index through the fake engine: the same tree, messages and
+/// calls on both sides, the table's five files there, and a rerun that
+/// finds it.
+#[test]
+fn a_bwa_index_is_built_and_found_as_bash_does_it() {
+    let d = scratch("bwa");
+    let bash = Side::new(&d, "bash", false);
+    let og = Side::new(&d, "og", false);
+    let a = run_on("bash", &root(), "--bwa-index", &bash, &[]);
+    let b = run_on("og", &root(), "--bwa-index", &og, &[]);
+    // The stage's random name, as ab.sh masks it.
+    let stage = |v: Vec<String>| -> Vec<String> {
+        v.into_iter()
+            .map(|l| {
+                let mut out = String::new();
+                let mut rest = l.as_str();
+                while let Some(i) = rest.find(".bwa-index.") {
+                    let j = i + ".bwa-index.".len();
+                    out.push_str(&rest[..j]);
+                    out.push_str("STAGE");
+                    rest = &rest[(j + 6).min(rest.len())..];
+                }
+                out.push_str(rest);
+                out
+            })
+            .collect()
+    };
+    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_eq!(a.0.0, 0, "{:?}", a.0);
+    assert_eq!(
+        stage(a.1.clone()),
+        stage(b.1.clone()),
+        "the engine calls, bash first"
+    );
+    assert!(
+        a.1.iter().any(|c| c.contains(" bwa index -p ")),
+        "{:?}",
+        a.1
+    );
+    assert_eq!(
+        tree_of(&bash),
+        tree_of(&og),
+        "the trees, bash first, og second"
+    );
+    for s in [&bash, &og] {
+        for f in table_paths("--bwa-index", &s.g) {
+            assert!(Path::new(&f).exists(), "{f} is not there after the install");
+        }
+    }
+    for (who, side) in [("bash", &og), ("og", &bash)] {
+        let (got, c) = run_on(who, &root(), "--bwa-index", side, &[]);
+        assert_eq!(got.0, 0, "{who}: {got:?}");
+        assert!(
+            got.1.contains("[OK] Classic BWA index already present: "),
+            "{who}: {}",
+            got.1
+        );
+        assert!(no_container_ran(&c), "{c:?}");
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// og moves the index's `.sa` last: when a move before it fails, the
+/// reference has no `.sa`, so the index does not look complete.
+#[test]
+fn the_bwa_index_publishes_sa_last() {
+    assert_eq!(tools::BWA_PUBLISH_ORDER.last(), Some(&"sa"));
+    let mut sorted = tools::BWA_PUBLISH_ORDER;
+    sorted.sort_unstable();
+    let mut exts = tools::BWA_INDEX_EXTS;
+    exts.sort_unstable();
+    assert_eq!(
+        sorted, exts,
+        "the publish order moves the five files, each once"
+    );
+    if let Some(body) = bash_fn("install_bwa_index") {
+        // setup.sh's own loop, while it has its bash installer.
+        let want = format!(
+            "for ext in {}; do mv -f",
+            tools::BWA_PUBLISH_ORDER.join(" ")
+        );
+        assert!(
+            body.contains(&want),
+            "install_bwa_index no longer holds: {want}"
+        );
+    }
+    // A folder no one may write where .pac goes: mv moves the file into
+    // it, and that fails. Both sides stop there, and the reference has no
+    // .sa, so the index does not look complete.
+    let uid = Command::new("id").arg("-u").output().unwrap();
+    if String::from_utf8_lossy(&uid.stdout).trim() == "0" {
+        eprintln!("skipped: root writes into a folder of mode 500");
+        return;
+    }
+    let d = scratch("bwa-order");
+    let mut sides = Vec::new();
+    for who in ["bash", "og"] {
+        let s = Side::new(&d, who, false);
+        let reference = s.g.join("reference/GRCh38_no_alt_analysis_set.fasta");
+        let with = |e: &str| PathBuf::from(format!("{}.{e}", reference.display()));
+        fs::create_dir_all(with("pac")).unwrap();
+        fs::set_permissions(with("pac"), fs::Permissions::from_mode(0o500)).unwrap();
+        let (got, _) = run_on(who, &root(), "--bwa-index", &s, &[]);
+        fs::set_permissions(with("pac"), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(got.0, 1, "{who}: {got:?}");
+        for e in ["amb", "ann", "bwt"] {
+            assert!(with(e).is_file(), "{who}: .{e} was not moved before .pac");
+        }
+        assert!(
+            !with("sa").exists(),
+            "{who}: .sa was published before a move that failed"
+        );
+        sides.push(got);
+    }
+    let strip = |s: &str| -> String {
+        s.lines()
+            .map(|l| match l.find(".bwa-index.") {
+                Some(i) => format!("{}STAGE{}", &l[..i + 11], &l[(i + 17).min(l.len())..]),
+                None => l.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert_eq!(sides[0].0, sides[1].0);
+    assert_eq!(sides[0].1, sides[1].1, "what each said, bash first");
+    assert_eq!(
+        strip(&sides[0].2),
+        strip(&sides[1].2),
+        "mv's message, bash first"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// Cyrius through the fake engine's pip: the same tree, messages and calls
+/// on both sides, INSTALLED where the table says, and a rerun that finds it.
+#[test]
+fn cyrius_is_installed_and_found_as_bash_does_it() {
+    let d = scratch("cyrius");
+    let bash = Side::new(&d, "bash", false);
+    let og = Side::new(&d, "og", false);
+    let a = run_on("bash", &root(), "--cyrius", &bash, &[]);
+    let b = run_on("og", &root(), "--cyrius", &og, &[]);
+    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_eq!(a.0.0, 0, "{:?}", a.0);
+    assert_eq!(a.1, b.1, "the engine calls, bash first, og second");
+    assert!(a.1.iter().any(|c| c.contains(" pip install ")), "{:?}", a.1);
+    assert_eq!(
+        tree_of(&bash),
+        tree_of(&og),
+        "the trees, bash first, og second"
+    );
+    for s in [&bash, &og] {
+        let paths = table_paths("--cyrius", &s.g);
+        assert_eq!(
+            paths,
+            [format!(
+                "{}/tools/cyrius-{}/INSTALLED",
+                s.g.display(),
+                pin("CYRIUS_VERSION")
+            )]
+        );
+        for f in paths {
+            assert!(Path::new(&f).exists(), "{f} is not there after the install");
+        }
+    }
+    for (who, side) in [("bash", &og), ("og", &bash)] {
+        let (got, c) = run_on(who, &root(), "--cyrius", side, &[]);
+        assert_eq!(got.0, 0, "{who}: {got:?}");
+        assert!(got.1.contains(") already installed: "), "{who}: {}", got.1);
+        assert!(no_container_ran(&c), "{c:?}");
+    }
+    let _ = fs::remove_dir_all(&d);
 }
 
 // --- paths ---------------------------------------------------------------------------
