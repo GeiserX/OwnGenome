@@ -219,31 +219,32 @@ fn mkdir(dir: &Path, err: &mut dyn Write) -> bool {
     }
 }
 
-/// `mv -f FROM TO`: a rename, or the host's `mv` when the two are on
-/// different filesystems; mv's message on ERR when it fails.
+/// `mv -f FROM TO`: a rename when TO is no folder and the rename works;
+/// anything else (another filesystem, a TO that is a folder to move into,
+/// a FROM that is not there) goes to the host's `mv`, which does what
+/// setup.sh's mv did and says what it said (coreutils' `cannot stat`, BSD's
+/// `rename ... to ...`), on ERR.
 fn mv(from: &Path, to: &Path, err: &mut dyn Write) -> bool {
-    match std::fs::rename(from, to) {
-        Ok(()) => true,
-        Err(e) if e.raw_os_error() == Some(rustix::io::Errno::XDEV.raw_os_error()) => {
-            let _ = std::io::stdout().flush();
-            child::status(
-                Command::new("mv")
-                    .arg("-f")
-                    .arg("--")
-                    .arg(from)
-                    .arg(to)
-                    .stdin(Stdio::null()),
-            )
-            .is_ok_and(|s| s.success())
+    let into = std::fs::metadata(to).is_ok_and(|m| m.is_dir());
+    if !into && std::fs::rename(from, to).is_ok() {
+        return true;
+    }
+    let _ = std::io::stdout().flush();
+    match child::output(
+        Command::new("mv")
+            .arg("-f")
+            .arg("--")
+            .arg(from)
+            .arg(to)
+            .stdin(Stdio::null())
+            .stderr(Stdio::piped()),
+    ) {
+        Ok(o) => {
+            let _ = err.write_all(&o.stderr);
+            o.status.success()
         }
         Err(e) => {
-            let _ = writeln!(
-                err,
-                "mv: cannot move '{}' to '{}': {}",
-                show(from),
-                show(to),
-                os(&e)
-            );
+            let _ = writeln!(err, "mv: {}", os(&e));
             false
         }
     }
@@ -1767,6 +1768,11 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 /// reference's name.
 pub const BWA_INDEX_EXTS: [&str; 5] = ["amb", "ann", "bwt", "pac", "sa"];
 
+/// The order the index's files are moved beside the reference: `.sa`
+/// last, so a half-moved index never has all five and never looks complete
+/// (setup.sh's `for ext in amb ann bwt pac sa`).
+pub const BWA_PUBLISH_ORDER: [&str; 5] = ["amb", "ann", "bwt", "pac", "sa"];
+
 /// has_bwa_index PREFIX: the five files of a classic BWA index, not empty.
 fn has_bwa_index(prefix: &str) -> bool {
     BWA_INDEX_EXTS
@@ -1823,7 +1829,7 @@ pub fn bwa_index(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if !rm_rf_said(&p(&format!("{reference}.sa")), err) {
         return 1;
     }
-    for ext in ["amb", "ann", "bwt", "pac", "sa"] {
+    for ext in BWA_PUBLISH_ORDER {
         if !mv(
             &p(&format!("{prefix}.{ext}")),
             &p(&format!("{reference}.{ext}")),
