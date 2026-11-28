@@ -57,7 +57,7 @@ One row per download, in GB as `wget` and `du -h` count them (1 GB = 2^30 bytes)
 | **Total, default run** | **~73-78 GB** | **~98-103 GB** | |
 | With `--no-clinical-data` (first three rows + Docker images) | ~16-21 GB | ~33-38 GB | |
 
-While a VEP cache installs, the tarball and the unpacked tree are on disk together until the tarball is deleted (`install_vep_cache` in `scripts/lib/common.sh`): 56 GB peak for release 116 and 52 GB for release 115. The bundle needs 15 GB peak. Setup adds a 5 GB margin to each check and warns when it skips an item. The three clinical downloads add about 57 GB to transfer and 65 GB on disk. Allow 1 to 3 hours. To retry only these downloads, run `./scripts/setup.sh --clinical-data "$GENOME_DIR"`.
+While a VEP cache installs, the tarball and the unpacked tree are on disk together (`install_vep_cache` in `scripts/lib/common.sh`; the tarball then stays in the downloads folder): 56 GB peak for release 116 and 52 GB for release 115. The bundle needs 15 GB peak. Setup adds a 5 GB margin to each check and warns when it skips an item. The three clinical downloads add about 57 GB to transfer and 65 GB on disk. Allow 1 to 3 hours. To retry only these downloads, run `./scripts/setup.sh --clinical-data "$GENOME_DIR"`.
 
 **Optional** (only for the step named):
 
@@ -97,6 +97,8 @@ The REVEL authors make the scores freely available for non-commercial use. The [
 | Default run | ~73-78 GB |
 | Default run + annotation databases | ~248-253 GB |
 
+Setup keeps the raw downloads in the downloads folder ([The downloads folder](00-reference-setup.md#the-downloads-folder)), so they stay on disk after the install: about 69 GB for a plain setup and about 344 GB for `--everything`. `bin/og setup plan` prints the figure for your options and the free disk. `setup.sh --no-keep-downloads` deletes each one once it is installed, and `bin/og setup prune` deletes them later.
+
 ### Total Disk Requirements
 
 | Scenario | Minimum Free Space |
@@ -125,7 +127,7 @@ Every step runs in a Docker container with a hard `--memory` limit. The two entr
 | 9 (ExpansionHunter) | `THREADS` (4) / 4 GB | 4 / 8 GB |
 | 10 (TelomereHunter) | `THREADS` (4) / 4 GB | 4 / 8 GB |
 | 13 (VEP) | `THREADS` (8) / 2 GB per thread, at least 8 GB | 8 / 16 GB |
-| 17 (CPSR) | 4 / 8 GB | 4 / 8 GB |
+| 17 (CPSR) | 4 / 16 GB | 4 / 16 GB (CPSR needs 16 GB) |
 | 18 (CNVpytor) | 4 / 8 GB | 4 / 8 GB |
 | 19 (Delly) | 4 / 8 GB | 4 / 8 GB |
 | 25 (PRS): scoring files written as pgsc_calc reads them | no limit | `PRS_PREPARE` 1 / 2 GB |
@@ -188,7 +190,7 @@ Check the shares on a running task: `docker ps` lists the pipeline's containers 
 
 ### Runtime per step
 
-The figures below are measured, from our end test: three real 30-40x human whole genomes, run with `run-all.sh` in October 2026 on a 16-thread, 62 GB desktop-class server with the data on an SSD, while the server ran its other services. DeepVariant ran on the CPU. Each task had its default request from `conf/base.config`; on this path a task's CPUs are a Docker share, not a cap, so a task could use more cores than it asked for when the host had them free. fastp and the alignment have two runs, from the two samples that started from FASTQ in these runs (the third sample's alignment ran on an earlier version of the pipeline that split it into two tasks, and is left out); the other steps have one run per sample, and a step that ran again on a sample counts every completed run. Each figure is the range across those runs, taken from Nextflow's trace: the task's wall time, its `peak_rss` and its average `%cpu` (in cores). `peak_rss` adds up the resident memory of the task's processes, shared and file-mapped pages included, so it can be more than the container was charged: CPSR showed up to 15.6 GB under its 8 GB limit and was not killed.
+The figures below are measured, from our end test: three real 30-40x human whole genomes, run with `run-all.sh` in October 2026 on a 16-thread, 62 GB desktop-class server with the data on an SSD, while the server ran its other services. DeepVariant ran on the CPU. Each task had its default request from `conf/base.config`; on this path a task's CPUs are a Docker share, not a cap, so a task could use more cores than it asked for when the host had them free. fastp and the alignment have two runs, from the two samples that started from FASTQ in these runs (the third sample's alignment ran on an earlier version of the pipeline that split it into two tasks, and is left out); the other steps have one run per sample, and a step that ran again on a sample counts every completed run. Each figure is the range across those runs, taken from Nextflow's trace: the task's wall time, its `peak_rss` and its average `%cpu` (in cores). `peak_rss` adds up the resident memory of the task's processes, shared and file-mapped pages included, so it can be more than the container was charged: CPSR showed up to 15.6 GB under its 8 GB limit and was not killed there; on another whole genome it was killed at that limit, so CPSR now asks for 16 GB.
 
 DeepVariant 1.10 with 8 shards took 8 h 50 min to 13 h 30 min. In the 13.5 h run, on an 8-CPU, 24 GB budget, `make_examples` took about 10.5 h, `call_variants` about 3 h and `postprocess_variants` under an hour; on a busy host `make_examples` ran at about half the speed it reached on a quiet one. Upstream reports 1 h 9 min on a 96-vCPU cloud machine ([DeepVariant r1.10 metrics](https://github.com/google/deepvariant/blob/r1.10/docs/metrics.md)), about 110 vCPU-hours, which agrees.
 
@@ -369,12 +371,14 @@ About 73 GB for a default run and 248 GB with the annotation databases; the [tab
 
 1. **Keep the BAM as a CRAM** after all BAM-dependent steps complete: `./scripts/34-cram-archive.sh <sample>` writes the CRAM, checks it against the BAM, and with `--delete-bam` then deletes the BAM ([step 34](34-cram-archive.md)). The CRAM is about half the size of the BAM, and it can only be read with the same reference FASTA, so keep that file.
 
-2. **Delete intermediate files:**
+2. **Delete the kept raw downloads** with `bin/og setup prune` once setup is done, or install with `setup.sh --no-keep-downloads`. A later `--refresh` then downloads them again.
+
+3. **Delete intermediate files:**
    - `<sample>/nextflow/work` once a `run-all.sh` run succeeded and the results look right (the next run then starts from scratch)
    - CNVpytor `.pytor` files (5-15 GB each)
    - Delly `.bcf` files (after converting to VCF)
 
-3. **Keep your original FASTQ or ORA files.** A BAM from a default, trimmed run does not hold your original reads: fastp cut bases and dropped reads before alignment, so FASTQ extracted from that BAM is only what fastp kept. Delete the BAM rather than the FASTQ if you need the space; you can re-align.
+4. **Keep your original FASTQ or ORA files.** A BAM from a default, trimmed run does not hold your original reads: fastp cut bases and dropped reads before alignment, so FASTQ extracted from that BAM is only what fastp kept. Delete the BAM rather than the FASTQ if you need the space; you can re-align.
 
 ### Storage Medium Recommendations
 
