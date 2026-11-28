@@ -66,6 +66,8 @@ Some parts of 1.0 replaced work that only `main` had between 0.8.2 and 1.0. If y
 
 **The database re-check.** `bin/owngenome_recheck.py` is gone. Point each crontab line at `bin/og recheck` with the same arguments. [Database re-check](https://geiserx.github.io/OwnGenome/recheck/) has the lines.
 
+**MultiQC and somalier results.** 1.0 writes each sample's MultiQC report to `<sample>/multiqc/multiqc_report.html`, and its somalier tables to `<sample>/qc/somalier/<sample>.samples.tsv`, `<sample>.pairs.tsv` and `<sample>.html`, the names step 33 uses. Only a Nextflow run of two samples or more writes the root `multiqc/` and `somalier/`, with the report and tables across its samples. On `main` before 1.0 every run wrote there. So a results folder from that time (the `GENOME_DIR` of `run-all.sh`, or the `--outdir` of a Nextflow run you started) still holds a root `multiqc/` and `somalier/` with the report and tables of the sample that ran last. 1.0 never updates or deletes them. The pipeline warns while `somalier/versions.yml` is there: only the old one-sample task wrote that file. Delete the two folders, or move them into the folder of the sample that ran last.
+
 **The live site.** Up to 1.0, `main` served the live site with the Python server `bin/owngenome_live.py`. 1.0 serves it with `og live serve`, which reads the same state folder, so the runs, their messages and the password hash carry over. Switch between runs: a run that is still going keeps its old `live.config`, which has no token.
 
 1. Note the commit you run now. It still has the Python server, and it is your way back: `git -C /path/to/OwnGenome rev-parse HEAD`.
