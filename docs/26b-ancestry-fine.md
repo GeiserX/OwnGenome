@@ -109,8 +109,10 @@ Each replicate cuts the genotyped SNVs into blocks of 5 cM on the genetic map. T
 
 `og ancestry-fine paint` uses a model on two levels:
 
-1. For each continental group alone, a copying model over that group's reference haplotypes gives each site's evidence for the group. It is the Li and Stephens model as Browning, Waples and Browning published it for FLARE (AJHG 2023). The copied haplotype jumps at a rate of 4 Ne / n per Morgan (Ne 10,000, n the group's reference haplotypes). Each site differs from the copied allele with a chance of 0.01. It reads the chromosome in both directions.
+1. For each continental group alone, a copying model over that group's reference haplotypes gives each site's evidence for the group. It is the Li and Stephens model as Browning, Waples and Browning published it for FLARE (AJHG 2023). The copied haplotype jumps at a rate of 4 Ne / n per Morgan (Ne 10,000, n the haplotypes it copies from). Each site differs from the copied allele with a chance of 0.01. It reads the chromosome in both directions. A group with more reference haplotypes finds a close match by chance more often, so each group is measured on equal counts. Its haplotypes are dealt in turn into subsets the size of the smallest group, and the copying model runs on each subset. The group's evidence is the mean over its subsets. No reference is dropped.
 2. An ancestry model over the groups calls each site's group from that evidence. Ancestry changes come at a rate T per Morgan. The evidence is weighted by 0.2, because neighbouring sites copied from one reference haplotype are not independent evidence. The group proportions start at the continental fractions of the projection. A group with a fraction of 0 is raised to 0.000001, and the proportions are scaled to add up to 1 again, so the painter can still call that group. The proportions then stay fixed. Only T is fitted, from a start of 10, by up to 5 rounds of expectation-maximisation over all the painted chromosomes. Each site gets the group with the highest posterior.
+
+Both levels read distances along the genetic map, with a floor of 0.1 cM per Mb between two sites. Around some centromeres the map is flat: it gives a block of tens of Mb the same cM. Without the floor, neither level could change group inside that block, and one call would decide all of it. The painting's output keeps the map's own cM.
 
 The fitted parameters go to `work/paint/params.tsv`. The sums are taken in a fixed order, so any number of threads gives the same output.
 
@@ -130,7 +132,7 @@ The HTML and text reports have a section with the fractions, the painted shares 
 
 ## Runtime
 
-End-to-end timings in CI on the reduced panel (the fixture's slices plus chr22:20-35 Mb), on GitHub's 4-CPU runner, from the e2e case of November 2026.
+End-to-end timings in CI on the reduced panel, on GitHub's 4-CPU runner, from the e2e case of November 2026. The panel then held the fixture's slices plus chr22:20-35 Mb. The case now also holds chr9:36-68 Mb, so its runs take a little longer.
 
 | Part | Time | Notes |
 |---|---|---|
@@ -148,26 +150,26 @@ One run of the step on the whole-genome gVCF of DeepVariant 1.6.1's public case 
 | Genotyping the panel's SNVs from the gVCF | 1 min 30 s | |
 | `og ancestry-fine project`, 100 bootstrap replicates | 4 min 45 s to 5 min 6 s | 234 MiB |
 | Beagle phasing of the 22 chromosomes | 10 min 53 s | 1.9 GB |
-| `og ancestry-fine paint`: 984,558 SNVs, 1,670 reference haplotypes, 5 rounds of fitting | 29 to 31 s | 647 MiB |
+| `og ancestry-fine paint`: 984,558 SNVs, 1,670 reference haplotypes, 5 rounds of fitting | 43 to 66 s | 658 to 662 MiB |
 | The whole step | 18 min | 1.9 GB (Beagle) |
 
-The step wrote 13 MB. `setup.sh --ancestry-fine-panel` took 73 minutes. It stores the panel in 1.7 GB and keeps gnomAD's 22 panel files, 19 GB, in the downloads folder, unless setup runs with `--no-keep-downloads`. On nine simulated whole genomes painted at weight 0.2, one per genome, the painting took 28 to 84 seconds with 4 threads on the shared host, and peaked at 628 to 640 MiB.
+The step wrote 13 MB. `setup.sh --ancestry-fine-panel` took 73 minutes. It stores the panel in 1.7 GB and keeps gnomAD's 22 panel files, 19 GB, in the downloads folder, unless setup runs with `--no-keep-downloads`. The painting row was measured again with balanced evidence and the map floor, in three runs on the same phased genome, with the host under other load. In two runs back to back, the painter before them took 43 s and 651 MiB, and the current one 43 s and 660 MiB. So the change costs no measurable time or memory. Run alone on that host, the earlier painter took 29 to 31 s.
 
 ### Painting accuracy and runtime
 
-The benchmark used five simulated genomes per scenario, covering chromosomes 9, 15, and 21. Both engines painted with the same references from a panel capped at 200 per group. The simulator used a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each of the other groups contributes four. The held-out people were removed from the phasing panel, painting map, and frequency model.
+The benchmark simulates 10 genomes per scenario on chromosomes 9, 15 and 21. It builds them from a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each other group contributes four. The held-out people are removed from the phasing panel, the painting map and the frequency model. Both engines paint the same phased genomes with the same references, from a panel capped at 200 per group. The painter is tuned on genomes 1 to 10 and judged once on genomes 11 to 20, which no tuning step saw. These are the judge results:
 
 | Scenario | og accuracy | RFMix accuracy | og dosage R² | RFMix dosage R² | og seconds | RFMix seconds | og peak MiB | RFMix peak MiB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| S0 | 0.9981 | 0.9927 | 0.9988 | 0.9954 | 14 | 2663 | 140 | 1280 |
-| S1 | 0.9614 | 0.9657 | 0.9704 | 0.9738 | 17 | 2850 | 207 | 1287 |
-| S2 | 0.8764 | 0.8983 | 0.8829 | 0.9004 | 22 | 2779 | 216 | 1309 |
-| S3 | 0.7227 | 0.6267 | 0.7469 | 0.6618 | 15 | 2123 | 182 | 1272 |
-| S4 | 0.7817 | 0.6622 | 0.8049 | 0.6899 | 9 | 2880 | 206 | 1280 |
+| S0 | 0.9978 | 0.9983 | 0.9986 | 0.9989 | 4 | 491 | 98 | 1245 |
+| S1 | 0.9811 | 0.9743 | 0.9851 | 0.9799 | 4 | 490 | 97 | 1274 |
+| S2 | 0.9119 | 0.8858 | 0.9143 | 0.8917 | 4 | 491 | 98 | 1263 |
+| S3 | 0.7320 | 0.6221 | 0.7645 | 0.6596 | 8 | 439 | 100 | 1223 |
+| S4 | 0.8204 | 0.7030 | 0.8315 | 0.7141 | 8 | 438 | 98 | 1242 |
 
-In base-pair accuracy on these genomes, og scored higher than RFMix on unadmixed genomes (S0, 0.9981 vs 0.9927) and on S3 (0.7227 vs 0.6267) and S4 (0.7817 vs 0.6622). og was slightly behind on recent two-way admixture (S1, 0.9614 vs 0.9657) and behind on recent three-way admixture (S2, 0.8764 vs 0.8983). For the recent mixes (S1 and S2), painting took about 20 seconds per genome and peaked at about 200 MB for og, compared with about 47 minutes and 1.3 GB for RFMix. Across all five scenarios, the range was 9 to 22 seconds and 140 to 216 MiB for og, and 35 to 48 minutes and 1,272 to 1,309 MiB for RFMix. The 1.1 follow-up will work on the gap in recent three-way admixture. These times and peaks cover the three benchmark chromosomes. On a whole genome, the painting takes 28 to 84 seconds and peaks at about 650 MiB ([On a whole genome](#on-a-whole-genome)).
+In base-pair accuracy, og scored higher than RFMix in every admixed scenario: recent two-way (S1), recent three-way (S2), and the older mixes S3 and S4. RFMix scored slightly higher on unadmixed genomes (S0, 0.9983 against 0.9978). Over the 20 unadmixed genomes of both seed sets, og's errors were all on the four Native American genomes (0.9861 to 0.9917). RFMix painted those right and erred on others. RFMix also calls two to three times fewer false breakpoints. On the judge seeds, it also placed each group on the right copy more often in S0 to S2. Painting the three chromosomes took og 4 to 9 seconds and about 100 MiB per genome, and RFMix 6 to 8 minutes and 1.2 to 1.3 GB. On a whole genome, the painting takes about a minute and peaks at about 660 MiB ([On a whole genome](#on-a-whole-genome)).
 
-The table comes from the seeds that the painter's evidence weight (0.2) was chosen on. On five new genomes per scenario, made with other seeds, og scored 0.9718 in S0, 0.9453 in S1, 0.8660 in S2, 0.7137 in S3 and 0.8126 in S4. In S0, RFMix painted all five new genomes without an error (1.0000). On one unadmixed Native American genome, og painted one of the two copies East Asian on 13% of the bases of the three benchmark chromosomes (accuracy 0.8723). On all 22 chromosomes, the same genome scored 0.9756, and the five new unadmixed genomes together scored 0.9939. Between the two seed sets, og's score changed by 0.026 in S0, 0.016 in S1, 0.010 in S2, 0.009 in S3 and 0.031 in S4. RFMix was run on the new seeds in S0 only. The [ancestry engine benchmark](https://github.com/GeiserX/OwnGenome/blob/main/docs/research/ancestry-engine-benchmark.md) has the simulation, the scoring, the breakpoint counts and the fraction errors.
+The painter as first shipped was tuned on five genomes per scenario. On five new ones it scored 0.9718 in S0: it painted one copy of a Native American genome East Asian on 13% of its bases. A group with six times more references matched by chance more often. And a flat stretch of the genetic map around chromosome 9's centromere let one call decide 26 Mb. Balanced evidence and the map floor ([The painting](#the-painting)) fixed both. On the tuning seeds that genome went from 0.8723 to 0.9864, and S0 from 0.9849 to 0.9978. The [ancestry engine benchmark](https://github.com/GeiserX/OwnGenome/blob/main/docs/research/ancestry-engine-benchmark.md) has the protocol, both seed sets, the floors, the breakpoint counts and the fraction errors.
 
 ## Interpreting Results
 
@@ -182,16 +184,16 @@ The table comes from the seeds that the painter's evidence weight (0.2) was chos
 - Continental-level similarity is well supported. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
 - Splits within Iberia are weak for every method; the panel has IBS (Spanish) and Basque only.
 - Greek and Southern Italian ancestry overlap, and the panel has no Greek population at all: a Greek genome is described with Italy, the Levant and the Caucasus.
-- Groups the panel samples poorly (Native American, North African) are estimated less well. The painting has 70 Native American reference haplotypes and can paint part of a Native American genome as East Asian. One simulated unadmixed Native American genome scored 0.9756 over the 22 autosomes (2.4% of its bases painted wrong). Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
+- Groups the panel samples poorly (Native American, North African) are estimated less well. The painting has 70 Native American reference haplotypes, fewer than any other group. Each group is measured on equal reference counts. But a Native American population with no reference of its own is still painted from more distant ones. In the benchmark, the four unadmixed Native American genomes scored 0.986 to 0.992 on three chromosomes, where RFMix scored 1.000. Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
 - A population the panel lacks, Ashkenazi Jewish for one, gets no group of its own: its genomes are described with the nearest groups.
 - The panel is small for regional answers. The smallest regional group, Southern Africa, has 12 reference people, and a regional fraction rests on that group's frequencies.
 - The painting uses the continental groups only. It cannot say which part of Europe a segment is most similar to.
 - A phase switch error in Beagle's phasing swaps your two copies from that point on. It changes which bar a segment is drawn on, not how many copies of each group a site has, so the painted shares hardly move. The fractions do not use the phase at all.
-- In recent three-way admixture the painting is less accurate than RFMix's (S2 in the benchmark above).
+- In the benchmark, the painting calls two to three times more false breakpoints than RFMix. A short stretch of a second group is weak evidence on its own.
 
 ## Notes
 
-- The e2e case (`tests/e2e/ancestry-fine-grained-1.sh`) checks HG002 from its gVCF, HG002's GIAB genotypes on chr22:20-35 Mb, and a planted person whose first half comes from a Yoruba and second half from a Han Chinese person (both left out of the panel): the planted person must come out near half and half with a painting that switches at the junction. A red control in the same case moves every reference person's label to the next group and checks that the HG002 checks then fail. Three genomes simulated with `og ancestry-fine simulate` from the people left out of the panel are painted and scored against their known truth on chr22:20-35 Mb: Africa and East Asia mixed, West Eurasia and East Asia mixed, and one West Eurasian. Each floor is that genome's own measured score with a margin, so the floors catch a change in og's results on these three genomes and do not bound its accuracy on others. They have three red controls: the first genome against the panel with rotated labels, and the second genome's painting moved 1.5 Mb or over-segmented. The case also checks that Oceania is left out and named, and that og writes its fitted painting parameters for chr22. A two-sample gVCF must stop the step and the Nextflow module with the reason and no fractions.
+- The e2e case (`tests/e2e/ancestry-fine-grained-1.sh`) checks HG002 from its gVCF, HG002's GIAB genotypes on chr22:20-35 Mb, and a planted person whose first half comes from a Yoruba and second half from a Han Chinese person (both left out of the panel): the planted person must come out near half and half with a painting that switches at the junction. A red control in the same case moves every reference person's label to the next group and checks that the HG002 checks then fail. The case builds four genomes with `og ancestry-fine simulate` from the people left out of the panel, and scores their painting of chr22:20-35 Mb against the known truth. They are Africa and East Asia mixed, West Eurasia and East Asia mixed, one West Eurasian, and one Native American. The Native American genome comes from a Surui person, and the panel holds no Karitiana or Surui reference. It is also scored on chr9:36-68 Mb, where the map is flat across the centromere. There the painter before balanced evidence painted it East Asian: it got 0.16 of the block right, and the current painter gets all of it. Each floor is that genome's own measured score with a margin. So the floors catch a change in og's results on these four genomes, and they do not bound its accuracy on others. Three red controls must fail them: the first genome against the panel with rotated labels, and the second genome's painting moved 1.5 Mb or over-segmented. The earlier painter, run by hand on the Native American genome, fails its chr9 floor. The case also checks that Oceania is left out and named, and that og writes its fitted painting parameters for chr22. A two-sample gVCF must stop the step and the Nextflow module with the reason and no fractions.
 
 ## Links
 
