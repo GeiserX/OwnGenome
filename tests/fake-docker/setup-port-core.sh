@@ -25,8 +25,8 @@ mkdir -p "$G"
 
 # --- who runs a flag --------------------------------------------------------------
 "$OG" setup ported --kir-data > /dev/null || fail "og setup ported: --kir-data is ported"
-rc=0; "$OG" setup ported --archaic > /dev/null || rc=$?
-[ "$rc" -eq 1 ] || fail "og setup ported --archaic exited ${rc}, expected 1 (bash runs it)"
+rc=0; "$OG" setup ported --og > /dev/null || rc=$?
+[ "$rc" -eq 1 ] || fail "og setup ported --og exited ${rc}, expected 1 (bash runs it)"
 rc=0; "$OG" setup ported --nope 2> /dev/null || rc=$?
 [ "$rc" -eq 2 ] || fail "og setup ported --nope exited ${rc}, expected 2 (no such flag)"
 
@@ -56,15 +56,15 @@ cat > "${hb}/scripts/setup.sh" <<'STUB'
 printf 'OG_SETUP=%s\nOG=%s\nargs=%s\n' "${OG_SETUP:-}" "${OG:-}" "$*"
 STUB
 chmod +x "${hb}/scripts/setup.sh"
-said=$(env -u OG PGP_ROOT="$hb" "${REPO_ROOT}/bin/og" setup install --archaic "$G") \
-  || fail "og setup install --archaic did not run the stand-in setup.sh"
+said=$(env -u OG PGP_ROOT="$hb" "${REPO_ROOT}/bin/og" setup install --og "$G") \
+  || fail "og setup install --og did not run the stand-in setup.sh"
 handed_og=$(printf '%s\n' "$said" | sed -n 's/^OG=//p')
 printf '%s\n' "$said" | grep -qx 'OG_SETUP=bash' || fail "the hand-back to setup.sh had no OG_SETUP=bash: ${said}"
-printf '%s\n' "$said" | grep -qxF "args=--archaic ${G}" || fail "the hand-back changed the arguments: ${said}"
+printf '%s\n' "$said" | grep -qxF "args=--og ${G}" || fail "the hand-back changed the arguments: ${said}"
 if ! { [ -n "$handed_og" ] && [ -x "$handed_og" ] && "$handed_og" setup ported --kir-data > /dev/null; }; then
   fail "the hand-back to setup.sh did not name the og that ran it in OG: ${said}"
 fi
-said=$(OG=/elsewhere/og PGP_ROOT="$hb" "${REPO_ROOT}/bin/og" setup install --archaic "$G")
+said=$(OG=/elsewhere/og PGP_ROOT="$hb" "${REPO_ROOT}/bin/og" setup install --og "$G")
 printf '%s\n' "$said" | grep -qx 'OG=/elsewhere/og' || fail "the hand-back replaced an OG that was set: ${said}"
 echo "[OK] a flag og hands back runs setup.sh with OG_SETUP=bash and OG naming that og"
 

@@ -22,7 +22,7 @@
 //! [`lock::Lock`]: a unique new folder, removed when the installer returns
 //! and when SIGINT, SIGTERM or SIGHUP ends og, as the trap did.
 
-use super::{Run, nonempty, sha256};
+use super::{Ported, Run, keep, nonempty, sha256};
 use crate::child;
 use crate::engine::{self, Place, RunIn};
 use crate::images::{self, Engine};
@@ -32,16 +32,18 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The keys this module runs.
-pub const PORTED: &[&str] = &[
-    "masked-reference",
-    "megane-kmers",
-    "locityper-data",
-    "bwa-index",
-    "cyrius",
-    "parascopy-data",
-    "yleaf-data",
-    "pypgx-data",
+/// The flags this module runs. The six that build what they install from
+/// the reference or install a tool are tied to the files they write in
+/// tests/tools.rs; Parascopy and Yleaf unpack what they download.
+pub const PORTED: &[Ported] = &[
+    Ported::made("masked-reference", "tests/tools.rs"),
+    Ported::made("megane-kmers", "tests/tools.rs"),
+    Ported::made("locityper-data", "tests/tools.rs"),
+    Ported::made("bwa-index", "tests/tools.rs"),
+    Ported::made("cyrius", "tests/tools.rs"),
+    Ported::downloaded("parascopy-data"),
+    Ported::downloaded("yleaf-data"),
+    Ported::made("pypgx-data", "tests/tools.rs"),
 ];
 
 /// Parascopy's two archives of Zenodo record PARASCOPY_DATA_RECORD (the
@@ -178,76 +180,24 @@ fn cat(f: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// `rm -rf PATH` (`rm -f` for a file): true when nothing is left.
-fn rm_rf(path: &Path) -> bool {
-    match std::fs::symlink_metadata(path) {
-        Err(_) => true,
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path).is_ok(),
-        Ok(_) => std::fs::remove_file(path).is_ok(),
-    }
+// The shell tools of keep.rs, the one copy every install module uses, with
+// this module's paths.
+
+/// `rm -rf -- PATH` ([`keep::rm_rf`]): true when nothing is left; rm's
+/// message on ERR when something stays.
+fn rm_rf(path: &Path, err: &mut dyn Write) -> bool {
+    keep::rm_rf(&[&show(path)], err)
 }
 
-/// `rm -rf PATH` with rm's message on ERR when something stays.
-fn rm_rf_said(path: &Path, err: &mut dyn Write) -> bool {
-    let left = match std::fs::symlink_metadata(path) {
-        Err(_) => return true,
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path),
-        Ok(_) => std::fs::remove_file(path),
-    };
-    match left {
-        Ok(()) => true,
-        Err(e) => {
-            let _ = writeln!(err, "rm: cannot remove '{}': {}", show(path), os(&e));
-            false
-        }
-    }
-}
-
-/// `mkdir -p DIR`, with mkdir's message on ERR when it fails.
+/// `mkdir -p -- DIR` ([`keep::mkdir_p`]).
 fn mkdir(dir: &Path, err: &mut dyn Write) -> bool {
-    match std::fs::create_dir_all(dir) {
-        Ok(()) => true,
-        Err(e) => {
-            let _ = writeln!(
-                err,
-                "mkdir: cannot create directory '{}': {}",
-                show(dir),
-                os(&e)
-            );
-            false
-        }
-    }
+    keep::mkdir_p(&show(dir), err)
 }
 
-/// `mv -f FROM TO`: a rename when TO is no folder and the rename works;
-/// anything else (another filesystem, a TO that is a folder to move into,
-/// a FROM that is not there) goes to the host's `mv`, which does what
-/// setup.sh's mv did and says what it said (coreutils' `cannot stat`, BSD's
-/// `rename ... to ...`), on ERR.
+/// `mv -- FROM TO` ([`keep::mv`]): what setup.sh's mv did, and its message
+/// on ERR when it fails.
 fn mv(from: &Path, to: &Path, err: &mut dyn Write) -> bool {
-    let into = std::fs::metadata(to).is_ok_and(|m| m.is_dir());
-    if !into && std::fs::rename(from, to).is_ok() {
-        return true;
-    }
-    let _ = std::io::stdout().flush();
-    match child::output(
-        Command::new("mv")
-            .arg("-f")
-            .arg("--")
-            .arg(from)
-            .arg(to)
-            .stdin(Stdio::null())
-            .stderr(Stdio::piped()),
-    ) {
-        Ok(o) => {
-            let _ = err.write_all(&o.stderr);
-            o.status.success()
-        }
-        Err(e) => {
-            let _ = writeln!(err, "mv: {}", os(&e));
-            false
-        }
-    }
+    keep::mv(&show(from), &show(to), err)
 }
 
 /// `cp FROM TO`: the file's bytes, and its mode less the umask (077), as
@@ -446,11 +396,6 @@ fn source_part(
     }
 }
 
-/// `fetch URL DEST KIND VALUE > /dev/null 2>&1`.
-fn fetch_quiet(r: &Run, url: &str, dest: &Path, kind: &str, want: &str) -> bool {
-    r.fetch(url, dest, kind, want, &mut std::io::sink())
-}
-
 /// The lock of an installer, or `None` after `ERROR: ...` on ERR.
 fn hold(path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::Lock> {
     match lock::acquire(path, out) {
@@ -504,137 +449,6 @@ fn stage(dir: &Path, prefix: &str, err: &mut dyn Write) -> Option<(lock::Lock, P
     None
 }
 
-/// adopt OLD NEW [URL KIND VALUE] of common.sh: a raw download an older
-/// setup left at OLD moves to NEW in the downloads folder (with its .part);
-/// when NEW is there already, one of the two goes only once the check
-/// (the fetch that follows, run on the file that is there) says which.
-pub fn adopt(
-    r: &Run,
-    old: &Path,
-    new: &Path,
-    check: Option<(&str, &str, &str)>,
-    out: &mut dyn Write,
-) {
-    let exists = |p: &Path| std::fs::symlink_metadata(p).is_ok();
-    let is_file = |p: &Path| std::fs::metadata(p).is_ok_and(|m| m.is_file());
-    let with = |p: &Path, x: &str| p.with_file_name(format!("{}{x}", basename(&show(p))));
-    let (o, n) = (show(old), show(new));
-    if exists(old) && exists(new) {
-        // Only files are checked: fetch downloads into a NEW that is no file.
-        let check = check.filter(|_| is_file(old) && is_file(new));
-        if let Some((url, kind, want)) = check {
-            if fetch_quiet(r, url, new, kind, want) {
-                rm_rf(old);
-                rm_rf(&with(old, ".part"));
-                let _ = writeln!(
-                    out,
-                    "  Deleted {o}, left by an older setup: {n} is the same download, checked."
-                );
-                return;
-            }
-            let aside = with(new, ".adopt");
-            if std::fs::rename(new, &aside).is_ok() {
-                if std::fs::rename(old, new).is_ok() {
-                    if fetch_quiet(r, url, new, kind, want) {
-                        rm_rf(&aside);
-                        let _ = writeln!(
-                            out,
-                            "  {n} failed its check; replaced it with {o}, left by an older setup, which passes."
-                        );
-                        return;
-                    }
-                    if std::fs::rename(new, old).is_ok() {
-                        let _ = std::fs::rename(&aside, new);
-                    }
-                } else {
-                    let _ = std::fs::rename(&aside, new);
-                }
-            }
-        }
-        let _ = writeln!(
-            out,
-            "  [WARN] {o}, left by an older setup, and {n} are both here; neither is deleted, as no check says which is the download."
-        );
-        return;
-    }
-    for x in ["", ".part"] {
-        let ox = with(old, x);
-        let nx = with(new, x);
-        if !exists(&ox) {
-            continue;
-        }
-        if x == ".part" && exists(new) {
-            let passes = check.is_some_and(|(url, kind, want)| {
-                is_file(new) && fetch_quiet(r, url, new, kind, want)
-            });
-            if passes {
-                rm_rf(&ox);
-                let _ = writeln!(
-                    out,
-                    "  Deleted {o}.part, a partial download left by an older setup: {n} is the whole download, checked."
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {o}.part, a partial download left by an older setup, stays: {n} is already there and fetch checks it. Once setup has finished, {o}.part is safe to delete."
-                );
-            }
-        } else if exists(&nx) {
-            let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
-            let readable = |p: &Path| std::fs::File::open(p).is_ok();
-            let aside = with(new, ".part.adopt");
-            let moved = x == ".part"
-                && is_file(&ox)
-                && is_file(&nx)
-                && readable(&ox)
-                && readable(&nx)
-                && size(&ox) > size(&nx)
-                && std::fs::rename(&nx, &aside).is_ok()
-                && (std::fs::rename(&ox, &nx).is_ok() || {
-                    let _ = std::fs::rename(&aside, &nx);
-                    false
-                })
-                && std::fs::rename(&aside, &ox).is_ok();
-            if moved {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {o}.part, left by an older setup, was the larger partial download: it resumes at {n}.part, and the smaller one is kept at {o}.part."
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {o}{x}, left by an older setup, and {n}{x} are both here; neither is deleted, and {n}{x} is the one fetch uses."
-                );
-            }
-        } else if std::fs::create_dir_all(dirname(&n)).is_ok() && mv(&ox, &nx, &mut std::io::sink())
-        {
-            let _ = writeln!(out, "  Moved {o}{x}, left by an older setup, to {n}{x}.");
-        }
-    }
-}
-
-/// done_with FILE of common.sh: a raw download, installed. It stays in the
-/// downloads folder, unless SETUP_KEEP_DOWNLOADS=false, which deletes it
-/// with its .part and the checksum saved beside it.
-pub fn done_with(r: &Run, f: &Path, out: &mut dyn Write) {
-    if r.vars.nonempty("SETUP_KEEP_DOWNLOADS").unwrap_or("true") != "false" {
-        return;
-    }
-    if std::fs::symlink_metadata(f).is_err() {
-        return;
-    }
-    let part = f.with_file_name(format!("{}.part", basename(&show(f))));
-    let sum = f.with_file_name(format!("{}.checksum", basename(&show(f))));
-    let gone = rm_rf(f) & rm_rf(&part) & rm_rf(&sum);
-    if gone {
-        let _ = writeln!(
-            out,
-            "  Deleted the raw download {} (SETUP_KEEP_DOWNLOADS=false).",
-            show(f)
-        );
-    }
-}
-
 /// need_og WHAT: og's Linux build in bin/.og, made when it is missing or
 /// stale (`rust/og.sh check --required || rust/og.sh install`); when that
 /// fails, the warning that og WHAT.
@@ -680,7 +494,7 @@ pub fn cyrius(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         out,
         "Installing Cyrius {v} from {lock} (hash-locked) into {dest}"
     );
-    if !rm_rf_said(&p(&part), err) || !mkdir(&p(&part), err) {
+    if !rm_rf(&p(&part), err) || !mkdir(&p(&part), err) {
         return 1;
     }
     // net: pip installs the locked wheels from PyPI, each checked by its
@@ -708,7 +522,7 @@ pub fn cyrius(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     .collect();
     let tools = format!("{}/tools", r.genome);
     if run_in(r, true, &[&tools], &rest, out, err) != 0 {
-        rm_rf(&p(&part));
+        rm_rf(&p(&part), err);
         let _ = writeln!(
             out,
             "[WARN] Could not install Cyrius. Step 21 needs it; run: {} --cyrius {}",
@@ -717,7 +531,7 @@ pub fn cyrius(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     if !write_line(&p(&format!("{part}/INSTALLED")), &stamp, err)
-        || !rm_rf_said(&p(&dest), err)
+        || !rm_rf(&p(&dest), err)
         || !mv(&p(&part), &p(&dest), err)
     {
         return 1;
@@ -755,10 +569,20 @@ pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         };
         let old = p(&format!("{part}/{}", basename(&raw)));
-        adopt(r, &old, &p(&raw), Some((&url, "md5", md5)), out);
+        keep::adopt(
+            r,
+            &show(&old),
+            &raw,
+            Some(&keep::Check {
+                url: &url,
+                sum: Some(("md5", md5)),
+            }),
+            out,
+            err,
+        );
     }
-    rm_rf(&p(&part));
-    let _ = std::fs::create_dir_all(&part);
+    rm_rf(&p(&part), err);
+    let _ = mkdir(&p(&part), err);
     for (name, md5) in PARASCOPY_FILES {
         let Some((url, raw)) = urls(err, name) else {
             return 1;
@@ -766,7 +590,7 @@ pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         if !r.fetch(&url, &p(&raw), "md5", md5, err)
             || !host("tar", &["-xzf", &raw, "-C", &part], out)
         {
-            rm_rf(&p(&part));
+            rm_rf(&p(&part), err);
             let _ = writeln!(
                 out,
                 "[WARN] Could not install Parascopy's data. Step 35 needs it; run: {} --parascopy-data {}",
@@ -774,10 +598,10 @@ pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             );
             return 1;
         }
-        done_with(r, &p(&raw), out);
+        keep::done_with(r, &[&raw], out, err);
     }
     // Not kept: the older install, replaced.
-    rm_rf(&p(&dest));
+    rm_rf(&p(&dest), err);
     let _ = mv(&p(&part), &p(&dest), err);
     let _ = writeln!(
         out,
@@ -816,19 +640,23 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         };
         let sha = r.version("YLEAF_DATA_SHA256");
-        adopt(
+        keep::adopt(
             r,
-            &p(&format!("{dest}.tar.gz")),
-            &p(&tgz),
-            Some((&url, "sha256", &sha)),
+            &format!("{dest}.tar.gz"),
+            &tgz,
+            Some(&keep::Check {
+                url: &url,
+                sum: Some(("sha256", &sha)),
+            }),
             out,
+            err,
         );
         if !r.fetch(&url, &p(&tgz), "sha256", &sha, err) {
             let _ = writeln!(out, "[WARN] Could not download Yleaf {v}.");
             return 1;
         }
-        rm_rf(&p(&part));
-        let _ = std::fs::create_dir_all(&part);
+        rm_rf(&p(&part), err);
+        let _ = mkdir(&p(&part), err);
         let top = format!("Yleaf-{v}/yleaf/data");
         // tar's exit status is not read: the two files below are.
         host(
@@ -850,12 +678,12 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 out,
                 "[WARN] The Yleaf {v} archive has no yleaf/data/hg38/new_positions.txt or hg_prediction_tables/tree.json."
             );
-            rm_rf(&p(&part));
+            rm_rf(&p(&part), err);
             return 1;
         }
-        done_with(r, &p(&tgz), out);
+        keep::done_with(r, &[&tgz], out, err);
         // Not kept: the older install, replaced.
-        rm_rf(&p(&dest));
+        rm_rf(&p(&dest), err);
         let _ = mv(&p(&part), &p(&dest), err);
         let _ = writeln!(
             out,
@@ -912,7 +740,7 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             show(&mask)
         );
         // Not kept: an installed mask that fails its sha256.
-        rm_rf(&mask);
+        rm_rf(&mask, err);
         if r.fetch(mask_url, &mask, "sha256", &mask_sha, err) {
             let _ = writeln!(
                 out,
@@ -926,8 +754,8 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         return 0;
     }
-    rm_rf(&p(&ytp));
-    let _ = std::fs::create_dir_all(&ytp);
+    rm_rf(&p(&ytp), err);
+    let _ = mkdir(&p(&ytp), err);
     // A mask that matches its pin is kept: a new tree pin does not download
     // it again. The two position tables are fetched again with the tree.
     if mask_ok {
@@ -970,23 +798,23 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             out,
             "[WARN] Could not download the current Y tree ({label}); step 37 will place the sample on Yleaf's tree only. Run this again to retry."
         );
-        rm_rf(&p(&ytp));
+        rm_rf(&p(&ytp), err);
         if mask_ok {
             if let Ok(rd) = std::fs::read_dir(&yt) {
                 for e in rd.filter_map(Result::ok) {
                     if e.file_name() != "callable_mask_chrY.fasta.gz" {
-                        rm_rf(&e.path());
+                        rm_rf(&e.path(), err);
                     }
                 }
             }
         } else {
-            rm_rf(&p(&yt));
+            rm_rf(&p(&yt), err);
         }
         return 0;
     }
     let _ = write_line(&p(&format!("{ytp}/version.txt")), &want, err);
     // Not kept: the installed tree of an older pin, replaced.
-    rm_rf(&p(&yt));
+    rm_rf(&p(&yt), err);
     let _ = mv(&p(&ytp), &p(&yt), err);
     let _ = writeln!(
         out,
@@ -1093,7 +921,7 @@ pub fn masked_reference(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
         }
         // Only the partial output goes now: a masked reference already
         // there stays until its replacement has passed the sha256 check.
-        rm_rf(&p(&part));
+        rm_rf(&p(&part), err);
         let _ = writeln!(
             out,
             "Masking the false duplications of {} (under a minute for GRCh38)...",
@@ -1103,7 +931,7 @@ pub fn masked_reference(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
             Ok(l) => l,
             Err(m) => {
                 let _ = writeln!(err, "{m}");
-                rm_rf(&p(&part));
+                rm_rf(&p(&part), err);
                 let _ = writeln!(out, "[WARN] Could not write the masked reference.");
                 return 1;
             }
@@ -1111,7 +939,7 @@ pub fn masked_reference(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
         let _ = writeln!(out, "  {log}");
         let got = sha256(&p(&part));
         if got != want {
-            rm_rf(&p(&part));
+            rm_rf(&p(&part), err);
             let _ = writeln!(
                 out,
                 "[WARN] The masked reference has sha256 {got}, not {want}: {} is not the file it is pinned for (NCBI's no-ALT analysis set). Removed it.",
@@ -1122,8 +950,8 @@ pub fn masked_reference(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
         if !mv(&p(&part), &p(&dest), err) {
             return 1;
         }
-        rm_rf(&p(&fai));
-        rm_rf(&p(&dict));
+        rm_rf(&p(&fai), err);
+        rm_rf(&p(&dict), err);
         // The index and the dictionary go next to the FASTA, so its folder
         // is writable here.
         let img = r.version("SAMTOOLS_IMAGE");
@@ -1145,8 +973,8 @@ pub fn masked_reference(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
                 err,
             ) == 0;
         if !indexed {
-            rm_rf(&p(&fai));
-            rm_rf(&p(&dict));
+            rm_rf(&p(&fai), err);
+            rm_rf(&p(&dict), err);
             let _ = writeln!(
                 out,
                 "[WARN] Could not index the masked reference. Kept the FASTA (its sha256 matches) and removed its partial index; run setup again."
@@ -1268,14 +1096,14 @@ pub fn megane_kmers(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     );
     // og writes each file under a hidden temporary name and renames it at
     // the end; a build killed on the way leaves that file behind.
-    rm_rf(&p(&mk));
-    rm_rf(&p(&mi));
+    rm_rf(&p(&mk), err);
+    rm_rf(&p(&mi), err);
     for prefix in [
         format!(".{}.tmp-", basename(&mk)),
         format!(".{}.mi.tmp-", basename(&stem)),
     ] {
         for f in starting_with(&p(&dir), &prefix) {
-            rm_rf(&f);
+            rm_rf(&f, err);
         }
     }
     let bin = format!("{}:/pgp-bin:ro", show(&r.root.join("bin")));
@@ -1303,8 +1131,8 @@ pub fn megane_kmers(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     .collect();
     let (rc, log) = run_in_capture(r, &[&dir], &rest, out, err);
     if rc != 0 || !nonempty(&p(&mk)) || !nonempty(&p(&mi)) {
-        rm_rf(&p(&mk));
-        rm_rf(&p(&mi));
+        rm_rf(&p(&mk), err);
+        rm_rf(&p(&mi), err);
         let _ = writeln!(
             out,
             "[WARN] Could not build MEGAnE's k-mer set (step 50); og's error is above."
@@ -1528,7 +1356,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
     let n = kept.len();
     if n == 0 {
-        rm_rf(&p(&new));
+        rm_rf(&p(&new), err);
         let _ = writeln!(out, "[WARN] {loci} lists no locus");
         return 1;
     }
@@ -1548,14 +1376,14 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         && nonempty(&at("counts.jf"))
         && nonempty(&at("loci.bed"))
     {
-        rm_rf(&p(&new));
+        rm_rf(&p(&new), err);
         let _ = writeln!(
             out,
             "[OK] Locityper's database (step 53, {n} loci) already built: {dir}"
         );
         return 0;
     }
-    if !rm_rf_said(&at("DONE"), err) {
+    if !rm_rf(&at("DONE"), err) {
         return 1;
     }
     let threads = r.vars.nonempty("THREADS").unwrap_or("8").to_owned();
@@ -1566,8 +1394,8 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             "  k-mer counts of {} (jellyfish, several GB of RAM for GRCh38)...",
             basename(&reference)
         );
-        rm_rf(&at("counts.jf"));
-        rm_rf(&at("counts.stamp"));
+        rm_rf(&at("counts.jf"), err);
+        rm_rf(&at("counts.stamp"), err);
         // The hash holds one entry per distinct k-mer, at most one per base,
         // so it is sized to the reference's length, never below 10M.
         let hsize = jellyfish_size(&fai_text);
@@ -1598,7 +1426,7 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             err,
         ) == 0;
         if !counted {
-            rm_rf(&at("counts.jf.part"));
+            rm_rf(&at("counts.jf.part"), err);
             let _ = writeln!(
                 out,
                 "[WARN] jellyfish could not count the reference's k-mers"
@@ -1665,8 +1493,8 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         ]);
         rest.extend(regions.split_whitespace().map(str::to_owned));
         if run_in(r, true, &[&dir], &rest, out, err) != 0 {
-            rm_rf(&at("panel.vcf.gz.part"));
-            rm_rf(&at("panel.vcf.gz.part.tbi"));
+            rm_rf(&at("panel.vcf.gz.part"), err);
+            rm_rf(&at("panel.vcf.gz.part.tbi"), err);
             let _ = writeln!(
                 out,
                 "[WARN] Could not read the panel over https; run: {} --locityper-data {}",
@@ -1675,12 +1503,13 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         }
         if r.vars.nonempty("SETUP_KEEP_DOWNLOADS").unwrap_or("true") != "false" {
-            let sink = &mut std::io::sink();
-            let kept = std::fs::create_dir_all(dirname(&saved)).is_ok()
-                && cp(&at("panel.vcf.gz"), &p(&format!("{saved}.part")), sink)
-                && cp(&at("panel.vcf.gz.tbi"), &p(&saved_tbi), sink)
-                && write_line(&p(&saved_sha), &sha256(&p(&format!("{saved}.part"))), sink)
-                && mv(&p(&format!("{saved}.part")), &p(&saved), sink);
+            // The errors go to the terminal, as the shell's do; only the
+            // warning below says what they mean.
+            let kept = mkdir(&p(&dirname(&saved)), err)
+                && cp(&at("panel.vcf.gz"), &p(&format!("{saved}.part")), err)
+                && cp(&at("panel.vcf.gz.tbi"), &p(&saved_tbi), err)
+                && write_line(&p(&saved_sha), &sha256(&p(&format!("{saved}.part"))), err)
+                && mv(&p(&format!("{saved}.part")), &p(&saved), err);
             if !kept {
                 let _ = writeln!(
                     out,
@@ -1694,8 +1523,8 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         out,
         "  locityper target and augment on {n} loci (the pairwise alignments take the longest)..."
     );
-    rm_rf(&at("db"));
-    rm_rf(&at("db.part"));
+    rm_rf(&at("db"), err);
+    rm_rf(&at("db.part"), err);
     let built = run_in(
         r,
         false,
@@ -1826,7 +1655,7 @@ pub fn bwa_index(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     // Publish .sa last so a partial move cannot look complete to GRIDSS.
-    if !rm_rf_said(&p(&format!("{reference}.sa")), err) {
+    if !rm_rf(&p(&format!("{reference}.sa")), err) {
         return 1;
     }
     for ext in BWA_PUBLISH_ORDER {
