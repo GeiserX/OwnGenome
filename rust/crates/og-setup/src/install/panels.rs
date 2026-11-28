@@ -232,10 +232,26 @@ fn mv(src: &Path, dest: &Path, err: &mut dyn Write) -> Step {
 
 /// `cp SRC DEST`.
 fn cp(src: &Path, dest: &Path, err: &mut dyn Write) -> Step {
-    fs::copy(src, dest).map(|_| ()).map_err(|e| {
+    cp_file(src, dest).map_err(|e| {
         let _ = writeln!(err, "cp: cannot copy '{}': {e}", show(src));
         1
     })
+}
+
+/// The bytes of `cp SRC DEST` (no -p): a new DEST gets SRC's mode less the
+/// umask, an existing one keeps its own mode. `fs::copy` would give DEST
+/// SRC's mode as it is.
+pub fn cp_file(src: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mut from = fs::File::open(src)?;
+    let mode = from.metadata()?.permissions().mode() & 0o7777;
+    let mut to = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(mode)
+        .open(dest)?;
+    std::io::copy(&mut from, &mut to).map(|_| ())
 }
 
 /// `[ -s F ] && [ "$(_digest sha256 F)" = WANT ]`.
@@ -507,18 +523,16 @@ pub fn adopt(r: &Run, old: &Path, new: &Path, check: Option<&Check>, out: &mut d
 fn need_og(r: &Run, what: &str, out: &mut dyn Write) -> bool {
     let _ = out.flush();
     let og_sh = r.root.join("rust/og.sh");
-    let checked = Command::new(&og_sh)
-        .args(["check", "--required"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if checked
-        || Command::new(&og_sh)
-            .arg("install")
+    let checked = crate::child::status(
+        Command::new(&og_sh)
+            .args(["check", "--required"])
             .stdin(Stdio::null())
-            .status()
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success());
+    if checked
+        || crate::child::status(Command::new(&og_sh).arg("install").stdin(Stdio::null()))
             .is_ok_and(|s| s.success())
     {
         return true;
@@ -586,7 +600,7 @@ fn spawn(
             c.stdout(Stdio::piped());
         }
     }
-    let Ok(mut child) = c.spawn() else {
+    let Ok((mut child, ticket)) = crate::child::spawn(&mut c) else {
         return Ok((false, Vec::new()));
     };
     let mut got = Vec::new();
@@ -594,6 +608,7 @@ fn spawn(
         let _ = so.read_to_end(&mut got);
     }
     let ok = child.wait().is_ok_and(|s| s.success());
+    ticket.done();
     Ok((ok, got))
 }
 
@@ -1182,14 +1197,14 @@ fn gzip_to(f: &Path, bytes: &[u8], err: &mut dyn Write) -> Step {
         .map_err(|e| fail(format!("ERROR: cannot write {}: {e}", show(f)), err))?;
     let mut c = Command::new("gzip");
     c.arg("-c").stdin(Stdio::piped()).stdout(file);
-    let mut child = c
-        .spawn()
+    let (mut child, ticket) = crate::child::spawn(&mut c)
         .map_err(|e| fail(format!("ERROR: cannot run gzip: {e}"), err))?;
     let fed = child
         .stdin
         .take()
         .is_some_and(|mut i| i.write_all(bytes).is_ok());
     let ok = child.wait().is_ok_and(|s| s.success());
+    ticket.done();
     if fed && ok { Ok(()) } else { Err(1) }
 }
 
@@ -1291,13 +1306,15 @@ pub fn ancestry_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         .map(|n| show(&tmp.join(n.strip_suffix(".pgen").unwrap_or(&n))));
     let meminfo = fs::read_to_string("/proc/meminfo").ok();
     let memsize = if meminfo.is_none() {
-        Command::new("sysctl")
-            .args(["-n", "hw.memsize"])
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        crate::child::output(
+            Command::new("sysctl")
+                .args(["-n", "hw.memsize"])
+                .stdin(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
     } else {
         None
     };
@@ -1408,22 +1425,23 @@ fn fine_pins(r: &Run, pins: &Path, err: &mut dyn Write) -> bool {
         for c in 1..=22 {
             let part = c.to_string();
             let u = source(r, "ancestry_fine_bcf", Some(&part), "url", err).map_err(|_| ())?;
-            let o = Command::new("curl")
-                .args([
-                    "-fsI",
-                    "--connect-timeout",
-                    "20",
-                    "--max-time",
-                    "60",
-                    "--retry",
-                    "3",
-                    "--retry-delay",
-                    "5",
-                    &u,
-                ])
-                .stdin(Stdio::null())
-                .stderr(Stdio::inherit())
-                .output();
+            let o = crate::child::output(
+                Command::new("curl")
+                    .args([
+                        "-fsI",
+                        "--connect-timeout",
+                        "20",
+                        "--max-time",
+                        "60",
+                        "--retry",
+                        "3",
+                        "--retry-delay",
+                        "5",
+                        &u,
+                    ])
+                    .stdin(Stdio::null())
+                    .stderr(Stdio::inherit()),
+            );
             // `curl | tr | awk` under pipefail: awk's line is written even
             // when curl then fails, and either failing stops the list.
             let (curl_ok, head) = o.map_or((false, String::new()), |o| {
@@ -2057,19 +2075,21 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         mv(&cnps_part, &dir.join("cnps.bed"), err)?;
     }
     echo_to(&dir.join("DONE"), &stamp, err)?;
-    let du = Command::new("du")
-        .args(["-sh"])
-        .arg(&dir)
-        .stderr(Stdio::null())
-        .output()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .split(['\t', '\n'])
-                .next()
-                .unwrap_or("")
-                .to_owned()
-        })
-        .unwrap_or_default();
+    let du = crate::child::output(
+        Command::new("du")
+            .args(["-sh"])
+            .arg(&dir)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .split(['\t', '\n'])
+            .next()
+            .unwrap_or("")
+            .to_owned()
+    })
+    .unwrap_or_default();
     let _ = writeln!(
         out,
         "[OK] MoChA's phasing panel (step 51, {}): {} ({du}, {} common CNVs)",
@@ -2146,7 +2166,7 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
         let f = raw.join(format!("aadr.{e}"));
         if !src.is_empty() {
             let first = glob(&p(&src), "", &format!(".{e}")).into_iter().next();
-            if first.is_none_or(|x| fs::copy(&x, &f).is_err()) {
+            if first.is_none_or(|x| cp_file(&x, &f).is_err()) {
                 return Err(warn(
                     out,
                     &format!("[WARN] ANCIENT_SOURCE_DIR={src} has no .{e} file."),
@@ -2864,8 +2884,8 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
 // --- --consumer-sites ----------------------------------------------------------------
 
 /// consumer_sites_pin_check TABLE WHAT: the site table against
-/// CONSUMER_SITES_TABLE_SHA256, said on OUT.
-fn consumer_pin_check(r: &Run, table: &Path, what: &str, out: &mut dyn Write) {
+/// CONSUMER_SITES_TABLE_SHA256, said on OUT; false when it differs.
+fn consumer_pin_check(r: &Run, table: &Path, what: &str, out: &mut dyn Write) -> bool {
     let got = gunzip_sha256(table);
     let pin = val(r, "CONSUMER_SITES_TABLE_SHA256");
     if got == pin {
@@ -2874,29 +2894,38 @@ fn consumer_pin_check(r: &Run, table: &Path, what: &str, out: &mut dyn Write) {
             "[OK] Site table of step 40 {what}: {}, the same as the pinned build",
             show(table)
         );
-    } else {
-        let _ = writeln!(
-            out,
-            "[WARN] Site table of step 40 {what}: {} differs from the pinned build (content sha256 {got}, pinned {pin}).",
-            show(table)
-        );
-        let _ = writeln!(
-            out,
-            "       It was built by another version of og consumer build-sites. Step 40 uses it; to rebuild it, remove it and run this command again."
-        );
+        return true;
     }
+    let _ = writeln!(
+        out,
+        "[WARN] Site table of step 40 {what}: {} differs from the pinned build (content sha256 {got}, pinned {pin}).",
+        show(table)
+    );
+    false
 }
 
 /// install_consumer_sites: the site table of step 40 from the 23andMe v5
-/// site list and dbSNP.
+/// site list, dbSNP and UCSC's hg19ToHg38 chain (each site's strand). A
+/// table already there is kept only when it is the pinned build; any other
+/// is built again in its place, and a built table that differs from the pin
+/// fails.
 pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     let build = val(r, "CONSUMER_DBSNP_BUILD");
     let dir = p(&format!("{}/reference/consumer", r.genome));
     let table = dir.join(format!("23andme_v5_sites_dbsnp{build}.tsv.gz"));
     let dropped = dir.join(format!("23andme_v5_dropped_dbsnp{build}.tsv"));
+    let chain = p(&format!(
+        "{}/reference/liftover/hg19ToHg38.over.chain.gz",
+        r.genome
+    ));
     if nonempty(&table) {
-        consumer_pin_check(r, &table, "already present", out);
-        return Ok(());
+        if consumer_pin_check(r, &table, "already present", out) {
+            return Ok(());
+        }
+        let _ = writeln!(
+            out,
+            "       It was built by another version of og consumer build-sites: building it again in its place."
+        );
     }
     let tpl = p(&source(r, "consumer_sites_template", None, "path", err)?);
     let url = source(r, "consumer_sites_template", None, "url", err)?;
@@ -2904,6 +2933,28 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         return Err(warn(
             out,
             "[WARN] Could not download the 23andMe v5 site list.",
+        ));
+    }
+    if !nonempty(&chain) {
+        let _ = writeln!(
+            out,
+            "  {} See docs/40-export-consumer.md.",
+            crate::components::UCSC_CHAIN_TERMS
+        );
+    }
+    if !r.fetch(
+        HG19_TO_HG38_CHAIN_URL,
+        &chain,
+        "sha256",
+        &val(r, "HG19_TO_HG38_CHAIN_SHA256"),
+        err,
+    ) {
+        return Err(warn(
+            out,
+            &format!(
+                "[WARN] Could not download UCSC's hg19ToHg38 chain; run: {} --consumer-sites {}",
+                r.script, r.genome
+            ),
         ));
     }
     let db = p(&source(r, "dbsnp", None, "path", err)?);
@@ -2948,13 +2999,15 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         show(&tpl),
         s("--dbsnp"),
         show(&db),
+        s("--chain"),
+        show(&chain),
         s("--out"),
         show(&table),
         s("--dropped"),
         show(&dropped),
         s("--source"),
         format!(
-            "23andme2vcf {} 23andme_v5_hg19_ref.txt.gz; dbSNP {build} GCF_000001405.40",
+            "23andme2vcf {} 23andme_v5_hg19_ref.txt.gz; dbSNP {build} GCF_000001405.40; UCSC hg19ToHg38.over.chain.gz",
             val(r, "CONSUMER_SITES_COMMIT")
         ),
     ];
@@ -2966,7 +3019,7 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         ));
     }
     done_with(r, &[&db], out);
-    consumer_pin_check(
+    if !consumer_pin_check(
         r,
         &table,
         &format!(
@@ -2974,6 +3027,11 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
             show(&dropped)
         ),
         out,
-    );
+    ) {
+        return Err(warn(
+            out,
+            "       The inputs match their pins, so this checkout's og consumer build-sites does not give the pinned table.",
+        ));
+    }
     Ok(())
 }

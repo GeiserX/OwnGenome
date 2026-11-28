@@ -843,11 +843,11 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_consumer_sites",
-        "c533a3394cb1f8a2af29f3f6a56135ca7cbfcc2ef40ae839f8e56fadf4240b1e",
+        "025be273a0047fd480c0dbaf3522d5273338b74c5d51ea98e73673fab5e9df5c",
     ),
     (
         "consumer_sites_pin_check",
-        "75d7d72fba15e1cee4e7d292a408a78521a5152ab8ba7c5b0b86c3b47c7e6af6",
+        "491a5358780a1a224598e32619cf4999b459edf20bdc0335c0ccd5462898bf46",
     ),
 ];
 
@@ -1030,6 +1030,58 @@ fn fine_maps_without_og_warn_as_need_og_does() {
 
 fn cat(f: &Path) -> String {
     fs::read_to_string(f).unwrap_or_default()
+}
+
+// --- cp ---------------------------------------------------------------------------
+
+/// og's `cp SRC DEST` gives DEST the mode the host's cp gives it under this
+/// process's umask: a new DEST has SRC's mode less the umask, an existing
+/// one keeps its own. The source is 0666 so that a copy of its mode as it
+/// is (`fs::copy`, which made ANCESTRY_FINE_REGIONS's regions.bed 0644
+/// where bash's was 0600) differs under any umask that clears a bit.
+#[test]
+fn cp_gives_the_mode_the_host_s_cp_gives() {
+    let d = scratch("cp");
+    let src = d.join("src.bed");
+    write(&src, b"chr22\t0\t10\n");
+    fs::set_permissions(&src, fs::Permissions::from_mode(0o666)).unwrap();
+    let umask = Command::new("sh").args(["-c", "umask"]).output().unwrap();
+    let umask = u32::from_str_radix(String::from_utf8_lossy(&umask.stdout).trim(), 8).unwrap();
+    assert_ne!(
+        umask & 0o666,
+        0,
+        "the test needs a umask that clears a bit of 0666"
+    );
+    let mode = |f: &Path| fs::metadata(f).unwrap().permissions().mode() & 0o7777;
+    for existing in [None, Some(0o600)] {
+        let (ours, theirs) = (d.join("ours.bed"), d.join("theirs.bed"));
+        for f in [&ours, &theirs] {
+            let _ = fs::remove_file(f);
+            if let Some(m) = existing {
+                write(f, b"old content that is longer than the new one\n");
+                fs::set_permissions(f, fs::Permissions::from_mode(m)).unwrap();
+            }
+        }
+        p::cp_file(&src, &ours).unwrap();
+        assert!(
+            Command::new("cp")
+                .arg(&src)
+                .arg(&theirs)
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert_eq!(mode(&ours), mode(&theirs), "existing {existing:?}");
+        assert_eq!(fs::read(&ours).unwrap(), fs::read(&theirs).unwrap());
+        // The check can fail: fs::copy gives the source's mode.
+        fs::copy(&src, &ours).unwrap();
+        assert_ne!(
+            mode(&ours),
+            mode(&theirs),
+            "existing {existing:?}: the control is not red"
+        );
+    }
+    let _ = fs::remove_dir_all(&d);
 }
 
 // --- done_with and adopt -------------------------------------------------------------
