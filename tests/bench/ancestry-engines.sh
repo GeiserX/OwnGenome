@@ -15,8 +15,8 @@
 #      VCFs without them, each group's frequencies counted again by og
 #      ancestry-fine freqs --exclude at the model's SNVs, and a paint_map
 #      without them.
-#   2. Simulates 5 genomes per scenario (og ancestry-fine simulate) from the
-#      held-out people only:
+#   2. Simulates 10 genomes per scenario (og ancestry-fine simulate) from
+#      the held-out people only, genome i with seed 100 * scenario + i:
 #        S0  unadmixed, one genome per group (AFR, WEA, CSA, EAS, AMR)
 #        S1  AFR 0.8, WEA 0.2, T 6
 #        S2  WEA 0.5, AMR 0.4, AFR 0.1, T 12
@@ -27,7 +27,8 @@
 #      the bench panel; og ancestry-fine paint and RFMix paint it; og
 #      ancestry-fine project and ADMIXTURE -P give the fractions. The
 #      commands are step 26b's (scripts/26b-ancestry-fine.sh), with the
-#      bench model and no bootstrap.
+#      bench model and no bootstrap. RFMix paints all the genomes of a
+#      scenario in one run per chromosome (rfmix_batch below).
 #   4. Scores each painting against the truth, over every base of the
 #      truth's span (a base no row covers counts as wrong):
 #        acc    bp accuracy of the copies of each group (phase-free: both
@@ -47,18 +48,25 @@
 #               fractions against the truth's bp shares
 #      and the wall time and peak memory of each engine.
 #
-# With the default settings and the benchmark panel, the gate checks og
-# against the committed five-genome results. Each scenario allows up to
-# 0.01 loss in accuracy and dosage r2, and S0 requires accuracy of at
-# least 0.98. The gate exits 1 when any row fails and 0 when all rows pass.
-# Other settings report scores for both engines without applying floors.
-# BENCH_SHIFT=1 can test the gate on the default settings and panel.
+# Two seed sets are gated, with the same floors: the tuning seeds (genomes
+# 1 to 10, the default), on which og's settings were chosen, and the judge
+# seeds (BENCH_FIRST=11, genomes 11 to 20), which no tuning step saw. Each
+# floor is og's score on the tuning seeds less three bootstrap standard
+# errors of a ten-genome pool, and at least 0.01 below it; S0 also needs
+# accuracy of 0.98 or more. A change to the painter is tuned on genomes 1
+# to 10 only, and judged once on 11 to 20
+# (docs/research/ancestry-engine-benchmark.md). The gate exits 1 when any
+# row fails and 0 when all rows pass. Other settings report scores for both
+# engines without applying floors. BENCH_SHIFT=1 can test the gate on the
+# default settings and panel.
 #
 # Env:
 #   THREADS          threads for each tool (default 4)
 #   BENCH_CHROMS     chromosomes to simulate, in chromosome order (default chr9 chr15
 #                    chr21: about 85,000 panel SNVs and 3.4 Morgans)
-#   BENCH_GENOMES    genomes per scenario (default 5)
+#   BENCH_GENOMES    genomes per scenario (default 10)
+#   BENCH_FIRST      the number of the first genome (default 1; 11 for the
+#                    judge seeds)
 #   BENCH_SCENARIOS  scenarios to run (default S0 S1 S2 S3 S4)
 #   BENCH_SHIFT=1    scores og's painting with each group label moved one
 #                    place (AFR read as the next group, and so on): the red
@@ -76,11 +84,12 @@ WORK_IN=${2:?Usage: $0 <panel_dir> <work_dir>}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 DEFAULT_THREADS=4
 DEFAULT_CHROMS="chr9 chr15 chr21"
-DEFAULT_GENOMES=5
+DEFAULT_GENOMES=10
 DEFAULT_SCENARIOS="S0 S1 S2 S3 S4"
 THREADS=${THREADS:-$DEFAULT_THREADS}
 CHROMS=${BENCH_CHROMS:-$DEFAULT_CHROMS}
 GENOMES=${BENCH_GENOMES:-$DEFAULT_GENOMES}
+FIRST=${BENCH_FIRST:-1}
 SCENARIOS=${BENCH_SCENARIOS:-$DEFAULT_SCENARIOS}
 SHIFT=${BENCH_SHIFT:-0}
 OG=${OG:-${REPO}/bin/.og/og-linux-$(uname -m)}
@@ -129,6 +138,8 @@ for v in BCFTOOLS_IMAGE BEAGLE_IMAGE RFMIX_IMAGE ADMIXTURE_IMAGE PLINK2_IMAGE OG
 done
 case "$THREADS" in ''|*[!0-9]*|0) echo "ERROR: THREADS must be a whole number above 0, got '${THREADS}'" >&2; exit 2 ;; esac
 case "$GENOMES" in ''|*[!0-9]*|0) echo "ERROR: BENCH_GENOMES must be a whole number above 0, got '${GENOMES}'" >&2; exit 2 ;; esac
+case "$FIRST" in ''|*[!0-9]*|0) echo "ERROR: BENCH_FIRST must be a whole number above 0, got '${FIRST}'" >&2; exit 2 ;; esac
+LAST=$(( FIRST + GENOMES - 1 ))
 PANEL=$(cd "$PANEL_IN" && pwd)
 for f in samples.tsv model/paint_map.tsv model/ref.bim; do
   [ -s "${PANEL}/${f}" ] || { echo "ERROR: ${PANEL}/${f} is missing: install the panel with scripts/setup.sh --ancestry-fine-panel" >&2; exit 2; }
@@ -232,7 +243,8 @@ done
 # Pin the painting references and model markers used for the floors in both
 # the input panel and the prepared model, which may come from a cached run.
 GATED=0
-if [[ "$CHROMS" == "$DEFAULT_CHROMS" && "$GENOMES" == "$DEFAULT_GENOMES" &&
+case "$FIRST" in 1) SEEDS=tuning ;; 11) SEEDS=judge ;; *) SEEDS=other ;; esac
+if [[ "$CHROMS" == "$DEFAULT_CHROMS" && "$GENOMES" == "$DEFAULT_GENOMES" && "$SEEDS" != other &&
       "$SCENARIOS" == "$DEFAULT_SCENARIOS" && "$THREADS" == "$DEFAULT_THREADS" &&
       ( "$SHIFT" == 0 || "$SHIFT" == 1 ) &&
       $(cksum < "${PANEL}/model/paint_map.tsv") == "2775196785 11436" &&
@@ -240,8 +252,9 @@ if [[ "$CHROMS" == "$DEFAULT_CHROMS" && "$GENOMES" == "$DEFAULT_GENOMES" &&
       $(cksum < "${WORK}/model/paint_map.tsv") == "166177856 11188" &&
       $(cksum < "${WORK}/model/ref.bim") == "1786942341 309260" ]]; then
   GATED=1
+  echo "Gated run on the ${SEEDS} seeds (genomes ${FIRST} to ${LAST})"
 else
-  echo "floors not applicable, ungated run (requires default settings and the benchmark panel and model)"
+  echo "floors not applicable, ungated run (requires default settings, genomes 1 to 10 or 11 to 20, and the benchmark panel and model)"
 fi
 
 # --- 2. and 3. Genomes and engines ---------------------------------------------------
@@ -309,21 +322,60 @@ genome() {
     [ ! -s "${WORK}/${d}/paint/failed.txt" ] || { echo "ERROR: og did not paint $(cat "${WORK}/${d}/paint/failed.txt")" >&2; exit 1; }
     mark "${d}/paint"
   fi
+}
+
+# rfmix_batch <S>: RFMix paints every genome of scenario S in this run that it
+# has not painted yet, one run per chromosome over all of them: their phased
+# chromosomes merged into one query file. RFMix fits no EM here (no -e), so
+# it paints each query haplotype from the references alone, and a genome's
+# painting is the same whichever genomes share its run (checked on two
+# genomes of chr21 against runs of one genome each). Each genome's columns
+# go to its own rfmix/<chrom>.msp.tsv; its stats are the run's wall time
+# divided among the genomes, and the run's peak memory.
+rfmix_batch() {
+  local s=$1 c i n b todo k
   for c in $CHROMS; do
-    finished "${d}/rfmix/${c}" && continue
+    todo=()
+    for i in $(seq "$FIRST" "$LAST"); do
+      finished "g/${s}_g${i}/rfmix/${c}" || todo+=("${s}_g${i}")
+    done
+    [ "${#todo[@]}" -gt 0 ] || continue
+    b="rf/${s}_${todo[0]#*_g}-${todo[${#todo[@]}-1]#*_g}"
+    mkdir -p "${WORK}/${b}"
+    echo "    ${s} ${c}: RFMix on ${#todo[@]} genomes"
+    for n in "${todo[@]}"; do echo "/work/g/${n}/phase/${c}.vcf.gz"; done > "${WORK}/${b}/${c}.list"
+    # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
+    run "${s}.rfmerge.${c}" "$BCFTOOLS_IMAGE" bash -euo pipefail -c \
+      'if [ "$(wc -l < "$1/$2.list")" -eq 1 ]; then cp "$(cat "$1/$2.list")" "$1/$2.query.vcf.gz"
+       else while read -r v; do [ -e "$v.tbi" ] || bcftools index -f -t "$v"; done < "$1/$2.list"
+         bcftools merge -l "$1/$2.list" -Oz -o "$1/$2.query.vcf.gz"; fi' _ "/work/${b}" "$c"
     # shellcheck disable=SC2016  # $1 to $3 belong to the inner sh
-    run "${n}.rfmix.${c}" "$RFMIX_IMAGE" sh -c 'rfmix -f "$1/phase/$2.vcf.gz" -r "/work/panel/$2.vcf.gz" \
-        -m /work/model/paint_map.tsv -g "/work/maps/$2.rfmix.map" -o "$1/rfmix/$2" --chromosome="$2" \
-        --n-threads="$3" --random-seed=1 > "$1/rfmix/$2.log" 2>&1 || { tail -n 20 "$1/rfmix/$2.log"; exit 1; }' \
-      _ "/work/${d}" "$c" "$THREADS"
-    mark "${d}/rfmix/${c}"
+    run "${s}.rfmix.${c}" "$RFMIX_IMAGE" sh -c 'rfmix -f "$1/$2.query.vcf.gz" -r "/work/panel/$2.vcf.gz" \
+        -m /work/model/paint_map.tsv -g "/work/maps/$2.rfmix.map" -o "$1/$2" --chromosome="$2" \
+        --n-threads="$3" --random-seed=1 > "$1/$2.log" 2>&1 || { tail -n 20 "$1/$2.log"; exit 1; }' \
+      _ "/work/${b}" "$c" "$THREADS"
+    k=${#todo[@]}
+    for n in "${todo[@]}"; do
+      awk -F'\t' -v OFS='\t' -v s="$n" '
+        /^#Subpopulation/ { print; next }
+        /^#/ { for (j = 7; j <= NF; j++) if ($j == s ".0") col = j
+               if (!col) { print "ERROR: no " s " in the RFMix output" > "/dev/stderr"; exit 1 }
+               print $1, $2, $3, $4, $5, $6, $col, $(col + 1); next }
+        { print $1, $2, $3, $4, $5, $6, $col, $(col + 1) }' "${WORK}/${b}/${c}.msp.tsv" > "${WORK}/g/${n}/rfmix/${c}.msp.tsv.part"
+      mv "${WORK}/g/${n}/rfmix/${c}.msp.tsv.part" "${WORK}/g/${n}/rfmix/${c}.msp.tsv"
+      awk -F'\t' -v OFS='\t' -v k="$k" '{ printf "%.1f\t%s\n", $1 / k, $2 }' "${WORK}/stats/${s}.rfmix.${c}" > "${WORK}/stats/${n}.rfmix.${c}"
+      mark "g/${n}/rfmix/${c}"
+    done
+    # The query copy and the per-site probabilities (fb.tsv) are large; the MSP stays.
+    rm -f "${WORK}/${b}/${c}.query.vcf.gz" "${WORK}/${b}/${c}.fb.tsv"
   done
 }
 
 echo "[2] Genomes: ${GENOMES} per scenario of ${SCENARIOS}"
 for s in $SCENARIOS; do
   scenario "$s" 1 > /dev/null
-  for i in $(seq 1 "$GENOMES"); do genome "$s" "$i"; done
+  for i in $(seq "$FIRST" "$LAST"); do genome "$s" "$i"; done
+  rfmix_batch "$s"
 done
 
 # --- 4. Scores ------------------------------------------------------------------------
@@ -431,7 +483,7 @@ SCORES="${WORK}/scores.tsv"
 {
   printf 'scenario\tgenome\tengine\tbp\tpf\thap\tw\tsx\tsy\tsxx\tsyy\tsxy\ttrue_bkpt\tmissed\tcalled_bkpt\tfalse\ttruth_segs\tsegs\tT_sim\tT_fit\tq_mae\tq_max\tseconds\tpeak_bytes\n'
   for s in $SCENARIOS; do
-    for i in $(seq 1 "$GENOMES"); do
+    for i in $(seq "$FIRST" "$LAST"); do
       n="${s}_g${i}"; d="${WORK}/g/${n}"
       read -r _ t <<< "$(scenario "$s" "$i")"
       [ "$s" = S0 ] && t=0
@@ -447,16 +499,18 @@ mv "${SCORES}.part" "$SCORES"
 
 echo ""
 [ "$SHIFT" = 1 ] && echo "RED CONTROL: og's group labels are moved one place before scoring."
-echo "Per scenario, ${GENOMES} genomes pooled (og = og ancestry-fine paint and project, rf = RFMix and ADMIXTURE -P):"
+echo "Per scenario, genomes ${FIRST} to ${LAST} pooled (og = og ancestry-fine paint and project, rf = RFMix and ADMIXTURE -P):"
 awk -F'\t' -v OFS='\t' -v gated="$GATED" '
   BEGIN {
-    # Equal-reference run, 200-per-group cap, five genomes per scenario.
-    # Values match docs/research/ancestry-engine-benchmark.md.
-    acc["S0"] = 0.9981; dosage["S0"] = 0.9988
-    acc["S1"] = 0.9614; dosage["S1"] = 0.9704
-    acc["S2"] = 0.8764; dosage["S2"] = 0.8829
-    acc["S3"] = 0.7227; dosage["S3"] = 0.7469
-    acc["S4"] = 0.7817; dosage["S4"] = 0.8049
+    # Floors: og on the tuning seeds (genomes 1 to 10, 200-per-group cap)
+    # less max(0.01, 3 bootstrap standard errors of the ten-genome pool),
+    # rounded down. docs/research/ancestry-engine-benchmark.md has the
+    # scores and the errors.
+    acc["S0"] = 0.9878; dosage["S0"] = 0.9886
+    acc["S1"] = 0.9418; dosage["S1"] = 0.9541
+    acc["S2"] = 0.8908; dosage["S2"] = 0.8948
+    acc["S3"] = 0.7130; dosage["S3"] = 0.7406
+    acc["S4"] = 0.7360; dosage["S4"] = 0.7390
   }
   NR == 1 { next }
   {
@@ -484,8 +538,8 @@ awk -F'\t' -v OFS='\t' -v gated="$GATED" '
       gate = "UNGATED"
       if (gated) {
         why = ""
-        if (ao < acc[s] - 0.01) why = why " acc"
-        if (ro < dosage[s] - 0.01) why = why " r2"
+        if (ao < acc[s]) why = why " acc"
+        if (ro < dosage[s]) why = why " r2"
         if (s == "S0" && ao < 0.98) why = why " S0-acc<0.98"
         gate = why == "" ? "PASS" : "FAIL:" why
         if (why != "") fails++
@@ -506,7 +560,7 @@ awk -F'\t' -v OFS='\t' -v gated="$GATED" '
     print "miss: true breakpoints with no call within 1 cM (og/RFMix/all true); false: called ones with no true one"
     print "within 1 cM (og/RFMix); T fit is og'"'"'s fitted T, the mean of the genomes; |q-t| is the mean"
     print "absolute error of the continental fractions (og project / ADMIXTURE -P); sec and MiB are the painting'"'"'s wall time per genome and peak memory."
-    if (gated) print "Gate: og acc and r2 >= committed og scores - 0.01 in every scenario, S0 og acc >= 0.98."
+    if (gated) print "Gate: og acc and r2 >= the floors from the tuning seeds in every scenario, S0 og acc >= 0.98."
     exit fails > 0
   }' "$SCORES" && rc=0 || rc=$?
 echo ""
