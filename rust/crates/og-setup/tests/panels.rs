@@ -1,0 +1,1125 @@
+//! og's panel installers (install/panels.rs) against the bash they replace
+//! in scripts/setup.sh: every stamp and DONE file built from the same inputs
+//! as setup.sh's own line builds it, every host stage (awk, sort, cut) on
+//! the same input as setup.sh's command, the container programs and URLs
+//! as setup.sh spells them, and plink2's memory on both branches. Each
+//! compare has a planted control: one character changed in setup.sh's line
+//! must make it differ, so a compare that cannot fail is caught.
+//!
+//! The bash side runs from this checkout's setup.sh and common.sh; these
+//! tests go once setup.sh is a wrapper.
+
+use og_setup::install::panels as p;
+use og_setup::install::{self, Run, Vars};
+use std::collections::BTreeMap;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("og-setup-panels-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d.canonicalize().unwrap()
+}
+
+fn setup_text() -> String {
+    fs::read_to_string(root().join("scripts/setup.sh")).unwrap()
+}
+
+/// The line of setup.sh that starts with START (indentation aside), with
+/// the lines a trailing backslash continues; every line that starts so
+/// must be the same.
+fn line(start: &str) -> String {
+    let t = setup_text();
+    let lines: Vec<&str> = t.lines().collect();
+    let mut found: Vec<String> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        if !l.trim_start().starts_with(start) {
+            continue;
+        }
+        let mut s = l.trim_start().to_owned();
+        let mut j = i;
+        while s.ends_with('\\') {
+            j += 1;
+            s.push('\n');
+            s.push_str(lines[j]);
+        }
+        found.push(s);
+    }
+    assert!(!found.is_empty(), "setup.sh has no line starting {start:?}");
+    assert!(
+        found.iter().all(|f| *f == found[0]),
+        "setup.sh's lines starting {start:?} differ: {found:?}"
+    );
+    found.swap_remove(0)
+}
+
+/// The text of setup.sh between the first START and the END after it
+/// (START included, END not).
+fn between(start: &str, end: &str) -> String {
+    let t = setup_text();
+    let a = t
+        .find(start)
+        .unwrap_or_else(|| panic!("setup.sh lacks {start:?}"));
+    let b = a + t[a..]
+        .find(end)
+        .unwrap_or_else(|| panic!("setup.sh lacks {end:?} after {start:?}"));
+    t[a..b].to_owned()
+}
+
+/// The function NAME of FILE, from `NAME() {` to the `}` that closes it.
+fn func_in(file: &str, name: &str) -> String {
+    let t = fs::read_to_string(root().join(file)).unwrap();
+    let head = format!("\n{name}() {{\n");
+    let a = t
+        .find(&head)
+        .unwrap_or_else(|| panic!("{file} has no {name}"))
+        + 1;
+    let b = a + t[a..].find("\n}\n").unwrap() + 3;
+    t[a..b].to_owned()
+}
+
+fn func(name: &str) -> String {
+    func_in("scripts/setup.sh", name)
+}
+
+/// The awks to compare with: awk, and gawk and mawk where installed.
+fn awks() -> Vec<String> {
+    let mut v = vec!["awk".to_owned()];
+    for a in ["gawk", "mawk"] {
+        if Command::new("sh")
+            .args(["-c", &format!("command -v {a}")])
+            .stdout(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            v.push(a.to_owned());
+        }
+    }
+    v
+}
+
+/// bash -c SCRIPT _ ARGS... after `set -euo pipefail` and common.sh, with
+/// awk the AWK given: its stdout and exit code.
+fn bash_rc(script: &str, awk: &str, args: &[&str]) -> (String, i32) {
+    let full = format!(
+        "set -euo pipefail\n. {}/scripts/lib/common.sh\nawk() {{ command {awk} \"$@\"; }}\n{script}",
+        root().display()
+    );
+    let o = Command::new("bash")
+        .arg("-c")
+        .arg(full)
+        .arg("_")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        o.status.code().unwrap_or(255),
+    )
+}
+
+fn bash(script: &str, args: &[&str]) -> String {
+    let (out, rc) = bash_rc(script, "awk", args);
+    assert_eq!(rc, 0, "bash failed on:\n{script}");
+    out
+}
+
+/// SCRIPT gives WANT, and with FROM changed to TO in it (FROM must be in
+/// it) it gives something else: the planted control.
+fn same_and_red(script: &str, from: &str, to: &str, args: &[&str], want: &str) {
+    assert_eq!(
+        bash(script, args),
+        want,
+        "og and setup.sh differ:\n{script}"
+    );
+    assert!(
+        script.contains(from),
+        "the planted change {from:?} is not in:\n{script}"
+    );
+    let planted = script.replacen(from, to, 1);
+    assert_ne!(
+        bash(&planted, args),
+        want,
+        "control: setup.sh's line with {from:?} changed to {to:?} still gives og's value"
+    );
+}
+
+fn write(f: &Path, bytes: &[u8]) {
+    fs::create_dir_all(f.parent().unwrap()).unwrap();
+    fs::write(f, bytes).unwrap();
+}
+
+fn s(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+// --- Stamps and DONE files -----------------------------------------------------------
+
+#[test]
+fn fine_panel_stamp_is_setup_sh_s() {
+    let d = scratch("pstamp");
+    write(&d.join("panel/keep.txt"), b"HG00096\nHG00097\n");
+    let keep = install::sha256(&d.join("panel/keep.txt"));
+    let l = line("pstamp=\"pins=");
+    let script = format!(
+        "dir=$1 rstamp=$2 thin=$3 ANCESTRY_FINE_PANEL_SHA256=$4 BCFTOOLS_HTTPS_IMAGE=$5\n{l}\nprintf %s \"$pstamp\""
+    );
+    for rstamp in ["", "0f3c"] {
+        let args = [
+            s(&d),
+            rstamp.to_owned(),
+            "200bp".into(),
+            "ab12".into(),
+            "img:1".into(),
+        ];
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        let want = p::fine_panel_stamp("ab12", rstamp, "200bp", &keep, "img:1");
+        same_and_red(&script, " thin=${thin}", " thim=${thin}", &a, &want);
+    }
+}
+
+#[test]
+fn fine_model_stamp_is_setup_sh_s() {
+    let d = scratch("mstamp");
+    write(&d.join("panel/sites.tsv"), b"chr22\t100\tA\tC\n");
+    write(&d.join("samples.tsv"), b"sample\tpopulation\n");
+    let want = p::fine_model_stamp(
+        &install::sha256(&d.join("panel/sites.tsv")),
+        &install::sha256(&d.join("samples.tsv")),
+    );
+    let l = line("mstamp=\"panel=");
+    let script = format!("dir=$1\n{l}\nprintf %s \"$mstamp\"");
+    same_and_red(&script, "freqs=og-1", "freqs=og-2", &[&s(&d)], &want);
+}
+
+#[test]
+fn fine_maps_stamp_is_setup_sh_s() {
+    let l = line("local gstamp=\"map=");
+    let script = format!(
+        "f() {{ local chroms=$1\n{l}\nprintf %s \"$gstamp\"; }}\nANCESTRY_FINE_MAP_SHA256=$2 f \"$1\""
+    );
+    for chroms in ["chr21 chr22 ", "chr1 ", ""] {
+        let want = p::fine_maps_stamp("9a9a", chroms);
+        same_and_red(
+            &script,
+            "chroms=${chroms% }",
+            "chromz=${chroms% }",
+            &[chroms, "9a9a"],
+            &want,
+        );
+    }
+    // og's own: the full list, as a whole panel names it.
+    assert_eq!(
+        p::fine_maps_stamp("x", &p::all_chroms(true)),
+        format!(
+            "map=x chroms={}",
+            (1..=22)
+                .map(|c| format!("chr{c}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )
+    );
+}
+
+#[test]
+fn mocha_stamp_is_setup_sh_s() {
+    let l = line("stamp=\"manifest=");
+    let script = format!(
+        "MOCHA_PANEL_MANIFEST_SHA256=$1 rstamp=$2 MOCHA_IMAGE=$3\n{l}\nprintf %s \"$stamp\""
+    );
+    for rstamp in ["all", "77ee"] {
+        let want = p::mocha_stamp("m1", rstamp, "mocha:2");
+        same_and_red(&script, "cnp=1", "cnp=2", &["m1", rstamp, "mocha:2"], &want);
+    }
+}
+
+#[test]
+fn archaic_stamps_are_setup_sh_s() {
+    let l = line("stamp=\"data=");
+    let legacy = line("local legacy=");
+    let script = format!(
+        "f() {{ ARCHAIC_DATA_VERSION=$1 rstamp=$2 BCFTOOLS_IMAGE=$3 PICARD_IMAGE=$4\n\
+         ARCHAIC_STRICT_MASK_SHA256=s1 ARCHAIC_SEGDUPS_SHA256=s2\n\
+         ARCHAIC_FILTERBED_SHA256_ALTAI='1:a 2:b' ARCHAIC_FILTERBED_SHA256_VINDIJA='1:c' ARCHAIC_FILTERBED_SHA256_DENISOVA='1:d'\n\
+         {l}\n{legacy}\nprintf '%s\\n%s' \"$stamp\" \"$legacy\"; }}\n{}\n{}\nf \"$@\"",
+        line("ARCHAIC_TABLE_FORMAT="),
+        line("ARCHAIC_TABLE_PYTHON_SHA256=")
+    );
+    let masks = p::archaic_masks(["s1", "s2", "1:a 2:b", "1:c", "1:d"]);
+    for rstamp in ["all", "c0ffee"] {
+        let stamp = p::archaic_stamp(
+            "v2",
+            rstamp,
+            "bcf:1",
+            "pic:3",
+            &masks,
+            p::ARCHAIC_TABLE_FORMAT,
+        );
+        let want = format!("{stamp}\n{}", p::archaic_legacy(&stamp));
+        let args = ["v2", rstamp, "bcf:1", "pic:3"];
+        same_and_red(&script, "masks=", "maskz=", &args, &want);
+        same_and_red(&script, "picard=", "picarb=", &args, &want);
+        // The masks' digest is of the five pins one per line, newline last.
+        same_and_red(
+            &script,
+            "%s\\n%s\\n%s\\n%s\\n%s\\n",
+            "%s\\n%s\\n%s\\n%s\\n%s",
+            &args,
+            &want,
+        );
+        // The legacy stamp keeps everything before code= and names the Python's sha256.
+        same_and_red(&script, "% code=*}", "%code=*}", &args, &want);
+    }
+    assert!(line("ARCHAIC_TABLE_FORMAT=").ends_with(&format!("={}", p::ARCHAIC_TABLE_FORMAT)));
+    assert!(
+        line("ARCHAIC_TABLE_PYTHON_SHA256=")
+            .ends_with(&format!("={}", p::ARCHAIC_TABLE_PYTHON_SHA256))
+    );
+}
+
+#[test]
+fn ancient_done_and_parameter_files_are_setup_sh_s() {
+    let d = scratch("ancient");
+    write(&d.join("sites_grch38.tsv"), b"chrom\tpos\n1\t2\n1\t3\n");
+    let l = line("printf 'release\\t%s\\nsites_grch38\\t%s\\nbuilt\\t%s\\n'");
+    let l = l.replace("> \"${part}/DONE\"", "");
+    let script = format!("date() {{ echo 2026-11-28; }}\npart=$1 AADR_VERSION=v66.p1\n{l}");
+    let want = p::ancient_done("v66.p1", 3, "2026-11-28");
+    same_and_red(
+        &script,
+        "sites_grch38\\t",
+        "sites_grch37\\t",
+        &[&s(&d)],
+        &want,
+    );
+    assert_eq!(
+        want,
+        "release\tv66.p1\nsites_grch38\t2\nbuilt\t2026-11-28\n"
+    );
+
+    let par = func("ancient_smartpca_par");
+    let script = format!("{par}\nTHREADS=$6 ancient_smartpca_par \"$@\"");
+    for t in ["8", "3"] {
+        let args = [
+            "/r/aadr.geno",
+            "/r/aadr.snp",
+            "/p/panel.ind",
+            "/p/poplist.txt",
+            "/p/panel",
+            t,
+        ];
+        let want = p::smartpca_par(args[0], args[1], args[2], args[3], args[4], t);
+        same_and_red(&script, "numoutevec: 10", "numoutevec: 11", &args, &want);
+    }
+    let conv = line("printf '%s\\n' \"genotypename: ${R}/aadr.geno\"")
+        .replace("> \"${part}/convertf.par\"", "");
+    let script = format!("R=$1 P=$2\n{conv}");
+    let want = p::convertf_par("/genome/x/raw", "/genome/x/.part");
+    same_and_red(
+        &script,
+        "EIGENSTRAT",
+        "EIGENSTRAX",
+        &["/genome/x/raw", "/genome/x/.part"],
+        &want,
+    );
+}
+
+#[test]
+fn utc_day_is_date_s() {
+    for secs in [
+        0u64,
+        951_782_400,
+        951_868_799,
+        1_764_288_000,
+        4_102_444_800,
+        1_709_251_199,
+    ] {
+        let d = Command::new("date")
+            .args(["-u", "-d", &format!("@{secs}"), "+%Y-%m-%d"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .or_else(|| {
+                Command::new("date")
+                    .args(["-u", "-r", &secs.to_string(), "+%Y-%m-%d"])
+                    .output()
+                    .ok()
+            })
+            .unwrap();
+        assert_eq!(
+            p::utc_day(secs),
+            String::from_utf8_lossy(&d.stdout).trim(),
+            "{secs}"
+        );
+    }
+}
+
+// --- plink2's memory, both branches --------------------------------------------------
+
+/// setup.sh's memory block, reading MEMINFO in place of /proc/meminfo and a
+/// sysctl that prints MEMSIZE (or fails when it is empty).
+fn mem_script() -> String {
+    let block = between(
+        "  if [ -r /proc/meminfo ]; then\n    mem_mb=",
+        "  [ -n \"$prefix\" ]",
+    );
+    format!(
+        "sysctl() {{ [ -n \"$MEMSIZE\" ] || return 1; printf '%s\\n' \"$MEMSIZE\"; }}\nMEMINFO=$1 MEMSIZE=$2\n{}\nprintf %s \"$mem_mb\"",
+        block.replace("/proc/meminfo", "$MEMINFO")
+    )
+}
+
+#[test]
+fn plink_memory_is_setup_sh_s_on_linux_and_macos() {
+    let d = scratch("mem");
+    let script = mem_script();
+    assert!(script.contains("-le 8000"), "{script}");
+    // Linux: /proc/meminfo.
+    for (total, rest) in [
+        ("16384000", ""),
+        ("8000000", ""),
+        ("10923000", ""),
+        ("10924000", ""),
+        ("2048", ""),
+        ("8000000", "MemTotal:       4000000 kB\n"),
+    ] {
+        let t =
+            format!("MemFree:         123 kB\nMemTotal:       {total} kB\n{rest}SwapTotal: 0 kB\n");
+        let f = d.join("meminfo");
+        write(&f, t.as_bytes());
+        for awk in awks() {
+            let (got, rc) = bash_rc(&script, &awk, &[&s(&f), ""]);
+            assert_eq!(rc, 0);
+            assert_eq!(
+                got,
+                p::plink_mem_mb(Some(&t), None),
+                "{awk}, MemTotal {total}"
+            );
+        }
+    }
+    let none = d.join("no-meminfo");
+    write(&none, b"MemFree: 1 kB\n");
+    assert_eq!(
+        bash(&script, &[&s(&none), ""]),
+        p::plink_mem_mb(Some("MemFree: 1 kB\n"), None)
+    );
+    // macOS: no /proc/meminfo, hw.memsize, or 16 GiB when sysctl does not answer.
+    let absent = s(&d.join("absent"));
+    for memsize in ["8589934592", "17179869184", "11184811000", "4294967296", ""] {
+        let want = p::plink_mem_mb(None, (!memsize.is_empty()).then_some(memsize));
+        assert_eq!(
+            bash(&script, &[&absent, memsize]),
+            want,
+            "hw.memsize {memsize:?}"
+        );
+    }
+    assert_eq!(p::plink_mem_mb(None, Some("8589934592")), "6144");
+    assert_eq!(
+        p::plink_mem_mb(Some("MemTotal: 8000000 kB\n"), None),
+        "5859"
+    );
+    // The control: three fifths in place of three quarters on each branch.
+    let planted = script
+        .replace("* 3 / 4 / 1024", "* 3 / 5 / 1024")
+        .replace("* 3 / 4 / 1048576", "* 3 / 5 / 1048576");
+    assert_ne!(planted, script);
+    let f = d.join("meminfo");
+    write(&f, b"MemTotal: 8000000 kB\n");
+    assert_ne!(
+        bash(&planted, &[&s(&f), ""]),
+        p::plink_mem_mb(Some("MemTotal: 8000000 kB\n"), None)
+    );
+    assert_ne!(bash(&planted, &[&absent, "8589934592"]), "6144");
+}
+
+// --- Host stages ---------------------------------------------------------------------
+
+/// setup.sh's awk and sort of the panel's .pvar files into its site list.
+fn sites_script() -> String {
+    let cmd = between(
+        "awk -F'\\t' -v OFS='\\t' '\n          /^##/",
+        "> \"${sites}.part\"",
+    );
+    format!("tmp=$1\n{cmd}")
+}
+
+#[test]
+fn ancestry_sites_are_setup_sh_s() {
+    let d = scratch("sites");
+    let pvars = [
+        "##fileformat=PVARv1.0\n##contig=<ID=chr1>\n#CHROM\tPOS\tID\tREF\tALT\tINFO\n\
+         chr1\t300\trs1\tA\tC\t.\nchr1\t20\trs2\tG\tT\t.\nchr1\t100\trs3\tA\tC,G\t.\n\
+         chr1\t100\trs4\tAT\tA\t.\nchr1\t100\trs5\ta\tc\t.\nchr1\t100\trs6\tC\tA\t.\n\
+         chr1\t100\trs7\tC\tG\t.\nchr1\t100\trs8\tN\tA\t.\nchr10\t5\trs9\tA\tG\t.\n",
+        "#CHROM\tPOS\tID\tREF\tALT\n2\t7\trs10\tT\tC\n2\t7\trs10\tT\tC\n10\t5\trs9\tA\tG\nchr2\t1000000\t.\tG\tA\n2\t99\t.\tA\tT",
+        "##x\n#CHROM\tID\tPOS\tALT\tREF\n22\tr\t50\tA\tG\nchr22\tr\t9\tC\tT\n",
+    ];
+    let mut texts = Vec::new();
+    for (i, t) in pvars.iter().enumerate() {
+        write(&d.join(format!("common_{}.pvar", i + 1)), t.as_bytes());
+        texts.push((*t).to_owned());
+    }
+    let want = String::from_utf8(p::ancestry_sites(&texts)).unwrap();
+    assert!(
+        want.starts_with("chr1\t20\tG\tT\nchr1\t100\tC\tA\n"),
+        "{want}"
+    );
+    assert_eq!(want.matches("chr2\t7\tT\tC\n").count(), 1, "{want}");
+    let script = sites_script();
+    for awk in awks() {
+        let (got, rc) = bash_rc(&script, &awk, &[&s(&d)]);
+        assert_eq!(rc, 0, "{awk}");
+        assert_eq!(got, want, "{awk}");
+    }
+    // The control: without -u the repeated site stays twice.
+    let planted = script.replacen("sort -u", "sort", 1);
+    assert_ne!(planted, script);
+    assert_ne!(bash(&planted, &[&s(&d)]), want);
+}
+
+/// setup.sh's exclusion list of chrC (segmental duplications and indel
+/// neighbourhoods), before gzip.
+fn exclude_script() -> String {
+    let cmd = between(
+        "{ awk -v c=\"$c\" 'BEGIN {OFS = \"\\t\"} $2 == \"chr\" c",
+        "| gzip -c > \"${dir}/exclude/chr${c}.bed.gz\"",
+    );
+    format!("dir=$1 wk=$2 c=$3\n{cmd}")
+}
+
+#[test]
+fn archaic_exclusion_list_is_setup_sh_s() {
+    let d = scratch("exclude");
+    let seg = "585\tchr21\t9000\t9500\tx\n585\tchr21\t300\t800\tx\n585\tchr21_gl\t1\t2\tx\n\
+               585\tchr22\t10\t20\tx\n585\tchr21\t300\t700\tx\n9\tchr21\t50\t60\n";
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, seg.as_bytes()).unwrap();
+    write(&d.join("segdups_hg19.txt.gz"), &gz.finish().unwrap());
+    let indels = "3\tAT\tA\n1000\tA\tATTT,AT\n290\tACGTA\tA\n5000\tA\t\n100\tG\tGA,GAA,GAAAA\n";
+    write(&d.join("wk/indels.tsv"), indels.as_bytes());
+    let script = exclude_script();
+    for c in ["21", "22"] {
+        let want = String::from_utf8(p::archaic_exclude(seg, indels, c)).unwrap();
+        for awk in awks() {
+            let (got, rc) = bash_rc(&script, &awk, &[&s(&d), &s(&d.join("wk")), c]);
+            assert_eq!(rc, 0, "{awk}");
+            assert_eq!(got, want, "{awk} chr{c}");
+        }
+    }
+    let want = String::from_utf8(p::archaic_exclude(seg, indels, "21")).unwrap();
+    assert!(want.starts_with("21\t0\t10\n21\t50\t60\n"), "{want}");
+    // The controls: 4 bp in place of 5 past the allele, and no numeric sort.
+    for (from, to) in [
+        ("$1 + 5 + n", "$1 + 4 + n"),
+        ("-k2,2n -k3,3n", "-k2,2 -k3,3"),
+    ] {
+        let planted = script.replacen(from, to, 1);
+        assert_ne!(planted, script, "{from}");
+        assert_ne!(
+            bash(&planted, &[&s(&d), &s(&d.join("wk")), "21"]),
+            want,
+            "{from}"
+        );
+    }
+}
+
+#[test]
+fn region_chromosomes_are_setup_sh_s() {
+    let d = scratch("regions");
+    let bed = "chr22\t1\t2\nchr20 5 6\nchr21\t1\t2\nchr22\t9\t10\nchrX\t1\t2\nchr1_KI270706v1_random\t1\t2\n\
+               chr23\t1\t2\nchr02\t1\t2\n  chr9\t1\t2\nchr3\r\n22\t1\t2\n1\t3\t4\n10\t1\t1\n01\t1\t1\n\n";
+    write(&d.join("regions.bed"), bed.as_bytes());
+    let fine = format!(
+        "dir=$1\n{}\nprintf %s \"$chroms\"",
+        line("chroms=$(awk '$1 ~ /^chr([")
+    );
+    let arch = format!(
+        "dir=$1\n{}\nprintf %s \"$chroms\"",
+        line("chroms=$(awk '$1 ~ /^([")
+    );
+    for awk in awks() {
+        assert_eq!(
+            bash_rc(&fine, &awk, &[&s(&d)]).0,
+            p::regions_chroms(bed, true),
+            "{awk}"
+        );
+        assert_eq!(
+            bash_rc(&arch, &awk, &[&s(&d)]).0,
+            p::regions_chroms(bed, false),
+            "{awk}"
+        );
+    }
+    assert_eq!(p::regions_chroms(bed, true), "chr9 chr20 chr21 chr22 ");
+    assert_eq!(p::regions_chroms(bed, false), "1 10 22 ");
+    // The control: sorted as text, chr9 comes last.
+    assert_ne!(
+        bash(&fine.replacen("sort -un", "sort -u", 1), &[&s(&d)]),
+        p::regions_chroms(bed, true)
+    );
+    // With no regions: every autosome, as setup.sh's seq lists them.
+    let all = bash(
+        "for c in $(seq 1 22); do chroms+=\"chr${c} \"; done\nprintf %s \"$chroms\"",
+        &[],
+    );
+    assert_eq!(all, p::all_chroms(true));
+    assert_eq!(
+        bash(
+            &format!("{}\nprintf %s \"$chroms\"", line("chroms=$(seq 1 22 | tr")),
+            &[]
+        ),
+        p::all_chroms(false)
+    );
+}
+
+#[test]
+fn sample_tables_are_setup_sh_s() {
+    let d = scratch("samples");
+    let t = "sample\tpopulation\tcontinent\tregion\treference\tpaint\n\
+             A\tp1\tEUR\tr1\t1\t1\nB\tp1\tEUR\tr1\t0\t1\nC\tp2\tAFR\tr2\t1.0\t0\n\
+             D\tp2\tAFR\tr2\t 1\t01\nE\tp3\tEAS\tr3\tx\t1\n\nF\tp3\n G\tp\tc\tr\t+1\t1e0\n";
+    write(&d.join("samples.tsv"), t.as_bytes());
+    let keep = line("awk -F'\\t' 'NR > 1 {print $1}' \"${dir}/samples.tsv\"")
+        .replace("> \"${dir}/panel/keep.txt\"", "");
+    let refs =
+        line("awk -F'\\t' 'NR > 1 && $5 == 1 {print $1}'").replace("> \"${tmp}/ref.txt\"", "");
+    let paint = line("awk -F'\\t' -v OFS='\\t' 'NR > 1 && $6 == 1 {print $1, $3}'")
+        .replace("> \"${tmp}/paint_map.tsv\"", "");
+    for awk in awks() {
+        let run = |l: &str| bash_rc(&format!("dir=$1\n{l}"), &awk, &[&s(&d)]).0;
+        assert_eq!(run(&keep), p::tsv_select(t, None, &[1]), "{awk} keep");
+        assert_eq!(
+            run(&refs),
+            p::tsv_select(t, Some((5, "1")), &[1]),
+            "{awk} ref.txt"
+        );
+        assert_eq!(
+            run(&paint),
+            p::tsv_select(t, Some((6, "1")), &[1, 3]),
+            "{awk} paint_map"
+        );
+    }
+    assert_eq!(p::tsv_select(t, Some((5, "1")), &[1]), "A\nC\nD\n G\n");
+}
+
+#[test]
+fn small_host_reads_are_setup_sh_s() {
+    let d = scratch("reads");
+    // MoChA's manifest: the md5 of a file by its name.
+    let m = "a.vcf.gz 111\na.vcf.gz.tbi 222\nb.vcf.gz\t333\n  a.vcf.gz   444 x\n";
+    write(&d.join("manifest.txt"), m.as_bytes());
+    let l = format!(
+        "dir=$1 f=$2 e=$3\n{}\nprintf %s \"$md5\"",
+        line("md5=$(awk -v n=")
+    );
+    for awk in awks() {
+        for (f, e) in [
+            ("a.vcf.gz", ""),
+            ("a.vcf.gz", ".tbi"),
+            ("b.vcf.gz", ""),
+            ("c", ""),
+        ] {
+            let got = bash_rc(&l, &awk, &[&s(&d), f, e]).0;
+            assert_eq!(got, p::field2_of(m, &format!("{f}{e}")), "{awk} {f}{e}");
+        }
+    }
+    // The archaic regions and strict mask of one chromosome.
+    let bed = "21\t1\t2\n22\t5\t6\n21.0\t7\t8\n 21 9 10\nchr21\t1\t2\n021\tx\n";
+    write(&d.join("regions.bed"), bed.as_bytes());
+    let strict = "chr21\t1\t9\nchr2\t1\t2\nchr21 4 5\nchr211\t1\t1\n";
+    write(&d.join("strict_GRCh38.bed"), strict.as_bytes());
+    let r = format!(
+        "dir=$1 wk=$1/wk c=$2 regions=x\nmkdir -p \"$wk\"\n{}\ncat \"${{wk}}/regions.bed\"",
+        line("if [ -n \"$regions\" ]; then awk -v c=")
+    );
+    let st = format!(
+        "dir=$1 wk=$1/wk c=$2\nmkdir -p \"$wk\"\n{}\ncat \"${{wk}}/strict.bed\"",
+        line("awk -v c=\"chr${c}\" '$1 == c'")
+    );
+    for awk in awks() {
+        assert_eq!(
+            bash_rc(&r, &awk, &[&s(&d), "21"]).0,
+            p::lines_where_first(bed, "21"),
+            "{awk}"
+        );
+        assert_eq!(
+            bash_rc(&st, &awk, &[&s(&d), "21"]).0,
+            p::lines_where_first(strict, "chr21"),
+            "{awk}"
+        );
+    }
+    assert_eq!(
+        p::lines_where_first(bed, "21"),
+        "21\t1\t2\n21.0\t7\t8\n 21 9 10\n021\tx\n"
+    );
+    // cut -f1,2, and awk's line count.
+    let pos = b"chr1\t1\tA\tC\nchr2\t2\nchr3\nchr4\t4\tG";
+    write(&d.join("sites"), pos);
+    assert_eq!(
+        bash("cut -f1,2 \"$1\"", &[&s(&d.join("sites"))]).as_bytes(),
+        p::cut_12(pos)
+    );
+    for body in [&b""[..], b"a\n", b"a\nb", b"\n\n"] {
+        write(&d.join("n"), body);
+        let got = bash("awk 'END {print NR + 0}' \"$1\"", &[&s(&d.join("n"))]);
+        assert_eq!(got.trim(), p::awk_nr(body).to_string());
+    }
+    assert!(setup_text().contains("| awk 'END {print NR + 0}')"));
+    assert!(setup_text().contains("| awk 'END {print NR - 1}')"));
+}
+
+#[test]
+fn fine_pin_line_is_setup_sh_s() {
+    let a = between(
+        "    curl -fsI --connect-timeout",
+        "      || { echo \"ERROR: no crc32c",
+    );
+    let script = format!(
+        "c=$1\nprintf '%s' \"$2\" | {}",
+        &a[a.find("| tr -d").unwrap() + 2..]
+    );
+    let heads = [
+        "HTTP/2 200\r\nx-goog-hash: md5=abc\r\nx-goog-hash: crc32c=Zz9w==\r\ncontent-length: 1234\r\n\r\n",
+        "HTTP/1.1 200 OK\nX-Goog-Hash: crc32c=AAAA\nContent-Length: 5\nContent-Length: 6\n",
+        "HTTP/2 200\ncontent-length: 5\n",
+        "HTTP/2 200\nx-goog-hash: crc32c=AAAA\n",
+        "",
+    ];
+    for awk in awks() {
+        for h in heads {
+            let (got, rc) = bash_rc(&script, &awk, &["7", h]);
+            match p::fine_pin_line("chr7", &h.replace('\r', "")) {
+                Some(l) => assert_eq!((got, rc), (format!("{l}\n"), 0), "{awk} {h:?}"),
+                None => assert_eq!(rc, 1, "{awk} {h:?}"),
+            }
+        }
+    }
+    assert_eq!(
+        p::fine_pin_line("chr7", &heads[0].replace('\r', "")).unwrap(),
+        "chr7\tZz9w==\t1234"
+    );
+}
+
+#[test]
+fn filterbed_pin_and_dictionary_are_setup_sh_s() {
+    let f = func("archaic_filterbed_sha");
+    let script =
+        format!("{f}\nARCHAIC_FILTERBED_SHA256_ALTAI=$1\narchaic_filterbed_sha Altai \"$2\"");
+    let list = "1:aa 2:bb\n21:cc:dd 22:ee";
+    for c in ["1", "2", "21", "22"] {
+        assert_eq!(
+            bash(&script, &[list, c]),
+            p::filterbed_sha(list, c).unwrap(),
+            "{c}"
+        );
+    }
+    assert_eq!(bash_rc(&script, "awk", &[list, "3"]).1, 1);
+    assert_eq!(p::filterbed_sha(list, "3"), None);
+    let common = fs::read_to_string(root().join("scripts/lib/common.sh")).unwrap();
+    let a = common.find("  REF_DICT=\"${REF_FASTA%.gz}\"").unwrap();
+    let b = a + common[a..].find("\n  REF_FASTA_C=").unwrap();
+    let dict = format!("REF_FASTA=$1\n{}\nprintf %s \"$REF_DICT\"", &common[a..b]);
+    for fasta in [
+        "/g/ref/GRCh38.fasta",
+        "/g/ref/x.fa.gz",
+        "/g/r.d/noext",
+        "/g/a.b.c",
+        "/g/ref/x.gz",
+    ] {
+        assert_eq!(bash(&dict, &[fasta]), p::ref_dict(fasta), "{fasta}");
+    }
+}
+
+#[test]
+fn consumer_table_digest_is_common_sh_s() {
+    let d = scratch("digest");
+    let mut a = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut a, b"#rsid\tchrom\npart one\n").unwrap();
+    let mut b = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut b, b"part two\n").unwrap();
+    let mut both = a.finish().unwrap();
+    both.extend(b.finish().unwrap());
+    write(&d.join("t.tsv.gz"), &both);
+    let got = bash("consumer_sites_digest \"$1\"", &[&s(&d.join("t.tsv.gz"))]);
+    assert_eq!(got.trim(), p::gunzip_sha256(&d.join("t.tsv.gz")));
+    assert_eq!(
+        got.trim(),
+        p::sha256_of(b"#rsid\tchrom\npart one\npart two\n")
+    );
+}
+
+// --- What og runs, as setup.sh spells it --------------------------------------------
+
+#[test]
+fn container_programs_are_setup_sh_s() {
+    let t = setup_text();
+    for prog in p::SHELL_PROGRAMS {
+        assert!(!prog.is_empty());
+        assert!(
+            t.contains(&format!("'{prog}'")),
+            "setup.sh does not run:\n{prog}"
+        );
+        // The control: one character more is not in setup.sh.
+        assert!(!t.contains(&format!("'{prog} '")), "control for:\n{prog}");
+    }
+}
+
+#[test]
+fn urls_are_setup_sh_s() {
+    let t = setup_text();
+    for (k, v) in [
+        ("HG19_TO_HG38_CHAIN_URL", p::HG19_TO_HG38_CHAIN_URL),
+        ("ANCESTRY_FINE_META_URL", p::ANCESTRY_FINE_META_URL),
+        ("ANCESTRY_FINE_MAP_URL", p::ANCESTRY_FINE_MAP_URL),
+        (
+            "ANCESTRY_FINE_MAP_MIRROR_URL",
+            p::ANCESTRY_FINE_MAP_MIRROR_URL,
+        ),
+        ("ARCHAIC_URL", p::ARCHAIC_URL),
+        ("ARCHAIC_FILTERBED_URL", p::ARCHAIC_FILTERBED_URL),
+        ("ARCHAIC_1KG_SITES_URL", p::ARCHAIC_1KG_SITES_URL),
+        ("ARCHAIC_STRICT_MASK_URL", p::ARCHAIC_STRICT_MASK_URL),
+        ("ARCHAIC_SEGDUPS_URL", p::ARCHAIC_SEGDUPS_URL),
+        ("ARCHAIC_CHAIN_URL", p::ARCHAIC_CHAIN_URL),
+    ] {
+        assert!(
+            t.contains(&format!("\n{k}={v}\n")),
+            "setup.sh's {k} is not {v}"
+        );
+        assert!(!t.contains(&format!("\n{k}={v}x\n")));
+    }
+}
+
+/// The sha256 of each setup.sh function panels.rs was written from. A
+/// change to one of them (a fix that lands in setup.sh) must be ported to
+/// panels.rs, which runs these installers now: this test names the one
+/// that changed. Update its sha256 here once panels.rs does the same.
+const PORTED_FROM: [(&str, &str); 11] = [
+    (
+        "install_ancestry_panel",
+        "cbc98df8c3934d12dcbf6c9317d1b68d4fed87e10c2eeb4e382b98f423272ffb",
+    ),
+    (
+        "ancestry_fine_pins",
+        "f63a3f7eedaf790aa17fd642741a56824b05b27baf63e7487a3a0c783ba63eec",
+    ),
+    (
+        "install_fine_maps",
+        "e4bc33c682ad05314b1bcb97ae7af53a10bd11d304596afe92e2408352ced06a",
+    ),
+    (
+        "install_ancestry_fine_panel",
+        "c2849557d5d2511325d2f1fdfeba8f0e7fe27f4453e510c3226c3fa318bbdd78",
+    ),
+    (
+        "install_mocha_data",
+        "9803bdfb3bf3e346c587bcc2a6838d3521cd4dfc5b5978af698c247e9e5b5357",
+    ),
+    (
+        "install_ancient_panel",
+        "7031b0821db8ce6b5429067ec52f86bd0645549d61ae15bd8231c8f1a6189d5d",
+    ),
+    (
+        "ancient_smartpca_par",
+        "2b5999442ba324c597751377958dad33eecf57c95d27dc0cee32996a950c71d0",
+    ),
+    (
+        "archaic_filterbed_sha",
+        "8e8c68ee9ea27dfb309141503b8899f835c25635c51563d92311b9f8e1f955f4",
+    ),
+    (
+        "install_archaic",
+        "b4d9cf02813a58531269ebc27ff78b72ccffad45acf240e68fc836c4e6135968",
+    ),
+    (
+        "install_consumer_sites",
+        "c533a3394cb1f8a2af29f3f6a56135ca7cbfcc2ef40ae839f8e56fadf4240b1e",
+    ),
+    (
+        "consumer_sites_pin_check",
+        "75d7d72fba15e1cee4e7d292a408a78521a5152ab8ba7c5b0b86c3b47c7e6af6",
+    ),
+];
+
+#[test]
+fn setup_sh_s_panel_functions_are_the_ones_ported() {
+    let mut changed = Vec::new();
+    for (name, want) in PORTED_FROM {
+        let got = p::sha256_of(func(name).as_bytes());
+        if got != want {
+            changed.push(format!("{name} {got}"));
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "scripts/setup.sh changed these functions since rust/crates/og-setup/src/install/panels.rs \
+         was written from them; og runs them now, so port the change there and then update \
+         PORTED_FROM (name and new sha256): {changed:#?}"
+    );
+    // The control: one character more in a function is another sha256.
+    let f = func("install_archaic");
+    assert_ne!(p::sha256_of(format!("{f} ").as_bytes()), PORTED_FROM[8].1);
+}
+
+#[test]
+fn every_panel_flag_is_ported_and_a_row() {
+    for k in p::PORTED {
+        assert!(install::ported(k), "{k}");
+        assert!(og_setup::components::by_key(k).is_some(), "{k}");
+        assert!(install::OPT_IN.contains(k), "{k}");
+    }
+    assert_eq!(p::PORTED.len(), 6);
+}
+
+// --- install_fine_maps, with a stand-in og ------------------------------------------
+
+/// A checkout with this one's versions.env and data-sources table, a
+/// rust/og.sh that exits with OG_SH_RC, and an og that notes its call and
+/// writes each map it is asked for (or fails with OG_RC).
+fn fake_checkout(name: &str, og_sh_rc: i32) -> (PathBuf, PathBuf) {
+    let d = scratch(name);
+    let r = d.join("checkout");
+    fs::create_dir_all(r.join("rust")).unwrap();
+    fs::create_dir_all(r.join("assets")).unwrap();
+    fs::copy(root().join("versions.env"), r.join("versions.env")).unwrap();
+    fs::copy(
+        root().join("assets/data-sources.tsv"),
+        r.join("assets/data-sources.tsv"),
+    )
+    .unwrap();
+    let og_sh = r.join("rust/og.sh");
+    write(&og_sh, format!("#!/bin/sh\nexit {og_sh_rc}\n").as_bytes());
+    fs::set_permissions(&og_sh, fs::Permissions::from_mode(0o755)).unwrap();
+    let og = d.join("og");
+    write(
+        &og,
+        br#"#!/bin/bash
+printf '%s\n' "$*" >> "$(dirname "$0")/og.calls"
+[ "${1:-} ${2:-}" = "setup genetic-map" ] || exit 9
+shift 2
+zip= out=
+while [ $# -gt 0 ]; do case $1 in --zip) zip=$2; shift 2 ;; --out) out=$2; shift 2 ;; *) break ;; esac; done
+[ -s "$zip" ] || exit 3
+for c in "$@"; do printf 'map of %s\n' "$c" > "${out}/${c}.map"; done
+"#,
+    );
+    fs::set_permissions(&og, fs::Permissions::from_mode(0o755)).unwrap();
+    (r, d)
+}
+
+fn run_in(checkout: &Path, og: &Path, genome: &Path) -> Run {
+    let mut v = BTreeMap::new();
+    v.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
+    let mut r = Run::new(
+        checkout,
+        Vars::from_map(v),
+        "scripts/setup.sh",
+        &s(genome),
+        true,
+        &mut std::io::sink(),
+    )
+    .unwrap();
+    r.og = og.to_path_buf();
+    r
+}
+
+fn calls(d: &Path) -> String {
+    fs::read_to_string(d.join("og.calls")).unwrap_or_default()
+}
+
+#[test]
+fn fine_maps_are_rewritten_unless_done_names_them() {
+    let (checkout, d) = fake_checkout("maps", 0);
+    let g = d.join("genome");
+    let dir = g.join("reference/ancestry_fine/x");
+    let maps = dir.join("maps");
+    write(&maps.join("plink.GRCh38.map.zip"), b"zip");
+    let r = run_in(&checkout, &d.join("og"), &g);
+    let pin = r.version("ANCESTRY_FINE_MAP_SHA256");
+    let chroms = "chr21 chr22 ";
+    let go = || {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let rc = p::fine_maps(&r, &dir, chroms, &mut out, &mut err);
+        (rc, String::from_utf8(out).unwrap())
+    };
+    // 1. An install from before og: chr21 whole, chr22 cut short, no DONE.
+    write(&maps.join("chr21.map"), b"map of chr21\n");
+    write(&maps.join("chr22.map"), b"ma");
+    assert_eq!(go().0, Ok(()));
+    assert_eq!(
+        fs::read_to_string(maps.join("chr22.map")).unwrap(),
+        "map of chr22\n"
+    );
+    assert_eq!(
+        cat(&maps.join("DONE")),
+        format!("map={pin} chroms=chr21 chr22\n")
+    );
+    assert_eq!(calls(&d).lines().count(), 1);
+    assert!(calls(&d).contains(&format!(
+        "--zip {} --out {} chr21 chr22",
+        s(&maps.join("plink.GRCh38.map.zip")),
+        s(&maps)
+    )));
+    // 2. With DONE in place og runs no more, and a byte planted stays.
+    fs::write(maps.join("chr21.map"), b"map of chr21\nx").unwrap();
+    assert_eq!(go().0, Ok(()));
+    assert_eq!(calls(&d).lines().count(), 1);
+    assert!(
+        fs::read_to_string(maps.join("chr21.map"))
+            .unwrap()
+            .ends_with('x')
+    );
+    // 3. A DONE of other chromosomes counts as none.
+    fs::write(maps.join("DONE"), format!("map={pin} chroms=chr21\n")).unwrap();
+    assert_eq!(go().0, Ok(()));
+    assert_eq!(calls(&d).lines().count(), 2);
+    assert_eq!(
+        fs::read_to_string(maps.join("chr21.map")).unwrap(),
+        "map of chr21\n"
+    );
+    // 3b. A map removed under a matching DONE is written again.
+    fs::remove_file(maps.join("chr22.map")).unwrap();
+    assert_eq!(go().0, Ok(()));
+    assert_eq!(calls(&d).lines().count(), 3);
+    // 4. An older install's .rfmix.map stays and does not make it run again.
+    write(&maps.join("chr21.rfmix.map"), b"old\n");
+    assert_eq!(go().0, Ok(()));
+    assert_eq!(calls(&d).lines().count(), 3);
+    assert_eq!(cat(&maps.join("chr21.rfmix.map")), "old\n");
+    // og failing: the warning, no DONE.
+    fs::remove_file(maps.join("DONE")).unwrap();
+    fs::remove_file(maps.join("plink.GRCh38.map.zip")).unwrap();
+    let (rc, out) = go();
+    assert_eq!(rc, Err(1));
+    assert!(
+        out.ends_with("[WARN] Could not unpack the genetic map\n"),
+        "{out}"
+    );
+    assert!(!maps.join("DONE").exists());
+}
+
+#[test]
+fn fine_maps_without_og_warn_as_need_og_does() {
+    let (checkout, d) = fake_checkout("maps-no-og", 1);
+    let g = d.join("genome");
+    let dir = g.join("reference/ancestry_fine/x");
+    write(&dir.join("maps/DONE"), b"stale\n");
+    let r = run_in(&checkout, &d.join("og"), &g);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert_eq!(p::fine_maps(&r, &dir, "chr22 ", &mut out, &mut err), Err(1));
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "[WARN] Could not build og, which unpacks the genetic map: run scripts/setup.sh --og and look at its error.\n"
+    );
+    assert!(
+        !dir.join("maps/DONE").exists(),
+        "the stale DONE goes first, as in setup.sh"
+    );
+    assert_eq!(calls(&d), "");
+}
+
+fn cat(f: &Path) -> String {
+    fs::read_to_string(f).unwrap_or_default()
+}
+
+// --- done_with and adopt -------------------------------------------------------------
+
+#[test]
+fn done_with_deletes_only_without_keep_downloads() {
+    let (checkout, d) = fake_checkout("done-with", 0);
+    let g = d.join("genome");
+    let f = d.join("dl/x.vcf.gz");
+    for x in ["", ".part", ".checksum"] {
+        write(&PathBuf::from(format!("{}{x}", s(&f))), b"1");
+    }
+    let mut r = run_in(&checkout, &d.join("og"), &g);
+    let mut out = Vec::new();
+    p::done_with(&r, &[&f], &mut out);
+    assert!(f.exists() && out.is_empty());
+    r.vars.set("SETUP_KEEP_DOWNLOADS", "false");
+    p::done_with(&r, &[&f, &d.join("dl/none")], &mut out);
+    assert!(!f.exists() && !PathBuf::from(format!("{}.checksum", s(&f))).exists());
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        format!(
+            "  Deleted the raw download {} (SETUP_KEEP_DOWNLOADS=false).\n",
+            s(&f)
+        )
+    );
+}
+
+/// common.sh's adopt on OLD and NEW in DIR (no check), and og's, each on
+/// its own copy of the same files: what each said and left.
+fn adopt_both(name: &str, setup: &dyn Fn(&Path)) -> (String, String) {
+    let (checkout, d) = fake_checkout(name, 0);
+    let mut said = Vec::new();
+    for side in ["bash", "og"] {
+        let w = d.join(format!("side-{side}"));
+        fs::create_dir_all(&w).unwrap();
+        setup(&w);
+        let (old, new) = (w.join("old/f"), w.join("dl/f"));
+        let out = if side == "bash" {
+            bash("adopt \"$1\" \"$2\"", &[&s(&old), &s(&new)])
+        } else {
+            let r = run_in(&checkout, &d.join("og"), &d.join("genome"));
+            let mut o = Vec::new();
+            p::adopt(&r, &old, &new, None, &mut o);
+            String::from_utf8(o).unwrap()
+        };
+        let mut tree: Vec<String> = Vec::new();
+        for sub in ["old", "dl"] {
+            for e in fs::read_dir(w.join(sub)).into_iter().flatten().flatten() {
+                tree.push(format!(
+                    "{sub}/{} {}",
+                    e.file_name().to_string_lossy(),
+                    cat(&e.path())
+                ));
+            }
+        }
+        tree.sort();
+        said.push(format!("{}\n{}", out.replace(&s(&w), "W"), tree.join("\n")));
+    }
+    (said[0].clone(), said[1].clone())
+}
+
+#[test]
+fn adopt_without_a_check_is_common_sh_s() {
+    type Setup = fn(&Path);
+    let cases: [(&str, Setup); 5] = [
+        ("adopt-move", |w| {
+            write(&w.join("old/f"), b"a");
+            write(&w.join("old/f.part"), b"ap");
+            fs::create_dir_all(w.join("dl")).unwrap();
+        }),
+        ("adopt-both", |w| {
+            write(&w.join("old/f"), b"a");
+            write(&w.join("dl/f"), b"b");
+        }),
+        ("adopt-parts", |w| {
+            write(&w.join("old/f.part"), b"longer");
+            write(&w.join("dl/f.part"), b"s");
+        }),
+        ("adopt-parts-smaller", |w| {
+            write(&w.join("old/f.part"), b"s");
+            write(&w.join("dl/f.part"), b"longer");
+        }),
+        ("adopt-part-beside-whole", |w| {
+            write(&w.join("old/f.part"), b"p");
+            write(&w.join("dl/f"), b"whole");
+        }),
+    ];
+    for (name, setup) in cases {
+        let (a, b) = adopt_both(name, &setup);
+        assert_eq!(a, b, "{name}: common.sh's adopt (first) and og's differ");
+    }
+}
