@@ -218,14 +218,19 @@ check "MIX: the right side is not African ($(side MIX "$LONG_CHR" $((JUNCTION + 
 # the truth: the share of the bases whose copies of each group are right,
 # and the false breakpoints per Morgan; the continental fractions are scored
 # against the truth's share of the bases of every simulated chromosome. The
-# floors and ceilings come from the scores measured on this reduced panel,
-# with a margin: accuracy 0.03 below the measured share and fraction error
-# 0.03 above; false breakpoints one more than measured, per Morgan of the
-# painted region (0.29 Morgan, so one breakpoint is 3.4 per Morgan), rounded
-# up. Measured: SIMAE 0.9837, 0 false of 1 called, 0.0867; SIMWE 0.9557, 2
-# of 5, 0.0466; SIMW 1.0000, 0 of 0, 0.0645. Two red controls must fail
-# them: SIMAE against the rotated labels (in the red control below), and
-# SIMWE's painting with every breakpoint moved 1.5 Mb (about 3 cM).
+# floors and ceilings are a regression check of og's code on these three
+# fixed genomes, not a bound on its accuracy on other genomes: each is that
+# genome's own score on this reduced panel with a margin, accuracy 0.03
+# below the measured share and fraction error 0.03 above; false breakpoints
+# one more than measured, per Morgan of the painted region (0.29 Morgan, so
+# one breakpoint is 3.4 per Morgan), rounded up. Two of the three people, B
+# and C, are also among the 19 people of the benchmark genomes the painter's
+# evidence weight was chosen on (HELDOUT in tests/bench/ancestry-engines.sh);
+# the benchmark measures accuracy. Measured: SIMAE 0.9837, 0 false of 1
+# called, 0.0867; SIMWE 0.9557, 2 of 5, 0.0466; SIMW 1.0000, 0 of 0, 0.0645.
+# Three red controls must fail them: SIMAE against the rotated labels (in
+# the red control below), SIMWE's painting with every breakpoint moved
+# 1.5 Mb (about 3 cM), and SIMWE's painting over-segmented.
 #   name   mu                T   seed  acc   false/M  |q-t|
 SIM_CASES="SIMAE  AFR=0.5,EAS=0.5  6   1     0.9537  3.5      0.1167
 SIMWE  WEA=0.5,EAS=0.5  20  2     0.9257  10.3     0.0766
@@ -336,6 +341,29 @@ WE_ACC=$(awk '$1 == "SIMWE" {print $5}' <<< "$SIM_CASES") WE_FBPM=$(awk '$1 == "
 check "red: SIMWE's painting moved 1.5 Mb fails the accuracy floor (${r_acc:-none} < ${WE_ACC})" below "$r_acc" "$WE_ACC"
 check "red: and the false-breakpoint ceiling (${r_fbpm:-none} > ${WE_FBPM})" \
   test "$(ge "$r_fbpm" 0 && below "$WE_FBPM" "$r_fbpm" && echo pass)" = pass
+# Red control: SIMWE's painting over-segmented. The first copy is flipped to
+# another group for 3 kb in every 300 kb, which adds about 100 breakpoints
+# with no true one near them. That changes about 1% of the bases, inside the
+# accuracy margin, so the false-breakpoint ceiling is the check that must
+# catch it.
+mkdir -p "${G}/SIMWO/ancestry_fine"
+# shellcheck disable=SC2016 # $2 to $5 are awk's fields
+awk -F'\t' -v OFS='\t' -v c="$LONG_CHR" -v lo="$LONG_START" '
+  /^#/ || $1 != c { print; next }
+  h == "" { h = $4 }
+  $4 != h { print; next }
+  {
+    a = $2; b = $3; g = $5; o = g == "AFR" ? "EAS" : "AFR"
+    for (x = a; x < b; x = q) {
+      t = lo + int((x - lo) / 300000) * 300000
+      if (x < lo) { q = lo; y = g } else if (x < t + 3000) { q = t + 3000; y = o } else { q = t + 300000; y = g }
+      if (q > b) q = b
+      $2 = x; $3 = q; $5 = y; print
+    }
+  }' "${G}/SIMWE/ancestry_fine/SIMWE_painting.bed" > "${G}/SIMWO/ancestry_fine/SIMWO_painting.bed" 2>/dev/null
+read -r _ o_fbpm _ o_called _ <<< "$(sim_score SIMWO "${CASE_TMP}/SIMWE.truth.bed")"
+check "red: SIMWE's painting over-segmented fails the false-breakpoint ceiling (${o_fbpm:-none} > ${WE_FBPM}, ${o_called:-?} called)" \
+  test "$(ge "$o_fbpm" 0 && below "$WE_FBPM" "$o_fbpm" && echo pass)" = pass
 printf '\nSimulated genomes: %s s for the three\n\n' "$(( $(date +%s) - T_SIM ))" >> "$E2E_NOTES"
 
 # --- TWO: a two-sample gVCF ------------------------------------------------------------
