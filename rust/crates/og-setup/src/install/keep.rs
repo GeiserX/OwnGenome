@@ -3,13 +3,18 @@
 //! into the downloads folder (OG_DOWNLOADS), and [`done_with`] keeps an
 //! installed download there, or deletes it under SETUP_KEEP_DOWNLOADS=false.
 //!
-//! Each moves and deletes files as `mv` and `rm -rf` do. When the native
-//! call fails (another filesystem, no permission), the host's own `mv`,
-//! `rm` or `mkdir` runs it, so the message on stderr is the one bash prints.
+//! [`mv`], [`rm_rf`] and [`mkdir_p`] are `mv --`, `rm -rf --` and `mkdir -p`
+//! for every installer og runs. Each does the plain case itself. Any other
+//! case (an error, a move to another filesystem, the same file, `.` or `..`)
+//! runs the host's own tool on the same arguments, with its stderr written to
+//! ERR. So the result and the message are the ones bash gets from coreutils.
+//! The one difference: og never asks before it replaces a read-only file,
+//! where `mv` asks when stdin is a terminal.
 
 use super::Run;
 use std::io::Write;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// `[ -e PATH ]`: there, following a symlink.
@@ -22,40 +27,112 @@ pub fn is_file(p: &str) -> bool {
     Path::new(p).is_file()
 }
 
+/// `[ -r PATH ]`.
 fn readable(p: &str) -> bool {
     rustix::fs::access(p, rustix::fs::Access::READ_OK).is_ok()
 }
 
-/// Runs a host tool with stdout and stderr shared; true when it exits 0.
-fn host(out: &mut dyn Write, tool: &str, args: &[&str]) -> bool {
-    let _ = out.flush();
-    crate::child::status(Command::new(tool).args(args).stdin(Stdio::null()))
-        .is_ok_and(|s| s.success())
+/// TOOL ARGS on the host: true when it exits 0. Its stderr goes to ERR.
+fn host(err: &mut dyn Write, tool: &str, args: &[&str]) -> bool {
+    let mut c = Command::new(tool);
+    c.args(args).stdin(Stdio::null()).stderr(Stdio::piped());
+    match crate::child::output(&mut c) {
+        Ok(o) => {
+            let _ = err.write_all(&o.stderr);
+            o.status.success()
+        }
+        Err(e) => {
+            let _ = writeln!(err, "{tool}: {e}");
+            false
+        }
+    }
 }
 
-/// `mv -- FROM TO`.
-pub fn mv(from: &str, to: &str, out: &mut dyn Write) -> bool {
-    std::fs::rename(from, to).is_ok() || host(out, "mv", &["--", from, to])
+/// `mv -- FROM TO`: FROM moves into TO when TO is a folder (or a symlink
+/// to one), else to TO.
+pub fn mv(from: &str, to: &str, err: &mut dyn Write) -> bool {
+    if let Some(target) = plain_move(from, to)
+        && std::fs::rename(from, &target).is_ok()
+    {
+        return true;
+    }
+    host(err, "mv", &["--", from, to])
 }
 
-/// `rm -rf -- PATH`: true when PATH is gone.
-pub fn rm_rf(p: &str, out: &mut dyn Write) -> bool {
-    let path = Path::new(p);
-    let gone = match std::fs::symlink_metadata(path) {
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        Ok(m) if m.is_dir() => std::fs::remove_dir_all(path).is_ok(),
-        Ok(_) => std::fs::remove_file(path).is_ok(),
+/// Where `mv FROM TO` puts FROM, when a rename does what mv does; `None`
+/// leaves the move to the host's mv.
+fn plain_move(from: &str, to: &str) -> Option<PathBuf> {
+    let src = std::fs::symlink_metadata(from).ok()?;
+    if from.ends_with('/') || to.ends_with('/') || from.ends_with("/.") || from == "." {
+        return None;
+    }
+    let to_p = Path::new(to);
+    let target = if to_p.is_dir() {
+        to_p.join(Path::new(from).file_name()?)
+    } else {
+        to_p.to_path_buf()
     };
-    gone || host(out, "rm", &["-rf", "--", p])
+    // mv refuses a move onto the same file (the path itself, a hard link).
+    if let Ok(t) = std::fs::symlink_metadata(&target)
+        && t.dev() == src.dev()
+        && t.ino() == src.ino()
+    {
+        return None;
+    }
+    Some(target)
 }
 
-/// `mkdir -p DIR`.
-pub fn mkdir_p(dir: &str, out: &mut dyn Write) -> bool {
-    std::fs::create_dir_all(dir).is_ok() || host(out, "mkdir", &["-p", "--", dir])
+/// `rm -rf -- PATH...`: each PATH goes, even when another cannot; true when
+/// all are gone.
+pub fn rm_rf(paths: &[&str], err: &mut dyn Write) -> bool {
+    let mut ok = true;
+    for p in paths {
+        ok &= rm_one(p, err);
+    }
+    ok
 }
 
-/// What adopt checks a file with: `fetch URL FILE [KIND VALUE]`, run as
-/// `og setup fetch` with its output discarded (`> /dev/null 2>&1`).
+fn rm_one(p: &str, err: &mut dyn Write) -> bool {
+    // rm refuses `.`, `..` and `/`; a trailing slash follows a symlink.
+    let plain = !p.is_empty()
+        && !p.ends_with('/')
+        && !p.ends_with("/.")
+        && p != "."
+        && Path::new(p).file_name().is_some();
+    if plain {
+        let gone = match std::fs::symlink_metadata(p) {
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Ok(m) if m.is_dir() => std::fs::remove_dir_all(p).is_ok(),
+            Ok(_) => std::fs::remove_file(p).is_ok(),
+        };
+        if gone {
+            return true;
+        }
+    }
+    host(err, "rm", &["-rf", "--", p])
+}
+
+/// `mkdir -p -- DIR`.
+pub fn mkdir_p(dir: &str, err: &mut dyn Write) -> bool {
+    std::fs::create_dir_all(dir).is_ok() || host(err, "mkdir", &["-p", "--", dir])
+}
+
+/// `dirname PATH`.
+pub fn dirname(p: &str) -> String {
+    let t = p.trim_end_matches('/');
+    if t.is_empty() {
+        return if p.starts_with('/') { "/" } else { "." }.to_owned();
+    }
+    match t.rfind('/') {
+        None => ".".to_owned(),
+        Some(i) => match t[..i].trim_end_matches('/') {
+            "" => "/".to_owned(),
+            d => d.to_owned(),
+        },
+    }
+}
+
+/// The check adopt gives fetch: `fetch URL FILE [KIND VALUE]`.
 pub struct Check<'a> {
     pub url: &'a str,
     /// The checksum kind and value; `None` for adopt's URL-only form.
@@ -63,39 +140,31 @@ pub struct Check<'a> {
 }
 
 /// adopt OLD NEW [URL [KIND VALUE]] of common.sh: a raw download (and its
-/// `.part`) an older setup left at OLD moves to NEW in the downloads
-/// folder. When both are there, one goes only once fetch's check of NEW
-/// says which is the download. Messages go to OUT.
-pub fn adopt(r: &Run, old: &str, new: &str, check: Option<&Check>, out: &mut dyn Write) {
+/// `.part`) an older setup left at OLD moves to NEW in the downloads folder.
+/// When both are there, one goes only once fetch's check of NEW says which
+/// is the download. The check is [`Run::fetch`], with its messages
+/// discarded (`> /dev/null 2>&1`). Messages go to OUT, the errors of mv,
+/// rm and mkdir to ERR.
+pub fn adopt(
+    r: &Run,
+    old: &str,
+    new: &str,
+    check: Option<&Check>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) {
     let verify = |file: &str| -> bool {
         let Some(c) = check else { return false };
-        let mut cmd = Command::new(&r.og);
-        cmd.args(["setup", "fetch", c.url, file]);
-        if let Some((kind, value)) = c.sum {
-            cmd.args([kind, value]);
-        }
-        for k in [
-            "PGP_ROOT",
-            "GENOME_DIR",
-            "OG_DOWNLOADS",
-            "SETUP_KEEP_DOWNLOADS",
-        ] {
-            if let Some(v) = r.vars.get(k) {
-                cmd.env(k, v);
-            }
-        }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        crate::child::status(&mut cmd).is_ok_and(|s| s.success())
+        let (kind, value) = c.sum.unwrap_or(("", ""));
+        r.fetch(c.url, Path::new(file), kind, value, &mut std::io::sink())
     };
     let has_url = check.is_some();
     let has_sum = check.is_some_and(|c| c.sum.is_some());
-    adopt_with(old, new, has_url, has_sum, &verify, out);
+    adopt_with(old, new, has_url, has_sum, &verify, out, err);
 }
 
-/// adopt with the check given: VERIFY(NEW) is `fetch URL NEW ...`, HAS_URL
-/// whether a URL was given at all (`$# -gt 0`), HAS_SUM whether a checksum
+/// [`adopt`] with its check given: VERIFY(NEW) is `fetch URL NEW ...`,
+/// HAS_URL whether a URL was given (`$# -gt 0`), HAS_SUM whether a checksum
 /// came with it (`$# -ge 3`).
 pub fn adopt_with(
     old: &str,
@@ -104,6 +173,7 @@ pub fn adopt_with(
     has_sum: bool,
     verify: &dyn Fn(&str) -> bool,
     out: &mut dyn Write,
+    err: &mut dyn Write,
 ) {
     let old_part = format!("{old}.part");
     if exists(old) && exists(new) {
@@ -111,8 +181,7 @@ pub fn adopt_with(
         let has_url = has_url && is_file(old) && is_file(new);
         if has_url && verify(new) {
             // Not kept: a second copy of a checked file in the downloads folder.
-            rm_rf(old, out);
-            rm_rf(&old_part, out);
+            rm_rf(&[old, &old_part], err);
             let _ = writeln!(
                 out,
                 "  Deleted {old}, left by an older setup: {new} is the same download, checked."
@@ -120,22 +189,22 @@ pub fn adopt_with(
             return;
         }
         let aside = format!("{new}.adopt");
-        if has_url && mv(new, &aside, out) {
-            if mv(old, new, out) {
+        if has_url && mv(new, &aside, err) {
+            if mv(old, new, err) {
                 if verify(new) {
                     // Not kept: the copy that failed its check, replaced by the one that passed.
-                    rm_rf(&aside, out);
+                    rm_rf(&[&aside], err);
                     let _ = writeln!(
                         out,
                         "  {new} failed its check; replaced it with {old}, left by an older setup, which passes."
                     );
                     return;
                 }
-                if mv(new, old, out) {
-                    mv(&aside, new, out);
+                if mv(new, old, err) {
+                    mv(&aside, new, err);
                 }
             } else {
-                mv(&aside, new, out);
+                mv(&aside, new, err);
             }
         }
         let _ = writeln!(
@@ -156,7 +225,7 @@ pub fn adopt_with(
             // with no check, or one that fails, it stays where it is.
             if has_sum && is_file(new) && verify(new) {
                 // Not kept: a partial copy of a checked file in the downloads folder.
-                rm_rf(&old_part, out);
+                rm_rf(&[&old_part], err);
                 let _ = writeln!(
                     out,
                     "  Deleted {old}.part, a partial download left by an older setup: {new} is the whole download, checked."
@@ -178,12 +247,12 @@ pub fn adopt_with(
                 && readable(&ox)
                 && readable(&nx)
                 && size(&ox) > size(&nx)
-                && mv(&nx, &aside, out)
-                && (mv(&ox, &nx, out) || {
-                    mv(&aside, &nx, out);
+                && mv(&nx, &aside, err)
+                && (mv(&ox, &nx, err) || {
+                    mv(&aside, &nx, err);
                     false
                 })
-                && mv(&aside, &ox, out);
+                && mv(&aside, &ox, err);
             if swapped {
                 let _ = writeln!(
                     out,
@@ -195,36 +264,38 @@ pub fn adopt_with(
                     "  [WARN] {ox}, left by an older setup, and {nx} are both here; neither is deleted, and {nx} is the one fetch uses."
                 );
             }
-        } else {
-            let parent = Path::new(new)
-                .parent()
-                .map(|p| p.to_string_lossy().into_owned())
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| ".".to_owned());
-            if mkdir_p(&parent, out) && mv(&ox, &nx, out) {
-                let _ = writeln!(out, "  Moved {ox}, left by an older setup, to {nx}.");
-            }
+        } else if mkdir_p(&dirname(new), err) && mv(&ox, &nx, err) {
+            let _ = writeln!(out, "  Moved {ox}, left by an older setup, to {nx}.");
         }
     }
 }
 
 /// done_with FILE... of common.sh: each installed raw download stays in the
 /// downloads folder, unless SETUP_KEEP_DOWNLOADS is false; then it goes,
-/// with its `.part` and the checksum saved beside it. The status is the
-/// last file's, as the shell loop's is.
-pub fn done_with(r: &Run, files: &[&str], out: &mut dyn Write) -> bool {
-    if r.vars.nonempty("SETUP_KEEP_DOWNLOADS").unwrap_or("true") != "false" {
+/// with its `.part` and the checksum saved beside it, all three even when
+/// one cannot go. The status is the last file's, as the shell loop's is.
+pub fn done_with(r: &Run, files: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    done_with_keep(r.vars.nonempty("SETUP_KEEP_DOWNLOADS"), files, out, err)
+}
+
+/// [`done_with`] with SETUP_KEEP_DOWNLOADS given (`None` when unset or empty).
+pub fn done_with_keep(
+    keep: Option<&str>,
+    files: &[&str],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    if keep.unwrap_or("true") != "false" {
         return true;
     }
     let mut ok = true;
-    for f in files {
+    for &f in files {
         if !exists(f) {
             ok = true;
             continue;
         }
-        ok = rm_rf(f, out)
-            && rm_rf(&format!("{f}.part"), out)
-            && rm_rf(&format!("{f}.checksum"), out);
+        let (part, sum) = (format!("{f}.part"), format!("{f}.checksum"));
+        ok = rm_rf(&[f, &part, &sum], err);
         if ok {
             let _ = writeln!(
                 out,

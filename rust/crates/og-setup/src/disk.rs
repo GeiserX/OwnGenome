@@ -79,13 +79,13 @@ pub fn clinical_disk_ok(
     out: &mut dyn Write,
 ) -> bool {
     // mkdir -p and rm -rf as the shell runs them: a failure prints their message.
-    if !keep::mkdir_p(&dir.to_string_lossy(), out) {
+    if !keep::mkdir_p(&dir.to_string_lossy(), &mut std::io::stderr()) {
         return false;
     }
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             if e.file_name().to_string_lossy().starts_with(".extract.")
-                && !keep::rm_rf(&e.path().to_string_lossy(), out)
+                && !keep::rm_rf(&[&e.path().to_string_lossy()], &mut std::io::stderr())
             {
                 return false;
             }

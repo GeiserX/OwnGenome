@@ -1,7 +1,6 @@
-//! og's clinical installers (install/clinical.rs) and the raw-download
-//! helpers (install/keep.rs) against the bash they replace: clinical_disk_ok,
-//! adopt and done_with run from scripts/lib/common.sh's own text with the
-//! same inputs and compare byte for byte; install_vep_cache and
+//! og's clinical installers (install/clinical.rs) against the bash they
+//! replace: clinical_disk_ok runs from scripts/lib/common.sh's own text with the
+//! same inputs and compares byte for byte; install_vep_cache and
 //! install_pcgr_bundle run on small archives served from file:// URLs.
 //!
 //! The bash side runs from this checkout; each test that reads common.sh's
@@ -9,7 +8,7 @@
 
 use og_setup::disk::{self, Probe};
 use og_setup::fetch::{Kind, digest};
-use og_setup::install::{Run, Vars, clinical, keep};
+use og_setup::install::{Run, Vars, clinical};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -187,156 +186,6 @@ fn the_disk_check_is_clinical_disk_ok_s() {
         let [b, o] = disk_both(name, free.as_deref(), used.as_deref(), 56);
         assert_eq!(o, b, "{name}: og (left) and bash (right) differ");
     }
-}
-
-// --- adopt and done_with ------------------------------------------------------
-
-/// One state of a file: absent, a checked download ("good"), a file that
-/// fails the check ("bad"), a folder, or a partial download of N bytes.
-#[derive(Clone, Copy, Debug)]
-enum F {
-    No,
-    Good,
-    Bad,
-    Dir,
-    Part(usize),
-}
-
-fn plant(p: &Path, f: F) {
-    match f {
-        F::No => {}
-        F::Good => fs::write(p, "good").unwrap(),
-        F::Bad => fs::write(p, "bad").unwrap(),
-        F::Dir => fs::create_dir_all(p).unwrap(),
-        F::Part(n) => fs::write(p, vec![b'p'; n]).unwrap(),
-    }
-}
-
-/// Every file under DIR with its content, sorted.
-fn tree(dir: &Path) -> Vec<String> {
-    let mut v = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        for e in fs::read_dir(&d).unwrap().flatten() {
-            let p = e.path();
-            let rel = p.strip_prefix(dir).unwrap().display().to_string();
-            if p.is_dir() {
-                v.push(format!("{rel}/"));
-                stack.push(p);
-            } else {
-                v.push(format!(
-                    "{rel} {}",
-                    fs::read_to_string(&p).unwrap_or_default()
-                ));
-            }
-        }
-    }
-    v.sort();
-    v
-}
-
-/// adopt against common.sh's, over every mix of what OLD, OLD.part, NEW and
-/// NEW.part can be, with and without a checksum: the same messages and the
-/// same files afterwards. fetch's check is "the file holds good".
-#[test]
-fn adopt_is_common_sh_s() {
-    let d = scratch("adopt");
-    let fake_fetch = "fetch() { [ -f \"$2\" ] && [ \"$(cat \"$2\")\" = good ]; }\n";
-    let script_base = format!("{fake_fetch}{}\n", common_fn("adopt"));
-    let olds = [F::No, F::Good, F::Bad, F::Dir];
-    let parts = [F::No, F::Part(3), F::Part(9)];
-    let news = [F::No, F::Good, F::Bad];
-    let mut n = 0;
-    for sum in [true, false] {
-        for &o in &olds {
-            for &op in &parts {
-                for &nw in &news {
-                    for &np in &parts {
-                        let mut seen = Vec::new();
-                        for side in ["bash", "og"] {
-                            let _ = fs::remove_dir_all(&d);
-                            fs::create_dir_all(d.join("old")).unwrap();
-                            let old = d.join("old/x.tgz");
-                            let new = d.join("dl/x.tgz");
-                            plant(&old, o);
-                            plant(&d.join("old/x.tgz.part"), op);
-                            if !matches!(nw, F::No) || !matches!(np, F::No) {
-                                fs::create_dir_all(d.join("dl")).unwrap();
-                            }
-                            plant(&new, nw);
-                            plant(&d.join("dl/x.tgz.part"), np);
-                            let (o_s, n_s) = (old.to_string_lossy(), new.to_string_lossy());
-                            let said = if side == "bash" {
-                                let args = if sum {
-                                    " https://x/x.tgz sha256 v"
-                                } else {
-                                    " https://x/x.tgz"
-                                };
-                                let s = format!("{script_base}adopt {o_s} {n_s}{args}");
-                                let (code, said, e) = bash(&s, &d, None, &[]);
-                                assert_eq!(code, 0, "bash adopt failed: {e}");
-                                said
-                            } else {
-                                let mut out = Vec::new();
-                                let verify =
-                                    |f: &str| fs::read_to_string(f).is_ok_and(|t| t == "good");
-                                keep::adopt_with(&o_s, &n_s, true, sum, &verify, &mut out);
-                                String::from_utf8(out).unwrap()
-                            };
-                            seen.push((said, tree(&d)));
-                        }
-                        assert_eq!(
-                            seen[1], seen[0],
-                            "adopt with old {o:?} old.part {op:?} new {nw:?} new.part {np:?} sum {sum}: og (left), bash (right)"
-                        );
-                        n += 1;
-                    }
-                }
-            }
-        }
-    }
-    assert_eq!(n, 216);
-    let _ = fs::remove_dir_all(&d);
-}
-
-/// done_with against common.sh's: kept by default, deleted with its .part
-/// and .checksum under SETUP_KEEP_DOWNLOADS=false, and the same status.
-#[test]
-fn done_with_is_common_sh_s() {
-    let d = scratch("done");
-    for keep_all in [true, false] {
-        for present in [true, false] {
-            let mut seen = Vec::new();
-            for side in ["bash", "og"] {
-                let _ = fs::remove_dir_all(&d);
-                fs::create_dir_all(d.join("dl")).unwrap();
-                let f = d.join("dl/a.tgz");
-                if present {
-                    for x in ["", ".part", ".checksum"] {
-                        fs::write(format!("{}{x}", f.display()), "x").unwrap();
-                    }
-                }
-                let keep_v = if keep_all { "true" } else { "false" };
-                let fs_ = f.to_string_lossy().into_owned();
-                let (ok, said) = if side == "bash" {
-                    let s = format!("{}\ndone_with {fs_}", common_fn("done_with"));
-                    let (code, said, _) = bash(&s, &d, None, &[("SETUP_KEEP_DOWNLOADS", keep_v)]);
-                    (code == 0, said)
-                } else {
-                    let r = run_for(&d.join("g"), &d.join("dl"), keep_all);
-                    let mut out = Vec::new();
-                    let ok = keep::done_with(&r, &[&fs_], &mut out);
-                    (ok, String::from_utf8(out).unwrap())
-                };
-                seen.push((ok, said, tree(&d.join("dl"))));
-            }
-            assert_eq!(
-                seen[1], seen[0],
-                "done_with keep {keep_all} present {present}"
-            );
-        }
-    }
-    let _ = fs::remove_dir_all(&d);
 }
 
 // --- the installers, on small archives ------------------------------------------

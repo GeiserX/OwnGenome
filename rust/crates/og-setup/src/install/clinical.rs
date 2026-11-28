@@ -16,7 +16,7 @@
 //! through install_vep_cache, and a full setup's bash calls all three.
 
 use super::keep::{self, Check, exists, is_file};
-use super::{Missing, Run, Vars, shell_quote};
+use super::{Missing, Ported, Run, Vars, shell_quote};
 use crate::disk;
 use crate::fetch::{self, Sources};
 use std::io::Write;
@@ -24,7 +24,10 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The keys this module runs.
-pub const PORTED: &[&str] = &["vep-cache", "clinical-data"];
+pub const PORTED: &[Ported] = &[
+    Ported::downloaded("vep-cache"),
+    Ported::downloaded("clinical-data"),
+];
 
 /// Runs KEY when it is one of [`PORTED`]; its exit status.
 pub fn run(key: &str, r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
@@ -96,13 +99,16 @@ pub fn disk_ok(
 }
 
 /// `rm -rf DIR/.extract.*`: the staging trees of stopped extractions.
-fn clear_staging(dir: &str, out: &mut dyn Write) {
+fn clear_staging(dir: &str, err: &mut dyn Write) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
     for e in rd.flatten() {
         if e.file_name().to_string_lossy().starts_with(".extract.") {
-            keep::rm_rf(&format!("{dir}/{}", e.file_name().to_string_lossy()), out);
+            keep::rm_rf(
+                &[&format!("{dir}/{}", e.file_name().to_string_lossy())],
+                err,
+            );
         }
     }
 }
@@ -210,7 +216,7 @@ pub fn install_cache_from(
         let _ = writeln!(err, "  Remove it and run again.");
         return false;
     }
-    if !keep::mkdir_p(&format!("{dir}/homo_sapiens"), out) {
+    if !keep::mkdir_p(&format!("{dir}/homo_sapiens"), err) {
         return false;
     }
     let check = Check {
@@ -223,6 +229,7 @@ pub fn install_cache_from(
         tarball,
         Some(&check),
         out,
+        err,
     );
     // fetch uses a kept tarball that matches its CHECKSUMS line with no
     // download (it reads that small list first), so an install stopped
@@ -231,25 +238,25 @@ pub fn install_cache_from(
         return false;
     }
     let _ = writeln!(out, "  Extracting {}...", base(tarball));
-    clear_staging(dir, out);
+    clear_staging(dir, err);
     let Some(tmp) = staging(dir, err) else {
         return false;
     };
     let unpacked = format!("{tmp}/homo_sapiens/{rel}_GRCh38");
     if !untar(tarball, &tmp, out, err) || !is_file(&format!("{unpacked}/info.txt")) {
-        keep::rm_rf(&tmp, out);
+        keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
             "ERROR: could not unpack {tarball} into a {rel}_GRCh38 cache."
         );
         return false;
     }
-    if !keep::mv(&unpacked, &fin, out) {
-        keep::rm_rf(&tmp, out);
+    if !keep::mv(&unpacked, &fin, err) {
+        keep::rm_rf(&[&tmp], err);
         return false;
     }
-    keep::rm_rf(&tmp, out);
-    keep::done_with(r, &[tarball], out)
+    keep::rm_rf(&[&tmp], err);
+    keep::done_with(r, &[tarball], out, err)
 }
 
 /// install_pcgr_bundle DIR: the PCGR/CPSR bundle PCGR_DATA_BUNDLE, checked
@@ -295,7 +302,7 @@ pub fn install_bundle_from(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> bool {
-    if !keep::mkdir_p(dir, out) {
+    if !keep::mkdir_p(dir, err) {
         return false;
     }
     let check = Check {
@@ -308,16 +315,17 @@ pub fn install_bundle_from(
         tarball,
         Some(&check),
         out,
+        err,
     );
     if !r.fetch(url, Path::new(tarball), "sha256", sha256, err) {
         return false;
     }
-    clear_staging(dir, out);
+    clear_staging(dir, err);
     let Some(tmp) = staging(dir, err) else {
         return false;
     };
     if !untar(tarball, &tmp, out, err) || !is_dir(&format!("{tmp}/data/grch38")) {
-        keep::rm_rf(&tmp, out);
+        keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
             "ERROR: could not unpack {tarball} into PCGR data/grch38."
@@ -327,18 +335,18 @@ pub fn install_bundle_from(
     // An incomplete destination is never mistaken for a completed bundle.
     let dest = format!("{dir}/{bundle}");
     if exists(&dest) {
-        keep::rm_rf(&tmp, out);
+        keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
             "ERROR: {dest} exists without data; remove it and retry."
         );
         return false;
     }
-    if !keep::mv(&tmp, &dest, out) {
-        keep::rm_rf(&tmp, out);
+    if !keep::mv(&tmp, &dest, err) {
+        keep::rm_rf(&[&tmp], err);
         return false;
     }
-    keep::done_with(r, &[tarball], out);
+    keep::done_with(r, &[tarball], out, err);
     let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle installed.");
     true
 }
