@@ -118,7 +118,7 @@ for d in "${ab}"/run.*; do
     same=$((same + 1))
   elif ! $control; then
     echo "=== check-ab $(basename "$d"): validate-setup.sh $(cat "${d}/args")(from $(cat "${d}/cwd")) differs in: $(tr '\n' ' ' < "${d}/differs")"
-    for k in $(cat "${d}/differs"); do diff "${d}/a.${k}" "${d}/b.${k}" | head -40 || true; done
+    while read -r k; do diff "${d}/a.${k}" "${d}/b.${k}" | head -40 || true; done < "${d}/differs"
   fi
 done
 echo "check-ab: ${runs} call(s), ${same} the same on both sides, $((runs - same)) different; og answered ${by_og}, bash $((runs - by_og)) (og could not run)."
