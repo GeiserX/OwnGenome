@@ -109,7 +109,7 @@ side_tree() {
 
 # compare NAME RC ARGS...: setup.sh ARGS (@G@ is the install folder) under
 # OG_SETUP=bash and under og, each in the install folder NAME-SIDE/genome,
-# seeded by the function seed_NAME when there is one. Exomiser's unpacked
+# seeded by the function seed_NAME (dashes as _) when there is one. Exomiser's unpacked
 # files are compared with og's modes: 600 for bash's 644, 700 for its 755.
 compare() {
   local name=$1 rc=$2 side g start what
@@ -117,7 +117,7 @@ compare() {
   for side in bash og; do
     g="${CASE_WORK}/${name}-${side}/genome"
     mkdir -p "$g"
-    if declare -F "seed_${name}" > /dev/null; then "seed_${name}" "$g"; fi
+    if declare -F "seed_${name//-/_}" > /dev/null; then "seed_${name//-/_}" "$g"; fi
     start=$(wc -l < "$FAKE_DOCKER_LOG")
     OG_SETUP=$side run_expect "$rc" "${name}-${side}" "$SETUP" "${@//@G@/$g}"
     sed "s|${g}|G|g" "${CASE_WORK}/${name}-${side}.out" > "${CASE_WORK}/${name}-${side}.said"
