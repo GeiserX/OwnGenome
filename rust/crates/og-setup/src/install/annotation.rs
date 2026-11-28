@@ -87,13 +87,14 @@ fn mv(from: &Path, to: &Path, err: &mut dyn Write) -> bool {
         Ok(()) => true,
         Err(e) if e.raw_os_error() == Some(rustix::io::Errno::XDEV.raw_os_error()) => {
             let _ = err.flush();
-            Command::new("mv")
-                .arg("--")
-                .arg(from)
-                .arg(to)
-                .stdin(Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success())
+            crate::child::status(
+                Command::new("mv")
+                    .arg("--")
+                    .arg(from)
+                    .arg(to)
+                    .stdin(Stdio::null()),
+            )
+            .is_ok_and(|s| s.success())
         }
         Err(e) => {
             let _ = writeln!(
@@ -545,14 +546,15 @@ pub fn annotsv_bundle(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     flush(out, err);
-    let untarred = Command::new("tar")
-        .arg("-xzf")
-        .arg(&tarball)
-        .arg("-C")
-        .arg(&part)
-        .stdin(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
+    let untarred = crate::child::status(
+        Command::new("tar")
+            .arg("-xzf")
+            .arg(&tarball)
+            .arg("-C")
+            .arg(&part)
+            .stdin(Stdio::null()),
+    )
+    .is_ok_and(|s| s.success());
     if !untarred {
         let _ = rm_rf(&part);
         let _ = writeln!(
@@ -590,24 +592,25 @@ pub fn annotsv_bundle(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 
 /// `du -sh DIR | cut -f1`.
 fn du_sh(dir: &Path) -> String {
-    Command::new("du")
-        .arg("-sh")
-        .arg(dir)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .next()
-                .unwrap_or("")
-                .split('\t')
-                .next()
-                .unwrap_or("")
-                .to_owned()
-        })
-        .unwrap_or_default()
+    crate::child::output(
+        Command::new("du")
+            .arg("-sh")
+            .arg(dir)
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()
+    .map(|o| {
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .split('\t')
+            .next()
+            .unwrap_or("")
+            .to_owned()
+    })
+    .unwrap_or_default()
 }
 
 /// The records of gnomAD-SV's sites that AnnotSV keeps for its benign set:
@@ -1064,7 +1067,7 @@ pub fn annotsv_merge_benign(
             if let Ok(f2) = f2 {
                 cmd.stderr(f2);
             }
-            match cmd.status() {
+            match crate::child::status(&mut cmd) {
                 Ok(s) => exit_code(s),
                 Err(_) => 127,
             }
