@@ -58,7 +58,7 @@ fn awks() -> Vec<String> {
             .args(["BEGIN { exit 0 }"])
             .status()
             .is_ok_and(|s| s.success());
-        if ok && !(a == "awk" && !found.is_empty()) {
+        if ok && (a != "awk" || found.is_empty()) {
             found.push(a.to_owned());
         }
     }
@@ -73,7 +73,11 @@ fn run_awk(awk: &str, args: &[&str], prog: &str, input: &Path) -> Vec<u8> {
         .arg(input)
         .output()
         .unwrap();
-    assert!(o.status.success(), "{awk}: {}", String::from_utf8_lossy(&o.stderr));
+    assert!(
+        o.status.success(),
+        "{awk}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
     o.stdout
 }
 
@@ -102,7 +106,12 @@ fn the_gnomad_sv_adapter_gives_the_awk_rows() {
     let (og, n) = og_gnomad(&input, &BENIGN);
     assert!(n > 5 && n < 35, "the slice keeps some and drops some: {n}");
     for awk in awks() {
-        let want = run_awk(&awk, &["-F", "\\t", "-v", "OFS=\\t", "-v", "ver=4.1"], &prog, &input);
+        let want = run_awk(
+            &awk,
+            &["-F", "\\t", "-v", "OFS=\\t", "-v", "ver=4.1"],
+            &prog,
+            &input,
+        );
         assert_eq!(
             String::from_utf8_lossy(&og),
             String::from_utf8_lossy(&want),
@@ -118,14 +127,30 @@ fn a_planted_threshold_turns_the_adapter_red() {
     // Real records sit at AF 0.001 and N_HOMALT 5 and just under each. None
     // sits near AN 1000 (the_adapter_is_awk_on_made_up_boundaries plants it).
     let planted = [
-        Benign { af: 0.0011, ..BENIGN },
-        Benign { af: 0.0009, ..BENIGN },
-        Benign { homalt: 6.0, ..BENIGN },
-        Benign { homalt: 4.0, ..BENIGN },
+        Benign {
+            af: 0.0011,
+            ..BENIGN
+        },
+        Benign {
+            af: 0.0009,
+            ..BENIGN
+        },
+        Benign {
+            homalt: 6.0,
+            ..BENIGN
+        },
+        Benign {
+            homalt: 4.0,
+            ..BENIGN
+        },
     ];
     for th in planted {
         let (out, _) = og_gnomad(&input, &th);
-        assert_ne!(String::from_utf8_lossy(&out), String::from_utf8_lossy(&good), "{th:?} keeps the same rows: the slice does not test it");
+        assert_ne!(
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&good),
+            "{th:?} keeps the same rows: the slice does not test it"
+        );
     }
 }
 
@@ -174,11 +199,19 @@ fn the_adapter_is_awk_on_made_up_boundaries() {
         .collect();
     assert_eq!(
         kept,
-        ["an_1000", "an_1001", "af_at", "af_exp", "hom_5", "hom_6", "prefix", "repeat", "flags", "nine"],
+        [
+            "an_1000", "an_1001", "af_at", "af_exp", "hom_5", "hom_6", "prefix", "repeat", "flags",
+            "nine"
+        ],
         "the rows the thresholds keep"
     );
     for awk in awks() {
-        let want = run_awk(&awk, &["-F", "\\t", "-v", "OFS=\\t", "-v", "ver=4.1"], &prog, &input);
+        let want = run_awk(
+            &awk,
+            &["-F", "\\t", "-v", "OFS=\\t", "-v", "ver=4.1"],
+            &prog,
+            &input,
+        );
         assert_eq!(
             String::from_utf8_lossy(&og),
             String::from_utf8_lossy(&want),
@@ -186,15 +219,37 @@ fn the_adapter_is_awk_on_made_up_boundaries() {
         );
     }
     for th in [
-        Benign { an: 1001.0, ..BENIGN },
-        Benign { an: 999.0, ..BENIGN },
-        Benign { af: 0.0011, ..BENIGN },
-        Benign { af: 0.000999, ..BENIGN },
-        Benign { homalt: 6.0, ..BENIGN },
-        Benign { homalt: 4.0, ..BENIGN },
+        Benign {
+            an: 1001.0,
+            ..BENIGN
+        },
+        Benign {
+            an: 999.0,
+            ..BENIGN
+        },
+        Benign {
+            af: 0.0011,
+            ..BENIGN
+        },
+        Benign {
+            af: 0.000999,
+            ..BENIGN
+        },
+        Benign {
+            homalt: 6.0,
+            ..BENIGN
+        },
+        Benign {
+            homalt: 4.0,
+            ..BENIGN
+        },
     ] {
         let out = og_gnomad(&input, &th).0;
-        assert_ne!(String::from_utf8_lossy(&out), String::from_utf8_lossy(&og), "{th:?} keeps the same rows");
+        assert_ne!(
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&og),
+            "{th:?} keeps the same rows"
+        );
     }
     let _ = fs::remove_dir_all(dir);
 }
@@ -202,8 +257,29 @@ fn the_adapter_is_awk_on_made_up_boundaries() {
 #[test]
 fn awk_reads_numbers_as_og_does() {
     let words = [
-        "1000", "999", "1e3", "1E+3", "0.001", ".001", "1.", "0.0009999", "+5", "-5", "  7",
-        "5abc", "abc", "", "0x10", "inf", "nan", ".", "-", "1e", "1e+", "4.9999999", "00012",
+        "1000",
+        "999",
+        "1e3",
+        "1E+3",
+        "0.001",
+        ".001",
+        "1.",
+        "0.0009999",
+        "+5",
+        "-5",
+        "  7",
+        "5abc",
+        "abc",
+        "",
+        "0x10",
+        "inf",
+        "nan",
+        ".",
+        "-",
+        "1e",
+        "1e+",
+        "4.9999999",
+        "00012",
     ];
     let dir = scratch("numbers");
     let input = dir.join("words");
@@ -215,7 +291,11 @@ fn awk_reads_numbers_as_og_does() {
             let got: Vec<&str> = std::str::from_utf8(&got).unwrap().lines().collect();
             let th: f64 = t.parse().unwrap();
             for (w, g) in words.iter().zip(got) {
-                let og = if annotation::awk_number(w.as_bytes()) < th { "1" } else { "0" };
+                let og = if annotation::awk_number(w.as_bytes()) < th {
+                    "1"
+                } else {
+                    "0"
+                };
                 // mawk reads hexadecimal and inf/nan as strtod does; gawk,
                 // like og, does not. gnomAD-SV writes neither.
                 if awk.contains("mawk") && matches!(*w, "0x10" | "inf" | "nan") {
@@ -231,12 +311,19 @@ fn awk_reads_numbers_as_og_does() {
 #[test]
 fn the_mane_list_gives_the_awk_rows() {
     let input = fixture("MANE.GRCh38.v1.5.summary.30-lines.txt");
-    assert_eq!(text(&input).lines().count(), 30, "the public slice is 30 lines");
+    assert_eq!(
+        text(&input).lines().count(),
+        30,
+        "the public slice is 30 lines"
+    );
     let prog = awk_program(MANE_MARKER);
     let mut og = Vec::new();
     let f = std::io::BufReader::new(fs::File::open(&input).unwrap());
     let n = annotation::mane_select(f, &mut og).unwrap();
-    assert!(n > 20 && n < 29, "the slice drops its Plus Clinical and NR_ rows: {n}");
+    assert!(
+        n > 20 && n < 29,
+        "the slice drops its Plus Clinical and NR_ rows: {n}"
+    );
     for awk in awks() {
         let want = run_awk(&awk, &["-F", "\\t"], &prog, &input);
         assert_eq!(
@@ -256,8 +343,11 @@ fn the_mane_list_gives_the_awk_rows() {
     }
     drop(w);
     let mut og2 = Vec::new();
-    annotation::mane_select(std::io::BufReader::new(fs::File::open(&moved).unwrap()), &mut og2)
-        .unwrap();
+    annotation::mane_select(
+        std::io::BufReader::new(fs::File::open(&moved).unwrap()),
+        &mut og2,
+    )
+    .unwrap();
     assert_eq!(og2, og);
     let _ = fs::remove_dir_all(dir);
 }
@@ -269,7 +359,9 @@ fn bash_fn(script: &str, name: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
     for l in t.lines() {
-        if !inside && (l.starts_with(&format!("{name}() {{")) || l.starts_with(&format!("{name}() ("))) {
+        if !inside
+            && (l.starts_with(&format!("{name}() {{")) || l.starts_with(&format!("{name}() (")))
+        {
             inside = true;
         }
         if inside {
@@ -298,8 +390,15 @@ fn run_for(root: &Path, genome: &Path, script: &str, more: &[(&str, &str)]) -> R
         m.insert((*k).into(), (*v).into());
     }
     let mut err = Vec::new();
-    Run::new(root, Vars::from_map(m), script, &genome.to_string_lossy(), true, &mut err)
-        .unwrap_or_else(|c| panic!("Run::new {c}: {}", String::from_utf8_lossy(&err)))
+    Run::new(
+        root,
+        Vars::from_map(m),
+        script,
+        &genome.to_string_lossy(),
+        true,
+        &mut err,
+    )
+    .unwrap_or_else(|c| panic!("Run::new {c}: {}", String::from_utf8_lossy(&err)))
 }
 
 struct Free(Option<String>);
@@ -321,7 +420,13 @@ SPLICEAI_MASKED_INDEL_PIN="spliceai_scores.masked.indel.hg38.vcf.gz gzip-ends 10
 
 /// annotation_score_disk_ok DIR KEYS from setup.sh, with `df` answering
 /// FREE as the free KiB: its exit code and stderr.
-fn bash_preflight(root: &Path, genome: &Path, script: &str, keys: &str, free: &str) -> (i32, String) {
+fn bash_preflight(
+    root: &Path,
+    genome: &Path,
+    script: &str,
+    keys: &str,
+    free: &str,
+) -> (i32, String) {
     let bin = root.join("bin-df");
     fs::create_dir_all(&bin).unwrap();
     let df = bin.join("df");
@@ -348,11 +453,18 @@ fn bash_preflight(root: &Path, genome: &Path, script: &str, keys: &str, free: &s
         .env("KEYS", keys)
         .env(
             "PATH",
-            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()),
+            format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
         )
         .output()
         .unwrap();
-    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).into_owned())
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
 }
 
 #[test]
@@ -363,14 +475,28 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
     fs::create_dir_all(&dir).unwrap();
     let script = "./scripts/my setup.sh";
     let r = run_for(&root, &g, script, &[]);
-    let keys = format!("{} {}", r.version("CADD_FILES"), r.version("SPLICEAI_MASKED_FILES"));
+    let keys = format!(
+        "{} {}",
+        r.version("CADD_FILES"),
+        r.version("SPLICEAI_MASKED_FILES")
+    );
     const MARGIN: u64 = 5 * 1_048_576;
     let check = |name: &str, free: &str| {
         let mut err = Vec::new();
-        let ok = annotation::annotation_score_disk_ok(&r, &Free(Some(free.to_owned())), &dir, &keys, &mut err);
+        let ok = annotation::annotation_score_disk_ok(
+            &r,
+            &Free(Some(free.to_owned())),
+            &dir,
+            &keys,
+            &mut err,
+        );
         let (rc, said) = bash_preflight(&root, &g, script, &keys, free);
         assert_eq!(ok, rc == 0, "{name}: og {ok}, bash exit {rc} ({said})");
-        assert_eq!(String::from_utf8_lossy(&err), said, "{name}: the messages differ");
+        assert_eq!(
+            String::from_utf8_lossy(&err),
+            said,
+            "{name}: the messages differ"
+        );
         (ok, said)
     };
     let kib = |k: u64| (k + MARGIN).to_string();
@@ -410,14 +536,23 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
     }
     assert!(check("all there", "0").0);
     let mut err = Vec::new();
-    assert!(annotation::annotation_score_disk_ok(&r, &Free(None), &dir, &keys, &mut err));
+    assert!(annotation::annotation_score_disk_ok(
+        &r,
+        &Free(None),
+        &dir,
+        &keys,
+        &mut err
+    ));
     let _ = fs::remove_dir_all(root);
 }
 
 /// sha256 of B, as the bash stub of fetch computes it.
 fn sha(b: &[u8]) -> String {
     use sha2::Digest;
-    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    sha2::Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 /// One adopt case on two copies of the same files: og's adopt and
@@ -442,7 +577,12 @@ fn adopt_case(name: &str, files: &[(&str, &[u8])], check: &[&str]) {
         let new = dl.join("x.dat");
         let mut out = Vec::new();
         if side == "og" {
-            let r = run_for(&root, &g, "setup.sh", &[("OG_DOWNLOADS", &dl.to_string_lossy())]);
+            let r = run_for(
+                &root,
+                &g,
+                "setup.sh",
+                &[("OG_DOWNLOADS", &dl.to_string_lossy())],
+            );
             annotation::adopt(&r, &old, &new, check, &mut out);
         } else {
             let body = format!(
@@ -458,7 +598,11 @@ fn adopt_case(name: &str, files: &[(&str, &[u8])], check: &[&str]) {
                 .env("NEW", &new)
                 .output()
                 .unwrap();
-            assert!(o.status.success(), "{name}: bash adopt failed: {}", String::from_utf8_lossy(&o.stderr));
+            assert!(
+                o.status.success(),
+                "{name}: bash adopt failed: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
             out = o.stdout;
         }
         let mut list = Vec::new();
@@ -471,11 +615,16 @@ fn adopt_case(name: &str, files: &[(&str, &[u8])], check: &[&str]) {
                 // stub keeps neither.
                 .filter(|e| {
                     let n = e.file_name().to_string_lossy().into_owned();
-                    !n.ends_with(".checksum") && !(n.starts_with('.') && n.ends_with(".lock"))
+                    !n.ends_with(".checksum") && (!n.starts_with('.') || !n.ends_with(".lock"))
                 })
                 .map(|e| {
                     let b = fs::read(e.path()).unwrap_or_default();
-                    format!("{}/{} {}", d.file_name().unwrap().to_string_lossy(), e.file_name().to_string_lossy(), sha(&b))
+                    format!(
+                        "{}/{} {}",
+                        d.file_name().unwrap().to_string_lossy(),
+                        e.file_name().to_string_lossy(),
+                        sha(&b)
+                    )
                 })
                 .collect();
             names.sort();
@@ -486,8 +635,14 @@ fn adopt_case(name: &str, files: &[(&str, &[u8])], check: &[&str]) {
         let _ = fs::remove_dir_all(base);
         let _ = fs::remove_dir_all(root);
     }
-    assert_eq!(trees[0], trees[1], "{name}: og's adopt and common.sh's leave different files");
-    assert_eq!(said[0], said[1], "{name}: og's adopt and common.sh's say different things");
+    assert_eq!(
+        trees[0], trees[1],
+        "{name}: og's adopt and common.sh's leave different files"
+    );
+    assert_eq!(
+        said[0], said[1],
+        "{name}: og's adopt and common.sh's say different things"
+    );
 }
 
 #[test]
@@ -499,16 +654,62 @@ fn adopt_is_common_sh_s() {
     adopt_case("old-only", &[("g/x.dat", good)], c3);
     adopt_case("old-part-only", &[("g/x.dat.part", b"half")], c3);
     adopt_case("nothing", &[], c3);
-    adopt_case("both-no-check", &[("g/x.dat", good), ("dl/x.dat", b"other")], &[]);
-    adopt_case("both-url-only", &[("g/x.dat", good), ("dl/x.dat", b"other")], &[url]);
-    adopt_case("both-new-good", &[("g/x.dat", b"old copy"), ("dl/x.dat", good)], c3);
-    adopt_case("both-old-good", &[("g/x.dat", good), ("dl/x.dat", b"wrong")], c3);
-    adopt_case("both-wrong", &[("g/x.dat", b"wrong1"), ("dl/x.dat", b"wrong2")], c3);
-    adopt_case("part-beside-good", &[("g/x.dat.part", b"half"), ("dl/x.dat", good)], c3);
-    adopt_case("part-beside-wrong", &[("g/x.dat.part", b"half"), ("dl/x.dat", b"wrong")], c3);
-    adopt_case("part-beside-no-check", &[("g/x.dat.part", b"half"), ("dl/x.dat", good)], &[url]);
-    adopt_case("parts-old-larger", &[("g/x.dat.part", b"longer part"), ("dl/x.dat.part", b"short")], c3);
-    adopt_case("parts-new-larger", &[("g/x.dat.part", b"short"), ("dl/x.dat.part", b"longer part")], c3);
+    adopt_case(
+        "both-no-check",
+        &[("g/x.dat", good), ("dl/x.dat", b"other")],
+        &[],
+    );
+    adopt_case(
+        "both-url-only",
+        &[("g/x.dat", good), ("dl/x.dat", b"other")],
+        &[url],
+    );
+    adopt_case(
+        "both-new-good",
+        &[("g/x.dat", b"old copy"), ("dl/x.dat", good)],
+        c3,
+    );
+    adopt_case(
+        "both-old-good",
+        &[("g/x.dat", good), ("dl/x.dat", b"wrong")],
+        c3,
+    );
+    adopt_case(
+        "both-wrong",
+        &[("g/x.dat", b"wrong1"), ("dl/x.dat", b"wrong2")],
+        c3,
+    );
+    adopt_case(
+        "part-beside-good",
+        &[("g/x.dat.part", b"half"), ("dl/x.dat", good)],
+        c3,
+    );
+    adopt_case(
+        "part-beside-wrong",
+        &[("g/x.dat.part", b"half"), ("dl/x.dat", b"wrong")],
+        c3,
+    );
+    adopt_case(
+        "part-beside-no-check",
+        &[("g/x.dat.part", b"half"), ("dl/x.dat", good)],
+        &[url],
+    );
+    adopt_case(
+        "parts-old-larger",
+        &[
+            ("g/x.dat.part", b"longer part"),
+            ("dl/x.dat.part", b"short"),
+        ],
+        c3,
+    );
+    adopt_case(
+        "parts-new-larger",
+        &[
+            ("g/x.dat.part", b"short"),
+            ("dl/x.dat.part", b"longer part"),
+        ],
+        c3,
+    );
 }
 
 #[test]
@@ -530,11 +731,22 @@ fn done_with_is_common_sh_s() {
                 let mut m: BTreeMap<String, String> = BTreeMap::new();
                 m.insert("PATH".into(), std::env::var("PATH").unwrap_or_default());
                 let mut e = Vec::new();
-                let r = Run::new(&root, Vars::from_map(m), "s", &base.to_string_lossy(), keep == "true", &mut e).unwrap();
+                let r = Run::new(
+                    &root,
+                    Vars::from_map(m),
+                    "s",
+                    &base.to_string_lossy(),
+                    keep == "true",
+                    &mut e,
+                )
+                .unwrap();
                 annotation::done_with(&r, &[&f, &gone], &mut out);
                 out
             } else {
-                let body = format!("{}done_with \"$F\" \"$GONE\"\n", bash_fn("scripts/lib/common.sh", "done_with"));
+                let body = format!(
+                    "{}done_with \"$F\" \"$GONE\"\n",
+                    bash_fn("scripts/lib/common.sh", "done_with")
+                );
                 Command::new("bash")
                     .arg("-c")
                     .arg(body)
@@ -545,7 +757,9 @@ fn done_with_is_common_sh_s() {
                     .unwrap()
                     .stdout
             };
-            said.push(String::from_utf8_lossy(&out).replace(&base.to_string_lossy().into_owned(), "B"));
+            said.push(
+                String::from_utf8_lossy(&out).replace(&base.to_string_lossy().into_owned(), "B"),
+            );
             let mut l: Vec<String> = fs::read_dir(f.parent().unwrap())
                 .unwrap()
                 .flatten()
@@ -569,7 +783,10 @@ fn the_probe_vcf_is_setup_sh_s() {
         .skip_while(|l| !l.trim_start().starts_with("printf '%s\\n' '##fileformat"))
         .take_while(|l| !l.contains("# The image first"))
         .collect();
-    assert!(lines.len() >= 5, "the probe's printf lines of setup.sh: {lines:?}");
+    assert!(
+        lines.len() >= 5,
+        "the probe's printf lines of setup.sh: {lines:?}"
+    );
     let dir = scratch("probe");
     let o = Command::new("bash")
         .arg("-c")
@@ -622,7 +839,10 @@ fn raw_spliceai_names_replace_the_first_masked() {
         annotation::raw_name("spliceai_scores.masked.snv.hg38.vcf.gz"),
         "spliceai_scores.raw.snv.hg38.vcf.gz"
     );
-    assert_eq!(annotation::raw_name("a.masked.masked.gz"), "a.raw.masked.gz");
+    assert_eq!(
+        annotation::raw_name("a.masked.masked.gz"),
+        "a.raw.masked.gz"
+    );
     assert_eq!(annotation::raw_name("plain.gz"), "plain.gz");
 }
 
@@ -637,7 +857,14 @@ fn the_scores_row_names_what_step_30_reads() {
         // Step 30 names SpliceAI's files through versions.env's pins.
         let named = step.contains(&format!("/genome/annotations/{data}"))
             || (data.starts_with("spliceai_scores.masked.")
-                && text(&root().join("versions.env")).contains(&format!("SPLICEAI_MASKED_{}_PIN=\"{data} ", if data.contains(".snv.") { "SNV" } else { "INDEL" })));
+                && text(&root().join("versions.env")).contains(&format!(
+                    "SPLICEAI_MASKED_{}_PIN=\"{data} ",
+                    if data.contains(".snv.") {
+                        "SNV"
+                    } else {
+                        "INDEL"
+                    }
+                )));
         assert!(named, "step 30 does not read {data}");
     }
     assert_eq!(c.installed.len(), 12, "six score files and their indexes");
@@ -693,29 +920,62 @@ fn stored_zip(name: &str, body: &[u8]) -> Vec<u8> {
 #[test]
 fn revel_sorts_on_the_host_as_in_the_container() {
     let rows = [
-        ("X", "500"), ("10", "7"), ("2", "100"), ("1", "20"), ("22", "3"), ("Y", "1"),
-        ("1", "3"), ("2", "99"), ("10", "1000"), ("9", "5"), ("1", "100"), ("X", "60"),
+        ("X", "500"),
+        ("10", "7"),
+        ("2", "100"),
+        ("1", "20"),
+        ("22", "3"),
+        ("Y", "1"),
+        ("1", "3"),
+        ("2", "99"),
+        ("10", "1000"),
+        ("9", "5"),
+        ("1", "100"),
+        ("X", "60"),
     ];
-    let mut csv = String::from("chr,hg19_pos,grch38_pos,ref,alt,aaref,aaalt,REVEL,Ensembl_transcriptid\n");
+    let mut csv =
+        String::from("chr,hg19_pos,grch38_pos,ref,alt,aaref,aaalt,REVEL,Ensembl_transcriptid\n");
     for (c, p) in rows {
         csv.push_str(&format!("{c},1,{p},A,G,K,E,0.5,ENST1\n"));
     }
     csv.push_str("3,1,.,A,G,K,E,0.5,ENST1\n");
     let dir = scratch("revel");
     let zip = dir.join("revel.zip");
-    fs::write(&zip, stored_zip("revel_with_transcript_ids", csv.as_bytes())).unwrap();
+    fs::write(
+        &zip,
+        stored_zip("revel_with_transcript_ids", csv.as_bytes()),
+    )
+    .unwrap();
     let tsv = dir.join("revel.tsv");
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let args = [zip.to_string_lossy().into_owned(), tsv.to_string_lossy().into_owned()];
-    assert_eq!(og_setup::revel::cli(&args, &mut out, &mut err), 0, "{}", String::from_utf8_lossy(&err));
+    let args = [
+        zip.to_string_lossy().into_owned(),
+        tsv.to_string_lossy().into_owned(),
+    ];
+    assert_eq!(
+        og_setup::revel::cli(&args, &mut out, &mut err),
+        0,
+        "{}",
+        String::from_utf8_lossy(&err)
+    );
     let got: Vec<String> = text(&tsv)
         .lines()
         .skip(1)
         .map(|l| l.split('\t').take(2).collect::<Vec<_>>().join(":"))
         .collect();
     let want = [
-        "chr1:3", "chr1:20", "chr1:100", "chr2:99", "chr2:100", "chr9:5", "chr10:7", "chr10:1000",
-        "chr22:3", "chrX:60", "chrX:500", "chrY:1",
+        "chr1:3",
+        "chr1:20",
+        "chr1:100",
+        "chr2:99",
+        "chr2:100",
+        "chr9:5",
+        "chr10:7",
+        "chr10:1000",
+        "chr22:3",
+        "chrX:60",
+        "chrX:500",
+        "chrY:1",
     ];
     assert_eq!(got, want);
     let _ = fs::remove_dir_all(dir);
