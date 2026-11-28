@@ -115,9 +115,9 @@ fn the_gnomad_sv_adapter_gives_the_awk_rows() {
 fn a_planted_threshold_turns_the_adapter_red() {
     let input = fixture(GNOMAD_SLICE);
     let (good, _) = og_gnomad(&input, &BENIGN);
+    // Real records sit at AF 0.001 and N_HOMALT 5 and just under each. None
+    // sits near AN 1000 (the_adapter_is_awk_on_made_up_boundaries plants it).
     let planted = [
-        Benign { an: 1001.0, ..BENIGN },
-        Benign { an: 999.0, ..BENIGN },
         Benign { af: 0.0011, ..BENIGN },
         Benign { af: 0.0009, ..BENIGN },
         Benign { homalt: 6.0, ..BENIGN },
@@ -125,12 +125,12 @@ fn a_planted_threshold_turns_the_adapter_red() {
     ];
     for th in planted {
         let (out, _) = og_gnomad(&input, &th);
-        assert_ne!(out, good, "{th:?} keeps the same rows: the slice does not test it");
+        assert_ne!(String::from_utf8_lossy(&out), String::from_utf8_lossy(&good), "{th:?} keeps the same rows: the slice does not test it");
     }
 }
 
 /// Records made up for the edges the public slice cannot hold: no PASS
-/// record of gnomAD-SV v4.1 has an AN under 126000, so the AN threshold is
+/// record of gnomAD-SV v4.1 has an AN under 1000, so the AN threshold is
 /// decided here, beside empty and repeated keys, flags, numbers awk reads
 /// by their prefix and lines too short to be records.
 const BOUNDARIES: &str = "\
@@ -193,7 +193,8 @@ fn the_adapter_is_awk_on_made_up_boundaries() {
         Benign { homalt: 6.0, ..BENIGN },
         Benign { homalt: 4.0, ..BENIGN },
     ] {
-        assert_ne!(og_gnomad(&input, &th).0, og, "{th:?} keeps the same rows");
+        let out = og_gnomad(&input, &th).0;
+        assert_ne!(String::from_utf8_lossy(&out), String::from_utf8_lossy(&og), "{th:?} keeps the same rows");
     }
     let _ = fs::remove_dir_all(dir);
 }
