@@ -1,0 +1,721 @@
+//! The annotation installers of og setup install against the bash they
+//! replace: the gnomAD-SV adapter and the MANE reader against setup.sh's awk
+//! programs (gawk and mawk) on public slices, the score preflight against
+//! annotation_score_disk_ok, adopt and done_with against common.sh's, the
+//! merge run's probe VCF against its printf lines, and the URLs og holds
+//! against setup.sh's.
+//!
+//! The bash side is read from this checkout's scripts; each test that reads
+//! setup.sh's text goes once setup.sh is a wrapper.
+
+use og_setup::disk::Probe;
+use og_setup::install::annotation::{self, BENIGN, Benign};
+use og_setup::install::{Run, Vars};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn fixture(name: &str) -> PathBuf {
+    root().join("tests/fixtures/setup-annotation").join(name)
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("og-setup-annot-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d.canonicalize().unwrap()
+}
+
+fn text(p: &Path) -> String {
+    fs::read_to_string(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The single-quoted awk program of setup.sh that follows MARKER.
+fn awk_program(marker: &str) -> String {
+    let t = text(&root().join("scripts/setup.sh"));
+    let at = t
+        .find(marker)
+        .unwrap_or_else(|| panic!("setup.sh has no {marker:?}"));
+    let rest = &t[at + marker.len()..];
+    let end = rest.find('\'').expect("the awk program ends with a quote");
+    rest[..end].to_owned()
+}
+
+/// The awks on PATH, each once: gawk and mawk when there, else awk.
+fn awks() -> Vec<String> {
+    let mut found = Vec::new();
+    for a in ["gawk", "mawk", "awk"] {
+        let ok = Command::new(a)
+            .args(["BEGIN { exit 0 }"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if ok && !(a == "awk" && !found.is_empty()) {
+            found.push(a.to_owned());
+        }
+    }
+    assert!(!found.is_empty(), "no awk on PATH");
+    found
+}
+
+fn run_awk(awk: &str, args: &[&str], prog: &str, input: &Path) -> Vec<u8> {
+    let o = Command::new(awk)
+        .args(args)
+        .arg(prog)
+        .arg(input)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{awk}: {}", String::from_utf8_lossy(&o.stderr));
+    o.stdout
+}
+
+const GNOMAD_MARKER: &str = "awk -F'\\t' -v OFS='\\t' -v ver=\"$GNOMAD_SV_VERSION\" '";
+const MANE_MARKER: &str = "gzip -dc \"$src\" | awk -F'\\t' '\n";
+
+fn og_gnomad(input: &Path, th: &Benign) -> (Vec<u8>, u64) {
+    let mut out = Vec::new();
+    let f = std::io::BufReader::new(fs::File::open(input).unwrap());
+    let n = annotation::gnomad_sv_filter(f, &mut out, "4.1", th).unwrap();
+    (out, n)
+}
+
+/// The 40 records: gnomAD-SV v4.1's sites (CC0 1.0), their INFO cut to the
+/// keys the adapter reads and a few that look like them. They hold a record
+/// at each threshold and one just under it, every SV type, and non-PASS
+/// records, so each threshold decides at least one row.
+const GNOMAD_SLICE: &str = "gnomad.v4.1.sv.sites.40-records.vcf";
+
+#[test]
+fn the_gnomad_sv_adapter_gives_the_awk_rows() {
+    let input = fixture(GNOMAD_SLICE);
+    let records = text(&input).lines().filter(|l| !l.starts_with('#')).count();
+    assert_eq!(records, 40, "the public slice holds 40 records");
+    let prog = awk_program(GNOMAD_MARKER);
+    let (og, n) = og_gnomad(&input, &BENIGN);
+    assert!(n > 5 && n < 35, "the slice keeps some and drops some: {n}");
+    for awk in awks() {
+        let want = run_awk(&awk, &["-F", "\\t", "-v", "OFS=\\t", "-v", "ver=4.1"], &prog, &input);
+        assert_eq!(
+            String::from_utf8_lossy(&og),
+            String::from_utf8_lossy(&want),
+            "og's adapter and setup.sh's awk ({awk}) differ"
+        );
+    }
+}
+
+#[test]
+fn a_planted_threshold_turns_the_adapter_red() {
+    let input = fixture(GNOMAD_SLICE);
+    let (good, _) = og_gnomad(&input, &BENIGN);
+    let planted = [
+        Benign { an: 1001.0, ..BENIGN },
+        Benign { an: 999.0, ..BENIGN },
+        Benign { af: 0.0011, ..BENIGN },
+        Benign { af: 0.0009, ..BENIGN },
+        Benign { homalt: 6.0, ..BENIGN },
+        Benign { homalt: 4.0, ..BENIGN },
+    ];
+    for th in planted {
+        let (out, _) = og_gnomad(&input, &th);
+        assert_ne!(out, good, "{th:?} keeps the same rows: the slice does not test it");
+    }
+}
+
+/// Records made up for the edges the public slice cannot hold: no PASS
+/// record of gnomAD-SV v4.1 has an AN under 126000, so the AN threshold is
+/// decided here, beside empty and repeated keys, flags, numbers awk reads
+/// by their prefix and lines too short to be records.
+const BOUNDARIES: &str = "\
+chr1\t100\tan_999\tN\t<DEL>\t.\tPASS\tEND=200;SVTYPE=DEL;AN=999;AF=0.5;N_HOMALT=50
+chr1\t110\tan_1000\tN\t<DEL>\t.\tPASS\tEND=210;SVTYPE=DEL;AN=1000;AF=0.5;N_HOMALT=50
+chr1\t120\tan_1001\tN\t<DUP>\t.\tPASS\tEND=220;SVTYPE=DUP;AN=1001;AF=0.5;N_HOMALT=50
+chr1\t130\taf_below\tN\t<INS>\t.\tPASS\tEND=131;SVTYPE=INS;AN=2000;AF=0.000999;N_HOMALT=9
+chr1\t140\taf_at\tN\t<INS>\t.\tPASS\tEND=141;SVTYPE=INS;AN=2000;AF=0.001;N_HOMALT=9
+chr1\t150\taf_exp\tN\t<INV>\t.\tPASS\tEND=900;SVTYPE=INV;AN=2000;AF=1e-03;N_HOMALT=9
+chr1\t160\thom_4\tN\t<DEL>\t.\tPASS\tEND=260;SVTYPE=DEL;AN=2000;AF=0.2;N_HOMALT=4
+chr1\t170\thom_5\tN\t<DEL>\t.\tPASS\tEND=270;SVTYPE=DEL;AN=2000;AF=0.2;N_HOMALT=5
+chr1\t180\thom_6\tN\t<DEL>\t.\tPASS\tEND=280;SVTYPE=DEL;AN=2000;AF=0.2;N_HOMALT=6
+chr1\t190\tprefix\tN\t<DEL>\t.\tPASS\tEND=290;SVTYPE=DEL;AN=1000x;AF=.5;N_HOMALT=+5
+chr1\t200\trepeat\tN\t<DEL>\t.\tPASS\tEND=300;SVTYPE=DEL;AN=10;AF=0.5;N_HOMALT=50;AN=5000
+chr1\t210\tempty_af\tN\t<DEL>\t.\tPASS\tEND=310;SVTYPE=DEL;AN=5000;AF=;N_HOMALT=50
+chr1\t220\tno_end\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;AN=5000;AF=0.5;N_HOMALT=50
+chr1\t230\tflags\tN\t<DEL>\t.\tPASS\tMULTIALLELIC;END=330;SVTYPE=DEL;BOTHSIDES_SUPPORT;AN=5000;AF=0.5;N_HOMALT=50;AN_afr=1;AF=0.25=x
+chr1\t240\tdecoys\tN\t<DUP>\t.\tPASS\tEND=340;SVTYPE=DUP;AN_afr=5000;AF_afr=0.5;N_HOMALT_afr=50;XAN=1
+chr1\t250\tlower\tN\t<del>\t.\tPASS\tEND=350;SVTYPE=del;AN=5000;AF=0.5;N_HOMALT=50
+chr1\t260\tcnv\tN\t<CNV>\t.\tPASS\tEND=360;SVTYPE=CNV;AN=5000;AF=0.5;N_HOMALT=50
+chr1\t270\tfail\tN\t<DEL>\t.\tHIGH_NCR\tEND=370;SVTYPE=DEL;AN=5000;AF=0.5;N_HOMALT=50
+chr1\t280\tlowpass\tN\t<DEL>\t.\tpass\tEND=380;SVTYPE=DEL;AN=5000;AF=0.5;N_HOMALT=50
+chr1\t290\tseven\tN\t<DEL>\t.\tPASS
+chr1\t300\tnine\tN\t<DEL>\t.\tPASS\tEND=400;SVTYPE=DEL;AN=5000;AF=0.5;N_HOMALT=50\tGT
+
+#comment\tafter\tthe\theader\t.\t.\tPASS\tEND=1;SVTYPE=DEL;AN=5000;AF=0.5;N_HOMALT=50
+";
+
+#[test]
+fn the_adapter_is_awk_on_made_up_boundaries() {
+    let dir = scratch("boundaries");
+    let input = dir.join("b.vcf");
+    fs::write(&input, BOUNDARIES).unwrap();
+    let prog = awk_program(GNOMAD_MARKER);
+    let (og, _) = og_gnomad(&input, &BENIGN);
+    let kept: Vec<&str> = std::str::from_utf8(&og)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| l.split('\t').nth(2).unwrap())
+        .collect();
+    assert_eq!(
+        kept,
+        ["an_1000", "an_1001", "af_at", "af_exp", "hom_5", "hom_6", "prefix", "repeat", "flags", "nine"],
+        "the rows the thresholds keep"
+    );
+    for awk in awks() {
+        let want = run_awk(&awk, &["-F", "\\t", "-v", "OFS=\\t", "-v", "ver=4.1"], &prog, &input);
+        assert_eq!(
+            String::from_utf8_lossy(&og),
+            String::from_utf8_lossy(&want),
+            "og's adapter and setup.sh's awk ({awk}) differ"
+        );
+    }
+    for th in [
+        Benign { an: 1001.0, ..BENIGN },
+        Benign { an: 999.0, ..BENIGN },
+        Benign { af: 0.0011, ..BENIGN },
+        Benign { af: 0.000999, ..BENIGN },
+        Benign { homalt: 6.0, ..BENIGN },
+        Benign { homalt: 4.0, ..BENIGN },
+    ] {
+        assert_ne!(og_gnomad(&input, &th).0, og, "{th:?} keeps the same rows");
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn awk_reads_numbers_as_og_does() {
+    let words = [
+        "1000", "999", "1e3", "1E+3", "0.001", ".001", "1.", "0.0009999", "+5", "-5", "  7",
+        "5abc", "abc", "", "0x10", "inf", "nan", ".", "-", "1e", "1e+", "4.9999999", "00012",
+    ];
+    let dir = scratch("numbers");
+    let input = dir.join("words");
+    fs::write(&input, words.join("\n") + "\n").unwrap();
+    for awk in awks() {
+        for t in ["1000", "0.001", "5", "0", "16"] {
+            let prog = format!("{{ print ($0 + 0 < {t}) ? 1 : 0 }}");
+            let got = run_awk(&awk, &[], &prog, &input);
+            let got: Vec<&str> = std::str::from_utf8(&got).unwrap().lines().collect();
+            let th: f64 = t.parse().unwrap();
+            for (w, g) in words.iter().zip(got) {
+                let og = if annotation::awk_number(w.as_bytes()) < th { "1" } else { "0" };
+                // mawk reads hexadecimal and inf/nan as strtod does; gawk,
+                // like og, does not. gnomAD-SV writes neither.
+                if awk.contains("mawk") && matches!(*w, "0x10" | "inf" | "nan") {
+                    continue;
+                }
+                assert_eq!(og, g, "{awk}: '{w}' + 0 < {t}");
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_mane_list_gives_the_awk_rows() {
+    let input = fixture("MANE.GRCh38.v1.5.summary.30-lines.txt");
+    assert_eq!(text(&input).lines().count(), 30, "the public slice is 30 lines");
+    let prog = awk_program(MANE_MARKER);
+    let mut og = Vec::new();
+    let f = std::io::BufReader::new(fs::File::open(&input).unwrap());
+    let n = annotation::mane_select(f, &mut og).unwrap();
+    assert!(n > 20 && n < 29, "the slice drops its Plus Clinical and NR_ rows: {n}");
+    for awk in awks() {
+        let want = run_awk(&awk, &["-F", "\\t"], &prog, &input);
+        assert_eq!(
+            String::from_utf8_lossy(&og),
+            String::from_utf8_lossy(&want),
+            "og's MANE list and setup.sh's awk ({awk}) differ"
+        );
+    }
+    // A summary whose columns move is read by name.
+    let dir = scratch("mane-cols");
+    let moved = dir.join("moved.txt");
+    let mut w = fs::File::create(&moved).unwrap();
+    for l in text(&input).lines() {
+        let mut f: Vec<&str> = l.split('\t').collect();
+        f.swap(5, 9);
+        writeln!(w, "{}", f.join("\t")).unwrap();
+    }
+    drop(w);
+    let mut og2 = Vec::new();
+    annotation::mane_select(std::io::BufReader::new(fs::File::open(&moved).unwrap()), &mut og2)
+        .unwrap();
+    assert_eq!(og2, og);
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// A bash function of SCRIPT, as its text holds it: from `NAME() {` (or
+/// `NAME() (`) to the first line that closes it.
+fn bash_fn(script: &str, name: &str) -> String {
+    let t = text(&root().join(script));
+    let mut out = String::new();
+    let mut inside = false;
+    for l in t.lines() {
+        if !inside && (l.starts_with(&format!("{name}() {{")) || l.starts_with(&format!("{name}() ("))) {
+            inside = true;
+        }
+        if inside {
+            out.push_str(l);
+            out.push('\n');
+            if l == "}" || l == ")" {
+                return out;
+            }
+        }
+    }
+    panic!("{script} has no function {name}");
+}
+
+/// A checkout with versions.env and EXTRA appended: the root a Run reads.
+fn checkout(name: &str, extra: &str) -> PathBuf {
+    let d = scratch(name);
+    let v = text(&root().join("versions.env"));
+    fs::write(d.join("versions.env"), format!("{v}\n{extra}\n")).unwrap();
+    d
+}
+
+fn run_for(root: &Path, genome: &Path, script: &str, more: &[(&str, &str)]) -> Run {
+    let mut m: BTreeMap<String, String> = BTreeMap::new();
+    m.insert("PATH".into(), std::env::var("PATH").unwrap_or_default());
+    for (k, v) in more {
+        m.insert((*k).into(), (*v).into());
+    }
+    let mut err = Vec::new();
+    Run::new(root, Vars::from_map(m), script, &genome.to_string_lossy(), true, &mut err)
+        .unwrap_or_else(|c| panic!("Run::new {c}: {}", String::from_utf8_lossy(&err)))
+}
+
+struct Free(Option<String>);
+impl Probe for Free {
+    fn free_kib(&self, _: &Path) -> Option<String> {
+        self.0.clone()
+    }
+    fn used_kib(&self, _: &Path) -> Option<String> {
+        None
+    }
+}
+
+/// Small sizes for the preflight tests instead of the real ones: the four
+/// data files hold 10241 bytes, one byte more than 10 KiB.
+const SCORE_PINS: &str = r#"CADD_SNV_BYTES="4096"
+CADD_INDEL_BYTES="2048"
+SPLICEAI_MASKED_SNV_PIN="spliceai_scores.masked.snv.hg38.vcf.gz gzip-ends 3072:aa:bb"
+SPLICEAI_MASKED_INDEL_PIN="spliceai_scores.masked.indel.hg38.vcf.gz gzip-ends 1025:cc:dd""#;
+
+/// annotation_score_disk_ok DIR KEYS from setup.sh, with `df` answering
+/// FREE as the free KiB: its exit code and stderr.
+fn bash_preflight(root: &Path, genome: &Path, script: &str, keys: &str, free: &str) -> (i32, String) {
+    let bin = root.join("bin-df");
+    fs::create_dir_all(&bin).unwrap();
+    let df = bin.join("df");
+    fs::write(
+        &df,
+        format!(
+            "#!/bin/sh\nprintf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 1 0 {free} 0%% /\\n'\n"
+        ),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&df, fs::Permissions::from_mode(0o755)).unwrap();
+    let body = format!(
+        "set -uo pipefail\n. \"$ROOT/versions.env\"\nGENOME_DIR=$G\nSETUP_CMD=$(printf '%q' \"$SCRIPT\")\n{}{}annotation_score_disk_ok \"$G/annotations\" \"$KEYS\"\n",
+        bash_fn("scripts/setup.sh", "setup_pin_rows"),
+        bash_fn("scripts/setup.sh", "annotation_score_disk_ok"),
+    );
+    let o = Command::new("bash")
+        .arg("-c")
+        .arg(body)
+        .env("ROOT", root)
+        .env("G", genome)
+        .env("SCRIPT", script)
+        .env("KEYS", keys)
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()),
+        )
+        .output()
+        .unwrap();
+    (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+#[test]
+fn the_score_preflight_is_annotation_score_disk_ok() {
+    let root = checkout("preflight", SCORE_PINS);
+    let g = root.join("my genome");
+    let dir = g.join("annotations");
+    fs::create_dir_all(&dir).unwrap();
+    let script = "./scripts/my setup.sh";
+    let r = run_for(&root, &g, script, &[]);
+    let keys = format!("{} {}", r.version("CADD_FILES"), r.version("SPLICEAI_MASKED_FILES"));
+    const MARGIN: u64 = 5 * 1_048_576;
+    let check = |name: &str, free: &str| {
+        let mut err = Vec::new();
+        let ok = annotation::annotation_score_disk_ok(&r, &Free(Some(free.to_owned())), &dir, &keys, &mut err);
+        let (rc, said) = bash_preflight(&root, &g, script, &keys, free);
+        assert_eq!(ok, rc == 0, "{name}: og {ok}, bash exit {rc} ({said})");
+        assert_eq!(String::from_utf8_lossy(&err), said, "{name}: the messages differ");
+        (ok, said)
+    };
+    let kib = |k: u64| (k + MARGIN).to_string();
+    // 10241 bytes do not fit in 10 KiB: a disk one byte short is refused.
+    let (ok, said) = check("one byte short", &kib(10));
+    assert!(!ok);
+    assert!(said.contains("needs 10241 more bytes"), "{said}");
+    assert!(said.contains("my\\ setup.sh --annotation-scores"), "{said}");
+    assert!(check("one KiB more", &kib(11)).0);
+    assert!(!check("no margin", "11").0);
+    // A partial download counts: one byte of the CADD SNVs is there.
+    let part = dir.join("whole_genome_SNVs.tsv.gz.part");
+    fs::write(&part, b"x").unwrap();
+    assert!(check("a .part of one byte", &kib(10)).0);
+    assert!(!check("a .part of one byte, a KiB short", &kib(9)).0);
+    fs::remove_file(&part).unwrap();
+    // A data file of its pinned size is credited (its index is fetched),
+    // one of another size is not.
+    let snv = dir.join("whole_genome_SNVs.tsv.gz");
+    fs::File::create(&snv).unwrap().set_len(4096).unwrap();
+    assert!(check("a whole file is credited", &kib(7)).0);
+    assert!(!check("a whole file is credited, a byte short", &kib(6)).0);
+    fs::File::create(&snv).unwrap().set_len(4095).unwrap();
+    assert!(!check("a file of another size", &kib(7)).0);
+    // A free space that is not a number is a refusal.
+    assert!(!check("df gives no number", "x").0);
+    assert!(!check("df gives nothing", "").0);
+    // Every pair there needs nothing, and then no df at all.
+    for f in [
+        "whole_genome_SNVs.tsv.gz",
+        "gnomad.genomes.r4.0.indel.tsv.gz",
+        "spliceai_scores.masked.snv.hg38.vcf.gz",
+        "spliceai_scores.masked.indel.hg38.vcf.gz",
+    ] {
+        fs::write(dir.join(f), b"x").unwrap();
+        fs::write(dir.join(format!("{f}.tbi")), b"x").unwrap();
+    }
+    assert!(check("all there", "0").0);
+    let mut err = Vec::new();
+    assert!(annotation::annotation_score_disk_ok(&r, &Free(None), &dir, &keys, &mut err));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// sha256 of B, as the bash stub of fetch computes it.
+fn sha(b: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// One adopt case on two copies of the same files: og's adopt and
+/// common.sh's, whose fetch is a stub that checks a file that is there as
+/// og setup fetch does in the downloads folder (sha256, or not empty).
+fn adopt_case(name: &str, files: &[(&str, &[u8])], check: &[&str]) {
+    let mut trees = Vec::new();
+    let mut said = Vec::new();
+    for side in ["og", "bash"] {
+        let base = scratch(&format!("adopt-{name}-{side}"));
+        let root = checkout(&format!("adopt-root-{name}-{side}"), "");
+        let g = base.join("g");
+        let dl = base.join("dl");
+        fs::create_dir_all(&g).unwrap();
+        fs::create_dir_all(&dl).unwrap();
+        for (f, body) in files {
+            let p = base.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, body).unwrap();
+        }
+        let old = g.join("x.dat");
+        let new = dl.join("x.dat");
+        let mut out = Vec::new();
+        if side == "og" {
+            let r = run_for(&root, &g, "setup.sh", &[("OG_DOWNLOADS", &dl.to_string_lossy())]);
+            annotation::adopt(&r, &old, &new, check, &mut out);
+        } else {
+            let body = format!(
+                "fetch() {{ [ -f \"$2\" ] || return 1; case \"${{3:-}}\" in '') [ -s \"$2\" ] ;; sha256) [ \"$({{ sha256sum \"$2\" 2>/dev/null || shasum -a 256 \"$2\"; }} | cut -d' ' -f1)\" = \"$4\" ] ;; *) return 1 ;; esac; }}\n{}adopt \"$OLD\" \"$NEW\" \"$@\"\n",
+                bash_fn("scripts/lib/common.sh", "adopt")
+            );
+            let o = Command::new("bash")
+                .arg("-c")
+                .arg(body)
+                .arg("adopt")
+                .args(check)
+                .env("OLD", &old)
+                .env("NEW", &new)
+                .output()
+                .unwrap();
+            assert!(o.status.success(), "{name}: bash adopt failed: {}", String::from_utf8_lossy(&o.stderr));
+            out = o.stdout;
+        }
+        let mut list = Vec::new();
+        for d in [&g, &dl] {
+            let mut names: Vec<String> = fs::read_dir(d)
+                .unwrap()
+                .flatten()
+                // The lock and checksum og setup fetch keeps beside a file it
+                // checks come from the same fetch on both sides in setup; the
+                // stub keeps neither.
+                .filter(|e| {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    !n.ends_with(".checksum") && !(n.starts_with('.') && n.ends_with(".lock"))
+                })
+                .map(|e| {
+                    let b = fs::read(e.path()).unwrap_or_default();
+                    format!("{}/{} {}", d.file_name().unwrap().to_string_lossy(), e.file_name().to_string_lossy(), sha(&b))
+                })
+                .collect();
+            names.sort();
+            list.extend(names);
+        }
+        trees.push(list);
+        said.push(String::from_utf8_lossy(&out).replace(&base.to_string_lossy().into_owned(), "B"));
+        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(root);
+    }
+    assert_eq!(trees[0], trees[1], "{name}: og's adopt and common.sh's leave different files");
+    assert_eq!(said[0], said[1], "{name}: og's adopt and common.sh's say different things");
+}
+
+#[test]
+fn adopt_is_common_sh_s() {
+    let good: &[u8] = b"the download\n";
+    let pin = sha(good);
+    let url = "https://example.invalid/x.dat";
+    let c3: &[&str] = &[url, "sha256", &pin];
+    adopt_case("old-only", &[("g/x.dat", good)], c3);
+    adopt_case("old-part-only", &[("g/x.dat.part", b"half")], c3);
+    adopt_case("nothing", &[], c3);
+    adopt_case("both-no-check", &[("g/x.dat", good), ("dl/x.dat", b"other")], &[]);
+    adopt_case("both-url-only", &[("g/x.dat", good), ("dl/x.dat", b"other")], &[url]);
+    adopt_case("both-new-good", &[("g/x.dat", b"old copy"), ("dl/x.dat", good)], c3);
+    adopt_case("both-old-good", &[("g/x.dat", good), ("dl/x.dat", b"wrong")], c3);
+    adopt_case("both-wrong", &[("g/x.dat", b"wrong1"), ("dl/x.dat", b"wrong2")], c3);
+    adopt_case("part-beside-good", &[("g/x.dat.part", b"half"), ("dl/x.dat", good)], c3);
+    adopt_case("part-beside-wrong", &[("g/x.dat.part", b"half"), ("dl/x.dat", b"wrong")], c3);
+    adopt_case("part-beside-no-check", &[("g/x.dat.part", b"half"), ("dl/x.dat", good)], &[url]);
+    adopt_case("parts-old-larger", &[("g/x.dat.part", b"longer part"), ("dl/x.dat.part", b"short")], c3);
+    adopt_case("parts-new-larger", &[("g/x.dat.part", b"short"), ("dl/x.dat.part", b"longer part")], c3);
+}
+
+#[test]
+fn done_with_is_common_sh_s() {
+    for keep in ["true", "false"] {
+        let mut said = Vec::new();
+        let mut left = Vec::new();
+        for side in ["og", "bash"] {
+            let base = scratch(&format!("done-{keep}-{side}"));
+            let root = checkout(&format!("done-root-{keep}-{side}"), "");
+            let f = base.join("dl/a.zip");
+            let gone = base.join("dl/none.zip");
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            for x in ["", ".part", ".checksum"] {
+                fs::write(format!("{}{x}", f.display()), b"x").unwrap();
+            }
+            let out = if side == "og" {
+                let mut out = Vec::new();
+                let mut m: BTreeMap<String, String> = BTreeMap::new();
+                m.insert("PATH".into(), std::env::var("PATH").unwrap_or_default());
+                let mut e = Vec::new();
+                let r = Run::new(&root, Vars::from_map(m), "s", &base.to_string_lossy(), keep == "true", &mut e).unwrap();
+                annotation::done_with(&r, &[&f, &gone], &mut out);
+                out
+            } else {
+                let body = format!("{}done_with \"$F\" \"$GONE\"\n", bash_fn("scripts/lib/common.sh", "done_with"));
+                Command::new("bash")
+                    .arg("-c")
+                    .arg(body)
+                    .env("SETUP_KEEP_DOWNLOADS", keep)
+                    .env("F", &f)
+                    .env("GONE", &gone)
+                    .output()
+                    .unwrap()
+                    .stdout
+            };
+            said.push(String::from_utf8_lossy(&out).replace(&base.to_string_lossy().into_owned(), "B"));
+            let mut l: Vec<String> = fs::read_dir(f.parent().unwrap())
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            l.sort();
+            left.push(l);
+            let _ = fs::remove_dir_all(base);
+            let _ = fs::remove_dir_all(root);
+        }
+        assert_eq!(said[0], said[1], "SETUP_KEEP_DOWNLOADS={keep}");
+        assert_eq!(left[0], left[1], "SETUP_KEEP_DOWNLOADS={keep}");
+    }
+}
+
+#[test]
+fn the_probe_vcf_is_setup_sh_s() {
+    let f = bash_fn("scripts/setup.sh", "annotsv_merge_benign");
+    let lines: Vec<&str> = f
+        .lines()
+        .skip_while(|l| !l.trim_start().starts_with("printf '%s\\n' '##fileformat"))
+        .take_while(|l| !l.contains("# The image first"))
+        .collect();
+    assert!(lines.len() >= 5, "the probe's printf lines of setup.sh: {lines:?}");
+    let dir = scratch("probe");
+    let o = Command::new("bash")
+        .arg("-c")
+        .arg(format!("set -e\n{}\n", lines.join("\n")))
+        .env("probe", &dir)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert_eq!(text(&dir.join("probe.vcf")), annotation::PROBE_VCF);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_urls_are_setup_sh_s() {
+    let t = text(&root().join("scripts/setup.sh"));
+    let line = |name: &str| -> String {
+        t.lines()
+            .find_map(|l| l.strip_prefix(&format!("{name}=\"")))
+            .and_then(|l| l.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("setup.sh has no {name}=\"...\" line"))
+            .to_owned()
+    };
+    assert_eq!(
+        line("ANNOTSV_URL"),
+        format!("{}/${{ANNOTSV_NAME}}", annotation::ANNOTSV_URL_BASE)
+    );
+    assert_eq!(
+        line("ANNOTSV_NAME"),
+        "Annotations_Human_${ANNOTSV_ANNOTATIONS_VERSION}.tar.gz"
+    );
+    assert_eq!(
+        line("GNOMAD_SV_URL"),
+        format!(
+            "{}/${{GNOMAD_SV_VERSION}}/genome_sv/gnomad.v${{GNOMAD_SV_VERSION}}.sv.sites.vcf.gz",
+            annotation::GNOMAD_SV_URL_BASE
+        )
+    );
+    assert_eq!(
+        line("MANE_SUMMARY_URL"),
+        format!(
+            "{}/release_${{MANE_RELEASE}}/MANE.GRCh38.v${{MANE_RELEASE}}.summary.txt.gz",
+            annotation::MANE_URL_BASE
+        )
+    );
+}
+
+#[test]
+fn raw_spliceai_names_replace_the_first_masked() {
+    assert_eq!(
+        annotation::raw_name("spliceai_scores.masked.snv.hg38.vcf.gz"),
+        "spliceai_scores.raw.snv.hg38.vcf.gz"
+    );
+    assert_eq!(annotation::raw_name("a.masked.masked.gz"), "a.raw.masked.gz");
+    assert_eq!(annotation::raw_name("plain.gz"), "plain.gz");
+}
+
+#[test]
+fn the_scores_row_names_what_step_30_reads() {
+    let c = og_setup::components::by_flag("--annotation-scores").unwrap();
+    assert_eq!(c.steps, "30");
+    let step = text(&root().join("scripts/30-vcfanno.sh"));
+    for p in c.installed {
+        let name = p.strip_prefix("annotations/").expect("under annotations/");
+        let data = name.strip_suffix(".tbi").unwrap_or(name);
+        // Step 30 names SpliceAI's files through versions.env's pins.
+        let named = step.contains(&format!("/genome/annotations/{data}"))
+            || (data.starts_with("spliceai_scores.masked.")
+                && text(&root().join("versions.env")).contains(&format!("SPLICEAI_MASKED_{}_PIN=\"{data} ", if data.contains(".snv.") { "SNV" } else { "INDEL" })));
+        assert!(named, "step 30 does not read {data}");
+    }
+    assert_eq!(c.installed.len(), 12, "six score files and their indexes");
+}
+
+/// A zip of one stored member NAME holding BODY.
+fn stored_zip(name: &str, body: &[u8]) -> Vec<u8> {
+    let mut crc = flate2::Crc::new();
+    crc.update(body);
+    let (crc, len, n) = (crc.sum(), body.len() as u32, name.len() as u16);
+    let mut z = Vec::new();
+    let le32 = |z: &mut Vec<u8>, v: u32| z.extend_from_slice(&v.to_le_bytes());
+    let le16 = |z: &mut Vec<u8>, v: u16| z.extend_from_slice(&v.to_le_bytes());
+    le32(&mut z, 0x0403_4b50);
+    for v in [20, 0, 0, 0, 0] {
+        le16(&mut z, v);
+    }
+    le32(&mut z, crc);
+    le32(&mut z, len);
+    le32(&mut z, len);
+    le16(&mut z, n);
+    le16(&mut z, 0);
+    z.extend_from_slice(name.as_bytes());
+    z.extend_from_slice(body);
+    let central = z.len() as u32;
+    le32(&mut z, 0x0201_4b50);
+    for v in [20, 20, 0, 0, 0, 0] {
+        le16(&mut z, v);
+    }
+    le32(&mut z, crc);
+    le32(&mut z, len);
+    le32(&mut z, len);
+    for v in [n, 0, 0, 0, 0] {
+        le16(&mut z, v);
+    }
+    le32(&mut z, 0);
+    le32(&mut z, 0);
+    z.extend_from_slice(name.as_bytes());
+    let size = z.len() as u32 - central;
+    le32(&mut z, 0x0605_4b50);
+    for v in [0, 0, 1, 1] {
+        le16(&mut z, v);
+    }
+    le32(&mut z, size);
+    le32(&mut z, central);
+    le16(&mut z, 0);
+    z
+}
+
+/// REVEL now converts on the host, so the host's sort orders it: on a Mac
+/// BSD sort, where the container had GNU sort. Both give chromosomes in
+/// version order and positions by number.
+#[test]
+fn revel_sorts_on_the_host_as_in_the_container() {
+    let rows = [
+        ("X", "500"), ("10", "7"), ("2", "100"), ("1", "20"), ("22", "3"), ("Y", "1"),
+        ("1", "3"), ("2", "99"), ("10", "1000"), ("9", "5"), ("1", "100"), ("X", "60"),
+    ];
+    let mut csv = String::from("chr,hg19_pos,grch38_pos,ref,alt,aaref,aaalt,REVEL,Ensembl_transcriptid\n");
+    for (c, p) in rows {
+        csv.push_str(&format!("{c},1,{p},A,G,K,E,0.5,ENST1\n"));
+    }
+    csv.push_str("3,1,.,A,G,K,E,0.5,ENST1\n");
+    let dir = scratch("revel");
+    let zip = dir.join("revel.zip");
+    fs::write(&zip, stored_zip("revel_with_transcript_ids", csv.as_bytes())).unwrap();
+    let tsv = dir.join("revel.tsv");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let args = [zip.to_string_lossy().into_owned(), tsv.to_string_lossy().into_owned()];
+    assert_eq!(og_setup::revel::cli(&args, &mut out, &mut err), 0, "{}", String::from_utf8_lossy(&err));
+    let got: Vec<String> = text(&tsv)
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').take(2).collect::<Vec<_>>().join(":"))
+        .collect();
+    let want = [
+        "chr1:3", "chr1:20", "chr1:100", "chr2:99", "chr2:100", "chr9:5", "chr10:7", "chr10:1000",
+        "chr22:3", "chrX:60", "chrX:500", "chrY:1",
+    ];
+    assert_eq!(got, want);
+    let _ = fs::remove_dir_all(dir);
+}

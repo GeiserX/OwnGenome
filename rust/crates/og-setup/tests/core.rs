@@ -530,7 +530,9 @@ fn every_installed_path_of_a_ported_installer_is_one_it_writes() {
     let s = Sources::read(&root()).unwrap();
     let mut seen = 0;
     for c in components::TABLE {
-        if !c.ported() || c.kind != CKind::Installer {
+        // The small data installers install their downloads; the others
+        // install what they make of them, which their own tests check.
+        if !install::small::PORTED.contains(&c.key) || c.kind != CKind::Installer {
             continue;
         }
         seen += 1;

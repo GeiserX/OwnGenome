@@ -36,7 +36,8 @@ awk -v legacy="$legacy" '
 chmod +x "$SETUP"
 # The stubs replace setup.sh's bash bodies, so every flag stays in bash here:
 # og runs a flag it has ported instead (og setup install), and that has its
-# own case, setup-port-core.
+# own case, setup-port-core. The --annotation-scores runs below are the
+# exception: each runs on both sides (scores).
 export OG_SETUP=bash
 
 # Pin the exact bytes served by fake wget. Keep the real fetch and digest
@@ -69,6 +70,13 @@ for spec in CADD SPLICEAI_MASKED SOMATIC_DATA CNVPYTOR_DATA; do
   base_var="${spec}_BASE_URL" files_var="${spec}_FILES"
   seed_pins "${!base_var}" "${!files_var}" >> "${COPY}/versions.env"
 done
+# REVEL's download is a real zip of its release CSV's layout: og converts it
+# in process when og installs the scores, and as og setup revel inside the
+# fake container (the hook below) when setup.sh's bash does.
+printf '%s\n' 'chr,hg19_pos,grch38_pos,ref,alt,aaref,aaalt,REVEL,Ensembl_transcriptid' \
+  '2,30,40,C,T,R,W,0.75,ENST2' '1,20,30,A,G,K,E,0.5,ENST1' '1,25,.,A,C,K,Q,0.2,ENST1' \
+  '10,5,9,G,A,V,I,0.1,ENST3' 'X,7,8,T,C,L,P,0.9,ENST4' > "${CASE_WORK}/revel.csv"
+stored_zip revel_with_transcript_ids "${CASE_WORK}/revel.csv" "${FAKE_DOWNLOAD_DIR}/revel-v1.3_all_chromosomes.zip"
 # REVEL's and AlphaMissense's URL and sha256 are rows of assets/data-sources.tsv.
 TABLE="${COPY}/assets/data-sources.tsv"
 for id in revel alphamissense; do
@@ -104,15 +112,18 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tool"
 cat > "$FAKE_DOCKER_RUN_HOOK" <<'TOOL'
 #!/usr/bin/env bash
 set -eu
+# A container's umask, not the one setup.sh runs under.
+umask 022
 shift
 host() { printf '%s%s' "$SETUP_FIXTURE_DIR" "${1#/genome}"; }
 case "$1" in
   /pgp-bin/og)
     [ "$2/$3" = setup/revel ]
-    printf '#chr\tpos\tref\talt\tREVEL\nchr1\t10\tA\tT\t0.1\n' > "$(host "$5")" ;;
+    "${REPO_ROOT}/bin/og" setup revel "$(host "$4")" "$(host "$5")" ;;
   bgzip)
+    # Like bgzip, a new file in the container's mode, not the input's.
     file=$(host "$3")
-    gzip -n "$file" ;;
+    gzip -nc "$file" > "${file}.gz" && rm -f "$file" ;;
   tabix) printf 'index\n' > "$(host "${@: -1}").tbi" ;;
   bwa)
     [ "$2/$3" = index/-p ]
@@ -198,6 +209,53 @@ output_has retry '^Everything setup complete!$'
 [ -s "${G}/annotations/whole_genome_SNVs.tsv.gz.tbi" ] || fail 'retry did not finish CADD'
 output_has retry 'Classic BWA index already present'
 
+# --annotation-scores is a flag og runs. scores RC NAME runs setup.sh
+# --annotation-scores G under OG_SETUP=bash, then from the same files again
+# under og, to which setup.sh hands the flag: each exits RC, and both give the
+# same messages, the same docker and download calls and the same files, with
+# their modes, under G/annotations and G/downloads. og's run stays, as NAME,
+# for the checks that follow.
+side_tree() {
+  local d
+  for d in annotations downloads; do
+    [ -d "${G}/${d}" ] || continue
+    (cd "$G" && find "$d" \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
+      printf '%s %s %s\n' "$f" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" "$(cksum < "$f")"
+    done)
+  done
+}
+scores() {
+  local rc=$1 name=$2 before="${CASE_WORK}/scores-before" start d side run what
+  rm -rf "$before"
+  mkdir -p "$before"
+  for d in annotations downloads; do [ ! -e "${G}/${d}" ] || cp -a "${G}/${d}" "${before}/"; done
+  start=$(wc -l < "$FAKE_DOCKER_LOG")
+  for side in bash og; do
+    run=$name
+    if [ "$side" = bash ]; then
+      run="${name}-bash"
+    else
+      for d in annotations downloads; do
+        rm -rf "${G:?}/${d}"
+        [ ! -e "${before}/${d}" ] || cp -a "${before}/${d}" "${G}/"
+      done
+      head -n "$start" "$FAKE_DOCKER_LOG" > "${CASE_WORK}/log-before"
+      cat "${CASE_WORK}/log-before" > "$FAKE_DOCKER_LOG"
+    fi
+    OG_SETUP=$side run_expect "$rc" "$run" "$SETUP" --annotation-scores "$G"
+    cp "${CASE_WORK}/${run}.out" "${CASE_WORK}/${name}.${side}.said"
+    # Staging folders are mktemp names, one per run.
+    tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" \
+      | sed -E 's#/\.(revel|alphamissense)\.[A-Za-z0-9]+#/.\1.XXXXXX#g' > "${CASE_WORK}/${name}.${side}.calls"
+    side_tree > "${CASE_WORK}/${name}.${side}.tree"
+  done
+  for what in said calls tree; do
+    diff -u "${CASE_WORK}/${name}.bash.${what}" "${CASE_WORK}/${name}.og.${what}" \
+      || fail "${name}: og and setup.sh's bash differ in ${what} (the diff above, bash first)"
+  done
+  echo "[OK] ${name}: og and setup.sh's bash give exit ${rc}, the same messages, $(wc -l < "${CASE_WORK}/${name}.og.calls" | tr -d ' ') calls and $(wc -l < "${CASE_WORK}/${name}.og.tree" | tr -d ' ') files"
+}
+
 # Force the score preflight to run one KiB short. The same free space
 # suffices after a one-KiB partial download is present.
 cadd="${G}/annotations/whole_genome_SNVs.tsv.gz"
@@ -219,12 +277,12 @@ export PATH="${CASE_WORK}/test-bin:$PATH"
 : > "$FAKE_DOCKER_LOG"
 space_margin=$((5 * 1048576))
 space_with_margin=$((space_margin + 1))
-FAKE_SCORE_FREE_KIB=$space_with_margin run_expect 1 low-space "$SETUP" --annotation-scores "$G"
+FAKE_SCORE_FREE_KIB=$space_with_margin scores 1 low-space
 output_has low-space '^\[WARN\] Skipping annotation scores: needs 2048 more bytes for CADD and SpliceAI plus a 5 GiB margin\.$'
 output_has low-space '^  Install later: .*setup\.sh --annotation-scores '
 [ ! -s "$FAKE_DOCKER_LOG" ] || fail 'low-space preflight started a download'
 head -c 1024 /dev/zero > "${cadd}.part"
-FAKE_SCORE_FREE_KIB=$space_with_margin run_expect 0 resume-with-space "$SETUP" --annotation-scores "$G"
+FAKE_SCORE_FREE_KIB=$space_with_margin scores 0 resume-with-space
 [ -s "$cadd" ] && [ -s "${cadd}.tbi" ] || fail 'resumed download did not publish the CADD pair'
 [ ! -e "${cadd}.part" ] || fail 'resumed download left a .part'
 
@@ -234,7 +292,7 @@ FAKE_SCORE_FREE_KIB=$space_with_margin run_expect 0 resume-with-space "$SETUP" -
 rm -f "${cadd}.tbi"
 printf 'CADD_SNV_BYTES="%s"\n' "$(stat -c %s "$cadd")" >> "${COPY}/versions.env"
 : > "$FAKE_DOCKER_LOG"
-FAKE_SCORE_FREE_KIB=$space_margin run_expect 0 retry-index-only "$SETUP" --annotation-scores "$G"
+FAKE_SCORE_FREE_KIB=$space_margin scores 0 retry-index-only
 [ -s "${cadd}.tbi" ] || fail 'index retry did not publish the CADD index'
 docker_log_has '^wget .*/whole_genome_SNVs\.tsv\.gz\.tbi ' 'index retry did not fetch the CADD index'
 [ "$(grep -c '^wget ' "$FAKE_DOCKER_LOG")" -eq 1 ] || fail 'index retry fetched more than the CADD index'
@@ -283,11 +341,11 @@ for body in bad-crc missing-member truncated first-end last-end good; do
   rm -f "$masked" "${masked}.tbi"
   cp "${fixture}/${body}.gz" "${FAKE_DOWNLOAD_DIR}/${snv}"
   if [ "$body" = good ]; then
-    run_expect 0 "gzip-${body}" "$SETUP" --annotation-scores "$G"
+    scores 0 "gzip-${body}"
     cmp "${fixture}/good.gz" "$masked"
     [ -s "${masked}.tbi" ] || fail 'valid gzip is missing its index'
   else
-    run_expect 1 "gzip-${body}" "$SETUP" --annotation-scores "$G"
+    scores 1 "gzip-${body}"
     output_has "gzip-${body}" 'failed its pinned size, SHA-256 range or gzip check'
     [ ! -e "$masked" ] && [ ! -e "${masked}.tbi" ] || fail "published the invalid SpliceAI pair ($body)"
   fi
@@ -304,7 +362,7 @@ mv "$masked" "$raw_snv"
 mv "${masked}.tbi" "${raw_snv}.tbi"
 mv "$masked_indel" "$raw_indel"
 rm -f "${masked_indel}.tbi"
-FAKE_SCORE_FREE_KIB=$space_with_margin run_expect 0 prefer-raw "$SETUP" --annotation-scores "$G"
+FAKE_SCORE_FREE_KIB=$space_with_margin scores 0 prefer-raw
 output_has prefer-raw '^\[OK\] SpliceAI raw scores already present: .*spliceai_scores\.raw\.snv\.hg38\.vcf\.gz and .*spliceai_scores\.raw\.snv\.hg38\.vcf\.gz\.tbi$'
 [ ! -e "$masked" ] && [ ! -e "${masked}.tbi" ] || fail 'downloaded masked SNVs despite a complete raw pair'
 [ -s "$masked_indel" ] && [ -s "${masked_indel}.tbi" ] || fail 'incomplete raw indels blocked the masked pair'

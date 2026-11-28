@@ -57,6 +57,32 @@ seed_clinical_downloads() {
   export PCGR_DATA_SHA256
 }
 
+# stored_zip MEMBER BODY ZIP: a zip that stores the file BODY as MEMBER, for
+# the cases whose installers read a zip (og's reader takes it as a release).
+# The CRC-32 is the one gzip's trailer carries.
+stored_zip() {
+  local member=$1 body=$2 n crc
+  n=$(wc -c < "$body")
+  crc=$(mktemp "${CASE_WORK}/crc.XXXXXX")
+  gzip -nc < "$body" | tail -c 8 | head -c 4 > "$crc"
+  {
+    printf 'PK\003\004'; _le 20 2; _le 0 8; cat "$crc"; _le "$n" 4; _le "$n" 4; _le "${#member}" 2; _le 0 2
+    printf '%s' "$member"; cat "$body"
+    printf 'PK\001\002'; _le 20 2; _le 20 2; _le 0 8; cat "$crc"; _le "$n" 4; _le "$n" 4; _le "${#member}" 2; _le 0 16
+    printf '%s' "$member"
+    printf 'PK\005\006'; _le 0 4; _le 1 2; _le 1 2; _le $((46 + ${#member})) 4; _le $((30 + ${#member} + n)) 4; _le 0 2
+  } > "$3"
+  rm -f "$crc"
+}
+# _le VALUE BYTES: VALUE as BYTES little-endian bytes.
+_le() {
+  local i
+  for ((i = 0; i < $2; i++)); do
+    # shellcheck disable=SC2059  # the format is the byte
+    printf "\\$(printf '%03o' $(( ($1 >> (8 * i)) & 255 )))"
+  done
+}
+
 fail() {
   echo "ASSERT FAIL: $*" >&2
   exit 1
