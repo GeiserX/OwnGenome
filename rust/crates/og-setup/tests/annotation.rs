@@ -1,9 +1,10 @@
 //! The annotation installers of og setup install against the bash they
 //! replace: the gnomAD-SV adapter and the MANE reader against setup.sh's awk
 //! programs (gawk and mawk) on public slices, the score preflight against
-//! annotation_score_disk_ok, adopt and done_with against common.sh's, the
-//! merge run's probe VCF against its printf lines, and the URLs og holds
-//! against setup.sh's.
+//! annotation_score_disk_ok, the merge run's probe VCF against its printf
+//! lines, and the URLs og holds against setup.sh's. It is the test og's
+//! registry names for the three flags (made): it ties their rows' installed
+//! paths to what the installers write.
 //!
 //! The bash side is read from this checkout's scripts; each test that reads
 //! setup.sh's text goes once setup.sh is a wrapper.
@@ -546,235 +547,6 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
     let _ = fs::remove_dir_all(root);
 }
 
-/// sha256 of B, as the bash stub of fetch computes it.
-fn sha(b: &[u8]) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(b)
-        .iter()
-        .map(|x| format!("{x:02x}"))
-        .collect()
-}
-
-/// One adopt case on two copies of the same files: og's adopt and
-/// common.sh's, whose fetch is a stub that checks a file that is there as
-/// og setup fetch does in the downloads folder (sha256, or not empty).
-fn adopt_case(name: &str, files: &[(&str, &[u8])], check: &[&str]) {
-    let mut trees = Vec::new();
-    let mut said = Vec::new();
-    for side in ["og", "bash"] {
-        let base = scratch(&format!("adopt-{name}-{side}"));
-        let root = checkout(&format!("adopt-root-{name}-{side}"), "");
-        let g = base.join("g");
-        let dl = base.join("dl");
-        fs::create_dir_all(&g).unwrap();
-        fs::create_dir_all(&dl).unwrap();
-        for (f, body) in files {
-            let p = base.join(f);
-            fs::create_dir_all(p.parent().unwrap()).unwrap();
-            fs::write(p, body).unwrap();
-        }
-        let old = g.join("x.dat");
-        let new = dl.join("x.dat");
-        let mut out = Vec::new();
-        if side == "og" {
-            let r = run_for(
-                &root,
-                &g,
-                "setup.sh",
-                &[("OG_DOWNLOADS", &dl.to_string_lossy())],
-            );
-            annotation::adopt(&r, &old, &new, check, &mut out);
-        } else {
-            let body = format!(
-                "fetch() {{ [ -f \"$2\" ] || return 1; case \"${{3:-}}\" in '') [ -s \"$2\" ] ;; sha256) [ \"$({{ sha256sum \"$2\" 2>/dev/null || shasum -a 256 \"$2\"; }} | cut -d' ' -f1)\" = \"$4\" ] ;; *) return 1 ;; esac; }}\n{}adopt \"$OLD\" \"$NEW\" \"$@\"\n",
-                bash_fn("scripts/lib/common.sh", "adopt")
-            );
-            let o = Command::new("bash")
-                .arg("-c")
-                .arg(body)
-                .arg("adopt")
-                .args(check)
-                .env("OLD", &old)
-                .env("NEW", &new)
-                .output()
-                .unwrap();
-            assert!(
-                o.status.success(),
-                "{name}: bash adopt failed: {}",
-                String::from_utf8_lossy(&o.stderr)
-            );
-            out = o.stdout;
-        }
-        let mut list = Vec::new();
-        for d in [&g, &dl] {
-            let mut names: Vec<String> = fs::read_dir(d)
-                .unwrap()
-                .flatten()
-                // The lock and checksum og setup fetch keeps beside a file it
-                // checks come from the same fetch on both sides in setup; the
-                // stub keeps neither.
-                .filter(|e| {
-                    let n = e.file_name().to_string_lossy().into_owned();
-                    !n.ends_with(".checksum") && (!n.starts_with('.') || !n.ends_with(".lock"))
-                })
-                .map(|e| {
-                    let b = fs::read(e.path()).unwrap_or_default();
-                    format!(
-                        "{}/{} {}",
-                        d.file_name().unwrap().to_string_lossy(),
-                        e.file_name().to_string_lossy(),
-                        sha(&b)
-                    )
-                })
-                .collect();
-            names.sort();
-            list.extend(names);
-        }
-        trees.push(list);
-        said.push(String::from_utf8_lossy(&out).replace(&base.to_string_lossy().into_owned(), "B"));
-        let _ = fs::remove_dir_all(base);
-        let _ = fs::remove_dir_all(root);
-    }
-    assert_eq!(
-        trees[0], trees[1],
-        "{name}: og's adopt and common.sh's leave different files"
-    );
-    assert_eq!(
-        said[0], said[1],
-        "{name}: og's adopt and common.sh's say different things"
-    );
-}
-
-#[test]
-fn adopt_is_common_sh_s() {
-    let good: &[u8] = b"the download\n";
-    let pin = sha(good);
-    let url = "https://example.invalid/x.dat";
-    let c3: &[&str] = &[url, "sha256", &pin];
-    adopt_case("old-only", &[("g/x.dat", good)], c3);
-    adopt_case("old-part-only", &[("g/x.dat.part", b"half")], c3);
-    adopt_case("nothing", &[], c3);
-    adopt_case(
-        "both-no-check",
-        &[("g/x.dat", good), ("dl/x.dat", b"other")],
-        &[],
-    );
-    adopt_case(
-        "both-url-only",
-        &[("g/x.dat", good), ("dl/x.dat", b"other")],
-        &[url],
-    );
-    adopt_case(
-        "both-new-good",
-        &[("g/x.dat", b"old copy"), ("dl/x.dat", good)],
-        c3,
-    );
-    adopt_case(
-        "both-old-good",
-        &[("g/x.dat", good), ("dl/x.dat", b"wrong")],
-        c3,
-    );
-    adopt_case(
-        "both-wrong",
-        &[("g/x.dat", b"wrong1"), ("dl/x.dat", b"wrong2")],
-        c3,
-    );
-    adopt_case(
-        "part-beside-good",
-        &[("g/x.dat.part", b"half"), ("dl/x.dat", good)],
-        c3,
-    );
-    adopt_case(
-        "part-beside-wrong",
-        &[("g/x.dat.part", b"half"), ("dl/x.dat", b"wrong")],
-        c3,
-    );
-    adopt_case(
-        "part-beside-no-check",
-        &[("g/x.dat.part", b"half"), ("dl/x.dat", good)],
-        &[url],
-    );
-    adopt_case(
-        "parts-old-larger",
-        &[
-            ("g/x.dat.part", b"longer part"),
-            ("dl/x.dat.part", b"short"),
-        ],
-        c3,
-    );
-    adopt_case(
-        "parts-new-larger",
-        &[
-            ("g/x.dat.part", b"short"),
-            ("dl/x.dat.part", b"longer part"),
-        ],
-        c3,
-    );
-}
-
-#[test]
-fn done_with_is_common_sh_s() {
-    for keep in ["true", "false"] {
-        let mut said = Vec::new();
-        let mut left = Vec::new();
-        for side in ["og", "bash"] {
-            let base = scratch(&format!("done-{keep}-{side}"));
-            let root = checkout(&format!("done-root-{keep}-{side}"), "");
-            let f = base.join("dl/a.zip");
-            let gone = base.join("dl/none.zip");
-            fs::create_dir_all(f.parent().unwrap()).unwrap();
-            for x in ["", ".part", ".checksum"] {
-                fs::write(format!("{}{x}", f.display()), b"x").unwrap();
-            }
-            let out = if side == "og" {
-                let mut out = Vec::new();
-                let mut m: BTreeMap<String, String> = BTreeMap::new();
-                m.insert("PATH".into(), std::env::var("PATH").unwrap_or_default());
-                let mut e = Vec::new();
-                let r = Run::new(
-                    &root,
-                    Vars::from_map(m),
-                    "s",
-                    &base.to_string_lossy(),
-                    keep == "true",
-                    &mut e,
-                )
-                .unwrap();
-                annotation::done_with(&r, &[&f, &gone], &mut out);
-                out
-            } else {
-                let body = format!(
-                    "{}done_with \"$F\" \"$GONE\"\n",
-                    bash_fn("scripts/lib/common.sh", "done_with")
-                );
-                Command::new("bash")
-                    .arg("-c")
-                    .arg(body)
-                    .env("SETUP_KEEP_DOWNLOADS", keep)
-                    .env("F", &f)
-                    .env("GONE", &gone)
-                    .output()
-                    .unwrap()
-                    .stdout
-            };
-            said.push(
-                String::from_utf8_lossy(&out).replace(&base.to_string_lossy().into_owned(), "B"),
-            );
-            let mut l: Vec<String> = fs::read_dir(f.parent().unwrap())
-                .unwrap()
-                .flatten()
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect();
-            l.sort();
-            left.push(l);
-            let _ = fs::remove_dir_all(base);
-            let _ = fs::remove_dir_all(root);
-        }
-        assert_eq!(said[0], said[1], "SETUP_KEEP_DOWNLOADS={keep}");
-        assert_eq!(left[0], left[1], "SETUP_KEEP_DOWNLOADS={keep}");
-    }
-}
-
 #[test]
 fn the_probe_vcf_is_setup_sh_s() {
     let f = bash_fn("scripts/setup.sh", "annotsv_merge_benign");
@@ -979,4 +751,131 @@ fn revel_sorts_on_the_host_as_in_the_container() {
     ];
     assert_eq!(got, want);
     let _ = fs::remove_dir_all(dir);
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+fn gzip(b: &[u8]) -> Vec<u8> {
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    e.write_all(b).unwrap();
+    e.finish().unwrap()
+}
+
+/// og's registry lists annotsv-data and exomiser-data as made (their
+/// installers unpack, filter and write what they install), with this file
+/// as the test that ties each installed path of their rows to what the
+/// installer writes. Both run here on small archives in the downloads
+/// folder, which fetch checks and keeps, so nothing is downloaded and no
+/// container runs, and every path their rows install is there afterwards.
+/// AnnotSV's gnomAD-SV merge runs in its container and is left to the
+/// fake-docker cases; so are annotation-scores' bgzip and tabix, whose
+/// paths the_scores_row_names_what_step_30_reads holds to what step 30
+/// reads.
+#[test]
+fn the_annotsv_data_and_exomiser_data_rows_name_what_their_installers_write() {
+    let base = scratch("made");
+    let (g, dl) = (base.join("g"), base.join("dl"));
+    fs::create_dir_all(&g).unwrap();
+    fs::create_dir_all(dl.join("exomiser")).unwrap();
+    let v = |k: &str| {
+        let t = text(&root().join("versions.env"));
+        t.lines()
+            .find_map(|l| l.strip_prefix(&format!("{k}=\"")))
+            .and_then(|l| l.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("versions.env has no {k}"))
+            .to_owned()
+    };
+    // The AnnotSV bundle: a real tar.gz holding Genes/GRCh38.
+    let tree = base.join("tree");
+    fs::create_dir_all(tree.join("Annotations_Human/Genes/GRCh38")).unwrap();
+    fs::write(tree.join("Annotations_Human/Genes/GRCh38/genes.tsv"), "g\n").unwrap();
+    let bundle = dl.join(format!(
+        "Annotations_Human_{}.tar.gz",
+        v("ANNOTSV_ANNOTATIONS_VERSION")
+    ));
+    let tar = Command::new("tar")
+        .arg("-czf")
+        .arg(&bundle)
+        .arg("-C")
+        .arg(&tree)
+        .arg("Annotations_Human")
+        .status()
+        .unwrap();
+    assert!(tar.success());
+    // The MANE summary, gzipped, under its pin given as setup.sh's override.
+    let mane = gzip(text(&fixture("MANE.GRCh38.v1.5.summary.30-lines.txt")).as_bytes());
+    let rel = v("MANE_RELEASE");
+    fs::write(dl.join(format!("MANE.GRCh38.v{rel}.summary.txt.gz")), &mane).unwrap();
+    // Exomiser's two zips, each one stored file in its release folder.
+    let ev = v("EXOMISER_DATA_VERSION");
+    let mut pins = String::new();
+    for (part, var) in [
+        ("hg38", "EXOMISER_HG38_SHA256"),
+        ("phenotype", "EXOMISER_PHENOTYPE_SHA256"),
+    ] {
+        let z = stored_zip(
+            &format!("{ev}_{part}/{ev}_{part}.mv.db"),
+            format!("Exomiser {part}\n").as_bytes(),
+        );
+        fs::write(dl.join(format!("exomiser/{ev}_{part}.zip")), &z).unwrap();
+        pins.push_str(&format!("{var}=\"{}\"\n", sha256_hex(&z)));
+    }
+    let ck = checkout("made-root", &pins);
+    std::os::unix::fs::symlink(root().join("assets"), ck.join("assets")).unwrap();
+    let r = run_for(
+        &ck,
+        &g,
+        "setup.sh",
+        &[
+            ("OG_DOWNLOADS", &dl.to_string_lossy()),
+            ("MANE_SUMMARY_SHA256", &sha256_hex(&mane)),
+        ],
+    );
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let said = |out: &[u8], err: &[u8]| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(out),
+            String::from_utf8_lossy(err)
+        )
+    };
+    assert_eq!(
+        annotation::annotsv_bundle(&r, &mut out, &mut err),
+        0,
+        "{}",
+        said(&out, &err)
+    );
+    assert_eq!(
+        annotation::annotsv_mane(&r, &mut out, &mut err),
+        0,
+        "{}",
+        said(&out, &err)
+    );
+    assert_eq!(
+        annotation::exomiser_data(&r, &mut out, &mut err),
+        0,
+        "{}",
+        said(&out, &err)
+    );
+    // fetch found each download in place and checked it.
+    let s = said(&out, &err);
+    assert!(s.contains("matches its gzip check; not downloaded"), "{s}");
+    assert!(s.contains("matches its sha256; not downloaded"), "{s}");
+    assert!(!s.contains("Downloading Exomiser"), "{s}");
+    for key in ["annotsv-data", "exomiser-data"] {
+        let c = og_setup::components::by_key(key).unwrap();
+        assert!(!c.installed.is_empty(), "{key}");
+        for p in c.installed {
+            let p = p.replace("${EXOMISER_DATA_VERSION}", &ev);
+            assert!(g.join(&p).exists(), "{key}: {p} is not written");
+        }
+    }
+    let _ = fs::remove_dir_all(base);
+    let _ = fs::remove_dir_all(ck);
 }

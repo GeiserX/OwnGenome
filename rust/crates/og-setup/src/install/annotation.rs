@@ -20,11 +20,11 @@
 //!
 //! The AnnotSV bundle is unpacked by the host's `tar`, as setup.sh does.
 //!
-//! [`adopt`] and [`done_with`] are common.sh's helpers of the same names,
-//! which every installer with a kept download needs; they live here because
-//! this slice of the port needed them first.
+//! The kept downloads, `mv`, `rm -rf` and `mkdir -p` go through
+//! [`super::keep`], as in every other installer og runs.
 
-use super::{Run, nonempty, sha256, shell_quote, small};
+use super::keep::{self, Check};
+use super::{Ported, Run, nonempty, sha256, shell_quote, small};
 use crate::components::{ANNOTATION_SCORE_TERMS, ANNOTSV_TERMS, EXOMISER_TERMS};
 use crate::disk::{self, Probe};
 use crate::engine::{Place, RunIn, cpath};
@@ -36,8 +36,15 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The keys this module runs.
-pub const PORTED: &[&str] = &["annotsv-data", "exomiser-data", "annotation-scores"];
+/// The flags this module runs. Each makes what it installs (an unpacked
+/// bundle with its benign and MANE files, unpacked zips, converted and
+/// indexed scores); tests/annotation.rs ties the installed paths to what
+/// the installers write.
+pub const PORTED: &[Ported] = &[
+    Ported::made("annotsv-data", "tests/annotation.rs"),
+    Ported::made("exomiser-data", "tests/annotation.rs"),
+    Ported::made("annotation-scores", "tests/annotation.rs"),
+];
 
 /// AnnotSV's bundle and the two files setup adds to it. setup.sh holds the
 /// same URLs while it has its bash installer (tests/annotation.rs compares
@@ -70,44 +77,6 @@ fn flush(out: &mut dyn Write, err: &mut dyn Write) {
     let _ = err.flush();
 }
 
-/// `rm -rf PATH`: true when nothing is left at PATH.
-fn rm_rf(p: &Path) -> bool {
-    match fs::symlink_metadata(p) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => true,
-        Err(_) => false,
-        Ok(m) if m.is_dir() => fs::remove_dir_all(p).is_ok(),
-        Ok(_) => fs::remove_file(p).is_ok(),
-    }
-}
-
-/// `mv -- FROM TO`: a rename, or the host's mv when the two are on
-/// different filesystems (a shared downloads folder); its message on ERR.
-fn mv(from: &Path, to: &Path, err: &mut dyn Write) -> bool {
-    match fs::rename(from, to) {
-        Ok(()) => true,
-        Err(e) if e.raw_os_error() == Some(rustix::io::Errno::XDEV.raw_os_error()) => {
-            let _ = err.flush();
-            crate::child::status(
-                Command::new("mv")
-                    .arg("--")
-                    .arg(from)
-                    .arg(to)
-                    .stdin(Stdio::null()),
-            )
-            .is_ok_and(|s| s.success())
-        }
-        Err(e) => {
-            let _ = writeln!(
-                err,
-                "mv: cannot move '{}' to '{}': {e}",
-                show(from),
-                show(to)
-            );
-            false
-        }
-    }
-}
-
 /// `$(cat FILE 2>/dev/null)`: the file without its trailing newlines, ""
 /// when it cannot be read.
 fn cat(p: &Path) -> String {
@@ -132,175 +101,6 @@ fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lo
         Err(e) => {
             let _ = writeln!(err, "ERROR: {e}");
             None
-        }
-    }
-}
-
-/// `fetch URL DEST [KIND VALUE] > /dev/null 2>&1`: the check, quietly.
-fn fetch_quiet(r: &Run, args: &[&str], dest: &Path) -> bool {
-    let (url, kind, value) = match args {
-        [u] => (*u, "", ""),
-        [u, k] => (*u, *k, ""),
-        [u, k, v, ..] => (*u, *k, *v),
-        [] => return false,
-    };
-    r.fetch(url, dest, kind, value, &mut io::sink())
-}
-
-/// done_with FILE...: each FILE is a raw download that is installed. It
-/// stays in the downloads folder unless SETUP_KEEP_DOWNLOADS is false
-/// (`--no-keep-downloads`); then it goes, with its .part and the checksum
-/// fetch saved beside it.
-pub fn done_with(r: &Run, files: &[&Path], out: &mut dyn Write) {
-    if r.vars.get("SETUP_KEEP_DOWNLOADS") != Some("false") {
-        return;
-    }
-    for f in files {
-        if fs::symlink_metadata(f).is_err() {
-            continue;
-        }
-        let part = p(&format!("{}.part", show(f)));
-        let sum = p(&format!("{}.checksum", show(f)));
-        if rm_rf(f) && rm_rf(&part) && rm_rf(&sum) {
-            let _ = writeln!(
-                out,
-                "  Deleted the raw download {} (SETUP_KEEP_DOWNLOADS=false).",
-                show(f)
-            );
-        }
-    }
-}
-
-/// `[ -e PATH ]`.
-fn exists(p: &Path) -> bool {
-    p.exists()
-}
-
-/// adopt OLD NEW [URL [CHECK VALUE]] of common.sh: a raw download an older
-/// setup left at OLD moves to NEW in the downloads folder, with its
-/// OLD.part, so the fetch that follows checks it there instead of
-/// downloading it again. When both are there, one goes only once the check
-/// (CHECK, the fetch that follows) says which; of two partial downloads
-/// the larger resumes at NEW.part. Messages go to OUT, as setup.sh's.
-pub fn adopt(r: &Run, old: &Path, new: &Path, check: &[&str], out: &mut dyn Write) {
-    let mut err = io::sink();
-    if exists(old) && exists(new) {
-        // Only files are checked: fetch downloads into a NEW that is no file.
-        let check: &[&str] = if old.is_file() && new.is_file() {
-            check
-        } else {
-            &[]
-        };
-        if !check.is_empty() && fetch_quiet(r, check, new) {
-            // Not kept: a second copy of a checked file in the downloads folder.
-            let _ = rm_rf(old);
-            let _ = rm_rf(&p(&format!("{}.part", show(old))));
-            let _ = writeln!(
-                out,
-                "  Deleted {}, left by an older setup: {} is the same download, checked.",
-                show(old),
-                show(new)
-            );
-            return;
-        }
-        let parked = p(&format!("{}.adopt", show(new)));
-        if !check.is_empty() && mv(new, &parked, &mut err) {
-            if mv(old, new, &mut err) {
-                if fetch_quiet(r, check, new) {
-                    // Not kept: the copy that failed its check.
-                    let _ = rm_rf(&parked);
-                    let _ = writeln!(
-                        out,
-                        "  {} failed its check; replaced it with {}, left by an older setup, which passes.",
-                        show(new),
-                        show(old)
-                    );
-                    return;
-                }
-                let _ = mv(new, old, &mut err) && mv(&parked, new, &mut err);
-            } else {
-                let _ = mv(&parked, new, &mut err);
-            }
-        }
-        let _ = writeln!(
-            out,
-            "  [WARN] {}, left by an older setup, and {} are both here; neither is deleted, as no check says which is the download.",
-            show(old),
-            show(new)
-        );
-        return;
-    }
-    for x in ["", ".part"] {
-        let o = p(&format!("{}{x}", show(old)));
-        let n = p(&format!("{}{x}", show(new)));
-        if !exists(&o) {
-            continue;
-        }
-        if x == ".part" && exists(new) {
-            // A whole NEW is there, which fetch checks: the partial copy
-            // goes once NEW passes the check given here.
-            if check.len() >= 3 && new.is_file() && fetch_quiet(r, check, new) {
-                let _ = rm_rf(&o);
-                let _ = writeln!(
-                    out,
-                    "  Deleted {}.part, a partial download left by an older setup: {} is the whole download, checked.",
-                    show(old),
-                    show(new)
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {}.part, a partial download left by an older setup, stays: {} is already there and fetch checks it. Once setup has finished, {}.part is safe to delete.",
-                    show(old),
-                    show(new),
-                    show(old)
-                );
-            }
-        } else if exists(&n) {
-            // Two partial downloads: neither is deleted unchecked. The
-            // larger one moves to NEW.part, so fetch resumes the most.
-            let len = |f: &Path| fs::metadata(f).map(|m| m.len()).ok();
-            let parked = p(&format!("{}.part.adopt", show(new)));
-            let swapped = x == ".part"
-                && o.is_file()
-                && n.is_file()
-                && fs::File::open(&o).is_ok()
-                && fs::File::open(&n).is_ok()
-                && len(&o) > len(&n)
-                && mv(&n, &parked, &mut err)
-                && (mv(&o, &n, &mut err) || {
-                    let _ = mv(&parked, &n, &mut err);
-                    false
-                })
-                && mv(&parked, &o, &mut err);
-            if swapped {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {}.part, left by an older setup, was the larger partial download: it resumes at {}.part, and the smaller one is kept at {}.part.",
-                    show(old),
-                    show(new),
-                    show(old)
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {}{x}, left by an older setup, and {}{x} are both here; neither is deleted, and {}{x} is the one fetch uses.",
-                    show(old),
-                    show(new),
-                    show(new)
-                );
-            }
-        } else if new
-            .parent()
-            .is_none_or(|d| d.as_os_str().is_empty() || fs::create_dir_all(d).is_ok())
-            && mv(&o, &n, &mut err)
-        {
-            let _ = writeln!(
-                out,
-                "  Moved {}{x}, left by an older setup, to {}{x}.",
-                show(old),
-                show(new)
-            );
         }
     }
 }
@@ -452,7 +252,7 @@ impl Stage {
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        let _ = rm_rf(&self.0);
+        keep::rm_rf(&[&show(&self.0)], &mut io::stderr());
     }
 }
 
@@ -514,12 +314,16 @@ pub fn annotsv_bundle(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         out,
         "  1-2 hours. An interrupted download resumes when setup.sh runs again."
     );
-    adopt(
+    keep::adopt(
         r,
-        &p(&format!("{}/{name}", r.genome)),
-        &tarball,
-        &[&url],
+        &show(&p(&format!("{}/{name}", r.genome))),
+        &show(&tarball),
+        Some(&Check {
+            url: &url,
+            sum: None,
+        }),
         out,
+        err,
     );
     flush(out, err);
     if !r.fetch(&url, &tarball, "", "", err) {
@@ -540,9 +344,8 @@ pub fn annotsv_bundle(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
     let _ = writeln!(out, "  Extracting...");
     let part = p(&format!("{}.part", show(&dir)));
-    let _ = rm_rf(&part);
-    if let Err(e) = fs::create_dir_all(&part) {
-        let _ = writeln!(err, "mkdir: cannot create directory '{}': {e}", show(&part));
+    keep::rm_rf(&[&show(&part)], err);
+    if !keep::mkdir_p(&show(&part), err) {
         return 1;
     }
     flush(out, err);
@@ -556,7 +359,7 @@ pub fn annotsv_bundle(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     )
     .is_ok_and(|s| s.success());
     if !untarred {
-        let _ = rm_rf(&part);
+        keep::rm_rf(&[&show(&part)], err);
         let _ = writeln!(
             out,
             "[WARN] Could not extract {}. Step 5 (AnnotSV) will be skipped until it is in place.",
@@ -565,9 +368,9 @@ pub fn annotsv_bundle(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     if !part.join("Annotations_Human/Genes/GRCh38").is_dir() {
-        let _ = rm_rf(&part);
+        keep::rm_rf(&[&show(&part)], err);
         // Not kept: it holds no AnnotSV bundle, so the next run downloads it again.
-        let _ = rm_rf(&tarball);
+        keep::rm_rf(&[&show(&tarball)], err);
         let _ = writeln!(
             out,
             "[WARN] {} holds no Annotations_Human/Genes/GRCh38; removed it. Step 5 (AnnotSV) will be skipped until it is in place.",
@@ -576,11 +379,11 @@ pub fn annotsv_bundle(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     // Not kept: the older bundle, replaced.
-    let _ = rm_rf(&dir);
-    if !mv(&part, &dir, err) {
+    keep::rm_rf(&[&show(&dir)], err);
+    if !keep::mv(&show(&part), &show(&dir), err) {
         return 1;
     }
-    done_with(r, &[&tarball], out);
+    keep::done_with(r, &[&show(&tarball)], out, err);
     let size = du_sh(&dir);
     let _ = writeln!(
         out,
@@ -865,20 +668,19 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
             "  The rows of the earlier release stay in AnnotSV's benign files; reinstall the bundle to drop them."
         );
     }
-    if let Err(e) = fs::create_dir_all(&benign) {
-        let _ = writeln!(
-            err,
-            "mkdir: cannot create directory '{}': {e}",
-            show(&benign)
-        );
+    if !keep::mkdir_p(&show(&benign), err) {
         return 1;
     }
-    adopt(
+    keep::adopt(
         r,
-        &dir.join(file_name(&src)),
-        &src,
-        &[&url, "sha256", &sha],
+        &show(&dir.join(file_name(&src))),
+        &show(&src),
+        Some(&Check {
+            url: &url,
+            sum: Some(("sha256", &sha)),
+        }),
         out,
+        err,
     );
     if !nonempty(&src) {
         let _ = writeln!(out, "Downloading gnomAD-SV {ver} sites (~1.7 GB)...");
@@ -902,7 +704,7 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
     let n = match filtered {
         Ok(n) => n,
         Err(e) => {
-            let _ = rm_rf(&part);
+            keep::rm_rf(&[&show(&part)], err);
             let _ = writeln!(err, "og setup install: {}: {e}", show(&src));
             let _ = writeln!(
                 out,
@@ -913,7 +715,7 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
         }
     };
     if n == 0 {
-        let _ = rm_rf(&part);
+        keep::rm_rf(&[&show(&part)], err);
         // The file matched its pinned sha256, so the conversion failed, not
         // the download: it stays for the next run.
         let _ = writeln!(
@@ -923,11 +725,11 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
         );
         return 1;
     }
-    if !mv(&part, &adapter, err) {
+    if !keep::mv(&show(&part), &show(&adapter), err) {
         return 1;
     }
     if !annotsv_merge_benign(r, &adapter, out, err) {
-        let _ = rm_rf(&adapter);
+        keep::rm_rf(&[&show(&adapter)], err);
         let _ = writeln!(
             out,
             "[WARN] AnnotSV did not merge gnomAD-SV {ver} into its benign set; kept {}. Run setup.sh again.",
@@ -939,7 +741,7 @@ pub fn annotsv_gnomad_sv(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u
         let _ = writeln!(err, "og setup install: cannot write {}: {e}", show(&stamp));
         return 1;
     }
-    done_with(r, &[&src], out);
+    keep::done_with(r, &[&show(&src)], out, err);
     let _ = writeln!(
         out,
         "[OK] gnomAD-SV {ver}: {n} common SVs merged into AnnotSV's benign set ({})",
@@ -996,12 +798,14 @@ pub fn annotsv_merge_benign(
     let loss = dir
         .join("Annotations_Human/SVincludedInFt/BenignSV/GRCh38/benign_Loss_SV_GRCh38.sorted.bed");
     let image = r.version("ANNOTSV_IMAGE");
-    let _ = rm_rf(&probe);
-    if fs::create_dir_all(probe.join("out")).is_err()
-        || fs::write(probe.join("probe.vcf"), PROBE_VCF).is_err()
-    {
+    keep::rm_rf(&[&show(&probe)], err);
+    if !keep::mkdir_p(&show(&probe.join("out")), err) {
+        keep::rm_rf(&[&show(&probe)], err);
+        return false;
+    }
+    if fs::write(probe.join("probe.vcf"), PROBE_VCF).is_err() {
         let _ = writeln!(err, "og setup install: cannot write {}", show(&probe));
-        let _ = rm_rf(&probe);
+        keep::rm_rf(&[&show(&probe)], err);
         return false;
     }
     let e = engine(r);
@@ -1013,7 +817,7 @@ pub fn annotsv_merge_benign(
             out,
             "[WARN] Could not pull {image} for AnnotSV's merge run; Docker's message is above."
         );
-        let _ = rm_rf(&probe);
+        keep::rm_rf(&[&show(&probe)], err);
         return false;
     }
     let _ = writeln!(
@@ -1026,7 +830,7 @@ pub fn annotsv_merge_benign(
         c(r, &probe.join("out"), err),
         c(r, &dir, err),
     ) else {
-        let _ = rm_rf(&probe);
+        keep::rm_rf(&[&show(&probe)], err);
         return false;
     };
     let rest: Vec<String> = [
@@ -1081,7 +885,7 @@ pub fn annotsv_merge_benign(
             1
         }
     };
-    let left = exists(adapter);
+    let left = adapter.exists();
     if rc != 0 || left || !nonempty(&loss) {
         let _ = writeln!(
             out,
@@ -1092,11 +896,11 @@ pub fn annotsv_merge_benign(
         );
         flush(out, err);
         let _ = err.write_all(&tail(&log, 20));
-        let _ = rm_rf(&probe);
+        keep::rm_rf(&[&show(&probe)], err);
         return false;
     }
-    let _ = rm_rf(&probe);
-    let _ = rm_rf(&log);
+    keep::rm_rf(&[&show(&probe)], err);
+    keep::rm_rf(&[&show(&log)], err);
     true
 }
 
@@ -1128,12 +932,16 @@ pub fn annotsv_mane(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return 0;
     }
-    adopt(
+    keep::adopt(
         r,
-        &dir.join(file_name(&src)),
-        &src,
-        &[&url, "sha256", &sha],
+        &show(&dir.join(file_name(&src))),
+        &show(&src),
+        Some(&Check {
+            url: &url,
+            sum: Some(("sha256", &sha)),
+        }),
         out,
+        err,
     );
     flush(out, err);
     if !r.fetch(&url, &src, "sha256", &sha, err) {
@@ -1147,7 +955,7 @@ pub fn annotsv_mane(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let n = match through_gzip(&src, &part, false, &|i, o| mane_select(i, o)) {
         Ok(n) => n,
         Err(e) => {
-            let _ = rm_rf(&part);
+            keep::rm_rf(&[&show(&part)], err);
             let _ = writeln!(err, "og setup install: {}: {e}", show(&src));
             let _ = writeln!(
                 out,
@@ -1158,7 +966,7 @@ pub fn annotsv_mane(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     };
     if n == 0 {
-        let _ = rm_rf(&part);
+        keep::rm_rf(&[&show(&part)], err);
         let _ = writeln!(
             out,
             "[WARN] Reading {} gave no MANE Select RefSeq transcript, though it matches its pinned sha256; it is kept. Free some disk if it is full, and run setup.sh again.",
@@ -1166,14 +974,14 @@ pub fn annotsv_mane(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return 1;
     }
-    if !mv(&part, &list, err) {
+    if !keep::mv(&show(&part), &show(&list), err) {
         return 1;
     }
     if let Err(e) = fs::write(&stamp, format!("{want}\n")) {
         let _ = writeln!(err, "og setup install: cannot write {}: {e}", show(&stamp));
         return 1;
     }
-    done_with(r, &[&src], out);
+    keep::done_with(r, &[&show(&src)], out, err);
     let _ = writeln!(
         out,
         "[OK] MANE {rel}: {n} MANE Select transcripts for AnnotSV ({})",
@@ -1217,8 +1025,7 @@ pub fn exomiser_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 0;
     }
     let _ = writeln!(out, "  {EXOMISER_TERMS} See docs/48-exomiser.md.");
-    if let Err(e) = fs::create_dir_all(&dest) {
-        let _ = writeln!(err, "mkdir: cannot create directory '{}': {e}", show(&dest));
+    if !keep::mkdir_p(&show(&dest), err) {
         return 1;
     }
     for (part, pin) in [
@@ -1235,12 +1042,16 @@ pub fn exomiser_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         };
         let zip = p(&zip);
-        adopt(
+        keep::adopt(
             r,
-            &dest.join(file_name(&zip)),
-            &zip,
-            &[&url, "sha256", &pin],
+            &show(&dest.join(file_name(&zip))),
+            &show(&zip),
+            Some(&Check {
+                url: &url,
+                sum: Some(("sha256", &pin)),
+            }),
             out,
+            err,
         );
         // A zip kept by an unpack that failed is used again once its sha256
         // still matches.
@@ -1266,12 +1077,12 @@ pub fn exomiser_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
         }
         let unpack = dest.join("unpack.part");
-        let _ = rm_rf(&unpack);
+        keep::rm_rf(&[&show(&unpack)], err);
         flush(out, err);
         let unzipped = crate::unzip::cli(&[show(&zip), show(&unpack)]) == 0;
         let got = unpack.join(format!("{v}_{part}"));
         if !unzipped || !got.is_dir() {
-            let _ = rm_rf(&unpack);
+            keep::rm_rf(&[&show(&unpack)], err);
             let _ = writeln!(
                 out,
                 "[WARN] Could not unpack {}; it is kept: run this command again.",
@@ -1279,11 +1090,11 @@ pub fn exomiser_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             );
             return 1;
         }
-        if !mv(&got, &dest.join(format!("{v}_{part}")), err) {
+        if !keep::mv(&show(&got), &show(&dest.join(format!("{v}_{part}"))), err) {
             return 1;
         }
-        let _ = rm_rf(&unpack);
-        done_with(r, &[&zip], out);
+        keep::rm_rf(&[&show(&unpack)], err);
+        keep::done_with(r, &[&show(&zip)], out, err);
     }
     let _ = writeln!(
         out,
@@ -1327,8 +1138,7 @@ pub fn annotation_scores_with(
     err: &mut dyn Write,
 ) -> u8 {
     let dir = p(&format!("{}/annotations", r.genome));
-    if let Err(e) = fs::create_dir_all(&dir) {
-        let _ = writeln!(err, "mkdir: cannot create directory '{}': {e}", show(&dir));
+    if !keep::mkdir_p(&show(&dir), err) {
         return 1;
     }
     let Some(_held) = hold(&dir.join(".setup-scores.lock"), out, err) else {
@@ -1522,14 +1332,13 @@ pub fn revel(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Write) -> b
     if !(nonempty(&s_gz) && nonempty(&s_tbi)) {
         return false;
     }
-    if !rm_rf(&tbi) {
-        let _ = writeln!(err, "rm: cannot remove '{}'", show(&tbi));
+    if !keep::rm_rf(&[&show(&tbi)], err) {
         return false;
     }
-    if !(mv(&s_gz, &dest, err) && mv(&s_tbi, &tbi, err)) {
+    if !(keep::mv(&show(&s_gz), &show(&dest), err) && keep::mv(&show(&s_tbi), &show(&tbi), err)) {
         return false;
     }
-    done_with(r, &[Path::new(&zip)], out);
+    keep::done_with(r, &[&zip], out, err);
     true
 }
 
@@ -1554,8 +1363,7 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
         return false;
     };
     if !nonempty(&dest) || sha256(&dest) != sha {
-        if !rm_rf(&tbi) {
-            let _ = writeln!(err, "rm: cannot remove '{}'", show(&tbi));
+        if !keep::rm_rf(&[&show(&tbi)], err) {
             return false;
         }
         flush(out, err);
@@ -1596,5 +1404,5 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
         return false;
     }
     let s_tbi = stage.0.join(format!("{name}.tbi"));
-    nonempty(&s_tbi) && mv(&s_tbi, &tbi, err)
+    nonempty(&s_tbi) && keep::mv(&show(&s_tbi), &show(&tbi), err)
 }
