@@ -17,7 +17,10 @@
 //!
 //! A chromosome is painted at the person's biallelic SNVs that the panel
 //! holds with the same two alleles. Every chromosome is painted in one
-//! model, whose parameters are fitted over the whole genome. A chromosome
+//! model, whose parameters are fitted over the whole genome. The model
+//! reads the map with a least rate between neighbouring sites
+//! ([`og_admix::paint::painting_cm`]); the MSP rows give the map's own cM.
+//! A chromosome
 //! that cannot be read (its phased file, its panel or its map missing or
 //! broken, a panel or a phased file of another chromosome, a map with no
 //! marker, or no site shared with the panel) is named in `failed.txt`, with
@@ -49,7 +52,8 @@ use crate::report::{LevelRow, read_levels, read_matrix};
 use crate::{ArgError, Args, Fail, Pending, Result, Spec, repr};
 use og_admix::map::GeneticMap;
 use og_admix::paint::{
-    Bits, ChromInput, DEFAULT_NE, DEFAULT_ROUNDS, Options, Params, RefPanel, write_params,
+    Bits, ChromInput, DEFAULT_NE, DEFAULT_ROUNDS, Options, Params, RefPanel, painting_cm,
+    write_params,
 };
 use og_admix::panel::Haplotypes;
 use std::collections::HashSet;
@@ -217,8 +221,11 @@ fn vcf_samples(path: &Path) -> Result<Vec<String>> {
 /// One chromosome read for the painting, with each site's position and the
 /// painted person's name.
 struct Chrom {
+    /// Its `cm` is the painting's ([`painting_cm`]), not the map's.
     input: ChromInput,
     pos: Vec<u32>,
+    /// Each site's cM on the map, which the MSP rows give.
+    cm: Vec<f64>,
     sample: String,
 }
 
@@ -309,11 +316,12 @@ fn read_chrom(
     Ok(Chrom {
         input: ChromInput {
             name: c.to_owned(),
-            cm,
+            cm: painting_cm(&cm, &pos),
             panel,
             targets: vec![h1, h2],
         },
         pos,
+        cm,
         sample: sample.clone(),
     })
 }
@@ -551,7 +559,7 @@ fn main(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<()> {
                         &ch.sample,
                         &codes,
                         &ch.pos,
-                        &ch.input.cm,
+                        &ch.cm,
                         [&p.haplotypes[0].calls, &p.haplotypes[1].calls],
                     );
                     put(

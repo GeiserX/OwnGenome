@@ -9,6 +9,10 @@
 //!   model refits it from the posterior and drifts towards absent groups;
 //! - a real minor ancestry is still painted: the two-level model does not
 //!   buy its calm by erasing small groups.
+//!
+//! One more fails on the two-level engine as it first shipped, which
+//! measured each group over all its references: a person of a group with
+//! few references is not painted as a related group with many.
 
 use og_admix::map::GeneticMap;
 use og_admix::paint::{Bits, ChromInput, Options, Params, RefPanel, paint};
@@ -176,6 +180,73 @@ fn the_fit_keeps_mu_at_the_projection() {
     )
     .unwrap();
     assert_eq!(p.params.mu, mu);
+}
+
+/// A haplotype of `freq`, one allele per site.
+fn founder(rng: &mut Rng, freq: &[f64]) -> Vec<u8> {
+    freq.iter().map(|&p| u8::from(rng.uniform() < p)).collect()
+}
+
+#[test]
+fn a_group_with_few_references_is_not_outpainted_by_one_with_many() {
+    // Two close groups. Group 0 has 16 founders: the person is a mosaic of
+    // founders 0 to 7, its 10 references of founders 4 to 15, so its own
+    // group holds only part of its haplotypes. Group 1 has 160 references,
+    // each from a founder of its own: among so many, some match the person
+    // closely by chance in stretches its own references do not cover.
+    let mut rng = Rng::stream(20261128, "few-references");
+    let base: Vec<f64> = (0..SITES).map(|_| 0.1 + 0.8 * rng.uniform()).collect();
+    let freq: Vec<Vec<f64>> = (0..2)
+        .map(|_| {
+            base.iter()
+                .map(|p| (p + 0.2 * (rng.uniform() - 0.5)).clamp(0.02, 0.98))
+                .collect()
+        })
+        .collect();
+    let own: Vec<Vec<u8>> = (0..16).map(|_| founder(&mut rng, &freq[0])).collect();
+    let mut haps: Vec<(usize, Vec<u8>)> = (0..10)
+        .map(|_| (0, mosaic(&mut rng, &own[4..], 0.01, 0.005)))
+        .collect();
+    for _ in 0..160 {
+        let f = [founder(&mut rng, &freq[1])];
+        haps.push((1, mosaic(&mut rng, &f, 0.0, 0.005)));
+    }
+    let mut panel = RefPanel::new(haps.iter().map(|(g, _)| *g).collect(), 2).unwrap();
+    let mut row = vec![0u64; words(haps.len())];
+    for m in 0..SITES {
+        row.iter_mut().for_each(|w| *w = 0);
+        for (h, (_, a)) in haps.iter().enumerate() {
+            row[h / 64] |= u64::from(a[m]) << (h % 64);
+        }
+        panel.push_site(&row);
+    }
+    let targets = [
+        mosaic(&mut rng, &own[..8], 0.02, 0.005),
+        mosaic(&mut rng, &own[..8], 0.02, 0.005),
+    ];
+    let chrom = ChromInput {
+        name: "chr1".into(),
+        cm: map_cm(SITES),
+        panel,
+        targets: targets.iter().map(|t| Bits::from_alleles(t)).collect(),
+    };
+    let truth = [vec![0; SITES], vec![0; SITES]];
+    let p = paint(
+        std::slice::from_ref(&chrom),
+        start(&chrom, vec![0.95, 0.05]),
+        &Options {
+            threads: 2,
+            rounds: 5,
+        },
+    )
+    .unwrap();
+    let h = &p.chroms[0].haplotypes;
+    let (accuracy, stretches) = score([&h[0].calls, &h[1].calls], &truth);
+    eprintln!(
+        "accuracy {accuracy}, {stretches} stretches (truth 2), T {}",
+        p.params.generations
+    );
+    assert!(accuracy >= 0.99, "accuracy {accuracy}, below 0.99");
 }
 
 #[test]
