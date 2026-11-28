@@ -32,9 +32,10 @@
 #    errorStrategy 'finish' is named by both blocks and passes the audit;
 #    the audit with the v2.3.0 list written out by hand reports it (the
 #    audit can fail); a planted withName 'finish' in pgsc_calc's conf/ is
-#    reported, also on one line and inside a one-line process block, while a
-#    one-line 'retry' or 'ignore' (with or without ';') passes; a module
-#    without the block fails.
+#    reported, also on one line, inside a one-line process block and across
+#    lines (a closure opened on the selector's line, a brace or a "//" in a
+#    string), while a one-line or multi-line 'retry' or 'ignore' (with or
+#    without ';') passes; a module without the block fails.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -146,11 +147,16 @@ audit() {
           }
         }
         if (!nf) {
-          s = code; opens = gsub(/\{/, "{", s); closes = gsub(/\}/, "}", s)
-          if (opens > closes) {
-            h = code; sub(/\{.*$/, "", h); gsub(/^[[:space:]]+|[[:space:]]+$/, "", h)
-            depth++; head[depth] = h
-          } else if (closes > opens && depth > 0) depth--
+          # Braces and "//" inside a quoted string do not count, so strings
+          # go first, then the comment. Depth moves by the net count: the first
+          # brace the line leaves open gets the text before it as its head, any
+          # further one gets "", which no withLabel/withName or "process" test
+          # matches (fail-closed).
+          s = line; gsub(/\047[^\047]*\047|"[^"]*"/, "", s); sub(/\/\/.*$/, "", s)
+          opens = gsub(/\{/, "{", s); closes = gsub(/\}/, "}", s)
+          h = s; sub(/\{.*$/, "", h); gsub(/^[[:space:]]+|[[:space:]]+$/, "", h)
+          for (k = opens - closes; k > 0; k--) { depth++; head[depth] = (k == opens - closes ? h : "") }
+          for (k = closes - opens; k > 0 && depth > 0; k--) depth--
         }
       }' "$f"
   done
@@ -265,6 +271,30 @@ if [ "$(grep -c . <<< "$NEST")" = 3 ] \
   ok "the audit reports a selector inside a one-line process block, a value after 'retry' and a second errorStrategy, and accepts ';' and '} }'"
 else
   bad "the audit misreads one-line process blocks: ${NEST:-nothing}"
+fi
+# Multi-line selectors, one file each so that one misread cannot hide another.
+# Depth moves by the line's net brace count, and braces or a "//" inside a
+# quoted string do not count. So a selector that opens a closure on its own
+# line (a), a lone '}' in a string (b) and a URL before a selector on one line
+# (c) keep the selector as the context, and their 'finish' is reported; a '{'
+# in a string does not hide a 'retry' (d). Each file ends with a generic line,
+# which must be read under "process" again.
+multi() {
+  { echo "process {"; printf '    %s\n' "${@:2}"; echo "    errorStrategy = 'finish'"; echo "}"; } \
+    > "${P}/conf/planted_multi_$1.config"
+}
+multi a "withName: 'PLANTED_A' { ext.when = {" "    true" "}" "    errorStrategy = 'finish'" "}"
+multi b "withLabel: planted_b {" "    ext.args = '--sep }'" "    errorStrategy = 'finish'" "}"
+multi c "ext.args = 'http://example.org'; withLabel: planted_c {" "    errorStrategy = 'finish'" "}"
+multi d "withLabel: planted_d {" "    ext.args = '--x {'" "    errorStrategy = 'retry'" "}"
+MULTI=$(audit "$P" "$(names "$PL")" | grep 'conf/planted_multi_' || true)
+if [ "$(grep -c . <<< "$MULTI")" = 3 ] \
+  && grep -q 'conf/planted_multi_a.config:5: an errorStrategy under "withName:' <<< "$MULTI" \
+  && grep -q 'conf/planted_multi_b.config:4: an errorStrategy under "withLabel: planted_b"' <<< "$MULTI" \
+  && grep -q 'conf/planted_multi_c.config:3: ' <<< "$MULTI"; then
+  ok "the audit reports a 'finish' after a closure opened on the selector's line, after a '}' in a string and after a URL, and accepts a 'retry' after a '{' in a string and each generic line after them"
+else
+  bad "the audit misreads multi-line selectors: ${MULTI:-nothing}"
 fi
 grep -v 'own errorStrategy' "$MODULE" > "${WORK}/noblock.nf"
 if module_line "$PGSC" "${WORK}/noblock.nf" >/dev/null 2>&1; then
