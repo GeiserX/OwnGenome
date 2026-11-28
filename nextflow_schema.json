@@ -279,6 +279,12 @@
                     "description": "prs: keep each score's strand-ambiguous rows (A/T and C/G pairs) when its other rows agree with the reference on the forward strand, and pass --keep_ambiguous to pgsc_calc; a score that fails that check keeps dropping them. Rows with a gVCF (WGS) only: a row with a VCF alone stops the PRS task. Off by default: pgsc_calc drops every ambiguous row. The summary's Ambiguous column says what happened to them per score.",
                     "fa_icon": "fas fa-exchange-alt"
                 },
+                "pgs_academic": {
+                    "type": "boolean",
+                    "default": false,
+                    "description": "prs: also score the scores assets/pgs_scores.tsv marks academic-research: PGS000014 (type 2 diabetes), PGS000016 (atrial fibrillation), PGS000017 (inflammatory bowel disease) and PGS000027 (BMI), which the PGS Catalog publishes as freely available to the academic community for research use. Off by default: PRS_PREPARE leaves them out even when --pgs_scoring holds their files, and summary.json lists them under the PRS section skipped. scripts/setup.sh --prs-academic installs them.",
+                    "fa_icon": "fas fa-graduation-cap"
+                },
                 "expansion_catalog": {
                     "type": "string",
                     "format": "file-path",
@@ -313,6 +319,12 @@
                     "type": "string",
                     "format": "file-path",
                     "description": "gnomAD v3.1's chrM sites VCF (GNOMAD_MITO_URL in versions.env), which scripts/setup.sh installs under gnomad_mito/. With mito_variants, MITO_VARIANTS_ANNOTATE gives each chrM call its gnomAD frequencies, as step 20 does; without it those columns are '.'.",
+                    "fa_icon": "fas fa-database"
+                },
+                "roh_af_panel": {
+                    "type": "string",
+                    "format": "file-path",
+                    "description": "Step 11's allele-frequency panel (ROH_AF_PANEL_URL in versions.env), which scripts/setup.sh installs under roh_af/ with its .tbi beside it. With roh, bcftools roh reads each site's gnomAD frequency from it (--AF-file) and uses the panel's sites only: the global AF, or one continental group's when the run's step 26 ancestry table gives that group 0.8 or more. Without it every site gets 0.4 (--AF-dflt 0.4).",
                     "fa_icon": "fas fa-database"
                 },
                 "kir": {

@@ -93,6 +93,10 @@ workflow {
     if (!(params.prs_keep_ambiguous.toString() in ['true', 'false'])) {
         error "--prs_keep_ambiguous takes no value (or true / false), got '${params.prs_keep_ambiguous}'."
     }
+    // PRS_PREPARE reads it: true passes --academic to og prs format.
+    if (!(params.pgs_academic.toString() in ['true', 'false'])) {
+        error "--pgs_academic takes no value (or true / false), got '${params.pgs_academic}'."
+    }
     if (params.reference.endsWith('.gz')) {
         error "--reference ${params.reference} is compressed. The tools here need a plain FASTA with a .fai index: " +
               "decompress it (gunzip, or bgzip -d) and run 'samtools faidx' on the result."
@@ -759,6 +763,12 @@ workflow {
     ch_mito_clinvar       = Channel.value(params.mito_clinvar ? file(params.mito_clinvar, checkIfExists: true) : [])
     ch_mito_clinvar_index = Channel.value(params.mito_clinvar ? file("${params.mito_clinvar}.tbi", checkIfExists: true) : [])
     ch_gnomad_mito        = Channel.value(params.gnomad_mito ? file(params.gnomad_mito, checkIfExists: true) : [])
+    // Step 11's allele-frequency panel (ROH): the file setup.sh installs under
+    // roh_af/ with its .tbi beside it. Without it bcftools roh uses 0.4 at
+    // every site.
+    ch_roh_af_panel = Channel.value(params.roh_af_panel
+        ? [file(params.roh_af_panel, checkIfExists: true), file("${params.roh_af_panel}.tbi", checkIfExists: true)]
+        : [[], []])
 
     // ═══════════════════════════════════════════════════════════════════
     // WORKFLOW 1: BAM_ANALYSIS — HLA (and KIR), STR, telomere, coverage,
@@ -864,7 +874,8 @@ workflow {
         ch_ancestry_fine_panel,
         ch_bam,
         ch_gencode_exons,
-        ch_prs_score_sets
+        ch_prs_score_sets,
+        ch_roh_af_panel
     )
 
     // ─── Traits panel (traits, step 42) ─────────────────────────────────
@@ -1244,11 +1255,12 @@ workflow {
     // for every selected step it shows, the SV consensus merge included.
     // The ACMG SF rules, the carrier list, the gene callability table, the
     // confirmed mtDNA variants and the two paralog catalogs (step 35's loci,
-    // step 35b's regions) the report applies, and the step catalogue, which
-    // maps each --tools name to its sections (bin/ is the only repository
-    // folder a task sees).
+    // step 35b's regions) the report applies, the step catalogue, which
+    // maps each --tools name to its sections, and the PGS score list, whose
+    // licence column names the academic-only scores a run left out (bin/ is
+    // the only repository folder a task sees).
     def report_assets = ["acmg_sf.tsv", "carrier_genes.tsv", "callability_genes.tsv", "mito_confirmed.tsv",
-                         "paralog_loci.tsv", "paraphase_genes.tsv", "steps.tsv"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }
+                         "paralog_loci.tsv", "paraphase_genes.tsv", "steps.tsv", "pgs_scores.tsv"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }
     ch_report_inputs = ch_vcf
         .map { meta, vcf, idx -> [meta.id, meta, vcf] }
         .join(PGX.out.clinvar_dir.map             { meta, f -> [meta.id, f] }, remainder: true)
