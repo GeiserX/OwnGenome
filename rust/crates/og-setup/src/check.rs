@@ -2165,8 +2165,10 @@ impl Check {
         if s(&consumer) && gzip_t(&consumer) {
             if consumer_sites_digest(&consumer) == self.v("CONSUMER_SITES_TABLE_SHA256") {
                 r.pass(&format!("Site table of the raw-data export (opt-in step {step}, dbSNP {build}): present, the same as the pinned build"));
+            } else if !consumer_sites_current(&consumer) {
+                r.fail(&format!("Site table {consumer} was built before og took each site's strand from the liftover chain: it has the wrong bases at sites on inverted blocks, and step {step} refuses it. Build it again: ./scripts/setup.sh {flag} {g}, or delete it if you do not use step {step}: rm {consumer}"));
             } else {
-                r.warn(&format!("Site table {consumer} differs from the pinned build (CONSUMER_SITES_TABLE_SHA256): it was built by another version of the pipeline. Step {step} uses it; to rebuild it, remove it and run ./scripts/setup.sh {flag} {g}"));
+                r.fail(&format!("Site table {consumer} differs from the pinned build (CONSUMER_SITES_TABLE_SHA256): it was built by another version of the pipeline. Build it again: ./scripts/setup.sh {flag} {g}, or delete it if you do not use step {step}: rm {consumer}"));
             }
         } else if exists(&consumer) {
             r.fail(&format!(
@@ -3056,6 +3058,32 @@ pub fn consumer_sites_digest(p: &str) -> String {
         }
     }
     hex(&sha2::Digest::finalize(h))
+}
+
+/// consumer_sites_current of common.sh: true when the table's header, before
+/// its `#rsid` line, has a `## table_format: ` line whose third field (awk's
+/// `$3`) is `2`, the format og consumer export reads.
+pub fn consumer_sites_current(p: &str) -> bool {
+    use std::io::BufRead;
+    let Ok(f) = std::fs::File::open(p) else {
+        return false;
+    };
+    let gz = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(f));
+    for line in std::io::BufReader::new(gz).split(b'\n') {
+        let Ok(line) = line else {
+            return false;
+        };
+        if line.starts_with(b"## table_format: ") {
+            let mut fields = line
+                .split(|c| *c == b' ' || *c == b'\t')
+                .filter(|w| !w.is_empty());
+            return fields.nth(2) == Some(&b"2"[..]);
+        }
+        if line.starts_with(b"#rsid") {
+            return false;
+        }
+    }
+    false
 }
 
 /// `[[ X =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]`.

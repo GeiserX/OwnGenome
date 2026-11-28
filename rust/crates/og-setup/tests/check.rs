@@ -364,3 +364,45 @@ fn read_count_lines_are_common_sh_s() {
         assert_eq!(ours, sh, "read_count_check {primary} {counts:?} {mode:?}");
     }
 }
+
+/// consumer_sites_current of common.sh, run by bash, on site-table headers:
+/// the format line before and after `#rsid`, other formats, awk's field
+/// splitting, a second gzip member, and a file that is not gzip.
+#[test]
+fn site_table_format_is_common_sh_s() {
+    use std::io::Write;
+    let d = scratch("sites");
+    let gz = |text: &str| {
+        let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        e.write_all(text.as_bytes()).unwrap();
+        e.finish().unwrap()
+    };
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("format 2", gz("## table_format: 2\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n")),
+        ("no format line", gz("##source=x\n#rsid\tchrom\tpos\nrs1\tchr1\t1\n")),
+        ("format 1", gz("## table_format: 1\n#rsid\n")),
+        ("format 20", gz("## table_format: 20\n#rsid\n")),
+        ("after #rsid", gz("#rsid\tchrom\n## table_format: 2\n")),
+        ("spaces and a word after", gz("##source=x\n## table_format:   2 extra\n#rsid\n")),
+        ("a tab before 2", gz("## table_format: \t2\n#rsid\n")),
+        ("no space after the colon", gz("## table_format:2\n#rsid\n")),
+        ("a carriage return", gz("## table_format: 2\r\n#rsid\n")),
+        ("no #rsid line", gz("## table_format: 2\n")),
+        ("empty", gz("")),
+        ("second gzip member", [gz("##source=x\n"), gz("## table_format: 2\n#rsid\n")].concat()),
+        ("not gzip", b"## table_format: 2\n#rsid\n".to_vec()),
+    ];
+    let mut yes = 0;
+    for (name, bytes) in &cases {
+        let p = d.join("sites.tsv.gz");
+        std::fs::write(&p, bytes).unwrap();
+        let p = p.to_str().unwrap();
+        let (_, sh) = bash("consumer_sites_current \"$1\"", &[p]);
+        let ours = check::consumer_sites_current(p);
+        assert_eq!(ours, sh, "consumer_sites_current, {name}");
+        yes += usize::from(ours);
+    }
+    // Both answers occur, so a function that always says one cannot pass.
+    assert!(yes >= 3 && yes <= cases.len() - 5, "{yes} of {} current", cases.len());
+    let _ = std::fs::remove_dir_all(&d);
+}
