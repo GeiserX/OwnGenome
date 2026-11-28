@@ -14,8 +14,9 @@
 //! ([`crate::components`]) that `og setup install` installs from: each
 //! check of an installed file asks for it by its row and template
 //! ([`Check::table`]), so a row that moves a file moves its check. A path of
-//! the table no check reads is listed in [`NOT_CHECKED`] with the reason,
-//! and a test fails on a path that is in neither.
+//! the table no check reads is listed with the reason, in [`NOT_CHECKED`]
+//! or, for a flag og runs, in the `unchecked` of its module's
+//! [`crate::install::Ported`] row; a test fails on a path that is in none.
 //!
 //! The sample checks run samtools and bcftools in their images, as
 //! validate-setup.sh does (scripts/lib/common.sh `run_in`). Every engine
@@ -42,7 +43,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// (component key, installed template, why). Every other installed path of
 /// [`components::TABLE`] is read by a check through [`Check::table`]; a test
 /// fails on a path that is in neither, so a new row needs a check or a line
-/// here.
+/// here. A flag og runs lists its own in its module's [`Ported`]
+/// `unchecked` instead, so porting it edits no line of this file.
+///
+/// [`Ported`]: crate::install::Ported
 pub const NOT_CHECKED: &[(&str, &str, &str)] = &[
     (
         "prs-academic",
@@ -3203,19 +3207,41 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 
 /// The installed paths of ROWS ((component key, its installed templates))
 /// that break the rule of this module, each with what is wrong: a path no
-/// check asked for (SEEN) and [`NOT_CHECKED`] does not list, a path both
-/// read and listed, and a listed path no row has. Empty when every path is
-/// read by a check or listed with its reason.
+/// check asked for (SEEN) and neither [`NOT_CHECKED`] nor a module's
+/// `unchecked` ([`crate::install::registry`]) lists, a path both read and
+/// listed, a path listed in both places, and a listed path no row has.
+/// Empty when every path is read by a check or listed once with its reason.
 pub fn uncovered<'a>(
     rows: impl IntoIterator<Item = (&'a str, &'a [&'a str])>,
     seen: &BTreeSet<(String, String)>,
 ) -> Vec<String> {
-    let listed: BTreeSet<(String, String)> = NOT_CHECKED
+    uncovered_from(
+        rows,
+        seen,
+        crate::install::registry().flat_map(|p| p.unchecked.iter().map(|(t, _)| (p.key, *t))),
+    )
+}
+
+/// [`uncovered`], with UNCHECKED ((component key, template)) as the
+/// modules' `unchecked` paths.
+pub fn uncovered_from<'a>(
+    rows: impl IntoIterator<Item = (&'a str, &'a [&'a str])>,
+    seen: &BTreeSet<(String, String)>,
+    unchecked: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<String> {
+    let mut listed: BTreeSet<(String, String)> = NOT_CHECKED
         .iter()
         .map(|(k, t, _)| ((*k).to_owned(), (*t).to_owned()))
         .collect();
-    let mut all = BTreeSet::new();
     let mut out = Vec::new();
+    for (k, t) in unchecked {
+        if !listed.insert((k.to_owned(), t.to_owned())) {
+            out.push(format!(
+                "{k}: {t} is listed twice, in NOT_CHECKED or a module's unchecked"
+            ));
+        }
+    }
+    let mut all = BTreeSet::new();
     for (key, templates) in rows {
         for t in templates {
             let p = (key.to_owned(), (*t).to_owned());

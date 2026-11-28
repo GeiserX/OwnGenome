@@ -482,3 +482,28 @@ fn table_if_listed_sees_only_what_the_row_lists() {
     );
     let _ = std::fs::remove_dir_all(&g);
 }
+
+/// A path a module lists in its Ported `unchecked` counts as listed, as one
+/// in NOT_CHECKED does, so a slice that ports a flag edits no line of
+/// check.rs; a path listed in both places is an error.
+#[test]
+fn a_modules_unchecked_path_is_listed() {
+    let g = scratch("unchecked");
+    let seen = seen_over(&g);
+    let mut planted = rows();
+    planted.push(("planted-data", &["reference/planted/DONE"]));
+    let none: [(&str, &str); 0] = [];
+    assert_eq!(check::uncovered_from(planted.clone(), &seen, none).len(), 1);
+    assert_eq!(
+        check::uncovered_from(planted, &seen, [("planted-data", "reference/planted/DONE")]),
+        Vec::<String>::new()
+    );
+    let (k, t, _) = NOT_CHECKED[0];
+    assert_eq!(
+        check::uncovered_from(rows(), &seen, [(k, t)]),
+        [format!(
+            "{k}: {t} is listed twice, in NOT_CHECKED or a module's unchecked"
+        )]
+    );
+    let _ = std::fs::remove_dir_all(&g);
+}
