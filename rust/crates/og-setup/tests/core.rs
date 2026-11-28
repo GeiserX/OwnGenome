@@ -10,7 +10,7 @@
 use og_setup::components::{self, Component, Kind as CKind};
 use og_setup::engine::{Place, RunIn};
 use og_setup::fetch::{Ctx, Sources};
-use og_setup::install::{self, Missing, Mode};
+use og_setup::install::{self, Missing, Mode, Paths, Ported};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -110,42 +110,68 @@ fn the_forms_that_stop_match_setup_sh() {
     }
 }
 
+/// A flag setup.sh's bash runs, for the tests of a hand-back: `--og`
+/// stays setup.sh's (it builds og itself).
+const BASH_FLAG: &str = "--og";
+
+/// The flags og runs: every flag a module lists, with its row.
+fn registered() -> Vec<&'static Component> {
+    install::registry()
+        .map(|p| components::by_key(p.key).unwrap_or_else(|| panic!("{} has no row", p.key)))
+        .collect()
+}
+
 /// A second flag after one og runs is refused; setup.sh would read it as
-/// the install folder.
+/// the install folder. Every flag og runs is tried, so a slice that ports
+/// one edits nothing here.
 #[test]
 fn a_second_flag_is_refused() {
-    for args in [
-        vec!["--kir-data", "--viral-data"],
-        vec!["--kir-data", "/g", "--viral-data"],
-        vec!["--pull-only", "--kir-data"],
-    ] {
-        let stop = og_parse(&args, &[]).unwrap_err();
-        assert_eq!(stop.code, 2, "{args:?}");
-        assert!(
-            stop.stderr.contains("one flag at a time"),
-            "{}",
-            stop.stderr
-        );
+    assert!(!install::ported(&BASH_FLAG[2..]), "{BASH_FLAG} is og's now");
+    let flags = registered();
+    assert!(flags.len() >= 8, "the eight small installers");
+    for (i, c) in flags.iter().enumerate() {
+        let other = flags[(i + 1) % flags.len()].flag;
+        let mut forms = vec![vec![c.flag, other], vec![c.flag, BASH_FLAG]];
+        if c.kind == CKind::Installer {
+            forms.push(vec![c.flag, "/g", other]);
+        }
+        for args in forms {
+            let stop = og_parse(&args, &[]).unwrap_err();
+            assert_eq!(stop.code, 2, "{args:?}");
+            assert!(
+                stop.stderr.contains("one flag at a time"),
+                "{}",
+                stop.stderr
+            );
+        }
     }
 }
 
 /// After a flag og hands back to setup.sh, a second flag is setup.sh's to
 /// read, as it always was: og parses the form and hands it on (it refused
-/// `--vep-cache /data --kir-data` with exit 2).
+/// `--vep-cache /data --kir-data` with exit 2). Every installer bash still
+/// runs is tried before every flag og runs.
 #[test]
 fn a_second_flag_after_a_flag_bash_runs_goes_to_bash() {
-    for args in [
-        vec!["--vep-cache", "/g", "--kir-data"],
-        vec!["/g", "--kir-data"],
-        vec!["--refresh", "clinvar", "/g", "--everything"],
-    ] {
-        let p = og_parse(&args, &[])
-            .unwrap_or_else(|s| panic!("{args:?} stopped with {}: {}", s.code, s.stderr));
-        assert!(
-            !og_setup::install::ported(p.mode.key()),
-            "{args:?}: og runs {}",
-            p.mode.key()
-        );
+    let mut firsts: Vec<Vec<&str>> = components::TABLE
+        .iter()
+        .filter(|c| c.kind == CKind::Installer && !c.ported())
+        .map(|c| vec![c.flag, "/g"])
+        .collect();
+    firsts.push(vec!["/g"]);
+    firsts.push(vec!["--refresh", "clinvar", "/g"]);
+    for c in registered() {
+        for first in &firsts {
+            let mut args = first.clone();
+            args.push(c.flag);
+            let p = og_parse(&args, &[])
+                .unwrap_or_else(|s| panic!("{args:?} stopped with {}: {}", s.code, s.stderr));
+            assert!(
+                !install::ported(p.mode.key()),
+                "{args:?}: og runs {}",
+                p.mode.key()
+            );
+        }
     }
 }
 
@@ -514,15 +540,23 @@ fn ctx_with(genome: &str) -> Ctx {
     .unwrap()
 }
 
-/// The paths of a component's sources (each part of a family), or a folder.
+/// The paths of a component's sources (each part of a family), or a folder,
+/// and the files the table says a raw download installs (an archive's
+/// unpacked files, its installed column without a stamp's words).
 fn source_paths(c: &Component, ctx: &Ctx, s: &Sources) -> Vec<PathBuf> {
     let mut v = Vec::new();
+    let genome = ctx.genome_dir().unwrap();
     for r in c.sources(s) {
-        if r.parts.is_empty() {
-            v.push(ctx.path(r, None).unwrap());
+        let parts: Vec<Option<&str>> = if r.parts.is_empty() {
+            vec![None]
         } else {
-            for p in &r.parts {
-                v.push(ctx.path(r, Some(p)).unwrap());
+            r.parts.iter().map(|p| Some(p.as_str())).collect()
+        };
+        for p in parts {
+            v.push(ctx.path(r, p).unwrap());
+            for f in &r.installed {
+                let e = ctx.expand(f, p).unwrap();
+                v.push(genome.join(e.split('#').next().unwrap_or_default()));
             }
         }
     }
@@ -545,33 +579,129 @@ fn unwritten(c: &Component, ctx: &Ctx, s: &Sources, genome: &Path) -> Vec<PathBu
         .collect()
 }
 
-#[test]
-fn every_installed_path_of_a_ported_installer_is_one_it_writes() {
+/// What is wrong with REGS, the flags og runs as their modules list them:
+/// a key with no row or listed twice, a mode listed as an installer or the
+/// other way round, an installer with no installed path, a downloaded one
+/// whose installed paths its downloads do not write, a made one whose test
+/// file does not name it, an unchecked path its row does not install.
+fn registry_problems<'a>(regs: impl Iterator<Item = &'a Ported>, s: &Sources) -> Vec<String> {
     let genome = Path::new("/g");
     let ctx = ctx_with("/g");
-    let s = Sources::read(&root()).unwrap();
-    let mut seen = 0;
-    for c in components::TABLE {
-        if !c.ported() || c.kind != CKind::Installer {
-            continue;
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut seen = std::collections::BTreeSet::new();
+    let mut bad = Vec::new();
+    for p in regs {
+        let k = p.key;
+        if !seen.insert(k) {
+            bad.push(format!("{k}: listed twice"));
         }
-        seen += 1;
-        assert!(!c.installed.is_empty(), "{} has no installed paths", c.flag);
-        assert!(!c.sources(&s).is_empty(), "{} has no source row", c.flag);
-        let bad = unwritten(c, &ctx, &s, genome);
-        assert!(
-            bad.is_empty(),
-            "{}: nothing it downloads writes {bad:?}",
-            c.flag
-        );
+        let Some(c) = components::by_key(k) else {
+            bad.push(format!("{k}: no row of the component table"));
+            continue;
+        };
+        let installer = c.kind == CKind::Installer;
+        match p.paths {
+            Paths::Mode if installer => bad.push(format!("{k}: an installer, listed as a mode")),
+            Paths::Mode => {}
+            _ if !installer => bad.push(format!("{k}: a mode, listed as an installer")),
+            _ if c.installed.is_empty() => bad.push(format!("{k}: no installed paths")),
+            Paths::Downloaded if c.sources(s).is_empty() => {
+                bad.push(format!("{k}: downloaded, but no source row"));
+            }
+            Paths::Downloaded => {
+                let missing = unwritten(c, &ctx, s, genome);
+                if !missing.is_empty() {
+                    bad.push(format!("{k}: nothing it downloads writes {missing:?}"));
+                }
+            }
+            Paths::Made { test } => {
+                let named = fs::read_to_string(crate_dir.join(test)).is_ok_and(|t| t.contains(k));
+                if !named {
+                    bad.push(format!("{k}: made, but {test} does not name it"));
+                }
+            }
+        }
+        for (t, why) in p.unchecked {
+            if !c.installed.contains(t) || why.is_empty() {
+                bad.push(format!(
+                    "{k}: unchecked {t} is no installed path of its row, or has no reason"
+                ));
+            }
+        }
     }
-    assert_eq!(seen, 7, "the seven small data installers");
-    // The check can fail: a row naming a path nothing writes.
+    bad
+}
+
+/// Every flag og runs is held to the paths its row installs, from its
+/// module's `PORTED` alone: a slice that ports a flag adds its row there
+/// and edits nothing here.
+#[test]
+fn every_flag_og_runs_is_held_to_its_paths() {
+    let s = Sources::read(&root()).unwrap();
+    let bad = registry_problems(install::registry(), &s);
+    assert!(bad.is_empty(), "{bad:#?}");
+    assert!(
+        install::registry().count() >= 8,
+        "the eight small installers"
+    );
+    // Each check can fail.
+    let red = |regs: &[Ported], s: &Sources| registry_problems(regs.iter(), s).len();
+    assert_eq!(red(&[Ported::downloaded("no-such-flag")], &s), 1, "no row");
+    assert_eq!(
+        red(
+            &[
+                Ported::downloaded("kir-data"),
+                Ported::downloaded("kir-data")
+            ],
+            &s
+        ),
+        1,
+        "listed twice"
+    );
+    assert_eq!(
+        red(&[Ported::mode("kir-data")], &s),
+        1,
+        "an installer as a mode"
+    );
+    assert_eq!(
+        red(&[Ported::downloaded("og")], &s),
+        1,
+        "a mode as an installer"
+    );
+    assert_eq!(
+        red(&[Ported::made("kir-data", "tests/no-such-test.rs")], &s),
+        1,
+        "a made installer whose test is gone"
+    );
+    assert_eq!(
+        red(&[Ported::made("kir-data", "Cargo.toml")], &s),
+        1,
+        "a made installer its test does not name"
+    );
+    assert_eq!(
+        red(
+            &[Ported::downloaded("kir-data").unchecked(&[("nowhere/x", "why")])],
+            &s
+        ),
+        1,
+        "an unchecked path the row does not install"
+    );
+    let mut no_sources = Sources::read(&root()).unwrap();
+    no_sources
+        .rows
+        .retain(|_, r| !r.installers.iter().any(|i| i == "kir-data"));
+    assert_eq!(
+        red(&[Ported::downloaded("kir-data")], &no_sources),
+        1,
+        "no source row"
+    );
+    // A row naming a path nothing writes.
+    let ctx = ctx_with("/g");
     let planted = Component {
         installed: &["reference/viral-${VIRAL_REF_VERSION}/viral_genome.fa"],
         ..*components::by_flag("--viral-data").unwrap()
     };
-    assert_eq!(unwritten(&planted, &ctx, &s, genome).len(), 1);
+    assert_eq!(unwritten(&planted, &ctx, &s, Path::new("/g")).len(), 1);
 }
 
 #[test]
@@ -706,11 +836,11 @@ fn opt_in_is_setup_sh_s_case() {
 
 #[test]
 fn every_ported_key_is_a_row() {
-    for k in install::small::PORTED {
-        assert!(components::by_key(k).is_some(), "{k}");
-        assert!(install::ported(k));
+    for p in install::registry() {
+        assert!(components::by_key(p.key).is_some(), "{}", p.key);
+        assert!(install::ported(p.key));
     }
-    assert!(!install::ported("archaic"));
+    assert!(!install::ported(&BASH_FLAG[2..]));
     assert!(!install::ported("setup"));
 }
 
@@ -844,7 +974,7 @@ fn a_flag_handed_back_runs_in_og_s_place() {
     use std::io::BufRead;
     const CHILD: &str = "OG_SETUP_TEST_HANDBACK";
     if std::env::var_os(CHILD).is_some() {
-        let args = ["--archaic".to_owned(), "/g".to_owned()];
+        let args = ["--og".to_owned(), "/g".to_owned()];
         let code = install::cli(&args, &mut std::io::stdout(), &mut std::io::stderr());
         println!("og went on after the hand-back (exit {code})");
         std::process::exit(i32::from(code));
