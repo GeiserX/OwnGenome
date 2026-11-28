@@ -89,6 +89,7 @@ The full documentation is at **https://geiserx.github.io/OwnGenome/**, one page 
 - [WES guide](https://geiserx.github.io/OwnGenome/wes-guide/): whole exome input
 - [Chip data guide](https://geiserx.github.io/OwnGenome/chip-data-guide/): 23andMe, MyHeritage and AncestryDNA files
 - [Variant caller benchmarking](https://geiserx.github.io/OwnGenome/benchmarking/): the alternative callers compared
+- [HG002 variant-calling accuracy](docs/accuracy.md) for short reads on GRCh38
 - [Common issues and FAQ](https://geiserx.github.io/OwnGenome/faq/) and [Troubleshooting](https://geiserx.github.io/OwnGenome/troubleshooting/)
 - [Lessons learned](https://geiserx.github.io/OwnGenome/lessons-learned/), [Tool selection rationale](https://geiserx.github.io/OwnGenome/tool-rationale/), [Glossary](https://geiserx.github.io/OwnGenome/glossary/), [Resources](https://geiserx.github.io/OwnGenome/resources/)
 - [Why run locally?](https://geiserx.github.io/OwnGenome/why-local/): cost comparison, privacy and security

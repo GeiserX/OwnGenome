@@ -139,6 +139,7 @@ nav = [
       { "Whole Exome Sequencing (WES) Guide" = "wes-guide.md" },
       { "Using This Pipeline with Genotyping Array Data (23andMe, MyHeritage, AncestryDNA)" = "chip-data-guide.md" },
       { "Variant Caller Benchmarking" = "benchmarking.md" },
+      { "HG002 variant-calling accuracy" = "accuracy.md" },
     ] },
   { Reference = [
       { "Common issues and FAQ" = "faq.md" },
