@@ -867,12 +867,86 @@ fn setup_sh_s_panel_functions_are_the_ones_ported() {
 
 #[test]
 fn every_panel_flag_is_ported_and_a_row() {
-    for k in p::PORTED {
+    for k in p::PORTED.iter().map(|x| x.key) {
         assert!(install::ported(k), "{k}");
         assert!(og_setup::components::by_key(k).is_some(), "{k}");
-        assert!(install::OPT_IN.contains(k), "{k}");
+        assert!(install::OPT_IN.contains(&k), "{k}");
     }
     assert_eq!(p::PORTED.len(), 6);
+}
+
+/// The installed paths of each installer here that builds what it
+/// installs (a `made` row of [`p::PORTED`]), as its row of the component
+/// table names them, and the test of this file that builds each one from
+/// the setup.sh line that writes it. A row that names another path, or a
+/// test that is gone, fails here.
+const MADE: [(&str, &[(&str, &str)]); 5] = [
+    (
+        "ancestry-fine-panel",
+        &[
+            (
+                "reference/ancestry_fine/${ANCESTRY_FINE_PANEL}/panel/DONE",
+                "fine_panel_stamp_is_setup_sh_s",
+            ),
+            (
+                "reference/ancestry_fine/${ANCESTRY_FINE_PANEL}/model/DONE",
+                "fine_model_stamp_is_setup_sh_s",
+            ),
+        ],
+    ),
+    (
+        "mocha-data",
+        &[(
+            "reference/mocha-${MOCHA_PANEL_VERSION}/DONE",
+            "mocha_stamp_is_setup_sh_s",
+        )],
+    ),
+    (
+        "ancient-panel",
+        &[(
+            "reference/ancient/aadr_${AADR_VERSION}/DONE",
+            "ancient_done_and_parameter_files_are_setup_sh_s",
+        )],
+    ),
+    (
+        "archaic",
+        &[(
+            "reference/archaic/${ARCHAIC_DATA_VERSION}/DONE",
+            "archaic_stamps_are_setup_sh_s",
+        )],
+    ),
+    // The table's rows are og consumer build-sites' own; the installer
+    // keeps it only when its digest is the pin, which this test compares.
+    (
+        "consumer-sites",
+        &[(
+            "reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz",
+            "consumer_table_digest_is_common_sh_s",
+        )],
+    ),
+];
+
+#[test]
+fn each_made_panel_row_installs_what_a_test_here_builds() {
+    let this =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/panels.rs")).unwrap();
+    let made: Vec<&str> = p::PORTED
+        .iter()
+        .filter(|x| matches!(x.paths, install::Paths::Made { .. }))
+        .map(|x| x.key)
+        .collect();
+    assert_eq!(made, MADE.map(|m| m.0), "the made rows of p::PORTED");
+    for (key, paths) in MADE {
+        let row = og_setup::components::by_key(key).unwrap();
+        let want: Vec<&str> = paths.iter().map(|x| x.0).collect();
+        assert_eq!(row.installed, want.as_slice(), "{key}'s installed paths");
+        for (_, test) in paths {
+            assert!(
+                this.contains(&format!("#[test]\nfn {test}() {{")),
+                "{key}: no test {test} here"
+            );
+        }
+    }
 }
 
 // --- install_fine_maps, with a stand-in og ------------------------------------------
@@ -1076,98 +1150,6 @@ fn cp_gives_the_mode_the_host_s_cp_gives() {
         );
     }
     let _ = fs::remove_dir_all(&d);
-}
-
-// --- done_with and adopt -------------------------------------------------------------
-
-#[test]
-fn done_with_deletes_only_without_keep_downloads() {
-    let (checkout, d) = fake_checkout("done-with", 0);
-    let g = d.join("genome");
-    let f = d.join("dl/x.vcf.gz");
-    for x in ["", ".part", ".checksum"] {
-        write(&PathBuf::from(format!("{}{x}", s(&f))), b"1");
-    }
-    let mut r = run_in(&checkout, &d.join("og"), &g);
-    let mut out = Vec::new();
-    p::done_with(&r, &[&f], &mut out);
-    assert!(f.exists() && out.is_empty());
-    r.vars.set("SETUP_KEEP_DOWNLOADS", "false");
-    p::done_with(&r, &[&f, &d.join("dl/none")], &mut out);
-    assert!(!f.exists() && !PathBuf::from(format!("{}.checksum", s(&f))).exists());
-    assert_eq!(
-        String::from_utf8(out).unwrap(),
-        format!(
-            "  Deleted the raw download {} (SETUP_KEEP_DOWNLOADS=false).\n",
-            s(&f)
-        )
-    );
-}
-
-/// common.sh's adopt on OLD and NEW in DIR (no check), and og's, each on
-/// its own copy of the same files: what each said and left.
-fn adopt_both(name: &str, setup: &dyn Fn(&Path)) -> (String, String) {
-    let (checkout, d) = fake_checkout(name, 0);
-    let mut said = Vec::new();
-    for side in ["bash", "og"] {
-        let w = d.join(format!("side-{side}"));
-        fs::create_dir_all(&w).unwrap();
-        setup(&w);
-        let (old, new) = (w.join("old/f"), w.join("dl/f"));
-        let out = if side == "bash" {
-            bash("adopt \"$1\" \"$2\"", &[&s(&old), &s(&new)])
-        } else {
-            let r = run_in(&checkout, &d.join("og"), &d.join("genome"));
-            let mut o = Vec::new();
-            p::adopt(&r, &old, &new, None, &mut o);
-            String::from_utf8(o).unwrap()
-        };
-        let mut tree: Vec<String> = Vec::new();
-        for sub in ["old", "dl"] {
-            for e in fs::read_dir(w.join(sub)).into_iter().flatten().flatten() {
-                tree.push(format!(
-                    "{sub}/{} {}",
-                    e.file_name().to_string_lossy(),
-                    cat(&e.path())
-                ));
-            }
-        }
-        tree.sort();
-        said.push(format!("{}\n{}", out.replace(&s(&w), "W"), tree.join("\n")));
-    }
-    (said[0].clone(), said[1].clone())
-}
-
-#[test]
-fn adopt_without_a_check_is_common_sh_s() {
-    type Setup = fn(&Path);
-    let cases: [(&str, Setup); 5] = [
-        ("adopt-move", |w| {
-            write(&w.join("old/f"), b"a");
-            write(&w.join("old/f.part"), b"ap");
-            fs::create_dir_all(w.join("dl")).unwrap();
-        }),
-        ("adopt-both", |w| {
-            write(&w.join("old/f"), b"a");
-            write(&w.join("dl/f"), b"b");
-        }),
-        ("adopt-parts", |w| {
-            write(&w.join("old/f.part"), b"longer");
-            write(&w.join("dl/f.part"), b"s");
-        }),
-        ("adopt-parts-smaller", |w| {
-            write(&w.join("old/f.part"), b"s");
-            write(&w.join("dl/f.part"), b"longer");
-        }),
-        ("adopt-part-beside-whole", |w| {
-            write(&w.join("old/f.part"), b"p");
-            write(&w.join("dl/f"), b"whole");
-        }),
-    ];
-    for (name, setup) in cases {
-        let (a, b) = adopt_both(name, &setup);
-        assert_eq!(a, b, "{name}: common.sh's adopt (first) and og's differ");
-    }
 }
 
 // --- ancestry_fine_pins, with a stand-in bucket ------------------------------------

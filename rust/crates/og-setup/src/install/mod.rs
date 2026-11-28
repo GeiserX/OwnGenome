@@ -23,12 +23,17 @@
 //! Each later slice of the port fills one module, declared here once:
 //! [`clinical`], [`annotation`], [`panels`], [`tools`] and [`base`] (the
 //! default run, `--everything`, `--refresh clinvar`). [`small`] holds the
-//! eight small installers. A module lists the flags it runs in its `PORTED`
-//! and answers them in its `run`, so adding one edits no shared list.
+//! eight small installers. A module lists each flag it runs in its `PORTED`
+//! (a [`Ported`] row: [`Ported::mode`], [`Ported::downloaded`] or
+//! [`Ported::made`]) and answers it in its `run`, so adding one edits no
+//! shared list and no shared test. [`keep`] holds the raw-download helpers
+//! of scripts/lib/common.sh (`adopt`, `done_with`, and `mv`, `rm -rf`,
+//! `mkdir -p` as coreutils does them) for every module.
 
 pub mod annotation;
 pub mod base;
 pub mod clinical;
+pub mod keep;
 pub mod panels;
 pub mod small;
 pub mod tools;
@@ -384,18 +389,87 @@ pub fn parse(
     })
 }
 
+/// How tests/core.rs holds a flag og runs to the paths its row installs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paths {
+    /// A mode of setup (`--pull-only`): it installs no path of its own.
+    Mode,
+    /// Each installed path is a file a download of its source rows writes,
+    /// or one the installed column of a source row names (an archive's
+    /// unpacked files).
+    Downloaded,
+    /// Its installer makes what it installs (builds it from the reference,
+    /// installs a tool). TEST, a file of rust/crates/og-setup that names the
+    /// key, ties each installed path to what the installer writes.
+    Made { test: &'static str },
+}
+
+/// One flag og runs, as the module that runs it lists it in its `PORTED`.
+#[derive(Debug, Clone, Copy)]
+pub struct Ported {
+    /// The component key (the flag without its dashes).
+    pub key: &'static str,
+    pub paths: Paths,
+    /// Installed paths of the row (its templates, as the row spells them)
+    /// that `og setup check` reads no check for, each with the reason.
+    pub unchecked: &'static [(&'static str, &'static str)],
+}
+
+impl Ported {
+    pub const fn mode(key: &'static str) -> Ported {
+        Ported {
+            key,
+            paths: Paths::Mode,
+            unchecked: &[],
+        }
+    }
+
+    pub const fn downloaded(key: &'static str) -> Ported {
+        Ported {
+            key,
+            paths: Paths::Downloaded,
+            unchecked: &[],
+        }
+    }
+
+    pub const fn made(key: &'static str, test: &'static str) -> Ported {
+        Ported {
+            key,
+            paths: Paths::Made { test },
+            unchecked: &[],
+        }
+    }
+
+    /// The installed paths no check reads: (template, reason).
+    pub const fn unchecked(self, paths: &'static [(&'static str, &'static str)]) -> Ported {
+        Ported {
+            unchecked: paths,
+            ..self
+        }
+    }
+}
+
+/// An install module's `run`: KEY's exit status when the module runs it.
+type RunFn = fn(&str, &Run, &mut dyn Write, &mut dyn Write) -> Option<u8>;
+
+/// Every install module: the flags it lists and its `run`.
+const MODULES: [(&[Ported], RunFn); 6] = [
+    (small::PORTED, small::run),
+    (clinical::PORTED, clinical::run),
+    (annotation::PORTED, annotation::run),
+    (panels::PORTED, panels::run),
+    (tools::PORTED, tools::run),
+    (base::PORTED, base::run),
+];
+
+/// Every flag og runs, module by module.
+pub fn registry() -> impl Iterator<Item = &'static Ported> {
+    MODULES.iter().flat_map(|(p, _)| p.iter())
+}
+
 /// Whether og runs KEY (a component key) itself.
 pub fn ported(key: &str) -> bool {
-    [
-        small::PORTED,
-        clinical::PORTED,
-        annotation::PORTED,
-        panels::PORTED,
-        tools::PORTED,
-        base::PORTED,
-    ]
-    .iter()
-    .any(|p| p.contains(&key))
+    registry().any(|p| p.key == key)
 }
 
 /// A word as bash's `printf %q` writes it (bash 5.2, in a UTF-8 locale).
@@ -793,23 +867,17 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     }
     let key = p.mode.key().to_owned();
-    [
-        small::run,
-        clinical::run,
-        annotation::run,
-        panels::run,
-        tools::run,
-        base::run,
-    ]
-    .iter()
-    .find_map(|f| f(&key, &run, out, err))
-    .unwrap_or_else(|| {
-        let _ = writeln!(
-            err,
-            "ERROR: og lists {key} as ported but runs no installer for it"
-        );
-        2
-    })
+    MODULES
+        .iter()
+        .find(|(listed, _)| listed.iter().any(|x| x.key == key))
+        .and_then(|(_, run_fn)| run_fn(&key, &run, out, err))
+        .unwrap_or_else(|| {
+            let _ = writeln!(
+                err,
+                "ERROR: og lists {key} as ported but runs no installer for it"
+            );
+            2
+        })
 }
 
 /// setup.sh's check that the kept downloads fit (`og setup plan --check`),

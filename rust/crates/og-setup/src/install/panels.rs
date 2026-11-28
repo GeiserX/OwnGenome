@@ -16,7 +16,7 @@
 //! that changed by one character would rebuild every existing install
 //! (tests/panels.rs compares each with the string setup.sh builds).
 
-use super::{Run, nonempty, sha256};
+use super::{Ported, Run, keep, nonempty, sha256};
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Sources};
 use crate::images::{self, Engine};
@@ -25,14 +25,17 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The keys this module runs.
-pub const PORTED: &[&str] = &[
-    "ancestry-panel",
-    "ancestry-fine-panel",
-    "mocha-data",
-    "ancient-panel",
-    "archaic",
-    "consumer-sites",
+/// The keys this module runs. `--ancestry-panel` installs the download of
+/// its source row; the others build what they install, and
+/// tests/panels.rs ties each installed path to the setup.sh line that
+/// makes it.
+pub const PORTED: &[Ported] = &[
+    Ported::downloaded("ancestry-panel"),
+    Ported::made("ancestry-fine-panel", "tests/panels.rs"),
+    Ported::made("mocha-data", "tests/panels.rs"),
+    Ported::made("ancient-panel", "tests/panels.rs"),
+    Ported::made("archaic", "tests/panels.rs"),
+    Ported::made("consumer-sites", "tests/panels.rs"),
 ];
 
 /// setup.sh's URLs of the panels that versions.env does not hold; setup.sh
@@ -204,30 +207,18 @@ fn mkdirs(dirs: &[&Path], err: &mut dyn Write) -> Step {
     Ok(())
 }
 
-/// `rm -rf PATH`.
-fn rm_rf(f: &Path) {
-    match fs::symlink_metadata(f) {
-        Ok(m) if m.is_dir() => {
-            let _ = fs::remove_dir_all(f);
-        }
-        Ok(_) => {
-            let _ = fs::remove_file(f);
-        }
-        Err(_) => {}
-    }
+/// [`keep::rm_rf`] of one path.
+fn rm_rf(f: &Path, err: &mut dyn Write) {
+    keep::rm_rf(&[show(f).as_str()], err);
 }
 
-/// `mv SRC DEST` (DEST a file, or a folder that is not there).
+/// [`keep::mv`]: `mv SRC DEST`, its status as a step.
 fn mv(src: &Path, dest: &Path, err: &mut dyn Write) -> Step {
-    fs::rename(src, dest).map_err(|e| {
-        let _ = writeln!(
-            err,
-            "mv: cannot move '{}' to '{}': {e}",
-            show(src),
-            show(dest)
-        );
-        1
-    })
+    if keep::mv(&show(src), &show(dest), err) {
+        Ok(())
+    } else {
+        Err(1)
+    }
 }
 
 /// `cp SRC DEST`.
@@ -366,155 +357,23 @@ fn source(
     })
 }
 
-/// `done_with FILE...`: with SETUP_KEEP_DOWNLOADS=false each raw download
-/// there is deleted, with its .part and saved checksum.
-pub fn done_with(r: &Run, files: &[&Path], out: &mut dyn Write) {
-    if r.vars.get("SETUP_KEEP_DOWNLOADS") != Some("false") {
-        return;
-    }
-    for f in files {
-        if !f.exists() {
-            continue;
-        }
-        rm_rf(f);
-        for x in [".part", ".checksum"] {
-            rm_rf(&p(&format!("{}{x}", show(f))));
-        }
-        let _ = writeln!(
-            out,
-            "  Deleted the raw download {} (SETUP_KEEP_DOWNLOADS=false).",
-            show(f)
-        );
-    }
+/// [`keep::done_with`] of FILES.
+fn done_with(r: &Run, files: &[&Path], out: &mut dyn Write, err: &mut dyn Write) {
+    let names: Vec<String> = files.iter().map(|f| show(f)).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    keep::done_with(r, &names, out, err);
 }
 
-/// A check `adopt` runs a fetch with: URL, KIND and VALUE.
-pub struct Check<'a> {
-    pub url: &'a str,
-    pub kind: &'a str,
-    pub value: &'a str,
-}
-
-/// `adopt OLD NEW [URL CHECK VALUE]` of common.sh: a raw download an older
-/// setup left at OLD moves to NEW in the downloads folder, so fetch checks
-/// it there; when both are there, a check decides which one stays.
-pub fn adopt(r: &Run, old: &Path, new: &Path, check: Option<&Check>, out: &mut dyn Write) {
-    let there = |f: &Path| f.exists();
-    let is_file = |f: &Path| fs::metadata(f).is_ok_and(|m| m.is_file());
-    let ok = |c: &Check| r.fetch(c.url, new, c.kind, c.value, &mut std::io::sink());
-    let with = |f: &Path, x: &str| p(&format!("{}{x}", show(f)));
-    if there(old) && there(new) {
-        // Only files are checked: fetch downloads into a NEW that is no file.
-        let check = check.filter(|_| is_file(old) && is_file(new));
-        if let Some(c) = check {
-            if ok(c) {
-                rm_rf(old);
-                rm_rf(&with(old, ".part"));
-                let _ = writeln!(
-                    out,
-                    "  Deleted {}, left by an older setup: {} is the same download, checked.",
-                    show(old),
-                    show(new)
-                );
-                return;
-            }
-            let aside = with(new, ".adopt");
-            if fs::rename(new, &aside).is_ok() {
-                if fs::rename(old, new).is_ok() {
-                    if ok(c) {
-                        rm_rf(&aside);
-                        let _ = writeln!(
-                            out,
-                            "  {} failed its check; replaced it with {}, left by an older setup, which passes.",
-                            show(new),
-                            show(old)
-                        );
-                        return;
-                    }
-                    let _ = fs::rename(new, old).and_then(|()| fs::rename(&aside, new));
-                } else {
-                    let _ = fs::rename(&aside, new);
-                }
-            }
-        }
-        let _ = writeln!(
-            out,
-            "  [WARN] {}, left by an older setup, and {} are both here; neither is deleted, as no check says which is the download.",
-            show(old),
-            show(new)
-        );
-        return;
-    }
-    for x in ["", ".part"] {
-        let (o, n) = (with(old, x), with(new, x));
-        if !there(&o) {
-            continue;
-        }
-        if x == ".part" && there(new) {
-            match check {
-                Some(c) if is_file(new) && ok(c) => {
-                    rm_rf(&o);
-                    let _ = writeln!(
-                        out,
-                        "  Deleted {}.part, a partial download left by an older setup: {} is the whole download, checked.",
-                        show(old),
-                        show(new)
-                    );
-                }
-                _ => {
-                    let _ = writeln!(
-                        out,
-                        "  [WARN] {}.part, a partial download left by an older setup, stays: {} is already there and fetch checks it. Once setup has finished, {}.part is safe to delete.",
-                        show(old),
-                        show(new),
-                        show(old)
-                    );
-                }
-            }
-        } else if there(&n) {
-            let size = |f: &Path| fs::metadata(f).map(|m| m.len()).ok();
-            let larger = x == ".part"
-                && is_file(&o)
-                && is_file(&n)
-                && fs::File::open(&o).is_ok()
-                && fs::File::open(&n).is_ok()
-                && size(&o) > size(&n);
-            let aside = with(&n, ".adopt");
-            let moved = larger
-                && fs::rename(&n, &aside).is_ok()
-                && (fs::rename(&o, &n).is_ok() || {
-                    let _ = fs::rename(&aside, &n);
-                    false
-                })
-                && fs::rename(&aside, &o).is_ok();
-            if moved {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {}.part, left by an older setup, was the larger partial download: it resumes at {}.part, and the smaller one is kept at {}.part.",
-                    show(old),
-                    show(new),
-                    show(old)
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "  [WARN] {}{x}, left by an older setup, and {}{x} are both here; neither is deleted, and {}{x} is the one fetch uses.",
-                    show(old),
-                    show(new),
-                    show(new)
-                );
-            }
-        } else if n.parent().is_none_or(|d| fs::create_dir_all(d).is_ok())
-            && fs::rename(&o, &n).is_ok()
-        {
-            let _ = writeln!(
-                out,
-                "  Moved {}{x}, left by an older setup, to {}{x}.",
-                show(old),
-                show(new)
-            );
-        }
-    }
+/// [`keep::adopt`] of OLD and NEW.
+fn adopt(
+    r: &Run,
+    old: &Path,
+    new: &Path,
+    check: Option<&keep::Check>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) {
+    keep::adopt(r, &show(old), &show(new), check, out, err);
 }
 
 /// `need_og WHAT` (and the two installers that spell it out): og for the
@@ -1269,7 +1128,7 @@ pub fn ancestry_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         "  Listing the panel's common GRCh38 SNVs (plink2 on the panel's genotypes)..."
     );
     let tmp = dir.join(format!(".{name}.sites.tmp"));
-    rm_rf(&tmp);
+    rm_rf(&tmp, err);
     mkdirs(&[&tmp], err)?;
     let (pc, tc) = (cpath(r, &panel, err)?, cpath(r, &tmp, err)?);
     let unpack = [
@@ -1282,7 +1141,7 @@ pub fn ancestry_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         tc,
     ];
     if !run_in(r, false, &[&dir], &unpack, To::Terminal, out, err)?.0 {
-        rm_rf(&tmp);
+        rm_rf(&tmp, err);
         return Err(warn(
             out,
             &format!(
@@ -1385,8 +1244,8 @@ pub fn ancestry_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         listed = listed && write_file(&part, &rows, err).is_ok() && !rows.is_empty();
     }
     if !listed {
-        rm_rf(&tmp);
-        rm_rf(&part);
+        rm_rf(&tmp, err);
+        rm_rf(&part, err);
         return Err(warn(
             out,
             &format!(
@@ -1397,7 +1256,7 @@ pub fn ancestry_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
             ),
         ));
     }
-    rm_rf(&tmp);
+    rm_rf(&tmp, err);
     mv(&part, &sites, err)?;
     let _ = writeln!(
         out,
@@ -1505,7 +1364,7 @@ pub fn fine_maps(
     if whole && cat(&maps.join("DONE")) == stamp {
         return Ok(());
     }
-    rm_rf(&maps.join("DONE"));
+    rm_rf(&maps.join("DONE"), err);
     if !need_og(r, "unpacks the genetic map", out) {
         return Err(1);
     }
@@ -1609,7 +1468,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
             continue;
         }
         if !mirror.is_empty() {
-            rm_rf(&p(&format!("{}.part", show(dest))));
+            rm_rf(&p(&format!("{}.part", show(dest))), err);
             let _ = writeln!(
                 out,
                 "  Trying the mirror of {}: {mirror}",
@@ -1626,7 +1485,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
     }
     let bed = dir.join("regions.bed");
     let (rstamp, chroms) = if regions.is_empty() {
-        rm_rf(&bed);
+        rm_rf(&bed, err);
         (String::new(), all_chroms(true))
     } else {
         if !nonempty(&p(&regions)) {
@@ -1652,7 +1511,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
     if !run_in(r, true, &[&dir], &q, To::File(&samples_part), out, err)?.0
         || !nonempty(&samples_part)
     {
-        rm_rf(&samples_part);
+        rm_rf(&samples_part, err);
         return Err(warn(
             out,
             &format!("[WARN] Could not read the panel's sample list; {retry}"),
@@ -1681,7 +1540,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
             show(&table_part),
         ];
         if !og_tool(r, &a, To::Terminal, out, err)?.0 {
-            rm_rf(&table_part);
+            rm_rf(&table_part, err);
             return Err(warn(
                 out,
                 &format!("[WARN] ANCESTRY_FINE_SAMPLE_MAP={smap} has a group too small to model"),
@@ -1706,7 +1565,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
             show(&table_part),
         ];
         if !og_tool(r, &a, To::Terminal, out, err)?.0 {
-            rm_rf(&table_part);
+            rm_rf(&table_part, err);
             return Err(warn(out, "[WARN] Could not write the panel's sample table"));
         }
     }
@@ -1728,8 +1587,8 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
         &val(r, "BCFTOOLS_HTTPS_IMAGE"),
     );
     if cat(&panel.join("DONE")) != pstamp {
-        rm_rf(&panel.join("DONE"));
-        rm_rf(&model.join("DONE"));
+        rm_rf(&panel.join("DONE"), err);
+        rm_rf(&model.join("DONE"), err);
         let pins_text = text(&pins);
         for c in chroms.split_whitespace() {
             let tbi = panel.join(format!("{c}.vcf.gz.tbi"));
@@ -1781,7 +1640,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
             }
             echo_to(&panel.join(format!("{c}.stamp")), &pstamp, err)?;
             if let Some(b) = &bcf {
-                done_with(r, &[b], out);
+                done_with(r, &[b], out, err);
             }
         }
         // sites.tsv and positions.tsv.
@@ -1821,8 +1680,8 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
     let mstamp = fine_model_stamp(&sha256(&panel.join("sites.tsv")), &sha256(&samples));
     if cat(&model.join("DONE")) != mstamp {
         let tmp = model.join("tmp");
-        rm_rf(&tmp);
-        rm_rf(&model.join("DONE"));
+        rm_rf(&tmp, err);
+        rm_rf(&model.join("DONE"), err);
         mkdirs(&[&tmp], err)?;
         let reft = tmp.join("ref.txt");
         let st = text(&samples);
@@ -1889,8 +1748,8 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
         ] {
             mv(&tmp.join(e), &model.join(e), err)?;
         }
-        rm_rf(&tmp);
-        rm_rf(&model.join("ref.bed"));
+        rm_rf(&tmp, err);
+        rm_rf(&model.join("ref.bed"), err);
         echo_to(&model.join("DONE"), &mstamp, err)?;
     }
     let _ = writeln!(
@@ -1939,7 +1798,7 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     let old = dir.join("raw");
     for x in glob(&old, "", "").into_iter().filter(|x| x.exists()) {
         let n = x.file_name().map(|n| n.to_owned()).unwrap_or_default();
-        adopt(r, &x, &raw.join(n), None, out);
+        adopt(r, &x, &raw.join(n), None, out, err);
     }
     let _ = fs::remove_dir(&old);
     let manifest = dir.join("manifest.txt");
@@ -1963,7 +1822,7 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     }
     let bed = dir.join("regions.bed");
     let (rstamp, chroms) = if regions.is_empty() {
-        rm_rf(&bed);
+        rm_rf(&bed, err);
         (s("all"), all_chroms(true))
     } else {
         if !nonempty(&p(&regions)) {
@@ -1984,7 +1843,7 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         );
         return Ok(());
     }
-    rm_rf(&dir.join("DONE"));
+    rm_rf(&dir.join("DONE"), err);
     let mtext = text(&manifest);
     for c in chroms.split_whitespace() {
         if nonempty(&panel.join(format!("{c}.vcf.gz.tbi")))
@@ -2047,13 +1906,13 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
             return Err(warn(out, &format!("[WARN] Could not cut {c} of the panel")));
         }
         echo_to(&panel.join(format!("{c}.stamp")), &stamp, err)?;
-        done_with(r, &[&raw.join(&f), &raw.join(format!("{f}.tbi"))], out);
+        done_with(r, &[&raw.join(&f), &raw.join(format!("{f}.tbi"))], out, err);
     }
     // The genetic map: the PLINK GRCh38 map of step 26b, from its host or the mirror.
     let map = maps.join("plink.GRCh38.map.zip");
     let msha2 = val(r, "ANCESTRY_FINE_MAP_SHA256");
     if !has_sha(&map, &msha2) && !r.fetch(ANCESTRY_FINE_MAP_URL, &map, "sha256", &msha2, err) {
-        rm_rf(&p(&format!("{}.part", show(&map))));
+        rm_rf(&p(&format!("{}.part", show(&map))), err);
         let _ = writeln!(out, "  Trying the mirror: {ANCESTRY_FINE_MAP_MIRROR_URL}");
         if !r.fetch(ANCESTRY_FINE_MAP_MIRROR_URL, &map, "sha256", &msha2, err) {
             return Err(warn(
@@ -2205,12 +2064,12 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
                 r,
                 &was,
                 &f,
-                Some(&Check {
+                Some(&keep::Check {
                     url: &url,
-                    kind: "md5",
-                    value: &md5,
+                    sum: Some(("md5", &md5)),
                 }),
                 out,
+                err,
             );
         }
         if e == "geno" {
@@ -2246,7 +2105,7 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
             ),
         ));
     }
-    rm_rf(&part);
+    rm_rf(&part, err);
     mkdirs(&[&part], err)?;
     let (pc, rc) = (cpath(r, &part, err)?, cpath(r, &raw, err)?);
     if cpath(r, &chain, err).is_err() {
@@ -2382,8 +2241,8 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
             ),
         ));
     }
-    rm_rf(&part.join("check.evec"));
-    rm_rf(&part.join("check.eval"));
+    rm_rf(&part.join("check.evec"), err);
+    rm_rf(&part.join("check.eval"), err);
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -2393,11 +2252,11 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
         ancient_done(&v, lines_of(&part.join("sites_grch38.tsv")), &utc_day(now)).as_bytes(),
         err,
     )?;
-    rm_rf(&dir);
+    rm_rf(&dir, err);
     mv(&part, &dir, err)?;
-    rm_rf(&old);
+    rm_rf(&old, err);
     if src.is_empty() {
-        done_with(r, &[&raw], out);
+        done_with(r, &[&raw], out, err);
     }
     let _ = writeln!(
         out,
@@ -2466,7 +2325,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     let old = dir.join("download");
     for x in glob(&old, "", "").into_iter().filter(|x| x.exists()) {
         let n = x.file_name().map(|n| n.to_owned()).unwrap_or_default();
-        adopt(r, &x, &adl.join(n), None, out);
+        adopt(r, &x, &adl.join(n), None, out, err);
     }
     let _ = fs::remove_dir(&old);
     for (g, k) in [
@@ -2524,7 +2383,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     }
     let bed = dir.join("regions.bed");
     let (rstamp, chroms) = if regions.is_empty() {
-        rm_rf(&bed);
+        rm_rf(&bed, err);
         (s("all"), all_chroms(false))
     } else {
         if !nonempty(&p(&regions)) {
@@ -2572,7 +2431,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         let _ = writeln!(out, "[OK] archaic data {version} (step 43): {}", show(&dir));
         return Ok(());
     }
-    rm_rf(&dir.join("DONE"));
+    rm_rf(&dir.join("DONE"), err);
     let sites = adl.join("1kg_sites.vcf.gz");
     let sites_tbi = p(&format!("{}.tbi", show(&sites)));
     let bcftools = val(r, "BCFTOOLS_IMAGE");
@@ -2607,7 +2466,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
             }
         }
         let wk = dir.join("work").join(c);
-        rm_rf(&wk);
+        rm_rf(&wk, err);
         mkdirs(&[&wk], err)?;
         let wbed = wk.join("regions.bed");
         if !regions.is_empty() {
@@ -2850,7 +2709,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         let n = awk_nr(&gunzip(&tpart)) as i64 - 1;
         if n < 1 {
             let _ = writeln!(out, "[WARN] chr{c} of the table has no row");
-            rm_rf(&tpart);
+            rm_rf(&tpart, err);
             return Err(1);
         }
         mv(&tpart, &table, err)?;
@@ -2866,9 +2725,9 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
             .unwrap_or(0);
         let _ = writeln!(out, "  chr{c}: {n} sites ({rejected} not lifted)");
         for (g, _) in genomes {
-            done_with(r, &[&adl.join(format!("{g}.chr{c}.vcf.gz"))], out);
+            done_with(r, &[&adl.join(format!("{g}.chr{c}.vcf.gz"))], out, err);
         }
-        rm_rf(&wk);
+        rm_rf(&wk, err);
     }
     // A table of other chromosomes left by an earlier install with other regions goes.
     let chosen = format!(" {chroms} ");
@@ -2880,16 +2739,16 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         let c = name.strip_suffix(".tsv.gz").unwrap_or(&name);
         let c = c.strip_prefix("chr").unwrap_or(c);
         if !chosen.contains(&format!(" {c} ")) {
-            rm_rf(&v);
-            rm_rf(&dir.join(format!("chr{c}.stamp")));
+            rm_rf(&v, err);
+            rm_rf(&dir.join(format!("chr{c}.stamp")), err);
             for m in glob(&mask, "", &format!(".chr{c}.bed.gz")) {
-                rm_rf(&m);
+                rm_rf(&m, err);
             }
-            rm_rf(&exclude.join(format!("chr{c}.bed.gz")));
+            rm_rf(&exclude.join(format!("chr{c}.bed.gz")), err);
         }
     }
-    rm_rf(&dir.join("work"));
-    done_with(r, &[&sites, &sites_tbi], out);
+    rm_rf(&dir.join("work"), err);
+    done_with(r, &[&sites, &sites_tbi], out, err);
     echo_to(&dir.join("DONE"), &stamp, err)?;
     let _ = writeln!(
         out,
@@ -2984,12 +2843,12 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         r,
         &dir.join(name),
         &db,
-        Some(&Check {
+        Some(&keep::Check {
             url: &url,
-            kind: "md5",
-            value: &md5,
+            sum: Some(("md5", &md5)),
         }),
         out,
+        err,
     );
     let _ = writeln!(
         out,
@@ -3031,13 +2890,13 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         ),
     ];
     if !og_tool(r, &a, To::Terminal, out, err)?.0 {
-        rm_rf(&table);
+        rm_rf(&table, err);
         return Err(warn(
             out,
             "[WARN] Could not build the site table of step 40; the dbSNP download is kept: run this command again.",
         ));
     }
-    done_with(r, &[&db], out);
+    done_with(r, &[&db], out, err);
     if !consumer_pin_check(
         r,
         &table,

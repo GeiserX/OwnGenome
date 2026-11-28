@@ -6,22 +6,22 @@
 //! messages and the same exit status; tests/setup/ab.sh compares the trees
 //! they leave with bash's.
 
-use super::{Run, nonempty, sha256};
+use super::{Ported, Run, nonempty, sha256};
 use crate::images::{self, Engine};
 use crate::lock;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-/// The keys this module runs.
-pub const PORTED: &[&str] = &[
-    "pull-only",
-    "sample-qc-data",
-    "viral-data",
-    "kir-data",
-    "chip-data",
-    "cnvpytor-data",
-    "somatic-data",
-    "prs-academic",
+/// The keys this module runs. Each downloads what it installs.
+pub const PORTED: &[Ported] = &[
+    Ported::mode("pull-only"),
+    Ported::downloaded("sample-qc-data"),
+    Ported::downloaded("viral-data"),
+    Ported::downloaded("kir-data"),
+    Ported::downloaded("chip-data"),
+    Ported::downloaded("cnvpytor-data"),
+    Ported::downloaded("somatic-data"),
+    Ported::downloaded("prs-academic"),
 ];
 
 /// somalier's sites for step 33; setup.sh holds the same pin while it has
