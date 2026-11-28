@@ -110,7 +110,9 @@ side_tree() {
 # compare NAME RC ARGS...: setup.sh ARGS (@G@ is the install folder) under
 # OG_SETUP=bash and under og, each in the install folder NAME-SIDE/genome,
 # seeded by the function seed_NAME (dashes as _) when there is one. Exomiser's unpacked
-# files are compared with og's modes: 600 for bash's 644, 700 for its 755.
+# files are compared with og's modes: 600 for bash's 644, 700 for its 755;
+# bash's container runs of og setup unzip, which og does in process, are
+# left out of its calls.
 compare() {
   local name=$1 rc=$2 side g start what
   shift 2
@@ -129,6 +131,11 @@ compare() {
     $1 ~ ex && $2 == "644" { $2 = "600" } $1 ~ ex && $2 == "755" { $2 = "700" } { print }
   ' "${CASE_WORK}/${name}-bash.tree" > "${CASE_WORK}/${name}-bash.tree.og-modes"
   mv "${CASE_WORK}/${name}-bash.tree.og-modes" "${CASE_WORK}/${name}-bash.tree"
+  # og unzips Exomiser's zips in process: bash's container runs of og setup
+  # unzip are the one call og does not make. NAME.unzips counts them.
+  grep -c ' /pgp-bin/og setup unzip ' "${CASE_WORK}/${name}-bash.calls" > "${CASE_WORK}/${name}.unzips" || :
+  grep -v ' /pgp-bin/og setup unzip ' "${CASE_WORK}/${name}-bash.calls" > "${CASE_WORK}/${name}-bash.calls.og" || :
+  mv "${CASE_WORK}/${name}-bash.calls.og" "${CASE_WORK}/${name}-bash.calls"
   for what in said calls tree; do
     diff -u "${CASE_WORK}/${name}-bash.${what}" "${CASE_WORK}/${name}-og.${what}" \
       || fail "${name}: og and setup.sh's bash differ in ${what} (the diff above, bash first)"
@@ -172,6 +179,7 @@ output_has annotsv-merge-fails-og '^fake AnnotSV: planted failure$'
 
 # --- Exomiser's data -----------------------------------------------------------------
 compare exomiser 0 --exomiser-data @G@
+[ "$(cat "${CASE_WORK}/exomiser.unzips")" -eq 2 ] || fail "setup.sh's bash ran og setup unzip $(cat "${CASE_WORK}/exomiser.unzips") times, expected once per zip"
 for part in hg38 phenotype; do
   f="${CASE_WORK}/exomiser-og/genome/reference/exomiser-${v}/${v}_${part}/${v}_${part}.mv.db"
   cmp "$f" "${CASE_WORK}/exomiser-${part}.txt" || fail "og unpacked ${f} wrong"
