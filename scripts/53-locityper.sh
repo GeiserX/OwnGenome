@@ -23,6 +23,7 @@
 #         locityper/work/                    preproc/ (the sample's read depth,
 #                                            insert size and error profile) and
 #                                            gt/loci/<locus>/res.json.gz
+# LOCITYPER_MEM: container memory limit in GiB (default 24).
 # LOCITYPER_BG_REGION: the background region preproc measures depth on; by
 # default Locityper's own for GRCh38 (chr17:72062001-76562000).
 set -euo pipefail
@@ -33,6 +34,10 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
 require_image LOCITYPER_IMAGE
+# shellcheck source=lib/resource-preflight.sh
+. "$(dirname "$0")/lib/resource-preflight.sh"
+LOCITYPER_MEM=${LOCITYPER_MEM:-24}
+check_step_memory "$CONTAINER_ENGINE" Locityper LOCITYPER_MEM "$LOCITYPER_MEM"
 
 S="${GENOME_DIR}/${SAMPLE}"
 BAM="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam"
@@ -67,7 +72,7 @@ echo "[1/2] Locityper preproc and genotype (${THREADS} threads)..."
 # stops leaves its loci "not called", with the log beside the table.
 rc=0
 # shellcheck disable=SC2016  # $1 to $7 belong to the inner bash
-run_in --cpus "$THREADS" --memory 24g "$LOCITYPER_IMAGE" bash -c '
+run_in --cpus "$THREADS" --memory "${LOCITYPER_MEM}g" "$LOCITYPER_IMAGE" bash -c '
     { locityper preproc -a "$1" -r "$2" -j "$3/counts.jf" -o "$4/preproc" -@ "$5" ${6:+-b "$6"} \
         && locityper genotype -a "$1" -d "$3/db" -p "$4/preproc" -o "$4/gt" -@ "$5"; } > "$7" 2>&1' \
   _ "$(cpath "$BAM")" "$REF_FASTA_C" "$(cpath "$DATA")" "$(cpath "$WORK")" "$THREADS" \

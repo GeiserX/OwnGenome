@@ -47,7 +47,7 @@ case "${1:-}" in
   info)
     record info
     case " $* " in
-      *" --format "*|*" -f "*|*" --format="*) echo 17179869184 ;;   # MemTotal: 16 GiB
+      *" --format "*|*" -f "*|*" --format="*) printf '%s\n' "${FAKE_DOCKER_MEM_BYTES:-17179869184}" ;;   # MemTotal: 16 GiB by default
       *) echo "Server Version: 0.0.0-fake" ;;
     esac
     ;;

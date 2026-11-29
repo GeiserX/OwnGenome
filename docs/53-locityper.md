@@ -65,7 +65,7 @@ With `run-all.sh`: `TOOLS=...,locityper`. It is opt-in, so a run lists step 53 o
 
 ## How the table is made
 
-`og locityper report` reads `gt/loci/<locus>/res.json.gz` and writes one row per locus. A locus Locityper did not finish reads "not called", with Locityper's exit code when it stopped. The Nextflow `LOCITYPER` task requests 32 GiB on its first attempt. If it exits with 137 or 143, Nextflow doubles the memory for one retry, up to `--max_memory`. The standalone script gives the container 24 GiB to leave room for whole-genome genotyping. It writes the exit code to the table if Locityper stops.
+`og locityper report` reads `gt/loci/<locus>/res.json.gz` and writes one row per locus. A locus Locityper did not finish reads "not called", with Locityper's exit code when it stopped. The Nextflow `LOCITYPER` task requests 32 GiB on its first attempt. If it exits with 137 or 143, Nextflow doubles the memory for one retry, up to `--max_memory`. The standalone script gives the container 24 GiB by default. Set `LOCITYPER_MEM` in GiB to change the limit. It writes the exit code to the table if Locityper stops.
 
 The filter is the one the authors used for their HLA and KIR benchmark (Zenodo 15879519, README): a call passes with no Locityper warning, a weighted distance of 30 or less, and fewer than 1000 or fewer than 20% unexplained reads. A call whose result gives no read counts fails it, and its `total_reads` and `unexplained_reads` read `.`. The weighted distance is the edit distance from the call to the other likely genotypes, weighted by their probability: a high value means the reads fit very different genotypes about as well.
 

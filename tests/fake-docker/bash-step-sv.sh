@@ -81,6 +81,8 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/sv-hook"
 
 # --- TIDDIT ---------------------------------------------------------------------------
 : > "${REF}.bwt.2bit.64"
+TIDDIT_MEM=32 run_expect 2 tiddit-preflight "${SCRIPTS}/04a-tiddit.sh" sample1
+output_has tiddit-preflight 'TIDDIT.*32 GiB.*16.*GiB.*TIDDIT_MEM'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 tiddit-mem2 "${SCRIPTS}/04a-tiddit.sh" sample1
 output_has tiddit-mem2 'assembly skipped'
@@ -94,7 +96,7 @@ for ext in amb ann bwt pac sa; do : > "${REF}.${ext}"; done
 OUT="${GENOME_DIR}/sample1/sv_tiddit"
 : > "${OUT}/keep.txt"
 : > "$FAKE_DOCKER_LOG"
-TIDDIT_MEM=20 run_rc tiddit-bwa "${SCRIPTS}/04a-tiddit.sh" sample1
+FAKE_DOCKER_MEM_BYTES=34359738368 TIDDIT_MEM=20 run_rc tiddit-bwa "${SCRIPTS}/04a-tiddit.sh" sample1
 if [ "$RC" -ne 0 ]; then
   echo "FAIL: TIDDIT could not rerun with its previous work directory present"
   tiddit_bad=1

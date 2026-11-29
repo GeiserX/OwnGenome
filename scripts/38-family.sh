@@ -69,6 +69,11 @@ else
   require_image GLNEXUS_IMAGE BCFTOOLS_IMAGE SOMALIER_IMAGE WHATSHAP_IMAGE OG_IMAGE
 fi
 GLNEXUS_MEM=${GLNEXUS_MEM:-32}
+if [ "$IBD_ONLY" != true ]; then
+  # shellcheck source=lib/resource-preflight.sh
+  . "$(dirname "$0")/lib/resource-preflight.sh"
+  check_step_memory "$CONTAINER_ENGINE" GLnexus GLNEXUS_MEM "$GLNEXUS_MEM"
+fi
 OUT="${GENOME_DIR}/${FAMILY}"
 OUT_C="/genome/${FAMILY}"
 PEDIGREE=${PEDIGREE:-${OUT}/pedigree.tsv}
