@@ -109,6 +109,7 @@ The fixture's three loci took about 5 minutes to build and 8 minutes to augment 
 - A second opinion, not a diagnosis, and not used by PharmCAT or any other step.
 - A fail does not make the primary call wrong, and a pass does not make it right: look at both and at the reads.
 - The panel is 232 people. A haplotype not in it can only be called as its nearest panel haplotype.
+- When Locityper is killed (exit 137, as for memory, or 143), `scripts/53-locityper.sh` still writes the table, with the loci it did not finish as "not called", and then exits with that code and an `ERROR` line, so `run-all.sh` and you see the step fail. The Nextflow `LOCITYPER` task retries such a kill once with twice the memory, up to `--max_memory`.
 
 ## Sources
 
