@@ -1168,6 +1168,92 @@ fn a_flag_handed_back_runs_in_og_s_place() {
     );
 }
 
+/// A dangling symlink where an installer's lock goes is a lock whose owner
+/// is still starting, as bash's lock_acquire reads it: og says it waits and
+/// waits (it spun with no word, the link's target read as gone).
+#[test]
+fn an_installer_waits_at_a_dangling_symlink_lock() {
+    use std::io::BufRead;
+    const CHILD: &str = "OG_SETUP_TEST_DANGLING_LOCK";
+    if let Some(g) = std::env::var_os(CHILD) {
+        let args = [
+            "--cnvpytor-data".to_owned(),
+            g.to_string_lossy().into_owned(),
+        ];
+        let code = install::cli(&args, &mut std::io::stdout(), &mut std::io::stderr());
+        println!("og went past the lock (exit {code})");
+        std::process::exit(9);
+    }
+    assert!(
+        install::ported("cnvpytor-data"),
+        "pick another installer og runs"
+    );
+    let d = scratch("dangling-lock");
+    let dir = d.join("reference/cnvpytor");
+    fs::create_dir_all(&dir).unwrap();
+    let lock = dir.join(".setup.lock");
+    std::os::unix::fs::symlink(d.join("nowhere"), &lock).unwrap();
+    let mut og = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "an_installer_waits_at_a_dangling_symlink_lock",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD, &d)
+        .env("PGP_ROOT", root())
+        .env("OG_DOWNLOADS", d.join("dl"))
+        .env_remove("OG_SETUP")
+        .env_remove("OG_SETUP_SCRIPT")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stderr = std::io::BufReader::new(og.stderr.take().unwrap());
+    let stdout = std::io::BufReader::new(og.stdout.take().unwrap());
+    for lines in [
+        Box::new(stdout) as Box<dyn BufRead + Send>,
+        Box::new(stderr),
+    ] {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for l in lines.lines().map_while(Result::ok) {
+                if tx.send(l).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    drop(tx);
+    let want = format!(
+        "  Waiting for {} (held by process starting)...",
+        lock.display()
+    );
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut said = Vec::new();
+    while let Ok(l) = rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
+        // libtest's `test NAME ... ` may lead the first line.
+        let done = l.ends_with(&want);
+        said.push(l);
+        if done {
+            break;
+        }
+    }
+    let _ = og.kill();
+    let _ = og.wait();
+    let link_left = fs::symlink_metadata(&lock).is_ok_and(|m| m.file_type().is_symlink());
+    let target_made = d.join("nowhere").exists();
+    let _ = fs::remove_dir_all(&d);
+    assert!(
+        said.iter().any(|l| l.ends_with(&want)),
+        "no {want:?} in 20 s: {said:#?}"
+    );
+    assert!(link_left, "the young dangling lock was taken over");
+    assert!(!target_made, "og made the link's target");
+}
+
 /// Every process og's setup starts goes through og_setup::child, so a
 /// signal stops it before a lock goes (lock.rs).
 #[test]
@@ -1204,4 +1290,50 @@ fn every_child_is_started_through_child_rs() {
         bad.is_empty(),
         "start these through og_setup::child: {bad:?}"
     );
+}
+
+/// A child og starts runs in a process group of its own (child.rs), out of
+/// the terminal's foreground group, so a read of the terminal would stop it
+/// for good (SIGTTIN). Every start through og_setup::child sets the child's
+/// stdin, within a few lines of the call.
+#[test]
+fn every_child_has_its_stdin_set() {
+    let unset = |text: &str| -> Vec<String> {
+        let code = text.split("#[cfg(test)]").next().unwrap_or(text);
+        let lines: Vec<&str> = code.lines().collect();
+        let mut out = Vec::new();
+        for (i, l) in lines.iter().enumerate() {
+            let starts = ["child::status(", "child::output(", "child::spawn("]
+                .iter()
+                .any(|c| l.contains(c));
+            if !starts || l.trim_start().starts_with("//") || l.contains("pub fn ") {
+                continue;
+            }
+            let near = lines[i.saturating_sub(6)..(i + 8).min(lines.len())].join("\n");
+            if !near.contains(".stdin(") {
+                out.push(format!("line {}: {}", i + 1, l.trim()));
+            }
+        }
+        out
+    };
+    // The check can fail.
+    assert_eq!(
+        unset("let s = crate::child::status(Command::new(\"docker\").args(&a));\n").len(),
+        1
+    );
+    let mut bad = vec![];
+    let mut dirs = vec![root().join("rust/crates/og-setup/src")];
+    while let Some(d) = dirs.pop() {
+        for e in fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                for b in unset(&fs::read_to_string(&p).unwrap()) {
+                    bad.push(format!("{}: {b}", p.display()));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "set the stdin of these children: {bad:#?}");
 }

@@ -116,14 +116,18 @@ impl RunIn {
     }
 
     /// Runs it with ENGINE; the engine's exit code (1 when it could not
-    /// start), its output on the terminal.
+    /// start), its output on the terminal. Its stdin is empty: `run` passes
+    /// no `-i`, so the container reads none, and the engine, in a process
+    /// group of its own ([`crate::child`]), must not read the terminal.
     pub fn run(&self, engine: &str, p: &Place, rest: &[String]) -> Result<i32, String> {
         use std::io::Write;
         let a = self.argv(p, rest)?;
         let _ = std::io::stdout().flush();
-        Ok(
-            crate::child::status(Command::new(engine).args(&a))
-                .map_or(1, |s| s.code().unwrap_or(1)),
+        Ok(crate::child::status(
+            Command::new(engine)
+                .args(&a)
+                .stdin(std::process::Stdio::null()),
         )
+        .map_or(1, |s| s.code().unwrap_or(1)))
     }
 }
