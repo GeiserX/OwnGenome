@@ -1005,21 +1005,28 @@ container_memory_bytes() {
   printf '%s\n' "$bytes"
 }
 
-# scatter_jobs GB: how many units of a scattered caller run at once.
-# SCATTER_JOBS overrides the estimate. Otherwise, cap THREADS/2 by the
-# number of units that fit in Docker or Podman's reported memory, with a
-# minimum of one. As in the standalone preflight, require 10^9 reported
-# bytes per GiB of the configured container limit.
-# When the engine does not say, THREADS alone counts.
+# scatter_jobs GIB: how many units fit both the thread budget and the engine's
+# reported memory. Docker reads a limit of Ng as N GiB. SCATTER_JOBS can
+# lower the count. Without a memory reading, use the thread budget.
 scatter_jobs() {
-  local gb=$1 jobs bytes fit
-  if [ -n "${SCATTER_JOBS:-}" ]; then echo "$SCATTER_JOBS"; return 0; fi
+  local gib=$1 jobs bytes fit cap_bytes
   jobs=$(( THREADS / 2 > 1 ? THREADS / 2 : 1 ))
+  if [ -n "${SCATTER_JOBS:-}" ]; then
+    if [[ ! "$SCATTER_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+      echo "ERROR: SCATTER_JOBS must be a positive whole number." >&2
+      return 2
+    fi
+    jobs=$(awk -v requested="$SCATTER_JOBS" -v limit="$jobs" 'BEGIN {printf "%d", (requested < limit ? requested : limit)}')
+  fi
   if bytes=$(container_memory_bytes "$CONTAINER_ENGINE"); then
-    fit=$((bytes / (gb * 1000000000)))
-    if [ "$fit" -lt 1 ]; then fit=1; fi
+    cap_bytes=$((gib * 1073741824))
+    fit=$((bytes / cap_bytes))
+    if [ "$fit" -eq 0 ]; then
+      echo "ERROR: ${CONTAINER_ENGINE} reports ${bytes} bytes. A scatter worker needs ${gib} GiB (${cap_bytes} bytes)." >&2
+      return 2
+    fi
     if [ "$fit" -lt "$jobs" ]; then
-      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} reports $((bytes / 1000000000)) GB and each unit may use ${gb} GiB. SCATTER_JOBS sets the number." >&2
+      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} reports ${bytes} bytes and each unit may use ${gib} GiB." >&2
       jobs=$fit
     fi
   fi
