@@ -5,12 +5,14 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-region=chr20:10000000-10500000
+region=chr20
+floors=scripts/ci/hg002-accuracy-chr20.tsv
 
 score_summary() {
     # hap.py summary.csv groups assessed and unknown query calls in QUERY.TOTAL.
-    awk -F ',' -v region="$2" -v check_floors="$3" '
-        NR == FNR {
+    local floor_file=$2
+    awk -F ',' -v region="$region" -v check_floors="$3" '
+        FILENAME == ARGV[1] {
             if (FNR == 1) next
             split($0, row, "\t")
             for (i = 2; check_floors && i <= 4; i++) {
@@ -55,11 +57,12 @@ score_summary() {
                 truth_tp, query_tp, fn, fp, p, r, score[4]
         }
         END { if (failed || seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1 }
-    ' scripts/ci/hg002-accuracy-chr20.tsv "$1" || die "hap.py SNP or INDEL scores failed the chr20 accuracy check in $region"
+    ' "$floor_file" "$1" || die "hap.py SNP or INDEL scores failed the chr20 accuracy check in $region"
 }
 
 if [[ ${1:-} == scores && $# == 2 ]]; then
-    score_summary "$2" "$region" 1
+    [[ -s "$floors" ]] || die "the full-chr20 comparison floors have not been calibrated"
+    score_summary "$2" "$floors" 1
     exit
 fi
 
@@ -134,7 +137,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e RTG_ME
     --scratch-prefix /out/tmp -r /out/tmp/chr20.fa -f /out/tmp/confident.bed \
     -o /out/chr20 /out/tmp/truth.vcf.gz /out/calls/HG002/vcf/HG002.vcf.gz
 
-score_summary "$evidence/chr20.summary.csv" chr20 0 > "$evidence/scores.tsv"
+score_summary "$evidence/chr20.summary.csv" /dev/null 0 > "$evidence/scores.tsv"
 {
     printf 'configured_image\tresolved_repo_digests\n'
     for image in "$DEEPVARIANT_IMAGE" "$SAMTOOLS_IMAGE" "$BCFTOOLS_IMAGE" "$HG002_HAPPY_IMAGE"; do

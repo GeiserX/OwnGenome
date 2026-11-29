@@ -155,21 +155,22 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
+          test -s scripts/ci/hg002-accuracy-chr20.tsv
           run=$(scripts/ci/check-release.sh accuracy-fetch "$SHA" "$REPO" "$TAG")
           printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
           {
             printf '\n## HG002 accuracy\n\n'
-            printf 'GitHub-hosted CI calls the public HG002 GRCh38 interval chr20:10,000,000–10,500,000 twice from this exact release commit and scores PASS SNVs and indels against GIAB v4.2.1 confident regions.\n\n'
+            printf 'GitHub-hosted CI calls full GRCh38 chromosome 20 from a prealigned public HG002 BAM using the Nextflow DEEPVARIANT process from the tagged commit. It scores PASS SNVs and indels in GIAB v4.2.1 confident regions.\n\n'
             printf '| Variant class | Precision floor | Recall floor | F1 floor |\n|---|---:|---:|---:|\n'
             awk -F '\t' 'NR > 1 { label = ($1 == "SNP" ? "SNV" : "Indel"); printf "| %s | %s | %s | %s |\n", label, $2, $3, $4 }' scripts/ci/hg002-accuracy-chr20.tsv
-            printf '\nBoth repetitions passed all six floors. [Hosted scores and evidence](https://github.com/%s/actions/runs/%s).\n\n' "$REPO" "$run"
+            printf '\n[Passing hosted scores and evidence](https://github.com/%s/actions/runs/%s).\n\n' "$REPO" "$run"
             printf 'The whole-genome SNV, indel, and SV scores are an offline comparison scored on 2026-11-28 from pipeline commit 3ccca49c65f82d4b7f180cc81ef473e1b6541a24 using downsampled PCR-free Illumina FASTQs. The archive has no measured aligned depth. Whole-genome scores and SVs are outside the release gate. [Benchmark methods and scores](https://github.com/%s/blob/%s/docs/accuracy.md).\n' "$REPO" "$SHA"
           } >> "$RUNNER_TEMP/notes.md"
 
       - name: Download the verified HG002 artifact from that run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hg002-chr20-gate-${{ needs.resolve.outputs.sha }}
+          name: hg002-full-chr20-gate-${{ needs.resolve.outputs.sha }}
           run-id: ${{ steps.hg002.outputs.run }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
@@ -184,14 +185,10 @@ jobs:
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
         run: |
-          evidence="$RUNNER_TEMP/hg002-accuracy"
-          test -s "$evidence/spread.tsv"
-          for repeat in 1 2; do
-            result="$evidence/repeat-$repeat"
-            scripts/ci/check-release.sh source "$SHA" "$result/source-revision.txt"
-            (cd "$result" && sha256sum --check SHA256SUMS)
-            scripts/ci/hg002-release-evidence.sh scores "$result/chr20.summary.csv"
-          done
+          result="$RUNNER_TEMP/hg002-accuracy/baseline"
+          scripts/ci/check-release.sh source "$SHA" "$result/source-revision.txt"
+          (cd "$result" && sha256sum --check SHA256SUMS)
+          scripts/ci/hg002-release-evidence.sh scores "$result/chr20.summary.csv"
           scripts/ci/check-release.sh source "$SHA" dist/source-revision.txt
           scripts/ci/check-release.sh dist dist
           mkdir "$RUNNER_TEMP/approved"

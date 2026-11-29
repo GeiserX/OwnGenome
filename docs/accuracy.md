@@ -86,46 +86,42 @@ absent, or any metric falls below its floor.
 
 ## Hosted release benchmark
 
-Dispatch `HG002 Accuracy` on `main` while the commit to check is its
-tip. The hosted job uses the public [HG002 fixture](https://github.com/GeiserX/OwnGenome/releases/tag/fixture-v9),
-derived from GIAB alignments, and the v4.2.1 confident-region BED and
-truth VCF. It verifies their SHA-256 checksums before it calls chr20
-bases 10,000,000 through 10,500,000 with DeepVariant. Hap.py reports
-genotype-aware SNV and indel precision, recall, and F1 for that slice.
-The job calls and scores the same input twice on GitHub-hosted Ubuntu.
-Both repetitions must meet every floor before CI uploads the result.
+GitHub-hosted CI runs the shipped Nextflow DEEPVARIANT process once
+with the WGS model and `--intervals chr20`. It starts from a prealigned
+public HG002 GRCh38 chromosome 20 BAM from the DeepTrio case study.
+The workflow checks the BAM, its index, the reference, the GIAB v4.2.1
+truth VCF, and the confident-region BED against pinned SHA-256
+checksums. It uses the pipeline's pinned DeepVariant, samtools, and
+bcftools images and the pinned hap.py scorer. Hap.py scores PASS SNVs
+and indels in the v4.2.1 confident regions on chr20.
+[DeepTrio public input](https://github.com/google/deepvariant/blob/r1.10/docs/deeptrio-wgs-case-study.md#download-hg002-hg003-and-hg004-bam-files)
 
-| Variant class | Precision floor | Recall floor | F1 floor |
-|---|---:|---:|---:|
-| SNV | 0.993773 | 0.993734 | 0.997496 |
-| Indel | 0.935064 | 0.942857 | 0.958934 |
+A full-chr20 calibration run supplies the baseline counts. The six
+precision, recall, and F1 floors use the error allowances documented
+above. The workflow requires a frozen floor table before it can upload
+passing release evidence. The artifact includes GNU time output for the
+benchmark command, a Nextflow task trace, and sampled runner memory and
+disk use. The whole-genome scores and SVs are outside
+the release gate.
 
-Two scoring replays of the same archived DeepVariant query produced the
-counts below. Every metric had a measured spread of 0 across those two
-replays of the fixed VCF. The floors use the error allowances above.
-Both error counts in each class get a five-call allowance, and F1 uses
-two calls from each allowance. The hosted job measures the spread of
-fresh calls and saves it alongside the per-repeat counts and checksums.
-
-| Class | Truth true positives | Query true positives | False negatives | False positives |
-|---|---:|---:|---:|---:|
-| SNV | 798 | 798 | 0 | 0 |
-| Indel | 137 | 144 | 3 | 5 |
+To prepare a release, dispatch `HG002 Accuracy` from `main` while it points
+to the release commit. If the evidence is missing or expired after main
+advances, dispatch the benchmark again from the protected release tag.
+The tag's peeled commit must be on main. After the accuracy run succeeds,
+dispatch Release from the same tag.
 
 ```bash
-gh workflow run hg002-accuracy.yml --ref main
+gh workflow run hg002-accuracy.yml --ref v1.0.0
+gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
 ```
 
-The release workflow verifies the successful workflow's path and commit
-SHA in GitHub's API and downloads its artifact by run ID. The validator
-rechecks both chr20 scores and confirms that the binaries came from the
-same tagged commit. Pull requests run the same benchmark as a dry run.
-The dated whole-genome SNV, indel, and SV comparison is outside the
-release gate.
+Release verifies the workflow path, exact tagged commit, and successful
+conclusion in GitHub's run metadata and downloads the artifact by run ID.
+The validator checks the archived score and the binary source. Pull
+requests run the benchmark as a dry run.
 
-Use `publish-release.yml` for releases. The legacy `release.yml`
-workflow is disabled, and release tags are protected against updates
-and deletions.
+Use `publish-release.yml` for releases. The legacy `release.yml` workflow
+is disabled, and release tags are protected against updates and deletions.
 
 ## Published comparisons
 

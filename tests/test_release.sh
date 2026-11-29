@@ -271,9 +271,23 @@ INDEL,ALL,1,0,1,0,0
 INDEL,PASS,137,3,215,5,66
 SNP,PASS,798,0,862,0,64
 CSV
-if scores=$(bash "$REPO/scripts/ci/hg002-release-evidence.sh" scores "$T/chr20-summary.csv") \
-    && grep -qxF $'chr20:10000000-10500000\tINDEL\t137\t144\t3\t5\t0.966442953\t0.978571429\t0.972469376' <<< "$scores" \
-    && grep -qxF $'chr20:10000000-10500000\tSNP\t798\t798\t0\t0\t1.000000000\t1.000000000\t1.000000000' <<< "$scores"; then
+# A planted floor table keeps these parser tests independent of the measured
+# release floors. Missing calibration is refused even for a valid summary.
+mkdir -p "$T/score-tree/scripts/ci"
+score_check="$T/score-tree/scripts/ci/hg002-release-evidence.sh"
+cp "$REPO/scripts/ci/hg002-release-evidence.sh" "$score_check"
+if scores=$(bash "$score_check" scores "$T/chr20-summary.csv" 2>&1); then
+  bad "a full-chr20 release score passed before calibration"
+elif grep -qF 'full-chr20 comparison floors have not been calibrated' <<< "$scores"; then
+  ok "a full-chr20 release score requires committed calibration floors"
+else
+  bad "missing calibration failed for an unexpected reason: $scores"
+fi
+printf 'class\tprecision\trecall\tf1\nSNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\n' \
+  > "$T/score-tree/scripts/ci/hg002-accuracy-chr20.tsv"
+if scores=$(bash "$score_check" scores "$T/chr20-summary.csv") \
+    && grep -qxF $'chr20\tINDEL\t137\t144\t3\t5\t0.966442953\t0.978571429\t0.972469376' <<< "$scores" \
+    && grep -qxF $'chr20\tSNP\t798\t798\t0\t0\t1.000000000\t1.000000000\t1.000000000' <<< "$scores"; then
   ok "hap.py summary counts distinguish matches from unknown query calls"
 else
   bad "hap.py summary counts: $scores"
@@ -284,7 +298,7 @@ Type,Filter,TRUTH.TP,TRUTH.FN,QUERY.TOTAL,QUERY.FP,QUERY.UNK
 SNP,PASS,798,20,862,0,64
 INDEL,PASS,137,3,215,5,66
 CSV
-if scores=$(bash "$REPO/scripts/ci/hg002-release-evidence.sh" scores "$T/chr20-low.csv" 2>&1); then
+if scores=$(bash "$score_check" scores "$T/chr20-low.csv" 2>&1); then
   bad "below-floor SNP scores passed with positive true positives: $scores"
 elif grep -qF 'SNP recall 0.975550122 is below the chr20 floor 0.993734' <<< "$scores"; then
   ok "one variant class below its chr20 floor blocks the result despite positive true positives"

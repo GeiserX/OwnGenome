@@ -1,6 +1,7 @@
 name: HG002 Accuracy
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [main]
     paths:
@@ -27,7 +28,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify that dispatch is eligible to produce release evidence
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          scripts/ci/check-release.sh accuracy-source "$GITHUB_REF" "$GITHUB_SHA" "$GITHUB_REF_PROTECTED"
+          if [ ! -s scripts/ci/hg002-accuracy-chr20.tsv ]; then
+            echo "ERROR: full-chr20 floors must be calibrated before a release accuracy run" >&2
+            exit 1
+          fi
 
       - name: Resolve the pipeline's Nextflow version
         id: nf
@@ -46,6 +58,7 @@ jobs:
           version: ${{ steps.nf.outputs.version }}
 
       - name: Call and score full public HG002 chr20
+        id: call
         shell: bash
         timeout-minutes: 319
         run: |
@@ -95,8 +108,14 @@ jobs:
           /usr/bin/time -v -o "$report/time.txt" \
             scripts/ci/hg002-release-evidence.sh measure "$RUNNER_TEMP/hg002-work" "$report/baseline"
           cat "$report/baseline/scores.tsv" >> "$GITHUB_STEP_SUMMARY"
+          if [ -s scripts/ci/hg002-accuracy-chr20.tsv ]; then
+            git diff --exit-code HEAD
+            scripts/ci/hg002-release-evidence.sh scores "$report/baseline/chr20.summary.csv"
+            echo 'passed=true' >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Run a Nextflow-only coverage regression
+      - name: Run a Nextflow-only coverage regression during calibration
+        if: github.event_name == 'pull_request' && steps.call.outputs.passed != 'true'
         shell: bash
         run: |
           module=modules/local/deepvariant/main.nf
@@ -106,8 +125,8 @@ jobs:
           git diff -- "$module"
           scripts/ci/hg002-release-evidence.sh measure "$RUNNER_TEMP/hg002-work" "$RUNNER_TEMP/hg002-accuracy/control"
 
-      - name: Archive calibration scores, control and resource measurements
-        if: always()
+      - name: Archive calibration and failure diagnostics
+        if: always() && steps.call.outputs.passed != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hg002-full-chr20-calibration-${{ github.sha }}
@@ -124,5 +143,25 @@ jobs:
             ${{ runner.temp }}/hg002-accuracy/*/nextflow-trace.tsv
             ${{ runner.temp }}/hg002-accuracy/*/SHA256SUMS
             ${{ runner.temp }}/hg002-accuracy/*/source-revision.txt
+          if-no-files-found: ignore
+          overwrite: true
+
+      - name: Upload the passing full-chr20 evidence
+        if: steps.call.outputs.passed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hg002-full-chr20-gate-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/hg002-accuracy/resources.tsv
+            ${{ runner.temp }}/hg002-accuracy/time.txt
+            ${{ runner.temp }}/hg002-accuracy/baseline/chr20.summary.csv
+            ${{ runner.temp }}/hg002-accuracy/baseline/scores.tsv
+            ${{ runner.temp }}/hg002-accuracy/baseline/calls/HG002/vcf/HG002.vcf.gz
+            ${{ runner.temp }}/hg002-accuracy/baseline/calls/HG002/vcf/HG002.vcf.gz.tbi
+            ${{ runner.temp }}/hg002-accuracy/baseline/input-checksums.sha256
+            ${{ runner.temp }}/hg002-accuracy/baseline/images.tsv
+            ${{ runner.temp }}/hg002-accuracy/baseline/nextflow-trace.tsv
+            ${{ runner.temp }}/hg002-accuracy/baseline/SHA256SUMS
+            ${{ runner.temp }}/hg002-accuracy/baseline/source-revision.txt
           if-no-files-found: error
           overwrite: true
