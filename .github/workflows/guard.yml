@@ -526,75 +526,16 @@ jobs:
       - name: cargo test (workspace except the two crates with Chrome tests)
         run: cargo test --workspace --locked --no-fail-fast --exclude og-browser --exclude og-live
 
-      # Cargo lists og-live's test-enabled targets and doctests. Integration
-      # tests that call chrome_or_skip run in chrome. The remaining integration
-      # tests, unit tests, and doctests run in rust.
+      - name: Control (og-live targets follow Cargo's resolved features)
+        run: ../scripts/ci/og-live-test-targets.sh --self-test
+
+      # Chrome runs integration tests that call chrome_or_skip. Rust runs
+      # the other integration tests, unit tests, and doctests.
       - &og_live_targets
         name: Sort og-live's test targets into Chrome and the rest
         if: ${{ !cancelled() }}
         shell: bash
-        run: |
-          # Follow feature aliases starting from Cargo's default feature set.
-          target_rows=$(cat <<'JQ'
-            def with_children($features): . + [.[] | $features[.][]?] | unique;
-            .packages[] | select(.name == "og-live") | .features as $features
-            | (if $features | has("default") then ["default"] else [] end
-                | until(. == with_children($features); with_children($features))) as $enabled
-            | .targets[]
-            | select(.test or .doctest)
-            | select(((."required-features" // []) - $enabled) | length == 0)
-            | [.name, .kind[0], .test, .doctest, .src_path] | @tsv
-          JQ
-          )
-          control=$(jq -er "$target_rows" <<'JSON' | cut -f1
-          {"packages":[{"name":"og-live","features":{"default":["enabled"],"enabled":["also-enabled"],"also-enabled":[],"disabled":[]},"targets":[
-            {"name":"ungated","kind":["test"],"test":true,"doctest":false,"src_path":"ungated.rs"},
-            {"name":"default-enabled","kind":["test"],"test":true,"doctest":false,"src_path":"enabled.rs","required-features":["enabled","also-enabled"]},
-            {"name":"partly-enabled","kind":["test"],"test":true,"doctest":false,"src_path":"disabled.rs","required-features":["enabled","disabled"]}
-          ]}]}
-          JSON
-          )
-          if [ "$control" != $'ungated\ndefault-enabled' ]; then
-            echo "ERROR: unexpected og-live targets for the metadata fixture: $control"
-            exit 1
-          fi
-          rows=$(cargo metadata --locked --no-deps --format-version 1 | jq -er "$target_rows")
-          chrome=() rust_args=()
-          rust_doctests=false
-          while IFS=$'\t' read -r name kind test_enabled doctest src; do
-            if [ "$doctest" = true ]; then rust_doctests=true; fi
-            if [ "$test_enabled" != true ]; then continue; fi
-            case "$kind" in
-              test)
-                [ -f "$src" ] || { echo "ERROR: no source ${src} for the og-live target ${name}"; exit 1; }
-                if grep -qF chrome_or_skip "$src"; then
-                  chrome+=("$name")
-                else
-                  rust_args+=(--test "$name")
-                fi
-                ;;
-              bin|example|bench)
-                rust_args+=("--$kind" "$name")
-                ;;
-              lib|rlib|dylib|cdylib|staticlib|proc-macro)
-                rust_args+=(--lib)
-                ;;
-              *)
-                echo "ERROR: cannot assign og-live target ${name} of kind ${kind}"
-                exit 1
-                ;;
-            esac
-          done <<< "$rows"
-          if [ "${#chrome[@]}" -eq 0 ]; then
-            echo "ERROR: no og-live integration tests call chrome_or_skip"
-            exit 1
-          fi
-          echo "Chrome job: ${chrome[*]}"
-          echo "Rust job: ${rust_args[*]} (doctests: ${rust_doctests})"
-          printf '%s\n' \
-            "OG_LIVE_CHROME_TARGETS=${chrome[*]}" \
-            "OG_LIVE_RUST_ARGS=${rust_args[*]}" \
-            "OG_LIVE_DOCTESTS=${rust_doctests}" >> "$GITHUB_ENV"
+        run: ../scripts/ci/og-live-test-targets.sh >> "$GITHUB_ENV"
 
       - name: cargo test (og-live without Chrome)
         if: ${{ !cancelled() && env.OG_LIVE_RUST_ARGS != '' }}

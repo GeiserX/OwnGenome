@@ -410,31 +410,68 @@ struct Quotes {
     double: bool,
 }
 
-/// A shell line without its comment. `q` carries the quotes a line leaves
-/// open, so a `#` inside a quoted string that spans lines is text, and the
-/// command after the quote closes is still read.
-fn strip_line_comment_in<'a>(line: &'a str, q: &mut Quotes) -> &'a str {
+/// A command substitution has its own quotes and may open a heredoc while
+/// its caller's double quote is still open.
+#[derive(Clone, Default)]
+struct ShellQuotes {
+    current: Quotes,
+    substitutions: Vec<(Quotes, usize)>,
+}
+
+impl ShellQuotes {
+    fn unquoted(&self) -> bool {
+        !self.current.single && !self.current.double
+    }
+
+    /// Advance over one shell byte or an escape or substitution opener.
+    fn advance(&mut self, b: &[u8], i: usize) -> usize {
+        match b[i] {
+            b'\\' if !self.current.single => return i + 2,
+            b'$' if !self.current.single
+                && b.get(i + 1) == Some(&b'(')
+                && b.get(i + 2) != Some(&b'(') =>
+            {
+                self.substitutions
+                    .push((std::mem::take(&mut self.current), 1));
+                return i + 2;
+            }
+            b'\'' if !self.current.double => self.current.single = !self.current.single,
+            b'"' if !self.current.single => self.current.double = !self.current.double,
+            b'(' | b')' if self.unquoted() => {
+                if let Some((outer, depth)) = self.substitutions.last_mut() {
+                    if b[i] == b'(' {
+                        *depth += 1;
+                    } else {
+                        *depth -= 1;
+                        if *depth == 0 {
+                            self.current = *outer;
+                            self.substitutions.pop();
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        i + 1
+    }
+}
+
+/// Strip a shell comment and carry quotes and substitutions to the next
+/// line. Heredoc body text is read with a separate state.
+fn strip_line_comment_in<'a>(line: &'a str, state: &mut ShellQuotes) -> &'a str {
     let b = line.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        match b[i] {
-            b'\\' if !q.single => {
-                i += 2;
-                continue;
-            }
-            b'\'' if !q.double => q.single = !q.single,
-            b'"' if !q.single => q.double = !q.double,
-            b'#' if !q.single && !q.double && comment_start(b, i) => return &line[..i],
-            _ => {}
+        if b[i] == b'#' && state.unquoted() && comment_start(b, i) {
+            return &line[..i];
         }
-        i += 1;
+        i = state.advance(b, i);
     }
     line
 }
 
-/// A shell line without its comment, outside quotes opened on this line.
 fn strip_line_comment(line: &str) -> &str {
-    strip_line_comment_in(line, &mut Quotes::default())
+    strip_line_comment_in(line, &mut ShellQuotes::default())
 }
 
 /// What a Nextflow or JavaScript file leaves open at the end of a line.
@@ -598,26 +635,17 @@ fn setup_python(code: &str) -> bool {
 /// operator (`printf 'x <<PY'` prints text), and `<<<` is a here-string. A
 /// Groovy `"""` or `'''` opens a string whose body is shell, so it does not
 /// count as a quote.
-fn heredoc_delims(code: &str, mut quotes: Quotes) -> Vec<(String, bool)> {
+fn heredoc_delims(code: &str, mut state: ShellQuotes) -> Vec<(String, bool)> {
     let b = code.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
-        if !quotes.single
-            && !quotes.double
-            && (b[i..].starts_with(b"\"\"\"") || b[i..].starts_with(b"'''"))
-        {
+        if state.unquoted() && (b[i..].starts_with(b"\"\"\"") || b[i..].starts_with(b"'''")) {
             i += 3;
             continue;
         }
         match b[i] {
-            b'\\' if !quotes.single => {
-                i += 2;
-                continue;
-            }
-            b'\'' if !quotes.double => quotes.single = !quotes.single,
-            b'"' if !quotes.single => quotes.double = !quotes.double,
-            b'<' if !quotes.single && !quotes.double && b.get(i + 1) == Some(&b'<') => {
+            b'<' if state.unquoted() && b.get(i + 1) == Some(&b'<') => {
                 if b.get(i + 2) == Some(&b'<') {
                     i += 3;
                     continue;
@@ -658,17 +686,16 @@ fn heredoc_delims(code: &str, mut quotes: Quotes) -> Vec<(String, bool)> {
                 }
                 continue;
             }
-            _ => {}
+            _ => i = state.advance(b, i),
         }
-        i += 1;
     }
     out
 }
 
 /// Does this code line open a heredoc whose delimiter says Python
 /// (`<<'PY'`, `<<-EOF_PYTHON`, `<<EOPY`)?
-fn python_heredoc(code: &str, quotes: Quotes) -> bool {
-    heredoc_delims(code, quotes).iter().any(|(d, _)| {
+fn python_heredoc(code: &str, state: &ShellQuotes) -> bool {
+    heredoc_delims(code, state.clone()).iter().any(|(d, _)| {
         let word: String = d
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -756,7 +783,10 @@ fn shell_spans(code: &str, mut quotes: Quotes) -> Vec<ShellSpan> {
             } else if code[span.code.start..byte(i)]
                 .split_whitespace()
                 .next_back()
-                == Some("-c")
+                .and_then(|word| word.strip_prefix('-'))
+                .is_some_and(|options| {
+                    options.contains('c') && options.bytes().all(|opt| opt.is_ascii_alphabetic())
+                })
             {
                 quote_at = Some(byte(i + 1));
             }
@@ -782,6 +812,9 @@ fn shell_spans(code: &str, mut quotes: Quotes) -> Vec<ShellSpan> {
             let inside_end = end - usize::from(chars.get(end - 1) == Some(&')'));
             span.inner.push(byte(i + 1)..byte(inside_end));
             i = end;
+            continue;
+        } else if !quoted && ch == '>' && next == Some('|') {
+            i += 2;
             continue;
         } else if !quoted
             && (matches!(ch, ';' | '|')
@@ -814,7 +847,10 @@ fn word_command(code: &str, span: &ShellSpan, at: usize, words: &[usize]) -> Str
     if let Some(inner) = span.inner.iter().find(|r| r.contains(&at)) {
         let piece = &code[inner.clone()];
         let nested = shell_spans(piece, Quotes::default());
-        if (nested.len() > 1 || words.iter().any(|p| !inner.contains(p)))
+        let outer = &code[span.code.clone()];
+        if (nested.len() > 1
+            || words.iter().any(|p| !inner.contains(p))
+            || runs_python_image_default(&shell_tokens(outer).0))
             && let Some(command) = nested.iter().find(|s| s.code.contains(&(at - inner.start)))
         {
             let offsets: Vec<_> = words
@@ -826,17 +862,30 @@ fn word_command(code: &str, span: &ShellSpan, at: usize, words: &[usize]) -> Str
             return word_command(piece, command, at - inner.start, &offsets);
         }
     }
+    command_source(code, span, |range| {
+        !range.contains(&at) && nested_python_use(&code[range.clone()])
+    })
+}
+
+/// Remove independent nested commands before testing marks in the parent.
+fn command_source(
+    code: &str,
+    span: &ShellSpan,
+    omit: impl Fn(&std::ops::Range<usize>) -> bool,
+) -> String {
     let mut scoped = String::new();
     let mut start = span.code.start;
-    for other in &span.inner {
-        if !other.contains(&at) && words.iter().any(|p| other.contains(p)) {
-            scoped.push_str(&code[start..other.start]);
-            scoped.push(' ');
-            start = other.end;
-        }
+    for other in span.inner.iter().filter(|range| omit(range)) {
+        scoped.push_str(&code[start..other.start]);
+        scoped.push(' ');
+        start = other.end;
     }
     scoped.push_str(&code[start..span.code.end]);
     scoped
+}
+
+fn nested_python_use(code: &str) -> bool {
+    python_word_offsets(code).next().is_some() || !python_image_commands(code).is_empty()
 }
 
 /// The words and operators of a shell command, and the text inside its
@@ -1109,21 +1158,14 @@ fn other_image_var(word: &str) -> bool {
 fn python_image_commands(code: &str) -> Vec<String> {
     let mut uses = Vec::new();
     for span in shell_spans(code, Quotes::default()) {
-        let command = &code[span.code];
+        let command = &code[span.code.clone()];
         let (tokens, inner) = shell_tokens(command);
         if runs_python_image_default(&tokens) {
-            uses.push(command.to_owned());
-        } else {
-            let mut nested: Vec<_> = inner
-                .iter()
-                .flat_map(|s| python_image_commands(s))
-                .collect();
-            if nested.len() == 1 && python_word_offsets(command).next().is_none() {
-                uses.push(command.to_owned());
-            } else {
-                uses.append(&mut nested);
-            }
+            uses.push(command_source(code, &span, |range| {
+                nested_python_use(&code[range.clone()])
+            }));
         }
+        uses.extend(inner.iter().flat_map(|child| python_image_commands(child)));
     }
     uses
 }
@@ -1258,18 +1300,18 @@ impl Continued {
 /// A use and the command text that supplies its allow-list marks.
 fn script_uses(
     code: &str,
-    quotes: Quotes,
+    state: &ShellQuotes,
     workflow: bool,
     joins_next_line: bool,
     continued: &mut Continued,
 ) -> Vec<(&'static str, String)> {
     let mut uses = Vec::new();
-    let mut spans = shell_spans(code, quotes);
+    let mut spans = shell_spans(code, state.current);
     if spans.is_empty() {
         spans.push(ShellSpan::default());
     }
     let last = spans.len() - 1;
-    let kind = if python_heredoc(code, quotes) {
+    let kind = if python_heredoc(code, state) {
         "heredoc"
     } else {
         "call"
@@ -1279,8 +1321,9 @@ fn script_uses(
         let words: Vec<_> = python_word_offsets(command)
             .map(|at| at + span.code.start)
             .collect();
-        let quoted = if i == 0 { quotes } else { Quotes::default() };
-        let heredoc = kind == "heredoc" && python_heredoc(command, quoted);
+        let default = ShellQuotes::default();
+        let command_state = if i == 0 { state } else { &default };
+        let heredoc = kind == "heredoc" && python_heredoc(command, command_state);
         let images = if joins_next_line && i == last {
             continued.python_image_runs(&format!("{command} \\"))
         } else {
@@ -1377,7 +1420,7 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
             let mut open = Open::default();
             // A shell quote can span lines; the other kinds start each line
             // outside quotes.
-            let mut quotes = Quotes::default();
+            let mut quotes = ShellQuotes::default();
             // Heredoc bodies still to read, in order. A body is data: its quotes
             // stay on their own line and never open a quote in the shell
             // around it (`It's ready.` inside `cat <<EOF`).
@@ -1406,16 +1449,11 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
                     field = field.trim_start().trim_start_matches(['@', '-', '+']);
                 }
                 // A `#!` line inside a Nextflow block comment is prose.
-                if n > 1
-                    && !open.block
-                    && !quotes.single
-                    && !quotes.double
-                    && shebang_is_python(field)
-                {
+                if n > 1 && !open.block && quotes.unquoted() && shebang_is_python(field) {
                     out.push(finding(rel, n, "shebang", line, field));
                     continue;
                 }
-                let starting_quotes = quotes;
+                let starting_quotes = quotes.clone();
                 let stripped;
                 let code = if slashes {
                     stripped = strip_nf_comments(field, &mut open, l == Lang::Nextflow);
@@ -1440,12 +1478,12 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
                                 continue;
                             }
                         }
-                        None => bodies.extend(heredoc_delims(code, starting_quotes)),
+                        None => bodies.extend(heredoc_delims(code, starting_quotes.clone())),
                     }
                 }
                 for (kind, command) in script_uses(
                     code,
-                    starting_quotes,
+                    &starting_quotes,
                     l == Lang::Workflow,
                     in_block(|b| &b.folded, i),
                     &mut command,
@@ -1668,6 +1706,53 @@ fn rust_use_span(
     first..last
 }
 
+/// One Rust constructor and its chained method calls, including arguments
+/// that continue onto the next line.
+fn rust_command_end(b: &[u8], parts: &[Part], mut open: usize) -> usize {
+    let skip = |mut at: usize| {
+        while at < b.len() && (b[at].is_ascii_whitespace() || parts[at] == Part::Comment) {
+            at += 1;
+        }
+        at
+    };
+    loop {
+        let mut depth = 1;
+        let mut end = open + 1;
+        while end < b.len() && depth != 0 {
+            if parts[end] == Part::Code {
+                match b[end] {
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+            }
+            end += 1;
+        }
+        let dot = skip(end);
+        if b.get(dot) != Some(&b'.') {
+            return end;
+        }
+        let name = skip(dot + 1);
+        let name_end = b[name..]
+            .iter()
+            .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
+            .count()
+            + name;
+        open = skip(name_end);
+        if name == name_end || b.get(open) != Some(&b'(') {
+            return end;
+        }
+    }
+}
+
+fn rust_code(src: &[u8], parts: &[Part], range: std::ops::Range<usize>) -> String {
+    let kept: Vec<_> = range
+        .filter(|&i| parts[i] != Part::Comment)
+        .map(|i| src[i])
+        .collect();
+    String::from_utf8_lossy(&kept).into_owned()
+}
+
 fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
     let part = rust_parts(src);
     let line_of = |pos: usize| src[..pos].bytes().filter(|&c| c == b'\n').count() + 1;
@@ -1720,7 +1805,8 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
         let base = prog.rsplit('/').next().unwrap_or(&prog);
         if is_python_program(base) {
             programs.insert(body);
-            uses.push((s, end, None));
+            let call_end = rust_command_end(b, &part, from - 1);
+            uses.push((s, call_end, Some(rust_code(b, &part, s..call_end))));
         }
     }
     // The oracle variable, in code or in a string (env::var("…")).
@@ -1767,7 +1853,9 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
                 continue;
             }
             let code = strip_line_comment(&piece);
-            for (_, marked) in script_uses(code, Quotes::default(), false, false, &mut command) {
+            for (_, marked) in
+                script_uses(code, &ShellQuotes::default(), false, false, &mut command)
+            {
                 let marked = (!(single_line && marked == code)).then_some(marked);
                 uses.push((at, i, marked));
             }
@@ -1782,14 +1870,10 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
             // Bare string arguments can describe the same operation. An
             // embedded command or constructor needs its own argument span.
             let source = &src[*at..*end];
-            if shared && (source.starts_with(needle) || source.contains(char::is_whitespace)) {
+            if shared && source.contains(char::is_whitespace) {
                 span = rust_use_span(src, &part, *at, *end, true);
             }
-            let kept: Vec<_> = span
-                .filter(|&i| part[i] != Part::Comment)
-                .map(|i| b[i])
-                .collect();
-            String::from_utf8_lossy(&kept).into_owned()
+            rust_code(b, &part, span)
         });
         out.push(finding(rel, line_of(*at), "rust", line_text(*at), &code));
     }
@@ -2667,6 +2751,71 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             f[0].contains("x.rs:1 holds none of the row's marks"),
             "{f:?}"
         );
+    }
+
+    #[test]
+    fn a_heredoc_inside_a_substitution_keeps_the_outer_quotes() {
+        let sh = "printf '%s\\n' \"$(\ncat <<'EOF'\n\"\nEOF\n)\" \" # $(@p3 -V)\"\n";
+        assert_eq!(k("s.sh", sh), [(5, "call")]);
+    }
+
+    #[test]
+    fn a_clobber_redirect_keeps_the_image_operand_in_its_command() {
+        let sh = "docker run -i >|result @p:3 <<'EOF'\npass\nEOF\n";
+        assert_eq!(k("s.sh", sh), [(1, "call")]);
+    }
+
+    #[test]
+    fn clustered_command_options_keep_each_mark_with_its_command() {
+        let f = gate(
+            "clustered",
+            &[("s.sh", "bash -lc '@p3 /tool/pre; @p3 -V'\n")],
+            "s.sh\t2\tTOOL_IMAGE: x\t/tool/pre\n",
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("s.sh:1 holds none of the row's marks"),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn a_default_image_run_cannot_borrow_a_process_substitutions_mark() {
+        let f = gate(
+            "redirect-mark",
+            &[("s.sh", "docker run -i @p:3 < <(@p3 /tool/pre)\n")],
+            "s.sh\t2\tTOOL_IMAGE: x\t/tool/pre\n",
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("s.sh:1 holds none of the row's marks"),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn rust_command_chains_keep_marks_on_their_own_calls() {
+        let row = "x.rs\t2\tTOOL_IMAGE: x\t/tool/pre\n";
+        let cases = [
+            (
+                "same-line",
+                r#"Command::new("@p3").arg("/tool/pre").status().is_ok() && Command::new("@p3").status().is_ok()"#,
+                1,
+            ),
+            (
+                "nearby-line",
+                "Command::new(\n\"@p3\").arg(\"/tool/pre\").status().is_ok() && Command::new(\n\"@p3\").status().is_ok()",
+                2,
+            ),
+        ];
+        let failures = cases.map(|(name, text, _)| gate(name, &[("x.rs", text)], row));
+        for ((name, _, line), f) in cases.into_iter().zip(&failures) {
+            assert!(
+                f.len() == 1
+                    && f[0].contains(&format!("x.rs:{line} holds none of the row's marks")),
+                "{name}: {failures:?}"
+            );
+        }
     }
 
     #[test]
