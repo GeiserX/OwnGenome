@@ -1,27 +1,15 @@
 #!/usr/bin/env bash
-# The tasks that run as root under the docker profile (CPSR, CNVPYTOR and
-# MITO_VARIANTS) leave no file to root in their work directories, also when
-# an attempt is killed, and whatever docker.fixOwnership says. Nextflow's
-# docker.fixOwnership gives the files back only after a task that succeeds,
-# and with GNU chown's --from: in an image with BusyBox's chown, such as
-# CNVpytor's, it fails, and the files stayed root's. Each of the three
-# scripts gives its work directory back itself on any exit, to the owner of
-# that directory, so a run with docker.fixOwnership = false (no NXF_OWNER)
-# leaves none to root either.
+# CNVPYTOR and MITO_VARIANTS return control of their work directories to the
+# caller. CPSR runs as the caller and lets its sorter create a temporary
+# sibling of the output directory inside the task mount. Check with
+# docker.fixOwnership enabled and disabled.
 #
-# The modules run their real scripts under the checkout's docker profile, as
-# this runner's uid, in CNVpytor's image (BusyBox chown; CI has no room for the
-# PCGR or GATK images, so CPSR and MITO_VARIANTS run in it too), twice: with
-# docker.fixOwnership as nextflow.config sets it (true), then false.
-# Stand-ins stand for the tools: cpsr is killed on its first attempt, as for
-# memory, then passes; cnvpytor (mounted over the image's own) writes the
-# files the module expects; gatk writes each file its -O names (MITO_VARIANTS'
-# rotated pass then stops at og, which the image lacks, and the linear calls
-# go on). A fourth task, ROOT_CONTROL, runs as root in the same image with no
-# give-back of its own: its files must stay root's, or the check below could
-# not fail here. One staged input of CPSR and one of CNVPYTOR belong to root:
-# the give-back changes the staged links only (chown -h), so those files stay
-# root's.
+# The modules run their real scripts in CNVpytor's image, whose BusyBox chown
+# refuses Nextflow's GNU --from option. Stand-ins write the files expected
+# from CNVpytor and GATK. The CPSR stand-in creates a sibling directory like
+# bcftools sort, writes a partial output and kills the first attempt, then
+# finishes on the retry. ROOT_CONTROL leaves root-owned files. Two staged
+# inputs belong to root and must keep their original owner.
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
@@ -41,6 +29,10 @@ cat > "${NP}/bin/cpsr" <<'STANDIN'
 #!/bin/bash
 id="" dir=""
 while [ $# -gt 0 ]; do case "$1" in --sample_id) id=$2; shift ;; --output_dir) dir=$2; shift ;; esac; shift; done
+set -e
+sort_dir=$(mktemp -d "$dir.sort.XXXXXX")
+rmdir "$sort_dir"
+id -u > cpsr.uid
 echo partial > "$dir/$id.cpsr.partial.tsv"
 [ -e /marks/cpsr-once ] || { touch /marks/cpsr-once; kill -9 $$; }
 touch "$dir/$id.cpsr.grch38.html" "$dir/$id.cpsr.grch38.classification.tsv.gz"
@@ -155,7 +147,10 @@ NFCONF
   CPSR1=$(workdir "$n" 'CPSR (once)' 1) CPSR2=$(workdir "$n" 'CPSR (once)' 2)
   CNV=$(workdir "$n" 'CNVPYTOR (s1)' 1) MITO=$(workdir "$n" 'MITO_VARIANTS (m1)' 1) CTL=$(workdir "$n" 'ROOT_CONTROL' 1)
   check "${n}: CPSR's killed attempt and its retry are in the trace" test -d "$CPSR1" -a -d "$CPSR2"
-  check "${n}: the killed attempt wrote a file as root before it died" test -e "${CPSR1}/once.cpsr.partial.tsv"
+  check_eq "${n}: CPSR's killed attempt ran as the caller" "$(cat "${CPSR1}/cpsr.uid" 2>/dev/null)" "$ME"
+  check_eq "${n}: CPSR's killed attempt wrote a partial output" \
+    "$(find "$CPSR1" -name once.cpsr.partial.tsv -type f 2>/dev/null | wc -l | tr -d ' ')" 1
+  check "${n}: CPSR's retry wrote its report" test -f "${CPSR2}/once.cpsr.grch38.html"
   check_eq "${n}: files left to another user by CPSR's killed attempt" "$(foreign "$CPSR1" | paste -sd' ' -)" ""
   check_eq "${n}: files left to another user by CPSR's retry" "$(foreign "$CPSR2" | paste -sd' ' -)" ""
   check "${n}: CNVPYTOR wrote its calls" test -s "${CNV}/s1_cnvs.txt"
