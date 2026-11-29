@@ -105,5 +105,11 @@ for s in 10 11 16 22; do [ "$(row "$s")" = ok ] || fail "WGS: step ${s} reads '$
 [ "$TL" = roh,mosdepth,telomere_hunter,manta,delly,survivor_merge ] || fail "WGS: --tools is '${TL}'"
 [ -z "$(not_run_steps)" ] || fail "WGS: steps read '${NOT_RUN}': $(not_run_steps)"
 output_lacks wgs 'not run: exome'
+# An interval filename can contain text that looks like an option.
+intervals="${CASE_WORK}/capture:--model_type=WES.bed"
+cp "$BED" "$intervals"
+run_expect 0 wgs-interval env TOOLS=mosdepth "${SCRIPTS}/run-all.sh" sample1 male --intervals "$intervals"
+require_model 'default WGS with option-shaped interval filename' ''
+grep -qF -- "--intervals $(printf '%q' "$intervals")" <<< "$(last_nf)" || fail "nextflow was not given the interval filename"
 echo "PASS: run-all.sh records an exome's dropped steps as skipped (not run: exome), never ok"
 [ "$model_fail" -eq 0 ]

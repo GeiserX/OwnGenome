@@ -18,7 +18,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
     sep = " "
   }
   function reserved(name) {
-    return mode == "filter" && (name == "user" || name == "network" || name == "net")
+    return name == "network" || name == "net"
   }
   function emit(raw, word, dynamic,    name, equal, offset, letter) {
     if (mode == "user" && prefix < 2) {
@@ -62,26 +62,16 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
       if (arity[name]) {
         if (offset == length(word)) pending = name
         else if (mode == "user" && name == "user") user = substr(word, offset + 1 + equal)
-        if (reserved(name)) {
-          if (offset > 2) output(substr(raw, 1, position[offset] - start) quoting[offset])
-          return
-        }
         break
       }
       if (equal) break
     }
     if (mode == "filter") output(raw)
   }
-  function append(c, quote,    offset) {
-    offset = length(word) + 1
-    position[offset] = i
-    quoting[offset] = quote
-    word = word c
-  }
-  function literal(c, quote) {
+  function literal(c) {
     # The guard compares the user with Bash variable references. A dollar
     # protected by single quotes or a backslash must not match a reference.
-    append(c == "$" ? "\\" c : c, quote)
+    word = word (c == "$" ? "\\" c : c)
   }
   BEGIN {
     values = "add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop "
@@ -113,7 +103,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
         if (i == n) fail("trailing escape")
         if (delimiter != dq || following == dq || following == "\\" ||
             following == "$" || following == bt || following == "\n") {
-          if (!opaque && following != "\n") literal(following, delimiter)
+          if (!opaque && following != "\n") literal(following)
           i++
           continue
         }
@@ -129,7 +119,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
       # quote or substitution syntax. The escape and closing quote are
       # handled above, and the original spelling is kept for Bash.
       if (delimiter == sq || delimiter == "ansi") {
-        if (!opaque) literal(c, delimiter)
+        if (!opaque) literal(c)
         continue
       }
       if ((c == "$" && (following == "(" || following == "{" ||
@@ -160,7 +150,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
       } else {
         if (c == "$" && !dynamic && following ~ /[[:alnum:]_@*#?$!-]/)
           dynamic = length(word) + 1
-        append(c, delimiter)
+        word = word c
       }
     }
     if (depth && !done) fail("unclosed quote or substitution")

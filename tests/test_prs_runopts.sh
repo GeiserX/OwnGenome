@@ -3,9 +3,9 @@
 #
 # PRS (modules/local/prs/main.nf) runs pgsc_calc, a Nextflow pipeline of its
 # own, with a config it writes, images.config. Its docker.runOptions line
-# must start with -u UID:GID and --network none (and the sex folder's mount),
-# then carry the outer run's docker.runOptions and the PRS process's
-# containerOptions, less their user and network flags.
+# starts with --network none and the sex folder's mount. It carries options
+# from the outer run and PRS process with inherited network flags removed,
+# then appends --user UID:GID for the caller.
 #
 #   bash tests/test_prs_runopts.sh [MODULE]
 #       No Docker, no Nextflow (guard.yml runs it on every pull request).
@@ -20,8 +20,7 @@
 # It also checks the docker profile itself (nextflow.config), whose
 # docker.runOptions every task gets: expanded by bash, as a task's
 # .command.run expands it, its user is the caller's $(id -u):$(id -g), as
-# with the bash steps' run_in; and the block hands it on with no word of
-# that user left. The old --user root:root must fail the first check.
+# with the bash steps' run_in. The old --user root:root fails the first check.
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -66,44 +65,45 @@ line() {
   local d
   d=$(mktemp -d "${WORK}/case.XXXXXX")
   printf 'process {\n}\n' > "${d}/images.config"
-  (cd "$d" && PATH="${REPO}/bin:$PATH" OUTER_DOCKER=$1 MOUNT=$2 bash -euo pipefail "${WORK}/block.sh" > /dev/null) || { echo "the block failed"; return; }
+  (cd "$d" && DOCKER_OPTIONS_FILTER="${REPO}/bin/docker_run_options" OUTER_DOCKER=$1 MOUNT=$2 bash -euo pipefail "${WORK}/block.sh" > /dev/null) || { echo "the block failed"; return; }
   grep '^docker\.runOptions' "${d}/images.config" || echo "no docker.runOptions line"
 }
 
-FIXED="-u $(id -u):$(id -g) --network none"
+FIXED="--network none"
+CALLER="--user $(id -u):$(id -g)"
 # expect DESCRIPTION OUTER MOUNT WANT
 expect() {
   local got
   got=$(line "$2" "$3")
-  if [ "$got" = "docker.runOptions = '$4'" ]; then
+  if [ "$got" = "docker.runOptions = '$4 $CALLER'" ]; then
     echo "ok:   $1"
   else
     echo "FAIL: $1"
     echo "      outer: $2"
     echo "      got:   ${got}"
-    echo "      want:  docker.runOptions = '$4'"
+    echo "      want:  docker.runOptions = '$4 $CALLER'"
     FAILS=$((FAILS + 1))
   fi
 }
 
-expect "no outer flags: the line of before" "" "" "$FIXED"
-expect "a config's --user root:root and --network none are dropped" \
-  "--user root:root --network none" "" "$FIXED"
-expect "a low-priority runOptions reaches pgsc_calc after -u and --network none" \
-  "--user root:root --cpu-shares 256" "" "${FIXED} --cpu-shares 256"
-expect "every user and network form is dropped, the rest kept in order" \
+expect "no outer flags: network none and the caller" "" "" "$FIXED"
+expect "an inherited user flag is kept and a duplicate network is removed" \
+  "--user root:root --network none" "" "$FIXED --user root:root"
+expect "low CPU shares reach pgsc_calc" \
+  "--user root:root --cpu-shares 256" "" "${FIXED} --user root:root --cpu-shares 256"
+expect "only network flags are dropped" \
   "-u 0:0 --cpu-shares 256 --user=1:1 --net host -u0 --network=bridge --memory-swappiness 0 --network none --label a=b" "" \
-  "${FIXED} --cpu-shares 256 --memory-swappiness 0 --label a=b"
+  "${FIXED} -u 0:0 --cpu-shares 256 --user=1:1 -u0 --memory-swappiness 0 --label a=b"
 expect "the sex folder's mount stays before the outer flags" \
   "--cpu-shares 256" ' -v "/w/sex:/w/sex:ro"' "${FIXED}"' -v "/w/sex:/w/sex:ro" --cpu-shares 256'
 expect "a glob in an option value is passed through without expansion" \
   "--label name=* --cpu-shares 256" "" "${FIXED} --label name=* --cpu-shares 256"
-expect "grouped and shell-quoted user flags are removed" \
-  '-iu0:0 --us"er"=0:0 --label a=b' "" "${FIXED}"' -i --label a=b'
-expect "removing a grouped user flag preserves the spelling of the other flags" \
-  '-"i"u0:0 "-tiu"0:0 --la"bel" a=b' "" "${FIXED} -\"i\" \"-ti\" --la\"bel\" a=b"
+expect "grouped and shell-quoted user flags keep their original spelling" \
+  '-itu23:42 --us"er"=0:0 --label a=b' "" "${FIXED}"' -itu23:42 --us"er"=0:0 --label a=b'
+expect "quoted letters in a grouped flag keep their spelling" \
+  '-"i"u0:0 "-tiu"0:0 --la"bel" a=b' "" "${FIXED}"' -"i"u0:0 "-tiu"0:0 --la"bel" a=b'
 expect "a flag-like label value is kept whole" \
-  '--label -update=kept --user 0:0' "" "${FIXED} --label -update=kept"
+  '--label -update=kept --user 0:0' "" "${FIXED} --label -update=kept --user 0:0"
 if "${REPO}/bin/docker_run_options" filter --not-a-docker-option > "${WORK}/unknown.out" 2> "${WORK}/unknown.err" ||
    ! grep -q -- '--not-a-docker-option' "${WORK}/unknown.err"; then
   echo "FAIL: unknown Docker option was not diagnosed"
@@ -122,31 +122,26 @@ expect "an ANSI-C quoted label keeps its quotes and escape in the config" \
   "$ansi_label" "" "$FIXED $ansi_config"
 expect "Docker's API socket alias keeps its explicit false value" \
   "--use-api-socket=false" "" "$FIXED --use-api-socket=false"
-# A user flag whose value holds spaces is dropped whole, not word by word.
-# shellcheck disable=SC2016  # the options' own text, expanded by the task
-expect "a config's -u \$(id -u):\$(id -g), the common form, is dropped whole" \
-  '-u $(id -u):$(id -g) -e HOME=/tmp' "" "${FIXED} -e HOME=/tmp"
+# shellcheck disable=SC2016  # the options expand in the nested Docker wrapper
+users='-u $(id -u):$(id -g) --user "$(id -u):$(id -g)" -u `id -u`:`id -g`'
+expect "user values with substitutions keep their spelling" \
+  "$users --net=host --cpu-shares 256" "" "$FIXED $users --cpu-shares 256"
 # shellcheck disable=SC2016
-expect "--user=\$(...), a quoted --user value and a backquoted -u value are dropped whole" \
-  '--user=$(id -u):$(id -g) --cpu-shares 256 --user "$(id -u):$(id -g)" -u `id -u`:`id -g` --label a=b' "" \
-  "${FIXED} --cpu-shares 256 --label a=b"
-# shellcheck disable=SC2016
-expect "the space-free -u \${UID}:\${GROUPS} passes clean" \
-  '-u ${UID}:${GROUPS} -e HOME=/tmp' "" "${FIXED} -e HOME=/tmp"
-expect "--userns is not a user flag and is kept" \
+expect "the caller placeholder is forwarded for the nested wrapper to expand" \
+  '-u ${UID}:${GROUPS} -e HOME=/tmp' "" "$FIXED "'-u ${UID}:${GROUPS} -e HOME=/tmp'
+expect "--userns is kept" \
   "--userns host --cpu-shares 256" "" "${FIXED} --userns host --cpu-shares 256"
-expect "an escaped quote in a user value is consumed with the whole value" \
-  '-u "a\"b" --label c' "" "${FIXED} --label c"
+expect "an escaped quote in a user value is escaped for the config" \
+  '-u "a\"b" --label c' "" "$FIXED "'-u "a\\"b" --label c'
 
 expect "a user-like flag in quoted label text is preserved" \
-  '--label "note=starts -u 42 ends" --user real' "" "${FIXED} --label \"note=starts -u 42 ends\""
+  '--label "note=starts -u 42 ends" --user real' "" "$FIXED "'--label "note=starts -u 42 ends" --user real'
 # shellcheck disable=SC2016  # the substitutions are option text
-expect "a user-like flag inside nested substitutions is preserved" \
-  '--label "note=$(printf "%s -u 42 ends" "$(id -u)")" --user real' "" \
-  "${FIXED} --label \"note=\$(printf \"%s -u 42 ends\" \"\$(id -u)\")\""
+nested='--label "note=$(printf "%s -u 42 ends" "$(id -u)")" --user real'
+expect "a user-like flag inside nested substitutions is preserved" "$nested" "" "$FIXED $nested"
 long_user=$(printf '%04096d' 1)
-expect "a 4096-character user value is dropped whole" \
-  "--user=${long_user} --label a=b" "" "${FIXED} --label a=b"
+expect "a 4096-character user value is forwarded whole" \
+  "--user=${long_user} --label a=b" "" "$FIXED --user=${long_user} --label a=b"
 
 # --- The docker profile: every task runs as the caller ---------------------------
 # runs_as_caller OPTIONS: OPTIONS, split and expanded by bash as a task's
@@ -187,7 +182,7 @@ else
   FAILS=$((FAILS + 1))
 fi
 
-# Controls: the profile of before, and the user flag dropped, are refused.
+# Controls: a root user and a missing user are refused.
 for bad in "--user root:root" "-e HOME=/tmp"; do
   if runs_as_caller "$bad"; then
     echo "FAIL: control: '${bad}' was read as running as the caller"
@@ -196,8 +191,7 @@ for bad in "--user root:root" "-e HOME=/tmp"; do
     echo "ok:   control: '${bad}' is refused"
   fi
 done
-# Through the block, pgsc_calc gets the profile's other flags and none of its user.
-expect "the docker profile's own runOptions: its user is dropped, the rest kept" "$OPTS" "" "${FIXED} -e HOME=/tmp"
+expect "the docker profile's own flags reach the nested wrapper" "$OPTS" "" "$FIXED $OPTS"
 
 # Run the workflow's exact assertion against wrappers with later overrides.
 awk '

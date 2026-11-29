@@ -51,7 +51,7 @@
 #   A step without its data or BAM is skipped. A report-only tool whose task fails is skipped, and its step is marked
 #   failed (logs/run_status.tsv). Results are published by hard link when work/ and GENOME_DIR share a filesystem,
 #   you passed no -w, -c or --publish_dir_mode, and you run as root or Linux's fs.protected_hardlinks is 0. Every
-#   published file is yours (tasks run as you; CPSR and CNVPYTOR, which run as root, give their work files back), but this
+#   published file is yours (tasks run as you; CNVPYTOR and MITO_VARIANTS, which run as root, give their work files back), but this
 #   condition is kept as it was.
 # logs/run_status.tsv keeps this command with its switches: bin/og recheck --rerun replays it when a newer
 #   ClinVar or catalog changes a result (docs/recheck.md).
@@ -110,15 +110,19 @@ validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
 RUN_MODEL=WGS
-prev=""
+expect_model=false
 for a in "$@"; do
-  case "${prev}:${a}" in
-    --model_type:*) RUN_MODEL=$a ;;
-    *:--model_type=*) RUN_MODEL=${a#*=} ;;
+  if $expect_model; then
+    RUN_MODEL=$a
+    expect_model=false
+    continue
+  fi
+  case "$a" in
+    --model_type) expect_model=true ;;
+    --model_type=*) RUN_MODEL=${a#*=} ;;
   esac
-  prev=$a
 done
-if [ "$prev" = --model_type ] || [[ "$RUN_MODEL" != WGS && "$RUN_MODEL" != WES ]]; then
+if $expect_model || [[ "$RUN_MODEL" != WGS && "$RUN_MODEL" != WES ]]; then
   echo "ERROR: --model_type must be WGS or WES." >&2
   exit 2
 fi
@@ -513,7 +517,7 @@ if [ -n "$EX" ]; then
 else rm -f "$EXC"; fi
 # Publish by hard link when it is sure to work: the BAM and every other output are then stored once, not twice.
 # Nextflow does not fall back to a copy when a link fails; the run stops. The docker profile runs tasks as you, and
-# CPSR and CNVPYTOR (which run as root) give their work files back to you when their scripts end, so every
+# CNVPYTOR and MITO_VARIANTS (which run as root) give their work files back to you when their scripts end, so every
 # published file is yours. Linux lets another user link a file it does not own only when fs.protected_hardlinks is 0;
 # the condition from when tasks ran as root is kept as it was: root or protected_hardlinks 0, and a probe link from
 # work/ to GENOME_DIR that works.
