@@ -1720,8 +1720,10 @@ pub fn check(root: &Path, allow: &Path) -> Result<Report, String> {
         let p = root.join(rel);
         // A deleted file still in the index, a submodule: skip. A symlink's
         // target is not read, but a symlink named like a Python file is one.
-        let Ok(meta) = fs::symlink_metadata(&p) else {
-            continue;
+        let meta = match fs::symlink_metadata(&p) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("cannot stat {rel}: {e}")),
         };
         if !meta.is_file() {
             if meta.file_type().is_symlink() {
@@ -2156,9 +2158,8 @@ fn e() { let _ = Command::new(r\"og\"); }\n";
         assert!(e.contains("not UTF-8"), "{e}");
     }
 
-    /// A git repository in a temporary folder with these files, and the
-    /// gate's failures on it with the allow list `allow`.
-    fn gate(name: &str, files: &[(&str, &str)], allow: &str) -> Vec<String> {
+    /// A git repository in a temporary folder with these files and allow list.
+    fn gate_repo(name: &str, files: &[(&str, &str)], allow: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("og-@p-gate-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
@@ -2183,6 +2184,11 @@ fn e() { let _ = Command::new(r\"og\"); }\n";
             fs::write(p, t(text)).unwrap();
         }
         fs::write(d.join("allow.tsv"), allow).unwrap();
+        d
+    }
+
+    fn gate(name: &str, files: &[(&str, &str)], allow: &str) -> Vec<String> {
+        let d = gate_repo(name, files, allow);
         #[cfg(unix)]
         if name == "symlink" {
             std::os::unix::fs::symlink("tool", d.join("bin/tool.py")).unwrap();
@@ -2190,6 +2196,37 @@ fn e() { let _ = Command::new(r\"og\"); }\n";
         let r = check(&d, &d.join("allow.tsv")).unwrap();
         let _ = fs::remove_dir_all(&d);
         r.failures
+    }
+
+    #[test]
+    fn metadata_errors_name_the_indexed_path_and_deleted_files_are_skipped() {
+        let d = gate_repo("metadata", &[("nested/tool.sh", "echo ok\n")], "");
+        let rel = "nested/tool.sh";
+        assert!(
+            Command::new("git")
+                .args(["add", "--", rel])
+                .current_dir(&d)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::remove_file(d.join(rel)).unwrap();
+        let deleted = check(&d, &d.join("allow.tsv"));
+
+        // The index still lists the same path, but its parent is now a
+        // file. Looking up the path fails with NotADirectory even as root.
+        fs::remove_dir(d.join("nested")).unwrap();
+        fs::write(d.join("nested"), "").unwrap();
+        let bad = check(&d, &d.join("allow.tsv"));
+        fs::remove_dir_all(&d).unwrap();
+
+        let deleted = deleted.unwrap();
+        assert!(deleted.failures.is_empty());
+        assert_eq!(deleted.code_files, 1);
+        match bad {
+            Err(e) => assert!(e.starts_with("cannot stat nested/tool.sh: "), "{e}"),
+            Ok(_) => panic!("the gate silently skipped {rel}"),
+        }
     }
 
     #[test]

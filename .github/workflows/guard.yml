@@ -534,10 +534,31 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          rows=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "og-live") | .targets[]
-              | select(.test or .doctest)
-              | [.name, .kind[0], .test, .doctest, .src_path] | @tsv')
+          # Follow feature aliases starting from Cargo's default feature set.
+          target_rows=$(cat <<'JQ'
+            def with_children($features): . + [.[] | $features[.][]?] | unique;
+            .packages[] | select(.name == "og-live") | .features as $features
+            | (if $features | has("default") then ["default"] else [] end
+                | until(. == with_children($features); with_children($features))) as $enabled
+            | .targets[]
+            | select(.test or .doctest)
+            | select(((."required-features" // []) - $enabled) | length == 0)
+            | [.name, .kind[0], .test, .doctest, .src_path] | @tsv
+          JQ
+          )
+          control=$(jq -er "$target_rows" <<'JSON' | cut -f1
+          {"packages":[{"name":"og-live","features":{"default":["enabled"],"enabled":["also-enabled"],"also-enabled":[],"disabled":[]},"targets":[
+            {"name":"ungated","kind":["test"],"test":true,"doctest":false,"src_path":"ungated.rs"},
+            {"name":"default-enabled","kind":["test"],"test":true,"doctest":false,"src_path":"enabled.rs","required-features":["enabled","also-enabled"]},
+            {"name":"partly-enabled","kind":["test"],"test":true,"doctest":false,"src_path":"disabled.rs","required-features":["enabled","disabled"]}
+          ]}]}
+          JSON
+          )
+          if [ "$control" != $'ungated\ndefault-enabled' ]; then
+            echo "ERROR: unexpected og-live targets for the metadata fixture: $control"
+            exit 1
+          fi
+          rows=$(cargo metadata --locked --no-deps --format-version 1 | jq -er "$target_rows")
           chrome=() rust_args=()
           rust_doctests=false
           while IFS=$'\t' read -r name kind test_enabled doctest src; do

@@ -735,6 +735,7 @@ Get started: https://geiserx.github.io/OwnGenome/getting-started/
 - Setup and the step guides now point to the terms for AnnotSV, PCGR/CPSR, Exomiser, REVEL, the UCSC chain, Illumina ORA, and Paraphase. See [Licences for downloads](docs/licences.md).
 
 - Each tag's GitHub Release now carries its CHANGELOG.md entry. The release workflow writes the notes with `scripts/ci/release-notes.sh`, which refuses a tag with no entry and a major release with no `## Upgrading to X.0` section in UPGRADING.md. A major's notes open with a link to that section. `UPGRADING.md` is the one upgrade page: the steps for every upgrade, then one section per major release, newest first, starting with 1.0. The README and the docs site link it, and the upgrade notes of the live site, step 17 and the re-check moved there. The script refuses notes over 123,000 characters. A GitHub Release body holds at most 125,000, and the release job adds its og binaries paragraph after the notes. Guard runs the script on each closed entry of CHANGELOG.md, so an entry that is too long fails on its pull request, before the tag. `tests/test_release_notes.sh` checks the script. `docs/releases/` is gone: the release checks no longer ask for a notes page, and its summary of 1.0 opens this entry.
+- Guard skips tests that need disabled Cargo features, and the Python gate reports filesystem errors that prevent it from scanning a file. PGx reference-block, SV length, and STR catalog headers name the commands that wrote them.
 
 ## Releases
 
