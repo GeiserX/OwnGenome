@@ -448,7 +448,6 @@ fn spawn(
     let _ = out.flush();
     let _ = err.flush();
     let _ = std::io::stdout().flush();
-    c.stdin(Stdio::null());
     let open = |f: &Path, err: &mut dyn Write| {
         fs::File::create(f).map_err(|e| {
             let _ = writeln!(err, "ERROR: cannot write {}: {e}", show(f));
@@ -469,6 +468,7 @@ fn spawn(
             c.stdout(Stdio::piped());
         }
     }
+    c.stdin(Stdio::null());
     let Ok((mut child, ticket)) = crate::child::spawn(&mut c) else {
         return Ok((false, Vec::new()));
     };
@@ -1315,6 +1315,7 @@ pub fn fine_pins_with(
                 // counts when curl and awk both succeed.
                 let o = crate::child::output(
                     Command::new("curl")
+                        .stdin(Stdio::null())
                         .args([
                             "-fsI",
                             "--connect-timeout",
@@ -1327,7 +1328,6 @@ pub fn fine_pins_with(
                             "5",
                             &u,
                         ])
-                        .stdin(Stdio::null())
                         .stderr(Stdio::inherit()),
                 );
                 line = o.ok().filter(|o| o.status.success()).and_then(|o| {
