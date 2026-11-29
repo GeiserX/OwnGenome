@@ -147,6 +147,41 @@ impl EvidenceRows {
             .collect()
     }
 
+    /// Decode each data line before applying any source-specific selection.
+    pub(super) fn lines(
+        &mut self,
+        path: &str,
+        mut decode: impl FnMut(&str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let lines = og_io::Lines::new(
+            og_io::open(path).map_err(|e| os_error(&e, path))?,
+            og_io::Utf8::Strict,
+        );
+        for line in lines {
+            self.row(decode(&line.map_err(|e| gz_text(&e))?));
+        }
+        Ok(())
+    }
+
+    pub(super) fn table<T>(
+        &mut self,
+        path: &str,
+        required: &[&str],
+        mut decode: impl FnMut(DictRow) -> Result<T, String>,
+    ) -> Result<Vec<T>, String> {
+        let header = columns(path).map_err(|e| e.text())?;
+        if required.iter().any(|k| !header.iter().any(|h| h == k)) {
+            return Err(format!("required columns: {}", required.join(", ")));
+        }
+        let data = rows(path).map_err(|e| e.text())?;
+        Ok(self.collect(data, |row| {
+            if row.cells().len() != header.len() {
+                return Err("a table row has the wrong number of fields".into());
+            }
+            decode(row)
+        }))
+    }
+
     pub(super) fn diagnostic(&self) -> Option<String> {
         self.first_error
             .as_ref()
@@ -154,10 +189,23 @@ impl EvidenceRows {
     }
 }
 
+/// The required VCF fields and the optional FORMAT/sample cells, without a heap allocation.
+pub(super) fn vcf_record(line: &str) -> Result<([&str; 8], &str), &'static str> {
+    let mut fields = line.splitn(9, '\t');
+    let mut required = [""; 8];
+    for cell in &mut required {
+        *cell = fields
+            .next()
+            .ok_or("a VCF record has fewer than eight fields")?;
+    }
+    Ok((required, fields.next().unwrap_or_default()))
+}
+
 pub(super) fn vcf_fields(line: &str) -> Result<Vec<&str>, &'static str> {
-    let fields: Vec<_> = line.split('\t').collect();
-    if fields.len() < 8 {
-        return Err("a VCF record has fewer than eight fields");
+    let (required, rest) = vcf_record(line)?;
+    let mut fields = required.to_vec();
+    if !rest.is_empty() {
+        fields.extend(rest.split('\t'));
     }
     Ok(fields)
 }

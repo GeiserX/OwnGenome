@@ -118,11 +118,10 @@ fn add_overlaps(
     context: &mut Context,
     source: &str,
     file: &str,
-    records: Result<Vec<two_hits::Deletion>, String>,
+    read: impl FnOnce(&mut super::text::EvidenceRows) -> Result<Vec<two_hits::Deletion>, String>,
 ) {
-    match records {
-        Ok(records) => context.extra.extend(records),
-        Err(reason) => context.evidence.gap(Scope::All, source, file, &reason),
+    if let Some(records) = context.evidence.read_file(Scope::All, source, file, read) {
+        context.extra.extend(records);
     }
 }
 
@@ -190,12 +189,9 @@ fn read_structural_evidence(
         for rel in paths {
             if let Some(path) = output(std::slice::from_ref(rel)) {
                 found = true;
-                add_overlaps(
-                    context,
-                    source,
-                    rel,
-                    two_hits::read_sv_overlaps(&path, false),
-                );
+                add_overlaps(context, source, rel, |rows| {
+                    two_hits::read_sv_overlaps(&path, false, rows)
+                });
             }
         }
         if !found && required {
@@ -277,12 +273,9 @@ fn read_structural_evidence(
     );
     let cnv_txt = format!("cnvpytor/{sample}_cnvs.txt");
     if let Some(path) = output(std::slice::from_ref(&cnv_txt)) {
-        add_overlaps(
-            context,
-            "CNVpytor",
-            &cnv_txt,
-            two_hits::read_cnv_overlaps(&path),
-        );
+        add_overlaps(context, "CNVpytor", &cnv_txt, |rows| {
+            two_hits::read_cnv_overlaps(&path, rows)
+        });
     } else if expected("cnvpytor", "18") {
         context.evidence.gap(
             Scope::All,
@@ -328,12 +321,16 @@ fn read_structural_evidence(
     let mosaic = output(std::slice::from_ref(&mosaic_file));
     let stats = output(std::slice::from_ref(&stats_file));
     match (mosaic, stats) {
-        (Some(path), Some(stats)) => add_overlaps(
-            context,
-            "MoChA",
-            &format!("{mosaic_file} and {stats_file}"),
-            two_hits::read_mosaic_overlaps(&path, &stats),
-        ),
+        (Some(path), Some(stats)) => {
+            context
+                .evidence
+                .read_file(Scope::All, "MoChA", &stats_file, |rows| {
+                    two_hits::read_mosaic_status(&stats, rows)
+                });
+            add_overlaps(context, "MoChA", &mosaic_file, |rows| {
+                two_hits::read_mosaic_overlaps(&path, rows)
+            });
+        }
         (None, None) if !expected("mocha", "51") => (),
         (calls, stats) => context.evidence.gap(
             Scope::All,
@@ -371,17 +368,22 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let find = |pats: &[String]| index.first(pats).map(file);
     let one = |p: String| find(&[p]);
 
-    let copies = find(&[
-        "indexcov/indexcov-indexcov.ped".to_owned(),
-        "indexcov/*-indexcov.ped".to_owned(),
-    ])
-    .and_then(|(p, _)| super::sections::SexCheck::read_sample(&p, Some(raw)).ok())
-    .map_or((None, None), |cn| {
-        (cn.cn_chrx.parse().ok(), cn.cn_chry.parse().ok())
-    });
-
     // The shared inputs, each read once.
-    let mut context = super::phase::Context::production(copies, &input.assets);
+    let mut context = Context::production(&input.assets);
+    let indexcov = find(&[
+        "indexcov/indexcov-indexcov.ped".into(),
+        "indexcov/*-indexcov.ped".into(),
+    ]);
+    if let Some((path, rel)) = &indexcov
+        && let Some(cn) =
+            context
+                .evidence
+                .read_file(Scope::X, "Measured X copy number", rel, |rows| {
+                    super::sections::SexCheck::read_sample(path, Some(raw), rows)
+                })
+    {
+        context.copies = (cn.cn_chrx.parse().ok(), cn.cn_chry.parse().ok());
+    }
     let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| {
         context
             .evidence
@@ -405,12 +407,9 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                     .evidence
                     .gap(Scope::All, "Normalized sample sites", file, &reason);
             }
-            add_overlaps(
-                &mut context,
-                "Normalized sample SV/CN",
-                &rel,
-                two_hits::read_sv_overlaps(&path, true),
-            );
+            add_overlaps(&mut context, "Normalized sample SV/CN", &rel, |rows| {
+                two_hits::read_sv_overlaps(&path, true, rows)
+            });
         } else {
             context.evidence.gap(
                 Scope::All,
@@ -420,18 +419,17 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             );
         }
         if let Some((path, rel)) = one(format!("vcf/{s}.vcf.gz")) {
-            add_overlaps(
-                &mut context,
-                "Sample SV/CN",
-                &rel,
-                two_hits::read_sv_overlaps(&path, true),
-            );
+            add_overlaps(&mut context, "Sample SV/CN", &rel, |rows| {
+                two_hits::read_sv_overlaps(&path, true, rows)
+            });
         }
-        if copies.0.is_none_or(|cn| !cn.is_finite()) {
+        if context.copies.0.is_none_or(|cn| !cn.is_finite()) {
             context.evidence.gap(
                 Scope::X,
                 "Measured X copy number",
-                "indexcov/*-indexcov.ped",
+                indexcov
+                    .as_ref()
+                    .map_or("indexcov/*-indexcov.ped", |(_, rel)| rel),
                 "no usable X measurement for the sample",
             );
         }

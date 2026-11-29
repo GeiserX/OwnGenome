@@ -163,6 +163,7 @@ impl Row {
     }
 }
 
+#[derive(Clone)]
 pub(super) enum Scope {
     All,
     X,
@@ -207,9 +208,25 @@ impl Evidence {
         let mut rows = super::text::EvidenceRows::default();
         let result = read(&mut rows);
         if let Some(reason) = rows.diagnostic() {
-            self.gap(scope, source, file, &reason);
+            self.gap(scope, source, file, &format!("{reason}. {UNCLEAR}"));
         }
         result
+    }
+
+    pub(super) fn read_file<T>(
+        &mut self,
+        scope: Scope,
+        source: &str,
+        file: &str,
+        read: impl FnOnce(&mut super::text::EvidenceRows) -> Result<T, String>,
+    ) -> Option<T> {
+        match self.read_rows(scope.clone(), source, file, read) {
+            Ok(value) => Some(value),
+            Err(reason) => {
+                self.gap(scope, source, file, &reason);
+                None
+            }
+        }
     }
 
     fn complete(&self, key: &VKey, trans: bool) -> bool {
@@ -266,9 +283,8 @@ enum PhaseLink {
 }
 
 impl Context {
-    pub(super) fn production(copies: (Option<f64>, Option<f64>), assets: &str) -> Self {
+    pub(super) fn production(assets: &str) -> Self {
         let mut ctx = Self {
-            copies,
             source: SourceSites::Unknown,
             evidence: Evidence {
                 tracked: true,
@@ -276,15 +292,12 @@ impl Context {
             },
             ..Self::default()
         };
-        match read_par_x(assets) {
-            Ok(regions) => ctx.par_x = Some(regions),
-            Err(reason) => ctx.evidence.gap(
-                Scope::X,
-                "Pseudoautosomal regions",
-                "par_grch38.bed",
-                reason,
-            ),
-        }
+        ctx.par_x = ctx.evidence.read_file(
+            Scope::X,
+            "Pseudoautosomal regions",
+            "par_grch38.bed",
+            |rows| read_par_x(assets, rows),
+        );
         ctx
     }
 
@@ -491,32 +504,38 @@ fn end(k: &VKey) -> i128 {
     k.1.saturating_add(k.2.len().saturating_sub(1) as i128)
 }
 
-fn read_par_x(assets: &str) -> Result<Vec<(i128, i128)>, &'static str> {
-    let bed = std::fs::read_to_string(std::path::Path::new(assets).join("par_grch38.bed"))
-        .map_err(|_| "the reference BED is missing or unreadable")?;
+fn read_par_x(
+    assets: &str,
+    rows: &mut super::text::EvidenceRows,
+) -> Result<Vec<(i128, i128)>, String> {
+    let path = crate::join(assets, "par_grch38.bed");
     let mut regions = Vec::new();
-    for line in bed
-        .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-    {
-        let mut fields = line.split('\t');
-        if fields.next().is_some_and(|c| chrom(c) == "X") {
-            let (Some(a), Some(b)) = (fields.next(), fields.next()) else {
-                return Err("invalid X interval in the reference BED");
-            };
-            match (a.parse(), b.parse()) {
-                (Ok(a), Ok(b)) if a >= 0 && a < b => regions.push((a, b)),
-                _ => return Err("invalid X interval in the reference BED"),
-            }
+    rows.lines(&path, |line| {
+        if line.is_empty() || line.starts_with('#') {
+            return Ok(());
         }
-    }
+        let mut fields = line.split('\t');
+        let (Some(contig), Some(start), Some(end)) = (fields.next(), fields.next(), fields.next())
+        else {
+            return Err("a BED row lacks interval fields".into());
+        };
+        let start = start.parse().map_err(|_| "invalid BED start")?;
+        let end = end.parse().map_err(|_| "invalid BED end")?;
+        if matches!(contig, "" | ".") || start < 0 || start >= end {
+            return Err("invalid reference BED interval".into());
+        }
+        if chrom(contig) == "X" {
+            regions.push((start, end));
+        }
+        Ok(())
+    })?;
     regions.sort_unstable();
     if let [(_, first_end), (second_start, _)] = regions.as_slice()
         && first_end < second_start
     {
         return Ok(regions);
     }
-    Err("the reference BED needs two separate X intervals")
+    Err("the reference BED needs two separate X intervals".into())
 }
 
 fn diploid_locus(k: &VKey, ctx: &Context) -> bool {

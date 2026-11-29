@@ -939,3 +939,156 @@ fn review7_independent_controls() {
         failures.join("\n")
     );
 }
+
+#[test]
+fn every_clinical_evidence_reader_reports_a_malformed_row() {
+    let scratch = Scratch(std::env::temp_dir().join(format!("og-review8-{}", std::process::id())));
+    let mut failures = Vec::new();
+    let interval_header = "locus\tname\tchrom\tstart\tend\tstatus\tcopies\texpected\tchange\n";
+    let dosage_header = "locus\tstatus\tcopies\testimate\treason\treading\n";
+    let parascopy_header =
+        "chrom\tstart\tend\tagCN\tagCN_filter\tagCN_qual\tpsCN\tpsCN_qual\tpsCN_filter\n";
+    for (case, file, before, bad_row) in [
+        (
+            "bypass-hba-malformed-row",
+            "paralogs/S_hba_copy_number.tsv",
+            "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t4\n",
+            "truncated metric\n",
+        ),
+        (
+            "bypass-cyp21a2-malformed-row",
+            "paralogs/S_cyp21a2_psv.tsv",
+            "metric\tvalue\nstatus\tcalled\n",
+            "truncated metric\n",
+        ),
+        (
+            "bypass-sample-vcf-short-row",
+            "vcf/S.vcf.gz",
+            HEADER,
+            "chr1\t45331800\t.\tA\n",
+        ),
+        (
+            "bypass-pass-vcf-other-site-short-row",
+            "clinvar/S_pass.vcf.gz",
+            "",
+            "chr1\t45331800\t.\tA\n",
+        ),
+        (
+            "bypass-indexcov-other-sample-bad-row",
+            "indexcov/indexcov-indexcov.ped",
+            "#sample_id\tsex\tCNchrX\tCNchrY\nS\t2\t2\t0\n",
+            "OTHER\t2\n",
+        ),
+        (
+            "bypass-par-non-x-bad-row",
+            "par_grch38.bed",
+            include_str!("../../../../assets/par_grch38.bed"),
+            "chrY\tbad-coordinate\t99999999\n",
+        ),
+        (
+            "manta-invalid-row",
+            "manta/diploidSV.vcf.gz",
+            HEADER,
+            "chr1\t45331800\t.\tA\n",
+        ),
+        (
+            "cnvpytor-invalid-row",
+            "cnvpytor/S_cnvs.txt",
+            "",
+            "deletion chr1:unknown-100 1\n",
+        ),
+        (
+            "mocha-calls-invalid-row",
+            "mosaic/S_mocha.tsv",
+            "chrom\tstart\tend\n",
+            "chr1\tnot-a-coordinate\t45331810\n",
+        ),
+        (
+            "mocha-summary-invalid-row",
+            "mosaic/S_mocha_summary.tsv",
+            "metric\tvalue\nstatus\tassessed\n",
+            "truncated metric\n",
+        ),
+        (
+            "cn-intervals-invalid-row",
+            "paralogs/S_cn_intervals.tsv",
+            interval_header,
+            "truncated locus\n",
+        ),
+        (
+            "cn-dosage-invalid-row",
+            "paralogs/S_cn_dosage.tsv",
+            dosage_header,
+            "truncated locus\n",
+        ),
+        (
+            "parascopy-invalid-row",
+            "paralogs/S_smn_copy_number.tsv",
+            parascopy_header,
+            "chr5\tbad-coordinate\t70953099\t4\tPASS\t50\t2,2\t50,50\tPASS\n",
+        ),
+    ] {
+        for malformed in [false, true] {
+            let root = scratch
+                .0
+                .join(case)
+                .join(if malformed { "bad" } else { "good" });
+            let locus = if matches!(
+                case,
+                "bypass-indexcov-other-sample-bad-row" | "bypass-par-non-x-bad-row"
+            ) {
+                "X2"
+            } else {
+                "Auto"
+            };
+            let mut input = fixture(&root, locus, "OwnTrans");
+            let mut content = if case == "bypass-pass-vcf-other-site-short-row" {
+                fs::read_to_string(root.join("clinvar/S_clinvar_hits.vcf")).unwrap()
+            } else {
+                before.to_owned()
+            };
+            if malformed {
+                content.push_str(bad_row);
+            }
+            match case {
+                "bypass-pass-vcf-other-site-short-row" => indexed(&root.join(file), &content),
+                "bypass-par-non-x-bad-row" => {
+                    test_assets(&mut input, &root, file);
+                    put(Path::new(&input.assets), file, &content);
+                }
+                "mocha-calls-invalid-row" => {
+                    put(
+                        &root,
+                        "mosaic/S_mocha_summary.tsv",
+                        "metric\tvalue\nstatus\tassessed\n",
+                    );
+                    put(&root, file, &content);
+                }
+                "mocha-summary-invalid-row" => {
+                    put(&root, "mosaic/S_mocha.tsv", "chrom\tstart\tend\n");
+                    put(&root, file, &content);
+                }
+                _ => put(&root, file, &content),
+            }
+            let value = post::collect(&input).unwrap();
+            let views = observe(&value, true);
+            let marks = views.each_ref().map(|text| mark(text));
+            let name = Path::new(file).file_name().unwrap().to_str().unwrap();
+            let diagnostic = views
+                .iter()
+                .all(|v| v.contains(name) && v.contains("malformed row"));
+            println!(
+                "R8\t{case}\t{malformed}\t{}\tdiagnostic={diagnostic}",
+                marks.join(",")
+            );
+            let want = if malformed { "unclear+phase" } else { "two" };
+            if marks != [want; 6] || diagnostic != malformed {
+                failures.push(format!(
+                    "{case}/{malformed}: {} diagnostic={diagnostic}",
+                    marks.join(",")
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

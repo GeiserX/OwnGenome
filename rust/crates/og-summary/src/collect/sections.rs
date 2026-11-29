@@ -813,10 +813,14 @@ pub struct SexCheck {
 impl SexCheck {
     /// The last sample row of indexcov's ped file.
     pub fn read(path: &str) -> Result<SexCheck, String> {
-        Self::read_sample(path, None)
+        Self::read_sample(path, None, &mut super::text::EvidenceRows::default())
     }
 
-    pub(super) fn read_sample(path: &str, sample: Option<&str>) -> Result<Self, String> {
+    pub(super) fn read_sample(
+        path: &str,
+        sample: Option<&str>,
+        checked: &mut super::text::EvidenceRows,
+    ) -> Result<Self, String> {
         let text = std::fs::read(path).map_err(|e| os_note(&crate::os_error(&e, path)))?;
         // Plain text whatever the name, as Python's open() reads it.
         let mut lines = og_io::Lines::new(&text[..], og_io::Utf8::Replace);
@@ -844,6 +848,23 @@ impl SexCheck {
                 basename(path)
             ));
         }
+        let count = head.len();
+        let copy_columns =
+            ["CNchrX", "CNchrY"].map(|key| head.iter().position(|name| *name == key));
+        let rows = checked.collect(rows.iter().skip(1), |row| {
+            if row.len() != count {
+                return Err("an indexcov record has the wrong number of fields");
+            }
+            for column in copy_columns.into_iter().flatten() {
+                let cn = row[column].as_str();
+                if !matches!(cn, "" | "." | "NA" | "nan" | "NaN")
+                    && !cn.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0)
+                {
+                    return Err("an indexcov record has an invalid copy number");
+                }
+            }
+            Ok(row)
+        });
         let last = if let Some(sample) = sample {
             let column = head
                 .iter()
@@ -851,7 +872,7 @@ impl SexCheck {
                 .ok_or("Missing sample identifier")?;
             let mut matching = rows
                 .iter()
-                .skip(1)
+                .copied()
                 .filter(|row| row.get(column).is_some_and(|id| id == sample));
             let row = matching
                 .next()
@@ -861,7 +882,7 @@ impl SexCheck {
             }
             row
         } else {
-            rows.last().expect("two rows")
+            rows.last().copied().ok_or("No usable sample row")?
         };
         let mut row: IndexMap<&str, &str> = IndexMap::new();
         for (k, v) in head.iter().zip(last) {

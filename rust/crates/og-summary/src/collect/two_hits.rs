@@ -1,7 +1,7 @@
 //! Structural-variant calls and deletion evidence from AnnotSV and step 35.
 
 use super::phase::{Evidence, Scope};
-use super::text::{self, cell, columns, rows};
+use super::text::{self, EvidenceRows, cell, rows};
 use indexmap::IndexMap;
 use og_cn::catalog::{Catalog, Locus};
 use og_steps::sv::postfilter::{BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, Membership};
@@ -102,6 +102,9 @@ pub(super) fn read_annotsv_with_rows(
         ));
     }
     let rows = checked.collect(rows, |row| {
+        if row.extra().is_some() || NEED.iter().any(|name| cell(&row, name).is_none()) {
+            return Err("an AnnotSV record has missing or extra fields");
+        }
         let integer = |k| cell(&row, k).and_then(|n| n.parse::<i128>().ok());
         match (
             cell(&row, "SV_chrom"),
@@ -233,36 +236,23 @@ const INTERVAL_COLUMNS: [&str; 9] = [
 ];
 const DOSAGE_COLUMNS: [&str; 6] = ["locus", "status", "copies", "estimate", "reason", "reading"];
 
-fn has_all(path: &str, cols: &[&str]) -> Result<bool, String> {
-    let have = columns(path).map_err(|e| e.text())?;
-    Ok(cols.iter().all(|c| have.iter().any(|h| h == c)))
-}
-
-fn short_row(path: &str, rows: &[DictRow], cols: &[&str]) -> Result<(), String> {
-    if let Some(i) = rows
-        .iter()
-        .position(|r| cols.iter().any(|k| cell(r, k).is_none()))
-    {
-        return Err(format!(
-            "{} line {} lacks a field",
-            crate::basename(path),
-            i + 2
-        ));
-    }
-    Ok(())
-}
-
 /// Step 35's HBA or CYP21A2 table as metric to value; a table without a
 /// status row reads as not assessed.
-fn read_hba(path: &str) -> Result<IndexMap<String, String>, String> {
+fn read_hba(path: &str, checked: &mut EvidenceRows) -> Result<IndexMap<String, String>, String> {
     let mut out = IndexMap::new();
-    for l in text::lines(path).map_err(|e| e.text())? {
-        if let Some((k, v)) = l.split_once('\t')
-            && k != "metric"
-        {
-            out.insert(k.to_owned(), v.to_owned());
+    checked.lines(path, |line| {
+        if line.is_empty() || line.starts_with('#') {
+            return Ok(());
         }
-    }
+        let (key, value) = line
+            .split_once('\t')
+            .filter(|(key, _)| !key.is_empty())
+            .ok_or("a copy-number metric lacks a key or value field")?;
+        if key != "metric" {
+            out.insert(key.to_owned(), value.to_owned());
+        }
+        Ok(())
+    })?;
     if !matches!(
         out.get("status").map(String::as_str),
         Some("called" | "not assessed")
@@ -280,7 +270,7 @@ fn read_hba(path: &str) -> Result<IndexMap<String, String>, String> {
 
 /// The psCN of SMN1 at exon 7 when Parascopy resolved it (filter PASS,
 /// quality 20 or more, a whole number), as `parascopy_cn_at` reads it.
-fn smn1_cn(rows: &[DictRow]) -> Option<i128> {
+fn smn1_cn<'a>(rows: impl IntoIterator<Item = &'a DictRow>) -> Option<i128> {
     let (chrom, pos) = SMN1_EXON7;
     for r in rows {
         let (Some(c), Some(Ok(s)), Some(Ok(e))) = (
@@ -341,7 +331,7 @@ fn target_scope(region: &str) -> Option<Scope> {
     (!matches!(chrom, "." | "") && a >= 0 && a <= b).then(|| Scope::Region(chrom.into(), a, b))
 }
 
-fn copy_number_catalog(tables: &str, assets: &str) -> Result<Catalog, String> {
+fn copy_number_catalog(tables: &str, assets: &str, evidence: &mut Evidence) -> Option<Catalog> {
     let path = crate::join(tables, "cn_loci.tsv");
     let fallback = crate::join(assets, "cn_loci.tsv");
     let path = if crate::is_file(&path) {
@@ -349,7 +339,38 @@ fn copy_number_catalog(tables: &str, assets: &str) -> Result<Catalog, String> {
     } else {
         &fallback
     };
-    Catalog::load(path).map_err(|_| "cn_loci.tsv is missing, unreadable or invalid".into())
+    // Catalog::load checks the complete file and rejects malformed or duplicate rows.
+    evidence.read_file(
+        Scope::All,
+        "Step 35 copy-number targets",
+        "cn_loci.tsv",
+        |_| {
+            Catalog::load(path)
+                .map_err(|_| "the copy-number catalog is missing, unreadable or invalid".into())
+        },
+    )
+}
+
+fn read_paralog_loci(assets: &str, evidence: &mut Evidence) -> Option<Vec<DictRow>> {
+    evidence.read_file(
+        Scope::All,
+        "Step 35 copy-number targets",
+        "paralog_loci.tsv",
+        |checked| {
+            let rows = super::assets::asset_rows(assets, "paralog_loci.tsv")?;
+            if rows.is_empty() {
+                return Err("the target catalog has no rows".into());
+            }
+            Ok(checked.collect(rows, |row| {
+                if cell(&row, "table").is_none_or(str::is_empty)
+                    || cell(&row, "region").and_then(target_scope).is_none()
+                {
+                    return Err("a catalog target lacks an output name or interval");
+                }
+                Ok(row)
+            }))
+        },
+    )
 }
 
 fn target_scopes(locus: &Locus) -> impl Iterator<Item = Scope> + '_ {
@@ -368,18 +389,11 @@ fn check_expected_targets<'a>(
     expected: impl Iterator<Item = &'a Locus>,
     evidence: &mut Evidence,
 ) {
-    let data = match path.map(rows).transpose() {
-        Ok(data) => data,
-        Err(_) => {
-            evidence.gap(
-                Scope::All,
-                "Step 35 copy number",
-                file,
-                "expected table is unreadable",
-            );
-            return;
-        }
-    };
+    let data = path.and_then(|path| {
+        evidence.read_file(Scope::All, "Step 35 copy number", file, |checked| {
+            checked.table(path, &["locus"], Ok)
+        })
+    });
     let present: std::collections::BTreeSet<_> = data
         .as_deref()
         .unwrap_or_default()
@@ -422,105 +436,66 @@ pub(super) fn check_step35_files(
         missing(evidence, Scope::Region("chr16".into(), a, b), hba.clone());
     }
     let cn_vcf = |suffix| format!("paralogs/{sample}_{suffix}");
-    match copy_number_catalog(tables, assets) {
-        Ok(catalog) => {
-            let intervals = cn_vcf("cn_intervals.tsv");
-            check_expected_targets(
-                &intervals,
-                output(std::slice::from_ref(&intervals)).as_deref(),
-                catalog
-                    .loci
-                    .values()
-                    .filter(|locus| locus.is_interval_row()),
-                evidence,
-            );
-            let dosage = cn_vcf("cn_dosage.tsv");
-            let names = ["HP", "LCE3BC", "CCL3L1"];
-            if names.iter().any(|name| !catalog.loci.contains_key(*name)) {
-                evidence.gap(
-                    Scope::All,
-                    "Step 35 dosage targets",
-                    "cn_loci.tsv",
-                    "an expected target is missing",
-                );
-            }
-            check_expected_targets(
-                &dosage,
-                output(std::slice::from_ref(&dosage)).as_deref(),
-                names.iter().filter_map(|name| catalog.loci.get(*name)),
-                evidence,
-            );
-            let psv = cn_vcf("cyp21a2_psv.tsv");
-            if output(std::slice::from_ref(&psv)).is_none() {
-                if let Some(locus) = catalog.loci.get("CYP21A2") {
-                    for scope in target_scopes(locus) {
-                        evidence.gap(
-                            scope,
-                            "CYP21A2 copy number",
-                            &psv,
-                            "expected output is missing",
-                        );
-                    }
-                } else {
-                    evidence.gap(
-                        Scope::All,
-                        "CYP21A2 copy number",
-                        "cn_loci.tsv",
-                        "the target is missing",
-                    );
-                }
-            }
-        }
-        Err(reason) => evidence.gap(
-            Scope::All,
-            "Step 35 copy-number targets",
-            "cn_loci.tsv",
-            &reason,
-        ),
-    }
-    match super::assets::asset_rows(assets, "paralog_loci.tsv") {
-        Ok(loci) if !loci.is_empty() => {
-            for row in &loci {
-                if let Some(table) = cell(row, "table") {
-                    let scope = cell(row, "region")
-                        .and_then(target_scope)
-                        .unwrap_or(Scope::All);
-                    missing(
-                        evidence,
-                        scope,
-                        format!("paralogs/{sample}_{table}_copy_number.tsv"),
-                    );
-                } else {
-                    evidence.gap(
-                        Scope::All,
-                        "Step 35 copy-number targets",
-                        "paralog_loci.tsv",
-                        "target has no output name",
-                    );
-                    break;
-                }
-            }
-        }
-        _ => evidence.gap(
-            Scope::All,
-            "Step 35 copy-number targets",
-            "paralog_loci.tsv",
-            "the target catalog is missing or unreadable",
-        ),
-    }
-}
-
-fn checked_interval(row: &DictRow, evidence: &mut Evidence, path: &str) -> Option<Scope> {
-    match read_interval(row) {
-        Ok((chrom, start, end)) => Some(Scope::Region(chrom.into(), start, end)),
-        Err(reason) => {
+    if let Some(catalog) = copy_number_catalog(tables, assets, evidence) {
+        let intervals = cn_vcf("cn_intervals.tsv");
+        check_expected_targets(
+            &intervals,
+            output(std::slice::from_ref(&intervals)).as_deref(),
+            catalog
+                .loci
+                .values()
+                .filter(|locus| locus.is_interval_row()),
+            evidence,
+        );
+        let dosage = cn_vcf("cn_dosage.tsv");
+        let names = ["HP", "LCE3BC", "CCL3L1"];
+        if names.iter().any(|name| !catalog.loci.contains_key(*name)) {
             evidence.gap(
                 Scope::All,
-                "Step 35 copy number",
-                crate::basename(path),
-                &reason,
+                "Step 35 dosage targets",
+                "cn_loci.tsv",
+                "an expected target is missing",
             );
-            None
+        }
+        check_expected_targets(
+            &dosage,
+            output(std::slice::from_ref(&dosage)).as_deref(),
+            names.iter().filter_map(|name| catalog.loci.get(*name)),
+            evidence,
+        );
+        let psv = cn_vcf("cyp21a2_psv.tsv");
+        if output(std::slice::from_ref(&psv)).is_none() {
+            if let Some(locus) = catalog.loci.get("CYP21A2") {
+                for scope in target_scopes(locus) {
+                    evidence.gap(
+                        scope,
+                        "CYP21A2 copy number",
+                        &psv,
+                        "expected output is missing",
+                    );
+                }
+            } else {
+                evidence.gap(
+                    Scope::All,
+                    "CYP21A2 copy number",
+                    "cn_loci.tsv",
+                    "the target is missing",
+                );
+            }
+        }
+    }
+    if let Some(loci) = read_paralog_loci(assets, evidence) {
+        for row in &loci {
+            if let Some(table) = cell(row, "table") {
+                let scope = cell(row, "region")
+                    .and_then(target_scope)
+                    .unwrap_or(Scope::All);
+                missing(
+                    evidence,
+                    scope,
+                    format!("paralogs/{sample}_{table}_copy_number.tsv"),
+                );
+            }
         }
     }
 }
@@ -569,34 +544,20 @@ pub(super) fn read_step35(
         return Ok(None);
     }
     let mut smn1 = None;
-    if let Some(p) = &smn {
-        let r = rows(p).map_err(|e| e.text())?;
-        if !has_all(p, &PARASCOPY_COLUMNS)? {
-            return Err(format!(
-                "{} lacks the chrom, start, end, agCN, agCN_filter, agCN_qual, psCN, psCN_qual or \
-                 psCN_filter column",
-                crate::basename(p)
-            ));
-        }
-        smn1 = smn1_cn(&r);
-        if smn1.is_none() {
-            let (chrom, pos) = SMN1_EXON7;
-            evidence.gap(
-                Scope::Region(chrom.into(), pos, pos),
-                "SMN1 copy number",
-                crate::basename(p),
-                "the target was not assessed",
-            );
-        }
-    }
     let catalog_rows = if tables.is_empty() {
         Vec::new()
     } else {
-        super::assets::asset_rows(assets, "paralog_loci.tsv")
-            .map_err(|e| format!("paralog_loci.tsv: {e}"))?
+        read_paralog_loci(assets, evidence).unwrap_or_default()
     };
     let hba = if crate::is_file(&hp) {
-        let table = read_hba(&hp)?;
+        let table = evidence
+            .read_file(
+                Scope::All,
+                "HBA copy number",
+                crate::basename(&hp),
+                |checked| read_hba(&hp, checked),
+            )
+            .unwrap_or_default();
         if table.get("status").is_none_or(|s| s != "called")
             || table
                 .get("alpha_globin_genes")
@@ -616,51 +577,53 @@ pub(super) fn read_step35(
         None
     };
     let mut intervals = if crate::is_file(&ip) {
-        let r = rows(&ip).map_err(|e| e.text())?;
-        if !has_all(&ip, &INTERVAL_COLUMNS)? {
-            return Err(format!(
-                "{} lacks the locus, name, status, copies, expected or change column",
-                crate::basename(&ip)
-            ));
-        }
-        short_row(&ip, &r, &INTERVAL_COLUMNS)?;
-        for row in &r {
-            if let Some(scope) = checked_interval(row, evidence, &ip)
-                && (cell(row, "status") != Some("called")
-                    || cell(row, "copies").is_none_or(|cn| cn.parse::<usize>().is_err()))
-            {
-                evidence.gap(
-                    scope,
-                    "Step 35 interval copy number",
-                    crate::basename(&ip),
-                    "the target was not assessed",
-                );
-            }
-        }
-        Some(
-            r.iter()
-                .map(|x| {
-                    [
-                        "locus", "name", "chrom", "start", "end", "copies", "expected", "change",
-                    ]
-                    .iter()
-                    .map(|k| ((*k).to_owned(), text::cell_or(x, k).to_owned()))
+        evidence
+            .read_file(
+                Scope::All,
+                "Step 35 interval copy number",
+                crate::basename(&ip),
+                |checked| checked.table(&ip, &INTERVAL_COLUMNS, scoped_interval),
+            )
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(row, scope)| {
+                        if cell(&row, "status") != Some("called")
+                            || cell(&row, "copies").is_none_or(|cn| cn.parse::<usize>().is_err())
+                        {
+                            evidence.gap(
+                                scope,
+                                "Step 35 interval copy number",
+                                crate::basename(&ip),
+                                "the target was not assessed",
+                            );
+                        }
+                        [
+                            "locus", "name", "chrom", "start", "end", "copies", "expected",
+                            "change",
+                        ]
+                        .into_iter()
+                        .map(|k| (k.into(), text::cell_or(&row, k).into()))
+                        .collect()
+                    })
                     .collect()
-                })
-                .collect(),
-        )
+            })
     } else {
         None
     };
-    // The supporting Parascopy tables can cover loci other than SMN1.
     for (table, path) in &tables {
-        if !has_all(path, &["chrom", "start", "end"])? {
-            return Err(format!(
-                "{} lacks CN measurement coordinates",
-                crate::basename(path)
-            ));
-        }
-        let data = rows(path).map_err(|e| e.text())?;
+        let required = if table == "smn" {
+            &PARASCOPY_COLUMNS[..]
+        } else {
+            &["chrom", "start", "end"]
+        };
+        let Some(data) = evidence.read_file(
+            Scope::All,
+            "Parascopy copy number",
+            crate::basename(path),
+            |checked| checked.table(path, required, scoped_interval),
+        ) else {
+            continue;
+        };
         if data.is_empty() {
             let scope = catalog_rows
                 .iter()
@@ -675,10 +638,21 @@ pub(super) fn read_step35(
                 "the target was not assessed",
             );
         }
-        for row in data {
-            if let Some(scope) = checked_interval(&row, evidence, path)
-                && !matches!((cell(&row, "agCN_filter"), cell(&row, "agCN")),
-                    (Some("PASS"), Some(copies)) if copies.parse::<usize>().is_ok())
+        if table == "smn" {
+            smn1 = smn1_cn(data.iter().map(|(row, _)| row));
+            if smn1.is_none() {
+                let (chrom, pos) = SMN1_EXON7;
+                evidence.gap(
+                    Scope::Region(chrom.into(), pos, pos),
+                    "SMN1 copy number",
+                    crate::basename(path),
+                    "the target was not assessed",
+                );
+            }
+        }
+        for (row, scope) in data {
+            if !matches!((cell(&row, "agCN_filter"), cell(&row, "agCN")),
+                (Some("PASS"), Some(copies)) if copies.parse::<usize>().is_ok())
             {
                 evidence.gap(
                     scope,
@@ -698,32 +672,43 @@ pub(super) fn read_step35(
     }
     let mut measured = Vec::new();
     if crate::is_file(&cp) {
-        let table = read_hba(&cp)?;
+        let table = evidence
+            .read_file(
+                Scope::All,
+                "CYP21A2 copy number",
+                crate::basename(&cp),
+                |checked| read_hba(&cp, checked),
+            )
+            .unwrap_or_default();
         measured.push((
             "CYP21A2".to_owned(),
             &cp,
             table.get("status").is_some_and(|s| s == "called"),
         ));
     }
-    if crate::is_file(&dp) {
-        if !has_all(&dp, &DOSAGE_COLUMNS)? {
-            return Err(format!(
-                "{} lacks the {} or reading column",
-                crate::basename(&dp),
-                DOSAGE_COLUMNS[..5].join(", ")
-            ));
-        }
-        let r = rows(&dp).map_err(|e| e.text())?;
-        short_row(&dp, &r, &DOSAGE_COLUMNS)?;
-        measured.extend(r.iter().filter_map(|row| {
-            let locus = cell(row, "locus")?.to_owned();
-            let assessed = cell(row, "status") == Some("called")
-                && cell(row, "copies").is_some_and(|cn| cn.parse::<usize>().is_ok());
-            Some((locus, &dp, assessed))
-        }));
+    if crate::is_file(&dp)
+        && let Some(data) = evidence.read_file(
+            Scope::All,
+            "Step 35 dosage",
+            crate::basename(&dp),
+            |checked| {
+                checked.table(&dp, &DOSAGE_COLUMNS, |row| {
+                    let locus = text::cell_or(&row, "locus");
+                    if locus.is_empty() || locus == "." {
+                        return Err("a dosage row has no locus".into());
+                    }
+                    let assessed = cell(&row, "status") == Some("called")
+                        && cell(&row, "copies").is_some_and(|cn| cn.parse::<usize>().is_ok());
+                    Ok((locus.to_owned(), &dp, assessed))
+                })
+            },
+        )
+    {
+        measured.extend(data);
     }
-    if !measured.is_empty() {
-        let catalog = copy_number_catalog(catalog, assets)?;
+    if !measured.is_empty()
+        && let Some(catalog) = copy_number_catalog(catalog, assets, evidence)
+    {
         for (locus, file, assessed) in measured {
             let target = catalog
                 .loci
@@ -863,39 +848,46 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
     (out, read, unread)
 }
 
-pub(super) fn read_sv_overlaps(path: &str, sample_vcf: bool) -> Result<Vec<Deletion>, String> {
+pub(super) fn read_sv_overlaps(
+    path: &str,
+    sample_vcf: bool,
+    checked: &mut EvidenceRows,
+) -> Result<Vec<Deletion>, String> {
     let mut records = Vec::new();
     let mut header = false;
-    let mut malformed = false;
-    let mut invalid_mate = false;
-    text::each_line(path, |line| {
+    checked.lines(path, |line| {
         if line.starts_with('#') || line.is_empty() {
             header |= line.starts_with("#CHROM\tPOS\t");
-            return;
+            return Ok(());
         }
-        if sample_vcf
-            && !line.contains(['<', '[', ']'])
-            && !line.contains("CN")
-            && !line.contains("SVTYPE=")
-            && !line.contains("END=")
-            && !line.contains("SVLEN=")
-            && !line.split('\t').nth(4).is_some_and(|alts| {
-                alts.split(',')
-                    .any(|alt| alt != "." && (alt.starts_with('.') || alt.ends_with('.')))
-            })
+        let (fields, rest) = text::vcf_record(line)?;
+        let [chrom, pos, _, rf, alts, _, _, info] = fields;
+        let start = pos.parse::<i128>().map_err(|_| "invalid VCF position")?;
+        if matches!(chrom, "" | ".")
+            || chrom.chars().any(char::is_whitespace)
+            || start < 1
+            || rf.is_empty()
+            || alts.is_empty()
         {
-            return;
+            return Err("invalid VCF coordinate".into());
         }
-        let fields: Vec<_> = line.split('\t').collect();
-        let [chrom, pos, _, rf, alts, _, _, info, rest @ ..] = fields.as_slice() else {
-            malformed = true;
-            return;
-        };
+        let mut samples = rest.split('\t');
+        let format = samples.next().unwrap_or_default();
+        let sample = samples.next().unwrap_or_default();
+        let format_has_cn = format.split(':').any(|key| key == "CN");
+        let structural = info.split(';').any(|item| {
+            item.split_once('=')
+                .is_some_and(|(key, _)| matches!(key, "CN" | "SVTYPE" | "END" | "SVLEN"))
+        }) || format_has_cn
+            || alts.split(',').any(|alt| {
+                alt.contains(['<', '[', ']'])
+                    || (alt != "." && (alt.starts_with('.') || alt.ends_with('.')))
+            });
+        if sample_vcf && !structural {
+            return Ok(());
+        }
         let info = text::info_map(info);
-        let has_cn = info.contains_key("CN")
-            || rest
-                .first()
-                .is_some_and(|f| f.split(':').any(|k| k == "CN"));
+        let has_cn = info.contains_key("CN") || format_has_cn;
         let has_span = info.contains_key("END") || info.contains_key("SVLEN");
         for (i, alt) in alts.split(',').enumerate() {
             let symbolic = alt.strip_prefix('<').and_then(|s| s.strip_suffix('>'));
@@ -909,22 +901,28 @@ pub(super) fn read_sv_overlaps(path: &str, sample_vcf: bool) -> Result<Vec<Delet
             {
                 continue;
             }
-            let Ok(start) = pos.parse::<i128>() else {
-                malformed = true;
-                continue;
+            let number = |key| -> Result<Option<i128>, String> {
+                let Some(value) = info.get(key) else {
+                    return Ok(None);
+                };
+                let value = if value.contains(',') {
+                    value
+                        .split(',')
+                        .nth(i)
+                        .ok_or_else(|| format!("missing allele {key} value"))?
+                } else {
+                    value
+                };
+                if value == "." {
+                    return Ok(None);
+                }
+                value
+                    .parse()
+                    .map(Some)
+                    .map_err(|_| format!("invalid {key} value"))
             };
-            let number = |k| {
-                info.get(k).and_then(|n| {
-                    let parts: Vec<_> = n.split(',').collect();
-                    parts
-                        .get(i)
-                        .or_else(|| (parts.len() == 1).then(|| &parts[0]))?
-                        .parse::<i128>()
-                        .ok()
-                })
-            };
-            let length = number("SVLEN").and_then(i128::checked_abs);
-            let end = number("END").or_else(|| {
+            let length = number("SVLEN")?.and_then(i128::checked_abs);
+            let end = number("END")?.or_else(|| {
                 (!matches!(kind, Some("INS" | "BND")))
                     .then_some(length)
                     .flatten()
@@ -934,29 +932,22 @@ pub(super) fn read_sv_overlaps(path: &str, sample_vcf: bool) -> Result<Vec<Delet
                 kind.starts_with("CN")
                     || matches!(kind.split(':').next(), Some("DEL" | "DUP" | "INV"))
             });
-            if matches!(*chrom, "" | ".")
-                || start < 1
-                || end.is_some_and(|end| end < start)
+            if end.is_some_and(|end| end < start)
                 || (end.is_none() && rf.len() == 1 && (spans || has_span))
             {
-                malformed = true;
-                continue;
+                return Err("invalid structural variant span".into());
             }
             let end = end.unwrap_or(start.saturating_add(rf.len().saturating_sub(1) as i128));
-            let info_cn = number("CN").and_then(|n| usize::try_from(n).ok());
+            let info_cn = number("CN")?.and_then(|n| usize::try_from(n).ok());
             let alt_cn = symbolic.and_then(|alt| alt.strip_prefix("CN")?.parse().ok());
-            let sample_cn = rest.first().zip(rest.get(1)).and_then(|(format, data)| {
-                format
-                    .split(':')
-                    .zip(data.split(':'))
-                    .find(|(key, _)| *key == "CN")?
-                    .1
-                    .parse::<usize>()
-                    .ok()
-            });
+            let sample_cn = format
+                .split(':')
+                .zip(sample.split(':'))
+                .find(|(key, _)| *key == "CN")
+                .and_then(|(_, value)| value.parse::<usize>().ok());
             let record = Deletion {
                 loss: kind.is_some_and(|k| k.split(':').next() == Some("DEL")),
-                chrom: (*chrom).into(),
+                chrom: chrom.into(),
                 start,
                 end,
                 remaining: None,
@@ -974,62 +965,61 @@ pub(super) fn read_sv_overlaps(path: &str, sample_vcf: bool) -> Result<Vec<Delet
                 }
             }
             if breakend || single_breakend || kind == Some("BND") {
-                let parsed = || {
-                    let first = alt.find(['[', ']'])?;
-                    let bracket = alt.as_bytes()[first] as char;
-                    let mut parts = alt.split(bracket);
-                    let left = parts.next()?;
-                    let mate = parts.next()?;
-                    let right = parts.next()?;
-                    if parts.next().is_some() || left.is_empty() == right.is_empty() {
-                        return None;
-                    }
-                    let (contig, pos) = mate.rsplit_once(':')?;
-                    let pos = pos.parse::<i128>().ok()?;
-                    (!matches!(contig, "" | ".")
-                        && !contig.contains(['[', ']'])
-                        && !contig.chars().any(char::is_whitespace)
-                        && pos > 0)
-                        .then_some((contig, pos))
-                };
-                if let Some((contig, pos)) = parsed() {
-                    records.push(Deletion {
-                        loss: false,
-                        chrom: contig.into(),
-                        start: pos,
-                        end: pos,
-                        remaining: None,
-                        gt: None,
-                    });
-                } else {
-                    invalid_mate = true;
-                }
+                let (contig, pos) = breakend_mate(alt)
+                    .ok_or("a structural breakend has an invalid or unlocated mate")?;
+                records.push(Deletion {
+                    loss: false,
+                    chrom: contig.into(),
+                    start: pos,
+                    end: pos,
+                    remaining: None,
+                    gt: None,
+                });
             }
         }
-    })
-    .map_err(|e| e.text())?;
-    if invalid_mate {
-        Err("a structural breakend has an invalid or unlocated mate".into())
-    } else if !header || malformed {
-        Err("invalid structural variant VCF".into())
-    } else {
-        Ok(records)
+        Ok(())
+    })?;
+    if !header {
+        return Err("invalid structural variant VCF header".into());
     }
+    Ok(records)
 }
 
-pub(super) fn read_cnv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
+fn breakend_mate(alt: &str) -> Option<(&str, i128)> {
+    let first = alt.find(['[', ']'])?;
+    let bracket = alt.as_bytes()[first] as char;
+    let mut parts = alt.split(bracket);
+    let left = parts.next()?;
+    let mate = parts.next()?;
+    let right = parts.next()?;
+    if parts.next().is_some() || left.is_empty() == right.is_empty() {
+        return None;
+    }
+    let (contig, pos) = mate.rsplit_once(':')?;
+    let pos = pos.parse::<i128>().ok()?;
+    (!matches!(contig, "" | ".")
+        && !contig.contains(['[', ']'])
+        && !contig.chars().any(char::is_whitespace)
+        && pos > 0)
+        .then_some((contig, pos))
+}
+
+pub(super) fn read_cnv_overlaps(
+    path: &str,
+    checked: &mut EvidenceRows,
+) -> Result<Vec<Deletion>, String> {
     let mut records = Vec::new();
-    let mut malformed = false;
-    text::each_line(path, |line| {
+    checked.lines(path, |line| {
         if line.starts_with('#') || line.trim().is_empty() {
-            return;
+            return Ok(());
         }
         let mut fields = line.split_whitespace();
         if let (Some(kind @ ("deletion" | "duplication")), Some(region)) =
             (fields.next(), fields.next())
-            && let Some((chrom, span)) = region.split_once(':')
+            && let Some((chrom, span)) = region.rsplit_once(':')
             && let Some((a, b)) = span.split_once('-')
             && let (Ok(start), Ok(end)) = (a.parse(), b.parse())
+            && !matches!(chrom, "" | ".")
             && start > 0
             && end >= start
         {
@@ -1041,16 +1031,17 @@ pub(super) fn read_cnv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
                 remaining: None,
                 gt: None,
             });
-        } else {
-            malformed = true;
+            return Ok(());
         }
-    })
-    .map_err(|e| e.text())?;
-    if malformed {
         Err("invalid CNVpytor call".into())
-    } else {
-        Ok(records)
-    }
+    })?;
+    Ok(records)
+}
+
+fn scoped_interval(row: DictRow) -> Result<(DictRow, Scope), String> {
+    let (chrom, start, end) = read_interval(&row)?;
+    let scope = Scope::Region(chrom.into(), start, end);
+    Ok((row, scope))
 }
 
 fn read_interval(row: &pycompat::csv::DictRow) -> Result<(&str, i128, i128), String> {
@@ -1065,30 +1056,32 @@ fn read_interval(row: &pycompat::csv::DictRow) -> Result<(&str, i128, i128), Str
     }
 }
 
-pub(super) fn read_mosaic_overlaps(path: &str, summary: &str) -> Result<Vec<Deletion>, String> {
-    let status = rows(summary).map_err(|e| e.text())?;
-    if !status
+pub(super) fn read_mosaic_status(path: &str, checked: &mut EvidenceRows) -> Result<(), String> {
+    let rows = checked.table(path, &["metric", "value"], Ok)?;
+    if !rows
         .iter()
-        .any(|r| cell(r, "metric") == Some("status") && cell(r, "value") == Some("assessed"))
-        || !has_all(path, &["chrom", "start", "end"])?
+        .any(|row| cell(row, "metric") == Some("status") && cell(row, "value") == Some("assessed"))
     {
         return Err("missing mosaic copy-number evidence".into());
     }
-    rows(path)
-        .map_err(|e| e.text())?
-        .iter()
-        .map(|row| {
-            let (chrom, start, end) = read_interval(row)?;
-            Ok(Deletion {
-                loss: false,
-                chrom: chrom.into(),
-                start,
-                end,
-                remaining: None,
-                gt: None,
-            })
+    Ok(())
+}
+
+pub(super) fn read_mosaic_overlaps(
+    path: &str,
+    checked: &mut EvidenceRows,
+) -> Result<Vec<Deletion>, String> {
+    checked.table(path, &["chrom", "start", "end"], |row| {
+        let (chrom, start, end) = read_interval(&row)?;
+        Ok(Deletion {
+            loss: false,
+            chrom: chrom.into(),
+            start,
+            end,
+            remaining: None,
+            gt: None,
         })
-        .collect()
+    })
 }
 
 #[cfg(test)]
