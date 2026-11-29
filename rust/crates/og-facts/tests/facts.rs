@@ -1098,6 +1098,56 @@ fn coverage_note_keeps_the_unread_exon_when_present() {
 }
 
 #[test]
+fn coverage_note_keeps_unread_exons_without_clinvar() {
+    let sections = swap("clinvar", r#""clinvar":{"state":"missing"}"#)
+        .replace(
+            r#""not_read":["#,
+            r#""not_read":[
+            {"gene":"PMS2","reasons":[],"share":0.95,"status":"exon not read",
+             "worst_exon":{"exon":"PMS2:exon3","share":0.412}},
+            {"gene":"GJB2","reasons":[],"share":0.95,"status":"exon not read",
+             "worst_exon":{"exon":"GJB2:exon2","share":0.7}},"#,
+        )
+        .replace(
+            r#"{"gene":"PMS2","reasons":["segdup"],"share":0.81,"status":"not read"},"#,
+            "",
+        );
+    let (bundle, _) = run("unread-exons-without-clinvar", &sections);
+
+    for (gene, panel, exon, share) in [
+        ("PMS2", "acmg_sf_v3.3", "PMS2:exon3", "41.2"),
+        ("GJB2", "carrier", "GJB2:exon2", "70.0"),
+    ] {
+        let row = coverage(&bundle, gene)[0];
+        assert_eq!(st(row, &["panel"]), panel);
+        assert_eq!(st(row, &["state"]), "not_assessed");
+        assert_eq!(st(row, &["reason"]), "not_run");
+        assert_eq!(
+            st(row, &["note"]),
+            format!(
+                "the ClinVar screen (step 06) did not run. Exon {exon} was not read ({share}% callable)"
+            )
+        );
+    }
+}
+
+#[test]
+fn coverage_note_does_not_round_an_unread_exon_up_to_the_cutoff() {
+    let sections = full_sections().replace(
+        r#""share":0.81,"status":"not read""#,
+        r#""share":0.95,"status":"exon not read","worst_exon":{"exon":"PMS2:exon3","share":0.8999}"#,
+    );
+    let (bundle, _) = run("unread-exon-below-cutoff", &sections);
+    let row = coverage(&bundle, "PMS2")[0];
+    assert_eq!(st(row, &["state"]), "partial");
+    let note = st(row, &["note"]);
+    assert!(
+        note.contains("PMS2:exon3 was not read (89.9% callable)"),
+        "{note}"
+    );
+}
+
+#[test]
 fn a_carrier_or_unread_gene_with_a_pgx_call_is_partly_assessed() {
     // CFTR and VKORC1 are on the CPIC and carrier lists. At mean depth 4.2
     // the carrier screen cannot show their reads were there, so the PGx call

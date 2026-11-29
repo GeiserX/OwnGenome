@@ -1310,6 +1310,19 @@ fn cov(
     o
 }
 
+/// Add the exon measurement even when the ClinVar screen did not run.
+fn append_unread_exon(note: &mut String, e: &Value) {
+    let exon = text(e, &["worst_exon", "exon"]);
+    let share = number(get(e, &["worst_exon", "share"]));
+    if let (Some(exon), Some(share)) = (exon, share) {
+        // Round down so an unread exon never appears to reach the cutoff.
+        let percent = (share * 1000.0).floor() / 10.0;
+        note.push_str(&format!(
+            ". Exon {exon} was not read ({percent:.1}% callable)"
+        ));
+    }
+}
+
 /// The callability catalogue's verdict on a gene short reads did not read.
 fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
     let share = number(get(e, &["share"]));
@@ -1351,14 +1364,7 @@ fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
     if let Some(o) = owner {
         note.push_str(&format!("; called by its own method ({o})"));
     }
-    let exon = text(e, &["worst_exon", "exon"]);
-    let exon_share = number(get(e, &["worst_exon", "share"]));
-    if let (Some(exon), Some(exon_share)) = (exon, exon_share) {
-        note.push_str(&format!(
-            ". Exon {exon} was not read ({:.1}% callable)",
-            exon_share * 100.0
-        ));
-    }
+    append_unread_exon(&mut note, e);
     let state = if share > 0.0 || owner.is_some() {
         "partial"
     } else {
@@ -1412,17 +1418,22 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let screen = |gene: &str, panel: &str| -> Value {
+        let callability = unread.get(gene).copied();
         if !clinvar {
+            let mut note = "the ClinVar screen (step 06) did not run".to_owned();
+            if let Some(e) = callability {
+                append_unread_exon(&mut note, e);
+            }
             return cov(
                 gene,
                 panel,
                 "not_assessed",
                 Some("not_run"),
                 None,
-                Some("the ClinVar screen (step 06) did not run".to_owned()),
+                Some(note),
             );
         }
-        match (unread.get(gene), &unproven) {
+        match (callability, &unproven) {
             (Some(e), _) => callability_row(gene, panel, e),
             (None, Some((reason, note))) => cov(
                 gene,
