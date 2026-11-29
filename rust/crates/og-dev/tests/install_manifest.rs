@@ -1505,6 +1505,55 @@ fn jellyfish_mode_rejects_identical_malformed_files() {
     }
 }
 
+/// A Jellyfish header over 16 MiB is still validated as JSON and compared
+/// byte for byte (unmasked): identical valid files pass, differing hostnames
+/// fail, and identical malformed or truncated files fail.
+#[test]
+fn jellyfish_mode_compares_large_headers_byte_for_byte() {
+    let row = "locityper/*.jf\tjellyfish\ttest\tthe header holds the host, folder and time of the count\t-\n";
+    let make_large = |host: &str, bad_tail: Option<&[u8]>| {
+        let mut hdr = format!("{{\"hostname\":\"{host}\",\"pad\":\"").into_bytes();
+        hdr.resize(hdr.len() + (16 << 20), b'a');
+        hdr.extend_from_slice(b"\"}");
+        if let Some(t) = bad_tail {
+            hdr.extend_from_slice(t);
+        }
+        while (9 + hdr.len()) % 8 != 0 {
+            hdr.push(0);
+        }
+        let mut v = format!("{:09}", hdr.len()).into_bytes();
+        v.extend_from_slice(&hdr);
+        v.extend_from_slice(&[1, 2, 3, 4]);
+        v
+    };
+    let good_a = make_large("host-a", None);
+    let (code, out) = modes_case("jf-large-same", "locityper/c.jf", &good_a, &good_a, row);
+    assert_eq!(
+        code, 0,
+        "two identical valid >16 MiB Jellyfish files are red:\n{out}"
+    );
+    let good_b = make_large("host-b", None);
+    let (code, out) = modes_case("jf-large-diff", "locityper/c.jf", &good_a, &good_b, row);
+    assert_eq!(
+        code, 1,
+        "two >16 MiB Jellyfish files differing in hostname are green:\n{out}"
+    );
+    let bad_escape = make_large(r"bad\q", None);
+    let bad_pad = make_large("host-a", Some(b"\0x"));
+    let truncated = b"016777224{}\x00\x00\x00\x00".to_vec();
+    for (tag, body) in [
+        ("jf-large-escape", bad_escape),
+        ("jf-large-badpad", bad_pad),
+        ("jf-large-trunc", truncated),
+    ] {
+        let (code, out) = modes_case(tag, "locityper/c.jf", &body, &body, row);
+        assert_eq!(
+            code, 1,
+            "{tag}: identical malformed >16 MiB Jellyfish files are green:\n{out}"
+        );
+    }
+}
+
 #[test]
 fn numeric_mode_tolerates_float_noise_only() {
     let row = "ancient/*.evec\tnumeric\ttest\tsmartpca sums floats on several threads\t-\n";

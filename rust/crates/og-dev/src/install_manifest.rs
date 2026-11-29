@@ -44,31 +44,36 @@
 //!   compared. A header line longer than 16 MiB (its newline included) is
 //!   compared as it is.
 //! - `index`: a `.tbi` or `.csi` whose data file beside it is a regular file,
-//!   not a link: its header (format, columns, the CSI shift and depth), its
-//!   sequence names, and per sequence what does not move with the data file's
-//!   bytes: the record counts of htslib's pseudo-bin (mapped and unmapped)
-//!   and, in a `.tbi`, the length of the linear index (the last 16 kb window
-//!   holding a record); then the count of records with no position, when the
-//!   index has it. `invalid` when it does not fit the data file, when bytes
-//!   other than that count follow the last sequence, or when the index is
-//!   over 64 MiB. Chunk offsets can point anywhere in a BGZF block up to
-//!   its decoded end, or to byte 0 at the end of the file. A lookup offset
-//!   (a CSI lower offset or a TBI linear offset) can be 0, htslib's sentinel.
-//!   Any other lookup offset must point into a block and have data at or
-//!   after it, possibly after a run of empty blocks. Each block checked
-//!   must decode whole to at most 64 KiB, with matching CRC and length.
-//!   The digest leaves out offsets and bin numbers because they can move
-//!   when the data file changes. htslib merges bins whose chunks span
+//!   not a link: its header (format, columns, the CSI shift and depth, with
+//!   CSI depth in `0..=10` and `shift + 3 * depth <= 62`), its sequence names,
+//!   and per sequence what does not move with the data file's bytes: the
+//!   record counts of htslib's pseudo-bin (mapped and unmapped) and, in a
+//!   `.tbi`, the length of the linear index (the last 16 kb window holding a
+//!   record); then the count of records with no position, when the index has
+//!   it. `invalid` when it does not fit the data file, when a reference lists
+//!   a bin number twice, when a pseudo-bin does not have exactly two chunks
+//!   (valid file offsets then record counts), when bytes other than that count
+//!   follow the last sequence, or when the index is over 64 MiB. Chunk offsets
+//!   (including the pseudo-bin's first chunk) can point anywhere in a BGZF
+//!   block up to its decoded end, or to byte 0 at the end of the file. A
+//!   lookup offset (a CSI lower offset or a TBI linear offset) can be 0,
+//!   htslib's sentinel. Any other lookup offset must point into a block and
+//!   have data at or after it, possibly after a run of empty blocks. Each
+//!   block checked must decode whole to at most 64 KiB, with matching CRC and
+//!   length. The digest leaves out offsets and bin numbers because they can
+//!   move when the data file changes. htslib merges bins whose chunks span
 //!   less than 64 KiB of the compressed file into their parents.
-//! - `jellyfish`: a jellyfish file (9 digits, then its JSON header of at
-//!   most 16 MiB): the header with the values of `hostname`, `pwd` and
-//!   `time` masked (the host, the folder and the time of the count), then
-//!   the counts. Jellyfish 2 pads its header with NUL bytes to its
-//!   alignment and counts them in the 9-digit length, so the counts start
-//!   right after that length; the trailing NULs are left out of the
-//!   header, since a longer host name needs fewer of them. The rest of the
-//!   header (the layout, the hash matrix, the command line) is compared:
-//!   it decides how the counts are read. Invalid JSON yields no digest.
+//! - `jellyfish`: a jellyfish file (9 digits, then its JSON header): when the
+//!   header is at most 16 MiB, the header with the values of `hostname`, `pwd`
+//!   and `time` masked (the host, the folder and the time of the count), then
+//!   the counts. Jellyfish 2 pads its header with NUL bytes to its alignment
+//!   and counts them in the 9-digit length, so the counts start right after
+//!   that length; the trailing NULs are left out of the header, since a longer
+//!   host name needs fewer of them. The rest of the header (the layout, the
+//!   hash matrix, the command line) is compared: it decides how the counts are
+//!   read. A header over 16 MiB is still checked as JSON (streaming, with only
+//!   trailing NUL padding) and compared unmasked (byte for byte). Invalid JSON
+//!   of any size yields no digest.
 //! - `numeric`: a text file of at most 16 MiB with a decimal number in it:
 //!   its lines and whitespace-separated words, each word with a decimal
 //!   point or an exponent rounded to 4 significant digits, every other word
@@ -733,12 +738,79 @@ static JF_VOLATILE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#""(hostname|pwd|time)"\s*:\s*"(?:[^"\\]|\\.)*""#).expect("a valid pattern")
 });
 
-/// The digest of a jellyfish file: its JSON header with the host, folder
-/// and time masked, then its counts; None when it is not one, or its
-/// header is invalid or exceeds `HEADER_MAX`. Jellyfish 2 pads the header with
-/// NUL bytes to its `alignment` inside the 9-digit length, so the counts
-/// start right after that length and the NULs are not hashed: a longer
-/// host name needs fewer of them.
+/// Streams an over-`HEADER_MAX` Jellyfish header span into a JSON validator
+/// while hashing every raw byte read into `h`, stopping JSON input at the
+/// first NUL padding byte and checking that only NULs follow up to the
+/// declared span length.
+struct JfRawHeader<'a, R> {
+    inner: R,
+    h: &'a mut Sha256,
+    rem: usize,
+    first: Option<u8>,
+    in_pad: bool,
+    bad_pad: bool,
+}
+
+impl<R: Read> Read for JfRawHeader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.in_pad {
+            return Ok(0);
+        }
+        if let Some(b) = self.first.take() {
+            buf[0] = b;
+            return Ok(1);
+        }
+        if self.rem == 0 {
+            return Ok(0);
+        }
+        let want = buf.len().min(self.rem);
+        let k = self.inner.read(&mut buf[..want])?;
+        if k == 0 {
+            return Ok(0);
+        }
+        self.h.update(&buf[..k]);
+        self.rem -= k;
+        if let Some(nul) = buf[..k].iter().position(|&b| b == 0) {
+            self.in_pad = true;
+            if buf[nul..k].iter().any(|&b| b != 0) {
+                self.bad_pad = true;
+            }
+            return Ok(nul);
+        }
+        Ok(k)
+    }
+}
+
+impl<R: Read> JfRawHeader<'_, R> {
+    fn finish(mut self) -> std::io::Result<bool> {
+        if self.bad_pad {
+            return Ok(false);
+        }
+        let mut buf = [0u8; 64 << 10];
+        while self.rem > 0 {
+            let want = buf.len().min(self.rem);
+            let k = self.inner.read(&mut buf[..want])?;
+            if k == 0 {
+                return Ok(false);
+            }
+            self.h.update(&buf[..k]);
+            self.rem -= k;
+            if buf[..k].iter().any(|&b| b != 0) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// The digest of a jellyfish file: for a header up to `HEADER_MAX`, its JSON
+/// header with the host, folder and time masked, then its counts; for a
+/// header over `HEADER_MAX`, the header is still validated as JSON in bounded
+/// memory and hashed unmasked (byte for byte) with the counts. Returns None
+/// when the file is not a valid jellyfish file. Jellyfish 2 pads the header
+/// with NUL bytes to its `alignment` inside the 9-digit length, so the counts
+/// start right after that length and the NULs are not hashed in masked mode:
+/// a longer host name needs fewer of them.
 fn jellyfish_digest(mut r: impl Read) -> std::io::Result<Option<String>> {
     let mut len = [0u8; 10];
     if read_full(&mut r, &mut len)? < 10 || !is_jellyfish(&[&len[..], b"x"].concat()) {
@@ -748,25 +820,45 @@ fn jellyfish_digest(mut r: impl Read) -> std::io::Result<Option<String>> {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    if n == 0 || n > HEADER_MAX {
+    if n == 0 {
         return Ok(None);
     }
-    let mut json = vec![0u8; n];
-    json[0] = len[9];
-    if read_full(&mut r, &mut json[1..])? != n - 1 {
-        return Ok(None);
-    }
-    json.truncate(json.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1));
-    let Ok(json) = std::str::from_utf8(&json) else {
-        return Ok(None);
-    };
-    if serde_json::from_str::<serde_json::Value>(json).is_err() {
-        return Ok(None);
-    }
-    let header = JF_VOLATILE.replace_all(json, r#""$1":"<masked>""#);
     let mut h = Sha256::new();
-    h.update(format!("{}\n", header.len()));
-    h.update(header.as_bytes());
+    if n > HEADER_MAX {
+        h.update(b"raw\n");
+        h.update(&len);
+        let mut hdr = JfRawHeader {
+            inner: &mut r,
+            h: &mut h,
+            rem: n - 1,
+            first: Some(len[9]),
+            in_pad: false,
+            bad_pad: false,
+        };
+        let valid_json = {
+            let mut br = BufReader::with_capacity(64 << 10, &mut hdr);
+            serde_json::from_reader::<_, serde::de::IgnoredAny>(&mut br).is_ok()
+        };
+        if !valid_json || !hdr.finish()? {
+            return Ok(None);
+        }
+    } else {
+        let mut json = vec![0u8; n];
+        json[0] = len[9];
+        if read_full(&mut r, &mut json[1..])? != n - 1 {
+            return Ok(None);
+        }
+        json.truncate(json.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1));
+        let Ok(json) = std::str::from_utf8(&json) else {
+            return Ok(None);
+        };
+        if serde_json::from_str::<serde::de::IgnoredAny>(json).is_err() {
+            return Ok(None);
+        }
+        let header = JF_VOLATILE.replace_all(json, r#""$1":"<masked>""#);
+        h.update(format!("{}\n", header.len()));
+        h.update(header.as_bytes());
+    }
     let mut buf = vec![0u8; 1 << 20];
     loop {
         let k = r.read(&mut buf)?;
