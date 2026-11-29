@@ -81,7 +81,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
   function literal(c, quote) {
     # The guard compares the user with Bash variable references. A dollar
     # protected by single quotes or a backslash must not match a reference.
-    append(c == "$" ? "\$" : c, quote)
+    append(c == "$" ? "\\" c : c, quote)
   }
   BEGIN {
     values = "add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop "
@@ -92,7 +92,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
     values = values "mount name net net-alias network network-alias oom-score-adj pid pids-limit platform publish pull restart runtime security-opt shm-size stop-signal stop-timeout storage-opt sysctl tmpfs ulimit user userns uts volume volume-driver volumes-from workdir"
     n = split(values, names, " ")
     for (i = 1; i <= n; i++) arity[names[i]] = 1
-    n = split("disable-content-trust init interactive no-healthcheck oom-kill-disable privileged publish-all quiet read-only rm sig-proxy tty detach use-api", names, " ")
+    n = split("disable-content-trust init interactive no-healthcheck oom-kill-disable privileged publish-all quiet read-only rm sig-proxy tty detach use-api use-api-socket", names, " ")
     for (i = 1; i <= n; i++) arity[names[i]] = 0
     n = split("a:attach c:cpu-shares d:detach e:env h:hostname i:interactive l:label m:memory p:publish P:publish-all q:quiet t:tty u:user v:volume w:workdir", names, " ")
     for (i = 1; i <= n; i++) short_name[substr(names[i], 1, 1)] = substr(names[i], 3)
@@ -125,7 +125,10 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
         }
         continue
       }
-      if (delimiter == sq) {
+      # ANSI-C quotes interpret backslash escapes but contain no other
+      # quote or substitution syntax. The escape and closing quote are
+      # handled above, and the original spelling is kept for Bash.
+      if (delimiter == sq || delimiter == "ansi") {
         if (!opaque) literal(c, delimiter)
         continue
       }

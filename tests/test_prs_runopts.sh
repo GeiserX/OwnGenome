@@ -112,6 +112,16 @@ fi
 # A quote and a backslash, escaped for the single-quoted config string.
 expect "a quote and a backslash are escaped for the config" \
   "--label 'a=b c' --env X=a\\b" "" "${FIXED} --label \\'a=b c\\' --env X=a\\\\b"
+read -r ansi_label <<'OPTIONS'
+--label $'note=he said "yes and it\'s ok'
+OPTIONS
+read -r ansi_config <<'OPTIONS'
+--label $\'note=he said "yes and it\\\'s ok\'
+OPTIONS
+expect "an ANSI-C quoted label keeps its quotes and escape in the config" \
+  "$ansi_label" "" "$FIXED $ansi_config"
+expect "Docker's API socket alias keeps its explicit false value" \
+  "--use-api-socket=false" "" "$FIXED --use-api-socket=false"
 # A user flag whose value holds spaces is dropped whole, not word by word.
 # shellcheck disable=SC2016  # the options' own text, expanded by the task
 expect "a config's -u \$(id -u):\$(id -g), the common form, is dropped whole" \
@@ -212,7 +222,9 @@ wrapper MOSDEPTH "$caller"
 wrapper MITO_VARIANTS "$caller --user 0:0"
 if bash "${WORK}/stub-check.sh" > "${WORK}/stub.log"; then echo "ok:   caller and root wrappers pass"
 else cat "${WORK}/stub.log"; FAILS=$((FAILS + 1)); fi
-for opts in '-iu23:42' '--us"er"=23:42' '--user root' '--user 23:42' '--user=23:42' '-u23:42' '-u=23:42'; do
+# shellcheck disable=SC2016  # these wrappers pass literal dollar signs to Docker
+for opts in '-iu23:42' '--us"er"=23:42' '--user root' '--user 23:42' '--user=23:42' '-u23:42' '-u=23:42' \
+  '--user \${UID}:\${GROUPS}' "--user '\${UID}:\${GROUPS}'"; do
   wrapper MOSDEPTH "$caller $opts"
   if bash "${WORK}/stub-check.sh" > "${WORK}/stub.log"; then
     echo "FAIL: wrapper accepts later user option $opts"
