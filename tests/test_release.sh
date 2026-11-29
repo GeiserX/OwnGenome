@@ -181,6 +181,21 @@ expect 0 "a passing HG002 result for the tagged commit is accepted" accuracy "$s
 expect 1 "a passing chr20 result does not permit full-genome release" full-accuracy
 cause "full-genome HG002 requires a trusted runner host"
 
+# hap.py summary.csv has QUERY.TOTAL, QUERY.FP and QUERY.UNK, but no QUERY.TP.
+cat > "$T/chr20-summary.csv" <<'CSV'
+Type,Filter,TRUTH.TP,TRUTH.FN,QUERY.TOTAL,QUERY.FP,QUERY.UNK
+INDEL,ALL,1,0,1,0,0
+INDEL,PASS,137,3,215,5,66
+SNP,PASS,798,0,862,0,64
+CSV
+if scores=$(bash "$REPO/scripts/ci/hg002-release-evidence.sh" scores "$T/chr20-summary.csv") \
+    && grep -qxF $'chr20:10000000-10500000\tINDEL\t137\t144\t3\t5\t0.966442953\t0.978571429\t0.972469376' <<< "$scores" \
+    && grep -qxF $'chr20:10000000-10500000\tSNP\t798\t798\t0\t0\t1.000000000\t1.000000000\t1.000000000' <<< "$scores"; then
+  ok "hap.py summary counts distinguish matches from unknown query calls"
+else
+  bad "hap.py summary counts: $scores"
+fi
+
 # --- declared ---
 D="${T}/declared"
 mkdir -p "$D"

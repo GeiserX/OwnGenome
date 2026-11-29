@@ -4,7 +4,44 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-[[ ${1:-} == run && $# == 3 && "$2" == /* && "$3" == /* ]] || die "usage: $0 run WORK_DIR EVIDENCE_DIR (absolute paths)"
+region=chr20:10000000-10500000
+
+score_summary() {
+    # hap.py summary.csv groups assessed and unknown query calls in QUERY.TOTAL.
+    awk -F ',' -v region="$region" '
+        NR == 1 {
+            for (i = 1; i <= NF; i++) col[$i] = i
+            printf "region\tclass\ttruth_tp\tquery_tp\tfn\tfp\tprecision\trecall\tf1\n"
+            next
+        }
+        $1 == "SNP" || $1 == "INDEL" {
+            if ($(col["Filter"]) != "PASS") next
+            if (++seen[$1] != 1) exit 1
+            split("TRUTH.TP TRUTH.FN QUERY.TOTAL QUERY.FP QUERY.UNK", field, " ")
+            for (i = 1; i <= 5; i++) {
+                if (!(field[i] in col) || $(col[field[i]]) !~ /^[0-9]+$/) exit 1
+                count[i] = $(col[field[i]]) + 0
+            }
+            truth_tp = count[1]
+            fn = count[2]
+            fp = count[4]
+            query_tp = count[3] - fp - count[5]
+            if (truth_tp < 1 || query_tp < 1) exit 1
+            p = query_tp / (query_tp + fp)
+            r = truth_tp / (truth_tp + fn)
+            printf "%s\t%s\t%d\t%d\t%d\t%d\t%.9f\t%.9f\t%.9f\n", region, $1,
+                truth_tp, query_tp, fn, fp, p, r, 2*p*r/(p+r)
+        }
+        END { if (seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1 }
+    ' "$1" || die "hap.py did not report assessed PASS SNP and INDEL matches in $region"
+}
+
+if [[ ${1:-} == scores && $# == 2 ]]; then
+    score_summary "$2"
+    exit
+fi
+
+[[ ${1:-} == run && $# == 3 && "$2" == /* && "$3" == /* ]] || die "usage: $0 run WORK_DIR EVIDENCE_DIR (absolute paths) | scores SUMMARY.csv"
 work=$2 evidence=$3
 [[ ! -e "$evidence" ]] || die "use a fresh evidence directory"
 [[ -z "$(git status --porcelain)" ]] || die "run the benchmark in a clean checkout"
@@ -16,7 +53,6 @@ data="$work/data"
 aligned="$data/HG002/aligned"
 mkdir -p "$input" "$aligned" "$evidence/tmp"
 fixture=https://github.com/GeiserX/OwnGenome/releases/download/fixture-v9
-region=chr20:10000000-10500000
 manifest="$evidence/input-checksums.sha256"
 cat > "$manifest" <<'PINS'
 d51fe5b5648ed967b8c16d3e237204ecf594a1f2d535651439ca8741d8976fda  HG002_slice.bam
@@ -40,38 +76,20 @@ ref=GRCh38_no_alt_analysis_set.fasta
 GENOME_DIR="$data" REF_FASTA="$data/reference/$ref" INTERVALS="$region" THREADS=2 DV_MEM=6g \
     scripts/03-deepvariant.sh HG002 male
 
+# Use the exact chr20 sequence from the verified GRCh38 FASTA in vcfeval.
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+    -v "$data/reference:/reference:ro" -v "$evidence/tmp:/out" "$SAMTOOLS_IMAGE" \
+    bash -euc 'samtools faidx "$1" chr20 > /out/chr20.fa; samtools faidx /out/chr20.fa' \
+    bash "/reference/$ref"
+
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e RTG_MEM=4g \
     -v "$data:/data:ro" -v "$input:/input:ro" -v "$evidence:/out" \
     --entrypoint hap.py "$HG002_HAPPY_IMAGE" --engine vcfeval --gender male --pass-only \
-    --threads 2 --no-roc --scratch-prefix /out/tmp -r "/data/reference/$ref" \
+    --threads 2 --no-roc --scratch-prefix /out/tmp -r /out/tmp/chr20.fa \
     -f /input/HG002_truth_chr20.bed -o /out/chr20 \
     /input/HG002_truth_chr20.vcf.gz /data/HG002/vcf/HG002.vcf.gz
 
-# Report genotype-aware precision, recall and F1. Require assessed truth and
-# query calls, including matches for both variant classes in the pinned BED.
-awk -F ',' -v region="$region" '
-    NR == 1 {
-        for (i = 1; i <= NF; i++) col[$i] = i
-        printf "region\tclass\ttruth_tp\tquery_tp\tfn\tfp\tprecision\trecall\tf1\n"
-        next
-    }
-    $1 == "SNP" || $1 == "INDEL" {
-        if ($(col["Filter"]) != "PASS") next
-        if (++seen[$1] != 1) exit 1
-        split("TRUTH.TP QUERY.TP TRUTH.FN QUERY.FP", field, " ")
-        for (i = 1; i <= 4; i++) {
-            if (!(field[i] in col) || $(col[field[i]]) !~ /^[0-9]+$/) exit 1
-            count[i] = $(col[field[i]]) + 0
-        }
-        if (count[1] == 0 || count[2] == 0) exit 1
-        p = count[2] / (count[2] + count[4])
-        r = count[1] / (count[1] + count[3])
-        printf "%s\t%s\t%d\t%d\t%d\t%d\t%.9f\t%.9f\t%.9f\n", region, $1,
-            count[1], count[2], count[3], count[4], p, r, 2*p*r/(p+r)
-    }
-    END { if (seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1 }
-' "$evidence/chr20.summary.csv" > "$evidence/scores.tsv" \
-    || die "hap.py did not report assessed PASS SNP and INDEL matches in $region"
+score_summary "$evidence/chr20.summary.csv" > "$evidence/scores.tsv"
 
 cp "$data/HG002/vcf/HG002.vcf.gz"{,.tbi} "$evidence/"
 (cd "$evidence" && sha256sum HG002.vcf.gz HG002.vcf.gz.tbi chr20.summary.csv scores.tsv > SHA256SUMS)
