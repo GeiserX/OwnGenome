@@ -1679,14 +1679,14 @@ fn git(r: &Run, args: &[&str], quiet: bool, out: &mut dyn Write) -> Option<Strin
     let _ = out.flush();
     let _ = std::io::stdout().flush();
     let mut cmd = Command::new("git");
-    cmd.args(args);
+    cmd.args(args).stdin(Stdio::null());
     if let Some(path) = r.vars.get("PATH") {
         cmd.env("PATH", path);
     }
     if quiet {
         cmd.stderr(Stdio::null());
     }
-    let o = child::output(cmd.stdin(Stdio::null())).ok()?;
+    let o = child::output(&mut cmd).ok()?;
     o.status.success().then(|| {
         String::from_utf8_lossy(&o.stdout)
             .trim_end_matches('\n')
