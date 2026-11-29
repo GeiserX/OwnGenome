@@ -319,6 +319,33 @@ fn a_carrier_row_keeps_clinvar_condition() {
 }
 
 #[test]
+fn carrier_and_acmg_rows_agree_about_the_clinvar_condition() {
+    let hits = vec![
+        hit("chr10", 43_100_000, "RET", HIRSCHSPRUNG),
+        hit("chr10", 43_114_500, "RET", MEN2),
+        hit("chr7", 117_559_590, "CFTR", ";CLNDN=Cystic_fibrosis"),
+    ];
+    let sf = tier(ASSETS, hits.clone());
+    let c = Carrier::read(ASSETS, &Ok((Floor::default(), hits)), &no_deletions())
+        .unwrap()
+        .to_json();
+    let carriers = rows(&c, "carriers");
+    for (pos, other) in [(43_100_000, true), (43_114_500, false)] {
+        let sf = sf_row(&sf, pos);
+        let carrier = carriers
+            .iter()
+            .find(|m| s(m, "variant") == s(sf, "variant"))
+            .unwrap();
+        assert_eq!(s(carrier, "clinvar_condition"), s(sf, "clinvar_condition"));
+        assert_eq!(mark(carrier), mark(sf));
+        assert_eq!(mark(carrier), Some(&Value::Bool(other)));
+    }
+    let cftr = carriers.iter().find(|m| s(m, "gene") == "CFTR").unwrap();
+    assert_eq!(s(cftr, "clinvar_condition"), "Cystic fibrosis");
+    assert!(mark(cftr).is_none(), "{cftr:?}");
+}
+
+#[test]
 fn the_clinvar_section_hit_keeps_clinvar_condition() {
     let hits = HitsVcf {
         path: "hits.vcf".into(),

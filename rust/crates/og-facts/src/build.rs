@@ -1351,6 +1351,14 @@ fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
     if let Some(o) = owner {
         note.push_str(&format!("; called by its own method ({o})"));
     }
+    let exon = text(e, &["worst_exon", "exon"]);
+    let exon_share = number(get(e, &["worst_exon", "share"]));
+    if let (Some(exon), Some(exon_share)) = (exon, exon_share) {
+        note.push_str(&format!(
+            ". Exon {exon} was not read ({:.1}% callable)",
+            exon_share * 100.0
+        ));
+    }
     let state = if share > 0.0 || owner.is_some() {
         "partial"
     } else {

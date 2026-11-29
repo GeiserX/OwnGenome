@@ -1074,6 +1074,30 @@ fn a_one_site_gene_whose_site_cannot_be_cited_is_partly_assessed() {
 }
 
 #[test]
+fn coverage_note_keeps_the_unread_exon_when_present() {
+    let sections = full_sections();
+    let (before, _) = run("without-worst-exon", &sections);
+    let baseline = coverage(&before, "PMS2")[0];
+    let note = st(baseline, &["note"]);
+    assert_eq!(
+        note,
+        "81% of the gene had 10 or more reads of mapping quality 20 or more (segdup)"
+    );
+
+    let sections = sections.replace(
+        r#""share":0.81,"status":"not read""#,
+        r#""share":0.81,"status":"exon not read","worst_exon":{"exon":"PMS2:exon3","share":0.412}"#,
+    );
+    let (after, _) = run("with-worst-exon", &sections);
+    let row = coverage(&after, "PMS2")[0];
+    assert_eq!(st(row, &["state"]), "partial");
+    assert_eq!(
+        st(row, &["note"]),
+        format!("{note}. Exon PMS2:exon3 was not read (41.2% callable)")
+    );
+}
+
+#[test]
 fn a_carrier_or_unread_gene_with_a_pgx_call_is_partly_assessed() {
     // CFTR and VKORC1 are on the CPIC and carrier lists. At mean depth 4.2
     // the carrier screen cannot show their reads were there, so the PGx call

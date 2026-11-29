@@ -955,7 +955,7 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
                 .into_iter()
                 .find(|r| r.get("Gene").flatten() == Some("UGT1A1"))
         });
-    if let Some(row) = row {
+    if let Some(row) = row.filter(|r| r.get("Status").flatten() != Some("incomplete")) {
         let d = super::util::or(&row, "Diplotype", "");
         let d = pycompat::num::py_strip(&d);
         pc = if d.is_empty() {

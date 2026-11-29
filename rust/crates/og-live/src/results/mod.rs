@@ -276,6 +276,7 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         .iter()
         .filter_map(|name| {
             let name = match *name {
+                "MEI_NOTE" => return Some(og_render::sections::mei::note()),
                 "ROH_NOTE" => notes::roh_note_key(get(summary.section("roh").data, "af_used")),
                 name => name,
             };

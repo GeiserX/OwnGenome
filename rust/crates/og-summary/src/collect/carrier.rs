@@ -20,6 +20,7 @@
 //! (low-confidence call); a pair the confident calls prove alone keeps its
 //! word, whatever weak call sits beside it.
 
+use super::acmg::phenotypes;
 use super::assets::carrier_genes;
 use super::clinvar::{
     Floor, Hit, HitRecords, VarKey, allele_copies, carrier_genotype, condition_fields, obj,
@@ -245,6 +246,7 @@ impl Carrier {
             Ok((f, r)) => (*f, r),
             Err(e) => return Ok(unavailable(e.clone())),
         };
+        let pheno = phenotypes(assets).unwrap_or_default();
         let mut items: Vec<IndexMap<String, Value>> = Vec::new();
         // Which list each item is on: carriers (false) or set aside (true).
         let mut aside: Vec<bool> = Vec::new();
@@ -282,6 +284,12 @@ impl Carrier {
                 if let Some(c) = &row.conditions {
                     for (k, v) in condition_fields(c) {
                         item.insert(k.into(), v);
+                    }
+                    if let Some(p) = pheno.get(g) {
+                        item.insert(
+                            "condition_not_acmg".into(),
+                            Value::Bool(p.other_disease(g, c)),
+                        );
                     }
                 }
                 if row.combined_allele != "." {

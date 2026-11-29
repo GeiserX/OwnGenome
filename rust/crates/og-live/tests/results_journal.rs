@@ -378,7 +378,10 @@ fn cards_keep_the_report_order_and_caveats_word_for_word() {
             assert_eq!(text(field(card, "id")), section.id);
             let want: Vec<_> = notes::section_notes(section.id)
                 .iter()
-                .map(|name| notes::text(name).unwrap())
+                .map(|name| match *name {
+                    "MEI_NOTE" => og_render::sections::mei::note(),
+                    name => notes::text(name).unwrap(),
+                })
                 .collect();
             let got: Vec<_> = list(field(card, "caveat")).iter().map(text).collect();
             assert!(!got.is_empty(), "{}", section.id);

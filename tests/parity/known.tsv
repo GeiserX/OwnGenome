@@ -150,3 +150,84 @@ consumer	export-old-table	stderr	og consumer export refuses a site table without
 consumer	export-old-table	out/S_23andme_v5.zip	og consumer export refuses a site table without the '## table_format: 2' line (built before the strand came from the liftover chain) with exit 2 and the rebuild command, where the oracle exported it
 consumer	export-old-table	out/S_ancestrydna_layout.zip	og consumer export refuses a site table without the '## table_format: 2' line (built before the strand came from the liftover chain) with exit 2 and the rebuild command, where the oracle exported it
 consumer	export-old-table	out/S_consumer_export.tsv	og consumer export refuses a site table without the '## table_format: 2' line (built before the strand came from the liftover chain) with exit 2 and the rebuild command, where the oracle exported it
+
+# MEI wording and the step 35 PMS2 fixture.
+mei-report	catalog	s.tsv	step 50 uses not assessed for sites with too few reads
+mei-report	empty-depth	s.tsv	step 50 uses not assessed for sites with too few reads
+mei-report	thin-no-call	s.tsv	step 50 uses not assessed for sites with too few reads
+mei-report	thin	s.tsv	step 50 uses not assessed for sites with too few reads
+mei-report	two-windows	s.tsv	step 50 uses not assessed for sites with too few reads
+summary-collect	all-history	all-history.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
+summary-collect	all	all.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
+summary-collect	c-float--inf	float--inf.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
+summary-collect	c-float-inf	float-inf.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
+summary-collect	c-float-nan	float-nan.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
+summary-collect	c-full	full.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
+report-render	a-escape	a-escape.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-escape	a-escape.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-failed	a-failed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-failed	a-failed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-full	a-full.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-full	a-full.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-missing	a-missing.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-missing	a-missing.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-no-painting	a-no-painting.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-no-painting	a-no-painting.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-numbers	a-numbers.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-painting	a-painting.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-painting	a-painting.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-partial	a-partial.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-partial	a-partial.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-prs-raw	a-prs-raw.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-prs-raw	a-prs-raw.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-prs-sex	a-prs-sex.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-prs-sex	a-prs-sex.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-since	a-since.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-since	a-since.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-stale	a-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-stale	a-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-unreadable	a-unreadable.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-unreadable	a-unreadable.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-y-calls	a-y-calls.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	a-y-calls	a-y-calls.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	all-history	all-history.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	all-nf	all-nf.html	report MEI sites with too few reads as not assessed
+report-render	all-nf	all-nf.txt	report MEI sites with too few reads as not assessed
+report-render	all	all.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	c-float--inf	c-float--inf.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	c-float-inf	c-float-inf.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	c-float-nan	c-float-nan.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	c-full	c-full.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	c-nf	c-nf.html	report MEI sites with too few reads as not assessed
+report-render	c-nf	c-nf.txt	report MEI sites with too few reads as not assessed
+report-render	m-optin-empty	m-optin-empty.html	report MEI sites with too few reads as not assessed
+report-render	m-optin-empty	m-optin-empty.txt	report MEI sites with too few reads as not assessed
+report-render	m-optin-odd	m-optin-odd.html	report MEI sites with too few reads as not assessed
+report-render	m-optin-ok	m-optin-ok.html	report MEI sites with too few reads as not assessed
+report-render	m-optin-ok	m-optin-ok.txt	report MEI sites with too few reads as not assessed
+report-render	m-optin-partial	m-optin-partial.html	report MEI sites with too few reads as not assessed
+report-render	m-optin-partial	m-optin-partial.txt	report MEI sites with too few reads as not assessed
+report-render	m-optin-since	m-optin-since.html	report MEI sites with too few reads as not assessed
+report-render	m-optin-since	m-optin-since.txt	report MEI sites with too few reads as not assessed
+report-render	m-optin-stale	m-optin-stale.html	report MEI sites with too few reads as not assessed
+report-render	m-optin-stale	m-optin-stale.txt	report MEI sites with too few reads as not assessed
+report-render	s-consumer-reasons	s-consumer-reasons.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-consumer-reasons	s-consumer-reasons.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-consumer-stale	s-consumer-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-consumer-stale	s-consumer-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-detected	s-sexloss-detected.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-detected	s-sexloss-detected.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-failed	s-sexloss-failed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-failed	s-sexloss-failed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-odd	s-sexloss-odd.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sexloss-odd	s-sexloss-odd.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sv-mixed	s-sv-mixed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sv-mixed	s-sv-mixed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sv-stale	s-sv-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-sv-stale	s-sv-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table

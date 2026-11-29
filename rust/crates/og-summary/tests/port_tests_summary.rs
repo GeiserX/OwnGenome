@@ -1470,6 +1470,31 @@ fn combined_ugt1a1_agrees(case: &str, pharmcat: &str) {
 }
 
 #[test]
+fn extra_repeats_do_not_compare_an_incomplete_ugt1a1_call() {
+    let d = Sample::new("extra-repeats-incomplete-ugt1a1", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            ugt: "7/7",
+            ..ExtraRepeats::default()
+        },
+    );
+    let cpic = "Gene\tDiplotype\tPhenotype\tStatus\n\
+UGT1A1\t*1/*1\tNormal Metabolizer\t";
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}incomplete\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*1", "not_compared");
+    let ugt = repeat_reading(&summary, "UGT1A1");
+    expect(ugt, "pharmcat", r#"".""#);
+    assert!(string(ugt, "reading").contains("Not compared with PharmCAT"));
+
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}normal\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*1", "agrees");
+    expect(repeat_reading(&summary, "UGT1A1"), "pharmcat", r#""*1/*1""#);
+}
+
+#[test]
 fn extra_repeats_compare_a_combined_pharmcat_allele() {
     combined_ugt1a1_agrees("extra-repeats-exf", "*80+*28/*1");
 }
