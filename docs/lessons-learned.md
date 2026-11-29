@@ -2,6 +2,10 @@
 
 Every failure encountered during pipeline development (Mar 2026), documented so they don't happen again.
 
+## Setup A/B seed copies
+
+When an installer rewrote a seeded file in place, a hard link carried the write back to the source seed. The second installer then started with the first installer's changes. `tests/setup/ab.sh` now gives each installer its own copy and uses copy-on-write clones when supported.
+
 ## Docker Image Issues
 
 ### AnnotSV: Official image doesn't exist
