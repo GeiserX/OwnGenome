@@ -143,13 +143,18 @@ pub fn read_events(path: Option<&Path>) -> io::Result<Vec<Value>> {
     }) else {
         return Ok(Vec::new());
     };
-    Ok(lines
-        .iter()
+    Ok(events_from_lines(lines.iter().map(String::as_str)))
+}
+
+/// Decode the JSON objects in a saved weblog snapshot.
+pub fn events_from_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<Value> {
+    lines
+        .into_iter()
         .map(|l| pycompat::text::strip(l, None))
         .filter(|l| !l.is_empty())
         .filter_map(|l| loads(l).ok())
         .filter(|v| matches!(v, Value::Object(_)))
-        .collect())
+        .collect()
 }
 
 /// `{section: (source path as summary.json gives it, its file time now)}`

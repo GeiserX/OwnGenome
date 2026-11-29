@@ -111,6 +111,17 @@ impl Outputs {
             "HTML missing {expected:?}"
         );
     }
+    fn report_group(&self, expected: &str) {
+        assert!(
+            self.text.lines().any(|line| line.trim() == expected),
+            "text missing complete group {expected:?}"
+        );
+        let html = format!(r#"<p class="note">{}</p>"#, e(expected));
+        assert!(
+            self.html.lines().any(|line| line.trim() == html),
+            "HTML missing complete group {expected:?}"
+        );
+    }
 }
 
 #[test]
@@ -281,7 +292,7 @@ fn all_outputs_keep_caller_status_for_fixed_panels_without_their_screen() {
             "CYP2D6",
             "cpic",
             "pypgx (step 32 ran)",
-            "CYP2D6 (0.0%) by pypgx",
+            "Not read here, called by a step of their own (1): CYP2D6 (0.0%) by pypgx",
             "the PGx steps (07, 27) did not run",
             "the dedicated caller (pypgx, step 32) ran",
         ),
@@ -289,7 +300,11 @@ fn all_outputs_keep_caller_status_for_fixed_panels_without_their_screen() {
     let mut missing = Vec::new();
     for (gene, panel, live, report, screen, caller) in cases {
         assert_eq!(string(&out.live_row(gene)[3]), live);
-        out.report_line(report);
+        if gene == "CYP2D6" {
+            out.report_group(report);
+        } else {
+            out.report_line(report);
+        }
         let row = out.coverage(gene);
         assert_eq!(string(field(row, "panel")), panel, "{gene}");
         assert_eq!(string(field(row, "state")), "not_assessed", "{gene}");
@@ -308,5 +323,8 @@ fn all_outputs_keep_caller_status_for_fixed_panels_without_their_screen() {
             );
         }
     }
+    let unknown = owned.replace(r#""owner_status":"ran""#, r#""owner_status":null"#);
+    let out = render("fixed-panels-unknown", &fixture("0.9", "", &unknown));
+    out.report_group("Not read here, dedicated caller status unknown (3): PMS2 (0.0%) by parascopy, owner step 35 unknown, SMN1 (31.0%; exon SMN1:exon1 not read, 12.0%) by parascopy, owner step 35 unknown, CYP2D6 (0.0%) by pypgx, owner step 32 unknown");
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }

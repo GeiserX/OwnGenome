@@ -408,8 +408,7 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
             continue;
         }
         candidates.insert(sample.clone(), rd_s);
-        let (bst, events) = live.base_state(r);
-        let v = live.base_json(&bst, events.len());
+        let (bst, _) = live.base_state(r);
         let planned: Vec<_> = bst
             .steps
             .iter()
@@ -420,7 +419,7 @@ pub(crate) fn family_page(live: &Live, name: &str, d: &Path) -> Result<Value, St
             .filter(|x| x.state.as_str() == "done")
             .count();
         let (mut n, mtime) = live.attention(&rd);
-        if live.gated(sample, &rd, &v, Some(&listed)) {
+        if live.gated(sample, &rd, &bst, Some(&listed)) {
             n = None;
         }
         runs_o.insert(
@@ -515,9 +514,16 @@ fn metrics(req: &mut Req<'_>) -> io::Result<()> {
 /// map: the run summary results, a saved cutoff error, or a note while no step is done.
 pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<Value, String> {
     let d = run.folder(&live.root);
-    let (st, events) = live.base_state(run);
-    let v = live.base_json(&st, events.len());
-    match live.summary_with_error(&run.name, &d, &v) {
+    let (st, _) = live.base_state(run);
+    results_from(run, fns, live.summary_with_error(&run.name, &d, &st))
+}
+
+fn results_from(
+    run: &Run,
+    fns: &ResultsFns,
+    summary: Result<Option<std::sync::Arc<Value>>, &'static str>,
+) -> Result<Value, String> {
+    match summary {
         Ok(Some(sm)) => {
             let files = if run.dir.is_some() {
                 runs::run_files(&run.name, run.dir.as_deref())
@@ -555,15 +561,16 @@ fn results(req: &mut Req<'_>, name: &str) -> io::Result<()> {
         None => note(&run.name, NO_RESULTS_NOTE),
         Some(fns) => {
             let d = run.folder(&live.root);
-            let (st, events) = live.base_state(&run);
-            let v = live.base_json(&st, events.len());
-            match results_body(live, &run, &fns) {
+            let (st, _) = live.base_state(&run);
+            let summary = live.summary_with_error(name, &d, &st);
+            let has_summary = matches!(&summary, Ok(Some(_)));
+            match results_from(&run, &fns, summary) {
                 Ok(mut out) => {
                     // A child whose report the site keeps closed: the
                     // flagged-card count of summary.json, which the family
                     // page shows once every result to act on is opened.
-                    if live.summary(&run.name, &d, &v).is_some()
-                        && live.gated(&run.name, &d, &v, None)
+                    if has_summary
+                        && live.gated(&run.name, &d, &st, None)
                         && let Value::Object(o) = &mut out
                     {
                         o.insert(
@@ -599,9 +606,8 @@ fn finding(req: &mut Req<'_>, name: &str, id: &str) -> io::Result<()> {
         && valid_finding_id(id)
     {
         let d = run.folder(&live.root);
-        let (st, events) = live.base_state(run);
-        let v = live.base_json(&st, events.len());
-        let found = match live.summary(&run.name, &d, &v) {
+        let (st, _) = live.base_state(run);
+        let found = match live.summary(&run.name, &d, &st) {
             Some(sm) => (fns.build)(&run.name, &sm, None).map(|b| match get(&b, "findings") {
                 Some(Value::Array(f)) => f.clone(),
                 _ => Vec::new(),

@@ -919,7 +919,7 @@ fn live_results_explain_an_invalid_current_cutoff_and_recollect_only_when_stale_
     );
 
     save(
-        invalid,
+        "0.9041234560000012",
         std::time::UNIX_EPOCH + Duration::from_secs(946_684_800),
     );
     assert!(has_cards(&results()), "a stale summary must recollect");
@@ -998,4 +998,180 @@ fn a_late_trace_completion_invalidates_a_cached_callability_cutoff_notice() {
         get_key(&result, "note")
     );
     assert!(matches!(get_key(&result, "chapters"), Value::Array(c) if !c.is_empty()));
+}
+
+fn cutoff_revision_fixture(name: &str) -> (Work, std::path::PathBuf) {
+    let w = Work::new(name);
+    let root = make_root(&w);
+    let first = CLINVAR_DONE.replace(
+        r#""task_id": 9,"#,
+        r#""task_id": 9, "attempt": 1, "hash": "ab/000009","#,
+    );
+    store(&w, RUN, &[&first, STEP06_OK]);
+    let path = root.join(RUN).join("summary.json");
+    write(
+        &path,
+        r#"{"sample":"DEMO-001","sections":{"callability":{"state":"ok","data":{
+        "min_share":0.9041234560000011,"catalog_genes":1,"read":0,
+        "not_read":[{"gene":"REVISIONGENE","share":0.9,"status":"not read"}],"not_read_owned":[]
+    }}}}"#,
+    );
+    set_cutoff_mtime(&path);
+    (w, path)
+}
+
+fn set_cutoff_mtime(path: &Path) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::new(1_767_348_390, 400_000_000))
+        .unwrap();
+}
+
+fn cutoff_revision_server(w: &Work) -> Server {
+    let mut c = config(w);
+    c.results = Some(og_live::plugins::ResultsFns {
+        build: og_live::results::build,
+        overview: og_live::results::overview,
+    });
+    start(c)
+}
+
+fn cutoff_revision_response(server: &Server, endpoint: &str) -> Value {
+    let response = get(server.port(), &format!("/runs/{RUN}/{endpoint}.json"));
+    assert_eq!(response.status, 200);
+    response.json()
+}
+
+fn cutoff_revision(s: &Value) -> i128 {
+    match get_key(s, "results_revision") {
+        Value::Int(revision) => *revision,
+        v => panic!("expected numeric results_revision, got {v:?}"),
+    }
+}
+
+fn cutoff_revision_trace(w: &Work, id: u32, attempt: u32, submit: &str, duration: &str) {
+    write(
+        &w.root().join("pipeline_info/trace_revision.txt"),
+        &format!(
+            "task_id\thash\tnative_id\tname\tstatus\texit\tsubmit\tduration\trealtime\tattempt\n\
+         {id}\tab/000019\t1\tCLINICAL:CLINVAR_SCREEN ({RUN})\tCOMPLETED\t0\t2026-01-02 {submit}\t{duration}\t{duration}\t{attempt}\n"
+        ),
+    );
+}
+
+fn cutoff_notice(server: &Server) -> String {
+    s(get_key(
+        &cutoff_revision_response(server, "results"),
+        "note",
+    ))
+    .to_owned()
+}
+
+fn assert_revision_after_trace(w: &Work, server: &Server, before: Value) {
+    let after = cutoff_revision_response(server, "state");
+    assert_eq!(get_key(&before, "events"), get_key(&after, "events"));
+    assert_eq!(steps_of(&before), steps_of(&after));
+    assert!(
+        cutoff_notice(server).is_empty(),
+        "the warm server kept the cutoff notice"
+    );
+    let cold = cutoff_revision_server(w);
+    assert!(
+        cutoff_notice(&cold).is_empty(),
+        "the cold server kept the cutoff notice"
+    );
+    assert!(cutoff_revision(&after) > cutoff_revision(&before));
+    assert_eq!(
+        cutoff_revision(&cutoff_revision_response(server, "state")),
+        cutoff_revision(&after)
+    );
+}
+
+#[test]
+fn results_revision_uses_subsecond_trace_completion() {
+    let (w, _) = cutoff_revision_fixture("revision-subsecond");
+    let server = cutoff_revision_server(&w);
+    let before = cutoff_revision_response(&server, "state");
+    assert!(cutoff_notice(&server).contains("15 decimal places"));
+    cutoff_revision_trace(&w, 19, 1, "10:06:30.500", "300ms");
+    assert_revision_after_trace(&w, &server, before);
+}
+
+#[test]
+fn results_revision_prefers_a_new_attempt_after_clock_rollback() {
+    let (w, _) = cutoff_revision_fixture("revision-rollback");
+    let server = cutoff_revision_server(&w);
+    let before = cutoff_revision_response(&server, "state");
+    assert!(cutoff_notice(&server).contains("15 decimal places"));
+    cutoff_revision_trace(&w, 19, 2, "10:06:19.000", "1s");
+    assert_revision_after_trace(&w, &server, before);
+}
+
+#[test]
+fn results_revision_reconciles_a_reused_nextflow_task_id() {
+    let (w, _) = cutoff_revision_fixture("revision-reused-task-id");
+    let server = cutoff_revision_server(&w);
+    let before = cutoff_revision_response(&server, "state");
+    assert!(cutoff_notice(&server).contains("15 decimal places"));
+    cutoff_revision_trace(&w, 9, 2, "10:07:00.000", "1s");
+    assert_revision_after_trace(&w, &server, before);
+}
+
+#[test]
+fn results_revision_reads_a_same_size_same_mtime_summary_replacement() {
+    let (w, path) = cutoff_revision_fixture("revision-replacement");
+    let server = cutoff_revision_server(&w);
+    let before = cutoff_revision_response(&server, "state");
+    assert!(cutoff_notice(&server).contains("15 decimal places"));
+    let old = fs::read_to_string(&path).unwrap();
+    let replacement = old.replace("0.9041234560000011", "0.9041234560000010");
+    assert_eq!(old.len(), replacement.len());
+    let temp = path.with_extension("new");
+    write(&temp, &replacement);
+    set_cutoff_mtime(&temp);
+    fs::rename(temp, &path).unwrap();
+    let result = cutoff_revision_response(&server, "results");
+    assert!(
+        s(get_key(&result, "note")).is_empty(),
+        "cached cutoff notice"
+    );
+    assert!(
+        format!("{result:?}").contains("REVISIONGENE"),
+        "saved results should be served"
+    );
+    let after = cutoff_revision_response(&server, "state");
+    assert!(cutoff_revision(&after) > cutoff_revision(&before));
+    assert_eq!(
+        cutoff_revision(&cutoff_revision_response(&server, "state")),
+        cutoff_revision(&after)
+    );
+}
+
+#[test]
+fn results_revision_ignores_a_summary_mtime_change_with_unchanged_content() {
+    let (w, path) = cutoff_revision_fixture("revision-mtime-only");
+    let summary = fs::read_to_string(&path)
+        .unwrap()
+        .replace("0.9041234560000011", "0.9041234560000010");
+    write(&path, &summary);
+    set_cutoff_mtime(&path);
+    let server = cutoff_revision_server(&w);
+    let before = cutoff_revision_response(&server, "state");
+    let results = || cutoff_revision_response(&server, "results");
+    assert!(format!("{:?}", results()).contains("REVISIONGENE"));
+
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_767_348_300))
+        .unwrap();
+    assert!(
+        format!("{:?}", results()).contains("REVISIONGENE"),
+        "a timestamp-only change must not replace the cached saved results"
+    );
+    let after = cutoff_revision_response(&server, "state");
+    assert_eq!(cutoff_revision(&after), cutoff_revision(&before));
 }

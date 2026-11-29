@@ -284,17 +284,24 @@
 
   // --- live: state.json and the event stream ---
   var timer = null;
+  var refreshing = false;
   function refresh() {
+    if (refreshing) { return; }
+    refreshing = true;
     fetch('state.json', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
       if (r.status === 401) { window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname); return null; }
       return r.ok ? r.json() : null;
-    }).then(function (s) { if (s) { show(s); } }).catch(function () { root.setAttribute('data-pgp-status', 'offline'); });
+    }).then(function (s) { if (s) { show(s); } }).catch(function () {
+      root.setAttribute('data-pgp-status', 'offline');
+    }).finally(function () { refreshing = false; });
   }
   function later() { if (timer) { clearTimeout(timer); } timer = setTimeout(refresh, 800); }
   var opens = 0;
   function live() {
     refresh();
     stream();
+    // Traces and saved summaries can change without a weblog message.
+    setInterval(refresh, 5000);
   }
   function stream() {
     var es = new EventSource('events');

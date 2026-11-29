@@ -33,10 +33,6 @@
     ((state && state.steps) || []).forEach(function (s) { by[s.step] = s; });
     return by;
   }
-  function doneSet() {
-    return ((state && state.steps) || []).filter(function (s) { return s.state === 'done'; })
-      .map(function (s) { return s.step; }).join(',');
-  }
   function running() { return !!(state && state.run && state.run.state === 'running'); }
   // What a card can show at this moment: 'show', 'waiting' (a step still to come), 'running' (one of its
   // steps runs now), 'failed', 'notrun' (none planned) or 'empty' (its steps ended and wrote nothing).
@@ -1085,7 +1081,7 @@
 
   // --- data ---------------------------------------------------------------------------------------
   function load() {
-    var key = replay ? 'replay' : doneSet() + '|' + ((state && state.results_stamp) || '');
+    var key = replay ? 'replay' : String(state && state.results_revision);
     if (key === fetchedFor) { return; }
     fetchedFor = key;
     U.getJSON('results.json').then(function (r) {

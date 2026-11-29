@@ -22,16 +22,19 @@ use jiff::tz::TimeZone;
 use og_render::model::{Malformed, Summary};
 use og_render::sections::clinvar::D;
 use og_runlog::files;
-use og_runlog::state::{Inputs, RunState, State, trace_files};
+use og_runlog::state::{Inputs, RunState, State, StepState, trace_files};
 use og_runlog::steps::Step;
 use og_runlog::tasks;
 use og_summary::callability::{CUTOFF_ERROR, load_summary};
 use pycompat::json::{self, Dump, Value};
 use pycompat::value::{py_str, truthy};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
+use std::io::Read;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -88,21 +91,15 @@ pub fn now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// A file's (mtime in ns, size); `None` when it cannot be read.
-pub fn file_stamp(p: &Path) -> Option<(i128, u64)> {
-    let m = fs::metadata(p).ok()?;
-    Some((pycompat::mtime::mtime_ns(p).ok()?, m.len()))
-}
-
 // --- the stored messages ------------------------------------------------------------------
 
 struct Cached {
-    stamp: Option<(i128, u64)>,
+    digest: ContentHash,
     events: Arc<Vec<Value>>,
 }
 
 /// `STATE_DIR/runs/<run>/events.jsonl` of every run, kept in memory and read
-/// again when the file's time or size changes.
+/// again from a new content snapshot.
 pub struct Store {
     dir: PathBuf,
     runs: Mutex<HashMap<String, Cached>>,
@@ -140,20 +137,25 @@ impl Store {
     /// The stored messages of `run`: each line that is a JSON object.
     pub fn events(&self, run: &str) -> Arc<Vec<Value>> {
         let p = self.path(run);
-        let stamp = file_stamp(&p);
+        let raw = if p.is_file() {
+            fs::read(&p).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let digest = content_hash(&raw);
+        let mut runs = lock(&self.runs);
+        if let Some(c) = runs.get(run)
+            && c.digest == digest
         {
-            let runs = lock(&self.runs);
-            if let Some(c) = runs.get(run)
-                && c.stamp == stamp
-            {
-                return Arc::clone(&c.events);
-            }
+            return Arc::clone(&c.events);
         }
-        let events = Arc::new(files::read_events(Some(&p)).unwrap_or_default());
-        lock(&self.runs).insert(
+        let events = Arc::new(files::events_from_lines(
+            String::from_utf8_lossy(&raw).split(['\n', '\r']),
+        ));
+        runs.insert(
             run.to_owned(),
             Cached {
-                stamp,
+                digest,
                 events: Arc::clone(&events),
             },
         );
@@ -170,10 +172,18 @@ impl Store {
         stop: &AtomicBool,
     ) -> Vec<Value> {
         let end = Instant::now() + timeout;
+        let path = self.path(run);
+        let mut seen = None;
         loop {
-            let evs = self.events(run);
-            if evs.len() > after {
-                return evs[after..].to_vec();
+            // Weblog writers append. State requests also read the complete
+            // contents, so the stream can wait for a length change.
+            let length = fs::metadata(&path).ok().map(|m| m.len());
+            if seen != Some(length) {
+                let evs = self.events(run);
+                if evs.len() > after {
+                    return evs[after..].to_vec();
+                }
+                seen = Some(length);
             }
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() || stop.load(Ordering::SeqCst) {
@@ -528,63 +538,142 @@ fn utc_seconds(text: &str) -> Option<f64> {
     Some(z.timestamp().as_second() as f64)
 }
 
-/// The done steps of a state's JSON, by number.
-fn done_steps(st: &Value) -> Vec<&Value> {
-    match get(st, "steps") {
-        Some(Value::Array(a)) => a
-            .iter()
-            .filter(|s| get_str(s, "state") == Some("done"))
-            .collect(),
-        _ => Vec::new(),
+type ContentHash = [u8; 32];
+
+fn content_hash(bytes: &[u8]) -> ContentHash {
+    Sha256::digest(bytes).into()
+}
+
+/// Run state with the observations the results reader uses for freshness.
+/// This evidence stays on the server.
+pub struct LiveState<'a> {
+    state: State<'a>,
+    input: ContentHash,
+    run_id: RunIdentity,
+}
+
+impl<'a> Deref for LiveState<'a> {
+    type Target = State<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.state
     }
 }
 
-/// Read a current summary.json without following links outside the run.
-/// A rejected callability cutoff is retained for the results notice.
-fn summary_file(d: &Path, st: &Value) -> Result<Option<Value>, &'static str> {
-    let p = d.join("summary.json");
-    if !inside(&p, &realpath(d)) {
-        return Ok(None);
-    }
-    let Ok(mtime) = pycompat::mtime::mtime(&p) else {
-        return Ok(None);
-    };
-    if done_steps(st).into_iter().any(|s| {
-        get_str(s, "ended_utc")
-            .and_then(utc_seconds)
-            .is_none_or(|end| end > mtime)
-    }) {
-        return Ok(None);
-    }
-    let Ok(raw) = fs::read(&p) else {
-        return Ok(None);
-    };
-    match load_summary(&String::from_utf8_lossy(&raw)) {
-        Ok(v) => Ok(matches!(get(&v, "sections"), Some(Value::Object(_))).then_some(v)),
-        Err(json::JsonError::Decode(CUTOFF_ERROR, _)) => Err(CUTOFF_ERROR),
-        Err(_) => Ok(None),
+fn done_steps<'s, 'a>(
+    st: &'s LiveState<'a>,
+) -> impl Iterator<Item = &'s og_runlog::state::StepOut<'a>> {
+    st.steps.iter().filter(|s| s.state == StepState::Done)
+}
+
+#[derive(Clone)]
+struct RunIdentity {
+    event_offset: usize,
+    nextflow_id: Option<String>,
+    started: Option<f64>,
+}
+
+impl RunIdentity {
+    fn matches(&self, other: &Self) -> bool {
+        self.event_offset == other.event_offset
+            && self.started == other.started
+            && self
+                .nextflow_id
+                .as_ref()
+                .zip(other.nextflow_id.as_ref())
+                .is_none_or(|(a, b)| a == b)
     }
 }
 
-/// The cache key of a run's summary: the completed steps and their end times,
-/// the message count and summary.json's stamp.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SummaryKey {
-    pub done: Vec<(String, Option<String>)>,
-    pub events: Option<Value>,
-    pub stamp: Option<(i128, u64)>,
+/// The task's identity, with the hash and retry number when they are known.
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct Attempt {
+    name: String,
+    id: String,
+    hash: Option<String>,
+    retry: u64,
+}
+
+impl Attempt {
+    fn matches(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.id == other.id
+            && self.retry == other.retry
+            && self
+                .hash
+                .as_ref()
+                .zip(other.hash.as_ref())
+                .is_none_or(|(a, b)| a == b)
+    }
+}
+
+struct SavedSummary {
+    bytes: Vec<u8>,
+    digest: ContentHash,
+    modified: Option<f64>,
+}
+
+impl SavedSummary {
+    fn read(d: &Path, root: &Path) -> Option<Self> {
+        let p = d.join("summary.json");
+        if !inside(&p, &realpath(d)) || !inside(&p, root) || !p.is_file() {
+            return None;
+        }
+        let mut file = fs::File::open(p).ok()?;
+        let modified = file
+            .metadata()
+            .ok()?
+            .modified()
+            .ok()
+            .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+            .map(|t| t.as_secs_f64());
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).ok()?;
+        Some(Self {
+            digest: content_hash(&bytes),
+            bytes,
+            modified,
+        })
+    }
+
+    fn predates(&self, state: &LiveState<'_>) -> bool {
+        done_steps(state).any(|step| {
+            step.ended_epoch
+                .zip(self.modified)
+                .is_none_or(|(end, saved)| end > saved)
+        })
+    }
+
+    fn parse(&self) -> Result<Option<Value>, &'static str> {
+        match load_summary(&String::from_utf8_lossy(&self.bytes)) {
+            Ok(v) => Ok(matches!(get(&v, "sections"), Some(Value::Object(_))).then_some(v)),
+            Err(json::JsonError::Decode(CUTOFF_ERROR, _)) => Err(CUTOFF_ERROR),
+            Err(_) => Ok(None),
+        }
+    }
 }
 
 type SummaryRead = Result<Option<Arc<Value>>, &'static str>;
+type SummarySlot = Arc<Mutex<Option<SummaryEntry>>>;
 
-struct SummaryEntry {
-    key: SummaryKey,
-    headlines: Option<Value>,
-    summary: SummaryRead,
+#[derive(PartialEq)]
+struct ResultsInput {
+    state: ContentHash,
+    saved: Option<ContentHash>,
 }
 
-/// A summary.json's stamp and the overview read from it.
-type Stamped = ((i128, u64), Value);
+struct SummaryEntry {
+    input: ResultsInput,
+    revision: u64,
+    run: RunIdentity,
+    attempts: HashSet<Attempt>,
+    stale_by_attempt: bool,
+    stale: bool,
+    headlines: Option<Value>,
+    summary: Option<SummaryRead>,
+}
+
+type Stamped = (ContentHash, Value);
 
 /// The overview of a summary for the home page (`levels`, `attention`,
 /// `top`, `lead`, ...), and the results built from one: what
@@ -608,13 +697,12 @@ pub struct Live {
     pub streams: AtomicUsize,
     pub max_streams: AtomicUsize,
     pub stopping: AtomicBool,
-    summaries: Mutex<HashMap<String, SummaryEntry>>,
-    /// summary.json path -> (its stamp, its overview).
+    summaries: Mutex<HashMap<String, SummarySlot>>,
+    results_revision: AtomicU64,
+    /// summary.json path -> (its content hash, its overview).
     attention_cache: Mutex<HashMap<PathBuf, Stamped>>,
-    /// run -> (the summary results.json reads now, its overview).
-    summary_overviews: Mutex<HashMap<String, (Arc<Value>, Overview)>>,
-    /// run -> (the summary key, the overview of that summary).
-    live_overview: Mutex<HashMap<String, (SummaryKey, Overview)>>,
+    /// run -> (the summary revision, the overview of that summary).
+    summary_overviews: Mutex<HashMap<String, (u64, Overview)>>,
 }
 
 impl Live {
@@ -642,9 +730,9 @@ impl Live {
             streams: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
             summaries: Mutex::new(HashMap::new()),
+            results_revision: AtomicU64::new(0),
             attention_cache: Mutex::new(HashMap::new()),
             summary_overviews: Mutex::new(HashMap::new()),
-            live_overview: Mutex::new(HashMap::new()),
             cfg,
         }
     }
@@ -664,7 +752,7 @@ impl Live {
 
     /// The state of `run`'s newest run, without headlines or plugins (the
     /// home page's view), and its messages.
-    pub fn base_state(&self, run: &Run) -> (State<'_>, Arc<Vec<Value>>) {
+    pub fn base_state(&self, run: &Run) -> (LiveState<'_>, Arc<Vec<Value>>) {
         let d = run.folder(&self.root);
         let events = self.store.events(&run.name);
         let st = self.base_state_of(&run.name, &d, &events);
@@ -672,7 +760,7 @@ impl Live {
     }
 
     /// [`Live::base_state`] of the messages `events`.
-    pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> State<'_> {
+    pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> LiveState<'_> {
         self.base_state_of_at(name, d, events, None)
     }
 
@@ -682,7 +770,7 @@ impl Live {
         d: &Path,
         events: &[Value],
         replay: Option<f64>,
-    ) -> State<'_> {
+    ) -> LiveState<'_> {
         let cur = current_run(events);
         let status = files::read_run_status(&d.join("logs").join("run_status.tsv"))
             .ok()
@@ -724,7 +812,32 @@ impl Live {
         if run_finished(events) && matches!(st.run, RunState::Running | RunState::Stopped) {
             st.run = RunState::Finished;
         }
-        st
+        let mut semantic = st.to_json();
+        if let Value::Object(fields) = &mut semantic {
+            fields.shift_remove("generated_utc");
+            if let Some(Value::Object(run)) = fields.get_mut("run") {
+                run.shift_remove("last_heard_utc");
+            }
+        }
+        let mut input = Sha256::new();
+        input.update(dumps_compact(&semantic));
+        input.update(format!("{:?}", (&status, &pt, &inp.trace_tasks)));
+        for event in events {
+            input.update(dumps_compact(event));
+            input.update(b"\n");
+        }
+        LiveState {
+            state: st,
+            input: input.finalize().into(),
+            run_id: RunIdentity {
+                event_offset: events.len() - cur.len(),
+                nextflow_id: cur
+                    .iter()
+                    .find_map(|event| get_str(event, "runId"))
+                    .map(str::to_owned),
+                started,
+            },
+        }
     }
 
     /// [`Live::base_state`] as JSON, with `events`: the message count the
@@ -738,7 +851,7 @@ impl Live {
     }
 
     /// `state.json` of `run`: the base state, each section's report anchor,
-    /// the headlines, the summary's stamp and what the plugins add.
+    /// the headlines, the results revision and what the plugins add.
     pub fn state(&self, run: &Run) -> Value {
         let d = run.folder(&self.root);
         let (st, events) = self.base_state(run);
@@ -772,7 +885,7 @@ impl Live {
         &self,
         run: &Run,
         d: &Path,
-        st: &State<'_>,
+        st: &LiveState<'_>,
         events: usize,
         plugins: Value,
     ) -> Value {
@@ -783,63 +896,119 @@ impl Live {
                 anchors.insert(k.clone(), s(a));
             }
         }
-        let headlines = self.headlines(&run.name, d, &v);
-        let stamp = file_stamp(&d.join("summary.json"))
-            .map_or(Value::Null, |(m, n)| Value::Str(format!("{m}-{n}")));
+        let (revision, headlines) = self.headlines(&run.name, d, st);
         if let Value::Object(o) = &mut v {
             o.insert("anchors".into(), Value::Object(anchors));
             o.insert("headlines".into(), headlines);
-            o.insert("results_stamp".into(), stamp);
+            o.insert("results_revision".into(), Value::Int(i128::from(revision)));
             o.insert("plugins".into(), plugins);
         }
         v
     }
 
-    fn summary_key(&self, d: Option<&Path>, st: &Value) -> SummaryKey {
-        SummaryKey {
-            done: done_steps(st)
-                .iter()
-                .filter_map(|s| {
-                    Some((
-                        get_str(s, "step")?.to_owned(),
-                        get_str(s, "ended_utc").map(str::to_owned),
-                    ))
-                })
-                .collect(),
-            events: get(st, "events").cloned(),
-            stamp: d.and_then(|d| file_stamp(&d.join("summary.json"))),
-        }
+    fn summary_slot(&self, sample: &str) -> SummarySlot {
+        lock(&self.summaries)
+            .entry(sample.to_owned())
+            .or_default()
+            .clone()
     }
 
-    /// The run's summary for the steps that are done: its summary.json when
-    /// that is newer than the end of every done step, else collected now.
-    /// Read again only when a completed step or its end time, the message count or
-    /// summary.json change; `None` while nothing is done.
-    pub fn summary(&self, sample: &str, d: &Path, st: &Value) -> Option<Arc<Value>> {
+    fn observe_results(
+        &self,
+        sample: &str,
+        d: &Path,
+        st: &LiveState<'_>,
+        saved: Option<&SavedSummary>,
+        collect: bool,
+    ) -> (u64, Option<SummaryRead>) {
+        let slot = self.summary_slot(sample);
+        let mut slot = lock(&slot);
+        let digest = saved.map(|s| s.digest);
+        let input = ResultsInput {
+            state: st.input,
+            saved: digest,
+        };
+        if slot.as_ref().is_none_or(|prev| prev.input != input) {
+            let done: HashSet<_> = done_steps(st)
+                .flat_map(|s| s.step.processes.iter().map(String::as_str))
+                .collect();
+            let completed: Vec<_> = st
+                .tasks
+                .iter()
+                .filter(|t| tasks::done_ok(&t.status) && done.contains(t.process.as_str()))
+                .collect();
+            let mut attempts: HashSet<_> = completed
+                .iter()
+                .map(|t| Attempt {
+                    name: t.name.clone(),
+                    id: t.id.clone(),
+                    hash: t.hash.clone(),
+                    retry: t.attempt.unwrap_or(1),
+                })
+                .collect();
+            let mut stale_by_attempt = slot.as_ref().map_or_else(
+                || completed.iter().any(|t| t.clock_rollback),
+                |prev| {
+                    prev.input.saved == digest
+                        && (prev.stale_by_attempt
+                            || !prev.run.matches(&st.run_id)
+                            || attempts.iter().any(|attempt| {
+                                !prev.attempts.iter().any(|old| attempt.matches(old))
+                            }))
+                },
+            );
+            if saved.is_none() {
+                stale_by_attempt = false;
+            }
+            if let Some(prev) = slot.as_ref().filter(|prev| prev.input.saved == digest) {
+                attempts.extend(prev.attempts.iter().cloned());
+            }
+            let revision = self.results_revision.fetch_add(1, Ordering::Relaxed) + 1;
+            *slot = Some(SummaryEntry {
+                input,
+                revision,
+                run: st.run_id.clone(),
+                attempts,
+                stale_by_attempt,
+                stale: stale_by_attempt || saved.is_some_and(|s| s.predates(st)),
+                headlines: None,
+                summary: None,
+            });
+        }
+
+        let entry = slot.as_mut().expect("results revision has been assigned");
+        if collect && entry.summary.is_none() {
+            let summary = if done_steps(st).next().is_none() || !d.is_dir() {
+                Ok(None)
+            } else {
+                saved
+                    .filter(|_| !entry.stale)
+                    .map_or(Ok(None), SavedSummary::parse)
+                    .map(|saved| saved.or_else(|| self.collect(sample, d)).map(Arc::new))
+            };
+            entry.summary = Some(summary);
+        }
+        (entry.revision, entry.summary.clone())
+    }
+
+    fn summary_snapshot(&self, sample: &str, d: &Path, st: &LiveState<'_>) -> (u64, SummaryRead) {
+        let saved = SavedSummary::read(d, &self.root);
+        let (revision, summary) = self.observe_results(sample, d, st, saved.as_ref(), true);
+        (revision, summary.expect("requested summary"))
+    }
+
+    /// The freshest results summary for this run.
+    pub fn summary(&self, sample: &str, d: &Path, st: &LiveState<'_>) -> Option<Arc<Value>> {
         self.summary_with_error(sample, d, st).ok().flatten()
     }
 
-    pub(crate) fn summary_with_error(&self, sample: &str, d: &Path, st: &Value) -> SummaryRead {
-        let key = self.summary_key(Some(d), st);
-        if let Some(e) = lock(&self.summaries).get(sample)
-            && e.key == key
-        {
-            return e.summary.clone();
-        }
-        let summary = if !key.done.is_empty() && d.is_dir() {
-            summary_file(d, st).map(|saved| saved.or_else(|| self.collect(sample, d)).map(Arc::new))
-        } else {
-            Ok(None)
-        };
-        lock(&self.summaries).insert(
-            sample.to_owned(),
-            SummaryEntry {
-                key,
-                headlines: None,
-                summary: summary.clone(),
-            },
-        );
-        summary
+    pub(crate) fn summary_with_error(
+        &self,
+        sample: &str,
+        d: &Path,
+        st: &LiveState<'_>,
+    ) -> SummaryRead {
+        self.summary_snapshot(sample, d, st).1
     }
 
     /// `og summary collect` of the folder, in this process; `None` (and a
@@ -864,38 +1033,30 @@ impl Live {
         }
     }
 
-    /// `{section: {text, tone, step}}` for the sections of the done steps.
-    pub fn headlines(&self, sample: &str, d: &Path, st: &Value) -> Value {
-        let summary = self.summary(sample, d, st);
-        let key = self.summary_key(Some(d), st);
-        if let Some(e) = lock(&self.summaries).get(sample)
-            && e.key == key
-            && let Some(h) = &e.headlines
+    /// The revision and the headlines from the same results snapshot.
+    fn headlines(&self, sample: &str, d: &Path, st: &LiveState<'_>) -> (u64, Value) {
+        let (revision, summary) = self.summary_snapshot(sample, d, st);
+        let slot = self.summary_slot(sample);
+        if let Some(entry) = lock(&slot).as_ref().filter(|e| e.revision == revision)
+            && let Some(h) = &entry.headlines
         {
-            return h.clone();
+            return (revision, h.clone());
         }
         let mut out = Obj::new();
-        let parsed = summary
-            .as_ref()
-            .and_then(|sm| Summary::parse(&dumps(sm)).ok());
-        if let (Some(sm), Some(parsed)) = (&summary, &parsed) {
+        if let Ok(Some(sm)) = &summary
+            && let Ok(parsed) = Summary::parse(&dumps(sm))
+        {
             let sections = get(sm, "sections");
             for step in done_steps(st) {
-                let Some(Value::Array(keys)) = get(step, "sections") else {
-                    continue;
-                };
-                for k in keys.iter().filter_map(|k| match k {
-                    Value::Str(x) => Some(x.as_str()),
-                    _ => None,
-                }) {
+                for k in &step.step.sections {
                     let sec = sections.and_then(|x| get(x, k));
-                    if let Some((text, tone)) = headline(k, sec, parsed) {
+                    if let Some((text, tone)) = headline(k, sec, &parsed) {
                         out.insert(
-                            k.to_owned(),
+                            k.clone(),
                             obj([
                                 ("text", Value::Str(text)),
                                 ("tone", s(tone)),
-                                ("step", get(step, "step").cloned().unwrap_or(Value::Null)),
+                                ("step", s(&step.step.step)),
                             ]),
                         );
                     }
@@ -903,62 +1064,41 @@ impl Live {
             }
         }
         let out = Value::Object(out);
-        if let Some(e) = lock(&self.summaries).get_mut(sample)
-            && e.key == key
-            && e.summary
-                .as_ref()
-                .ok()
-                .and_then(Option::as_ref)
-                .map(Arc::as_ptr)
-                == summary.as_ref().map(Arc::as_ptr)
-        {
-            e.headlines = Some(out.clone());
+        if let Some(entry) = lock(&slot).as_mut().filter(|e| e.revision == revision) {
+            entry.headlines = Some(out.clone());
         }
-        out
+        (revision, out)
     }
 
-    /// The overview of `<run>/summary.json` and its time, cached by its
-    /// stamp; `(None, None)` without one. A summary.json that links out of
-    /// its run is never read. Without the results the overview is `None`.
+    /// The saved summary's overview and its time. The content hash keys the cache.
     pub fn overview(&self, d: &Path) -> (Overview, Option<f64>) {
+        let saved = SavedSummary::read(d, &self.root);
+        self.saved_overview(d, saved.as_ref())
+    }
+
+    fn saved_overview(&self, d: &Path, saved: Option<&SavedSummary>) -> (Overview, Option<f64>) {
+        let Some(saved) = saved else {
+            return (None, None);
+        };
         let p = d.join("summary.json");
-        if !inside(&p, &realpath(d)) || !inside(&p, &self.root) {
+        if !inside(&p, &self.root) {
             return (None, None);
         }
-        let Ok(mtime) = pycompat::mtime::mtime(&p) else {
-            return (None, None);
-        };
         let Some(fns) = &self.cfg.results else {
-            return (None, Some(mtime));
+            return (None, saved.modified);
         };
-        let stamp = file_stamp(&p);
-        if let Some(st) = stamp
-            && let Some((h, v)) = lock(&self.attention_cache).get(&p)
-            && *h == st
+        if let Some((digest, value)) = lock(&self.attention_cache).get(&p)
+            && *digest == saved.digest
         {
-            return (Some(v.clone()), Some(mtime));
+            return (Some(value.clone()), saved.modified);
         }
-        let n = fs::read(&p)
-            .ok()
-            .and_then(|b| load_summary(&String::from_utf8_lossy(&b)).ok())
-            .ok_or_else(|| "not JSON".to_owned())
-            .and_then(|v| (fns.overview)(&v));
-        match n {
-            Ok(v) => {
-                if let Some(st) = stamp {
-                    lock(&self.attention_cache).insert(p, (st, v.clone()));
-                }
-                (Some(v), Some(mtime))
-            }
-            Err(_) => {
-                let run = d.file_name().map(|n| n.to_string_lossy().into_owned());
-                eprintln!(
-                    "og live serve: {}/summary.json not read",
-                    run.unwrap_or_default()
-                );
-                (None, Some(mtime))
-            }
+        if let Ok(Some(summary)) = saved.parse()
+            && let Ok(value) = (fns.overview)(&summary)
+        {
+            lock(&self.attention_cache).insert(p, (saved.digest, value.clone()));
+            return (Some(value), saved.modified);
         }
+        (None, saved.modified)
     }
 
     /// The count of cards worth a look, from `<run>/summary.json` alone.
@@ -977,25 +1117,23 @@ impl Live {
         runs::child_of(&fams, name)
     }
 
-    /// The overview of the summary results.json reads now, cached with that
-    /// summary; `None` while there is none.
-    pub fn summary_overview(&self, name: &str, d: &Path, st: &Value) -> Overview {
-        let sm = self.summary(name, d, st)?;
+    /// The overview of the same summary as results.json.
+    pub fn summary_overview(&self, name: &str, d: &Path, st: &LiveState<'_>) -> Overview {
+        let (revision, summary) = self.summary_snapshot(name, d, st);
+        let summary = summary.ok().flatten()?;
+        self.overview_for_revision(name, revision, &summary)
+    }
+
+    fn overview_for_revision(&self, name: &str, revision: u64, summary: &Value) -> Overview {
         let fns = self.cfg.results.as_ref()?;
-        if let Some((s0, o)) = lock(&self.summary_overviews).get(name)
-            && Arc::ptr_eq(s0, &sm)
+        if let Some((known, out)) = lock(&self.summary_overviews).get(name)
+            && *known == revision
         {
-            return o.clone();
+            return out.clone();
         }
-        let o = match (fns.overview)(&sm) {
-            Ok(v) => Some(v),
-            Err(_) => {
-                eprintln!("og live serve: overview of {name} not built");
-                None
-            }
-        };
-        lock(&self.summary_overviews).insert(name.to_owned(), (sm, o.clone()));
-        o
+        let out = (fns.overview)(summary).ok();
+        lock(&self.summary_overviews).insert(name.to_owned(), (revision, out.clone()));
+        out
     }
 
     /// Whether `name`'s own page keeps its report closed: a child whose
@@ -1005,7 +1143,7 @@ impl Live {
         &self,
         name: &str,
         d: &Path,
-        st: &Value,
+        st: &LiveState<'_>,
         runs: Option<&BTreeMap<String, Run>>,
     ) -> bool {
         if !self.child(name, runs) {
@@ -1024,7 +1162,6 @@ impl Live {
     pub fn runs_index(&self) -> Value {
         let runs = self.runs();
         lock(&self.summaries).retain(|k, _| runs.contains_key(k));
-        lock(&self.live_overview).retain(|k, _| runs.contains_key(k));
         lock(&self.summary_overviews).retain(|k, _| runs.contains_key(k));
         let keep: BTreeSet<PathBuf> = runs
             .values()
@@ -1068,36 +1205,15 @@ impl Live {
             item.insert("done".into(), Value::Int(count("done")));
             item.insert("running".into(), Value::Int(count("running")));
             item.insert("failed".into(), Value::Int(count("failed")));
-            let (mut o, mtime) = self.overview(&d);
-            // While a run goes, the summary its page last read (results.json's
-            // own) is newer than summary.json: count from it while it is
-            // current, so the home never says less than the person page.
+            let saved = SavedSummary::read(&d, &self.root);
+            let (mut o, mtime) = self.saved_overview(&d, saved.as_ref());
             if st.run == RunState::Running && self.cfg.results.is_some() {
-                let key = self.summary_key(Some(&d), &v);
-                let hit = lock(&self.summaries)
-                    .get(name)
-                    .filter(|e| e.key.done == key.done && e.key.stamp == key.stamp)
-                    .map(|e| (e.key.clone(), e.summary.clone()));
-                if let Some((hk, Ok(Some(sm)))) = hit {
-                    let cached = lock(&self.live_overview)
-                        .get(name)
-                        .filter(|(k, _)| *k == hk)
-                        .map(|(_, o)| o.clone());
-                    let lo = cached.unwrap_or_else(|| {
-                        let fns = self.cfg.results.as_ref().map(|f| f.overview);
-                        let lo = fns.and_then(|f| match f(&sm) {
-                            Ok(v) => Some(v),
-                            Err(_) => {
-                                eprintln!("og live serve: overview of {name} not built");
-                                None
-                            }
-                        });
-                        lock(&self.live_overview).insert(name.clone(), (hk, lo.clone()));
-                        lo
-                    });
-                    if lo.is_some() {
-                        o = lo;
-                    }
+                let (revision, summary) =
+                    self.observe_results(name, &d, &st, saved.as_ref(), false);
+                if let Some(Ok(Some(sm))) = summary
+                    && let Some(live) = self.overview_for_revision(name, revision, &sm)
+                {
+                    o = Some(live);
                 }
             }
             // A child's results to act on decide whether its own page is
@@ -1105,7 +1221,7 @@ impl Live {
             // overview above, has one, that summary's overview replaces it,
             // so the home page closes the child exactly when its page does.
             if self.child(name, Some(&runs)) {
-                let so = self.summary_overview(name, &d, &v);
+                let so = self.summary_overview(name, &d, &st);
                 if so.is_some() && (has_act(so.as_ref()) || has_act(o.as_ref())) {
                     o = so;
                 }
