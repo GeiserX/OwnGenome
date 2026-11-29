@@ -5,9 +5,9 @@
 //!
 //! [`mv`], [`rm_rf`] and [`mkdir_p`] are `mv --`, `rm -rf --` and `mkdir -p`
 //! for every installer og runs. Each does the plain case itself. Any other
-//! case (an error, a move to another filesystem, the same file, `.` or `..`)
-//! runs the host's own tool on the same arguments, with its stderr written to
-//! ERR. So the result and the message are the ones bash gets from coreutils.
+//! case (an error, a move to another filesystem, the same file, `.`, `..`
+//! or an empty path) runs the host's own tool on the same arguments, with
+//! its stderr written to ERR. So the result and the message are the ones bash gets from coreutils.
 //! The one difference: og never asks before it replaces a read-only file,
 //! where `mv` asks when stdin is a terminal.
 
@@ -112,9 +112,11 @@ fn rm_one(p: &str, err: &mut dyn Write) -> bool {
     host(err, "rm", &["-rf", "--", p])
 }
 
-/// `mkdir -p -- DIR`.
+/// `mkdir -p -- DIR`. An empty DIR goes to the host's mkdir, which refuses
+/// it (create_dir_all of "" does nothing and succeeds).
 pub fn mkdir_p(dir: &str, err: &mut dyn Write) -> bool {
-    std::fs::create_dir_all(dir).is_ok() || host(err, "mkdir", &["-p", "--", dir])
+    (!dir.is_empty() && std::fs::create_dir_all(dir).is_ok())
+        || host(err, "mkdir", &["-p", "--", dir])
 }
 
 /// `dirname PATH`.

@@ -22,8 +22,10 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
+/// A fresh folder for NAME. Its name holds a space and an apostrophe, so a
+/// path that reaches bash unquoted, or inside single quotes, fails the test.
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("og-setup-keep-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("og-setup-keep {name}'s-{}", std::process::id()));
     clear(&d);
     fs::create_dir_all(&d).unwrap();
     d.canonicalize().unwrap()
@@ -54,10 +56,12 @@ fn common_fn(name: &str) -> String {
     body[..end + 3].to_owned()
 }
 
-/// bash -c SCRIPT in DIR with ENV: exit code, stdout, stderr.
-fn bash(script: &str, dir: &Path, env: &[(&str, &str)]) -> (i32, String, String) {
+/// bash -c SCRIPT with ARGS as its "$@", in DIR with ENV: exit code,
+/// stdout, stderr. Paths go in ARGS, never into SCRIPT's text.
+fn bash(script: &str, args: &[&str], dir: &Path, env: &[(&str, &str)]) -> (i32, String, String) {
     let mut c = Command::new("bash");
-    c.arg("-c").arg(script).current_dir(dir).env_clear();
+    c.arg("-c").arg(script).arg("bash").args(args);
+    c.current_dir(dir).env_clear();
     c.env("PATH", std::env::var("PATH").unwrap_or_default());
     for k in ["LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES"] {
         if let Ok(v) = std::env::var(k) {
@@ -191,13 +195,12 @@ fn adopt_is_common_sh_s() {
                                 }
                                 let (o_s, n_s) = (old.to_string_lossy(), new.to_string_lossy());
                                 let (said, errs) = if side == "bash" {
-                                    let args = if sum {
-                                        " https://x/x.tgz sha256 v"
-                                    } else {
-                                        " https://x/x.tgz"
-                                    };
-                                    let s = format!("{script_base}adopt '{o_s}' '{n_s}'{args}");
-                                    let (code, said, e) = bash(&s, &d, &[]);
+                                    let mut args = vec![&*o_s, &*n_s, "https://x/x.tgz"];
+                                    if sum {
+                                        args.extend(["sha256", "v"]);
+                                    }
+                                    let s = format!("{script_base}adopt \"$@\"");
+                                    let (code, said, e) = bash(&s, &args, &d, &[]);
                                     assert_eq!(code, 0, "bash adopt failed: {e}");
                                     (said, e)
                                 } else {
@@ -280,16 +283,10 @@ fn done_with_is_common_sh_s() {
                             .collect();
                         let keep_v = if keep_all { "true" } else { "false" };
                         let (ok, said, errs) = if side == "bash" {
-                            let s = format!(
-                                "{}\ndone_with {}",
-                                common_fn("done_with"),
-                                files
-                                    .iter()
-                                    .map(|f| format!("'{f}'"))
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            );
-                            let (code, said, e) = bash(&s, &d, &[("SETUP_KEEP_DOWNLOADS", keep_v)]);
+                            let s = format!("{}\ndone_with \"$@\"", common_fn("done_with"));
+                            let names: Vec<&str> = files.iter().map(String::as_str).collect();
+                            let (code, said, e) =
+                                bash(&s, &names, &d, &[("SETUP_KEEP_DOWNLOADS", keep_v)]);
                             (code == 0, said, e)
                         } else {
                             let r = run_for(&d.join("g"), &d.join("dl"), keep_all);
@@ -691,6 +688,12 @@ fn mkdir_p_is_the_host_s() {
             },
             args: &["D/ro/new"],
             modes: true,
+        },
+        Case {
+            name: "an empty path",
+            plant: |_| {},
+            args: &[""],
+            modes: false,
         },
     ];
     same_as_host("mkdir", "mkdir", &["-p", "--"], &cases, &|a, err| {
