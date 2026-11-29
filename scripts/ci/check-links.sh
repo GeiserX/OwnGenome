@@ -189,7 +189,7 @@ unresolved() {
 # Clip each curl attempt, including redirects and a Range GET, to both
 # the URL and batch deadlines.
 request() {
-  local url=$1 deadline=$2 method=$3 now remaining limit response code effective rc=0
+  local url=$1 deadline=$2 method=$3 now remaining limit response code effective bytes error rc=0
   local -a args
   now=$(date +%s)
   if [ "$now" -ge "$LINKS_BATCH_DEADLINE" ]; then
@@ -203,10 +203,10 @@ request() {
   fi
   limit=$((remaining < LINKS_REQUEST_TIMEOUT ? remaining : LINKS_REQUEST_TIMEOUT))
   if [ "$method" = head ]; then args=(-I); else args=(-r 0-0 --max-filesize 1); fi
-  response=$(curl -q -s -o /dev/null -w '%{http_code}\t%{url_effective}' -L --globoff --path-as-is \
+  response=$(curl -q -s -o /dev/null -w '%{http_code}\t%{url_effective}\t%{size_download}\t%{errormsg}' -L --globoff --path-as-is \
     --connect-timeout "$limit" --max-time "$limit" \
     -A 'OwnGenome link check (curl)' "${args[@]}" "$url" 2>/dev/null) || rc=$?
-  IFS=$'\t' read -r code effective <<< "$response"
+  IFS=$'\t' read -r code effective bytes error <<< "$response"
 
   case "$code" in
     [45][0-9][0-9])
@@ -214,9 +214,10 @@ request() {
       return
       ;;
     200|206)
-      # A size abort on the capped GET still identifies the resource. A
-      # timed-out 2xx transfer needs the normal transport retry.
-      if [ "$rc" -eq 0 ] || { [ "$method" = get ] && [ "$rc" -eq 63 ]; }; then
+      # Curl can report a streaming size cap as exit 56. Require both its
+      # size-limit diagnostic and the requested byte for that exit.
+      if [ "$rc" -eq 0 ] || [[ "$method" = get && ( "$rc" -eq 63 || \
+          ( "$rc" -eq 56 && "$bytes" = 1 && "$error" == 'Exceeded the maximum allowed file size '* ) ) ]]; then
         local origin=${url%%[?#]*} target=${effective%%[?#]*} authority
         local root_url='^https?://[^/]+/?$'
         if [[ "$target" =~ $root_url && ! "$origin" =~ $root_url ]]; then

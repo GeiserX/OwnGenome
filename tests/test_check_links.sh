@@ -50,6 +50,14 @@ case "$url" in
       printf '200'; exit 28
     fi
     printf 200; exit 0 ;;
+  */stream-cap|*/stream-error)
+    if [[ " $* " == *' -I '* ]]; then printf 405; exit 0; fi
+    if [[ "$url" == */stream-cap ]]; then
+      printf '200\t%s\t1\tExceeded the maximum allowed file size (1) with 1 bytes' "$url"
+    else
+      printf '200\t%s\t1\tRecv failure: Connection reset by peer' "$url"
+    fi
+    exit 56 ;;
   */redirect-root)
     printf 200
     if [[ "$*" == *'%{url_effective}'* ]]; then printf '\t%s' 'https://redirected.test/?key=synthetic-query'; fi
@@ -254,6 +262,8 @@ fallback|setup|1|files/fallback||https://transport.test/head-503|||||-
 headers|setup|1|files/headers||https://transport.test/body-stalls|||||-
 gone|setup|1|files/gone||https://transport.test/gone|||||-
 stalled|setup|1|files/stalled||https://transport.test/body-times-out|||||-
+streamcap|setup|1|files/streamcap||https://transport.test/stream-cap|||||-
+streamerror|setup|1|files/streamerror||https://transport.test/stream-error|||||-
 homepage|setup|1|files/homepage||https://transport.test/redirect-root|||||-
 moved|setup|1|files/moved||https://transport.test/redirect-deep|||||-
 TABLE
@@ -297,6 +307,10 @@ if grep -qF '| homepage redirect to https://redirected.test/ | https://transport
   && ! grep -qF 'https://transport.test/redirect-deep' <<<"$out"; then
   pass "a final homepage is broken and a final resource passes"
 else fail "a homepage redirect passed or the deeper redirect failed"; fi
+if ! grep -qF 'https://transport.test/stream-cap' <<<"$out" \
+  && grep -qF '| no answer | https://transport.test/stream-error |' <<<"$out"; then
+  pass "a streaming byte cap passes and a connection reset still fails"
+else fail "the streaming cap and an ordinary receive error were not distinguished"; fi
 if [ "$FAILS" -gt 0 ]; then echo "$out"; fi
 
 
