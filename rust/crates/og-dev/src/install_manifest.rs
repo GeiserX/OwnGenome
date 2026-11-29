@@ -148,8 +148,9 @@ const ALLOW_COLUMNS: &str = "path\tmode\tcomponent\treason\tcannot_compare";
 /// streamed. Decompressed content is always streamed.
 const SMALL: u64 = 16 << 20;
 /// The longest VCF header line masked, and the longest jellyfish header
-/// read: past it a line is compared as it is, and a file is no jellyfish
-/// file, so memory stays bounded on any input.
+/// buffered for masking: past it a VCF line is hashed as it is, and a
+/// jellyfish header is stream-validated as JSON and hashed byte for byte
+/// (unmasked), so memory stays bounded on any input.
 const HEADER_MAX: usize = 16 << 20;
 /// The largest index read, compressed and decompressed; the real ones are a
 /// few MB. A larger one is `invalid`, which never compares equal.
@@ -749,6 +750,69 @@ struct JfRawHeader<'a, R> {
     first: Option<u8>,
     in_pad: bool,
     bad_pad: bool,
+    utf8_tail: [u8; 4],
+    utf8_len: usize,
+}
+
+impl<R: Read> JfRawHeader<'_, R> {
+    fn check_utf8(&mut self, mut bytes: &[u8]) {
+        if self.bad_pad || bytes.is_empty() {
+            return;
+        }
+        if self.utf8_len > 0 {
+            while self.utf8_len < 4 && !bytes.is_empty() {
+                self.utf8_tail[self.utf8_len] = bytes[0];
+                self.utf8_len += 1;
+                bytes = &bytes[1..];
+                match std::str::from_utf8(&self.utf8_tail[..self.utf8_len]) {
+                    Ok(_) => {
+                        self.utf8_len = 0;
+                        break;
+                    }
+                    Err(e) if e.error_len().is_none() => {}
+                    Err(_) => {
+                        self.bad_pad = true;
+                        return;
+                    }
+                }
+            }
+            if self.utf8_len > 0 {
+                if self.utf8_len == 4 {
+                    self.bad_pad = true;
+                }
+                return;
+            }
+        }
+        match std::str::from_utf8(bytes) {
+            Ok(_) => {}
+            Err(e) if e.error_len().is_none() => {
+                let tail = &bytes[e.valid_up_to()..];
+                self.utf8_tail[..tail.len()].copy_from_slice(tail);
+                self.utf8_len = tail.len();
+            }
+            Err(_) => self.bad_pad = true,
+        }
+    }
+
+    fn finish(mut self) -> std::io::Result<bool> {
+        if self.bad_pad || self.utf8_len != 0 {
+            return Ok(false);
+        }
+        let mut buf = [0u8; 64 << 10];
+        while self.rem > 0 {
+            let want = buf.len().min(self.rem);
+            let k = self.inner.read(&mut buf[..want])?;
+            if k == 0 {
+                return Ok(false);
+            }
+            self.h.update(&buf[..k]);
+            self.rem -= k;
+            if buf[..k].iter().any(|&b| b != 0) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 impl<R: Read> Read for JfRawHeader<'_, R> {
@@ -772,34 +836,14 @@ impl<R: Read> Read for JfRawHeader<'_, R> {
         self.rem -= k;
         if let Some(nul) = buf[..k].iter().position(|&b| b == 0) {
             self.in_pad = true;
+            self.check_utf8(&buf[..nul]);
             if buf[nul..k].iter().any(|&b| b != 0) {
                 self.bad_pad = true;
             }
             return Ok(nul);
         }
+        self.check_utf8(&buf[..k]);
         Ok(k)
-    }
-}
-
-impl<R: Read> JfRawHeader<'_, R> {
-    fn finish(mut self) -> std::io::Result<bool> {
-        if self.bad_pad {
-            return Ok(false);
-        }
-        let mut buf = [0u8; 64 << 10];
-        while self.rem > 0 {
-            let want = buf.len().min(self.rem);
-            let k = self.inner.read(&mut buf[..want])?;
-            if k == 0 {
-                return Ok(false);
-            }
-            self.h.update(&buf[..k]);
-            self.rem -= k;
-            if buf[..k].iter().any(|&b| b != 0) {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 }
 
@@ -834,6 +878,8 @@ fn jellyfish_digest(mut r: impl Read) -> std::io::Result<Option<String>> {
             first: Some(len[9]),
             in_pad: false,
             bad_pad: false,
+            utf8_tail: [0; 4],
+            utf8_len: 0,
         };
         let valid_json = {
             let mut br = BufReader::with_capacity(64 << 10, &mut hdr);
@@ -2124,15 +2170,47 @@ mod tests {
     }
 
     #[test]
-    fn a_jellyfish_header_past_the_limit_is_not_read() {
-        let input = b"999999999{\"alignment\":8}";
-        let mut r = &input[..];
+    fn a_jellyfish_header_past_the_limit_streams_in_bounded_memory() {
+        // Declared 1 GiB header that ends early: rejected without allocating 1 GiB.
+        let truncated = b"999999999{\"alignment\":8}";
+        assert_eq!(jellyfish_digest(&truncated[..]).unwrap(), None);
+
+        // Declared 1 GiB header with invalid JSON early stops at the first buffer.
+        let mut bad = b"999999999{\"bad\\q\":1}".to_vec();
+        bad.resize(bad.len() + (1 << 20), b' ');
+        let mut r = &bad[..];
         assert_eq!(jellyfish_digest(&mut r).unwrap(), None);
-        assert_eq!(
-            r.len(),
-            input.len() - 10,
-            "only the length and the brace read"
-        );
+        assert!(r.len() > (512 << 10), "stopped well before reading 1 MiB");
+
+        // Valid >HEADER_MAX header (with multi-byte UTF-8) streams and hashes unmasked.
+        let make = |host: &str, extra: &[u8]| {
+            let mut hdr = format!("{{\"hostname\":\"{host}\",\"pad\":\"").into_bytes();
+            hdr.resize(hdr.len() + HEADER_MAX, b'a');
+            hdr.extend_from_slice(extra);
+            hdr.extend_from_slice(b"\"}");
+            while (9 + hdr.len()) % 8 != 0 {
+                hdr.push(0);
+            }
+            let mut v = format!("{:09}", hdr.len()).into_bytes();
+            v.extend_from_slice(&hdr);
+            v.extend_from_slice(b"counts");
+            v
+        };
+        let utf8_a = make("host-a", "€".as_bytes());
+        let utf8_b = make("host-b", "€".as_bytes());
+        let d_a = jellyfish_digest(&utf8_a[..])
+            .unwrap()
+            .expect("valid >16 MiB header");
+        let d_a2 = jellyfish_digest(&utf8_a[..]).unwrap().expect("repeatable");
+        let d_b = jellyfish_digest(&utf8_b[..])
+            .unwrap()
+            .expect("valid >16 MiB header");
+        assert_eq!(d_a, d_a2);
+        assert_ne!(d_a, d_b, ">16 MiB header is compared unmasked");
+
+        // Invalid UTF-8 inside a >HEADER_MAX string is rejected just like <=HEADER_MAX.
+        let bad_utf8 = make("host-a", &[0xff]);
+        assert_eq!(jellyfish_digest(&bad_utf8[..]).unwrap(), None);
     }
 
     #[test]
