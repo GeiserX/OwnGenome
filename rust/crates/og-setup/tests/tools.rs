@@ -930,25 +930,20 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
             a.1
         );
     }
+    let version = pin("LOCITYPER_PANEL_VERSION");
+    let dir = |side: &Side| side.g.join(format!("reference/locityper-{version}"));
+    for stamp in ["DONE", "counts.stamp"] {
+        let expected = fs::read(dir(&bash).join(stamp)).unwrap();
+        let installed = fs::read(dir(&og).join(stamp)).unwrap();
+        assert_eq!(installed, expected, "{stamp} differs from bash");
+    }
     let (ta, tb) = (tree_of(&bash), tree_of(&og));
     assert_eq!(ta, tb, "the trees, bash first, og second");
-    let dir = |s: &Side| {
-        let v = pin("LOCITYPER_PANEL_VERSION");
-        s.g.join(format!("reference/locityper-{v}"))
-    };
-    for s in [&bash, &og] {
-        // Belt and braces next to the tree compare: the two stamps as bash wrote them.
-        let done = fs::read_to_string(dir(s).join("DONE")).unwrap();
-        let jstamp = fs::read_to_string(dir(s).join("counts.stamp")).unwrap();
-        assert!(
-            done.starts_with(jstamp.trim_end_matches('\n')),
-            "{done:?} {jstamp:?}"
-        );
-        assert!(done.ends_with('\n') && !done.ends_with("\n\n"), "{done:?}");
-        // The table's paths of --locityper-data are what the install wrote.
-        for f in table_paths("--locityper-data", &s.g) {
-            assert!(Path::new(&f).exists(), "{f} is not there after the install");
-        }
+    let installed_paths = ["DONE", "counts.jf", "loci.bed", "db"]
+        .map(|name| dir(&og).join(name).to_string_lossy().into_owned());
+    assert_eq!(table_paths("--locityper-data", &og.g), installed_paths);
+    for path in installed_paths {
+        assert!(Path::new(&path).exists(), "{path} is not there after the install");
     }
 
     // A second run on each side's own tree, then on the other side's.
