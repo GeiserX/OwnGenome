@@ -31,6 +31,7 @@ use crate::components;
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
+use crate::install::keep::{dirname, exists, is_file};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -43,31 +44,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// (component key, installed template, why). Every other installed path of
 /// [`components::TABLE`] is read by a check through [`Check::table`]; a test
 /// fails on a path that is in neither, so a new row needs a check or a line
-/// here. A flag og runs lists its own in its module's [`Ported`]
-/// `unchecked` instead, so porting it edits no line of this file.
+/// here. These are rows bash still installs: a flag og runs lists its own
+/// in its module's [`Ported`] `unchecked`, so porting it edits no line of
+/// this file.
 ///
 /// [`Ported`]: crate::install::Ported
 pub const NOT_CHECKED: &[(&str, &str, &str)] = &[
-    (
-        "prs-academic",
-        "prs_scores/PGS000014.txt.gz",
-        "checked from the academic-research rows of assets/pgs_scores.tsv, the list step 25 reads (a test ties the two)",
-    ),
-    (
-        "prs-academic",
-        "prs_scores/PGS000016.txt.gz",
-        "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)",
-    ),
-    (
-        "prs-academic",
-        "prs_scores/PGS000017.txt.gz",
-        "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)",
-    ),
-    (
-        "prs-academic",
-        "prs_scores/PGS000027.txt.gz",
-        "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)",
-    ),
     (
         "parascopy-data",
         "reference/parascopy-${PARASCOPY_DATA_VERSION}/models_GRCh38_1KGP/EUR/SMN1.gz",
@@ -87,11 +69,6 @@ pub const NOT_CHECKED: &[(&str, &str, &str)] = &[
         "ancient-panel",
         "reference/ancient/aadr_${AADR_VERSION}/DONE",
         "opt-in data validate-setup.sh has no line for; main.nf checks this DONE before step 44",
-    ),
-    (
-        "viral-data",
-        "reference/viral-${VIRAL_REF_VERSION}/viral_genomes.fa",
-        "opt-in data validate-setup.sh has no line for",
     ),
     (
         "masked-reference",
@@ -116,11 +93,6 @@ pub const NOT_CHECKED: &[(&str, &str, &str)] = &[
     (
         "exomiser-data",
         "reference/exomiser-${EXOMISER_DATA_VERSION}/${EXOMISER_DATA_VERSION}_phenotype",
-        "opt-in data validate-setup.sh has no line for",
-    ),
-    (
-        "chip-data",
-        "reference/ensembl/Homo_sapiens.GRCh38.${ENSEMBL_GFF_RELEASE}.chr.gff3.gz",
         "opt-in data validate-setup.sh has no line for",
     ),
     (
@@ -174,36 +146,6 @@ pub const NOT_CHECKED: &[(&str, &str, &str)] = &[
         "as DONE",
     ),
     (
-        "somatic-data",
-        "somatic/af-only-gnomad.hg38.vcf.gz",
-        "opt-in data validate-setup.sh has no line for",
-    ),
-    (
-        "somatic-data",
-        "somatic/af-only-gnomad.hg38.vcf.gz.tbi",
-        "as af-only-gnomad.hg38.vcf.gz",
-    ),
-    (
-        "somatic-data",
-        "somatic/1000g_pon.hg38.vcf.gz",
-        "as af-only-gnomad.hg38.vcf.gz",
-    ),
-    (
-        "somatic-data",
-        "somatic/1000g_pon.hg38.vcf.gz.tbi",
-        "as af-only-gnomad.hg38.vcf.gz",
-    ),
-    (
-        "somatic-data",
-        "somatic/small_exac_common_3.hg38.vcf.gz",
-        "as af-only-gnomad.hg38.vcf.gz",
-    ),
-    (
-        "somatic-data",
-        "somatic/small_exac_common_3.hg38.vcf.gz.tbi",
-        "as af-only-gnomad.hg38.vcf.gz",
-    ),
-    (
         "bwa-index",
         "{ref}.amb",
         "opt-in index validate-setup.sh has no line for",
@@ -212,41 +154,6 @@ pub const NOT_CHECKED: &[(&str, &str, &str)] = &[
     ("bwa-index", "{ref}.bwt", "as {ref}.amb"),
     ("bwa-index", "{ref}.pac", "as {ref}.amb"),
     ("bwa-index", "{ref}.sa", "as {ref}.amb"),
-    (
-        "cnvpytor-data",
-        "reference/cnvpytor/gc_hg38.pytor",
-        "opt-in data validate-setup.sh has no line for",
-    ),
-    (
-        "cnvpytor-data",
-        "reference/cnvpytor/mask_hg38.pytor",
-        "as gc_hg38.pytor",
-    ),
-    (
-        "cnvpytor-data",
-        "reference/cnvpytor/gc_hg19.pytor",
-        "as gc_hg38.pytor",
-    ),
-    (
-        "cnvpytor-data",
-        "reference/cnvpytor/mask_hg19.pytor",
-        "as gc_hg38.pytor",
-    ),
-    (
-        "cnvpytor-data",
-        "reference/cnvpytor/gc_chm13v2.0.pytor",
-        "as gc_hg38.pytor",
-    ),
-    (
-        "cnvpytor-data",
-        "reference/cnvpytor/gc_chm13v1.1.pytor",
-        "as gc_hg38.pytor",
-    ),
-    (
-        "cnvpytor-data",
-        "reference/cnvpytor/gc_kn99.pytor",
-        "as gc_hg38.pytor",
-    ),
     (
         "pypgx-data",
         "reference/pypgx-bundle",
@@ -386,19 +293,9 @@ pub struct Check {
     pub seen: RefCell<BTreeSet<(String, String)>>,
 }
 
-/// `[ -f P ]`.
-fn is_file(p: &str) -> bool {
-    std::fs::metadata(p).is_ok_and(|m| m.is_file())
-}
-
 /// `[ -d P ]`.
 fn is_dir(p: &str) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_dir())
-}
-
-/// `[ -e P ]`.
-fn exists(p: &str) -> bool {
-    std::fs::metadata(p).is_ok()
 }
 
 /// `[ -s P ]`.
@@ -513,21 +410,6 @@ pub fn capture(name: &str, args: &[&str]) -> (bool, String) {
 /// awk's `printf "%.Nf"`.
 pub fn fixed(x: f64, n: usize) -> String {
     format!("{x:.n$}")
-}
-
-/// `dirname P`.
-pub fn dirname(p: &str) -> String {
-    let t = p.trim_end_matches('/');
-    if t.is_empty() {
-        return if p.starts_with('/') { "/" } else { "." }.to_owned();
-    }
-    match t.rfind('/') {
-        None => ".".to_owned(),
-        Some(i) => {
-            let d = t[..i].trim_end_matches('/');
-            if d.is_empty() { "/" } else { d }.to_owned()
-        }
-    }
 }
 
 /// `basename P`.
@@ -2021,6 +1903,27 @@ impl Check {
             r.pass("gnomAD v3.1 mitochondrial sites (step 20): present");
         }
 
+        // --- Step 11's allele-frequency panel (setup.sh installs it under roh_af/) ---
+        // Missing is a warning: step 11 runs, with AF 0.4 at every site. A
+        // file that is not the pinned one is a failure; a panel with no
+        // index is not used.
+        let url = self.v("ROH_AF_PANEL_URL");
+        let roh = format!("{g}/roh_af/{}", url.rsplit('/').next().unwrap_or(&url));
+        if !s(&roh) {
+            r.warn(&format!("ROH allele-frequency panel (step 11 gives every site AF 0.4 without it) not found at: {roh}"));
+            r.say(&format!("       Install it: ./scripts/setup.sh {g}"));
+        } else if sha256(Path::new(&roh)) != self.v("ROH_AF_PANEL_SHA256") {
+            r.fail(&format!("ROH allele-frequency panel (step 11): {roh} is not the pinned file (sha256 differs from ROH_AF_PANEL_SHA256)"));
+            r.say(&format!(
+                "       Delete it and reinstall: ./scripts/setup.sh {g}"
+            ));
+        } else if !s(&format!("{roh}.tbi")) {
+            r.warn(&format!("ROH allele-frequency panel (step 11) has no index, so step 11 gives every site AF 0.4: {roh}.tbi"));
+            r.say(&format!("       Index it: ./scripts/setup.sh {g}"));
+        } else {
+            r.pass("ROH allele-frequency panel (step 11): present");
+        }
+
         // --- somalier's sites and VerifyBamID2's panel, for step 33 ---
         let missing: String = qc
             .iter()
@@ -3209,8 +3112,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 /// that break the rule of this module, each with what is wrong: a path no
 /// check asked for (SEEN) and neither [`NOT_CHECKED`] nor a module's
 /// `unchecked` ([`crate::install::registry`]) lists, a path both read and
-/// listed, a path listed in both places, and a listed path no row has.
-/// Empty when every path is read by a check or listed once with its reason.
+/// listed, and a listed path no row has. Empty when every path is read by
+/// a check or listed with its reason. A path may be listed in both places:
+/// a slice that ports a flag lists its reasons in its own module and need
+/// not delete the line here, so it edits no line of this file.
 pub fn uncovered<'a>(
     rows: impl IntoIterator<Item = (&'a str, &'a [&'a str])>,
     seen: &BTreeSet<(String, String)>,
@@ -3229,18 +3134,13 @@ pub fn uncovered_from<'a>(
     seen: &BTreeSet<(String, String)>,
     unchecked: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Vec<String> {
-    let mut listed: BTreeSet<(String, String)> = NOT_CHECKED
+    let listed: BTreeSet<(String, String)> = NOT_CHECKED
         .iter()
-        .map(|(k, t, _)| ((*k).to_owned(), (*t).to_owned()))
+        .map(|(k, t, _)| -> (&'a str, &'a str) { (*k, *t) })
+        .chain(unchecked)
+        .map(|(k, t)| (k.to_owned(), t.to_owned()))
         .collect();
     let mut out = Vec::new();
-    for (k, t) in unchecked {
-        if !listed.insert((k.to_owned(), t.to_owned())) {
-            out.push(format!(
-                "{k}: {t} is listed twice, in NOT_CHECKED or a module's unchecked"
-            ));
-        }
-    }
     let mut all = BTreeSet::new();
     for (key, templates) in rows {
         for t in templates {

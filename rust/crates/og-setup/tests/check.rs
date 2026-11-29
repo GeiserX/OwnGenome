@@ -485,7 +485,8 @@ fn table_if_listed_sees_only_what_the_row_lists() {
 
 /// A path a module lists in its Ported `unchecked` counts as listed, as one
 /// in NOT_CHECKED does, so a slice that ports a flag edits no line of
-/// check.rs; a path listed in both places is an error.
+/// check.rs. A path listed in both places is fine. Without the modules'
+/// lists, exactly their paths that NOT_CHECKED does not list are uncovered.
 #[test]
 fn a_modules_unchecked_path_is_listed() {
     let g = scratch("unchecked");
@@ -493,17 +494,37 @@ fn a_modules_unchecked_path_is_listed() {
     let mut planted = rows();
     planted.push(("planted-data", &["reference/planted/DONE"]));
     let none: [(&str, &str); 0] = [];
-    assert_eq!(check::uncovered_from(planted.clone(), &seen, none).len(), 1);
+    let reg: Vec<(&str, &str)> = og_setup::install::registry()
+        .flat_map(|p| p.unchecked.iter().map(move |(t, _)| (p.key, *t)))
+        .collect();
     assert_eq!(
-        check::uncovered_from(planted, &seen, [("planted-data", "reference/planted/DONE")]),
+        check::uncovered_from(planted.clone(), &seen, reg.clone()),
+        ["planted-data: reference/planted/DONE is read by no check and not in NOT_CHECKED"]
+    );
+    let mut with = reg.clone();
+    with.push(("planted-data", "reference/planted/DONE"));
+    assert_eq!(
+        check::uncovered_from(planted, &seen, with),
         Vec::<String>::new()
     );
     let (k, t, _) = NOT_CHECKED[0];
+    let mut twice = reg.clone();
+    twice.push((k, t));
     assert_eq!(
-        check::uncovered_from(rows(), &seen, [(k, t)]),
-        [format!(
-            "{k}: {t} is listed twice, in NOT_CHECKED or a module's unchecked"
-        )]
+        check::uncovered_from(rows(), &seen, twice),
+        Vec::<String>::new()
     );
+    let not_checked: BTreeSet<(&str, &str)> =
+        NOT_CHECKED.iter().map(|(k, t, _)| (*k, *t)).collect();
+    let want: BTreeSet<String> = og_setup::install::registry()
+        .flat_map(|p| p.unchecked.iter().map(move |(t, _)| (p.key, *t)))
+        .filter(|p| !not_checked.contains(p))
+        .map(|(k, t)| format!("{k}: {t} is read by no check and not in NOT_CHECKED"))
+        .collect();
+    let got: BTreeSet<String> = check::uncovered_from(rows(), &seen, none)
+        .into_iter()
+        .collect();
+    assert_eq!(got, want);
+    assert!(check::uncovered(rows(), &seen).is_empty());
     let _ = std::fs::remove_dir_all(&g);
 }

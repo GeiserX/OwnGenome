@@ -16,12 +16,36 @@ use std::path::{Path, PathBuf};
 pub const PORTED: &[Ported] = &[
     Ported::mode("pull-only"),
     Ported::downloaded("sample-qc-data"),
-    Ported::downloaded("viral-data"),
+    Ported::downloaded("viral-data").unchecked(&[
+        ("reference/viral-${VIRAL_REF_VERSION}/viral_genomes.fa", "opt-in data validate-setup.sh has no line for"),
+    ]),
     Ported::downloaded("kir-data"),
-    Ported::downloaded("chip-data"),
-    Ported::downloaded("cnvpytor-data"),
-    Ported::downloaded("somatic-data"),
-    Ported::downloaded("prs-academic"),
+    Ported::downloaded("chip-data").unchecked(&[
+        ("reference/ensembl/Homo_sapiens.GRCh38.${ENSEMBL_GFF_RELEASE}.chr.gff3.gz", "opt-in data validate-setup.sh has no line for"),
+    ]),
+    Ported::downloaded("cnvpytor-data").unchecked(&[
+        ("reference/cnvpytor/gc_hg38.pytor", "opt-in data validate-setup.sh has no line for"),
+        ("reference/cnvpytor/mask_hg38.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_hg19.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/mask_hg19.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_chm13v2.0.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_chm13v1.1.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_kn99.pytor", "as gc_hg38.pytor"),
+    ]),
+    Ported::downloaded("somatic-data").unchecked(&[
+        ("somatic/af-only-gnomad.hg38.vcf.gz", "opt-in data validate-setup.sh has no line for"),
+        ("somatic/af-only-gnomad.hg38.vcf.gz.tbi", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/1000g_pon.hg38.vcf.gz", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/1000g_pon.hg38.vcf.gz.tbi", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/small_exac_common_3.hg38.vcf.gz", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/small_exac_common_3.hg38.vcf.gz.tbi", "as af-only-gnomad.hg38.vcf.gz"),
+    ]),
+    Ported::downloaded("prs-academic").unchecked(&[
+        ("prs_scores/PGS000014.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv, the list step 25 reads (a test ties the two)"),
+        ("prs_scores/PGS000016.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)"),
+        ("prs_scores/PGS000017.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)"),
+        ("prs_scores/PGS000027.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)"),
+    ]),
 ];
 
 /// somalier's sites for step 33; setup.sh holds the same pin while it has
