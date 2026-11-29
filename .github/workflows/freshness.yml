@@ -21,7 +21,8 @@ name: Freshness
 # the `freshness` label, and this run edits the issue every month anyway.
 #
 # The run goes red when a lookup fails (an empty or failed answer is an
-# error, never "current"), a download link does not answer 200, or a PGS ID's
+# error, never "current"), a download link fails (anything but HTTP 200 or 206)
+# without an active dated exception for that exact URL and 5xx code, or a PGS ID's
 # label names another trait. The issue is written first, so it says why.
 #
 # Pull requests that touch scripts/, docs/, the source table or the PGS table get the
@@ -368,7 +369,7 @@ jobs:
             echo ""
             printf '%s' "$pins"
             echo ""
-            echo "## Download links in scripts/ and docs/"
+            echo "## Download links in scripts/, docs/ and the setup source table"
             echo ""
             printf '%s' "$links"
             echo ""
