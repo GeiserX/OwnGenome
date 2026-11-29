@@ -5,8 +5,8 @@
 # pipeline (a fake nextflow here, which logs its arguments) with -resume, the
 # --tools list of a default run minus the steps whose data is missing, and
 # the database parameters it found (ClinVar for step 06 and for the chrM
-# annotation, --mito_clinvar), and the host's CPU count and RAM as the
-# caps, since Nextflow refuses a task that asks for more, and, where this user
+# annotation, --mito_clinvar), the host's CPU count and the lesser of its
+# RAM and the fake Docker engine's 16 GiB as the caps, and, where this user
 # may hard-link the tasks' root-owned files (root, or fs.protected_hardlinks 0),
 # --publish_dir_mode link (one BAM on disk instead of two). Then the two reports
 # run. prs_scores/ exists but holds no scoring file, as after a failed first
@@ -51,10 +51,23 @@ EXPANSIONHUNTER_IMAGE=$(sed -n 's/^EXPANSIONHUNTER_IMAGE="\(.*\)".*/\1/p' "${REP
 # Step 43 names its data folder after the archaic data version.
 AV=$(sed -n 's/^ARCHAIC_DATA_VERSION="\(.*\)".*/\1/p' "${REPO_ROOT}/versions.env")
 [ -n "$AV" ] || fail "cannot read ARCHAIC_DATA_VERSION from versions.env"
+# The fake engine reports 16 GiB and no CPU cap.
+memory=$(host_mem_gb)
+executor=()
+if [ "$memory" -lt 1 ] || [ "$memory" -gt 16 ]; then
+  memory=16
+  executor=(-c "${G}/sample1/nextflow/executor.config")
+  [ "$(cat "${executor[1]}")" = "executor {
+    cpus   = $(host_cpus)
+    memory = '16 GB'
+}" ] || fail 'run-all did not configure the Nextflow executor for the fake engine'
+else
+  [ ! -e "${G}/sample1/nextflow/executor.config" ] || fail 'unexpected executor override'
+fi
 want="nextflow :: cwd=$(cd "${G}/sample1/nextflow" && pwd) :: NXF_VER=${NV} :: $(printf '%q ' run "${REPO_ROOT}/main.nf" -profile docker -resume \
   --input "$SHEET" --reference "${G}/reference/GRCh38_no_alt_analysis_set.fasta" --outdir "$G" --tools "$TOOLS" \
   --clinvar "$CV" --clinvar_index "${CV}.tbi" --expansion_catalog "${G}/reference/expansionhunter_variant_catalog-${EXPANSIONHUNTER_IMAGE##*:}.json" \
-  --mito_clinvar "${G}/clinvar/clinvar_chr.vcf.gz" --max_cpus "$(host_cpus)" --max_memory "$(host_mem_gb).GB")"
+  --mito_clinvar "${G}/clinvar/clinvar_chr.vcf.gz" --max_cpus "$(host_cpus)" --max_memory "${memory}.GB" "${executor[@]}")"
 if [ "$(id -u)" -eq 0 ] || [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 0 ]; then want+="--publish_dir_mode link "; fi
 [ "$NFLOG" = "$want" ] || fail "nextflow arguments differ:
   got:  ${NFLOG}

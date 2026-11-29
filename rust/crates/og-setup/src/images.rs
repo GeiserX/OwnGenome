@@ -10,15 +10,14 @@
 //! to the terminal as they did.
 
 use crate::install::Vars;
-use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 /// The container engine: CONTAINER_ENGINE, docker by default.
 #[derive(Debug, Clone)]
-pub struct Engine<Name = String> {
-    pub cmd: Name,
+pub struct Engine {
+    pub cmd: String,
 }
 
 impl Engine {
@@ -30,21 +29,7 @@ impl Engine {
                 .to_owned(),
         }
     }
-}
 
-impl Engine<OsString> {
-    pub(crate) fn from_os_vars(v: &Vars) -> Self {
-        Self {
-            cmd: v
-                .get_os("CONTAINER_ENGINE")
-                .filter(|cmd| !cmd.is_empty())
-                .unwrap_or(OsStr::new("docker"))
-                .to_owned(),
-        }
-    }
-}
-
-impl<Name: AsRef<OsStr>> Engine<Name> {
     /// The call's exit status with its output discarded (`&>/dev/null`).
     pub fn quiet(&self, args: &[&str]) -> bool {
         let _ = std::io::stdout().flush();
@@ -154,7 +139,7 @@ pub fn tag_pinned_image(e: &Engine, img: &str) -> bool {
 
 /// pinned_tag_present: IMAGE needs no pinned tag, or its pinned tag names
 /// the same image id (two failed reads count as equal, as `[ "" = "" ]`).
-pub fn pinned_tag_present(e: &Engine<impl AsRef<OsStr>>, img: &str) -> bool {
+pub fn pinned_tag_present(e: &Engine, img: &str) -> bool {
     match pinned_tag(img) {
         None => true,
         Some(t) => e.id(&t).1 == e.id(img).1,
@@ -163,7 +148,7 @@ pub fn pinned_tag_present(e: &Engine<impl AsRef<OsStr>>, img: &str) -> bool {
 
 /// image_is_dangling: 0 when the engine lists IMAGE's id as dangling, 1 when
 /// it does not, 2 when it gives no id or no list.
-pub fn image_is_dangling(e: &Engine<impl AsRef<OsStr>>, img: &str) -> u8 {
+pub fn image_is_dangling(e: &Engine, img: &str) -> u8 {
     let (ok, id) = e.id(img);
     if !ok || id.is_empty() {
         return 2;

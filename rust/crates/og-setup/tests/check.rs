@@ -462,6 +462,25 @@ fn site_table_format_is_common_sh_s() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+#[test]
+fn consumer_sites_digest_rejects_a_truncated_stream() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+
+    let d = scratch("consumer-digest");
+    let p = d.join("sites.tsv.gz");
+    let mut member = GzEncoder::new(Vec::new(), Compression::default());
+    member
+        .write_all(b"synthetic complete first member\n")
+        .unwrap();
+    let bytes = member.finish().unwrap();
+    std::fs::write(&p, [&bytes[..], &bytes[..bytes.len() - 4]].concat()).unwrap();
+
+    let result = check::consumer_sites_digest(p.to_str().unwrap());
+    std::fs::remove_dir_all(d).unwrap();
+    assert!(result.is_err(), "partial table returned {result:?}");
+}
+
 /// table_if_listed: a template its row lists is table()'s path and is seen;
 /// one it does not list is None and is not seen, so the coverage test above
 /// holds whether or not a row lists a file yet.
@@ -475,12 +494,12 @@ fn table_if_listed_sees_only_what_the_row_lists() {
     assert!(c.seen.borrow().is_empty());
     let t = "kir/IPD-KIR_${KIR_DB_RELEASE}/kir.dat";
     let p = c.table_if_listed("kir-data", t).unwrap();
-    assert_eq!(p.as_deref(), Some(c.table("kir-data", t).unwrap().as_str()));
     assert!(
         c.seen
             .borrow()
             .contains(&("kir-data".to_owned(), t.to_owned()))
     );
+    assert_eq!(p.as_deref(), Some(c.table("kir-data", t).unwrap().as_str()));
     let _ = std::fs::remove_dir_all(&g);
 }
 

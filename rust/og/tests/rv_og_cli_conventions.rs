@@ -342,8 +342,9 @@ fn setup_check_help_explains_exit_codes() {
         for line in [
             "0  Setup is ready.",
             "1  A readiness or configuration check failed.",
-            "2  Invalid sample name, reference outside GENOME_DIR, or unreadable FASTA index.",
-            "A failed container-engine version probe returns the engine's exit status.",
+            "2  Invalid sample name, reference outside GENOME_DIR, or unreadable FASTA index or dictionary.",
+            "A failed container-engine version probe returns the status of the version pipeline.",
+            "Requires UTF-8 environment variables and configuration paths.",
         ] {
             assert!(help.stdout.lines().any(|row| row.trim() == line), "{line}");
         }

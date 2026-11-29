@@ -421,8 +421,7 @@ impl Knobs {
 }
 
 /// The first executable NAME on PATH (`command -v`).
-pub fn on_path(name: impl AsRef<Path>) -> Option<PathBuf> {
-    let name = name.as_ref();
+pub fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .map(|d| d.join(name))
@@ -1313,11 +1312,17 @@ impl Ctx {
             .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
         let mut shell = IndexMap::new();
         for f in SETTING_FILES {
-            // A checkout without them (a test's) has no settings.
-            if let Ok(t) = fs::read_to_string(root.join(f)) {
-                for (k, v) in shell_settings(&t) {
-                    shell.entry(k).or_insert(v);
+            let path = root.join(f);
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                // A checkout without them (a test's) has no settings.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("ERROR: cannot read {}: {error}", path.display()));
                 }
+            };
+            for (key, setting) in shell_settings(&text) {
+                shell.entry(key).or_insert(setting);
             }
         }
         Ok(Ctx {

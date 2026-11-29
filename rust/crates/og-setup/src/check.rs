@@ -7,7 +7,7 @@
 //! with their pinned tags, og's own binaries, and with SAMPLE the sample's
 //! reads, BAM or VCF. Every line keeps validate-setup.sh's text and its
 //! `[OK]`/`[WARN]`/`[FAIL]`/`[INFO]` form, and the exit status is its:
-//! 0 with no `[FAIL]`, 1 with one or more, 2 for a sample name or a
+//! 0 with no `[FAIL]`, 1 for a failure or invalid configuration, 2 for a sample name or a
 //! reference the scripts refuse. run-all.sh, CI and the tests read them.
 //!
 //! The paths an installer writes come from the component table
@@ -33,7 +33,6 @@ use crate::install::keep::{dirname, exists, is_file};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::ffi::OsString;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -276,6 +275,11 @@ pub enum M5 {
     Unknown,
 }
 
+struct ReferenceIndex {
+    fai: Vec<u8>,
+    dictionary: Option<Vec<u8>>,
+}
+
 enum CheckError {
     Configuration(String),
     Stop(u8),
@@ -293,7 +297,7 @@ pub struct Check {
     pub root: PathBuf,
     pub vars: Vars,
     pub ctx: Ctx,
-    pub engine: Engine<OsString>,
+    pub engine: Engine,
     /// GENOME_DIR without its trailing slash; "" when unset.
     pub genome: String,
     pub sample: String,
@@ -344,11 +348,6 @@ pub fn lines(text: &str) -> Vec<&str> {
     }
     let t = text.strip_suffix('\n').unwrap_or(text);
     t.split('\n').collect()
-}
-
-/// `grep -c .`: the lines with at least one character.
-pub fn count_nonempty(text: &str) -> usize {
-    lines(text).iter().filter(|l| !l.is_empty()).count()
 }
 
 /// `$(cat FILE 2>/dev/null)`: the content without its trailing newlines,
@@ -561,16 +560,17 @@ pub fn validate_sample(s: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The fields of a SAM header line after its record type: TAG -> value of
-/// the first field with that tag (awk's loop that keeps the last one is
-/// [`last_tag`]).
-fn first_tag<'a>(fields: &[&'a str], t: &str) -> &'a str {
-    let k = format!("{t}:");
-    fields
-        .iter()
+fn sequence_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| line.starts_with(b"@SQ"))
+}
+
+fn first_byte_tag<'a>(line: &'a [u8], tag: &[u8]) -> &'a [u8] {
+    line.split(|b| *b == b'\t')
         .skip(1)
-        .find_map(|f| f.strip_prefix(k.as_str()))
-        .unwrap_or("")
+        .find_map(|field| field.strip_prefix(tag))
+        .unwrap_or_default()
 }
 
 /// awk's `for (i = 2; i <= NF; i++) if ($i ~ /^T:/) v = substr($i, 4)`: the
@@ -585,19 +585,46 @@ fn last_tag<'a>(fields: &[&'a str], t: &str) -> &'a str {
         .unwrap_or("")
 }
 
+fn last_byte_tag<'a>(line: &'a [u8], tag: &[u8]) -> &'a [u8] {
+    line.rsplit(|b| *b == b'\t')
+        .find_map(|field| field.strip_prefix(tag))
+        .unwrap_or_default()
+}
+
+fn trim_newlines(bytes: &[u8]) -> &[u8] {
+    bytes
+        .iter()
+        .rposition(|&byte| byte != b'\n')
+        .map_or(&[], |last| &bytes[..=last])
+}
+
+fn count_index_lines(bytes: &[u8]) -> usize {
+    bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.is_empty())
+        .count()
+}
+
 impl Check {
     /// What common.sh sets up once sourced, from VARS (the process
     /// environment): GENOME_DIR without its trailing slash, the downloads
     /// folder, REF_FASTA (absolute, inside GENOME_DIR), REF_DICT and
     /// REF_FASTA_C, CONTAINER_ENGINE and THREADS; SAMPLE is the argument.
-    /// `Err` carries the exit code and the message of a reference outside
-    /// GENOME_DIR.
-    pub fn new(root: &Path, mut vars: Vars, sample: &str) -> Result<Check, (u8, String)> {
+    /// `Err` carries the exit code and a configuration or reference error.
+    pub fn new(root: &Path, vars: Vars, sample: &str) -> Result<Check, (u8, String)> {
+        if root.to_str().is_none() {
+            return Err((
+                1,
+                format!(
+                    "ERROR: setup check configuration: checkout path {root:?} is not valid UTF-8\n"
+                ),
+            ));
+        }
         let genome_dir = vars.get("GENOME_DIR").unwrap_or("").to_owned();
         let mut msg = Vec::new();
-        let run = crate::install::Run::new(root, vars.clone(), "", &genome_dir, true, &mut msg)
+        let run = crate::install::Run::new(root, vars, "", &genome_dir, true, &mut msg)
             .map_err(|c| (c, String::from_utf8_lossy(&msg).into_owned()))?;
-        vars = run.vars;
+        let mut vars = run.vars;
         vars.set("SAMPLE", sample);
         let genome = run.genome;
         let (ref_fasta, ref_dict, ref_fasta_c) = if genome.is_empty() {
@@ -613,8 +640,11 @@ impl Check {
                 .map_err(|m| (2u8, format!("{m}\n")))?;
             (r, d, c)
         };
-        let ctx = Ctx::new(root, vars.boxed()).map_err(|m| (1u8, format!("{m}\n")))?;
-        let engine = Engine::from_os_vars(&vars);
+        let ctx = Ctx::new(root, vars.boxed()).map_err(|message| {
+            let message = message.strip_prefix("ERROR: ").unwrap_or(&message);
+            (1, format!("ERROR: setup check configuration: {message}\n"))
+        })?;
+        let engine = Engine::from_vars(&vars);
         Ok(Check {
             root: root.to_path_buf(),
             vars,
@@ -707,10 +737,17 @@ impl Check {
     /// the exit status (1 when it could not start) and stdout without its
     /// trailing newlines.
     fn run_in(&self, rest: &[&str]) -> (i32, String) {
+        let (code, bytes) = self.run_in_bytes(rest);
+        let text = String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned());
+        (code, text)
+    }
+
+    fn run_in_bytes(&self, rest: &[&str]) -> (i32, Vec<u8>) {
         let place = Place::from_vars(&self.vars);
         let rest: Vec<String> = rest.iter().map(|s| (*s).to_owned()).collect();
         let Ok(a) = RunIn::default().argv(&place, &rest) else {
-            return (1, String::new());
+            return (1, Vec::new());
         };
         match child::output(
             Command::new(&self.engine.cmd)
@@ -718,13 +755,12 @@ impl Check {
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         ) {
-            Ok(o) => (
-                o.status.code().unwrap_or(1),
-                String::from_utf8_lossy(&o.stdout)
-                    .trim_end_matches('\n')
-                    .to_owned(),
-            ),
-            Err(_) => (1, String::new()),
+            Ok(mut output) => {
+                let length = trim_newlines(&output.stdout).len();
+                output.stdout.truncate(length);
+                (output.status.code().unwrap_or(1), output.stdout)
+            }
+            Err(_) => (1, Vec::new()),
         }
     }
 
@@ -735,27 +771,40 @@ impl Check {
     /// check_bam_reference HEADER: the BAM's @SQ names and lengths are the
     /// .fai's in the same order, its M5s REF_DICT's, and it is
     /// coordinate-sorted.
-    fn check_bam_reference(&self, r: &mut Report, header: &str, fai: Option<&str>) -> M5 {
+    fn check_bam_reference(
+        &self,
+        r: &mut Report,
+        header: &[u8],
+        reference: Option<&ReferenceIndex>,
+    ) -> M5 {
         let mut bam_m5 = M5::Unknown;
-        let hl = lines(header);
-        if let Some(fai_text) = fai
-            && hl.iter().any(|l| l.starts_with("@SQ"))
+        let header_text = String::from_utf8_lossy(header);
+        let hl = lines(&header_text);
+        if let Some(ReferenceIndex { fai, dictionary }) = reference
+            && hl.iter().any(|line| line.starts_with("@SQ"))
         {
-            let bam: Vec<String> = hl
-                .iter()
-                .filter(|l| l.starts_with("@SQ"))
-                .map(|l| {
-                    let f: Vec<&str> = l.split('\t').collect();
-                    format!("{} ({} bp)", last_tag(&f, "SN"), last_tag(&f, "LN"))
+            let bam: Vec<_> = sequence_lines(header)
+                .map(|line| (last_byte_tag(line, b"SN:"), last_byte_tag(line, b"LN:")))
+                .collect();
+            let reference: Vec<_> = fai
+                .split(|b| *b == b'\n')
+                .filter_map(|line| {
+                    let mut fields = line.split(|b| *b == b'\t');
+                    Some((fields.next()?, fields.next()?))
                 })
                 .collect();
-            let reference: Vec<String> = lines(fai_text)
-                .iter()
-                .filter_map(|l| {
-                    let f: Vec<&str> = l.split('\t').collect();
-                    (f.len() >= 2).then(|| format!("{} ({} bp)", f[0], f[1]))
-                })
-                .collect();
+            let describe = |entry: Option<&(&[u8], &[u8])>| {
+                entry.map_or_else(
+                    || "missing".to_owned(),
+                    |(name, len)| {
+                        format!(
+                            "{} ({} bp)",
+                            String::from_utf8_lossy(name),
+                            String::from_utf8_lossy(len)
+                        )
+                    },
+                )
+            };
             let n = bam.len().max(reference.len());
             let mut diff = String::new();
             for i in 0..n {
@@ -763,8 +812,8 @@ impl Check {
                     diff = format!(
                         "sequence {} is {} in the BAM and {} in the reference",
                         i + 1,
-                        bam.get(i).map_or("missing", String::as_str),
-                        reference.get(i).map_or("missing", String::as_str)
+                        describe(bam.get(i)),
+                        describe(reference.get(i))
                     );
                     break;
                 }
@@ -772,10 +821,10 @@ impl Check {
             if diff.is_empty() {
                 r.pass(&format!(
                     "BAM header matches the reference: the same {} sequences in the same order",
-                    count_nonempty(fai_text)
+                    count_index_lines(fai)
                 ));
-                if s(&self.ref_dict) {
-                    match self.m5_compare(&hl) {
+                if let Some(dictionary) = dictionary {
+                    match Self::m5_compare(dictionary, header) {
                         Some(Ok(())) => {
                             bam_m5 = M5::Match;
                             r.pass("BAM's @SQ MD5s (M5) match the reference dictionary: it was aligned to these bases");
@@ -829,32 +878,28 @@ impl Check {
     /// The M5 half of check_bam_reference: `Some(Ok)` when every @SQ line
     /// of the BAM has an M5 and each is REF_DICT's, `Some(Err(first
     /// difference))` on a difference, `None` otherwise.
-    fn m5_compare(&self, header: &[&str]) -> Option<Result<(), String>> {
-        let dict = read_text(&self.ref_dict);
-        let mut reference: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
-        for l in lines(&dict) {
-            if l.starts_with("@SQ") {
-                let f: Vec<&str> = l.split('\t').collect();
-                let (sn, m5) = (first_tag(&f, "SN"), first_tag(&f, "M5").to_lowercase());
-                if !sn.is_empty() && !m5.is_empty() {
-                    reference.insert(sn.to_owned(), m5);
-                }
+    fn m5_compare(dict: &[u8], header: &[u8]) -> Option<Result<(), String>> {
+        let mut reference = std::collections::HashMap::new();
+        for line in sequence_lines(dict) {
+            let name = first_byte_tag(line, b"SN:");
+            let hash = first_byte_tag(line, b"M5:").to_ascii_lowercase();
+            if !name.is_empty() && !hash.is_empty() {
+                reference.insert(name, hash);
             }
         }
-        let (mut n, mut hit, mut partial) = (0usize, 0usize, false);
-        for l in header {
-            if !l.starts_with("@SQ") {
-                continue;
-            }
-            n += 1;
-            let f: Vec<&str> = l.split('\t').collect();
-            let (sn, b) = (first_tag(&f, "SN"), first_tag(&f, "M5").to_lowercase());
-            match reference.get(sn) {
-                Some(want) if !b.is_empty() => {
-                    if &b != want {
+        let (mut hit, mut partial) = (0, false);
+        for (index, line) in sequence_lines(header).enumerate() {
+            let name = first_byte_tag(line, b"SN:");
+            let hash = first_byte_tag(line, b"M5:").to_ascii_lowercase();
+            match reference.get(name) {
+                Some(want) if !hash.is_empty() => {
+                    if &hash != want {
                         return Some(Err(format!(
-                            "sequence {n} ({sn}) has MD5 {b} in the BAM and {want} in the reference dictionary"
+                            "sequence {} ({}) has MD5 {} in the BAM and {} in the reference dictionary",
+                            index + 1,
+                            String::from_utf8_lossy(name),
+                            String::from_utf8_lossy(&hash),
+                            String::from_utf8_lossy(want)
                         )));
                     }
                     hit += 1;
@@ -931,48 +976,37 @@ impl Check {
     /// check_reference_content: REF_FASTA holds the bases of NCBI's GRCh38
     /// no-ALT analysis set, or of its masked copy when its name says so, by
     /// the M5s REF_DICT holds.
-    fn check_reference_content(&self, r: &mut Report, fai_path: &str, fai_text: &str) {
+    fn check_reference_content(&self, r: &mut Report, fai_path: &str, fai: &[u8], text: &[u8]) {
         const SHAPE: &str = "8502b755744bd2d708d866bf3e68a58c7bd9369c737e922ba32d7fea4aedaf51";
         const STOCK: &str = "f6d0a052602c69fe61c3efe9aab12112f1cafc2b4a5140d4fd240d27e6ba8743";
         const STOCK_MASKED: &str =
             "73724d8ce85ff35460f369c9d0cd899a285258e1e66dcbaeedf22ab90518712c";
         let dict = &self.ref_dict;
-        if !s(dict) {
-            return;
-        }
         let g = &self.genome;
         let masked = basename(&self.ref_fasta).contains("_maskedGRC.");
-        let rows: Vec<(String, String, String)> = lines(&read_text(dict))
-            .iter()
-            .filter(|l| l.starts_with("@SQ"))
+        let rows: Vec<_> = sequence_lines(text)
             .map(|l| {
-                let f: Vec<&str> = l.split('\t').collect();
                 (
-                    last_tag(&f, "SN").to_owned(),
-                    last_tag(&f, "LN").to_owned(),
-                    last_tag(&f, "M5").to_lowercase(),
+                    last_byte_tag(l, b"SN:"),
+                    last_byte_tag(l, b"LN:"),
+                    last_byte_tag(l, b"M5:").to_ascii_lowercase(),
                 )
             })
             .collect();
-        // $(cut -f1,2 <<< "$lines"): a here-string of no rows is one empty line.
-        let shape_lines: Vec<String> = if rows.is_empty() {
-            vec![String::new()]
-        } else {
-            rows.iter().map(|(n, l, _)| format!("{n}\t{l}")).collect()
-        };
-        let fai_shape: Vec<String> = lines(fai_text)
+        let dict_shape = rows
             .iter()
-            .map(|l| {
-                let f: Vec<&str> = l.split('\t').collect();
-                if f.len() > 1 {
-                    format!("{}\t{}", f[0], f[1])
-                } else {
-                    (*l).to_owned()
-                }
+            .map(|(name, len, _)| [*name, b"\t", *len].concat())
+            .collect::<Vec<_>>()
+            .join(&b'\n');
+        let fai_shape = fai
+            .split(|b| *b == b'\n')
+            .map(|line| {
+                let mut tabs = line.iter().enumerate().filter(|&(_, b)| *b == b'\t');
+                tabs.nth(1).map_or(line, |(end, _)| &line[..end])
             })
-            .collect();
-        let trim = |v: &[String]| v.join("\n").trim_end_matches('\n').to_owned();
-        if trim(&shape_lines) != trim(&fai_shape) {
+            .collect::<Vec<_>>()
+            .join(&b'\n');
+        if dict_shape != trim_newlines(&fai_shape) {
             r.fail(&format!(
                 "The sequence dictionary {dict} does not list the names and lengths of {fai_path}: it was made from another FASTA"
             ));
@@ -989,15 +1023,15 @@ impl Check {
                 "       If the FASTA changed, delete the .dict and run ./scripts/setup.sh {g}; if it was only copied, touch the .dict."
             ));
         }
-        let digest = |ls: &[String]| {
-            let mut h = <sha2::Sha256 as sha2::Digest>::new();
-            for l in ls {
-                sha2::Digest::update(&mut h, l.as_bytes());
-                sha2::Digest::update(&mut h, b"\n");
-            }
-            hex(&sha2::Digest::finalize(h))
+        // The Bash here-string adds one newline even when there are no rows.
+        let digest = |text: &[u8]| {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            hash.update(text);
+            hash.update(b"\n");
+            hex(&hash.finalize())
         };
-        if digest(&shape_lines) != SHAPE {
+        if digest(&dict_shape) != SHAPE {
             r.info("Reference is not NCBI's GRCh38 no-ALT analysis set (other sequence names or lengths): no pinned MD5s to check its bases against");
             return;
         }
@@ -1010,12 +1044,13 @@ impl Check {
             ));
             return;
         }
-        let full: Vec<String> = rows
+        let full = rows
             .iter()
-            .map(|(n, l, m)| format!("{n}\t{l}\t{m}"))
-            .collect();
+            .map(|(name, len, m5)| [*name, b"\t", *len, b"\t", m5].concat())
+            .collect::<Vec<_>>()
+            .join(&b'\n');
         let bases = digest(&full);
-        let nseq = count_nonempty(fai_text);
+        let nseq = count_index_lines(fai);
         match (bases.as_str(), masked) {
             (STOCK, false) => r.pass(&format!(
                 "Reference bases: NCBI's GRCh38 no-ALT analysis set (the MD5 of each of its {nseq} sequences in the .dict is the pinned one)"
@@ -1167,11 +1202,20 @@ impl Check {
     /// against REF_FASTA (bcftools norm -c x).
     fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) {
         let v = format!("/genome/{0}/vcf/{0}.vcf.gz", self.sample);
-        let script = format!(
-            "set -e\n    bcftools view -h '{v}' > /tmp/in.vcf\n    bcftools view -H '{v}' | head -n 1000 >> /tmp/in.vcf\n    bcftools norm -c x -f '{}' -o /tmp/kept.vcf /tmp/in.vcf 2>/dev/null\n    echo \"$(grep -vc '^#' /tmp/in.vcf) $(grep -vc '^#' /tmp/kept.vcf)\"",
-            self.ref_fasta_c
-        );
-        let (rc, out) = self.run_in(&[img, "sh", "-c", &script]);
+        let script = r#"set -e
+    bcftools view -h "$1" > /tmp/in.vcf
+    bcftools view -H "$1" | head -n 1000 >> /tmp/in.vcf
+    bcftools norm -c x -f "$2" -o /tmp/kept.vcf /tmp/in.vcf 2>/dev/null
+    echo "$(grep -vc '^#' /tmp/in.vcf) $(grep -vc '^#' /tmp/kept.vcf)""#;
+        let (rc, out) = self.run_in(&[
+            img,
+            "sh",
+            "-c",
+            script,
+            "check-vcf-ref",
+            &v,
+            &self.ref_fasta_c,
+        ]);
         let counts = if rc == 0 { out } else { String::new() };
         let (n, kept) = vcf_counts(&counts);
         r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref());
@@ -1208,7 +1252,7 @@ impl Check {
         match checks {
             Ok((free_gb, fai, missing_images, sample_images)) => {
                 if !self.sample.is_empty() {
-                    self.sample_data(r, free_gb, fai.as_deref(), sample_images);
+                    self.sample_data(r, free_gb, fai.as_ref(), sample_images);
                 }
                 summary(r, missing_images);
                 u8::from(r.failures != 0)
@@ -1249,15 +1293,21 @@ impl Check {
         let e = &self.engine;
         let have = command_v(&e.cmd);
         if have {
-            let version =
-                child::output(Command::new(&e.cmd).arg("--version").stderr(Stdio::null()))
-                    .map_err(|e| {
-                        if e.kind() == io::ErrorKind::NotFound {
-                            127u8
-                        } else {
-                            126
-                        }
-                    })?;
+            let version = child::output(Command::new("bash").args([
+                "-o",
+                "pipefail",
+                "-c",
+                r#""$1" --version 2>/dev/null | head -1"#,
+                "check-engine-version",
+                &e.cmd,
+            ]))
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    127u8
+                } else {
+                    126
+                }
+            })?;
             if !version.status.success() {
                 return Err(version
                     .status
@@ -1266,7 +1316,7 @@ impl Check {
                     as u8);
             }
             let ver = String::from_utf8_lossy(&version.stdout);
-            let first = ver.lines().next().unwrap_or("");
+            let first = ver.trim_end_matches('\n');
             r.pass(&format!("Docker installed: {first}"));
         } else {
             r.fail("Docker is not installed. Install from https://docs.docker.com/get-docker/");
@@ -1753,7 +1803,11 @@ impl Check {
 
     // --- 3. Reference Data ------------------------------------------------------------------
 
-    fn reference(&self, r: &mut Report, err: &mut dyn Write) -> Result<Option<String>, CheckError> {
+    fn reference(
+        &self,
+        r: &mut Report,
+        err: &mut dyn Write,
+    ) -> Result<Option<ReferenceIndex>, CheckError> {
         r.header("Reference Data");
         let g = &self.genome;
         if g.is_empty() {
@@ -1835,7 +1889,7 @@ impl Check {
                 CheckError::Stop(2)
             })?;
             r.pass("FASTA index (.fai) present");
-            Some(String::from_utf8_lossy(&bytes).into_owned())
+            Some(bytes)
         } else {
             r.fail(&format!("FASTA index not found at: {fai_path}"));
             r.say(&format!("       Download it: ./scripts/setup.sh {g}"));
@@ -1843,16 +1897,16 @@ impl Check {
         };
 
         // --- No ALT or HLA contigs ---
-        if let Some(text) = fai.as_deref() {
-            let alt: Vec<&str> = lines(text)
-                .iter()
-                .map(|l| l.split('\t').next().unwrap_or(""))
-                .filter(|n| n.ends_with("_alt") || n.starts_with("HLA-"))
+        if let Some(bytes) = fai.as_deref() {
+            let alt: Vec<_> = bytes
+                .split(|b| *b == b'\n')
+                .map(|line| line.split(|b| *b == b'\t').next().unwrap_or_default())
+                .filter(|name| name.ends_with(b"_alt") || name.starts_with(b"HLA-"))
                 .collect();
             if alt.is_empty() {
                 r.pass(&format!(
                     "Reference has no ALT or HLA contigs ({} sequences)",
-                    count_nonempty(text)
+                    count_index_lines(bytes)
                 ));
             } else if self.env("ALLOW_ALT_REFERENCE") == "true" {
                 r.warn(&format!(
@@ -1865,7 +1919,7 @@ impl Check {
                 r.fail(&format!(
                     "Reference has {} ALT/HLA contigs (first: {}).",
                     alt.len(),
-                    alt[0]
+                    String::from_utf8_lossy(alt[0])
                 ));
                 r.say("       No step aligns ALT-aware, so reads that match a primary locus and its ALT copy");
                 r.say("       equally get MAPQ 0 and callers ignore them: depth and calls thin at CYP2D6, the MHC");
@@ -1907,11 +1961,12 @@ impl Check {
             };
             let short = what.split(" (").next().unwrap_or(&what).to_owned();
             if s(&path) {
-                let same = match (std::fs::read(&path), std::fs::read(&asset)) {
-                    (Ok(a), Ok(b)) => a == b,
-                    _ => false,
-                };
-                if name == "cytoband" && !same {
+                if name == "cytoband"
+                    && !matches!(
+                        (std::fs::read(&path), std::fs::read(&asset)),
+                        (Ok(installed), Ok(bundled)) if installed == bundled
+                    )
+                {
                     r.fail(&format!(
                         "{short} (step 10): {path} is not the copy in assets/reference (sha256 {}, expected {})",
                         sha256(Path::new(&path)),
@@ -2125,12 +2180,17 @@ impl Check {
         let flag = Self::flag("consumer-sites");
         let step = Self::steps("consumer-sites");
         if s(&consumer) && gzip_t(&consumer) {
-            if consumer_sites_digest(&consumer) == self.v("CONSUMER_SITES_TABLE_SHA256")? {
-                r.pass(&format!("Site table of the raw-data export (opt-in step {step}, dbSNP {build}): present, the same as the pinned build"));
-            } else if !consumer_sites_current(&consumer) {
-                r.fail(&format!("Site table {consumer} was built before og took each site's strand from the liftover chain: it has the wrong bases at sites on inverted blocks, and step {step} refuses it. Build it again: ./scripts/setup.sh {flag} {g}, or delete it if you do not use step {step}: rm {consumer}"));
-            } else {
-                r.fail(&format!("Site table {consumer} differs from the pinned build (CONSUMER_SITES_TABLE_SHA256): it was built by another version of the pipeline. Build it again: ./scripts/setup.sh {flag} {g}, or delete it if you do not use step {step}: rm {consumer}"));
+            match consumer_sites_digest(&consumer) {
+                Ok(digest) if digest == self.v("CONSUMER_SITES_TABLE_SHA256")? => {
+                    r.pass(&format!("Site table of the raw-data export (opt-in step {step}, dbSNP {build}): present, the same as the pinned build"));
+                }
+                Ok(_) if !consumer_sites_current(&consumer) => {
+                    r.fail(&format!("Site table {consumer} was built before og took each site's strand from the liftover chain: it has the wrong bases at sites on inverted blocks, and step {step} refuses it. Build it again: ./scripts/setup.sh {flag} {g}, or delete it if you do not use step {step}: rm {consumer}"));
+                }
+                Ok(_) => {
+                    r.fail(&format!("Site table {consumer} differs from the pinned build (CONSUMER_SITES_TABLE_SHA256): it was built by another version of the pipeline. Build it again: ./scripts/setup.sh {flag} {g}, or delete it if you do not use step {step}: rm {consumer}"));
+                }
+                Err(error) => r.fail(&format!("Cannot read site table {consumer}: {error}")),
             }
         } else if exists(&consumer) {
             r.fail(&format!(
@@ -2209,10 +2269,23 @@ impl Check {
             ));
         }
 
-        if let Some(text) = fai.as_deref() {
-            self.check_reference_content(r, &fai_path, text);
-        }
-        Ok(fai)
+        let Some(fai) = fai else {
+            return Ok(None);
+        };
+        let dictionary = if s(dict) {
+            let text = std::fs::read(dict).map_err(|error| {
+                let _ = writeln!(
+                    err,
+                    "ERROR: cannot read sequence dictionary {dict}: {error}"
+                );
+                CheckError::Stop(2)
+            })?;
+            self.check_reference_content(r, &fai_path, &fai, &text);
+            Some(text)
+        } else {
+            None
+        };
+        Ok(Some(ReferenceIndex { fai, dictionary }))
     }
 
     fn pgs_scores(&self, r: &mut Report, rows: Vec<(String, String)>) {
@@ -2542,7 +2615,7 @@ impl Check {
         let mut arches = set.unwrap_or("x86_64 aarch64").to_owned();
         if set.is_none()
             && self.uname_plain() == "x86_64"
-            && !exists(&self.root.join("bin/.og/og-linux-aarch64").to_string_lossy())
+            && !self.root.join("bin/.og/og-linux-aarch64").exists()
         {
             arches = "x86_64".to_owned();
         }
@@ -2553,11 +2626,8 @@ impl Check {
         let og_sh = self.root.join("rust/og.sh");
         let o = child::output(
             Command::new("bash")
-                .args([
-                    "-c",
-                    "exec bash \"$0\" check --required 2>&1",
-                    &og_sh.to_string_lossy(),
-                ])
+                .args(["-c", "exec bash \"$0\" check --required 2>&1"])
+                .arg(og_sh)
                 .env("OG_ARCHES", &arches)
                 .stdin(Stdio::null())
                 .stderr(Stdio::null()),
@@ -2589,7 +2659,7 @@ impl Check {
         &self,
         r: &mut Report,
         free_gb: Option<i64>,
-        fai: Option<&str>,
+        reference: Option<&ReferenceIndex>,
         images: Option<(String, String)>,
     ) {
         let (g, sm) = (&self.genome, &self.sample);
@@ -2757,9 +2827,10 @@ impl Check {
 
             // Read group: GATK steps (20, 03a, 29) reject reads without one,
             // and DeepVariant takes the sample name from it.
-            let (rc, header) = self.run_in(&[&samtools, "samtools", "view", "-H", &bam_c]);
+            let (rc, header) = self.run_in_bytes(&[&samtools, "samtools", "view", "-H", &bam_c]);
             if rc == 0 {
-                let m5 = self.check_bam_reference(r, &header, fai);
+                let m5 = self.check_bam_reference(r, &header, reference);
+                let header = String::from_utf8_lossy(&header);
                 self.check_bam_masked_reference(r, &header, m5);
                 if lines(&header).iter().any(|l| l.starts_with("@RG")) {
                     r.pass("BAM has a read group (@RG)");
@@ -3042,21 +3113,18 @@ fn gzip_t(p: &str) -> bool {
 
 /// consumer_sites_digest of common.sh: the sha256 of the table's content
 /// read through gzip.
-pub fn consumer_sites_digest(p: &str) -> String {
-    let Ok(f) = std::fs::File::open(p) else {
-        return String::new();
-    };
-    let mut d = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(f));
+pub fn consumer_sites_digest(p: &str) -> io::Result<String> {
+    let file = std::fs::File::open(p)?;
+    let mut d = flate2::read::MultiGzDecoder::new(std::io::BufReader::new(file));
     let mut h = <sha2::Sha256 as sha2::Digest>::new();
     let mut buf = vec![0u8; 1 << 16];
     loop {
-        match d.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => sha2::Digest::update(&mut h, &buf[..n]),
-            Err(_) => break,
+        let n = d.read(&mut buf)?;
+        if n == 0 {
+            return Ok(hex(&sha2::Digest::finalize(h)));
         }
+        sha2::Digest::update(&mut h, &buf[..n]);
     }
-    hex(&sha2::Digest::finalize(h))
 }
 
 /// consumer_sites_current of common.sh: true when the table's header, before
@@ -3145,8 +3213,10 @@ const HELP: &str = "usage: og setup check [SAMPLE]
   Exit codes
     0  Setup is ready.
     1  A readiness or configuration check failed.
-    2  Invalid sample name, reference outside GENOME_DIR, or unreadable FASTA index.
-  A failed container-engine version probe returns the engine's exit status.
+    2  Invalid sample name, reference outside GENOME_DIR, or unreadable FASTA index or dictionary.
+  A failed container-engine version probe returns the status of the version pipeline.
+
+  Requires UTF-8 environment variables and configuration paths.
 
   Reads GENOME_DIR, REF_FASTA, INPUT, TOOLS, ALLOW_ALT_REFERENCE,
   READ_COUNT_CHECK, NXF_WORK, OG_ARCHES, THREADS and CONTAINER_ENGINE.
@@ -3163,15 +3233,24 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{HELP}");
         return 0;
     }
-    for name in ["GENOME_DIR", "REF_FASTA", "OG_DOWNLOADS", "NXF_WORK", "PWD"] {
-        if std::env::var_os(name).is_some_and(|path| path.to_str().is_none()) {
-            let _ = writeln!(err, "ERROR: {name} contains a path that is not valid UTF-8");
+    let vars = Vars::checked_from_process().and_then(|vars| {
+        let cwd = std::env::current_dir()
+            .map_err(|error| format!("cannot read the working directory path: {error}"))?;
+        if cwd.to_str().is_none() {
+            return Err(format!("working directory path {cwd:?} is not valid UTF-8"));
+        }
+        Ok(vars)
+    });
+    let vars = match vars {
+        Ok(vars) => vars,
+        Err(message) => {
+            let _ = writeln!(err, "ERROR: setup check configuration: {message}");
             return 1;
         }
-    }
-    let root = fetch::root_of(None);
+    };
+    let root = fetch::root_of(vars.nonempty("PGP_ROOT"));
     let sample = args.first().cloned().unwrap_or_default();
-    let check = match Check::new(&root, Vars::from_process(), &sample) {
+    let check = match Check::new(&root, vars, &sample) {
         Ok(c) => c,
         Err((code, m)) => {
             let _ = write!(err, "{m}");

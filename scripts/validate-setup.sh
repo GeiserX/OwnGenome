@@ -383,10 +383,10 @@ check_bam_read_count() {
 check_vcf_ref_bases() {
   local counts n kept bad v="/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
   counts=$(run_in "${BCFTOOLS_IMAGE}" sh -c "set -e
-    bcftools view -h '${v}' > /tmp/in.vcf
-    bcftools view -H '${v}' | head -n 1000 >> /tmp/in.vcf
-    bcftools norm -c x -f '${REF_FASTA_C}' -o /tmp/kept.vcf /tmp/in.vcf 2>/dev/null
-    echo \"\$(grep -vc '^#' /tmp/in.vcf) \$(grep -vc '^#' /tmp/kept.vcf)\"" 2>/dev/null) || counts=""
+    bcftools view -h \"\$1\" > /tmp/in.vcf
+    bcftools view -H \"\$1\" | head -n 1000 >> /tmp/in.vcf
+    bcftools norm -c x -f \"\$2\" -o /tmp/kept.vcf /tmp/in.vcf 2>/dev/null
+    echo \"\$(grep -vc '^#' /tmp/in.vcf) \$(grep -vc '^#' /tmp/kept.vcf)\"" check-vcf-ref "$v" "$REF_FASTA_C" 2>/dev/null) || counts=""
   read -r n kept <<< "$counts" || true
   if ! [[ "${n:-}" =~ ^[0-9]+$ && "${kept:-}" =~ ^[0-9]+$ ]]; then
     warn "Could not compare the VCF's REF bases with the reference (bcftools norm failed). Check the build yourself:"

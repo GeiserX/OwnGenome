@@ -38,21 +38,104 @@ run_expect 0 engine-info "$engine" info
 CONTAINER_ENGINE=$engine run_expect 42 failed-version "${check[@]}"
 output_lacks failed-version 'Docker installed|Docker daemon is running'
 
+# Bash runs a shebang-free shell executable and preserves pipefail for
+# a version client that gets SIGPIPE when head closes the pipe.
+no_shebang="${CASE_WORK}/no-shebang"
+printf 'exit 42\n' > "$no_shebang"
+chmod +x "$no_shebang"
+verbose="${CASE_WORK}/verbose-engine"
+cat > "$verbose" <<'ENGINE'
+#!/usr/bin/env bash
+if [ "$1" = --version ]; then
+  echo 'client version'
+  head -c 1048576 /dev/zero | tr '\000' x
+  exit "$?"
+fi
+exec docker "$@"
+ENGINE
+chmod +x "$verbose"
+for mode in bash og; do
+  run_expect 42 "$mode-no-shebang" env OG_SETUP="$mode" CONTAINER_ENGINE="$no_shebang" "$validator"
+  run_expect 141 "$mode-verbose-version" env OG_SETUP="$mode" CONTAINER_ENGINE="$verbose" "$validator"
+  run_expect 1 "$mode-malformed-arches" env OG_SETUP="$mode" OG_ARCHES=bad-arch "$validator"
+  output_has "$mode-malformed-arches" 'OG_ARCHES may name x86_64 and aarch64'
+done
+
 raw=$(printf '\377')
 raw_engine="$engine-$raw"
 cp -p "$engine" "$raw_engine"
-CONTAINER_ENGINE=$raw_engine run_expect 42 raw-engine-path "${check[@]}"
-PATH="$CASE_WORK:$PATH" CONTAINER_ENGINE="${raw_engine##*/}" \
-  run_expect 42 raw-engine-command "${check[@]}"
-output_lacks raw-engine-path 'Docker installed|Docker daemon is running'
-output_lacks raw-engine-command 'Docker installed|Docker daemon is running'
+for setting in CONTAINER_ENGINE OG_ARCHES TOOLS THREADS READ_COUNT_CHECK HLA_DB_RELEASE GENOME_DIR REF_FASTA OG_DOWNLOADS NXF_WORK PATH; do
+  value=$raw
+  case "$setting" in
+    CONTAINER_ENGINE) value=$raw_engine ;;
+    PATH) value="$PATH/$raw:$PATH" ;;
+  esac
+  n_calls=$(wc -l < "$FAKE_DOCKER_LOG")
+  run_expect 1 "raw-$setting" env "$setting=$value" "${check[@]}"
+  output_has "raw-$setting" "setup check configuration: $setting is not valid UTF-8"
+  output_lacks "raw-$setting" 'System Requirements|\[OK\]'
+  [ "$n_calls" -eq "$(wc -l < "$FAKE_DOCKER_LOG")" ] || fail "$setting was checked after an engine call"
+done
+raw_checkout="${CASE_WORK}/checkout-$raw"
+ln -s "$REPO_ROOT" "$raw_checkout"
+run_expect 0 raw-checkout-bash env OG_SETUP=bash "$raw_checkout/scripts/validate-setup.sh"
+run_expect 1 raw-checkout-og env OG_SETUP=og "$raw_checkout/scripts/validate-setup.sh"
+output_has raw-checkout-og 'setup check configuration: PGP_ROOT is not valid UTF-8'
+output_lacks raw-checkout-og 'System Requirements|\[OK\]'
 
 dict="${fasta%.fasta}.dict"
 printf '@SQ\tSN:chr2\tLN:1234\n' > "$dict"
 run_expect 1 dictionary-mismatch "${check[@]}"
 grep -Fx "  [FAIL]  The sequence dictionary $dict does not list the names and lengths of $fasta.fai: it was made from another FASTA" \
   "$CASE_WORK/dictionary-mismatch.out" || fail 'the dictionary diagnostic did not name the FASTA index path'
+cp "$fasta.fai" "$fasta.fai-original"
+printf 'chr\377\t248956422\t6\t60\t61\n' > "$fasta.fai"
+printf '@SQ\tSN:chr\376\tLN:248956422\n' > "$dict"
+run_expect 1 dictionary-bytes-bash env OG_SETUP=bash "$validator"
+run_expect 1 dictionary-bytes-og "${check[@]}"
+# gawk can also warn about invalid multibyte input in a UTF-8 locale.
+for mode in bash og; do
+  grep -Fx "  [FAIL]  The sequence dictionary $dict does not list the names and lengths of $fasta.fai: it was made from another FASTA" \
+    "$CASE_WORK/dictionary-bytes-$mode.out" || fail "$mode did not diagnose the byte mismatch"
+done
+mv "$fasta.fai-original" "$fasta.fai"
+if [ "$(id -u)" -ne 0 ]; then
+  printf '@SQ\tSN:chr1\tLN:248956422\n' > "$dict"
+  chmod 000 "$dict"
+  run_expect 2 dictionary-unreadable-bash env OG_SETUP=bash "$validator"
+  run_expect 2 dictionary-unreadable-og "${check[@]}"
+  output_has dictionary-unreadable-og 'cannot read sequence dictionary.*Permission denied'
+  output_lacks dictionary-unreadable-og 'does not list the names and lengths'
+fi
 rm -f "$dict"
+
+# With no build in this header, an inconclusive reference comparison must
+# not hide the planted REF mismatch, even when the FASTA contains a quote.
+mkdir -p "$GENOME_DIR/sample1/vcf"
+printf 'fixture\n' > "$GENOME_DIR/sample1/vcf/sample1.vcf.gz"
+touch "$GENOME_DIR/sample1/vcf/sample1.vcf.gz.tbi"
+quoted_fasta="$GENOME_DIR/reference/GRCh38's.fasta"
+ln -s "$fasta" "$quoted_fasta"
+ln -s "$fasta.fai" "$quoted_fasta.fai"
+cat > "${CASE_WORK}/vcf-hook" <<'HOOK'
+#!/usr/bin/env bash
+shift
+case "$1:$2:$3" in
+  bcftools:view:-h)
+    printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
+  sh:-c:*)
+    sh -n -c "$3" || exit
+    [ "${5:-}" = /genome/sample1/vcf/sample1.vcf.gz ] || exit 3
+    [ "${6:-}" = "/genome/reference/GRCh38's.fasta" ] || exit 4
+    echo '1000 262' ;;
+esac
+HOOK
+chmod +x "${CASE_WORK}/vcf-hook"
+for mode in bash og; do
+  run_expect 1 "apostrophe-$mode" env OG_SETUP="$mode" \
+    REF_FASTA="$quoted_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-hook" "$validator" sample1
+  output_has "apostrophe-$mode" 'VCF REF bases differ from the reference in 738 of the first 1000 records'
+done
 
 copy="${CASE_WORK}/checkout"
 mkdir -p "$copy/scripts" "$copy/assets" "$copy/rust"
@@ -69,10 +152,13 @@ for pin in ROH_AF_PANEL_URL KIR_DB_RELEASE; do
   output_lacks "$pin" '\[OK\]|Setup validation'
 done
 cp "$REPO_ROOT/versions.env" "$copy/"
+printf '# bad config comment: \377\n' > "$copy/scripts/setup.sh"
+run_expect 1 raw-settings-file "${check_copy[@]}"
+output_has raw-settings-file 'setup check configuration: cannot read .*scripts/setup.sh'
+output_lacks raw-settings-file 'System Requirements|\[OK\]'
+rm "$copy/scripts/setup.sh"
 
-REF_FASTA="${fasta}-$raw" run_expect 1 raw-fasta "${check[@]}"
-output_has raw-fasta 'REF_FASTA.*not valid UTF-8'
-output_lacks raw-fasta '\[OK\].*GRCh38 FASTA:'
+
 run_expect 2 raw-sample "${check[@]}" "sample-$raw"
 LC_ALL=C grep -aqF "invalid sample name 'sample-$raw'" "$CASE_WORK/raw-sample.out" ||
   fail 'the invalid sample name was not reported'
@@ -100,7 +186,7 @@ fi
 exit 2
 OG
 chmod +x "$legacy"
-OG="$legacy" run_expect 0 legacy-fallback "$validator"
+run_expect 0 legacy-fallback env -u OG_SETUP OG="$legacy" "$validator"
 output_has legacy-fallback 'FASTA index \(\.fai\) present'
 OG="$legacy" run_expect 1 legacy-explicit "${check[@]}"
 output_has legacy-explicit 'cannot run og setup check'
