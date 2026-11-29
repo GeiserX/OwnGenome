@@ -146,6 +146,60 @@ cause "ci-ok did not succeed"
 expect 1 "a commit with no check runs is refused" checks "${T}/runs.tsv"
 cause "no check runs"
 
+# The deploy and ci-ok rows were recorded from 6924c625 on GeiserX/OwnGenome.
+# The workflow list includes a stand-in for the currently running publisher.
+(
+  fixture="$REPO/tests/fixtures/release-check-runs.json"
+  export CHECK_REPLAY="$T/check-replay.json"
+  cp "$fixture" "$CHECK_REPLAY"
+  mkdir -p "$T/check-api"
+  cat > "$T/check-api/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$*" in
+  *'/check-runs?filter=all&per_page=100'*) jq '.checks' "$CHECK_REPLAY" ;;
+  *'/actions/runs?head_sha='*'&per_page=100') jq '.workflows' "$CHECK_REPLAY" ;;
+  *) exit 23 ;;
+esac
+GH
+  chmod +x "$T/check-api/gh"
+  replay_checks() { PATH="$T/check-api:$PATH" expect "$@"; }
+  sha=$(jq -r '.checks[0].check_runs[0].head_sha' "$fixture")
+  current=42280000020
+  # Replay the old publisher's TSV filter before asserting the new behavior.
+  jq -r '.checks[0].check_runs[] | [.name,.status,.conclusion]|@tsv' "$fixture" > "$T/stale.tsv"
+  expect 1 "the old check selection rejects the recorded stale deploy failure" checks "$T/stale.tsv"
+  cause "NOT GREEN: deploy (failure)"
+  replay_checks 0 "a newer successful deploy supersedes the recorded failure in its workflow" checks-fetch "$sha" test/repo "$current"
+  jq '(.checks[0].check_runs[]|select(.id==128070793727)|.conclusion)="failure"' \
+     "$fixture" > "$CHECK_REPLAY"
+  replay_checks 1 "the newest deploy failure is still refused" checks-fetch "$sha" test/repo "$current"
+  cause "NOT GREEN: deploy (failure)"
+  jq '(.workflows[0].workflow_runs[]|select(.id==42268006641)|.workflow_id)=123456' \
+     "$fixture" > "$CHECK_REPLAY"
+  replay_checks 1 "a same-named check in another workflow still counts" checks-fetch "$sha" test/repo "$current"
+  cause "NOT GREEN: deploy (failure)"
+  jq '(.checks[0].check_runs[]|select(.id==128070793727)) |=
+    (.status="in_progress"|.conclusion=null)' "$fixture" > "$CHECK_REPLAY"
+  replay_checks 1 "a newly running check takes precedence over older results" checks-fetch "$sha" test/repo "$current"
+  cause "NOT FINISHED: deploy"
+  jq '(.workflows[0].workflow_runs[]|select(.id==42268006641)) |=
+    (.workflow_id=777|.path=".github/workflows/publish-release.yml")
+    | (.checks[0].check_runs[]|select(.id==128065506213)|.name)="validate"' \
+    "$fixture" > "$CHECK_REPLAY"
+  replay_checks 0 "an earlier failed publication cannot block the current publisher before its own validation" checks-fetch "$sha" test/repo "$current"
+  jq '(.workflows[0].workflow_runs[]|select(.id==42268006641)) |=
+    (.id=42280000021|.workflow_id=777|.path=".github/workflows/publish-release.yml")
+    | (.checks[0].check_runs[]|select(.id==128065506213)|.name)="validate"' \
+    "$fixture" > "$CHECK_REPLAY"
+  replay_checks 1 "a newer publication failure is still refused" checks-fetch "$sha" test/repo "$current"
+  cause "NOT GREEN: validate (failure)"
+  jq '.checks[0].total_count+=1' "$fixture" > "$CHECK_REPLAY"
+  replay_checks 1 "incomplete check pagination is refused" checks-fetch "$sha" test/repo "$current"
+  cause "incomplete or repeated API entries"
+  [ "$fails" -eq 0 ]
+) || bad "latest release checks"
+
 # --- exact-commit HG002 accuracy ---
 sha=$(g rev-parse HEAD)
 old_sha=$(g rev-parse HEAD^)

@@ -73,6 +73,8 @@ work=$2 evidence=$3
 revision=$(git rev-parse HEAD)
 # shellcheck source=../../versions.env
 source versions.env
+# shellcheck source=./hg002-download.sh
+source "$root/scripts/ci/hg002-download.sh"
 for image in "$DEEPVARIANT_IMAGE" "$SAMTOOLS_IMAGE" "$BCFTOOLS_IMAGE" "$HG002_HAPPY_IMAGE"; do
     [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]] || die "benchmark image must include a digest: $image"
 done
@@ -88,8 +90,11 @@ manifest="$evidence/input-checksums.sha256"
 download() {
     local url=$1 want=$2 name=$3
     if [[ ! -s "$input/$name" ]]; then
-        curl --fail --location --retry 4 --continue-at - --output "$input/$name.partial" "$url/$name"
-        printf '%s  %s\n' "$want" "$input/$name.partial" | sha256sum --check - >&2
+        hg002_fetch "$url/$name" "$input/$name.partial"
+        if ! printf '%s  %s\n' "$want" "$input/$name.partial" | sha256sum --check - >&2; then
+            rm -f -- "$input/$name.partial"
+            return 1
+        fi
         mv "$input/$name.partial" "$input/$name"
     fi
     printf '%s  %s\n' "$want" "$input/$name"

@@ -6,6 +6,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 # shellcheck source=../../versions.env
 source "$root/versions.env"
+# shellcheck source=./hg002-download.sh
+source "$root/scripts/ci/hg002-download.sh"
 
 mode=${1:?Usage: hg002-accuracy.sh reads|reference|score DATA_DIR [EVIDENCE_DIR [CONTROL.vcf.gz]]}
 data=${2:?Provide an absolute data directory}
@@ -17,8 +19,11 @@ sha() { sha256sum "$1" | cut -d ' ' -f 1; }
 download() {
     local url=$1 expected=$2 file=$3
     if [[ ! -s "$file" ]]; then
-        curl --fail --location --retry 5 --continue-at - --output "$file.partial" "$url"
-        printf '%s  %s\n' "$expected" "$file.partial" | sha256sum --check -
+        hg002_fetch "$url" "$file.partial"
+        if ! printf '%s  %s\n' "$expected" "$file.partial" | sha256sum --check -; then
+            rm -f -- "$file.partial"
+            return 1
+        fi
         mv "$file.partial" "$file"
     else
         printf '%s  %s\n' "$expected" "$file" | sha256sum --check -
@@ -41,9 +46,12 @@ if [[ "$mode" == reference && $# == 2 ]]; then
     fasta="$dir/GRCh38_no_alt_analysis_set.fasta"
     mkdir -p "$dir"
     if [[ ! -s "$fasta" ]]; then
-        curl --fail --location --retry 5 --output "$fasta.gz" "$url/$name.gz"
-        gzip -dc "$fasta.gz" > "$fasta.partial"
-        printf '%s  %s\n' "$HG002_REFERENCE_SHA256" "$fasta.partial" | sha256sum --check -
+        hg002_fetch "$url/$name.gz" "$fasta.gz"
+        if ! gzip -dc "$fasta.gz" > "$fasta.partial" ||
+           ! printf '%s  %s\n' "$HG002_REFERENCE_SHA256" "$fasta.partial" | sha256sum --check -; then
+            rm -f -- "$fasta.gz" "$fasta.partial"
+            exit 1
+        fi
         mv "$fasta.partial" "$fasta"
         rm "$fasta.gz"
     else

@@ -23,6 +23,11 @@
 #       skipped or neutral; Guard's ci-ok, which runs on every push to main,
 #       must be among them. NAME (the release job itself) is left out.
 #
+#   check-release.sh checks-fetch SHA REPO CURRENT_RUN_ID
+#       Fetch checks and their workflow identities. Require the latest job
+#       per workflow and check name, leaving the current publication DAG to
+#       validate itself.
+#
 #   check-release.sh accuracy SHA RUNS.JSON TAG
 #       RUNS.JSON lists runs of hg002-accuracy.yml from the repository's
 #       Actions API. The latest dispatch on main or TAG at SHA must have succeeded.
@@ -54,7 +59,8 @@
 # default is the checkout this script is in.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 if [ "${1:-}" = --repo ]; then ROOT=${2:?--repo needs a directory}; shift 2; fi
 MODE=${1:-}
 shift || true
@@ -106,6 +112,29 @@ select_accuracy_run() {
   echo "$id"
 }
 
+check_conclusions() {
+  local n=0 bad=0 cios=0 name status conclusion i skip
+  while IFS=$'\t' read -r name status conclusion || [ -n "$name" ]; do
+    [ -n "$name" ] || continue
+    skip=0
+    for i in "$@"; do [ "$name" != "$i" ] || skip=1; done
+    [ "$skip" = 0 ] || continue
+    n=$((n + 1))
+    if [ "$status" != completed ]; then
+      echo "NOT FINISHED: ${name} (${status})"; bad=1
+    else
+      case "$conclusion" in
+        success|skipped|neutral) [ "$name" != ci-ok ] || [ "$conclusion" != success ] || cios=1 ;;
+        *) echo "NOT GREEN: ${name} (${conclusion:-no conclusion})"; bad=1 ;;
+      esac
+    fi
+  done
+  [ "$n" -gt 0 ] || die "the tagged commit has no check runs: tag a commit that main's CI ran on"
+  [ "$cios" = 1 ] || die "Guard's ci-ok did not succeed on the tagged commit: tag a commit that main's CI ran on"
+  [ "$bad" = 0 ] || die "the tagged commit's checks are not all green: wait for them or fix main, then run the release again"
+  echo "OK: all ${n} check runs of the tagged commit finished green"
+}
+
 case "$MODE" in
   tag)
     TAG=${1:?Usage: $0 tag TAG}
@@ -146,26 +175,21 @@ case "$MODE" in
       shift 2
     done
     [ -f "$RUNS" ] || die "no check-run list at ${RUNS}"
-    n=0 bad=0 cios=0
-    while IFS=$'\t' read -r name status conclusion || [ -n "$name" ]; do
-      [ -n "$name" ] || continue
-      skip=0
-      for i in "${ignore[@]+"${ignore[@]}"}"; do [ "$name" != "$i" ] || skip=1; done
-      [ "$skip" = 0 ] || continue
-      n=$((n + 1))
-      if [ "$status" != completed ]; then
-        echo "NOT FINISHED: ${name} (${status})"; bad=1
-      else
-        case "$conclusion" in
-          success|skipped|neutral) [ "$name" != ci-ok ] || [ "$conclusion" != success ] || cios=1 ;;
-          *) echo "NOT GREEN: ${name} (${conclusion:-no conclusion})"; bad=1 ;;
-        esac
-      fi
-    done < "$RUNS"
-    [ "$n" -gt 0 ] || die "the tagged commit has no check runs: tag a commit that main's CI ran on"
-    [ "$cios" = 1 ] || die "Guard's ci-ok did not succeed on the tagged commit: tag a commit that main's CI ran on"
-    [ "$bad" = 0 ] || die "the tagged commit's checks are not all green: wait for them or fix main, then run the release again"
-    echo "OK: all ${n} check runs of the tagged commit finished green"
+    check_conclusions "${ignore[@]+"${ignore[@]}"}" < "$RUNS"
+    ;;
+  checks-fetch)
+    [ "$#" -eq 3 ] && [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$3" =~ ^[1-9][0-9]*$ ]] \
+      || die "expected a commit SHA, repository and the current release run ID"
+    if ! checks=$(gh api --paginate --slurp "repos/$2/commits/$1/check-runs?filter=all&per_page=100"); then
+      die "could not fetch all check run pages"
+    fi
+    if ! workflows=$(gh api --paginate --slurp "repos/$2/actions/runs?head_sha=$1&per_page=100"); then
+      die "could not fetch all workflow run pages"
+    fi
+    selected=$(printf '%s\n%s\n' "$checks" "$workflows" |
+      jq -ers --arg sha "$1" --argjson current "$3" -f "$SCRIPT_DIR/release-check-runs.jq") \
+      || die "could not select the latest checks for the tagged commit"
+    check_conclusions <<< "$selected"
     ;;
   accuracy)
     SHA=${1:?Usage: $0 accuracy SHA RUNS.JSON TAG}

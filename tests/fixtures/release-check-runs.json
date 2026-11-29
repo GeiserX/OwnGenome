@@ -1,0 +1,94 @@
+{
+  "checks": [
+    {
+      "total_count": 3,
+      "check_runs": [
+        {
+          "id": 128070793727,
+          "name": "deploy",
+          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
+          "status": "completed",
+          "conclusion": "success",
+          "check_suite": {
+            "id": 114530468069
+          },
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 128066304245,
+          "name": "ci-ok",
+          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
+          "status": "completed",
+          "conclusion": "success",
+          "check_suite": {
+            "id": 114525338719
+          },
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        },
+        {
+          "id": 128065506213,
+          "name": "deploy",
+          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
+          "status": "completed",
+          "conclusion": "failure",
+          "check_suite": {
+            "id": 114527050485
+          },
+          "app": {
+            "id": 15368,
+            "slug": "github-actions"
+          }
+        }
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "total_count": 4,
+      "workflow_runs": [
+        {
+          "id": 42269249447,
+          "workflow_id": 371492044,
+          "check_suite_id": 114530468069,
+          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
+          "path": ".github/workflows/docs.yml",
+          "event": "workflow_dispatch",
+          "head_branch": "main"
+        },
+        {
+          "id": 42268006641,
+          "workflow_id": 371492044,
+          "check_suite_id": 114527050485,
+          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
+          "path": ".github/workflows/docs.yml",
+          "event": "workflow_dispatch",
+          "head_branch": "main"
+        },
+        {
+          "id": 42267383389,
+          "workflow_id": 372092121,
+          "check_suite_id": 114525338719,
+          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
+          "path": ".github/workflows/guard.yml",
+          "event": "push",
+          "head_branch": "main"
+        },
+        {
+          "id": 42280000020,
+          "workflow_id": 777,
+          "check_suite_id": 114600000020,
+          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
+          "path": ".github/workflows/publish-release.yml@refs/tags/v1.0.0",
+          "event": "workflow_dispatch",
+          "head_branch": "v1.0.0"
+        }
+      ]
+    }
+  ]
+}

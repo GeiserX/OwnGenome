@@ -3,6 +3,7 @@ name: HG002 Accuracy
 on:
   workflow_dispatch:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     branches: [main]
     paths:
       - .github/workflows/hg002-accuracy.yml
@@ -22,6 +23,10 @@ concurrency:
 
 jobs:
   accuracy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'hg002-accuracy') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'hg002-accuracy'))
     runs-on: ubuntu-latest
     timeout-minutes: 330
     steps:

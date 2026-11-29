@@ -125,12 +125,7 @@ jobs:
             echo "ERROR: $TAG ($SHA) is not a commit on main" >&2
             exit 1
           fi
-          suite=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.check_suite_id')
-          [[ "$suite" =~ ^[1-9][0-9]*$ ]]
-          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" \
-            --jq ".check_runs[] | select(.check_suite.id != $suite) | [.name, .status, (.conclusion // \"\")] | @tsv" \
-            > "$RUNNER_TEMP/runs.tsv"
-          scripts/ci/check-release.sh checks "$RUNNER_TEMP/runs.tsv"
+          scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
 
       - name: The tag matches manifest.version, and the notes exist
         env:
