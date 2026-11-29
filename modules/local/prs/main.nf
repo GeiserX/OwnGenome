@@ -189,11 +189,11 @@ process PRS {
     // docker.runOptions (a process reads the run's config only through
     // nextflow.Global) and this process's containerOptions (the
     // process.containerOptions of docs/hardware-requirements.md's shared-host
-    // config). The task script removes inherited network options. Quoted for Bash.
+    // config). The task rejects network settings before passing these to pgsc_calc.
     def outer_docker = [(nextflow.Global.session?.config?.docker as Map)?.runOptions, task.containerOptions]
         .findAll { o -> o }.join(' ').replace("'", "'\\''")
     // An entry workflow outside this checkout can import PRS without its bin on PATH.
-    def docker_options_filter = "${moduleDir}/../../../bin/docker_run_options".replace("'", "'\\''")
+    def docker_options_check = "${moduleDir}/../../../bin/docker_run_options".replace("'", "'\\''")
     // The sex for pgsc_calc's plink2 (--update-sex: the VCF's sample name, 1
     // male or 2 female), added to the ext.args its conf/modules.config gives
     // PLINK2_VCF at this release; the folder is mounted into its containers.
@@ -255,15 +255,14 @@ process PRS {
     FORMAT_LINE="    withName: 'FORMAT_SCOREFILES' { cpus = 1; memory = '${task.memory.toGiga()}.GB'; errorStrategy = 'terminate' }"
     printf '%s\\n' 'process {' "\$ERROR_LINE" ${labels} "\$SEX_LINE" "\$FORMAT_LINE" "\$OWN_LINE" '}' > images.config
     OUTER_DOCKER='${outer_docker}'
-    DOCKER_OPTIONS_FILTER='${docker_options_filter}'
+    DOCKER_OPTIONS_CHECK='${docker_options_check}'
     # >>> outer docker flags (tests/test_prs_runopts.sh runs this block)
-    # Docker accumulates network flags and rejects a duplicate network.
-    # Strip inherited networks and pass every other flag through. The last
-    # user flag sets the caller's identity. Escape quotes and backslashes for
-    # the nested config's single-quoted string.
-    EXTRA=\$("\$DOCKER_OPTIONS_FILTER" filter "\$OUTER_DOCKER")
+    "\$DOCKER_OPTIONS_CHECK" prs "\$OUTER_DOCKER"
+    # Preserve the option source in the nested config's single-quoted string.
+    EXTRA=\$OUTER_DOCKER
     EXTRA=\${EXTRA//\\\\/\\\\\\\\}
     EXTRA=\${EXTRA//\\'/\\\\\\'}
+    EXTRA=\${EXTRA//\$'\\n'/\\\\n}
     printf "docker.runOptions = '%s'\\n" "--network none\$MOUNT\${EXTRA:+ \$EXTRA} --user \$(id -u):\$(id -g)" >> images.config
     # <<< outer docker flags
     cat images.config

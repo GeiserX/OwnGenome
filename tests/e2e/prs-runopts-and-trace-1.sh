@@ -81,10 +81,15 @@ printf 'sample,vcf,vcf_index,gvcf,gvcf_index,sex\n%s,%s,%s,%s,%s,male\n' "$P" \
 # The outer flags: a low-priority share and a label each way. A user's
 # --user root:root, the common -u $(id -u):$(id -g) (the last -u, so the
 # outer tasks run as the caller) are forwarded. PRS replaces the inherited
-# network setting and appends the caller's user.
+# networking and appends the caller's user.
 cat > "${CASE_TMP}/outer.config" <<'NFCONF'
 docker.runOptions = '--user root:root -u $(id -u):$(id -g) --cpu-shares 300 --label pgp.runopts=e2e'
-process.containerOptions = '--network none --label pgp.containeropts=e2e'
+process {
+    containerOptions = '--network none --label pgp.containeropts=e2e'
+    withName: 'PRS' {
+        containerOptions = '--label pgp.containeropts=e2e'
+    }
+}
 NFCONF
 
 # Every container created during the run: image, then the two labels.

@@ -1,148 +1,26 @@
 #!/usr/bin/env bash
-# Filter the options passed to nested Nextflow or report the last Docker user.
+# Check shell source that Nextflow places on a Docker command line.
 set -euo pipefail
 
-mode=${1:?Usage: docker_run_options filter|user OPTIONS}
-case "$mode" in filter|user) ;; *) exit 2 ;; esac
+options=${2-}
+case "${1:?Usage: docker_run_options prs|user OPTIONS}" in
+  prs)
+    network="(^|[^[:alnum:]_-])--net(work)?([=[:space:]'\"]|$)"
+    if [[ "$options" =~ $network ]]; then
+      echo 'ERROR: Remove network settings from docker.runOptions and PRS containerOptions. OwnGenome sets --network none.' >&2
+      exit 2
+    fi
+    ;;
+  user) ;;
+  *) exit 2 ;;
+esac
 
-# shellcheck disable=SC2016  # awk source, not shell expansions
-DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
-  function fail(message) {
-    print "ERROR: " message > "/dev/stderr"
-    exit 2
-  }
-  function filter(    i, first, last, left, cursor) {
-    if (quote || substitution) {
-      if (!quote && network)
-        fail("Cannot locate " network " alongside an unquoted substitution. Move network settings out of docker.runOptions or quote the substitution.")
-      printf "%s", text
-      return
-    }
-    cursor = 1
-    for (i = 1; i <= words; i++) {
-      if (!drop[i]) continue
-      first = starts[i]
-      left = ends[i - 1] + 1
-      # Consecutive removals share the runs between them.
-      while (drop[i + 1] && (drop[i + 1] == 2 || substr(text, ends[i] + 1, starts[i + 1] - ends[i] - 1) ~ /^[ \t\n]+$/)) i++
-      last = ends[i] + 1
-      if (match(substr(text, last), /^[ \t\n]+/)) last += RLENGTH
-      else if (match(substr(text, left, first - left), /[ \t\n]+$/)) {
-        first = left + RSTART - 1
-        if (first > left && substr(text, first - 1, 2) == "\\\n") first++
-      }
-      printf "%s", substr(text, cursor, first - cursor)
-      cursor = last
-    }
-    printf "%s", substr(text, cursor)
-  }
-  function emit(word, dynamic, first, last,    raw, name, equal, offset, letter, operand) {
-    if (mode == "filter") {
-      if (!network && word ~ /^--(network|net)([=);|&`]|$)/)
-        network = word ~ /^--network/ ? "--network" : "--net"
-      starts[++words] = first
-      ends[words] = last
-      drop[words] = skip ? 2 : word ~ /^--(network|net)(=|$)/
-      skip = !skip && (word == "--network" || word == "--net")
-      return
-    }
-    raw = substr(text, first, last - first + 1)
-    if (prefix < 2) {
-      if (dynamic || word != (prefix == 0 ? "docker" : "run") &&
-          !(prefix == 1 && word == "create")) fail("expected docker run or docker create in Docker options")
-      prefix++
-      return
-    }
-    if (pending) {
-      if (pending == "user") user = word
-      pending = ""
-      return
-    }
-    if (word == "--" || substr(word, 1, 1) != "-" || word == "-") {
-      if (dynamic) fail("expected a Docker option, got " raw " in Docker options")
-      done = 1
-      return
-    }
-    if (substr(word, 1, 2) == "--") {
-      equal = index(word, "=")
-      name = equal ? substr(word, 3, equal - 3) : substr(word, 3)
-      if ((dynamic && (!equal || dynamic <= equal)) || !(name in arity))
-        fail("unknown Docker option " raw " in Docker options")
-      operand = equal ? equal + 1 : 0
-    } else {
-      # The first short flag with a value takes the rest of the group or
-      # the next word. A boolean can end a group with "=true/false".
-      for (offset = 2; offset <= length(word); offset++) {
-        letter = substr(word, offset, 1)
-        if ((dynamic && dynamic <= offset) || !(letter in short_name))
-          fail("unknown Docker option -" letter " in " raw " in Docker options")
-        name = short_name[letter]
-        equal = substr(word, offset + 1, 1) == "="
-        if (arity[name] || equal) break
-      }
-      operand = offset < length(word) ? offset + 1 + equal : 0
-    }
-    if (arity[name] && !operand) pending = name
-    if (name == "user" && operand) user = substr(word, operand)
-  }
-  function literal(c) {
-    # The guard distinguishes an escaped dollar from a variable reference.
-    return c == "$" && mode == "user" ? "\\" c : c
-  }
-  BEGIN {
-    if (mode == "user") {
-      values = "add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop "
-      values = values "cgroup-parent cgroupns cidfile cpu-count cpu-percent cpu-period cpu-quota cpu-rt-period cpu-rt-runtime cpu-shares cpus cpuset-cpus cpuset-mems "
-      values = values "detach-keys device device-cgroup-rule device-read-bps device-read-iops device-write-bps device-write-iops dns dns-option dns-opt dns-search domainname "
-      values = values "entrypoint env env-file expose gpus group-add health-cmd health-interval health-retries health-start-interval health-start-period health-timeout hostname "
-      values = values "io-maxbandwidth io-maxiops ip ip6 ipc isolation kernel-memory label label-file link link-local-ip log-driver log-opt mac-address memory memory-reservation memory-swap memory-swappiness "
-      values = values "mount name net net-alias network network-alias oom-score-adj pid pids-limit platform publish pull restart runtime security-opt shm-size stop-signal stop-timeout storage-opt sysctl tmpfs ulimit user userns uts volume volume-driver volumes-from workdir"
-      n = split(values, names, " ")
-      for (i = 1; i <= n; i++) arity[names[i]] = 1
-      n = split("disable-content-trust init interactive no-healthcheck oom-kill-disable privileged publish-all quiet read-only rm sig-proxy tty detach use-api use-api-socket", names, " ")
-      for (i = 1; i <= n; i++) arity[names[i]] = 0
-      n = split("a:attach c:cpu-shares d:detach e:env h:hostname i:interactive l:label m:memory p:publish P:publish-all q:quiet t:tty u:user v:volume w:workdir", names, " ")
-      for (i = 1; i <= n; i++) short_name[substr(names[i], 1, 1)] = substr(names[i], 3)
-    }
-
-    text = ENVIRON["DOCKER_OPTIONS"]
-    sq = sprintf("%c", 39)
-    dq = sprintf("%c", 34)
-    bt = sprintf("%c", 96)
-    n = length(text)
-    for (i = 1; i <= n && !done; i++) {
-      c = substr(text, i, 1)
-      following = substr(text, i + 1, 1)
-      if (!quote && c ~ /[ \t\n]/) {
-        if (start) emit(word, dynamic, start, i - 1)
-        start = dynamic = 0
-        word = ""
-        continue
-      }
-      if (!start && c == "\\" && following == "\n") { i++; continue }
-      if (!start) start = i
-      if (mode == "user" && c == "\\" && !following && quote != sq)
-        fail("trailing escape in Docker options")
-      if (c == quote || (!quote && (c == sq || c == dq))) quote = quote ? "" : c
-      else if (quote == sq) word = word literal(c)
-      else if (c == "\\" && following != "" &&
-               (!quote || following == dq || following ~ /[\\$\n]/ || following == bt)) {
-        if (following != "\n") word = word literal(following)
-        i++
-      } else {
-        opener = c == bt || following == "(" && (c == "$" || !quote && (c == "<" || c == ">"))
-        if (opener && !quote) substitution = 1
-        if (opener && mode == "user") fail("unsupported substitution in Docker command in Docker options")
-        if (c == "$" && !dynamic && following ~ /[[:alnum:]_@*#?$!{-]/) dynamic = length(word) + 1
-        word = word c
-      }
-    }
-    if (mode == "user" && !done && quote) fail("unclosed quote in Docker options")
-    if (!done && start) emit(word, dynamic, start, n)
-    if (mode == "filter") filter()
-    else {
-      if (pending) fail("missing value for " pending " in Docker options")
-      print user
-    }
-  }
-'
+if [[ "$options" == *'#'* ]]; then
+  echo 'ERROR: Remove any # from the Docker options. A shell comment can hide the caller --user.' >&2
+  exit 2
+fi
+trailing=${options##*[!\\]}
+if (( ${#trailing} % 2 )); then
+  echo 'ERROR: Remove the trailing backslash from the Docker options. It can escape the separator before the caller --user.' >&2
+  exit 2
+fi
