@@ -14,8 +14,11 @@
 //! seconds more before reporting a timeout and releasing the locks.
 //! A process that leaves its group (setsid) is outside this supervision,
 //! and so is a background job a command leaves when it exits before the
-//! signal, as in the shell setup: once the job ends, its group's number
-//! may be reused by an unrelated process group.
+//! signal. Plain shell background (`&`) jobs and SIGTERM have the same
+//! outcome in `setup.sh`. On terminal Ctrl-C, `setup.sh` kills a leftover
+//! child that keeps the default SIGINT action in its foreground process
+//! group, while og leaves it running. og forgets the finished command's
+//! group because its number may later name an unrelated process group.
 //! A child in a group of its own is outside the
 //! terminal's foreground group. This module supplies null stdin or an
 //! explicit pipe so it cannot read the terminal. When og is stopping, the
@@ -104,9 +107,9 @@ impl Drop for Ticket {
         // name another process group, which a later signal must not reach.
         // While og is stopping, a group stays as long as a process is in
         // it, so a wrapper that died on the signal leaves no curl running.
-        let stopping = r.stopping;
-        r.groups
-            .retain(|&g| g != self.0 || (stopping && group_alive(g)));
+        if !r.stopping || !group_alive(self.0) {
+            r.groups.retain(|&g| g != self.0);
+        }
         LEFT.notify_all();
     }
 }
@@ -133,7 +136,6 @@ fn start(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
     if grouped {
         cmd.process_group(0);
     }
-    r.groups.retain(|&g| group_alive(g));
     let child = cmd.spawn()?;
     let pid = child.id();
     r.pids.push(pid);
@@ -279,10 +281,12 @@ mod tests {
     }
 
     /// Start the unrelated process in a process group of its own, so its
-    /// group id is its pid. On Linux, when og may set the next pid
-    /// (`ns_last_pid`: root in a pid namespace of its own, or a privileged
-    /// container), the kernel gives it number G itself; elsewhere the
-    /// caller puts its group id where G was on og's list.
+    /// group id is its pid. On Linux, when og may set the next pid through a
+    /// writable `/proc/sys/kernel/ns_last_pid` (root in a pid namespace of
+    /// its own, or a privileged container), the kernel gives it number G
+    /// itself. On macOS, and on Linux without that file or without write
+    /// access, the caller simulates PID reuse by putting the unrelated
+    /// process's group id where G was on og's list.
     fn start_other(dir: &Path, g: u32) -> (Child, bool) {
         let start = || {
             Command::new(std::env::current_exe().unwrap())
