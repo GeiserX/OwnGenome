@@ -16,8 +16,9 @@
 # nextflow.config's retry rule runs it again with twice the memory. PRS is
 # report-only, so a PRS that fails again is ignored and the run goes on.
 #
-# The real PRS module script (no -stub) runs the pgsc_calc copy setup.sh
-# installs, in Docker, on a synthetic sample, score file and ancestry panel.
+# The real PRS module runs pgsc_calc in Docker on a synthetic sample, score
+# file and ancestry panel. The shard runs prs-1-agreement first so step 25
+# installs the pinned pgsc_calc release and its Nextflow plugin.
 # A launch-folder nextflow.config that the PRS task's beforeScript copies in
 # (Nextflow reads it beside pgsc_calc's own, under PRS's -c images.config)
 # gives one task an 8 MB container, so the kernel kills it for memory (exit
@@ -30,7 +31,7 @@
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
 PGSC="${GENOME_DIR}/tools/pgsc_calc-${PGSC_CALC_VERSION}"
-check "setup.sh installed pgsc_calc ${PGSC_CALC_VERSION}" test -s "${PGSC}/main.nf"
+check "prs-1-agreement installed pgsc_calc ${PGSC_CALC_VERSION}" test -s "${PGSC}/main.nf"
 [ -s "${PGSC}/main.nf" ] || finish
 
 # Each run gives up after BOUND seconds: a hung PRS shows as a timeout.
