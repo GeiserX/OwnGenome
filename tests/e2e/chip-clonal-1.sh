@@ -162,31 +162,20 @@ chip_contamination() {
   local S="$GENOME_DIR" C="$GENOME_DIR/somatic"
   local common=small_exac_common_3.hg38.vcf.gz germline=af-only-gnomad.hg38.vcf.gz
   local P="$mix/chip/${mix}_chip" chrom pos ref alt
+  local slices="$REPO/tests/e2e/data/chip-contamination"
   mkdir -p "$C" "$S/reference/ensembl" "$S/$mix/aligned"
   rm -f "$C/$common" "$C/$common.tbi"
   ln -f "$REF" "${REF}.fai" "${REF%.fasta}.dict" "$S/reference/" || return 1
   ln -f "$GFF" "$S/reference/ensembl/" || return 1
 
-  # Take biallelic SNPs from the public GATK resources step 49 installs.
-  # The common sites sit apart from one another and from the CHIP exons.
-  curl -fsSL --retry 3 --max-time 120 "$SOMATIC_DATA_BASE_URL/$common" -o "$C/source.vcf.gz" || return 1
-  bcf view -t chr20:1000000-30000000,chr22:16000000-40000000 -m2 -M2 -v snps \
-    -i 'INFO/AF>=0.05 && INFO/AF<0.20' -Ou somatic/source.vcf.gz \
-    | bcf query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/AF\n' \
-    | awk '$2 > last[$1] + 400 && count[$1] < 64 { print; last[$1] = $2; count[$1]++ }' \
-      > "$C/markers.tsv" || return 1
-  # Only the small ASXL1 region is fetched through the germline VCF's index.
+  # Verify the public slices before building indexes or generating reads.
+  (cd "$slices" && sha256sum --quiet -c SHA256SUMS) || return 1
+  bcf view -Oz -o "somatic/$germline" --write-index=tbi - < "$slices/${germline%.gz}" || return 1
+  # Hold ExAC away from the path step 49 detects until run two.
+  bcf view -Oz -o somatic/held.vcf.gz --write-index=tbi - < "$slices/${common%.gz}" || return 1
+  bcf query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/AF\n' somatic/held.vcf.gz > "$C/markers.tsv" || return 1
+  read -r chrom pos ref alt < <(bcf query -f '%CHROM\t%POS\t%REF\t%ALT\n' "somatic/$germline") || return 1
   awk '$4 == "ASXL1"' "$T/chip.bed" > "$C/asxl1.bed"
-  retry dk "$BCFTOOLS_HTTPS_IMAGE" bcftools view -R "$C/asxl1.bed" \
-    -m2 -M2 -v snps -i 'INFO/AF>=0.15 && INFO/AF<=0.45' \
-    -Oz -o "$C/targets.vcf.gz" "$SOMATIC_DATA_BASE_URL/$germline" || return 1
-  read -r chrom pos ref alt _ < <(bcf query -f '%CHROM\t%POS\t%REF\t%ALT\t%INFO/AF\n' somatic/targets.vcf.gz \
-    | awk 'NR == 1 {print}') || return 1
-  printf '%s\t%s\n' "$chrom" "$pos" > "$C/target.tsv"
-  bcf view -T somatic/target.tsv -Oz -o "somatic/$germline" --write-index=tbi somatic/targets.vcf.gz || return 1
-  cut -f1,2 "$C/markers.tsv" > "$C/common.tsv"
-  # Store the common sites away from the path step 49 detects until run two.
-  bcf view -T somatic/common.tsv -Oz -o somatic/held.vcf.gz --write-index=tbi somatic/source.vcf.gz || return 1
 
   # Generate an aligned read pileup on the public reference. At each common
   # site the background is hom-ref and 20% of the reads are drawn from a

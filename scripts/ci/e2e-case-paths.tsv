@@ -67,7 +67,7 @@ bloodtype-1	assets/bloodtype_markers.tsv bin/cn_loci.tsv bin/og modules/local/bl
 bumps-drop-in-baseline	scripts/ci/fake-docker/lib.sh
 callability-1-catalog	assets/callability_genes.tsv assets/paralog_loci.tsv assets/pgx_genes.tsv bin/cn_loci.tsv bin/og scripts/ci/build-callability.sh scripts/ci/fake-docker/lib.sh scripts/ci/lib/fetch-pinned.sh
 callability-2-genes	assets/acmg_sf.tsv assets/callability_genes.tsv assets/carrier_genes.tsv assets/mito_confirmed.tsv assets/stub/sample.vcf.gz modules/local/html_report/* modules/local/mosdepth/* modules/local/vcf_precheck/* scripts/16b-mosdepth.sh scripts/24-html-report.sh scripts/ci/fake-docker/lib.sh scripts/validate-setup.sh bin/og
-chip-clonal-1	assets/chip_genes.tsv bin/og modules/local/chip/* modules/local/vcf_precheck/* rust/crates/og-dev/src/fixture.rs scripts/49-chip.sh scripts/ci/fake-docker/lib.sh scripts/setup.sh scripts/validate-setup.sh
+chip-clonal-1	assets/chip_genes.tsv bin/og modules/local/chip/* modules/local/vcf_precheck/* rust/crates/og-dev/src/fixture.rs scripts/49-chip.sh scripts/ci/fake-docker/lib.sh scripts/setup.sh scripts/validate-setup.sh tests/e2e/data/chip-contamination/*
 chip-mt-1-roundtrip	assets/par_grch38.bed bin/og rust/crates/og-dev/src/fixture.rs scripts/40-export-consumer.sh scripts/chip-to-vcf.sh scripts/ci/fake-docker/lib.sh scripts/validate-setup.sh tests/fixtures/consumer_export/sites.tsv.gz
 ci-e2e-2-locityper	assets/locityper_loci.bed bin/og scripts/53-locityper.sh scripts/setup.sh
 clinical-filter-mane-and-quality-1-tiers	assets/construct_variants.tsv bin/og scripts/23-clinical-filter.sh scripts/31-slivar.sh scripts/ci/fake-docker/lib.sh
@@ -182,7 +182,7 @@ sv-mito-telomere-steps-2-mito	assets/callability_genes.tsv scripts/12-mito-haplo
 sv-mito-telomere-steps-3-y-haplogroup	assets/live/index.html assets/viewer/index.html bin/og scripts/16-indexcov.sh scripts/37-y-haplogroup.sh scripts/ci/fake-docker/lib.sh scripts/setup.sh
 sv-mito-telomere-steps-4-clinvar-tier	bin/og scripts/23-clinical-filter.sh scripts/ci/fake-docker/lib.sh
 sv-mito-telomere-steps-5-giab	scripts/benchmark-variants.sh scripts/ci/fake-docker/lib.sh
-sv-mito-telomere-steps-6-scatter	scripts/03a-gatk-haplotypecaller.sh scripts/03b-freebayes.sh scripts/ci/fake-docker/lib.sh
+sv-mito-telomere-steps-6-scatter	scripts/03a-gatk-haplotypecaller.sh scripts/03b-freebayes.sh scripts/03c-strelka2-germline.sh scripts/03d-octopus.sh scripts/benchmark-variants.sh scripts/ci/fake-docker/lib.sh
 t3-run-fixes-1-memory-retry	bin/cpsr_sample_id conf/base.config modules/local/cpsr/* modules/local/locityper/* nextflow.config
 t3-run-fixes-2-root-tasks-owner	bin/cpsr_sample_id conf/containers.config modules/local/cnvpytor/* modules/local/cpsr/* nextflow.config
 traits-panel-1	assets/acmg_sf.tsv assets/callability_genes.tsv assets/carrier_genes.tsv assets/genotype_rules.tsv assets/mito_confirmed.tsv assets/stub/sample.vcf.gz assets/traits.tsv modules/local/html_report/* modules/local/traits/* modules/local/vcf_precheck/* rust/crates/og-dev/src/traits_sources.rs scripts/24-html-report.sh scripts/42-traits.sh scripts/ci/fake-docker/lib.sh scripts/validate-setup.sh bin/og

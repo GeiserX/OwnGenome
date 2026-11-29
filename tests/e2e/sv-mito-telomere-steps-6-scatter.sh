@@ -4,7 +4,7 @@
 # one process (SCATTER=false): both runs must give the same records. A copy of
 # the sample (the BAM hard-linked) keeps case 22's vcf_gatk/ as it is.
 # All four alternative callers then check male ploidy on chrX and chrY.
-# A filtered Octopus call also exercises the hap.py PASS summary.
+# The hap.py control checks the same query through two caller paths.
 . "$(dirname "$0")/lib.sh"
 
 T="${SAMPLE}sc"
@@ -44,9 +44,9 @@ called_ploidy() {
     /^[.\/|]+$/ { next }
     {
       n = split($0, allele, /[\/|]/)
-      if (n == ploidy) { called++; next }
+      if (n == ploidy && $0 ~ /^[0-9]+([\/|][0-9]+)*$/) { called++; next }
       if (match_mode == "all") {
-        print "Expected ploidy " ploidy ", got " n > "/dev/stderr"
+        print "Expected a fully called genotype of ploidy " ploidy ", got " $0 > "/dev/stderr"
         exit 1
       }
     }
@@ -96,36 +96,66 @@ for step in 03a-gatk-haplotypecaller.sh:vcf_gatk 03b-freebayes.sh:vcf_freebayes 
   if [ "$dir" = vcf_strelka2 ]; then VCF="${T}/${dir}/results/variants/variants.vcf.gz"; fi
   check "${s}: haploid GTs in non-PAR chrX" called_ploidy "$VCF" "$X" 1
   check "${s}: haploid GTs in non-PAR chrY" called_ploidy "$VCF" "$Y" 1
-  check "${s}: a diploid GT in chrX PAR1" called_ploidy "$VCF" "$PAR" 2 any
+  check "${s}: a fully called diploid GT in chrX PAR1" called_ploidy "$VCF" "$PAR" 2 any
 done
 
-# Benchmark one called Octopus SNP against itself. Its deliberately filtered
-# query copy must still be counted as a true positive in hap.py's PASS row.
+# A small synthetic reference keeps the RTG template independent of caller
+# output. The query has a passing truth match, a filtered truth match, and
+# a filtered false positive. Both caller paths get the same indexed query.
 B="${T}bench"
-mkdir -p "${GENOME_DIR}/${B}/vcf_octopus"
+mkdir -p "${GENOME_DIR}/${B}/"{vcf_gatk,vcf_octopus}
 TRUTH="${B}/truth.vcf.gz"
 QUERY="${B}/vcf_octopus/${B}.vcf.gz"
+GATK_QUERY="${GENOME_DIR}/${B}/vcf_gatk/${B}.vcf.gz"
 REGIONS="${GENOME_DIR}/${B}/regions.bed"
-POS=$(bcf view -r "$AUTO" -v snps -m2 -M2 -i 'GT="alt"' -H "$VCF" \
-  | awk 'NR == 1 { print $2 }') || { fail "could not read the Octopus calls"; finish; }
-[ -n "$POS" ] || { fail "Octopus emitted no autosomal SNP for the benchmark"; finish; }
-if ! bcf view -r "chr20:${POS}-${POS}" -v snps -m2 -M2 -i 'GT="alt"' -Ou "$VCF" \
-  | bcf annotate -x FILTER -Oz -o "$TRUTH" --write-index=tbi \
-  || ! bcf filter -s E2EFiltered -e 'POS>0' -Oz -o "$QUERY" --write-index=tbi "$TRUTH"; then
-  fail "could not prepare the filtered Octopus query and matching truth"
-  finish
-fi
-printf 'chr20\t%d\t%d\n' "$((POS - 1))" "$POS" > "$REGIONS"
-# The BED is on chr20, so hap.py only needs that contig in its RTG template.
 BENCH_REF="$B/chr20.fa"
-if ! sam faidx reference/GRCh38_no_alt_analysis_set.fasta chr20 > "${GENOME_DIR}/$BENCH_REF" \
-  || ! sam faidx "$BENCH_REF"; then
-  fail "could not prepare chr20 for the Octopus benchmark"
+awk 'BEGIN {
+  print ">chr20"
+  state = 7
+  for (i = 1; i <= 1000; i++) {
+    state = (16807 * state) % 2147483647
+    printf "%s", substr("ACGT", 1 + state % 4, 1)
+  }
+  print ""
+}' > "${GENOME_DIR}/$BENCH_REF"
+printf 'chr20\t0\t1000\n' > "$REGIONS"
+awk -v OFS='\t' '
+  BEGIN {
+    print "##fileformat=VCFv4.2"
+    print "##contig=<ID=chr20,length=1000>"
+    print "##FILTER=<ID=E2EFiltered,Description=\"Rejected control\">"
+    print "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">"
+    print "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO", "FORMAT", "fixture"
+  }
+  NR == 2 {
+    for (pos = 100; pos <= 500; pos += 200) {
+      ref = substr($0, pos, 1)
+      alt = ref == "A" ? "C" : "A"
+      print "chr20", pos, ".", ref, alt, 60, (pos == 100 ? "PASS" : "E2EFiltered"), ".", "GT", "0/1"
+    }
+  }' "${GENOME_DIR}/$BENCH_REF" > "${GENOME_DIR}/$B/query.vcf"
+awk -v OFS='\t' '/^#/ {print; next} $2 != 500 {$7 = "PASS"; print}' \
+  "${GENOME_DIR}/$B/query.vcf" > "${GENOME_DIR}/$B/truth.vcf"
+if ! sam faidx "$BENCH_REF" \
+  || ! bcf view -Oz -o "$TRUTH" --write-index=tbi "$B/truth.vcf" \
+  || ! bcf view -Oz -o "$QUERY" --write-index=tbi "$B/query.vcf" \
+  || ! ln -f "${GENOME_DIR}/$QUERY" "$GATK_QUERY" \
+  || ! ln -f "${GENOME_DIR}/$QUERY.tbi" "$GATK_QUERY.tbi"; then
+  fail "could not prepare the hap.py controls"
   finish
 fi
-REF_FASTA="${GENOME_DIR}/$BENCH_REF" run_step benchmark-variants.sh "$B" --truth "${GENOME_DIR}/${TRUTH}" --regions "$REGIONS"
-check_step_exit "benchmark-variants.sh (Octopus)"
-check_ge "the filtered Octopus SNP counts as a PASS truth match" \
-  "$(awk -F'\t' '$1 == "Octopus" { print $2 }' "${GENOME_DIR}/${B}/benchmark/comparison.tsv")" 1
+REF_FASTA="${GENOME_DIR}/$BENCH_REF" run_step benchmark-variants.sh "$B" --truth "${GENOME_DIR}/$TRUTH" --regions "$REGIONS"
+check_step_exit "benchmark-variants.sh (GATK and Octopus)"
+
+BENCH="${GENOME_DIR}/$B/benchmark"
+for caller in GATK Octopus; do
+  check_eq "$caller PASS SNP TP, FP, FN and recall" \
+    "$(awk -F'\t' -v c="$caller" '$1 == c { print $2 "," $3 "," $4 "," ($6 + 0) }' "$BENCH/comparison.tsv")" \
+    "1,0,1,0.5"
+  check_eq "$caller ALL SNP TP, FP and FN" \
+    "$(awk -F, 'NR == 1 { for (i = 1; i <= NF; i++) col[$i] = i; next }
+      $1 == "SNP" && $2 == "ALL" { print $(col["TRUTH.TP"]) "," $(col["QUERY.FP"]) "," $(col["TRUTH.FN"]) }' \
+      "$BENCH/happy_${caller}.summary.csv")" "2,1,0"
+done
 
 finish

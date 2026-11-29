@@ -328,17 +328,6 @@ if [ -n "$TRUTH_VCF" ]; then
     echo ""
     echo "=== Running hap.py: ${CALLER} vs truth ==="
 
-    if [ "$VCF" = "$OCT_VCF" ]; then
-      # Octopus emits filtered calls meant for comparison too. Clear FILTER
-      # on a private copy so hap.py includes them in its PASS summary.
-      octopus_tmp=$(mktemp -d "${BENCHMARK_DIR}/.octopus.XXXXXX")
-      trap 'rm -rf -- "$octopus_tmp"' EXIT
-      octopus_query=$(cpath "${octopus_tmp}/query.vcf.gz")
-      run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" \
-        bcftools annotate -x FILTER -Oz --write-index=tbi -o "$octopus_query" "$VCF_CONTAINER"
-      VCF_CONTAINER=$octopus_query
-    fi
-
     # --root: the hap.py image has not been shown to run as an unprivileged user.
     # shellcheck disable=SC2086
     run_in --root \
@@ -364,7 +353,7 @@ if [ -n "$TRUTH_VCF" ]; then
     # The columns are read by their header names: hap.py 0.3.12 writes FP.al
     # after FP.gt, so fixed positions (an older layout) read FP.al as the
     # recall and the recall as the precision.
-    # happy_metric TYPE COLUMN: COLUMN of the PASS row of TYPE (SNP or INDEL).
+    # Use the PASS row for every caller. The CSV also holds the ALL row.
     happy_metric() {
       awk -F',' -v t="$1" -v c="$2" 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == c) k = i; next}
         k && $1 == t && $2 == "PASS" {print $k; exit}' "$HAPPY_CSV"
