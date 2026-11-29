@@ -943,7 +943,10 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
         .map(|name| dir(&og).join(name).to_string_lossy().into_owned());
     assert_eq!(table_paths("--locityper-data", &og.g), installed_paths);
     for path in installed_paths {
-        assert!(Path::new(&path).exists(), "{path} is not there after the install");
+        assert!(
+            Path::new(&path).exists(),
+            "{path} is not there after the install"
+        );
     }
 
     // A second run on each side's own tree, then on the other side's.
