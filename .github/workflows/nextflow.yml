@@ -179,19 +179,15 @@ jobs:
             if ! grep -q -- '--network none' <<<"$line"; then
               echo "FAIL ${name}: no --network none"; bad=$((bad + 1))
             fi
-            # shellcheck disable=SC2016  # Nextflow's wrapper expands these variables
-            if ! grep -Fq -- '-u ${UID}:${GROUPS}' <<<"$line"; then
-              echo "FAIL ${name}: no caller UID:GID"; bad=$((bad + 1))
-            fi
             process_name=${name%% *}
+            # shellcheck disable=SC2016  # the task's Bash expands the caller IDs
+            expected_user='${UID}:${GROUPS}'
             case "${process_name##*:}" in
-              CPSR|CNVPYTOR|MITO_VARIANTS) want_root=true ;;
-              *) want_root=false ;;
+              CPSR|CNVPYTOR|MITO_VARIANTS) expected_user=0:0 ;;
             esac
-            if grep -Eq -- '(-u|--user) 0:0' <<<"$line"; then
-              $want_root || { echo "FAIL ${name}: unexpected root user"; bad=$((bad + 1)); }
-            elif $want_root; then
-              echo "FAIL ${name}: missing root override"; bad=$((bad + 1))
+            if ! user=$(bin/docker_run_options user "$line") || [ "$user" != "$expected_user" ]; then
+              echo "FAIL ${name}: effective user '${user:-unset}', expected '$expected_user'"
+              bad=$((bad + 1))
             fi
           done < <(find "${RUNNER_TEMP}/test-work" -name .command.run)
           echo "tasks: ${total}, CYRIUS tasks: ${cyrius}, option errors: ${bad}"

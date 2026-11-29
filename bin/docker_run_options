@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Filter the options passed to nested Nextflow or report the last Docker user.
+set -euo pipefail
+
+mode=${1:?Usage: docker_run_options filter|user OPTIONS}
+case "$mode" in filter|user) ;; *) exit 2 ;; esac
+
+# Work on the spelling of the shell words without running their expansions.
+# A quote or substitution adds one delimiter to the stack. Each byte is
+# visited once, including long words and nested substitutions.
+# shellcheck disable=SC2016  # awk source, not shell expansions
+DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
+  function unquote(word,    first) {
+    first = substr(word, 1, 1)
+    if ((first == sq || first == dq) && length(word) >= 2 && substr(word, length(word), 1) == first)
+      return substr(word, 2, length(word) - 2)
+    return word
+  }
+  function set_user(word) {
+    # A single-quoted variable is literal in Bash.
+    user = substr(word, 1, 1) == sq && index(word, "$") ? word : unquote(word)
+  }
+  function emit(word,    flag) {
+    if (done) return
+    if (take) {
+      if (take == "user") set_user(word)
+      take = ""
+      return
+    }
+    flag = mode == "user" ? unquote(word) : word
+    if (mode == "user") {
+      # The Nextflow wrapper runs the container command with /bin/bash.
+      # Argument-looking text after it belongs to that command.
+      if (flag == "/bin/bash") { done = 1; return }
+      if (flag ~ /^(-[elvw]|--(env|label|volume|workdir|entrypoint|mount|name|userns|network|net))$/) {
+        take = "skip"
+      } else if (flag == "-u" || flag == "--user") {
+        take = "user"
+      } else if (flag ~ /^--user=/) {
+        set_user(substr(flag, 8))
+      } else if (flag ~ /^-u.+/) {
+        sub(/^-u=?/, "", flag)
+        set_user(flag)
+      }
+      return
+    }
+    if (flag ~ /^(-u|--user|--network|--net)$/) { take = "skip"; return }
+    if (flag ~ /^(-u.|--(user|network|net)=)/) return
+    printf "%s%s", sep, word
+    sep = " "
+  }
+  BEGIN {
+    text = ENVIRON["DOCKER_OPTIONS"]
+    sq = sprintf("%c", 39)
+    dq = sprintf("%c", 34)
+    bt = sprintf("%c", 96)
+    n = length(text)
+    start = 1
+    for (i = 1; i <= n; i++) {
+      c = substr(text, i, 1)
+      end = close_at[depth]
+      if (c == "\\" && end != sq) { i++; continue }
+      if (c == end) { depth--; continue }
+      if (end == sq) continue
+      following = substr(text, i + 1, 1)
+      if (c == "$" && (following == "(" || following == "{")) {
+        close_at[++depth] = following == "(" ? ")" : "}"
+        i++
+        continue
+      }
+      if (c == bt || (end != dq && (c == sq || c == dq))) {
+        close_at[++depth] = c
+        continue
+      }
+      if (end == ")" && c == "(") { close_at[++depth] = ")"; continue }
+      if (depth || c !~ /[[:space:]]/) continue
+      if (i > start) emit(substr(text, start, i - start))
+      start = i + 1
+    }
+    if (depth) {
+      print "ERROR: unclosed quote or substitution in Docker options" > "/dev/stderr"
+      exit 2
+    }
+    if (n >= start) emit(substr(text, start))
+    if (mode == "user") print (take == "user" ? "" : user)
+  }
+'

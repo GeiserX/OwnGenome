@@ -3,9 +3,15 @@
 set -euo pipefail
 
 revel=${1:?Usage: $0 <revel.tsv.gz>}
-# vcfanno uses the last leading '#' line to find the allele columns.
+# vcfanno can also read a header that tabix skipped with -S. A numeric
+# second column identifies the first data row in the indexed layout.
 # Reading only the header can close the pipe while gzip is still writing.
-header=$({ gzip -dc "$revel" 2>/dev/null || true; } | awk '/^#/ {h = $0; next} {exit} END {print h}')
+header=$({ gzip -dc "$revel" 2>/dev/null || true; } | awk -F'\t' '
+  /^#/ { header = $0; next }
+  $2 !~ /^[0-9]+$/ { header = $0 }
+  { exit }
+  END { print header }
+')
 if [ -z "$header" ]; then
   printf '  NOTICE: %s has no '\''#'\'' header line; vcfanno will match REVEL rows by position only, not by allele.\n' "$revel"
   exit 0

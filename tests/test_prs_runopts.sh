@@ -14,11 +14,8 @@
 #       the images.config it wrote. MODULE defaults to the PRS module.
 #       Without the block (the module before it existed) the test fails.
 #
-# The Groovy side drops each user flag with its whole value first, by a
-# pattern between markers in the module; the test applies that pattern
-# before the block. What the Groovy side hands the block (the run's
-# docker.runOptions and task.containerOptions) is checked on real runs by the
-# e2e case tests/e2e/prs-runopts-and-trace-1.sh.
+# The new task block runs the same Docker option scanner as the CI wrapper
+# check. The PRS E2E case also verifies the flags the container receives.
 #
 # It also checks the docker profile itself (nextflow.config), whose
 # docker.runOptions every task gets: expanded by bash, as a task's
@@ -64,52 +61,12 @@ then
   exit 1
 fi
 
-# The Groovy side first drops each user flag with its whole value: a value
-# can hold spaces ($(id -u):$(id -g)), and the block splits the options into
-# words, so the block alone drops only the value's first word. The pattern is
-# the single-quoted Groovy string between the module's "user flag" markers, a
-# Java regex. perl applies it here as the module's replaceAll(user_flag, ' ')
-# does; the pattern uses only syntax the two read the same way. A module
-# without the markers hands the options on as they are, as before it dropped
-# them, so the cases below fail there.
-# shellcheck disable=SC2016  # the dollar signs are awk's
-if ! USER_FLAG=$(awk '
-  /\/\/ >>> user flag/ { on = 1; next }
-  /\/\/ <<< user flag/ { on = 0 }
-  on && /^ *def user_flag = '\''.*'\'' *$/ {
-    s = $0; sub(/^ *def user_flag = '\''/, "", s); sub(/'\'' *$/, "", s)
-    out = ""
-    for (i = 1; i <= length(s); i++) {
-      c = substr(s, i, 1)
-      if (c == "\\") {
-        nxt = substr(s, i + 1, 1)
-        if (nxt != "\\") { print "unexpected Groovy escape \\" nxt " in user_flag" > "/dev/stderr"; exit 1 }
-        out = out nxt; i++
-      } else out = out c
-    }
-    print out; n++
-  }
-  END { if (n > 1) { print "more than one user_flag in " FILENAME > "/dev/stderr"; exit 1 } }' "$MODULE"); then
-  echo "FAIL: the user flag pattern of ${MODULE} could not be read"
-  exit 1
-fi
-echo "user flag pattern: ${USER_FLAG:-none, the options pass as they are}"
-# groovy_side OUTER: OUTER after the module's replaceAll(user_flag, ' ').
-groovy_side() {
-  if [ -z "$USER_FLAG" ]; then printf '%s' "$1"; return; fi
-  # shellcheck disable=SC2016  # perl's own variable
-  printf '%s' "$1" | USER_FLAG=$USER_FLAG perl -0777 -pe 's/$ENV{USER_FLAG}/ /g'
-}
-
-# line OUTER MOUNT: the docker.runOptions line the block writes for those
-# values, after the process block the task writes first (a file a glob would
-# find). OUTER goes through the Groovy side first, as in the module.
+# line OUTER MOUNT: the docker.runOptions line the task block writes.
 line() {
-  local d outer
+  local d
   d=$(mktemp -d "${WORK}/case.XXXXXX")
-  outer=$(groovy_side "$1")
   printf 'process {\n}\n' > "${d}/images.config"
-  (cd "$d" && OUTER_DOCKER=$outer MOUNT=$2 bash -euo pipefail "${WORK}/block.sh" > /dev/null) || { echo "the block failed"; return; }
+  (cd "$d" && PATH="${REPO}/bin:$PATH" OUTER_DOCKER=$1 MOUNT=$2 bash -euo pipefail "${WORK}/block.sh" > /dev/null) || { echo "the block failed"; return; }
   grep '^docker\.runOptions' "${d}/images.config" || echo "no docker.runOptions line"
 }
 
@@ -157,10 +114,18 @@ expect "the space-free -u \${UID}:\${GROUPS} passes clean" \
   '-u ${UID}:${GROUPS} -e HOME=/tmp' "" "${FIXED} -e HOME=/tmp"
 expect "--userns is not a user flag and is kept" \
   "--userns host --cpu-shares 256" "" "${FIXED} --userns host --cpu-shares 256"
-# The pattern must read a user value whole or not at all: it never stops in
-# the middle of a word and leaves the rest (here `b"`) for pgsc_calc.
-expect "a user value the pattern cannot read whole is left to the block, not cut in a word" \
+expect "an escaped quote in a user value is consumed with the whole value" \
   '-u "a\"b" --label c' "" "${FIXED} --label c"
+
+expect "a user-like flag in quoted label text is preserved" \
+  '--label "note=starts -u 42 ends" --user real' "" "${FIXED} --label \"note=starts -u 42 ends\""
+# shellcheck disable=SC2016  # the substitutions are option text
+expect "a user-like flag inside nested substitutions is preserved" \
+  '--label "note=$(printf "%s -u 42 ends" "$(id -u)")" --user real' "" \
+  "${FIXED} --label \"note=\$(printf \"%s -u 42 ends\" \"\$(id -u)\")\""
+long_user=$(printf '%04096d' 1)
+expect "a 4096-character user value is dropped whole" \
+  "--user=${long_user} --label a=b" "" "${FIXED} --label a=b"
 
 # --- The docker profile: every task runs as the caller ---------------------------
 # runs_as_caller OPTIONS: OPTIONS, split and expanded by bash as a task's
@@ -213,18 +178,45 @@ done
 # Through the block, pgsc_calc gets the profile's other flags and none of its user.
 expect "the docker profile's own runOptions: its user is dropped, the rest kept" "$OPTS" "" "${FIXED} -e HOME=/tmp"
 
-# Control: a block that drops nothing must fail the second case, so the
-# comparison above can fail.
-# shellcheck disable=SC2016  # $out and $o belong to the block
-sed 's/skip=true ;;/out="$out $o" ;;/' "${WORK}/block.sh" > "${WORK}/broken.sh"
-mv "${WORK}/block.sh" "${WORK}/good.sh"
-mv "${WORK}/broken.sh" "${WORK}/block.sh"
-USER_FLAG=''   # the block alone: the Groovy side would drop the user first
-if [ "$(line "--user root:root --network none" "")" = "docker.runOptions = '${FIXED}'" ]; then
-  echo "FAIL: control: a block that keeps --user root:root was not caught"
+# Run the workflow's exact assertion against wrappers with later overrides.
+awk '
+  /^      - name: Check the stub containers/ {found=1; next}
+  found && /^        run: \|/ {body=1; next}
+  body && /^[[:space:]]*$/ {exit}
+  body {print substr($0,11)}
+' "${REPO}/.github/workflows/nextflow.yml" > "${WORK}/stub-check.sh"
+test -s "${WORK}/stub-check.sh"
+cd "${REPO}"
+RUNNER_TEMP="${WORK}/runner"
+export RUNNER_TEMP
+mkdir -p "${RUNNER_TEMP}/test-work"
+# shellcheck disable=SC2016  # the wrapper expands these variables
+caller='-u ${UID}:${GROUPS}'
+wrapper() {
+  printf '### name: "WORKFLOW:%s (test)"\n  docker run %s --network none ubuntu:24.04 /bin/bash -c "true"\n' \
+    "$1" "$2" > "${RUNNER_TEMP}/test-work/$1/.command.run"
+}
+mkdir -p "${RUNNER_TEMP}/test-work/"{MOSDEPTH,MITO_VARIANTS}
+wrapper MOSDEPTH "$caller"
+wrapper MITO_VARIANTS "$caller --user 0:0"
+if bash "${WORK}/stub-check.sh" > "${WORK}/stub.log"; then echo "ok:   caller and root wrappers pass"
+else cat "${WORK}/stub.log"; FAILS=$((FAILS + 1)); fi
+for opts in '--user root' '--user 23:42' '--user=23:42' '-u23:42' '-u=23:42'; do
+  wrapper MOSDEPTH "$caller $opts"
+  if bash "${WORK}/stub-check.sh" > "${WORK}/stub.log"; then
+    echo "FAIL: wrapper accepts later user option $opts"
+    FAILS=$((FAILS + 1))
+  else
+    echo "ok:   wrapper refuses later user option $opts"
+  fi
+done
+wrapper MOSDEPTH "$caller"
+wrapper MITO_VARIANTS "$caller --user 0:0 --user=23:42"
+if bash "${WORK}/stub-check.sh" > "${WORK}/stub.log"; then
+  echo "FAIL: wrapper accepts a later override of the root exception"
   FAILS=$((FAILS + 1))
 else
-  echo "ok:   control: a block that keeps --user root:root is caught"
+  echo "ok:   wrapper refuses an override of the root exception"
 fi
 
 echo "${FAILS} failure(s)"

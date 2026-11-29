@@ -5,9 +5,8 @@
 #      check sees the listed sites and each comes back with INFO/REVEL;
 #   2. a header copied from the original 9-column REVEL file over 5 data
 #      columns: the step stops before vcfanno, naming the header;
-#   3. the same wrong header without '#', indexed with tabix -S 1 (vcfanno
-#      reads it as the header, the header check does not see it): vcfanno
-#      matches nothing, and the data check stops the step.
+#   3. the same wrong header without '#', indexed with tabix -S 1: the
+#      header check identifies the malformed columns and stops the step.
 # The fixture's synthetic REVEL table is put back afterwards.
 . "$(dirname "$0")/lib.sh"
 
@@ -69,7 +68,8 @@ check "it leaves no annotated VCF" test ! -e "${GENOME_DIR}/${S2}/vep/${S2}_anno
 # 3. the same header without '#', skipped by tabix -S 1
 table "$WRONG" -s 1 -b 2 -e 2 -S 1
 rerun
-check "a wrong header vcfanno reads but the header check cannot see makes step 30 exit non-zero" test "$STEP_RC" -ne 0
-check "the data check names the sites that came back without INFO/REVEL" grep -q 'came back without INFO/REVEL' "$STEP_LOG"
+check "a wrong non-comment header makes step 30 exit non-zero" test "$STEP_RC" -ne 0
+check "it names the non-comment header" grep -q 'has the header line' "$STEP_LOG"
+check "it leaves no annotated VCF" test ! -e "${GENOME_DIR}/${S2}/vep/${S2}_annotated.vcf.gz"
 
 finish

@@ -105,6 +105,47 @@ fi
 printf 'run\tmodel_type\tWES\n' > "${T}/model/s1/run_manifest.tsv"
 if MODEL_TYPE=WGS model_manifest && [ -z "$(manifest_model)" ]; then ok "explicit WGS clears WES"; else bad "explicit WGS retained WES"; fi
 
+# Pause a model-less refresh at its first image inspection. An explicit
+# writer finishes while it is paused, then the refresh finishes last.
+cat > "${T}/fake/model-engine" <<'ENGINE'
+#!/bin/bash
+if [ ! -e "$MODEL_GATE/started" ]; then
+  : > "$MODEL_GATE/started"
+  for ((i = 0; i < 1500; i++)); do
+    [ ! -e "$MODEL_GATE/release" ] || exit 0
+    sleep 0.01
+  done
+  exit 1
+fi
+ENGINE
+chmod +x "${T}/fake/model-engine"
+model_race() {
+  local initial=$1 explicit=$2 expected=$3 pid i
+  local gate="${T}/gate-$explicit"
+  mkdir -p "$gate"
+  MODEL_TYPE="$initial" model_manifest || { bad "could not seed $initial"; return; }
+  CONTAINER_ENGINE="${T}/fake/model-engine" GENOME_DIR="${T}/model" MODEL_GATE="$gate" \
+    bash "${REPO}/bin/write_manifest.sh" s1 refresh > "$gate/out" 2>&1 &
+  pid=$!
+  for ((i = 0; i < 1500; i++)); do
+    [ ! -e "$gate/started" ] || break
+    sleep 0.01
+  done
+  if [ ! -e "$gate/started" ]; then
+    bad "the model-less refresh did not reach its barrier"
+  elif ! MODEL_TYPE="$explicit" model_manifest; then
+    bad "explicit $explicit could not finish before the refresh"
+  fi
+  : > "$gate/release"
+  if wait "$pid" && [ "$(manifest_model)" = "$expected" ]; then
+    ok "a late model-less refresh preserves the explicit $explicit run"
+  else
+    bad "a late model-less refresh overwrote the explicit $explicit run"
+  fi
+}
+model_race WGS WES WES
+model_race WES WGS ''
+
 # A lone writer, for the set of rows.
 mkdir -p "${T}/lone/s1"
 if CONTAINER_ENGINE=true GENOME_DIR="${T}/lone" bash "${REPO}/bin/write_manifest.sh" s1 lone > /dev/null 2> "${T}/lone/err"; then
@@ -126,7 +167,7 @@ if why=$(whole "${T}/g/s1/run_manifest.tsv" "$REF"); then
 else
   bad "the manifest of three writers at once is not whole: ${why}"
 fi
-left=$(find "${T}/g/s1" -mindepth 1 ! -name run_manifest.tsv)
+left=$(find "${T}/g/s1" -mindepth 1 ! -name run_manifest.tsv ! -name run_manifest.tsv.lock)
 if [ -z "$left" ]; then
   ok "no temporary file is left beside the manifest"
 else

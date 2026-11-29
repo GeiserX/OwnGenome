@@ -85,15 +85,6 @@ if [ ! -r "${PGP_ROOT}/nextflow.config" ]; then
 fi
 [ -z "$release" ] || row run pipeline_version "$release"
 [ -z "$DECLARED_SEX" ] || row run declared_sex "$DECLARED_SEX"
-# Read the old manifest once when the caller is refreshing an existing run
-# without specifying a model. An explicit WGS run supersedes an older exome.
-model_type=${MODEL_TYPE:-}
-if [ -z "$model_type" ] && [ -r "$OUT" ]; then
-  model_type=$(awk -F'\t' '
-    $1 == "run" && $2 == "model_type" && $3 == "WES" {print $3; exit}
-  ' "$OUT")
-fi
-[ "$model_type" != WES ] || row run model_type WES
 
 # The regions the run was limited to (INTERVALS, run-all.sh's --intervals), on
 # one line with single spaces, so a tab or newline in the value cannot break
@@ -244,5 +235,29 @@ for f in "${GENOME_DIR}"/prs_scores/*.txt.gz; do
   row data "pgs:${id}" "${head:-no header lines}"
 done
 
-mv "$TMP" "$OUT"
+# Serialize the short publication step. During image and data lookups,
+# another writer can publish an explicit model. Read it only under the
+# lock so a refresh that finishes later inherits the latest model.
+perl -MFcntl=LOCK_EX -e '
+  use strict;
+  use warnings;
+  my ($out, $tmp, $model) = @ARGV;
+  open my $lock, ">>", "$out.lock" or die "open $out.lock: $!\n";
+  flock $lock, LOCK_EX or die "lock $out.lock: $!\n";
+  if ($model eq "" && -e $out) {
+    open my $previous, "<", $out or die "read $out: $!\n";
+    while (<$previous>) {
+      if ($_ eq "run\tmodel_type\tWES\n") {
+        $model = "WES";
+        last;
+      }
+    }
+  }
+  if ($model eq "WES") {
+    open my $manifest, ">>", $tmp or die "open $tmp: $!\n";
+    print {$manifest} "run\tmodel_type\tWES\n" or die "write $tmp: $!\n";
+    close $manifest or die "close $tmp: $!\n";
+  }
+  rename $tmp, $out or die "publish $out: $!\n";
+' "$OUT" "$TMP" "${MODEL_TYPE:-}"
 echo "Run manifest: ${OUT} ($(grep -c '^image' "$OUT" || true) images)"

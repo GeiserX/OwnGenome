@@ -109,9 +109,22 @@ fi
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
-EXOME="" EXOME_TOOLS="" prev=""
-for a in "$@"; do case "${prev}:${a}" in --model_type:WES|*:--model_type=WES) EXOME=1 ;; esac; prev=$a; done
-if [ -n "$EXOME" ]; then
+RUN_MODEL=WGS
+prev=""
+for a in "$@"; do
+  case "${prev}:${a}" in
+    --model_type:*) RUN_MODEL=$a ;;
+    *:--model_type=*) RUN_MODEL=${a#*=} ;;
+  esac
+  prev=$a
+done
+if [ "$prev" = --model_type ] || [[ "$RUN_MODEL" != WGS && "$RUN_MODEL" != WES ]]; then
+  echo "ERROR: --model_type must be WGS or WES." >&2
+  exit 2
+fi
+EXOME="" EXOME_TOOLS=""
+if [ "$RUN_MODEL" = WES ]; then
+  EXOME=1
   EXOME_TOOLS=$(sed -n '/^def exome_skipped_tools()/,/^}/p' "${PGP_ROOT}/workflows/exome.nf" | { grep -o "'[a-z0-9_]*'" || true; } | tr -d "'" | tr '\n' ' ')
   [ -n "$EXOME_TOOLS" ] || { echo "ERROR: --model_type WES: no step list in exome_skipped_tools() of ${PGP_ROOT}/workflows/exome.nf" >&2; exit 2; }
 fi
@@ -194,7 +207,10 @@ if [ -n "${FAMILIES:-}" ]; then
   else echo "[Family] ${SAMPLE} is in no family of ${FAMILIES}"; fi
 fi
 mkdir -p "${S}/nextflow" "$LOG_DIR"
-GENOME_DIR="$G" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX" || echo "WARNING: could not write ${S}/run_manifest.tsv"
+write_run_manifest() {
+  GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
+}
+write_run_manifest || echo "WARNING: could not write ${S}/run_manifest.tsv"
 STATUS="${LOG_DIR}/run_status.tsv"  # og summary collect marks results older than this run stale
 # EVERYTHING=true can still refuse before Nextflow: keep the last run's status to put back then.
 [ -z "$EV" ] || [ ! -f "$STATUS" ] || cp "$STATUS" "${STATUS}.prev"
@@ -627,7 +643,7 @@ report=failed facts=skipped
 for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh; do
   [ "$sc" != ownhealth-facts.sh ] || [ "$report" = ok ] || { echo "[ownhealth-facts] skipped: 24-html-report.sh failed, so summary.json may be an earlier run's; an earlier run's OwnHealth file was removed"; continue; }
   [ "$sc" != 24-html-report.sh ] || family_steps
-  [ "$sc" != 24-html-report.sh ] || GENOME_DIR="$G" HLA_DAT="${H:-}" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX" || true
+  [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
   r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
