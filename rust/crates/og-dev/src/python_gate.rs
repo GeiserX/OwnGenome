@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
+use og_nf::groovy::{self, Part};
 use regex::Regex;
 
 const USAGE: &str = "usage: og dev python-gate [--root DIR] [--allow FILE] [--list]\n";
@@ -18,11 +19,16 @@ static MENTIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"|(?-u:\b(?:pipx|uv|uvx|PYTHON_IMAGE|OG_PYTHON)\b)",
         // Raw spellings that the earlier gate recognized when reading literals.
         r"|(?-u:\B)\\(?:x70|u\{0*70\})(?:ython|ypy|ip)[0-9]*(?:\.[0-9]+)*(?-u:\b)",
-        // Consume the full run before a heredoc can match its last two brackets.
-        r"|<{3,}",
-        r#"|<<-?[ \t]*['"\\]?(?i:py[a-z0-9_]*|[a-z0-9_]*python[a-z0-9_]*|eopy)(?-u:\b)"#,
     ))
     .expect("valid interpreter mention pattern")
+});
+
+static HEREDOCS: LazyLock<Regex> = LazyLock::new(|| {
+    // Consume the full run before a heredoc can match its last two brackets.
+    Regex::new(
+        r#"<{3,}|<<-?[ \t]*['"\\]?(?i:py[a-z0-9_]*|[a-z0-9_]*python[a-z0-9_]*|eopy)(?-u:\b)"#,
+    )
+    .expect("valid heredoc label pattern")
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,18 +65,55 @@ fn owned_path(rel: &str) -> Option<Finding> {
     .then(|| finding(rel, 0, "file", "a Python file"))
 }
 
-fn covered(rel: &str, text: &str) -> bool {
-    if text.starts_with("#!") {
-        return true;
-    }
+enum Source {
+    Text,
+    Shell,
+    Workflow(Option<(usize, bool)>),
+    Nextflow {
+        parts: Vec<Part>,
+        depth: usize,
+        script: Option<usize>,
+    },
+}
+
+fn shell_shebang(line: &str) -> bool {
+    let Some(line) = line.strip_prefix("#!") else {
+        return false;
+    };
+    let mut words = line.split_ascii_whitespace();
+    let Some(program) = words.next().and_then(|word| word.rsplit('/').next()) else {
+        return false;
+    };
+    let program = if program == "env" {
+        words
+            .find(|word| !word.starts_with('-') && !word.contains('='))
+            .and_then(|word| word.rsplit('/').next())
+            .unwrap_or("")
+    } else {
+        program
+    };
+    matches!(
+        program,
+        "sh" | "bash" | "ash" | "dash" | "ksh" | "zsh" | "bats"
+    )
+}
+
+fn source(rel: &str, text: &str) -> Option<Source> {
     let name = rel.rsplit('/').next().unwrap_or(rel);
     let ext = name.rsplit_once('.').map_or("", |(_, ext)| ext);
-    match ext {
-        "sh" | "bash" | "ksh" | "zsh" | "mk" | "bats" | "dockerfile" | "Dockerfile" | "nf"
-        | "config" | "groovy" | "rs" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts"
-        | "tsx" => true,
-        "yaml" | "yml" => {
-            matches!(name, "action.yml" | "action.yaml")
+    let first = text.lines().next().unwrap_or("");
+    let source = match ext {
+        "sh" | "bash" | "ash" | "dash" | "ksh" | "zsh" | "mk" | "bats" | "dockerfile"
+        | "Dockerfile" => Source::Shell,
+        "nf" => Source::Nextflow {
+            parts: groovy::parts(text),
+            depth: 0,
+            script: None,
+        },
+        "config" | "groovy" | "rs" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "mts" | "cts"
+        | "tsx" => Source::Text,
+        "yaml" | "yml"
+            if matches!(name, "action.yml" | "action.yaml")
                 || [
                     ".github/workflows/",
                     ".github/actions/",
@@ -78,26 +121,124 @@ fn covered(rel: &str, text: &str) -> bool {
                     ".forgejo/workflows/",
                 ]
                 .iter()
-                .any(|prefix| rel.starts_with(prefix))
+                .any(|prefix| rel.starts_with(prefix)) =>
+        {
+            Source::Workflow(None)
         }
-        "tsv" => text
-            .lines()
-            .take_while(|line| line.starts_with('#'))
-            .chain(text.lines().find(|line| !line.starts_with('#')))
-            .any(|line| {
-                line.trim_start_matches('#')
-                    .split('\t')
-                    .any(|field| field.trim() == "command")
-            }),
-        _ => {
-            name.starts_with("Dockerfile")
-                || name.starts_with("Containerfile")
-                || matches!(
-                    name,
-                    "Makefile" | "makefile" | "GNUmakefile" | "justfile" | "Justfile" | ".justfile"
-                )
+        "tsv"
+            if text
+                .lines()
+                .take_while(|line| line.starts_with('#'))
+                .chain(text.lines().find(|line| !line.starts_with('#')))
+                .any(|line| {
+                    line.trim_start_matches('#')
+                        .split('\t')
+                        .any(|field| field.trim() == "command")
+                }) =>
+        {
+            Source::Text
+        }
+        _ if name.starts_with("Dockerfile")
+            || name.starts_with("Containerfile")
+            || matches!(name, "Makefile" | "makefile" | "GNUmakefile")
+            || shell_shebang(first) =>
+        {
+            Source::Shell
+        }
+        _ if matches!(name, "justfile" | "Justfile" | ".justfile") || first.starts_with("#!") => {
+            Source::Text
+        }
+        _ => return None,
+    };
+    Some(source)
+}
+
+/// A workflow run value or a line of its block scalar. Track other block
+/// scalars too so examples in multiline descriptions stay prose.
+fn workflow_run<'a>(line: &'a str, scalar: &mut Option<(usize, bool)>) -> Option<&'a str> {
+    let content = line.trim_start();
+    if content.is_empty() {
+        return None;
+    }
+    let indent = line.len() - content.len();
+    if let Some((key_indent, run)) = *scalar
+        && indent > key_indent
+    {
+        return run.then_some(line);
+    }
+    *scalar = None;
+    if content.starts_with('#') {
+        return None;
+    }
+    let entry = content.strip_prefix("- ").map_or(content, str::trim_start);
+    let (key, value) = entry.split_once(':')?;
+    let run = matches!(key.trim_end(), "run" | "'run'" | "\"run\"");
+    let value = value.trim_start();
+    if let Some(indicator) = value.split_ascii_whitespace().next()
+        && let Some(flags) = indicator.strip_prefix(['|', '>'])
+        && flags
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'+' | b'-'))
+    {
+        *scalar = Some((line.len() - entry.len(), run));
+    }
+    run.then_some(value)
+}
+
+fn heredoc_mentions(text: &str) -> usize {
+    HEREDOCS
+        .find_iter(text)
+        .filter(|label| {
+            let label = label.as_str();
+            // An interpreter word inside the label is already counted.
+            !label.starts_with("<<<") && !MENTIONS.is_match(label)
+        })
+        .count()
+}
+
+fn nextflow_heredocs(
+    line: &str,
+    parts: &[Part],
+    depth: &mut usize,
+    script: &mut Option<usize>,
+) -> usize {
+    let content = line.trim_start();
+    if parts.get(line.len() - content.len()) == Some(&Part::Code)
+        && let Some((section, _)) = content.split_once(':')
+    {
+        match section {
+            "script" | "shell" | "stub" => *script = Some(*depth),
+            "input" | "output" | "when" | "exec" | "topic" => *script = None,
+            _ => {}
         }
     }
+    // Use the Groovy reader's string and comment boundaries. Only strings
+    // in shell sections can contain heredoc labels.
+    let mut count = 0;
+    let mut start = 0;
+    for chunk in parts.chunk_by(|a, b| a == b) {
+        let end = start + chunk.len();
+        match chunk[0] {
+            Part::Str if script.is_some() => count += heredoc_mentions(&line[start..end]),
+            Part::Code => {
+                for b in line.as_bytes()[start..end].iter() {
+                    match b {
+                        b'{' => *depth += 1,
+                        b'}' => {
+                            *depth = depth.saturating_sub(1);
+                            if script.is_some_and(|level| *depth < level) {
+                                *script = None;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        start = end;
+    }
+    count
 }
 
 /// Emit one finding per raw occurrence, including multiple occurrences on a line.
@@ -105,21 +246,31 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
     if let Some(owned) = owned_path(rel) {
         return vec![owned];
     }
-    if !covered(rel, text) {
+    let Some(mut source) = source(rel, text) else {
         return Vec::new();
-    }
+    };
     let mut findings = Vec::new();
-    for (index, line) in text.lines().enumerate() {
+    let mut offset = 0;
+    for (index, raw_line) in text.split_inclusive('\n').enumerate() {
+        let line = raw_line.trim_end_matches(['\r', '\n']);
+        let extra = match &mut source {
+            Source::Text => 0,
+            Source::Shell => heredoc_mentions(line),
+            Source::Workflow(scalar) => workflow_run(line, scalar).map_or(0, heredoc_mentions),
+            Source::Nextflow {
+                parts,
+                depth,
+                script,
+            } => nextflow_heredocs(line, &parts[offset..offset + line.len()], depth, script),
+        };
         let kind = if index == 0 && line.starts_with("#!") {
             "shebang"
         } else {
             "mention"
         };
-        for mention in MENTIONS.find_iter(line) {
-            if !mention.as_str().starts_with("<<<") {
-                findings.push(finding(rel, index + 1, kind, line));
-            }
-        }
+        let count = MENTIONS.find_iter(line).count() + extra;
+        findings.extend((0..count).map(|_| finding(rel, index + 1, kind, line)));
+        offset += raw_line.len();
     }
     findings
 }
@@ -398,6 +549,74 @@ mod tests {
             scan_text("script.sh", "cat <<'PY'\nprint(1)\nPY\n").len(),
             1
         );
+    }
+
+    #[test]
+    fn a_shift_is_allowed_but_a_shell_heredoc_label_counts() {
+        let report = run(
+            "rust-shift",
+            "shift.rs",
+            "pub fn shift(py: u32) -> u32 { 1 << py }\n",
+            "",
+        );
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        let body = "cat <<'PY'\nPY\n";
+        let report = run("heredoc", "script.sh", body, "");
+        assert!(
+            report
+                .failures
+                .iter()
+                .any(|f| f.starts_with("script.sh:1: mention:"))
+        );
+
+        for path in [
+            "script.sh",
+            "tests/helper.bats",
+            "Dockerfile",
+            "build/test.Dockerfile",
+            "Makefile",
+            "rules.mk",
+        ] {
+            assert_eq!(scan_text(path, body).len(), 1, "{path}");
+        }
+        for path in ["source.rs", "source.js", "nextflow.config", "script.groovy"] {
+            assert!(scan_text(path, body).is_empty(), "{path}");
+        }
+        let script = format!("#!/usr/bin/env -S bash -e\n{body}");
+        assert_eq!(scan_text("bin/helper", &script)[0].line, 2);
+        let other = format!("#!/usr/bin/env node\n{body}");
+        assert!(scan_text("bin/helper", &other).is_empty());
+    }
+
+    #[test]
+    fn workflow_heredoc_labels_only_count_in_run_values() {
+        let source = "steps:\n  - name: cat <<'PY'\n    description: |\n      run: cat <<'PY'\n    run: |-\n      cat <<'PY'\n      PY\n  - run: cat <<'PY'\n  - name: cat <<'PY'\n";
+        let lines: Vec<_> = scan_text(".github/workflows/example.yml", source)
+            .iter()
+            .map(|finding| finding.line)
+            .collect();
+        assert_eq!(lines, [6, 8]);
+    }
+
+    #[test]
+    fn nextflow_heredoc_labels_only_count_in_shell_sections() {
+        let source = r#"
+    process TEST {
+        def text = "cat <<'PY'"
+        script:
+        def shift = 1 << py
+        """
+        cat <<'PY'
+        PY
+        """
+    }
+    def text = "cat <<'PY'"
+    "#;
+        let lines: Vec<_> = scan_text("test.nf", source)
+            .iter()
+            .map(|finding| finding.line)
+            .collect();
+        assert_eq!(lines, [7]);
     }
 
     #[test]
