@@ -10,6 +10,13 @@
 # Each run below says which side it is on (OG_SETUP), whatever the suite was given.
 unset OG_SETUP
 
+# Fake Docker runs og on the host. Guard builds only that Linux binary, so
+# use its architecture for the Bash installer's required-build check.
+case "$(uname -s) $(uname -m)" in
+  'Linux x86_64'|'Linux amd64') export OG_ARCHES=x86_64 ;;
+  'Linux aarch64'|'Linux arm64') export OG_ARCHES=aarch64 ;;
+esac
+
 # An og that notes each `setup install` it is handed, then runs the real one.
 mkdir -p "${CASE_WORK}/og-bin"
 cat > "${CASE_WORK}/og-bin/og" <<'SHIM'
