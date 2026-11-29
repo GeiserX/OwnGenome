@@ -86,9 +86,9 @@ case "${CPSR_SECONDARY_FINDINGS:-true}" in
   *) echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${CPSR_SECONDARY_FINDINGS}'" >&2; exit 1 ;;
 esac
 
-# --root: the PCGR image has not been shown to run as an unprivileged user.
-# The VEP cache and the PCGR bundle stay writable as before: no CI run shows
-# that PCGR and its VEP never write into them.
+# CPSR 2.3.2 gives bcftools sort the output path as its temporary-directory
+# prefix. The sorter creates a sibling of /mnt/outputs under /mnt, which
+# is root-owned in the container.
 run_in --root --cpus 4 --memory 16g \
   -v "${VEP_DIR}:/mnt/.vep" \
   -v "${REFDATA_DIR}:/mnt/bundle" \
