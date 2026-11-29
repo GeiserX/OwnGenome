@@ -37,6 +37,7 @@
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
+check "watchdog stops a held task and lets a progressing run finish" bash "${REPO}/tests/e2e/bin/run-all-watchdog.sh"
 P=HG002P
 G2="${E2E_WORK}/genome-runall"
 DIRECT="${GENOME_DIR}/nf-fastq/${P}"
