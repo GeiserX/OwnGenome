@@ -63,6 +63,22 @@ if [ "$(cnt 6 400)" = 2 ]; then ok "count adds a shard for a leftover of at leas
 else bad "count 6 with floor 400 gave $(cnt 6 400)"; fi
 if "$S" count 0 > /dev/null 2>&1; then bad "count 0 was accepted"; else ok "count 0 is refused"; fi
 
+# --- seconds: E2E_SECONDS replaces table times, including zero --------------
+if out=$("$S" seconds) && grep -qx "01-base${TAB}10" <<< "$out" && grep -qx "z9${TAB}300" <<< "$out" \
+   && [ "$(wc -l <<< "$out" | tr -d ' ')" = 9 ]; then
+  ok "seconds prints every case's table time and the default for a case with no row"
+else bad "seconds without overrides gave: ${out}"; fi
+if out=$(E2E_SECONDS='c1=0 e1=275' "$S" seconds) && grep -qx "c1${TAB}0" <<< "$out" \
+   && grep -qx "e1${TAB}275" <<< "$out" && grep -qx "c2${TAB}100" <<< "$out"; then
+  ok "seconds applies several overrides and accepts zero"
+else bad "seconds with overrides gave: ${out}"; fi
+if out=$(E2E_SECONDS='ghost=10' "$S" seconds 2>&1); then bad "seconds accepted an override for a case with no row"
+elif grep -q 'E2E_SECONDS names ghost, which has no row' <<< "$out"; then ok "seconds refuses an unknown case"
+else bad "seconds unknown-case error was unclear: ${out}"; fi
+if out=$(E2E_SECONDS='c1=1.5' "$S" seconds 2>&1); then bad "seconds accepted a fractional override"
+elif grep -q 'E2E_SECONDS: c1=1.5 is not CASE=SECONDS' <<< "$out"; then ok "seconds refuses a malformed override"
+else bad "seconds malformed-value error was unclear: ${out}"; fi
+
 # --- E2E_SELECT: only the picked cases --------------------------------------
 printf '%s\n' c1 c2 c3 e1 > "${WORK}/select.txt"
 want="1${TAB}c1 1${TAB}c2 1${TAB}c3 2${TAB}e1"

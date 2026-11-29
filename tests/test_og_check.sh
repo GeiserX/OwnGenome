@@ -77,6 +77,21 @@ out=$(bash "$OG" check); rc=$?
 expect "binaries of this rust/: OK" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64*${h0}*"
 out=$(bash "$OG" built); [ "$out" = "$h0" ] && ok "built prints the one hash" || bad "built printed '${out}'"
 
+# OG_ARCHES selects the Linux check set without building anything. Empty keeps
+# the default pair; an unsupported name stops before any check or build.
+out=$(OG_ARCHES='x86_64 aarch64' OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
+expect "OG_ARCHES names the dual-arch check set" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64 from*${h0}*"
+rm -f "${C}/bin/.og/og-linux-aarch64"
+out=$(OG_ARCHES=x86_64 OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
+expect "OG_ARCHES=x86_64 does not require aarch64" "$rc" 0 "$out" "OK: og is built for x86_64 from*${h0}*"
+out=$(OG_ARCHES=x86_64 OG_DARWIN_ARCHES='' bash "$OG" built)
+if [ "$out" = "$h0" ]; then ok "built reads only the selected x86_64 binary"; else bad "built with one arch printed '${out}'"; fi
+plant "$h0"
+out=$(OG_ARCHES='' OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
+expect "an empty OG_ARCHES keeps the default pair" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64 from*${h0}*"
+out=$(OG_ARCHES=arm64 OG_DARWIN_ARCHES='' bash "$OG" check 2>&1); rc=$?
+expect "an invalid OG_ARCHES entry is refused" "$rc" 2 "$out" "ERROR: OG_ARCHES may name x86_64 and aarch64, not 'arm64'"
+
 # The macOS pair: fresh, it is named; stale, it is refused like a Linux one,
 # even though no pipeline step runs it (the live site's map does).
 plant_mac "$h0"
