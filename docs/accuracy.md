@@ -137,7 +137,8 @@ gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
 Release verifies the workflow path, exact tagged commit, and successful
 conclusion in GitHub's run metadata and downloads the artifact by run ID.
 The validator checks the archived score and the binary source. Pull
-requests run the benchmark as a dry run.
+requests that change benchmark paths run it as a dry run once they carry
+the `hg002-accuracy` label.
 
 Use `publish-release.yml` for releases. The legacy `release.yml` workflow
 is disabled, and release tags are protected against updates and deletions.
@@ -166,21 +167,30 @@ at 65×. Its truth set and Truvari settings differ from the OwnGenome run.
 ## Reproduce the run
 
 Run from the repository root on an x86-64 Linux machine with Docker and
-[the setup prerequisites](getting-started.md). Set GENOME_DIR and EVIDENCE
-to absolute paths on a disk with enough space for the
-[full run and reference data](hardware-requirements.md).
+[the setup prerequisites](getting-started.md). Use separate checkouts so
+setup and calling use the historical pipeline while read preparation and
+scoring use the pinned benchmark helper. Set the four paths below to
+absolute paths. Put the data and evidence on a disk with enough space for
+[the full run and reference data](hardware-requirements.md).
 
 ```bash
 set -euo pipefail
-source versions.env
-
+PIPELINE=/path/to/hg002-pipeline
+SCORER=/path/to/hg002-scoring
 export GENOME_DIR=/path/to/data
 EVIDENCE=/path/to/evidence
+
+git worktree add --detach "$PIPELINE" 3ccca49c65f82d4b7f180cc81ef473e1b6541a24
+git worktree add --detach "$SCORER" 5a8418ac03452459b60b67b16de103ebee527467
 mkdir -p "$EVIDENCE"
-./scripts/ci/hg002-accuracy.sh reads "$GENOME_DIR"
+"$SCORER/scripts/ci/hg002-accuracy.sh" reads "$GENOME_DIR"
+cd "$PIPELINE"
 ```
 
-Use the standard setup command and the optional installers listed in
+The download helper uses FETCH_TRIES and FETCH_WAIT from the environment.
+The settings control total attempts and the delay in seconds between them.
+
+In the historical pipeline checkout, use the standard setup command and the optional installers listed in
 `assets/everything.tsv`. The run scope above omits the MEGAnE k-mer installer.
 
 ```bash
@@ -228,6 +238,8 @@ vcfeval for genotype-aware comparison and the pinned Truvari container
 with MAFFT refinement.
 
 ```bash
+cd "$SCORER"
+./scripts/setup.sh --og "$GENOME_DIR"
 ./scripts/ci/hg002-accuracy.sh score "$GENOME_DIR" "$EVIDENCE"
 sv_summary="$EVIDENCE/q100-sv/refine.variant_summary.json"
 gate=assets/hg002-accuracy-full-genome.tsv
