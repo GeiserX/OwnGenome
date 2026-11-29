@@ -104,7 +104,9 @@ if ! grep -qE '^run image=[^ ]*tiddit.* --memory 20g .* tiddit --sv ' "$FAKE_DOC
   tiddit_bad=1
 fi
 [ "$tiddit_bad" -eq 0 ] || fail "TIDDIT rerun or memory limit"
-[ -f "${OUT}/keep.txt" ] && [ -f "${OUT}/sample1_sv.vcf.gz.tbi" ] || fail "TIDDIT lost a sibling file or did not index the rerun"
+if [ ! -f "${OUT}/keep.txt" ] || [ ! -f "${OUT}/sample1_sv.vcf.gz.tbi" ]; then
+  fail "TIDDIT lost a sibling file or did not index the rerun"
+fi
 output_has tiddit-bwa 'local assembly enabled'
 if grep -q -- '--skip_assembly' "$FAKE_DOCKER_LOG"; then fail "TIDDIT skipped assembly although the classic BWA index exists"; fi
 FAKE_TIDDIT_NO_VCF=1 run_rc tiddit-no-vcf "${SCRIPTS}/04a-tiddit.sh" sample1
