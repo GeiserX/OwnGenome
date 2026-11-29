@@ -988,11 +988,17 @@ fn quoting_is_printf_q() {
             .args(["-c", "printf '%q' \"$1\"", "_", w])
             .output()
             .unwrap();
-        assert_eq!(
-            install::shell_quote(w),
-            String::from_utf8_lossy(&o.stdout),
-            "{w:?}"
-        );
+        // Bash 3.2 prints a leading tilde bare for %q. Keep testing the
+        // spelling that round-trips as a literal shell argument.
+        if w == "~x" && o.stdout == b"~x" {
+            assert_eq!(install::shell_quote(w), r"\~x");
+        } else {
+            assert_eq!(
+                install::shell_quote(w),
+                String::from_utf8_lossy(&o.stdout),
+                "{w:?}"
+            );
+        }
     }
     // Control characters, as setup's bash (4.4 or later) writes them: its
     // named escapes, and a C1 control as the bytes of its UTF-8 form (og
@@ -1292,48 +1298,57 @@ fn every_child_is_started_through_child_rs() {
     );
 }
 
-/// A child og starts runs in a process group of its own (child.rs), out of
-/// the terminal's foreground group, so a read of the terminal would stop it
-/// for good (SIGTTIN). Every start through og_setup::child sets the child's
-/// stdin, within a few lines of the call.
 #[test]
-fn every_child_has_its_stdin_set() {
-    let unset = |text: &str| -> Vec<String> {
-        let code = text.split("#[cfg(test)]").next().unwrap_or(text);
-        let lines: Vec<&str> = code.lines().collect();
-        let mut out = Vec::new();
-        for (i, l) in lines.iter().enumerate() {
-            let starts = ["child::status(", "child::output(", "child::spawn("]
-                .iter()
-                .any(|c| l.contains(c));
-            if !starts || l.trim_start().starts_with("//") || l.contains("pub fn ") {
-                continue;
-            }
-            let near = lines[i.saturating_sub(6)..(i + 8).min(lines.len())].join("\n");
-            if !near.contains(".stdin(") {
-                out.push(format!("line {}: {}", i + 1, l.trim()));
-            }
+fn child_without_stdin_cannot_read_parent_input() {
+    check_child_stdin("child_without_stdin_cannot_read_parent_input", false);
+}
+
+#[test]
+fn another_commands_stdin_does_not_control_the_child() {
+    check_child_stdin("another_commands_stdin_does_not_control_the_child", true);
+}
+
+// Test in a subprocess with a line ready on stdin so that an inherited
+// descriptor is observable even when the test runner has no terminal.
+fn check_child_stdin(test: &str, configure_neighbor: bool) {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    const PROBE: &str = "OG_SETUP_STDIN_PROBE";
+    if std::env::var_os(PROBE).is_some() {
+        let mut child = Command::new("/bin/sh");
+        child.args(["-c", "if IFS= read -r line; then exit 7; fi"]);
+        if configure_neighbor {
+            let mut neighbor = Command::new("/bin/sh");
+            neighbor.stdin(Stdio::null());
         }
-        out
-    };
-    // The check can fail.
-    assert_eq!(
-        unset("let s = crate::child::status(Command::new(\"docker\").args(&a));\n").len(),
-        1
-    );
-    let mut bad = vec![];
-    let mut dirs = vec![root().join("rust/crates/og-setup/src")];
-    while let Some(d) = dirs.pop() {
-        for e in fs::read_dir(&d).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                dirs.push(p);
-            } else if p.extension().is_some_and(|x| x == "rs") {
-                for b in unset(&fs::read_to_string(&p).unwrap()) {
-                    bad.push(format!("{}: {b}", p.display()));
-                }
-            }
-        }
+        let status = og_setup::child::status(&mut child).unwrap();
+        assert!(
+            status.success(),
+            "managed child read parent stdin: {status}"
+        );
+        return;
     }
-    assert!(bad.is_empty(), "set the stdin of these children: {bad:#?}");
+
+    let mut probe = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(PROBE, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    probe
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"parent input\n")
+        .unwrap();
+    let out = probe.wait_with_output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
