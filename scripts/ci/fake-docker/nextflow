@@ -8,6 +8,29 @@
 # NXF_VER, or without it the NEXTFLOW_VERSION versions.env pins, so a Renovate
 # bump of that line needs no edit here.
 set -uo pipefail
+# The guarded launcher probes a key before its one pipeline invocation.
+if [[ "${1:-}" == -log && "${2:-}" == */.watchdog.*/config.log ]]; then
+  case " $* " in
+    *" -value docker.runOptions "*) echo "-u 1001:1001 -e HOME=/tmp" ;;
+    *" -value params.publish_dir_mode "*) echo copy ;;
+    *) exit 2 ;;
+  esac
+  exit 0
+fi
+# Record the public options for argument and replay assertions. The paths of
+# the labelled runtime config and publication staging vary on every launch.
+original=()
+while [ "$#" -gt 0 ]; do
+  if [[ "$1" == -c && "${2:-}" == */.watchdog.*/docker.config ]]; then
+    shift 2
+  elif [[ "$1" == --outdir && "${2:-}" == */.watchdog.*/outputs && "${3:-}" == --publish_dir_mode && "${4:-}" == symlink ]]; then
+    shift 4
+  else
+    original+=("$1")
+    shift
+  fi
+done
+set -- "${original[@]}"
 printf 'nextflow :: cwd=%s :: NXF_VER=%s :: %s\n' "$PWD" "${NXF_VER:-}" "$(printf '%q ' "$@")" >> "${FAKE_DOCKER_LOG:-/dev/null}"
 if [ "${1:-}" = -version ]; then
   v=${NXF_VER:-$(sed -n 's/^NEXTFLOW_VERSION="\(.*\)".*/\1/p' "$(dirname "$0")/../../../versions.env")}

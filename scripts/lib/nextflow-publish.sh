@@ -1,64 +1,90 @@
 # shellcheck shell=bash
 
-# FilePublisher logs the source and destination before attempting a copy,
-# including an attempt that finds an existing file on resume. Check the
-# resulting copy against the task output before run-all reads it.
-check_nextflow_copies() {
-  local log=$1 manifest=$2 mode source target failed=0
-  awk '
-    / TRACE [^[:space:]]*\.FilePublisher - Publishing file: / {
-      sub(/^.*\.FilePublisher - Publishing file: /, "")
-      if (!match($0, / -\[COPY(_NO_FOLLOW)?\]-> /)) next
-      source = substr($0, 1, RSTART - 1)
-      mode = substr($0, RSTART + 3, RLENGTH - 7)
-      target = substr($0, RSTART + RLENGTH)
-      if (source !~ /^\// || target !~ /^\// || $0 ~ /\t/) exit 1
-      copies[target] = mode "\t" source
-    }
-    END {
-      for (target in copies) print copies[target] "\t" target
-    }' "$log" > "$manifest" || {
-      printf 'ERROR: Could not read Nextflow publication records in %s.\n' "$log" >&2
-      return 1
-    }
-  while IFS=$'\t' read -r mode source target; do
-    if ! check_nextflow_copy "$mode" "$source" "$target"; then
-      printf 'ERROR: Could not verify or restore the Nextflow copy at %s.\n' "$target" >&2
-      failed=1
-    fi
-  done < "$manifest"
-  return "$failed"
+nextflow_checksum() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum
+  else
+    shasum -a 256
+  fi | awk '{print $1}'
 }
 
-check_nextflow_copy() (
-  local mode=$1 source=$2 target=$3 source_size target_size tmp child
-  if [[ "$mode" == COPY_NO_FOLLOW && -L "$source" ]]; then
-    if [ -L "$target" ] && [ "$(readlink "$source")" = "$(readlink "$target")" ]; then return 0; fi
+publish_nextflow_path() (
+  local source=$1 target=$2 markers=$3 mode=$4 checksum existing="" key marker temporary marker_temp child link=""
+  if [[ "$mode" == copyNoFollow && -L "$source" ]]; then
+    link=$(readlink "$source") || return 1
+    checksum=$(printf '%s' "$link" | nextflow_checksum) || return 1
   elif [ -d "$source" ]; then
     [ ! -L "$target" ] && mkdir -p "$target" || return 1
     shopt -s dotglob nullglob
     for child in "$source"/*; do
-      [ "${child##*/}" = .fusion ] || check_nextflow_copy "$mode" "$child" "$target/${child##*/}" || return 1
+      [ "${child##*/}" = .fusion ] || publish_nextflow_path "$child" "$target/${child##*/}" "$markers" "$mode" || return 1
     done
     return 0
   else
     [ -f "$source" ] || return 1
-    if [ -f "$target" ] && [ ! -L "$target" ]; then
-      source_size=$(wc -c < "$source") && target_size=$(wc -c < "$target") || return 1
-      [ "$source_size" != "$target_size" ] || return 0
+    checksum=$(nextflow_checksum < "$source") || return 1
+  fi
+  [[ "$checksum" =~ ^[a-f0-9]{64}$ ]] || return 1
+  key=$(printf '%s' "$target" | nextflow_checksum) || return 1
+  marker="$markers/$key"
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    existing=""
+    if [ -n "$link" ] && [ -L "$target" ]; then
+      existing=$(printf "%s" "$(readlink "$target")" | nextflow_checksum) || return 1
+    elif [ -z "$link" ] && [ -f "$target" ] && [ ! -L "$target" ]; then
+      existing=$(nextflow_checksum < "$target") || return 1
+    fi
+    if [ "$existing" = "$checksum" ]; then
+      # Adopt byte-identical copies from versions that did not write markers.
+      [ -f "$marker" ] && [ "$(cat "$marker")" = "$checksum" ] && return 0
+    elif [ ! -f "$marker" ]; then
+      echo "ERROR: Existing output differs from the task output at $target. Move it aside or choose another output directory." >&2
+      return 1
     fi
   fi
 
-  # Copy to a sibling first. A report or the next resume can see only the old
-  # destination or the complete replacement, even if this copy is stopped.
   [ ! -d "$target" ] && mkdir -p "${target%/*}" || return 1
-  tmp=$(mktemp -d "${target%/*}/.publish.XXXXXX") || return 1
-  trap 'rm -rf "$tmp"' EXIT
-  if [[ "$mode" == COPY_NO_FOLLOW && -L "$source" ]]; then
-    cp -P "$source" "$tmp/output" || return 1
-  else
-    cp -p "$source" "$tmp/output" || return 1
+  temporary=$(mktemp -d "${target%/*}/.publish.XXXXXX") || return 1
+  marker_temp=""
+  trap 'rm -rf "$temporary"; [ -z "$marker_temp" ] || rm -f "$marker_temp"' EXIT
+  if [ "$existing" != "$checksum" ]; then
+    if [ -n "$link" ]; then
+      ln -s "$link" "$temporary/output" || return 1
+      [ "$(readlink "$temporary/output")" = "$link" ] || return 1
+    else
+      cp -p "$source" "$temporary/output" || return 1
+      [ "$(nextflow_checksum < "$temporary/output")" = "$checksum" ] || return 1
+    fi
   fi
-  mv -f "$tmp/output" "$target" || return 1
-  printf 'Restored complete Nextflow copy at %s.\n' "$target" >&2
+  # Commit the checksum first. If the rename is interrupted the target either
+  # does not exist or fails this checksum and will be repaired on resume.
+  marker_temp=$(mktemp "$markers/.checksum.XXXXXX") || return 1
+  printf '%s\n' "$checksum" > "$marker_temp" && mv -f "$marker_temp" "$marker" || return 1
+  if [ "$existing" != "$checksum" ]; then
+    mv -f "$temporary/output" "$target" || return 1
+  fi
 )
+
+publish_nextflow_outputs() {
+  local runtime=$1 markers=$2 rc=$3 mode outdir staged source relative
+  IFS= read -r -d '' outdir < "$runtime/destination" || return 1
+  mode=$(cat "$runtime/copy-mode") || return 1
+  mkdir -p "$markers" "$outdir" || return 1
+  outdir=$(cd "$outdir" && pwd -P) || return 1
+  staged="$runtime/outputs"
+  # Task outputs are symlinks to completed work. Other files, such as Nextflow
+  # HTML diagnostics, are eligible only after the driver finishes cleanly.
+  find "$staged" \( -type l -o -type f \) -print0 > "$runtime/files" || return 1
+  while IFS= read -r -d '' source; do
+    relative=${source#"$staged/"}
+    if [ -L "$source" ]; then
+      source=$(readlink "$source") || return 1
+    elif [ "$rc" -ne 0 ]; then
+      continue
+    fi
+    if ! publish_nextflow_path "$source" "$outdir/$relative" "$markers" "$mode"; then
+      echo "ERROR: Could not publish a verified output at $outdir/$relative." >&2
+      return 1
+    fi
+  done < "$runtime/files"
+}

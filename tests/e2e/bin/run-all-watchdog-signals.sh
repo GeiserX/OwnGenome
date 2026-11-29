@@ -14,9 +14,12 @@ case "$1" in
     sleep 65 &
     echo "$!" > "$CASE_DIR/worker"
     docker run --name nxf-outer example/tool:1.0
-    printf "first\nsecond\n" > "$CASE_DIR/complete"
-    printf "first\n" > "$CASE_DIR/copied"
-    printf "Nov-29 00:00:00.000 [PublishDir] TRACE n.file.FilePublisher - Publishing file: %s -[COPY]-> %s\n" "$CASE_DIR/complete" "$CASE_DIR/copied" > "$CASE_DIR/.nextflow.log"
+    wait
+    ;;
+  late-worker)
+    # A task can start another worker while handling the group's TERM.
+    bash -c 'trap "sleep 65 & echo \$! > \"\$CASE_DIR/late-worker\"; exit" TERM; touch "$CASE_DIR/trap-ready"; while :; do sleep 0.2; done' &
+    echo "$!" > "$CASE_DIR/worker"
     wait
     ;;
   *)
@@ -29,30 +32,25 @@ cat > "$work/docker" <<'ENGINE'
 set -euo pipefail
 outer=$(printf 'a%.0s' {1..64})
 inner=$(printf 'b%.0s' {1..64})
-other=$(printf 'c%.0s' {1..64})
-nested="$CASE_DIR/work/bb/${inner:2:30}"
 case "$1" in
   run)
     for arg in "$@"; do
       case "$arg" in --label=org.owngenome.run=*) printf '%s\n' "${arg#--label=}" > "$CASE_DIR/label" ;; esac
     done
-    mkdir -p "$nested"
-    touch "$nested/.command.run"
     ;;
   ps)
     [ -f "$CASE_DIR/label" ] || exit 0
     if [[ " $* " == *" --filter label=$(cat "$CASE_DIR/label") "* ]]; then
-      printf '%s\n' "$outer"
-    else
-      printf '%s nxf-outer\n%s nxf-inner\n%s nxf-other\n' "$outer" "$inner" "$other"
+      if [ ! -f "$CASE_DIR/removed-outer" ]; then printf '%s\n' "$outer"; fi
+      if [ -f "$CASE_DIR/removed-outer" ] && [ ! -f "$CASE_DIR/removed-inner" ]; then printf '%s\n' "$inner"; fi
     fi
     ;;
-  inspect)
-    if [ "${@: -1}" = "$inner" ]; then printf '%s\n' "$nested"
-    else printf '%s\n' "$CASE_DIR/unrelated"
-    fi
-    ;;
-  rm) printf '%s\n' "${@: -1}" >> "$CASE_DIR/removed" ;;
+  rm)
+    case "${@: -1}" in
+      "$outer") touch "$CASE_DIR/removed-outer" ;;
+      "$inner") touch "$CASE_DIR/removed-inner" ;;
+      *) exit 1 ;;
+    esac ;;
 esac
 ENGINE
 cat > "$work/launcher" <<'LAUNCHER'
@@ -62,6 +60,8 @@ set -euo pipefail
 . "$1/scripts/lib/nextflow-watchdog.sh"
 # shellcheck source=scripts/lib/nextflow-publish.sh
 . "$1/scripts/lib/nextflow-publish.sh"
+# shellcheck source=scripts/lib/nextflow-launch.sh
+. "$1/scripts/lib/nextflow-launch.sh"
 owner=$BASHPID
 mode=$2
 if [[ "$mode" == before-* ]]; then
@@ -74,7 +74,7 @@ if [[ "$mode" == before-* ]]; then
   }
 fi
 limit=20
-case "$mode" in *watchdog|resistant) limit=1 ;; esac
+case "$mode" in *watchdog|resistant|late-worker) limit=1 ;; esac
 run_nextflow "$CASE_DIR" "$limit" "$mode"
 LAUNCHER
 chmod +x "$work/nextflow" "$work/launcher" "$work/docker"
@@ -88,7 +88,7 @@ alive() {
 failed=0
 sleep 90 &
 sibling=$!
-for mode in before-term after-term before-watchdog after-watchdog resistant; do
+for mode in before-term after-term before-watchdog after-watchdog resistant late-worker; do
   rm -f "$work/before-wait" "$work/worker"
   started=$SECONDS
   "$work/launcher" "$REPO" "$mode" > "$work/$mode.log" 2>&1 &
@@ -106,21 +106,19 @@ for mode in before-term after-term before-watchdog after-watchdog resistant; do
   esac
   status=0
   wait "$launcher" || status=$?
-  if [ "$status" -ne "$want" ] || { [ "$mode" != resistant ] && (( SECONDS - started >= 8 )); }; then
+  if [ "$status" -ne "$want" ] || { [[ "$mode" != resistant && "$mode" != late-worker ]] && (( SECONDS - started >= 8 )); }; then
     printf '%s: exit %s, expected %s before natural exit (%ss)\n' "$mode" "$status" "$want" "$((SECONDS - started))" >&2
     cat "$work/$mode.log" >&2
     failed=1
   elif [ "$mode" = resistant ] && { [ ! -s "$work/worker" ] || alive "$(cat "$work/worker")"; }; then
     echo "resistant: worker still running after launcher exited" >&2
     failed=1
-  elif [ "$mode" = resistant ] && {
-    [ "$(cat "$work/copied")" != $'first\nsecond' ] ||
-    [ ! -f "$work/removed" ] ||
-    [ "$(sort -u "$work/removed" | cut -c1 | tr '\n' ' ')" != 'a b ' ];
-  }; then
-    echo "resistant: publication or run-owned container cleanup was incomplete" >&2
-    printf "restored lines: %s\n" "$(wc -l < "$work/copied")" >&2
-    if [ -f "$work/removed" ]; then printf "removed IDs: %s\n" "$(cut -c1 "$work/removed" | paste -sd " " -)" >&2; fi
+  elif [ "$mode" = resistant ] && { [ ! -f "$work/removed-outer" ] || [ ! -f "$work/removed-inner" ]; }; then
+    echo "resistant: labelled Docker worker survived cleanup" >&2
+    cat "$work/$mode.log" >&2
+    failed=1
+  elif [ "$mode" = late-worker ] && { [ ! -s "$work/late-worker" ] || alive "$(cat "$work/late-worker")"; }; then
+    echo "late-worker: the group TERM did not reach the task or its new worker was left running" >&2
     cat "$work/$mode.log" >&2
     failed=1
   elif ! alive "$sibling"; then
@@ -128,6 +126,9 @@ for mode in before-term after-term before-watchdog after-watchdog resistant; do
     failed=1
   else
     echo "$mode: exit $status and unrelated sibling still running"
+  fi
+  if [ -s "$work/late-worker" ] && alive "$(cat "$work/late-worker")"; then
+    kill -KILL "$(cat "$work/late-worker")"
   fi
   if [ -s "$work/worker" ]; then
     worker=$(cat "$work/worker")

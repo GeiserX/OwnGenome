@@ -27,6 +27,7 @@ CONFIG
 cat > "$checkout/main.nf" <<'PIPELINE'
 params.mode = 'healthy'
 params.outdir = "."
+params.publish_dir_mode = 'copy'
 
 process HOLD_TASK {
     script:
@@ -57,7 +58,7 @@ process QUEUED {
 }
 
 process PUBLISH {
-    publishDir params.outdir + "/published", mode: "copy"
+    publishDir params.outdir + "/published", mode: params.publish_dir_mode, overwrite: false
 
     output:
     path "result.txt"
@@ -104,11 +105,15 @@ export EH_CATALOG="$work/no-catalog" OWNGENOME_STALL_SECONDS=12
 export NXF_ANSI_LOG=false
 export HELD_STARTED="$work/held-started" HELD_FINISHED="$work/held-finished" HELD_PID="$work/held-pid"
 unset NXF_LOG_FILE NXF_WORK OWNGENOME_LIVE_URL
-test "$#" -gt 0 || set -- held healthy queued publish
+test "$#" -gt 0 || set -- held healthy queued publish same-size existing tab
 for mode in "$@"; do
     sample="$mode"
+    GENOME_DIR="$work/genome"
+    if [ "$mode" = tab ]; then GENOME_DIR="$work/genome"$'\t'"with space"; fi
+    pipeline_mode="$mode"
+    case "$mode" in same-size|existing|tab) pipeline_mode=publish ;; esac
     stall_seconds=12
-    if [ "$mode" = publish ]; then stall_seconds=90; fi
+    if [ "$pipeline_mode" = publish ]; then stall_seconds=90; fi
     export OWNGENOME_STALL_SECONDS=$stall_seconds
     rm -f "$HELD_STARTED" "$HELD_FINISHED" "$HELD_PID"
     launch="${GENOME_DIR}/${sample}/nextflow"
@@ -120,9 +125,33 @@ for mode in "$@"; do
         printf "executor.cpus = 1\n" > "$work/queued.config"
         args=(-c "$work/queued.config")
     fi
+    if [ "$pipeline_mode" = publish ]; then args+=(--publish_dir_mode copy -w "$work/work-$mode"); fi
+    destination="$GENOME_DIR/published/result.txt"
+    if [ "$mode" = existing ]; then
+        mkdir -p "${destination%/*}"
+        printf 'keep this independently supplied result\n' > "$destination"
+    fi
     rc=0
-    "$checkout/scripts/run-all.sh" "$sample" female --mode "$mode" "${args[@]}" > "$work/$mode.log" 2>&1 || rc=$?
+    "$checkout/scripts/run-all.sh" "$sample" female --mode "$pipeline_mode" "${args[@]}" > "$work/$mode.log" 2>&1 || rc=$?
     cat "$work/$mode.log"
+    if [ "$mode" = existing ]; then
+        grep -Fxq 'keep this independently supplied result' "$destination" || {
+            echo 'copy verification overwrote the existing result' >&2
+            exit 1
+        }
+        if [ "$rc" -eq 0 ] || ! grep -Fq "Existing output differs from the task output" "$work/$mode.log"; then
+            echo "existing output was not refused as unverified" >&2
+            exit 1
+        fi
+        echo "Existing output control passed."
+        continue
+    fi
+    if [ "$mode" = tab ]; then
+        test "$rc" -eq 0 || { echo 'a tab in the output path failed the launcher' >&2; exit 1; }
+        test "$(cat "$destination")" = $'first\nsecond'
+        echo "Tab-path control passed."
+        continue
+    fi
     status="${GENOME_DIR}/${sample}/logs/run_status.tsv"
     grep -q $'^meta\tfinished_utc\t' "$status" || { echo "missing end time" >&2; exit 1; }
     grep -q "OWNGENOME_STALL_SECONDS=$stall_seconds" "$status"
@@ -150,16 +179,22 @@ for mode in "$@"; do
         test "$rc" -eq 124
         grep -E "Unfinished tasks: (HOLD_TASK, QUEUED|QUEUED, HOLD_TASK)" "$work/$mode.log"
         echo "Queued control passed: both running and queued tasks were named."
-    elif [ "$mode" = publish ]; then
+    elif [ "$pipeline_mode" = publish ]; then
         test "$rc" -eq 0
         destination="$GENOME_DIR/published/result.txt"
         test "$(cat "$destination")" = $'first\nsecond'
-        printf "first\n" > "$destination"
-        "$checkout/scripts/run-all.sh" "$sample" female --mode publish > "$work/resume.log" 2>&1
+        if [ "$mode" = same-size ]; then
+            printf "other\nsecond\n" > "$destination"
+        else
+            printf "first\n" > "$destination"
+        fi
+        "$checkout/scripts/run-all.sh" "$sample" female --mode publish "${args[@]}" > "$work/resume.log" 2>&1
         grep -F "Cached process > PUBLISH" "$work/resume.log"
-        grep -F "Restored complete Nextflow copy" "$work/resume.log"
-        test "$(cat "$destination")" = $'first\nsecond' || { echo "cached resume retained the truncated result" >&2; exit 1; }
-        echo "Publication control passed: a cached resume restored the complete output."
+        test "$(cat "$destination")" = $'first\nsecond' || { echo "cached resume retained the altered result" >&2; exit 1; }
+        # The receipt must describe the finished file, including after repair.
+        checksum=$(sha256sum < "$destination" | awk '{print $1}')
+        grep -Fxq "$checksum" "$launch"/.published/*
+        echo "Publication control passed: a cached resume restored the complete output and its checksum."
     else
         if [ "$rc" -ne 0 ] || grep -qF 'ERROR: Nextflow made no task progress' "$work/$mode.log"; then
             echo "healthy control failed (exit $rc)" >&2

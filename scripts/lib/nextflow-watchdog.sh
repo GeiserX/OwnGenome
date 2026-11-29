@@ -88,40 +88,42 @@ watch_nextflow() {
   done
 }
 
-remove_nextflow_containers() {
-  local run_id=$1 runtime=$2 id name path root hash
-  local owned all still_present
-  # The outer Docker workers carry this run's label. A nested Nextflow
-  # worker may have been created by an outer worker through the same
-  # daemon. Its name and exact work/ subtree tie it to that outer task.
-  [ -f "$runtime/docker-workdirs" ] || return 0
-  owned=$(docker ps --all --quiet --no-trunc --filter "label=org.owngenome.run=$run_id") || return 1
-  all=$(docker ps --all --no-trunc --filter name=nxf- --format '{{.ID}} {{.Names}}') || return 1
-  while read -r id name; do
-    [[ "$id" =~ ^[a-f0-9]{64}$ && "$name" == nxf-* ]] || continue
-    [[ $'\n'"$owned"$'\n' != *$'\n'"$id"$'\n'* ]] || continue
-    path=$(docker inspect --type container --format '{{.Config.WorkingDir}}' "$id") || continue
-    while IFS= read -r root; do
-      hash=${path#"$root"/work/}
-      if [[ "$hash" =~ ^[a-f0-9]{2}/[a-f0-9]{30}$ ]] && [ "$path/.command.run" -nt "$runtime/start" ]; then
-        owned+=$'\n'"$id"
-        break
+remove_nextflow_daemon_workers() {
+  local run_id=$1 pass=0 ids id remaining
+  shift
+  while (( pass < 2 )); do
+    ((++pass))
+    ids=$(docker "$@" ps --all --quiet --no-trunc --filter "label=org.owngenome.run=$run_id") || return 1
+    while IFS= read -r id; do
+      [ -n "$id" ] || continue
+      [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
+      if ! docker "$@" rm -f "$id" </dev/null >/dev/null; then
+        remaining=$(docker "$@" ps --all --quiet --no-trunc --filter "id=$id") || return 1
+        [ -z "$remaining" ] || return 1
       fi
-    done < "$runtime/docker-workdirs"
-  done <<< "$all"
-  while IFS= read -r id; do
-    [ -n "$id" ] || continue
-    [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
-    if ! docker rm -f "$id" </dev/null >/dev/null; then
-      still_present=$(docker ps --all --quiet --no-trunc --filter "id=$id") || return 1
-      [ -z "$still_present" ] || return 1
-    fi
-  done <<< "$owned"
+    done <<< "$ids"
+  done
+  remaining=$(docker "$@" ps --all --quiet --no-trunc --filter "label=org.owngenome.run=$run_id") || return 1
+  [ -z "$remaining" ]
 }
+
+remove_nextflow_containers() (
+  local run_id=$1 runtime=$2 receipt key
+  local -a options
+  local -A seen=()
+  shopt -s nullglob
+  for receipt in "$runtime"/daemon.*; do
+    mapfile -d '' -t options < "$receipt"
+    printf -v key '%q ' "${options[@]}"
+    [ -z "${seen[$key]:-}" ] || continue
+    seen[$key]=1
+    remove_nextflow_daemon_workers "$run_id" "${options[@]}" || return 1
+  done
+)
 
 cancel_nextflow_containers() {
   local run_id=$1 runtime=$2 cleanup_pid until_at job_flags=$-
-  [ -f "$runtime/docker-workdirs" ] || return 0
+  compgen -G "$runtime/daemon.*" >/dev/null || return 0
   set -m
   remove_nextflow_containers "$run_id" "$runtime" &
   cleanup_pid=$!
@@ -144,13 +146,21 @@ stop_nextflow() {
   stopping=1
   # Give Nextflow the first chance to cancel its tasks and finish publishing.
   kill -TERM "$nextflow_pid" 2>/dev/null || true
-  local until_at=$((SECONDS + 30))
-  while kill -0 "$nextflow_pid" 2>/dev/null && (( SECONDS < until_at )); do
+  local grace=$((SECONDS + 4)) until_at=$((SECONDS + 30))
+  while kill -0 "$nextflow_pid" 2>/dev/null && (( SECONDS < grace )); do
     command -p sleep 1
   done
-  # The group ID belongs to the background job we started below. The driver
-  # may have exited while a worker in that same group is still running.
-  kill -KILL -- "-$nextflow_pid" 2>/dev/null || true
+  # Once the driver has had a chance to run its shutdown hook, stop all
+  # current and newly created members of the same background job.
+  kill -TERM -- "-$nextflow_pid" 2>/dev/null || true
+  while kill -0 -- "-$nextflow_pid" 2>/dev/null && (( SECONDS < until_at )); do
+    command -p sleep 1
+  done
+  if kill -0 -- "-$nextflow_pid" 2>/dev/null; then
+    kill -KILL -- "-$nextflow_pid" 2>/dev/null || true
+    command -p sleep 1
+    kill -KILL -- "-$nextflow_pid" 2>/dev/null || true
+  fi
   if ! cancel_nextflow_containers "$run_id" "$runtime"; then
     echo "ERROR: Could not confirm shutdown of this run's Docker containers." >&2
     NEXTFLOW_OUTPUTS_UNSAFE=true
@@ -169,7 +179,7 @@ run_nextflow() {
   : > "$started"
   run_id="${runtime##*.}-$owner"
   docker_bin=$(type -P docker || true)
-  if [ -n "$docker_bin" ] && ! ln -s "${BASH_SOURCE[0]%/*}/nextflow-docker.sh" "$runtime/docker"; then
+  if [ -n "$docker_bin" ] && ! cp -p "${BASH_SOURCE[0]%/*}/nextflow-docker.sh" "$runtime/docker"; then
     rm -rf "$runtime"
     return 1
   fi
@@ -181,12 +191,7 @@ run_nextflow() {
   set -m
   (
     cd "$launch_dir" || exit 1
-    if [ -n "$docker_bin" ]; then
-      export OWNGENOME_NEXTFLOW_RUN=$run_id OWNGENOME_DOCKER_BIN=$docker_bin OWNGENOME_DOCKER_RUN_DIR=$runtime
-      export PATH="$runtime:$PATH"
-    fi
-    export NXF_TRACE=${NXF_TRACE:+${NXF_TRACE},}nextflow.file.FilePublisher
-    exec nextflow "$@"
+    launch_nextflow "$runtime" "$run_id" "$docker_bin" "$@"
   ) </dev/null &
   nextflow_pid=$!
   [[ "$job_flags" == *m* ]] || set +m
@@ -206,7 +211,8 @@ run_nextflow() {
     wait "$watchdog_pid" 2>/dev/null || true
   fi
   trap - INT TERM USR1
-  if [ -f "$log" ] && [ "$log" -nt "$started" ] && ! check_nextflow_copies "$log" "$runtime/copies"; then
+  if [ -f "$runtime/destination" ] && ! "$NEXTFLOW_OUTPUTS_UNSAFE" &&
+    ! publish_nextflow_outputs "$runtime" "$launch_dir/.published" "$rc"; then
     NEXTFLOW_OUTPUTS_UNSAFE=true
   fi
   rm -rf "$runtime"
