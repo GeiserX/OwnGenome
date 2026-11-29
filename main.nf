@@ -351,6 +351,8 @@ workflow {
     // Rows are read and checked here, before any task starts, so a bad row
     // stops the run at once.
     def samplesheet_rows = file(params.input, checkIfExists: true).splitCsv(header: true, strip: true)
+    def prs_requires_gvcf = tools_list.contains('prs') && params.pgs_scoring &&
+                            params.prs_keep_ambiguous.toString() == 'true'
     def seen_samples = [] as Set
     samplesheet_rows.each { row ->
         if (!row.sample) {
@@ -386,6 +388,12 @@ workflow {
         if (row.gvcf && !row.vcf) {
             error "Sample '${row.sample}': a gvcf goes with the vcf it belongs to. A row without a VCF is " +
                   "called here, and DEEPVARIANT writes its own gVCF: remove the gvcf columns, or add the vcf."
+        }
+        // A supplied VCF bypasses DeepVariant. Refuse an invalid PRS option
+        // here, before report-only task handling can turn it into a skipped result.
+        if (prs_requires_gvcf && row.vcf && !row.gvcf) {
+            error "Sample '${row.sample}': --prs_keep_ambiguous needs the sample's gVCF (WGS). " +
+                  "Add the 'gvcf' and 'gvcf_index' columns for this VCF, or leave --prs_keep_ambiguous out."
         }
         if (row.bam && row.cram) {
             error "Sample '${row.sample}': the row has both a BAM and a CRAM. Keep one of them."

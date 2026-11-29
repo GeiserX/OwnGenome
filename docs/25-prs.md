@@ -37,7 +37,7 @@ PRS_KEEP_AMBIGUOUS=true ./scripts/25-prs.sh your_name male   # opt-in: keep the 
 
 `ANCESTRY_PANEL=none` scores without the panel even when it is installed. `PGSC_MAX_MEMORY` (for example `24.GB`) caps the memory each pgsc_calc task may use; the default is three quarters of the machine's RAM. The larger score sets measured used about 14 to 18 GB of memory. See [Memory](#memory).
 
-`PRS_KEEP_AMBIGUOUS=true` (Nextflow: `--prs_keep_ambiguous`) keeps each score's strand-ambiguous rows, see [Strand-ambiguous rows](#strand-ambiguous-rows). The default is `false`. It needs step 3's gVCF: the step refuses it on a sample with only the variant VCF, and so does the `PRS` process.
+`PRS_KEEP_AMBIGUOUS=true` (Nextflow: `--prs_keep_ambiguous`) keeps each score's strand-ambiguous rows, see [Strand-ambiguous rows](#strand-ambiguous-rows). The default is `false`. It needs the gVCF from step 3. Step 25 rejects a variant-only VCF. Nextflow checks for the gVCF before it starts any tasks when a samplesheet row supplies a VCF.
 
 ## Conditions Scored
 
