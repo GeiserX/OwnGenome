@@ -1068,9 +1068,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         let rule = &rules[&x.gene];
         let mut f = x.fields;
         f.insert("genotype".into(), Value::Str(row.genotype.word().into()));
-        if let Some(decision) = &row.decision {
-            decision.record(&mut f);
-        }
+        row.record(&mut f);
         if row.report {
             f.insert("rule".into(), Value::Str(rule.table_text.clone()));
             f.insert("rule_note".into(), opt_s(rule.note.as_deref()));

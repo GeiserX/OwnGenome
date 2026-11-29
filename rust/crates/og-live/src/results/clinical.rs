@@ -211,13 +211,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 "condition",
                             ],
                         );
-                        cells.push(
-                            og_summary::collect::phase::interpretation(c)
-                                .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned()),
-                        );
-                        cells
+                        let mut result = og_summary::collect::phase::interpretation(c)
+                            .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned());
+                        let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
+                        if !notes.is_empty() {
+                            result.push_str(&format!(" ({notes})"));
+                        }
+                        cells.push(result);
+                        Ok(cells)
                     })
-                    .collect();
+                    .collect::<Read<Vec<_>>>()?;
                 out.fact("Genes on the carrier list", cell(val(d, "genes_on_list")));
                 out.fact("Carrier findings", array(d, "carriers")?.len().to_string());
                 let two = val(d, "two_hits");
@@ -411,7 +414,8 @@ pub(super) fn clinical_findings<'a>(
                     format!("{g} {variant}: {meaning}."),
                 )
                 .gene(gene)
-                .evidence("Variant", &s(&variant)),
+                .evidence("Variant", &s(&variant))
+                .evidence("Evidence gaps", val(row, "evidence_notes")),
             );
         }
     }
@@ -508,6 +512,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .gene(gene)
                     .evidence_fields(c, &evidence)
                     .evidence("Call", &call)
+                    .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
                     .evidence("Supporting variants", &witness),
             ))

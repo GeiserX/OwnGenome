@@ -99,6 +99,10 @@ fn extra(x: &D<'_>) -> Result<String, Malformed> {
             out += &format!(" ({})", witness.join(" and "));
         }
     }
+    let evidence = super::two_hits::evidence_notes(x)?;
+    if !evidence.is_empty() {
+        out += &format!(" ({evidence})");
+    }
     Ok(out)
 }
 
@@ -292,8 +296,14 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
             };
             let reason = og_summary::collect::phase::interpretation(x.v)
                 .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?;
+            let evidence = super::two_hits::evidence_notes(&x)?;
+            let evidence = if evidence.is_empty() {
+                String::new()
+            } else {
+                format!(" ({evidence})")
+            };
             out.push(format!(
-                "{} {} {gt} ({}): not reported, {}",
+                "{} {} {gt} ({}): not reported, {}{evidence}",
                 x.s("gene")?,
                 x.s("variant")?,
                 x.s("source")?,

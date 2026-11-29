@@ -10,7 +10,7 @@ pub const TWO: &str = "two pathogenic alleles";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
-const VERSION: i128 = 2;
+const VERSION: i128 = 3;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Quality<'a> {
@@ -140,6 +140,78 @@ pub(super) struct Row {
     pub genotype: Genotype,
     pub decision: Option<Decision>,
     pub report: bool,
+    evidence_notes: Vec<String>,
+}
+
+impl Row {
+    pub(super) fn record(&self, fields: &mut IndexMap<String, Value>) {
+        if let Some(decision) = &self.decision {
+            decision.record(fields);
+        }
+        if !self.evidence_notes.is_empty() {
+            fields.insert(
+                "evidence_notes".into(),
+                Value::Array(
+                    self.evidence_notes
+                        .iter()
+                        .cloned()
+                        .map(Value::Str)
+                        .collect(),
+                ),
+            );
+        }
+    }
+}
+
+pub(super) enum Scope {
+    All,
+    X,
+    Phase,
+    Region(String, i128, i128),
+}
+
+impl Scope {
+    fn includes(&self, key: &VKey, trans: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::X => key.0 == "X",
+            Self::Phase => trans,
+            Self::Region(contig, start, stop) => {
+                chrom(contig) == key.0 && *start <= end(key) && key.1 <= *stop
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Evidence {
+    tracked: bool,
+    gaps: Vec<(Scope, String)>,
+}
+
+impl Evidence {
+    pub(super) fn gap(&mut self, scope: Scope, source: &str, file: &str, reason: &str) {
+        self.gaps
+            .push((scope, format!("{source} ({file}): {reason}")));
+    }
+
+    fn complete(&self, key: &VKey, trans: bool) -> bool {
+        self.tracked
+            && !self
+                .gaps
+                .iter()
+                .any(|(scope, _)| scope.includes(key, trans))
+    }
+
+    fn notes(&self, key: &VKey, trans: bool) -> Vec<String> {
+        let notes: BTreeSet<_> = self
+            .gaps
+            .iter()
+            .filter(|(scope, _)| scope.includes(key, trans))
+            .map(|(_, note)| note.as_str())
+            .collect();
+        notes.into_iter().map(str::to_owned).collect()
+    }
 }
 
 /// All production inputs that can restrict proof. Programmatic callers of
@@ -150,7 +222,7 @@ pub(super) struct Context {
     par_x: Option<Vec<(i128, i128)>>,
     pub source: SourceSites,
     phase: Vec<ReadPair>,
-    pub evidence_complete: bool,
+    pub evidence: Evidence,
     pub extra: Vec<Deletion>,
 }
 
@@ -173,55 +245,97 @@ struct ReadPair {
 
 impl Context {
     pub(super) fn production(copies: (Option<f64>, Option<f64>), assets: &str) -> Self {
-        Self {
+        let mut ctx = Self {
             copies,
-            par_x: read_par_x(assets),
             source: SourceSites::Unknown,
+            evidence: Evidence {
+                tracked: true,
+                ..Evidence::default()
+            },
             ..Self::default()
+        };
+        match read_par_x(assets) {
+            Ok(regions) => ctx.par_x = Some(regions),
+            Err(reason) => ctx.evidence.gap(
+                Scope::X,
+                "Pseudoautosomal regions",
+                "par_grch38.bed",
+                reason,
+            ),
         }
+        ctx
     }
 
-    pub(super) fn load_sites(&mut self, path: &str, sample: &str, hits: &[Vec<String>]) -> bool {
-        if let Ok(sites) = verified_sites(path, sample, hits) {
-            self.source = SourceSites::Verified(sites);
-            true
-        } else {
-            false
-        }
+    pub(super) fn load_sites(
+        &mut self,
+        path: &str,
+        sample: &str,
+        hits: &[Vec<String>],
+    ) -> Result<(), String> {
+        self.source = SourceSites::Verified(verified_sites(path, sample, hits)?);
+        Ok(())
     }
 
     pub(super) fn load_phase(&mut self, path: &str, sample: &str) -> Result<(), String> {
-        self.phase = super::text::rows(path)
-            .map_err(|e| e.text())?
-            .iter()
-            .filter_map(|row| {
-                let get = |k| super::text::cell(row, k);
-                if get("PGP_READ_PHASE_V1")? != sample {
-                    return None;
-                }
-                let chrom = chrom(get("CHROM")?);
-                let first = (
-                    chrom.into(),
-                    get("POS_1")?.parse().ok()?,
-                    get("REF_1")?.into(),
-                    get("ALT_1")?.into(),
-                );
-                let second = (
-                    chrom.into(),
-                    get("POS_2")?.parse().ok()?,
-                    get("REF_2")?.into(),
-                    get("ALT_2")?.into(),
-                );
-                Some(ReadPair {
-                    gene: get("GENE")?.into(),
-                    a: first,
-                    b: second,
-                    cis: get("CIS_READS")?.parse().ok()?,
-                    trans: get("TRANS_READS")?.parse().ok()?,
-                    verdict: get("PHASE")?.into(),
-                })
+        let columns = super::text::columns(path).map_err(|e| e.text())?;
+        if ![
+            "PGP_READ_PHASE_V1",
+            "CHROM",
+            "POS_1",
+            "REF_1",
+            "ALT_1",
+            "POS_2",
+            "REF_2",
+            "ALT_2",
+            "GENE",
+            "CIS_READS",
+            "TRANS_READS",
+            "PHASE",
+        ]
+        .iter()
+        .all(|name| columns.iter().any(|column| column == name))
+        {
+            return Err("read-backed phase columns are missing".into());
+        }
+        let rows = super::text::rows(path).map_err(|e| e.text())?;
+        let pair = |row| -> Option<ReadPair> {
+            let get = |k| super::text::cell(row, k);
+            let chrom = chrom(get("CHROM")?);
+            let allele = |p, r, a| {
+                let pos = get(p)?.parse().ok()?;
+                let key: VKey = (chrom.into(), pos, get(r)?.into(), get(a)?.into());
+                (pos > 0 && !chrom.is_empty() && !key.2.is_empty() && !key.3.is_empty())
+                    .then_some(key)
+            };
+            let cis: u64 = get("CIS_READS")?.parse().ok()?;
+            let trans: u64 = get("TRANS_READS")?.parse().ok()?;
+            cis.checked_add(trans)?;
+            Some(ReadPair {
+                gene: get("GENE")?.into(),
+                a: allele("POS_1", "REF_1", "ALT_1")?,
+                b: allele("POS_2", "REF_2", "ALT_2")?,
+                cis,
+                trans,
+                verdict: get("PHASE")?.into(),
             })
+        };
+        let parsed: Vec<_> = rows
+            .iter()
+            .map(|row| match super::text::cell(row, "PGP_READ_PHASE_V1") {
+                Some(marker) if marker == sample => {
+                    pair(row).map(Some).ok_or("malformed read-backed phase row")
+                }
+                Some(_) => Ok(None),
+                None => Err("read-backed phase row has no sample marker"),
+            })
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
             .collect();
+        if !rows.is_empty() && parsed.is_empty() {
+            return Err("read-backed phase output does not belong to this sample".into());
+        }
+        self.phase = parsed;
         Ok(())
     }
 }
@@ -266,7 +380,7 @@ fn verified_sites(
             let line = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
             let fields: Vec<_> = line.trim_end().split('\t').collect();
             let [ch, at, _, r, alts, _, _, _, fmt, sample] = fields.as_slice() else {
-                continue;
+                return Err("an indexed sample record lacks genotype fields".into());
             };
             if at.parse::<u64>().ok() != Some(pos) {
                 continue;
@@ -320,23 +434,32 @@ fn end(k: &VKey) -> i128 {
     k.1.saturating_add(k.2.len().saturating_sub(1) as i128)
 }
 
-fn read_par_x(assets: &str) -> Option<Vec<(i128, i128)>> {
-    let bed = std::fs::read_to_string(std::path::Path::new(assets).join("par_grch38.bed")).ok()?;
+fn read_par_x(assets: &str) -> Result<Vec<(i128, i128)>, &'static str> {
+    let bed = std::fs::read_to_string(std::path::Path::new(assets).join("par_grch38.bed"))
+        .map_err(|_| "the reference BED is missing or unreadable")?;
     let mut regions = Vec::new();
     for line in bed
         .lines()
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
     {
         let mut fields = line.split('\t');
-        if chrom(fields.next()?) == "X" {
-            let (a, b) = (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
-            if a < 0 || a >= b {
-                return None;
+        if fields.next().is_some_and(|c| chrom(c) == "X") {
+            let (Some(a), Some(b)) = (fields.next(), fields.next()) else {
+                return Err("invalid X interval in the reference BED");
+            };
+            match (a.parse(), b.parse()) {
+                (Ok(a), Ok(b)) if a >= 0 && a < b => regions.push((a, b)),
+                _ => return Err("invalid X interval in the reference BED"),
             }
-            regions.push((a, b));
         }
     }
-    (regions.len() == 2).then_some(regions)
+    regions.sort_unstable();
+    if let [(_, first_end), (second_start, _)] = regions.as_slice()
+        && first_end < second_start
+    {
+        return Ok(regions);
+    }
+    Err("the reference BED needs two separate X intervals")
 }
 
 fn diploid_locus(k: &VKey, ctx: &Context) -> bool {
@@ -493,8 +616,7 @@ pub(super) fn evaluate(
                     SourceSites::Unknown => false,
                     SourceSites::Verified(v) => known[i].is_some_and(|n| v.get(k) == Some(&n)),
                 };
-            ctx.evidence_complete
-                && !conflicts[i]
+            !conflicts[i]
                 && local[i].is_empty()
                 && unique
                 && small(k)
@@ -508,6 +630,7 @@ pub(super) fn evaluate(
     let mut decisions = vec![None; calls.len()];
     for (i, call) in calls.iter().enumerate() {
         if eligible[i]
+            && ctx.evidence.complete(&keys[i], false)
             && known[i] == Some(2)
             && call.gt == "1/1"
             && (rule != Rule::SpecificHomozygous || call.specific)
@@ -519,7 +642,7 @@ pub(super) fn evaluate(
 
     let mut annotations = BTreeMap::<&VKey, Vec<usize>>::new();
     for (i, key) in keys.iter().enumerate() {
-        if known[i] == Some(1) && !calls[i].excluded {
+        if known[i] == Some(1) && eligible[i] && ctx.evidence.complete(key, true) {
             annotations.entry(key).or_default().push(i);
         }
     }
@@ -659,10 +782,21 @@ pub(super) fn evaluate(
                     || (rule != Rule::SpecificHomozygous
                         && distinct >= 2
                         && genotype == Genotype::Het));
+            let evidence_notes = if matches!(decision, Some(Decision::Unphased | Decision::Unclear))
+                && known[i].is_some_and(|copies| copies > 0)
+                && !c.predicted
+                && !c.excluded
+            {
+                ctx.evidence
+                    .notes(&keys[i], known[i] == Some(1) && distinct > 1)
+            } else {
+                Vec::new()
+            };
             Row {
                 genotype,
                 decision,
                 report,
+                evidence_notes,
             }
         })
         .collect();

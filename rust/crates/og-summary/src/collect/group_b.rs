@@ -19,6 +19,7 @@ use super::clinvar::{ClinVar, Floor, HitsVcf};
 use super::cpsr::{self, Cpsr};
 use super::model::{Section, Spec, Summary};
 use super::pgx::{Cpic, Cyp2d6, Cyrius, PharmCat, Pypgx};
+use super::phase::{Context, Scope};
 use super::scan::FolderIndex;
 use super::sections::{Data, SampleQc};
 use super::two_hits::{self, DeletionInputs};
@@ -114,15 +115,14 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
 }
 
 fn add_overlaps(
-    context: &mut super::phase::Context,
+    context: &mut Context,
+    source: &str,
+    file: &str,
     records: Result<Vec<two_hits::Deletion>, String>,
-) -> bool {
+) {
     match records {
-        Ok(records) => {
-            context.extra.extend(records);
-            true
-        }
-        Err(_) => false,
+        Ok(records) => context.extra.extend(records),
+        Err(reason) => context.evidence.gap(Scope::All, source, file, &reason),
     }
 }
 
@@ -132,9 +132,10 @@ fn read_structural_evidence(
     sample: &str,
     dir: &str,
     assets: &str,
-    context: &mut super::phase::Context,
+    tables: &str,
+    context: &mut Context,
     deletions: &DeletionInputs,
-) -> bool {
+) {
     let tools: Option<Vec<_>> = folder
         .manifest
         .as_ref()
@@ -154,10 +155,18 @@ fn read_structural_evidence(
     };
     // The shell runner records every core producer, including explicit skips.
     // A hand-run step or an older partial status cannot establish the run plan.
-    let mut complete = tools.is_some()
-        || ["04", "05", "15", "18", "19", "22", "35", "35b"]
+    if tools.is_none()
+        && !["04", "05", "15", "18", "19", "22", "35", "35b"]
             .iter()
-            .all(|n| status(n).is_some());
+            .all(|n| status(n).is_some())
+    {
+        context.evidence.gap(
+            Scope::All,
+            "SV/CN producer plan",
+            "run_manifest.tsv or logs/run_status.tsv",
+            "the expected sources are unknown",
+        );
+    }
     let expected = |tool: &str, step| {
         tools.as_ref().is_some_and(|t| t.contains(&tool))
             || status(step).is_some_and(|s| !s.starts_with("skipped"))
@@ -165,21 +174,41 @@ fn read_structural_evidence(
     for step in [
         "04", "04a", "04b", "04c", "05", "15", "18", "19", "22", "35", "35b", "50", "51",
     ] {
-        complete &= status(step).is_none_or(|s| s == "ok" || s.starts_with("skipped"));
+        if let Some(state) = status(step).filter(|s| *s != "ok" && !s.starts_with("skipped")) {
+            context.evidence.gap(
+                Scope::All,
+                &format!("SV/CN producer step {step}"),
+                "logs/run_status.tsv",
+                state,
+            );
+        }
     }
     let output = |paths: &[String]| folder.index.first(paths).map(|rel| crate::join(dir, rel));
-    let mut vcf = |paths: &[String], required: bool| {
+    let mut vcf = |source: &str, paths: &[String], required: bool| {
         let mut found = false;
         // Check all present aliases as an old alias can still describe a veto.
         for rel in paths {
             if let Some(path) = output(std::slice::from_ref(rel)) {
                 found = true;
-                complete &= add_overlaps(context, two_hits::read_sv_overlaps(&path, false));
+                add_overlaps(
+                    context,
+                    source,
+                    rel,
+                    two_hits::read_sv_overlaps(&path, false),
+                );
             }
         }
-        complete &= found || !required;
+        if !found && required {
+            context.evidence.gap(
+                Scope::All,
+                source,
+                &paths.join(" or "),
+                "expected VCF is missing",
+            );
+        }
     };
     vcf(
+        "Manta",
         &[
             "manta/results/variants/diploidSV.vcf.gz".into(),
             "manta2/results/variants/diploidSV.vcf.gz".into(),
@@ -188,6 +217,7 @@ fn read_structural_evidence(
         expected("manta", "04"),
     );
     vcf(
+        "Manta/Duphold",
         &[
             "manta/results/variants/diploidSV.raw.vcf.gz".into(),
             "manta/results/variants/candidateSV.vcf.gz".into(),
@@ -198,6 +228,7 @@ fn read_structural_evidence(
         false,
     );
     vcf(
+        "Duphold",
         &[
             format!("duphold/{sample}_sv_filtered.vcf.gz"),
             format!("sv_filtered/{sample}_sv_filtered.vcf.gz"),
@@ -205,86 +236,129 @@ fn read_structural_evidence(
         expected("duphold", "15"),
     );
     vcf(
+        "AnnotSV",
         &[format!("annotsv/{sample}_annotsv_input.vcf")],
         expected("annotsv", "05"),
     );
     vcf(
+        "SURVIVOR",
         &[format!("sv_merged/{sample}_sv_consensus.vcf.gz")],
         expected("survivor_merge", "22"),
     );
     vcf(
+        "Delly",
         &[format!("delly/{sample}_sv.vcf.gz")],
         expected("delly", "19"),
     );
     vcf(
+        "TIDDIT",
         &[format!("sv_tiddit/{sample}_sv.vcf.gz")],
         expected("tiddit", "04a"),
     );
     vcf(
+        "GRIDSS",
         &[format!("sv_gridss/{sample}_gridss.vcf.gz")],
         expected("gridss", "04b"),
     );
     vcf(
+        "Sniffles2",
         &[format!("sv_sniffles/{sample}_sv.vcf.gz")],
         expected("sniffles2", "04c"),
     );
-    vcf(&[format!("mei/{sample}_megane.vcf")], expected("mei", "50"));
     vcf(
+        "MEGAnE",
+        &[format!("mei/{sample}_megane.vcf")],
+        expected("mei", "50"),
+    );
+    vcf(
+        "CNVpytor",
         &[format!("cnvpytor/{sample}_cnvs.vcf.gz")],
         expected("cnvpytor", "18"),
     );
-    if let Some(path) = output(&[format!("cnvpytor/{sample}_cnvs.txt")]) {
-        complete &= add_overlaps(context, two_hits::read_cnv_overlaps(&path));
-    } else {
-        complete &= !expected("cnvpytor", "18");
+    let cnv_txt = format!("cnvpytor/{sample}_cnvs.txt");
+    if let Some(path) = output(std::slice::from_ref(&cnv_txt)) {
+        add_overlaps(
+            context,
+            "CNVpytor",
+            &cnv_txt,
+            two_hits::read_cnv_overlaps(&path),
+        );
+    } else if expected("cnvpytor", "18") {
+        context.evidence.gap(
+            Scope::All,
+            "CNVpytor",
+            &cnv_txt,
+            "expected calls are missing",
+        );
     }
-    complete &= match &deletions.annotsv {
-        Ok(table) => table.is_some() || !expected("annotsv", "05"),
-        Err(_) => false,
-    };
-    complete &= deletions
-        .step35
-        .as_ref()
-        .is_ok_and(|tables| tables.as_ref().is_none_or(two_hits::cn_intervals_located))
-        && (!expected("parascopy", "35") || parascopy_outputs(output, sample, assets));
-    let mosaic = output(&[format!("mosaic/{sample}_mocha.tsv")]);
-    let stats = output(&[format!("mosaic/{sample}_mocha_summary.tsv")]);
-    complete &= match (mosaic, stats) {
-        (Some(path), Some(stats)) => {
-            add_overlaps(context, two_hits::read_mosaic_overlaps(&path, &stats))
+    let checked = format!("annotsv/{sample}_sv_class4_5_checked.tsv");
+    match &deletions.annotsv {
+        Ok(None) if expected("annotsv", "05") => {
+            context
+                .evidence
+                .gap(Scope::All, "AnnotSV", &checked, "expected table is missing")
         }
-        (None, None) => !expected("mocha", "51"),
-        _ => false,
-    };
-    // Paraphase's report table contains region names without genomic spans.
-    // A run using it cannot prove the lack of overlap from those tables alone.
-    complete
-        && !expected("paraphase", "35b")
-        && output(&[format!("paralogs/{sample}_paraphase_copy_number.tsv")]).is_none()
-}
+        Err(reason) => context
+            .evidence
+            .gap(Scope::All, "AnnotSV", &checked, reason),
+        Ok(_) => (),
+    }
 
-fn parascopy_outputs(
-    output: impl Fn(&[String]) -> Option<String>,
-    sample: &str,
-    assets: &str,
-) -> bool {
-    let Ok(loci) = super::assets::asset_rows(assets, "paralog_loci.tsv") else {
-        return false;
-    };
-    !loci.is_empty()
-        && loci.iter().all(|row| {
-            super::text::cell(row, "table").is_some_and(|suffix| {
-                output(&[format!("paralogs/{sample}_{suffix}_copy_number.tsv")]).is_some()
-            })
-        })
-        && [
-            "hba_copy_number.tsv",
-            "cn_intervals.tsv",
-            "cn_dosage.tsv",
-            "cyp21a2_psv.tsv",
-        ]
-        .iter()
-        .all(|suffix| output(&[format!("paralogs/{sample}_{suffix}")]).is_some())
+    let cn_file = format!("paralogs/{sample}_cn_intervals.tsv");
+    match &deletions.step35 {
+        Ok(None) if expected("parascopy", "35") => context.evidence.gap(
+            Scope::All,
+            "Step 35 copy-number evidence",
+            &cn_file,
+            "the producer has no usable output",
+        ),
+        Err(reason) => {
+            context
+                .evidence
+                .gap(Scope::All, "Step 35 copy-number evidence", &cn_file, reason)
+        }
+        Ok(_) => (),
+    }
+    if expected("parascopy", "35") {
+        two_hits::check_step35_files(output, sample, assets, tables, &mut context.evidence);
+    }
+
+    let mosaic_file = format!("mosaic/{sample}_mocha.tsv");
+    let stats_file = format!("mosaic/{sample}_mocha_summary.tsv");
+    let mosaic = output(std::slice::from_ref(&mosaic_file));
+    let stats = output(std::slice::from_ref(&stats_file));
+    match (mosaic, stats) {
+        (Some(path), Some(stats)) => add_overlaps(
+            context,
+            "MoChA",
+            &format!("{mosaic_file} and {stats_file}"),
+            two_hits::read_mosaic_overlaps(&path, &stats),
+        ),
+        (None, None) if !expected("mocha", "51") => (),
+        (calls, stats) => context.evidence.gap(
+            Scope::All,
+            "MoChA",
+            if calls.is_none() {
+                &mosaic_file
+            } else {
+                &stats_file
+            },
+            if stats.is_none() && calls.is_none() {
+                "calls and summary are missing"
+            } else {
+                "expected output is missing"
+            },
+        ),
+    }
+    let paraphase = format!("paralogs/{sample}_paraphase_copy_number.tsv");
+    if expected("paraphase", "35b") || output(std::slice::from_ref(&paraphase)).is_some() {
+        context.evidence.gap(
+            Scope::All,
+            "Paraphase",
+            &paraphase,
+            "expected copy-number evidence has no verifiable target spans",
+        );
+    }
 }
 
 /// Reads the sections of group b, in [`GROUP_B`] order.
@@ -309,26 +383,75 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // The shared inputs, each read once.
     let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| HitsVcf::read(p, rel));
     let mut context = super::phase::Context::production(copies, &input.assets);
-    let mut sample_evidence_complete = false;
-    if let Some(records) = hits.as_ref().and_then(|h| h.read.as_ref().ok())
-        && let Some((path, _)) = one(format!("clinvar/{s}_pass.vcf.gz"))
-    {
-        sample_evidence_complete = context.load_sites(&path, raw, &records.1)
-            && add_overlaps(&mut context, two_hits::read_sv_overlaps(&path, true));
-        if let Some((original, _)) = one(format!("vcf/{s}.vcf.gz")) {
-            sample_evidence_complete &=
-                add_overlaps(&mut context, two_hits::read_sv_overlaps(&original, true));
+    if hits.is_some() {
+        let sample_vcf = format!("clinvar/{s}_pass.vcf.gz");
+        let indexed = format!("{sample_vcf}.tbi");
+        if let Some((path, rel)) = one(sample_vcf.clone()) {
+            if let Some(records) = hits.as_ref().and_then(|h| h.read.as_ref().ok())
+                && let Err(reason) = context.load_sites(&path, raw, &records.1)
+            {
+                let file = if one(indexed.clone()).is_none() {
+                    &indexed
+                } else {
+                    &sample_vcf
+                };
+                context
+                    .evidence
+                    .gap(Scope::All, "Normalized sample sites", file, &reason);
+            }
+            add_overlaps(
+                &mut context,
+                "Normalized sample SV/CN",
+                &rel,
+                two_hits::read_sv_overlaps(&path, true),
+            );
+        } else {
+            context.evidence.gap(
+                Scope::All,
+                "Normalized sample sites and SV/CN",
+                &sample_vcf,
+                "expected VCF is missing",
+            );
+        }
+        if let Some((path, rel)) = one(format!("vcf/{s}.vcf.gz")) {
+            add_overlaps(
+                &mut context,
+                "Sample SV/CN",
+                &rel,
+                two_hits::read_sv_overlaps(&path, true),
+            );
+        }
+        if copies.0.is_none_or(|cn| !cn.is_finite()) {
+            context.evidence.gap(
+                Scope::X,
+                "Measured X copy number",
+                "indexcov/*-indexcov.ped",
+                "no usable X measurement for the sample",
+            );
         }
     }
-    if let Some((path, _)) = one(format!("slivar/{s}_compound_het_pairs.tsv"))
-        && folder.run.as_ref().is_none_or(|r| {
-            r.steps.get("31").is_none_or(|s| s == "ok")
-                && r.started_epoch
-                    .zip(pycompat::mtime::mtime(&path).ok())
-                    .is_none_or(|(started, m)| !super::model::is_stale(m, started))
-        })
-    {
-        let _ = context.load_phase(&path, raw);
+    let phase_file = format!("slivar/{s}_compound_het_pairs.tsv");
+    let phase_result = match one(phase_file.clone()) {
+        Some((path, _))
+            if folder.run.as_ref().is_none_or(|r| {
+                r.steps.get("31").is_none_or(|s| s == "ok")
+                    && r.started_epoch
+                        .zip(pycompat::mtime::mtime(&path).ok())
+                        .is_none_or(|(started, m)| !super::model::is_stale(m, started))
+            }) =>
+        {
+            context.load_phase(&path, raw)
+        }
+        Some(_) => Err("phase output is stale or step 31 did not complete".into()),
+        None => Err("read-backed phase output is missing".into()),
+    };
+    if let Err(reason) = phase_result {
+        context.evidence.gap(
+            Scope::Phase,
+            "OwnGenome read-backed phase",
+            &phase_file,
+            &reason,
+        );
     }
     let clinical_table = one(format!("clinical/{s}_clinical_summary.tsv"));
     let clinical_vcf_at = one(format!("clinical/{s}_clinical.vcf.gz"));
@@ -337,10 +460,19 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             one(format!("annotsv/{s}_sv_class4_5_checked.tsv")),
             one(format!("sv_merged/{s}_sv_consensus.vcf.gz")).map(|(p, _)| p),
         ),
-        step35: two_hits::read_step35(d, raw, &input.assets, &input.tables),
+        step35: two_hits::read_step35(d, raw, &input.assets, &input.tables, &mut context.evidence),
     };
-    context.evidence_complete = sample_evidence_complete
-        & read_structural_evidence(folder, &s, d, &input.assets, &mut context, &deletions);
+    if hits.is_some() {
+        read_structural_evidence(
+            folder,
+            &s,
+            d,
+            &input.assets,
+            &input.tables,
+            &mut context,
+            &deletions,
+        );
+    }
     let side = |rel: &str| one(rel.to_owned());
 
     // One section at a time, so the peak memory is the biggest section's.

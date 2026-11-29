@@ -130,7 +130,7 @@ fn mark(s: &str) -> &str {
     }
 }
 
-fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
+fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
     fs::create_dir_all(root).unwrap();
     let x = locus.starts_with('X') || locus == "Par";
     let (chrom, pos, gene, name) = if x {
@@ -140,6 +140,8 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
             "ABCD1",
             "X-linked_adrenoleukodystrophy",
         )
+    } else if locus == "HbaTarget" {
+        ("chr16", 176_700, "HBA1", "Alpha-thalassemia")
     } else {
         ("chr1", 45_331_560, "MUTYH", "MUTYH-associated_polyposis")
     };
@@ -153,11 +155,22 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
     let pairlike =
         shape.starts_with("Own") || matches!(shape, "OpposedPs" | "Statistical" | "Unphased");
     let primary = match shape {
-        "HomWeak" => row(pos, "T", "1/1", 8, "0,40", &named),
-        "HomImbalanced" => row(pos, "T", "1/1", 60, "38,2", &named),
+        "HomWeak" | "HomGq" => row(pos, "T", "1/1", 8, "0,40", &named),
+        "HomDp" => row(pos, "T", "1/1", 60, "0,40", &named).replace(":60:40:", ":60:9:"),
+        "HomNoAd" => row(pos, "T", "1/1", 60, ".", &named),
+        "HomImbalanced" | "HomFraction" => row(pos, "T", "1/1", 60, "38,2", &named),
         "HomIndel" => row(pos, "AT", "1/1", 60, "0,40", &named),
         "Haploid" => row(pos, "T", "1", 60, "0,40", &named),
         "Partial" => row(pos, "T", "1/.", 60, "20,20", &named),
+        "OwnPartialPair" => row(pos, "T", "1|.", 60, "20,20", &named),
+        "OwnCombinedNoAdNamed" => row(
+            pos,
+            "T",
+            "0|1",
+            60,
+            ".",
+            &format!("{named};PGP_JOINED_FROM=part1|part2"),
+        ),
         "OwnCombinedNoAd" => row(pos, "T", "0|1", 60, ".", ";PGP_JOINED_FROM=part1|part2"),
         _ if pairlike => row(
             pos,
@@ -244,7 +257,8 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
             },
             u8::from(shape == "OwnMixed")
         );
-        if shape == "OwnDiscordantThird" || shape == "OwnUnrelated" {
+        let discordant = shape == "OwnDiscordantThird" || shape == "OwnIneligibleThird";
+        if discordant || shape == "OwnUnrelated" {
             let p3 = pos + 60;
             let p4 = pos + 80;
             for (at, allele) in [(p3, "C"), (p4, "G")] {
@@ -252,16 +266,13 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
                 original += &extra;
                 hits += &extra;
             }
-            let (start, end) = if shape == "OwnDiscordantThird" {
-                (pos, p3)
-            } else {
-                (p3, p4)
-            };
-            let (a, b) = if shape == "OwnDiscordantThird" {
-                ("T", "C")
-            } else {
-                ("C", "G")
-            };
+            if shape == "OwnIneligibleThird" {
+                let extra = row(p3, "G", "0/1", 60, "20,20", &named);
+                let at = original.find(&format!("{chrom}\t{p4}\t")).unwrap();
+                original.insert_str(at, &extra);
+            }
+            let (start, end) = if discordant { (pos, p3) } else { (p3, p4) };
+            let (a, b) = if discordant { ("T", "C") } else { ("C", "G") };
             for (phase, cis, trans) in [("trans", 0, 5), ("cis", 5, 0)] {
                 pair_rows += &format!(
                     "{gene}\t{chrom}\t{start}\tA\t{a}\t{end}\tA\t{b}\t20\t{phase}\t{cis}\t{trans}\tfixture\tS\n"
@@ -281,7 +292,7 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         format!("{chrom}\t{start}\t.\tN\t{alt}\t.\tPASS\t{info}\tGT\t0/1\n")
     };
     let del = structural("<DEL>", &format!("SVTYPE=DEL;END={end}"));
-    if locus.starts_with("vcf-only") {
+    if locus.starts_with("vcf-only") || locus == "RawDeletion" {
         let sv = match locus {
             "vcf-only-overlapping-cn3" => structural("<CN3>", &format!("END={end}")),
             "vcf-only-svlen" => structural("<DEL>", &format!("SVLEN=-{}", end - start)),
@@ -362,15 +373,18 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         &root.join("clinvar/S_pass.vcf.gz"),
         &format!("{HEADER}{original}"),
     );
-    let mut result = post::collect(&Input {
+    Input {
         sample: "S".into(),
         sample_dir: root.to_str().unwrap().into(),
         declared_sex: None,
         assets: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into(),
         group: Group::All,
-        tables: og_summary::collect::group_c::util::default_tables(),
-    })
-    .unwrap();
+        tables: concat!(env!("CARGO_MANIFEST_DIR"), "/../../../bin").into(),
+    }
+}
+
+fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
+    let mut result = post::collect(&fixture(root, locus, shape)).unwrap();
     let expected = matches!(locus, "Auto" | "NonOverlap" | "X2" | "XWithMissingY")
         && matches!(
             shape,
@@ -398,10 +412,9 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
             if expected { "two" } else { "provisional" },
             marks.join(",")
         );
-        let contradiction = matches!(
-            shape,
-            "CleanHomWithReferenceConflict" | "MultiAltHom" | "OwnDiscordantThird"
-        );
+        let contradiction = matches!(shape, "CleanHomWithReferenceConflict" | "MultiAltHom")
+            || (shape == "OwnDiscordantThird"
+                && matches!(locus, "Auto" | "NonOverlap" | "X2" | "XWithMissingY"));
         if marks[1..].iter().any(|&seen| seen != marks[0])
             || if expected {
                 marks[0] != "two"
@@ -456,4 +469,300 @@ fn missing_and_unreadable_producers_and_svlen_are_not_negative_evidence() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn copy_number_outputs(input: &Input, status: &str) {
+    let dir = Path::new(&input.sample_dir);
+    put(
+        dir,
+        "run_manifest.tsv",
+        "run\ttools\tclinvar slivar parascopy\n",
+    );
+    let catalog = fs::read_to_string(Path::new(&input.assets).join("paralog_loci.tsv")).unwrap();
+    for line in catalog
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .skip(1)
+    {
+        let Some(table) = line.split('\t').nth(7) else {
+            continue;
+        };
+        put(
+            dir,
+            &format!("paralogs/S_{table}_copy_number.tsv"),
+            "chrom\tstart\tend\tagCN\tagCN_filter\tagCN_qual\tpsCN\tpsCN_qual\tpsCN_filter\nchr20\t10\t20\t4\tPASS\t40\t2,2\t20,20\tPASS\n",
+        );
+    }
+    put(
+        dir,
+        "paralogs/S_hba_copy_number.tsv",
+        &format!("metric\tvalue\nstatus\t{status}\nalpha_globin_genes\t4\n"),
+    );
+    put(
+        dir,
+        "paralogs/S_cn_intervals.tsv",
+        "locus\tname\tchrom\tstart\tend\tstatus\tcopies\texpected\tchange\nsynthetic\tsynthetic\tchr20\t10\t20\tcalled\t2\t2\tno change\n",
+    );
+    put(
+        dir,
+        "paralogs/S_cn_dosage.tsv",
+        "locus\tstatus\tcopies\testimate\treason\treading\n",
+    );
+    put(
+        dir,
+        "paralogs/S_cyp21a2_psv.tsv",
+        "metric\tvalue\nstatus\tcalled\n",
+    );
+}
+
+fn breakend_output(root: &Path, mate: &str) {
+    put(
+        root,
+        "run_manifest.tsv",
+        "run\ttools\tclinvar slivar manta\n",
+    );
+    put(
+        root,
+        "manta/diploidSV.vcf.gz",
+        &format!("{HEADER}chr2\t100\t.\tN\tN]chr1:{mate}]\t.\tPASS\tSVTYPE=BND\tGT\t0/1\n"),
+    );
+}
+
+fn test_assets(input: &mut Input, root: &Path, omit: &str) {
+    let assets = root.join("runtime-assets");
+    fs::create_dir(&assets).unwrap();
+    for entry in fs::read_dir(&input.assets).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() != omit {
+            std::os::unix::fs::symlink(entry.path(), assets.join(entry.file_name())).unwrap();
+        }
+    }
+    input.assets = assets.to_str().unwrap().into();
+}
+
+#[test]
+fn supplemental_completeness_and_fallback_repros() {
+    let scratch = Scratch(std::env::temp_dir().join(format!("og-round6-{}", std::process::id())));
+    let mut failures = Vec::new();
+    for (case, locus, shape, definite, file, state) in [
+        ("hba-called", "HbaTarget", "HomSnv", false, "", ""),
+        (
+            "hba-unassessed",
+            "HbaTarget",
+            "HomSnv",
+            false,
+            "S_hba_copy_number.tsv",
+            "",
+        ),
+        ("hba-unassessed-elsewhere", "Auto", "HomSnv", true, "", ""),
+        ("breakend-valid", "Auto", "HomSnv", false, "", ""),
+        (
+            "breakend-invalid",
+            "Auto",
+            "HomSnv",
+            false,
+            "diploidSV.vcf.gz",
+            "",
+        ),
+        (
+            "eligible-conflict",
+            "Auto",
+            "OwnDiscordantThird",
+            false,
+            "",
+            "",
+        ),
+        (
+            "ineligible-conflict",
+            "Auto",
+            "OwnIneligibleThird",
+            true,
+            "",
+            "",
+        ),
+        ("par-present", "X2", "HomSnv", true, "", ""),
+        ("par-missing", "X2", "HomSnv", false, "par_grch38.bed", ""),
+        (
+            "cn-catalog-missing",
+            "Auto",
+            "HomSnv",
+            false,
+            "cn_loci.tsv",
+            "",
+        ),
+        ("clinical-present", "Auto", "HomSnv", true, "", "ran"),
+        ("clinical-table-only", "Auto", "HomSnv", true, "", "ran"),
+        (
+            "clinical-corrupt",
+            "Auto",
+            "HomSnv",
+            true,
+            "S_clinical.vcf.gz",
+            "part",
+        ),
+        ("clinical-absent", "Auto", "HomSnv", true, "", "incomplete"),
+    ] {
+        let root = scratch.0.join(case);
+        let mut input = fixture(&root, locus, shape);
+        match case {
+            "hba-called" | "cn-catalog-missing" => copy_number_outputs(&input, "called"),
+            "hba-unassessed" | "hba-unassessed-elsewhere" => {
+                copy_number_outputs(&input, "not assessed")
+            }
+            "breakend-valid" => breakend_output(&root, "45331560"),
+            "breakend-invalid" => breakend_output(&root, "not-a-coordinate"),
+            "par-missing" => test_assets(&mut input, &root, "par_grch38.bed"),
+            "clinical-table-only" | "clinical-absent" => {
+                fs::remove_file(root.join("clinical/S_clinical.vcf.gz")).unwrap();
+                if case == "clinical-table-only" {
+                    put(
+                        &root,
+                        "clinical/S_clinical_summary.tsv",
+                        "metric\tvalue\ntotal\t0\n",
+                    );
+                }
+            }
+            "clinical-corrupt" => {
+                fs::write(root.join("clinical/S_clinical.vcf.gz"), [0x1f, 0x8b]).unwrap()
+            }
+            _ => (),
+        }
+        if case == "cn-catalog-missing" {
+            test_assets(&mut input, &root, "cn_loci.tsv");
+            input.tables = root.join("missing-tables").to_str().unwrap().into();
+        }
+        let value = post::collect(&input).unwrap();
+        let embedded = get(&value, &["sections", "clinical", "data", "acmg_sf"]) != &Value::Null;
+        let views = observe(&value, embedded);
+        let live = og_live::results::build("S", &value, None).unwrap();
+        let card = live_card(&live).unwrap();
+        let observed_state = get(card, &["state"]);
+        let actual = views.each_ref().map(|text| mark(text));
+        let diagnostic_views = if case == "clinical-corrupt" {
+            vec![2, 3, 4]
+        } else if locus == "HbaTarget" {
+            vec![1, 2, 3]
+        } else {
+            vec![0, 1, 2, 3, 4]
+        };
+        let diagnostic =
+            file.is_empty() || diagnostic_views.iter().all(|&i| views[i].contains(file));
+        let outcome = actual[1..4].iter().all(|s| (*s == "two") == definite)
+            && (locus == "HbaTarget" || (actual[4] == "two") == definite);
+        let frame = state.is_empty() || observed_state == &Value::Str(state.into());
+        println!("R6\t{case}\t{actual:?}\t{observed_state:?}\t{diagnostic}");
+        if !outcome || !frame || !diagnostic {
+            failures.push(format!(
+                "{case}: wording {actual:?}, state {observed_state:?}, diagnostic {diagnostic}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn rollbacks_keep_their_named_controls() {
+    let scratch =
+        Scratch(std::env::temp_dir().join(format!("og-rollback-controls-{}", std::process::id())));
+    let mut failures = Vec::new();
+    for (locus, shape) in [
+        ("Auto", "OwnUnmarked"),
+        ("Auto", "HomGq"),
+        ("Auto", "HomDp"),
+        ("Auto", "HomNoAd"),
+        ("Auto", "OwnCombinedNoAdNamed"),
+        ("Auto", "HomFraction"),
+        ("Auto", "OwnPartialPair"),
+        ("Cn2", "HomSnv"),
+        ("RawDeletion", "HomSnv"),
+        ("X1", "HomSnv"),
+        ("Par", "HomSnv"),
+        ("Auto", "OwnMultiAlt"),
+        ("Auto", "CleanHomWithReferenceConflict"),
+        ("Auto", "OwnDiscordantThird"),
+        ("Auto", "OwnDiseaseUnspecified"),
+    ] {
+        probe(
+            &scratch.0.join(format!("{locus}-{shape}")),
+            locus,
+            shape,
+            &mut failures,
+        );
+    }
+    let proof = post::collect(&fixture(
+        &scratch.0.join("witness"),
+        "Auto",
+        "CleanHomWithCleanExtra",
+    ))
+    .unwrap();
+    let apart = get(&proof, &["sections", "carrier", "data", "carriers"]);
+    if let Value::Array(carriers) = apart {
+        if carriers
+            .iter()
+            .any(|row| get(row, &["clinical_assessment", "outcome"]) == &Value::Str("hom".into()))
+        {
+            failures.push(
+                "witness: an unrelated heterozygote was given the homozygote's witness".into(),
+            );
+        }
+    } else {
+        failures.push("witness: no carrier control row".into());
+    }
+    fn set_cached_version(value: &mut Value, version: i128) {
+        match value {
+            Value::Object(fields) => {
+                if let Some(Value::Object(assessment)) = fields.get_mut("clinical_assessment") {
+                    assessment.insert("version".into(), Value::Int(version));
+                }
+                fields
+                    .values_mut()
+                    .for_each(|v| set_cached_version(v, version));
+            }
+            Value::Array(items) => items
+                .iter_mut()
+                .for_each(|v| set_cached_version(v, version)),
+            _ => (),
+        }
+    }
+    let original = post::collect(&fixture(&scratch.0.join("legacy"), "Auto", "OwnTrans")).unwrap();
+    assert_eq!(mark(&observe(&original, true)[2]), "two");
+    for version in [0, 2] {
+        let mut legacy = original.clone();
+        set_cached_version(&mut legacy, version);
+        let views = observe(&legacy, true);
+        if views[2..].iter().any(|v| mark(v) == "two") {
+            failures.push(format!("legacy-{version}: an old witness was accepted"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn packaging_names_missing_runtime_assets_before_building_or_installing() {
+    let scratch =
+        Scratch(std::env::temp_dir().join(format!("og-runtime-assets-{}", std::process::id())));
+    let script = scratch.0.join("rust/og.sh");
+    let original = include_str!("../../../og.sh");
+    put(&scratch.0, "rust/og.sh", original);
+    for file in ["assets/par_grch38.bed", "bin/cn_loci.tsv"] {
+        let other = if file.starts_with("assets/") {
+            "bin/cn_loci.tsv"
+        } else {
+            "assets/par_grch38.bed"
+        };
+        put(&scratch.0, other, "synthetic reference\n");
+        for verb in ["build", "install"] {
+            let out = std::process::Command::new("bash")
+                .arg(&script)
+                .arg(verb)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                !out.status.success() && stderr.contains(file) && stderr.contains("Restore"),
+                "{verb}/{file}: {stderr}"
+            );
+        }
+        fs::remove_file(scratch.0.join(other)).unwrap();
+    }
 }

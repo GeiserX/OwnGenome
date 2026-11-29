@@ -12814,7 +12814,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12845,7 +12845,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12864,7 +12864,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12883,7 +12883,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12903,7 +12903,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12923,7 +12923,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12943,7 +12943,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12962,7 +12962,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -12981,7 +12981,7 @@
       "zygosity": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       }
@@ -13011,7 +13011,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13029,7 +13029,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13055,7 +13055,7 @@
       "genotype": "het",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13079,7 +13079,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13102,7 +13102,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13129,7 +13129,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13145,7 +13145,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13161,7 +13161,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -13183,7 +13183,7 @@
       "genotype": "unknown",
       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
       "clinical_assessment": {
-       "version": 2,
+       "version": 3,
        "outcome": "unphased",
        "witness": []
       },
@@ -15671,7 +15671,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15689,7 +15689,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15715,7 +15715,7 @@
        "genotype": "het",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15739,7 +15739,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15762,7 +15762,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15789,7 +15789,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15805,7 +15805,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15821,7 +15821,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },
@@ -15843,7 +15843,7 @@
        "genotype": "unknown",
        "interpretation": "two variants found, phase not determined; confirm with clinical testing",
        "clinical_assessment": {
-        "version": 2,
+        "version": 3,
         "outcome": "unphased",
         "witness": []
        },

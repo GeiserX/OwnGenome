@@ -23,6 +23,10 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
             out += &format!(" ({})", witness.join(" and "));
         }
     }
+    let evidence = two_hits::evidence_notes(x)?;
+    if !evidence.is_empty() {
+        out += &format!(" ({evidence})");
+    }
     Ok(out)
 }
 

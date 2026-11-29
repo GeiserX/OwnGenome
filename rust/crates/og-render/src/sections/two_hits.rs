@@ -12,6 +12,13 @@ fn joined(v: &D<'_>) -> Result<String, Malformed> {
     Ok(parts.join("; "))
 }
 
+/// Source and file diagnostics saved alongside a provisional assessment.
+pub fn evidence_notes(row: &D<'_>) -> Result<String, Malformed> {
+    row.opt("evidence_notes")?
+        .as_ref()
+        .map_or_else(|| Ok(String::new()), joined)
+}
+
 /// The lines, none for a summary written before the rule.
 pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
     let Some(t) = t.filter(|t| t.truthy()) else {

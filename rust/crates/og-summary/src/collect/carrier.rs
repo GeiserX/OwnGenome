@@ -150,9 +150,7 @@ impl Carrier {
             let mut item = raw.item;
             item.insert("genotype".into(), Value::Str(row.genotype.word().into()));
             item.insert("zygosity".into(), Value::Str(row.genotype.word().into()));
-            if let Some(decision) = &row.decision {
-                decision.record(&mut item);
-            }
+            row.record(&mut item);
             let item = Value::Object(item);
             if raw.aside {
                 set_aside.push(item);
