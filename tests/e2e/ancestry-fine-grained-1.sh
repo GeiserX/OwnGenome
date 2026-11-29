@@ -236,21 +236,24 @@ check "MIX: the right side is not African ($(side MIX "$LONG_CHR" $((JUNCTION + 
 # one breakpoint is 3.4 per Morgan), rounded up. Two of the four people, B
 # and C, are also among the 19 people of the benchmark genomes the painter
 # was tuned on (HELDOUT in tests/bench/ancestry-engines.sh); D is not, and
-# the benchmark measures accuracy. Measured: SIMAE 0.9861, 0 false of 1
-# called, 0.0883; SIMWE 0.9417, 0 of 1, 0.0099; SIMW 1.0000, 0 of 0, 0.0228;
+# the benchmark measures accuracy. Measured: SIMAE 0.9898, 0 false of 1
+# called, 0.0883; SIMWE 0.9424, 0 of 1, 0.0099; SIMW 1.0000, 0 of 0, 0.0228;
 # SIMAM 1.0000, 0 of 0, 0.0183, and 1.0000 on FLAT_CHR's block (0.06
-# Morgan), where the painter before balanced evidence scored 0.1597: it
-# painted one copy East Asian on most of the block. Four red controls must
-# fail them: SIMAE against the rotated labels (in the red control below),
+# Morgan) with no false breakpoint, where the painter before balanced
+# evidence scored 0.1597: it painted one copy East Asian on most of the
+# block. That block also has a false-breakpoint ceiling, one more than
+# measured per Morgan of the block, rounded up. Five red controls must fail
+# them: SIMAE against the rotated labels (in the red control below),
 # SIMWE's painting with every breakpoint moved 1.5 Mb (about 3 cM), SIMWE's
-# painting over-segmented, and the old painter on SIMAM's block (run by
-# hand: the case runs the og it is given).
+# painting over-segmented, SIMAM's block with four short wrong calls
+# planted, and the old painter on SIMAM's block (run by hand: the case runs
+# the og it is given).
 #   name   mu                T   seed  acc   false/M  |q-t|
-SIM_CASES="SIMAE  AFR=0.5,EAS=0.5  6   1     0.9561  3.5      0.1183
-SIMWE  WEA=0.5,EAS=0.5  20  2     0.9117  3.5      0.0399
+SIM_CASES="SIMAE  AFR=0.5,EAS=0.5  6   1     0.9598  3.5      0.1183
+SIMWE  WEA=0.5,EAS=0.5  20  2     0.9124  3.5      0.0399
 SIMW   WEA=1            1   3     0.9700  3.5      0.0528
 SIMAM  AMR=1            1   4     0.9700  3.5      0.0483"
-AM_FLAT_ACC=0.9700
+AM_FLAT_ACC=0.9700 AM_FLAT_FBPM=16
 printf '%s\tAFR\n%s\tEAS\n%s\tWEA\n%s\tAMR\n' "$A" "$B" "$C" "$D" > "${CASE_TMP}/held_people.tsv"
 # sim_score SAMPLE TRUTH [SHIFT]: SAMPLE's painting of LONG_CHR from
 # LONG_START to LONG_END against TRUTH, as "accuracy false-per-Morgan false
@@ -350,9 +353,38 @@ while read -r n mu t seed acc_min fbpm_max q_max <&3; do
 done 3<<< "$SIM_CASES"
 # SIMAM on FLAT_CHR's block, whose genetic map is flat across the centromere:
 # one call decides the whole block there.
-read -r f_acc _ <<< "$(LONG_CHR=$FLAT_CHR LONG_START=$FLAT_START LONG_END=$FLAT_END sim_score SIMAM "${CASE_TMP}/SIMAM.truth.bed")"
+flat_score() { LONG_CHR=$FLAT_CHR LONG_START=$FLAT_START LONG_END=$FLAT_END sim_score "$@"; }
+read -r f_acc f_fbpm _ f_called f_true _ <<< "$(flat_score SIMAM "${CASE_TMP}/SIMAM.truth.bed")"
 check "SIMAM: painted Native American on ${AM_FLAT_ACC} or more of ${FLAT_CHR}:${FLAT_START}-${FLAT_END} (${f_acc:-none})" ge "$f_acc" "$AM_FLAT_ACC"
-printf '| SIMAM on %s:%s-%s | %s (%s) | | | |\n' "$FLAT_CHR" "$FLAT_START" "$FLAT_END" "$f_acc" "$AM_FLAT_ACC" >> "$E2E_NOTES"
+check "SIMAM: at most ${AM_FLAT_FBPM} false breakpoints per Morgan on that block (${f_fbpm:-none}, ${f_called:-?} called)" \
+  test "$(ge "$f_fbpm" 0 && ! below "$AM_FLAT_FBPM" "$f_fbpm" && echo pass)" = pass
+printf '| SIMAM on %s:%s-%s | %s (%s) | %s (%s) | | %s / %s |\n' "$FLAT_CHR" "$FLAT_START" "$FLAT_END" "$f_acc" "$AM_FLAT_ACC" \
+  "$f_fbpm" "$AM_FLAT_FBPM" "$f_called" "$f_true" >> "$E2E_NOTES"
+# Red control: SIMAM's painting with the first copy called East Asian on
+# four 50 kb stretches of the block, 6 Mb apart. That is 0.6% of the
+# block's bases, inside the accuracy margin, and eight false breakpoints:
+# the ceiling must catch them.
+mkdir -p "${G}/SIMAF/ancestry_fine"
+# shellcheck disable=SC2016 # $2 to $5 are awk's fields
+awk -F'\t' -v OFS='\t' -v c="$FLAT_CHR" -v lo="$FLAT_START" '
+  BEGIN { for (k = 1; k <= 4; k++) { ps[k] = lo + k * 6000000; pe[k] = ps[k] + 50000 } }
+  /^#/ || $1 != c { print; next }
+  h == "" { h = $4 }
+  $4 != h { print; next }
+  {
+    a = $2; b = $3; g = $5; o = g == "EAS" ? "AFR" : "EAS"; x = a
+    for (k = 1; k <= 4; k++) {
+      if (pe[k] <= x || ps[k] >= b) continue
+      s0 = ps[k] > x ? ps[k] : x; e0 = pe[k] < b ? pe[k] : b
+      if (s0 > x) { $2 = x; $3 = s0; $5 = g; print }
+      $2 = s0; $3 = e0; $5 = o; print; x = e0
+    }
+    if (x < b) { $2 = x; $3 = b; $5 = g; print }
+  }' "${G}/SIMAM/ancestry_fine/SIMAM_painting.bed" > "${G}/SIMAF/ancestry_fine/SIMAF_painting.bed" 2>/dev/null
+read -r p_acc p_fbpm _ p_called _ <<< "$(flat_score SIMAF "${CASE_TMP}/SIMAM.truth.bed")"
+check "red: SIMAM's block with four planted 50 kb calls keeps the accuracy floor (${p_acc:-none} >= ${AM_FLAT_ACC})" ge "$p_acc" "$AM_FLAT_ACC"
+check "red: and fails the block's false-breakpoint ceiling (${p_fbpm:-none} > ${AM_FLAT_FBPM}, ${p_called:-?} called)" \
+  test "$(ge "$p_fbpm" 0 && below "$AM_FLAT_FBPM" "$p_fbpm" && echo pass)" = pass
 check_ge "SIMWE: the truth has breakpoints on ${LONG_CHR} to find" \
   "$(sim_score SIMWE "${CASE_TMP}/SIMWE.truth.bed" | awk '{print $5}')" 2
 # Red control: SIMWE's painting moved 1.5 Mb to the right, so each called
