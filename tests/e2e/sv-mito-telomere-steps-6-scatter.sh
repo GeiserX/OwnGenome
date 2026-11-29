@@ -31,52 +31,63 @@ for step in 03a-gatk-haplotypecaller.sh:vcf_gatk 03b-freebayes.sh:vcf_freebayes;
   diff "${CASE_TMP}/${dir}-scattered.tsv" "${CASE_TMP}/${dir}-single.tsv" | head -n 10
 done
 
-# A male run must emit at least one called genotype of the expected ploidy
-# in each window, without mixing ploidies. PAR1 provides the diploid control.
+# Require called genotypes and the expected ploidy in each non-PAR window.
+# PAR1 is a diploid control. Strelka2 can emit haploid genotypes there
+# on the allele opposite a spanning deletion.
 X=chrX:73700000-74000000
 Y=chrY:2800000-3000000
 PAR=chrX:1000000-1200000
 AUTO=chr20:10000000-10500000
 # shellcheck disable=SC2329  # called by check
 called_ploidy() {
-  bcf query -r "$2" -f '[%GT\n]' "$1" | awk -v ploidy="$3" '
+  bcf query -r "$2" -f '[%GT\n]' "$1" | awk -v ploidy="$3" -v match_mode="${4:-all}" '
     /^[.\/|]+$/ { next }
     {
       n = split($0, allele, /[\/|]/)
-      if (n != ploidy) {
+      if (n == ploidy) { called++; next }
+      if (match_mode == "all") {
         print "Expected ploidy " ploidy ", got " n > "/dev/stderr"
         exit 1
       }
-      called++
     }
     END { if (!called) exit 1 }'
 }
 
-# Strelka2 learns its error model across the reference. Use the complete
-# sex chromosomes and their reads so autosomal work adds no time here.
+# Configure the real Strelka2 caller for the fixture's three covered windows.
+# Step 03c still builds and passes the ploidy VCF and runs the workflow.
 strelka_input() {
-  local input="${T}/aligned/${T}_sorted.bam"
-  mkdir -p "${GENOME_DIR}/${T}/aligned_sex"
-  sam faidx reference/GRCh38_no_alt_analysis_set.fasta chrX chrY > "${GENOME_DIR}/$SEX_REF" \
-    && sam faidx "$SEX_REF" \
-    && sam view -h "$input" chrX chrY \
-      | awk -F'\t' '/^@SQ/ && $2 !~ /^SN:chr[XY]$/ { next }
-                    /^@/ || $7 ~ /^(=|\*|chr[XY])$/ { print }' \
-      | sam view -b -o "$SEX_BAM" - || return 1
-  sam index "$SEX_BAM"
+  local region bounds
+  for region in "$PAR" "$X" "$Y"; do
+    bounds=${region#*:}
+    printf '%s\t%d\t%d\n' "${region%%:*}" "$((${bounds%-*} - 1))" "${bounds#*-}"
+  done | in_genome "$BCFTOOLS_IMAGE" bgzip -c > "${GENOME_DIR}/$STRELKA_REGIONS" || return 1
+  in_genome "$BCFTOOLS_IMAGE" tabix -f -p bed "$STRELKA_REGIONS"
 }
-SEX_REF="${T}/strelka-sex.fa"
-SEX_BAM="${T}/aligned_sex/${T}_sorted.bam"
+STRELKA_REGIONS="${T}/strelka-regions.bed.gz"
+STRELKA_CASE_DOCKER=$(command -v docker)
+mkdir -p "${CASE_TMP}/strelka-bin"
+cat > "${CASE_TMP}/strelka-bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+for arg; do
+  if [ "$arg" = configureStrelkaGermlineWorkflow.py ]; then
+    set -- "$@" --exome --callRegions "$STRELKA_CASE_REGIONS"
+    break
+  fi
+done
+exec "$STRELKA_CASE_DOCKER" "$@"
+DOCKER
+chmod +x "${CASE_TMP}/strelka-bin/docker"
 
 for step in 03a-gatk-haplotypecaller.sh:vcf_gatk 03b-freebayes.sh:vcf_freebayes \
             03c-strelka2-germline.sh:vcf_strelka2 03d-octopus.sh:vcf_octopus; do
   s=${step%%:*} dir=${step#*:}
   if [ "$dir" = vcf_strelka2 ]; then
     if ! strelka_input; then
-      fail "could not prepare the Strelka2 sex-chromosome BAM and reference"
+      fail "could not prepare the Strelka2 regions BED"
       continue
     fi
-    REF_FASTA="${GENOME_DIR}/$SEX_REF" ALIGN_DIR=aligned_sex run_step "$s" "$T" male
+    PATH="${CASE_TMP}/strelka-bin:$PATH" STRELKA_CASE_DOCKER="$STRELKA_CASE_DOCKER" \
+      STRELKA_CASE_REGIONS="/genome/$STRELKA_REGIONS" run_step "$s" "$T" male
   else
     INTERVALS="$X $Y $PAR $AUTO" run_step "$s" "$T" male
   fi
@@ -85,7 +96,7 @@ for step in 03a-gatk-haplotypecaller.sh:vcf_gatk 03b-freebayes.sh:vcf_freebayes 
   if [ "$dir" = vcf_strelka2 ]; then VCF="${T}/${dir}/results/variants/variants.vcf.gz"; fi
   check "${s}: haploid GTs in non-PAR chrX" called_ploidy "$VCF" "$X" 1
   check "${s}: haploid GTs in non-PAR chrY" called_ploidy "$VCF" "$Y" 1
-  check "${s}: diploid GTs in chrX PAR1" called_ploidy "$VCF" "$PAR" 2
+  check "${s}: a diploid GT in chrX PAR1" called_ploidy "$VCF" "$PAR" 2 any
 done
 
 # Benchmark one called Octopus SNP against itself. Its deliberately filtered

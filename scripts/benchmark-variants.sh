@@ -328,7 +328,7 @@ if [ -n "$TRUTH_VCF" ]; then
     echo ""
     echo "=== Running hap.py: ${CALLER} vs truth ==="
 
-    if [ "$CALLER" = Octopus ]; then
+    if [ "$VCF" = "$OCT_VCF" ]; then
       # Octopus emits filtered calls meant for comparison too. Clear FILTER
       # on a private copy so hap.py includes them in its PASS summary.
       octopus_tmp=$(mktemp -d "${BENCHMARK_DIR}/.octopus.XXXXXX")
