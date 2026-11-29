@@ -253,3 +253,29 @@ fn text_and_html_show_callability_edges_for_bodies_and_exons() {
         }
     }
 }
+
+#[test]
+fn reports_show_the_saved_fractional_callability_cutoff() {
+    let mut failures = Vec::new();
+    for (cutoff, body, exon, heading, body_pct, exon_pct) in [
+        (0.904, 0.901, 0.90396, "90.4", "90.1", "90.3"),
+        (0.876, 0.87596, 0.876, "87.6", "87.5", "87.6"),
+    ] {
+        // The second is a saved-row formatting control at equality.
+        let gene = format!(
+            r#"{{"gene":"GENE","reasons":[],"share":{body},"status":"not read",
+               "worst_exon":{{"exon":"GENE:exon1","share":{exon}}}}}"#
+        );
+        let sections = callability(&gene, "", "")
+            .replace(r#""min_share": 0.9"#, &format!(r#""min_share": {cutoff}"#));
+        let reading = format!("GENE ({body_pct}%; exon GENE:exon1 not read, {exon_pct}%)");
+        for report in reports(&sections) {
+            if !report.contains(&format!("{heading}% or more")) || !report.contains(&reading) {
+                failures.push(format!(
+                    "cutoff {cutoff}: expected {heading}% or more and {reading}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

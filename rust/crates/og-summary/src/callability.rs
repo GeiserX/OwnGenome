@@ -35,13 +35,15 @@ impl CallableBases {
         left.cmp(&right)
     }
 
-    /// Keep the existing wire precision unless rounding loses the exact
-    /// verdict. A share just below the cutoff needs more digits.
+    /// Keep the existing wire precision unless rounding would change the
+    /// cutoff verdict or hide a nonzero callable-base count.
     pub(crate) fn summary_share(self) -> f64 {
         let read = self.is_read();
         let share = self.callable as f64 / self.total.max(1) as f64;
         let rounded = round(share, 4).unwrap_or(share);
-        if !read && rounded == CALLABLE_SHARE {
+        if self.callable != 0 && rounded == 0.0 {
+            share
+        } else if !read && rounded == CALLABLE_SHARE {
             share.min(CALLABLE_SHARE.next_down())
         } else {
             rounded
@@ -49,22 +51,48 @@ impl CallableBases {
     }
 }
 
+/// Read the zero/nonzero count distinction from the wire share. The
+/// collector preserves it even when rounding would erase a positive count.
+pub fn has_callable_bases(share: f64) -> bool {
+    share > 0.0
+}
+
 /// Format a saved share as a percentage without changing which side of the
 /// cutoff it shows. Use ordinary rounding unless it would cross the cutoff.
 pub fn format_percent(share: f64, min_share: f64, decimals: usize) -> String {
     let rounded = fixed(share * 100.0, decimals);
-    let Ok(shown) = rounded.parse::<f64>() else {
+    // Convert the displayed decimal to a share in one parse. Dividing a
+    // parsed float by 100 would make 87.6% compare below the saved 0.876.
+    let Ok(shown_share) = format!("{rounded}e-2").parse::<f64>() else {
         return rounded;
     };
-    // Divide the printed percentage back to a fraction. Multiplying the
-    // cutoff to a percent can introduce a false boundary near 55%, for example.
-    let adjustment = match (share < min_share, shown / 100.0 < min_share) {
+    let adjustment = match (share < min_share, shown_share < min_share) {
         (true, false) => -1.0,
         (false, true) => 1.0,
         _ => return rounded,
+    };
+    let Ok(shown) = rounded.parse::<f64>() else {
+        return rounded;
     };
     fixed(
         shown + adjustment * 10.0_f64.powi(-(decimals as i32)),
         decimals,
     )
+}
+
+/// State the saved cutoff as a percent with all its decimal digits.
+pub fn format_cutoff(min_share: f64) -> String {
+    let saved = min_share.to_string();
+    let Some(fraction) = saved.strip_prefix("0.") else {
+        return format_percent(min_share, min_share, 0);
+    };
+    let digits = format!("{fraction:0<2}");
+    let (whole, rest) = digits.split_at(2);
+    let whole = whole.trim_start_matches('0');
+    let whole = if whole.is_empty() { "0" } else { whole };
+    if rest.is_empty() {
+        whole.to_owned()
+    } else {
+        format!("{whole}.{rest}")
+    }
 }

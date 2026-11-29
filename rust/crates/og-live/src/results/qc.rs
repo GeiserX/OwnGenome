@@ -119,8 +119,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             // The report's rule: one decimal, never at the bar when under it.
             let min = num(get(d, "min_share")).unwrap_or(CALLABLE_SHARE);
             let pct = |v: Option<&Value>| num(v).map(|n| format!("{}%", format_percent(n, min, 1)));
-            let rows = genes
+            // Keep owned measurements visible even when the table reaches its row limit.
+            let rows = owned
                 .iter()
+                .chain(genes)
                 .map(|g| {
                     object_row(g)?;
                     let share = pct(get(g, "share")).unwrap_or_else(|| ".".into());
@@ -131,17 +133,23 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         }
                         _ => cell(val(g, "status")),
                     };
-                    let reasons = array(g, "reasons")?
-                        .iter()
-                        .map(text)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    Ok(vec![
-                        cell(val(g, "gene")),
-                        status,
-                        share,
-                        cell(&s(&reasons)),
-                    ])
+                    let owner = string(g, "owner");
+                    let why = if owner.is_empty() {
+                        let reasons = array(g, "reasons")?
+                            .iter()
+                            .map(text)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        cell(&s(&reasons))
+                    } else {
+                        match (string(g, "owner_step"), string(g, "owner_status")) {
+                            ("", "") => owner.to_owned(),
+                            ("", status) => format!("{owner} ({status})"),
+                            (step, "") => format!("{owner} (step {step})"),
+                            (step, status) => format!("{owner} (step {step} {status})"),
+                        }
+                    };
+                    Ok(vec![cell(val(g, "gene")), status, share, why])
                 })
                 .collect::<Read<_>>()?;
             out.table(&["Gene", "Status", "Bases read", "Why"], rows);
@@ -345,6 +353,8 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         assert_eq!(
             val(&table, "rows"),
             &Value::Array(vec![
+                strings(["GENEC", "not read", "30.0%", "parascopy (step 35 not run)"]),
+                strings(["GENED", "not read", "80.0%", "pypgx (step 32 ran)"]),
                 strings(["GENEA", "not read", "89.9%", "paralog"]),
                 strings([
                     "GENEB",
@@ -399,6 +409,44 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                 "{share}"
             );
         }
+    }
+
+    #[test]
+    fn live_callability_shows_owned_bodies_and_exons_before_the_table_limit() {
+        let ordinary = r#"{"gene":"GENE","reasons":[],"share":0.3,"status":"not read"}"#;
+        let genes = vec![ordinary; 200].join(",");
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"callability":{{"state":"ok","data":{{
+                "min_share":0.9,"catalog_genes":202,"read":0,"not_read":[{genes}],
+                "not_read_owned":[
+                    {{"gene":"RAN","owner":"pypgx","owner_step":"32","owner_status":"ran",
+                      "share":0.89995,"status":"not read",
+                      "worst_exon":{{"exon":"RAN:exon2","share":0.4286}}}},
+                    {{"gene":"NOTRUN","owner":"parascopy","owner_step":"35","owner_status":"not run",
+                      "share":0.95,"status":"exon not read",
+                      "worst_exon":{{"exon":"NOTRUN:exon3","share":0.89995}}}}]
+            }}}}}}}}"#
+        ))
+        .unwrap();
+        let shown = card("callability", &summary).unwrap();
+        let table = shown.table.unwrap();
+        assert_eq!(
+            &rows(val(&table, "rows"))[..2],
+            &[
+                strings([
+                    "RAN",
+                    "exon RAN:exon2 not read, 42.9%",
+                    "89.9%",
+                    "pypgx (step 32 ran)"
+                ]),
+                strings([
+                    "NOTRUN",
+                    "exon NOTRUN:exon3 not read, 89.9%",
+                    "95.0%",
+                    "parascopy (step 35 not run)"
+                ]),
+            ]
+        );
     }
 
     #[test]

@@ -1590,3 +1590,64 @@ fn coverage_percentages_respect_the_cutoff_and_round_to_the_nearest_when_possibl
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn ownhealth_keeps_the_unread_exon_at_the_note_limit() {
+    let reasons = "é".repeat(2500);
+    let sections = full_sections().replace(
+        r#"{"gene":"PMS2","reasons":["segdup"],"share":0.81,"status":"not read"}"#,
+        &format!(
+            r#"{{"gene":"PMS2","reasons":["segdup","{reasons}"],"share":0.81,"status":"not read",
+                "worst_exon":{{"exon":"PMS2:exon3","share":0.89995}}}}"#
+        ),
+    );
+    let (bundle, _) = run("unread-exon-with-long-note", &sections);
+    let row = coverage(&bundle, "PMS2")[0];
+    assert_eq!(st(row, &["state"]), "partial");
+    assert_eq!(st(row, &["reason"]), "paralog");
+    let note = st(row, &["note"]);
+    assert!(note.chars().count() <= 2000);
+    assert!(note.starts_with("81% of the gene had"));
+    assert!(
+        note.ends_with("Exon PMS2:exon3 was not read (89.9% callable)"),
+        "the full exon must survive the note limit"
+    );
+}
+
+#[test]
+fn ownhealth_uses_nonzero_coverage_from_the_raw_body_counts() {
+    use og_summary::collect::sections::{Callability, CatalogRow, Data};
+
+    let catalog = [CatalogRow {
+        gene: "PMS2".into(),
+        hgnc_id: ".".into(),
+        chrom: "chr7".into(),
+        start: "0".into(),
+        reasons: "segdup".into(),
+        owner: ".".into(),
+        table: None,
+    }];
+    let mut observed = Vec::new();
+    for count in [0, 1] {
+        let dir = folder(&format!("body-counts-{count}"), &full_sections());
+        let table = dir.join("callability.tsv");
+        std::fs::write(
+            &table,
+            format!("#chrom\tstart\tend\tregion\t10X\nchr7\t0\t50000\tPMS2\t{count}\n"),
+        )
+        .unwrap();
+        let collected = Callability::read(&catalog, table.to_str().unwrap()).unwrap();
+        let data = pycompat::json::dumps(
+            &Data::Callability(collected).to_json(),
+            &pycompat::json::Dump::default(),
+        )
+        .unwrap();
+        let sections = swap(
+            "callability",
+            &format!(r#""callability":{{"state":"ok","data":{data}}}"#),
+        );
+        let (bundle, _) = run(&format!("fact-from-body-counts-{count}"), &sections);
+        observed.push(st(coverage(&bundle, "PMS2")[0], &["state"]).to_owned());
+    }
+    assert_eq!(observed, ["not_assessed", "partial"]);
+}

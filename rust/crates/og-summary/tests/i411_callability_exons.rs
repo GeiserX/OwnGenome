@@ -475,6 +475,7 @@ fn raw_callability_cutoff_for_bodies_and_exons() {
         ("exon-real-length", 10_844, 12_049, false),
         ("equal", 9, 10, true),
         ("above", 22_501, 25_000, true),
+        ("tiny-positive", 1, 50_000, false),
         ("empty", 0, 0, false),
         ("one-base", 1, 1, true),
     ];
@@ -521,6 +522,11 @@ fn raw_callability_cutoff_for_bodies_and_exons() {
                     num(at(row, "share"))
                 };
                 assert!(share < 0.9, "{tag} {gene}: {share}");
+                if (share > 0.0) != (callable != 0) {
+                    failures.push(format!(
+                        "{tag} {gene}: {callable}/{total} serialized as {share}"
+                    ));
+                }
             } else {
                 failures.push(format!(
                     "{tag} {gene}: {callable}/{total} was reported read"
@@ -564,9 +570,9 @@ fn worst_exon_uses_raw_shares_when_display_precision_ties() {
 }
 
 #[test]
-fn consumers_do_not_compare_callable_shares_to_a_cutoff() {
-    // A coverage row may check whether any bases were read. The cutoff
-    // verdict itself comes only from the integer collector.
+fn consumers_do_not_compare_or_round_callable_shares() {
+    // The shared module owns the cutoff, wire representation, and
+    // percentage formatting. Check the production consumers for bypasses.
     let sources = [
         ("collector", include_str!("../src/collect/sections.rs")),
         (
@@ -591,12 +597,37 @@ fn consumers_do_not_compare_callable_shares_to_a_cutoff() {
             "min_share",
             "CALLABLE_SHARE",
         ] {
-            for op in ["<", "<=", ">", ">="] {
-                for bar in ["CALLABLE_SHARE", "0.9", "min", "min_share", "cutoff"] {
+            for op in ["<", "<=", ">", ">=", "==", "!="] {
+                for bar in [
+                    "0",
+                    "0.9",
+                    "min",
+                    "min_share",
+                    "cutoff",
+                    "threshold",
+                    "CALLABLE_SHARE",
+                ] {
                     if compact.contains(&format!("{word}{op}{bar}"))
                         || compact.contains(&format!("{bar}{op}{word}"))
                     {
                         offenders.push(format!("{name}: {word} {op} {bar}"));
+                    }
+                }
+            }
+        }
+        for share in ["share", "exon_share", "min_share", "min", "CALLABLE_SHARE"] {
+            for value in [
+                share.to_owned(),
+                format!("100.0*{share}"),
+                format!("{share}*100.0"),
+            ] {
+                for round in ["fixed", "round", "floor", "ceil", "trunc"] {
+                    if compact.contains(&format!("{round}({value},"))
+                        || compact.contains(&format!("{round}({value})"))
+                        || compact.contains(&format!("({value}).{round}()"))
+                        || compact.contains(&format!("{value}.{round}()"))
+                    {
+                        offenders.push(format!("{name}: {round}({value})"));
                     }
                 }
             }

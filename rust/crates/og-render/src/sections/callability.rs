@@ -5,8 +5,7 @@
 //! body passed names the coding exon that did not; an owned gene says when
 //! its own step did not run.
 
-use og_summary::callability::format_percent;
-use pycompat::fmt::fixed;
+use og_summary::callability::{format_cutoff, format_percent};
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, State, Summary};
 use crate::notes::CALLABILITY_NOTE;
@@ -83,7 +82,7 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
          bases had {} or more reads of mapping quality {} or more.",
         d.s("read")?,
         d.s("catalog_genes")?,
-        fixed(100.0 * min, 0),
+        format_cutoff(min),
         d.s("min_depth")?,
         d.s("min_mapq")?
     )];

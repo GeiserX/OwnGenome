@@ -13,11 +13,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
-use og_summary::callability::{CALLABLE_SHARE, format_percent};
+use og_summary::callability::{CALLABLE_SHARE, format_percent, has_callable_bases};
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
-use crate::rules::{clean_text, drug_ok, fact_id, gene_ok, hex, term_ok};
+use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, term_ok};
 use crate::vrs::{self, Bases};
 
 /// The genome the calls were made on, read for VRS normalisation.
@@ -1315,7 +1315,10 @@ fn unread_exon_note(e: &Value, min_share: f64) -> Option<String> {
     let exon = text(e, &["worst_exon", "exon"])?;
     let share = number(get(e, &["worst_exon", "share"]))?;
     let percent = format_percent(share, min_share, 1);
-    Some(format!("Exon {exon} was not read ({percent}% callable)"))
+    let suffix = format!(" was not read ({percent}% callable)");
+    let max_name = MAX_TEXT.saturating_sub("Exon ".len() + suffix.chars().count());
+    let name: String = exon.chars().take(max_name).collect();
+    Some(format!("Exon {name}{suffix}"))
 }
 
 /// The callability catalogue's verdict on a gene short reads did not read.
@@ -1358,7 +1361,7 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
     if let Some(o) = owner {
         note.push_str(&format!("; called by its own method ({o})"));
     }
-    let state = if share > 0.0 || owner.is_some() {
+    let state = if has_callable_bases(share) || owner.is_some() {
         "partial"
     } else {
         "not_assessed"
@@ -1676,9 +1679,17 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             .and_then(|gene| unread.get(gene))
             .and_then(|callability| unread_exon_note(callability, min_share))
         {
-            let note = match text(row, &["note"]) {
-                Some(note) => format!("{}. {exon}", note.trim_end_matches('.')),
-                None => exon,
+            let room = MAX_TEXT.saturating_sub(exon.chars().count() + ". ".len());
+            let prefix: String = text(row, &["note"])
+                .unwrap_or_default()
+                .chars()
+                .take(room)
+                .collect();
+            let prefix = prefix.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+            let note = if prefix.is_empty() {
+                exon
+            } else {
+                format!("{prefix}. {exon}")
             };
             put(row, "note", s(&clean_text(&note)));
         }
