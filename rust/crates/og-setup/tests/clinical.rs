@@ -448,6 +448,59 @@ fn the_pcgr_bundle_is_checked_and_moved_into_place() {
     let _ = fs::remove_dir_all(&d);
 }
 
+/// A bundle already in place is reported and nothing is fetched: setup.sh
+/// --clinical-data on an install that has it. The curl on PATH always
+/// fails, so a download attempt shows as a failed install, never a fetch.
+#[test]
+fn a_bundle_already_in_place_is_kept_without_a_download() {
+    let d = scratch("pcgr-present");
+    let bin = d.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let curl = bin.join("curl");
+    fs::write(
+        &curl,
+        "#!/bin/sh\necho \"curl $*\" >> \"$(dirname \"$0\")/calls\"\nexit 7\n",
+    )
+    .unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut m = BTreeMap::new();
+    let path = std::env::var("PATH").unwrap_or_default();
+    m.insert("PATH".to_owned(), format!("{}:{path}", bin.display()));
+    m.insert(
+        "OG_DOWNLOADS".to_owned(),
+        d.join("dl").to_string_lossy().into_owned(),
+    );
+    m.insert("FETCH_TRIES".to_owned(), "1".to_owned());
+    m.insert("FETCH_WAIT".to_owned(), "0".to_owned());
+    let g = d.join("g");
+    let mut err = Vec::new();
+    let r = Run::new(
+        &root(),
+        Vars::from_map(m),
+        "./scripts/setup.sh",
+        &g.to_string_lossy(),
+        true,
+        &mut err,
+    )
+    .unwrap_or_else(|c| panic!("Run::new exited {c}: {}", String::from_utf8_lossy(&err)));
+    let bundle = r.version("PCGR_DATA_BUNDLE");
+    let dir = format!("{}/pcgr_data", g.display());
+    fs::create_dir_all(format!("{dir}/{bundle}/data/grch38")).unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    assert!(
+        clinical::install_pcgr_bundle(&r, &dir, &mut out, &mut err),
+        "{}",
+        String::from_utf8_lossy(&err)
+    );
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        format!("[OK] PCGR/CPSR {bundle} bundle already present.\n")
+    );
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert!(!bin.join("calls").exists(), "curl was called");
+    let _ = fs::remove_dir_all(&d);
+}
+
 /// `og setup install --part` takes the three helpers' arguments only.
 #[test]
 fn the_part_forms_are_checked() {
