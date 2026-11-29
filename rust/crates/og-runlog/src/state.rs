@@ -97,8 +97,6 @@ pub struct StepOut<'a> {
     pub earlier: Option<Earlier>,
     pub started_utc: Option<String>,
     pub ended_utc: Option<String>,
-    /// Full-precision completion time, used by the live summary reader.
-    pub ended_epoch: Option<f64>,
     /// The step's processes that have tasks, in catalogue order.
     pub processes: Vec<(&'a str, Counts)>,
 }
@@ -118,8 +116,6 @@ pub struct State<'a> {
     /// When the run was last heard from; only when the caller asked.
     pub last_heard: Option<f64>,
     pub steps: Vec<StepOut<'a>>,
-    /// The selected attempts, for consumers that track result freshness.
-    pub tasks: Vec<Task>,
 }
 
 /// What [`build`] reads.
@@ -301,8 +297,7 @@ pub fn build<'a>(
             }
         }
         let starts = py_min(mine.iter().filter_map(|t| t.start));
-        let ends = py_max(mine.iter().filter_map(|t| t.end))
-            .filter(|_| matches!(state, StepState::Done | StepState::Failed));
+        let ends = py_max(mine.iter().filter_map(|t| t.end));
         let processes = s
             .processes
             .iter()
@@ -321,8 +316,9 @@ pub fn build<'a>(
             note,
             earlier,
             started_utc: starts.and_then(iso),
-            ended_utc: ends.and_then(iso),
-            ended_epoch: ends,
+            ended_utc: ends
+                .filter(|_| matches!(state, StepState::Done | StepState::Failed))
+                .and_then(iso),
             processes,
         });
     }
@@ -371,7 +367,6 @@ pub fn build<'a>(
         status_file: inp.status.is_some(),
         last_heard,
         steps: out,
-        tasks,
     }
 }
 
@@ -590,8 +585,6 @@ mod tests {
             end: start.map(|s| s + 10.0),
             attempt: None,
             hash: None,
-            trace_row: None,
-            clock_rollback: false,
         }
     }
 

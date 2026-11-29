@@ -321,11 +321,9 @@ fn state(rows: &[(&str, StepState, Option<&str>)], run: RunState) -> State<'stat
                 earlier: None,
                 started_utc: t.map(str::to_owned),
                 ended_utc: None,
-                ended_epoch: None,
                 processes: Vec::new(),
             })
             .collect(),
-        tasks: Vec::new(),
     }
 }
 

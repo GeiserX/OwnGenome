@@ -861,7 +861,7 @@ fn cli_configuration_serves_the_journal_and_finding_pages() {
 }
 
 #[test]
-fn live_results_explain_an_invalid_current_cutoff_and_recollect_only_when_stale_or_absent() {
+fn live_results_explain_an_invalid_publication_and_collect_when_absent() {
     let w = Work::new("saved-callability-cutoff");
     let root = make_root(&w);
     store(&w, RUN, &[CLINVAR_DONE, STEP06_OK]);
@@ -922,7 +922,10 @@ fn live_results_explain_an_invalid_current_cutoff_and_recollect_only_when_stale_
         "0.9041234560000012",
         std::time::UNIX_EPOCH + Duration::from_secs(946_684_800),
     );
-    assert!(has_cards(&results()), "a stale summary must recollect");
+    assert!(
+        s(get_key(&results(), "note")).contains("15 decimal places"),
+        "the saved error stays visible after changing the file time"
+    );
     fs::remove_file(path).unwrap();
     let absent = results();
     assert!(has_cards(&absent), "an absent summary must recollect");
@@ -930,7 +933,7 @@ fn live_results_explain_an_invalid_current_cutoff_and_recollect_only_when_stale_
 }
 
 #[test]
-fn a_late_trace_completion_invalidates_a_cached_callability_cutoff_notice() {
+fn a_late_trace_completion_changes_the_snapshot_and_keeps_the_publication() {
     let w = Work::new("late-trace-cutoff");
     let root = make_root(&w);
     store(&w, RUN, &[CLINVAR_DONE, STEP06_OK]);
@@ -960,6 +963,7 @@ fn a_late_trace_completion_invalidates_a_cached_callability_cutoff_notice() {
         assert_eq!(response.status, 200);
         response.json()
     };
+    let first_hash = snapshot_hash(&srv);
     let before = json("state");
     assert!(s(get_key(&json("results"), "note")).contains("15 decimal places"));
     write(
@@ -976,31 +980,16 @@ fn a_late_trace_completion_invalidates_a_cached_callability_cutoff_notice() {
         fs::metadata(&path).unwrap().modified().unwrap(),
         summary_time
     );
-    let completed = |state: &Value| {
-        let Value::Array(steps) = get_key(state, "steps") else {
-            panic!("expected steps")
-        };
-        let step = steps
-            .iter()
-            .find(|step| s(get_key(step, "step")) == "06")
-            .unwrap();
-        s(get_key(step, "ended_utc")).to_owned()
-    };
     assert!(
-        completed(&after) > completed(&before),
+        completion(&after) > completion(&before),
         "the late trace must advance the done step"
     );
 
-    let result = json("results");
-    assert!(
-        s(get_key(&result, "note")).is_empty(),
-        "{:?}",
-        get_key(&result, "note")
-    );
-    assert!(matches!(get_key(&result, "chapters"), Value::Array(c) if !c.is_empty()));
+    assert_ne!(snapshot_hash(&srv), first_hash);
+    assert!(s(get_key(&json("results"), "note")).contains("15 decimal places"));
 }
 
-fn cutoff_revision_fixture(name: &str) -> (Work, std::path::PathBuf) {
+fn cutoff_snapshot_fixture(name: &str) -> (Work, std::path::PathBuf) {
     let w = Work::new(name);
     let root = make_root(&w);
     let first = CLINVAR_DONE.replace(
@@ -1029,7 +1018,7 @@ fn set_cutoff_mtime(path: &Path) {
         .unwrap();
 }
 
-fn cutoff_revision_server(w: &Work) -> Server {
+fn cutoff_snapshot_server(w: &Work) -> Server {
     let mut c = config(w);
     c.results = Some(og_live::plugins::ResultsFns {
         build: og_live::results::build,
@@ -1038,22 +1027,35 @@ fn cutoff_revision_server(w: &Work) -> Server {
     start(c)
 }
 
-fn cutoff_revision_response(server: &Server, endpoint: &str) -> Value {
+fn cutoff_snapshot_response(server: &Server, endpoint: &str) -> Value {
     let response = get(server.port(), &format!("/runs/{RUN}/{endpoint}.json"));
     assert_eq!(response.status, 200);
     response.json()
 }
 
-fn cutoff_revision(s: &Value) -> i128 {
-    match get_key(s, "results_revision") {
-        Value::Int(revision) => *revision,
-        v => panic!("expected numeric results_revision, got {v:?}"),
-    }
+fn snapshot_hash(server: &Server) -> String {
+    let path = format!("/runs/{RUN}/snapshot.json");
+    let response = request(server.port(), "HEAD", &path, &[]);
+    assert_eq!(response.status, 200);
+    assert!(response.body.is_empty());
+    assert_eq!(response.header("x-run-active"), Some("true"));
+    response.header("etag").unwrap().to_owned()
 }
 
-fn cutoff_revision_trace(w: &Work, id: u32, attempt: u32, submit: &str, duration: &str) {
+fn completion(state: &Value) -> String {
+    let Value::Array(steps) = get_key(state, "steps") else {
+        panic!("expected steps")
+    };
+    let step = steps
+        .iter()
+        .find(|step| s(get_key(step, "step")) == "06")
+        .unwrap();
+    s(get_key(step, "ended_utc")).to_owned()
+}
+
+fn cutoff_snapshot_trace(w: &Work, id: u32, attempt: u32, submit: &str, duration: &str) {
     write(
-        &w.root().join("pipeline_info/trace_revision.txt"),
+        &w.root().join("pipeline_info/trace_snapshot.txt"),
         &format!(
             "task_id\thash\tnative_id\tname\tstatus\texit\tsubmit\tduration\trealtime\tattempt\n\
          {id}\tab/000019\t1\tCLINICAL:CLINVAR_SCREEN ({RUN})\tCOMPLETED\t0\t2026-01-02 {submit}\t{duration}\t{duration}\t{attempt}\n"
@@ -1063,67 +1065,51 @@ fn cutoff_revision_trace(w: &Work, id: u32, attempt: u32, submit: &str, duration
 
 fn cutoff_notice(server: &Server) -> String {
     s(get_key(
-        &cutoff_revision_response(server, "results"),
+        &cutoff_snapshot_response(server, "results"),
         "note",
     ))
     .to_owned()
 }
 
-fn assert_revision_after_trace(w: &Work, server: &Server, before: Value) {
-    let after = cutoff_revision_response(server, "state");
-    assert_eq!(get_key(&before, "events"), get_key(&after, "events"));
-    assert_eq!(steps_of(&before), steps_of(&after));
-    assert!(
-        cutoff_notice(server).is_empty(),
-        "the warm server kept the cutoff notice"
-    );
-    let cold = cutoff_revision_server(w);
-    assert!(
-        cutoff_notice(&cold).is_empty(),
-        "the cold server kept the cutoff notice"
-    );
-    assert!(cutoff_revision(&after) > cutoff_revision(&before));
-    assert_eq!(
-        cutoff_revision(&cutoff_revision_response(server, "state")),
-        cutoff_revision(&after)
-    );
-}
-
-#[test]
-fn results_revision_uses_subsecond_trace_completion() {
-    let (w, _) = cutoff_revision_fixture("revision-subsecond");
-    let server = cutoff_revision_server(&w);
-    let before = cutoff_revision_response(&server, "state");
+fn assert_trace_snapshot(submit: &str, duration: &str, id: u32, attempt: u32, expected: &str) {
+    let (w, _) = cutoff_snapshot_fixture("trace-selection");
+    let server = cutoff_snapshot_server(&w);
+    let before = snapshot_hash(&server);
+    cutoff_snapshot_trace(&w, id, attempt, submit, duration);
+    let after = snapshot_hash(&server);
+    let state = cutoff_snapshot_response(&server, "state");
+    assert_eq!(completion(&state), expected);
+    assert_ne!(after, before);
+    assert_eq!(snapshot_hash(&cutoff_snapshot_server(&w)), after);
     assert!(cutoff_notice(&server).contains("15 decimal places"));
-    cutoff_revision_trace(&w, 19, 1, "10:06:30.500", "300ms");
-    assert_revision_after_trace(&w, &server, before);
 }
 
 #[test]
-fn results_revision_prefers_a_new_attempt_after_clock_rollback() {
-    let (w, _) = cutoff_revision_fixture("revision-rollback");
-    let server = cutoff_revision_server(&w);
-    let before = cutoff_revision_response(&server, "state");
-    assert!(cutoff_notice(&server).contains("15 decimal places"));
-    cutoff_revision_trace(&w, 19, 2, "10:06:19.000", "1s");
-    assert_revision_after_trace(&w, &server, before);
+fn snapshot_ignores_subsecond_changes_outside_the_rendered_precision() {
+    let (w, _) = cutoff_snapshot_fixture("subsecond");
+    let server = cutoff_snapshot_server(&w);
+    // Match the unaffected display start and change only the completion's fraction.
+    cutoff_snapshot_trace(&w, 19, 1, "10:06:00.000", "30s 200ms");
+    let before = snapshot_hash(&server);
+    cutoff_snapshot_trace(&w, 19, 1, "10:06:00.000", "30s 800ms");
+    assert_eq!(snapshot_hash(&server), before);
 }
 
 #[test]
-fn results_revision_reconciles_a_reused_nextflow_task_id() {
-    let (w, _) = cutoff_revision_fixture("revision-reused-task-id");
-    let server = cutoff_revision_server(&w);
-    let before = cutoff_revision_response(&server, "state");
-    assert!(cutoff_notice(&server).contains("15 decimal places"));
-    cutoff_revision_trace(&w, 9, 2, "10:07:00.000", "1s");
-    assert_revision_after_trace(&w, &server, before);
+fn snapshot_displays_a_new_attempt_after_a_clock_rollback() {
+    assert_trace_snapshot("10:06:19.000", "1s", 19, 2, "2026-01-02T10:06:20Z");
 }
 
 #[test]
-fn results_revision_reads_a_same_size_same_mtime_summary_replacement() {
-    let (w, path) = cutoff_revision_fixture("revision-replacement");
-    let server = cutoff_revision_server(&w);
-    let before = cutoff_revision_response(&server, "state");
+fn snapshot_displays_the_latest_attempt_after_reusing_a_task_id() {
+    assert_trace_snapshot("10:07:00.000", "1s", 9, 2, "2026-01-02T10:07:01Z");
+}
+
+#[test]
+fn snapshot_reads_a_same_size_same_mtime_summary_replacement() {
+    let (w, path) = cutoff_snapshot_fixture("snapshot-replacement");
+    let server = cutoff_snapshot_server(&w);
+    let before = snapshot_hash(&server);
     assert!(cutoff_notice(&server).contains("15 decimal places"));
     let old = fs::read_to_string(&path).unwrap();
     let replacement = old.replace("0.9041234560000011", "0.9041234560000010");
@@ -1132,7 +1118,7 @@ fn results_revision_reads_a_same_size_same_mtime_summary_replacement() {
     write(&temp, &replacement);
     set_cutoff_mtime(&temp);
     fs::rename(temp, &path).unwrap();
-    let result = cutoff_revision_response(&server, "results");
+    let result = cutoff_snapshot_response(&server, "results");
     assert!(
         s(get_key(&result, "note")).is_empty(),
         "cached cutoff notice"
@@ -1141,25 +1127,22 @@ fn results_revision_reads_a_same_size_same_mtime_summary_replacement() {
         format!("{result:?}").contains("REVISIONGENE"),
         "saved results should be served"
     );
-    let after = cutoff_revision_response(&server, "state");
-    assert!(cutoff_revision(&after) > cutoff_revision(&before));
-    assert_eq!(
-        cutoff_revision(&cutoff_revision_response(&server, "state")),
-        cutoff_revision(&after)
-    );
+    let after = snapshot_hash(&server);
+    assert_ne!(before, after);
+    assert_eq!(snapshot_hash(&server), after);
 }
 
 #[test]
-fn results_revision_ignores_a_summary_mtime_change_with_unchanged_content() {
-    let (w, path) = cutoff_revision_fixture("revision-mtime-only");
+fn snapshot_ignores_a_summary_mtime_change_with_unchanged_content() {
+    let (w, path) = cutoff_snapshot_fixture("snapshot-mtime-only");
     let summary = fs::read_to_string(&path)
         .unwrap()
         .replace("0.9041234560000011", "0.9041234560000010");
     write(&path, &summary);
     set_cutoff_mtime(&path);
-    let server = cutoff_revision_server(&w);
-    let before = cutoff_revision_response(&server, "state");
-    let results = || cutoff_revision_response(&server, "results");
+    let server = cutoff_snapshot_server(&w);
+    let before = snapshot_hash(&server);
+    let results = || cutoff_snapshot_response(&server, "results");
     assert!(format!("{:?}", results()).contains("REVISIONGENE"));
 
     fs::File::options()
@@ -1172,6 +1155,5 @@ fn results_revision_ignores_a_summary_mtime_change_with_unchanged_content() {
         format!("{:?}", results()).contains("REVISIONGENE"),
         "a timestamp-only change must not replace the cached saved results"
     );
-    let after = cutoff_revision_response(&server, "state");
-    assert_eq!(cutoff_revision(&after), cutoff_revision(&before));
+    assert_eq!(snapshot_hash(&server), before);
 }

@@ -6,7 +6,6 @@ use og_nf::task_name;
 use pycompat::json::Value;
 use pycompat::value::{py_str, truthy};
 use std::cmp::Ordering;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 /// Processes that run once per run with a tag that is not a sample id (the
@@ -41,10 +40,6 @@ pub struct Task {
     /// Retry number and execution hash, when Nextflow reported them.
     pub attempt: Option<u64>,
     pub hash: Option<String>,
-    /// The raw trace row contributes to live results invalidation.
-    pub trace_row: Option<u64>,
-    /// A logically earlier attempt ended at a later wall-clock time.
-    pub clock_rollback: bool,
 }
 
 /// A task is the sample's when its tag is the sample id, or the id and
@@ -76,8 +71,6 @@ pub fn trace_tasks(paths: &[impl AsRef<Path>], sample: &str, tz: &TimeZone) -> V
                 .flatten()
                 .find(|v| !v.is_empty())
                 .unwrap_or(name);
-            let mut row = DefaultHasher::new();
-            r.hash(&mut row);
             tasks.push(Task {
                 id: id.to_owned(),
                 name: name.to_owned(),
@@ -90,8 +83,6 @@ pub fn trace_tasks(paths: &[impl AsRef<Path>], sample: &str, tz: &TimeZone) -> V
                     .get("hash")
                     .filter(|h| !h.is_empty() && *h != "-")
                     .map(str::to_owned),
-                trace_row: Some(row.finish()),
-                clock_rollback: false,
             });
         });
     }
@@ -191,8 +182,6 @@ pub fn event_tasks(events: &[Value], sample: &str) -> Vec<Task> {
                 Some(Value::Str(h)) if !h.is_empty() && h != "-" => Some(h.clone()),
                 _ => None,
             },
-            trace_row: None,
-            clock_rollback: false,
             name,
         });
     }
@@ -249,26 +238,16 @@ pub fn latest_tasks(trace: Vec<Task>, events: Vec<Task>) -> Vec<Task> {
     let mut all: Vec<Task> = by_id.into_values().flatten().collect();
     all.sort_by(id_order);
     let mut by_name: IndexMap<String, Task> = IndexMap::new();
-    for mut t in all {
-        if let Some(old) = by_name.get_mut(&t.name) {
+    for t in all {
+        if let Some(old) = by_name.get(&t.name) {
             let order = t
                 .attempt
                 .unwrap_or(1)
                 .cmp(&old.attempt.unwrap_or(1))
                 .then_with(|| id_order(&t, old));
             if order == Ordering::Less || (order == Ordering::Equal && t.end < old.end) {
-                old.clock_rollback |= order == Ordering::Less
-                    && old
-                        .end
-                        .zip(t.end)
-                        .is_some_and(|(later, earlier)| later < earlier);
                 continue;
             }
-            t.clock_rollback = old.clock_rollback
-                || (order == Ordering::Greater
-                    && t.end
-                        .zip(old.end)
-                        .is_some_and(|(later, earlier)| later < earlier));
         }
         by_name.insert(t.name.clone(), t);
     }
@@ -290,8 +269,6 @@ mod tests {
             end: None,
             attempt: None,
             hash: None,
-            trace_row: None,
-            clock_rollback: false,
         }
     }
 

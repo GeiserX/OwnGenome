@@ -1,10 +1,5 @@
-// live.js: the run's progress on a person's page (assets/live/index.html, served by og live serve):
-// the step timeline (one line per step), the step detail, the wire of what each step found, the event
-// stream and the replay, in the report's "How the run went" section. One data source feeds the page: in live mode state.json plus the run's event stream;
-// with <html data-mode="replay"> a frames.json of recorded states played on a timer. person.js draws
-// the results from the same states. No outside request, no inline script, no eval. Plugins call
-// window.PGP.register({name, onState, onEvent, panel, slot}); a panel goes into the element whose id
-// is slot when the page has one (the search box in the header), else beside the step timeline.
+// The person's run timeline, wire and detail. The live document uses one
+// snapshot, and the demo plays recorded states from frames.json.
 (function () {
   'use strict';
   var root = document.documentElement;
@@ -268,7 +263,7 @@
     }
   }
 
-  function show(state) {
+  function show(state, results) {
     last = state;
     window.PGP.state = state;
     legend();
@@ -278,54 +273,52 @@
     drawMap(shown(state.steps));
     found(state);
     detail();
-    plugins.forEach(function (p) { if (p.onState) { try { p.onState(state); } catch (e) { console.error(p.name, e); } } });
-    root.setAttribute('data-pgp-status', 'ready');
+    return Promise.all(plugins.map(function (p) { return p.onState && p.onState(state, results); })).then(function () {
+      root.setAttribute('data-pgp-status', 'ready');
+    });
   }
 
-  // --- live: state.json and the event stream ---
-  var timer = null;
-  var refreshing = false;
-  function refresh() {
-    if (refreshing) { return; }
-    refreshing = true;
-    fetch('state.json', { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
-      if (r.status === 401) { window.location.href = '/login?next=' + encodeURIComponent(window.location.pathname); return null; }
-      return r.ok ? r.json() : null;
-    }).then(function (s) { if (s) { show(s); } }).catch(function () {
-      root.setAttribute('data-pgp-status', 'offline');
-    }).finally(function () { refreshing = false; });
-  }
-  function later() { if (timer) { clearTimeout(timer); } timer = setTimeout(refresh, 800); }
-  var opens = 0;
+  function offline() { root.setAttribute('data-pgp-status', 'offline'); }
+
   function live() {
-    refresh();
-    stream();
-    // Traces and saved summaries can change without a weblog message.
-    setInterval(refresh, 5000);
+    var U = window.PGPUI;
+    U.ready.then(function () {
+      if (U.gateOwnsPage()) { return; }
+      var doc = U.snapshot();
+      if (!doc) { return; }
+      return show(doc.state, doc.results).then(function () {
+        if (doc.state.run.state === 'running') { watch(); }
+      });
+    }).catch(offline);
   }
-  function stream() {
-    var es = new EventSource('events');
-    root.setAttribute('data-pgp-streams', String(++opens));
-    es.onmessage = function (e) {
-      var m;
-      try { m = JSON.parse(e.data); } catch (x) { return; }
-      // Paint at once what a new message says, then let state.json settle it. A message the
-      // last state.json already counted (the stream replays from the start) is not painted.
-      var fresh = !last || Number(e.lastEventId) > (last.events || 0);
-      if (fresh && m.step && (m.event === 'process_started' || m.event === 'process_submitted' || m.state === 'started')) { paint(m.step, 'running'); }
-      plugins.forEach(function (p) { if (p.onEvent) { try { p.onEvent(m); } catch (x) { console.error(p.name, x); } } });
-      later();
-    };
-    // EventSource retries a dropped stream by itself, but any refusal (a 401 when the session ended,
-    // a 503 when every stream slot is taken) closes it for good. Then ask state.json, whose 401 goes
-    // to the login, and open the stream again a little later.
-    es.onerror = function () {
-      if (es.readyState === EventSource.CLOSED) {
-        root.setAttribute('data-pgp-status', 'offline');
-        refresh();
-        setTimeout(stream, 3000);
-      }
-    };
+
+  function watch() {
+    var timer = null, active = true, checking = false;
+    var hash = '"' + root.getAttribute('data-pgp-snapshot') + '"';
+    function visible() { return document.visibilityState === 'visible'; }
+    function schedule() {
+      clearTimeout(timer);
+      if (active && !checking && visible()) { timer = setTimeout(check, 5000); }
+    }
+    function check() {
+      if (!active || checking || !visible()) { return; }
+      checking = true;
+      fetch('snapshot.json', { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
+        if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); return; }
+        var next = r.headers.get('ETag');
+        var running = r.headers.get('X-Run-Active');
+        if (!r.ok || !next || (running !== 'true' && running !== 'false')) { throw new Error('snapshot check failed'); }
+        if (!visible()) { return; }
+        active = running === 'true' && next === hash;
+        if (!active) { document.removeEventListener('visibilitychange', schedule); }
+        if (next !== hash) {
+          root.setAttribute('data-pgp-status', 'loading');
+          window.PGPUI.reloadSnapshot();
+        } else { root.setAttribute('data-pgp-status', 'ready'); }
+      }).catch(offline).finally(function () { checking = false; schedule(); });
+    }
+    document.addEventListener('visibilitychange', schedule);
+    schedule();
   }
 
   // --- replay: frames.json on a timer ---
@@ -353,7 +346,7 @@
         var time = document.getElementById('replay-time');
         time.textContent = frameTime(frames[at].t);
         time.title = frames[at].t || '';
-        show(frames[at].state);
+        Promise.resolve().then(function () { return show(frames[at].state); }).catch(offline);
         root.setAttribute('data-pgp-frame', String(at));
       }
       function stop() { if (tick) { clearInterval(tick); tick = null; } play.textContent = 'Play'; }

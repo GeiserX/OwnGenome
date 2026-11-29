@@ -1,0 +1,382 @@
+//! Live document refreshes in headless Chromium, against the real site and
+//! synthetic run files. The fetch fixture lets a publication land between
+//! navigation and the initial snapshot without a timing race in the test.
+
+#[path = "port_live_server_util.rs"]
+mod util;
+
+use og_browser::{Browser, Value, chrome_or_skip, js_str};
+use og_live::server::{Config, Server};
+use pycompat::json::loads;
+use std::fs;
+use std::thread;
+use std::time::{Duration, Instant};
+use util::*;
+
+const TASK: &str = r#"{"event":"process_completed","utcTime":"2026-01-02T10:06:30Z","trace":{"task_id":9,"attempt":1,"hash":"ab/000009","name":"CLINICAL:CLINVAR_SCREEN (DEMO-001)","status":"COMPLETED","start":1767348360000,"complete":1767348390000}}"#;
+const DONE: &str =
+    r#"{"event":"pgp_step","step":"06","state":"ok","utcTime":"2026-01-02T10:06:40Z"}"#;
+const FINISHED: &str = r#"{"event":"pgp_run_finished","utcTime":"2026-01-02T10:06:40Z"}"#;
+const OLD: &str = "SYNTHETICOLD";
+const NEW: &str = "SYNTHETICNEW";
+const CARD: &str = "document.getElementById('results').textContent";
+const READY: &str = "document.documentElement.dataset.pgpStatus === 'ready'";
+const POLL: Duration = Duration::from_millis(5_500);
+
+fn publication(w: &Work, gene: &str, planned: &str) {
+    let d = w.root().join(RUN);
+    let path = d.join("summary.json");
+    let temp = d.join("summary.new");
+    write(
+        &temp,
+        &format!(
+            r#"{{"sample":"{RUN}","sections":{{"clinvar":{{"state":"ok","data":{{"hits":[{{"gene":"{gene}","chrom":"chr1","pos":100,"ref":"A","alt":"G","significance":"Pathogenic","stars":2}}]}}}}}}}}"#
+        ),
+    );
+    fs::rename(temp, path).unwrap();
+    if !planned.is_empty() {
+        write(&d.join("logs/run_status.tsv"), planned);
+    }
+}
+
+fn run_config(w: &Work) -> Config {
+    let mut cfg = config(w);
+    cfg.results = Some(og_live::results::FNS);
+    // Keep the runner's changing disk usage out of this synthetic report.
+    cfg.ops.disk_warn_percent = Some("invalid".into());
+    cfg
+}
+
+fn fixture(w: &Work, final_run: bool) -> Server {
+    make_root(w);
+    store(w, RUN, &[TASK, DONE]);
+    if final_run {
+        store(w, RUN, &[FINISHED]);
+    }
+    publication(w, OLD, "");
+    start(run_config(w))
+}
+
+fn path(server: &Server) -> String {
+    format!("http://127.0.0.1:{}/runs/{RUN}/", server.port())
+}
+
+fn browser(w: &Work, script: &str) -> Option<Browser> {
+    let chrome = chrome_or_skip("check the live document in dark mode")?;
+    let mut b = Browser::launch(&chrome, &w.dir.join("chrome")).unwrap();
+    b.call(
+        "Emulation.setEmulatedMedia",
+        loads(r#"{"features":[{"name":"prefers-color-scheme","value":"dark"}]}"#).unwrap(),
+    )
+    .unwrap();
+    b.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        loads(&format!(r#"{{"source":{}}}"#, js_str(script))).unwrap(),
+    )
+    .unwrap();
+    Some(b)
+}
+
+fn is_true(b: &mut Browser, expression: &str) -> bool {
+    b.eval(expression) == Ok(Value::Bool(true))
+}
+
+fn wait(b: &mut Browser, expression: &str) -> bool {
+    b.wait(expression, Duration::from_secs(9)).is_some()
+}
+
+fn ready_with(gene: &str) -> String {
+    format!("{READY} && {CARD}.includes('{gene}')")
+}
+
+const COUNT: &str = r#"
+sessionStorage.r8Navigations = Number(sessionStorage.r8Navigations || 0) + 1;
+const times = JSON.parse(sessionStorage.r8NavigationTimes || '[]');
+times.push(performance.timeOrigin);
+sessionStorage.r8NavigationTimes = JSON.stringify(times);
+const r8Native = window.fetch.bind(window);
+window.fetch = (url, opts) => {
+  if (/(state|snapshot)\.json$/.test(String(url))) sessionStorage.r8Requests = Number(sessionStorage.r8Requests || 0) + 1;
+  return r8Native(url, opts);
+};
+"#;
+
+#[test]
+fn fresh_snapshot_renders_the_person_before_reporting_ready() {
+    let w = Work::new("fresh-ready");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY), "the person page did not report ready");
+    assert!(
+        is_true(&mut b, &ready_with(OLD)),
+        "the document claimed ready without rendering the saved finding: {:?}",
+        b.page_errors()
+    );
+    assert!(b.page_errors().is_empty());
+}
+
+#[test]
+fn fresh_snapshot_never_reports_ready_after_a_failed_results_load() {
+    let w = Work::new("fresh-failed");
+    let Some(mut b) = browser(
+        &w,
+        r#"
+        const native = window.fetch.bind(window);
+        window.fetch = (url, opts) => /(results|snapshot)\.json$/.test(String(url))
+          ? Promise.resolve(new Response('', {status: 503})) : native(url, opts);
+        "#,
+    ) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(
+        wait(
+            &mut b,
+            "document.documentElement.hasAttribute('data-pgp-status')"
+        ),
+        "the failed request never settled"
+    );
+    assert!(
+        !is_true(&mut b, READY),
+        "a failed results request claimed ready"
+    );
+}
+
+#[test]
+fn fresh_snapshot_reloads_when_a_restarted_server_has_different_content() {
+    let w = Work::new("fresh-restart");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let first = fixture(&w, false);
+    let url = path(&first);
+    let port = first.port();
+    assert_eq!(get(port, &format!("/runs/{RUN}/results.json")).status, 200);
+    b.go(&url).unwrap();
+    assert!(wait(&mut b, READY));
+    drop(first);
+    publication(&w, NEW, "");
+    let mut cfg = run_config(&w);
+    cfg.port = port;
+    let restarted = start(cfg);
+    assert!(
+        get(restarted.port(), &format!("/runs/{RUN}/results.json"))
+            .text()
+            .contains(NEW)
+    );
+    assert!(
+        wait(
+            &mut b,
+            &format!(
+                "Number(sessionStorage.r8Navigations) === 2 && {}",
+                ready_with(NEW)
+            )
+        ),
+        "the open document did not reload to the restarted server's finding"
+    );
+}
+
+#[test]
+fn fresh_snapshot_reloads_if_the_initial_fetch_crosses_a_publication() {
+    let w = Work::new("fresh-mid-fetch");
+    let script = format!(
+        "{COUNT}\n{}",
+        r#"
+        const counted = window.fetch;
+        window.fetch = (url, opts) => {
+          if (sessionStorage.r8Navigations === '1' && /(results|snapshot)\.json$/.test(String(url))) {
+            return new Promise(resolve => { window.r8Release = () => resolve(counted(url, opts)); });
+          }
+          return counted(url, opts);
+        };
+        "#,
+    );
+    let Some(mut b) = browser(&w, &script) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(
+        wait(&mut b, "typeof window.r8Release === 'function'"),
+        "initial results request never started"
+    );
+    assert!(
+        !is_true(&mut b, READY),
+        "the page claimed ready with results in flight"
+    );
+    publication(&w, NEW, "step\t07\tplanned\n");
+    b.eval("window.r8Release(); true").unwrap();
+    assert!(
+        wait(
+            &mut b,
+            &format!(
+                "Number(sessionStorage.r8Navigations) === 2 && {} && document.querySelector('g.box[data-step=\"07\"]').dataset.state === 'waiting'",
+                ready_with(NEW)
+            )
+        ),
+        "state and results from different publications did not trigger a clean navigation"
+    );
+}
+
+#[test]
+fn fresh_snapshot_reuses_identical_rendered_content_after_a_rerun() {
+    let w = Work::new("fresh-identical");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let warm = fixture(&w, false);
+    let route = format!("/runs/{RUN}/results.json");
+    assert!(get(warm.port(), &route).text().contains(OLD));
+    b.go(&path(&warm)).unwrap();
+    assert!(wait(&mut b, READY));
+    let repeated = TASK
+        .replace("ab/000009", "ab/000010")
+        .replace("\"attempt\":1", "\"attempt\":2");
+    store(
+        &w,
+        RUN,
+        &[
+            r#"{"event":"started","runId":"synthetic-rerun"}"#,
+            &repeated,
+            DONE,
+        ],
+    );
+    publication(&w, OLD, "");
+    let cold = start(run_config(&w));
+    let warm_body = get(warm.port(), &route).text();
+    let cold_body = get(cold.port(), &route).text();
+    assert!(
+        warm_body.contains(OLD) && cold_body.contains(OLD),
+        "warm and cold servers disagreed about an identical publication"
+    );
+    thread::sleep(POLL);
+    assert!(is_true(
+        &mut b,
+        &format!(
+            "sessionStorage.r8Navigations === '1' && {}",
+            ready_with(OLD)
+        )
+    ));
+}
+
+#[test]
+fn fresh_snapshot_polls_only_while_visible() {
+    let w = Work::new("fresh-hidden");
+    let script = format!(
+        "{COUNT}\n{}",
+        r#"
+        window.r8Visibility = 'hidden';
+        Object.defineProperty(document, 'visibilityState', {get: () => window.r8Visibility});
+    "#
+    );
+    let Some(mut b) = browser(&w, &script) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY));
+    b.eval("window.r8Before = Number(sessionStorage.r8Requests || 0)")
+        .unwrap();
+    thread::sleep(POLL);
+    assert!(
+        is_true(
+            &mut b,
+            "Number(sessionStorage.r8Requests || 0) === window.r8Before"
+        ),
+        "a hidden document polled"
+    );
+    b.eval("window.r8Visibility = 'visible'; document.dispatchEvent(new Event('visibilitychange')); true").unwrap();
+    assert!(
+        wait(
+            &mut b,
+            "Number(sessionStorage.r8Requests || 0) > window.r8Before"
+        ),
+        "an active visible document did not resume polling"
+    );
+}
+
+#[test]
+fn fresh_snapshot_never_polls_a_finished_run() {
+    let w = Work::new("fresh-finished");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, true);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY));
+    b.eval("window.r8Before = Number(sessionStorage.r8Requests || 0)")
+        .unwrap();
+    thread::sleep(POLL);
+    assert!(
+        is_true(
+            &mut b,
+            "Number(sessionStorage.r8Requests || 0) === window.r8Before"
+        ),
+        "a finished document polled"
+    );
+    b.eval("document.dispatchEvent(new Event('visibilitychange')); true")
+        .unwrap();
+    thread::sleep(POLL);
+    assert!(
+        is_true(
+            &mut b,
+            "Number(sessionStorage.r8Requests || 0) === window.r8Before"
+        ),
+        "visibility restarted a finished poll"
+    );
+}
+
+#[test]
+fn fresh_snapshot_bounds_reload_rate_during_trace_progress() {
+    let w = Work::new("fresh-trace-rate");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, &ready_with(OLD)));
+    let publishing = Instant::now();
+    for seconds in 0..17 {
+        write(
+            &w.root().join("pipeline_info/trace_browser.txt"),
+            &format!(
+                "task_id\thash\tnative_id\tname\tstatus\texit\tsubmit\tduration\trealtime\n\
+                 21\tab/000021\t1\tPGX:PHARMCAT_PREPROCESS ({RUN})\tCOMPLETED\t0\t2026-01-02 10:07:{seconds:02}.000\t200ms\t200ms\n"
+            ),
+        );
+        thread::sleep(Duration::from_secs(1));
+    }
+    assert!(wait(&mut b, READY), "the last reload did not render");
+    let times = b
+        .eval("JSON.parse(sessionStorage.r8NavigationTimes)")
+        .unwrap();
+    let Value::Array(times) = times else {
+        panic!("missing navigation times");
+    };
+    let times: Vec<_> = times
+        .iter()
+        .map(|v| match v {
+            Value::Float(t) => *t,
+            Value::Int(t) => *t as f64,
+            _ => panic!("{v:?}"),
+        })
+        .collect();
+    let gaps: Vec<_> = times.windows(2).map(|p| p[1] - p[0]).collect();
+    println!(
+        "17 trace publications over {:.2} seconds, {} reloads, navigation gaps (ms) {gaps:.1?}",
+        publishing.elapsed().as_secs_f64(),
+        gaps.len(),
+    );
+    assert!(
+        gaps.len() >= 2,
+        "too few trace reloads to measure: {gaps:?}"
+    );
+    assert!(
+        gaps.iter().all(|gap| *gap >= 5_000.0),
+        "reloaded too often: {gaps:?}"
+    );
+}

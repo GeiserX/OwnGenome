@@ -10,7 +10,6 @@ use std::path::Path;
 /// One row, its cells keyed by the header. A row shorter than the header
 /// lacks the missing columns; cells past the header are dropped; a column
 /// named twice gives its last cell.
-#[derive(Hash)]
 pub struct Row<'a> {
     header: &'a [String],
     cells: Vec<&'a str>,

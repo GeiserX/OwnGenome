@@ -100,7 +100,12 @@ pub fn plugin_tags(assets: &Path) -> String {
 
 /// The page of run `name`: `family.html` for a family (when the assets have
 /// it), else `index.html`, filled in for the live site.
-pub fn run_page(assets: &Path, name: &str, family: bool) -> std::io::Result<String> {
+pub fn run_page(
+    assets: &Path,
+    name: &str,
+    family: bool,
+    snapshot: Option<&str>,
+) -> std::io::Result<String> {
     let fam = assets.join("family.html");
     let page = if family && fam.is_file() {
         fs::read_to_string(fam)?
@@ -111,6 +116,7 @@ pub fn run_page(assets: &Path, name: &str, family: bool) -> std::io::Result<Stri
         .replace("{{assets}}", "/assets")
         .replace("{{run}}", &esc(name))
         .replace("{{mode}}", "live")
+        .replace("{{snapshot}}", &esc(snapshot.unwrap_or("")))
         .replace("{{plugins}}", &plugin_tags(assets)))
 }
 

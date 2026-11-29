@@ -29,12 +29,11 @@ use og_summary::callability::{CUTOFF_ERROR, load_summary};
 use pycompat::json::{self, Dump, Value};
 use pycompat::value::{py_str, truthy};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Read;
-use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -544,67 +543,10 @@ fn content_hash(bytes: &[u8]) -> ContentHash {
     Sha256::digest(bytes).into()
 }
 
-/// Run state with the observations the results reader uses for freshness.
-/// This evidence stays on the server.
-pub struct LiveState<'a> {
-    state: State<'a>,
-    input: ContentHash,
-    run_id: RunIdentity,
-}
-
-impl<'a> Deref for LiveState<'a> {
-    type Target = State<'a>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.state
-    }
-}
-
 fn done_steps<'s, 'a>(
-    st: &'s LiveState<'a>,
+    st: &'s State<'a>,
 ) -> impl Iterator<Item = &'s og_runlog::state::StepOut<'a>> {
     st.steps.iter().filter(|s| s.state == StepState::Done)
-}
-
-#[derive(Clone)]
-struct RunIdentity {
-    event_offset: usize,
-    nextflow_id: Option<String>,
-    started: Option<f64>,
-}
-
-impl RunIdentity {
-    fn matches(&self, other: &Self) -> bool {
-        self.event_offset == other.event_offset
-            && self.started == other.started
-            && self
-                .nextflow_id
-                .as_ref()
-                .zip(other.nextflow_id.as_ref())
-                .is_none_or(|(a, b)| a == b)
-    }
-}
-
-/// The task's identity, with the hash and retry number when they are known.
-#[derive(Clone, Eq, Hash, PartialEq)]
-struct Attempt {
-    name: String,
-    id: String,
-    hash: Option<String>,
-    retry: u64,
-}
-
-impl Attempt {
-    fn matches(&self, other: &Self) -> bool {
-        self.name == other.name
-            && self.id == other.id
-            && self.retry == other.retry
-            && self
-                .hash
-                .as_ref()
-                .zip(other.hash.as_ref())
-                .is_none_or(|(a, b)| a == b)
-    }
 }
 
 struct SavedSummary {
@@ -636,14 +578,6 @@ impl SavedSummary {
         })
     }
 
-    fn predates(&self, state: &LiveState<'_>) -> bool {
-        done_steps(state).any(|step| {
-            step.ended_epoch
-                .zip(self.modified)
-                .is_none_or(|(end, saved)| end > saved)
-        })
-    }
-
     fn parse(&self) -> Result<Option<Value>, &'static str> {
         match load_summary(&String::from_utf8_lossy(&self.bytes)) {
             Ok(v) => Ok(matches!(get(&v, "sections"), Some(Value::Object(_))).then_some(v)),
@@ -653,26 +587,7 @@ impl SavedSummary {
     }
 }
 
-type SummaryRead = Result<Option<Arc<Value>>, &'static str>;
-type SummarySlot = Arc<Mutex<Option<SummaryEntry>>>;
-
-#[derive(PartialEq)]
-struct ResultsInput {
-    state: ContentHash,
-    saved: Option<ContentHash>,
-}
-
-struct SummaryEntry {
-    input: ResultsInput,
-    revision: u64,
-    run: RunIdentity,
-    attempts: HashSet<Attempt>,
-    stale_by_attempt: bool,
-    stale: bool,
-    headlines: Option<Value>,
-    summary: Option<SummaryRead>,
-}
-
+pub(crate) type SummaryRead = Result<Option<Arc<Value>>, &'static str>;
 type Stamped = (ContentHash, Value);
 
 /// The overview of a summary for the home page (`levels`, `attention`,
@@ -697,12 +612,33 @@ pub struct Live {
     pub streams: AtomicUsize,
     pub max_streams: AtomicUsize,
     pub stopping: AtomicBool,
-    summaries: Mutex<HashMap<String, SummarySlot>>,
-    results_revision: AtomicU64,
-    /// summary.json path -> (its content hash, its overview).
+    /// Cached overview of a saved summary, keyed by its bytes.
     attention_cache: Mutex<HashMap<PathBuf, Stamped>>,
-    /// run -> (the summary revision, the overview of that summary).
-    summary_overviews: Mutex<HashMap<String, (u64, Overview)>>,
+}
+
+fn headlines(st: &State<'_>, summary: Option<&Value>) -> Value {
+    let mut out = Obj::new();
+    if let Some(sm) = summary
+        && let Ok(parsed) = Summary::parse(&dumps(sm))
+    {
+        let sections = get(sm, "sections");
+        for step in done_steps(st) {
+            for k in &step.step.sections {
+                let sec = sections.and_then(|x| get(x, k));
+                if let Some((text, tone)) = headline(k, sec, &parsed) {
+                    out.insert(
+                        k.clone(),
+                        obj([
+                            ("text", Value::Str(text)),
+                            ("tone", s(tone)),
+                            ("step", s(&step.step.step)),
+                        ]),
+                    );
+                }
+            }
+        }
+    }
+    Value::Object(out)
 }
 
 impl Live {
@@ -729,10 +665,7 @@ impl Live {
             allowed,
             streams: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
-            summaries: Mutex::new(HashMap::new()),
-            results_revision: AtomicU64::new(0),
             attention_cache: Mutex::new(HashMap::new()),
-            summary_overviews: Mutex::new(HashMap::new()),
             cfg,
         }
     }
@@ -752,7 +685,7 @@ impl Live {
 
     /// The state of `run`'s newest run, without headlines or plugins (the
     /// home page's view), and its messages.
-    pub fn base_state(&self, run: &Run) -> (LiveState<'_>, Arc<Vec<Value>>) {
+    pub fn base_state(&self, run: &Run) -> (State<'_>, Arc<Vec<Value>>) {
         let d = run.folder(&self.root);
         let events = self.store.events(&run.name);
         let st = self.base_state_of(&run.name, &d, &events);
@@ -760,7 +693,7 @@ impl Live {
     }
 
     /// [`Live::base_state`] of the messages `events`.
-    pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> LiveState<'_> {
+    pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> State<'_> {
         self.base_state_of_at(name, d, events, None)
     }
 
@@ -770,7 +703,7 @@ impl Live {
         d: &Path,
         events: &[Value],
         replay: Option<f64>,
-    ) -> LiveState<'_> {
+    ) -> State<'_> {
         let cur = current_run(events);
         let status = files::read_run_status(&d.join("logs").join("run_status.tsv"))
             .ok()
@@ -812,32 +745,7 @@ impl Live {
         if run_finished(events) && matches!(st.run, RunState::Running | RunState::Stopped) {
             st.run = RunState::Finished;
         }
-        let mut semantic = st.to_json();
-        if let Value::Object(fields) = &mut semantic {
-            fields.shift_remove("generated_utc");
-            if let Some(Value::Object(run)) = fields.get_mut("run") {
-                run.shift_remove("last_heard_utc");
-            }
-        }
-        let mut input = Sha256::new();
-        input.update(dumps_compact(&semantic));
-        input.update(format!("{:?}", (&status, &pt, &inp.trace_tasks)));
-        for event in events {
-            input.update(dumps_compact(event));
-            input.update(b"\n");
-        }
-        LiveState {
-            state: st,
-            input: input.finalize().into(),
-            run_id: RunIdentity {
-                event_offset: events.len() - cur.len(),
-                nextflow_id: cur
-                    .iter()
-                    .find_map(|event| get_str(event, "runId"))
-                    .map(str::to_owned),
-                started,
-            },
-        }
+        st
     }
 
     /// [`Live::base_state`] as JSON, with `events`: the message count the
@@ -851,12 +759,18 @@ impl Live {
     }
 
     /// `state.json` of `run`: the base state, each section's report anchor,
-    /// the headlines, the results revision and what the plugins add.
+    /// the headlines and what the plugins add.
     pub fn state(&self, run: &Run) -> Value {
         let d = run.folder(&self.root);
         let (st, events) = self.base_state(run);
         let plugins = crate::plugins::state_hooks(self, run, &d, &st, &Value::Null, &events);
-        self.state_json(run, &d, &st, events.len(), plugins)
+        let summary = self.summary_with_error(&run.name, &d, &st);
+        self.state_json(
+            &st,
+            events.len(),
+            plugins,
+            summary.as_ref().ok().and_then(Option::as_deref),
+        )
     }
 
     /// The same page state at a replayed time, with the demo's invented host.
@@ -878,16 +792,21 @@ impl Live {
         let plugins = crate::plugins::state_hooks_with(self, &d, || {
             crate::ops::hook(Some(&d), &st, &events, &self.cfg.ops, &ctx).to_json()
         });
-        self.state_json(run, &d, &st, events.len(), plugins)
+        let summary = self.summary_with_error(&run.name, &d, &st);
+        self.state_json(
+            &st,
+            events.len(),
+            plugins,
+            summary.as_ref().ok().and_then(Option::as_deref),
+        )
     }
 
-    fn state_json(
+    pub(crate) fn state_json(
         &self,
-        run: &Run,
-        d: &Path,
-        st: &LiveState<'_>,
+        st: &State<'_>,
         events: usize,
         plugins: Value,
+        summary: Option<&Value>,
     ) -> Value {
         let mut v = self.base_json(st, events);
         let mut anchors = Obj::new();
@@ -896,119 +815,28 @@ impl Live {
                 anchors.insert(k.clone(), s(a));
             }
         }
-        let (revision, headlines) = self.headlines(&run.name, d, st);
+        let headlines = headlines(st, summary);
         if let Value::Object(o) = &mut v {
             o.insert("anchors".into(), Value::Object(anchors));
             o.insert("headlines".into(), headlines);
-            o.insert("results_revision".into(), Value::Int(i128::from(revision)));
             o.insert("plugins".into(), plugins);
         }
         v
     }
 
-    fn summary_slot(&self, sample: &str) -> SummarySlot {
-        lock(&self.summaries)
-            .entry(sample.to_owned())
-            .or_default()
-            .clone()
-    }
-
-    fn observe_results(
-        &self,
-        sample: &str,
-        d: &Path,
-        st: &LiveState<'_>,
-        saved: Option<&SavedSummary>,
-        collect: bool,
-    ) -> (u64, Option<SummaryRead>) {
-        let slot = self.summary_slot(sample);
-        let mut slot = lock(&slot);
-        let digest = saved.map(|s| s.digest);
-        let input = ResultsInput {
-            state: st.input,
-            saved: digest,
-        };
-        if slot.as_ref().is_none_or(|prev| prev.input != input) {
-            let done: HashSet<_> = done_steps(st)
-                .flat_map(|s| s.step.processes.iter().map(String::as_str))
-                .collect();
-            let completed: Vec<_> = st
-                .tasks
-                .iter()
-                .filter(|t| tasks::done_ok(&t.status) && done.contains(t.process.as_str()))
-                .collect();
-            let mut attempts: HashSet<_> = completed
-                .iter()
-                .map(|t| Attempt {
-                    name: t.name.clone(),
-                    id: t.id.clone(),
-                    hash: t.hash.clone(),
-                    retry: t.attempt.unwrap_or(1),
-                })
-                .collect();
-            let mut stale_by_attempt = slot.as_ref().map_or_else(
-                || completed.iter().any(|t| t.clock_rollback),
-                |prev| {
-                    prev.input.saved == digest
-                        && (prev.stale_by_attempt
-                            || !prev.run.matches(&st.run_id)
-                            || attempts.iter().any(|attempt| {
-                                !prev.attempts.iter().any(|old| attempt.matches(old))
-                            }))
-                },
-            );
-            if saved.is_none() {
-                stale_by_attempt = false;
-            }
-            if let Some(prev) = slot.as_ref().filter(|prev| prev.input.saved == digest) {
-                attempts.extend(prev.attempts.iter().cloned());
-            }
-            let revision = self.results_revision.fetch_add(1, Ordering::Relaxed) + 1;
-            *slot = Some(SummaryEntry {
-                input,
-                revision,
-                run: st.run_id.clone(),
-                attempts,
-                stale_by_attempt,
-                stale: stale_by_attempt || saved.is_some_and(|s| s.predates(st)),
-                headlines: None,
-                summary: None,
-            });
-        }
-
-        let entry = slot.as_mut().expect("results revision has been assigned");
-        if collect && entry.summary.is_none() {
-            let summary = if done_steps(st).next().is_none() || !d.is_dir() {
-                Ok(None)
-            } else {
-                saved
-                    .filter(|_| !entry.stale)
-                    .map_or(Ok(None), SavedSummary::parse)
-                    .map(|saved| saved.or_else(|| self.collect(sample, d)).map(Arc::new))
-            };
-            entry.summary = Some(summary);
-        }
-        (entry.revision, entry.summary.clone())
-    }
-
-    fn summary_snapshot(&self, sample: &str, d: &Path, st: &LiveState<'_>) -> (u64, SummaryRead) {
-        let saved = SavedSummary::read(d, &self.root);
-        let (revision, summary) = self.observe_results(sample, d, st, saved.as_ref(), true);
-        (revision, summary.expect("requested summary"))
-    }
-
-    /// The freshest results summary for this run.
-    pub fn summary(&self, sample: &str, d: &Path, st: &LiveState<'_>) -> Option<Arc<Value>> {
+    /// The saved publication, or a collection from completed steps when none exists.
+    pub fn summary(&self, sample: &str, d: &Path, st: &State<'_>) -> Option<Arc<Value>> {
         self.summary_with_error(sample, d, st).ok().flatten()
     }
 
-    pub(crate) fn summary_with_error(
-        &self,
-        sample: &str,
-        d: &Path,
-        st: &LiveState<'_>,
-    ) -> SummaryRead {
-        self.summary_snapshot(sample, d, st).1
+    pub(crate) fn summary_with_error(&self, sample: &str, d: &Path, st: &State<'_>) -> SummaryRead {
+        if done_steps(st).next().is_none() || !d.is_dir() {
+            return Ok(None);
+        }
+        SavedSummary::read(d, &self.root)
+            .as_ref()
+            .map_or(Ok(None), SavedSummary::parse)
+            .map(|saved| saved.or_else(|| self.collect(sample, d)).map(Arc::new))
     }
 
     /// `og summary collect` of the folder, in this process; `None` (and a
@@ -1031,43 +859,6 @@ impl Live {
                 None
             }
         }
-    }
-
-    /// The revision and the headlines from the same results snapshot.
-    fn headlines(&self, sample: &str, d: &Path, st: &LiveState<'_>) -> (u64, Value) {
-        let (revision, summary) = self.summary_snapshot(sample, d, st);
-        let slot = self.summary_slot(sample);
-        if let Some(entry) = lock(&slot).as_ref().filter(|e| e.revision == revision)
-            && let Some(h) = &entry.headlines
-        {
-            return (revision, h.clone());
-        }
-        let mut out = Obj::new();
-        if let Ok(Some(sm)) = &summary
-            && let Ok(parsed) = Summary::parse(&dumps(sm))
-        {
-            let sections = get(sm, "sections");
-            for step in done_steps(st) {
-                for k in &step.step.sections {
-                    let sec = sections.and_then(|x| get(x, k));
-                    if let Some((text, tone)) = headline(k, sec, &parsed) {
-                        out.insert(
-                            k.clone(),
-                            obj([
-                                ("text", Value::Str(text)),
-                                ("tone", s(tone)),
-                                ("step", s(&step.step.step)),
-                            ]),
-                        );
-                    }
-                }
-            }
-        }
-        let out = Value::Object(out);
-        if let Some(entry) = lock(&slot).as_mut().filter(|e| e.revision == revision) {
-            entry.headlines = Some(out.clone());
-        }
-        (revision, out)
     }
 
     /// The saved summary's overview and its time. The content hash keys the cache.
@@ -1117,23 +908,11 @@ impl Live {
         runs::child_of(&fams, name)
     }
 
-    /// The overview of the same summary as results.json.
-    pub fn summary_overview(&self, name: &str, d: &Path, st: &LiveState<'_>) -> Overview {
-        let (revision, summary) = self.summary_snapshot(name, d, st);
-        let summary = summary.ok().flatten()?;
-        self.overview_for_revision(name, revision, &summary)
-    }
-
-    fn overview_for_revision(&self, name: &str, revision: u64, summary: &Value) -> Overview {
+    /// The overview of the same publication used for results.json.
+    fn summary_overview(&self, name: &str, d: &Path, st: &State<'_>) -> Overview {
         let fns = self.cfg.results.as_ref()?;
-        if let Some((known, out)) = lock(&self.summary_overviews).get(name)
-            && *known == revision
-        {
-            return out.clone();
-        }
-        let out = (fns.overview)(summary).ok();
-        lock(&self.summary_overviews).insert(name.to_owned(), (revision, out.clone()));
-        out
+        let summary = self.summary(name, d, st)?;
+        (fns.overview)(&summary).ok()
     }
 
     /// Whether `name`'s own page keeps its report closed: a child whose
@@ -1143,7 +922,7 @@ impl Live {
         &self,
         name: &str,
         d: &Path,
-        st: &LiveState<'_>,
+        st: &State<'_>,
         runs: Option<&BTreeMap<String, Run>>,
     ) -> bool {
         if !self.child(name, runs) {
@@ -1161,8 +940,6 @@ impl Live {
     /// no path.
     pub fn runs_index(&self) -> Value {
         let runs = self.runs();
-        lock(&self.summaries).retain(|k, _| runs.contains_key(k));
-        lock(&self.summary_overviews).retain(|k, _| runs.contains_key(k));
         let keep: BTreeSet<PathBuf> = runs
             .values()
             .map(|r| r.folder(&self.root).join("summary.json"))
@@ -1207,15 +984,6 @@ impl Live {
             item.insert("failed".into(), Value::Int(count("failed")));
             let saved = SavedSummary::read(&d, &self.root);
             let (mut o, mtime) = self.saved_overview(&d, saved.as_ref());
-            if st.run == RunState::Running && self.cfg.results.is_some() {
-                let (revision, summary) =
-                    self.observe_results(name, &d, &st, saved.as_ref(), false);
-                if let Some(Ok(Some(sm))) = summary
-                    && let Some(live) = self.overview_for_revision(name, revision, &sm)
-                {
-                    o = Some(live);
-                }
-            }
             // A child's results to act on decide whether its own page is
             // closed: when the summary its results.json reads, or the
             // overview above, has one, that summary's overview replaces it,
