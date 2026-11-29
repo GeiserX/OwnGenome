@@ -13,11 +13,9 @@
 //! long that takes, saying so on stderr after 10 seconds more: a process
 //! cannot write once SIGKILL has ended it. A process that leaves its group
 //! (setsid) is not followed. A child in a group of its own is not in the
-//! terminal's foreground group, so none reads the terminal: each one og
-//! starts has its stdin set (null or a pipe). A thread whose child ended
-//! while og is
-//! stopping waits there for og to exit, so it cannot print a failure or
-//! exit with another status first.
+//! terminal's foreground group. This module supplies null stdin or an
+//! explicit pipe so it cannot read the terminal. When og is stopping, the
+//! thread that waited for a child parks until og exits with the signal status.
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -102,9 +100,19 @@ impl Drop for Ticket {
     }
 }
 
-/// `cmd.spawn()`, the child listed until its [`Ticket`] is done. Once a
-/// signal is ending og, no child starts: the caller waits here for og to exit.
+/// Start a child with stdin closed off from og's terminal. The child stays
+/// listed until its [`Ticket`] is done.
 pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
+    start(cmd.stdin(Stdio::null()))
+}
+
+/// Start a child with a pipe for its stdin. The caller writes to and closes
+/// the pipe before waiting for the child.
+pub fn spawn_piped(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
+    start(cmd.stdin(Stdio::piped()))
+}
+
+fn start(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
     let mut r = running();
     if r.stopping {
         drop(r);
@@ -124,8 +132,8 @@ pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
     Ok((child, Ticket(pid)))
 }
 
-/// `cmd.status()`: stdin, stdout and stderr as the caller set them, else
-/// og's own.
+/// Wait for a child with null stdin. Stdout and stderr retain the caller's
+/// settings and otherwise inherit og's.
 pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
     let (mut child, ticket) = spawn(cmd)?;
     let status = child.wait();
@@ -133,7 +141,8 @@ pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
     status
 }
 
-/// `cmd.output()` for a caller that sets stdin and stderr: stdout is captured.
+/// Wait for a child with null stdin and capture stdout. Stderr retains
+/// the caller's setting and otherwise inherits og's.
 pub fn output(cmd: &mut Command) -> io::Result<Output> {
     cmd.stdout(Stdio::piped());
     let (child, ticket) = spawn(cmd)?;
