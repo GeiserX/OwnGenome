@@ -218,12 +218,14 @@ exec 3>&1
 # wall seconds and peak memory (the container's cgroup memory.peak) go to
 # stats/<stat>, its UTC start and end to the log (descriptor 3) and to
 # runs.tsv.
+# Every step runs offline (--network none): none needs the network, and a
+# missing docker0 bridge on the host cannot stop it.
 run() {
   local stat=$1 image=$2 t0 t1 u0 u1 rc=0
   shift 2
   t0=$(date +%s.%N); u0=$(date -u +%FT%TZ)
   # shellcheck disable=SC2016  # "$@" and $P belong to the inner sh
-  docker run --rm --cpus "$THREADS" --cpu-shares 2 --memory 16g -e TMPDIR=/work/tmp -e "P=/work/stats/${stat}.peak" \
+  docker run --rm --network none --cpus "$THREADS" --cpu-shares 2 --memory 16g -e TMPDIR=/work/tmp -e "P=/work/stats/${stat}.peak" \
     -v "${PANEL}:/panel:ro" -v "${WORK}:/work" -v "${OG}:/og:ro" -w /work "$image" \
     sh -c '"$@"; rc=$?; cat /sys/fs/cgroup/memory.peak > "$P" 2>/dev/null || echo 0 > "$P"; exit $rc' sh "$@" \
     2> >(grep -v "swap limit capabilities" >&2) || rc=$?
