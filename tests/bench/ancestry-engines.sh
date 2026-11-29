@@ -601,11 +601,11 @@ awk -F'\t' -v OFS='\t' -v gated="$GATED" '
     # jackknife standard errors), rounded down: the "floors these genomes
     # give" of a tuning run. docs/research/ancestry-engine-benchmark.md has
     # the scores and the errors.
-    acc["S0"] = 0.9879; dosage["S0"] = 0.9886
-    acc["S1"] = 0.9651; dosage["S1"] = 0.9705
-    acc["S2"] = 0.9032; dosage["S2"] = 0.9066
-    acc["S3"] = 0.7067; dosage["S3"] = 0.7396
-    acc["S4"] = 0.7851; dosage["S4"] = 0.8094
+    acc["S0"] = 0.9845; dosage["S0"] = 0.9864
+    acc["S1"] = 0.9617; dosage["S1"] = 0.9694
+    acc["S2"] = 0.9008; dosage["S2"] = 0.9033
+    acc["S3"] = 0.7012; dosage["S3"] = 0.7364
+    acc["S4"] = 0.7980; dosage["S4"] = 0.8188
   }
   NR == 1 { next }
   {

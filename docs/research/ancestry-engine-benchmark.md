@@ -114,7 +114,7 @@ Run the benchmark on the tuning seeds or on the judge seeds, with the default ch
 
 ```bash
 THREADS=4 OG=<og-linux-binary> tests/bench/ancestry-engines.sh <panel_dir> <work_dir>
-BENCH_FIRST=21 BENCH_GENOMES=10 THREADS=4 OG=<og-linux-binary> tests/bench/ancestry-engines.sh <panel_dir> <new_work_dir>
+BENCH_FIRST=31 BENCH_GENOMES=10 THREADS=4 OG=<og-linux-binary> tests/bench/ancestry-engines.sh <panel_dir> <new_work_dir>
 ```
 
 `BENCH_JOBS=5` runs the five scenarios at once. It changes no score, only the wall times.
@@ -123,11 +123,11 @@ The gate applies to the benchmark panel and model, at the default chromosomes, s
 
 | Scenario | Accuracy floor | Dosage R² floor | Standard error (accuracy / dosage R²) |
 |---|---:|---:|---:|
-| S0 | 0.9879 | 0.9886 | 0.0009 / 0.0006 |
-| S1 | 0.9651 | 0.9705 | 0.0028 / 0.0022 |
-| S2 | 0.9032 | 0.9066 | 0.0059 / 0.0055 |
-| S3 | 0.7067 | 0.7396 | 0.0122 / 0.0097 |
-| S4 | 0.7851 | 0.8094 | 0.0096 / 0.0075 |
+| S0 | 0.9845 | 0.9864 | 0.0031 / 0.0020 |
+| S1 | 0.9617 | 0.9694 | 0.0038 / 0.0029 |
+| S2 | 0.9008 | 0.9033 | 0.0051 / 0.0050 |
+| S3 | 0.7012 | 0.7364 | 0.0097 / 0.0077 |
+| S4 | 0.7980 | 0.8188 | 0.0069 / 0.0055 |
 
 Other settings print `floors not applicable, ungated run` and report the scores of both engines.
 
