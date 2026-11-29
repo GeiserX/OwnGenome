@@ -3139,9 +3139,11 @@ const HELP: &str = "usage: og setup check [SAMPLE]
   still does through og: the system, GENOME_DIR, the reference data the
   component table names, the images of versions.env and their pinned tags,
   og's own binaries, and with SAMPLE the sample's reads, BAM or VCF (in the
-  samtools and bcftools images). Exit status: 0 with no [FAIL], 1 with one
-  or more, 2 for a sample name or a reference outside GENOME_DIR the scripts
-  refuse. Reads GENOME_DIR, REF_FASTA, INPUT, TOOLS, ALLOW_ALT_REFERENCE,
+  samtools and bcftools images). A failed engine version probe returns its
+  exit status. Otherwise the check returns 0 when ready, 1 for check or
+  configuration failures, and 2 for an invalid sample name, an out-of-tree
+  reference, or an unreadable FASTA index. Reads GENOME_DIR, REF_FASTA,
+  INPUT, TOOLS, ALLOW_ALT_REFERENCE,
   READ_COUNT_CHECK, NXF_WORK, OG_ARCHES, THREADS and CONTAINER_ENGINE.
 ";
 
