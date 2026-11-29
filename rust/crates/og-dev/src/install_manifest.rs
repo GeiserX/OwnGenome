@@ -826,7 +826,7 @@ fn jellyfish_digest(mut r: impl Read) -> std::io::Result<Option<String>> {
     let mut h = Sha256::new();
     if n > HEADER_MAX {
         h.update(b"raw\n");
-        h.update(&len);
+        h.update(len);
         let mut hdr = JfRawHeader {
             inner: &mut r,
             h: &mut h,
@@ -985,7 +985,7 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
         // causing downstream tabix/bcftools to hang (depth 11) or return no
         // records (depths 12..=20).
         let max_shift = i64::from(i64::BITS - 2);
-        if shift < 0 || depth < 0 || depth > 10 || shift + 3 * depth > max_shift {
+        if shift < 0 || !(0..=10).contains(&depth) || shift + 3 * depth > max_shift {
             return Ok(None);
         }
         // hts_idx_init computes n_bins with a signed 32-bit shift:
