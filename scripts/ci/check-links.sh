@@ -62,7 +62,7 @@ raw_urls() {
           }
           for (c = 6; c <= 8; c += 2) {
             u = $c
-            if (u !~ /^https?:\/\//) continue
+            if (u !~ /^(https?:\/\/|\$)/) continue
             if (np == 0 || index(u, "{part}") == 0) { print F ":" FNR "\t" u; continue }
             for (j = 1; j <= np; j++) { v = u; gsub(/\{part\}/, p[j], v); print F ":" FNR "\t" v }
           }
@@ -76,6 +76,11 @@ raw_urls() {
       done
     fi
   } | while IFS=$'\t' read -r loc line; do
+    # A table field that starts with a pin can become a URL after expansion.
+    if [[ "$loc" == assets/data-sources.tsv:* && "$line" == '$'* ]]; then
+      printf '%s\t%s\n' "$line" "$loc"
+      continue
+    fi
     grep -oE "https?://[^[:space:]\"'\`<>()]+" <<<"$line" | while read -r u; do
       printf '%s\t%s\n' "$u" "$loc"
     done
@@ -92,6 +97,7 @@ expand_vars() {
 # Prints "URL<TAB>locations" (locations joined by ", "), one line per URL.
 collect() {
   raw_urls "$1" | expand_vars "$1" | awk -F'\t' '
+    $1 !~ /^https?:\/\// { next }
     { if (!($1 in loc)) { order[++n] = $1; loc[$1] = $2 } else if (index(loc[$1], $2) == 0) { loc[$1] = loc[$1] ", " $2 } }
     END { for (i = 1; i <= n; i++) print order[i] "\t" loc[order[i]] }'
 }
@@ -251,7 +257,11 @@ self_test() {
   local good=https://github.com/GeiserX/OwnGenome
   local bad=https://github.com/GeiserX/OwnGenome/blob/main/no-such-file-link-check-control
   mkdir -p "${d}/scripts/ci" "${d}/docs"
-  echo 'TESTREPO="OwnGenome"' > "${d}/versions.env"
+  printf '%s\n' 'TESTREPO="OwnGenome"' \
+    "TABLE_URL=\"${bad}/pinned-download\"" \
+    "TABLE_CHECKSUMS_URL=\"${bad}/pinned-checksums\"" \
+    'TABLE_SHA256="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"' \
+    > "${d}/versions.env"
   cat > "${d}/scripts/a.sh" <<EOF
 #!/usr/bin/env bash
 # ${bad}/in-a-comment
@@ -261,9 +271,15 @@ URL=\${URL:-https://github.com/GeiserX/OwnGenome/blob/main/README.md}
 echo "https://ftp.example.invalid/x/\${UNKNOWN_VAR}.tgz"
 EOF
   echo "wget ${bad}/in-scripts-ci" > "${d}/scripts/ci/tool.sh"
-  # The sources table: a family whose one part is a dead URL.
+  # A dead URL with a part number and two dead URLs held in versions.env pins.
   mkdir -p "${d}/assets"
-  printf '# a table\nid\tinstallers\tsteps\tpath\tparts\turl\tcheck\tvalue\tbytes\tlicence\tinstalled\nx\tsetup\t1\tdownloads/x{part}\t7..7\t%s/in-the-table-{part}\t\t\t\t\tx{part}.done\n' "$bad" > "${d}/assets/data-sources.tsv"
+  {
+    printf '# a table\nid\tinstallers\tsteps\tpath\tparts\turl\tcheck\tvalue\tbytes\tlicence\tinstalled\n'
+    # shellcheck disable=SC2016  # the table holds variable names until collection
+    printf 'x\tsetup\t1\tdownloads/x{part}\t7..7\t%s/in-the-table-{part}\tsha256\t%s\t\t\tx{part}.done\n' "$bad" '${TABLE_SHA256}'
+    # shellcheck disable=SC2016  # check both variable spellings and both URL columns
+    printf 'y\tsetup\t1\tdownloads/y\t\t%s\tsha256\t%s\t\t\ty.done\n' '${TABLE_URL}' '$TABLE_CHECKSUMS_URL'
+  } > "${d}/assets/data-sources.tsv"
   cat > "${d}/docs/a.md" <<EOF
 Prose link, not checked: ${bad}/in-prose
 
@@ -278,9 +294,11 @@ EOF
   [ "$rc" -ne 0 ] || { echo "SELF-TEST FAIL: a tree with a dead URL passed"; fail=1; }
   grep -qF "| 404 | ${bad} | scripts/a.sh:4 |" <<<"$out" || { echo "SELF-TEST FAIL: the 404 URL was not reported"; fail=1; }
   grep -qF "| 404 | ${bad}/in-the-table-7 | assets/data-sources.tsv:3 |" <<<"$out" || { echo "SELF-TEST FAIL: the dead URL of the sources table was not reported"; fail=1; }
+  grep -qF "| 404 | ${bad}/pinned-download | assets/data-sources.tsv:4 |" <<<"$out" || { echo "SELF-TEST FAIL: the pinned download URL was not reported"; fail=1; }
+  grep -qF "| 404 | ${bad}/pinned-checksums | assets/data-sources.tsv:4 |" <<<"$out" || { echo "SELF-TEST FAIL: the pinned checksum-list URL was not reported"; fail=1; }
   grep -qF "| no answer | https://192.0.2.1/unreachable.tgz |" <<<"$out" || { echo "SELF-TEST FAIL: a URL with no answer was not a failure"; fail=1; }
-  grep -qF 'Checked 6 download URLs' <<<"$out" || { echo "SELF-TEST FAIL: expected 6 URLs (expanded \${TESTREPO}, default value, 404, no answer, docs, the table)"; fail=1; }
-  grep -qF '3 of 6 did not answer 200' <<<"$out" || { echo "SELF-TEST FAIL: a URL that answers was reported as failed"; fail=1; }
+  grep -qF 'Checked 8 download URLs' <<<"$out" || { echo "SELF-TEST FAIL: expected 8 URLs from scripts, docs and the sources table"; fail=1; }
+  grep -qF '5 of 8 did not answer 200' <<<"$out" || { echo "SELF-TEST FAIL: expected 5 of the 8 URLs to fail"; fail=1; }
   if grep -qF 'TESTREPO' <<<"$out"; then
     echo "SELF-TEST FAIL: \${TESTREPO} was not filled in from versions.env"; fail=1
   fi

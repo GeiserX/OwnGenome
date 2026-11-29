@@ -35,17 +35,19 @@ fi
 two="${REPO}/tests/fixtures/families/two_families.tsv"
 
 # 1. --which, and its control
-got=$("$OG" family plan --families "$two" --sample partner_y --which 2> "${T}/err")
-if [ "$got" = "family_b" ]; then
+rc=0
+got=$("$OG" family plan --families "$two" --sample partner_y --which 2> "${T}/err") || rc=$?
+if [ "$rc" -eq 0 ] && [ "$got" = "family_b" ]; then
   ok "plan --which: partner_y is in family_b"
 else
-  bad "plan --which: partner_y gave '${got}': $(cat "${T}/err")"
+  bad "plan --which: partner_y gave '${got}' (exit ${rc}): $(cat "${T}/err")"
 fi
-got=$("$OG" family plan --families "$two" --sample child_a --which 2> /dev/null)
-if [ -n "$got" ] && [ "$got" != "family_b" ]; then
+rc=0
+got=$("$OG" family plan --families "$two" --sample child_a --which 2> "${T}/err") || rc=$?
+if [ "$rc" -eq 0 ] && [ "$got" = "family_a" ]; then
   ok "control: child_a gives another family (${got}), so the check above can fail"
 else
-  bad "control: child_a gave '${got}'; the check above cannot fail"
+  bad "control: child_a gave '${got}' (exit ${rc}): $(cat "${T}/err")"
 fi
 rc=0
 got=$("$OG" family plan --families "$two" --sample nobody --which 2> /dev/null) || rc=$?
