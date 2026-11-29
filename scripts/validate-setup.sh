@@ -35,6 +35,30 @@ esac
 SAMPLE="${1:-}"
 if [ -n "$SAMPLE" ]; then validate_sample "$SAMPLE"; fi
 
+# Nextflow's work directory: NXF_WORK, which run-all.sh sets to the one its run uses (-w, -work-dir or NXF_WORK),
+# else <sample>/nextflow/work. A relative one is under <sample>/nextflow, where run-all.sh starts Nextflow.
+WORK_DIR=""
+if [ -n "${NXF_WORK:-}" ]; then
+  WORK_DIR=$NXF_WORK
+  case "$WORK_DIR" in /*) ;; *) if [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ]; then WORK_DIR="${GENOME_DIR}/${SAMPLE}/nextflow/${WORK_DIR}"; fi ;; esac
+elif [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ]; then
+  WORK_DIR="${GENOME_DIR}/${SAMPLE}/nextflow/work"
+fi
+if [ -n "$WORK_DIR" ] && command -v iconv >/dev/null 2>&1; then
+  if ! printf '%s' "$WORK_DIR" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+    echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
+    exit 1
+  fi
+  if [ -d "$WORK_DIR" ]; then
+    work_phys=$(cd -- "$WORK_DIR" 2>/dev/null && pwd -P && printf x) || work_phys=""
+    work_phys=${work_phys%x}
+    if [ -n "$work_phys" ] && ! printf '%s' "$work_phys" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+      echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
+      exit 1
+    fi
+  fi
+fi
+
 ###############################################################################
 # Color helpers (gracefully degrade if terminal does not support colors)
 ###############################################################################
@@ -519,15 +543,6 @@ fi
 # Check free space in GENOME_DIR if set, otherwise CWD
 CHECK_DIR="${GENOME_DIR:-$(pwd)}"
 FREE_GB=""
-# Nextflow's work directory: NXF_WORK, which run-all.sh sets to the one its run uses (-w, -work-dir or NXF_WORK),
-# else <sample>/nextflow/work. A relative one is under <sample>/nextflow, where run-all.sh starts Nextflow.
-WORK_DIR=""
-if [ -n "${NXF_WORK:-}" ]; then
-  WORK_DIR=$NXF_WORK
-  case "$WORK_DIR" in /*) ;; *) if [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ]; then WORK_DIR="${GENOME_DIR}/${SAMPLE}/nextflow/${WORK_DIR}"; fi ;; esac
-elif [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ]; then
-  WORK_DIR="${GENOME_DIR}/${SAMPLE}/nextflow/work"
-fi
 # A run that stopped keeps its Nextflow work directory, and -resume needs it:
 # the space it holds is not lost, so under 200 GB a resume is a warning. It is a
 # resume only when the work directory holds tasks, this sample's launch directory

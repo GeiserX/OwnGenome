@@ -34,6 +34,7 @@ use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::io::{self, IsTerminal, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -304,6 +305,7 @@ pub struct Check {
     pub ref_fasta: String,
     pub ref_dict: String,
     pub ref_fasta_c: String,
+    cwd: String,
     /// The (component, template) pairs a check asked the table for.
     pub seen: RefCell<BTreeSet<(String, String)>>,
 }
@@ -428,16 +430,12 @@ fn basename(p: &str) -> &str {
     t.rsplit('/').next().unwrap_or(t)
 }
 
-/// `cd -- DIR && pwd -P`: the physical path, "" when DIR cannot be entered.
-fn physical(d: &str) -> String {
+/// `cd -- DIR && pwd -P`: the physical directory path, `None` when DIR cannot be entered.
+fn physical(d: &str) -> Option<PathBuf> {
     if d.is_empty() {
-        return String::new();
+        return None;
     }
-    std::fs::canonicalize(d)
-        .ok()
-        .filter(|p| p.is_dir())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    std::fs::canonicalize(d).ok().filter(|p| p.is_dir())
 }
 
 /// fastp_total_reads JSON of common.sh: summary.after_filtering.total_reads,
@@ -620,7 +618,43 @@ impl Check {
                 ),
             ));
         }
+        let cwd = std::env::current_dir()
+            .map_err(|error| {
+                (
+                    1,
+                    format!("ERROR: setup check configuration: cannot read the working directory path: {error}\n"),
+                )
+            })?
+            .into_os_string()
+            .into_string()
+            .map_err(|cwd| {
+                (
+                    1,
+                    format!("ERROR: setup check configuration: working directory path {cwd:?} is not valid UTF-8\n"),
+                )
+            })?;
         let genome_dir = vars.get("GENOME_DIR").unwrap_or("").to_owned();
+        let genome_clean = genome_dir.strip_suffix('/').unwrap_or(&genome_dir);
+        let work_check = match vars.nonempty("NXF_WORK") {
+            Some(w) if w.starts_with('/') => w.to_owned(),
+            Some(w) if !sample.is_empty() && !genome_clean.is_empty() => {
+                format!("{genome_clean}/{sample}/nextflow/{w}")
+            }
+            Some(w) => w.to_owned(),
+            None if !sample.is_empty() && !genome_clean.is_empty() => {
+                format!("{genome_clean}/{sample}/nextflow/work")
+            }
+            None => String::new(),
+        };
+        if !work_check.is_empty()
+            && let Ok(resolved) = std::fs::canonicalize(&work_check)
+            && resolved.to_str().is_none()
+        {
+            return Err((
+                1,
+                "ERROR: setup check configuration: work directory is not valid UTF-8\n".to_owned(),
+            ));
+        }
         let mut msg = Vec::new();
         let run = crate::install::Run::new(root, vars, "", &genome_dir, true, &mut msg)
             .map_err(|c| (c, String::from_utf8_lossy(&msg).into_owned()))?;
@@ -655,6 +689,7 @@ impl Check {
             ref_fasta,
             ref_dict,
             ref_fasta_c,
+            cwd,
             seen: RefCell::new(BTreeSet::new()),
         })
     }
@@ -707,7 +742,7 @@ impl Check {
         )?;
         paths
             .get(i)
-            .map(|p| p.to_string_lossy().into_owned())
+            .and_then(|p| p.to_str().map(str::to_owned))
             .ok_or_else(|| format!("{key}: could not expand installed path {template}"))
     }
 
@@ -1501,7 +1536,7 @@ impl Check {
         let cache = format!("{g}/{sm}/nextflow/.nextflow/cache");
         let session = std::fs::read_dir(&cache).ok().is_some_and(|d| {
             d.flatten().any(|e| {
-                !e.file_name().to_string_lossy().starts_with('.')
+                e.file_name().as_bytes().first() != Some(&b'.')
                     && std::fs::symlink_metadata(e.path().join("db")).is_ok()
             })
         });
@@ -1509,7 +1544,9 @@ impl Check {
             return String::new();
         }
         let last = nf_last_work_dir(&format!("{g}/{sm}/nextflow/.nextflow.log"));
-        if !last.is_empty() && physical(&last) == physical(work) {
+        if !last.is_empty()
+            && matches!((physical(&last), physical(work)), (Some(a), Some(b)) if a == b)
+        {
             work.to_owned()
         } else {
             String::new()
@@ -1520,9 +1557,7 @@ impl Check {
     /// the work directory's when it is on another one.
     fn disk(&self, r: &mut Report) -> Option<i64> {
         let check_dir = if self.genome.is_empty() {
-            std::env::current_dir()
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_default()
+            self.cwd.clone()
         } else {
             self.genome.clone()
         };
@@ -2677,7 +2712,7 @@ impl Check {
         let (mut has_ora, mut has_fastq, mut has_bam, mut has_vcf) = (false, false, false, false);
 
         let ora = if is_dir(&fq) {
-            count_in(&fq, |n| n.ends_with(".ora"))
+            count_in(&fq, |n| n.ends_with(b".ora"))
         } else {
             0
         };
@@ -2702,7 +2737,7 @@ impl Check {
         } else {
             let n = if is_dir(&fq) {
                 count_in(&fq, |n| {
-                    [".fastq.gz", ".fq.gz", ".fastq", ".fq"]
+                    [b".fastq.gz".as_slice(), b".fq.gz", b".fastq", b".fq"]
                         .iter()
                         .any(|e| n.ends_with(e))
                 })
@@ -3062,10 +3097,10 @@ fn contig_lengths(l: &str) -> String {
 
 /// `find DIR -maxdepth 1 -name PATTERN | wc -l`: entries of DIR (any kind)
 /// whose name matches.
-fn count_in(dir: &str, m: impl Fn(&str) -> bool) -> usize {
+fn count_in(dir: &str, m: impl Fn(&[u8]) -> bool) -> usize {
     std::fs::read_dir(dir).map_or(0, |d| {
         d.flatten()
-            .filter(|e| m(&e.file_name().to_string_lossy()))
+            .filter(|e| m(e.file_name().as_bytes()))
             .count()
     })
 }
