@@ -113,6 +113,8 @@ fi
 . "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
+# shellcheck source=scripts/lib/nextflow-publish.sh
+. "${SCRIPT_DIR}/lib/nextflow-publish.sh"
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
@@ -554,6 +556,8 @@ for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || prin
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 rc=0; run_nextflow "${S}/nextflow" "$STALL_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker -resume --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" "$@" || rc=$?
+# Reports must wait until the stopped run has released and verified its outputs.
+if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 # A step's result is what Nextflow says of its tool's processes in this run. 'failed': a task failed (a report-only
 # tool's failure is ignored by the pipeline, which goes on; any other stops it). 'ok': the pipeline ended well, or it
 # stopped and process_status.tsv shows every process of the tool with a task that completed or came from the cache
