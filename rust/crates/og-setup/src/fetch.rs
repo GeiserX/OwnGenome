@@ -1310,21 +1310,38 @@ impl Ctx {
         let p = root.join("versions.env");
         let t = fs::read_to_string(&p)
             .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
+        // A checkout without these scripts has no settings.
+        let settings = SETTING_FILES
+            .iter()
+            .filter_map(|f| fs::read_to_string(root.join(f)).ok())
+            .collect::<Vec<_>>();
+        Ok(Self::from_inputs(
+            root,
+            env,
+            &t,
+            settings.iter().map(String::as_str),
+        ))
+    }
+
+    /// Builds the setup expansion context from inputs the caller has read.
+    pub fn from_inputs<'a>(
+        root: &Path,
+        env: Env,
+        pins: &str,
+        settings: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
         let mut shell = IndexMap::new();
-        for f in SETTING_FILES {
-            // A checkout without them (a test's) has no settings.
-            if let Ok(t) = fs::read_to_string(root.join(f)) {
-                for (k, v) in shell_settings(&t) {
-                    shell.entry(k).or_insert(v);
-                }
+        for text in settings {
+            for (key, value) in shell_settings(text) {
+                shell.entry(key).or_insert(value);
             }
         }
-        Ok(Ctx {
+        Self {
             root: root.to_path_buf(),
-            pins: versions_pins(&t),
+            pins: versions_pins(pins),
             shell,
             env,
-        })
+        }
     }
 
     pub fn from_env(root: &Path) -> Result<Ctx, String> {

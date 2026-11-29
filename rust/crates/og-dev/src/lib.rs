@@ -24,6 +24,8 @@
 //! - `og dev versions check-run`, `og dev versions expand` ([`versions`]): a
 //!   run used the images `conf/containers.config` names; download URLs with
 //!   their `versions.env` variables filled.
+//! - `og dev links` ([`links`]): download URLs from scripts, fenced examples
+//!   and the setup source table.
 //! - `og dev pgs` ([`pgs`]): the PGS Catalog's answers against
 //!   `assets/pgs_scores.tsv`.
 //! - `og dev fixture` ([`fixture`]): writers of test fixtures (the
@@ -68,6 +70,7 @@ pub mod helpers;
 pub mod images;
 pub mod install_manifest;
 pub mod licences;
+pub mod links;
 mod lookaround;
 pub mod nf_trace;
 pub mod params_doc;
@@ -92,7 +95,7 @@ mod zip;
 
 use std::io::Write;
 
-const USAGE: &str = "usage: og dev parity-compare KIND ORACLE NEW\n       og dev parity-compare --self-test\n       og dev contract --static [--repo DIR] [--contract FILE]\n       og dev contract --outputs DIR --leg bash|nextflow --sample S [--observe]\n       og dev schema SCHEMA.json DOC.json\n       og dev report-only [--repo DIR]\n       og dev fixture comphet|trim-pharmcat [args]\n       og dev evidence clashes|hg002-gvcf|y-bench [args]\n       og dev renovate-check LOG [--pins FILE] [--repo DIR]\n       og dev helpers --list|--static|--images|--orad-calls [--root DIR]\n       og dev helpers --orad --help-file FILE [--orad-version V] [--root DIR]\n       og dev install-manifest DIR [--exclude PATH]...\n       og dev install-manifest --compare A.tsv B.tsv [--allow ALLOW.tsv]\n       og dev install-manifest --control B.tsv [--allow ALLOW.tsv] [--not-in SEED.tsv]\n       og dev install-manifest --flip DIR PATH\n       og dev install-manifest --compare-logs A.log B.log\n       og dev build cn-intervals|callability|sv-rule-regions|roh-af|acmg-lof [args]\n       og dev scan personal-data|images [args]\n       og dev versions check-run|expand|coupled [args]\n       og dev pgs trait|label-match|metric-match [args]\n\n       og dev pharmcat diplotypes REPORT [--called|--called-lines]\n       og dev nf-trace requests|attempts TRACE [options]\n       og dev smoke mini-ref|long-reads|eh-catalog|csv-cell|check [args]\n       og dev demo-sample [args]\n       og dev demo-events [args]\n       og dev params-doc [args]\n       og dev python-gate [--root DIR] [--allow FILE] [--list]\n       og dev everything-check [args]\n       og dev licences [args]\n       og dev docs-check [args]\n       og dev stub-http [args]\n       og dev steps-check [args]\n       og dev site-check SITE_DIR [ZENSICAL_TOML]\n       og dev traits-sources [--table T] [--fasta F [--min-fasta-rows N]] [--online]\n       og dev pictures take|live|check|same-sample [args]";
+const USAGE: &str = "usage: og dev parity-compare KIND ORACLE NEW\n       og dev parity-compare --self-test\n       og dev contract --static [--repo DIR] [--contract FILE]\n       og dev contract --outputs DIR --leg bash|nextflow --sample S [--observe]\n       og dev schema SCHEMA.json DOC.json\n       og dev report-only [--repo DIR]\n       og dev fixture comphet|trim-pharmcat [args]\n       og dev evidence clashes|hg002-gvcf|y-bench [args]\n       og dev renovate-check LOG [--pins FILE] [--repo DIR]\n       og dev helpers --list|--static|--images|--orad-calls [--root DIR]\n       og dev helpers --orad --help-file FILE [--orad-version V] [--root DIR]\n       og dev install-manifest DIR [--exclude PATH]...\n       og dev install-manifest --compare A.tsv B.tsv [--allow ALLOW.tsv]\n       og dev install-manifest --control B.tsv [--allow ALLOW.tsv] [--not-in SEED.tsv]\n       og dev install-manifest --flip DIR PATH\n       og dev install-manifest --compare-logs A.log B.log\n       og dev build cn-intervals|callability|sv-rule-regions|roh-af|acmg-lof [args]\n       og dev scan personal-data|images [args]\n       og dev versions check-run|expand|coupled [args]\n       og dev links [--list|--since REF] [ROOT]\n       og dev links --self-test\n       og dev pgs trait|label-match|metric-match [args]\n\n       og dev pharmcat diplotypes REPORT [--called|--called-lines]\n       og dev nf-trace requests|attempts TRACE [options]\n       og dev smoke mini-ref|long-reads|eh-catalog|csv-cell|check [args]\n       og dev demo-sample [args]\n       og dev demo-events [args]\n       og dev params-doc [args]\n       og dev python-gate [--root DIR] [--allow FILE] [--list]\n       og dev everything-check [args]\n       og dev licences [args]\n       og dev docs-check [args]\n       og dev stub-http [args]\n       og dev steps-check [args]\n       og dev site-check SITE_DIR [ZENSICAL_TOML]\n       og dev traits-sources [--table T] [--fasta F [--min-fasta-rows N]] [--online]\n       og dev pictures take|live|check|same-sample [args]";
 
 /// Python's `str(OSError)`: `[Errno 2] No such file or directory: 'path'`.
 pub(crate) fn py_os_error(e: &std::io::Error, path: &str) -> String {
@@ -206,6 +209,7 @@ pub fn main(args: &[String]) -> u8 {
             Some("coupled") => run(images::cli_coupled, &args[2..]),
             _ => unknown(args.get(1).map_or("versions", String::as_str)),
         },
+        Some("links") => run(links::cli, &args[1..]),
         Some("pgs") => run(pgs::cli, &args[1..]),
         Some("fixture") => run(fixture::cli, &args[1..]),
         Some("evidence") => run(evidence::cli, &args[1..]),

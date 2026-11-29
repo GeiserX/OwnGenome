@@ -140,6 +140,7 @@ Developer and CI tools: og dev --help lists them.
 const DEV_USAGE: &str = "  og dev parity-compare|contract|schema|report-only [args]
   og dev scan personal-data|images [args]
   og dev versions check-run|expand|coupled [args]
+  og dev links [--list|--since REF|--self-test] [ROOT]
   og dev pgs trait|label-match|metric-match [args]
   og dev fixture comphet OUT [--swap]
   og dev fixture trim-pharmcat REPORT OUT [MAX]
@@ -202,7 +203,7 @@ const OWN_HELP: &[&str] = &[
     "viral report",
     "y str-bed|str-report|tree-positions|tree-place|private-snps|yleaf-positions",
     "exomiser prepare|report",
-    "dev freshness|contract|report-only|renovate-check|helpers|params-doc|traits-sources",
+    "dev freshness|contract|report-only|renovate-check|helpers|params-doc|traits-sources|links",
 ];
 
 /// `og WORDS... -h|--help [...]`: the usage lines of the command named by
