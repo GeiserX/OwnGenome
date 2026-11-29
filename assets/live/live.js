@@ -302,6 +302,7 @@
       if (active && !checking && visible()) { timer = setTimeout(check, 5000); }
     }
     function changed() {
+      root.setAttribute('data-pgp-status', 'stale');
       var note = el('p', { id: 'snapshot-changed', 'class': 'muted', role: 'status' }, 'Results changed. ');
       var button = el('button', { type: 'button' }, 'Reload');
       button.addEventListener('click', function () { window.PGPUI.reloadSnapshot(); });

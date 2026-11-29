@@ -506,7 +506,7 @@ fn repeated_poll_mismatches_allow_only_one_automatic_reload() {
     );
     assert!(is_true(
         &mut b,
-        "document.body.textContent.includes('Results changed. Reload')"
+        "document.documentElement.dataset.pgpStatus === 'stale' && document.body.textContent.includes('Results changed. Reload')"
     ));
 }
 
@@ -529,7 +529,7 @@ fn a_poll_reporting_final_never_navigates() {
     );
     assert!(is_true(
         &mut b,
-        "document.body.textContent.includes('Results changed. Reload')"
+        "document.documentElement.dataset.pgpStatus === 'stale' && document.body.textContent.includes('Results changed. Reload')"
     ));
 }
 
