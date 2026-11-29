@@ -123,7 +123,8 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
         continue
       }
       if ((c == "$" && (following == "(" || following == "{" ||
-          (delimiter != dq && (following == sq || following == dq)))) || c == bt) {
+          (delimiter != dq && (following == sq || following == dq)))) || c == bt ||
+          (delimiter != dq && (c == "<" || c == ">") && following == "(")) {
         if (!opaque) {
           opaque = depth + 1
           expansion = i
@@ -133,7 +134,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
         else if (following == "(") close_at[++depth] = ")"
         else if (following == "{") close_at[++depth] = "}"
         else close_at[++depth] = (following == sq ? "ansi" : dq)
-        if (c == "$") i++
+        if (c != bt) i++
         continue
       }
       if (delimiter != dq && (c == sq || c == dq)) {

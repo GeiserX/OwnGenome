@@ -143,6 +143,20 @@ long_user=$(printf '%04096d' 1)
 expect "a 4096-character user value is forwarded whole" \
   "--user=${long_user} --label a=b" "" "$FIXED --user=${long_user} --label a=b"
 
+# shellcheck disable=SC2016  # Bash expands the options in the Docker wrapper
+process_values='--env-file <(printf %s "$(printf %s --network=host)") --label log=>(cat <(printf %s --net=inside))'
+expect "nested process substitutions stay opaque and adjacent networks are removed" \
+  "$process_values --net host --network=<(printf %s bridge) --cpu-shares 256" "" \
+  "$FIXED $process_values --cpu-shares 256"
+expect "an equals-form value and a quoted literal stay intact" \
+  '--env-file=<(printf %s KEY=VALUE) --label "note=<(literal text)" --network none' "" \
+  "$FIXED "'--env-file=<(printf %s KEY=VALUE) --label "note=<(literal text)"'
+# shellcheck disable=SC2016  # the lexer must not resolve a dynamic option name
+if "${REPO}/bin/docker_run_options" filter '--net$(printf work)=host' >/dev/null 2>&1; then
+  echo "FAIL: the filter accepts a dynamic network option name"
+  FAILS=$((FAILS + 1))
+fi
+
 # --- The docker profile: every task runs as the caller ---------------------------
 # runs_as_caller OPTIONS: OPTIONS, split and expanded by bash as a task's
 # .command.run does, give the container the caller's ids. The last -u or
