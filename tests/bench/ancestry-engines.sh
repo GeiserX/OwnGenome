@@ -6,9 +6,9 @@
 #   panel_dir  a panel installed by scripts/setup.sh --ancestry-fine-panel
 #              (samples.tsv, panel/, maps/, model/); it is only read
 #   work_dir   where everything is written; a second run keeps every step
-#              an earlier run finished with the same og binary, script,
-#              images, settings and input files (the cache key below), and
-#              scores again
+#              an earlier run finished with the same og binary, images,
+#              settings and input files (the cache key below), and scores
+#              again
 #
 # What it does, with every number fixed so two runs give the same genomes:
 #   1. Holds out 19 fixed painting references whose ancestry is one group
@@ -156,10 +156,10 @@ ADMIXTURE_IMAGE="quay.io/biocontainers/admixture:1.3.0--0"
 for v in BCFTOOLS_IMAGE BEAGLE_IMAGE RFMIX_IMAGE ADMIXTURE_IMAGE PLINK2_IMAGE OG_IMAGE; do
   [ -n "${!v:-}" ] || { echo "ERROR: ${v} is not set in versions.env" >&2; exit 2; }
 done
-case "$THREADS" in ''|*[!0-9]*|0) echo "ERROR: THREADS must be a whole number above 0, got '${THREADS}'" >&2; exit 2 ;; esac
-case "$GENOMES" in ''|*[!0-9]*|0) echo "ERROR: BENCH_GENOMES must be a whole number above 0, got '${GENOMES}'" >&2; exit 2 ;; esac
-case "$FIRST" in ''|*[!0-9]*|0) echo "ERROR: BENCH_FIRST must be a whole number above 0, got '${FIRST}'" >&2; exit 2 ;; esac
-case "$JOBS" in ''|*[!0-9]*|0) echo "ERROR: BENCH_JOBS must be a whole number above 0, got '${JOBS}'" >&2; exit 2 ;; esac
+case "$THREADS" in ''|0*|*[!0-9]*) echo "ERROR: THREADS must be a whole number above 0, got '${THREADS}'" >&2; exit 2 ;; esac
+case "$GENOMES" in ''|0*|*[!0-9]*) echo "ERROR: BENCH_GENOMES must be a whole number above 0, got '${GENOMES}'" >&2; exit 2 ;; esac
+case "$FIRST" in ''|0*|*[!0-9]*) echo "ERROR: BENCH_FIRST must be a whole number above 0, got '${FIRST}'" >&2; exit 2 ;; esac
+case "$JOBS" in ''|0*|*[!0-9]*) echo "ERROR: BENCH_JOBS must be a whole number above 0, got '${JOBS}'" >&2; exit 2 ;; esac
 LAST=$(( FIRST + GENOMES - 1 ))
 PANEL=$(cd "$PANEL_IN" && pwd)
 for f in samples.tsv model/paint_map.tsv model/ref.bim; do
@@ -235,8 +235,14 @@ run() {
   return "$rc"
 }
 
-# finished <marker>: true when a run under this key finished the step.
-finished() { [ "$(cat "${WORK}/$1.done" 2>/dev/null)" = "$KEY" ]; }
+# finished <marker>: true when a run under this key finished the step. When
+# not, it removes the marker first: the step runs again and replaces its
+# outputs, and a run that stops halfway must not leave an older key beside
+# them for a later run to trust.
+finished() {
+  [ "$(cat "${WORK}/$1.done" 2>/dev/null)" = "$KEY" ] && return 0
+  rm -f "${WORK}/$1.done"; return 1
+}
 mark() { printf '%s\n' "$KEY" > "${WORK}/$1.done"; }
 
 
@@ -370,7 +376,11 @@ genome() {
     mark "${d}/phase/${c}"
   done
   if ! finished "${d}/paint"; then
-    run "${n}.og-paint" "$OG_IMAGE" /og ancestry-fine paint --phased "/work/${d}/phase" --panel /work/panel \
+    # og paints every chromosome in the folder it is given, and phase/ can
+    # still hold chromosomes of another BENCH_CHROMS: give it this run's only.
+    rm -rf "${WORK}/${d}/phase-in"; mkdir -p "${WORK}/${d}/phase-in"
+    for c in $CHROMS; do ln -s "../phase/${c}.vcf.gz" "${WORK}/${d}/phase-in/${c}.vcf.gz"; done
+    run "${n}.og-paint" "$OG_IMAGE" /og ancestry-fine paint --phased "/work/${d}/phase-in" --panel /work/panel \
       --maps /panel/maps --model /work/model --fractions "/work/${d}/frac" --sample "$n" --threads "$THREADS" \
       --out-dir "/work/${d}/paint" > "${WORK}/${d}/paint.log"
     [ ! -s "${WORK}/${d}/paint/failed.txt" ] || { echo "ERROR: og did not paint $(cat "${WORK}/${d}/paint/failed.txt")" >&2; exit 1; }
@@ -401,7 +411,7 @@ rfmix_batch() {
     # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
     run "${s}.rfmerge.${c}" "$BCFTOOLS_IMAGE" bash -euo pipefail -c \
       'if [ "$(wc -l < "$1/$2.list")" -eq 1 ]; then cp "$(cat "$1/$2.list")" "$1/$2.query.vcf.gz"
-       else while read -r v; do [ -e "$v.tbi" ] || bcftools index -f -t "$v"; done < "$1/$2.list"
+       else while read -r v; do bcftools index -f -t "$v"; done < "$1/$2.list"
          bcftools merge -l "$1/$2.list" -Oz -o "$1/$2.query.vcf.gz"; fi' _ "/work/${b}" "$c"
     # shellcheck disable=SC2016  # $1 to $3 belong to the inner sh
     run "${s}.rfmix.${c}" "$RFMIX_IMAGE" sh -c 'rfmix -f "$1/$2.query.vcf.gz" -r "/work/panel/$2.vcf.gz" \
