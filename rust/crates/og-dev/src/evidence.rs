@@ -838,12 +838,19 @@ fn accuracy_exclude(used: &mut AccuracySpans, fields: &[&[u8]], position: u64) {
     ));
 }
 
+struct AccuracyFalseSnv {
+    chrom: Vec<u8>,
+    position: u64,
+    reference: u8,
+    alternate: u8,
+}
+
 fn accuracy_false_sites(
     bed: &str,
     reference: &str,
     used: AccuracySpans,
     wanted: usize,
-) -> Result<Vec<(Vec<u8>, u64, u8, u8)>, String> {
+) -> Result<Vec<AccuracyFalseSnv>, String> {
     let index = read_fai(&format!("{reference}.fai"))?;
     let fasta = File::open(reference).map_err(|e| format!("{reference}: {e}"))?;
     let mut regions = AccuracySpans::new();
@@ -915,7 +922,12 @@ fn accuracy_false_sites(
                         b'T' => b'A',
                         _ => continue,
                     };
-                    candidates.push((chrom.clone(), p, reference, alternate));
+                    candidates.push(AccuracyFalseSnv {
+                        chrom: chrom.clone(),
+                        position: p,
+                        reference,
+                        alternate,
+                    });
                 }
             }
         }
@@ -1044,13 +1056,19 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
             "{query}: number of matching records changed while writing controls"
         ));
     }
-    for (chrom, position, r, a) in novel {
+    for AccuracyFalseSnv {
+        chrom,
+        position,
+        reference,
+        alternate,
+    } in novel
+    {
         let chrom = std::str::from_utf8(&chrom).expect("strict BED reader");
         writeln!(
             add_writer,
             "{chrom}\t{position}\t.\t{}\t{}\t99\tPASS\t.\tGT\t0/1",
-            char::from(r),
-            char::from(a)
+            char::from(reference),
+            char::from(alternate)
         )
         .map_err(werr)?;
     }
