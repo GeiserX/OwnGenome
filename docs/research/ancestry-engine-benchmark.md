@@ -82,13 +82,13 @@ Haplotype accuracy scores each copy's own group, with the better of the two phas
 
 ## The order of the references
 
-The first level measures each group on equal reference counts. It deals a group's haplotypes into k subsets, with k the group's haplotype count divided by the smallest group's, rounded down. Before this change, the deal followed the order of the haplotypes in the panel. So the order of the panel, the names of its people and which copy of a person came first chose the subsets. Those choices could change the painting, with the same references and the same genome.
+The first level measures each group on about equal reference counts. It deals a group's haplotypes into k subsets, with k the group's haplotype count divided by the smallest group's, rounded down. Before this change, the deal followed the order of the haplotypes in the panel. So the order of the panel, the names of its people and which copy of a person came first chose the subsets. Those choices could change the painting, with the same references and the same genome.
 
 Now each group's haplotypes are sorted by their alleles, first site first, and then dealt in turn (`content_order` and `local_evidence` in `rust/crates/og-admix/src/paint/split.rs`). The subsets depend only on which haplotypes the group holds. The groups past the model's own also come in name order. A property test paints a person against one panel, then against the same panel with the people reordered, renamed and their two copies swapped. The two paintings must be the same at every site. The test failed on the painter before the change and passes now.
 
 With 392 haplotypes in a group and 64 in the smallest, the deal gives six subsets of about 65 haplotypes each (65 or 66).
 
-## Why the painter measures groups on equal counts
+## Why the painter measures groups on about equal counts
 
 The painter as it first shipped painted one copy of an unadmixed Native American genome East Asian on 13% of its bases. The cause had two parts.
 
@@ -97,7 +97,7 @@ The painter as it first shipped painted one copy of an unadmixed Native American
 
 Both fixes are general. No genome, seed or group is treated differently.
 
-- Balanced evidence. The copying model runs on each subset of a group (see the section above), with the recombination rate of a group of that size. A group's evidence is the mean over its subsets, so every group is measured on equal counts, and no reference is dropped.
+- Balanced evidence. The copying model runs on each subset of a group (see the section above), with the recombination rate of a group of that size. A group's evidence is the mean over its subsets, so every group is measured on about equal counts, and no reference is dropped.
 - A floor on the painting map. For painting only, each step between two sites counts at least 0.1 cM per Mb (`painting_cm` in `rust/crates/og-admix/src/paint.rs`). A flat block of 26 Mb is then at least 2.6 cM long, so both levels can switch inside it. The painting's output keeps the map's own cM.
 
 The evidence weight stays 0.2, and no setting changed for this benchmark.
