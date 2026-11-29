@@ -993,6 +993,19 @@ scatter_beds() {
   ls "$dir"/*.bed
 }
 
+# container_memory_gib ENGINE: round the engine's memory to the nearest GiB.
+# The guest kernel reserves some memory, so a VM may report less than its configured size.
+container_memory_gib() {
+  local engine=$1 bytes
+  bytes=$("$engine" info --format '{{.MemTotal}}' 2>/dev/null) || bytes=
+  if [[ ! "$bytes" =~ ^[1-9][0-9]*$ ]]; then
+    # Podman reports MemTotal under Host.
+    bytes=$("$engine" info --format '{{.Host.MemTotal}}' 2>/dev/null) || bytes=
+  fi
+  [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$(( (bytes + 536870912) / 1073741824 ))"
+}
+
 # scatter_jobs GB: how many units of a scattered caller run at once, when
 # each unit's container may use GB gigabytes. SCATTER_JOBS when it is set.
 # Else THREADS/2 (at least 1), lowered to the number of units whose GB fit
@@ -1005,12 +1018,10 @@ scatter_beds() {
 # uses.
 # When the engine does not say, THREADS alone counts.
 scatter_jobs() {
-  local gb=$1 jobs mem have fit
+  local gb=$1 jobs have fit
   if [ -n "${SCATTER_JOBS:-}" ]; then echo "$SCATTER_JOBS"; return 0; fi
   jobs=$(( THREADS / 2 > 1 ? THREADS / 2 : 1 ))
-  mem=$("$CONTAINER_ENGINE" info --format '{{.MemTotal}}' 2>/dev/null || true)
-  if [[ "$mem" =~ ^[0-9]+$ ]] && [ "$mem" -gt 0 ]; then
-    have=$(( (mem + 536870912) / 1073741824 ))
+  if have=$(container_memory_gib "$CONTAINER_ENGINE"); then
     fit=$(( have / gb > 1 ? have / gb : 1 ))
     if [ "$fit" -lt "$jobs" ]; then
       echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} has ${have} GB and each unit may use ${gb} GB. SCATTER_JOBS sets the number." >&2

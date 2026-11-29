@@ -17,14 +17,20 @@ case "${2:-} ${3:-}" in
     while [ "$1" != -o ]; do shift; done
     prefix=$(host_path "$2")
     mkdir "${prefix}_tiddit"
-    printf 'active\n' > "${prefix}_tiddit/sentinel"
-    if [ "${HOLD_TIDDIT:-}" = 1 ]; then
-      printf '%s\n' "${prefix}_tiddit/sentinel" > "${CASE_WORK}/first-ready"
+    if [ -n "${CALL_TAG:-}" ]; then
+      sentinel="${prefix}_tiddit/sentinel"
+      printf '%s\n' "$CALL_TAG" > "$sentinel"
+      printf '%s\n' "$sentinel" > "${CASE_WORK}/${CALL_TAG}-ready"
       for ((i=0; i<200; i++)); do
-        [ ! -e "${CASE_WORK}/release-first" ] || break
+        [ ! -e "${CASE_WORK}/release-${CALL_TAG}" ] || break
         sleep 0.05
       done
-      [ -f "${CASE_WORK}/release-first" ] && [ -f "${prefix}_tiddit/sentinel" ]
+      [ -f "${CASE_WORK}/release-${CALL_TAG}" ]
+      token=$(cat "$sentinel" 2>/dev/null || true)
+      if [ "$token" != "$CALL_TAG" ]; then
+        echo "LOST: $CALL_TAG workspace now holds '${token}'"
+        exit 1
+      fi
     fi
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n' > "${prefix}.vcf"
     exit ;;
@@ -60,27 +66,39 @@ if [ "$RC" -ne 2 ] || [ ! -f "${output}/alias_tiddit/keep" ] || [ -e "${output}/
   had_failure=1
 fi
 
-HOLD_TIDDIT=1 "$step" sample1 > "${CASE_WORK}/first.out" 2>&1 &
+wait_ready() {
+  local tag=$1 pid=$2 i
+  for ((i=0; i<200; i++)); do
+    [ ! -s "${CASE_WORK}/${tag}-ready" ] || return 0
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+  done
+  cat "${CASE_WORK}/${tag}.out"
+  fail "$tag TIDDIT call did not enter its workspace"
+}
+CALL_TAG=first "$step" sample1 > "${CASE_WORK}/first.out" 2>&1 &
 first=$!
-trap 'touch "${CASE_WORK}/release-first"; wait "$first" || true' EXIT
-for ((i=0; i<200; i++)); do
-  [ ! -e "${CASE_WORK}/first-ready" ] || break
-  kill -0 "$first" 2>/dev/null || { cat "${CASE_WORK}/first.out"; fail "first TIDDIT call stopped before entering its workspace"; }
-  sleep 0.05
+second=
+trap 'touch "${CASE_WORK}/release-first" "${CASE_WORK}/release-second"; wait "$first" || true; if [ -n "$second" ]; then wait "$second" || true; fi' EXIT
+wait_ready first "$first"
+CALL_TAG=second "$step" sample1 > "${CASE_WORK}/second.out" 2>&1 &
+second=$!
+wait_ready second "$second"
+for tag in first second; do
+  sentinel=$(cat "${CASE_WORK}/${tag}-ready")
+  if [ "$(cat "$sentinel" 2>/dev/null)" != "$tag" ]; then
+    echo "FAIL: $tag TIDDIT call lost its workspace token"
+    had_failure=1
+  fi
 done
-[ -s "${CASE_WORK}/first-ready" ] || fail "first TIDDIT call did not enter its workspace"
-sentinel=$(cat "${CASE_WORK}/first-ready")
-run_rc concurrent-second "$step" sample1
-if [ "$RC" -ne 0 ] || [ ! -f "$sentinel" ]; then
-  echo "FAIL: the second TIDDIT call disturbed the first call's live workspace"
-  had_failure=1
-fi
-touch "${CASE_WORK}/release-first"
-if ! wait "$first"; then
-  cat "${CASE_WORK}/first.out"
-  echo "FAIL: the first TIDDIT call could not finish after the second"
-  had_failure=1
-fi
+for tag in second first; do
+  touch "${CASE_WORK}/release-${tag}"
+  if ! wait "${!tag}"; then
+    cat "${CASE_WORK}/${tag}.out"
+    echo "FAIL: $tag TIDDIT call could not finish"
+    had_failure=1
+  fi
+done
 trap - EXIT
 if [ ! -f "${output}/sample1_tiddit/keep" ]; then
   echo "FAIL: the run touched a workspace left by an earlier version"

@@ -5,6 +5,7 @@
 # Output: SV VCF in $GENOME_DIR/<sample>/sv_tiddit/
 # Runtime: ~30-60 minutes per 30X genome (with --skip_assembly)
 # TIDDIT_MEM: container memory limit in GiB (default 16).
+# TIDDIT_KEEP_WORK=true: keep a failed call's private workspace for debugging.
 # NOTE: TIDDIT's local assembly realigns contigs with classic `bwa mem`, so it
 # needs the classic BWA index next to the reference (.amb .ann .bwt .pac .sa,
 # the files GRIDSS needs too). BWA-MEM2's index (.bwt.2bit.64) does not count.
@@ -58,7 +59,39 @@ if [ -L sv_tiddit ] || ! cd -P -- sv_tiddit || [ "$PWD" != "${genome_root}/${SAM
   echo "ERROR: refusing a symlinked or inaccessible TIDDIT output directory: ${OUTPUT_DIR}" >&2
   exit 2
 fi
+publish_lock=.tiddit-publish.lock
+publish_lock_error() {
+  echo "ERROR: cannot acquire TIDDIT publication lock ${OUTPUT_DIR}/${publish_lock}. Remove this lock directory only if no other TIDDIT call is running." >&2
+  return 1
+}
+check_publish_lock() {
+  local attempt owner pid_file="${publish_lock}/pid"
+  # Give a publisher time to record its PID after mkdir. A live publisher
+  # can finish while this call is still working in its private directory.
+  for ((attempt=0; attempt<=10; attempt++)); do
+    if [ -L "$publish_lock" ]; then break; fi
+    if [ ! -e "$publish_lock" ]; then return 0; fi
+    if [ ! -d "$publish_lock" ]; then break; fi
+    if [ -f "$pid_file" ] && [ ! -L "$pid_file" ] && IFS= read -r owner 2>/dev/null < "$pid_file" \
+      && [[ "$owner" =~ ^[1-9][0-9]*$ ]] && kill -0 "$owner" 2>/dev/null; then
+      return 0
+    fi
+    [ "$attempt" -eq 10 ] || sleep 0.1
+  done
+  publish_lock_error
+}
+check_publish_lock
+
 WORK=$(mktemp -d ./.tiddit.XXXXXXXX)
+cleanup_workspace() {
+  local status=$?
+  if [ "$status" -ne 0 ] && [[ "${TIDDIT_KEEP_WORK:-}" =~ ^(true|1)$ ]]; then
+    echo "TIDDIT kept its failed workspace at ${OUTPUT_DIR}/${WORK#./}." >&2
+  else
+    rm -rf -- "$WORK"
+  fi
+}
+trap cleanup_workspace EXIT
 WORK_C=/tiddit-work
 MOUNT="${PWD}/${WORK#./}:${WORK_C}"
 # With SAMPLE unset, run_in mounts the genome read-only. Only the workspace is writable.
@@ -117,10 +150,10 @@ SV_COUNT=${SV_COUNT:-unknown}
 # Hold the lock only while publishing. Each rename stays on this filesystem,
 # and concurrent publishers cannot mix a VCF and index from different calls.
 publish_tiddit() (
-  lock=.tiddit-publish.lock
   for ((attempt=0; attempt<100; attempt++)); do
-    if mkdir -- "$lock" 2>/dev/null; then
-      trap 'rmdir -- "$lock"' EXIT
+    if mkdir -m 700 -- "$publish_lock" 2>/dev/null; then
+      trap 'rm -f -- "${publish_lock}/pid"; rmdir -- "$publish_lock"' EXIT
+      printf '%s\n' "$BASHPID" > "${publish_lock}/pid"
       files=("${run_sample}.vcf" "${run_sample}.ploidies.tab" "${run_sample}.signals.tab" "${run_sample}_tiddit.log" "$VCF" "${VCF}.tbi")
       if [ ! -s "${WORK}/${VCF}" ] || [ ! -f "${WORK}/${VCF}.tbi" ]; then
         echo "ERROR: TIDDIT has no VCF and index to publish." >&2
@@ -132,22 +165,17 @@ publish_tiddit() (
           return 1
         fi
       done
-      # macOS and GNU mv use different flags to avoid following the destination.
-      rename=(mv -fT)
-      if [ "$(uname -s)" = Darwin ]; then rename=(mv -fh); fi
       for file in "${files[@]}"; do
-        if [ -f "${WORK}/${file}" ]; then "${rename[@]}" -- "${WORK}/${file}" "./${file}"; fi
+        if [ -f "${WORK}/${file}" ]; then mv -f -- "${WORK}/${file}" "./${file}"; fi
       done
       return 0
     fi
-    if [ ! -d "$lock" ] || [ -L "$lock" ]; then break; fi
+    if [ -L "$publish_lock" ] || { [ -e "$publish_lock" ] && [ ! -d "$publish_lock" ]; }; then break; fi
     sleep 0.1
   done
-  echo "ERROR: could not acquire the TIDDIT publication lock in ${OUTPUT_DIR}." >&2
-  return 1
+  publish_lock_error
 )
 publish_tiddit
-rm -rf -- "$WORK"
 
 echo "=== TIDDIT complete ==="
 echo "Total SVs called: ${SV_COUNT}"
