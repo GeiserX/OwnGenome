@@ -10,7 +10,7 @@ pub const TWO: &str = "two pathogenic alleles";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
-const VERSION: i128 = 3;
+const VERSION: i128 = 4;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Quality<'a> {
@@ -195,6 +195,23 @@ impl Evidence {
             .push((scope, format!("{source} ({file}): {reason}")));
     }
 
+    /// All row decoding in a file-backed proof source reports through this
+    /// reader. Consumers can select validated records after decoding them.
+    pub(super) fn read_rows<T>(
+        &mut self,
+        scope: Scope,
+        source: &str,
+        file: &str,
+        read: impl FnOnce(&mut super::text::EvidenceRows) -> T,
+    ) -> T {
+        let mut rows = super::text::EvidenceRows::default();
+        let result = read(&mut rows);
+        if let Some(reason) = rows.diagnostic() {
+            self.gap(scope, source, file, &reason);
+        }
+        result
+    }
+
     fn complete(&self, key: &VKey, trans: bool) -> bool {
         self.tracked
             && !self
@@ -238,9 +255,14 @@ struct ReadPair {
     gene: String,
     a: VKey,
     b: VKey,
-    cis: u64,
-    trans: u64,
-    verdict: String,
+    link: PhaseLink,
+}
+
+enum PhaseLink {
+    Cis,
+    Trans,
+    Conflicting,
+    Uninformative,
 }
 
 impl Context {
@@ -271,12 +293,23 @@ impl Context {
         path: &str,
         sample: &str,
         hits: &[Vec<String>],
+        file: &str,
     ) -> Result<(), String> {
-        self.source = SourceSites::Verified(verified_sites(path, sample, hits)?);
+        let verified =
+            self.evidence
+                .read_rows(Scope::All, "Normalized sample sites", file, |rows| {
+                    verified_sites(path, sample, hits, rows)
+                })?;
+        self.source = SourceSites::Verified(verified);
         Ok(())
     }
 
-    pub(super) fn load_phase(&mut self, path: &str, sample: &str) -> Result<(), String> {
+    pub(super) fn load_phase(
+        &mut self,
+        path: &str,
+        sample: &str,
+        file: &str,
+    ) -> Result<(), String> {
         let columns = super::text::columns(path).map_err(|e| e.text())?;
         if ![
             "PGP_READ_PHASE_V1",
@@ -298,46 +331,61 @@ impl Context {
             return Err("read-backed phase columns are missing".into());
         }
         let rows = super::text::rows(path).map_err(|e| e.text())?;
-        let pair = |row| -> Option<ReadPair> {
-            let get = |k| super::text::cell(row, k);
-            let chrom = chrom(get("CHROM")?);
-            let allele = |p, r, a| {
-                let pos = get(p)?.parse().ok()?;
-                let key: VKey = (chrom.into(), pos, get(r)?.into(), get(a)?.into());
-                (pos > 0 && !chrom.is_empty() && !key.2.is_empty() && !key.3.is_empty())
-                    .then_some(key)
-            };
-            let cis: u64 = get("CIS_READS")?.parse().ok()?;
-            let trans: u64 = get("TRANS_READS")?.parse().ok()?;
-            cis.checked_add(trans)?;
-            Some(ReadPair {
-                gene: get("GENE")?.into(),
-                a: allele("POS_1", "REF_1", "ALT_1")?,
-                b: allele("POS_2", "REF_2", "ALT_2")?,
-                cis,
-                trans,
-                verdict: get("PHASE")?.into(),
-            })
-        };
-        let parsed: Vec<_> = rows
-            .iter()
-            .map(|row| match super::text::cell(row, "PGP_READ_PHASE_V1") {
-                Some(marker) if marker == sample => {
-                    pair(row).map(Some).ok_or("malformed read-backed phase row")
-                }
-                Some(_) => Ok(None),
-                None => Err("read-backed phase row has no sample marker"),
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect();
-        if !rows.is_empty() && parsed.is_empty() {
-            return Err("read-backed phase output does not belong to this sample".into());
-        }
-        self.phase = parsed;
+        self.phase = self.evidence.read_rows(
+            Scope::Phase,
+            "OwnGenome read-backed phase",
+            file,
+            |checked| checked.collect(&rows, |row| read_pair(row, sample)),
+        );
         Ok(())
     }
+}
+
+fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'static str> {
+    let get = |key| {
+        super::text::cell(row, key)
+            .filter(|s| !s.is_empty())
+            .ok_or("missing phase field")
+    };
+    if get("PGP_READ_PHASE_V1")? != sample {
+        return Err("phase row does not belong to this sample");
+    }
+    let contig = chrom(get("CHROM")?);
+    let allele = |p, r, a| -> Result<VKey, &'static str> {
+        let pos = get(p)?.parse().map_err(|_| "invalid phase position")?;
+        if pos <= 0 || contig.is_empty() {
+            return Err("invalid phase position");
+        }
+        Ok((contig.into(), pos, get(r)?.into(), get(a)?.into()))
+    };
+    let count = |k| {
+        get(k)?
+            .parse::<u64>()
+            .map_err(|_| "invalid phase read count")
+    };
+    let (cis, trans) = (count("CIS_READS")?, count("TRANS_READS")?);
+    cis.checked_add(trans).ok_or("phase read counts overflow")?;
+    let (verdict, _) = og_bam::comphet::verdict(cis, trans);
+    if get("PHASE")? != verdict {
+        return Err("phase verdict disagrees with its read counts");
+    }
+    let link = match verdict {
+        "cis" => PhaseLink::Cis,
+        "trans" => PhaseLink::Trans,
+        _ if cis > 0 && trans > 0 => PhaseLink::Conflicting,
+        _ => PhaseLink::Uninformative,
+    };
+    let a = allele("POS_1", "REF_1", "ALT_1")?;
+    let b = allele("POS_2", "REF_2", "ALT_2")?;
+    if a == b {
+        return Err("a phase row links an allele to itself");
+    }
+    Ok(ReadPair {
+        gene: get("GENE")?.into(),
+        a,
+        b,
+        link,
+    })
 }
 
 /// Step 06's indexed, normalized sample VCF still holds the ALT alleles
@@ -346,6 +394,7 @@ fn verified_sites(
     path: &str,
     sample: &str,
     hits: &[Vec<String>],
+    rows: &mut super::text::EvidenceRows,
 ) -> Result<BTreeMap<VKey, u8>, String> {
     let mut header = og_io::Lines::new(
         og_io::open(path).map_err(|e| e.to_string())?,
@@ -376,39 +425,47 @@ fn verified_sites(
         let mut alternate = BTreeSet::new();
         let mut complete = BTreeMap::<VKey, BTreeSet<u8>>::new();
         for raw in index.query(contig, pos - 1, pos) {
-            let raw = raw.map_err(|e| e.to_string())?;
-            let line = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
-            let fields: Vec<_> = line.trim_end().split('\t').collect();
-            let [ch, at, _, r, alts, _, _, _, fmt, sample] = fields.as_slice() else {
-                return Err("an indexed sample record lacks genotype fields".into());
-            };
-            if at.parse::<u64>().ok() != Some(pos) {
-                continue;
-            }
-            let fmt = super::text::format_map(fmt, sample);
-            let Some(gt) = fmt.get("GT") else {
-                continue;
-            };
-            let alleles: Vec<_> = alts.split(',').collect();
-            let allele_key =
-                |alt: &str| (chrom(ch).into(), i128::from(pos), (*r).into(), alt.into());
-            if alleles.len() == 1
-                && let Some(n) = dosage(gt)
-            {
-                complete
-                    .entry(allele_key(alleles[0]))
-                    .or_default()
-                    .insert(n);
-            }
-            for a in gt
-                .split(['|', '/'])
-                .filter_map(|a| a.parse::<usize>().ok())
-                .filter(|&a| a > 0)
-            {
-                if let Some(&allele) = alleles.get(a - 1) {
-                    alternate.insert(allele_key(allele));
+            rows.row((|| -> Result<(), String> {
+                let raw = raw.map_err(|e| e.to_string())?;
+                let line = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
+                let fields = super::text::vcf_fields(line.trim_end_matches(['\r', '\n']))?;
+                let [ch, at, _, r, alts, _, _, _, fmt, sample] = fields.as_slice() else {
+                    return Err("an indexed sample record lacks genotype fields".into());
+                };
+                if at
+                    .parse::<u64>()
+                    .map_err(|_| "invalid indexed sample position")?
+                    != pos
+                {
+                    // Tabix can also return a record starting outside the queried site.
+                    return Ok(());
                 }
-            }
+                let fmt = super::text::format_map(fmt, sample);
+                let gt = fmt.get("GT").ok_or("an indexed sample record has no GT")?;
+                let alleles: Vec<_> = alts.split(',').collect();
+                let called = gt
+                    .split(['|', '/'])
+                    .filter(|a| *a != ".")
+                    .map(|a| a.parse::<usize>().map_err(|_| "invalid GT allele index"))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if called.iter().any(|&i| i > alleles.len()) {
+                    return Err("a GT allele index exceeds the ALT list".into());
+                }
+                let allele_key =
+                    |alt: &str| (chrom(ch).into(), i128::from(pos), (*r).into(), alt.into());
+                if alleles.len() == 1
+                    && let Some(n) = dosage(gt)
+                {
+                    complete
+                        .entry(allele_key(alleles[0]))
+                        .or_default()
+                        .insert(n);
+                }
+                for a in called.into_iter().filter(|&a| a > 0) {
+                    alternate.insert(allele_key(alleles[a - 1]));
+                }
+                Ok(())
+            })());
         }
         if alternate.len() == 1
             && let Some(allele) = alternate.pop_first()
@@ -603,22 +660,27 @@ pub(super) fn evaluate(
                         .is_some_and(|x| (0.0..super::sections::KARYOTYPE_TOL).contains(&x)))
         })
         .collect();
-    let eligible: Vec<_> = keys
+    let verified: Vec<_> = keys
         .iter()
         .enumerate()
         .map(|(i, k)| {
-            let c = &calls[i];
-            let unique = alts
-                .get(&(k.0.as_str(), k.1))
+            alts.get(&(k.0.as_str(), k.1))
                 .is_some_and(|site| site.len() == 1)
                 && match &ctx.source {
                     SourceSites::Supplied => true,
                     SourceSites::Unknown => false,
                     SourceSites::Verified(v) => known[i].is_some_and(|n| v.get(k) == Some(&n)),
-                };
+                }
+        })
+        .collect();
+    let eligible: Vec<_> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| {
+            let c = &calls[i];
             !conflicts[i]
                 && local[i].is_empty()
-                && unique
+                && verified[i]
                 && small(k)
                 && diploid_locus(k, ctx)
                 && !c.excluded
@@ -642,44 +704,43 @@ pub(super) fn evaluate(
 
     let mut annotations = BTreeMap::<&VKey, Vec<usize>>::new();
     for (i, key) in keys.iter().enumerate() {
-        if known[i] == Some(1) && eligible[i] && ctx.evidence.complete(key, true) {
+        // An allele can supply phase evidence even when it cannot witness a
+        // two-allele finding. Require genotype support and a verified allele.
+        if known[i] == Some(1) && verified[i] && small(key) {
             annotations.entry(key).or_default().push(i);
         }
     }
     let mut graph = vec![Vec::new(); calls.len()];
-    let mut disputed = conflicts.clone();
+    let mut disputed = vec![false; calls.len()];
     let mut direct = BTreeSet::new();
-    for pair in ctx.phase.iter().filter(|p| p.gene == gene && p.a != p.b) {
+    for pair in ctx.phase.iter().filter(|p| p.gene == gene) {
         let (Some(a_rows), Some(b_rows)) = (annotations.get(&pair.a), annotations.get(&pair.b))
         else {
             continue;
         };
         // The graph describes physical alleles, independent of their annotations.
         let (a, b) = (a_rows[0], b_rows[0]);
-        if pair.cis.checked_add(pair.trans).is_none() {
-            disputed[a] = true;
-            disputed[b] = true;
-            continue;
-        }
-        let (qualified, _) = og_bam::comphet::verdict(pair.cis, pair.trans);
-        if qualified == pair.verdict && matches!(qualified, "cis" | "trans") {
-            let trans = qualified == "trans";
-            graph[a].push((b, trans));
-            graph[b].push((a, trans));
-            if trans {
-                direct.insert((
-                    std::cmp::min(&keys[a], &keys[b]),
-                    std::cmp::max(&keys[a], &keys[b]),
-                    a,
-                    b,
-                ));
+        match pair.link {
+            PhaseLink::Cis | PhaseLink::Trans => {
+                let trans = matches!(pair.link, PhaseLink::Trans);
+                graph[a].push((b, trans));
+                graph[b].push((a, trans));
+                if trans {
+                    direct.insert((
+                        std::cmp::min(&keys[a], &keys[b]),
+                        std::cmp::max(&keys[a], &keys[b]),
+                        a,
+                        b,
+                    ));
+                }
             }
-        } else if pair.cis > 0 && pair.trans > 0 {
-            // The producer could not resolve conflicting observations on this link.
-            graph[a].push((b, false));
-            graph[b].push((a, false));
-            disputed[a] = true;
-            disputed[b] = true;
+            PhaseLink::Conflicting => {
+                graph[a].push((b, false));
+                graph[b].push((a, false));
+                disputed[a] = true;
+                disputed[b] = true;
+            }
+            PhaseLink::Uninformative => (),
         }
     }
     let mut orientation = vec![None; calls.len()];
@@ -718,7 +779,12 @@ pub(super) fn evaluate(
         }
     }
     for (_, _, a, b) in direct {
-        if rule == Rule::SpecificHomozygous || disputed[a] || disputed[b] || keys[a].1 == keys[b].1
+        if rule == Rule::SpecificHomozygous
+            || disputed[a]
+            || disputed[b]
+            || keys[a].1 == keys[b].1
+            || !ctx.evidence.complete(&keys[a], true)
+            || !ctx.evidence.complete(&keys[b], true)
         {
             continue;
         }
@@ -751,7 +817,7 @@ pub(super) fn evaluate(
             let reference = !has_alt(c.gt) && !conflicts[i];
             let decision = if reference {
                 None
-            } else if disputed[i] {
+            } else if conflicts[i] || disputed[i] {
                 Some(Decision::Unclear)
             } else {
                 decisions[i].take().or_else(|| {
@@ -766,7 +832,7 @@ pub(super) fn evaluate(
             };
             let genotype = if reference {
                 Genotype::Reference
-            } else if disputed[i] {
+            } else if conflicts[i] || disputed[i] {
                 Genotype::Unknown
             } else if known[i] == Some(1) {
                 Genotype::Het

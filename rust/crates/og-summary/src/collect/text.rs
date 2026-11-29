@@ -114,6 +114,54 @@ fn csv_error(e: pycompat::csv::Error) -> ReadError {
     }
 }
 
+/// A clinical evidence reader decodes each record before selecting the
+/// records it needs. A decoding error retains the other records and marks
+/// the source incomplete automatically.
+#[derive(Default)]
+pub(super) struct EvidenceRows {
+    rejected: usize,
+    first_error: Option<String>,
+}
+
+impl EvidenceRows {
+    pub(super) fn row<T, E: Into<String>>(&mut self, decoded: Result<T, E>) -> Option<T> {
+        match decoded {
+            Ok(value) => Some(value),
+            Err(reason) => {
+                self.rejected += 1;
+                self.first_error.get_or_insert_with(|| reason.into());
+                None
+            }
+        }
+    }
+
+    pub(super) fn collect<I: IntoIterator, T, E: Into<String>>(
+        &mut self,
+        input: I,
+        decode: impl FnMut(I::Item) -> Result<T, E>,
+    ) -> Vec<T> {
+        input
+            .into_iter()
+            .map(decode)
+            .filter_map(|row| self.row(row))
+            .collect()
+    }
+
+    pub(super) fn diagnostic(&self) -> Option<String> {
+        self.first_error
+            .as_ref()
+            .map(|why| format!("{} malformed row(s) ({why})", self.rejected))
+    }
+}
+
+pub(super) fn vcf_fields(line: &str) -> Result<Vec<&str>, &'static str> {
+    let fields: Vec<_> = line.split('\t').collect();
+    if fields.len() < 8 {
+        return Err("a VCF record has fewer than eight fields");
+    }
+    Ok(fields)
+}
+
 /// The rows of a tab-separated table with a header (`csv.DictReader`).
 pub fn rows(path: &str) -> Result<Vec<DictRow>, ReadError> {
     DictReader::new(table_lines(path)?, '\t', Quoting::Minimal)

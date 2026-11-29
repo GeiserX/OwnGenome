@@ -257,12 +257,20 @@ fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
             },
             u8::from(shape == "OwnMixed")
         );
-        let discordant = shape == "OwnDiscordantThird" || shape == "OwnIneligibleThird";
+        let discordant = matches!(
+            shape,
+            "OwnDiscordantThird" | "OwnIneligibleThird" | "OwnWeakThird"
+        );
         if discordant || shape == "OwnUnrelated" {
             let p3 = pos + 60;
             let p4 = pos + 80;
             for (at, allele) in [(p3, "C"), (p4, "G")] {
-                let extra = row(at, allele, "0/1", 60, "20,20", &named);
+                let gq = if shape == "OwnWeakThird" && at == p3 {
+                    8
+                } else {
+                    60
+                };
+                let extra = row(at, allele, "0/1", gq, "20,20", &named);
                 original += &extra;
                 hits += &extra;
             }
@@ -726,7 +734,7 @@ fn rollbacks_keep_their_named_controls() {
     }
     let original = post::collect(&fixture(&scratch.0.join("legacy"), "Auto", "OwnTrans")).unwrap();
     assert_eq!(mark(&observe(&original, true)[2]), "two");
-    for version in [0, 2] {
+    for version in [0, 2, 3] {
         let mut legacy = original.clone();
         set_cached_version(&mut legacy, version);
         let views = observe(&legacy, true);
@@ -765,4 +773,169 @@ fn packaging_names_missing_runtime_assets_before_building_or_installing() {
         }
         fs::remove_file(scratch.0.join(other)).unwrap();
     }
+}
+
+#[test]
+fn review7_independent_controls() {
+    let scratch = Scratch(std::env::temp_dir().join(format!("og-review7-{}", std::process::id())));
+    let mut failures = Vec::new();
+    let pos: i128 = 45_331_560;
+    for (case, shape, want, file) in [
+        ("third-control", "OwnDiscordantThird", "unclear", ""),
+        ("third-other-disease", "OwnDiscordantThird", "unclear", ""),
+        ("third-cn-overlap", "OwnDiscordantThird", "unclear", ""),
+        ("third-unassessed", "OwnDiscordantThird", "unclear", ""),
+        ("ineligible-third-control", "OwnIneligibleThird", "two", ""),
+        ("weak-third-control", "OwnWeakThird", "two", ""),
+        ("hits-control", "HomSnv", "two", ""),
+        ("hits-short-row", "HomSnv", "not-two", "S_clinvar_hits.vcf"),
+        ("normalized-other-ref", "HomSnv", "two", ""),
+        (
+            "normalized-other-no-gt",
+            "HomSnv",
+            "not-two",
+            "S_pass.vcf.gz",
+        ),
+        (
+            "normalized-other-out-of-range-gt",
+            "HomSnv",
+            "not-two",
+            "S_pass.vcf.gz",
+        ),
+        ("annotsv-complete-no-calls", "HomSnv", "two", ""),
+        ("annotsv-valid-overlap", "HomSnv", "not-two", ""),
+        (
+            "annotsv-malformed-coordinate",
+            "HomSnv",
+            "not-two",
+            "S_sv_class4_5_checked.tsv",
+        ),
+        ("phase-control", "OwnTrans", "two", ""),
+        ("phase-valid-contradiction", "OwnTrans", "unclear", ""),
+        (
+            "phase-inconsistent-verdict",
+            "OwnTrans",
+            "not-two",
+            "S_compound_het_pairs.tsv",
+        ),
+    ] {
+        let root = scratch.0.join(case);
+        let input = fixture(&root, "Auto", shape);
+        let hits_path = root.join("clinvar/S_clinvar_hits.vcf");
+        let phase_path = root.join("slivar/S_compound_het_pairs.tsv");
+        let interval = |status: &str, copies: &str| {
+            format!(
+                "locus\tname\tchrom\tstart\tend\tstatus\tcopies\texpected\tchange\nsynthetic\tsynthetic\tchr1\t{}\t{}\t{status}\t{copies}\t2\tno change\n",
+                pos + 55,
+                pos + 65
+            )
+        };
+        match case {
+            "third-other-disease" => {
+                let hits = fs::read_to_string(&hits_path).unwrap();
+                let at = format!("chr1\t{}\t.\tA\tC\t", pos + 60);
+                let edited: String = hits
+                    .lines()
+                    .map(|l| {
+                        if l.starts_with(&at) {
+                            l.replace(
+                                ";CLNDN=MUTYH-associated_polyposis",
+                                ";CLNDN=Synthetic_other_condition",
+                            )
+                        } else {
+                            l.to_owned()
+                        }
+                    })
+                    .map(|l| l + "\n")
+                    .collect();
+                assert_ne!(edited, hits, "third-other-disease edit had no effect");
+                fs::write(&hits_path, edited).unwrap();
+            }
+            "third-cn-overlap" => put(
+                &root,
+                "paralogs/S_cn_intervals.tsv",
+                &interval("called", "2"),
+            ),
+            "third-unassessed" => put(
+                &root,
+                "paralogs/S_cn_intervals.tsv",
+                &interval("not assessed", "."),
+            ),
+            "hits-short-row" => {
+                let mut hits = fs::read_to_string(&hits_path).unwrap();
+                hits += &format!("chr1\t{}\t.\tA\tC\t50\tPASS\n", pos + 60);
+                fs::write(&hits_path, hits).unwrap();
+            }
+            c if c.starts_with("normalized-other-") => {
+                let hits = fs::read_to_string(&hits_path).unwrap();
+                let (fmt, sample) = match c {
+                    "normalized-other-ref" => ("GT", "0/0"),
+                    "normalized-other-no-gt" => ("DP", "40"),
+                    _ => ("GT", "0/2"),
+                };
+                indexed(
+                    &root.join("clinvar/S_pass.vcf.gz"),
+                    &format!("{hits}chr1\t{pos}\t.\tA\tC\t50\tPASS\t.\t{fmt}\t{sample}\n"),
+                );
+            }
+            c if c.starts_with("annotsv-") => {
+                put(
+                    &root,
+                    "run_manifest.tsv",
+                    "run\ttools\tclinvar slivar annotsv\n",
+                );
+                put(&root, "annotsv/S_annotsv_input.vcf", HEADER);
+                let mut checked = "ACMG_class\tCaller\tCommon\tExon_edge\tPopulation_AF\tSV_chrom\tSV_start\tSV_end\tSV_type\tGene_name\n".to_owned();
+                if c != "annotsv-complete-no-calls" {
+                    let start = if c == "annotsv-valid-overlap" {
+                        "45331550"
+                    } else {
+                        "unreadable-start"
+                    };
+                    checked +=
+                        &format!("4\tfixture\tno\tno\t.\tchr1\t{start}\t45331570\tDEL\tMUTYH\n");
+                }
+                put(&root, "annotsv/S_sv_class4_5_checked.tsv", &checked);
+            }
+            "phase-valid-contradiction" | "phase-inconsistent-verdict" => {
+                let mut data = fs::read_to_string(&phase_path).unwrap();
+                let verdict = if case == "phase-valid-contradiction" {
+                    "cis"
+                } else {
+                    "trans"
+                };
+                data += &format!(
+                    "MUTYH\tchr1\t{pos}\tA\tT\t{}\tA\tG\t40\t{verdict}\t5\t0\tfixture\tS\n",
+                    pos + 40
+                );
+                fs::write(&phase_path, data).unwrap();
+            }
+            _ => (),
+        }
+        let value = post::collect(&input).unwrap();
+        let views = observe(&value, true);
+        let marks = views.each_ref().map(|text| mark(text));
+        let fits = |m: &str| match want {
+            "two" => m == "two",
+            "unclear" => matches!(m, "unclear" | "unclear+phase"),
+            _ => matches!(m, "phase" | "unclear" | "unclear+phase"),
+        };
+        let agrees = marks.iter().all(|m| fits(m));
+        let diagnostic = file.is_empty() || views.iter().all(|v| v.contains(file));
+        println!(
+            "R7\t{case}\twant={want}\t{}\tdiagnostic={diagnostic}",
+            marks.join(",")
+        );
+        if !agrees || !diagnostic {
+            failures.push(format!(
+                "{case}: {} diagnostic={diagnostic}",
+                marks.join(",")
+            ));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "review 7 failures:\n{}",
+        failures.join("\n")
+    );
 }

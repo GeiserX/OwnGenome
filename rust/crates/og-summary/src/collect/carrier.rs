@@ -54,7 +54,7 @@ impl Carrier {
         let phenotypes = super::acmg::phenotypes(assets).unwrap_or_default();
         let mut items = Vec::new();
         let mut groups: IndexMap<String, Vec<usize>> = IndexMap::new();
-        for r in recs.iter().filter(|r| r.len() >= 8) {
+        for r in recs {
             let row = Hit::parse(r, floor)?;
             let gt = text::gt_of(r).to_owned();
             let key = row.key();

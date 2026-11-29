@@ -22,7 +22,7 @@ const JOURNAL: &str = r#"{"sample":"JOURNAL","sections":{
         {"gene":"GENEC","variant":"c.5A>G","condition":"Invented condition","significance":"Pathogenic",
          "stars":2,"inheritance":"AR","genotype":"het"},
         {"gene":"GENED","variant":"c.9C>T","condition":"Another invented condition","significance":"Pathogenic",
-         "stars":2,"inheritance":"AR","genotype":"hom","clinical_assessment":{"version":3,"outcome":"hom","witness":["c.9C>T"]}}]}},
+         "stars":2,"inheritance":"AR","genotype":"hom","clinical_assessment":{"version":4,"outcome":"hom","witness":["c.9C>T"]}}]}},
     "expansions":{"state":"ok","data":{"loci":[
         {"locus":"LOCUS1","repeat_count":"30/250","status":"pre_mutation,full_mutation",
          "ci":"29-31/240-260","allele_sizing":"spanning/flanking"}]}},

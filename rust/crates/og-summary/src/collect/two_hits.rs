@@ -56,6 +56,19 @@ pub fn read_annotsv(
     at: Option<(String, String)>,
     consensus: Option<String>,
 ) -> Result<Option<Vec<SvRow>>, String> {
+    let mut checked = text::EvidenceRows::default();
+    let decoded = read_annotsv_with_rows(at, consensus, &mut checked)?;
+    if let Some(reason) = checked.diagnostic() {
+        return Err(reason);
+    }
+    Ok(decoded)
+}
+
+pub(super) fn read_annotsv_with_rows(
+    at: Option<(String, String)>,
+    consensus: Option<String>,
+    checked: &mut text::EvidenceRows,
+) -> Result<Option<Vec<SvRow>>, String> {
     let Some((p, _)) = at else {
         return Ok(None);
     };
@@ -88,6 +101,21 @@ pub fn read_annotsv(
             list.join(", ")
         ));
     }
+    let rows = checked.collect(rows, |row| {
+        let integer = |k| cell(&row, k).and_then(|n| n.parse::<i128>().ok());
+        match (
+            cell(&row, "SV_chrom"),
+            integer("SV_start"),
+            integer("SV_end"),
+        ) {
+            (Some(chrom), Some(start), Some(end))
+                if !matches!(chrom, "" | ".") && start >= 0 && end >= start =>
+            {
+                Ok(row)
+            }
+            _ => Err("an AnnotSV record has an invalid coordinate"),
+        }
+    });
     let support = consensus_support(&rows, consensus.as_deref());
     let py = |v: Option<&str>| v.unwrap_or("None").to_owned();
     let out = rows
@@ -746,7 +774,7 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
         Ok(Some(rows)) => {
             read.push("AnnotSV class 4 and 5 deletions (step 05)".into());
             for x in rows {
-                let Some((chrom, span)) = x.sv.split_once(':') else {
+                let Some((chrom, span)) = x.sv.rsplit_once(':') else {
                     continue;
                 };
                 let Some((a, b)) = span.split_once('-') else {

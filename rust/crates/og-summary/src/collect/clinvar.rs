@@ -82,6 +82,21 @@ pub struct HitsVcf {
 
 impl HitsVcf {
     pub fn read(path: String, rel: String) -> HitsVcf {
+        let mut rows = text::EvidenceRows::default();
+        let mut hits = Self::read_with_rows(path, rel, &mut rows);
+        if hits.read.is_ok()
+            && let Some(reason) = rows.diagnostic()
+        {
+            hits.read = Err(format!("{}: {reason}", crate::basename(&hits.path)));
+        }
+        hits
+    }
+
+    pub(super) fn read_with_rows(
+        path: String,
+        rel: String,
+        rows: &mut text::EvidenceRows,
+    ) -> HitsVcf {
         let mut floor = Floor::default();
         let mut header = true;
         let mut recs: Vec<Vec<String>> = Vec::new();
@@ -90,8 +105,11 @@ impl HitsVcf {
             if header && l.starts_with("##PGP_CALL_FLOOR=") {
                 floor_values(l, false, &mut floor);
             }
-            if !l.starts_with('#') {
-                recs.push(l.split('\t').map(str::to_owned).collect());
+            if !l.starts_with('#')
+                && !l.is_empty()
+                && let Some(fields) = rows.row(text::vcf_fields(l))
+            {
+                recs.push(fields.into_iter().map(str::to_owned).collect());
             }
         })
         .map(|()| (floor, recs))
@@ -219,6 +237,9 @@ impl Hit {
     /// `clinvar_row`: an error is the collector's note (a POS that is no
     /// integer).
     pub fn parse(r: &[String], floor: Floor) -> Result<Hit, String> {
+        if r.len() < 8 {
+            return Err("a ClinVar hit has fewer than eight VCF fields".into());
+        }
         let info = if r.len() > 7 {
             info_map(&r[7])
         } else {
@@ -833,7 +854,7 @@ impl ClinVar {
             Err(e) => return Err(e.clone()),
         };
         let mut rows = Vec::new();
-        for r in recs.iter().filter(|r| r.len() >= 8) {
+        for r in recs {
             rows.push(Hit::parse(r, floor)?);
         }
         rows.sort_by(|a, b| {

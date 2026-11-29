@@ -852,7 +852,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             Ok(x) => x,
             Err(e) => return Ok(Err(e.clone())),
         };
-        for r in recs.iter().filter(|r| r.len() >= 8) {
+        for r in recs {
             let row = Hit::parse(r, *floor)?;
             let gt = text::gt_of(r).to_owned();
             for g in row.gene.split(',') {

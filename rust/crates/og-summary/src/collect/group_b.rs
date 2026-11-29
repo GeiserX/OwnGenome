@@ -381,14 +381,20 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     });
 
     // The shared inputs, each read once.
-    let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| HitsVcf::read(p, rel));
     let mut context = super::phase::Context::production(copies, &input.assets);
+    let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| {
+        context
+            .evidence
+            .read_rows(Scope::All, "ClinVar hits", &rel, |rows| {
+                HitsVcf::read_with_rows(p, rel.clone(), rows)
+            })
+    });
     if hits.is_some() {
         let sample_vcf = format!("clinvar/{s}_pass.vcf.gz");
         let indexed = format!("{sample_vcf}.tbi");
         if let Some((path, rel)) = one(sample_vcf.clone()) {
             if let Some(records) = hits.as_ref().and_then(|h| h.read.as_ref().ok())
-                && let Err(reason) = context.load_sites(&path, raw, &records.1)
+                && let Err(reason) = context.load_sites(&path, raw, &records.1, &rel)
             {
                 let file = if one(indexed.clone()).is_none() {
                     &indexed
@@ -440,7 +446,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                         .is_none_or(|(started, m)| !super::model::is_stale(m, started))
             }) =>
         {
-            context.load_phase(&path, raw)
+            context.load_phase(&path, raw, &phase_file)
         }
         Some(_) => Err("phase output is stale or step 31 did not complete".into()),
         None => Err("read-backed phase output is missing".into()),
@@ -455,11 +461,18 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     }
     let clinical_table = one(format!("clinical/{s}_clinical_summary.tsv"));
     let clinical_vcf_at = one(format!("clinical/{s}_clinical.vcf.gz"));
+    let checked_file = format!("annotsv/{s}_sv_class4_5_checked.tsv");
+    let annotsv = context
+        .evidence
+        .read_rows(Scope::All, "AnnotSV", &checked_file, |rows| {
+            two_hits::read_annotsv_with_rows(
+                one(checked_file.clone()),
+                one(format!("sv_merged/{s}_sv_consensus.vcf.gz")).map(|(p, _)| p),
+                rows,
+            )
+        });
     let deletions = DeletionInputs {
-        annotsv: two_hits::read_annotsv(
-            one(format!("annotsv/{s}_sv_class4_5_checked.tsv")),
-            one(format!("sv_merged/{s}_sv_consensus.vcf.gz")).map(|(p, _)| p),
-        ),
+        annotsv,
         step35: two_hits::read_step35(d, raw, &input.assets, &input.tables, &mut context.evidence),
     };
     if hits.is_some() {
