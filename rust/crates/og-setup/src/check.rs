@@ -33,6 +33,7 @@ use crate::install::keep::{dirname, exists, is_file};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -292,7 +293,7 @@ pub struct Check {
     pub root: PathBuf,
     pub vars: Vars,
     pub ctx: Ctx,
-    pub engine: Engine,
+    pub engine: Engine<OsString>,
     /// GENOME_DIR without its trailing slash; "" when unset.
     pub genome: String,
     pub sample: String,
@@ -613,7 +614,7 @@ impl Check {
             (r, d, c)
         };
         let ctx = Ctx::new(root, vars.boxed()).map_err(|m| (1u8, format!("{m}\n")))?;
-        let engine = Engine::from_vars(&vars);
+        let engine = Engine::from_os_vars(&vars);
         Ok(Check {
             root: root.to_path_buf(),
             vars,
