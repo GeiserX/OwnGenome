@@ -84,8 +84,9 @@ expect "OG_ARCHES names the dual-arch check set" "$rc" 0 "$out" "OK: og is built
 rm -f "${C}/bin/.og/og-linux-aarch64"
 out=$(OG_ARCHES=x86_64 OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
 expect "OG_ARCHES=x86_64 does not require aarch64" "$rc" 0 "$out" "OK: og is built for x86_64 from*${h0}*"
-out=$(OG_ARCHES=x86_64 OG_DARWIN_ARCHES='' bash "$OG" built)
-if [ "$out" = "$h0" ]; then ok "built reads only the selected x86_64 binary"; else bad "built with one arch printed '${out}'"; fi
+if out=$(OG_ARCHES=x86_64 OG_DARWIN_ARCHES='' bash "$OG" built) && [ "$out" = "$h0" ]; then
+  ok "built reads only the selected x86_64 binary and exits 0"
+else bad "built with one arch failed or printed '${out}'"; fi
 plant "$h0"
 out=$(OG_ARCHES='' OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
 expect "an empty OG_ARCHES keeps the default pair" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64 from*${h0}*"
