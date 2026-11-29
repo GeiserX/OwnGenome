@@ -251,7 +251,7 @@ pub(super) fn curl(url: &str, method: Method, timeout: Duration) -> Result<Statu
 }
 
 pub(super) fn classify(url: &str, method: Method, exit: i32, output: &str) -> Result<Status> {
-    let mut fields = output.splitn(4, '\t');
+    let mut fields = output.split('\t');
     let (Some(code), Some(effective), Some(size), Some(error)) =
         (fields.next(), fields.next(), fields.next(), fields.next())
     else {
@@ -259,6 +259,16 @@ pub(super) fn classify(url: &str, method: Method, exit: i32, output: &str) -> Re
             "could not read curl result (exit {exit}): incomplete response metadata"
         ));
     };
+    if fields.next().is_some() {
+        return Err(format!(
+            "could not read curl result (exit {exit}): unexpected extra fields in response metadata"
+        ));
+    }
+    if exit == 0 && !error.is_empty() {
+        return Err(format!(
+            "could not read curl result (exit {exit}): expected an empty error field on success"
+        ));
+    }
     if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
         return Err(format!(
             "could not read curl result (exit {exit}): expected an HTTP status"

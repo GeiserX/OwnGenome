@@ -1104,7 +1104,9 @@ fn inventory_sorts_full_paths_in_c_order() {
 
 #[test]
 fn batch_deadline_dispatches_ten_groups_in_hostname_order() {
-    let urls: IndexMap<_, _> = (1..=10)
+    // Bash sorts discovery slot 10 ahead of slot 2, so put host 9 in slot 10.
+    let urls: IndexMap<_, _> = (1..=8)
+        .chain([10, 9])
         .map(|n| (format!("https://host{n}.test/file"), format!("a:{n}")))
         .collect();
     let config = Config {

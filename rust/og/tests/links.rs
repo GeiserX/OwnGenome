@@ -64,6 +64,18 @@ fi
             r"200\thttps://fixture.test/dead\tnan\t",
             "expected a numeric download size",
         ),
+        (
+            r"200\thttps://fixture.test/dead\t0\t\tsurplus",
+            "unexpected extra fields in response metadata",
+        ),
+        (
+            r"200\thttps://fixture.test/dead\t0\t\r\n",
+            "expected an empty error field on success",
+        ),
+        (
+            r"200\thttps://fixture.test/dead\t0\tunexpected error text",
+            "expected an empty error field on success",
+        ),
     ] {
         let result = Command::new(env!("CARGO_BIN_EXE_og"))
             .args(["dev", "links"])
