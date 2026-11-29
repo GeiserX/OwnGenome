@@ -735,7 +735,7 @@ Get started: https://geiserx.github.io/OwnGenome/getting-started/
 
 - Nextflow vcfanno now writes CADD, REVEL and AlphaMissense scores as floating-point INFO fields, matching step 30. The clinical filter can compare them with its numeric thresholds.
 
-- Step 29 estimates contamination across the BAM for targeted calls. The Nextflow Docker stub checks for shell syntax that could hide the caller option. PRS refuses inherited Docker network settings and preserves the other accepted option values. Both VCFANNO paths reject malformed REVEL headers. The Bash launcher recognizes assay flags separately from interval filenames, records the current run’s model, and preserves it during concurrent manifest refreshes.
+- Step 29 estimates contamination across the BAM for targeted calls. The Nextflow Docker stub checks each process’s effective user and flags shell syntax that could hide the caller option. PRS refuses inherited Docker network settings and preserves the other accepted option values. Both VCFANNO paths reject malformed REVEL headers. The Bash launcher recognizes assay flags separately from interval filenames, records the current run’s model, and preserves it during concurrent manifest refreshes.
 
 - Setup and the step guides now point to the terms for AnnotSV, PCGR/CPSR, Exomiser, REVEL, the UCSC chain, Illumina ORA, and Paraphase. See [Licences for downloads](docs/licences.md).
 

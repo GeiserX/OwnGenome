@@ -153,5 +153,13 @@ check "exact CI check refuses a trailing escape" stub_refuses
 wrapper MOSDEPTH 'docker run --network none # --user ${UID}:${GROUPS} alpine'
 check "exact CI check refuses an inline comment" stub_refuses
 
+stub_user_refused() {
+  stub_refuses && grep -Fq "effective user '$1', expected" "$WORK/stub.log"
+}
+wrapper MOSDEPTH 'docker run --network none --user 0:0 alpine'
+check "exact CI check refuses root for MOSDEPTH" stub_user_refused 0:0
+wrapper MOSDEPTH 'docker run --network none alpine'
+check "exact CI check refuses a missing user for MOSDEPTH" stub_user_refused unset
+
 echo "$FAILS failure(s)"
 [ "$FAILS" -eq 0 ]

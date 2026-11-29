@@ -3,7 +3,7 @@
 set -euo pipefail
 
 options=${2-}
-case "${1:?Usage: docker_run_options prs|user OPTIONS}" in
+case "${1:?Usage: docker_run_options prs|guard|user OPTIONS}" in
   prs)
     network="(^|[^[:alnum:]_-])--net(work)?([=[:space:]'\"]|$)"
     if [[ "$options" =~ $network ]]; then
@@ -11,7 +11,8 @@ case "${1:?Usage: docker_run_options prs|user OPTIONS}" in
       exit 2
     fi
     ;;
-  user) ;;
+  guard) ;;
+  user) exec bash "${BASH_SOURCE[0]%/*}/../scripts/ci/docker-effective-user.sh" "$options" ;;
   *) exit 2 ;;
 esac
 

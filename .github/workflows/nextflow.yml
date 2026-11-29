@@ -179,8 +179,19 @@ jobs:
             if ! grep -q -- '--network none' <<<"$line"; then
               echo "FAIL ${name}: no --network none"; bad=$((bad + 1))
             fi
-            if ! bin/docker_run_options user "$line"; then
+            if ! bin/docker_run_options guard "$line"; then
               echo "FAIL ${name}: Docker command could swallow the caller option"
+              bad=$((bad + 1))
+              continue
+            fi
+            process_name=${name%% *}
+            # shellcheck disable=SC2016  # the task's Bash expands the caller IDs
+            expected_user='${UID}:${GROUPS}'
+            case "${process_name##*:}" in
+              CNVPYTOR|MITO_VARIANTS) expected_user=0:0 ;;
+            esac
+            if ! user=$(bin/docker_run_options user "$line") || [ "$user" != "$expected_user" ]; then
+              echo "FAIL ${name}: effective user '${user:-unset}', expected '$expected_user'"
               bad=$((bad + 1))
             fi
           done < <(find "${RUNNER_TEMP}/test-work" -name .command.run)
