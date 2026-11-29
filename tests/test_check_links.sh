@@ -286,7 +286,7 @@ out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" LINKS_OUTAGES_FILE="$allow
   bash "$checker" "$outage_tree") || rc=$?
 if [ "$rc" -eq 0 ] \
   && [ "$(grep -cxF 'https://transport.test/outage' "$state/calls")" -eq 3 ] \
-  && grep -qF 'HTTP 502 https://transport.test/outage' <<<"$out"; then
+  && grep -qF 'HTTP 502 https://transport.test/outage (scripts/one.sh:1)' <<<"$out"; then
   pass "an active exact-status exception still probes and reports the outage"
 else echo "$out"; fail "an active exception hid the outage or stopped probing"; fi
 

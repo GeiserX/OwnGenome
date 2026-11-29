@@ -388,6 +388,7 @@ check_tree() {
     case "$code" in
       200|206) ;;
       *)
+        loc=$(CHECK_URL="$url" awk -F'\t' '$1 == ENVIRON["CHECK_URL"] { print $2; exit }' <<<"$list")
         expires=$(OUTAGE_URL="$url" awk -F '\t' -v code="$code" '
           $2 == code && $3 == ENVIRON["OUTAGE_URL"] { print $1; exit }
         ' "$LINKS_OUTAGES_FILE")
@@ -397,7 +398,6 @@ check_tree() {
           continue
         fi
         nbad=$((nbad + 1))
-        loc=$(CHECK_URL="$url" awk -F'\t' '$1 == ENVIRON["CHECK_URL"] { print $2; exit }' <<<"$list")
         [ "$nbad" -eq 1 ] && { echo "| HTTP | URL | Where |"; echo "|---|---|---|"; }
         [ "$code" = 000 ] && code="no answer"
         echo "| ${code} | ${url} | ${loc} |"
