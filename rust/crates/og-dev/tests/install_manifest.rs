@@ -830,6 +830,67 @@ fn csi_meta(end: u64, mapped: u64, no_coor: Option<u64>) -> Vec<u8> {
     bgzf(&v)
 }
 
+fn index_lookup_case(ext: &str, good: Vec<u8>, other: Vec<u8>, expected: u8) {
+    let (t, a, b) = pair("index-lookup");
+    let data = bgzf(&[7u8; 300]);
+    let name = format!("x/data.bgz.{ext}");
+    for (dir, raw) in [(&a, good), (&b, other)] {
+        write(&dir.join("x/data.bgz"), &data, 0o644);
+        write(&dir.join(&name), &bgzf(&raw), 0o644);
+    }
+    let allow = allow_file(
+        &t,
+        &format!("x/*.{ext}\tindex\ttest\tlookup offsets can move\t-\n"),
+    );
+    let (code, out, err) = compare(&manifest(&a, &[]), &manifest(&b, &[]), Some(&allow));
+    assert_eq!(code, expected, "{out}{err}");
+    if expected == 1 {
+        assert!(
+            out.contains(&format!("DIFF\tcontent\t{name}\tindex ")),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn csi_lower_offsets_must_fit_the_data() {
+    let with_lower_offset = |offset: u64| {
+        let mut raw = csi_plain(300, b"");
+        // Magic, shift, depth, l_aux, n_ref, n_bin and bin precede loffset.
+        raw[28..36].copy_from_slice(&offset.to_le_bytes());
+        raw
+    };
+    for offset in [1 << 40, 301] {
+        index_lookup_case("csi", with_lower_offset(1), with_lower_offset(offset), 1);
+    }
+    index_lookup_case("csi", with_lower_offset(1), with_lower_offset(2), 0);
+}
+
+#[test]
+fn tbi_linear_offsets_must_fit_the_data() {
+    let with_linear_offset = |offset: u64| {
+        let mut raw = b"TBI\x01".to_vec();
+        // One reference and the six tabix format fields, followed by its name.
+        for field in [1i32, 2, 1, 2, 0, i32::from(b'#'), 0, 5] {
+            raw.extend(field.to_le_bytes());
+        }
+        raw.extend(b"chr1\0");
+        // One bin with one chunk.
+        for field in [1i32, 4681, 1] {
+            raw.extend(field.to_le_bytes());
+        }
+        raw.extend(0u64.to_le_bytes());
+        raw.extend(300u64.to_le_bytes());
+        raw.extend(1i32.to_le_bytes()); // one linear window
+        raw.extend(offset.to_le_bytes());
+        raw
+    };
+    for offset in [1 << 40, 301] {
+        index_lookup_case("tbi", with_linear_offset(1), with_linear_offset(offset), 1);
+    }
+    index_lookup_case("tbi", with_linear_offset(1), with_linear_offset(2), 0);
+}
+
 #[test]
 fn an_index_beside_a_fifo_or_a_block_with_another_extra_field_is_invalid() {
     let digest = |d: &Path| {
@@ -1006,6 +1067,19 @@ fn jellyfish_mode_skips_the_header_and_compares_the_counts() {
 }
 
 #[test]
+fn jellyfish_mode_rejects_invalid_header_escapes() {
+    let row = "locityper/*.jf\tjellyfish\ttest\tthe header holds the host, folder and time of the count\t-\n";
+    let (code, out) = modes_case(
+        "jf-malformed",
+        "locityper/c.jf",
+        &jf("host", &[1, 2, 3, 4]),
+        &jf(r"bad\q", &[1, 2, 3, 4]),
+        row,
+    );
+    assert_eq!(code, 1, "a malformed Jellyfish header is green:\n{out}");
+}
+
+#[test]
 fn numeric_mode_tolerates_float_noise_only() {
     let row = "ancient/*.evec\tnumeric\ttest\tsmartpca sums floats on several threads\t-\n";
     let a = b"#eigvals: 3.123456 2.5\nI1 0.0123456 -0.0456789 Pop\n";
@@ -1018,6 +1092,33 @@ fn numeric_mode_tolerates_float_noise_only() {
     let relabelled = b"#eigvals: 3.123456 2.5\nI1 0.0123456 -0.0456789 Other\n";
     let (code, out) = modes_case("num-word", "ancient/p.evec", a, relabelled, row);
     assert_eq!(code, 1, "a changed word is green:\n{out}");
+}
+
+#[test]
+fn overlapping_allowlist_wildcards_finish_on_a_nonmatch() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rows = format!(
+            "x/{}b.bin\tskip\ttest\tvolatile\tnothing stable in it\n",
+            "*a".repeat(18)
+        );
+        let name = format!("x/{}.bin", "a".repeat(80));
+        let result = modes_case("wildcard-bounds", &name, b"old", b"new", &rows);
+        let _ = tx.send(result);
+    });
+    let (code, out) = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("overlapping wildcards did not finish matching a path");
+    assert_eq!(code, 1, "{out}");
+}
+
+#[test]
+fn allowlist_wildcards_respect_path_segments() {
+    for (pattern, expected) in [("x/*.bin", 1), ("x/a?b.bin", 1), ("x/**.bin", 0)] {
+        let rows = format!("{pattern}\tskip\ttest\tvolatile\tnothing stable in it\n");
+        let (code, out) = modes_case("wildcard-slash", "x/a/b.bin", b"old", b"new", &rows);
+        assert_eq!(code, expected, "{pattern}:\n{out}");
+    }
 }
 
 #[test]
@@ -1321,8 +1422,15 @@ fn the_control_leaves_out_what_the_seed_put_there() {
         (0, "kir/kir.dat\n"),
         "the control picks a seed file: {err}"
     );
+    fs::set_permissions(b.join("ref.fa"), fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, picked, err) = run(&["--control", &s(&manifest(&b, &[])), "--not-in", &s(&ms)]);
+    assert_eq!(
+        (code, picked.as_str()),
+        (0, "kir/kir.dat\n"),
+        "the control picks a seed file with only its mode changed: {err}"
+    );
     // A seed file the component wrote again with other bytes is its own.
-    write(&b.join("ref.fa"), b"ACGTT\n", 0o644);
+    write(&b.join("ref.fa"), b"TGCA\n", 0o644);
     fs::remove_file(b.join("kir/kir.dat")).unwrap();
     let (code, picked, _) = run(&["--control", &s(&manifest(&b, &[])), "--not-in", &s(&ms)]);
     assert_eq!((code, picked.as_str()), (0, "ref.fa\n"));
@@ -1496,6 +1604,9 @@ case "$AB_STUB" in
     mkdir -p "$dir/kir"
     printf 'the KIR data, longer than the seed file\n' >"$dir/kir/kir.dat"
     echo "[OK] KIR data" ;;
+  rewrite-seed)
+    grep -qx ACGT "$dir/ref.fa" || { echo "wrong seed baseline"; exit 1; }
+    printf 'TGCA\n' >"$dir/ref.fa" ;;
   fail)
     mkdir -p "$dir/kir"
     printf 'half of it\n' >"$dir/kir/kir.part"
@@ -1625,6 +1736,16 @@ fn ab_sh_is_red_when_side_a_fails_unless_that_exit_is_expected() {
 }
 
 #[test]
+fn ab_sh_gives_both_installers_an_independent_seed() {
+    let t = Tmp::new("ab-seed-rewrite");
+    write(&t.0.join("ref.fa"), b"ACGT\n", 0o644);
+    let (code, out) = ab("ab-rewrite", "rewrite-seed", &[("AB_SEED", &s(&t.0))]);
+    assert_eq!(fs::read(t.0.join("ref.fa")).unwrap(), b"ACGT\n", "{out}");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("[OK]   seed-unchanged"), "{out}");
+}
+
+#[test]
 fn ab_sh_runs_without_a_seed() {
     let (code, out) = ab("ab-noseed", "ok", &[("AB_SEED", "")]);
     assert_eq!(code, 0, "a run with no seed stops:\n{out}");
@@ -1738,6 +1859,14 @@ fn ab_sh_is_red_on_a_file_another_user_owns() {
         eprintln!("skipped: making a file another user owns needs root or sudo -n");
         return;
     }
+    let (code, out) = ab("ab-foreign-preflight", "ok", &[]);
+    assert_eq!(code, 0, "{out}");
+    if out.contains("[SKIP] foreign-files:") {
+        eprintln!("skipped: the A/B harness could not check foreign owners\n{out}");
+        return;
+    }
+    assert!(out.contains("[OK]   foreign-files\n"), "{out}");
+
     // A volume mounted with owners ignored takes the chown and keeps the
     // owner: nothing to test there.
     let probe = Tmp::new("ab-owner-probe");
@@ -1961,6 +2090,21 @@ fn ab_sh_skips_the_owner_check_where_a_changed_owner_does_not_stay() {
     for c in ["chgrp", "chown"] {
         write(&fake.0.join(c), b"#!/bin/sh\nexit 0\n", 0o755);
     }
+    // Give non-root runs a second group so they reach the chgrp probe.
+    write(
+        &fake.0.join("id"),
+        br#"#!/bin/sh
+if [ "$1" = -G ]; then
+  group=$(/usr/bin/id -g)
+  other=65534
+  [ "$group" != "$other" ] || other=65533
+  printf '%s %s\n' "$group" "$other"
+else
+  exec /usr/bin/id "$@"
+fi
+"#,
+        0o755,
+    );
     let path = format!("{}:{}", s(&fake.0), std::env::var("PATH").unwrap());
     let (code, out) = ab("ab-noowners", "ok", &[("PATH", &path)]);
     assert_eq!(code, 0, "{out}");

@@ -27,13 +27,11 @@
 #
 # Environment (anything else exported, such as ARCHAIC_REGIONS, reaches
 # both sides):
-#   AB_SEED       a folder put into each side's empty install folder first,
-#                 for a component that needs another one (the reference):
-#                 hard links on Linux (a copy on another filesystem), APFS
-#                 clones on macOS, never symlinks, which a container cannot
-#                 follow out of GENOME_DIR. Everything in it must belong to
-#                 the user running ab.sh, and it must still be the same
-#                 afterwards.
+#   AB_SEED       a folder copied into each side's empty install folder.
+#                 Use it for a component that needs a prior install, such
+#                 as the reference. Each side gets its own copy and uses
+#                 copy-on-write clones when supported. The user running
+#                 ab.sh must own the seed and its contents.
 #   AB_EXPECT_EXIT  the exit code side A must end with (default 0), for a
 #                 component that is meant to stop short
 #   AB_ALLOW      the allowlist (default tests/setup/install-manifest-allow.tsv)
@@ -139,11 +137,11 @@ images() {
     || echo unavailable
 }
 
-# seed DIR: the seed's content into the empty folder DIR, never as symlinks.
+# seed DIR: copy the seed into DIR so in-place writes stay on this side.
 seed() {
   [ -n "${AB_SEED:-}" ] || return 0
   if cp --version >/dev/null 2>&1; then
-    cp -al "${AB_SEED}/." "$1/" 2>/dev/null || { rm -rf "$1" && mkdir "$1" && cp -pR "${AB_SEED}/." "$1/"; }
+    cp -pR --reflink=auto "${AB_SEED}/." "$1/"
   else
     cp -cpR "${AB_SEED}/." "$1/" 2>/dev/null || { rm -rf "$1" && mkdir "$1" && cp -pR "${AB_SEED}/." "$1/"; }
   fi
@@ -373,7 +371,7 @@ path=$(manifest "${control_args[@]}") || {
   echo "ERROR: tree B has no file the component wrote that is compared byte for byte, to plant the control in." >&2
   exit 2
 }
-# The file may still be a hard link into the seed: give B its own copy first.
+# The installer may have created a hard link. Give B its own copy before the flip.
 # printf -v keeps a trailing newline in the name, which $( ) would strip.
 printf -v rel '%b' "$path"
 real="${work}/b/${rel}"
@@ -381,7 +379,7 @@ real="${work}/b/${rel}"
 copy=$(mktemp "${real%/*}/.ab-copy.XXXXXX")
 if ! cp -p "$real" "$copy" || ! mv -f "$copy" "$real"; then
   rm -f "$copy"
-  echo "ERROR: could not give tree B its own copy of ${path}; a flip could reach the seed through a hard link." >&2
+  echo "ERROR: could not give tree B its own copy of ${path}; flipping a hard-linked file could change another tree." >&2
   exit 2
 fi
 # A read-only file gets owner write for each flip only, so tree B keeps its

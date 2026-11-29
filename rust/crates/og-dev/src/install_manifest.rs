@@ -51,14 +51,13 @@
 //!   holding a record); then the count of records with no position, when the
 //!   index has it. `invalid` when it does not fit the data file, when bytes
 //!   other than that count follow the last sequence, or when the index is
-//!   over 64 MiB. Fit means every chunk ends inside the data file, and every
-//!   chunk start and end points into a BGZF block that decodes whole, to at
-//!   most 64 KiB, CRC and length matching: no further than its decoded
-//!   length, or at offset 0 at the end of the file. Offsets and bin numbers
-//!   are left out: they move with any byte of the data file, which the data
-//!   file's own row compares. htslib merges a bin into its parent when its
-//!   chunks span less than 64 KiB of the compressed file, so even the set of
-//!   bins moves with the compressed sizes.
+//!   over 64 MiB. Each chunk start, chunk end, CSI lower offset, and TBI
+//!   linear offset must point into a BGZF block that decodes whole, to at
+//!   most 64 KiB, with matching CRC and length. An offset can point to the
+//!   end of a decoded block or to byte 0 at the end of the file. The digest
+//!   leaves out offsets and bin numbers because they can move when the data
+//!   file changes. htslib merges bins whose chunks span less than 64 KiB of
+//!   the compressed file into their parents.
 //! - `jellyfish`: a jellyfish file (9 digits, then its JSON header of at
 //!   most 16 MiB): the header with the values of `hostname`, `pwd` and
 //!   `time` masked (the host, the folder and the time of the count), then
@@ -67,7 +66,7 @@
 //!   right after that length; the trailing NULs are left out of the
 //!   header, since a longer host name needs fewer of them. The rest of the
 //!   header (the layout, the hash matrix, the command line) is compared:
-//!   it decides how the counts are read.
+//!   it decides how the counts are read. Invalid JSON yields no digest.
 //! - `numeric`: a text file of at most 16 MiB with a decimal number in it:
 //!   its lines and whitespace-separated words, each word with a decimal
 //!   point or an exponent rounded to 4 significant digits, every other word
@@ -104,11 +103,10 @@
 //! # For tests/setup/ab.sh
 //!
 //! `--control B.tsv [--allow ALLOW.tsv] [--not-in SEED.tsv]` prints the
-//! smallest non-empty file compared byte for byte, leaving out a file whose
-//! row SEED.tsv holds as it is (a file the seed put there, not the
-//! component); `--flip DIR PATH` flips one bit of the byte in
-//! the middle of DIR/PATH (twice restores it); PATH must name a regular file
-//! inside DIR, reached through folders only. `--compare-logs A B` compares
+//! smallest non-empty file compared byte for byte, leaving out files with
+//! the same raw size and SHA-256 in SEED.tsv. `--flip DIR PATH` flips one
+//! bit in the middle of DIR/PATH. A second flip restores it. PATH must name
+//! a regular file inside DIR, reached through folders only. `--compare-logs A B` compares
 //! two setup logs with times, durations, speeds and download progress
 //! masked, and the missing list (`Missing (...)`, `  - item`, `retry:`)
 //! line by line, unmasked.
@@ -735,7 +733,7 @@ static JF_VOLATILE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The digest of a jellyfish file: its JSON header with the host, folder
 /// and time masked, then its counts; None when it is not one, or its
-/// header is longer than `HEADER_MAX`. Jellyfish 2 pads the header with
+/// header is invalid or exceeds `HEADER_MAX`. Jellyfish 2 pads the header with
 /// NUL bytes to its `alignment` inside the 9-digit length, so the counts
 /// start right after that length and the NULs are not hashed: a longer
 /// host name needs fewer of them.
@@ -751,13 +749,19 @@ fn jellyfish_digest(mut r: impl Read) -> std::io::Result<Option<String>> {
     if n == 0 || n > HEADER_MAX {
         return Ok(None);
     }
-    let mut json = vec![0u8; n - 1];
-    if read_full(&mut r, &mut json)? < json.len() {
+    let mut json = vec![0u8; n];
+    json[0] = len[9];
+    if read_full(&mut r, &mut json[1..])? != n - 1 {
         return Ok(None);
     }
     json.truncate(json.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1));
-    let json = String::from_utf8_lossy(&[b"{".as_slice(), &json].concat()).into_owned();
-    let header = JF_VOLATILE.replace_all(&json, r#""$1":"<masked>""#);
+    let Ok(json) = std::str::from_utf8(&json) else {
+        return Ok(None);
+    };
+    if serde_json::from_str::<serde_json::Value>(json).is_err() {
+        return Ok(None);
+    }
+    let header = JF_VOLATILE.replace_all(json, r#""$1":"<masked>""#);
     let mut h = Sha256::new();
     h.update(format!("{}\n", header.len()));
     h.update(header.as_bytes());
@@ -852,7 +856,7 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
     }
     let mut c = Cursor(&plain);
     let mut h = Sha256::new();
-    let mut chunks: Vec<(u64, u64)> = Vec::new();
+    let mut offsets = Vec::new();
     let Some(magic) = c.take(4) else {
         return Ok(None);
     };
@@ -908,8 +912,13 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
             else {
                 return Ok(None);
             };
-            if csi && c.u64().is_none() {
-                return Ok(None);
+            if csi {
+                let Some(lower) = c.u64() else {
+                    return Ok(None);
+                };
+                if bin != meta_bin {
+                    offsets.push(lower);
+                }
             }
             let Some(n_chunk) = c.count() else {
                 return Ok(None);
@@ -919,7 +928,10 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
                     return Ok(None);
                 };
                 if bin != meta_bin {
-                    chunks.push((b, e));
+                    if b > e {
+                        return Ok(None);
+                    }
+                    offsets.extend([b, e]);
                 } else if i == 1 {
                     counts = Some((b, e));
                 }
@@ -940,9 +952,14 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
             // How many 16 kb windows the linear index spans: where the
             // last record ends, whatever the offsets.
             h.update((n_intv as u64).to_le_bytes());
-            if c.take(8 * n_intv).is_none() {
+            let Some(linear) = n_intv.checked_mul(8).and_then(|n| c.take(n)) else {
                 return Ok(None);
-            }
+            };
+            offsets.extend(
+                linear
+                    .chunks_exact(8)
+                    .map(|b| u64::from_le_bytes(b.try_into().expect("an eight-byte offset"))),
+            );
         }
     }
     // The records with no position, which htslib writes after the last
@@ -957,8 +974,8 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
     }
     // Valid for the data file: a regular file, not a link (the manifest
     // compares a link's text, never its target's bytes, and a FIFO would
-    // block the read), every chunk ends inside it, at offset 0 when at its
-    // end, and every chunk start and end points into a BGZF block.
+    // block the read), and every stored offset points into a BGZF block
+    // or to byte 0 at the end of the file.
     if !fs::symlink_metadata(data).is_ok_and(|m| m.is_file()) {
         return Ok(None);
     }
@@ -966,18 +983,16 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
         return Ok(None);
     };
     let size = d.metadata()?.len();
-    let outside = |v: u64| (v >> 16) > size || ((v >> 16) == size && v & 0xffff != 0);
-    if chunks
-        .iter()
-        .any(|&(b, e)| b > e || outside(b) || outside(e))
-    {
-        return Ok(None);
-    }
     // Each block once, with the furthest offset into it, in file order.
     let mut blocks: BTreeMap<u64, u64> = BTreeMap::new();
-    for v in chunks.iter().flat_map(|&(b, e)| [b, e]) {
-        let w = blocks.entry(v >> 16).or_default();
-        *w = (*w).max(v & 0xffff);
+    for v in offsets {
+        let at = v >> 16;
+        let within = v & 0xffff;
+        if at > size || (at == size && within != 0) {
+            return Ok(None);
+        }
+        let w = blocks.entry(at).or_default();
+        *w = (*w).max(within);
     }
     for (&at, &within) in &blocks {
         if !in_block(&d, size, at, within)? {
@@ -1272,16 +1287,31 @@ fn read_allow(path: &str) -> Result<Vec<Allow>, String> {
 }
 
 /// `*` and `?` within one segment, `**` across segments; the whole path.
-fn glob(p: &[u8], s: &[u8]) -> bool {
-    match p {
-        [] => s.is_empty(),
-        [b'*', b'*', rest @ ..] => (0..=s.len()).any(|i| glob(rest, &s[i..])),
-        [b'*', rest @ ..] => (0..=s.len())
-            .take_while(|&i| i == 0 || s[i - 1] != b'/')
-            .any(|i| glob(rest, &s[i..])),
-        [b'?', rest @ ..] => matches!(s, [c, tail @ ..] if *c != b'/' && glob(rest, tail)),
-        [c, rest @ ..] => matches!(s, [d, tail @ ..] if d == c && glob(rest, tail)),
+fn glob(mut p: &[u8], s: &[u8]) -> bool {
+    // After each token, matched[i] tells whether the tokens so far match
+    // s[..i]. One pass per token bounds the work to O(p.len() * s.len()).
+    let mut matched = vec![false; s.len() + 1];
+    matched[0] = true;
+    while let [token, rest @ ..] = p {
+        p = rest;
+        if *token == b'*' {
+            let crosses_slash = rest.starts_with(b"*");
+            if crosses_slash {
+                p = &rest[1..];
+            }
+            // Keep empty matches and extend them left to right.
+            for (i, &byte) in s.iter().enumerate() {
+                matched[i + 1] |= matched[i] && (crosses_slash || byte != b'/');
+            }
+        } else {
+            // The previous token's matches are still intact to the left.
+            for (i, &byte) in s.iter().enumerate().rev() {
+                matched[i + 1] = matched[i] && (*token == byte || (*token == b'?' && byte != b'/'));
+            }
+            matched[0] = false;
+        }
     }
+    matched[s.len()]
 }
 
 fn row_for<'a>(allow: &'a [Allow], path: &str) -> Option<&'a Allow> {
@@ -1448,8 +1478,10 @@ fn control_cli(args: &[String], out: &mut dyn Write) -> Result<u8, String> {
             e.kind == "f"
                 && e.size != "0"
                 && e.size != "-"
-                // A file the seed put there as it is: not the component's.
-                && seed.get(*p) != Some(*e)
+                // Only new bytes can exercise the component's output.
+                && !seed
+                    .get(*p)
+                    .is_some_and(|old| old.kind == "f" && old.size == e.size && old.sha == e.sha)
                 && row_for(&allow, p)
                     .and_then(|r| r.content.as_ref())
                     .is_none()
