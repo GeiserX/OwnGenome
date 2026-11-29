@@ -204,18 +204,12 @@ fn switches(run_all: &str) -> Result<BTreeSet<String>, String> {
 
 /// The flags of the first `case "${1:-}" in` of `setup.sh`: every `--flag`
 /// of each pattern line, up to its `esac`. `None` only for the wrapper
-/// setup.sh becomes once og runs every installer: no `case "${1` anywhere,
-/// and a line that execs `setup install` with `"$@"`. Anything else without
-/// that exact opener is setup.sh read wrong, an error.
+/// setup.sh becomes once og runs every installer ([`is_wrapper`]). Anything
+/// else without that exact opener is setup.sh read wrong, an error.
 fn setup_flags(setup: &str) -> Result<Option<BTreeSet<String>>, String> {
     let mut lines = setup.lines();
     if !lines.any(|l| l.trim() == r#"case "${1:-}" in"#) {
-        let code = || setup.lines().map(str::trim).filter(|l| !l.starts_with('#'));
-        let wrapper = !setup.contains(r#"case "${1"#)
-            && code().any(|l| {
-                l.starts_with("exec ") && l.contains(" setup install ") && l.ends_with(r#""$@""#)
-            });
-        if wrapper {
+        if is_wrapper(setup) {
             return Ok(None);
         }
         return Err(r#"scripts/setup.sh: no `case "${1:-}" in` line, and it is not a wrapper that execs `og setup install "$@"`: the flags cannot be read"#.to_owned());
@@ -237,6 +231,43 @@ fn setup_flags(setup: &str) -> Result<Option<BTreeSet<String>>, String> {
         ));
     }
     Ok(Some(out))
+}
+
+/// Whether SETUP is the forwarding wrapper, and nothing more: past its
+/// `#!` line, comments and blank lines, each line is `set -...` or a plain
+/// assignment (`NAME=...`, `export NAME=...`), and the last is an unindented
+/// `exec ... setup install "$@"`. No line holds `;`, `&`, `|`, a backslash at
+/// its end or a `case`, so the exec is the one way out and no flag hides
+/// before it.
+fn is_wrapper(setup: &str) -> bool {
+    let code: Vec<&str> = setup
+        .lines()
+        .skip(usize::from(setup.starts_with("#!")))
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .collect();
+    let Some((last, before)) = code.split_last() else {
+        return false;
+    };
+    let plain = |l: &str| {
+        !l.contains([';', '&', '|'])
+            && !l.ends_with('\\')
+            && !l.split_whitespace().any(|w| w == "case")
+    };
+    let assignment = |l: &str| {
+        let l = l.trim();
+        let l = l.strip_prefix("export ").unwrap_or(l);
+        l.split_once('=').is_some_and(|(n, _)| {
+            n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+    };
+    code.iter().all(|l| plain(l))
+        && before
+            .iter()
+            .all(|l| l.trim().starts_with("set -") || assignment(l))
+        && last.starts_with("exec ")
+        && last.contains(" setup install ")
+        && last.trim_end().ends_with(r#""$@""#)
 }
 
 /// The images of `versions.env` whose comment starts with `optional`.
@@ -687,6 +718,57 @@ mod tests {
         let (code, text) = run(&d);
         let _ = fs::remove_dir_all(&d);
         assert_eq!(code, 0, "{text}");
+    }
+
+    /// Only the wrapper itself skips the compare: a setup.sh with a case
+    /// the parse does not read (four spaces after `case`), a planted flag
+    /// and an exec it never reaches fails; so does an exec after an exit,
+    /// in a function or behind `||`.
+    #[test]
+    fn a_script_that_only_looks_like_the_wrapper_fails() {
+        let d = copy("setup-not-wrapper");
+        edit(
+            &d,
+            "scripts/setup.sh",
+            "case \"${1:-}\" in\n  --everything)",
+            "case    \"${1:-}\" in\n  --everything)",
+        );
+        edit(
+            &d,
+            "scripts/setup.sh",
+            "|--archaic)",
+            "|--archaic|--planted-data)",
+        );
+        let p = d.join("scripts/setup.sh");
+        let text = fs::read_to_string(&p).unwrap();
+        fs::write(
+            &p,
+            format!("{text}\nexec /bin/false setup install \"$@\"\n"),
+        )
+        .unwrap();
+        let (code, out) = run(&d);
+        assert_eq!(code, 2, "{out}");
+        assert!(out.contains("it is not a wrapper"), "{out}");
+        for body in [
+            "exit 0\nexec og setup install \"$@\"\n",
+            "f() {\nexec og setup install \"$@\"\n}\n",
+            "true || exec og setup install \"$@\"\n",
+            "  exec og setup install \"$@\"\n",
+            "X=1; exit\nexec og setup install \"$@\"\n",
+        ] {
+            fs::write(&p, format!("#!/usr/bin/env bash\n{body}")).unwrap();
+            let (code, out) = run(&d);
+            assert_eq!(code, 2, "{body:?}: {out}");
+        }
+        // The wrapper with a set line and an assignment is still one.
+        fs::write(
+            &p,
+            "#!/usr/bin/env bash\nset -euo pipefail\nOG=\"$(dirname \"$0\")/../bin/og\"\nexec \"$OG\" setup install \"$@\"\n",
+        )
+        .unwrap();
+        let (code, out) = run(&d);
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(code, 0, "{out}");
     }
 
     #[test]
