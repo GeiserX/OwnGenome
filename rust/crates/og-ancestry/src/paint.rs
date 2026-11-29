@@ -979,6 +979,114 @@ mod tests {
         assert_eq!(names(), ["notes.txt"]);
     }
 
+    /// Rewrites the panel and the paint map of [`world`] in `d` for the
+    /// same people: the paint map's rows in a random order, the panel's
+    /// columns in another, the two haplotypes of some people swapped, and
+    /// every person renamed in both files.
+    fn reorder(d: &Dir, rng: &mut Rng, trial: usize) {
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(d.0.join("panel/chr1.vcf.gz")).unwrap())
+            .read_to_string(&mut text)
+            .unwrap();
+        let shuffle = |rng: &mut Rng, n: usize| -> Vec<usize> {
+            let mut v: Vec<usize> = (0..n).collect();
+            for i in (1..n).rev() {
+                v.swap(i, rng.below(i as u64 + 1) as usize);
+            }
+            v
+        };
+        let rows: Vec<&str> = text.lines().collect();
+        let people = rows
+            .iter()
+            .find(|l| l.starts_with("#CHROM"))
+            .unwrap()
+            .split('\t')
+            .count()
+            - 9;
+        let order = shuffle(rng, people);
+        let swap: Vec<bool> = (0..people).map(|_| rng.uniform() < 0.5).collect();
+        let rename = |name: &str| format!("t{trial}{name}");
+        let mut out = String::new();
+        for l in rows {
+            let c: Vec<&str> = l.split('\t').collect();
+            if l.starts_with("##") {
+                out.push_str(l);
+            } else {
+                out.push_str(&c[..9].join("\t"));
+                for &j in &order {
+                    let v = c[9 + j];
+                    let v = if l.starts_with("#CHROM") {
+                        rename(v)
+                    } else if swap[j] {
+                        let (a, b) = v.split_once('|').unwrap();
+                        format!("{b}|{a}")
+                    } else {
+                        v.to_owned()
+                    };
+                    out.push('\t');
+                    out.push_str(&v);
+                }
+            }
+            out.push('\n');
+        }
+        put_gz(d, "panel/chr1.vcf.gz", &out);
+        let map = d.read("model/paint_map.tsv");
+        let lines: Vec<&str> = map.lines().collect();
+        let renamed: String = shuffle(rng, lines.len())
+            .into_iter()
+            .map(|i| {
+                let (s, g) = lines[i].split_once('\t').unwrap();
+                format!("{}\t{g}\n", rename(s))
+            })
+            .collect();
+        d.put("model/paint_map.tsv", &renamed);
+    }
+
+    #[test]
+    fn the_order_naming_and_phase_labels_of_references_change_no_byte() {
+        // Ten AFR references and four EAS: AFR's 20 haplotypes are
+        // measured on two subsets of the size of EAS's 8.
+        let paint_map: String = (0..10)
+            .map(|i| format!("a{i}\tAFR\n"))
+            .chain((0..4).map(|i| format!("e{i}\tEAS\n")))
+            .collect();
+        let d = Dir::new("paint-order");
+        let args = world(&d);
+        d.put("model/paint_map.tsv", &paint_map);
+        assert_eq!(run_owned(&args).0, 0);
+        let msp = d.read("paint/chr1.msp.tsv");
+        let params = d.read("paint/params.tsv");
+        let mut rng = Rng::new(654);
+        for trial in 0..6 {
+            let e = Dir::new(&format!("paint-order-{trial}"));
+            let args = world(&e);
+            e.put("model/paint_map.tsv", &paint_map);
+            reorder(&e, &mut rng, trial);
+            let (rc, out, err) = run_owned(&args);
+            assert_eq!(rc, 0, "{out}{err}");
+            assert_eq!(e.read("paint/chr1.msp.tsv"), msp, "order {trial}");
+            assert_eq!(e.read("paint/params.tsv"), params, "order {trial}");
+        }
+    }
+
+    #[test]
+    fn groups_outside_the_continental_level_come_in_name_order() {
+        let refs = |gs: &[&str]| -> Vec<(String, String)> {
+            gs.iter()
+                .enumerate()
+                .map(|(i, g)| (format!("s{i}"), (*g).to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            groups(&refs(&["OCE", "AFR", "MID"]), None),
+            ["AFR", "MID", "OCE"]
+        );
+        assert_eq!(
+            groups(&refs(&["MID", "OCE", "AFR"]), None),
+            ["AFR", "MID", "OCE"]
+        );
+    }
+
     #[test]
     fn the_start_reaches_the_engine_in_the_model_group_order() {
         let d = Dir::new("paint-handoff");

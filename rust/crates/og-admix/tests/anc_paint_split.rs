@@ -249,6 +249,132 @@ fn a_group_with_few_references_is_not_outpainted_by_one_with_many() {
     assert!(accuracy >= 0.99, "accuracy {accuracy}, below 0.99");
 }
 
+/// A panel of `haps` (group, alleles), in that order.
+fn panel_from(haps: &[(usize, Vec<u8>)], groups: usize) -> RefPanel {
+    let sites = haps[0].1.len();
+    let mut panel = RefPanel::new(haps.iter().map(|(g, _)| *g).collect(), groups).unwrap();
+    let mut row = vec![0u64; words(haps.len())];
+    for m in 0..sites {
+        row.iter_mut().for_each(|w| *w = 0);
+        for (h, (_, a)) in haps.iter().enumerate() {
+            row[h / 64] |= u64::from(a[m]) << (h % 64);
+        }
+        panel.push_site(&row);
+    }
+    panel
+}
+
+/// Every byte the painting gives: the parameters, the log-likelihood, and
+/// each site's posterior and call.
+fn fingerprint(p: &og_admix::paint::Painting) -> Vec<u64> {
+    let mut out: Vec<u64> = p.params.mu.iter().map(|x| x.to_bits()).collect();
+    out.extend(p.params.rho.iter().map(|x| x.to_bits()));
+    out.push(p.params.generations.to_bits());
+    out.push(p.params.epsilon.to_bits());
+    out.push(p.loglik.to_bits());
+    out.push(p.rounds as u64);
+    for c in &p.chroms {
+        for h in &c.haplotypes {
+            out.extend(h.posterior.iter().map(|x| x.to_bits()));
+            out.extend(h.calls.iter().map(|&c| c as u64));
+        }
+    }
+    out
+}
+
+fn paint_one(panel: RefPanel, targets: &[Vec<u8>], mu: Vec<f64>) -> og_admix::paint::Painting {
+    let chrom = ChromInput {
+        name: "chr1".into(),
+        cm: map_cm(targets[0].len()),
+        panel,
+        targets: targets.iter().map(|t| Bits::from_alleles(t)).collect(),
+    };
+    paint(
+        std::slice::from_ref(&chrom),
+        start(&chrom, mu),
+        &Options {
+            threads: 2,
+            rounds: 5,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn which_homolog_of_a_reference_person_is_listed_first_changes_nothing() {
+    // Group 0 has four people (8 haplotypes): one 0|0 and three 1|1.
+    // Group 1 has eight (16 haplotypes), each carrying one haplotype of
+    // all 0 and one of all 1. The person is all 0. Group 1 is measured on
+    // two subsets of 8. Dealt in panel order with every person written
+    // 0|1, one subset held all eight 0 haplotypes and the other none; with
+    // the last four people written 1|0, each held four, and every call
+    // turned from group 0 to group 1.
+    let sites = 1_000;
+    let hap = |a: u8| vec![a; sites];
+    let encode = |swapped: usize| -> RefPanel {
+        let mut haps: Vec<(usize, Vec<u8>)> = vec![(0, hap(0)), (0, hap(0))];
+        for _ in 0..3 {
+            haps.extend([(0, hap(1)), (0, hap(1))]);
+        }
+        for p in 0..8 {
+            let pair = if p >= 8 - swapped { [1, 0] } else { [0, 1] };
+            haps.extend(pair.map(|a| (1, hap(a))));
+        }
+        panel_from(&haps, 2)
+    };
+    let targets = [hap(0), hap(0)];
+    let first = paint_one(encode(0), &targets, vec![0.5, 0.5]);
+    let second = paint_one(encode(4), &targets, vec![0.5, 0.5]);
+    let ones = |p: &og_admix::paint::Painting| {
+        p.chroms[0].haplotypes[0]
+            .calls
+            .iter()
+            .filter(|&&c| c == 1)
+            .count()
+    };
+    eprintln!(
+        "group 1 calls: {} with every person 0|1, {} with four written 1|0",
+        ones(&first),
+        ones(&second)
+    );
+    assert_eq!(ones(&first), ones(&second));
+    assert!(fingerprint(&first) == fingerprint(&second));
+}
+
+#[test]
+fn the_order_of_the_reference_haplotypes_changes_no_byte() {
+    // Three close groups of 8, 20 and 44 reference haplotypes, so the two
+    // larger ones are measured on 2 and 5 subsets. The same haplotypes in
+    // eight random orders give the same bytes as the panel's own order.
+    let mut rng = Rng::stream(20261129, "order");
+    let pop = founders(&mut rng, GROUPS, 8, 2_000, 0.1);
+    let mut haps: Vec<(usize, Vec<u8>)> = Vec::new();
+    for (g, n) in [(0, 8), (1, 20), (2, 44)] {
+        for _ in 0..n {
+            haps.push((g, mosaic(&mut rng, &pop[g], 0.01, 0.005)));
+        }
+    }
+    let mut minor = mosaic(&mut rng, &pop[0], 0.02, 0.005);
+    let other = mosaic(&mut rng, &pop[2], 0.02, 0.005);
+    minor[800..1_200].copy_from_slice(&other[800..1_200]);
+    let targets = [mosaic(&mut rng, &pop[1], 0.02, 0.005), minor];
+    let mu = vec![0.4, 0.4, 0.2];
+    let want = fingerprint(&paint_one(panel_from(&haps, GROUPS), &targets, mu.clone()));
+    for trial in 0..8 {
+        let mut shuffled = haps.clone();
+        for i in (1..shuffled.len()).rev() {
+            let j = rng.below(i as u64 + 1) as usize;
+            shuffled.swap(i, j);
+        }
+        let got = fingerprint(&paint_one(
+            panel_from(&shuffled, GROUPS),
+            &targets,
+            mu.clone(),
+        ));
+        assert!(got == want, "order {trial} gives other bytes");
+    }
+}
+
 #[test]
 fn a_minor_ancestry_of_four_percent_is_still_painted() {
     // Haplotype 1 carries group 2 on sites 2,000 to 2,480: 4% of the
