@@ -2,9 +2,9 @@
 
 use super::assets::carrier_genes;
 use super::clinvar::{Floor, Hit, HitRecords, VarKey, condition_fields, obj, opt_int};
-use super::phase::{self, Call, Finding, Genotype, Quality, Rule};
+use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
-use super::two_hits::{DeletionInputs, Spans, gene_deletions};
+use super::two_hits::{DeletionInputs, locus_records};
 use indexmap::IndexMap;
 use pycompat::json::Value;
 
@@ -12,32 +12,13 @@ use pycompat::json::Value;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Carrier(pub Value);
 
-/// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
-fn joined_keys(r: &[String]) -> Vec<VarKey> {
-    let info = r.get(7).map(String::as_str).unwrap_or("");
-    let v = text::info_map(info)
-        .get("PGP_JOINED_FROM")
-        .copied()
-        .unwrap_or("");
-    v.split('|')
-        .filter_map(|p| {
-            let mut it = p.rsplitn(4, ':');
-            let (alt, rf, pos, chrom) = (it.next()?, it.next()?, it.next()?, it.next()?);
-            let pos = crate::int(pos).ok()?;
-            Some((chrom.to_owned(), pos, rf.to_owned(), alt.to_owned()))
-        })
-        .collect()
-}
-
 struct Raw {
     key: VarKey,
     gt: String,
-    ps: Option<String>,
     ad: Option<String>,
     gq: Option<i128>,
     dp: Option<i128>,
-    joined: Vec<VarKey>,
-    hypomorph: Option<String>,
+    disease: Disease,
     aside: bool,
     item: IndexMap<String, Value>,
 }
@@ -50,14 +31,14 @@ impl Carrier {
         hits: &Result<HitRecords, String>,
         deletions: &DeletionInputs,
     ) -> Result<Carrier, String> {
-        Self::read_with_copies(assets, hits, deletions, None)
+        Self::read_with_context(assets, hits, deletions, &Context::default())
     }
 
-    pub(super) fn read_with_copies(
+    pub(super) fn read_with_context(
         assets: &str,
         hits: &Result<HitRecords, String>,
         deletions: &DeletionInputs,
-        copies: Option<(f64, f64)>,
+        context: &Context,
     ) -> Result<Carrier, String> {
         let unavailable = |e: String| Carrier(obj([("unavailable", Value::Str(e))]));
         let genes = match carrier_genes(assets) {
@@ -70,6 +51,7 @@ impl Carrier {
             Ok((f, r)) => (*f, r),
             Err(e) => return Ok(unavailable(e.clone())),
         };
+        let phenotypes = super::acmg::phenotypes(assets).unwrap_or_default();
         let mut items = Vec::new();
         let mut groups: IndexMap<String, Vec<usize>> = IndexMap::new();
         for r in recs.iter().filter(|r| r.len() >= 8) {
@@ -109,31 +91,29 @@ impl Carrier {
                     );
                     item.insert("name".into(), Value::Str(s.name.clone()));
                 }
-                let hypomorph = sev.filter(|s| s.kind.as_deref() == Some("hypomorph"));
                 groups.entry(g.to_owned()).or_default().push(items.len());
                 items.push(Raw {
                     key: key.clone(),
                     gt: gt.clone(),
-                    ps: gt_field(r, "PS"),
                     ad: gt_field(r, "AD"),
                     gq: row.gq,
                     dp: row.dp,
-                    joined: joined_keys(r),
-                    hypomorph: hypomorph.map(|s| s.name.clone()),
+                    disease: Disease::of(
+                        g,
+                        row.conditions.as_deref().unwrap_or_default(),
+                        |condition| {
+                            super::acmg::words(&condition.name) == super::acmg::words(&x.condition)
+                                || phenotypes.get(g).is_some_and(|p| p.matches(condition))
+                        },
+                    ),
                     aside: sev.is_some(),
                     item,
                 });
             }
         }
-        let spans: Spans = genes
-            .iter()
-            .map(|(g, x)| (g.clone(), x.span.clone()))
-            .collect();
-        let (dels, read, unread) = gene_deletions(deletions, &spans);
-        let mut two = Vec::new();
+        let (evidence, read, unread) = locus_records(deletions);
         let mut rows = Vec::new();
         for (gene, indexes) in &groups {
-            let evidence = dels.get(gene).map_or(&[][..], Vec::as_slice);
             let calls: Vec<_> = indexes
                 .iter()
                 .map(|&i| {
@@ -141,8 +121,6 @@ impl Carrier {
                     Call {
                         key: &raw.key,
                         gt: &raw.gt,
-                        ps: raw.ps.as_deref(),
-                        joined: &raw.joined,
                         quality: Quality {
                             gq: raw.gq,
                             dp: raw.dp,
@@ -150,8 +128,8 @@ impl Carrier {
                             floor,
                             flagged: false,
                         },
-                        hypomorph: raw.hypomorph.as_deref(),
-                        excluded: raw.aside && raw.hypomorph.is_none(),
+                        disease: &raw.disease,
+                        excluded: raw.aside,
                         specific: false,
                         predicted: false,
                     }
@@ -162,80 +140,27 @@ impl Carrier {
             } else {
                 Rule::Single
             };
-            let result = phase::evaluate(&calls, evidence, copies, rule);
-            if let Some((variant, deletion)) = result.deletion
-                && let Some(finding) = result.finding
-            {
-                let raw = &items[indexes[variant]];
-                two.push(obj([
-                    ("gene", Value::Str(gene.clone())),
-                    ("variant", raw.item["variant"].clone()),
-                    (
-                        "genotype",
-                        Value::Str(result.rows[variant].genotype.word().into()),
-                    ),
-                    ("condition", raw.item["condition"].clone()),
-                    ("inheritance", raw.item["inheritance"].clone()),
-                    (
-                        "allele",
-                        raw.hypomorph.clone().map_or(Value::Null, Value::Str),
-                    ),
-                    ("deletion", Value::Str(evidence[deletion].text.clone())),
-                    (
-                        "verdict",
-                        Value::Str(finding.pair().unwrap_or("unclear").into()),
-                    ),
-                    ("interpretation", Value::Str(finding.message().into())),
-                    (
-                        "why",
-                        Value::Str(
-                            result
-                                .proof
-                                .clone()
-                                .unwrap_or_else(|| finding.message().into()),
-                        ),
-                    ),
-                ]));
-            }
-            for (&i, row) in indexes.iter().zip(result.rows) {
-                rows.push((i, row, result.finding, result.proof.clone()));
-            }
+            let result = phase::evaluate(gene, &calls, &evidence, context, rule);
+            rows.extend(indexes.iter().copied().zip(result.rows));
         }
-        rows.sort_by_key(|(i, _, _, _)| *i);
+        rows.sort_by_key(|(i, _)| *i);
         let (mut carriers, mut both, mut set_aside, mut uncertain) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (raw, (_, row, finding, proof)) in items.into_iter().zip(rows) {
+        for (raw, (_, row)) in items.into_iter().zip(rows) {
             let mut item = raw.item;
             item.insert("genotype".into(), Value::Str(row.genotype.word().into()));
             item.insert("zygosity".into(), Value::Str(row.genotype.word().into()));
-            if let Some(word) = row.interpretation {
-                item.insert("interpretation".into(), Value::Str(word.into()));
-            }
-            if row.genotype != Genotype::Unknown
-                && row.genotype != Genotype::Reference
-                && let Some(finding) = finding
-                && finding.pair().is_some()
-            {
-                let pair = if finding == Finding::Two {
-                    "two hits"
-                } else {
-                    "possible two hits"
-                };
-                item.insert("pair".into(), Value::Str(pair.into()));
-                if let Some(proof) = proof {
-                    item.insert("phase".into(), Value::Str(proof));
-                }
+            if let Some(decision) = &row.decision {
+                decision.record(&mut item);
             }
             let item = Value::Object(item);
             if raw.aside {
                 set_aside.push(item);
-            } else if finding == Some(Finding::Unclear) && row.genotype != Genotype::Reference
-                || row.genotype == Genotype::Unknown
-            {
+            } else if row.decision == Some(Decision::Unclear) || row.genotype == Genotype::Unknown {
                 uncertain.push(item);
             } else {
                 match row.genotype {
-                    Genotype::Hom | Genotype::Hemi => both.push(item),
+                    Genotype::Hom => both.push(item),
                     Genotype::Het => carriers.push(item),
                     Genotype::Unknown | Genotype::Reference => {}
                 }
@@ -251,7 +176,7 @@ impl Carrier {
             (
                 "two_hits",
                 obj([
-                    ("genes", Value::Array(two)),
+                    ("genes", Value::Array(Vec::new())),
                     ("deletions_read", strs(read)),
                     ("deletions_not_read", strs(unread)),
                 ]),

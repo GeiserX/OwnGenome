@@ -271,7 +271,12 @@
       "name": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      }
     ],
     "two_hits": {
@@ -298,7 +303,12 @@
       "condition": "MUTYH-related polyposis",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      },
      {
       "gene": "HFE",
@@ -312,7 +322,12 @@
       "condition": "Symptomatic form of HFE-related hemochromatosis",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      },
      {
       "gene": "CFTR",
@@ -326,7 +341,12 @@
       "condition": "Cystic fibrosis",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      },
      {
       "gene": "GJB2",
@@ -341,7 +361,12 @@
       "combined_allele": "combined allele of chr13:20189473 C>T + chr13:20189475 G>A",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      },
      {
       "gene": "BRCA1",
@@ -356,7 +381,12 @@
       "combined_allele": "part of a combined allele: chr17:43057100 C>T, chr17:43057102 A>G; unphased, so the parts may sit on different haplotypes",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      },
      {
       "gene": "GLA",
@@ -371,7 +401,12 @@
       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      },
      {
       "gene": "HBA1",
@@ -385,7 +420,12 @@
       "condition": "Alpha-thalassemia",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      },
      {
       "gene": "SMN1",
@@ -399,7 +439,12 @@
       "condition": "Spinal muscular atrophy",
       "genotype": "unknown",
       "zygosity": "unknown",
-      "interpretation": "variant found, genotype uncertain"
+      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+      "clinical_assessment": {
+       "version": 1,
+       "outcome": "unphased",
+       "witness": []
+      }
      }
     ]
    }

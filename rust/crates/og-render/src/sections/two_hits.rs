@@ -5,17 +5,6 @@
 use crate::model::Malformed;
 use crate::sections::clinvar::D;
 
-/// `str.capitalize()`: the first character upper case, the rest lower.
-fn capitalize(s: &str) -> String {
-    let mut c = s.chars();
-    match c.next() {
-        Some(first) => {
-            pycompat::text::upper(&first.to_string()) + &pycompat::text::lower(c.as_str())
-        }
-        None => String::new(),
-    }
-}
-
 /// `"; ".join(items)` of a list of strings.
 fn joined(v: &D<'_>) -> Result<String, Malformed> {
     let items = v.items()?;
@@ -30,49 +19,19 @@ pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
     };
     let mut out = Vec::new();
     let genes = t.at("genes")?;
-    let mut assessed = false;
     for x in genes.items()? {
-        let allele = match x.opt("allele")? {
-            Some(a) => format!(" ({})", a.text()?),
-            None => String::new(),
-        };
-        // A biallelic verdict is proven (read-backed phase, or a call
-        // homozygous inside the deletion); every other verdict is a maybe.
-        if let Some(interpretation) = x.opt("interpretation")? {
-            assessed = true;
-            let word = interpretation.text()?;
-            let proof = x.s("why")?;
-            let suffix = if word == proof {
-                String::new()
-            } else {
-                format!(" ({proof})")
-            };
-            out.push(format!(
-                "{} ({}; {}): {} and {} {}{allele}; {word}{suffix}",
-                x.s("gene")?,
-                x.s("condition")?,
-                x.s("inheritance")?,
-                x.s("deletion")?,
-                x.s("variant")?,
-                x.s("genotype")?
-            ));
-            continue;
-        }
-        let verdict = x.at("verdict")?.string()?;
-        let hit = if verdict == "biallelic" {
-            "both copies are hit"
+        let (meaning, _) = og_summary::collect::phase::interpretation(x.v)
+            .unwrap_or((og_summary::collect::phase::UNPHASED, Vec::new()));
+        // A structural variant is outside the 1.0 allowlist, including in caches.
+        let meaning = if meaning == og_summary::collect::phase::UNCLEAR {
+            meaning
         } else {
-            "both copies may be hit"
+            og_summary::collect::phase::UNPHASED
         };
         out.push(format!(
-            "{}: {} ({}; AR), {hit}: {} and {} {}{allele}; {}",
-            capitalize(verdict),
+            "{} ({}); {meaning}",
             x.s("gene")?,
-            x.s("condition")?,
-            x.s("deletion")?,
-            x.s("variant")?,
-            x.s("genotype")?,
-            x.s("why")?
+            x.s("condition")?
         ));
     }
     let found = if genes.truthy() {
@@ -92,11 +51,7 @@ pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
     } else {
         String::new()
     };
-    let title = if assessed {
-        "Deletion and sequence findings across callers"
-    } else {
-        "Two hits across callers (a deletion plus a variant on the other copy)"
-    };
+    let title = "Deletion and sequence findings across callers";
     out.push(format!(
         "{title}: {found}deletions read from {read}{not_read}"
     ));

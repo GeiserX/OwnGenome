@@ -634,7 +634,7 @@ fn the_partial_call_construct_scan_and_always_report_rows_reach_the_summary() {
     expect(
         data(&summary, "carrier"),
         "uncertain.0.interpretation",
-        r#""variant found, genotype uncertain""#,
+        r#""two variants found, phase not determined; confirm with clinical testing""#,
     );
 
     let mut hits = Vec::new();
@@ -752,7 +752,7 @@ fn annotsv_postfilter_preserves_the_phase_used_by_two_hits() {
     const OUTPUT: &str = "annotsv/S_sv_class4_5_checked.tsv";
     let d = Sample::new("annotsv-phase", "S");
     d.put(CLINVAR, format!("{VCF}chr1\t45332000\t.\tC\tT\t50\tPASS\tGENEINFO=MUTYH:4595;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT:GQ:DP:AD:PS\t1|0:50:30:15,15:45330000\n"));
-    for (gt, verdict) in [("0|1", "biallelic"), ("0/0", ""), (".|1", "")] {
+    for gt in ["0|1", "0/0", ".|1"] {
         d.put(INPUT, format!(
             "AnnotSV_ID\tSV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tID\tINFO\tFORMAT\tS\tAnnotation_mode\tGene_name\tB_loss_AFmax\tACMG_class\tAnnotSV_ranking_score\n\
              1_45335001_45337000_DEL_1\t1\t45335000\t45337000\t-2000\tDEL\tSV1\tEND=45337000;SVTYPE=DEL;SVCALLER=manta\tGT:PS\t{gt}:45330000\tfull\tMUTYH\t\t4\t0.95\n"
@@ -773,23 +773,10 @@ fn annotsv_postfilter_preserves_the_phase_used_by_two_hits() {
         let Value::Array(genes) = at(data(&summary, "carrier"), "two_hits.genes") else {
             panic!("missing two-hit gene list");
         };
-        let pair = genes
-            .iter()
-            .find(|row| matches!(at(row, "gene"), Value::Str(g) if g == "MUTYH"));
-        if verdict.is_empty() {
-            assert!(pair.is_none());
-        } else {
-            let pair = pair.expect("the MUTYH deletion and ClinVar hit should pair");
-            assert_eq!(at(pair, "verdict"), &Value::Str(verdict.into()));
-            let why = string(pair, "why");
-            if gt == "0|1" {
-                assert!(why.contains("in trans"), "{why}");
-                assert!(why.contains("phase set 45330000"), "{why}");
-            } else {
-                assert!(why.starts_with("phase unknown"), "{why}");
-                assert!(!why.contains("in cis"), "{why}");
-            }
-        }
+        assert!(
+            genes.is_empty(),
+            "structural calls cannot supply a phase witness"
+        );
     }
 }
 

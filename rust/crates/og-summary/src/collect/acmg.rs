@@ -38,16 +38,14 @@
 //! check it. An LMNA variant that may be a missense one
 //! carries the case-evidence condition in `rule_condition`.
 
-use super::assets::{
-    ACMG_SF_VERSION, Key, Limit, Lof, Rule, acmg_sf_rules, asset_rows, carrier_genes,
-};
+use super::assets::{ACMG_SF_VERSION, Key, Limit, Lof, Rule, acmg_sf_rules, asset_rows};
 use super::clinvar::{
     COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, obj, opt_int,
     opt_s,
 };
-use super::phase::{self, Call, Genotype, Quality, Rule as PhaseRule};
+use super::phase::{self, Call, Context, Disease, Genotype, Quality, Rule as PhaseRule};
 use super::text::{self, digits, format_map, gt_field, info_map};
-use super::two_hits::{DeletionInputs, Spans, gene_deletions};
+use super::two_hits::{DeletionInputs, locus_records};
 use indexmap::IndexMap;
 use pycompat::json::Value;
 use pycompat::text::isdigit;
@@ -566,7 +564,6 @@ impl Kind {
 }
 
 /// Evidence and display fields for one candidate.
-#[derive(Debug, Clone)]
 struct Cand {
     kind: Kind,
     gene: String,
@@ -578,23 +575,11 @@ struct Cand {
     floor: Floor,
     flagged: bool,
     gt: String,
-    ps: Option<String>,
-    joined: Vec<Key>,
+    disease: Disease,
     apart: Option<String>,
 }
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
-fn joined_keys(v: &str) -> Vec<Key> {
-    v.split('|')
-        .filter_map(|p| {
-            let mut it = p.rsplitn(4, ':');
-            let (alt, r, pos, chrom) = (it.next()?, it.next()?, it.next()?, it.next()?);
-            let pos = crate::int(pos).ok()?;
-            Some((chrom.to_owned(), pos, r.to_owned(), alt.to_owned()))
-        })
-        .collect()
-}
-
 /// `sf_structural`: step 05's class 4 and 5 SVs in genes whose rule allows
 /// them, and the class 4 or 5 deletions over a gene's sv_regions. A common
 /// SV is left out, but not one inside a much larger common SV, nor one with
@@ -673,8 +658,7 @@ fn sf_structural(
                 floor: Floor::default(),
                 flagged: false,
                 gt: String::new(),
-                ps: None,
-                joined: Vec::new(),
+                disease: Disease::default(),
                 apart: None,
             });
         }
@@ -743,6 +727,12 @@ pub fn words(s: &str) -> String {
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+pub(super) fn explicit_disease(gene: &str, condition: &Condition) -> bool {
+    !condition.placeholder()
+        && !PANEL_TERMS.contains(&words(&condition.name).as_str())
+        && !umbrella(gene, &condition.name)
 }
 
 impl Phenotype {
@@ -830,11 +820,11 @@ pub struct Inputs<'a> {
 /// list or an input cannot be read. An `Err` is the collector's note of the
 /// whole clinical section.
 pub fn acmg_sf(i: &Inputs) -> Result<Value, String> {
-    acmg_sf_with_copies(i, None)
+    acmg_sf_with_context(i, &Context::default())
 }
 
-pub(super) fn acmg_sf_with_copies(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Value, String> {
-    match tier(i, copies)? {
+pub(super) fn acmg_sf_with_context(i: &Inputs, context: &Context) -> Result<Value, String> {
+    match tier(i, context)? {
         Ok(v) => Ok(v),
         Err(why) => Ok(obj([
             ("version", Value::Str(ACMG_SF_VERSION.into())),
@@ -849,7 +839,7 @@ pub(super) fn acmg_sf_with_copies(i: &Inputs, copies: Option<(f64, f64)>) -> Res
 
 /// `acmg_sf_tier`: the outer error is the section's note, the inner one
 /// the reason the tier is unavailable.
-fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>, String> {
+fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> {
     let rules = match acmg_sf_rules(i.assets) {
         Ok(r) => r,
         Err(e) => return Ok(Err(e)),
@@ -865,12 +855,6 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
         for r in recs.iter().filter(|r| r.len() >= 8) {
             let row = Hit::parse(r, *floor)?;
             let gt = text::gt_of(r).to_owned();
-            let joined = joined_keys(
-                info_map(&r[7])
-                    .get("PGP_JOINED_FROM")
-                    .copied()
-                    .unwrap_or(""),
-            );
             for g in row.gene.split(',') {
                 if !rules.contains_key(g) {
                     continue;
@@ -914,8 +898,9 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
                     floor: *floor,
                     flagged: false,
                     gt: gt.clone(),
-                    ps: gt_field(r, "PS"),
-                    joined: joined.clone(),
+                    disease: Disease::of(g, row.conditions.as_deref().unwrap_or_default(), |c| {
+                        pheno.get(g).is_some_and(|p| p.matches(c))
+                    }),
                     apart: None,
                 });
             }
@@ -976,8 +961,7 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
                     floor: Floor::default(),
                     flagged: x.weak,
                     gt: x.genotype.clone(),
-                    ps: x.ps.clone(),
-                    joined: Vec::new(),
+                    disease: Disease::default(),
                     apart: None,
                 });
             }
@@ -1037,17 +1021,7 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
     }
     let (svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);
 
-    let (spans, two_hit_note): (Spans, Option<String>) = match carrier_genes(i.assets) {
-        Ok(g) => (g.into_iter().map(|(k, v)| (k, v.span)).collect(), None),
-        Err(e) => (
-            IndexMap::new(),
-            Some(format!(
-                "A deletion as the second hit: only AnnotSV's gene names were read; step 35's \
-                 deletions need the gene spans of {e}"
-            )),
-        ),
-    };
-    let (dels, _, _) = gene_deletions(i.deletions, &spans);
+    let (evidence, _, _) = locus_records(i.deletions);
     let small: Vec<_> = clinvar.into_iter().chain(high).collect();
     let mut by_gene = IndexMap::<&str, Vec<usize>>::new();
     for (i, x) in small.iter().enumerate() {
@@ -1070,8 +1044,6 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
                 Call {
                     key,
                     gt: &x.gt,
-                    ps: x.ps.as_deref(),
-                    joined: &x.joined,
                     quality: Quality {
                         gq: x.gq,
                         dp: x.dp,
@@ -1079,38 +1051,25 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
                         floor: x.floor,
                         flagged: x.flagged,
                     },
-                    hypomorph: rule
-                        .severity
-                        .get(key)
-                        .filter(|s| s.kind.as_deref() == Some("hypomorph"))
-                        .map(|s| s.name.as_str()),
-                    excluded: x.apart.is_some(),
+                    disease: &x.disease,
+                    excluded: x.apart.is_some() || rule.severity.contains_key(key),
                     specific: rule.variants.contains_key(key),
                     predicted: x.kind == Kind::High,
                 }
             })
             .collect();
-        let evidence = dels.get(gene).map_or(&[][..], Vec::as_slice);
-        let result = phase::evaluate(&calls, evidence, copies, mode);
-        for (i, row) in indexes.into_iter().zip(result.rows) {
-            rows.push((
-                i,
-                row,
-                result.finding,
-                result.proof.clone(),
-                result.partial.clone(),
-            ));
-        }
+        let result = phase::evaluate(gene, &calls, &evidence, context, mode);
+        rows.extend(indexes.into_iter().zip(result.rows));
     }
-    rows.sort_by_key(|(i, _, _, _, _)| *i);
+    rows.sort_by_key(|(i, _)| *i);
     let mut reported: [Vec<Value>; 3] = Default::default();
     let mut not_reported = Vec::new();
-    for (x, (_, row, finding, proof, partial)) in small.into_iter().zip(rows) {
+    for (x, (_, row)) in small.into_iter().zip(rows) {
         let rule = &rules[&x.gene];
         let mut f = x.fields;
         f.insert("genotype".into(), Value::Str(row.genotype.word().into()));
-        if let Some(word) = row.interpretation {
-            f.insert("interpretation".into(), Value::Str(word.into()));
+        if let Some(decision) = &row.decision {
+            decision.record(&mut f);
         }
         if row.report {
             f.insert("rule".into(), Value::Str(rule.table_text.clone()));
@@ -1126,30 +1085,16 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
                     x.gene
                 )));
             }
-            f.insert(
-                "severity".into(),
-                partial.map_or(Value::Null, |name| {
-                    Value::Str(format!("partial deficiency: {name} is a hypomorph allele"))
-                }),
-            );
-            if row.genotype != Genotype::Unknown
-                && let Some(finding) = finding
-                && let Some(pair) = finding.pair()
-            {
-                f.insert("pair".into(), Value::Str(pair.into()));
-                if let Some(proof) = proof {
-                    f.insert("phase".into(), Value::Str(proof));
-                }
-            }
+            f.insert("severity".into(), Value::Null);
             reported[usize::from(x.kind == Kind::High)].push(Value::Object(f));
         } else {
             let reason = x.apart.unwrap_or_else(|| {
                 if row.genotype == Genotype::Reference {
                     format!("no alt copy called (GT {})", x.gt)
                 } else {
-                    row.interpretation.map_or_else(
+                    row.decision.as_ref().map_or_else(
                         || format!("{} is reported for {}", x.gene, rule.table_text),
-                        str::to_owned,
+                        |decision| decision.message().to_owned(),
                     )
                 }
             });
@@ -1208,7 +1153,7 @@ fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>,
         ("structural_checked", Value::Bool(sv_checked)),
         ("structural_note", opt_s(sv_note.as_deref())),
         ("not_reported", Value::Array(not_reported)),
-        ("two_hit_note", opt_s(two_hit_note.as_deref())),
+        ("two_hit_note", Value::Null),
     ]))))
 }
 

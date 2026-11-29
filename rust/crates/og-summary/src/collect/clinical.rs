@@ -8,6 +8,7 @@
 
 use super::acmg::{self, ClinicalVcf};
 use super::clinvar::obj;
+use super::phase::Context;
 use super::text::{self, cell, digits};
 use indexmap::IndexMap;
 use pycompat::csv::DictRow;
@@ -37,14 +38,14 @@ impl Clinical {
         vcf: Option<&Result<ClinicalVcf, String>>,
         tier: &acmg::Inputs,
     ) -> Result<Clinical, String> {
-        Self::read_with_copies(table, vcf, tier, None)
+        Self::read_with_context(table, vcf, tier, &Context::default())
     }
 
-    pub(super) fn read_with_copies(
+    pub(super) fn read_with_context(
         table: Option<&str>,
         vcf: Option<&Result<ClinicalVcf, String>>,
         tier: &acmg::Inputs,
-        copies: Option<(f64, f64)>,
+        context: &Context,
     ) -> Result<Self, String> {
         let Some(table) = table else {
             // The Nextflow report: the record count only (one record per
@@ -56,7 +57,7 @@ impl Clinical {
             };
             return Ok(Clinical(obj([
                 ("variants", int(v.records)),
-                ("acmg_sf", acmg::acmg_sf_with_copies(tier, copies)?),
+                ("acmg_sf", acmg::acmg_sf_with_context(tier, context)?),
             ])));
         };
         let rows = rows_or_note(table)?;
@@ -77,7 +78,7 @@ impl Clinical {
             Value::Object(by.into_iter().map(|(k, v)| (k, int(v))).collect()),
         );
         m.insert("genes".into(), int(genes.len()));
-        m.insert("acmg_sf".into(), acmg::acmg_sf_with_copies(tier, copies)?);
+        m.insert("acmg_sf".into(), acmg::acmg_sf_with_context(tier, context)?);
         // Step 23's tier and call check columns; an older table has neither.
         if let Some(r) = rows.first() {
             if r.get("FREQ_TIER").is_some() {

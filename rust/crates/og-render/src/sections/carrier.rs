@@ -12,34 +12,16 @@ use crate::{html, text};
 
 const TITLE: &str = "Carrier List (this sample)";
 
-fn hemi(x: &D<'_>) -> Result<String, Malformed> {
-    Ok(match x.opt("hemizygous")? {
-        Some(h) => format!(" ({})", h.text()?),
-        None => String::new(),
-    })
-}
-
-/// The marks of a row: a call below the hits file's call floor, then the
-/// pair word of two heterozygous hits in one recessive gene with its phase
-/// (a pair on one copy has a phase and no word). `""` for a row with none,
-/// or a summary written before the marks.
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
     let mut out = String::new();
     if x.flag("low_confidence")? {
         out += "; low-confidence call: check the reads";
     }
-    if let Some(interpretation) = x.opt("interpretation")? {
-        out += &format!("; {}", interpretation.text()?);
-        if let Some(phase) = x.opt("phase")? {
-            out += &format!(" ({})", phase.text()?);
+    if let Some((meaning, witness)) = og_summary::collect::phase::interpretation(x.v) {
+        out += &format!("; {meaning}");
+        if !witness.is_empty() {
+            out += &format!(" ({})", witness.join(" and "));
         }
-        return Ok(out);
-    }
-    match (x.opt("pair")?, x.opt("phase")?) {
-        (Some(p), Some(ph)) => out += &format!("; {}: {}", p.text()?, ph.text()?),
-        (Some(p), None) => out += &format!("; {}", p.text()?),
-        (None, Some(ph)) => out += &format!("; {}", ph.text()?),
-        (None, None) => {}
     }
     Ok(out)
 }
@@ -70,7 +52,7 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         carriers.len()
     );
     if !both.is_empty() {
-        head += &format!(", {} with no unchanged copy", both.len());
+        head += &format!(", {} listed separately", both.len());
     }
     if !uncertain.is_empty() {
         head += &format!(", {} requiring confirmation", uncertain.len());
@@ -79,59 +61,27 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         head += &format!(", {} set aside", set_aside.len()?);
     }
     let mut out = vec![head];
-    for x in carriers.iter().chain(&uncertain) {
+    for x in carriers.iter().chain(&uncertain).chain(&both) {
         out.push(format!(
-            "{} ({}; {}): {} {}{}, ClinVar {}{}",
+            "{} ({}; {}): {} {}, ClinVar {}{}",
             x.s("gene")?,
             x.s("condition")?,
             x.s("inheritance")?,
             x.s("variant")?,
             x.s("genotype")?,
-            hemi(x)?,
-            x.s("significance")?,
-            marks(x)?
-        ));
-    }
-    for x in &both {
-        if x.opt("interpretation")?.is_some() {
-            out.push(format!(
-                "{} ({}; {}): {} {}, ClinVar {}{}",
-                x.s("gene")?,
-                x.s("condition")?,
-                x.s("inheritance")?,
-                x.s("variant")?,
-                x.s("genotype")?,
-                x.s("significance")?,
-                marks(x)?
-            ));
-            continue;
-        }
-        let copies = if x.at("genotype")?.is("hom") {
-            "two changed copies"
-        } else {
-            "the only copy changed"
-        };
-        out.push(format!(
-            "{} ({}; {}): {} {}{}, ClinVar {}: {copies}, not the pattern of a carrier{}",
-            x.s("gene")?,
-            x.s("condition")?,
-            x.s("inheritance")?,
-            x.s("variant")?,
-            x.s("genotype")?,
-            hemi(x)?,
             x.s("significance")?,
             marks(x)?
         ));
     }
     for x in set_aside.items()? {
         out.push(format!(
-            "Set aside: {} {} {}{}: {} is a {} allele, not a carrier finding on its own",
+            "Set aside: {} {} {}: {} is a {} allele, shown separately{}",
             x.s("gene")?,
             x.s("variant")?,
             x.s("genotype")?,
-            hemi(&x)?,
             x.s("name")?,
-            x.s("kind")?
+            x.s("kind")?,
+            marks(&x)?
         ));
     }
     out.extend(two_hits::lines(c.get("two_hits")?.as_ref())?);

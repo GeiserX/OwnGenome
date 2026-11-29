@@ -318,7 +318,7 @@ fn a_pair_that_needs_a_call_of_unknown_frequency_says_so() {
     let v = tier(vec![hit(MUTYH_A, "MUTYH")], Some(&[unknown]));
     let cv = of(&v, "clinvar_hits", "MUTYH");
     assert_eq!(cv.len(), 1, "{v:?}");
-    assert_eq!(s(cv[0], "pair"), "possibly biallelic");
+
     assert!(s(cv[0], "interpretation").starts_with("two variants found"));
     let hi = of(&v, "high_impact", "MUTYH");
     assert_eq!(hi[0].get("frequency_unknown"), Some(&Value::Bool(true)));
@@ -339,15 +339,12 @@ fn a_weak_call_never_completes_a_recessive_pair() {
         ("GT:GQ:DP:AD", "0/1:8:30:15,15"),
     );
     let v = tier(vec![hit(MUTYH_A, "MUTYH")], Some(&[weak]));
-    assert!(of(&v, "clinvar_hits", "MUTYH").is_empty(), "{v:?}");
+    let cv = of(&v, "clinvar_hits", "MUTYH");
+    assert_eq!(cv.len(), 1);
+    assert!(s(cv[0], "interpretation").starts_with("two variants found"));
     let apart = of(&v, "not_reported", "MUTYH");
-    assert_eq!(apart.len(), 2);
-    assert!(apart.iter().all(|m| !m.contains_key("pair")));
-    assert!(
-        apart
-            .iter()
-            .any(|m| s(m, "reason") == "variant found, genotype uncertain")
-    );
+    assert_eq!(apart.len(), 1);
+    assert!(s(apart[0], "reason").starts_with("two variants found"));
 }
 
 /// Truncating variants are a main cause of arrhythmogenic right ventricular

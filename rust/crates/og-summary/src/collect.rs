@@ -37,7 +37,7 @@ pub mod group_b;
 pub mod group_c;
 pub mod model;
 pub mod pgx;
-mod phase;
+pub mod phase;
 pub mod post;
 pub mod scan;
 pub mod sections;

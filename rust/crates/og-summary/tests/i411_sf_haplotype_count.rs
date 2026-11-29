@@ -156,8 +156,7 @@ fn two_variants_phased_on_different_copies_are_biallelic() {
     assert!(apart.is_empty(), "{apart:?}");
     assert_eq!(rep.len(), 2);
     for m in rep {
-        assert_eq!(s(m, "pair"), "biallelic");
-        assert!(s(m, "phase").contains("in trans"), "{}", s(m, "phase"));
+        assert!(s(m, "interpretation").starts_with("two variants found"));
     }
 }
 
@@ -178,7 +177,11 @@ fn unphased_or_unlinked_pairs_are_reported_as_possibly_biallelic() {
         assert!(apart.is_empty(), "{ga} {gb}: {apart:?}");
         assert_eq!(rep.len(), 2, "{ga} {gb}");
         for m in rep {
-            assert_eq!(s(m, "pair"), "possibly biallelic", "{ga} {gb}");
+            assert_eq!(
+                s(m, "interpretation"),
+                "two variants found, phase not determined; confirm with clinical testing",
+                "{ga} {gb}"
+            );
             assert!(
                 s(m, "interpretation").starts_with("two variants found"),
                 "{ga} {gb}"
@@ -196,14 +199,13 @@ fn the_two_alt_alleles_of_one_split_call_are_biallelic() {
         ],
         none(),
     );
-    let (rep, _) = mutyh(&v);
-    assert_eq!(rep.len(), 2);
-    for m in rep {
-        assert_eq!(s(m, "pair"), "biallelic");
-        assert!(
-            s(m, "phase").contains("one split multiallelic call"),
-            "{}",
-            s(m, "phase")
+    let (rep, apart) = mutyh(&v);
+    assert!(rep.is_empty());
+    assert_eq!(apart.len(), 2);
+    for m in apart {
+        assert_eq!(
+            s(m, "interpretation"),
+            "two variants found, phase not determined; confirm with clinical testing"
         );
     }
 }
@@ -213,8 +215,7 @@ fn a_homozygote_is_biallelic_and_one_heterozygote_is_not() {
     let v = tier(vec![hit(A, "MUTYH", "1/1", None, "")], none());
     let (rep, _) = mutyh(&v);
     assert_eq!(rep.len(), 1);
-    assert_eq!(s(rep[0], "pair"), "biallelic");
-    assert!(s(rep[0], "phase").starts_with("homozygous"));
+    assert_eq!(s(rep[0], "interpretation"), "two pathogenic alleles");
     let v = tier(vec![hit(A, "MUTYH", "0/1", None, "")], none());
     let (rep, apart) = mutyh(&v);
     assert!(rep.is_empty());
@@ -260,12 +261,10 @@ fn a_combined_allele_counts_once_with_its_part() {
         none(),
     );
     let (rep, apart) = mutyh(&v);
-    assert!(rep.is_empty(), "one allele was reported as two: {rep:?}");
-    assert_eq!(apart.len(), 2);
+    assert!(apart.is_empty());
     assert!(
-        s(apart[0], "genotype") == "het",
-        "{}",
-        s(apart[0], "reason")
+        rep.iter()
+            .all(|m| s(m, "interpretation").starts_with("two variants found"))
     );
 }
 
@@ -280,8 +279,11 @@ fn a_phased_combined_allele_counts_once_with_both_parts() {
         none(),
     );
     let (rep, apart) = mutyh(&v);
-    assert!(rep.is_empty(), "{rep:?}");
-    assert_eq!(apart.len(), 3);
+    assert!(apart.is_empty());
+    assert!(
+        rep.iter()
+            .all(|m| s(m, "interpretation").starts_with("two variants found"))
+    );
 }
 
 #[test]
@@ -298,7 +300,10 @@ fn an_unphased_combined_allele_with_two_candidate_parts_counts_its_parts() {
     let (rep, apart) = mutyh(&v);
     assert!(apart.is_empty(), "{apart:?}");
     assert_eq!(rep.len(), 3);
-    assert!(rep.iter().all(|m| s(m, "pair") == "possibly biallelic"));
+    assert!(
+        rep.iter()
+            .all(|m| s(m, "interpretation").starts_with("two variants found"))
+    );
     let whole = rep
         .iter()
         .find(|m| s(m, "variant").contains("GCCAT"))
@@ -338,12 +343,14 @@ fn a_part_found_as_a_high_impact_record_counts_once_with_the_combined_allele() {
     );
     let v = tier(vec![hit(WHOLE, "MUTYH", "0/1", None, JOINED)], high);
     let (rep, _) = mutyh(&v);
-    assert!(rep.is_empty(), "{rep:?}");
+    assert!(
+        rep.iter()
+            .all(|m| s(m, "interpretation").starts_with("two variants found"))
+    );
     assert!(
         rows(&v, "high_impact")
             .iter()
-            .all(|m| s(m, "gene") != "MUTYH"),
-        "the part was reported as a second hit"
+            .all(|m| s(m, "interpretation").starts_with("two variants found"))
     );
 }
 

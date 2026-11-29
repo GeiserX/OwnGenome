@@ -107,7 +107,12 @@
        "dp": null,
        "ad": null,
        "genotype": "unknown",
-       "interpretation": "variant found, genotype uncertain",
+       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+       "clinical_assessment": {
+        "version": 1,
+        "outcome": "unphased",
+        "witness": []
+       },
        "rule": "All P and LP",
        "rule_note": null,
        "severity": null
@@ -125,7 +130,12 @@
        "dp": 30,
        "ad": "28,2",
        "genotype": "unknown",
-       "interpretation": "variant found, genotype uncertain",
+       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+       "clinical_assessment": {
+        "version": 1,
+        "outcome": "unphased",
+        "witness": []
+       },
        "rule": "All P and LP",
        "rule_note": "A deletion of the 3' end of EPCAM silences MSH2 and counts as an MSH2 finding.",
        "severity": null
@@ -169,9 +179,14 @@
        "dp": 5,
        "ad": "3,4",
        "genotype": "unknown",
-       "interpretation": "variant found, genotype uncertain",
+       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
+       "clinical_assessment": {
+        "version": 1,
+        "outcome": "unphased",
+        "witness": []
+       },
        "source": "HIGH impact",
-       "reason": "variant found, genotype uncertain"
+       "reason": "two variants found, phase not determined; confirm with clinical testing"
       }
      ],
      "two_hit_note": null

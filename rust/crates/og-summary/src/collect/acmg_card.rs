@@ -16,6 +16,7 @@
 
 use super::acmg::{self, ClinicalVcf};
 use super::clinvar::HitsVcf;
+use super::phase::Context;
 use super::two_hits::DeletionInputs;
 use pycompat::json::Value;
 
@@ -94,10 +95,10 @@ impl AcmgCard {
     /// is no integer); a rules list or a hits VCF that cannot be read gives
     /// the card's `unavailable` form, as in the clinical section.
     pub fn read(i: &Inputs) -> Result<AcmgCard, String> {
-        Self::read_with_copies(i, None)
+        Self::read_with_context(i, &Context::default())
     }
 
-    pub(super) fn read_with_copies(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Self, String> {
+    pub(super) fn read_with_context(i: &Inputs, context: &Context) -> Result<Self, String> {
         // A clinical VCF that cannot be read costs the HIGH-impact source
         // only, never the ClinVar rows.
         let (clinical, missing) = match i.clinical {
@@ -114,14 +115,14 @@ impl AcmgCard {
                 ),
             ),
         };
-        let mut v = acmg::acmg_sf_with_copies(
+        let mut v = acmg::acmg_sf_with_context(
             &acmg::Inputs {
                 assets: i.assets,
                 hits: Some(&i.hits.read),
                 clinical,
                 deletions: i.deletions,
             },
-            copies,
+            context,
         )?;
         if let Value::Object(m) = &mut v {
             let checked = m.get("high_impact_checked").cloned();

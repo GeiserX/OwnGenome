@@ -132,6 +132,46 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
 
     // The shared inputs, each read once.
     let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| HitsVcf::read(p, rel));
+    let mut context = super::phase::Context::production(copies);
+    if let Some(records) = hits.as_ref().and_then(|h| h.read.as_ref().ok())
+        && let Some((path, _)) = one(format!("clinvar/{s}_pass.vcf.gz"))
+    {
+        context.load_sites(&path, raw, &records.1);
+    }
+    if let Some((path, _)) = one(format!("slivar/{s}_compound_het_pairs.tsv"))
+        && folder.run.as_ref().is_none_or(|r| {
+            r.steps.get("31").is_none_or(|s| s == "ok")
+                && r.started_epoch
+                    .zip(pycompat::mtime::mtime(&path).ok())
+                    .is_none_or(|(started, m)| !super::model::is_stale(m, started))
+        })
+    {
+        let _ = context.load_phase(&path, raw);
+    }
+    for path in [
+        format!("annotsv/{s}_annotsv_input.vcf"),
+        format!("sv_merged/{s}_sv_consensus.vcf.gz"),
+        format!("sv_filtered/{s}_sv_filtered.vcf.gz"),
+        format!("delly/{s}_sv.vcf.gz"),
+        format!("cnvpytor/{s}_cnvs.vcf.gz"),
+        "manta/results/variants/diploidSV.vcf.gz".into(),
+        "manta/results/variants/diploidSV.raw.vcf.gz".into(),
+        "manta/results/variants/candidateSV.vcf.gz".into(),
+        format!("mei/{s}_megane.vcf"),
+    ] {
+        if let Some((path, _)) = one(path) {
+            match two_hits::read_sv_overlaps(&path) {
+                Ok(events) => context.extra.extend(events),
+                Err(_) => context.blocked = true,
+            }
+        }
+    }
+    if let Some((path, _)) = one(format!("cnvpytor/{s}_cnvs.txt")) {
+        match two_hits::read_cnv_overlaps(&path) {
+            Ok(events) => context.extra.extend(events),
+            Err(_) => context.blocked = true,
+        }
+    }
     let clinical_table = one(format!("clinical/{s}_clinical_summary.tsv"));
     let clinical_vcf_at = one(format!("clinical/{s}_clinical.vcf.gz"));
     let deletions = DeletionInputs {
@@ -141,6 +181,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         ),
         step35: two_hits::read_step35(d, raw, &input.assets),
     };
+    context.blocked |= deletions.annotsv.is_err() || deletions.step35.is_err();
     let side = |rel: &str| one(rel.to_owned());
 
     // One section at a time, so the peak memory is the biggest section's.
@@ -168,7 +209,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     };
     let acmg_sf: Read = match &hits {
         None => Ok(None),
-        Some(h) => AcmgCard::read_with_copies(
+        Some(h) => AcmgCard::read_with_context(
             &acmg_card::Inputs {
                 assets: &input.assets,
                 hits: h,
@@ -177,7 +218,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                 step23,
                 earlier_vcf,
             },
-            copies,
+            &context,
         )
         .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::AcmgSf(c))),
     };
@@ -191,16 +232,16 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                 clinical: vcf.as_ref(),
                 deletions: &deletions,
             };
-            Clinical::read_with_copies(
+            Clinical::read_with_context(
                 clinical_table.as_ref().map(|(p, _)| p.as_str()),
                 vcf.as_ref(),
                 &tier,
-                copies,
+                &context,
             )
             .and_then(|data| with_mtime(&p, rel, Data::Clinical(data)))
         }
     };
-    let rest = read_rest(input, &s, index, &find, &hits, &deletions, copies);
+    let rest = read_rest(input, &s, index, &find, &hits, &deletions, &context);
     let [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar] = rest;
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
@@ -238,12 +279,12 @@ fn read_rest(
     find: &Find,
     hits: &Option<HitsVcf>,
     deletions: &DeletionInputs,
-    copies: Option<(f64, f64)>,
+    context: &super::phase::Context,
 ) -> [Read; 7] {
     let one = |p: String| find(&[p]);
     let carrier = match hits {
         None => Ok(None),
-        Some(h) => Carrier::read_with_copies(&input.assets, &h.read, deletions, copies)
+        Some(h) => Carrier::read_with_context(&input.assets, &h.read, deletions, context)
             .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::Carrier(c))),
     };
     let pharmcat = pharmcat_at(index, input, s)

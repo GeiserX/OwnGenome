@@ -5,25 +5,19 @@ use indexmap::IndexMap;
 use og_steps::sv::postfilter::{BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, Membership};
 use pycompat::csv::DictRow;
 use pycompat::text::isdigit;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
-/// Gene spans: chrom, start, end (1-based, inclusive).
-pub type Spans = IndexMap<String, (String, i128, i128)>;
-
-/// A called deletion that reaches a gene.
+/// A local structural or copy-number observation.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Deletion {
-    pub class: Option<String>,
+pub(super) struct Deletion {
+    pub loss: bool,
     pub chrom: String,
     pub start: i128,
     pub end: i128,
-    pub text: String,
     /// Reported dosage and its expected baseline, when from a read-depth table.
     pub remaining: Option<usize>,
-    pub expected: Option<usize>,
     /// The call's GT and phase set (AnnotSV only).
     pub gt: Option<String>,
-    pub ps: Option<String>,
 }
 
 /// A normalized VCF allele key.
@@ -371,7 +365,7 @@ pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, S
     } else {
         None
     };
-    let intervals = if crate::is_file(&ip) {
+    let mut intervals = if crate::is_file(&ip) {
         let r = rows(&ip).map_err(|e| e.text())?;
         if !has_all(&ip, &INTERVAL_COLUMNS)? {
             return Err(format!(
@@ -382,7 +376,6 @@ pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, S
         short_row(&ip, &r, &INTERVAL_COLUMNS)?;
         Some(
             r.iter()
-                .filter(|x| matches!(cell(x, "change"), Some("deletion" | "duplication")))
                 .map(|x| {
                     [
                         "locus", "name", "chrom", "start", "end", "copies", "expected", "change",
@@ -396,6 +389,21 @@ pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, S
     } else {
         None
     };
+    // The supporting Parascopy tables can cover loci other than SMN1.
+    for (table, path) in &tables {
+        for row in rows(path).map_err(|e| e.text())? {
+            if let (Some(chrom), Some(start), Some(end)) =
+                (cell(&row, "chrom"), cell(&row, "start"), cell(&row, "end"))
+            {
+                intervals.get_or_insert_with(Vec::new).push(IndexMap::from([
+                    ("locus".into(), table.clone()),
+                    ("chrom".into(), chrom.into()),
+                    ("start".into(), start.into()),
+                    ("end".into(), end.into()),
+                ]));
+            }
+        }
+    }
     if crate::is_file(&cp) {
         read_hba(&cp)?;
     }
@@ -409,6 +417,34 @@ pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, S
         }
         let r = rows(&dp).map_err(|e| e.text())?;
         short_row(&dp, &r, &DOSAGE_COLUMNS)?;
+        let measured: std::collections::HashSet<_> =
+            r.iter().filter_map(|r| cell(r, "locus")).collect();
+        for line in include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../bin/cn_loci.tsv"
+        ))
+        .lines()
+        {
+            let fields: Vec<_> = line.split('\t').collect();
+            let [locus, _, chrom, targets, ..] = fields.as_slice() else {
+                continue;
+            };
+            if !measured.contains(locus) {
+                continue;
+            }
+            for target in targets.split(';') {
+                if let Some((_, range)) = target.split_once(':')
+                    && let Some((start, end)) = range.split_once('-')
+                {
+                    intervals.get_or_insert_with(Vec::new).push(IndexMap::from([
+                        ("locus".into(), (*locus).into()),
+                        ("chrom".into(), (*chrom).into()),
+                        ("start".into(), start.into()),
+                        ("end".into(), end.into()),
+                    ]));
+                }
+            }
+        }
     }
     for (_, p) in others {
         rows(p).map_err(|e: ReadError| e.text())?;
@@ -429,65 +465,34 @@ pub struct DeletionInputs {
     pub step35: Result<Option<Step35>, String>,
 }
 
-/// The genes a called deletion reaches: the deletions of each gene, the
-/// engines read, and the engines not read with why.
-pub fn gene_deletions(
-    inp: &DeletionInputs,
-    spans: &Spans,
-) -> (HashMap<String, Vec<Deletion>>, Vec<String>, Vec<String>) {
-    let mut out: HashMap<String, Vec<Deletion>> = HashMap::new();
-    let (mut read, mut unread) = (Vec::new(), Vec::new());
-    let over = |chrom: &str, a: i128, b: i128| -> Vec<String> {
-        spans
-            .iter()
-            .filter(|(_, (c, gs, ge))| c == chrom && *gs <= b && *ge >= a)
-            .map(|(g, _)| g.clone())
-            .collect()
-    };
-    let mut add = |g: String, x: Deletion| out.entry(g).or_default().push(x);
+/// Keep every event, including normal dosage, gains and unclassified SVs.
+/// The assessment checks overlap against the full reference allele.
+pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>, Vec<String>) {
+    let (mut out, mut read, mut unread) = (Vec::new(), Vec::new(), Vec::new());
     match &inp.annotsv {
         Err(e) => unread.push(format!("AnnotSV (step 05): {e}")),
         Ok(None) => unread.push("AnnotSV (step 05): no table".into()),
         Ok(Some(rows)) => {
             read.push("AnnotSV class 4 and 5 deletions (step 05)".into());
             for x in rows {
-                let (chrom, span) = x.sv.split_once(':').unwrap_or((&x.sv, ""));
-                let (a, b) = span.split_once('-').unwrap_or((span, ""));
-                if x.sv_type.as_deref() != Some("DEL") || x.common || !(isdigit(a) && isdigit(b)) {
-                    continue;
-                }
-                let chrom = if chrom.starts_with("chr") {
-                    chrom.to_owned()
-                } else {
-                    format!("chr{chrom}")
-                };
-                let (Ok(a_n), Ok(b_n)) = (crate::int(a), crate::int(b)) else {
+                let Some((chrom, span)) = x.sv.split_once(':') else {
                     continue;
                 };
-                // SV_start is the base before the deleted bases.
-                let first = a_n + 1;
-                let mut genes: BTreeSet<String> = over(&chrom, first, b_n).into_iter().collect();
-                genes.extend(x.genes.iter().filter(|g| !spans.contains_key(*g)).cloned());
-                for g in genes {
-                    add(
-                        g,
-                        Deletion {
-                            class: x.acmg_class.clone(),
-                            chrom: chrom.clone(),
-                            start: first,
-                            end: b_n,
-                            remaining: None,
-                            expected: None,
-                            text: format!(
-                                "DEL {chrom}:{a}-{b} (AnnotSV class {}, {})",
-                                x.class(),
-                                x.caller.as_deref().unwrap_or("None")
-                            ),
-                            gt: x.gt.clone(),
-                            ps: x.ps.clone(),
-                        },
-                    );
-                }
+                let Some((a, b)) = span.split_once('-') else {
+                    continue;
+                };
+                let (Ok(start), Ok(end)) = (a.parse(), b.parse()) else {
+                    continue;
+                };
+                let kind = x.sv_type.as_deref().unwrap_or("SV");
+                out.push(Deletion {
+                    loss: kind == "DEL",
+                    chrom: chrom.into(),
+                    start,
+                    end,
+                    remaining: None,
+                    gt: x.gt.clone(),
+                });
             }
         }
     }
@@ -502,77 +507,154 @@ pub fn gene_deletions(
             return (out, read, unread);
         }
     };
-    match &st.intervals {
-        Some(rows) => {
-            read.push("step 35's interval table (read depth)".into());
-            for r in rows {
-                let f = |k: &str| r.get(k).map_or("", String::as_str);
-                if f("change") != "deletion" || !(isdigit(f("start")) && isdigit(f("end"))) {
-                    continue;
-                }
-                let (Ok(a), Ok(b)) = (crate::int(f("start")), crate::int(f("end"))) else {
-                    continue;
-                };
-                for g in over(f("chrom"), a + 1, b) {
-                    add(
-                        g,
-                        Deletion {
-                            class: None,
-                            chrom: f("chrom").to_owned(),
-                            start: a + 1,
-                            end: b,
-                            remaining: f("copies").parse().ok(),
-                            expected: f("expected").parse().ok(),
-                            gt: None,
-                            ps: None,
-                            text: format!(
-                                "{} deletion, {} of {} copies (read depth, step 35)",
-                                f("locus"),
-                                f("copies"),
-                                f("expected")
-                            ),
-                        },
-                    );
-                }
-            }
+    if let Some(rows) = &st.intervals {
+        read.push("step 35's interval table (read depth)".into());
+        for r in rows {
+            let f = |k: &str| r.get(k).map_or("", String::as_str);
+            let (Ok(start), Ok(end)) = (f("start").parse(), f("end").parse()) else {
+                continue;
+            };
+            out.push(Deletion {
+                loss: f("change") == "deletion",
+                chrom: f("chrom").into(),
+                start,
+                end,
+                remaining: f("copies").parse().ok(),
+                gt: None,
+            });
         }
-        None => unread.push("step 35's interval table: none".into()),
-    }
-    let hba = st.hba.clone().unwrap_or_default();
-    let n = hba.get("alpha_globin_genes").map_or("", String::as_str);
-    if hba.get("status").map(String::as_str) == Some("called") && isdigit(n) {
-        read.push("step 35's HBA1/HBA2 count".into());
     } else {
-        unread.push(format!(
-            "step 35's HBA1/HBA2 count: {}",
-            hba.get("message")
-                .filter(|m| !m.is_empty())
-                .map_or("not called", String::as_str)
-        ));
+        unread.push("step 35's interval table: none".into());
     }
-    match st.smn1 {
-        Some(cn) => {
-            read.push("Parascopy's SMN1 count (step 35)".into());
-            if let Some((c, a, b)) = spans.get("SMN1") {
-                add(
-                    "SMN1".into(),
-                    Deletion {
-                        class: None,
-                        chrom: c.clone(),
-                        start: *a,
-                        end: *b,
-                        remaining: usize::try_from(cn).ok(),
-                        expected: Some(2),
-                        gt: None,
-                        ps: None,
-                        text: format!("{cn} SMN1 copies (Parascopy, step 35)"),
-                    },
-                );
-            }
+    if st
+        .hba
+        .as_ref()
+        .is_some_and(|m| m.get("status").is_some_and(|s| s == "called"))
+    {
+        read.push("step 35's HBA1/HBA2 count".into());
+        // The count is across two paralogs. Both target regions veto
+        // definitive wording without assigning the aggregate count to one.
+        for (start, end) in [(172_876, 173_710), (176_680, 177_522)] {
+            out.push(Deletion {
+                loss: false,
+                chrom: "chr16".into(),
+                start,
+                end,
+                remaining: None,
+                gt: None,
+            });
         }
-        None => unread.push("Parascopy's SMN1 count: not resolved".into()),
+    } else {
+        unread.push("step 35's HBA1/HBA2 count: not called".into());
+    }
+    if let Some(cn) = st.smn1 {
+        read.push("Parascopy's SMN1 count (step 35)".into());
+        let (chrom, start) = SMN1_EXON7;
+        out.push(Deletion {
+            loss: cn < 2,
+            chrom: chrom.into(),
+            start,
+            end: start,
+            remaining: usize::try_from(cn).ok(),
+            gt: None,
+        });
+    } else {
+        unread.push("Parascopy's SMN1 count: not resolved".into());
     }
     (out, read, unread)
+}
+
+pub(super) fn read_sv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
+    let mut records = Vec::new();
+    let mut malformed = false;
+    text::each_line(path, |line| {
+        if line.starts_with('#') || line.is_empty() {
+            return;
+        }
+        let fields: Vec<_> = line.split('\t').collect();
+        let [chrom, pos, _, rf, alt, _, _, info, ..] = fields.as_slice() else {
+            malformed = true;
+            return;
+        };
+        let Ok(start) = pos.parse::<i128>() else {
+            malformed = true;
+            return;
+        };
+        let info = text::info_map(info);
+        let kind = info
+            .get("SVTYPE")
+            .copied()
+            .or_else(|| alt.strip_prefix('<')?.strip_suffix('>'));
+        let length = info
+            .get("SVLEN")
+            .and_then(|n| n.parse::<i128>().ok())
+            .and_then(i128::checked_abs);
+        let end = info.get("END").and_then(|p| p.parse().ok()).or_else(|| {
+            (!matches!(kind, Some("INS" | "BND")))
+                .then_some(length)
+                .flatten()
+                .map(|len| start.saturating_add(len))
+        });
+        if end.is_none() && rf.len() == 1 && matches!(kind, Some("DEL" | "DUP" | "INV" | "CNV")) {
+            malformed = true;
+        }
+        let end = end
+            .unwrap_or(start.saturating_add(rf.len().saturating_sub(1) as i128))
+            .max(start);
+        records.push(Deletion {
+            loss: kind == Some("DEL"),
+            chrom: (*chrom).into(),
+            start,
+            end,
+            remaining: None,
+            gt: None,
+        });
+        for mate in alt
+            .split(['[', ']'])
+            .filter_map(|field| field.rsplit_once(':'))
+        {
+            if let (chrom, Ok(pos)) = (mate.0, mate.1.parse()) {
+                records.push(Deletion {
+                    loss: false,
+                    chrom: chrom.into(),
+                    start: pos,
+                    end: pos,
+                    remaining: None,
+                    gt: None,
+                });
+            }
+        }
+    })
+    .map_err(|e| e.text())?;
+    if malformed {
+        Err("invalid structural variant record".into())
+    } else {
+        Ok(records)
+    }
+}
+
+pub(super) fn read_cnv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
+    let mut records = Vec::new();
+    text::each_line(path, |line| {
+        let mut fields = line.split_whitespace();
+        if let (Some(kind @ ("deletion" | "duplication")), Some(region)) =
+            (fields.next(), fields.next())
+            && let Some((chrom, span)) = region.split_once(':')
+            && let Some((a, b)) = span.split_once('-')
+            && let (Ok(start), Ok(end)) = (a.parse(), b.parse())
+        {
+            records.push(Deletion {
+                loss: kind == "deletion",
+                chrom: chrom.into(),
+                start,
+                end,
+                remaining: None,
+                gt: None,
+            });
+        }
+    })
+    .map_err(|e| e.text())?;
+    Ok(records)
 }
 
 #[cfg(test)]
@@ -628,9 +710,12 @@ mod tests {
             annotsv: Ok(Some(rows)),
             step35: Ok(None),
         };
-        let spans: Spans = IndexMap::from([("G".to_owned(), ("chr1".to_owned(), 1, 1000))]);
-        let (found, _, _) = gene_deletions(&inp, &spans);
-        let texts: Vec<&str> = found["G"].iter().map(|x| x.text.as_str()).collect();
-        assert_eq!(texts, ["DEL chr1:120-180 (AnnotSV class 4, manta)"]);
+        let (found, _, _) = locus_records(&inp);
+        assert_eq!(
+            found.len(),
+            2,
+            "both population-common and rare calls veto a witness"
+        );
+        assert!(found.iter().all(|r| r.loss));
     }
 }

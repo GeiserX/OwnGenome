@@ -21,7 +21,7 @@ fn carrier_rows(carrier: &Value) -> impl Iterator<Item = &Value> {
 fn two_hit_genes(carrier: &Value) -> impl Iterator<Item = &Value> {
     rows(val(val(carrier, "two_hits"), "genes"))
         .iter()
-        .filter(|g| !truthy(val(g, "interpretation")))
+        .filter(|g| !matches!(val(g, "clinical_assessment"), Value::Object(_)))
         .map(|g| {
             if matches!(g, Value::Str(_)) {
                 g
@@ -194,7 +194,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     .chain(rows(val(d, "uncertain")));
                 let rows: Vec<_> = calls
                     .map(|c| {
-                        row(
+                        let mut cells = row(
                             c,
                             &[
                                 "gene",
@@ -204,9 +204,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 "stars",
                                 "inheritance",
                                 "condition",
-                                "interpretation",
                             ],
-                        )
+                        );
+                        cells.push(
+                            og_summary::collect::phase::interpretation(c)
+                                .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned()),
+                        );
+                        cells
                     })
                     .collect();
                 out.fact("Genes on the carrier list", cell(val(d, "genes_on_list")));
@@ -403,9 +407,16 @@ pub(super) fn clinical_findings<'a>(
         });
     }
     for gene in two_hit {
-        found.push(Finding::new(Level::Act, "carrier-list", &["two-hits", gene], format!("Two changes in {gene}"),
-            format!("Two changes were found in {gene}, a gene where it takes two to cause the condition. Whether they sit on different copies decides whether it matters."))
-            .gene(&s(gene)));
+        found.push(
+            Finding::new(
+                Level::Act,
+                "carrier-list",
+                &["two-hits", gene],
+                format!("Two changes in {gene}"),
+                format!("{gene}: {}.", og_summary::collect::phase::UNPHASED),
+            )
+            .gene(&s(gene)),
+        );
     }
     sf_excluded
         .chain(carrier_excluded)
@@ -433,108 +444,49 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 ("Stars", "stars"),
                 ("Inheritance", "inheritance"),
             ];
-            let interpretation = val(c, "interpretation");
-            let finding = if let Value::Str(meaning) = interpretation {
-                let level = if meaning == "two pathogenic alleles" {
+            let result = og_summary::collect::phase::interpretation(c);
+            let name = text_or(condition, &g);
+            let (level, title, lede) = if let Some((meaning, _)) = &result {
+                let level = if *meaning == og_summary::collect::phase::TWO {
                     Level::Act
                 } else {
                     Level::Review
                 };
-                Finding::new(
+                (
                     level,
-                    "carrier-list",
-                    &key,
                     format!("{g}: {meaning}"),
-                    format!("{}: {meaning}.", text_or(condition, &g)),
+                    format!("{name}: {meaning}."),
                 )
-                .detail(format!("{g} {} {gt}", text_or(variant, "")))
-                .evidence("Genotype", &s(&gt))
-            } else if matches!(gt.as_str(), "hom" | "hemizygous") {
-                let (title, copies) = if gt == "hom" {
-                    ("two changed copies", "two changed copies")
-                } else {
-                    ("the only copy changed", "no unchanged copy")
-                };
-                Finding::new(Level::Act, "carrier-list", &key, format!("{}: {title}", text_or(condition, &g)),
-                    format!("This genome has {copies} of {g}, a gene of {} ({}). That is not the pattern of a carrier: a doctor or genetic counsellor reads it.",
-                        text_or(condition, "a condition on the carrier list"), text_or(val(c, "inheritance"), "inheritance not given")))
-                    .detail(format!("{g} {} {gt}", text_or(variant, ""))).evidence("Genotype", &s(&gt))
             } else {
-                // The pair word decides the opening: a pair on different
-                // copies is no carrier, a pair of unknown phase may not be
-                // one; a single hit or a pair on one copy is a carrier.
-                let of = || {
-                    format!(
-                        "a gene of {} ({})",
-                        text_or(condition, "a condition on the carrier list"),
-                        text_or(val(c, "inheritance"), "inheritance not given")
-                    )
-                };
-                let name = text_or(condition, &g);
-                let (level, title, lede) = match text_or(val(c, "pair"), "").as_str() {
-                    "two hits" => (
-                        Level::Act,
-                        format!("{name}: two hits"),
-                        format!(
-                            "This genome has two different changes in {g}, {}, and they sit on different copies: both copies are hit. That is not the pattern of a carrier: a doctor or genetic counsellor reads it.",
-                            of()
-                        ),
-                    ),
-                    p if p.starts_with("possible two hits") => (
-                        Level::Review,
-                        format!("{name}: possible two hits"),
-                        format!(
-                            "This genome has two different changes in {g}, {}. {} A genetic counsellor reads it.",
-                            of(),
-                            // A trans proof that needs a low-confidence call
-                            // is a phase, just not a sure one.
-                            match (
-                                p.contains("low-confidence"),
-                                text_or(val(c, "phase"), "").contains("in trans")
-                            ) {
-                                (true, true) =>
-                                    "Phase puts them on different copies only through a call with low confidence, so both copies may be hit: confirm that call first.",
-                                (true, false) =>
-                                    "No read-backed phase links them, so they may sit on the same copy: both copies may be hit, or only one, as in a carrier. One of the calls has low confidence, so confirm it first.",
-                                _ =>
-                                    "No read-backed phase links them, so they may sit on the same copy: both copies may be hit, or only one, as in a carrier.",
-                            }
-                        ),
-                    ),
-                    _ => (
-                        Level::Carrier,
-                        if truthy(condition) {
-                            format!("{} carrier", text(condition))
-                        } else {
-                            format!("Carrier in {g}")
-                        },
-                        format!(
-                            "A carrier has one changed copy of a gene where it takes two to cause the condition. This genome has one changed copy of {g}: a carrier, not affected."
-                        ),
-                    ),
-                };
-                Finding::new(level, "carrier-list", &key, title, lede)
-                    .detail(format!("{g} {}", text_or(variant, "")))
+                (
+                    Level::Carrier,
+                    format!("{name} carrier"),
+                    format!("This sample has a heterozygous carrier finding in {g}."),
+                )
             };
-            // The call's mark against the hits file's floor, and the pair word
-            // of two heterozygous hits in the gene with its phase.
+            let finding = Finding::new(level, "carrier-list", &key, title, lede)
+                .detail(format!("{g} {} {gt}", text_or(variant, "")))
+                .evidence("Genotype", &s(&gt));
             let call = if truthy(val(c, "low_confidence")) {
                 s("low confidence: check the reads")
             } else {
                 Value::Null
             };
-            let pair = match (text_or(val(c, "pair"), ""), text_or(val(c, "phase"), "")) {
-                (p, ph) if p.is_empty() => ph,
-                (p, ph) if ph.is_empty() => p,
-                (p, ph) => format!("{p}: {ph}"),
-            };
+            let meaning = result.as_ref().map_or(Value::Null, |(word, _)| s(word));
+            let witness = result.map_or(Value::Null, |(_, keys)| {
+                if keys.is_empty() {
+                    Value::Null
+                } else {
+                    s(&keys.join(" and "))
+                }
+            });
             Ok(Some(
                 finding
                     .gene(gene)
                     .evidence_fields(c, &evidence)
                     .evidence("Call", &call)
-                    .evidence("Interpretation", interpretation)
-                    .evidence("Second hit in the gene", &s(&pair)),
+                    .evidence("Interpretation", &meaning)
+                    .evidence("Supporting variants", &witness),
             ))
         });
     }
@@ -685,7 +637,8 @@ mod tests {
         assert!(ev("GENE1").contains(&"Call: low confidence: check the reads".to_owned()));
         assert!(
             ev("GENE2")
-                .contains(&"Second hit in the gene: possible two hits: phase unknown".to_owned())
+                .iter()
+                .any(|e| e.contains(og_summary::collect::phase::UNPHASED))
         );
         assert!(
             !ev("GENE3")
@@ -727,7 +680,7 @@ mod tests {
     /// carrier finding: the row opens with both copies hit, at the level
     /// of a homozygous row. Two hits on one copy (cis) stay a carrier.
     #[test]
-    fn a_pair_in_trans_is_not_called_a_carrier() {
+    fn a_cached_trans_label_remains_provisional() {
         let trans = "in trans: read-backed phase puts them on different copies (phase set 77)";
         let cis = "two heterozygous variants in cis: read-backed phase puts them on the same copy \
                    (phase set 9), so one copy is hit";
@@ -743,23 +696,10 @@ mod tests {
         );
         let pair: Vec<_> = found.iter().filter(|f| f.gene == s("ATP7B")).collect();
         assert_eq!(pair.len(), 2);
-        for f in pair {
-            assert!(f.level == Level::Act, "{}", f.title);
-            assert_eq!(f.title, "Condition of ATP7B: two hits");
-            assert!(f.text.contains("both copies are hit"), "{}", f.text);
-            assert!(
-                f.text.contains("not the pattern of a carrier"),
-                "{}",
-                f.text
-            );
-            assert!(!f.text.contains("not affected"), "{}", f.text);
-            assert!(!f.text.contains("may sit"), "{}", f.text);
-        }
-        let cis: Vec<_> = found.iter().filter(|f| f.gene == s("CFTR")).collect();
-        assert_eq!(cis.len(), 2);
-        for f in cis {
-            assert!(f.level == Level::Carrier, "{}", f.title);
-            assert!(f.text.contains("a carrier, not affected"), "{}", f.text);
+        for finding in pair {
+            assert!(finding.level == Level::Review, "{}", finding.title);
+            assert!(finding.text.contains(og_summary::collect::phase::UNPHASED));
+            assert!(!finding.text.contains("both copies are hit"));
         }
     }
 
@@ -794,17 +734,12 @@ mod tests {
             .filter(|f| f.gene == s("MUTYH") || f.gene == s("GAA"))
             .collect();
         assert_eq!(pairs.len(), 4);
-        for f in pairs {
-            assert!(f.level == Level::Review, "{}", f.title);
-            assert!(f.title.ends_with(": possible two hits"), "{}", f.title);
-            assert!(f.text.contains("may sit on the same copy"), "{}", f.text);
-            assert!(!f.text.contains("not affected"), "{}", f.text);
-            assert!(!f.text.contains("both copies are hit"), "{}", f.text);
-            assert_eq!(
-                f.text.contains("confirm it first"),
-                f.gene == s("GAA"),
+        for finding in &found {
+            assert!(finding.level == Level::Review, "{}", finding.title);
+            assert!(
+                finding.text.contains(og_summary::collect::phase::UNPHASED),
                 "{}",
-                f.text
+                finding.text
             );
         }
     }
@@ -887,17 +822,14 @@ mod tests {
         );
         let pair: Vec<_> = found.iter().filter(|f| f.gene == s("RPE65")).collect();
         assert_eq!(pair.len(), 2);
-        for f in pair {
-            assert!(f.level == Level::Review, "{}", f.title);
+        for finding in &found {
+            assert!(finding.level == Level::Review, "{}", finding.title);
             assert!(
-                f.text.contains("only through a call with low confidence"),
+                finding.text.contains(og_summary::collect::phase::UNPHASED),
                 "{}",
-                f.text
+                finding.text
             );
-            assert!(f.text.contains("confirm that call first"), "{}", f.text);
-            assert!(!f.text.contains("No read-backed phase"), "{}", f.text);
-            assert!(!f.text.contains("both copies are hit"), "{}", f.text);
-            assert!(!f.text.contains("not affected"), "{}", f.text);
+            assert!(!finding.text.contains("both copies are hit"));
         }
     }
     /// A run whose step 23 wrote no card shows the step 6 card's findings,

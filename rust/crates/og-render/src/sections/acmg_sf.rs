@@ -88,48 +88,16 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
 /// row, then the pair word of a recessive gene with its phase and note.
 fn extra(x: &D<'_>) -> Result<String, Malformed> {
     let mut out = String::new();
-    for k in [
-        "severity",
-        "rule_note",
-        "rule_condition",
-        "mechanism_note",
-        "two_hit",
-    ] {
+    for k in ["rule_note", "rule_condition", "mechanism_note"] {
         if let Some(v) = x.opt(k)? {
             out += &format!("; {}", v.text()?);
         }
     }
-    if let Some(interpretation) = x.opt("interpretation")? {
-        out += &format!("; {}", interpretation.text()?);
-        if let Some(phase) = x.opt("phase")? {
-            out += &format!(" ({})", phase.text()?);
+    if let Some((meaning, witness)) = og_summary::collect::phase::interpretation(x.v) {
+        out += &format!("; {meaning}");
+        if !witness.is_empty() {
+            out += &format!(" ({})", witness.join(" and "));
         }
-        return Ok(out);
-    }
-    if let Some(pair) = x.opt("pair")? {
-        let pair = pair.text()?;
-        let phase = match x.opt("phase")? {
-            Some(p) => p.text()?,
-            None => String::new(),
-        };
-        // The row's own two-hit note can already say it, word and phase
-        // alike (a deletion in trans by the same phase set): say it once.
-        let said = match x.opt("two_hit")? {
-            Some(t) => {
-                let t = t.text()?;
-                t.starts_with(&pair) && t.ends_with(&phase)
-            }
-            None => false,
-        };
-        if !said {
-            out += &format!("; {pair}");
-            if !phase.is_empty() {
-                out += &format!(": {phase}");
-            }
-        }
-    }
-    if let Some(n) = x.opt("pair_note")? {
-        out += &format!("; {}", n.text()?);
     }
     Ok(out)
 }
@@ -322,12 +290,14 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 Some(g) => g.text()?,
                 None => ".".to_owned(),
             };
+            let reason = og_summary::collect::phase::interpretation(x.v)
+                .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?;
             out.push(format!(
                 "{} {} {gt} ({}): not reported, {}",
                 x.s("gene")?,
                 x.s("variant")?,
                 x.s("source")?,
-                x.s("reason")?
+                reason
             ));
         }
     }

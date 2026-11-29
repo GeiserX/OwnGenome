@@ -70,6 +70,15 @@
     "type": "string"
    }
   },
+  "clinical_assessment": {
+   "type": "object",
+   "required": ["version", "outcome", "witness"],
+   "properties": {
+    "version": {"const": 1},
+    "outcome": {"enum": ["hom", "trans", "unphased", "unclear"]},
+    "witness": {"type": "array", "items": {"type": "string"}, "maxItems": 2}
+   }
+  },
   "carrier_row": {
    "type": "object",
    "required": [
@@ -156,6 +165,9 @@
     },
     "hemizygous": {
      "type": "string"
+    },
+    "clinical_assessment": {
+     "$ref": "#/definitions/clinical_assessment"
     },
     "interpretation": {
      "type": "string"

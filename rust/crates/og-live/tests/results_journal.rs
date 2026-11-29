@@ -22,7 +22,7 @@ const JOURNAL: &str = r#"{"sample":"JOURNAL","sections":{
         {"gene":"GENEC","variant":"c.5A>G","condition":"Invented condition","significance":"Pathogenic",
          "stars":2,"inheritance":"AR","genotype":"het"},
         {"gene":"GENED","variant":"c.9C>T","condition":"Another invented condition","significance":"Pathogenic",
-         "stars":2,"inheritance":"AR","genotype":"hom"}]}},
+         "stars":2,"inheritance":"AR","genotype":"hom","clinical_assessment":{"version":1,"outcome":"hom","witness":["c.9C>T"]}}]}},
     "expansions":{"state":"ok","data":{"loci":[
         {"locus":"LOCUS1","repeat_count":"30/250","status":"pre_mutation,full_mutation",
          "ci":"29-31/240-260","allele_sizing":"spanning/flanking"}]}},
@@ -461,7 +461,7 @@ fn lead_puts_data_quality_first_and_names_the_findings_for_a_doctor() {
             "Read the data-quality section first: Another person's DNA may be mixed in. ",
             "Of everything this genome was screened for, three findings should go to a doctor: ",
             "Cancer predisposition (GENEA), LOCUS1 repeat in the full-mutation range and ",
-            "Another invented condition: two changed copies. ",
+            "GENED: two pathogenic alleles. ",
             "One medicine result bears on how drugs work (GENEE): tell whoever prescribes. ",
             "A carrier of Invented condition carrier: carriers are not affected; ",
             "it matters when a partner carries the same gene. ",
