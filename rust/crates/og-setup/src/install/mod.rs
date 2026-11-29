@@ -94,11 +94,17 @@ pub enum Mode {
     Og,
 }
 
+/// The key of setup's default run (`setup.sh <dir>`, [`Mode::Full`]). It
+/// has no flag, so no row of the component table: a module lists it as
+/// `Ported::mode(DEFAULT_RUN)`.
+pub const DEFAULT_RUN: &str = "setup";
+
 impl Mode {
-    /// The component key: a flag without its dashes, `setup` for a plain run.
+    /// The component key: a flag without its dashes, [`DEFAULT_RUN`] for a
+    /// plain run.
     pub fn key(&self) -> &str {
         match self {
-            Mode::Full => "setup",
+            Mode::Full => DEFAULT_RUN,
             Mode::Everything => "everything",
             Mode::NoClinical => "no-clinical-data",
             Mode::OptIn(k) => k,
@@ -284,6 +290,19 @@ pub fn parse(
     versions: &dyn Fn(&str) -> String,
     script: &str,
 ) -> Result<Parsed, Stop> {
+    parse_with(args, env, versions, script, &ported)
+}
+
+/// [`parse`], with IS_PORTED saying which component keys og runs in place
+/// of [`ported`]: the tests try the registry a later slice makes (one that
+/// adds `refresh`, or [`DEFAULT_RUN`]) before that slice exists.
+pub fn parse_with(
+    args: &[String],
+    env: &dyn Fn(&str) -> Option<String>,
+    versions: &dyn Fn(&str) -> String,
+    script: &str,
+    is_ported: &dyn Fn(&str) -> bool,
+) -> Result<Parsed, Stop> {
     let stop = |code: u8, stdout: String, stderr: String| Stop {
         code,
         stdout,
@@ -355,7 +374,7 @@ pub fn parse(
     let after: Vec<String> = rest.iter().skip(shift).cloned().collect();
     // One flag at a time: setup.sh would read a second one as the folder.
     // A flag og hands back to setup.sh keeps setup.sh's reading.
-    if ported(mode.key())
+    if is_ported(mode.key())
         && let Some(second) = after.iter().find(|a| a.starts_with("--"))
     {
         let by = if first.starts_with("--") {

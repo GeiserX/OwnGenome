@@ -114,11 +114,106 @@ fn the_forms_that_stop_match_setup_sh() {
 /// stays setup.sh's (it builds og itself).
 const BASH_FLAG: &str = "--og";
 
-/// The flags og runs: every flag a module lists, with its row.
-fn registered() -> Vec<&'static Component> {
-    install::registry()
-        .map(|p| components::by_key(p.key).unwrap_or_else(|| panic!("{} has no row", p.key)))
-        .collect()
+/// [`og_parse`], with IS_PORTED in place of the registry.
+fn og_parse_with(
+    args: &[&str],
+    is_ported: &dyn Fn(&str) -> bool,
+) -> Result<install::Parsed, install::Stop> {
+    let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+    install::parse_with(
+        &args,
+        &|_| None,
+        &versions,
+        &setup_sh().to_string_lossy(),
+        is_ported,
+    )
+}
+
+/// Every key a module can list: each row of the table, and the default run.
+fn every_key() -> Vec<&'static str> {
+    let mut keys: Vec<&str> = components::TABLE.iter().map(|c| c.key).collect();
+    keys.push(install::DEFAULT_RUN);
+    keys
+}
+
+/// The words that ask setup for KEY, before the install folder: its row's
+/// retry words (`--refresh clinvar`, `--kir-data`); none for the default run.
+fn words_of(key: &str) -> Vec<&'static str> {
+    if key == install::DEFAULT_RUN {
+        return Vec::new();
+    }
+    let c = components::by_key(key).unwrap_or_else(|| panic!("{key} has no row"));
+    c.retry.split(' ').collect()
+}
+
+/// The flag a second flag can be, for KEY: none for the default run.
+fn flag_of(key: &str) -> Option<&'static str> {
+    components::by_key(key).map(|c| c.flag)
+}
+
+/// What goes wrong with "one flag at a time" when og runs the keys of
+/// PORTED: each one, in the words that ask for it, then (with and without
+/// the folder) a second flag of another key, must stop with 2 and that
+/// message. The forms come from the keys alone, so any registry is tried.
+fn second_flag_problems(ported: &[&str], parse_ported: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let seconds: Vec<&str> = every_key()
+        .into_iter()
+        .filter_map(flag_of)
+        .filter(|f| *f != BASH_FLAG)
+        .collect();
+    let mut bad = Vec::new();
+    for (i, key) in ported.iter().enumerate() {
+        let words = words_of(key);
+        // Another flag than KEY's own, and --og, which bash runs.
+        let own = flag_of(key);
+        let other = seconds
+            .iter()
+            .cycle()
+            .skip(i)
+            .find(|f| Some(**f) != own)
+            .copied()
+            .unwrap();
+        for second in [other, BASH_FLAG] {
+            let mut forms = vec![[words.as_slice(), &["/g", second]].concat()];
+            if !words.is_empty() {
+                forms.push([words.as_slice(), &[second]].concat());
+            }
+            for args in forms {
+                match og_parse_with(&args, parse_ported) {
+                    Err(s) if s.code == 2 && s.stderr.contains("one flag at a time") => {}
+                    Err(s) => bad.push(format!("{args:?}: {} {}", s.code, s.stderr.trim())),
+                    Ok(p) => bad.push(format!("{args:?}: parsed to {:?}", p.mode)),
+                }
+            }
+        }
+    }
+    bad
+}
+
+/// What goes wrong with a hand-back when og runs the keys of PORTED: after
+/// the words of every key it does not run (with the folder), a flag of one
+/// it runs is setup.sh's to read, as it always was, and og hands the form on
+/// (it refused `--vep-cache /data --kir-data` with exit 2).
+fn hand_back_problems(ported: &[&str], parse_ported: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut bad = Vec::new();
+    let seconds: Vec<&str> = ported.iter().filter_map(|k| flag_of(k)).collect();
+    for key in every_key().into_iter().filter(|k| !ported.contains(k)) {
+        let first = [words_of(key).as_slice(), &["/g"]].concat();
+        for second in &seconds {
+            let args = [first.as_slice(), &[*second]].concat();
+            match og_parse_with(&args, parse_ported) {
+                Ok(p) if p.mode.key() == key => {}
+                Ok(p) => bad.push(format!("{args:?}: parsed to {:?}", p.mode)),
+                Err(s) => bad.push(format!("{args:?}: {} {}", s.code, s.stderr.trim())),
+            }
+        }
+    }
+    bad
+}
+
+/// The keys of today's registry.
+fn registered_keys() -> Vec<&'static str> {
+    install::registry().map(|p| p.key).collect()
 }
 
 /// A second flag after one og runs is refused; setup.sh would read it as
@@ -127,52 +222,63 @@ fn registered() -> Vec<&'static Component> {
 #[test]
 fn a_second_flag_is_refused() {
     assert!(!install::ported(&BASH_FLAG[2..]), "{BASH_FLAG} is og's now");
-    let flags = registered();
-    assert!(flags.len() >= 8, "the eight small installers");
-    for (i, c) in flags.iter().enumerate() {
-        let other = flags[(i + 1) % flags.len()].flag;
-        let mut forms = vec![vec![c.flag, other], vec![c.flag, BASH_FLAG]];
-        if c.kind == CKind::Installer {
-            forms.push(vec![c.flag, "/g", other]);
-        }
-        for args in forms {
-            let stop = og_parse(&args, &[]).unwrap_err();
-            assert_eq!(stop.code, 2, "{args:?}");
-            assert!(
-                stop.stderr.contains("one flag at a time"),
-                "{}",
-                stop.stderr
-            );
-        }
-    }
+    let keys = registered_keys();
+    assert!(keys.len() >= 8, "the eight small installers");
+    let bad = second_flag_problems(&keys, &install::ported);
+    assert!(bad.is_empty(), "{bad:#?}");
 }
 
 /// After a flag og hands back to setup.sh, a second flag is setup.sh's to
-/// read, as it always was: og parses the form and hands it on (it refused
-/// `--vep-cache /data --kir-data` with exit 2). Every installer bash still
-/// runs is tried before every flag og runs.
+/// read. Every key bash still runs is tried before every flag og runs.
 #[test]
 fn a_second_flag_after_a_flag_bash_runs_goes_to_bash() {
-    let mut firsts: Vec<Vec<&str>> = components::TABLE
-        .iter()
-        .filter(|c| c.kind == CKind::Installer && !c.ported())
-        .map(|c| vec![c.flag, "/g"])
-        .collect();
-    firsts.push(vec!["/g"]);
-    firsts.push(vec!["--refresh", "clinvar", "/g"]);
-    for c in registered() {
-        for first in &firsts {
-            let mut args = first.clone();
-            args.push(c.flag);
-            let p = og_parse(&args, &[])
-                .unwrap_or_else(|s| panic!("{args:?} stopped with {}: {}", s.code, s.stderr));
-            assert!(
-                !install::ported(p.mode.key()),
-                "{args:?}: og runs {}",
-                p.mode.key()
-            );
+    let keys = registered_keys();
+    let bad = hand_back_problems(&keys, &install::ported);
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The two tests above hold for the registry the base slice makes: today's
+/// with `--refresh clinvar`, `--everything` and the default run added. And
+/// each can fail: a parse that does not run what the forms say it runs
+/// turns both red.
+#[test]
+fn the_second_flag_tests_hold_for_a_later_registry() {
+    let mut keys = registered_keys();
+    for k in ["refresh", "everything", install::DEFAULT_RUN] {
+        if !keys.contains(&k) {
+            keys.push(k);
         }
     }
+    let later = |k: &str| keys.contains(&k);
+    assert!(
+        second_flag_problems(&keys, &later).is_empty(),
+        "{:#?}",
+        second_flag_problems(&keys, &later)
+    );
+    assert!(
+        hand_back_problems(&keys, &later).is_empty(),
+        "{:#?}",
+        hand_back_problems(&keys, &later)
+    );
+    // The forms of each key are the ones setup takes: each parses to it.
+    for key in every_key() {
+        let args = [words_of(key).as_slice(), &["/g"]].concat();
+        let p =
+            og_parse_with(&args, &|_| false).unwrap_or_else(|s| panic!("{args:?}: {}", s.stderr));
+        assert_eq!(p.mode.key(), key, "{args:?}");
+    }
+    // Red: a parse that does not run `refresh` where the forms say it does,
+    // and one that runs it where the forms say bash does.
+    let no_refresh = |k: &str| later(k) && k != "refresh";
+    assert!(
+        !second_flag_problems(&keys, &no_refresh).is_empty(),
+        "the refused test cannot fail"
+    );
+    let fewer: Vec<&str> = keys.iter().copied().filter(|k| *k != "refresh").collect();
+    assert!(
+        !hand_back_problems(&fewer, &later).is_empty(),
+        "the hand-back test cannot fail"
+    );
 }
 
 /// Every form setup.sh hands on: a fake og stands in for og, so setup.sh's
@@ -595,6 +701,13 @@ fn registry_problems<'a>(regs: impl Iterator<Item = &'a Ported>, s: &Sources) ->
         if !seen.insert(k) {
             bad.push(format!("{k}: listed twice"));
         }
+        if k == install::DEFAULT_RUN {
+            // The default run has no flag and no row: it is a mode.
+            if p.paths != Paths::Mode || !p.unchecked.is_empty() {
+                bad.push(format!("{k}: the default run, listed as an installer"));
+            }
+            continue;
+        }
         let Some(c) = components::by_key(k) else {
             bad.push(format!("{k}: no row of the component table"));
             continue;
@@ -647,6 +760,16 @@ fn every_flag_og_runs_is_held_to_its_paths() {
     // Each check can fail.
     let red = |regs: &[Ported], s: &Sources| registry_problems(regs.iter(), s).len();
     assert_eq!(red(&[Ported::downloaded("no-such-flag")], &s), 1, "no row");
+    assert_eq!(
+        red(&[Ported::mode(install::DEFAULT_RUN)], &s),
+        0,
+        "the default run"
+    );
+    assert_eq!(
+        red(&[Ported::downloaded(install::DEFAULT_RUN)], &s),
+        1,
+        "the default run as an installer"
+    );
     assert_eq!(
         red(
             &[
@@ -837,11 +960,14 @@ fn opt_in_is_setup_sh_s_case() {
 #[test]
 fn every_ported_key_is_a_row() {
     for p in install::registry() {
-        assert!(components::by_key(p.key).is_some(), "{}", p.key);
+        assert!(
+            p.key == install::DEFAULT_RUN || components::by_key(p.key).is_some(),
+            "{}",
+            p.key
+        );
         assert!(install::ported(p.key));
     }
     assert!(!install::ported(&BASH_FLAG[2..]));
-    assert!(!install::ported("setup"));
 }
 
 #[test]
