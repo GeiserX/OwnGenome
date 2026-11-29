@@ -320,6 +320,17 @@ pub fn standalone(s: &Summary) -> Result<Option<Section<'_>>, Malformed> {
     Ok((sec.state.ran() && D::of(&sec).truthy()).then_some(sec))
 }
 
+/// The clinical-filter card, with the same standalone fallback as reports.
+pub fn selected(s: &Summary) -> Result<Option<D<'_>>, Malformed> {
+    let clinical = s.section("clinical");
+    if clinical.state.ran()
+        && let Some(card) = D::of(&clinical).opt("acmg_sf")?
+    {
+        return Ok(Some(card));
+    }
+    Ok(standalone(s)?.as_ref().map(D::of))
+}
+
 /// The text lines of the SF tier, indented as the clinical block indents
 /// them.
 fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {

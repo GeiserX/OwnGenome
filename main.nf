@@ -1193,6 +1193,7 @@ workflow {
     // --annotsv_annotations, MEI_REPORT runs AnnotSV on the calls first.
     // A sample without a BAM is left out. Equivalent to scripts/50-mei.sh.
     ch_mei          = Channel.empty()
+    ch_mei_vcf      = Channel.empty()
     ch_mei_versions = Channel.empty()
     if (tools_list.contains('mei')) {
         def mk = file(params.megane_kmers, checkIfExists: true)
@@ -1204,6 +1205,7 @@ workflow {
         MEI_REPORT(MEI.out.vcf.join(MEI_DEPTH.out.depth.map { meta, mainchr, depth -> [meta, depth] }), ch_mei_sites,
                    ch_annotsv_annotations)
         ch_mei          = MEI_REPORT.out.tables
+        ch_mei_vcf      = MEI.out.vcf
         ch_mei_versions = MEI_DEPTH.out.versions.mix(MEI.out.versions, MEI_REPORT.out.versions)
     }
 
@@ -1260,7 +1262,8 @@ workflow {
     // licence column names the academic-only scores a run left out (bin/ is
     // the only repository folder a task sees).
     def report_assets = ["acmg_sf.tsv", "carrier_genes.tsv", "callability_genes.tsv", "mito_confirmed.tsv",
-                         "paralog_loci.tsv", "paraphase_genes.tsv", "steps.tsv", "pgs_scores.tsv"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }
+                         "paralog_loci.tsv", "paraphase_genes.tsv", "steps.tsv", "pgs_scores.tsv", "par_grch38.bed"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }
+    report_assets += file("${projectDir}/bin/cn_loci.tsv", checkIfExists: true)
     ch_report_inputs = ch_vcf
         .map { meta, vcf, idx -> [meta.id, meta, vcf] }
         .join(PGX.out.clinvar_dir.map             { meta, f -> [meta.id, f] }, remainder: true)
@@ -1326,6 +1329,9 @@ workflow {
         .join(SV.out.manta_vcf.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.delly_vcf.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.cnvpytor_calls.map           { meta, f -> [meta.id, f] }, remainder: true)
+        .join(SV.out.cnvpytor_vcf.map             { meta, f -> [meta.id, f] }, remainder: true)
+        .join(SV.out.duphold_vcf.map              { meta, f -> [meta.id, f] }, remainder: true)
+        .join(SV.out.annotsv_input.map            { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.merged_sv.map                { meta, f -> [meta.id, f] }, remainder: true)
         .join(SV.out.annotsv_class4_5.map         { meta, f -> [meta.id, f] }, remainder: true)
         .join(PGX.out.pypgx_summary.map           { meta, f -> [meta.id, f] }, remainder: true)
@@ -1350,6 +1356,7 @@ workflow {
         .join(ch_exomiser_terms.map               { meta, f -> [meta.id, f] }, remainder: true)
         .join(ch_chip.map                         { meta, f -> [meta.id, f] }, remainder: true)
         .join(ch_chip_depth.map                   { meta, f -> [meta.id, f] }, remainder: true)
+        .join(ch_mei_vcf.map                      { meta, f -> [meta.id, f] }, remainder: true)
         .join(ch_mei.map                          { meta, calls, sites -> [meta.id, calls] }, remainder: true)
         .join(ch_mei.map                          { meta, calls, sites -> [meta.id, sites] }, remainder: true)
         .join(ch_mocha.map                        { meta, f -> [meta.id, f] }, remainder: true)

@@ -258,11 +258,17 @@ fn report_links(kinds: &[&str], paths: Option<&BTreeSet<String>>) -> Value {
 
 fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet<String>>) -> Obj {
     let raw_sections = summary.get("sections").unwrap_or(&Value::Null);
-    let sections: Vec<_> = section
-        .keys
-        .iter()
-        .map(|key| summary.section(key))
-        .collect();
+    let sections: Vec<_> = if section.id == "clinical-filter"
+        && let Ok(Some(standalone)) = og_render::sections::acmg_sf::standalone(summary)
+    {
+        vec![standalone]
+    } else {
+        section
+            .keys
+            .iter()
+            .map(|key| summary.section(key))
+            .collect()
+    };
     let states: Vec<_> = sections.iter().map(|sec| sec.state).collect();
     let state = match FrameState::of(&states) {
         FrameState::Ok => "ran",

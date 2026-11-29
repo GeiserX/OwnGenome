@@ -74,7 +74,7 @@
    "type": "object",
    "required": ["version", "outcome", "witness"],
    "properties": {
-    "version": {"const": 1},
+    "version": {"enum": [1, 2]},
     "outcome": {"enum": ["hom", "trans", "unphased", "unclear"]},
     "witness": {"type": "array", "items": {"type": "string"}, "maxItems": 2}
    }

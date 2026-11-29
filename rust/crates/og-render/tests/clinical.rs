@@ -198,6 +198,10 @@ fn sv(
 fn sample(t: &Dir, name: &str, hits: &[String], annotsv: Option<&str>) -> String {
     let d = t.path(&format!("{name}/S"));
     t.put(
+        &format!("{d}/run_manifest.tsv"),
+        "run\ttools\tclinvar slivar\n",
+    );
+    t.put(
         &format!("{d}/clinvar/S_clinvar_hits.vcf"),
         &format!("{VCF_HEAD}{}", hits.concat()),
     );

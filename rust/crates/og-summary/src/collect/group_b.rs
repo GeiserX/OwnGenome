@@ -113,6 +113,180 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     })
 }
 
+fn add_overlaps(
+    context: &mut super::phase::Context,
+    records: Result<Vec<two_hits::Deletion>, String>,
+) -> bool {
+    match records {
+        Ok(records) => {
+            context.extra.extend(records);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Missing producer output cannot establish that an eligible locus has no overlap.
+fn read_structural_evidence(
+    folder: &Folder,
+    sample: &str,
+    dir: &str,
+    assets: &str,
+    context: &mut super::phase::Context,
+    deletions: &DeletionInputs,
+) -> bool {
+    let tools: Option<Vec<_>> = folder
+        .manifest
+        .as_ref()
+        .and_then(|m| m.value("run", "tools"))
+        .map(|s| {
+            s.split(|c: char| c == ',' || c.is_ascii_whitespace())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .filter(|t: &Vec<_>| !t.is_empty());
+    let status = |step: &str| {
+        folder
+            .run
+            .as_ref()
+            .and_then(|r| r.steps.get(step))
+            .map(String::as_str)
+    };
+    // The shell runner records every core producer, including explicit skips.
+    // A hand-run step or an older partial status cannot establish the run plan.
+    let mut complete = tools.is_some()
+        || ["04", "05", "15", "18", "19", "22", "35", "35b"]
+            .iter()
+            .all(|n| status(n).is_some());
+    let expected = |tool: &str, step| {
+        tools.as_ref().is_some_and(|t| t.contains(&tool))
+            || status(step).is_some_and(|s| !s.starts_with("skipped"))
+    };
+    for step in [
+        "04", "04a", "04b", "04c", "05", "15", "18", "19", "22", "35", "35b", "50", "51",
+    ] {
+        complete &= status(step).is_none_or(|s| s == "ok" || s.starts_with("skipped"));
+    }
+    let output = |paths: &[String]| folder.index.first(paths).map(|rel| crate::join(dir, rel));
+    let mut vcf = |paths: &[String], required: bool| {
+        let mut found = false;
+        // Check all present aliases as an old alias can still describe a veto.
+        for rel in paths {
+            if let Some(path) = output(std::slice::from_ref(rel)) {
+                found = true;
+                complete &= add_overlaps(context, two_hits::read_sv_overlaps(&path, false));
+            }
+        }
+        complete &= found || !required;
+    };
+    vcf(
+        &[
+            "manta/results/variants/diploidSV.vcf.gz".into(),
+            "manta2/results/variants/diploidSV.vcf.gz".into(),
+            "manta/diploidSV.vcf.gz".into(),
+        ],
+        expected("manta", "04"),
+    );
+    vcf(
+        &[
+            "manta/results/variants/diploidSV.raw.vcf.gz".into(),
+            "manta/results/variants/candidateSV.vcf.gz".into(),
+            "manta2/results/variants/diploidSV.raw.vcf.gz".into(),
+            "manta2/results/variants/candidateSV.vcf.gz".into(),
+            format!("duphold/{sample}_sv_duphold.vcf"),
+        ],
+        false,
+    );
+    vcf(
+        &[
+            format!("duphold/{sample}_sv_filtered.vcf.gz"),
+            format!("sv_filtered/{sample}_sv_filtered.vcf.gz"),
+        ],
+        expected("duphold", "15"),
+    );
+    vcf(
+        &[format!("annotsv/{sample}_annotsv_input.vcf")],
+        expected("annotsv", "05"),
+    );
+    vcf(
+        &[format!("sv_merged/{sample}_sv_consensus.vcf.gz")],
+        expected("survivor_merge", "22"),
+    );
+    vcf(
+        &[format!("delly/{sample}_sv.vcf.gz")],
+        expected("delly", "19"),
+    );
+    vcf(
+        &[format!("sv_tiddit/{sample}_sv.vcf.gz")],
+        expected("tiddit", "04a"),
+    );
+    vcf(
+        &[format!("sv_gridss/{sample}_gridss.vcf.gz")],
+        expected("gridss", "04b"),
+    );
+    vcf(
+        &[format!("sv_sniffles/{sample}_sv.vcf.gz")],
+        expected("sniffles2", "04c"),
+    );
+    vcf(&[format!("mei/{sample}_megane.vcf")], expected("mei", "50"));
+    vcf(
+        &[format!("cnvpytor/{sample}_cnvs.vcf.gz")],
+        expected("cnvpytor", "18"),
+    );
+    if let Some(path) = output(&[format!("cnvpytor/{sample}_cnvs.txt")]) {
+        complete &= add_overlaps(context, two_hits::read_cnv_overlaps(&path));
+    } else {
+        complete &= !expected("cnvpytor", "18");
+    }
+    complete &= match &deletions.annotsv {
+        Ok(table) => table.is_some() || !expected("annotsv", "05"),
+        Err(_) => false,
+    };
+    complete &= deletions
+        .step35
+        .as_ref()
+        .is_ok_and(|tables| tables.as_ref().is_none_or(two_hits::cn_intervals_located))
+        && (!expected("parascopy", "35") || parascopy_outputs(output, sample, assets));
+    let mosaic = output(&[format!("mosaic/{sample}_mocha.tsv")]);
+    let stats = output(&[format!("mosaic/{sample}_mocha_summary.tsv")]);
+    complete &= match (mosaic, stats) {
+        (Some(path), Some(stats)) => {
+            add_overlaps(context, two_hits::read_mosaic_overlaps(&path, &stats))
+        }
+        (None, None) => !expected("mocha", "51"),
+        _ => false,
+    };
+    // Paraphase's report table contains region names without genomic spans.
+    // A run using it cannot prove the lack of overlap from those tables alone.
+    complete
+        && !expected("paraphase", "35b")
+        && output(&[format!("paralogs/{sample}_paraphase_copy_number.tsv")]).is_none()
+}
+
+fn parascopy_outputs(
+    output: impl Fn(&[String]) -> Option<String>,
+    sample: &str,
+    assets: &str,
+) -> bool {
+    let Ok(loci) = super::assets::asset_rows(assets, "paralog_loci.tsv") else {
+        return false;
+    };
+    !loci.is_empty()
+        && loci.iter().all(|row| {
+            super::text::cell(row, "table").is_some_and(|suffix| {
+                output(&[format!("paralogs/{sample}_{suffix}_copy_number.tsv")]).is_some()
+            })
+        })
+        && [
+            "hba_copy_number.tsv",
+            "cn_intervals.tsv",
+            "cn_dosage.tsv",
+            "cyp21a2_psv.tsv",
+        ]
+        .iter()
+        .all(|suffix| output(&[format!("paralogs/{sample}_{suffix}")]).is_some())
+}
+
 /// Reads the sections of group b, in [`GROUP_B`] order.
 pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let d = input.sample_dir.as_str();
@@ -128,15 +302,23 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         "indexcov/*-indexcov.ped".to_owned(),
     ])
     .and_then(|(p, _)| super::sections::SexCheck::read_sample(&p, Some(raw)).ok())
-    .and_then(|cn| Some((cn.cn_chrx.parse().ok()?, cn.cn_chry.parse().ok()?)));
+    .map_or((None, None), |cn| {
+        (cn.cn_chrx.parse().ok(), cn.cn_chry.parse().ok())
+    });
 
     // The shared inputs, each read once.
     let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| HitsVcf::read(p, rel));
-    let mut context = super::phase::Context::production(copies);
+    let mut context = super::phase::Context::production(copies, &input.assets);
+    let mut sample_evidence_complete = false;
     if let Some(records) = hits.as_ref().and_then(|h| h.read.as_ref().ok())
         && let Some((path, _)) = one(format!("clinvar/{s}_pass.vcf.gz"))
     {
-        context.load_sites(&path, raw, &records.1);
+        sample_evidence_complete = context.load_sites(&path, raw, &records.1)
+            && add_overlaps(&mut context, two_hits::read_sv_overlaps(&path, true));
+        if let Some((original, _)) = one(format!("vcf/{s}.vcf.gz")) {
+            sample_evidence_complete &=
+                add_overlaps(&mut context, two_hits::read_sv_overlaps(&original, true));
+        }
     }
     if let Some((path, _)) = one(format!("slivar/{s}_compound_het_pairs.tsv"))
         && folder.run.as_ref().is_none_or(|r| {
@@ -148,30 +330,6 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     {
         let _ = context.load_phase(&path, raw);
     }
-    for path in [
-        format!("annotsv/{s}_annotsv_input.vcf"),
-        format!("sv_merged/{s}_sv_consensus.vcf.gz"),
-        format!("sv_filtered/{s}_sv_filtered.vcf.gz"),
-        format!("delly/{s}_sv.vcf.gz"),
-        format!("cnvpytor/{s}_cnvs.vcf.gz"),
-        "manta/results/variants/diploidSV.vcf.gz".into(),
-        "manta/results/variants/diploidSV.raw.vcf.gz".into(),
-        "manta/results/variants/candidateSV.vcf.gz".into(),
-        format!("mei/{s}_megane.vcf"),
-    ] {
-        if let Some((path, _)) = one(path) {
-            match two_hits::read_sv_overlaps(&path) {
-                Ok(events) => context.extra.extend(events),
-                Err(_) => context.blocked = true,
-            }
-        }
-    }
-    if let Some((path, _)) = one(format!("cnvpytor/{s}_cnvs.txt")) {
-        match two_hits::read_cnv_overlaps(&path) {
-            Ok(events) => context.extra.extend(events),
-            Err(_) => context.blocked = true,
-        }
-    }
     let clinical_table = one(format!("clinical/{s}_clinical_summary.tsv"));
     let clinical_vcf_at = one(format!("clinical/{s}_clinical.vcf.gz"));
     let deletions = DeletionInputs {
@@ -179,9 +337,10 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             one(format!("annotsv/{s}_sv_class4_5_checked.tsv")),
             one(format!("sv_merged/{s}_sv_consensus.vcf.gz")).map(|(p, _)| p),
         ),
-        step35: two_hits::read_step35(d, raw, &input.assets),
+        step35: two_hits::read_step35(d, raw, &input.assets, &input.tables),
     };
-    context.blocked |= deletions.annotsv.is_err() || deletions.step35.is_err();
+    context.evidence_complete = sample_evidence_complete
+        & read_structural_evidence(folder, &s, d, &input.assets, &mut context, &deletions);
     let side = |rel: &str| one(rel.to_owned());
 
     // One section at a time, so the peak memory is the biggest section's.

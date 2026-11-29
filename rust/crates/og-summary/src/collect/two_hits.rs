@@ -302,7 +302,12 @@ fn smn1_cn(rows: &[DictRow]) -> Option<i128> {
 /// What the rule takes from step 35's tables, in the order the Parascopy
 /// section reads them, so the same fault stops it. `Ok(None)`: step 35
 /// wrote no table.
-pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, String> {
+pub fn read_step35(
+    dir: &str,
+    s: &str,
+    assets: &str,
+    catalog: &str,
+) -> Result<Option<Step35>, String> {
     let paralogs = crate::join(dir, "paralogs");
     let mut tables: Vec<(String, String)> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(&paralogs) {
@@ -391,21 +396,26 @@ pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, S
     };
     // The supporting Parascopy tables can cover loci other than SMN1.
     for (table, path) in &tables {
+        if !has_all(path, &["chrom", "start", "end"])? {
+            return Err(format!(
+                "{} lacks CN measurement coordinates",
+                crate::basename(path)
+            ));
+        }
         for row in rows(path).map_err(|e| e.text())? {
-            if let (Some(chrom), Some(start), Some(end)) =
-                (cell(&row, "chrom"), cell(&row, "start"), cell(&row, "end"))
-            {
-                intervals.get_or_insert_with(Vec::new).push(IndexMap::from([
-                    ("locus".into(), table.clone()),
-                    ("chrom".into(), chrom.into()),
-                    ("start".into(), start.into()),
-                    ("end".into(), end.into()),
-                ]));
-            }
+            let range = ["chrom", "start", "end"]
+                .into_iter()
+                .map(|key| (key.into(), text::cell_or(&row, key).into()));
+            let record = std::iter::once(("locus".into(), table.clone()))
+                .chain(range)
+                .collect();
+            intervals.get_or_insert_with(Vec::new).push(record);
         }
     }
+    let mut measured = std::collections::BTreeSet::new();
     if crate::is_file(&cp) {
         read_hba(&cp)?;
+        measured.insert("CYP21A2".to_owned());
     }
     if crate::is_file(&dp) {
         if !has_all(&dp, &DOSAGE_COLUMNS)? {
@@ -417,32 +427,34 @@ pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, S
         }
         let r = rows(&dp).map_err(|e| e.text())?;
         short_row(&dp, &r, &DOSAGE_COLUMNS)?;
-        let measured: std::collections::HashSet<_> =
-            r.iter().filter_map(|r| cell(r, "locus")).collect();
-        for line in include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../bin/cn_loci.tsv"
-        ))
-        .lines()
-        {
-            let fields: Vec<_> = line.split('\t').collect();
-            let [locus, _, chrom, targets, ..] = fields.as_slice() else {
-                continue;
-            };
-            if !measured.contains(locus) {
-                continue;
-            }
+        measured.extend(r.iter().filter_map(|r| cell(r, "locus")).map(str::to_owned));
+    }
+    if !measured.is_empty() {
+        let path = crate::join(catalog, "cn_loci.tsv");
+        let fallback = crate::join(assets, "cn_loci.tsv");
+        let catalog = std::fs::read_to_string(&path)
+            .or_else(|_| std::fs::read_to_string(&fallback))
+            .map_err(|_| "cannot read cn_loci.tsv")?;
+        for locus in measured {
+            let (chrom, targets) = catalog
+                .lines()
+                .find_map(|line| {
+                    let mut f = line.split('\t');
+                    let first = f.next()?;
+                    (first == locus).then(|| (f.nth(1), f.next()))
+                })
+                .and_then(|(chrom, targets)| Some((chrom?, targets?)))
+                .ok_or("measured locus is missing from cn_loci.tsv")?;
             for target in targets.split(';') {
-                if let Some((_, range)) = target.split_once(':')
-                    && let Some((start, end)) = range.split_once('-')
-                {
-                    intervals.get_or_insert_with(Vec::new).push(IndexMap::from([
-                        ("locus".into(), (*locus).into()),
-                        ("chrom".into(), (*chrom).into()),
-                        ("start".into(), start.into()),
-                        ("end".into(), end.into()),
-                    ]));
-                }
+                let (_, target) = target.split_once(':').ok_or("invalid CN target")?;
+                let (range, _) = target.split_once(':').unwrap_or((target, ""));
+                let (start, end) = range.split_once('-').ok_or("invalid CN target range")?;
+                intervals.get_or_insert_with(Vec::new).push(IndexMap::from([
+                    ("locus".into(), locus.clone()),
+                    ("chrom".into(), chrom.into()),
+                    ("start".into(), start.into()),
+                    ("end".into(), end.into()),
+                ]));
             }
         }
     }
@@ -455,6 +467,22 @@ pub fn read_step35(dir: &str, s: &str, assets: &str) -> Result<Option<Step35>, S
         hba,
         smn1,
     }))
+}
+
+/// A malformed coordinate removes proof of non-overlap without hiding usable
+/// observations from the same producer.
+pub(super) fn cn_intervals_located(step35: &Step35) -> bool {
+    step35.intervals.as_ref().is_none_or(|intervals| {
+        intervals.iter().all(|row| {
+            let get = |key| row.get(key).map_or("", String::as_str);
+            !matches!(get("chrom"), "." | "")
+                && get("start")
+                    .parse::<i128>()
+                    .ok()
+                    .zip(get("end").parse::<i128>().ok())
+                    .is_some_and(|(start, end)| start >= 0 && end >= start)
+        })
+    })
 }
 
 /// The deletion inputs of the sample, read once for every rule that needs
@@ -564,70 +592,125 @@ pub(super) fn locus_records(inp: &DeletionInputs) -> (Vec<Deletion>, Vec<String>
     (out, read, unread)
 }
 
-pub(super) fn read_sv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
+pub(super) fn read_sv_overlaps(path: &str, sample_vcf: bool) -> Result<Vec<Deletion>, String> {
     let mut records = Vec::new();
+    let mut header = false;
     let mut malformed = false;
     text::each_line(path, |line| {
         if line.starts_with('#') || line.is_empty() {
+            header |= line.starts_with("#CHROM\tPOS\t");
+            return;
+        }
+        if sample_vcf
+            && !line.contains(['<', '[', ']'])
+            && !line.contains("CN")
+            && !line.contains("SVTYPE=")
+            && !line.contains("END=")
+            && !line.contains("SVLEN=")
+        {
             return;
         }
         let fields: Vec<_> = line.split('\t').collect();
-        let [chrom, pos, _, rf, alt, _, _, info, ..] = fields.as_slice() else {
-            malformed = true;
-            return;
-        };
-        let Ok(start) = pos.parse::<i128>() else {
+        let [chrom, pos, _, rf, alts, _, _, info, rest @ ..] = fields.as_slice() else {
             malformed = true;
             return;
         };
         let info = text::info_map(info);
-        let kind = info
-            .get("SVTYPE")
-            .copied()
-            .or_else(|| alt.strip_prefix('<')?.strip_suffix('>'));
-        let length = info
-            .get("SVLEN")
-            .and_then(|n| n.parse::<i128>().ok())
-            .and_then(i128::checked_abs);
-        let end = info.get("END").and_then(|p| p.parse().ok()).or_else(|| {
-            (!matches!(kind, Some("INS" | "BND")))
-                .then_some(length)
-                .flatten()
-                .map(|len| start.saturating_add(len))
-        });
-        if end.is_none() && rf.len() == 1 && matches!(kind, Some("DEL" | "DUP" | "INV" | "CNV")) {
-            malformed = true;
-        }
-        let end = end
-            .unwrap_or(start.saturating_add(rf.len().saturating_sub(1) as i128))
-            .max(start);
-        records.push(Deletion {
-            loss: kind == Some("DEL"),
-            chrom: (*chrom).into(),
-            start,
-            end,
-            remaining: None,
-            gt: None,
-        });
-        for mate in alt
-            .split(['[', ']'])
-            .filter_map(|field| field.rsplit_once(':'))
-        {
-            if let (chrom, Ok(pos)) = (mate.0, mate.1.parse()) {
-                records.push(Deletion {
-                    loss: false,
-                    chrom: chrom.into(),
-                    start: pos,
-                    end: pos,
-                    remaining: None,
-                    gt: None,
-                });
+        let has_cn = info.contains_key("CN")
+            || rest
+                .first()
+                .is_some_and(|f| f.split(':').any(|k| k == "CN"));
+        let has_span = info.contains_key("END") || info.contains_key("SVLEN");
+        for (i, alt) in alts.split(',').enumerate() {
+            let symbolic = alt.strip_prefix('<').and_then(|s| s.strip_suffix('>'));
+            if sample_vcf && matches!(alt, "." | "*" | "<*>" | "<NON_REF>") {
+                continue;
+            }
+            let kind = info.get("SVTYPE").copied().or(symbolic);
+            let breakend = alt.contains(['[', ']']);
+            if sample_vcf && kind.is_none() && !breakend && !has_cn && !has_span {
+                continue;
+            }
+            let Ok(start) = pos.parse::<i128>() else {
+                malformed = true;
+                continue;
+            };
+            let number = |k| {
+                info.get(k).and_then(|n| {
+                    let parts: Vec<_> = n.split(',').collect();
+                    parts
+                        .get(i)
+                        .or_else(|| (parts.len() == 1).then(|| &parts[0]))?
+                        .parse::<i128>()
+                        .ok()
+                })
+            };
+            let length = number("SVLEN").and_then(i128::checked_abs);
+            let end = number("END").or_else(|| {
+                (!matches!(kind, Some("INS" | "BND")))
+                    .then_some(length)
+                    .flatten()
+                    .and_then(|len| start.checked_add(len))
+            });
+            let spans = kind.is_some_and(|kind| {
+                kind.starts_with("CN")
+                    || matches!(kind.split(':').next(), Some("DEL" | "DUP" | "INV"))
+            });
+            if start < 1
+                || end.is_some_and(|end| end < start)
+                || (end.is_none() && rf.len() == 1 && (spans || has_span))
+            {
+                malformed = true;
+                continue;
+            }
+            let end = end.unwrap_or(start.saturating_add(rf.len().saturating_sub(1) as i128));
+            let info_cn = number("CN").and_then(|n| usize::try_from(n).ok());
+            let alt_cn = symbolic.and_then(|alt| alt.strip_prefix("CN")?.parse().ok());
+            let sample_cn = rest.first().zip(rest.get(1)).and_then(|(format, data)| {
+                format
+                    .split(':')
+                    .zip(data.split(':'))
+                    .find(|(key, _)| *key == "CN")?
+                    .1
+                    .parse::<usize>()
+                    .ok()
+            });
+            let record = Deletion {
+                loss: kind.is_some_and(|k| k.split(':').next() == Some("DEL")),
+                chrom: (*chrom).into(),
+                start,
+                end,
+                remaining: None,
+                gt: None,
+            };
+            if info_cn.is_none() && alt_cn.is_none() && sample_cn.is_none() {
+                records.push(record);
+            } else {
+                // Keep disagreeing dosage readings so the assessment can mark the conflict.
+                for copies in [info_cn, alt_cn, sample_cn].into_iter().flatten() {
+                    records.push(Deletion {
+                        remaining: Some(copies),
+                        ..record.clone()
+                    });
+                }
+            }
+            for (mate_chrom, mate_pos) in alt.split(['[', ']']).filter_map(|f| f.rsplit_once(':')) {
+                if let Ok(pos) = mate_pos.parse() {
+                    records.push(Deletion {
+                        loss: false,
+                        chrom: mate_chrom.into(),
+                        start: pos,
+                        end: pos,
+                        remaining: None,
+                        gt: None,
+                    });
+                }
             }
         }
     })
     .map_err(|e| e.text())?;
-    if malformed {
-        Err("invalid structural variant record".into())
+    if !header || malformed {
+        Err("invalid structural variant VCF".into())
     } else {
         Ok(records)
     }
@@ -635,13 +718,19 @@ pub(super) fn read_sv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
 
 pub(super) fn read_cnv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
     let mut records = Vec::new();
+    let mut malformed = false;
     text::each_line(path, |line| {
+        if line.starts_with('#') || line.trim().is_empty() {
+            return;
+        }
         let mut fields = line.split_whitespace();
         if let (Some(kind @ ("deletion" | "duplication")), Some(region)) =
             (fields.next(), fields.next())
             && let Some((chrom, span)) = region.split_once(':')
             && let Some((a, b)) = span.split_once('-')
             && let (Ok(start), Ok(end)) = (a.parse(), b.parse())
+            && start > 0
+            && end >= start
         {
             records.push(Deletion {
                 loss: kind == "deletion",
@@ -651,10 +740,54 @@ pub(super) fn read_cnv_overlaps(path: &str) -> Result<Vec<Deletion>, String> {
                 remaining: None,
                 gt: None,
             });
+        } else {
+            malformed = true;
         }
     })
     .map_err(|e| e.text())?;
-    Ok(records)
+    if malformed {
+        Err("invalid CNVpytor call".into())
+    } else {
+        Ok(records)
+    }
+}
+
+fn read_interval(row: &pycompat::csv::DictRow) -> Result<(&str, i128, i128), String> {
+    let coord = |k| cell(row, k).and_then(|s| s.parse::<i128>().ok());
+    match (cell(row, "chrom"), coord("start"), coord("end")) {
+        (Some(chrom), Some(start), Some(end))
+            if !matches!(chrom, "." | "") && start >= 0 && end >= start =>
+        {
+            Ok((chrom, start, end))
+        }
+        _ => Err("invalid copy-number interval".into()),
+    }
+}
+
+pub(super) fn read_mosaic_overlaps(path: &str, summary: &str) -> Result<Vec<Deletion>, String> {
+    let status = rows(summary).map_err(|e| e.text())?;
+    if !status
+        .iter()
+        .any(|r| cell(r, "metric") == Some("status") && cell(r, "value") == Some("assessed"))
+        || !has_all(path, &["chrom", "start", "end"])?
+    {
+        return Err("missing mosaic copy-number evidence".into());
+    }
+    rows(path)
+        .map_err(|e| e.text())?
+        .iter()
+        .map(|row| {
+            let (chrom, start, end) = read_interval(row)?;
+            Ok(Deletion {
+                loss: false,
+                chrom: chrom.into(),
+                start,
+                end,
+                remaining: None,
+                gt: None,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

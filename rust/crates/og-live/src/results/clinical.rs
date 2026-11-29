@@ -40,23 +40,28 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
         "clinical-filter" => {
-            let d = summary.section("clinical").data;
-            let sf = val(d, "acmg_sf");
-            let bi = val(d, "by_impact");
-            out.fact(
-                "Variants after the clinical filter",
-                cell(val(d, "variants")),
-            );
-            out.fact(
-                "By impact (high / moderate / low)",
-                ["HIGH", "MODERATE", "LOW"]
-                    .map(|k| default(bi, k, "0"))
-                    .join(" / "),
-            );
-            out.fact("Genes", cell(val(d, "genes")));
-            let record = D::new(sf, "clinical.acmg_sf");
+            let clinical = summary.section("clinical");
+            if clinical.state.ran() {
+                let d = clinical.data;
+                let bi = val(d, "by_impact");
+                out.fact(
+                    "Variants after the clinical filter",
+                    cell(val(d, "variants")),
+                );
+                out.fact(
+                    "By impact (high / moderate / low)",
+                    ["HIGH", "MODERATE", "LOW"]
+                        .map(|k| default(bi, k, "0"))
+                        .join(" / "),
+                );
+                out.fact("Genes", cell(val(d, "genes")));
+            }
+            let Some(record) = acmg_sf::selected(summary)? else {
+                return Ok(out);
+            };
+            let sf = record.v;
+            out.lines = acmg_sf::apart_lines(&record)?;
             if truthy(val(sf, "unavailable")) {
-                out.lines = acmg_sf::apart_lines(&record)?;
                 out.attention = true;
             } else {
                 let rows = sf_rows(summary, sf)?
@@ -84,7 +89,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     list(val(sf, "clinvar_hits")).len().to_string(),
                 );
                 out.fact("High-impact rare variants in its genes", high);
-                out.attention = ["clinvar_hits", "high_impact", "structural"]
+                out.attention = ["clinvar_hits", "high_impact", "structural", "not_reported"]
                     .iter()
                     .any(|k| truthy(val(sf, k)));
             }
@@ -322,14 +327,10 @@ pub(super) fn clinical_findings<'a>(
     summary: &'a Summary,
     found: &mut Vec<Finding>,
 ) -> Vec<&'a Value> {
-    // A run whose step 23 wrote no card shows the card step 6 built
-    // (`sections.acmg_sf`), as both reports do.
-    let clinical_sf = val(data(summary, "clinical"), "acmg_sf");
-    let sf = if truthy(clinical_sf) {
-        clinical_sf
-    } else {
-        data(summary, "acmg_sf")
-    };
+    let selected = acmg_sf::selected(summary);
+    let selection_error = selected.as_ref().err();
+    let sf_record = selected.as_ref().ok().and_then(Option::as_ref);
+    let sf = sf_record.map_or(&Value::Null, |record| record.v);
     let car = data(summary, "carrier");
     let sf_excluded = rows(val(sf, "clinvar_hits"))
         .iter()
@@ -342,27 +343,31 @@ pub(super) fn clinical_findings<'a>(
         .map(str_val)
         .filter(|g| !g.is_empty())
         .collect();
-    let sf_record = D::new(sf, "clinical.acmg_sf");
     let mut sf_list = text_or(val(sf, "version"), "ACMG SF");
     if matches!(val(sf, "high_impact_checked"), Value::Bool(false)) {
         sf_list = format!("{sf_list}; {}", acmg_sf::CLINVAR_ONLY);
     }
-    match sf_rows(summary, sf).and_then(|rows| {
+    let displayed = || -> Read<_> {
+        let Some(sf_record) = sf_record else {
+            return Ok(Vec::new());
+        };
+        let rows = sf_rows(summary, sf)?;
         // No rows means no card to read the marks from (step 23 did not
         // run, or the card is unavailable).
         let counted = if rows.is_empty() {
             Vec::new()
         } else {
-            acmg_sf::counted(&sf_record)?
+            acmg_sf::counted(sf_record)?
         };
         rows.into_iter()
             .zip(counted)
             .map(|(r, counted)| {
-                let condition = acmg_sf::listed_condition(&sf_record, &r.0)?;
+                let condition = acmg_sf::listed_condition(sf_record, &r.0)?;
                 Ok((acmg_sf::lede(&r.0, condition.as_deref(), counted), r))
             })
             .collect::<Read<Vec<_>>>()
-    }) {
+    };
+    match selection_error.cloned().map_or_else(displayed, Err) {
         Ok(rows) => {
             for (lede, (gene, variant, genotype, why)) in rows {
                 found.push(
@@ -391,6 +396,24 @@ pub(super) fn clinical_findings<'a>(
             found.len(),
             error_kind(&err),
         )),
+    }
+    for row in rows(val(sf, "not_reported")) {
+        if let Some((meaning, _)) = og_summary::collect::phase::interpretation(row) {
+            let gene = val(row, "gene");
+            let g = text_or_null(gene);
+            let variant = text_or_null(val(row, "variant"));
+            found.push(
+                Finding::new(
+                    Level::Review,
+                    "clinical-filter",
+                    &["sf-apart", &g, &variant],
+                    format!("{g}: {meaning}"),
+                    format!("{g} {variant}: {meaning}."),
+                )
+                .gene(gene)
+                .evidence("Variant", &s(&variant)),
+            );
+        }
     }
     for x in rows(val(data(summary, "cpsr"), "plp")) {
         add_row(found, "cpsr", Level::Act, || {

@@ -211,11 +211,11 @@ fn the_two_alt_alleles_of_one_split_call_are_biallelic() {
 }
 
 #[test]
-fn a_homozygote_is_biallelic_and_one_heterozygote_is_not() {
+fn direct_calls_without_a_run_inventory_cannot_establish_two_alleles() {
     let v = tier(vec![hit(A, "MUTYH", "1/1", None, "")], none());
-    let (rep, _) = mutyh(&v);
-    assert_eq!(rep.len(), 1);
-    assert_eq!(s(rep[0], "interpretation"), "two pathogenic alleles");
+    let (rep, apart) = mutyh(&v);
+    assert!(rep.is_empty());
+    assert!(s(apart[0], "interpretation").starts_with("two variants found"));
     let v = tier(vec![hit(A, "MUTYH", "0/1", None, "")], none());
     let (rep, apart) = mutyh(&v);
     assert!(rep.is_empty());

@@ -633,7 +633,8 @@ fn both_cards_follow_the_same_conservative_rule() {
     for p in probes() {
         println!("PREVIOUS\t{}\t{}", p.name, p.expected);
         let expected = match p.name {
-            "diploid_homozygote_with_support" => TWO,
+            // This direct API call lacks a run-level inventory of CN and SV evidence.
+            "diploid_homozygote_with_support" => PHASE,
             "confident_ref_duplicate"
             | "round2_confident_copy_conflict"
             | "round2_conflicting_copy_counts_without_deletion"

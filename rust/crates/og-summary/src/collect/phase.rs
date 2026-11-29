@@ -10,7 +10,7 @@ pub const TWO: &str = "two pathogenic alleles";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
-const VERSION: i128 = 1;
+const VERSION: i128 = 2;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Quality<'a> {
@@ -146,10 +146,11 @@ pub(super) struct Row {
 /// the collectors supply their complete normalized call set directly.
 #[derive(Default)]
 pub(super) struct Context {
-    pub copies: Option<(f64, f64)>,
+    pub copies: (Option<f64>, Option<f64>),
+    par_x: Option<Vec<(i128, i128)>>,
     pub source: SourceSites,
     phase: Vec<ReadPair>,
-    pub blocked: bool,
+    pub evidence_complete: bool,
     pub extra: Vec<Deletion>,
 }
 
@@ -171,17 +172,21 @@ struct ReadPair {
 }
 
 impl Context {
-    pub(super) fn production(copies: Option<(f64, f64)>) -> Self {
+    pub(super) fn production(copies: (Option<f64>, Option<f64>), assets: &str) -> Self {
         Self {
             copies,
+            par_x: read_par_x(assets),
             source: SourceSites::Unknown,
             ..Self::default()
         }
     }
 
-    pub(super) fn load_sites(&mut self, path: &str, sample: &str, hits: &[Vec<String>]) {
+    pub(super) fn load_sites(&mut self, path: &str, sample: &str, hits: &[Vec<String>]) -> bool {
         if let Ok(sites) = verified_sites(path, sample, hits) {
             self.source = SourceSites::Verified(sites);
+            true
+        } else {
+            false
         }
     }
 
@@ -315,6 +320,25 @@ fn end(k: &VKey) -> i128 {
     k.1.saturating_add(k.2.len().saturating_sub(1) as i128)
 }
 
+fn read_par_x(assets: &str) -> Option<Vec<(i128, i128)>> {
+    let bed = std::fs::read_to_string(std::path::Path::new(assets).join("par_grch38.bed")).ok()?;
+    let mut regions = Vec::new();
+    for line in bed
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let mut fields = line.split('\t');
+        if chrom(fields.next()?) == "X" {
+            let (a, b) = (fields.next()?.parse().ok()?, fields.next()?.parse().ok()?);
+            if a < 0 || a >= b {
+                return None;
+            }
+            regions.push((a, b));
+        }
+    }
+    (regions.len() == 2).then_some(regions)
+}
+
 fn diploid_locus(k: &VKey, ctx: &Context) -> bool {
     let c = chrom(&k.0);
     if c.parse::<u8>()
@@ -325,22 +349,12 @@ fn diploid_locus(k: &VKey, ctx: &Context) -> bool {
     c == "X"
         && ctx
             .copies
-            .is_some_and(|(x, _)| (x - 2.0).abs() <= super::sections::KARYOTYPE_TOL)
-        && !include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../assets/par_grch38.bed"
-        ))
-        .lines()
-        .any(|line| {
-            let mut cells = line.split('\t');
-            if let (Some(ch), Some(start), Some(stop)) = (cells.next(), cells.next(), cells.next())
-                && let (Ok(a), Ok(b)) = (start.parse::<i128>(), stop.parse::<i128>())
-            {
-                chrom(ch) == c && a < end(k) && k.1 <= b
-            } else {
-                false
-            }
-        })
+            .0
+            .is_some_and(|x| (x - 2.0).abs() <= super::sections::KARYOTYPE_TOL)
+        && ctx
+            .par_x
+            .as_ref()
+            .is_some_and(|regions| !regions.iter().any(|&(a, b)| a < end(k) && k.1 <= b))
 }
 
 fn small(k: &VKey) -> bool {
@@ -462,7 +476,8 @@ pub(super) fn evaluate(
                 || (k.0 == "X"
                     && ctx
                         .copies
-                        .is_some_and(|(x, _)| (0.0..super::sections::KARYOTYPE_TOL).contains(&x)))
+                        .0
+                        .is_some_and(|x| (0.0..super::sections::KARYOTYPE_TOL).contains(&x)))
         })
         .collect();
     let eligible: Vec<_> = keys
@@ -478,7 +493,7 @@ pub(super) fn evaluate(
                     SourceSites::Unknown => false,
                     SourceSites::Verified(v) => known[i].is_some_and(|n| v.get(k) == Some(&n)),
                 };
-            !ctx.blocked
+            ctx.evidence_complete
                 && !conflicts[i]
                 && local[i].is_empty()
                 && unique
@@ -502,24 +517,33 @@ pub(super) fn evaluate(
         }
     }
 
-    let mut index = BTreeMap::<&VKey, usize>::new();
+    let mut annotations = BTreeMap::<&VKey, Vec<usize>>::new();
     for (i, key) in keys.iter().enumerate() {
         if known[i] == Some(1) && !calls[i].excluded {
-            index.entry(key).or_insert(i);
+            annotations.entry(key).or_default().push(i);
         }
     }
     let mut graph = vec![Vec::new(); calls.len()];
     let mut disputed = conflicts.clone();
     let mut direct = BTreeSet::new();
     for pair in ctx.phase.iter().filter(|p| p.gene == gene && p.a != p.b) {
-        let (Some(&a), Some(&b)) = (index.get(&pair.a), index.get(&pair.b)) else {
+        let (Some(a_rows), Some(b_rows)) = (annotations.get(&pair.a), annotations.get(&pair.b))
+        else {
             continue;
         };
-        match (pair.cis, pair.trans) {
-            (0, 0 | 1) | (1, 0) => {}
-            (0, _) if pair.verdict == "trans" => {
-                graph[a].push((b, true));
-                graph[b].push((a, true));
+        // The graph describes physical alleles, independent of their annotations.
+        let (a, b) = (a_rows[0], b_rows[0]);
+        if pair.cis.checked_add(pair.trans).is_none() {
+            disputed[a] = true;
+            disputed[b] = true;
+            continue;
+        }
+        let (qualified, _) = og_bam::comphet::verdict(pair.cis, pair.trans);
+        if qualified == pair.verdict && matches!(qualified, "cis" | "trans") {
+            let trans = qualified == "trans";
+            graph[a].push((b, trans));
+            graph[b].push((a, trans));
+            if trans {
                 direct.insert((
                     std::cmp::min(&keys[a], &keys[b]),
                     std::cmp::max(&keys[a], &keys[b]),
@@ -527,14 +551,12 @@ pub(super) fn evaluate(
                     b,
                 ));
             }
-            (_, 0) if pair.verdict == "cis" => {
-                graph[a].push((b, false));
-                graph[b].push((a, false));
-            }
-            (_, _) => {
-                disputed[a] = true;
-                disputed[b] = true;
-            }
+        } else if pair.cis > 0 && pair.trans > 0 {
+            // The producer could not resolve conflicting observations on this link.
+            graph[a].push((b, false));
+            graph[b].push((a, false));
+            disputed[a] = true;
+            disputed[b] = true;
         }
     }
     let mut orientation = vec![None; calls.len()];
@@ -565,27 +587,33 @@ pub(super) fn evaluate(
             }
         }
     }
-    for (_, _, a, b) in direct {
-        if rule != Rule::SpecificHomozygous
-            && !disputed[a]
-            && !disputed[b]
-            && eligible[a]
-            && eligible[b]
-            && keys[a].1 != keys[b].1
-            && calls[a].disease.shares_name(calls[b].disease)
-            && decisions[a].is_none()
-            && decisions[b].is_none()
-        {
-            // Row B. A producer row directly links these two alleles. A valid
-            // block may veto this witness, but cannot supply an indirect witness.
-            let mut witness = [label(calls[a].key), label(calls[b].key)];
-            witness.sort();
-            let decision = Decision::Definitive(Witness::Trans(witness));
-            decisions[a] = Some(decision.clone());
-            decisions[b] = Some(decision);
+    for rows in annotations.values() {
+        if disputed[rows[0]] {
+            for &i in rows {
+                disputed[i] = true;
+            }
         }
     }
-
+    for (_, _, a, b) in direct {
+        if rule == Rule::SpecificHomozygous || disputed[a] || disputed[b] || keys[a].1 == keys[b].1
+        {
+            continue;
+        }
+        let a_rows = &annotations[&keys[a]];
+        let b_rows = &annotations[&keys[b]];
+        for &i in a_rows.iter().filter(|&&i| eligible[i]) {
+            for &j in b_rows.iter().filter(|&&j| eligible[j]) {
+                if calls[i].disease.shares_name(calls[j].disease) {
+                    // Row B. Select a matching pair after checking every annotation.
+                    let mut witness = [label(calls[i].key), label(calls[j].key)];
+                    witness.sort();
+                    let decision = Decision::Definitive(Witness::Trans(witness));
+                    decisions[i].get_or_insert_with(|| decision.clone());
+                    decisions[j].get_or_insert(decision);
+                }
+            }
+        }
+    }
     let distinct = keys
         .iter()
         .enumerate()

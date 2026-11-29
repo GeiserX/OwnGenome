@@ -279,9 +279,8 @@ fn matrix_of_210_small_variant_shapes() {
                 let name = format!("{shape:?}/{support:?}/{locus:?}");
                 let (definite, sf, carrier) =
                     trace(&name, hits(shape, support), &evidence(locus), "MUTYH");
-                let expected = matches!(shape, Shape::Hom)
-                    && support == Support::Good
-                    && locus == Locus::Ordinary;
+                // The in-memory API has no run inventory or sample VCF.
+                let expected = false;
                 let unsafe_word = |rows: &[String]| {
                     rows.iter().any(|r| {
                         r.ends_with(TWO) || r.contains(":biallelic:") || r.contains(":two hits:")
@@ -412,6 +411,7 @@ fn named_production_and_locus_probes() {
     for sub in ["clinvar", "indexcov", "slivar"] {
         std::fs::create_dir_all(dir.join(sub)).unwrap();
     }
+    std::fs::write(dir.join("run_manifest.tsv"), "run\ttools\tclinvar slivar\n").unwrap();
     struct Scratch(std::path::PathBuf);
     impl Drop for Scratch {
         fn drop(&mut self) {
