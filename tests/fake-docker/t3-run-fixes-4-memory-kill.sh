@@ -9,7 +9,7 @@
 #      versions.env is named "a container", with no limit.
 #   2. scripts/53-locityper.sh writes its table and then exits 137 (or 143)
 #      when Locityper is killed. It used to write the kill into the table
-#      and exit 0, so run-all.sh and the caller saw a step that passed.
+#      and exit 0, so whoever ran it saw a step that passed.
 #      Controls: Locityper exiting 1 (an error, not a kill) and 0 still end
 #      the step with 0 and the table.
 # The fake docker runs nothing: a hook (FAKE_DOCKER_RUN_HOOK) gives each
