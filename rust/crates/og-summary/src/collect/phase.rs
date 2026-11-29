@@ -1,411 +1,316 @@
-//! Count phase evidence from distinct alleles, including combined calls and their parts.
+//! Shared clinical genotype assessment for the carrier and secondary-findings cards.
 
-use super::two_hits::{PairCall, VKey, Verdict, phase_haps};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use super::clinvar::Floor;
+use super::two_hits::{Deletion, VKey};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-type PhaseSets<'a> = BTreeMap<&'a str, Option<BTreeSet<usize>>>;
+pub(crate) const TWO: &str = "two pathogenic alleles";
+pub(crate) const UNPHASED: &str =
+    "two variants found, phase not determined; confirm with clinical testing";
+pub(crate) const UNCLEAR: &str = "result unclear; confirm with clinical testing";
+pub(crate) const UNCERTAIN: &str = "variant found, genotype uncertain";
 
-pub(super) fn phased<'a>(gt: &str, ps: Option<&'a str>) -> Option<(&'a str, BTreeSet<usize>)> {
-    let ps = ps.filter(|p| !matches!(*p, "" | "."))?;
-    let haps = phase_haps(Some(gt)).filter(|h| !h.is_empty())?;
-    Some((ps, haps))
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Quality<'a> {
+    pub gq: Option<i128>,
+    pub dp: Option<i128>,
+    pub ad: Option<&'a str>,
+    pub floor: Floor,
+    /// A stricter source-specific threshold already found an issue.
+    pub flagged: bool,
 }
 
-/// Keep the haplotypes each phase set agrees on. A disagreement within
-/// one allele leaves its placement in that set unknown.
-pub(super) fn consistent_phases<'a>(
-    calls: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
-) -> PhaseSets<'a> {
-    let mut sets = PhaseSets::new();
-    for (gt, ps) in calls {
-        if let Some((ps, haps)) = phased(gt, ps) {
-            sets.entry(ps)
-                .and_modify(|old| {
-                    if old.as_ref() != Some(&haps) {
-                        *old = None;
-                    }
-                })
-                .or_insert(Some(haps));
-        }
-    }
-    sets
-}
-
-pub(super) fn half_hap(gt: &str) -> Option<usize> {
-    let a: Vec<&str> = gt.split(['/', '|']).collect();
-    match a.as_slice() {
-        [x, "."] if !matches!(*x, "0" | ".") => Some(0),
-        [".", y] if !matches!(*y, "0" | ".") => Some(1),
-        _ => None,
-    }
-}
-
-pub(super) struct AlleleCall<'a> {
+pub(super) struct Call<'a> {
     pub key: &'a VKey,
-    pub joined: &'a [VKey],
     pub gt: &'a str,
     pub ps: Option<&'a str>,
-    pub low: bool,
-}
-
-pub(super) struct AlleleGroups {
-    units: BTreeMap<VKey, VKey>,
-    unphased: BTreeSet<VKey>,
-}
-
-impl AlleleGroups {
-    /// Resolve the parts after grouping every call of the same key. A
-    /// combined allele with unresolved phase and multiple present parts
-    /// counts through those parts. Its own call can supply no placement.
-    pub(super) fn new<'a>(calls: impl IntoIterator<Item = AlleleCall<'a>>) -> Self {
-        let mut by_key: BTreeMap<&VKey, Vec<AlleleCall<'_>>> = BTreeMap::new();
-        for c in calls {
-            by_key.entry(c.key).or_default().push(c);
-        }
-        let indexes: BTreeMap<_, _> = by_key
-            .keys()
-            .copied()
-            .enumerate()
-            .map(|(i, key)| (key, i))
-            .collect();
-        let mut parent: Vec<usize> = (0..indexes.len()).collect();
-        let mut folded = vec![false; indexes.len()];
-        let mut unphased = BTreeSet::new();
-        for (&key, calls) in &by_key {
-            let joined: BTreeSet<_> = calls.iter().flat_map(|c| c.joined).collect();
-            if joined.is_empty() {
-                continue;
-            }
-            let confident = calls.iter().any(|c| !c.low);
-            let preferred = calls.iter().filter(|c| !confident || !c.low);
-            let phases = consistent_phases(preferred.clone().map(|c| (c.gt, c.ps)));
-            let in_phase = preferred.clone().all(|c| phased(c.gt, c.ps).is_some())
-                && phases.values().all(Option::is_some);
-            let parts: Vec<_> = joined
-                .into_iter()
-                .filter(|&k| k != key)
-                .filter_map(|k| indexes.get(k).copied())
-                .collect();
-            let whole = indexes[key];
-            if !in_phase && parts.len() > 1 {
-                unphased.insert(key.clone());
-                link(&mut parent, &mut folded, whole, parts[0]);
-            } else {
-                for part in parts {
-                    link(&mut parent, &mut folded, part, whole);
-                }
-            }
-        }
-
-        // Prefer the unfolded key. Connected components also resolve
-        // overlapping or nested declarations without a chain or cycle.
-        let mut representative = vec![None; indexes.len()];
-        for &i in indexes.values() {
-            let rep = &mut representative[root(&mut parent, i)];
-            let priority = |j: usize| (folded[j], j);
-            if rep.is_none_or(|j| priority(i) < priority(j)) {
-                *rep = Some(i);
-            }
-        }
-        let keys: Vec<_> = indexes.keys().copied().collect();
-        let units = indexes
-            .iter()
-            .filter_map(|(&key, &i)| {
-                let rep = representative[root(&mut parent, i)].unwrap();
-                (rep != i).then(|| (key.clone(), keys[rep].clone()))
-            })
-            .collect();
-        Self { units, unphased }
-    }
-
-    pub(super) fn key<'a>(&'a self, key: &'a VKey) -> &'a VKey {
-        self.units.get(key).unwrap_or(key)
-    }
-
-    pub(super) fn phase<'a>(&self, key: &VKey, ps: Option<&'a str>) -> Option<&'a str> {
-        ps.filter(|_| !self.unphased.contains(key))
-    }
-}
-
-pub(super) fn allele_groups_by_gene<'a>(
-    calls: impl IntoIterator<Item = (&'a str, AlleleCall<'a>)>,
-) -> HashMap<String, AlleleGroups> {
-    let mut genes: HashMap<&str, Vec<AlleleCall<'_>>> = HashMap::new();
-    for (gene, call) in calls {
-        genes.entry(gene).or_default().push(call);
-    }
-    genes
-        .into_iter()
-        .map(|(gene, calls)| (gene.to_owned(), AlleleGroups::new(calls)))
-        .collect()
-}
-
-fn link(parent: &mut [usize], folded: &mut [bool], from: usize, to: usize) {
-    let (a, b) = (root(parent, from), root(parent, to));
-    parent[a] = b;
-    folded[from] = true;
+    pub joined: &'a [VKey],
+    pub quality: Quality<'a>,
+    pub hypomorph: Option<&'a str>,
+    pub excluded: bool,
+    pub specific: bool,
+    /// Predicted loss of function can inform follow-up without proving pathogenicity.
+    pub predicted: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Source<'a> {
-    ReadBacked(&'a str),
-    Split(&'a VKey),
+pub(super) enum Rule {
+    Single,
+    Recessive,
+    Hemizygous,
+    SpecificHomozygous,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Relation<'a> {
+pub(super) enum Genotype {
+    Reference,
+    Unknown,
+    Het,
+    Hom,
+    Hemi,
+}
+
+impl Genotype {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Self::Reference | Self::Unknown => "unknown",
+            Self::Het => "het",
+            Self::Hom => "hom",
+            Self::Hemi => "hemizygous",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Finding {
+    Two,
+    Unphased,
+    Unclear,
+}
+
+impl Finding {
+    pub(super) fn message(self) -> &'static str {
+        match self {
+            Self::Two => TWO,
+            Self::Unphased => UNPHASED,
+            Self::Unclear => UNCLEAR,
+        }
+    }
+
+    pub(super) fn pair(self) -> Option<&'static str> {
+        match self {
+            Self::Two => Some("biallelic"),
+            Self::Unphased => Some("possibly biallelic"),
+            Self::Unclear => None,
+        }
+    }
+}
+
+pub(super) struct Assessment {
+    pub rows: Vec<Row>,
+    pub finding: Option<Finding>,
+    pub deletion: Option<(usize, usize)>,
+    pub partial: Option<String>,
+    pub proof: Option<String>,
+}
+
+pub(super) struct Row {
+    pub genotype: Genotype,
+    pub interpretation: Option<&'static str>,
+    pub report: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Gt {
+    alt: u8,
+    ploidy: u8,
+    half: Option<u8>,
+    hap: Option<u8>,
+}
+
+fn gt(s: &str) -> Option<Gt> {
+    let (a, b, phased) = if let Some((a, b)) = s.split_once('|') {
+        (a, Some(b), true)
+    } else if let Some((a, b)) = s.split_once('/') {
+        (a, Some(b), false)
+    } else {
+        (s, None, false)
+    };
+    let (alt, ploidy, half, hap) = match (a, b) {
+        ("0", None) => (0, 1, None, None),
+        ("1", None) => (1, 1, None, None),
+        ("0", Some("0")) => (0, 2, None, None),
+        ("1", Some("1")) => (2, 2, None, None),
+        ("1", Some("0")) => (1, 2, None, phased.then_some(0)),
+        ("0", Some("1")) => (1, 2, None, phased.then_some(1)),
+        ("1", Some(".")) => (1, 2, Some(0), None),
+        (".", Some("1")) => (1, 2, Some(1), None),
+        _ => return None,
+    };
+    Some(Gt {
+        alt,
+        ploidy,
+        half,
+        hap,
+    })
+}
+
+fn supported(call: &Call<'_>, gt: Gt) -> bool {
+    let q = call.quality;
+    if q.flagged || q.gq.is_none_or(|g| g < q.floor.gq) || q.dp.is_none_or(|d| d < q.floor.dp) {
+        return false;
+    }
+    let Some((r, a)) = q.ad.and_then(|ad| ad.split_once(',')) else {
+        return false;
+    };
+    let (Ok(r), Ok(a)) = (r.parse::<u64>(), a.parse::<u64>()) else {
+        return false;
+    };
+    let Some(total) = r
+        .checked_add(a)
+        .filter(|&n| n > 0 && i128::from(n) >= q.floor.dp)
+    else {
+        return false;
+    };
+    let fraction = a as f64 / total as f64;
+    match (gt.alt, gt.ploidy) {
+        (0, _) => fraction <= 0.2,
+        (1, 2) => (0.2..=0.8).contains(&fraction),
+        _ => fraction >= 0.8,
+    }
+}
+
+fn chrom(s: &str) -> &str {
+    s.strip_prefix("chr").unwrap_or(s)
+}
+
+fn par(key: &VKey) -> bool {
+    const PAR: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../assets/par_grch38.bed"
+    ));
+    PAR.lines().any(|row| {
+        let mut fields = row.split_whitespace();
+        let c = fields.next().unwrap_or("");
+        let a = fields.next().and_then(|s| s.parse::<i128>().ok());
+        let b = fields.next().and_then(|s| s.parse::<i128>().ok());
+        chrom(c) == chrom(&key.0) && a.zip(b).is_some_and(|(a, b)| a < key.1 && key.1 <= b)
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dosage {
+    NoneLeft,
+    One,
+    Two,
     Unknown,
     Conflict,
-    Cis(&'a str),
-    Trans(Source<'a>),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Copies {
-    One,
-    Homozygous,
-    Disputed,
+fn phase_set(ps: Option<&str>) -> Option<&str> {
+    ps.filter(|s| !matches!(*s, "." | ""))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Context {
-    Single,
-    Pair,
-    DeletionOutside,
-    DeletionInsideOneLeft,
-    DeletionInsideUnresolved,
-    DeletionInsideNoneLeft,
+fn deletion_phase(d: &Deletion) -> Option<(&str, u8)> {
+    Some((phase_set(d.ps.as_deref())?, gt(d.gt.as_deref()?)?.hap?))
 }
 
-/// The shared decision table. Callers supply evidence from the actual
-/// observations being compared. Neither phase nor dosage can be inferred
-/// from the representative key of a combined allele.
-pub(super) fn decide(
-    relation: Relation<'_>,
-    copies: Copies,
-    confident: bool,
-    context: Context,
-) -> Verdict {
-    use Context::*;
-    use Verdict::*;
-    match (relation, copies, confident, context) {
-        (_, Copies::One, _, Single) => Cis,
-        (_, _, false, _) => LowConfidence,
-        (Relation::Conflict, _, _, _)
-        | (_, Copies::Disputed, _, _)
-        | (_, _, _, DeletionInsideNoneLeft) => PossiblyBiallelic,
-        (_, Copies::Homozygous, _, Single | DeletionInsideOneLeft)
-        | (Relation::Trans(_), Copies::One, _, Pair | DeletionOutside) => Biallelic,
-        (Relation::Cis(_), Copies::One, _, _) => Cis,
-        _ => PossiblyBiallelic,
+fn qualifies(d: &Deletion) -> bool {
+    matches!(d.class.as_deref(), Some("4" | "5"))
+}
+
+fn deletion_copies(d: &Deletion) -> Option<usize> {
+    if d.remaining.is_some() && d.expected != Some(2) {
+        return None;
     }
+    d.remaining.or_else(|| {
+        let g = gt(d.gt.as_deref()?)?;
+        (g.ploidy == 2 && g.half.is_none() && g.alt > 0).then_some(usize::from(2 - g.alt))
+    })
 }
 
-pub(super) const UNKNOWN_PHASE: &str = "phase unknown: no read-backed phase links the variants, so they may sit on the same copy (cis)";
-
-pub(super) fn trans_reason(source: Source<'_>) -> String {
-    match source {
-        Source::ReadBacked(ps) => {
-            format!("in trans: read-backed phase puts them on different copies (phase set {ps})")
-        }
-        Source::Split((chrom, pos, _, _)) => {
-            format!("in trans: the two alt alleles of one call at {chrom}:{pos}")
-        }
-    }
+fn called(d: &Deletion) -> bool {
+    d.remaining.is_some() || d.gt.as_deref().and_then(gt).is_some_and(|g| g.alt > 0)
 }
 
-pub(super) type Finding = (Verdict, String);
-
-#[derive(Default)]
-pub(super) struct SmallPairs {
-    pub single: Option<Finding>,
-    pub pair: Option<Finding>,
-    pub has_call: bool,
-    pub has_confident: bool,
+fn at_site(d: &Deletion, key: &VKey) -> bool {
+    chrom(&d.chrom) == chrom(&key.0) && d.start <= key.1 && key.1 <= d.end
 }
 
-impl SmallPairs {
-    pub(super) fn best(&self) -> Option<&Finding> {
-        self.single
-            .iter()
-            .chain(&self.pair)
-            .min_by_key(|(verdict, _)| *verdict)
-    }
+fn overlap(a: &Deletion, b: &Deletion) -> bool {
+    chrom(&a.chrom) == chrom(&b.chrom) && a.start <= b.end && b.start <= a.end
 }
 
-fn keep_best(best: &mut Option<Finding>, verdict: Verdict, reason: impl FnOnce() -> String) {
-    if best.as_ref().is_none_or(|(old, _)| verdict < *old) {
-        *best = Some((verdict, reason()));
-    }
-}
-
-type SplitSite<'a> = (&'a str, i128, &'a str);
-type SplitAllele<'a> = (&'a VKey, usize);
-
-struct Placement<'a> {
-    sets: BTreeMap<(&'a str, &'a str), Option<usize>>,
-    halves: BTreeMap<SplitSite<'a>, Option<SplitAllele<'a>>>,
-    confident: bool,
-    disputed: bool,
-}
-
-fn agreement<K: Ord, V: Eq>(map: &mut BTreeMap<K, Option<V>>, key: K, value: V) {
-    map.entry(key)
-        .and_modify(|old| {
-            if old.as_ref() != Some(&value) {
-                *old = None;
-            }
-        })
-        .or_insert(Some(value));
-}
-
-fn between<'a>(a: &Placement<'a>, b: &Placement<'a>) -> Relation<'a> {
-    let mut cis = None;
-    let mut trans = None;
-    for (&key, &left) in &a.sets {
-        if let Some(&right) = b.sets.get(&key) {
-            match (left, right) {
-                (Some(x), Some(y)) if x == y => {
-                    cis.get_or_insert(key.1);
-                }
-                (Some(_), Some(_)) => {
-                    trans.get_or_insert(Source::ReadBacked(key.1));
-                }
-                _ => return Relation::Conflict,
-            }
-        }
-    }
-    if a.sets.is_empty() && b.sets.is_empty() {
-        for (key, left) in &a.halves {
-            if let (Some((raw, x)), Some(Some((other, y)))) = (left, b.halves.get(key))
-                && raw != other
-                && x != y
-            {
-                trans.get_or_insert(Source::Split(raw));
-            }
-        }
-    }
-    match (cis, trans) {
-        (Some(_), Some(_)) => Relation::Conflict,
-        (Some(ps), None) => Relation::Cis(ps),
-        (None, Some(source)) => Relation::Trans(source),
-        _ => Relation::Unknown,
-    }
-}
-
-pub(super) fn small_pairs<'a>(
-    calls: impl IntoIterator<Item = &'a PairCall<'a>>,
-    uncertain: &HashSet<(String, VKey)>,
-) -> SmallPairs {
-    let mut groups: BTreeMap<&VKey, Vec<&PairCall<'_>>> = BTreeMap::new();
-    let mut result = SmallPairs::default();
-    for c in calls {
-        result.has_call = true;
-        result.has_confident |= !c.low;
-        groups.entry(c.unit).or_default().push(c);
-    }
-
-    let mut hets = Vec::new();
-    for group in groups.values() {
-        let confident = group.iter().any(|c| !c.low);
-        let mut placement = Placement {
-            sets: BTreeMap::new(),
-            halves: BTreeMap::new(),
-            confident,
-            disputed: false,
-        };
-        let mut is_het = false;
-        for c in group {
-            let v = c.variant;
-            let disputed = uncertain.contains(&(v.gene.clone(), v.key.clone()));
-            let copies = if disputed {
-                Copies::Disputed
-            } else if v.copies == 2 && v.ploidy == 2 {
-                Copies::Homozygous
-            } else {
-                Copies::One
-            };
-            let verdict = decide(Relation::Unknown, copies, !c.low, Context::Single);
-            if verdict != Verdict::Cis {
-                keep_best(&mut result.single, verdict, || {
-                    if disputed {
-                        "phase unknown: conflicting copy-number or genotype calls".into()
-                    } else {
-                        let (chrom, pos, rf, alt) = &v.key;
-                        format!("homozygous: one call puts {chrom}:{pos} {rf}>{alt} on both copies")
-                    }
-                });
-            }
-            if (confident && c.low) || (!disputed && (v.copies != 1 || v.ploidy != 2)) {
-                continue;
-            }
-            is_het = true;
-            if disputed {
-                placement.disputed = true;
-                continue;
-            }
-            if let Some((ps, haps)) = phased(&v.gt, c.ps)
-                && haps.len() == 1
-            {
-                agreement(
-                    &mut placement.sets,
-                    (v.chrom.as_str(), ps),
-                    *haps.first().unwrap(),
-                );
-            } else if c.unit == &v.key
-                && let Some(hap) = half_hap(&v.gt)
-            {
-                agreement(
-                    &mut placement.halves,
-                    (v.chrom.as_str(), v.pos, v.key.2.as_str()),
-                    (&v.key, hap),
-                );
-            }
-        }
-        if is_het {
-            hets.push(placement);
-        }
-    }
-
-    let mut parent: Vec<_> = (0..hets.len()).collect();
-    let mut pairs = Vec::new();
-    for (i, a) in hets.iter().enumerate() {
-        for (j, b) in hets.iter().enumerate().skip(i + 1) {
-            let relation = between(a, b);
-            let confident = a.confident && b.confident;
-            if confident && let Relation::Cis(_) = relation {
-                let (x, y) = (root(&mut parent, i), root(&mut parent, j));
-                parent[x] = y;
-            }
-            pairs.push((i, j, relation, confident));
-        }
-    }
-    for (i, j, mut relation, confident) in pairs {
-        let linked = root(&mut parent, i) == root(&mut parent, j);
-        if linked && matches!(relation, Relation::Trans(_)) {
-            relation = Relation::Conflict;
-        } else if linked && relation == Relation::Unknown {
-            // Every path considered here consists of confident cis links.
+fn dosage(
+    key: &VKey,
+    deletions: &[Deletion],
+    copies: Option<(f64, f64)>,
+) -> (Dosage, Option<usize>) {
+    let mut one = None;
+    let mut unresolved = false;
+    let mut two = false;
+    let mut sets = BTreeMap::new();
+    let end = key.1.saturating_add(key.2.len().saturating_sub(1) as i128);
+    for (i, d) in deletions.iter().enumerate() {
+        if !called(d) || chrom(&d.chrom) != chrom(&key.0) || d.start > end || key.1 > d.end {
             continue;
         }
-        let only_disputed =
-            |p: &Placement<'_>| p.disputed && p.sets.is_empty() && p.halves.is_empty();
-        let dosage = if only_disputed(&hets[i]) || only_disputed(&hets[j]) {
-            Copies::Disputed
-        } else {
-            Copies::One
-        };
-        let verdict = decide(relation, dosage, confident, Context::Pair);
-        keep_best(&mut result.pair, verdict, || match relation {
-            Relation::Trans(source) if dosage == Copies::One => trans_reason(source),
-            Relation::Cis(ps) if verdict == Verdict::Cis => format!(
-                "two heterozygous variants in cis: read-backed phase puts them on the same copy (phase set {ps})"
-            ),
-            Relation::Conflict => "phase unknown: confident phase placements disagree".into(),
-            _ => UNKNOWN_PHASE.into(),
-        });
+        if !at_site(d, key) || end > d.end {
+            unresolved = true;
+            continue;
+        }
+        match deletion_copies(d) {
+            Some(0) => return (Dosage::NoneLeft, None),
+            Some(1) => {
+                if let Some((ps, hap)) = deletion_phase(d)
+                    && *sets.entry(ps).or_insert(hap) != hap
+                {
+                    return (Dosage::Conflict, None);
+                }
+                if let Some(first) = one {
+                    let a: &Deletion = &deletions[first];
+                    if (a.start, a.end) != (d.start, d.end)
+                        && (deletion_phase(a).is_none() || deletion_phase(a) != deletion_phase(d))
+                    {
+                        unresolved = true;
+                    }
+                    if qualifies(d) && !qualifies(a) {
+                        one = Some(i);
+                    }
+                } else {
+                    one = Some(i);
+                }
+            }
+            Some(2) => two = true,
+            _ => unresolved = true,
+        }
     }
-    result
+    if one.is_some() && two {
+        (Dosage::Conflict, None)
+    } else if unresolved {
+        (Dosage::Unknown, None)
+    } else if one.is_some() {
+        (Dosage::One, one)
+    } else {
+        let whole = |cn: f64| {
+            let nearest = cn.round();
+            (cn >= 0.0 && (cn - nearest).abs() <= super::sections::KARYOTYPE_TOL).then_some(nearest)
+        };
+        let base = match (chrom(&key.0), par(key), copies) {
+            ("X", false, Some((x, _))) | ("Y", false, Some((_, x))) => match whole(x) {
+                Some(0.0) => Dosage::NoneLeft,
+                Some(1.0) => Dosage::One,
+                Some(2.0) => Dosage::Two,
+                _ => Dosage::Unknown,
+            },
+            ("X" | "Y", false, None) => Dosage::Unknown,
+            _ => Dosage::Two,
+        };
+        (base, None)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Relation {
+    Cis,
+    Trans,
+    Conflict,
+}
+
+fn join_relation(current: &mut Option<Relation>, next: Relation) {
+    *current = Some(if current.is_some_and(|r| r != next) {
+        Relation::Conflict
+    } else {
+        next
+    });
+}
+
+fn complementary(a: &Call<'_>, ag: Gt, b: &Call<'_>, bg: Gt) -> bool {
+    ag.half.zip(bg.half).is_some_and(|(x, y)| x != y)
+        && chrom(&a.key.0) == chrom(&b.key.0)
+        && a.key.1 == b.key.1
+        && a.key.2 == b.key.2
+        && a.key.3 != b.key.3
 }
 
 fn root(parent: &mut [usize], mut i: usize) -> usize {
@@ -414,4 +319,384 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
         i = parent[i];
     }
     i
+}
+
+fn union(parent: &mut [usize], a: usize, b: usize) {
+    let (a, b) = (root(parent, a), root(parent, b));
+    parent[a.max(b)] = a.min(b);
+}
+
+fn label(k: &VKey) -> String {
+    format!("{}:{} {}>{}", k.0, k.1, k.2, k.3)
+}
+
+/// The only rule used by either card. Inputs describe raw calls and
+/// external evidence. The result supplies genotype, eligibility, and the
+/// interpretation to print. Reporting code never infers copies from GT.
+pub(super) fn evaluate(
+    calls: &[Call<'_>],
+    deletions: &[Deletion],
+    copies: Option<(f64, f64)>,
+    rule: Rule,
+) -> Assessment {
+    let parsed: Vec<_> = calls.iter().map(|c| gt(c.gt)).collect();
+    let good: Vec<_> = calls
+        .iter()
+        .zip(&parsed)
+        .map(|(c, g)| !c.excluded && g.is_some_and(|g| supported(c, g)))
+        .collect();
+    let mut observed = BTreeMap::new();
+    let mut disputed = BTreeSet::new();
+    for ((c, g), good) in calls.iter().zip(&parsed).zip(&good) {
+        if let Some(g) = g.filter(|g| *good && g.half.is_none()) {
+            let dose = (g.alt, g.ploidy);
+            if *observed.entry(c.key).or_insert(dose) != dose {
+                disputed.insert(c.key);
+            }
+        }
+    }
+    let mut conflict = !disputed.is_empty();
+    for (i, a) in deletions.iter().enumerate() {
+        if !qualifies(a) || !called(a) {
+            continue;
+        }
+        let copy_number = deletion_copies(a);
+        conflict |= copy_number == Some(0);
+        if let Some((set, haplotype)) = deletion_phase(a) {
+            conflict |= deletions.iter().skip(i + 1).any(|b| {
+                qualifies(b)
+                    && overlap(a, b)
+                    && deletion_phase(b).is_some_and(|(other_set, other_hap)| {
+                        set == other_set && haplotype != other_hap
+                    })
+            });
+        }
+    }
+    let mut uncertain_keys = BTreeSet::new();
+    let mut row_cn1 = vec![None; calls.len()];
+    let mut zyg = Vec::with_capacity(calls.len());
+    for (i, c) in calls.iter().enumerate() {
+        let (local, deletion) = dosage(c.key, deletions, copies);
+        let d = if c.excluded || parsed[i].is_some_and(|g| g.alt == 0) && !disputed.contains(c.key)
+        {
+            Genotype::Reference
+        } else if matches!(local, Dosage::NoneLeft | Dosage::Conflict) || disputed.contains(c.key) {
+            conflict = true;
+            uncertain_keys.insert(c.key);
+            Genotype::Unknown
+        } else if let Some(g) = parsed[i].filter(|_| good[i]) {
+            match (local, g.alt, g.ploidy, g.half) {
+                (Dosage::Two, 2, 2, None) => Genotype::Hom,
+                (Dosage::Two, 1, 2, None) => Genotype::Het,
+                (Dosage::Two, 1, 2, Some(_))
+                    if calls.iter().enumerate().any(|(j, b)| {
+                        good[j]
+                            && !disputed.contains(b.key)
+                            && dosage(b.key, deletions, copies).0 == Dosage::Two
+                            && parsed[j].is_some_and(|bg| complementary(c, g, b, bg))
+                    }) =>
+                {
+                    Genotype::Het
+                }
+                (Dosage::One, 2, 2, None) if deletion.is_some() => {
+                    row_cn1[i] = deletion;
+                    Genotype::Hemi
+                }
+                (Dosage::One, 1, 1, None) => {
+                    row_cn1[i] = deletion;
+                    Genotype::Hemi
+                }
+                (Dosage::One, _, 2, _) | (Dosage::Unknown, 2, 2, _) => {
+                    conflict = true;
+                    uncertain_keys.insert(c.key);
+                    Genotype::Unknown
+                }
+                _ => Genotype::Unknown,
+            }
+        } else {
+            Genotype::Unknown
+        };
+        zyg.push(d);
+    }
+
+    let keys: BTreeSet<_> = calls
+        .iter()
+        .zip(&zyg)
+        .filter(|(_, z)| !matches!(z, Genotype::Unknown | Genotype::Reference))
+        .map(|(c, _)| c.key)
+        .collect();
+    let keys: Vec<_> = keys.into_iter().collect();
+    let indexes: BTreeMap<_, _> = keys.iter().enumerate().map(|(i, &k)| (k, i)).collect();
+    let mut parent: Vec<_> = (0..keys.len()).collect();
+    let mut redundant = BTreeSet::new();
+    for &key in &keys {
+        let rows = || {
+            calls.iter().zip(&zyg).filter(|(c, z)| {
+                c.key == key && !matches!(z, Genotype::Unknown | Genotype::Reference)
+            })
+        };
+        let parts: BTreeSet<_> = rows()
+            .flat_map(|(c, _)| c.joined)
+            .filter(|&p| p != key && indexes.contains_key(p))
+            .collect();
+        let placed = rows().any(|(c, z)| {
+            *z != Genotype::Het
+                || (phase_set(c.ps).is_some() && gt(c.gt).is_some_and(|g| g.hap.is_some()))
+        });
+        if placed || parts.len() <= 1 {
+            for p in parts {
+                union(&mut parent, indexes[key], indexes[p]);
+            }
+        } else {
+            redundant.insert(key);
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, c) in calls.iter().enumerate() {
+        if !matches!(zyg[i], Genotype::Unknown | Genotype::Reference) && !redundant.contains(c.key)
+        {
+            groups
+                .entry(root(&mut parent, indexes[c.key]))
+                .or_default()
+                .push(i);
+        }
+    }
+    let groups: Vec<_> = groups.into_values().collect();
+    let mut placed = Vec::new();
+    for members in &groups {
+        let mut sets: BTreeMap<(&str, &str), Option<(u8, usize)>> = BTreeMap::new();
+        for &i in members {
+            let c = &calls[i];
+            if zyg[i] == Genotype::Het
+                && let (Some(ps), Some(hap)) = (phase_set(c.ps), parsed[i].and_then(|g| g.hap))
+            {
+                sets.entry((chrom(&c.key.0), ps))
+                    .and_modify(|old| {
+                        if old.is_some_and(|(h, _)| h != hap) {
+                            *old = None;
+                        }
+                    })
+                    .or_insert(Some((hap, i)));
+            }
+        }
+        placed.push(sets);
+    }
+
+    let mut edges = vec![Vec::new(); groups.len()];
+    let mut proof_pair = None;
+    for (i, a) in placed.iter().enumerate() {
+        for (j, b) in placed.iter().enumerate().skip(i + 1) {
+            let mut relation = None;
+            let mut witness = None;
+            for (set, v) in a {
+                if let Some(w) = b.get(set) {
+                    match (*v, *w) {
+                        (Some((x, _)), Some((y, _))) if x == y => {
+                            join_relation(&mut relation, Relation::Cis)
+                        }
+                        (Some((_, x)), Some((_, y))) => {
+                            join_relation(&mut relation, Relation::Trans);
+                            if !calls[x].predicted
+                                && !calls[y].predicted
+                                && (calls[x].hypomorph.is_none() || calls[y].hypomorph.is_none())
+                            {
+                                witness.get_or_insert((x, y, Some(set.1)));
+                            }
+                        }
+                        _ => join_relation(&mut relation, Relation::Conflict),
+                    }
+                }
+            }
+            for &x in &groups[i] {
+                for &y in &groups[j] {
+                    if zyg[x] == Genotype::Het
+                        && zyg[y] == Genotype::Het
+                        && parsed[x]
+                            .zip(parsed[y])
+                            .is_some_and(|(xg, yg)| complementary(&calls[x], xg, &calls[y], yg))
+                    {
+                        join_relation(&mut relation, Relation::Trans);
+                        if !calls[x].predicted
+                            && !calls[y].predicted
+                            && (calls[x].hypomorph.is_none() || calls[y].hypomorph.is_none())
+                        {
+                            witness.get_or_insert((x, y, None));
+                        }
+                    }
+                }
+            }
+            match relation {
+                Some(Relation::Conflict) => conflict = true,
+                Some(rel) => {
+                    let trans = rel == Relation::Trans;
+                    edges[i].push((j, trans));
+                    edges[j].push((i, trans));
+                    if trans && let Some((x, y, ps)) = witness {
+                        proof_pair.get_or_insert((x, y, ps));
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+    let mut haplotypes = vec![None; groups.len()];
+    for i in 0..groups.len() {
+        if haplotypes[i].is_some() {
+            continue;
+        }
+        haplotypes[i] = Some(false);
+        let mut queue = VecDeque::from([i]);
+        while let Some(v) = queue.pop_front() {
+            let h = haplotypes[v].unwrap_or(false);
+            for &(u, trans) in &edges[v] {
+                let expected = h ^ trans;
+                if let Some(actual) = haplotypes[u] {
+                    conflict |= expected != actual;
+                } else {
+                    haplotypes[u] = Some(expected);
+                    queue.push_back(u);
+                }
+            }
+        }
+    }
+
+    let mut proof_del = None;
+    let mut possible_del = None;
+    for (group, sets) in groups.iter().zip(placed.iter()) {
+        for &i in group {
+            let c = &calls[i];
+            if let Some(j) = row_cn1[i].filter(|&j| qualifies(&deletions[j])) {
+                possible_del.get_or_insert((i, j));
+                if c.hypomorph.is_some() && parsed[i].is_some_and(|g| g.ploidy == 2) {
+                    conflict = true;
+                    uncertain_keys.insert(c.key);
+                } else if !c.predicted {
+                    proof_del.get_or_insert((i, j, None));
+                }
+            }
+            if zyg[i] != Genotype::Het {
+                continue;
+            }
+            for (j, d) in deletions.iter().enumerate().filter(|(_, d)| {
+                qualifies(d) && chrom(&d.chrom) == chrom(&c.key.0) && deletion_copies(d) == Some(1)
+            }) {
+                possible_del.get_or_insert((i, j));
+                if let Some((ps, deleted)) = deletion_phase(d)
+                    && let Some(placement) = sets.get(&(chrom(&d.chrom), ps))
+                {
+                    // Only a placement of this raw call may prove trans.
+                    let this = (phase_set(c.ps) == Some(ps))
+                        .then(|| parsed[i].and_then(|g| g.hap))
+                        .flatten();
+                    if placement.is_none() {
+                        conflict = true;
+                    }
+                    if !c.predicted && this.is_some_and(|h| h != deleted) {
+                        if deletions.iter().any(|o| {
+                            overlap(d, o)
+                                && (deletion_copies(o) == Some(0)
+                                    || deletion_phase(o).is_some_and(|(other, drop)| {
+                                        sets.get(&(chrom(&o.chrom), other))
+                                            .is_some_and(|p| p.is_none_or(|(hap, _)| hap == drop))
+                                    }))
+                        }) {
+                            conflict = true;
+                        } else {
+                            proof_del.get_or_insert((i, j, Some(ps)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let hom = zyg.iter().enumerate().position(|(i, z)| {
+        *z == Genotype::Hom
+            && !calls[i].predicted
+            && calls[i].hypomorph.is_none()
+            && (rule != Rule::SpecificHomozygous || calls[i].specific)
+    });
+    let pair_rule = matches!(rule, Rule::Recessive | Rule::Hemizygous);
+    let mut proof = None;
+    let mut partial = None;
+    let finding = if conflict {
+        Some(Finding::Unclear)
+    } else if let Some(i) = hom.filter(|_| rule != Rule::Single) {
+        proof = Some(format!("homozygous call at {}", label(calls[i].key)));
+        Some(Finding::Two)
+    } else if pair_rule {
+        if let Some((i, j, ps)) = proof_del {
+            let source = ps.map_or_else(
+                || String::from(" (on the one remaining copy)"),
+                |set| format!(" in trans (read-backed phase set {set})"),
+            );
+            proof = Some(format!(
+                "{} and {}{source}",
+                label(calls[i].key),
+                deletions[j].text
+            ));
+            partial = calls[i].hypomorph.map(str::to_owned);
+            Some(Finding::Two)
+        } else if let Some((i, j, ps)) = proof_pair {
+            let source = ps.map_or("one split multiallelic call".into(), |s| {
+                format!("read-backed phase set {s}")
+            });
+            proof = Some(format!(
+                "{} and {} in trans ({source})",
+                label(calls[i].key),
+                label(calls[j].key)
+            ));
+            partial = calls[i].hypomorph.or(calls[j].hypomorph).map(str::to_owned);
+            Some(Finding::Two)
+        } else if groups.len() >= 2 || possible_del.is_some() {
+            Some(Finding::Unphased)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let rows = zyg
+        .into_iter()
+        .zip(calls)
+        .map(|(z, c)| {
+            let genotype = if uncertain_keys.contains(c.key) {
+                Genotype::Unknown
+            } else {
+                z
+            };
+            let interpretation = if genotype == Genotype::Reference {
+                None
+            } else if finding == Some(Finding::Unclear) {
+                Some(UNCLEAR)
+            } else if genotype == Genotype::Unknown {
+                Some(UNCERTAIN)
+            } else {
+                finding.map(Finding::message)
+            };
+            let report = genotype != Genotype::Reference
+                && (rule == Rule::Single
+                    || match rule {
+                        Rule::Hemizygous if genotype == Genotype::Hemi => true,
+                        Rule::SpecificHomozygous => genotype == Genotype::Hom && c.specific,
+                        _ => {
+                            genotype != Genotype::Unknown
+                                && matches!(finding, Some(Finding::Two | Finding::Unphased))
+                        }
+                    });
+            Row {
+                genotype,
+                interpretation,
+                report,
+            }
+        })
+        .collect();
+    Assessment {
+        rows,
+        finding,
+        deletion: proof_del.map(|(i, j, _)| (i, j)).or(possible_del),
+        partial,
+        proof,
+    }
 }

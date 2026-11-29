@@ -15,11 +15,13 @@ fn carrier_rows(carrier: &Value) -> impl Iterator<Item = &Value> {
     rows(val(carrier, "carriers"))
         .iter()
         .chain(rows(val(carrier, "hom_or_hemizygous")))
+        .chain(rows(val(carrier, "uncertain")))
 }
 
 fn two_hit_genes(carrier: &Value) -> impl Iterator<Item = &Value> {
     rows(val(val(carrier, "two_hits"), "genes"))
         .iter()
+        .filter(|g| !truthy(val(g, "interpretation")))
         .map(|g| {
             if matches!(g, Value::Str(_)) {
                 g
@@ -188,7 +190,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             } else {
                 let calls = array(d, "carriers")?
                     .iter()
-                    .chain(array(d, "hom_or_hemizygous")?);
+                    .chain(array(d, "hom_or_hemizygous")?)
+                    .chain(rows(val(d, "uncertain")));
                 let rows: Vec<_> = calls
                     .map(|c| {
                         row(
@@ -201,12 +204,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 "stars",
                                 "inheritance",
                                 "condition",
+                                "interpretation",
                             ],
                         )
                     })
                     .collect();
                 out.fact("Genes on the carrier list", cell(val(d, "genes_on_list")));
-                out.fact("Carrier findings", rows.len().to_string());
+                out.fact("Carrier findings", array(d, "carriers")?.len().to_string());
                 let two = val(d, "two_hits");
                 let genes = array(two, "genes")?;
                 let genes_text = genes
@@ -217,7 +221,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
-                out.fact("Genes with two hits", text_or(&s(&genes_text), "none"));
+                out.fact(
+                    "Genes with deletion and sequence findings",
+                    text_or(&s(&genes_text), "none"),
+                );
                 out.table(
                     &[
                         "Gene",
@@ -227,12 +234,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         "Stars",
                         "Inheritance",
                         "Condition",
+                        "Interpretation",
                     ],
                     rows,
                 );
                 let two = D::new(two, "carrier.two_hits");
                 out.lines = two_hits::lines(Some(&two))?;
-                out.attention = !genes.is_empty();
+                out.attention = !genes.is_empty() || truthy(val(d, "uncertain"));
             }
         }
         "couple" => {
@@ -425,7 +433,23 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 ("Stars", "stars"),
                 ("Inheritance", "inheritance"),
             ];
-            let finding = if matches!(gt.as_str(), "hom" | "hemizygous") {
+            let interpretation = val(c, "interpretation");
+            let finding = if let Value::Str(meaning) = interpretation {
+                let level = if meaning == "two pathogenic alleles" {
+                    Level::Act
+                } else {
+                    Level::Review
+                };
+                Finding::new(
+                    level,
+                    "carrier-list",
+                    &key,
+                    format!("{g}: {meaning}"),
+                    format!("{}: {meaning}.", text_or(condition, &g)),
+                )
+                .detail(format!("{g} {} {gt}", text_or(variant, "")))
+                .evidence("Genotype", &s(&gt))
+            } else if matches!(gt.as_str(), "hom" | "hemizygous") {
                 let (title, copies) = if gt == "hom" {
                     ("two changed copies", "two changed copies")
                 } else {
@@ -509,6 +533,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .gene(gene)
                     .evidence_fields(c, &evidence)
                     .evidence("Call", &call)
+                    .evidence("Interpretation", interpretation)
                     .evidence("Second hit in the gene", &s(&pair)),
             ))
         });

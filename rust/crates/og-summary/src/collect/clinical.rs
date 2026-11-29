@@ -37,6 +37,15 @@ impl Clinical {
         vcf: Option<&Result<ClinicalVcf, String>>,
         tier: &acmg::Inputs,
     ) -> Result<Clinical, String> {
+        Self::read_with_copies(table, vcf, tier, None)
+    }
+
+    pub(super) fn read_with_copies(
+        table: Option<&str>,
+        vcf: Option<&Result<ClinicalVcf, String>>,
+        tier: &acmg::Inputs,
+        copies: Option<(f64, f64)>,
+    ) -> Result<Self, String> {
         let Some(table) = table else {
             // The Nextflow report: the record count only (one record per
             // variant, as in the table).
@@ -47,7 +56,7 @@ impl Clinical {
             };
             return Ok(Clinical(obj([
                 ("variants", int(v.records)),
-                ("acmg_sf", acmg::acmg_sf(tier)?),
+                ("acmg_sf", acmg::acmg_sf_with_copies(tier, copies)?),
             ])));
         };
         let rows = rows_or_note(table)?;
@@ -68,7 +77,7 @@ impl Clinical {
             Value::Object(by.into_iter().map(|(k, v)| (k, int(v))).collect()),
         );
         m.insert("genes".into(), int(genes.len()));
-        m.insert("acmg_sf".into(), acmg::acmg_sf(tier)?);
+        m.insert("acmg_sf".into(), acmg::acmg_sf_with_copies(tier, copies)?);
         // Step 23's tier and call check columns; an older table has neither.
         if let Some(r) = rows.first() {
             if r.get("FREQ_TIER").is_some() {

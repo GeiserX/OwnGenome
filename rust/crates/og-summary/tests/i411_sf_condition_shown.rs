@@ -296,7 +296,7 @@ fn a_carrier_row_keeps_clinvar_condition() {
     let c = Carrier::read(ASSETS, &h, &no_deletions())
         .unwrap()
         .to_json();
-    let carriers = rows(&c, "carriers");
+    let carriers = rows(&c, "uncertain");
     let at = |pos: &str| {
         *carriers
             .iter()
@@ -588,6 +588,7 @@ fn cardiomyopathy_matches_the_listed_subtype_and_table_footnotes() {
         };
         let card = tier(ASSETS, vec![hit(chrom, pos, gene, info)]);
         let observed = mark(sf_row(&card, pos)).cloned();
+        println!("CONDITION\t{gene}\t{info}\t{observed:?}");
         if observed != Some(Value::Bool(different)) {
             wrong.push(format!(
                 "{gene} {info}: expected {different}, got {observed:?}"
@@ -639,6 +640,7 @@ fn table_one_cardiomyopathy_rows_match_the_primary_name_and_id_independently() {
             ],
         ),
     ];
+    let mut wrong = Vec::new();
     for &(disease, genes) in groups {
         for &(gene, id) in genes {
             let (chrom, pos) = if gene == "TTN" {
@@ -651,12 +653,15 @@ fn table_one_cardiomyopathy_rows_match_the_primary_name_and_id_independently() {
                 format!(";CLNDN=Unknown_disease_name;CLNDISDB=OMIM:{id}"),
             ] {
                 let card = tier(ASSETS, vec![hit(chrom, pos, gene, &info)]);
-                assert_eq!(
-                    mark(sf_row(&card, pos)),
-                    Some(&Value::Bool(false)),
-                    "{gene} {info}"
-                );
+                let observed = mark(sf_row(&card, pos));
+                println!("CONDITION\t{gene}\t{info}\t{observed:?}");
+                if observed != Some(&Value::Bool(false)) {
+                    wrong.push(format!(
+                        "{gene} {info}: expected a matching condition, got {observed:?}"
+                    ));
+                }
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -30,6 +30,7 @@ pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
     };
     let mut out = Vec::new();
     let genes = t.at("genes")?;
+    let mut assessed = false;
     for x in genes.items()? {
         let allele = match x.opt("allele")? {
             Some(a) => format!(" ({})", a.text()?),
@@ -37,6 +38,26 @@ pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
         };
         // A biallelic verdict is proven (read-backed phase, or a call
         // homozygous inside the deletion); every other verdict is a maybe.
+        if let Some(interpretation) = x.opt("interpretation")? {
+            assessed = true;
+            let word = interpretation.text()?;
+            let proof = x.s("why")?;
+            let suffix = if word == proof {
+                String::new()
+            } else {
+                format!(" ({proof})")
+            };
+            out.push(format!(
+                "{} ({}; {}): {} and {} {}{allele}; {word}{suffix}",
+                x.s("gene")?,
+                x.s("condition")?,
+                x.s("inheritance")?,
+                x.s("deletion")?,
+                x.s("variant")?,
+                x.s("genotype")?
+            ));
+            continue;
+        }
         let verdict = x.at("verdict")?.string()?;
         let hit = if verdict == "biallelic" {
             "both copies are hit"
@@ -71,9 +92,13 @@ pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
     } else {
         String::new()
     };
+    let title = if assessed {
+        "Deletion and sequence findings across callers"
+    } else {
+        "Two hits across callers (a deletion plus a variant on the other copy)"
+    };
     out.push(format!(
-        "Two hits across callers (a deletion plus a variant on the other copy): {found}deletions read from \
-         {read}{not_read}"
+        "{title}: {found}deletions read from {read}{not_read}"
     ));
     Ok(out)
 }

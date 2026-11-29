@@ -99,6 +99,13 @@ fn extra(x: &D<'_>) -> Result<String, Malformed> {
             out += &format!("; {}", v.text()?);
         }
     }
+    if let Some(interpretation) = x.opt("interpretation")? {
+        out += &format!("; {}", interpretation.text()?);
+        if let Some(phase) = x.opt("phase")? {
+            out += &format!(" ({})", phase.text()?);
+        }
+        return Ok(out);
+    }
     if let Some(pair) = x.opt("pair")? {
         let pair = pair.text()?;
         let phase = match x.opt("phase")? {

@@ -432,7 +432,7 @@ cmut slivar-unphased 'del(.sections.slivar.data.compound_het_phase)'
 cmut sf-notes '.sections.clinical.data.acmg_sf.two_hit_note = "carrier list <unreadable>"
   | .sections.clinical.data.acmg_sf.structural_checked = true | .sections.clinical.data.acmg_sf.high_impact_weak = 2
   | .sections.clinical.data.acmg_sf.high_impact_frequency_unknown = 1 | del(.sections.clinical.data.acmg_sf.genes_on_list)'
-cmut clinical-escape '.sections.clinvar.data.hits[0].gene = "A<&>'"'"'\"" | .sections.carrier.data.carriers[0].condition = "x <y> & z"
+cmut clinical-escape '.sections.clinvar.data.hits[0].gene = "A<&>'"'"'\"" | if (.sections.carrier.data.carriers | length) > 0 then .sections.carrier.data.carriers[0].condition = "x <y> & z" else .sections.carrier.data.uncertain[0].condition = "x <y> & z" end
   | .sections.clinical.data.acmg_sf.clinvar_hits[0].gene = "<b>"'
 cmut since-clinical '.new_since = {"previous_utc": "2026-01-01T00:00:00Z", "sections": ["clinvar", "carrier", "slivar"]}'
 # --- the ancestry chapter and the PRS card, from case c-full -----------------------

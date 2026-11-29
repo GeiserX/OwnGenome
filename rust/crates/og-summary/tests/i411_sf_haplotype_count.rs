@@ -27,9 +27,14 @@ fn hit(
     ps: Option<&str>,
     info: &str,
 ) -> Vec<String> {
+    let ad = match gt {
+        "1/1" => "0,30",
+        "0/0" => "30,0",
+        _ => "15,15",
+    };
     let (fmt, sample) = match ps {
-        Some(p) => ("GT:GQ:DP:PS", format!("{gt}:50:30:{p}")),
-        None => ("GT:GQ:DP", format!("{gt}:50:30")),
+        Some(p) => ("GT:GQ:DP:AD:PS", format!("{gt}:50:30:{ad}:{p}")),
+        None => ("GT:GQ:DP:AD", format!("{gt}:50:30:{ad}")),
     };
     let info = format!(
         "GENEINFO={gene}:1;CLNSIG=Pathogenic;\
@@ -119,7 +124,7 @@ fn none() -> IndexMap<(String, i128, String, String), HighRecord> {
 }
 
 #[test]
-fn two_variants_phased_on_one_copy_are_no_finding() {
+fn two_variants_phased_on_one_copy_do_not_establish_two_affected_copies() {
     let v = tier(
         vec![
             hit(A, "MUTYH", "0|1", Some("7"), ""),
@@ -128,13 +133,12 @@ fn two_variants_phased_on_one_copy_are_no_finding() {
         none(),
     );
     let (rep, apart) = mutyh(&v);
-    assert!(rep.is_empty(), "a cis pair was reported: {rep:?}");
-    assert_eq!(apart.len(), 2, "{apart:?}");
-    for m in apart {
-        let r = s(m, "reason");
-        assert!(
-            r.starts_with("two heterozygous variants in cis") && r.contains("phase set 7"),
-            "{r}"
+    assert!(apart.is_empty());
+    assert_eq!(rep.len(), 2);
+    for m in rep {
+        assert_eq!(
+            s(m, "interpretation"),
+            "two variants found, phase not determined; confirm with clinical testing"
         );
     }
 }
@@ -153,7 +157,7 @@ fn two_variants_phased_on_different_copies_are_biallelic() {
     assert_eq!(rep.len(), 2);
     for m in rep {
         assert_eq!(s(m, "pair"), "biallelic");
-        assert!(s(m, "phase").starts_with("in trans"), "{}", s(m, "phase"));
+        assert!(s(m, "phase").contains("in trans"), "{}", s(m, "phase"));
     }
 }
 
@@ -165,8 +169,6 @@ fn unphased_or_unlinked_pairs_are_reported_as_possibly_biallelic() {
         ("0|1", Some("7"), "0|1", Some("8")),
         // A "|" GT with no phase set is not phased.
         ("0|1", None, "0|1", None),
-        // A half call never puts its alt on a known copy.
-        ("1|.", Some("7"), "0|1", Some("7")),
     ] {
         let v = tier(
             vec![hit(A, "MUTYH", ga, pa, ""), hit(B, "MUTYH", gb, pb, "")],
@@ -177,7 +179,10 @@ fn unphased_or_unlinked_pairs_are_reported_as_possibly_biallelic() {
         assert_eq!(rep.len(), 2, "{ga} {gb}");
         for m in rep {
             assert_eq!(s(m, "pair"), "possibly biallelic", "{ga} {gb}");
-            assert!(s(m, "phase").starts_with("phase unknown"), "{ga} {gb}");
+            assert!(
+                s(m, "interpretation").starts_with("two variants found"),
+                "{ga} {gb}"
+            );
         }
     }
 }
@@ -196,7 +201,7 @@ fn the_two_alt_alleles_of_one_split_call_are_biallelic() {
     for m in rep {
         assert_eq!(s(m, "pair"), "biallelic");
         assert!(
-            s(m, "phase").starts_with("in trans: the two alt alleles of one call"),
+            s(m, "phase").contains("one split multiallelic call"),
             "{}",
             s(m, "phase")
         );
@@ -213,7 +218,7 @@ fn a_homozygote_is_biallelic_and_one_heterozygote_is_not() {
     let v = tier(vec![hit(A, "MUTYH", "0/1", None, "")], none());
     let (rep, apart) = mutyh(&v);
     assert!(rep.is_empty());
-    assert!(s(apart[0], "reason").starts_with("one heterozygous variant;"));
+    assert!(s(apart[0], "genotype") == "het");
 }
 
 #[test]
@@ -233,10 +238,7 @@ fn a_record_with_no_alt_copy_called_completes_no_pair() {
             .iter()
             .find(|m| s(m, "variant").contains("45332803"))
             .unwrap();
-        assert!(
-            s(none_row, "reason").starts_with("no alt copy called"),
-            "{gt}"
-        );
+        assert!(s(none_row, "genotype") == "unknown", "{gt}");
     }
 }
 
@@ -261,7 +263,7 @@ fn a_combined_allele_counts_once_with_its_part() {
     assert!(rep.is_empty(), "one allele was reported as two: {rep:?}");
     assert_eq!(apart.len(), 2);
     assert!(
-        s(apart[0], "reason").contains("a combined allele and its parts count once"),
+        s(apart[0], "genotype") == "het",
         "{}",
         s(apart[0], "reason")
     );
@@ -331,7 +333,7 @@ fn a_part_found_as_a_high_impact_record_counts_once_with_the_combined_allele() {
             why: Vec::new(),
             gq: Some(50),
             dp: Some(30),
-            ad: None,
+            ad: Some("15,15".into()),
         },
     );
     let v = tier(vec![hit(WHOLE, "MUTYH", "0/1", None, JOINED)], high);
@@ -371,15 +373,10 @@ fn a_hemizygous_rule_gene_also_counts_copies_not_records() {
         ],
         none(),
     );
+    let rows = rows(&v, "clinvar_hits");
+    assert_eq!(rows.len(), 2);
     assert!(
-        rows(&v, "clinvar_hits")
-            .iter()
-            .all(|m| s(m, "gene") != "ABCD1")
+        rows.iter()
+            .all(|m| s(m, "interpretation").starts_with("two variants found"))
     );
-    let apart: Vec<_> = rows(&v, "not_reported")
-        .into_iter()
-        .filter(|m| s(m, "gene") == "ABCD1")
-        .collect();
-    assert_eq!(apart.len(), 2);
-    assert!(s(apart[0], "reason").contains("in cis"));
 }

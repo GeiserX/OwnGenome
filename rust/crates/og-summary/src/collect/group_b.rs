@@ -123,6 +123,13 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let find = |pats: &[String]| index.first(pats).map(file);
     let one = |p: String| find(&[p]);
 
+    let copies = find(&[
+        "indexcov/indexcov-indexcov.ped".to_owned(),
+        "indexcov/*-indexcov.ped".to_owned(),
+    ])
+    .and_then(|(p, _)| super::sections::SexCheck::read_sample(&p, Some(raw)).ok())
+    .and_then(|cn| Some((cn.cn_chrx.parse().ok()?, cn.cn_chry.parse().ok()?)));
+
     // The shared inputs, each read once.
     let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| HitsVcf::read(p, rel));
     let clinical_table = one(format!("clinical/{s}_clinical_summary.tsv"));
@@ -161,14 +168,17 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     };
     let acmg_sf: Read = match &hits {
         None => Ok(None),
-        Some(h) => AcmgCard::read(&acmg_card::Inputs {
-            assets: &input.assets,
-            hits: h,
-            clinical: clinical_vcf.as_ref(),
-            deletions: &deletions,
-            step23,
-            earlier_vcf,
-        })
+        Some(h) => AcmgCard::read_with_copies(
+            &acmg_card::Inputs {
+                assets: &input.assets,
+                hits: h,
+                clinical: clinical_vcf.as_ref(),
+                deletions: &deletions,
+                step23,
+                earlier_vcf,
+            },
+            copies,
+        )
         .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::AcmgSf(c))),
     };
     let clinical: Read = match clinical_table.clone().or_else(|| clinical_vcf_at.clone()) {
@@ -181,15 +191,16 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
                 clinical: vcf.as_ref(),
                 deletions: &deletions,
             };
-            Clinical::read(
+            Clinical::read_with_copies(
                 clinical_table.as_ref().map(|(p, _)| p.as_str()),
                 vcf.as_ref(),
                 &tier,
+                copies,
             )
             .and_then(|data| with_mtime(&p, rel, Data::Clinical(data)))
         }
     };
-    let rest = read_rest(input, &s, index, &find, &hits, &deletions);
+    let rest = read_rest(input, &s, index, &find, &hits, &deletions, copies);
     let [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar] = rest;
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
@@ -227,11 +238,12 @@ fn read_rest(
     find: &Find,
     hits: &Option<HitsVcf>,
     deletions: &DeletionInputs,
+    copies: Option<(f64, f64)>,
 ) -> [Read; 7] {
     let one = |p: String| find(&[p]);
     let carrier = match hits {
         None => Ok(None),
-        Some(h) => Carrier::read(&input.assets, &h.read, deletions)
+        Some(h) => Carrier::read_with_copies(&input.assets, &h.read, deletions, copies)
             .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::Carrier(c))),
     };
     let pharmcat = pharmcat_at(index, input, s)

@@ -1,35 +1,10 @@
-//! The sample's own carrier list: step 06's ClinVar hits in the genes of
-//! `assets/carrier_genes.tsv`, one person, no partner needed. An allele the
-//! list marks hypomorph or pseudodeficiency is set aside, never a carrier
-//! finding on its own. The genes of autosomal recessive conditions that a
-//! called deletion and a hit both reach are listed as two hits, and a hit
-//! called homozygous inside a deletion is shown as hemizygous. A hit that
-//! is part of step 06's combined allele, or the combined allele itself,
-//! carries the note the ClinVar table prints for it. Each row also keeps
-//! the condition ClinVar names for the allele (`clinvar_condition`), beside
-//! the list's condition for the gene, when step 06's hits carry it.
-//!
-//! Each row keeps its zygosity and step 06's call quality: GQ, DP and the
-//! low-confidence mark against the hits file's own call floor. A carrier
-//! has one changed copy, so a row called homozygous or hemizygous is listed
-//! apart (`hom_or_hemizygous`), never as a carrier. Two different
-//! heterozygous hits in one recessive gene are counted as copies, the way
-//! the secondary-findings card counts them: read-backed phase on different
-//! copies is two hits, phase unknown is possible two hits, both on one copy
-//! is one hit. A pair that needs a low-confidence call is possible two hits
-//! (low-confidence call); a pair the confident calls prove alone keeps its
-//! word, whatever weak call sits beside it.
+//! The sample's ClinVar carrier findings and their shared genotype assessment.
 
 use super::assets::carrier_genes;
-use super::clinvar::{
-    Floor, Hit, HitRecords, VarKey, allele_copies, carrier_genotype, condition_fields, obj,
-    opt_int, zygosity_word,
-};
-use super::phase::{AlleleCall, allele_groups_by_gene, small_pairs};
+use super::clinvar::{Floor, Hit, HitRecords, VarKey, condition_fields, obj, opt_int};
+use super::phase::{self, Call, Finding, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
-use super::two_hits::{
-    DeletionInputs, PairCall, Spans, Variant, Verdict, gene_deletions, two_hits_from,
-};
+use super::two_hits::{DeletionInputs, Spans, gene_deletions};
 use indexmap::IndexMap;
 use pycompat::json::Value;
 
@@ -54,6 +29,19 @@ fn joined_keys(r: &[String]) -> Vec<VarKey> {
         .collect()
 }
 
+struct Raw {
+    key: VarKey,
+    gt: String,
+    ps: Option<String>,
+    ad: Option<String>,
+    gq: Option<i128>,
+    dp: Option<i128>,
+    joined: Vec<VarKey>,
+    hypomorph: Option<String>,
+    aside: bool,
+    item: IndexMap<String, Value>,
+}
+
 impl Carrier {
     /// `carrier_list_or_note`. An `Err` is the collector's note (a hit
     /// whose POS is no integer).
@@ -61,6 +49,15 @@ impl Carrier {
         assets: &str,
         hits: &Result<HitRecords, String>,
         deletions: &DeletionInputs,
+    ) -> Result<Carrier, String> {
+        Self::read_with_copies(assets, hits, deletions, None)
+    }
+
+    pub(super) fn read_with_copies(
+        assets: &str,
+        hits: &Result<HitRecords, String>,
+        deletions: &DeletionInputs,
+        copies: Option<(f64, f64)>,
     ) -> Result<Carrier, String> {
         let unavailable = |e: String| Carrier(obj([("unavailable", Value::Str(e))]));
         let genes = match carrier_genes(assets) {
@@ -73,27 +70,17 @@ impl Carrier {
             Ok((f, r)) => (*f, r),
             Err(e) => return Ok(unavailable(e.clone())),
         };
-        let mut items: Vec<IndexMap<String, Value>> = Vec::new();
-        // Which list each item is on: carriers (false) or set aside (true).
-        let mut aside: Vec<bool> = Vec::new();
-        let mut variants: Vec<(Variant, usize)> = Vec::new();
-        // The parts of each variant's combined allele, by the same index.
-        let mut vjoined: Vec<Vec<VarKey>> = Vec::new();
+        let mut items = Vec::new();
+        let mut groups: IndexMap<String, Vec<usize>> = IndexMap::new();
         for r in recs.iter().filter(|r| r.len() >= 8) {
             let row = Hit::parse(r, floor)?;
             let gt = text::gt_of(r).to_owned();
-            let (copies, ploidy) = allele_copies(&gt);
             let key = row.key();
             for g in row.gene.split(',') {
                 let Some(x) = genes.get(g) else { continue };
                 let mut item = IndexMap::new();
                 item.insert("gene".into(), Value::Str(g.to_owned()));
                 item.insert("variant".into(), Value::Str(row.variant()));
-                item.insert("genotype".into(), Value::Str(carrier_genotype(&gt, &row)));
-                item.insert(
-                    "zygosity".into(),
-                    Value::Str(zygosity_word(copies, ploidy).into()),
-                );
                 item.insert("significance".into(), Value::Str(row.significance.clone()));
                 item.insert("stars".into(), Value::Int(row.stars.into()));
                 item.insert("gq".into(), opt_int(row.gq));
@@ -122,32 +109,20 @@ impl Carrier {
                     );
                     item.insert("name".into(), Value::Str(s.name.clone()));
                 }
-                let genotype = match &item["genotype"] {
-                    Value::Str(s) => s.clone(),
-                    _ => String::new(),
-                };
-                items.push(item);
-                aside.push(sev.is_some());
-                // A record with no alt copy called is no hit to pair.
-                if copies > 0 && sev.is_none_or(|s| s.kind.as_deref() == Some("hypomorph")) {
-                    variants.push((
-                        Variant {
-                            gene: g.to_owned(),
-                            key: key.clone(),
-                            chrom: row.chrom.clone(),
-                            pos: row.pos,
-                            text: row.variant(),
-                            genotype,
-                            copies,
-                            ploidy,
-                            gt: gt.clone(),
-                            ps: gt_field(r, "PS"),
-                            allele: sev.map(|s| s.name.clone()),
-                        },
-                        items.len() - 1,
-                    ));
-                    vjoined.push(joined_keys(r));
-                }
+                let hypomorph = sev.filter(|s| s.kind.as_deref() == Some("hypomorph"));
+                groups.entry(g.to_owned()).or_default().push(items.len());
+                items.push(Raw {
+                    key: key.clone(),
+                    gt: gt.clone(),
+                    ps: gt_field(r, "PS"),
+                    ad: gt_field(r, "AD"),
+                    gq: row.gq,
+                    dp: row.dp,
+                    joined: joined_keys(r),
+                    hypomorph: hypomorph.map(|s| s.name.clone()),
+                    aside: sev.is_some(),
+                    item,
+                });
             }
         }
         let spans: Spans = genes
@@ -155,123 +130,119 @@ impl Carrier {
             .map(|(g, x)| (g.clone(), x.span.clone()))
             .collect();
         let (dels, read, unread) = gene_deletions(deletions, &spans);
-        let is_low = |at: usize| items[at]["low_confidence"] == Value::Bool(true);
-        let groups =
-            allele_groups_by_gene(variants.iter().zip(&vjoined).map(|((v, at), joined)| {
-                (
-                    v.gene.as_str(),
-                    AlleleCall {
-                        key: &v.key,
-                        joined,
-                        gt: &v.gt,
-                        ps: v.ps.as_deref(),
-                        low: is_low(*at),
-                    },
-                )
-            }));
-        let pair_calls: Vec<_> = variants
-            .iter()
-            .map(|(v, at)| {
-                let group = &groups[&v.gene];
-                PairCall {
-                    unit: group.key(&v.key),
-                    variant: v,
-                    ps: group.phase(&v.key, v.ps.as_deref()),
-                    low: is_low(*at),
-                }
-            })
-            .collect();
-        let found = two_hits_from(pair_calls.iter().copied(), &dels);
-        let mut by_gene: IndexMap<&str, Vec<(&PairCall<'_>, usize)>> = IndexMap::new();
-        for (call, (_, at)) in pair_calls.iter().zip(&variants) {
-            let v = call.variant;
-            if v.allele.is_none() && genes[&v.gene].inheritance == "AR" {
-                by_gene.entry(&v.gene).or_default().push((call, *at));
-            }
-        }
-        for calls in by_gene.values() {
-            let summary = small_pairs(calls.iter().map(|(c, _)| *c), &found.uncertain);
-            for (c, at) in calls {
-                let v = c.variant;
-                let disputed = found.uncertain.contains(&(v.gene.clone(), v.key.clone()));
-                if !disputed && (v.copies != 1 || v.ploidy != 2) {
-                    continue;
-                }
-                let disputed_call = summary.single.as_ref().filter(|(verdict, _)| {
-                    disputed
-                        && matches!(verdict, Verdict::PossiblyBiallelic | Verdict::LowConfidence)
-                });
-                if let Some((verdict, reason)) = summary
-                    .pair
-                    .iter()
-                    .chain(disputed_call)
-                    .min_by_key(|(v, _)| *v)
-                {
-                    let item = &mut items[*at];
-                    let (word, why) = match verdict {
-                        Verdict::Biallelic => (Some("two hits"), reason.clone()),
-                        Verdict::PossiblyBiallelic => (Some("possible two hits"), reason.clone()),
-                        Verdict::LowConfidence => (
-                            Some("possible two hits (low-confidence call)"),
-                            format!(
-                                "a call below the call floor (low confidence) is one of them, so confirm it first; {reason}"
-                            ),
-                        ),
-                        Verdict::Cis => (None, format!("{reason}, so one copy is hit")),
-                    };
-                    if let Some(w) = word {
-                        item.insert("pair".into(), Value::Str(w.into()));
+        let mut two = Vec::new();
+        let mut rows = Vec::new();
+        for (gene, indexes) in &groups {
+            let evidence = dels.get(gene).map_or(&[][..], Vec::as_slice);
+            let calls: Vec<_> = indexes
+                .iter()
+                .map(|&i| {
+                    let raw = &items[i];
+                    Call {
+                        key: &raw.key,
+                        gt: &raw.gt,
+                        ps: raw.ps.as_deref(),
+                        joined: &raw.joined,
+                        quality: Quality {
+                            gq: raw.gq,
+                            dp: raw.dp,
+                            ad: raw.ad.as_deref(),
+                            floor,
+                            flagged: false,
+                        },
+                        hypomorph: raw.hypomorph.as_deref(),
+                        excluded: raw.aside && raw.hypomorph.is_none(),
+                        specific: false,
+                        predicted: false,
                     }
-                    item.insert("phase".into(), Value::Str(why));
+                })
+                .collect();
+            let rule = if genes[gene].inheritance == "AR" {
+                Rule::Recessive
+            } else {
+                Rule::Single
+            };
+            let result = phase::evaluate(&calls, evidence, copies, rule);
+            if let Some((variant, deletion)) = result.deletion
+                && let Some(finding) = result.finding
+            {
+                let raw = &items[indexes[variant]];
+                two.push(obj([
+                    ("gene", Value::Str(gene.clone())),
+                    ("variant", raw.item["variant"].clone()),
+                    (
+                        "genotype",
+                        Value::Str(result.rows[variant].genotype.word().into()),
+                    ),
+                    ("condition", raw.item["condition"].clone()),
+                    ("inheritance", raw.item["inheritance"].clone()),
+                    (
+                        "allele",
+                        raw.hypomorph.clone().map_or(Value::Null, Value::Str),
+                    ),
+                    ("deletion", Value::Str(evidence[deletion].text.clone())),
+                    (
+                        "verdict",
+                        Value::Str(finding.pair().unwrap_or("unclear").into()),
+                    ),
+                    ("interpretation", Value::Str(finding.message().into())),
+                    (
+                        "why",
+                        Value::Str(
+                            result
+                                .proof
+                                .clone()
+                                .unwrap_or_else(|| finding.message().into()),
+                        ),
+                    ),
+                ]));
+            }
+            for (&i, row) in indexes.iter().zip(result.rows) {
+                rows.push((i, row, result.finding, result.proof.clone()));
+            }
+        }
+        rows.sort_by_key(|(i, _, _, _)| *i);
+        let (mut carriers, mut both, mut set_aside, mut uncertain) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (raw, (_, row, finding, proof)) in items.into_iter().zip(rows) {
+            let mut item = raw.item;
+            item.insert("genotype".into(), Value::Str(row.genotype.word().into()));
+            item.insert("zygosity".into(), Value::Str(row.genotype.word().into()));
+            if let Some(word) = row.interpretation {
+                item.insert("interpretation".into(), Value::Str(word.into()));
+            }
+            if row.genotype != Genotype::Unknown
+                && row.genotype != Genotype::Reference
+                && let Some(finding) = finding
+                && finding.pair().is_some()
+            {
+                let pair = if finding == Finding::Two {
+                    "two hits"
+                } else {
+                    "possible two hits"
+                };
+                item.insert("pair".into(), Value::Str(pair.into()));
+                if let Some(proof) = proof {
+                    item.insert("phase".into(), Value::Str(proof));
                 }
             }
-        }
-        for (v, at) in &variants {
-            let key = (v.gene.clone(), v.key.clone());
-            let item = &mut items[*at];
-            if found.uncertain.contains(&key) {
-                item.insert("genotype".into(), Value::Str("unknown".into()));
-                item.insert("zygosity".into(), Value::Str("unknown".into()));
-            } else if v.copies >= 2
-                && let Some(t) = found.hemi.get(&key)
+            let item = Value::Object(item);
+            if raw.aside {
+                set_aside.push(item);
+            } else if finding == Some(Finding::Unclear) && row.genotype != Genotype::Reference
+                || row.genotype == Genotype::Unknown
             {
-                item.insert("genotype".into(), Value::Str("hemizygous".into()));
-                item.insert("zygosity".into(), Value::Str("hemizygous".into()));
-                item.insert(
-                    "hemizygous".into(),
-                    Value::Str(format!("called homozygous inside {t}")),
-                );
-            }
-        }
-        let mut rows: Vec<(&String, _)> = found.entries.iter().collect();
-        rows.sort_by(|a, b| a.0.cmp(b.0));
-        let two: Vec<Value> = rows
-            .into_iter()
-            .filter(|(g, _)| genes[*g].inheritance == "AR")
-            .map(|(g, e)| {
-                let mut m = e.to_json();
-                m.insert("condition".into(), Value::Str(genes[g].condition.clone()));
-                m.insert("inheritance".into(), Value::Str("AR".into()));
-                Value::Object(m)
-            })
-            .collect();
-        let (mut carriers, mut both, mut set_aside) = (Vec::new(), Vec::new(), Vec::new());
-        for (item, a) in items.into_iter().zip(aside) {
-            let zyg = match item.get("zygosity") {
-                Some(Value::Str(z)) => z.clone(),
-                _ => String::new(),
-            };
-            if a {
-                set_aside.push(Value::Object(item));
-            } else if matches!(zyg.as_str(), "hom" | "hemizygous") {
-                // No unchanged copy left: not the pattern of a carrier.
-                both.push(Value::Object(item));
+                uncertain.push(item);
             } else {
-                carriers.push(Value::Object(item));
+                match row.genotype {
+                    Genotype::Hom | Genotype::Hemi => both.push(item),
+                    Genotype::Het => carriers.push(item),
+                    Genotype::Unknown | Genotype::Reference => {}
+                }
             }
         }
         let strs = |v: Vec<String>| Value::Array(v.into_iter().map(Value::Str).collect());
-        Ok(Carrier(obj([
+        let mut card = obj([
             ("genes_on_list", Value::Int(genes.len() as i128)),
             ("list", Value::Str("assets/carrier_genes.tsv".into())),
             ("carriers", Value::Array(carriers)),
@@ -285,7 +256,13 @@ impl Carrier {
                     ("deletions_not_read", strs(unread)),
                 ]),
             ),
-        ])))
+        ]);
+        if !uncertain.is_empty()
+            && let Value::Object(fields) = &mut card
+        {
+            fields.insert("uncertain".into(), Value::Array(uncertain));
+        }
+        Ok(Carrier(card))
     }
 
     pub fn to_json(&self) -> Value {

@@ -6,23 +6,10 @@
 //! HIGH-impact records (step 23, ranked MANE Select, then canonical, then
 //! any transcript, as `og vcf csq-rank` ranks them) and step 05's class 4
 //! and 5 SVs in the genes whose rule allows them. A variant of an SF gene
-//! that its rule does not report (one MUTYH variant, a heterozygous HFE
-//! p.C282Y) is listed under `not_reported` with the reason. A called
-//! deletion counts as the second hit of a gene whose rule needs two
-//! ([`two_hits`](super::two_hits)), unless read-backed phase puts both on
-//! one copy.
-//!
-//! A gene whose rule needs two hits counts the copies of the gene hit, not
-//! the alt copies of its records. A homozygote hits both copies. Phased
-//! heterozygotes (a `|` GT with a phase set, PS) count the copies their
-//! phase set covers: two in cis count once, two in trans twice. The two alt
-//! alleles of one split call (`1/.` and `./1` at one position) sit on
-//! different copies. Any other heterozygote counts once with its phase
-//! unknown, so a pair of them is reported as possibly biallelic. A record
-//! with no alt copy called counts nothing, and a combined allele of step 06
-//! counts once with its parts, unless it is unphased and two of its parts
-//! are candidates on their own (they may sit on different copies).
-//!
+//! that its rule does not report is listed under `not_reported` with the
+//! reason. The carrier list and the tier share the assessment of genotype
+//! support, copy number and read-backed phase.
+
 //! A ClinVar hit is mapped to its gene's rule through GENEINFO, which names
 //! the gene, not the disease. So each ClinVar row keeps the condition
 //! ClinVar names for the allele (step 06 copies `CLNDN` and `CLNDISDB`) and
@@ -55,17 +42,12 @@ use super::assets::{
     ACMG_SF_VERSION, Key, Limit, Lof, Rule, acmg_sf_rules, asset_rows, carrier_genes,
 };
 use super::clinvar::{
-    COMMON_AF, Condition, Floor, Hit, HitRecords, allele_copies, condition_fields, floor_values,
-    obj, opt_int, opt_s,
+    COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, obj, opt_int,
+    opt_s,
 };
-use super::phase::{
-    AlleleCall, Context, Copies, Relation, UNKNOWN_PHASE, allele_groups_by_gene, decide,
-    small_pairs,
-};
+use super::phase::{self, Call, Genotype, Quality, Rule as PhaseRule};
 use super::text::{self, digits, format_map, gt_field, info_map};
-use super::two_hits::{
-    DeletionInputs, Entry, PairCall, Spans, Variant, Verdict, gene_deletions, two_hits_from,
-};
+use super::two_hits::{DeletionInputs, Spans, gene_deletions};
 use indexmap::IndexMap;
 use pycompat::json::Value;
 use pycompat::text::isdigit;
@@ -583,243 +565,22 @@ impl Kind {
     }
 }
 
-/// A variant key the verdicts are counted by: a small variant, an SV by
-/// its span, or a gene's called deletion.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum AKey {
-    Small(Key),
-    Sv(String, String, String, String),
-    Deletion(String),
-}
-
-/// One candidate: the fields it is printed with (in their order), its key,
-/// copies and ploidy, and its call's GT and phase set.
+/// Evidence and display fields for one candidate.
 #[derive(Debug, Clone)]
 struct Cand {
     kind: Kind,
     gene: String,
     fields: IndexMap<String, Value>,
-    key: AKey,
-    copies: usize,
-    ploidy: usize,
+    key: Option<Key>,
+    gq: Option<i128>,
+    dp: Option<i128>,
+    ad: Option<String>,
+    floor: Floor,
+    flagged: bool,
     gt: String,
     ps: Option<String>,
-    /// The parts of a combined allele (step 06's `PGP_JOINED_FROM`).
     joined: Vec<Key>,
-    /// The reason its gene's mechanism or footnote leaves it uncounted
-    /// ([`gate`]); such a candidate is listed apart and counts nothing.
     apart: Option<String>,
-}
-
-impl Cand {
-    /// A HIGH-impact call of unknown frequency, or with nothing to judge
-    /// the call by: it counts, but a pair that needs it carries a note.
-    fn unsure(&self) -> bool {
-        self.kind == Kind::High
-            && (matches!(
-                self.fields.get("frequency_unknown"),
-                Some(Value::Bool(true))
-            ) || matches!(self.fields.get("call_unverified"), Some(Value::Bool(true))))
-    }
-}
-
-/// Metadata for reporting each distinct allele, apart from its pair evidence.
-#[derive(Debug, Clone, PartialEq)]
-struct Allele {
-    copies: usize,
-    ploidy: usize,
-    combined: bool,
-    /// Some call of it is more than a HIGH-impact call of unknown frequency
-    /// or with no GQ, DP or AD ([`Cand::unsure`]). An SV or a deletion is.
-    sure: bool,
-}
-
-impl Allele {
-    fn of(copies: usize, ploidy: usize) -> Allele {
-        Allele {
-            copies,
-            ploidy,
-            combined: false,
-            sure: true,
-        }
-    }
-
-    fn record(&mut self, c: &Cand, own_key: bool) {
-        self.copies = self.copies.max(c.copies);
-        self.ploidy = self.ploidy.max(if c.ploidy == 0 { 2 } else { c.ploidy });
-        self.combined |= !own_key;
-        self.sure |= !c.unsure();
-    }
-}
-
-type Pair = (&'static str, String);
-
-/// What [`sf_verdicts`] gives a gene: for each distinct variant `None`
-/// (reported) or the reason it is not, the partial-deficiency note, how a
-/// gene whose rule needs two hits met it, and the note of a pair that needs
-/// a HIGH-impact call of unknown frequency or with no GQ, DP or AD.
-type Verdicts = (
-    HashMap<AKey, Option<String>>,
-    Option<String>,
-    Option<Pair>,
-    Option<String>,
-);
-
-/// `sf_verdicts`: for each distinct variant of a gene, `None` (reported) or
-/// the reason it is not, the partial-deficiency note of a reported gene
-/// with a hypomorph allele, and how a gene whose rule needs two hits met
-/// it. `deletion` is the gene's pair with a called deletion, if any.
-fn sf_verdicts(
-    gene: &str,
-    rule: &Rule,
-    alleles: &IndexMap<AKey, Allele>,
-    deletion: Option<&Entry>,
-    calls: &[&PairCall<'_>],
-    uncertain: &HashSet<(String, Key)>,
-) -> Verdicts {
-    let sev = |k: &AKey| match k {
-        AKey::Small(k) => rule.severity.get(k),
-        _ => None,
-    };
-    let mut out: IndexMap<AKey, Option<String>> = IndexMap::new();
-    let mut kept: IndexMap<AKey, Allele> = IndexMap::new();
-    for (k, cp) in alleles {
-        match sev(k) {
-            Some(a) if a.kind.as_deref() == Some("pseudodeficiency") => {
-                out.insert(
-                    k.clone(),
-                    Some(format!(
-                        "{}: a pseudodeficiency allele, not counted",
-                        a.name
-                    )),
-                );
-            }
-            _ => {
-                kept.insert(k.clone(), cp.clone());
-            }
-        }
-    }
-    let eligible = |c: &&PairCall<'_>, sure_only: bool| {
-        kept.get(&AKey::Small(c.unit.clone()))
-            .is_some_and(|a| !sure_only || a.sure)
-    };
-    let summarize = |sure_only| {
-        small_pairs(
-            calls.iter().copied().filter(|c| eligible(c, sure_only)),
-            uncertain,
-        )
-    };
-    let summary = summarize(false);
-    let mut small = summary.best().filter(|(v, _)| *v != Verdict::Cis).cloned();
-    // A separately reported structural variant supplies one unphased copy.
-    // A deletion's own evidence is already evaluated with its actual call.
-    let other = kept.keys().filter(|k| matches!(k, AKey::Sv(..))).count();
-    if other >= 2 || (other == 1 && summary.has_call) {
-        let verdict = decide(
-            Relation::Unknown,
-            Copies::One,
-            other >= 2 || summary.has_confident,
-            Context::Pair,
-        );
-        if small.as_ref().is_none_or(|(old, _)| verdict < *old) {
-            small = Some((verdict, UNKNOWN_PHASE.into()));
-        }
-    }
-    let ri = rule.report_if.as_str();
-    let hemi = calls.iter().any(|c| {
-        c.variant.ploidy == 1
-            && eligible(c, false)
-            && !uncertain.contains(&(gene.to_owned(), c.variant.key.clone()))
-    });
-    let counted = ri == "biallelic" || (ri == "hemizygous" && !hemi);
-    let combined = kept.values().any(|a| a.combined);
-    let one = if let Some((Verdict::Cis, reason)) = &summary.pair {
-        reason.clone()
-    } else if combined {
-        "one heterozygous allele: a combined allele and its parts count once".to_owned()
-    } else {
-        "one heterozygous variant".to_owned()
-    };
-    let has_pair = small.is_some() || deletion.is_some();
-    for (k, a) in &kept {
-        let good = match ri {
-            "any" | "het_female_too" => true,
-            "biallelic" => has_pair,
-            "hemizygous" => hemi || has_pair,
-            _ => {
-                matches!(k, AKey::Small(s) if rule.variants.contains_key(s) && !uncertain.contains(&(gene.to_owned(), s.clone())))
-                    && a.copies >= 2
-                    && a.ploidy == 2
-            }
-        };
-        let why = if good {
-            None
-        } else if ri == "hom_variant" {
-            Some(format!("{gene} is reported only for: {}", rule.table_text))
-        } else if ri == "hemizygous" {
-            Some(format!("{one}; {gene} is reported for {}", rule.table_text))
-        } else {
-            Some(format!(
-                "{one}; {gene} is reported with {}",
-                rule.table_text
-            ))
-        };
-        out.insert(k.clone(), why);
-    }
-    let low = |why: String| {
-        (
-            Verdict::LowConfidence.word(),
-            format!(
-                "a call it rests on is low confidence (below the call floor, or a weak \
-                 HIGH-impact call), so confirm it first; {why}"
-            ),
-        )
-    };
-    let pair = if !counted {
-        None
-    } else if let Some(del) = deletion.filter(|d| {
-        small.as_ref().is_none_or(|(v, _)| {
-            d.verdict < *v
-                || (d.verdict == *v && *v == Verdict::PossiblyBiallelic)
-                || (d.verdict == *v && *v == Verdict::LowConfidence)
-        })
-    }) {
-        Some((
-            del.verdict.word(),
-            format!("with {}: {}", del.deletion, del.why),
-        ))
-    } else {
-        small.map(|(verdict, why)| {
-            if verdict == Verdict::LowConfidence {
-                low(why)
-            } else {
-                (verdict.word(), why)
-            }
-        })
-    };
-    let sure = summarize(true);
-    let sure_has_pair = sure.best().is_some_and(|(v, _)| *v != Verdict::Cis)
-        || other >= 2
-        || ((other == 1 || deletion.is_some()) && sure.has_call);
-    let pair_note = (pair.is_some() && !sure_has_pair).then(|| {
-        "the pair needs a HIGH-impact call of unknown frequency or with no GQ, DP or AD to \
-         judge it: check that call (its frequency in gnomAD, its reads) before you count both \
-         copies"
-            .to_owned()
-    });
-    let hypo: Vec<&str> = out
-        .iter()
-        .filter(|(_, why)| why.is_none())
-        .filter_map(|(k, _)| sev(k).filter(|a| a.kind.as_deref() == Some("hypomorph")))
-        .map(|a| a.name.as_str())
-        .collect();
-    let partial = (!hypo.is_empty()).then(|| {
-        format!(
-            "partial, not profound: {} is a hypomorph allele, so the deficiency it causes is partial",
-            hypo.join("; ")
-        )
-    });
-    (out.into_iter().collect(), partial, pair, pair_note)
 }
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
@@ -905,14 +666,12 @@ fn sf_structural(
                 kind: Kind::Sv,
                 gene: g,
                 fields: f,
-                key: AKey::Sv(
-                    chrom.clone(),
-                    a.to_owned(),
-                    b.to_owned(),
-                    sv_type.to_owned(),
-                ),
-                copies: 1,
-                ploidy: 2,
+                key: None,
+                gq: None,
+                dp: None,
+                ad: None,
+                floor: Floor::default(),
+                flagged: false,
                 gt: String::new(),
                 ps: None,
                 joined: Vec::new(),
@@ -1056,14 +815,6 @@ pub fn phenotypes(assets: &str) -> Result<HashMap<String, Phenotype>, String> {
     Ok(out)
 }
 
-fn zyg_map(gt: &str) -> String {
-    match gt {
-        "0/1" | "1/0" | "0|1" | "1|0" => "het".into(),
-        "1/1" | "1|1" => "hom".into(),
-        _ => gt.into(),
-    }
-}
-
 /// What the ACMG tier reads.
 pub struct Inputs<'a> {
     pub assets: &'a str,
@@ -1079,7 +830,11 @@ pub struct Inputs<'a> {
 /// list or an input cannot be read. An `Err` is the collector's note of the
 /// whole clinical section.
 pub fn acmg_sf(i: &Inputs) -> Result<Value, String> {
-    match tier(i)? {
+    acmg_sf_with_copies(i, None)
+}
+
+pub(super) fn acmg_sf_with_copies(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Value, String> {
+    match tier(i, copies)? {
         Ok(v) => Ok(v),
         Err(why) => Ok(obj([
             ("version", Value::Str(ACMG_SF_VERSION.into())),
@@ -1094,7 +849,7 @@ pub fn acmg_sf(i: &Inputs) -> Result<Value, String> {
 
 /// `acmg_sf_tier`: the outer error is the section's note, the inner one
 /// the reason the tier is unavailable.
-fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
+fn tier(i: &Inputs, copies: Option<(f64, f64)>) -> Result<Result<Value, String>, String> {
     let rules = match acmg_sf_rules(i.assets) {
         Ok(r) => r,
         Err(e) => return Ok(Err(e)),
@@ -1110,7 +865,6 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
         for r in recs.iter().filter(|r| r.len() >= 8) {
             let row = Hit::parse(r, *floor)?;
             let gt = text::gt_of(r).to_owned();
-            let (copies, ploidy) = allele_copies(&gt);
             let joined = joined_keys(
                 info_map(&r[7])
                     .get("PGP_JOINED_FROM")
@@ -1124,7 +878,6 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
                 let mut f = IndexMap::new();
                 f.insert("gene".into(), Value::Str(g.to_owned()));
                 f.insert("variant".into(), Value::Str(row.variant()));
-                f.insert("genotype".into(), Value::Str(row.genotype.clone()));
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
                 f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
@@ -1154,9 +907,12 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
                     kind: Kind::ClinVar,
                     gene: g.to_owned(),
                     fields: f,
-                    key: AKey::Small(row.key()),
-                    copies,
-                    ploidy,
+                    key: Some(row.key()),
+                    gq: row.gq,
+                    dp: row.dp,
+                    ad: gt_field(r, "AD"),
+                    floor: *floor,
+                    flagged: false,
                     gt: gt.clone(),
                     ps: gt_field(r, "PS"),
                     joined: joined.clone(),
@@ -1184,11 +940,9 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
                 if !rules.contains_key(g) {
                     continue;
                 }
-                let (copies, ploidy) = allele_copies(&x.genotype);
                 let mut f = IndexMap::new();
                 f.insert("gene".into(), Value::Str(g.clone()));
                 f.insert("variant".into(), Value::Str(format!("{ch}:{pos} {r}>{a}")));
-                f.insert("genotype".into(), Value::Str(zyg_map(&x.genotype)));
                 f.insert("consequence".into(), Value::Str(cons.clone()));
                 f.insert("transcript".into(), Value::Str(x.transcript.into()));
                 f.insert("frequency".into(), Value::Str(x.frequency.into()));
@@ -1215,9 +969,12 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
                     kind: Kind::High,
                     gene: g.clone(),
                     fields: f,
-                    key: AKey::Small((ch.clone(), *pos, r.clone(), a.clone())),
-                    copies,
-                    ploidy,
+                    key: Some((ch.clone(), *pos, r.clone(), a.clone())),
+                    gq: x.gq,
+                    dp: x.dp,
+                    ad: x.ad.clone(),
+                    floor: Floor::default(),
+                    flagged: x.weak,
                     gt: x.genotype.clone(),
                     ps: x.ps.clone(),
                     joined: Vec::new(),
@@ -1238,7 +995,7 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
     let clinical_high = clinical_vcf.and_then(|c| c.high.as_ref().ok());
     let mut conditions: HashMap<(Kind, String, Key), String> = HashMap::new();
     for x in clinvar.iter_mut().chain(high.iter_mut()) {
-        let AKey::Small(k) = &x.key else { continue };
+        let Some(k) = &x.key else { continue };
         let is_high = x.kind == Kind::High;
         let consequence = if is_high {
             match x.fields.get("consequence") {
@@ -1271,65 +1028,15 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
             Ok(None) => {}
         }
     }
+    for x in clinvar.iter_mut().chain(high.iter_mut()) {
+        if let Some(s) = x.key.as_ref().and_then(|k| rules[&x.gene].severity.get(k))
+            && s.kind.as_deref() == Some("pseudodeficiency")
+        {
+            x.apart = Some(format!("{}: pseudodeficiency allele", s.name));
+        }
+    }
     let (svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);
 
-    // One verdict per gene, over its distinct variants. A record with no
-    // alt copy called is no evidence of a hit and is not counted.
-    let small: Vec<&Cand> = clinvar
-        .iter()
-        .chain(&high)
-        .filter(|x| x.copies > 0 && x.apart.is_none())
-        .collect();
-    // Weak HIGH-impact records and ClinVar calls below their call floor
-    // can support a possible finding, but cannot establish it.
-    let is_low = |x: &Cand| {
-        matches!(x.fields.get("low_confidence"), Some(Value::Bool(true)))
-            || matches!(x.fields.get("weak_call"), Some(Value::Bool(true)))
-    };
-    let units = allele_groups_by_gene(small.iter().filter_map(|&x| {
-        let AKey::Small(key) = &x.key else {
-            return None;
-        };
-        Some((
-            x.gene.as_str(),
-            AlleleCall {
-                key,
-                joined: &x.joined,
-                gt: &x.gt,
-                ps: x.ps.as_deref(),
-                low: is_low(x),
-            },
-        ))
-    }));
-    let unit = |x: &Cand| match &x.key {
-        AKey::Small(key) => AKey::Small(units[&x.gene].key(key).clone()),
-        _ => x.key.clone(),
-    };
-    let mut alleles: IndexMap<String, IndexMap<AKey, Allele>> = IndexMap::new();
-    // Insert the display keys in input order, ahead of folded parts.
-    let (own, folded): (Vec<_>, Vec<_>) = small.iter().copied().partition(|x| unit(x) == x.key);
-    for x in own.into_iter().chain(folded) {
-        let key = unit(x);
-        let AKey::Small(_) = &x.key else {
-            continue;
-        };
-        let a = alleles
-            .entry(x.gene.clone())
-            .or_default()
-            .entry(key.clone())
-            .or_insert(Allele {
-                sure: false,
-                ..Allele::of(0, 0)
-            });
-        a.record(x, key == x.key);
-    }
-    for x in &svs {
-        alleles
-            .entry(x.gene.clone())
-            .or_default()
-            .entry(x.key.clone())
-            .or_insert(Allele::of(1, 2));
-    }
     let (spans, two_hit_note): (Spans, Option<String>) = match carrier_genes(i.assets) {
         Ok(g) => (g.into_iter().map(|(k, v)| (k, v.span)).collect(), None),
         Err(e) => (
@@ -1341,201 +1048,123 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
         ),
     };
     let (dels, _, _) = gene_deletions(i.deletions, &spans);
-    let variants: Vec<_> = small
-        .iter()
-        .filter_map(|&x| {
-            let AKey::Small(k) = &x.key else { return None };
-            if rules[&x.gene].severity_kind(k) == Some("pseudodeficiency") {
-                return None;
-            }
-            Some((
-                x,
-                Variant {
-                    gene: x.gene.clone(),
-                    key: k.clone(),
-                    chrom: k.0.clone(),
-                    pos: k.1,
-                    text: match &x.fields["variant"] {
-                        Value::Str(s) => s.clone(),
-                        _ => String::new(),
+    let small: Vec<_> = clinvar.into_iter().chain(high).collect();
+    let mut by_gene = IndexMap::<&str, Vec<usize>>::new();
+    for (i, x) in small.iter().enumerate() {
+        by_gene.entry(&x.gene).or_default().push(i);
+    }
+    let mut rows = Vec::new();
+    for (gene, indexes) in by_gene {
+        let rule = &rules[gene];
+        let mode = match rule.report_if.as_str() {
+            "biallelic" => PhaseRule::Recessive,
+            "hemizygous" => PhaseRule::Hemizygous,
+            "hom_variant" => PhaseRule::SpecificHomozygous,
+            _ => PhaseRule::Single,
+        };
+        let calls: Vec<_> = indexes
+            .iter()
+            .map(|&i| {
+                let x = &small[i];
+                let key = x.key.as_ref().expect("small candidate");
+                Call {
+                    key,
+                    gt: &x.gt,
+                    ps: x.ps.as_deref(),
+                    joined: &x.joined,
+                    quality: Quality {
+                        gq: x.gq,
+                        dp: x.dp,
+                        ad: x.ad.as_deref(),
+                        floor: x.floor,
+                        flagged: x.flagged,
                     },
-                    genotype: match &x.fields["genotype"] {
-                        Value::Str(s) => s.clone(),
-                        _ => String::new(),
-                    },
-                    copies: x.copies,
-                    ploidy: if x.ploidy == 0 { 2 } else { x.ploidy },
-                    gt: x.gt.clone(),
-                    ps: x.ps.clone(),
-                    allele: None,
-                },
-            ))
-        })
-        .collect();
-    let pair_calls: Vec<_> = variants
-        .iter()
-        .map(|(x, v)| {
-            let group = &units[&v.gene];
-            PairCall {
-                unit: group.key(&v.key),
-                variant: v,
-                ps: group.phase(&v.key, v.ps.as_deref()),
-                low: is_low(x),
-            }
-        })
-        .collect();
-    let mut found = two_hits_from(pair_calls.iter().copied(), &dels);
-    let mut calls_by_gene: HashMap<&str, Vec<&PairCall<'_>>> = HashMap::new();
-    for call in &pair_calls {
-        calls_by_gene
-            .entry(&call.variant.gene)
-            .or_default()
-            .push(call);
-    }
-    // The card's low calls include a weak HIGH-impact call, so its pairs
-    // name both kinds, as its own low-confidence word does.
-    let (floor, either) = (
-        "the variant's call is below the call floor (low confidence)",
-        "the variant's call is low confidence (below the call floor, or a weak HIGH-impact call)",
-    );
-    for e in found.entries.values_mut() {
-        e.why = e.why.replacen(floor, either, 1);
-    }
-    for t in found.pairs.values_mut() {
-        *t = t.replacen(floor, either, 1);
-    }
-    let mut two: HashMap<(String, Key), String> = HashMap::new();
-    for g in found.entries.keys() {
-        if matches!(rules[g].report_if.as_str(), "biallelic" | "hemizygous") {
-            if let Some(a) = alleles.get_mut(g) {
-                a.insert(AKey::Deletion(g.clone()), Allele::of(1, 2));
-            }
-            two.extend(
-                found
-                    .pairs
-                    .iter()
-                    .filter(|(k, _)| &k.0 == g)
-                    .map(|(k, t)| (k.clone(), t.clone())),
-            );
+                    hypomorph: rule
+                        .severity
+                        .get(key)
+                        .filter(|s| s.kind.as_deref() == Some("hypomorph"))
+                        .map(|s| s.name.as_str()),
+                    excluded: x.apart.is_some(),
+                    specific: rule.variants.contains_key(key),
+                    predicted: x.kind == Kind::High,
+                }
+            })
+            .collect();
+        let evidence = dels.get(gene).map_or(&[][..], Vec::as_slice);
+        let result = phase::evaluate(&calls, evidence, copies, mode);
+        for (i, row) in indexes.into_iter().zip(result.rows) {
+            rows.push((
+                i,
+                row,
+                result.finding,
+                result.proof.clone(),
+                result.partial.clone(),
+            ));
         }
     }
-    let verdict: HashMap<&String, _> = alleles
-        .iter()
-        .map(|(g, a)| {
-            let del = found
-                .entries
-                .get(g)
-                .filter(|_| a.contains_key(&AKey::Deletion(g.clone())));
-            (
-                g,
-                sf_verdicts(
-                    g,
-                    &rules[g],
-                    a,
-                    del,
-                    calls_by_gene.get(g.as_str()).map_or(&[], Vec::as_slice),
-                    &found.uncertain,
-                ),
-            )
-        })
-        .collect();
+    rows.sort_by_key(|(i, _, _, _, _)| *i);
     let mut reported: [Vec<Value>; 3] = Default::default();
     let mut not_reported = Vec::new();
-    for x in clinvar.into_iter().chain(high).chain(svs) {
-        if x.copies == 0 {
-            not_reported.push(obj([
-                ("gene", Value::Str(x.gene.clone())),
-                ("variant", x.fields["variant"].clone()),
-                (
-                    "genotype",
-                    x.fields.get("genotype").cloned().unwrap_or(Value::Null),
-                ),
-                ("source", Value::Str(x.kind.source().into())),
-                (
-                    "reason",
-                    Value::Str(format!("no alt copy called (GT {}): not counted", x.gt)),
-                ),
-            ]));
-            continue;
-        }
-        if let Some(reason) = &x.apart {
-            not_reported.push(obj([
-                ("gene", Value::Str(x.gene.clone())),
-                ("variant", x.fields["variant"].clone()),
-                (
-                    "genotype",
-                    x.fields.get("genotype").cloned().unwrap_or(Value::Null),
-                ),
-                ("source", Value::Str(x.kind.source().into())),
-                ("reason", Value::Str(reason.clone())),
-            ]));
-            continue;
-        }
-        let key = unit(&x);
-        let (whys, partial, pair, pair_note) = &verdict[&x.gene];
-        let why = whys.get(&key).cloned().flatten();
+    for (x, (_, row, finding, proof, partial)) in small.into_iter().zip(rows) {
         let rule = &rules[&x.gene];
         let mut f = x.fields;
-        if let AKey::Small(k) = &x.key {
-            let raw = (x.gene.clone(), k.clone());
-            if found.uncertain.contains(&raw) {
-                f.insert("genotype".into(), Value::Str("unknown".into()));
-            } else if x.copies >= 2 && found.hemi.contains_key(&raw) {
-                f.insert("genotype".into(), Value::Str("hemizygous".into()));
-            }
+        f.insert("genotype".into(), Value::Str(row.genotype.word().into()));
+        if let Some(word) = row.interpretation {
+            f.insert("interpretation".into(), Value::Str(word.into()));
         }
-        let slot = match x.kind {
-            Kind::ClinVar => 0,
-            Kind::High => 1,
-            Kind::Sv => 2,
-        };
-        match why {
-            None => {
-                f.insert("rule".into(), Value::Str(rule.table_text.clone()));
-                f.insert("rule_note".into(), opt_s(rule.note.as_deref()));
-                if let AKey::Small(k) = &x.key
-                    && let Some(c) = conditions.get(&(x.kind, x.gene.clone(), k.clone()))
-                {
-                    f.insert("rule_condition".into(), Value::Str(c.clone()));
-                }
-                if x.kind == Kind::High && rule.lof == Lof::Mark {
-                    f.insert(
-                        "mechanism_note".into(),
-                        Value::Str(format!(
-                            "{} counts a predicted loss-of-function call with a mark: its \
-                             disease is mostly caused by missense variants, so a truncating \
-                             one is a less certain cause; check it with a clinician",
-                            x.gene
-                        )),
-                    );
-                }
-                f.insert("severity".into(), opt_s(partial.as_deref()));
-                if x.kind != Kind::Sv
-                    && let AKey::Small(k) = &key
-                    && let Some(t) = two.get(&(x.gene.clone(), k.clone()))
-                {
-                    f.insert("two_hit".into(), Value::Str(t.clone()));
-                }
-                if let Some((word, phase)) = pair {
-                    f.insert("pair".into(), Value::Str((*word).into()));
-                    f.insert("phase".into(), Value::Str(phase.clone()));
-                    if let Some(n) = pair_note {
-                        f.insert("pair_note".into(), Value::Str(n.clone()));
-                    }
-                }
-                reported[slot].push(Value::Object(f));
+        if row.report {
+            f.insert("rule".into(), Value::Str(rule.table_text.clone()));
+            f.insert("rule_note".into(), opt_s(rule.note.as_deref()));
+            if let Some(k) = x.key
+                && let Some(c) = conditions.get(&(x.kind, x.gene.clone(), k))
+            {
+                f.insert("rule_condition".into(), Value::Str(c.clone()));
             }
-            Some(reason) => not_reported.push(obj([
-                ("gene", Value::Str(x.gene.clone())),
-                ("variant", f["variant"].clone()),
-                (
-                    "genotype",
-                    f.get("genotype").cloned().unwrap_or(Value::Null),
-                ),
-                ("source", Value::Str(x.kind.source().into())),
-                ("reason", Value::Str(reason)),
-            ])),
+            if x.kind == Kind::High && rule.lof == Lof::Mark {
+                f.insert("mechanism_note".into(), Value::Str(format!(
+                    "{}: disease is usually caused by missense variants, so loss of function is a less certain cause; confirm with clinical testing",
+                    x.gene
+                )));
+            }
+            f.insert(
+                "severity".into(),
+                partial.map_or(Value::Null, |name| {
+                    Value::Str(format!("partial deficiency: {name} is a hypomorph allele"))
+                }),
+            );
+            if row.genotype != Genotype::Unknown
+                && let Some(finding) = finding
+                && let Some(pair) = finding.pair()
+            {
+                f.insert("pair".into(), Value::Str(pair.into()));
+                if let Some(proof) = proof {
+                    f.insert("phase".into(), Value::Str(proof));
+                }
+            }
+            reported[usize::from(x.kind == Kind::High)].push(Value::Object(f));
+        } else {
+            let reason = x.apart.unwrap_or_else(|| {
+                if row.genotype == Genotype::Reference {
+                    format!("no alt copy called (GT {})", x.gt)
+                } else {
+                    row.interpretation.map_or_else(
+                        || format!("{} is reported for {}", x.gene, rule.table_text),
+                        str::to_owned,
+                    )
+                }
+            });
+            f.insert("source".into(), Value::Str(x.kind.source().into()));
+            f.insert("reason".into(), Value::Str(reason));
+            not_reported.push(Value::Object(f));
         }
+    }
+    for x in svs {
+        let rule = &rules[&x.gene];
+        let mut f = x.fields;
+        f.insert("rule".into(), Value::Str(rule.table_text.clone()));
+        f.insert("rule_note".into(), opt_s(rule.note.as_deref()));
+        f.insert("severity".into(), Value::Null);
+        reported[2].push(Value::Object(f));
     }
     let [clinvar_rows, high_rows, sv_rows] = reported;
     let flag =

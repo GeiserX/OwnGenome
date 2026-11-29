@@ -28,6 +28,13 @@ fn marks(x: &D<'_>) -> Result<String, Malformed> {
     if x.flag("low_confidence")? {
         out += "; low-confidence call: check the reads";
     }
+    if let Some(interpretation) = x.opt("interpretation")? {
+        out += &format!("; {}", interpretation.text()?);
+        if let Some(phase) = x.opt("phase")? {
+            out += &format!(" ({})", phase.text()?);
+        }
+        return Ok(out);
+    }
     match (x.opt("pair")?, x.opt("phase")?) {
         (Some(p), Some(ph)) => out += &format!("; {}: {}", p.text()?, ph.text()?),
         (Some(p), None) => out += &format!("; {}", p.text()?),
@@ -52,6 +59,10 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         Some(b) => b.items()?,
         None => Vec::new(),
     };
+    let uncertain = match c.opt("uncertain")? {
+        Some(rows) => rows.items()?,
+        None => Vec::new(),
+    };
     let set_aside = c.at("set_aside")?;
     let mut head = format!(
         "Carrier list ({} genes): {} finding(s)",
@@ -61,11 +72,14 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     if !both.is_empty() {
         head += &format!(", {} with no unchanged copy", both.len());
     }
+    if !uncertain.is_empty() {
+        head += &format!(", {} requiring confirmation", uncertain.len());
+    }
     if set_aside.truthy() {
         head += &format!(", {} set aside", set_aside.len()?);
     }
     let mut out = vec![head];
-    for x in &carriers {
+    for x in carriers.iter().chain(&uncertain) {
         out.push(format!(
             "{} ({}; {}): {} {}{}, ClinVar {}{}",
             x.s("gene")?,
@@ -79,6 +93,19 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         ));
     }
     for x in &both {
+        if x.opt("interpretation")?.is_some() {
+            out.push(format!(
+                "{} ({}; {}): {} {}, ClinVar {}{}",
+                x.s("gene")?,
+                x.s("condition")?,
+                x.s("inheritance")?,
+                x.s("variant")?,
+                x.s("genotype")?,
+                x.s("significance")?,
+                marks(x)?
+            ));
+            continue;
+        }
         let copies = if x.at("genotype")?.is("hom") {
             "two changed copies"
         } else {

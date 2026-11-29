@@ -377,7 +377,7 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
         }
         "carrier" => (
             Some(first(sec::carrier::lines(&d)?)?),
-            flag("carriers") || flag("hom_or_hemizygous"),
+            flag("carriers") || flag("hom_or_hemizygous") || flag("uncertain"),
         ),
         "couple" => (
             with_note(&sec::couple::lines(&d)?, COUPLE_NOTE),

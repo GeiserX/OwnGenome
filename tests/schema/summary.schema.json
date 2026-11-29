@@ -157,6 +157,9 @@
     "hemizygous": {
      "type": "string"
     },
+    "interpretation": {
+     "type": "string"
+    },
     "pair": {
      "enum": [
       "two hits",
@@ -1699,6 +1702,12 @@
             "$ref": "#/definitions/carrier_row"
            }
           },
+          "uncertain": {
+           "type": "array",
+           "items": {
+            "$ref": "#/definitions/carrier_row"
+           }
+          },
           "hom_or_hemizygous": {
            "type": "array",
            "items": {
@@ -1731,7 +1740,8 @@
                 "enum": [
                  "biallelic",
                  "possibly biallelic",
-                 "possibly biallelic (low-confidence call)"
+                 "possibly biallelic (low-confidence call)",
+                 "unclear"
                 ]
                }
               }

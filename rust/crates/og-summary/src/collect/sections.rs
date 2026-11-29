@@ -813,6 +813,10 @@ pub struct SexCheck {
 impl SexCheck {
     /// The last sample row of indexcov's ped file.
     pub fn read(path: &str) -> Result<SexCheck, String> {
+        Self::read_sample(path, None)
+    }
+
+    pub(super) fn read_sample(path: &str, sample: Option<&str>) -> Result<Self, String> {
         let text = std::fs::read(path).map_err(|e| os_note(&crate::os_error(&e, path)))?;
         // Plain text whatever the name, as Python's open() reads it.
         let mut lines = og_io::Lines::new(&text[..], og_io::Utf8::Replace);
@@ -840,7 +844,25 @@ impl SexCheck {
                 basename(path)
             ));
         }
-        let last = rows.last().expect("two rows");
+        let last = if let Some(sample) = sample {
+            let column = head
+                .iter()
+                .position(|&key| key == "sample_id")
+                .ok_or("Missing sample identifier")?;
+            let mut matching = rows
+                .iter()
+                .skip(1)
+                .filter(|row| row.get(column).is_some_and(|id| id == sample));
+            let row = matching
+                .next()
+                .ok_or("Sample has no copy-number measurements")?;
+            if matching.next().is_some() {
+                return Err("Sample has multiple copy-number measurements".into());
+            }
+            row
+        } else {
+            rows.last().expect("two rows")
+        };
         let mut row: IndexMap<&str, &str> = IndexMap::new();
         for (k, v) in head.iter().zip(last) {
             row.insert(k, v);

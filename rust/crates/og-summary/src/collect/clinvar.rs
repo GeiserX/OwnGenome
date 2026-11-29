@@ -12,7 +12,7 @@
 
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
-use og_clinvar::{ReviewStatus, combined_note, half_call, zygosity};
+use og_clinvar::{ReviewStatus, combined_note, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -340,38 +340,6 @@ impl Hit {
             put(&mut m, "cdna", c.clone());
         }
         Value::Object(m)
-    }
-}
-
-/// A hit's genotype as the carrier list words it.
-pub fn carrier_genotype(gt: &str, hit: &Hit) -> String {
-    if half_call(gt.as_bytes()) {
-        hit.genotype.clone()
-    } else {
-        let (copies, ploidy) = allele_copies(gt);
-        zygosity_word(copies, ploidy).to_owned()
-    }
-}
-
-/// `(alt copies, ploidy)` of a GT: a missing allele is a copy not called,
-/// not a missing copy, so the half of a split call is never hemizygous.
-pub fn allele_copies(gt: &str) -> (usize, usize) {
-    let a: Vec<&str> = gt.split(['/', '|']).filter(|x| !x.is_empty()).collect();
-    (
-        a.iter().filter(|x| !matches!(**x, "0" | ".")).count(),
-        a.len(),
-    )
-}
-
-pub fn zygosity_word(copies: usize, ploidy: usize) -> &'static str {
-    if copies == 0 {
-        "unknown"
-    } else if ploidy == 1 {
-        "hemizygous"
-    } else if copies >= 2 {
-        "hom"
-    } else {
-        "het"
     }
 }
 
@@ -1025,17 +993,6 @@ mod tests {
         let mut f = Floor::default();
         floor_values("##PGP_CALL_FLOOR=XGQ=5,DP=7", true, &mut f);
         assert_eq!(f, Floor { gq: 30, dp: 7 });
-    }
-
-    #[test]
-    fn copies_and_words() {
-        assert_eq!(allele_copies("0/1"), (1, 2));
-        assert_eq!(allele_copies("1|1"), (2, 2));
-        assert_eq!(allele_copies("1"), (1, 1));
-        assert_eq!(allele_copies("1/."), (1, 2));
-        assert_eq!(allele_copies(""), (0, 0));
-        assert_eq!(zygosity_word(1, 1), "hemizygous");
-        assert_eq!(zygosity_word(0, 2), "unknown");
     }
 
     #[test]

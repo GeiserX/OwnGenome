@@ -1,39 +1,11 @@
-//! Two hits in one gene across callers: a called deletion plus a small
-//! variant.
-//!
-//! Small variants alone miss a gene hit twice when one hit is a deletion:
-//! an exon deletion of one copy of MUTYH plus a pathogenic variant on the
-//! other, an HBA deletion plus an HBA point variant, one SMN1 copy plus an
-//! SMN1 variant, a 1q21.1 deletion plus the RBM8A low-expression allele
-//! (TAR syndrome: Albers et al., Nat Genet 2012, PMID 22366785). The
-//! deletions come from the engines that call them: AnnotSV's class 4 and 5
-//! deletions (step 05), step 35's interval table, its HBA count and
-//! Parascopy's SMN1 count.
-//!
-//! The two are in trans (biallelic) only when the reads show it: the
-//! variant sits inside the deletion and is called homozygous (one copy is
-//! left, and it carries the variant), or both calls carry read-backed phase
-//! (a `|` GT and the same PS) on different copies. On the same copy (cis)
-//! they are no second hit; otherwise they are possibly in trans. A
-//! hypomorph called homozygous inside a deletion is only possibly
-//! biallelic: the call alone cannot say whether the deletion is real, and
-//! without it a homozygous hypomorph is no finding.
-//!
-//! The readers here take from step 05's and step 35's tables only what the
-//! rule needs. The AnnotSV and Parascopy sections themselves are read by
-//! their own modules.
+//! Structural-variant calls and deletion evidence from AnnotSV and step 35.
 
-use super::clinvar::{allele_copies, obj};
-use super::phase::{
-    Context, Copies, Relation, Source, consistent_phases, decide, phased, trans_reason,
-};
-use super::text::{self, ReadError, cell, columns, digits, rows};
+use super::text::{self, ReadError, cell, columns, rows};
 use indexmap::IndexMap;
 use og_steps::sv::postfilter::{BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, Membership};
 use pycompat::csv::DictRow;
-use pycompat::json::Value;
 use pycompat::text::isdigit;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 /// Gene spans: chrom, start, end (1-based, inclusive).
 pub type Spans = IndexMap<String, (String, i128, i128)>;
@@ -41,422 +13,21 @@ pub type Spans = IndexMap<String, (String, i128, i128)>;
 /// A called deletion that reaches a gene.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Deletion {
+    pub class: Option<String>,
     pub chrom: String,
     pub start: i128,
     pub end: i128,
     pub text: String,
-    /// A variant inside the span is on the one copy left. False for the
-    /// HBA count, which cannot say which gene of the pair is gone.
-    pub inside: bool,
-    /// Known copies remaining across this interval.
+    /// Reported dosage and its expected baseline, when from a read-depth table.
     pub remaining: Option<usize>,
+    pub expected: Option<usize>,
     /// The call's GT and phase set (AnnotSV only).
     pub gt: Option<String>,
     pub ps: Option<String>,
 }
 
-/// A small variant of a gene, as the rule reads it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Variant {
-    pub gene: String,
-    pub key: VKey,
-    pub chrom: String,
-    pub pos: i128,
-    pub text: String,
-    pub genotype: String,
-    pub copies: usize,
-    pub ploidy: usize,
-    pub gt: String,
-    pub ps: Option<String>,
-    /// The severity name of a hypomorph allele.
-    pub allele: Option<String>,
-}
-
-/// A variant key: a small variant `(chrom, pos, ref, alt)`.
+/// A normalized VCF allele key.
 pub type VKey = (String, i128, String, String);
-
-/// How a deletion and a small variant in one gene pair up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Verdict {
-    /// Both copies are hit.
-    Biallelic,
-    /// Phase unknown, or the calls disagree: possibly both copies.
-    PossiblyBiallelic,
-    /// A pair that would count, but the small variant's call is below
-    /// step 06's call floor: confirm the call first.
-    LowConfidence,
-    /// Both on the same copy: no second hit.
-    Cis,
-}
-
-impl Verdict {
-    pub fn word(self) -> &'static str {
-        match self {
-            Verdict::Biallelic => "biallelic",
-            Verdict::PossiblyBiallelic => "possibly biallelic",
-            Verdict::LowConfidence => "possibly biallelic (low-confidence call)",
-            Verdict::Cis => "cis",
-        }
-    }
-}
-
-/// The best pair of a gene.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Entry {
-    pub gene: String,
-    pub verdict: Verdict,
-    pub why: String,
-    pub deletion: String,
-    pub variant: String,
-    pub genotype: String,
-    pub allele: Option<String>,
-}
-
-impl Entry {
-    pub fn to_json(&self) -> IndexMap<String, Value> {
-        let Value::Object(m) = obj([
-            ("gene", Value::Str(self.gene.clone())),
-            ("verdict", Value::Str(self.verdict.word().into())),
-            ("why", Value::Str(self.why.clone())),
-            ("deletion", Value::Str(self.deletion.clone())),
-            ("variant", Value::Str(self.variant.clone())),
-            ("genotype", Value::Str(self.genotype.clone())),
-            (
-                "allele",
-                self.allele.clone().map_or(Value::Null, Value::Str),
-            ),
-        ]) else {
-            unreachable!()
-        };
-        m
-    }
-}
-
-/// The copies a phased GT puts the alt allele on, or `None` when the GT
-/// is not phased or a copy is not called (the missing copy could carry the
-/// other allele, so no cis or trans can be read from it).
-pub fn phase_haps(gt: Option<&str>) -> Option<BTreeSet<usize>> {
-    let gt = gt.filter(|g| !g.is_empty() && g.contains('|'))?;
-    let alleles: Vec<&str> = gt.split('|').collect();
-    if alleles.contains(&".") {
-        return None;
-    }
-    Some(
-        alleles
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| **a != "0")
-            .map(|(i, _)| i)
-            .collect(),
-    )
-}
-
-fn remaining_from_gt(gt: &str) -> Option<usize> {
-    let (copies, ploidy) = allele_copies(gt);
-    (ploidy == 2 && !gt.contains('.') && copies > 0).then_some(2 - copies.min(2))
-}
-
-impl Deletion {
-    fn remaining(&self) -> Option<usize> {
-        self.remaining
-            .or_else(|| self.gt.as_deref().and_then(remaining_from_gt))
-    }
-
-    fn phase(&self) -> Option<(&str, BTreeSet<usize>)> {
-        if self.remaining() == Some(1) {
-            phased(self.gt.as_deref()?, self.ps.as_deref())
-        } else {
-            None
-        }
-    }
-
-    fn overlaps(&self, other: &Self) -> bool {
-        self.chrom == other.chrom && self.start <= other.end && other.start <= self.end
-    }
-
-    fn same_interval(&self, other: &Self) -> bool {
-        self.chrom == other.chrom && self.start == other.start && self.end == other.end
-    }
-
-    fn covers(&self, v: &Variant) -> bool {
-        let end = v
-            .pos
-            .saturating_add(v.key.2.len().saturating_sub(1) as i128);
-        self.inside && self.chrom == v.chrom && self.start <= end && v.pos <= self.end
-    }
-
-    fn context(&self, v: &Variant) -> Context {
-        if !self.covers(v) {
-            return Context::DeletionOutside;
-        }
-        let end = v
-            .pos
-            .saturating_add(v.key.2.len().saturating_sub(1) as i128);
-        match self.remaining() {
-            Some(0) => Context::DeletionInsideNoneLeft,
-            Some(1) if self.start <= v.pos && end <= self.end => Context::DeletionInsideOneLeft,
-            _ => Context::DeletionInsideUnresolved,
-        }
-    }
-}
-
-#[cfg(test)]
-fn pair_phase(dl: &Deletion, v: &Variant) -> (Verdict, String) {
-    let c = PairCall {
-        unit: &v.key,
-        variant: v,
-        ps: v.ps.as_deref(),
-        low: false,
-    };
-    let found = deletion_pair(&[&c], dl, std::slice::from_ref(dl), &HashSet::new());
-    (found.verdict, found.reason)
-}
-
-/// What [`two_hits`] finds.
-#[derive(Debug, Default)]
-pub struct TwoHits {
-    /// The best pair of each gene hit twice, in the order genes were found.
-    pub entries: IndexMap<String, Entry>,
-    /// Variants called homozygous inside a deletion (hemizygous): the
-    /// deletion's text.
-    pub hemi: HashMap<(String, VKey), String>,
-    /// Alleles with contradictory observations of copy number or genotype.
-    pub uncertain: HashSet<(String, VKey)>,
-    /// The best pair of each variant that has one: `<verdict> with
-    /// <deletion>: <why>`.
-    pub pairs: HashMap<(String, VKey), String>,
-}
-
-/// The genes hit twice.
-pub fn two_hits(variants: &[Variant], dels: &HashMap<String, Vec<Deletion>>) -> TwoHits {
-    two_hits_with(variants, dels, |_| false)
-}
-
-/// [`two_hits`], where a pair built on a variant `low` calls low
-/// confidence (below step 06's call floor) is never more than
-/// [`Verdict::LowConfidence`].
-pub fn two_hits_with(
-    variants: &[Variant],
-    dels: &HashMap<String, Vec<Deletion>>,
-    low: impl Fn(&Variant) -> bool,
-) -> TwoHits {
-    two_hits_from(
-        variants.iter().map(|v| PairCall {
-            unit: &v.key,
-            variant: v,
-            ps: v.ps.as_deref(),
-            low: low(v),
-        }),
-        dels,
-    )
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct PairCall<'a> {
-    pub unit: &'a VKey,
-    pub variant: &'a Variant,
-    pub ps: Option<&'a str>,
-    pub low: bool,
-}
-
-struct DeletionPair<'a> {
-    variant: &'a Variant,
-    verdict: Verdict,
-    reason: String,
-    hemi: bool,
-}
-
-fn deletion_pair<'a>(
-    calls: &[&PairCall<'a>],
-    deletion: &Deletion,
-    deletions: &[Deletion],
-    uncertain: &HashSet<(String, VKey)>,
-) -> DeletionPair<'a> {
-    let is_disputed = |v: &Variant| uncertain.contains(&(v.gene.clone(), v.key.clone()));
-    let phaseable = |c: &PairCall<'_>| {
-        let v = c.variant;
-        v.chrom == deletion.chrom && v.ploidy == 2 && v.copies == 1 && !is_disputed(v)
-    };
-    let sets = consistent_phases(
-        calls
-            .iter()
-            .filter(|c| phaseable(c))
-            .map(|c| (c.variant.gt.as_str(), c.ps)),
-    );
-    let matched = deletion.phase();
-    let matching_set = matched
-        .as_ref()
-        .map(|(ps, _)| *ps)
-        .filter(|ps| sets.get(ps).is_some_and(Option::is_some));
-    let dose_disputed = deletions.iter().any(|d| {
-        deletion.same_interval(d)
-            && matches!((deletion.remaining(), d.remaining()), (Some(x), Some(y)) if x != y)
-    });
-    let overlapping_conflict = deletions.iter().filter(|d| deletion.overlaps(d)).any(|d| {
-        d.remaining() == Some(0)
-            || d.phase().is_some_and(|(ps, hd)| match sets.get(ps) {
-                Some(Some(hv)) => !hd.is_disjoint(hv),
-                Some(None) => true,
-                None => false,
-            })
-    });
-
-    let site_phase = |c: &PairCall<'a>| {
-        if phaseable(c) {
-            phased(&c.variant.gt, c.ps)
-        } else {
-            None
-        }
-    };
-    calls.iter().copied().filter(|c| {
-        matching_set.is_none()
-            || site_phase(c).is_some_and(|(ps, _)| Some(ps) == matching_set)
-            || c.variant.copies >= 2
-            || is_disputed(c.variant)
-    }).map(|c| {
-        let v = c.variant;
-        let context = deletion.context(v);
-        let disputed = is_disputed(v);
-        let hom = v.ploidy == 2 && v.copies == 2;
-        let relation = match (&matched, site_phase(c)) {
-            _ if dose_disputed => Relation::Conflict,
-            (Some((ps, hd)), Some((ps_v, hv))) if *ps == ps_v => {
-                if sets.get(ps).is_some_and(Option::is_none) || (hd != &hv && overlapping_conflict) {
-                    Relation::Conflict
-                } else if hd == &hv {
-                    Relation::Cis(ps)
-                } else {
-                    Relation::Trans(Source::ReadBacked(ps))
-                }
-            }
-            _ => Relation::Unknown,
-        };
-        let hypomorph = v.allele.as_ref().filter(|_| hom && context == Context::DeletionInsideOneLeft);
-        let dosage = if disputed || hypomorph.is_some() { Copies::Disputed }
-            else if hom { Copies::Homozygous }
-            else { Copies::One };
-        let verdict = decide(relation, dosage, !c.low, context);
-        let hemi = verdict == Verdict::Biallelic && hom && context == Context::DeletionInsideOneLeft;
-        let reason = if disputed || context == Context::DeletionInsideNoneLeft {
-            "phase unknown: conflicting copy-number or genotype calls".into()
-        } else if let Some(a) = hypomorph {
-            format!(
-                "a hypomorph ({a}) called homozygous inside a called deletion: biallelic (a \
-                 null plus the hypomorph) only if the deletion is real; confirm the deletion \
-                 (array or MLPA): without it this is a homozygous hypomorph, not a finding"
-            )
-        } else if hemi {
-            "the variant is called homozygous inside the deletion: hemizygous on the copy the \
-             deletion leaves if the deletion is real, homozygous if not; both copies carry it \
-             either way".into()
-        } else {
-            match relation {
-                Relation::Cis(ps) => format!("in cis: read-backed phase puts both on the same copy (phase set {ps})"),
-                Relation::Conflict => "phase unknown: the deletion or phase observations disagree".into(),
-                _ if v.ploidy == 2 && !hom && deletion.covers(v) => {
-                    "a heterozygous call inside a called deletion: one of the two calls may be wrong; \
-                     check the reads".into()
-                }
-                Relation::Trans(source) => trans_reason(source),
-                _ if hom && context == Context::DeletionInsideUnresolved => {
-                    "the deletion does not establish one remaining copy at the variant site".into()
-                }
-                _ => "phase unknown, possibly in trans (no read-backed phase links the two calls)".into(),
-            }
-        };
-        DeletionPair { variant: v, verdict, reason, hemi }
-    }).min_by(|a, b| {
-        (a.verdict, !a.hemi, &a.variant.key, &a.variant.gt, &a.reason)
-            .cmp(&(b.verdict, !b.hemi, &b.variant.key, &b.variant.gt, &b.reason))
-    }).expect("a deletion pair has at least one call")
-}
-
-pub(super) fn two_hits_from<'a>(
-    variants: impl IntoIterator<Item = PairCall<'a>>,
-    dels: &HashMap<String, Vec<Deletion>>,
-) -> TwoHits {
-    let mut grouped: IndexMap<(&str, &VKey), Vec<PairCall<'_>>> = IndexMap::new();
-    let mut dosage = HashMap::new();
-    let mut out = TwoHits::default();
-    for c in variants {
-        let v = c.variant;
-        if !c.low {
-            let key = (&v.gene, &v.key);
-            let observed = (v.copies, v.ploidy);
-            if *dosage.entry(key).or_insert(observed) != observed {
-                out.uncertain.insert((v.gene.clone(), v.key.clone()));
-            }
-        }
-        if let Some(events) = dels.get(&v.gene) {
-            if events
-                .iter()
-                .any(|d| d.covers(v) && d.remaining() == Some(0))
-            {
-                out.uncertain.insert((v.gene.clone(), v.key.clone()));
-            }
-            grouped.entry((&v.gene, c.unit)).or_default().push(c);
-        }
-    }
-    for ((gene, unit), calls) in grouped {
-        let key = (gene.to_owned(), unit.clone());
-        let low = calls.iter().all(|c| c.low);
-        let preferred: Vec<_> = calls.iter().filter(|c| low || !c.low).collect();
-        let events = &dels[gene];
-        let mut best = None;
-        for dl in events {
-            let DeletionPair {
-                variant: v,
-                verdict,
-                reason: mut why,
-                hemi,
-            } = deletion_pair(&preferred, dl, events, &out.uncertain);
-            if hemi {
-                out.hemi
-                    .insert((v.gene.clone(), v.key.clone()), dl.text.clone());
-            }
-            if verdict == Verdict::Cis {
-                continue;
-            }
-            if verdict == Verdict::LowConfidence {
-                why = format!(
-                    "the variant's call is below the call floor (low confidence), so confirm it \
-                     first; {why}"
-                );
-            }
-            let e = Entry {
-                gene: v.gene.clone(),
-                verdict,
-                why: why.clone(),
-                deletion: dl.text.clone(),
-                variant: v.text.clone(),
-                genotype: if hemi {
-                    "hemizygous".into()
-                } else if out.uncertain.contains(&(v.gene.clone(), v.key.clone())) {
-                    "unknown".into()
-                } else {
-                    v.genotype.clone()
-                },
-                allele: v.allele.clone(),
-            };
-            match out.entries.get(&v.gene) {
-                Some(old) if old.verdict <= verdict => {}
-                _ => {
-                    out.entries.insert(v.gene.clone(), e);
-                }
-            }
-            if best.is_none_or(|b| verdict < b) {
-                best = Some(verdict);
-                out.pairs.insert(
-                    key.clone(),
-                    format!("{} with {}: {why}", verdict.word(), dl.text),
-                );
-            }
-        }
-    }
-    out
-}
-
-// --- the deletions --------------------------------------------------------------------
 
 /// One AnnotSV row as the two-hit and ACMG rules read it.
 #[derive(Debug, Clone, PartialEq)]
@@ -885,15 +456,6 @@ pub fn gene_deletions(
                 if x.sv_type.as_deref() != Some("DEL") || x.common || !(isdigit(a) && isdigit(b)) {
                     continue;
                 }
-                // Only a called ALT is a deletion in this sample: a GT of
-                // 0/0, ./., 0/. or none is no copy loss, so it pairs with
-                // nothing.
-                if x.gt
-                    .as_deref()
-                    .is_none_or(|gt| super::clinvar::allele_copies(gt).0 == 0)
-                {
-                    continue;
-                }
                 let chrom = if chrom.starts_with("chr") {
                     chrom.to_owned()
                 } else {
@@ -910,11 +472,12 @@ pub fn gene_deletions(
                     add(
                         g,
                         Deletion {
+                            class: x.acmg_class.clone(),
                             chrom: chrom.clone(),
                             start: first,
                             end: b_n,
-                            inside: true,
                             remaining: None,
+                            expected: None,
                             text: format!(
                                 "DEL {chrom}:{a}-{b} (AnnotSV class {}, {})",
                                 x.class(),
@@ -954,13 +517,12 @@ pub fn gene_deletions(
                     add(
                         g,
                         Deletion {
+                            class: None,
                             chrom: f("chrom").to_owned(),
                             start: a + 1,
                             end: b,
-                            inside: true,
-                            remaining: (f("expected") == "2")
-                                .then(|| f("copies").parse().ok())
-                                .flatten(),
+                            remaining: f("copies").parse().ok(),
+                            expected: f("expected").parse().ok(),
                             gt: None,
                             ps: None,
                             text: format!(
@@ -980,26 +542,6 @@ pub fn gene_deletions(
     let n = hba.get("alpha_globin_genes").map_or("", String::as_str);
     if hba.get("status").map(String::as_str) == Some("called") && isdigit(n) {
         read.push("step 35's HBA1/HBA2 count".into());
-        // 0 genes: no alpha-globin gene is left to carry a variant.
-        if digits(Some(n)).is_some_and(|k| (1..4).contains(&k)) {
-            for g in ["HBA1", "HBA2"] {
-                if let Some((c, a, b)) = spans.get(g) {
-                    add(
-                        g.to_owned(),
-                        Deletion {
-                            chrom: c.clone(),
-                            start: *a,
-                            end: *b,
-                            inside: false,
-                            remaining: None,
-                            gt: None,
-                            ps: None,
-                            text: format!("{n} of 4 alpha-globin genes (read depth, step 35)"),
-                        },
-                    );
-                }
-            }
-        }
     } else {
         unread.push(format!(
             "step 35's HBA1/HBA2 count: {}",
@@ -1011,20 +553,19 @@ pub fn gene_deletions(
     match st.smn1 {
         Some(cn) => {
             read.push("Parascopy's SMN1 count (step 35)".into());
-            if cn == 1
-                && let Some((c, a, b)) = spans.get("SMN1")
-            {
+            if let Some((c, a, b)) = spans.get("SMN1") {
                 add(
                     "SMN1".into(),
                     Deletion {
+                        class: None,
                         chrom: c.clone(),
                         start: *a,
                         end: *b,
-                        inside: true,
-                        remaining: Some(1),
+                        remaining: usize::try_from(cn).ok(),
+                        expected: Some(2),
                         gt: None,
                         ps: None,
-                        text: "one SMN1 copy (Parascopy, step 35)".into(),
+                        text: format!("{cn} SMN1 copies (Parascopy, step 35)"),
                     },
                 );
             }
@@ -1038,114 +579,6 @@ pub fn gene_deletions(
 mod tests {
     use super::*;
 
-    fn del(gt: Option<&str>, ps: Option<&str>) -> Deletion {
-        Deletion {
-            chrom: "chr1".into(),
-            start: 100,
-            end: 200,
-            text: "DEL".into(),
-            inside: true,
-            remaining: gt.is_none().then_some(1),
-            gt: gt.map(str::to_owned),
-            ps: ps.map(str::to_owned),
-        }
-    }
-
-    fn var(pos: i128, gt: &str, ps: Option<&str>) -> Variant {
-        let (copies, ploidy) = super::super::clinvar::allele_copies(gt);
-        Variant {
-            gene: "G".into(),
-            key: ("chr1".into(), pos, "A".into(), "T".into()),
-            chrom: "chr1".into(),
-            pos,
-            text: format!("chr1:{pos} A>T"),
-            genotype: "het".into(),
-            copies,
-            ploidy,
-            gt: gt.into(),
-            ps: ps.map(str::to_owned),
-            allele: None,
-        }
-    }
-
-    #[test]
-    fn phase_reads_only_called_phased_copies() {
-        assert_eq!(phase_haps(Some("0|1")), Some(BTreeSet::from([1])));
-        assert_eq!(phase_haps(Some("1|0")), Some(BTreeSet::from([0])));
-        assert_eq!(phase_haps(Some("0/1")), None);
-        assert_eq!(phase_haps(Some(".|1")), None);
-        assert_eq!(phase_haps(None), None);
-    }
-
-    #[test]
-    fn read_backed_phase_decides_outside_the_deletion() {
-        // Outside the deletion's span: phase alone decides.
-        let trans = pair_phase(&del(Some("0|1"), Some("7")), &var(500, "1|0", Some("7")));
-        assert_eq!(trans.0, Verdict::Biallelic);
-        assert!(trans.1.starts_with("in trans"));
-        let cis = pair_phase(&del(Some("0|1"), Some("7")), &var(500, "0|1", Some("7")));
-        assert_eq!(cis.0, Verdict::Cis);
-        // Another phase set links nothing.
-        let other = pair_phase(&del(Some("0|1"), Some("7")), &var(500, "1|0", Some("8")));
-        assert_eq!(other.0, Verdict::PossiblyBiallelic);
-        assert!(other.1.starts_with("phase unknown"));
-    }
-
-    #[test]
-    fn a_phased_cis_pair_is_no_second_hit_even_inside_the_deletion() {
-        let v = var(150, "0|1", Some("7"));
-        let cis = pair_phase(&del(Some("0|1"), Some("7")), &v);
-        assert_eq!(cis.0, Verdict::Cis);
-        let found = two_hits(
-            &[v],
-            &HashMap::from([("G".to_owned(), vec![del(Some("0|1"), Some("7"))])]),
-        );
-        assert!(found.entries.is_empty());
-    }
-
-    #[test]
-    fn homozygous_inside_is_hemizygous() {
-        let v = var(150, "1/1", None);
-        let found = two_hits(
-            std::slice::from_ref(&v),
-            &HashMap::from([("G".to_owned(), vec![del(None, None)])]),
-        );
-        let e = &found.entries["G"];
-        assert_eq!(e.verdict, Verdict::Biallelic);
-        assert_eq!(e.genotype, "hemizygous");
-        assert!(found.hemi.contains_key(&("G".to_owned(), v.key.clone())));
-    }
-
-    #[test]
-    fn homozygous_hypomorph_inside_a_deletion_is_only_possibly_biallelic() {
-        let mut v = var(150, "1/1", None);
-        v.allele = Some("c.-21G>A".into());
-        let found = two_hits(
-            std::slice::from_ref(&v),
-            &HashMap::from([("G".to_owned(), vec![del(None, None)])]),
-        );
-        let e = &found.entries["G"];
-        assert_eq!(e.verdict, Verdict::PossiblyBiallelic);
-        assert_eq!(e.genotype, "het", "the genotype is not turned hemizygous");
-        assert!(e.why.contains("only if the deletion is real"), "{}", e.why);
-        assert!(!found.hemi.contains_key(&("G".to_owned(), v.key.clone())));
-    }
-
-    #[test]
-    fn the_best_pair_of_a_gene_wins() {
-        let v = var(500, "1|0", Some("7"));
-        let found = two_hits(
-            std::slice::from_ref(&v),
-            &HashMap::from([(
-                "G".to_owned(),
-                vec![del(None, None), del(Some("0|1"), Some("7"))],
-            )]),
-        );
-        assert_eq!(found.entries["G"].verdict, Verdict::Biallelic);
-        assert!(found.pairs[&("G".to_owned(), v.key)].starts_with("biallelic with DEL: in trans"));
-    }
-
-    /// Step 05's checked table with `body`, read as the rules read it.
     fn annotsv(name: &str, body: &str) -> Vec<SvRow> {
         let d = std::env::temp_dir().join(format!("og-two-hits-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
