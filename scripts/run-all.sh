@@ -12,7 +12,7 @@
 #   or an indexed VCF. The previous samplesheet can be reused while its files exist and its BAM matches ALIGN_DIR,
 #   if it ranks as high as the first match or the previous run did not finish.
 # Stops Nextflow when it makes no task progress for 49 hours, just above the default per-task limit (48 hours).
-# OWNGENOME_STALL_SECONDS sets the wait in seconds. Increase it if you give individual tasks more than 48 hours.
+# OWNGENOME_STALL_SECONDS sets the task stall limit. OWNGENOME_STALL_GRACE_SECONDS adds an idle-driver grace period.
 # On a stall, the launcher names unfinished tasks from the Nextflow log and writes the partial reports.
 # Switches: INPUT=auto (default), fastq (align and call), bam (call from the indexed BAM), or vcf (use the indexed
 #   VCF alone). With auto, only a BAM+VCF row takes the indexed gVCF beside the VCF. With fastq or bam, DeepVariant
@@ -65,6 +65,8 @@ SAMPLE=${1:-} SEX=${2:-}
   [ -z "$SEX" ] || echo "ERROR: sex must be 'male' or 'female', got '${SEX}'."; } >&2; exit 2; }
 ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || { echo "ERROR: run-all.sh needs bash 4.4 or later (this is ${BASH_VERSION}); on macOS: brew install bash" >&2; exit 2; }
 shift 2; SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd) USER_THREADS=${THREADS:-}
+STALL_GRACE_SECONDS=${OWNGENOME_STALL_GRACE_SECONDS:-600}
+[[ "$STALL_GRACE_SECONDS" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ERROR: OWNGENOME_STALL_GRACE_SECONDS must be a positive integer of at most nine digits." >&2; exit 2; }
 STALL_SECONDS=${OWNGENOME_STALL_SECONDS:-176400}
 [[ "$STALL_SECONDS" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ERROR: OWNGENOME_STALL_SECONDS must be a positive integer of at most nine digits." >&2; exit 2; }
 # The live site's ingest port (og live serve, docs/live-site.md), checked before anything is recorded. It speaks plain
@@ -90,7 +92,7 @@ fi
 SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR TOOLS KIR HLA_QC PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
   MANTA_CALL_REGIONS PARASCOPY_POPULATION PARAPHASE_REGIONS ANCESTRY_PANEL ANCESTRY_FINE_DIR ARCHAIC_DIR ARCHAIC_POP
   PGSC_CALC_DIR ANCIENT_PANEL_DIR VIRAL_REF MEGANE_KMERS MOCHA_DATA GRIDSS TIDDIT IMPUTATION SOMATIC EXTRA_CALLERS BENCHMARK
-  FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE OWNGENOME_STALL_SECONDS)
+  FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE OWNGENOME_STALL_SECONDS OWNGENOME_STALL_GRACE_SECONDS)
 RERUN_CMD="cd $(printf '%q' "$PWD") && "; for v in "${SWITCHES[@]}"; do [ -z "${!v+x}" ] || RERUN_CMD+="${v}=$(printf '%q' "${!v}") "; done
 RERUN_CMD+=$(printf '%q ' "${SCRIPT_DIR}/run-all.sh" "$SAMPLE" "$SEX" "$@"); RERUN_CMD=${RERUN_CMD% }
 # With -bg nextflow returns at once, and the steps would be recorded and the reports written before the run ends.
@@ -113,8 +115,6 @@ fi
 . "${SCRIPT_DIR}/lib/common.sh"
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
-# shellcheck source=scripts/lib/nextflow-publish.sh
-. "${SCRIPT_DIR}/lib/nextflow-publish.sh"
 # shellcheck source=scripts/lib/nextflow-launch.sh
 . "${SCRIPT_DIR}/lib/nextflow-launch.sh"
 validate_sample "$SAMPLE"
@@ -549,6 +549,34 @@ if [ -n "${OWNGENOME_LIVE_URL:-}" ]; then
 else
   rm -f "${S}/nextflow/live.config"
 fi
+# The last --outdir is what Nextflow uses. Relative paths start in its launch directory.
+NF_OUTDIR="$G" previous=""
+for option in "$@"; do
+  if [ "$previous" = --outdir ]; then
+    NF_OUTDIR=$option
+    previous=""
+  else
+    case "$option" in --outdir=*) NF_OUTDIR=${option#*=} ;; esac
+    previous=$option
+  fi
+done
+case "$NF_OUTDIR" in /*) ;; *) NF_OUTDIR="$S/nextflow/$NF_OUTDIR" ;; esac
+resume=(-resume)
+recovery=""
+sentinel="$NF_OUTDIR/.owngenome-incomplete"
+if [[ -e "$sentinel" || -L "$sentinel" ]]; then
+  if [[ ! -f "$sentinel" || -L "$sentinel" ]] ||
+    ! awk -F '\t' -v sample="$SAMPLE" '$1 == sample { found = 1 } END { exit !found }' "$sentinel"; then
+    require_complete_pipeline_outputs "$NF_OUTDIR"
+    exit 1
+  fi
+  recovery=$(cat "$sentinel") || exit 1
+  for option in "$@"; do
+    case "$option" in -resume|-resume=*) require_complete_pipeline_outputs "$NF_OUTDIR"; exit 2 ;; esac
+  done
+  resume=()
+  echo "Restarting $SAMPLE without -resume because the previous run left incomplete outputs."
+fi
 live_step() { live_post "$SAMPLE" "{\"event\":\"pgp_step\",\"step\":\"$1\",\"state\":\"$2\",\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; }
 echo "[Nextflow ${NXF_VER}] launch directory ${S}/nextflow: .nextflow.log, and every task's files under work/"
 FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f "$FT" "$PT"  # main.nf writes both as the run ends
@@ -556,10 +584,14 @@ FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f
 for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || printf 'step\t%s\tplanned\n' "$n" >> "$STATUS"; done
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
-rc=0; run_nextflow "${S}/nextflow" "$STALL_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker -resume --input "$SHEET" --reference "$REF_FASTA" \
+rc=0; run_nextflow "${S}/nextflow" "$STALL_SECONDS" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" "$@" || rc=$?
-# Reports must wait until the stopped run has released and verified its outputs.
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
+if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
+  clear_incomplete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" "$recovery" || exit 1
+fi
+require_complete_pipeline_outputs "$NF_OUTDIR" || exit 1
+if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" || exit 1; fi
 # A step's result is what Nextflow says of its tool's processes in this run. 'failed': a task failed (a report-only
 # tool's failure is ignored by the pipeline, which goes on; any other stops it). 'ok': the pipeline ended well, or it
 # stopped and process_status.tsv shows every process of the tool with a task that completed or came from the cache

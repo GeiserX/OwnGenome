@@ -26,13 +26,7 @@ launch_nextflow() {
       printf "docker.runOptions = env('OWNGENOME_DOCKER_RUN_OPTIONS')\n" > "$runtime/docker.config" || return 1
       args+=(-c "$runtime/docker.config")
     fi
-    mkdir "$runtime/publish" || return 1
-    export OWNGENOME_PUBLISH_STAGING="$runtime/publish"
-    export OWNGENOME_PUBLISH_BOOTSTRAP="${BASH_SOURCE[0]%/*}/nextflow-publish.groovy"
-    cat > "$runtime/publish.config" <<'CONFIG' || return 1
-params.owngenome_guarded_publish = new groovy.lang.GroovyShell().evaluate(new java.io.File(env('OWNGENOME_PUBLISH_BOOTSTRAP')))
-CONFIG
-    args+=(-c "$runtime/publish.config")
+
   fi
   if [ -n "$docker_bin" ]; then
     export OWNGENOME_NEXTFLOW_RUN=$run_id OWNGENOME_DOCKER_BIN=$docker_bin OWNGENOME_DOCKER_RUN_DIR=$runtime

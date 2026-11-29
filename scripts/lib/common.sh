@@ -881,6 +881,40 @@ lock_release() {
   rm -rf "$1"
 }
 
+# Readers must stop before opening a report input after a driver was signalled.
+require_complete_pipeline_outputs() {
+  local marker="$1/.owngenome-incomplete"
+  [ ! -e "$marker" ] && [ ! -L "$marker" ] && return 0
+  printf 'ERROR: Outputs may be incomplete. Rerun the interrupted sample without -resume. See %s.\n' "$marker" >&2
+  return 1
+}
+
+mark_incomplete_pipeline_outputs() (
+  local outdir=$1 sample=$2 run=$3 marker="$1/.owngenome-incomplete"
+  mkdir -p "$outdir" && [ -w "$outdir" ] && lock_acquire "$marker.lock" || return 1
+  trap 'lock_release "$marker.lock"' EXIT
+  [ ! -L "$marker" ] || return 1
+  printf '%s\t%s\tOutputs may be incomplete. Rerun without -resume.\n' "$sample" "$run" >> "$marker"
+)
+
+# Leave rows written by other stopped samples. Only clear the generation the
+# successful rerun saw before launch, since another run could have been stopped.
+clear_incomplete_pipeline_outputs() (
+  local outdir=$1 sample=$2 before=$3 marker="$1/.owngenome-incomplete" current remaining temporary=""
+  lock_acquire "$marker.lock" || return 1
+  trap 'lock_release "$marker.lock"; [ -z "$temporary" ] || rm -f "$temporary"' EXIT
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 0
+  current=$(cat "$marker") || return 1
+  [ "$current" = "$before" ] || return 0
+  remaining=$(awk -F '\t' -v sample="$sample" '$1 != sample' "$marker") || return 1
+  if [ -z "$remaining" ]; then
+    rm -f "$marker"
+  else
+    temporary=$(mktemp "$outdir/.owngenome-incomplete.XXXXXX") || return 1
+    printf '%s\n' "$remaining" > "$temporary" && mv -f "$temporary" "$marker"
+  fi
+)
+
 # pipeline_images: the value of every *_IMAGE in versions.env, one per line,
 # except those whose line is marked `# optional` (pulled on first use).
 pipeline_images() {

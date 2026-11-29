@@ -23,7 +23,7 @@ case "$1" in
     wait
     ;;
   *)
-    exec sleep 9
+    exec sleep 25
     ;;
 esac
 DRIVER
@@ -58,8 +58,8 @@ cat > "$work/launcher" <<'LAUNCHER'
 set -euo pipefail
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "$1/scripts/lib/nextflow-watchdog.sh"
-# shellcheck source=scripts/lib/nextflow-publish.sh
-. "$1/scripts/lib/nextflow-publish.sh"
+# shellcheck source=scripts/lib/common.sh
+. "$1/scripts/lib/common.sh"
 # shellcheck source=scripts/lib/nextflow-launch.sh
 . "$1/scripts/lib/nextflow-launch.sh"
 owner=$BASHPID
@@ -68,14 +68,14 @@ if [[ "$mode" == before-* ]]; then
   wait() {
     if [ "$BASHPID" = "$owner" ] && [ ! -e "$CASE_DIR/before-wait" ]; then
       touch "$CASE_DIR/before-wait"
-      sleep 3
+      if [ "$mode" = before-watchdog ]; then sleep 8; else sleep 3; fi
     fi
     builtin wait "$@"
   }
 fi
 limit=20
 case "$mode" in *watchdog|resistant|late-worker) limit=1 ;; esac
-run_nextflow "$CASE_DIR" "$limit" "$mode"
+run_nextflow "$CASE_DIR" "$limit" "$CASE_DIR" controls 2 "$mode"
 LAUNCHER
 chmod +x "$work/nextflow" "$work/launcher" "$work/docker"
 
@@ -89,7 +89,7 @@ failed=0
 sleep 90 &
 sibling=$!
 for mode in before-term after-term before-watchdog after-watchdog resistant late-worker; do
-  rm -f "$work/before-wait" "$work/worker"
+  rm -f "$work/before-wait" "$work/worker" "$work/.owngenome-incomplete"
   started=$SECONDS
   "$work/launcher" "$REPO" "$mode" > "$work/$mode.log" 2>&1 &
   launcher=$!
@@ -103,11 +103,22 @@ for mode in before-term after-term before-watchdog after-watchdog resistant late
       sleep 2
       kill -TERM "$launcher"
       want=143 ;;
+    resistant|late-worker)
+      for ((i=0; i<50; i++)); do [ ! -s "$work/worker" ] || break; sleep 0.1; done
+      if [ "$mode" = late-worker ]; then
+        for ((i=0; i<50; i++)); do [ ! -e "$work/trap-ready" ] || break; sleep 0.1; done
+      fi
+      kill -TERM "$launcher"
+      want=143 ;;
   esac
   status=0
   wait "$launcher" || status=$?
-  if [ "$status" -ne "$want" ] || { [[ "$mode" != resistant && "$mode" != late-worker ]] && (( SECONDS - started >= 8 )); }; then
+  if [ "$status" -ne "$want" ] || { [[ "$mode" != resistant && "$mode" != late-worker ]] && (( SECONDS - started >= 18 )); }; then
     printf '%s: exit %s, expected %s before natural exit (%ss)\n' "$mode" "$status" "$want" "$((SECONDS - started))" >&2
+    cat "$work/$mode.log" >&2
+    failed=1
+  elif [ ! -s "$work/.owngenome-incomplete" ]; then
+    echo "$mode: the driver stop left no incomplete-output sentinel" >&2
     cat "$work/$mode.log" >&2
     failed=1
   elif [ "$mode" = resistant ] && { [ ! -s "$work/worker" ] || alive "$(cat "$work/worker")"; }; then

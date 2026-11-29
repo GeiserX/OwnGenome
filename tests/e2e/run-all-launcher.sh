@@ -37,7 +37,8 @@
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
-check "launcher stops stalled work, guards copies and keeps traces" bash "${REPO}/tests/e2e/bin/run-all-watchdog.sh"
+check "launcher stops stalled tasks and refuses reports after a driver stop" bash "${REPO}/tests/e2e/bin/run-all-watchdog.sh"
+check "real launcher reaches the ROH stub through the pipeline schema" bash "${REPO}/tests/e2e/bin/run-all-real-entry.sh"
 check "watchdog handles signals around wait and stops its workers" bash "${REPO}/tests/e2e/bin/run-all-watchdog-signals.sh"
 check "watchdog cleans only labelled Docker workers" bash "${REPO}/tests/e2e/bin/run-all-watchdog-containers.sh"
 P=HG002P

@@ -17,10 +17,10 @@ if [[ "${1:-}" == -log && "${2:-}" == */.watchdog.*/config.log ]]; then
   exit 0
 fi
 # Record the public options for argument and replay assertions. The paths of
-# the labelled runtime config and publication staging vary on every launch.
+# the labelled runtime config varies on every launch.
 original=()
 while [ "$#" -gt 0 ]; do
-  if [[ "$1" == -c && "${2:-}" == */.watchdog.*/@(docker|publish).config ]]; then
+  if [[ "$1" == -c && "${2:-}" == */.watchdog.*/docker.config ]]; then
     shift 2
   else
     original+=("$1")
