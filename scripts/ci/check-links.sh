@@ -192,50 +192,44 @@ request() {
   local url=$1 deadline=$2 method=$3 now remaining limit response code effective bytes error rc=0
   local -a args
   now=$(date +%s)
-  if [ "$now" -ge "$LINKS_BATCH_DEADLINE" ]; then
-    echo 'batch budget exhausted'
-    return
-  fi
   remaining=$((deadline - now))
-  if [ "$remaining" -le 0 ]; then
-    echo 'timed out'
-    return
-  fi
-  limit=$((remaining < LINKS_REQUEST_TIMEOUT ? remaining : LINKS_REQUEST_TIMEOUT))
-  if [ "$method" = head ]; then args=(-I); else args=(-r 0-0 --max-filesize 1); fi
-  response=$(curl -q -s -o /dev/null -w '%{http_code}\t%{url_effective}\t%{size_download}\t%{errormsg}' -L --globoff --path-as-is \
-    --connect-timeout "$limit" --max-time "$limit" \
-    -A 'OwnGenome link check (curl)' "${args[@]}" "$url" 2>/dev/null) || rc=$?
-  IFS=$'\t' read -r code effective bytes error <<< "$response"
+  if [ "$now" -ge "$LINKS_BATCH_DEADLINE" ]; then
+    code='batch budget exhausted'
+  elif [ "$remaining" -le 0 ]; then
+    code='timed out'
+  else
+    limit=$((remaining < LINKS_REQUEST_TIMEOUT ? remaining : LINKS_REQUEST_TIMEOUT))
+    if [ "$method" = head ]; then args=(-I); else args=(-r 0-0 --max-filesize 1); fi
+    response=$(curl -q -s -o /dev/null -w '%{http_code}\t%{url_effective}\t%{size_download}\t%{errormsg}' -L --globoff --path-as-is \
+      --connect-timeout "$limit" --max-time "$limit" \
+      -A 'OwnGenome link check (curl)' "${args[@]}" "$url" 2>/dev/null) || rc=$?
+    IFS=$'\t' read -r code effective bytes error <<< "$response"
 
-  case "$code" in
-    [45][0-9][0-9])
-      printf '%s\n' "$code"
-      return
-      ;;
-    200|206)
-      # Curl can report a streaming size cap as exit 56. Require both its
-      # size-limit diagnostic and the requested byte for that exit.
-      if [ "$rc" -eq 0 ] || [[ "$method" = get && ( "$rc" -eq 63 || \
-          ( "$rc" -eq 56 && "$bytes" = 1 && "$error" == 'Exceeded the maximum allowed file size '* ) ) ]]; then
-        local origin=${url%%[?#]*} target=${effective%%[?#]*} authority
-        local root_url='^https?://[^/]+/?$'
-        if [[ "$target" =~ $root_url && ! "$origin" =~ $root_url ]]; then
-          authority=${target#*://}
-          # Report the destination without signed parameters or user info.
-          printf 'homepage redirect to %s://%s\n' "${target%%://*}" "${authority##*@}"
-        else
-          printf '%s\n' "$code"
+    case "$code" in
+      [45][0-9][0-9]) ;;  # Keep a known HTTP error even if the body did not finish.
+      *)
+        if [ "$rc" -eq 28 ]; then
+          code='timed out'
+        elif [ "$rc" -ne 0 ]; then
+          # Some curl versions use exit 56 when a streaming transfer hits the cap.
+          if ! [[ "$method" = get && ( "$code" = 200 || "$code" = 206 ) && ( "$rc" -eq 63 || \
+              ( "$rc" -eq 56 && "$bytes" = 1 && "$error" == 'Exceeded the maximum allowed file size '* ) ) ]]; then
+            code=000
+          fi
         fi
-        return
+        ;;
+    esac
+    if [[ "$code" = 200 || "$code" = 206 ]]; then
+      local origin=${url%%[?#]*} target=${effective%%[?#]*} authority
+      local root_url='^https?://[^/]+/?$'
+      if [[ "$target" =~ $root_url && ! "$origin" =~ $root_url ]]; then
+        authority=${target#*://}
+        # Report the destination without signed parameters or user info.
+        code="homepage redirect to ${target%%://*}://${authority##*@}"
       fi
-      ;;
-  esac
-
-  if [ "$rc" -eq 28 ]; then echo 'timed out'
-  elif [ "$rc" -eq 0 ]; then echo "${code:-000}"
-  else echo '000'
+    fi
   fi
+  printf '%s\n' "${code:-000}"
 }
 
 probe_url() {
@@ -291,10 +285,10 @@ report_skips() {
   fi
 }
 
-# The exception list is for exact, observed upstream 5xx responses. Validate
-# the expiry even when --since finds no changed links or the host has recovered.
-validate_outages() {
-  local today expires status url reason
+# Keep the original expiry as a failure, even for an unchanged or recovered URL.
+# Only active rows can match a probe or generate a recovery note.
+read_outages() {
+  local active=$1 failures=$2 today expires status url reason
   today=$(date -u +%F) || return 1
   while IFS=$'\t' read -r expires status url reason || [ -n "$expires" ]; do
     case "$expires" in ""|\#*) continue ;; esac
@@ -304,16 +298,17 @@ validate_outages() {
       return 1
     fi
     if [[ "$expires" < "$today" || "$expires" == "$today" ]]; then
-      echo "ERROR: link outage exception expired on $expires UTC for $url" >&2
-      return 1
+      printf 'outage exception expired on %s UTC\t%s\t%s\n' "$expires" "$url" "outage exception list" >> "$failures"
+    else
+      printf '%s\t%s\t%s\n' "$expires" "$status" "$url" >> "$active"
     fi
   done < "$LINKS_OUTAGES_FILE"
 }
 
 # check_tree ROOT [SINCE]: check the URLs under ROOT; with SINCE (a git ref of
 # ROOT's repository), only the URLs that tree did not already have.
-check_tree() {
-  local root=$1 since=${2:-} list tmp n=0 nbad=0 nold=0 noutages=0 url loc code expires
+check_tree() (
+  local root=$1 since=${2:-} list tmp n nbad=0 nold=0 noutages=0 url loc code expires
   if ! [[ "$JOBS" =~ ^[1-9][0-9]?$ && "$LINKS_REQUEST_TIMEOUT" =~ ^[1-9][0-9]?$ \
       && "$LINKS_URL_TIMEOUT" =~ ^[1-9][0-9]?$ && "$LINKS_BATCH_TIMEOUT" =~ ^[1-9][0-9]{0,2}$ \
       && "$LINKS_5XX_TRIES" =~ ^[1-5]$ && "$LINKS_5XX_DELAY" =~ ^[0-5]$ \
@@ -321,81 +316,71 @@ check_tree() {
     echo "ERROR: invalid link worker, timeout or retry setting" >&2
     return 1
   fi
-  validate_outages || return 1
-  list=$(collect "$root") || { echo "ERROR: could not read the URLs under ${root}" >&2; return 1; }
-  tmp=$(mktemp -d)
-  : > "${tmp}/check"; : > "${tmp}/skip"; : > "${tmp}/old"
-  : > "$tmp/outages"
-  if [ -z "$list" ]; then
-    echo "ERROR: no URL found under ${root}; the extraction is broken or the tree is wrong." >&2
-    rm -rf "$tmp"
-    return 1
-  fi
-  if [ -n "$since" ]; then
-    mkdir "${tmp}/base"
-    if ! git -C "$root" archive "$since" 2>/dev/null | tar -x -C "${tmp}/base"; then
-      echo "ERROR: could not read the tree of ${since}" >&2
-      rm -rf "$tmp"
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  touch "$tmp/check" "$tmp/skip" "$tmp/old" "$tmp/active" "$tmp/outages" "$tmp/failures" "$tmp/codes"
+  read_outages "$tmp/active" "$tmp/failures" || return 1
+  list=$(collect "$root") || { echo "ERROR: could not read the URLs under $root" >&2; return 1; }
+  if [ -n "$since" ] && [ -n "$list" ]; then
+    mkdir "$tmp/base"
+    if ! git -C "$root" archive "$since" 2>/dev/null | tar -x -C "$tmp/base"; then
+      echo "ERROR: could not read the tree of $since" >&2
       return 1
     fi
-    if ! collect "${tmp}/base" | cut -f1 > "${tmp}/old"; then
-      echo "ERROR: could not read the URLs of ${since}" >&2
-      rm -rf "$tmp"
+    if ! collect "$tmp/base" | cut -f1 > "$tmp/old"; then
+      echo "ERROR: could not read the URLs of $since" >&2
       return 1
     fi
   fi
   while IFS=$'\t' read -r url loc; do
     [ -n "$url" ] || continue
-    if grep -qxF "$url" "${tmp}/old"; then
+    if grep -qxF "$url" "$tmp/old"; then
       nold=$((nold + 1))
     elif unresolved "$url" "$loc"; then
-      printf '%s\t%s\n' "$url" "$loc" >> "${tmp}/skip"
+      printf '%s\t%s\n' "$url" "$loc" >> "$tmp/skip"
     else
-      printf '%s\n' "$url" >> "${tmp}/check"
+      printf '%s\n' "$url" >> "$tmp/check"
     fi
   done <<<"$list"
-  n=$(grep -c . "${tmp}/check" || true)
+  n=$(grep -c . "$tmp/check" || true)
 
-  if [ -n "$since" ] && [ "$n" -eq 0 ]; then
+  if [ "$n" -gt 0 ]; then
+    local deadline
+    deadline=$(($(date +%s) + LINKS_BATCH_TIMEOUT))
+    if [ -z "${LINKS_BATCH_DEADLINE:-}" ] || [ "$LINKS_BATCH_DEADLINE" -gt "$deadline" ]; then
+      LINKS_BATCH_DEADLINE=$deadline
+    fi
+    export -f request probe_url probe_host
+    export LINKS_BATCH_DEADLINE LINKS_REQUEST_TIMEOUT LINKS_URL_TIMEOUT LINKS_5XX_TRIES LINKS_5XX_DELAY
+    # Keep each host serial. Pass only the file names through xargs.
+    awk -F/ -v dir="$tmp" '
+      { host = tolower($3); sub(/[?#].*$/, "", host); sub(/^.*@/, "", host); sub(/:[0-9]+$/, "", host)
+        if (!(host in slot)) slot[host] = ++n
+        file = dir "/host." slot[host]; print > file }
+    ' "$tmp/check"
+    # shellcheck disable=SC2016  # $1 expands in the child bash
+    if ! printf '%s\0' "$tmp"/host.* | xargs -0 -P "$JOBS" -n 1 bash -c 'probe_host "$1"' _ > "$tmp/codes"; then
+      printf 'URL probe workers failed\t%s\t-\n' "$root" >> "$tmp/failures"
+    fi
+
+    # A worker that did not produce a result cannot make a link pass.
+    awk -F '\t' 'FILENAME == ARGV[1] { seen[$2] = 1; next }
+      !($0 in seen) { print "not checked\t" $0 }' "$tmp/codes" "$tmp/check" > "$tmp/missing"
+    cat "$tmp/missing" >> "$tmp/codes"
+
+    if [ -n "$since" ]; then
+      echo "Checked ${n} download URLs that are new since ${since} (${nold} unchanged, not requested)."
+    else
+      echo "Checked ${n} download URLs from scripts/, docs/ code blocks and assets/data-sources.tsv."
+    fi
+  elif [ -z "$list" ]; then
+    printf 'no URL found\t%s\t-\n' "$root" >> "$tmp/failures"
+  elif [ -n "$since" ]; then
     echo "No new or changed download URL since ${since} (${nold} unchanged, not requested)."
-    report_skips "$tmp/skip"
-    rm -rf "$tmp"
-    return 0
-  fi
-  if [ "$n" -eq 0 ]; then
-    echo "ERROR: no URL to check under ${root}; the extraction is broken or the tree is wrong." >&2
-    report_skips "$tmp/skip"
-    rm -rf "$tmp"
-    return 1
-  fi
-
-  local deadline
-  deadline=$(($(date +%s) + LINKS_BATCH_TIMEOUT))
-  if [ -z "${LINKS_BATCH_DEADLINE:-}" ] || [ "$LINKS_BATCH_DEADLINE" -gt "$deadline" ]; then
-    LINKS_BATCH_DEADLINE=$deadline
-  fi
-  export -f request probe_url probe_host
-  export LINKS_BATCH_DEADLINE LINKS_REQUEST_TIMEOUT LINKS_URL_TIMEOUT LINKS_5XX_TRIES LINKS_5XX_DELAY
-  # Host files hold URLs verbatim. xargs receives only file names, via NUL.
-  awk -F/ -v dir="$tmp" '
-    { host = tolower($3); sub(/[?#].*$/, "", host); sub(/^.*@/, "", host); sub(/:[0-9]+$/, "", host)
-      if (!(host in slot)) slot[host] = ++n
-      file = dir "/host." slot[host]; print > file }
-  ' "$tmp/check"
-  # shellcheck disable=SC2016  # $1 expands in the child bash
-  printf '%s\0' "$tmp"/host.* | xargs -0 -P "$JOBS" -n 1 bash -c 'probe_host "$1"' _ > "$tmp/codes"
-
-  # A worker that did not produce a result cannot make a link pass.
-  awk -F '\t' 'FILENAME == ARGV[1] { seen[$2] = 1; next }
-    !($0 in seen) { print "not checked\t" $0 }' "$tmp/codes" "$tmp/check" > "$tmp/missing"
-  cat "$tmp/missing" >> "$tmp/codes"
-
-  if [ -n "$since" ]; then
-    echo "Checked ${n} download URLs that are new since ${since} (${nold} unchanged, not requested)."
   else
-    echo "Checked ${n} download URLs from scripts/, docs/ code blocks and assets/data-sources.tsv."
+    printf 'no URL to check\t%s\t-\n' "$root" >> "$tmp/failures"
   fi
-  echo ""
+
   while IFS=$'\t' read -r code url; do
     case "$code" in
       200|206) ;;
@@ -403,24 +388,29 @@ check_tree() {
         loc=$(CHECK_URL="$url" awk -F'\t' '$1 == ENVIRON["CHECK_URL"] { print $2; exit }' <<<"$list")
         expires=$(OUTAGE_URL="$url" awk -F '\t' -v code="$code" '
           $2 == code && $3 == ENVIRON["OUTAGE_URL"] { print $1; exit }
-        ' "$LINKS_OUTAGES_FILE")
+        ' "$tmp/active")
         if [ -n "$expires" ]; then
           noutages=$((noutages + 1))
           printf -- '- HTTP %s %s (%s), expires %s UTC\n' "$code" "$url" "$loc" "$expires" >> "$tmp/outages"
-          continue
+        else
+          nbad=$((nbad + 1))
+          if [ "$code" = 000 ]; then code="no answer"; fi
+          printf '%s\t%s\t%s\n' "$code" "$url" "$loc" >> "$tmp/failures"
         fi
-        nbad=$((nbad + 1))
-        [ "$nbad" -eq 1 ] && { echo "| HTTP | URL | Where |"; echo "|---|---|---|"; }
-        [ "$code" = 000 ] && code="no answer"
-        echo "| ${code} | ${url} | ${loc} |"
         ;;
     esac
-  done < <(sort -t$'\t' -k2 "${tmp}/codes")
-  if [ "$nbad" -eq 0 ]; then
-    echo "$((n - noutages)) of ${n} answered successfully."
-  else
-    echo ""
-    echo "${nbad} of ${n} failed."
+  done < <(sort -t$'\t' -k2 "$tmp/codes")
+  if [ -s "$tmp/failures" ]; then
+    printf '\n| HTTP or check failure | URL or input | Where |\n|---|---|---|\n'
+    while IFS=$'\t' read -r code url loc; do
+      printf '| %s | %s | %s |\n' "$code" "$url" "$loc"
+    done < "$tmp/failures"
+  fi
+  if [ "$nbad" -gt 0 ]; then
+    printf '\n%s of %s failed.\n' "$nbad" "$n"
+  fi
+  if [ "$n" -gt 0 ]; then
+    printf '\n%s of %s answered successfully.\n' "$((n - nbad - noutages))" "$n"
   fi
   if [ "$noutages" -gt 0 ]; then
     printf '\nTemporary upstream outages\n\n'
@@ -428,19 +418,18 @@ check_tree() {
   fi
   # Report successful probes that still have active outage entries.
   awk -F '\t' '
-    FILENAME == ARGV[1] { if ($0 !~ /^#/) active[$3] = 1; next }
+    FILENAME == ARGV[1] { active[$3] = 1; next }
     ($1 == 200 || $1 == 206) && ($2 in active) {
       printf "- HTTP %s %s. Exception no longer needed, remove it.\n", $1, $2
     }
-  ' "$LINKS_OUTAGES_FILE" "$tmp/codes" > "$tmp/recovered"
+  ' "$tmp/active" "$tmp/codes" > "$tmp/recovered"
   if [ -s "$tmp/recovered" ]; then
     printf '\nRecovered upstream URLs\n\n'
     cat "$tmp/recovered"
   fi
   report_skips "$tmp/skip"
-  rm -rf "$tmp"
-  [ "$nbad" -eq 0 ]
-}
+  [ ! -s "$tmp/failures" ]
+)
 
 # outage OUTPUT: print a SELF-TEST FAIL line for each URL that answered 5xx on
 # every try, naming its host, and return 1 when there is one. The controls ask

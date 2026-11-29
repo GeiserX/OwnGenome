@@ -66,6 +66,7 @@ case "$url" in
     printf 200
     if [[ "$*" == *'%{url_effective}'* ]]; then printf '\t%s' 'https://redirected.test/files/replacement'; fi
     exit 0 ;;
+  */persistent-503) printf 503; exit 0 ;;
   */outage) printf '%s' "${FAKE_OUTAGE_CODE:-502}"; exit 0 ;;
   */gone)
     if [[ " $* " == *' -I '* ]]; then printf 410; else printf 200; fi
@@ -350,15 +351,34 @@ printf '2000-01-01\t502\thttps://transport.test/outage\tfixture outage\n' > "$al
 rc=0
 out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=200 LINKS_OUTAGES_FILE="$allowlist" \
   bash "$checker" "$outage_tree" 2>&1) || rc=$?
-if [ "$rc" -eq 1 ] && grep -qF 'outage exception expired on 2000-01-01 UTC' <<<"$out"; then
+if [ "$rc" -eq 1 ] && grep -qF 'outage exception expired on 2000-01-01 UTC' <<<"$out" \
+  && grep -qFx '1 of 1 answered successfully.' <<<"$out" \
+  && ! grep -qF 'Exception no longer needed' <<<"$out"; then
   pass "an expired exception fails even after the URL recovers"
 else echo "$out"; fail "an expired exception passed"; fi
 
+
+rc=0
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=502 LINKS_OUTAGES_FILE="$allowlist" \
+  LINKS_5XX_DELAY=0 bash "$checker" "$outage_tree") || rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'outage exception expired on 2000-01-01 UTC' <<<"$out" \
+  && grep -qF '| 502 | https://transport.test/outage |' <<<"$out" \
+  && ! grep -qF 'Temporary upstream outages' <<<"$out"; then
+  pass "an expired exception cannot suppress its formerly allowed status"
+else echo "$out"; fail "an expired exception still matched a probe"; fi
 
 # Exercise the actual scheduled-report shell blocks with an expired entry.
 # The two unrelated checks and issue writer have local stand-ins.
 monthly="$WORK/monthly"
 mkdir -p "$monthly/rust/target/release" "$monthly/scripts/ci" "$monthly/out"
+cat > "$monthly/scripts/links.sh" <<'SOURCES'
+fetch https://transport.test/no-such-file
+fetch https://transport.test/gone
+fetch https://transport.test/persistent-503
+fetch https://transport.test/outage
+SOURCES
+monthly_state="$WORK/monthly-curl"
+mkdir "$monthly_state"
 ln -s "$checker" "$monthly/scripts/ci/check-links.sh"
 cat > "$monthly/rust/target/release/og" <<'MOCK'
 #!/usr/bin/env bash
@@ -394,10 +414,16 @@ if (
   cd "$monthly"
   export RUNNER_TEMP="$monthly/out" GITHUB_STEP_SUMMARY="$monthly/summary" GITHUB_OUTPUT="$monthly/status"
   export RUN_URL=https://fixture.test/scheduled-run LINKS_OUTAGES_FILE="$allowlist"
-  bash -euo pipefail -c "$reports" || exit 1
+  PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$monthly_state" FAKE_OUTAGE_CODE=200 LINKS_5XX_DELAY=0 \
+    bash -euo pipefail -c "$reports" || exit 1
   grep -qxF 'rc=1' "$GITHUB_OUTPUT" || exit 1
   grep -qF 'PIN REPORT' "$GITHUB_STEP_SUMMARY" || exit 1
   grep -qF 'outage exception expired on 2000-01-01 UTC' "$GITHUB_STEP_SUMMARY" || exit 1
+  grep -qF '| 404 | https://transport.test/no-such-file | scripts/links.sh:1 |' "$GITHUB_STEP_SUMMARY" || exit 1
+  grep -qF '| 410 | https://transport.test/gone | scripts/links.sh:2 |' "$GITHUB_STEP_SUMMARY" || exit 1
+  grep -qF '| 503 | https://transport.test/persistent-503 | scripts/links.sh:3 |' "$GITHUB_STEP_SUMMARY" || exit 1
+  grep -qxF '1 of 4 answered successfully.' "$GITHUB_STEP_SUMMARY" || exit 1
+  grep -qxF 'https://transport.test/outage' "$monthly_state/calls" || exit 1
   grep -qF 'PGS REPORT' "$GITHUB_STEP_SUMMARY" || exit 1
   bash -euo pipefail -c "$issue_write" || exit 1
   cmp -s "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/issue.md" || exit 1
@@ -410,7 +436,7 @@ if (
   in_report && /self-tests/ { bad=1 }
   END { exit (!in_report || bad) }
 ' "$workflow"; then
-  pass "the scheduled job publishes all sections and the expired URL before failing"
+  pass "the scheduled job publishes all link failures and the expired URL before failing"
 else fail "an expired exception blocked or disappeared from the scheduled report"; fi
 
 rc=0
