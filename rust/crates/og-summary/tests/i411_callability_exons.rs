@@ -582,56 +582,102 @@ fn consumers_do_not_compare_or_round_callable_shares() {
         ("live", include_str!("../../og-live/src/results/qc.rs")),
         ("export", include_str!("../../og-facts/src/build.rs")),
     ];
+    let offenders: Vec<_> = sources
+        .into_iter()
+        .flat_map(|(name, source)| callable_share_bypasses(name, source))
+        .collect();
+    assert!(offenders.is_empty(), "{}", offenders.join("\n"));
+}
+
+#[test]
+fn guard_rejects_direct_rust_percentage_formatting() {
+    let report = include_str!("../../og-render/src/sections/callability.rs");
+    for scaling in [
+        "100.0 * min",
+        "min * 100.",
+        "100_f64 * (min)",
+        "min * (1e2_f64)",
+    ] {
+        let mutated = report.replacen(
+            "format_cutoff(min)",
+            &format!(r#"format!("{{:.0}}", {scaling})"#),
+            1,
+        );
+        assert_ne!(
+            mutated, report,
+            "the cutoff formatting call must be mutated"
+        );
+        assert!(
+            !callable_share_bypasses("report", &mutated).is_empty(),
+            "{scaling}"
+        );
+    }
+}
+
+fn callable_share_bypasses(name: &str, source: &str) -> Vec<String> {
     let mut offenders = Vec::new();
-    for (name, source) in sources {
-        let compact: String = source
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .flat_map(str::chars)
-            .filter(|c| !c.is_whitespace())
-            .collect();
-        for word in [
-            "share",
-            "share()",
-            "exon_share",
-            "min_share",
-            "CALLABLE_SHARE",
-        ] {
-            for op in ["<", "<=", ">", ">=", "==", "!="] {
-                for bar in [
-                    "0",
-                    "0.9",
-                    "min",
-                    "min_share",
-                    "cutoff",
-                    "threshold",
-                    "CALLABLE_SHARE",
-                ] {
-                    if compact.contains(&format!("{word}{op}{bar}"))
-                        || compact.contains(&format!("{bar}{op}{word}"))
-                    {
-                        offenders.push(format!("{name}: {word} {op} {bar}"));
-                    }
-                }
-            }
-        }
-        for share in ["share", "exon_share", "min_share", "min", "CALLABLE_SHARE"] {
-            for value in [
-                share.to_owned(),
-                format!("100.0*{share}"),
-                format!("{share}*100.0"),
+    let compact: String = source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    for word in [
+        "share",
+        "share()",
+        "exon_share",
+        "min_share",
+        "CALLABLE_SHARE",
+    ] {
+        for op in ["<", "<=", ">", ">=", "==", "!="] {
+            for bar in [
+                "0",
+                "0.9",
+                "min",
+                "min_share",
+                "cutoff",
+                "threshold",
+                "CALLABLE_SHARE",
             ] {
-                for round in ["fixed", "round", "floor", "ceil", "trunc"] {
-                    if compact.contains(&format!("{round}({value},"))
-                        || compact.contains(&format!("{round}({value})"))
-                        || compact.contains(&format!("({value}).{round}()"))
-                        || compact.contains(&format!("{value}.{round}()"))
-                    {
-                        offenders.push(format!("{name}: {round}({value})"));
-                    }
+                if compact.contains(&format!("{word}{op}{bar}"))
+                    || compact.contains(&format!("{bar}{op}{word}"))
+                {
+                    offenders.push(format!("{name}: {word} {op} {bar}"));
                 }
             }
         }
     }
-    assert!(offenders.is_empty(), "{}", offenders.join("\n"));
+    for share in ["share", "exon_share", "min_share", "min", "CALLABLE_SHARE"] {
+        for round in ["fixed", "round", "floor", "ceil", "trunc"] {
+            if compact.contains(&format!("{round}({share},"))
+                || compact.contains(&format!("{round}({share})"))
+                || compact.contains(&format!("({share}).{round}()"))
+                || compact.contains(&format!("{share}.{round}()"))
+            {
+                offenders.push(format!("{name}: {round}({share})"));
+            }
+        }
+    }
+    // Catch direct percentage scaling regardless of the variable name or
+    // which formatting function receives the result.
+    let delimiter = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_'));
+    let hundred = |token: &str| {
+        let number = token
+            .strip_suffix("f64")
+            .or_else(|| token.strip_suffix("f32"))
+            .unwrap_or(token)
+            .replace('_', "");
+        number.parse::<f64>() == Ok(100.0)
+    };
+    for (at, _) in compact.match_indices('*') {
+        let left = compact[..at].trim_end_matches(')').rsplit(delimiter).next();
+        let right = compact[at + 1..]
+            .trim_start_matches('(')
+            .split(delimiter)
+            .next();
+        if left.is_some_and(hundred) || right.is_some_and(hundred) {
+            offenders.push(format!("{name}: multiplication by 100"));
+        }
+    }
+    offenders
 }

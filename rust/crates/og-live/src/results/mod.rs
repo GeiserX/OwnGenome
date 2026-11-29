@@ -147,17 +147,21 @@ fn strings(items: impl IntoIterator<Item = impl AsRef<str>>) -> Value {
     Value::Array(items.into_iter().map(|item| s(item.as_ref())).collect())
 }
 
-fn table(columns: &[&str], rows: Vec<Vec<String>>) -> Value {
+fn table<const N: usize>(columns: &[&str], groups: [Vec<Vec<String>>; N]) -> Value {
+    let more = groups
+        .iter()
+        .map(|rows| rows.len().saturating_sub(TABLE_LIMIT))
+        .sum::<usize>();
+    let rows: Vec<_> = groups
+        .into_iter()
+        .flat_map(|rows| rows.into_iter().take(TABLE_LIMIT).map(strings))
+        .collect();
     if rows.is_empty() {
         return Value::Null;
     }
-    let more = rows.len().saturating_sub(TABLE_LIMIT);
     let mut table = Obj::from([
         ("columns".into(), strings(columns)),
-        (
-            "rows".into(),
-            Value::Array(rows.into_iter().take(TABLE_LIMIT).map(strings).collect()),
-        ),
+        ("rows".into(), Value::Array(rows)),
     ]);
     if more > 0 {
         table.insert("more".into(), int(more));
@@ -188,7 +192,7 @@ impl Adapter {
     }
 
     fn table(&mut self, columns: &[&str], rows: Vec<Vec<String>>) {
-        self.table = Some(table(columns, rows));
+        self.table = Some(table(columns, [rows]));
     }
 
     fn fields_table(&mut self, columns: &[&str], items: &[Value], keys: &[&str]) {
@@ -1093,13 +1097,15 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             std::fs::read_to_string(&args.summary)
         }
         .map_err(|e| e.to_string())?;
-        let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
+
         let result = if args.tag_search {
+            let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
             let summary = parsed(val(&root, "summary"))?;
             let mut terms = val(&root, "terms").clone();
             veil::tag_search(&mut terms, &veil::spans(&finding_rows(&summary)))?;
             terms
         } else {
+            let root = og_summary::callability::load_summary(&text).map_err(|e| e.to_string())?;
             let summary = parsed(&root)?;
             if args.spans {
                 veil::spans_json(&finding_rows(&summary))

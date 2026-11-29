@@ -173,7 +173,8 @@ impl Summary {
     /// Reads summary.json's text. The top level must be an object holding
     /// `sections`; the frame's other keys are checked where they are read.
     pub fn parse(text: &str) -> Result<Summary, Malformed> {
-        let mut root = pycompat::json::loads(text).map_err(|e| Malformed(e.to_string()))?;
+        let mut root =
+            og_summary::callability::load_summary(text).map_err(|e| Malformed(e.to_string()))?;
         need(&root, "sections", "summary")?;
         normalize_mei_sites(&mut root);
         Ok(Summary {

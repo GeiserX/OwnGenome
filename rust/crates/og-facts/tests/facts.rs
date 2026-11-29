@@ -1081,7 +1081,7 @@ fn coverage_note_keeps_the_unread_exon_when_present() {
     let note = st(baseline, &["note"]);
     assert_eq!(
         note,
-        "81% of the gene had 10 or more reads of mapping quality 20 or more (segdup)"
+        "81.0% of the gene had 10 or more reads of mapping quality 20 or more (segdup)"
     );
 
     let sections = sections.replace(
@@ -1190,7 +1190,10 @@ fn a_carrier_or_unread_gene_with_a_pgx_call_is_partly_assessed() {
     );
     assert_eq!(get(row, &["fraction_callable"]), Some(&Value::Float(0.41)));
     let note = st(row, &["note"]);
-    assert!(note.contains("PGx call") && note.contains("41%"), "{note}");
+    assert!(
+        note.contains("PGx call") && note.contains("41.0%"),
+        "{note}"
+    );
     // Read at full depth, VKORC1 is assessed, and CFTR's row names only the
     // hit the file left out.
     let (b, _) = run(
@@ -1484,15 +1487,18 @@ fn a_wes_manifest_is_an_exome_without_coverage() {
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
 }
 
-const CALLABILITY_PERCENT_CASES: [(&str, f64, &str, &str); 8] = [
-    ("below", 0.8999, "89", "89.9"),
-    ("rounds-up", 0.89995, "89", "89.9"),
-    ("equal", 0.9, "90", "90.0"),
-    ("above", 0.90004, "90", "90.0"),
-    ("empty", 0.0, "0", "0.0"),
-    ("one-base", 1.0, "100", "100.0"),
-    ("ordinary", 0.4286, "43", "42.9"),
-    ("above-rounds", 0.9009, "90", "90.1"),
+const CALLABILITY_PERCENT_CASES: [(&str, f64, &str); 11] = [
+    ("below", 0.8999, "89.9"),
+    ("rounds-up", 0.89995, "89.9"),
+    ("equal", 0.9, "90.0"),
+    ("above", 0.90004, "90.0"),
+    ("empty", 0.0, "0.0"),
+    ("one-base", 1.0, "100.0"),
+    ("ordinary", 0.4286, "42.9"),
+    ("above-rounds", 0.9009, "90.1"),
+    ("tiny", 5e-20, "<0.1"),
+    ("under-precision", 0.0009, "<0.1"),
+    ("at-precision", 0.001, "0.1"),
 ];
 
 #[test]
@@ -1517,7 +1523,7 @@ fn coverage_keeps_unread_exons_for_each_hla_and_cpic_route() {
         if tag == "typed" {
             sections = sections.replacen(r#""state":"not_determined""#, r#""state":"absent""#, 1);
         }
-        for (edge, share, _, display) in CALLABILITY_PERCENT_CASES {
+        for (edge, share, display) in CALLABILITY_PERCENT_CASES {
             let rows = ["HLA-A", "CYP2B6", "VKORC1", "GJB2", "OR4F5"].map(|gene| {
                 format!(
                     r#"{{"gene":"{gene}","reasons":[],"share":0.95,"status":"exon not read","worst_exon":{{"exon":"{gene}:exon2","share":{share}}}}}"#
@@ -1571,7 +1577,7 @@ fn coverage_keeps_unread_exons_for_each_hla_and_cpic_route() {
 #[test]
 fn coverage_percentages_respect_the_cutoff_and_round_to_the_nearest_when_possible() {
     let mut failures = Vec::new();
-    for (tag, share, body, exon) in CALLABILITY_PERCENT_CASES {
+    for (tag, share, display) in CALLABILITY_PERCENT_CASES {
         let sections = full_sections().replace(
             r#""share":0.81,"status":"not read""#,
             &format!(
@@ -1580,11 +1586,11 @@ fn coverage_percentages_respect_the_cutoff_and_round_to_the_nearest_when_possibl
         );
         let (bundle, _) = run(&format!("coverage-percent-{tag}"), &sections);
         let note = st(coverage(&bundle, "PMS2")[0], &["note"]);
-        if !note.starts_with(&format!("{body}% of the gene"))
-            || !note.ends_with(&format!("PMS2:exon3 was not read ({exon}% callable)"))
+        if !note.starts_with(&format!("{display}% of the gene"))
+            || !note.ends_with(&format!("PMS2:exon3 was not read ({display}% callable)"))
         {
             failures.push(format!(
-                "{tag}: expected {body}% body and {exon}% exon, got {note}"
+                "{tag}: expected {display}% for the body and exon, got {note}"
             ));
         }
     }
@@ -1607,7 +1613,7 @@ fn ownhealth_keeps_the_unread_exon_at_the_note_limit() {
     assert_eq!(st(row, &["reason"]), "paralog");
     let note = st(row, &["note"]);
     assert!(note.chars().count() <= 2000);
-    assert!(note.starts_with("81% of the gene had"));
+    assert!(note.starts_with("81.0% of the gene had"));
     assert!(
         note.ends_with("Exon PMS2:exon3 was not read (89.9% callable)"),
         "the full exon must survive the note limit"
@@ -1650,4 +1656,56 @@ fn ownhealth_uses_nonzero_coverage_from_the_raw_body_counts() {
         observed.push(st(coverage(&bundle, "PMS2")[0], &["state"]).to_owned());
     }
     assert_eq!(observed, ["not_assessed", "partial"]);
+}
+
+#[test]
+fn ownhealth_distinguishes_dedicated_caller_run_states() {
+    let mut failures = Vec::new();
+    for (tag, status, expected_note) in [
+        (
+            "ran",
+            r#","owner_status":"ran""#,
+            "the dedicated caller (pypgx, step 32) ran",
+        ),
+        (
+            "absent",
+            r#","owner_status":"not run""#,
+            "the dedicated caller (pypgx, step 32) did not run",
+        ),
+        (
+            "stale",
+            r#","owner_status":"from an earlier run""#,
+            "the dedicated caller (pypgx, step 32) has a result from an earlier run",
+        ),
+        (
+            "legacy",
+            "",
+            "run status of the dedicated caller (pypgx, step 32) is unknown",
+        ),
+        (
+            "null",
+            r#","owner_status":null"#,
+            "run status of the dedicated caller (pypgx, step 32) is unknown",
+        ),
+    ] {
+        for (share, positive) in [(0.0, false), (0.4286, true)] {
+            let owned = format!(
+                r#""not_read_owned":[{{"gene":"TESTGENE","owner":"pypgx","owner_step":"32"{status},"share":{share},"status":"not read"}}]"#
+            );
+            let sections = full_sections().replacen(r#""not_read_owned":[]"#, &owned, 1);
+            let (bundle, _) = run(&format!("owner-{tag}-{positive}"), &sections);
+            let row = coverage(&bundle, "TESTGENE")[0];
+            let state = if positive || tag == "ran" {
+                "partial"
+            } else {
+                "not_assessed"
+            };
+            if st(row, &["state"]) != state || !st(row, &["note"]).contains(expected_note) {
+                failures.push(format!(
+                    "{tag}, {share}: expected {state} and {expected_note}, got {row:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

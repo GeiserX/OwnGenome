@@ -118,41 +118,41 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             }
             // The report's rule: one decimal, never at the bar when under it.
             let min = num(get(d, "min_share")).unwrap_or(CALLABLE_SHARE);
-            let pct = |v: Option<&Value>| num(v).map(|n| format!("{}%", format_percent(n, min, 1)));
-            // Keep owned measurements visible even when the table reaches its row limit.
-            let rows = owned
-                .iter()
-                .chain(genes)
-                .map(|g| {
-                    object_row(g)?;
-                    let share = pct(get(g, "share")).unwrap_or_else(|| ".".into());
-                    let w = val(g, "worst_exon");
-                    let status = match pct(get(w, "share")) {
-                        Some(p) if truthy(val(w, "exon")) => {
-                            format!("exon {} not read, {p}", text(val(w, "exon")))
-                        }
-                        _ => cell(val(g, "status")),
-                    };
-                    let owner = string(g, "owner");
-                    let why = if owner.is_empty() {
-                        let reasons = array(g, "reasons")?
-                            .iter()
-                            .map(text)
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        cell(&s(&reasons))
-                    } else {
-                        match (string(g, "owner_step"), string(g, "owner_status")) {
-                            ("", "") => owner.to_owned(),
-                            ("", status) => format!("{owner} ({status})"),
-                            (step, "") => format!("{owner} (step {step})"),
-                            (step, status) => format!("{owner} (step {step} {status})"),
-                        }
-                    };
-                    Ok(vec![cell(val(g, "gene")), status, share, why])
-                })
-                .collect::<Read<_>>()?;
-            out.table(&["Gene", "Status", "Bases read", "Why"], rows);
+            let pct = |v: Option<&Value>| num(v).map(|n| format!("{}%", format_percent(n, min)));
+            let render_row = |g: &Value| {
+                object_row(g)?;
+                let share = pct(get(g, "share")).unwrap_or_else(|| ".".into());
+                let w = val(g, "worst_exon");
+                let status = match pct(get(w, "share")) {
+                    Some(p) if truthy(val(w, "exon")) => {
+                        format!("exon {} not read, {p}", text(val(w, "exon")))
+                    }
+                    _ => cell(val(g, "status")),
+                };
+                let owner = string(g, "owner");
+                let why = if owner.is_empty() {
+                    let reasons = array(g, "reasons")?
+                        .iter()
+                        .map(text)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    cell(&s(&reasons))
+                } else {
+                    match (string(g, "owner_step"), string(g, "owner_status")) {
+                        ("", "") => owner.to_owned(),
+                        ("", status) => format!("{owner} ({status})"),
+                        (step, "") => format!("{owner} (step {step})"),
+                        (step, status) => format!("{owner} (step {step} {status})"),
+                    }
+                };
+                Ok(vec![cell(val(g, "gene")), status, share, why])
+            };
+            let owned_rows = owned.iter().map(render_row).collect::<Read<_>>()?;
+            let ordinary_rows = genes.iter().map(render_row).collect::<Read<_>>()?;
+            out.table = Some(table(
+                &["Gene", "Status", "Bases read", "Why"],
+                [owned_rows, ordinary_rows],
+            ));
         }
         "variants" => {
             out.facts(
@@ -390,6 +390,9 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             (0.9, "90.0%"),
             (0.90004, "90.0%"),
             (0.0, "0.0%"),
+            (5e-20, "<0.1%"),
+            (0.0009, "<0.1%"),
+            (0.001, "0.1%"),
             (1.0, "100.0%"),
             (0.4286, "42.9%"),
         ] {
@@ -414,10 +417,13 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
     #[test]
     fn live_callability_shows_owned_bodies_and_exons_before_the_table_limit() {
         let ordinary = r#"{"gene":"GENE","reasons":[],"share":0.3,"status":"not read"}"#;
-        let genes = vec![ordinary; 200].join(",");
+        let genes = (0..201)
+            .map(|i| ordinary.replace("GENE", &format!("GENE{i}")))
+            .collect::<Vec<_>>()
+            .join(",");
         let summary = Summary::parse(&format!(
             r#"{{"sections":{{"callability":{{"state":"ok","data":{{
-                "min_share":0.9,"catalog_genes":202,"read":0,"not_read":[{genes}],
+                "min_share":0.9,"catalog_genes":203,"read":0,"not_read":[{genes}],
                 "not_read_owned":[
                     {{"gene":"RAN","owner":"pypgx","owner_step":"32","owner_status":"ran",
                       "share":0.89995,"status":"not read",
@@ -430,6 +436,14 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         .unwrap();
         let shown = card("callability", &summary).unwrap();
         let table = shown.table.unwrap();
+        let displayed = rows(val(&table, "rows"));
+        assert_eq!(
+            displayed.len(),
+            202,
+            "both owned rows and the first 200 ordinary rows"
+        );
+        assert_eq!(rows(&displayed[201])[0], s("GENE199"));
+        assert_eq!(val(&table, "more"), &Value::Int(1));
         assert_eq!(
             &rows(val(&table, "rows"))[..2],
             &[

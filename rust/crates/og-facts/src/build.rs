@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
-use og_summary::callability::{CALLABLE_SHARE, format_percent, has_callable_bases};
+use og_summary::callability::{CALLABLE_SHARE, format_percent, has_callable_bases, load_summary};
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
@@ -1314,7 +1314,7 @@ fn cov(
 fn unread_exon_note(e: &Value, min_share: f64) -> Option<String> {
     let exon = text(e, &["worst_exon", "exon"])?;
     let share = number(get(e, &["worst_exon", "share"]))?;
-    let percent = format_percent(share, min_share, 1);
+    let percent = format_percent(share, min_share);
     let suffix = format!(" was not read ({percent}% callable)");
     let max_name = MAX_TEXT.saturating_sub("Exon ".len() + suffix.chars().count());
     let name: String = exon.chars().take(max_name).collect();
@@ -1331,16 +1331,33 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
             _ => None,
         })
         .collect();
-    let owner = text(e, &["owner"]);
+    let owner_status = text(e, &["owner_status"]);
+    let owner_note = text(e, &["owner"]).map(|owner| {
+        let caller = match text(e, &["owner_step"]) {
+            Some(step) => format!("{owner}, step {step}"),
+            None => owner.to_owned(),
+        };
+        match owner_status {
+            Some("ran") => format!("the dedicated caller ({caller}) ran"),
+            Some("not run") => format!("the dedicated caller ({caller}) did not run"),
+            Some("from an earlier run") => {
+                format!("the dedicated caller ({caller}) has a result from an earlier run")
+            }
+            _ => format!("run status of the dedicated caller ({caller}) is unknown"),
+        }
+    });
+    let current_owner_run = owner_note.is_some() && owner_status == Some("ran");
+    let state = if share.is_some_and(has_callable_bases) || current_owner_run {
+        "partial"
+    } else {
+        "not_assessed"
+    };
     let Some(share) = share else {
-        return cov(
-            id,
-            panel,
-            "not_assessed",
-            Some("other"),
-            None,
-            Some("not on the reference this run used".to_owned()),
-        );
+        let mut note = "not on the reference this run used".to_owned();
+        if let Some(owner_note) = owner_note {
+            note.push_str(&format!(". {owner_note}"));
+        }
+        return cov(id, panel, state, Some("other"), None, Some(note));
     };
     let reason = if reasons
         .iter()
@@ -1352,20 +1369,15 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
     } else {
         "low_depth"
     };
-    let percent = format_percent(share, min_share, 0);
+    let percent = format_percent(share, min_share);
     let mut note =
         format!("{percent}% of the gene had 10 or more reads of mapping quality 20 or more");
     if !reasons.is_empty() {
         note.push_str(&format!(" ({})", reasons.join(", ")));
     }
-    if let Some(o) = owner {
-        note.push_str(&format!("; called by its own method ({o})"));
+    if let Some(owner_note) = owner_note {
+        note.push_str(&format!(". {owner_note}"));
     }
-    let state = if has_callable_bases(share) || owner.is_some() {
-        "partial"
-    } else {
-        "not_assessed"
-    };
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
 
@@ -1786,7 +1798,7 @@ pub fn build(
     let path = dir.join("summary.json");
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e} (step 24 writes it)", path.display()))?;
-    let summary = json::loads(&raw).map_err(|e| format!("{}: not JSON ({e:?})", path.display()))?;
+    let summary = load_summary(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
     // The folder's own sample, or the file would carry one person's
     // findings under another's name.
     if let Some(named) = text(&summary, &["sample"]).filter(|n| *n != sample) {

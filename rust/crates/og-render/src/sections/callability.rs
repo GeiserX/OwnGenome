@@ -23,13 +23,13 @@ fn gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
     let mut out = format!(
         "{} ({}%",
         g.s("gene")?,
-        format_percent(g.at("share")?.num()?, min, 1)
+        format_percent(g.at("share")?.num()?, min)
     );
     if let Some(w) = g.opt("worst_exon")? {
         out += &format!(
             "; exon {} not read, {}%",
             w.s("exon")?,
-            format_percent(w.at("share")?.num()?, min, 1)
+            format_percent(w.at("share")?.num()?, min)
         );
     }
     out.push(')');

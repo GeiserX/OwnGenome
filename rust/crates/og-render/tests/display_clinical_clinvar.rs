@@ -195,18 +195,18 @@ fn a_share_under_any_bar_never_prints_the_bar() {
     use pycompat::fmt::fixed;
     // 100 * 0.55 is 55.00000000000001 in binary, so a check against the
     // unrounded bar let 0.5499999 print as 55.0.
-    assert_eq!(format_percent(0.5499999, 0.55, 1), "54.9");
+    assert_eq!(format_percent(0.5499999, 0.55), "54.9");
     for b in 50..100 {
         let min = f64::from(b) / 100.0;
         let bar = fixed(100.0 * min, 1);
         for share in [min - 1e-7, min - 1e-9, f64::from_bits(min.to_bits() - 1)] {
             assert_ne!(
-                format_percent(share, min, 1),
+                format_percent(share, min),
                 bar,
                 "share {share} under the bar {min}"
             );
         }
-        assert_eq!(format_percent(min, min, 1), bar);
+        assert_eq!(format_percent(min, min), bar);
     }
 }
 
@@ -239,6 +239,9 @@ fn text_and_html_show_callability_edges_for_bodies_and_exons() {
         (0.9, "90.0"),
         (0.90004, "90.0"),
         (0.0, "0.0"),
+        (5e-20, "<0.1"),
+        (0.0009, "<0.1"),
+        (0.001, "0.1"),
         (1.0, "100.0"),
         (0.4286, "42.9"),
     ];
@@ -248,9 +251,12 @@ fn text_and_html_show_callability_edges_for_bodies_and_exons() {
               "worst_exon":{{"exon":"GENE:exon1","share":{share}}}}}"#
         );
         let expected = format!("GENE ({display}%; exon GENE:exon1 not read, {display}%)");
-        for report in reports(&callability(&gene, "", "")) {
-            assert!(report.contains(&expected), "{share}: {report}");
-        }
+        let [text, html] = reports(&callability(&gene, "", ""));
+        assert!(text.contains(&expected), "{share}: {text}");
+        assert!(
+            html.contains(&expected.replace('<', "&lt;")),
+            "{share}: {html}"
+        );
     }
 }
 
@@ -278,4 +284,39 @@ fn reports_show_the_saved_fractional_callability_cutoff() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits() {
+    let gene = r#"{"gene":"GENE","reasons":[],"share":0.9,"status":"not read"}"#;
+    let with_cutoff = |cutoff: &str| {
+        callability(gene, "", "")
+            .replace(r#""min_share": 0.9"#, &format!(r#""min_share": {cutoff}"#))
+    };
+    for cutoff in [
+        "0.904123456000001",
+        "904123456000001e-15",
+        "0.9041234560000010",
+    ] {
+        for report in reports(&with_cutoff(cutoff)) {
+            assert!(report.contains("90.4123456000001% or more"));
+        }
+    }
+    for cutoff in ["1e-15", "10.0e-16", "0.0000000000000010"] {
+        for report in reports(&with_cutoff(cutoff)) {
+            assert!(report.contains("0.0000000000001% or more"));
+        }
+    }
+    for cutoff in [
+        "0.90000000000000001",
+        "0.9041234560000011",
+        "90000000000000001e-17",
+    ] {
+        let raw = format!(r#"{{"sections":{{{}}}}}"#, with_cutoff(cutoff));
+        let error = Summary::parse(&raw).unwrap_err().to_string();
+        assert!(
+            error.contains("callability.min_share") && error.contains("15 decimal places"),
+            "{error}"
+        );
+    }
 }

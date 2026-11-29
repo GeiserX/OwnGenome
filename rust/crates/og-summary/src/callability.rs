@@ -1,13 +1,55 @@
 //! The step 16b cutoff and the percentage shown for its measurements.
 
 use pycompat::fmt::{fixed, round};
+use pycompat::json::{self, JsonError, Value};
 use std::cmp::Ordering;
 
 const MIN_NUMERATOR: u128 = 9;
 const MIN_DENOMINATOR: u128 = 10;
+const CUTOFF_DECIMAL_PLACES: i64 = 15;
+const CUTOFF_ERROR: &str =
+    "callability.min_share must be between 0 and 1 with at most 15 decimal places";
+const DISPLAY_DECIMALS: usize = 1;
+const DISPLAY_STEP: f64 = 0.1;
+const DISPLAY_STEP_SHARE: f64 = DISPLAY_STEP / 100.0;
 
 /// The cutoff carried in summary.json.
 pub const CALLABLE_SHARE: f64 = MIN_NUMERATOR as f64 / MIN_DENOMINATOR as f64;
+
+/// Read a saved summary. Check the original cutoff token before converting
+/// it to a float can conceal unsupported precision.
+pub fn load_summary(text: &str) -> Result<Value, JsonError> {
+    json::loads_with_field_check(
+        text,
+        &["sections", "callability", "data", "min_share"],
+        check_cutoff,
+    )
+}
+
+fn check_cutoff(token: &str, value: &Value) -> Result<(), &'static str> {
+    match value {
+        Value::Float(n) if (0.0..=1.0).contains(n) => {}
+        Value::Int(0 | 1) => return Ok(()),
+        _ => return Err(CUTOFF_ERROR),
+    }
+    let (mantissa, exponent) = token.split_once(['e', 'E']).unwrap_or((token, "0"));
+    if mantissa.bytes().all(|b| !matches!(b, b'1'..=b'9')) {
+        return Ok(());
+    }
+    let exponent = exponent.parse::<i64>().map_err(|_| CUTOFF_ERROR)?;
+    let (integer, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let fraction = fraction.trim_end_matches('0');
+    // An exponent moves the point, so zeros in the integer can matter too.
+    let decimal_places = if fraction.is_empty() {
+        integer.trim_end_matches('0').len() as i64 - integer.len() as i64
+    } else {
+        fraction.len() as i64
+    };
+    if decimal_places > exponent.saturating_add(CUTOFF_DECIMAL_PLACES) {
+        return Err(CUTOFF_ERROR);
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct CallableBases {
@@ -57,10 +99,22 @@ pub fn has_callable_bases(share: f64) -> bool {
     share > 0.0
 }
 
-/// Format a saved share as a percentage without changing which side of the
-/// cutoff it shows. Use ordinary rounding unless it would cross the cutoff.
-pub fn format_percent(share: f64, min_share: f64, decimals: usize) -> String {
-    let rounded = fixed(share * 100.0, decimals);
+/// Format a measured share at one decimal place. Preserve its side of the
+/// cutoff and show positive shares under one display step as a bound.
+pub fn format_percent(share: f64, min_share: f64) -> String {
+    if has_callable_bases(share) && share < DISPLAY_STEP_SHARE {
+        // If the cutoff is itself below one display step, include it so
+        // the bound still tells the reader which side the measurement is on.
+        if min_share > 0.0 && min_share < DISPLAY_STEP_SHARE {
+            let cutoff = format_cutoff(min_share);
+            if share < min_share {
+                return format!("<{cutoff}");
+            }
+            return format!("≥{cutoff}% and <{DISPLAY_STEP}");
+        }
+        return format!("<{DISPLAY_STEP}");
+    }
+    let rounded = fixed(share * 100.0, DISPLAY_DECIMALS);
     // Convert the displayed decimal to a share in one parse. Dividing a
     // parsed float by 100 would make 87.6% compare below the saved 0.876.
     let Ok(shown_share) = format!("{rounded}e-2").parse::<f64>() else {
@@ -74,17 +128,14 @@ pub fn format_percent(share: f64, min_share: f64, decimals: usize) -> String {
     let Ok(shown) = rounded.parse::<f64>() else {
         return rounded;
     };
-    fixed(
-        shown + adjustment * 10.0_f64.powi(-(decimals as i32)),
-        decimals,
-    )
+    fixed(shown + adjustment * DISPLAY_STEP, DISPLAY_DECIMALS)
 }
 
 /// State the saved cutoff as a percent with all its decimal digits.
 pub fn format_cutoff(min_share: f64) -> String {
     let saved = min_share.to_string();
     let Some(fraction) = saved.strip_prefix("0.") else {
-        return format_percent(min_share, min_share, 0);
+        return fixed(min_share * 100.0, 0);
     };
     let digits = format!("{fraction:0<2}");
     let (whole, rest) = digits.split_at(2);

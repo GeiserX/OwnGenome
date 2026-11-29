@@ -552,7 +552,8 @@ pub fn summary_file(d: &Path, st: &Value) -> Option<Value> {
             return None;
         }
     }
-    let v = json::loads(&String::from_utf8_lossy(&fs::read(&p).ok()?)).ok()?;
+    let raw = fs::read(&p).ok()?;
+    let v = og_summary::callability::load_summary(&String::from_utf8_lossy(&raw)).ok()?;
     matches!(get(&v, "sections"), Some(Value::Object(_))).then_some(v)
 }
 
