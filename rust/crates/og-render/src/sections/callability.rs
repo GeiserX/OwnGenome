@@ -5,7 +5,7 @@
 //! body passed names the coding exon that did not; an owned gene says when
 //! its own step did not run.
 
-use og_summary::callability::{format_cutoff, format_percent};
+use og_summary::callability::{OwnerCounts, OwnerStatus, format_cutoff, format_percent};
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, State, Summary};
 use crate::notes::CALLABILITY_NOTE;
@@ -36,21 +36,18 @@ fn gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
     Ok(out)
 }
 
-/// An owned gene and its owner, with the owner's step when it did not run
-/// (`owner_status`, from the summaries that carry it).
-fn owned_gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
+/// An owned gene and its owner, with the run status if a current result is unconfirmed.
+fn owned_gene(g: &D<'_>, min: f64, status: OwnerStatus) -> Result<String, Malformed> {
     let mut out = format!("{} by {}", gene(g, min)?, g.s("owner")?);
-    if let (Some(step), Some(status)) = (g.opt("owner_step")?, g.opt("owner_status")?)
-        && !status.is("ran")
-    {
-        out += &format!(", owner step {} {}", step.text()?, status.text()?);
+    if status != OwnerStatus::Ran {
+        let status = status.word();
+        if let Some(step) = g.opt("owner_step")? {
+            out += &format!(", owner step {} {status}", step.text()?);
+        } else {
+            out += &format!(", owner status {status}");
+        }
     }
     Ok(out)
-}
-
-/// Whether an owned gene's step ran: true when the summary does not say.
-fn owner_ran(g: &D<'_>) -> Result<bool, Malformed> {
-    Ok(g.opt("owner_status")?.is_none_or(|s| s.is("ran")))
 }
 
 /// The share's caveat: it counts introns, so the exon check says what it
@@ -100,20 +97,28 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         "Not read, and no other step calls them ({}): {listed}",
         nr.len()
     ));
-    let (mut ran, mut not_ran) = (Vec::new(), Vec::new());
+    let (mut ran, mut not_ran, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for g in d.at("not_read_owned")?.items()? {
-        let line = owned_gene(&g, min)?;
-        if owner_ran(&g)? {
-            ran.push(line);
-        } else {
-            not_ran.push(line);
-        }
+        let status = OwnerStatus::from_row(g.v);
+        let group = match status {
+            OwnerStatus::Ran => &mut ran,
+            OwnerStatus::NotRun | OwnerStatus::Earlier => &mut not_ran,
+            OwnerStatus::Unknown => &mut unknown,
+        };
+        group.push(owned_gene(&g, min, status)?);
     }
     if !not_ran.is_empty() {
         out.push(format!(
             "Not read here, and the step that calls them gave no result in this run ({}): {}",
             not_ran.len(),
             not_ran.join(", ")
+        ));
+    }
+    if !unknown.is_empty() {
+        out.push(format!(
+            "Not read here, dedicated caller status unknown ({}): {}",
+            unknown.len(),
+            unknown.join(", ")
         ));
     }
     if !ran.is_empty() {
@@ -124,22 +129,6 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         ));
     }
     Ok(out)
-}
-
-/// The owned genes whose step gave no result in this run, when the summary
-/// says which ran.
-fn owner_not_run(d: &D<'_>) -> Result<Option<usize>, Malformed> {
-    let owned = d.at("not_read_owned")?.items()?;
-    if !owned.iter().any(|g| g.has("owner_status")) {
-        return Ok(None);
-    }
-    let mut n = 0;
-    for g in &owned {
-        if !owner_ran(g)? {
-            n += 1;
-        }
-    }
-    Ok(Some(n))
 }
 
 /// The text report's block.
@@ -182,10 +171,18 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             "Not read, no other caller".to_owned(),
             count_badge(not_read),
         ));
-        if let Some(n) = owner_not_run(&d)? {
+        let owned = d.at("not_read_owned")?.items()?;
+        let counts = OwnerCounts::from_rows(owned.iter().map(|g| g.v));
+        if counts.ran + counts.no_result > 0 {
             body.push(Line::Stat(
                 "Not read, their own step gave no result".to_owned(),
-                count_badge(n),
+                count_badge(counts.no_result),
+            ));
+        }
+        if counts.unknown > 0 {
+            body.push(Line::Stat(
+                "Not read here, dedicated caller status unknown".to_owned(),
+                Inline::Badge(counts.unknown.to_string(), Colour::Gray),
             ));
         }
         body.extend(lines(&d)?.into_iter().map(Line::Note));

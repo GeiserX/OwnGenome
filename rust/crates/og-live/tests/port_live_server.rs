@@ -859,3 +859,72 @@ fn cli_configuration_serves_the_journal_and_finding_pages() {
         1
     );
 }
+
+#[test]
+fn live_results_explain_an_invalid_current_cutoff_and_recollect_only_when_stale_or_absent() {
+    let w = Work::new("saved-callability-cutoff");
+    let root = make_root(&w);
+    store(&w, RUN, &[CLINVAR_DONE, STEP06_OK]);
+    let path = root.join(RUN).join("summary.json");
+    let save = |cutoff: &str, stamp| {
+        write(
+            &path,
+            &format!(
+                r#"{{"sample":"{RUN}","sections":{{"callability":{{"state":"ok","data":{{
+                "min_share":{cutoff},"catalog_genes":1,"read":0,
+                "not_read":[{{"gene":"SAVEDGENE","share":0.9,"status":"not read"}}],
+                "not_read_owned":[]}}}}}}}}"#
+            ),
+        );
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    };
+    let mut c = config(&w);
+    c.results = Some(og_live::plugins::ResultsFns {
+        build: og_live::results::build,
+        overview: og_live::results::overview,
+    });
+    let srv = start(c);
+    let results = || {
+        let response = get(srv.port(), &format!("/runs/{RUN}/results.json"));
+        assert_eq!(response.status, 200);
+        response.json()
+    };
+    let has_cards =
+        |result: &Value| matches!(get_key(result, "chapters"), Value::Array(c) if !c.is_empty());
+    let fresh = std::time::SystemTime::now() + Duration::from_secs(3600);
+    save("0.904123456000001", fresh);
+    assert!(format!("{:?}", results()).contains("SAVEDGENE"));
+
+    let invalid = "0.9041234560000011";
+    save(invalid, fresh + Duration::from_secs(1));
+    let error = results();
+    let note = s(get_key(&error, "note"));
+    assert!(
+        note.contains("callability.min_share") && note.contains("15 decimal places"),
+        "{note:?}"
+    );
+    assert!(
+        !has_cards(&error),
+        "an invalid current summary must not be recollected"
+    );
+    assert_eq!(
+        results(),
+        error,
+        "the cached read must keep the validation error"
+    );
+
+    save(
+        invalid,
+        std::time::UNIX_EPOCH + Duration::from_secs(946_684_800),
+    );
+    assert!(has_cards(&results()), "a stale summary must recollect");
+    fs::remove_file(path).unwrap();
+    let absent = results();
+    assert!(has_cards(&absent), "an absent summary must recollect");
+    assert!(!format!("{absent:?}").contains("SAVEDGENE"));
+}

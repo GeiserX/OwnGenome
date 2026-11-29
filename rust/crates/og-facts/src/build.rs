@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
-use og_summary::callability::{CALLABLE_SHARE, format_percent, has_callable_bases, load_summary};
+use og_summary::callability::{
+    CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases, load_summary,
+};
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
@@ -1331,22 +1333,24 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
             _ => None,
         })
         .collect();
-    let owner_status = text(e, &["owner_status"]);
+    let owner_status = OwnerStatus::from_row(e);
     let owner_note = text(e, &["owner"]).map(|owner| {
         let caller = match text(e, &["owner_step"]) {
             Some(step) => format!("{owner}, step {step}"),
             None => owner.to_owned(),
         };
         match owner_status {
-            Some("ran") => format!("the dedicated caller ({caller}) ran"),
-            Some("not run") => format!("the dedicated caller ({caller}) did not run"),
-            Some("from an earlier run") => {
+            OwnerStatus::Ran => format!("the dedicated caller ({caller}) ran"),
+            OwnerStatus::NotRun => format!("the dedicated caller ({caller}) did not run"),
+            OwnerStatus::Earlier => {
                 format!("the dedicated caller ({caller}) has a result from an earlier run")
             }
-            _ => format!("run status of the dedicated caller ({caller}) is unknown"),
+            OwnerStatus::Unknown => {
+                format!("run status of the dedicated caller ({caller}) is unknown")
+            }
         }
     });
-    let current_owner_run = owner_note.is_some() && owner_status == Some("ran");
+    let current_owner_run = owner_note.is_some() && owner_status == OwnerStatus::Ran;
     let state = if share.is_some_and(has_callable_bases) || current_owner_run {
         "partial"
     } else {

@@ -1,6 +1,6 @@
 use super::*;
 use og_render::sections::qc;
-use og_summary::callability::{CALLABLE_SHARE, format_percent};
+use og_summary::callability::{CALLABLE_SHARE, OwnerCounts, OwnerStatus, format_percent};
 use pycompat::fmt::fixed;
 
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
@@ -99,21 +99,22 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 "Not read, no other step calls them",
                 genes.len().to_string(),
             );
-            // As the report: when the summary says which owner steps ran, an
-            // owned gene whose step gave no result is not counted as handled.
             let owned = array(d, "not_read_owned")?;
-            let ran = owned
-                .iter()
-                .filter(|g| !truthy(val(g, "owner_status")) || string(g, "owner_status") == "ran")
-                .count();
+            let counts = OwnerCounts::from_rows(owned);
             out.fact(
                 "Not read here, called by a step of their own",
-                ran.to_string(),
+                counts.ran.to_string(),
             );
-            if owned.iter().any(|g| get(g, "owner_status").is_some()) {
+            if counts.ran + counts.no_result > 0 {
                 out.fact(
                     "Not read here, their own step gave no result",
-                    (owned.len() - ran).to_string(),
+                    counts.no_result.to_string(),
+                );
+            }
+            if counts.unknown > 0 {
+                out.fact(
+                    "Not read here, dedicated caller status unknown",
+                    counts.unknown.to_string(),
                 );
             }
             // The report's rule: one decimal, never at the bar when under it.
@@ -138,11 +139,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                         .join(", ");
                     cell(&s(&reasons))
                 } else {
-                    match (string(g, "owner_step"), string(g, "owner_status")) {
-                        ("", "") => owner.to_owned(),
-                        ("", status) => format!("{owner} ({status})"),
-                        (step, "") => format!("{owner} (step {step})"),
-                        (step, status) => format!("{owner} (step {step} {status})"),
+                    let status = OwnerStatus::from_row(g).word();
+                    match string(g, "owner_step") {
+                        "" => format!("{owner} ({status})"),
+                        step => format!("{owner} (step {step} {status})"),
                     }
                 };
                 Ok(vec![cell(val(g, "gene")), status, share, why])
@@ -365,7 +365,7 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
             ])
         );
 
-        // A summary from before owner_status keeps the single owned fact.
+        // A summary from before owner_status has no confirmed result.
         let summary = Summary::parse(
             r#"{"sections":{"callability":{"state":"ok","data":{
                 "min_share":0.9,"catalog_genes":120,"read":119,"not_read":[],
@@ -375,10 +375,10 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         .unwrap();
         assert_eq!(
             card("callability", &summary).unwrap().facts[2..],
-            [strings([
-                "Not read here, called by a step of their own",
-                "1"
-            ])]
+            [
+                strings(["Not read here, called by a step of their own", "0"]),
+                strings(["Not read here, dedicated caller status unknown", "1"]),
+            ]
         );
     }
 

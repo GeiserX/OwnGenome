@@ -7,7 +7,8 @@ use std::cmp::Ordering;
 const MIN_NUMERATOR: u128 = 9;
 const MIN_DENOMINATOR: u128 = 10;
 const CUTOFF_DECIMAL_PLACES: i64 = 15;
-const CUTOFF_ERROR: &str =
+/// The validation message for a saved cutoff outside the supported range or precision.
+pub const CUTOFF_ERROR: &str =
     "callability.min_share must be between 0 and 1 with at most 15 decimal places";
 const DISPLAY_DECIMALS: usize = 1;
 const DISPLAY_STEP: f64 = 0.1;
@@ -49,6 +50,67 @@ fn check_cutoff(token: &str, value: &Value) -> Result<(), &'static str> {
         return Err(CUTOFF_ERROR);
     }
     Ok(())
+}
+
+/// The saved run status for a gene with a dedicated caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerStatus {
+    /// The caller left a result for this run.
+    Ran,
+    /// The caller left no result.
+    NotRun,
+    /// The saved result predates this run.
+    Earlier,
+    /// An older summary or an unrecognized status gives no run evidence.
+    Unknown,
+}
+
+impl OwnerStatus {
+    /// Read a saved gene row. Only an explicit `ran` is a current result.
+    pub fn from_row(row: &Value) -> Self {
+        let Value::Object(fields) = row else {
+            return Self::Unknown;
+        };
+        match fields.get("owner_status") {
+            Some(Value::Str(status)) => match status.as_str() {
+                "ran" => Self::Ran,
+                "not run" => Self::NotRun,
+                "from an earlier run" => Self::Earlier,
+                _ => Self::Unknown,
+            },
+            _ => Self::Unknown,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Ran => "ran",
+            Self::NotRun => "not run",
+            Self::Earlier => "from an earlier run",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct OwnerCounts {
+    pub ran: usize,
+    pub no_result: usize,
+    pub unknown: usize,
+}
+
+impl OwnerCounts {
+    pub fn from_rows<'a>(rows: impl IntoIterator<Item = &'a Value>) -> Self {
+        let mut counts = Self::default();
+        for row in rows {
+            match OwnerStatus::from_row(row) {
+                OwnerStatus::Ran => counts.ran += 1,
+                OwnerStatus::NotRun | OwnerStatus::Earlier => counts.no_result += 1,
+                OwnerStatus::Unknown => counts.unknown += 1,
+            }
+        }
+        counts
+    }
 }
 
 #[derive(Clone, Copy)]

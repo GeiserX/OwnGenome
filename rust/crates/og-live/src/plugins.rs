@@ -512,13 +512,13 @@ fn metrics(req: &mut Req<'_>) -> io::Result<()> {
 // --- results ------------------------------------------------------------------------------
 
 /// What `GET /runs/<run>/results.json` sends, built the same way for the
-/// map: the results of the run's summary, or a note while no step is done.
+/// map: the run summary results, a saved cutoff error, or a note while no step is done.
 pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<Value, String> {
     let d = run.folder(&live.root);
     let (st, events) = live.base_state(run);
     let v = live.base_json(&st, events.len());
-    match live.summary(&run.name, &d, &v) {
-        Some(sm) => {
+    match live.summary_with_error(&run.name, &d, &v) {
+        Ok(Some(sm)) => {
             let files = if run.dir.is_some() {
                 runs::run_files(&run.name, run.dir.as_deref())
             } else {
@@ -526,7 +526,11 @@ pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<Value, S
             };
             (fns.build)(&run.name, &sm, Some(&files))
         }
-        None => Ok(note(&run.name, NO_STEP_NOTE)),
+        Ok(None) => Ok(note(&run.name, NO_STEP_NOTE)),
+        Err(why) => Ok(note(
+            &run.name,
+            &format!("The saved summary could not be read. {why}."),
+        )),
     }
 }
 

@@ -25,6 +25,7 @@ use og_runlog::files;
 use og_runlog::state::{Inputs, RunState, State, trace_files};
 use og_runlog::steps::Step;
 use og_runlog::tasks;
+use og_summary::callability::{CUTOFF_ERROR, load_summary};
 use pycompat::json::{self, Dump, Value};
 use pycompat::value::{py_str, truthy};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -538,23 +539,31 @@ fn done_steps(st: &Value) -> Vec<&Value> {
     }
 }
 
-/// `<run>/summary.json` when it is newer than every done step's end, else
-/// `None`. A summary.json that links out of the run folder is never read.
-pub fn summary_file(d: &Path, st: &Value) -> Option<Value> {
+/// Read a current summary.json without following links outside the run.
+/// A rejected callability cutoff is retained for the results notice.
+fn summary_file(d: &Path, st: &Value) -> Result<Option<Value>, &'static str> {
     let p = d.join("summary.json");
     if !inside(&p, &realpath(d)) {
-        return None;
+        return Ok(None);
     }
-    let mtime = pycompat::mtime::mtime(&p).ok()?;
-    for s in done_steps(st) {
-        let e = get_str(s, "ended_utc").filter(|e| !e.is_empty())?;
-        if utc_seconds(e)? > mtime {
-            return None;
-        }
+    let Ok(mtime) = pycompat::mtime::mtime(&p) else {
+        return Ok(None);
+    };
+    if done_steps(st).into_iter().any(|s| {
+        get_str(s, "ended_utc")
+            .and_then(utc_seconds)
+            .is_none_or(|end| end > mtime)
+    }) {
+        return Ok(None);
     }
-    let raw = fs::read(&p).ok()?;
-    let v = og_summary::callability::load_summary(&String::from_utf8_lossy(&raw)).ok()?;
-    matches!(get(&v, "sections"), Some(Value::Object(_))).then_some(v)
+    let Ok(raw) = fs::read(&p) else {
+        return Ok(None);
+    };
+    match load_summary(&String::from_utf8_lossy(&raw)) {
+        Ok(v) => Ok(matches!(get(&v, "sections"), Some(Value::Object(_))).then_some(v)),
+        Err(json::JsonError::Decode(CUTOFF_ERROR, _)) => Err(CUTOFF_ERROR),
+        Err(_) => Ok(None),
+    }
 }
 
 /// The cache key of a run's summary: the done steps, the message count and
@@ -566,10 +575,12 @@ pub struct SummaryKey {
     pub stamp: Option<(i128, u64)>,
 }
 
+type SummaryRead = Result<Option<Arc<Value>>, &'static str>;
+
 struct SummaryEntry {
     key: SummaryKey,
     headlines: Option<Value>,
-    summary: Option<Arc<Value>>,
+    summary: SummaryRead,
 }
 
 /// A summary.json's stamp and the overview read from it.
@@ -800,6 +811,10 @@ impl Live {
     /// Read again only when the done steps, the message count or
     /// summary.json change; `None` while nothing is done.
     pub fn summary(&self, sample: &str, d: &Path, st: &Value) -> Option<Arc<Value>> {
+        self.summary_with_error(sample, d, st).ok().flatten()
+    }
+
+    pub(crate) fn summary_with_error(&self, sample: &str, d: &Path, st: &Value) -> SummaryRead {
         let key = self.summary_key(Some(d), st);
         if let Some(e) = lock(&self.summaries).get(sample)
             && e.key == key
@@ -807,11 +822,9 @@ impl Live {
             return e.summary.clone();
         }
         let summary = if !key.done.is_empty() && d.is_dir() {
-            summary_file(d, st)
-                .or_else(|| self.collect(sample, d))
-                .map(Arc::new)
+            summary_file(d, st).map(|saved| saved.or_else(|| self.collect(sample, d)).map(Arc::new))
         } else {
-            None
+            Ok(None)
         };
         lock(&self.summaries).insert(
             sample.to_owned(),
@@ -887,7 +900,12 @@ impl Live {
         let out = Value::Object(out);
         if let Some(e) = lock(&self.summaries).get_mut(sample)
             && e.key == key
-            && e.summary.as_ref().map(Arc::as_ptr) == summary.as_ref().map(Arc::as_ptr)
+            && e.summary
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map(Arc::as_ptr)
+                == summary.as_ref().map(Arc::as_ptr)
         {
             e.headlines = Some(out.clone());
         }
@@ -917,7 +935,7 @@ impl Live {
         }
         let n = fs::read(&p)
             .ok()
-            .and_then(|b| json::loads(&String::from_utf8_lossy(&b)).ok())
+            .and_then(|b| load_summary(&String::from_utf8_lossy(&b)).ok())
             .ok_or_else(|| "not JSON".to_owned())
             .and_then(|v| (fns.overview)(&v));
         match n {
@@ -1055,7 +1073,7 @@ impl Live {
                     .get(name)
                     .filter(|e| e.key.done == key.done && e.key.stamp == key.stamp)
                     .map(|e| (e.key.clone(), e.summary.clone()));
-                if let Some((hk, Some(sm))) = hit {
+                if let Some((hk, Ok(Some(sm)))) = hit {
                     let cached = lock(&self.live_overview)
                         .get(name)
                         .filter(|(k, _)| *k == hk)

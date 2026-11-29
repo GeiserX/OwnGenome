@@ -4,6 +4,7 @@
 //! the step wrote nothing, or the note of an unreadable section.
 
 use super::model::{Manifest, RUN_ALL_STEPS, RunStatus, Section, State, is_stale, opt_str};
+pub use crate::callability::OwnerStatus;
 use crate::callability::{CALLABLE_SHARE, CallableBases};
 use crate::{basename, float, int, text_lines};
 use indexmap::IndexMap;
@@ -329,28 +330,6 @@ pub struct Gene {
 pub struct OwnerRun {
     pub step: &'static str,
     pub status: OwnerStatus,
-}
-
-/// What the owner's step left in the sample folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwnerStatus {
-    /// Its file is there, from this run.
-    Ran,
-    /// Its file is not there.
-    NotRun,
-    /// Its file is older than the last run and the step was not ok in that
-    /// run: the rule that makes a section stale.
-    Earlier,
-}
-
-impl OwnerStatus {
-    fn word(self) -> &'static str {
-        match self {
-            OwnerStatus::Ran => "ran",
-            OwnerStatus::NotRun => "not run",
-            OwnerStatus::Earlier => "from an earlier run",
-        }
-    }
 }
 
 /// The step behind an owner of `assets/callability_genes.tsv` and the file

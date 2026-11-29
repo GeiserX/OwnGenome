@@ -93,10 +93,15 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
     }
     assert!(html.contains("Not read, their own step gave no result"));
     assert!(html.contains(r#"class="badge badge-red">2<"#));
-    // A summary from before owner_status lists every owned gene as called.
+    // A summary from before owner_status leaves the run status unknown.
     let old = r#"{"gene": "SMN1", "owner": "parascopy", "share": 0.3712, "status": "not read"}"#;
     let [text, html] = reports(&callability(NEAR, old, ""));
-    assert!(text.contains("called by a step of their own (1): SMN1 (37.1%) by parascopy"));
+    for report in [&text, &html] {
+        assert!(report.contains(
+            "dedicated caller status unknown (1): SMN1 (37.1%) by parascopy, owner status unknown"
+        ));
+        assert!(!report.contains("called by a step of their own"));
+    }
     assert!(!text.contains("gave no result"));
     assert!(!html.contains("their own step gave no result"));
 }
