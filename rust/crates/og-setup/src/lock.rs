@@ -311,8 +311,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    /// A folder this user may not write into is no contention: acquire
-    /// says so at once instead of trying again (it spun with no message).
     /// A buffer two threads can write and read.
     #[derive(Clone, Default)]
     struct Shared(std::sync::Arc<Mutex<Vec<u8>>>);
@@ -402,6 +400,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// A folder this user may not write into is no contention: acquire
+    /// says so at once instead of trying again (it spun with no message).
     #[test]
     fn a_lock_that_cannot_be_made_is_an_error() {
         use std::os::unix::fs::PermissionsExt;
@@ -564,6 +564,10 @@ mod tests {
         use std::process::{Command, Stdio};
         const CHILD: &str = "OG_LOCK_TEST_GRANDCHILD";
         if let Some(dir) = std::env::var_os(CHILD) {
+            // On Linux, take responsibility for the orphaned writer just as
+            // og does when it is the PID 1 process in a container.
+            #[cfg(target_os = "linux")]
+            rustix::process::set_child_subreaper(Some(rustix::process::getpid())).unwrap();
             let dir = PathBuf::from(dir);
             let _held = acquire(&dir.join("x.lock"), &mut std::io::sink()).unwrap();
             println!("lock-held");
@@ -615,7 +619,17 @@ mod tests {
         let writer = rustix::process::Pid::from_raw(writer).unwrap();
         let og_pid = rustix::process::Pid::from_raw(og.id() as i32).unwrap();
         rustix::process::kill_process(og_pid, rustix::process::Signal::TERM).unwrap();
-        let status = og.wait().unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            if let Some(status) = og.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                og.kill().unwrap();
+                break og.wait().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
         // Looked at the moment og is gone: the writer must be gone already.
         let left = rustix::process::test_kill_process(writer).is_ok();
         let lock_left = d.join("x.lock").exists();
@@ -628,7 +642,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         assert!(!left, "og exited and left its child's writer running");
         assert_eq!(before, after, "the writer wrote after the lock went");
-        assert_eq!(status.code(), Some(143), "{status}");
+        assert_eq!(
+            status.code(),
+            Some(143),
+            "shutdown did not finish: {status}"
+        );
         assert!(!lock_left, "the lock stayed");
     }
 

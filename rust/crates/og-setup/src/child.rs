@@ -8,16 +8,15 @@
 //! group of its own, so what that child starts (a wrapper's curl, a shell
 //! pipeline) is in the group too. On SIGINT, SIGTERM or SIGHUP no new child
 //! starts, every group gets the signal, and the locks go once every child
-//! has been reaped and every group is empty. A group with a process left
-//! after 30 seconds gets SIGKILL, and og waits for it to be empty however
-//! long that takes, saying so on stderr after 10 seconds more: a process
-//! cannot write once SIGKILL has ended it. A process that leaves its group
-//! (setsid) is not followed. A child in a group of its own is not in the
-//! terminal's foreground group, so none reads the terminal: each one og
-//! starts has its stdin set (null or a pipe). A thread whose child ended
-//! while og is
-//! stopping waits there for og to exit, so it cannot print a failure or
-//! exit with another status first.
+//! has been reaped and every group is empty. After 30 seconds og sends
+//! SIGKILL to groups still present. It reaps orphaned descendants it has
+//! adopted, for example as PID 1 in a container, and waits at most 10
+//! seconds more before reporting a timeout and releasing the locks.
+//! A process that leaves its group (setsid) is outside this supervision.
+//! A child in a group of its own is outside the
+//! terminal's foreground group. This module supplies null stdin or an
+//! explicit pipe so it cannot read the terminal. When og is stopping, the
+//! thread that waited for a child parks until og exits with the signal status.
 
 use std::io;
 use std::os::unix::process::CommandExt;
@@ -102,9 +101,19 @@ impl Drop for Ticket {
     }
 }
 
-/// `cmd.spawn()`, the child listed until its [`Ticket`] is done. Once a
-/// signal is ending og, no child starts: the caller waits here for og to exit.
+/// Start a child with stdin closed off from og's terminal. The child stays
+/// listed until its [`Ticket`] is done.
 pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
+    start(cmd.stdin(Stdio::null()))
+}
+
+/// Start a child with a pipe for its stdin. The caller writes to and closes
+/// the pipe before waiting for the child.
+pub fn spawn_piped(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
+    start(cmd.stdin(Stdio::piped()))
+}
+
+fn start(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
     let mut r = running();
     if r.stopping {
         drop(r);
@@ -124,8 +133,8 @@ pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
     Ok((child, Ticket(pid)))
 }
 
-/// `cmd.status()`: stdin, stdout and stderr as the caller set them, else
-/// og's own.
+/// Wait for a child with null stdin. Stdout and stderr retain the caller's
+/// settings and otherwise inherit og's.
 pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
     let (mut child, ticket) = spawn(cmd)?;
     let status = child.wait();
@@ -133,7 +142,8 @@ pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
     status
 }
 
-/// `cmd.output()` for a caller that sets stdin and stderr: stdout is captured.
+/// Wait for a child with null stdin and capture stdout. Stderr retains
+/// the caller's setting and otherwise inherits og's.
 pub fn output(cmd: &mut Command) -> io::Result<Output> {
     cmd.stdout(Stdio::piped());
     let (child, ticket) = spawn(cmd)?;
@@ -142,32 +152,41 @@ pub fn output(cmd: &mut Command) -> io::Result<Output> {
     output
 }
 
-/// For the signal thread: start nothing more, send SIG to every running
-/// child and every group a child started, and return once each child has
-/// been reaped and each group is empty. What is left after 30 seconds gets
-/// SIGKILL and is waited for without a limit, with a word on stderr after
-/// 10 seconds more.
+/// Stop the managed processes and reap any adopted descendants. Give them
+/// 30 seconds to exit after the initial signal and up to 10 seconds after
+/// SIGKILL.
 pub(crate) fn stop_all(sig: i32) {
     let mut r = running();
     r.stopping = true;
     send(&r, sig);
-    r = wait_for_none(r, Some(Duration::from_secs(30)));
-    if busy(&r) {
+    r = wait_for_none(r, Duration::from_secs(30));
+    if busy(&mut r) {
         send(&r, signal_hook::consts::SIGKILL);
-        r = wait_for_none(r, Some(Duration::from_secs(10)));
-        if busy(&r) {
+        r = wait_for_none(r, Duration::from_secs(10));
+        if busy(&mut r) {
             eprintln!(
-                "og: waiting for the processes it started to exit (groups {:?}) before its locks go",
-                r.groups
+                "og: timed out waiting for its processes after SIGKILL. Releasing setup locks."
             );
-            drop(wait_for_none(r, None));
         }
     }
 }
 
-/// A child not reaped yet, or a process left in one of the groups.
-fn busy(r: &Running) -> bool {
-    !r.pids.is_empty() || r.groups.iter().any(|&g| group_alive(g))
+fn busy(r: &mut Running) -> bool {
+    use rustix::process::{WaitOptions, waitpgid};
+
+    if !r.pids.is_empty() {
+        return true;
+    }
+    // Wait for each Ticket's owner to reap its direct child before calling
+    // waitpgid. Any children still in these groups belong to us only if
+    // they were adopted as orphans, such as when running as PID 1.
+    r.groups.retain(|&g| {
+        if let Some(group) = pid_of(g) {
+            while let Ok(Some(_)) = waitpgid(group, WaitOptions::NOHANG) {}
+        }
+        group_alive(g)
+    });
+    !r.groups.is_empty()
 }
 
 fn send(r: &Running, sig: i32) {
@@ -188,13 +207,11 @@ fn send(r: &Running, sig: i32) {
 
 fn wait_for_none(
     mut r: MutexGuard<'static, Running>,
-    limit: Option<Duration>,
+    limit: Duration,
 ) -> MutexGuard<'static, Running> {
-    let end = limit.map(|l| Instant::now() + l);
-    while busy(&r) {
-        let left = end.map_or(Duration::from_millis(50), |e| {
-            e.saturating_duration_since(Instant::now())
-        });
+    let end = Instant::now() + limit;
+    while busy(&mut r) {
+        let left = end.saturating_duration_since(Instant::now());
         if left.is_zero() {
             break;
         }

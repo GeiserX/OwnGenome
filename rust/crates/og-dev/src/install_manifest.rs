@@ -1538,6 +1538,8 @@ static RETRY: LazyLock<Regex> = LazyLock::new(|| {
 /// curl's own message, `curl: (N) ...`. It is a retry's only when fetch's
 /// retry notice comes next ([`masked_log`]): a curl failure with no notice
 /// after it (an optional command's, a fallback's) stays compared.
+/// Curl can omit the URL, so adjacency alone cannot tell a separate curl
+/// command's diagnostic from the retry's diagnostic.
 static CURL_ERROR: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^curl: \(\d+\) ").expect("a valid pattern"));
 
