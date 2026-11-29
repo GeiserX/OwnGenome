@@ -38,10 +38,10 @@
 //!   It exits 1 when the interval holds the count in fewer than MIN of the
 //!   genomes: the gate of the workflow's lpa-benchmark job.
 //!
-//! - `og dev evidence accuracy Q100.csv V421.csv SV.json GATE.tsv` prints a
+//! - `og dev evidence accuracy Q100.csv V421.csv SV.json GATE.tsv VERSIONS.env` prints a
 //!   Markdown table from hap.py extended CSVs and a Truvari variant summary.
 //!   A missing row, missing threshold or score below a threshold fails.
-//! - `og dev evidence accuracy-measure Q100.csv V421.csv SV.json` prints
+//! - `og dev evidence accuracy-measure Q100.csv V421.csv SV.json VERSIONS.env` prints
 //!   the same table when establishing a gate from a baseline run.
 //!
 //! - `og dev evidence accuracy-controls QUERY.vcf.gz ANNOTATED.vcf.gz TRUTH.vcf.gz REGIONS.bed REF.fa REMOVE.vcf ADD.vcf`
@@ -64,7 +64,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const USAGE: &str = "usage: og dev evidence clashes RAW.vcf.gz SPLIT.vcf.gz DATA_DIR OUT.tsv\n       og dev evidence hg002-gvcf TRUTH.vcf.gz TRUTH.bed REF.fasta SITES.tsv OUT.vcf\n       og dev evidence y-bench TREE.json CALLS.tsv OUT.tsv MIN\n       og dev evidence lpa-truth\n       og dev evidence lpa-bench CALLS.tsv OUT.tsv MIN\n       og dev evidence accuracy Q100.csv V421.csv SV.json GATE.tsv\n       og dev evidence accuracy-measure Q100.csv V421.csv SV.json\n       og dev evidence accuracy-controls QUERY.vcf.gz ANNOTATED.vcf.gz TRUTH.vcf.gz REGIONS.bed REF.fa REMOVE.vcf ADD.vcf\n";
+const USAGE: &str = "usage: og dev evidence clashes RAW.vcf.gz SPLIT.vcf.gz DATA_DIR OUT.tsv\n       og dev evidence hg002-gvcf TRUTH.vcf.gz TRUTH.bed REF.fasta SITES.tsv OUT.vcf\n       og dev evidence y-bench TREE.json CALLS.tsv OUT.tsv MIN\n       og dev evidence lpa-truth\n       og dev evidence lpa-bench CALLS.tsv OUT.tsv MIN\n       og dev evidence accuracy Q100.csv V421.csv SV.json GATE.tsv VERSIONS.env\n       og dev evidence accuracy-measure Q100.csv V421.csv SV.json VERSIONS.env\n       og dev evidence accuracy-controls QUERY.vcf.gz ANNOTATED.vcf.gz TRUTH.vcf.gz REGIONS.bed REF.fa REMOVE.vcf ADD.vcf\n";
 
 /// Runs `og dev evidence ARGS`; returns the exit code.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -89,8 +89,8 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             Ok(())
         }
         Some("lpa-bench") if rest.len() == 3 => lpa_bench(&rest[0], &rest[1], &rest[2], out),
-        Some("accuracy") if rest.len() == 4 => accuracy_report(rest, Some(&rest[3]), out),
-        Some("accuracy-measure") if rest.len() == 3 => accuracy_report(rest, None, out),
+        Some("accuracy") if rest.len() == 5 => accuracy_report(rest, Some(&rest[3]), &rest[4], out),
+        Some("accuracy-measure") if rest.len() == 4 => accuracy_report(rest, None, &rest[3], out),
         Some("accuracy-controls") if rest.len() == 7 => accuracy_controls(rest, out),
         Some(
             "accuracy" | "accuracy-measure" | "accuracy-controls" | "clashes" | "hg002-gvcf"
@@ -296,11 +296,79 @@ fn accuracy_floors(
     Ok(floors)
 }
 
+fn accuracy_provenance(
+    summary: &str,
+    benchmark: &str,
+    prefix: &str,
+    stratified: bool,
+    pins: &str,
+) -> Result<(), String> {
+    use pycompat::json::{Value, loads};
+
+    let path = format!("{summary}.provenance.json");
+    let error = |message: &str| format!("{path}: {message}");
+    let Value::Object(record) =
+        loads(&read_text(Path::new(&path))?).map_err(|e| error(&e.to_string()))?
+    else {
+        return Err(error("expected a scoring provenance object"));
+    };
+    let field = |name| match record.get(name) {
+        Some(Value::Str(value)) => Ok(value.as_str()),
+        _ => Err(error(&format!("missing or invalid {name}"))),
+    };
+    if field("benchmark")? != benchmark {
+        return Err(error(&format!("expected benchmark {benchmark}")));
+    }
+    let verify_pin = |name, key: &str| {
+        let assignment = format!("{key}=\"");
+        let pin = pins
+            .lines()
+            .filter_map(|line| line.strip_prefix(&assignment)?.split_once('"'))
+            .map(|(value, _)| value)
+            .collect::<Vec<_>>();
+        let [expected] = pin.as_slice() else {
+            return Err(error(&format!(
+                "expected one pin for {key} in versions.env"
+            )));
+        };
+        if expected.len() != 64
+            || !expected.bytes().all(|b| b.is_ascii_hexdigit())
+            || field(name)? != *expected
+        {
+            return Err(error(&format!("{name} does not match the {key} pin")));
+        }
+        Ok(())
+    };
+    verify_pin("truth_vcf_sha256", &format!("{prefix}_VCF_SHA256"))?;
+    verify_pin("confident_bed_sha256", &format!("{prefix}_BED_SHA256"))?;
+    verify_pin("reference_sha256", "HG002_REFERENCE_SHA256")?;
+    if stratified {
+        verify_pin("difficult_sha256", "HG002_DIFFICULT_SHA256")?;
+        verify_pin("outside_difficult_sha256", "HG002_OUTSIDE_DIFFICULT_SHA256")?;
+        verify_pin("tandem_repeats_sha256", "TANDEM_REPEATS_SHA256")?;
+    }
+    let bytes = fs::read(summary).map_err(|e| format!("{summary}: {e}"))?;
+    let digest = crate::install_manifest::sha_of(&bytes);
+    if field("summary_sha256")? != digest {
+        return Err(error("summary_sha256 does not match the scored output"));
+    }
+    Ok(())
+}
+
 fn accuracy_report(
     paths: &[String],
     gate: Option<&str>,
+    versions: &str,
     out: &mut dyn Write,
 ) -> Result<(), String> {
+    let pins = read_text(Path::new(versions))?;
+    for (path, benchmark, prefix, stratified) in [
+        (&paths[0], "Q100 v5.0q small", "HG002_Q100_SMALL", true),
+        (&paths[1], "GIAB v4.2.1 small", "HG002_V421", true),
+        (&paths[2], "Q100 v5.0q SV", "HG002_Q100_SV", false),
+    ] {
+        accuracy_provenance(path, benchmark, prefix, stratified, &pins)?;
+    }
     let mut rows = accuracy_small(&paths[0], "Q100 v5.0q")?;
     rows.extend(accuracy_small(&paths[1], "GIAB v4.2.1")?);
     rows.push(accuracy_sv(&paths[2])?);

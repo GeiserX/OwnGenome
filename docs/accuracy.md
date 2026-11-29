@@ -3,7 +3,8 @@
 OwnGenome 1.0.0 uses the public Genome in a Bottle (GIAB) sample HG002 to
 check variant-calling accuracy from FASTQ on GRCh38. The input is the
 [HG002 data freeze's](https://github.com/human-pangenomics/HG002_Data_Freeze_v1.0#illumina)
-PCR-free Illumina HiSeq whole genome, downsampled to about 30× coverage.
+PCR-free Illumina HiSeq whole genome from the downsampled FASTQ pair.
+The archived report contains no measured aligned depth for the baseline BAM.
 
 DeepVariant 1.10.0 calls SNVs and indels. We score its PASS calls against
 the [Q100 v5.0q draft](https://doi.org/10.64898/2026.09.23.752440) and
@@ -30,7 +31,11 @@ The FASTQ run used pipeline revision
 [Pipeline revision](https://github.com/GeiserX/OwnGenome/commit/3ccca49c65f82d4b7f180cc81ef473e1b6541a24)
 
 The public HG002 accuracy run omitted step 50 (MEGAnE) because its GRCh38
-k-mer set was unavailable. The T3 all-in release run covers step 50.
+k-mer set was unavailable. The HG002 release gate measures DeepVariant's
+SNVs and indels and Manta's SVs. MEGAnE has a separate chr20 Alu benchmark
+and Bash-to-Nextflow parity check in the release E2E suite. Whole-genome
+step 50 execution is still pending a completed all-in release run that records
+MEGAnE output. [Step 50 benchmark and E2E case](50-mei.md)
 
 ## Measured accuracy
 
@@ -56,41 +61,65 @@ k-mer set was unavailable. The T3 all-in release run covers step 50.
 
 ## Fixed release gate
 
-Each floor is the measured score rounded to six decimal places, minus
-0.002 for SNVs and indels or 0.010 for SVs. `og dev evidence accuracy`
-exits with status 1 if any precision, recall, or F1 score falls below
-its floor or the scoring files lack any required row.
+The gate compares precision, recall, and F1 on each of the 17 rows to the
+checked-in floors. All three metrics come from the archived counts.
+[Release floors](https://github.com/GeiserX/OwnGenome/blob/main/assets/hg002-accuracy-gate.tsv)
+· [Baseline counts](https://github.com/GeiserX/OwnGenome/blob/main/rust/crates/og-dev/tests/data/hg002-accuracy-baseline.tsv)
 
-```tsv
-benchmark	region	class	precision	recall	f1
-Q100 v5.0q	All	SNV	0.993357	0.981920	0.987605
-Q100 v5.0q	All	Indel	0.958130	0.881390	0.918163
-Q100 v5.0q	Difficult	SNV	0.976805	0.925293	0.950353
-Q100 v5.0q	Difficult	Indel	0.947825	0.852163	0.897457
-Q100 v5.0q	Outside difficult	SNV	0.997516	0.997129	0.997323
-Q100 v5.0q	Outside difficult	Indel	0.995928	0.994127	0.995027
-Q100 v5.0q	Tandem repeats	SNV	0.958429	0.905855	0.931402
-Q100 v5.0q	Tandem repeats	Indel	0.953750	0.886266	0.918773
-GIAB v4.2.1	All	SNV	0.996155	0.991138	0.993640
-GIAB v4.2.1	All	Indel	0.991567	0.985959	0.988755
-GIAB v4.2.1	Difficult	SNV	0.988293	0.962722	0.975340
-GIAB v4.2.1	Difficult	Indel	0.989050	0.981162	0.985090
-GIAB v4.2.1	Outside difficult	SNV	0.997866	0.997468	0.997667
-GIAB v4.2.1	Outside difficult	Indel	0.997734	0.997151	0.997442
-GIAB v4.2.1	Tandem repeats	SNV	0.988931	0.990801	0.989865
-GIAB v4.2.1	Tandem repeats	Indel	0.987010	0.975141	0.981039
-Q100 v5.0q	All	SV	0.866108	0.221196	0.355848
+For each row, the false-positive and false-negative allowances are 5% of
+the corresponding baseline error count, rounded up and bounded to 5–250
+calls. The precision floor adds the false-positive allowance at fixed
+query true positives. The recall floor moves the false-negative allowance
+from truth true positives to false negatives. The F1 floor uses half of
+each allowance, rounded down to whole calls, to catch smaller simultaneous
+drops in precision and recall. Each floor rounds down to six decimal places.
+These allowances are regression budgets for one measured baseline. There
+are no repeat measurements of run-to-run variation.
+
+The scoring script records the SHA-256 of each summary, truth VCF,
+confident-region BED, reference, query VCF, and applicable stratification
+files alongside the summary. The gate requires the expected benchmark
+name and checks the summary hash and pinned input hashes. It exits with
+status 1 when evidence is missing, hashes differ, a required row is
+absent, or any metric falls below its floor.
+
+GitHub Release requires a successful `HG002 Accuracy` workflow dispatch
+on `main` for the exact tagged commit. From a clean checkout of that
+commit on a benchmark host, run the following commands. Use fresh
+directories on a disk with space for a whole-genome FASTQ run. Install
+the [setup prerequisites](getting-started.md) first.
+
+```bash
+./scripts/ci/hg002-release-evidence.sh run "$GENOME_DIR" "$EVIDENCE"
+gh workflow run hg002-accuracy.yml --ref main -F "evidence=@$EVIDENCE/payload.txt"
 ```
 
-## Published 30× comparisons
+The benchmark regenerates the aligned BAM and callsets from the pinned
+FASTQs. Dispatch while the scored commit is the tip of `main`. GitHub
+verifies the bundle's source SHA and reruns the score checks before it
+archives the passing table, provenance, and `samtools coverage -r chr20`
+from Manta's input BAM. The release notes link that workflow run.
 
-A 30× PCR-free HG002 NovaSeq run with DeepVariant 1.9 scored about 0.9983
-SNV F1 and 0.9957 indel F1 on v4.2.1. The library and caller version differ
-from the OwnGenome run. [Roche and Google, Figure 7](https://diagnostics.roche.com/content/dam/acadia/whitepaper/399/747/SBX002_Google%20DV%20white%20paper_v1-0-0326-MC-US-17767.pdf)
+## Published comparisons
 
-For SVs, a published Manta run on 30× HG002 Illumina reads reported 0.330
-F1 against the Q100 v1.1 benchmark used in that study.
-[Constellation benchmark, Figure 2D](https://doi.org/10.1101/2025.10.15.25337675)
+Chen et al. reported SNV precision 0.9990, recall 0.9937, and F1 0.9963
+for BWA-MEM and DeepVariant on 30× PCR-free HG002 NovaSeq WGS in the
+v4.2.1 GRCh38 benchmark regions. OwnGenome's v4.2.1 SNV floors are 0.998080,
+0.993063, and 0.995602. Their BWA-MEM and GATK SNV precision of 0.9877,
+recall of 0.9922, and F1 of 0.9899 would miss all three floors. The
+library and aligner differ from the OwnGenome run.
+[Chen et al., Tables S2 and S3](https://pmc.ncbi.nlm.nih.gov/articles/PMC11610747/)
+
+Figure 7 of the Roche and Google comparison shows about 0.9983 SNV F1
+and 0.9957 indel F1 for DeepVariant 1.9 on 30× PCR-free HG002 NovaSeq
+data in v4.2.1. OwnGenome's v4.2.1 All indel F1 floor is 0.990556.
+The library and caller version differ.
+[Roche and Google, Figure 7](https://diagnostics.roche.com/content/dam/acadia/whitepaper/399/747/SBX002_Google%20DV%20white%20paper_v1-0-0326-MC-US-17767.pdf)
+
+The Constellation study reported Manta 1.6.0 SV F1 of 0.330 against its
+Q100 v1.1 benchmark. The standard Illumina Methods describe a GRCh38 BAM
+at 65×. Its truth set and Truvari settings differ from the OwnGenome run.
+[Constellation, Figure 2D and Methods](https://pmc.ncbi.nlm.nih.gov/articles/PMC12633143/)
 
 ## Reproduce the run
 
@@ -105,25 +134,7 @@ source versions.env
 
 export GENOME_DIR=/path/to/data
 EVIDENCE=/path/to/evidence
-mkdir -p "$GENOME_DIR/HG002/fastq" "$EVIDENCE/input" "$EVIDENCE/tmp"
-
-download() {
-    local url=$1 sha=$2 file=$3
-    if [[ ! -f "$file" ]]; then
-        curl --fail --location --retry 5 --continue-at - \
-            --output "$file.partial" "$url"
-        printf '%s  %s\n' "$sha" "$file.partial" | sha256sum --check -
-        mv "$file.partial" "$file"
-    else
-        printf '%s  %s\n' "$sha" "$file" | sha256sum --check -
-    fi
-}
-
-download "$HG002_READS_URL/HG002_HiSeq30x_subsampled_R1.fastq.gz" \
-    "$HG002_READS_R1_SHA256" "$GENOME_DIR/HG002/fastq/HG002_R1.fastq.gz"
-download "$HG002_READS_URL/HG002_HiSeq30x_subsampled_R2.fastq.gz" \
-    "$HG002_READS_R2_SHA256" "$GENOME_DIR/HG002/fastq/HG002_R2.fastq.gz"
-
+./scripts/ci/hg002-accuracy.sh reads "$GENOME_DIR"
 ```
 
 Use the standard setup command and the optional installers listed in
@@ -167,86 +178,19 @@ INPUT=fastq THREADS=16 ./scripts/run-all.sh HG002 male \
 
 ## Reproduce the scores
 
-Download the benchmark inputs to EVIDENCE/input. The URLs and SHA-256
-checksums are in [versions.env](https://github.com/GeiserX/OwnGenome/blob/main/versions.env).
+Use a fresh EVIDENCE directory and the VCFs from the run. The
+scoring script verifies the benchmark downloads and reference with the
+hashes in `versions.env`. It runs the pinned hap.py container with
+vcfeval for genotype-aware comparison and the pinned Truvari container
+with MAFFT refinement.
 
 ```bash
-q100_small=HG002_GRCh38_v5.0q_smvar
-q100_sv=HG002_GRCh38_v5.0q_stvar
-v421=HG002_GRCh38_1_22_v4.2.1_benchmark
-difficult=GRCh38_alldifficultregions.bed.gz
-outside=GRCh38_notinalldifficultregions.bed.gz
-tandem=GRCh38_AllTandemRepeats.bed.gz
-
-download "$HG002_Q100_URL/$q100_small.vcf.gz" \
-    "$HG002_Q100_SMALL_VCF_SHA256" "$EVIDENCE/input/$q100_small.vcf.gz"
-download "$HG002_Q100_URL/$q100_small.vcf.gz.tbi" \
-    "$HG002_Q100_SMALL_TBI_SHA256" "$EVIDENCE/input/$q100_small.vcf.gz.tbi"
-download "$HG002_Q100_URL/$q100_small.benchmark.bed" \
-    "$HG002_Q100_SMALL_BED_SHA256" "$EVIDENCE/input/$q100_small.benchmark.bed"
-download "$HG002_Q100_URL/$q100_sv.vcf.gz" \
-    "$HG002_Q100_SV_VCF_SHA256" "$EVIDENCE/input/$q100_sv.vcf.gz"
-download "$HG002_Q100_URL/$q100_sv.vcf.gz.tbi" \
-    "$HG002_Q100_SV_TBI_SHA256" "$EVIDENCE/input/$q100_sv.vcf.gz.tbi"
-download "$HG002_Q100_URL/$q100_sv.benchmark.bed" \
-    "$HG002_Q100_SV_BED_SHA256" "$EVIDENCE/input/$q100_sv.benchmark.bed"
-download "$HG002_V421_URL/$v421.vcf.gz" \
-    "$HG002_V421_VCF_SHA256" "$EVIDENCE/input/$v421.vcf.gz"
-download "$HG002_V421_URL/$v421.vcf.gz.tbi" \
-    "$HG002_V421_TBI_SHA256" "$EVIDENCE/input/$v421.vcf.gz.tbi"
-download "$HG002_V421_URL/$v421"_noinconsistent.bed \
-    "$HG002_V421_BED_SHA256" "$EVIDENCE/input/$v421"_noinconsistent.bed
-download "$HG002_STRATIFICATIONS_URL/Union/$difficult" \
-    "$HG002_DIFFICULT_SHA256" "$EVIDENCE/input/$difficult"
-download "$HG002_STRATIFICATIONS_URL/Union/$outside" \
-    "$HG002_OUTSIDE_DIFFICULT_SHA256" "$EVIDENCE/input/$outside"
-download "$TANDEM_REPEATS_URL" "$TANDEM_REPEATS_SHA256" "$EVIDENCE/input/$tandem"
-
-printf '%s\t%s\n' \
-    Difficult "/evidence/input/$difficult" \
-    OutsideDifficult "/evidence/input/$outside" \
-    TandemRepeats "/evidence/input/$tandem" > "$EVIDENCE/stratifications.tsv"
-```
-
-Use the reference from the run and the two digest-pinned benchmark containers.
-hap.py uses vcfeval for genotype-aware comparison.
-
-```bash
-reference=/reference/GRCh38_no_alt_analysis_set.fasta
-query=/sample/vcf/HG002.vcf.gz
-mounts=(
-    --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp
-    -v "$GENOME_DIR/reference:/reference:ro"
-    -v "$GENOME_DIR/HG002:/sample:ro"
-    -v "$EVIDENCE:/evidence" -w /evidence
-)
-happy() {
-    local truth=$1 bed=$2 stem=$3 calls=$4
-    docker run "${mounts[@]}" -e RTG_MEM=8g \
-        --entrypoint hap.py "$HG002_HAPPY_IMAGE" \
-        --engine vcfeval --gender male --pass-only --threads 8 --no-roc -V \
-        --scratch-prefix /evidence/tmp -r "$reference" \
-        -f "/evidence/input/$bed" --stratification /evidence/stratifications.tsv \
-        -o "/evidence/$stem" "/evidence/input/$truth" "$calls"
-}
-
-happy "$q100_small.vcf.gz" "$q100_small.benchmark.bed" q100 "$query"
-happy "$v421.vcf.gz" "$v421"_noinconsistent.bed v421 "$query"
-docker run "${mounts[@]}" "$HG002_TRUVARI_IMAGE" \
-    truvari bench -b "/evidence/input/$q100_sv.vcf.gz" \
-    -c /sample/manta/results/variants/diploidSV.vcf.gz -o /evidence/q100-sv \
-    -f "$reference" --includebed "/evidence/input/$q100_sv.benchmark.bed" \
-    --pick ac --passonly -r 2000 -C 5000 --sizemin 50 --sizefilt 50 \
-    --sizemax -1 --bnddist -1
-docker run "${mounts[@]}" --cpus 4 --memory 24g "$HG002_TRUVARI_IMAGE" \
-    truvari refine --align mafft --threads 4 /evidence/q100-sv
-
-awk '$0 == "```tsv" { copy = 1; next } copy && $0 == "```" { exit } copy' \
-    docs/accuracy.md > "$EVIDENCE/gate.tsv"
+./scripts/ci/hg002-accuracy.sh score "$GENOME_DIR" "$EVIDENCE"
 sv_summary="$EVIDENCE/q100-sv/refine.variant_summary.json"
+gate=assets/hg002-accuracy-gate.tsv
 ./bin/og dev evidence accuracy \
     "$EVIDENCE/q100.extended.csv" "$EVIDENCE/v421.extended.csv" \
-    "$sv_summary" "$EVIDENCE/gate.tsv"
+    "$sv_summary" "$gate" versions.env
 ```
 
 ## Check the gate with altered calls
@@ -263,27 +207,35 @@ calls in their respective callsets.
 
 The gate exited with status 1 for both controls on the v4.2.1 All SNV
 row. Removing calls lowered recall to 0.981597 against a floor of
-0.991138. Adding calls lowered precision to 0.986686 against a floor
-of 0.996155.
+0.993063. Adding calls lowered precision to 0.986686 against a floor
+of 0.998080.
+
+The gate tests also replay the baseline with synthetic count changes.
+The small-variant control increases false positives and false negatives
+in every row. Three SV controls exercise the precision, recall, and F1
+floors individually. A separate replay places 5,000 extra SNV false
+positives in each outside-difficult SNV row and its corresponding All
+row. The two altered VCFs above exercise the scorer and gate together.
+[Gate integration tests](https://github.com/GeiserX/OwnGenome/blob/main/rust/crates/og-dev/tests/release-hg002-accuracy.rs)
 
 ```bash
+v421=HG002_GRCh38_1_22_v4.2.1_benchmark
+reference="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 ./bin/og dev evidence accuracy-controls \
     "$GENOME_DIR/HG002/vcf/HG002.vcf.gz" "$EVIDENCE/v421.vcf.gz" \
-    "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/$v421"_noinconsistent.bed \
-    "$GENOME_DIR$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
+    "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/${v421}_noinconsistent.bed" \
+    "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
 
 for control in removed added; do
-    docker run "${mounts[@]}" "$BCFTOOLS_IMAGE" \
-        bcftools sort -T /evidence/tmp -Oz -o "/evidence/$control.vcf.gz" \
-        "/evidence/$control.vcf"
-    docker run "${mounts[@]}" "$BCFTOOLS_IMAGE" \
+    docker run --rm --user "$(id -u):$(id -g)" -v "$EVIDENCE:/evidence" "$BCFTOOLS_IMAGE" \
+        bcftools sort -T /evidence/tmp -Oz -o "/evidence/$control.vcf.gz" "/evidence/$control.vcf"
+    docker run --rm --user "$(id -u):$(id -g)" -v "$EVIDENCE:/evidence" "$BCFTOOLS_IMAGE" \
         bcftools index -t "/evidence/$control.vcf.gz"
-    happy "$v421.vcf.gz" "$v421"_noinconsistent.bed "$control" \
-        "/evidence/$control.vcf.gz"
+    ./scripts/ci/hg002-accuracy.sh score "$GENOME_DIR" "$EVIDENCE" "$control.vcf.gz"
     status=0
     ./bin/og dev evidence accuracy \
         "$EVIDENCE/q100.extended.csv" "$EVIDENCE/$control.extended.csv" \
-        "$sv_summary" "$EVIDENCE/gate.tsv" 2> "$EVIDENCE/$control.gate.log" || status=$?
+        "$sv_summary" "$gate" versions.env 2> "$EVIDENCE/$control.gate.log" || status=$?
     test "$status" -eq 1
     grep -q '^og dev evidence: accuracy gate failed:' "$EVIDENCE/$control.gate.log"
 done

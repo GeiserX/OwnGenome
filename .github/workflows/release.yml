@@ -14,7 +14,7 @@ on:
   # nothing is released.
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/release.yml', 'rust/**']
+    paths: ['.github/workflows/release.yml', '.github/workflows/hg002-accuracy.yml', 'scripts/ci/check-release.sh', 'tests/test_release.sh', 'rust/**']
 
 permissions:
   contents: read
@@ -47,6 +47,9 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
+      - name: Exercise the release checks
+        run: bash tests/test_release.sh
+
       - name: Build og for Linux and macOS, and its licence notices (scripts/setup.sh --og builds in OG_BUILDER)
         run: |
           # On a tag, setup.sh --og would download the release's own binaries,
@@ -71,6 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read         # the tagged commit's HG002 Accuracy result
       checks: read          # the tagged commit's check runs
       id-token: write       # the build attestation
       attestations: write
@@ -135,6 +139,20 @@ jobs:
           gh api --paginate "repos/${REPO}/commits/${sha}/check-runs?per_page=100" \
             --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' > "${RUNNER_TEMP}/runs.tsv"
           scripts/ci/check-release.sh checks "${RUNNER_TEMP}/runs.tsv" --ignore "$GITHUB_JOB"
+
+      - name: HG002 accuracy passed on the tagged commit
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sha=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          gh api --paginate --slurp \
+            "repos/${REPO}/actions/workflows/hg002-accuracy.yml/runs?head_sha=${sha}&branch=main&event=workflow_dispatch&per_page=100" \
+            | jq '{workflow_runs: (map(.workflow_runs) | add)}' > "${RUNNER_TEMP}/hg002-runs.json"
+          run=$(scripts/ci/check-release.sh accuracy "$sha" "${RUNNER_TEMP}/hg002-runs.json")
+          printf '\n## HG002 accuracy\n\n[Passing HG002 benchmark for this commit](https://github.com/%s/actions/runs/%s)\n' \
+            "$REPO" "$run" >> "${RUNNER_TEMP}/notes.md"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

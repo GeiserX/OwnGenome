@@ -14,6 +14,10 @@
 #       skipped or neutral; Guard's ci-ok, which runs on every push to main,
 #       must be among them. NAME (the release job itself) is left out.
 #
+#   check-release.sh accuracy SHA RUNS.JSON
+#       RUNS.JSON lists runs of hg002-accuracy.yml from the repository's
+#       Actions API. The latest dispatch on main at SHA must have succeeded.
+#
 #   check-release.sh declared
 #       The working tree: nextflow.config declares exactly one manifest
 #       version, of the form MAJOR.MINOR.PATCH. Guard runs this through
@@ -98,6 +102,20 @@ case "$MODE" in
     [ "$bad" = 0 ] || die "the tagged commit's checks are not all green: wait for them or fix main, then run the release again"
     echo "OK: all ${n} check runs of the tagged commit finished green"
     ;;
+  accuracy)
+    SHA=${1:?Usage: $0 accuracy SHA RUNS.JSON}
+    RUNS=${2:?Usage: $0 accuracy SHA RUNS.JSON}
+    [ $# -eq 2 ] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "expected a commit SHA and HG002 workflow runs"
+    run=$(jq -c --arg sha "$SHA" '
+      .workflow_runs | map(select(.head_sha == $sha and .head_branch == "main"
+                                  and .event == "workflow_dispatch")) | max_by(.run_number)
+    ' "$RUNS") || die "could not read HG002 Accuracy workflow runs"
+    [ "$run" != null ] || die "no HG002 Accuracy run for the tagged commit $SHA"
+    id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid HG002 Accuracy run ID"
+    jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
+      || die "HG002 Accuracy run $id did not succeed for the tagged commit $SHA"
+    echo "$id"
+    ;;
   declared)
     declared=$(manifest_version < "${ROOT}/nextflow.config")
     [[ "v${declared}" =~ $semver ]] || die "nextflow.config declares version '${declared}', which is not MAJOR.MINOR.PATCH"
@@ -124,6 +142,6 @@ case "$MODE" in
     echo "OK: the og binaries and THIRD-PARTY-LICENSES.txt match SHA256SUMS, and the notices of the Rust standard library, musl, htslib and htscodecs are in it"
     ;;
   *)
-    die "usage: $0 [--repo DIR] {tag TAG | checks RUNS.TSV [--ignore NAME]... | declared | dist DIR}"
+    die "usage: $0 [--repo DIR] {tag TAG | checks RUNS.TSV [--ignore NAME]... | accuracy SHA RUNS.JSON | declared | dist DIR}"
     ;;
 esac

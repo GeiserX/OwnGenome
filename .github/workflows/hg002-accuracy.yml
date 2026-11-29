@@ -1,0 +1,47 @@
+name: HG002 Accuracy
+
+on:
+  workflow_dispatch:
+    inputs:
+      evidence:
+        description: HG002 release evidence payload from scripts/ci/hg002-release-evidence.sh
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hg002-accuracy-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  accuracy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Require a dispatch on main
+        run: test "$GITHUB_REF" = refs/heads/main
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Build og from the commit being scored
+        run: rust/og.sh build
+
+      - name: Verify the scores and their source revision
+        env:
+          EVIDENCE: ${{ inputs.evidence }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s' "$EVIDENCE" > "$RUNNER_TEMP/hg002-payload.txt"
+          scripts/ci/hg002-release-evidence.sh verify "$GITHUB_SHA" "$RUNNER_TEMP/hg002-payload.txt" \
+            "$RUNNER_TEMP/hg002-accuracy" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hg002-accuracy-${{ github.sha }}
+          path: ${{ runner.temp }}/hg002-accuracy
+          if-no-files-found: error

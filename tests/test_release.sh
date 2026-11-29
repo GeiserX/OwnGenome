@@ -106,6 +106,34 @@ cause "ci-ok did not succeed"
 expect 1 "a commit with no check runs is refused" checks "${T}/runs.tsv"
 cause "no check runs"
 
+# --- exact-commit HG002 accuracy ---
+sha=$(g rev-parse HEAD)
+old_sha=$(g rev-parse HEAD^)
+accuracy_run() {
+  jq -nc --arg sha "$1" --arg state "$2" --arg branch "${3:-main}" --argjson number "${4:-1}" '
+    {id: $number, run_number: $number, head_sha: $sha, head_branch: $branch,
+     event: "workflow_dispatch", status: "completed", conclusion: $state}'
+}
+accuracy_runs() {
+  jq -s '{workflow_runs: .}' > "$T/accuracy.json"
+}
+accuracy_runs </dev/null
+expect 1 "a release with green ci-ok and no HG002 result is refused" accuracy "$sha" "$T/accuracy.json"
+cause "no HG002 Accuracy run for the tagged commit"
+accuracy_run "$old_sha" success | accuracy_runs
+expect 1 "a green HG002 result for the previous commit is refused" accuracy "$sha" "$T/accuracy.json"
+cause "no HG002 Accuracy run for the tagged commit"
+accuracy_run "$sha" success topic | accuracy_runs
+expect 1 "a green HG002 result run off main is refused" accuracy "$sha" "$T/accuracy.json"
+cause "no HG002 Accuracy run for the tagged commit"
+for result in failure cancelled skipped neutral; do
+  { accuracy_run "$sha" success; accuracy_run "$sha" "$result" main 2; } | accuracy_runs
+  expect 1 "the latest HG002 result of $result blocks release" accuracy "$sha" "$T/accuracy.json"
+  cause "HG002 Accuracy run 2 did not succeed"
+done
+accuracy_run "$sha" success | accuracy_runs
+expect 0 "a passing HG002 result for the tagged commit is accepted" accuracy "$sha" "$T/accuracy.json"
+
 # --- declared ---
 D="${T}/declared"
 mkdir -p "$D"
