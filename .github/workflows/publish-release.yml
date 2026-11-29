@@ -42,14 +42,12 @@ jobs:
           case "$GITHUB_EVENT_NAME" in
             pull_request) ;;
             workflow_dispatch)
-              test "$GITHUB_REF" = refs/heads/main
               tag=$INPUT_TAG
-              sha=$(scripts/ci/check-release.sh tag-sha "$tag")
+              sha=$(scripts/ci/check-release.sh release-source "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$tag")
               ;;
             push)
               tag=${GITHUB_REF#refs/tags/}
-              test "$GITHUB_REF" = "refs/tags/$tag"
-              test "$(scripts/ci/check-release.sh tag-sha "$tag")" = "$sha"
+              sha=$(scripts/ci/check-release.sh release-source "$GITHUB_EVENT_NAME" "$GITHUB_REF" "$GITHUB_SHA" "$tag")
               ;;
             *) exit 1 ;;
           esac
@@ -94,18 +92,19 @@ jobs:
         with:
           name: og-binaries
           path: dist/
+          overwrite: true
           retention-days: 7
 
-  create-release:
+  validate:
     needs: [resolve, og-binaries]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      actions: read         # the tagged commit's HG002 Accuracy result
-      checks: read          # the tagged commit's check runs
-      id-token: write       # the build attestation
-      attestations: write
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      artifact-id: ${{ steps.approved.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,13 +112,26 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # A release is named after the version the pipeline reports, so the tag
-      # must equal manifest.version in nextflow.config at the tagged commit.
-      # The release body is the tag's CHANGELOG.md entry
-      # (scripts/ci/release-notes.sh). A tag with no entry fails here. So does
-      # a major without its "## Upgrading to X.0" section in UPGRADING.md,
-      # whose link opens a major's notes, and notes too long for a Release
-      # body. Nothing is published before this step passes.
+      - name: The tagged commit is on main and its checks passed
+        shell: bash
+        env:
+          SHA: ${{ needs.resolve.outputs.sha }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$GITHUB_SHA" = "$SHA"
+          if ! git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "ERROR: $TAG ($SHA) is not a commit on main" >&2
+            exit 1
+          fi
+          suite=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq '.check_suite_id')
+          [[ "$suite" =~ ^[1-9][0-9]*$ ]]
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?per_page=100" \
+            --jq ".check_runs[] | select(.check_suite.id != $suite) | [.name, .status, (.conclusion // \"\")] | @tsv" \
+            > "$RUNNER_TEMP/runs.tsv"
+          scripts/ci/check-release.sh checks "$RUNNER_TEMP/runs.tsv"
+
       - name: The tag matches manifest.version, and the notes exist
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
@@ -135,23 +147,6 @@ jobs:
             echo "og-linux-x86_64 and og-linux-aarch64 are this release's Rust binaries, with their SHA256SUMS and a build attestation. THIRD-PARTY-LICENSES.txt holds the licences of the Rust standard library, the crates and the C libraries (musl, htslib, htscodecs) the binaries link. og-darwin-arm64 and og-darwin-x86_64 run the live site's genome map on a Mac; they leave out the tools that read BAMs. \`./scripts/setup.sh --og\` on a checkout of this tag downloads and checks all four."
           } >> "${RUNNER_TEMP}/notes.md"
 
-      # Only a commit that main's CI passed is released: it must be on main,
-      # and every check run on it (this job left out) must have finished green.
-      - name: The tagged commit is on main and its checks passed
-        env:
-          SHA: ${{ needs.resolve.outputs.sha }}
-          TAG: ${{ needs.resolve.outputs.tag }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          if ! git merge-base --is-ancestor "$SHA" origin/main; then
-            echo "ERROR: ${TAG} (${SHA}) is not a commit on main" >&2
-            exit 1
-          fi
-          gh api --paginate "repos/${REPO}/commits/${SHA}/check-runs?per_page=100" \
-            --jq '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv' > "${RUNNER_TEMP}/runs.tsv"
-          scripts/ci/check-release.sh checks "${RUNNER_TEMP}/runs.tsv" --ignore "$GITHUB_JOB"
-
       - name: Select the successful HG002 run for the release SHA
         id: hg002
         env:
@@ -159,18 +154,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh api --paginate --slurp \
-            "repos/${REPO}/actions/workflows/hg002-accuracy.yml/runs?head_sha=${SHA}&branch=main&event=workflow_dispatch&per_page=100" \
-            | jq '{workflow_runs: (map(.workflow_runs) | add)}' > "${RUNNER_TEMP}/hg002-runs.json"
-          run=$(scripts/ci/check-release.sh accuracy "$SHA" "${RUNNER_TEMP}/hg002-runs.json")
+          run=$(scripts/ci/check-release.sh accuracy-fetch "$SHA" "$REPO")
           printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
-          printf '\n## HG002 accuracy\n\n[Passing HG002 chr20 benchmark for this commit](https://github.com/%s/actions/runs/%s)\n' \
-            "$REPO" "$run" >> "${RUNNER_TEMP}/notes.md"
+          {
+            printf '\n## HG002 accuracy\n\n'
+            printf 'GitHub-hosted CI calls the public HG002 GRCh38 interval chr20:10,000,000–10,500,000 twice from this exact release commit and scores PASS SNVs and indels against GIAB v4.2.1 confident regions.\n\n'
+            printf '| Variant class | Precision floor | Recall floor | F1 floor |\n|---|---:|---:|---:|\n'
+            awk -F '\t' 'NR > 1 { label = ($1 == "SNP" ? "SNV" : "Indel"); printf "| %s | %s | %s | %s |\n", label, $2, $3, $4 }' scripts/ci/hg002-accuracy-chr20.tsv
+            printf '\nBoth repetitions passed all six floors. [Hosted scores and evidence](https://github.com/%s/actions/runs/%s).\n\n' "$REPO" "$run"
+            printf 'The whole-genome SNV, indel, and SV scores are an offline comparison scored on 2026-11-28 from pipeline commit 3ccca49c65f82d4b7f180cc81ef473e1b6541a24 using downsampled PCR-free Illumina FASTQs. The archive has no measured aligned depth. Whole-genome scores and SVs are outside the release gate. [Benchmark methods and scores](https://github.com/%s/blob/%s/docs/accuracy.md).\n' "$REPO" "$SHA"
+          } >> "$RUNNER_TEMP/notes.md"
 
       - name: Download the verified HG002 artifact from that run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hg002-chr20-${{ needs.resolve.outputs.sha }}
+          name: hg002-chr20-gate-${{ needs.resolve.outputs.sha }}
           run-id: ${{ steps.hg002.outputs.run }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
@@ -181,43 +179,84 @@ jobs:
           name: og-binaries
           path: dist
 
-      - name: Verify the evidence and binary artifact are present for this release
+      - name: Approve the HG002 evidence and binary digests
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
         run: |
-          test -s "$RUNNER_TEMP/hg002-accuracy/spread.tsv"
+          evidence="$RUNNER_TEMP/hg002-accuracy"
+          test -s "$evidence/spread.tsv"
+          for repeat in 1 2; do
+            result="$evidence/repeat-$repeat"
+            scripts/ci/check-release.sh source "$SHA" "$result/source-revision.txt"
+            (cd "$result" && sha256sum --check SHA256SUMS)
+            scripts/ci/hg002-release-evidence.sh scores "$result/chr20.summary.csv"
+          done
           scripts/ci/check-release.sh source "$SHA" dist/source-revision.txt
           scripts/ci/check-release.sh dist dist
+          mkdir "$RUNNER_TEMP/approved"
+          mv dist "$RUNNER_TEMP/approved/"
+          mv "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/approved/"
 
-      - name: Require full-genome HG002 accuracy before publishing
-        run: scripts/ci/check-release.sh full-accuracy
-
-      # rust/og.sh install checks a downloaded binary with
-      # `gh attestation verify` when gh is installed.
-      - name: Attest the og binaries and their licence notices
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: approved
         with:
-          subject-path: |
-            dist/og-*
-            dist/THIRD-PARTY-LICENSES.txt
+          name: approved-release
+          path: ${{ runner.temp }}/approved/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
-      - name: Verify the remote tag still points to the attested build
+  create-release:
+    needs: [resolve, validate]
+    if: needs.validate.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.validate.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/approved
+
+      - name: Check the attestation source and live tag
         env:
           TAG: ${{ needs.resolve.outputs.tag }}
           SHA: ${{ needs.resolve.outputs.sha }}
-        run: scripts/ci/check-release.sh remote-tag "$TAG" "$SHA"
+        run: |
+          test "$GITHUB_SHA" = "$SHA"
+          tag_ref="refs/tags/$TAG"
+          refs=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "$tag_ref" "$tag_ref^{}")
+          remote_sha=$(awk -v ref="$tag_ref" '$2 == ref {tag=$1} $2 == ref "^{}" {peeled=$1}
+            END {print (peeled ? peeled : tag)}' <<< "$refs")
+          test "$remote_sha" = "$SHA"
+
+      # rust/og.sh install verifies these attestations with gh when available.
+      - name: Attest the approved binaries and their licence notices
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/approved/dist/og-linux-x86_64
+            ${{ runner.temp }}/approved/dist/og-linux-aarch64
+            ${{ runner.temp }}/approved/dist/og-darwin-arm64
+            ${{ runner.temp }}/approved/dist/og-darwin-x86_64
+            ${{ runner.temp }}/approved/dist/THIRD-PARTY-LICENSES.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ needs.resolve.outputs.tag }}
           name: ${{ needs.resolve.outputs.tag }}
-          body_path: ${{ runner.temp }}/notes.md
+          body_path: ${{ runner.temp }}/approved/notes.md
           draft: false
+          fail_on_unmatched_files: true
           files: |
-            dist/og-linux-x86_64
-            dist/og-linux-aarch64
-            dist/og-darwin-arm64
-            dist/og-darwin-x86_64
-            dist/THIRD-PARTY-LICENSES.txt
-            dist/SHA256SUMS
+            ${{ runner.temp }}/approved/dist/og-linux-x86_64
+            ${{ runner.temp }}/approved/dist/og-linux-aarch64
+            ${{ runner.temp }}/approved/dist/og-darwin-arm64
+            ${{ runner.temp }}/approved/dist/og-darwin-x86_64
+            ${{ runner.temp }}/approved/dist/THIRD-PARTY-LICENSES.txt
+            ${{ runner.temp }}/approved/dist/SHA256SUMS

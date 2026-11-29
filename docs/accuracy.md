@@ -1,8 +1,8 @@
 # HG002 variant-calling accuracy
 
-OwnGenome 1.0.0 uses the public Genome in a Bottle (GIAB) sample HG002 to
-check variant-calling accuracy from FASTQ on GRCh38. The input is the
-[HG002 data freeze's](https://github.com/human-pangenomics/HG002_Data_Freeze_v1.0#illumina)
+The whole-genome benchmark uses the public Genome in a Bottle (GIAB)
+sample HG002 to measure variant-calling accuracy from FASTQ on GRCh38.
+The input is the [HG002 data freeze's](https://github.com/human-pangenomics/HG002_Data_Freeze_v1.0#illumina)
 PCR-free Illumina HiSeq whole genome from the downsampled FASTQ pair.
 The archived report contains no measured aligned depth for the baseline BAM.
 
@@ -26,18 +26,17 @@ Precision divides matched query calls by assessed query calls. Recall
 divides matched truth calls by truth calls in the benchmark regions.
 F1 is the harmonic mean of precision and recall.
 
-The FASTQ run used pipeline revision
-`3ccca49c65f82d4b7f180cc81ef473e1b6541a24`.
+The offline benchmark scored the FASTQ run on 2026-11-28. It used pipeline
+revision `3ccca49c65f82d4b7f180cc81ef473e1b6541a24`.
 [Pipeline revision](https://github.com/GeiserX/OwnGenome/commit/3ccca49c65f82d4b7f180cc81ef473e1b6541a24)
 
 The public HG002 accuracy run omitted step 50 (MEGAnE) because its GRCh38
-k-mer set was unavailable. The HG002 release gate measures DeepVariant's
-SNVs and indels and Manta's SVs. MEGAnE has a separate chr20 Alu benchmark
+k-mer set was unavailable. MEGAnE has a separate chr20 Alu benchmark
 and Bash-to-Nextflow parity check in the release E2E suite. Whole-genome
 step 50 execution is still pending a completed all-in release run that records
 MEGAnE output. [Step 50 benchmark and E2E case](50-mei.md)
 
-## Measured accuracy
+## Whole-genome scores
 
 | Benchmark | Region | Class | Precision | Recall | F1 |
 |---|---|---|---:|---:|---:|
@@ -61,9 +60,10 @@ MEGAnE output. [Step 50 benchmark and E2E case](50-mei.md)
 
 ## Whole-genome comparison floors
 
-The offline whole-genome gate compares precision, recall, and F1 on each
-of the 17 rows to the checked-in floors. All three metrics come from the
-archived counts.
+The offline comparison uses 51 floors across the 17 rows scored on
+2026-11-28 at the pipeline revision above. These floors apply when
+replaying the whole-genome benchmark. The release workflow checks only
+the hosted chr20 scores described below.
 [Whole-genome floors](https://github.com/GeiserX/OwnGenome/blob/main/assets/hg002-accuracy-full-genome.tsv)
 · [Baseline counts](https://github.com/GeiserX/OwnGenome/blob/main/rust/crates/og-dev/tests/data/hg002-accuracy-baseline.tsv)
 
@@ -79,9 +79,9 @@ whole-genome run.
 
 The scoring script records the SHA-256 of each summary, truth VCF,
 confident-region BED, reference, query VCF, and applicable stratification
-files alongside the summary. The gate requires the expected benchmark
-name and checks the summary hash and pinned input hashes. It exits with
-status 1 when evidence is missing, hashes differ, a required row is
+files alongside the summary. The offline checker requires the expected
+benchmark name and checks the summary hash and pinned input hashes.
+It exits with status 1 when evidence is missing, hashes differ, a required row is
 absent, or any metric falls below its floor.
 
 ## Hosted release benchmark
@@ -92,21 +92,36 @@ derived from GIAB alignments, and the v4.2.1 confident-region BED and
 truth VCF. It verifies their SHA-256 checksums before it calls chr20
 bases 10,000,000 through 10,500,000 with DeepVariant. Hap.py reports
 genotype-aware SNV and indel precision, recall, and F1 for that slice.
-The job calls and scores the same input twice. Each run requires
-true-positive calls in both classes. The artifact contains the counts,
-checksums, scores, and the spread for each chr20 metric. Pull requests
-that change the benchmark run the same job as a dry run.
+The job calls and scores the same input twice on GitHub-hosted Ubuntu.
+Both repetitions must meet every floor before CI uploads the result.
+
+| Variant class | Precision floor | Recall floor | F1 floor |
+|---|---:|---:|---:|
+| SNV | 0.993773 | 0.993734 | 0.997496 |
+| Indel | 0.935064 | 0.942857 | 0.958934 |
+
+Two scoring replays of the same archived DeepVariant query produced the
+counts below. Every metric had a measured spread of 0 across those two
+replays of the fixed VCF. The floors use the error allowances above.
+Both error counts in each class get a five-call allowance, and F1 uses
+two calls from each allowance. The hosted job measures the spread of
+fresh calls and saves it alongside the per-repeat counts and checksums.
+
+| Class | Truth true positives | Query true positives | False negatives | False positives |
+|---|---:|---:|---:|---:|
+| SNV | 798 | 798 | 0 | 0 |
+| Indel | 137 | 144 | 3 | 5 |
 
 ```bash
 gh workflow run hg002-accuracy.yml --ref main
 ```
 
-Release checks the workflow path, commit SHA, and successful conclusion
-in GitHub's run metadata before downloading the chr20 artifact by run
-ID. It checks that the binaries were built from the same commit. The
-51 whole-genome floors are outside this hosted benchmark. Release
-remains blocked until a trusted runner host can produce full-genome
-HG002 evidence for the tagged commit.
+The release workflow verifies the successful workflow's path and commit
+SHA in GitHub's API and downloads its artifact by run ID. The validator
+rechecks both chr20 scores and confirms that the binaries came from the
+same tagged commit. Pull requests run the same benchmark as a dry run.
+The dated whole-genome SNV, indel, and SV comparison is outside the
+release gate.
 
 Use `publish-release.yml` for releases. The legacy `release.yml`
 workflow is disabled, and release tags are protected against updates
@@ -206,30 +221,30 @@ gate=assets/hg002-accuracy-full-genome.tsv
     "$sv_summary" "$gate" versions.env
 ```
 
-## Check the gate with altered calls
+## Check the offline floors with altered calls
 
 Use hap.py's annotated v4.2.1 VCF to select confirmed true SNVs from the
 DeepVariant VCF. The first control removes one SNV for every 100 truth-matched
 query calls. The second adds one false SNV for every 100 assessed query
 calls. The added sites are within the v4.2.1 benchmark regions, at least 20
-bases from every input variant and region boundary. The gate uses the same
-thresholds for the measured run and both controls.
+bases from every input variant and region boundary. The offline checker uses
+the same thresholds for the measured run and both controls.
 
 The controls removed 38,841 true SNV calls and added 38,938 false SNV
 calls in their respective callsets.
 
-The gate exited with status 1 for both controls on the v4.2.1 All SNV
-row. Removing calls lowered recall to 0.981597 against a floor of
+The offline checker exited with status 1 for both controls on the v4.2.1
+All SNV row. Removing calls lowered recall to 0.981597 against a floor of
 0.993063. Adding calls lowered precision to 0.986686 against a floor
 of 0.998080.
 
-The gate tests also replay the baseline with synthetic count changes.
-The small-variant control increases false positives and false negatives
+The offline comparison tests also replay the baseline with synthetic count
+changes. The small-variant control increases false positives and false negatives
 in every row. Three SV controls exercise the precision, recall, and F1
 floors individually. A separate replay places 5,000 extra SNV false
 positives in each outside-difficult SNV row and its corresponding All
-row. The two altered VCFs above exercise the scorer and gate together.
-[Gate integration tests](https://github.com/GeiserX/OwnGenome/blob/main/rust/crates/og-dev/tests/release-hg002-accuracy.rs)
+row. The two altered VCFs above exercise the scorer and offline checker together.
+[Offline comparison tests](https://github.com/GeiserX/OwnGenome/blob/main/rust/crates/og-dev/tests/release-hg002-accuracy.rs)
 
 ```bash
 v421=HG002_GRCh38_1_22_v4.2.1_benchmark

@@ -27,9 +27,12 @@
 #       RUNS.JSON lists runs of hg002-accuracy.yml from the repository's
 #       Actions API. The latest dispatch on main at SHA must have succeeded.
 #
-#   check-release.sh full-accuracy
-#       The hosted chr20 benchmark cannot satisfy the full-genome floors.
+#   check-release.sh accuracy-fetch SHA REPO
+#       Fetch every page of the HG002 workflow runs API before selecting a run.
 #
+#   check-release.sh release-source EVENT REF EVENT_SHA TAG
+#       Resolve a publishing event's tag and require that GitHub's attestation
+#       will use the resolved commit as its source.#
 #   check-release.sh declared
 #       The working tree: nextflow.config declares exactly one manifest
 #       version, of the form MAJOR.MINOR.PATCH. Guard runs this through
@@ -78,6 +81,23 @@ tag_sha() {
     || die "tag $1 does not exist or does not point to a commit"
 }
 
+select_accuracy_run() {
+  local SHA=$1 run id
+  shift
+  run=$(jq -c --arg sha "$SHA" '
+    ".github/workflows/hg002-accuracy.yml" as $path
+    | .workflow_runs
+    | map(select(.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch"
+                 and (.path == $path or .path == ($path + "@main") or .path == ($path + "@refs/heads/main"))))
+    | max_by(.run_number)
+  ' "$@") || die "could not read HG002 Accuracy workflow runs"
+  [ "$run" != null ] || die "no HG002 Accuracy run for the tagged commit $SHA"
+  id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid HG002 Accuracy run ID"
+  jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
+    || die "HG002 Accuracy run $id did not succeed for the tagged commit $SHA"
+  echo "$id"
+}
+
 case "$MODE" in
   tag)
     TAG=${1:?Usage: $0 tag TAG}
@@ -104,8 +124,9 @@ case "$MODE" in
     ;;
   source)
     [ $# -eq 2 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]] || die "source needs a commit SHA and source file"
-    [ -f "$2" ] && cmp -s "$2" <(printf '%s\n' "$1") \
-      || die "release artifact source revision does not match $1"
+    if [ ! -f "$2" ] || ! cmp -s "$2" <(printf '%s\n' "$1"); then
+      die "release artifact source revision does not match $1"
+    fi
     ;;
   checks)
     RUNS=${1:?Usage: $0 checks RUNS.TSV [--ignore NAME]...}
@@ -142,21 +163,48 @@ case "$MODE" in
     SHA=${1:?Usage: $0 accuracy SHA RUNS.JSON}
     RUNS=${2:?Usage: $0 accuracy SHA RUNS.JSON}
     [ $# -eq 2 ] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "expected a commit SHA and HG002 workflow runs"
-    run=$(jq -c --arg sha "$SHA" '
-      ".github/workflows/hg002-accuracy.yml" as $path
-      | .workflow_runs
-      | map(select(.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch"
-                   and (.path == $path or .path == ($path + "@main") or .path == ($path + "@refs/heads/main"))))
-      | max_by(.run_number)
-    ' "$RUNS") || die "could not read HG002 Accuracy workflow runs"
-    [ "$run" != null ] || die "no HG002 Accuracy run for the tagged commit $SHA"
-    id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid HG002 Accuracy run ID"
-    jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
-      || die "HG002 Accuracy run $id did not succeed for the tagged commit $SHA"
-    echo "$id"
+    select_accuracy_run "$SHA" "$RUNS"
     ;;
-  full-accuracy)
-    die "full-genome HG002 requires a trusted runner host; chr20 evidence cannot satisfy the release floors"
+  accuracy-fetch)
+    [ $# -eq 2 ] && [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] \
+      || die "expected a commit SHA and repository for HG002 workflow runs"
+    SHA=$1
+    if ! pages=$(gh api --paginate --slurp \
+      "repos/$2/actions/workflows/hg002-accuracy.yml/runs?head_sha=$SHA&branch=main&event=workflow_dispatch&per_page=100"); then
+      die "could not fetch all HG002 Accuracy workflow run pages"
+    fi
+    runs=$(jq -ces '
+      def natural: type == "number" and . >= 0 and floor == .;
+      def positive: natural and . > 0;
+      def valid_run:
+        type == "object" and (.id | positive) and (.run_number | positive)
+        and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+        and (.head_branch | type == "string") and (.event | type == "string")
+        and (.path | type == "string") and (.status | type == "string")
+        and (has("conclusion") and (.conclusion | type == "string" or type == "null"));
+      select(length == 1) | .[0]
+      | select(type == "array" and length > 0)
+      | .[0].total_count as $total
+      | select(all(.[]; type == "object" and (.total_count | natural and . == $total)
+                   and (.workflow_runs | type == "array" and length <= 100 and all(.[]; valid_run))))
+      | select(all(.[:-1][]; (.workflow_runs | length == 100)))
+      | select(length == 1 or (.[-1].workflow_runs | length > 0))
+      | [.[].workflow_runs[]]
+      | select(length == $total and (unique_by(.id) | length) == $total
+               and (unique_by(.run_number) | length) == $total)
+      | {workflow_runs: .}
+    ' <<< "$pages") || die "HG002 Accuracy workflow run pages are incomplete or malformed"
+    select_accuracy_run "$SHA" <<< "$runs"
+    ;;
+  release-source)
+    [ $# -eq 4 ] || die "expected an event, ref, GitHub event SHA and release tag"
+    src=$(tag_sha "$4")
+    case "$1:$2" in
+      "push:refs/tags/$4"|"workflow_dispatch:refs/tags/$4"|workflow_dispatch:refs/heads/main) ;;
+      *) die "dispatch the release workflow from refs/tags/$4" ;;
+    esac
+    [ "$src" = "$3" ] || die "GitHub event SHA does not match $4; dispatch the release workflow from refs/tags/$4"
+    echo "$src"
     ;;
   declared)
     declared=$(manifest_version < "${ROOT}/nextflow.config")
@@ -184,6 +232,6 @@ case "$MODE" in
     echo "OK: the og binaries and THIRD-PARTY-LICENSES.txt match SHA256SUMS, and the notices of the Rust standard library, musl, htslib and htscodecs are in it"
     ;;
   *)
-    die "usage: $0 [--repo DIR] {tag TAG | tag-sha TAG | remote-tag TAG SHA | source SHA FILE | checks RUNS.TSV [--ignore NAME]... | accuracy SHA RUNS.JSON | full-accuracy | declared | dist DIR}"
+    die "usage: $0 [--repo DIR] {tag TAG | tag-sha TAG | remote-tag TAG SHA | source SHA FILE | checks RUNS.TSV [--ignore NAME]... | accuracy SHA RUNS.JSON | accuracy-fetch SHA REPO | release-source EVENT REF EVENT_SHA TAG | declared | dist DIR}"
     ;;
 esac

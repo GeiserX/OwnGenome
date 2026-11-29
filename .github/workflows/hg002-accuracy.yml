@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/hg002-accuracy.yml', 'scripts/ci/hg002-release-evidence.sh']
+    paths: ['.github/workflows/hg002-accuracy.yml', 'scripts/ci/hg002-release-evidence.sh', 'scripts/ci/hg002-accuracy-chr20.tsv']
 
 permissions:
   contents: read
@@ -30,6 +30,46 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           report="$RUNNER_TEMP/hg002-accuracy"
           mkdir "$report"
+          # Include download, container setup, both calls and both scores.
+          sample="$RUNNER_TEMP/hg002-resources-samples.tsv"
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          sample_resources() {
+            local mem work_free docker_free
+            mem=$(awk '/^MemTotal:/ {total=$2} /^MemAvailable:/ {available=$2}
+              END {printf "%d\t%d\n", total, total-available}' /proc/meminfo)
+            work_free=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+            docker_free=$(sudo df -Pk "$docker_root" | awk 'NR==2 {print $4}')
+            printf '%s\t%s\t%s\n' "$mem" "$work_free" "$docker_free"
+          }
+          sample_resources > "$sample"
+          started=$SECONDS
+          (while sleep 2; do sample_resources >> "$sample"; done) &
+          sampler=$!
+          finish_resources() {
+            kill "$sampler" 2>/dev/null || true
+            wait "$sampler" 2>/dev/null || true
+            sample_resources >> "$sample"
+            awk -v elapsed="$((SECONDS-started))" '
+              NR == 1 {work_first=work_min=$3; docker_first=docker_min=$4}
+              $2 > peak {peak=$2}
+              $3 < work_min {work_min=$3}
+              $4 < docker_min {docker_min=$4}
+              END {
+                print "metric\tvalue"
+                print "benchmark_elapsed_seconds\t" elapsed
+                print "runner_memory_total_kib\t" $1
+                print "peak_sampled_runner_memory_used_kib\t" peak
+                print "work_disk_initial_free_kib\t" work_first
+                print "work_disk_minimum_free_kib\t" work_min
+                print "work_disk_peak_additional_use_kib\t" work_first-work_min
+                print "docker_disk_initial_free_kib\t" docker_first
+                print "docker_disk_minimum_free_kib\t" docker_min
+                print "docker_disk_peak_additional_use_kib\t" docker_first-docker_min
+              }
+            ' "$sample" > "$report/resources.tsv"
+            cat "$report/resources.tsv" >> "$GITHUB_STEP_SUMMARY"
+          }
+          trap finish_resources EXIT
           for repeat in 1 2; do
             scripts/ci/hg002-release-evidence.sh run "$RUNNER_TEMP/hg002-work" "$report/repeat-$repeat"
           done
@@ -62,9 +102,10 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hg002-chr20-${{ github.sha }}
+          name: hg002-chr20-gate-${{ github.sha }}
           path: |
             ${{ runner.temp }}/hg002-accuracy/spread.tsv
+            ${{ runner.temp }}/hg002-accuracy/resources.tsv
             ${{ runner.temp }}/hg002-accuracy/repeat-*/chr20.summary.csv
             ${{ runner.temp }}/hg002-accuracy/repeat-*/scores.tsv
             ${{ runner.temp }}/hg002-accuracy/repeat-*/HG002.vcf.gz
@@ -73,4 +114,12 @@ jobs:
             ${{ runner.temp }}/hg002-accuracy/repeat-*/SHA256SUMS
             ${{ runner.temp }}/hg002-accuracy/repeat-*/source-revision.txt
           if-no-files-found: error
+          overwrite: true
+
+      - name: Archive resource measurements even when the benchmark fails
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hg002-chr20-resources-${{ github.sha }}
+          path: ${{ runner.temp }}/hg002-accuracy/resources.tsv
           overwrite: true

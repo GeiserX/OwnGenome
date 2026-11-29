@@ -153,7 +153,7 @@ WF="${REPO}/.github/workflows/publish-release.yml"
 wf=$(sed 's/^[[:space:]]*//' "$WF")
 # shellcheck disable=SC2016 # the lines are workflow text, not shell to expand
 for want in 'scripts/ci/release-notes.sh "$TAG" "$SHA" > "${RUNNER_TEMP}/notes.md"' \
-            'body_path: ${{ runner.temp }}/notes.md' 'draft: false'; do
+            'body_path: ${{ runner.temp }}/approved/notes.md' 'draft: false'; do
   if grep -qxF -- "$want" <<< "$wf"; then ok "release.yml: ${want}"; else bad "release.yml has no line '${want}'"; fi
 done
 if grep -qE '^draft: *true' <<< "$wf"; then bad "release.yml makes a draft"; else ok "release.yml makes no draft"; fi

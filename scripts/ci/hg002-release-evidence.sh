@@ -9,7 +9,16 @@ region=chr20:10000000-10500000
 score_summary() {
     # hap.py summary.csv groups assessed and unknown query calls in QUERY.TOTAL.
     awk -F ',' -v region="$region" '
-        NR == 1 {
+        NR == FNR {
+            if (FNR == 1) next
+            split($0, row, "\t")
+            for (i = 2; i <= 4; i++) {
+                if (row[i] !~ /^0\.[0-9]+$/) exit 1
+                floor[row[1], i] = row[i] + 0
+            }
+            next
+        }
+        FNR == 1 {
             for (i = 1; i <= NF; i++) col[$i] = i
             printf "region\tclass\ttruth_tp\tquery_tp\tfn\tfp\tprecision\trecall\tf1\n"
             next
@@ -29,11 +38,23 @@ score_summary() {
             if (truth_tp < 1 || query_tp < 1) exit 1
             p = query_tp / (query_tp + fp)
             r = truth_tp / (truth_tp + fn)
+            score[2] = p
+            score[3] = r
+            score[4] = 2*p*r/(p+r)
+            split("class precision recall f1", metric, " ")
+            for (i = 2; i <= 4; i++) {
+                if (!(($1, i) in floor)) exit 1
+                if (score[i] < floor[$1, i]) {
+                    printf "%s %s %.9f is below the chr20 floor %.6f\n",
+                        $1, metric[i], score[i], floor[$1, i] > "/dev/stderr"
+                    failed = 1
+                }
+            }
             printf "%s\t%s\t%d\t%d\t%d\t%d\t%.9f\t%.9f\t%.9f\n", region, $1,
-                truth_tp, query_tp, fn, fp, p, r, 2*p*r/(p+r)
+                truth_tp, query_tp, fn, fp, p, r, score[4]
         }
-        END { if (seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1 }
-    ' "$1" || die "hap.py did not report assessed PASS SNP and INDEL matches in $region"
+        END { if (failed || seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1 }
+    ' scripts/ci/hg002-accuracy-chr20.tsv "$1" || die "hap.py SNP or INDEL scores failed the chr20 accuracy check in $region"
 }
 
 if [[ ${1:-} == scores && $# == 2 ]]; then
@@ -93,6 +114,7 @@ score_summary "$evidence/chr20.summary.csv" > "$evidence/scores.tsv"
 
 cp "$data/HG002/vcf/HG002.vcf.gz"{,.tbi} "$evidence/"
 (cd "$evidence" && sha256sum HG002.vcf.gz HG002.vcf.gz.tbi chr20.summary.csv scores.tsv > SHA256SUMS)
-[[ "$(git rev-parse HEAD)" == "$revision" ]] && git diff --quiet HEAD \
-    || die "pipeline checkout changed during the benchmark"
+if [[ "$(git rev-parse HEAD)" != "$revision" ]] || ! git diff --quiet HEAD; then
+    die "pipeline checkout changed during the benchmark"
+fi
 printf '%s\n' "$revision" > "$evidence/source-revision.txt"

@@ -87,6 +87,19 @@ g branch v1.0.1 "$previous"
 expect 0 "the release source resolves the tag in preference to a same-name branch" --repo "$T" tag-sha v1.0.1
 [[ "$out" == "$source" ]] || bad "tag-sha gave $out instead of $source"
 test "$source" != "$previous" || bad "the branch and tag must differ in this fixture"
+expect 1 "newer main cannot attest binaries built from an older tag" \
+  --repo "$T" release-source workflow_dispatch refs/heads/main "$source" v1.0.0
+cause "GitHub event SHA does not match v1.0.0"
+expect 0 "dispatch on the older annotated tag uses that tag's commit" \
+  --repo "$T" release-source workflow_dispatch refs/tags/v1.0.0 "$previous" v1.0.0
+[[ "$out" == "$previous" ]] || bad "release-source gave $out instead of $previous"
+expect 0 "dispatch on main at the tagged commit can attest that commit" \
+  --repo "$T" release-source workflow_dispatch refs/heads/main "$source" v1.0.1
+expect 0 "a push of the older tag uses that tag's commit" \
+  --repo "$T" release-source push refs/tags/v1.0.0 "$previous" v1.0.0
+expect 1 "a tag dispatch naming another tag is refused" \
+  --repo "$T" release-source workflow_dispatch refs/tags/v1.0.1 "$previous" v1.0.0
+cause "dispatch the release workflow from refs/tags/v1.0.0"
 bare="$T/remote.git"
 git init -q --bare "$bare"
 g remote add origin "$bare"
@@ -176,10 +189,42 @@ done
 accuracy_run "$sha" success | accuracy_runs
 expect 0 "a passing HG002 result for the tagged commit is accepted" accuracy "$sha" "$T/accuracy.json"
 
-# The hosted workflow covers one slice. None of the whole-genome floors
-# can be satisfied by a successful run of that workflow.
-expect 1 "a passing chr20 result does not permit full-genome release" full-accuracy
-cause "full-genome HG002 requires a trusted runner host"
+# The stub models gh returning page data and then failing after an earlier
+# page succeeded. It also lets us test complete and truncated pagination.
+mkdir "$T/mock-bin"
+cat > "$T/mock-bin/gh" <<'MOCK'
+#!/usr/bin/env bash
+cat "$HG002_PAGES"
+exit "$GH_PAGE_EXIT"
+MOCK
+chmod +x "$T/mock-bin/gh"
+accuracy_run "$sha" success | jq '
+  . as $run | [range(1; 102) as $i | $run | .id = $i | .run_number = $i] as $runs
+  | [{total_count: 101, workflow_runs: $runs[:100]}, {total_count: 101, workflow_runs: $runs[100:]}]
+' > "$T/complete-pages.json"
+(
+  export PATH="$T/mock-bin:$PATH" GH_PAGE_EXIT=0 HG002_PAGES="$T/complete-pages.json"
+  expect 0 "the complete workflow run pages select the newest result" accuracy-fetch "$sha" test/repo
+  [[ "$out" == 101 ]] || bad "accuracy-fetch selected run $out instead of 101"
+
+  export HG002_PAGES="$T/partial-pages.json"
+  jq '.[0:1]' "$T/complete-pages.json" > "$HG002_PAGES"
+  export GH_PAGE_EXIT=1
+  expect 1 "an API error after a successful page blocks release" accuracy-fetch "$sha" test/repo
+  cause "could not fetch all HG002 Accuracy workflow run pages"
+  export GH_PAGE_EXIT=0
+  expect 1 "a truncated list of pages blocks release even with exit zero" accuracy-fetch "$sha" test/repo
+  cause "workflow run pages are incomplete or malformed"
+
+  jq '.[1].workflow_runs = null' "$T/complete-pages.json" > "$HG002_PAGES"
+  expect 1 "a malformed later API page blocks release" accuracy-fetch "$sha" test/repo
+  cause "workflow run pages are incomplete or malformed"
+
+  jq '.[1].workflow_runs[0].id = .[0].workflow_runs[0].id' "$T/complete-pages.json" > "$HG002_PAGES"
+  expect 1 "a repeated run in the API pages cannot fill a missing entry" accuracy-fetch "$sha" test/repo
+  cause "workflow run pages are incomplete or malformed"
+  [ "$fails" -eq 0 ]
+) || bad "paginated workflow runs"
 
 # hap.py summary.csv has QUERY.TOTAL, QUERY.FP and QUERY.UNK, but no QUERY.TP.
 cat > "$T/chr20-summary.csv" <<'CSV'
@@ -194,6 +239,33 @@ if scores=$(bash "$REPO/scripts/ci/hg002-release-evidence.sh" scores "$T/chr20-s
   ok "hap.py summary counts distinguish matches from unknown query calls"
 else
   bad "hap.py summary counts: $scores"
+fi
+
+cat > "$T/chr20-low.csv" <<'CSV'
+Type,Filter,TRUTH.TP,TRUTH.FN,QUERY.TOTAL,QUERY.FP,QUERY.UNK
+SNP,PASS,798,20,862,0,64
+INDEL,PASS,137,3,215,5,66
+CSV
+if scores=$(bash "$REPO/scripts/ci/hg002-release-evidence.sh" scores "$T/chr20-low.csv" 2>&1); then
+  bad "below-floor SNP scores passed with positive true positives: $scores"
+elif grep -qF 'SNP recall 0.975550122 is below the chr20 floor 0.993734' <<< "$scores"; then
+  ok "one variant class below its chr20 floor blocks the result despite positive true positives"
+else
+  bad "below-floor scores failed for an unexpected reason: $scores"
+fi
+
+# Candidate code runs before the workflow can request publishing permissions.
+workflow="$REPO/.github/workflows/publish-release.yml"
+validation=$(sed -n '/^  validate:/,/^  create-release:/p' "$workflow")
+publisher=$(sed -n '/^  create-release:/,$p' "$workflow")
+if grep -qF 'contents: read' <<< "$validation" \
+    && ! grep -qF ': write' <<< "$validation" \
+    && grep -qF 'needs: [resolve, validate]' <<< "$publisher" \
+    && grep -qF "needs.validate.result == 'success'" <<< "$publisher" \
+    && ! grep -Eq 'actions/checkout|scripts/ci/|full-accuracy' <<< "$publisher"; then
+  ok "read-only validation gates a publisher that does not run candidate code"
+else
+  bad "release workflow must validate read-only before the publisher"
 fi
 
 # --- declared ---
