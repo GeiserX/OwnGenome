@@ -15,7 +15,7 @@ ANNOT="${GENOME_DIR}/annotations"
 (
   set -e
   mkdir -p "${GENOME_DIR}/${S}/vep" "$ANNOT" "$P/bin/.og"
-  cp "${REPO}/bin/og" "$P/bin/"
+  cp "${REPO}/bin/og" "${REPO}/bin/check_revel_header.sh" "$P/bin/"
   cp "${REPO}"/bin/.og/og-linux-* "$P/bin/.og/"
 
   # Use synthetic CSQ entries with LOW impact so that an impact tier cannot
@@ -135,5 +135,26 @@ check_eq "Nextflow score INFO types" \
   "$(info_types "nextflow/${S}/vep/${S}_annotated.vcf.gz")" "$expected_types"
 check_eq "step 30 score INFO types" \
   "$(info_types "${S}/vep/${S}_annotated.vcf.gz")" "$expected_types"
+
+# An original nine-column header makes vcfanno look at the wrong allele
+# columns. Use the same five-column data rows and a fresh publish directory.
+{
+  printf '#chr\thg19_pos\tgrch38_pos\tref\talt\taaref\taaalt\tREVEL\tEnsembl_transcriptid\n'
+  tail -n +2 "$ANNOT/revel_grch38.tsv"
+} > "$ANNOT/revel_wrong.tsv"
+in_genome "$BCFTOOLS_HTTPS_IMAGE" bash -ec '
+  bgzip -c annotations/revel_wrong.tsv > annotations/revel_grch38.tsv.gz
+  tabix -f -s 1 -b 2 -e 2 annotations/revel_grch38.tsv.gz
+'
+check_eq "build the malformed REVEL table and index" "$?" 0
+(
+  cd "$WORK" && nextflow run "$P/main.nf" -ansi-log false \
+    -c "${REPO}/conf/containers.config" -work-dir "${WORK}/wrong-work" --outdir "${WORK}/wrong-out"
+) > "${CASE_TMP}/wrong-revel.log" 2>&1
+NF_RC=$?
+cat "${CASE_TMP}/wrong-revel.log"
+check "Nextflow rejects a malformed REVEL header" test "$NF_RC" -ne 0
+check "Nextflow names the REVEL header problem" grep -q 'has the header line' "${CASE_TMP}/wrong-revel.log"
+check "Nextflow publishes no annotated VCF for the malformed table" test ! -e "${WORK}/wrong-out/${S}/vep/${S}_annotated.vcf.gz"
 
 finish

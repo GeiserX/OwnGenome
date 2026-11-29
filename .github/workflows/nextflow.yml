@@ -151,22 +151,22 @@ jobs:
         if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
         timeout-minutes: 20
         run: |
-          # Many bioinformatics images run as non-root, which cannot write the
-          # Nextflow work directory on a GitHub-hosted runner.
+          # The runner owns this work directory. Use the Docker profile's
+          # caller UID and GID, including its per-process overrides.
+          mkdir -p "${RUNNER_TEMP}/test-work"
           cat > "${RUNNER_TEMP}/ci.config" <<'CICONF'
           timeline.enabled = false
           report.enabled = false
-          docker.runOptions = '-u 0:0'
           process.resourceLimits = [ cpus: 2, memory: '6.GB', time: '1.h' ]
           CICONF
           nextflow run main.nf -profile test,docker -stub -ansi-log false -c "${RUNNER_TEMP}/ci.config" \
-            --outdir "${RUNNER_TEMP}/test-out"
+            -work-dir "${RUNNER_TEMP}/test-work" --outdir "${RUNNER_TEMP}/test-out"
 
       # The docker profile runs every container with --network none, with no
       # exception: Cyrius is opt-in and runs from the install setup.sh
       # --cyrius made. A default run has no CYRIUS task at all. Each task's
       # .command.run holds its docker run line.
-      - name: Every container ran without network, and a default run has no CYRIUS task
+      - name: Check the stub containers' user and network options
         if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
         run: |
           total=0 cyrius=0 bad=0
@@ -179,8 +179,21 @@ jobs:
             if ! grep -q -- '--network none' <<<"$line"; then
               echo "FAIL ${name}: no --network none"; bad=$((bad + 1))
             fi
-          done < <(find work -name .command.run)
-          echo "tasks: ${total}, CYRIUS tasks: ${cyrius}, with network: ${bad}"
+            # shellcheck disable=SC2016  # Nextflow's wrapper expands these variables
+            if ! grep -Fq -- '-u ${UID}:${GROUPS}' <<<"$line"; then
+              echo "FAIL ${name}: no caller UID:GID"; bad=$((bad + 1))
+            fi
+            case "$name" in
+              *CPSR*|*CNVPYTOR*) want_root=true ;;
+              *) want_root=false ;;
+            esac
+            if grep -Eq -- '(-u|--user) 0:0' <<<"$line"; then
+              $want_root || { echo "FAIL ${name}: unexpected root user"; bad=$((bad + 1)); }
+            elif $want_root; then
+              echo "FAIL ${name}: missing root override"; bad=$((bad + 1))
+            fi
+          done < <(find "${RUNNER_TEMP}/test-work" -name .command.run)
+          echo "tasks: ${total}, CYRIUS tasks: ${cyrius}, option errors: ${bad}"
           [ "$total" -gt 1 ] && [ "$cyrius" -eq 0 ] && [ "$bad" -eq 0 ]
 
       # Every tool with no container engine: the stubs only touch files. Each

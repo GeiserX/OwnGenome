@@ -8,9 +8,10 @@
 #   run      written_utc, written_by, git_commit, og_tree_hash (the rust/ tree
 #            the og binary in bin/.og was built from, or "not built"),
 #            pipeline_version (the OwnGenome release: the version in
-#            nextflow.config's manifest block), declared_sex, intervals (the
-#            regions the run called, INTERVALS as run-all.sh passes it to
-#            --intervals; no row for a whole-genome run, nor for step 29's
+#            nextflow.config's manifest block), declared_sex,
+#            model_type (WES for an exome), intervals (the regions the run
+#            called, INTERVALS as run-all.sh passes it to --intervals; no
+#            row for a whole-genome run, nor for step 29's
 #            genome and chip)
 #   version  every NAME=VALUE line of versions.env
 #   image    each *_IMAGE reference and the digest Docker resolved it to
@@ -25,6 +26,8 @@
 #            named in the hla.dat the run used), pgs:<ID> (the header lines of
 #            each PGS scoring file)
 #
+# MODEL_TYPE: WES records the exome model; WGS clears it. If unset, preserve
+# a WES row from the existing manifest when refreshing its other rows.
 # HLA_DAT: the hla.dat the run used (run-all.sh passes it). Without it the
 # script reads the one setup.sh installs (data_file hla_dat), then an older
 # t1k_idx/hlaidx/hla.dat, then the release in the name of the T1K index folder
@@ -82,6 +85,16 @@ if [ ! -r "${PGP_ROOT}/nextflow.config" ]; then
 fi
 [ -z "$release" ] || row run pipeline_version "$release"
 [ -z "$DECLARED_SEX" ] || row run declared_sex "$DECLARED_SEX"
+# Read the old manifest once when the caller is refreshing an existing run
+# without specifying a model. An explicit WGS run supersedes an older exome.
+model_type=${MODEL_TYPE:-}
+if [ -z "$model_type" ] && [ -r "$OUT" ]; then
+  model_type=$(awk -F'\t' '
+    $1 == "run" && $2 == "model_type" && $3 == "WES" {print $3; exit}
+  ' "$OUT")
+fi
+[ "$model_type" != WES ] || row run model_type WES
+
 # The regions the run was limited to (INTERVALS, run-all.sh's --intervals), on
 # one line with single spaces, so a tab or newline in the value cannot break
 # the row. og summary collect reads it and marks the genome-wide sections

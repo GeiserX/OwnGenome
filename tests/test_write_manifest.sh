@@ -28,7 +28,7 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 fails=0
 # The run intervals row comes from INTERVALS: only section 3 sets it.
-unset INTERVALS
+unset INTERVALS MODEL_TYPE
 ok()  { echo "PASS $*"; }
 bad() { echo "FAIL $*"; fails=$((fails + 1)); }
 
@@ -82,6 +82,28 @@ writers() {
   done
   echo "$codes"
 }
+
+# The report can refresh a manifest without a model in its environment.
+# An explicit WGS run on the same sample clears the prior WES model.
+model_manifest() {
+  CONTAINER_ENGINE=true GENOME_DIR="${T}/model" bash "${REPO}/bin/write_manifest.sh" s1 test >/dev/null
+}
+manifest_model() {
+  awk -F'\t' '$1 == "run" && $2 == "model_type" {print $3}' "${T}/model/s1/run_manifest.tsv"
+}
+if MODEL_TYPE=WES model_manifest && [ "$(manifest_model)" = WES ]; then
+  ok "MODEL_TYPE=WES writes the exome model once"
+else
+  bad "MODEL_TYPE=WES did not write the exome model once"
+fi
+printf 'run\tmodel_type\tWES\n' > "${T}/model/s1/run_manifest.tsv"
+if (unset MODEL_TYPE; model_manifest) && [ "$(manifest_model)" = WES ]; then
+  ok "a rewrite without MODEL_TYPE preserves WES"
+else
+  bad "a rewrite without MODEL_TYPE dropped WES"
+fi
+printf 'run\tmodel_type\tWES\n' > "${T}/model/s1/run_manifest.tsv"
+if MODEL_TYPE=WGS model_manifest && [ -z "$(manifest_model)" ]; then ok "explicit WGS clears WES"; else bad "explicit WGS retained WES"; fi
 
 # A lone writer, for the set of rows.
 mkdir -p "${T}/lone/s1"

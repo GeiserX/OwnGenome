@@ -192,6 +192,15 @@ else
   echo "FAIL: the docker profile does not run tasks as the caller ($(id -u):$(id -g)): ${OPTS}"
   FAILS=$((FAILS + 1))
 fi
+# Apply the stub job's override after the profile, as Nextflow's -c does.
+STUB_OPTS=$(sed -n "s/^ *docker\.runOptions *= *'\(.*\)'\$/\1/p" "${REPO}/.github/workflows/nextflow.yml")
+if runs_as_caller "${STUB_OPTS:-$OPTS}"; then
+  echo "ok:   the Docker stub job uses the caller's UID and GID"
+else
+  echo "FAIL: the Docker stub job overrides the caller's UID and GID: ${STUB_OPTS}"
+  FAILS=$((FAILS + 1))
+fi
+
 # Controls: the profile of before, and the user flag dropped, are refused.
 for bad in "--user root:root" "-e HOME=/tmp"; do
   if runs_as_caller "$bad"; then
