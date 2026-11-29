@@ -24,7 +24,7 @@ name: Freshness
 # error, never "current"), a download link does not answer 200, or a PGS ID's
 # label names another trait. The issue is written first, so it says why.
 #
-# Pull requests that touch scripts/, docs/ or assets/pgs_scores.tsv get the
+# Pull requests that touch scripts/, docs/, the source table or the PGS table get the
 # parts that fail fast: the download URLs the change adds, the PGS labels when
 # assets/pgs_scores.tsv or scripts/25-prs.sh changes, and a dry run of the
 # report when its own code or versions.env changes. The
@@ -87,7 +87,7 @@ concurrency:
 jobs:
   # Every pull request starts this workflow, so main can require its checks.
   # This job says whether a pull request touches scripts/, docs/,
-  # versions.env, assets/pgs_scores.tsv, the curated PGx tables,
+  # versions.env, assets/data-sources.tsv, assets/pgs_scores.tsv, the curated PGx tables,
   # rust/crates/og-fresh/ or this file;
   # when it does not, self-tests and pull-request are skipped, which GitHub
   # counts as passed.
@@ -118,7 +118,7 @@ jobs:
           if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           git diff --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
           cat "${RUNNER_TEMP}/changed.txt"
-          if grep -qE '^(scripts|docs|rust/crates/og-fresh)/|^(versions\.env|assets/pgs_scores\.tsv|assets/pgx_(contraindications|inhibitors|genes)\.tsv|\.github/workflows/freshness\.yml)$' "${RUNNER_TEMP}/changed.txt"; then
+          if grep -qE '^(scripts|docs|rust/crates/og-fresh)/|^(versions\.env|assets/(data-sources|pgs_scores)\.tsv|assets/pgx_(contraindications|inhibitors|genes)\.tsv|\.github/workflows/freshness\.yml)$' "${RUNNER_TEMP}/changed.txt"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "Nothing the freshness checks read changed: they are skipped."
@@ -215,6 +215,7 @@ jobs:
         # The exit is inside the braces: a variable set left of a pipe is lost, so
         # the failure has to leave as the left side's status (pipefail).
         run: |
+          export LINKS_BATCH_DEADLINE=$(($(date +%s) + 240))
           { rc=0; for b in $BASES; do scripts/ci/check-links.sh --since "$b" || rc=1; done; exit "$rc"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Every PGS ID's label matches the PGS Catalog

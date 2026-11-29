@@ -17,10 +17,10 @@
 #
 # Each URL gets a HEAD request (redirects followed); when that is not 200, a GET
 # of one byte (Range: bytes=0-0), since some servers refuse HEAD. 200 and 206
-# pass. A 5xx is asked again a few times (LINKS_5XX_TRIES, below). Anything
-# else fails, and so does no answer at all or a 5xx on every try: a timeout or
-# a DNS error is a failure, never a pass. The self-test's controls ask
-# github.com; when it still answers 5xx, the self-test fails naming the outage.
+# pass. HTTP 408, 429, and 5xx are retried with short backoff. Requests are capped
+# at 8 seconds each, 25 seconds per URL and 240 seconds per batch by default.
+# A timeout or a URL left over when the batch budget expires fails the check.
+# The self-test names github.com if the controls keep receiving 5xx there.
 #
 # Usage:
 #   scripts/ci/check-links.sh [ROOT]     check the tree at ROOT (default: repo)
@@ -39,6 +39,11 @@ REPO_ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 # another og binary.
 OG=${OG:-${REPO_ROOT}/bin/og}
 JOBS=${LINKS_JOBS:-8}
+LINKS_REQUEST_TIMEOUT=${LINKS_REQUEST_TIMEOUT:-8}
+LINKS_URL_TIMEOUT=${LINKS_URL_TIMEOUT:-25}
+LINKS_BATCH_TIMEOUT=${LINKS_BATCH_TIMEOUT:-240}
+LINKS_5XX_TRIES=${LINKS_5XX_TRIES:-3}
+LINKS_5XX_DELAY=${LINKS_5XX_DELAY:-2}
 
 # Prints "URL<TAB>file:line" for every candidate URL under $1, before variable
 # expansion.
@@ -50,24 +55,6 @@ raw_urls() {
         awk -v F="${f#"${root}"/}" '!/^[[:space:]]*#/ && /https?:\/\// { print F ":" FNR "\t" $0 }' "$f"
       done
     fi
-    if [ -f "${root}/assets/data-sources.tsv" ]; then
-      awk -F'\t' -v F=assets/data-sources.tsv '
-        /^#/ || $1 == "id" || NF < 8 { next }
-        {
-          split("", p); np = 0; nw = split($5, w, " ")
-          for (i = 1; i <= nw; i++) {
-            k = index(w[i], "..")
-            if (k > 0) { for (x = substr(w[i], 1, k - 1) + 0; x <= substr(w[i], k + 2) + 0; x++) p[++np] = x }
-            else p[++np] = w[i]
-          }
-          for (c = 6; c <= 8; c += 2) {
-            u = $c
-            if (u !~ /^(https?:\/\/|\$)/) continue
-            if (np == 0 || index(u, "{part}") == 0) { print F ":" FNR "\t" u; continue }
-            for (j = 1; j <= np; j++) { v = u; gsub(/\{part\}/, p[j], v); print F ":" FNR "\t" v }
-          }
-        }' "${root}/assets/data-sources.tsv"
-    fi
     if [ -d "${root}/docs" ]; then
       find "${root}/docs" -name '*.md' -type f | sort | while read -r f; do
         awk -v F="${f#"${root}"/}" '
@@ -76,11 +63,6 @@ raw_urls() {
       done
     fi
   } | while IFS=$'\t' read -r loc line; do
-    # A table field that starts with a pin can become a URL after expansion.
-    if [[ "$loc" == assets/data-sources.tsv:* && "$line" == '$'* ]]; then
-      printf '%s\t%s\n' "$line" "$loc"
-      continue
-    fi
     grep -oE "https?://[^[:space:]\"'\`<>()]+" <<<"$line" | while read -r u; do
       printf '%s\t%s\n' "$u" "$loc"
     done
@@ -94,19 +76,109 @@ expand_vars() {
   "$OG" dev versions expand --env "${1}/versions.env"
 }
 
+# Enumerate the URL and checksum-list fields, then resolve them with setup's
+# own parser. The link checker has also accepted bare $NAME pins. Convert
+# them to setup's braced spelling in a temporary copy before resolving.
+table_urls() (
+  local root table tmp file id line field part url
+  local -a args
+  root=$(cd -- "$1" && pwd) || return 1
+  table="$root/assets/data-sources.tsv"
+  [ -f "$table" ] || return 0
+  tmp=$(mktemp -d) || return 1
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/assets" "$tmp/scripts/lib" || return 1
+  if [ -f "$root/versions.env" ]; then
+    ln -s "$root/versions.env" "$tmp/versions.env" || return 1
+  else
+    : > "$tmp/versions.env" || return 1
+  fi
+  for file in scripts/lib/common.sh scripts/setup.sh; do
+    if [ -f "$root/$file" ]; then
+      ln -s "$root/$file" "$tmp/$file" || return 1
+    fi
+  done
+
+  awk -F '\t' -v OFS='\t' -v dest="$tmp/assets/data-sources.tsv" '
+    function brace(s,   out, token) {
+      while (match(s, /\$\{[^}]*\}|\$[A-Z][A-Z0-9_]*/)) {
+        token = substr(s, RSTART, RLENGTH)
+        out = out substr(s, 1, RSTART - 1)
+        out = out (substr(token, 2, 1) == "{" ? token : "$" "{" substr(token, 2) "}")
+        s = substr(s, RSTART + RLENGTH)
+      }
+      return out s
+    }
+    function emit(field, part) { print $1, FNR, field, part }
+    !/^#/ && $1 != "id" && NF >= 8 {
+      $6 = brace($6)
+      $8 = brace($8)
+      for (col = 6; col <= 8; col += 2) {
+        if (col == 6 ? ($6 == "" || $6 == "-") : ($8 !~ /^(https?:\/\/|\$)/)) continue
+        field = (col == 6 ? "url" : "value")
+        if ($5 == "") { emit(field, ""); continue }
+        count = split($5, parts, " "); for (i = 1; i <= count; i++) {
+          if (split(parts[i], range, /\.\./) == 2 && range[1] ~ /^[0-9]+$/ && range[2] ~ /^[0-9]+$/ && range[1]+0 <= range[2]+0) {
+            for (j = range[1]+0; j <= range[2]+0; j++) emit(field, j)
+          } else {
+            emit(field, parts[i])
+          }
+        }
+      }
+    }
+    { print > dest }
+  ' "$table" > "$tmp/fields" || return 1
+  while IFS=$'\t' read -r id line field part; do
+    args=(setup source "$id" "$field" --root "$tmp")
+    if [ -n "$part" ]; then args+=(--part "$part"); fi
+    if ! url=$("$OG" "${args[@]}"); then
+      echo "ERROR: assets/data-sources.tsv:$line: cannot resolve $field for $id" >&2
+      return 1
+    fi
+    case "$url" in
+      http://*|https://*)
+        if [[ "$url" == *[[:space:]]* ]]; then
+          echo "ERROR: assets/data-sources.tsv:$line: $field for $id contains whitespace" >&2
+          return 1
+        fi
+        printf '%s\tassets/data-sources.tsv:%s\n' "$url" "$line"
+        ;;
+      *)
+        if [ "$field" = url ] && [ "$url" != "-" ]; then
+          echo "ERROR: assets/data-sources.tsv:$line: $field for $id is not an HTTP URL" >&2
+          return 1
+        fi
+        ;;
+    esac
+  done < "$tmp/fields"
+)
+
 # Prints "URL<TAB>locations" (locations joined by ", "), one line per URL.
 collect() {
-  raw_urls "$1" | expand_vars "$1" | awk -F'\t' '
+  {
+    raw_urls "$1" | expand_vars "$1" || return 1
+    table_urls "$1" || return 1
+  } | awk -F'\t' '
     $1 !~ /^https?:\/\// { next }
-    { if (!($1 in loc)) { order[++n] = $1; loc[$1] = $2 } else if (index(loc[$1], $2) == 0) { loc[$1] = loc[$1] ", " $2 } }
+    !seen[$1,$2]++ {
+      if ($1 in loc) { loc[$1] = loc[$1] ", " $2 }
+      else { order[++n] = $1; loc[$1] = $2 }
+    }
     END { for (i = 1; i <= n; i++) print order[i] "\t" loc[order[i]] }'
 }
 
 # True when URL $1 cannot be requested as written.
 unresolved() {
-  case "$1" in
-    *'$'*|*'%'*|*'*'*|*'{'*|*'}'*) return 0 ;;
+  local url=$1
+  while [[ "$url" =~ %[[:xdigit:]]{2} ]]; do
+    url=${url/"${BASH_REMATCH[0]}"/}
+  done
+  case "$url" in
+    *'%'*|*'{'*|*'}'*) return 0 ;;
   esac
+  if [[ "$2" != *assets/data-sources.tsv:* && ( "$url" == *'$'* || "$url" == *'*'* ) ]]; then
+    return 0
+  fi
   local host=${1#*://}
   host=${host%%/*}
   case "$host" in
@@ -117,31 +189,90 @@ unresolved() {
   return 1
 }
 
-# Prints "CODE<TAB>URL"; CODE is 000 when the server never answered. A 5xx
-# answer (the host is failing, not the link) is asked again up to
-# LINKS_5XX_TRIES times in all (default 3), LINKS_5XX_DELAY seconds times the
-# try number apart (default 10: 10 s, then 20 s); the last answer is reported,
-# so a host that keeps answering 5xx still fails the check.
-probe() {
-  local url=$1 code retry=${LINKS_RETRY:-2} tries=${LINKS_5XX_TRIES:-3} delay=${LINKS_5XX_DELAY:-10} i=1
-  local common=(-s -o /dev/null -w '%{http_code}' -L --connect-timeout 15 --max-time 60
-    --retry "$retry" --retry-delay 5 -A 'OwnGenome link check (curl)')
-  while :; do
-    code=$(curl "${common[@]}" -I "$url" 2>/dev/null) || true
-    if [ "$code" != 200 ]; then
-      code=$(curl "${common[@]}" -r 0-0 "$url" 2>/dev/null) || true
-    fi
-    [[ "$code" == 5[0-9][0-9] ]] && [ "$i" -lt "$tries" ] || break
-    sleep $((delay * i))
-    i=$((i + 1))
-  done
-  printf '%s\t%s\n' "${code:-000}" "$url"
+# Each host has one worker. Every request shares the same batch deadline and
+# every retry of a URL shares its shorter deadline. Curl performs one request
+# per call, so Retry-After and curl's own retry loop cannot extend these limits.
+request() {
+  local url=$1 deadline=$2 now remaining limit code rc=0
+  shift 2
+  now=$(date +%s)
+  if [ "$now" -ge "$LINKS_BATCH_DEADLINE" ]; then
+    echo 'batch budget exhausted'
+    return
+  fi
+  remaining=$((deadline - now))
+  if [ "$remaining" -le 0 ]; then
+    echo 'timed out'
+    return
+  fi
+  limit=$((remaining < LINKS_REQUEST_TIMEOUT ? remaining : LINKS_REQUEST_TIMEOUT))
+  code=$(curl -q -s -o /dev/null -w '%{http_code}' -L --globoff --path-as-is \
+    --connect-timeout "$limit" --max-time "$limit" \
+    -A 'OwnGenome link check (curl)' "$@" "$url" 2>/dev/null) || rc=$?
+  case "$rc" in
+    0) echo "${code:-000}" ;;
+    28) echo 'timed out' ;;
+    *) echo '000' ;;
+  esac
+}
+
+probe_host() {
+  local url code deadline now i delay
+  while IFS= read -r url; do
+    now=$(date +%s)
+    deadline=$((now + LINKS_URL_TIMEOUT))
+    if [ "$deadline" -gt "$LINKS_BATCH_DEADLINE" ]; then deadline=$LINKS_BATCH_DEADLINE; fi
+    for ((i=1; i<=LINKS_5XX_TRIES; i++)); do
+      code=$(request "$url" "$deadline" -I)
+      case "$code" in
+        200|206|408|429|5[0-9][0-9]|000|'timed out'|'batch budget exhausted') ;;
+        *) code=$(request "$url" "$deadline" -r 0-0) ;;
+      esac
+      case "$code" in
+        408|429|5[0-9][0-9]) ;;
+        *) break ;;
+      esac
+      [ "$i" -lt "$LINKS_5XX_TRIES" ] || break
+      now=$(date +%s)
+      delay=$((LINKS_5XX_DELAY * i))
+      if [ "$((now + delay))" -ge "$deadline" ]; then
+        if [ "$deadline" -eq "$LINKS_BATCH_DEADLINE" ]; then
+          code='batch budget exhausted'
+        else
+          code='timed out'
+        fi
+        break
+      fi
+      if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
+    done
+    printf '%s\t%s\n' "$code" "$url"
+  done < "$1"
+}
+
+report_skips() {
+  local url loc nskip
+  nskip=$(grep -c . "$1" || true)
+  if [ "$nskip" -gt 0 ]; then
+    printf '\n<details><summary>Not checked, because they hold a run-time value: %s</summary>\n\n' "$nskip"
+    while IFS=$'\t' read -r url loc; do
+      # shellcheck disable=SC2016  # literal backticks for Markdown
+      printf -- '- `%s` (%s)\n' "$url" "$loc"
+    done < "$1"
+    printf '\n</details>\n'
+  fi
 }
 
 # check_tree ROOT [SINCE]: check the URLs under ROOT; with SINCE (a git ref of
 # ROOT's repository), only the URLs that tree did not already have.
 check_tree() {
-  local root=$1 since=${2:-} list tmp n=0 nskip=0 nbad=0 nold=0 url loc code
+  local root=$1 since=${2:-} list tmp n=0 nbad=0 nold=0 url loc code
+  if ! [[ "$JOBS" =~ ^[1-9][0-9]?$ && "$LINKS_REQUEST_TIMEOUT" =~ ^[1-9][0-9]?$ \
+      && "$LINKS_URL_TIMEOUT" =~ ^[1-9][0-9]?$ && "$LINKS_BATCH_TIMEOUT" =~ ^[1-9][0-9]{0,2}$ \
+      && "$LINKS_5XX_TRIES" =~ ^[1-5]$ && "$LINKS_5XX_DELAY" =~ ^[0-5]$ \
+      && "${LINKS_BATCH_DEADLINE:-0}" =~ ^[0-9]{1,12}$ ]]; then
+    echo "ERROR: invalid link worker, timeout or retry setting" >&2
+    return 1
+  fi
   list=$(collect "$root") || { echo "ERROR: could not read the URLs under ${root}" >&2; return 1; }
   tmp=$(mktemp -d)
   : > "${tmp}/check"; : > "${tmp}/skip"; : > "${tmp}/old"
@@ -167,35 +298,47 @@ check_tree() {
     [ -n "$url" ] || continue
     if grep -qxF "$url" "${tmp}/old"; then
       nold=$((nold + 1))
-    elif unresolved "$url"; then
+    elif unresolved "$url" "$loc"; then
       printf '%s\t%s\n' "$url" "$loc" >> "${tmp}/skip"
     else
       printf '%s\n' "$url" >> "${tmp}/check"
     fi
   done <<<"$list"
   n=$(grep -c . "${tmp}/check" || true)
-  nskip=$(grep -c . "${tmp}/skip" || true)
 
   if [ -n "$since" ] && [ "$n" -eq 0 ]; then
     echo "No new or changed download URL since ${since} (${nold} unchanged, not requested)."
+    report_skips "$tmp/skip"
     rm -rf "$tmp"
     return 0
   fi
   if [ "$n" -eq 0 ]; then
     echo "ERROR: no URL to check under ${root}; the extraction is broken or the tree is wrong." >&2
+    report_skips "$tmp/skip"
     rm -rf "$tmp"
     return 1
   fi
 
-  export -f probe
-  export LINKS_RETRY LINKS_5XX_TRIES LINKS_5XX_DELAY
+  local deadline
+  deadline=$(($(date +%s) + LINKS_BATCH_TIMEOUT))
+  if [ -z "${LINKS_BATCH_DEADLINE:-}" ] || [ "$LINKS_BATCH_DEADLINE" -gt "$deadline" ]; then
+    LINKS_BATCH_DEADLINE=$deadline
+  fi
+  export -f request probe_host
+  export LINKS_BATCH_DEADLINE LINKS_REQUEST_TIMEOUT LINKS_URL_TIMEOUT LINKS_5XX_TRIES LINKS_5XX_DELAY
+  # Host files hold URLs verbatim. xargs receives only file names, via NUL.
+  awk -F/ -v dir="$tmp" '
+    { host = tolower($3); sub(/[?#].*$/, "", host); sub(/^.*@/, "", host); sub(/:[0-9]+$/, "", host)
+      if (!(host in slot)) slot[host] = ++n
+      file = dir "/host." slot[host]; print > file }
+  ' "$tmp/check"
   # shellcheck disable=SC2016  # $1 expands in the child bash
-  xargs -P "$JOBS" -I{} bash -c 'probe "$1"' _ {} < "${tmp}/check" > "${tmp}/codes"
+  printf '%s\0' "$tmp"/host.* | xargs -0 -P "$JOBS" -n 1 bash -c 'probe_host "$1"' _ > "$tmp/codes"
 
-  # A URL with no result line was never probed: count it as failed.
-  while read -r url; do
-    grep -qF "$(printf '\t%s' "$url")" "${tmp}/codes" || printf '000\t%s\n' "$url" >> "${tmp}/codes"
-  done < "${tmp}/check"
+  # A worker that did not produce a result cannot make a link pass.
+  awk -F '\t' 'FILENAME == ARGV[1] { seen[$2] = 1; next }
+    !($0 in seen) { print "not checked\t" $0 }' "$tmp/codes" "$tmp/check" > "$tmp/missing"
+  cat "$tmp/missing" >> "$tmp/codes"
 
   if [ -n "$since" ]; then
     echo "Checked ${n} download URLs that are new since ${since} (${nold} unchanged, not requested)."
@@ -208,7 +351,7 @@ check_tree() {
       200|206) ;;
       *)
         nbad=$((nbad + 1))
-        loc=$(awk -F'\t' -v u="$url" '$1 == u { print $2; exit }' <<<"$list")
+        loc=$(CHECK_URL="$url" awk -F'\t' '$1 == ENVIRON["CHECK_URL"] { print $2; exit }' <<<"$list")
         [ "$nbad" -eq 1 ] && { echo "| HTTP | URL | Where |"; echo "|---|---|---|"; }
         [ "$code" = 000 ] && code="no answer"
         echo "| ${code} | ${url} | ${loc} |"
@@ -221,16 +364,7 @@ check_tree() {
     echo ""
     echo "${nbad} of ${n} did not answer 200."
   fi
-  if [ "$nskip" -gt 0 ]; then
-    echo ""
-    echo "<details><summary>Not checked, because they hold a run-time value: ${nskip}</summary>"
-    echo ""
-    while IFS=$'\t' read -r url loc; do
-      echo "- \`${url}\` (${loc})"
-    done < "${tmp}/skip"
-    echo ""
-    echo "</details>"
-  fi
+  report_skips "$tmp/skip"
   rm -rf "$tmp"
   [ "$nbad" -eq 0 ]
 }
@@ -288,7 +422,7 @@ curl -O https://192.0.2.1/unreachable.tgz
 wget ${good}/blob/main/LICENSE
 \`\`\`
 EOF
-  rc=0; out=$(LINKS_RETRY=0 check_tree "$d" 2>&1) || rc=$?
+  rc=0; out=$(check_tree "$d" 2>&1) || rc=$?
   echo "$out"
   outage "$out" || fail=1
   [ "$rc" -ne 0 ] || { echo "SELF-TEST FAIL: a tree with a dead URL passed"; fail=1; }
@@ -296,7 +430,7 @@ EOF
   grep -qF "| 404 | ${bad}/in-the-table-7 | assets/data-sources.tsv:3 |" <<<"$out" || { echo "SELF-TEST FAIL: the dead URL of the sources table was not reported"; fail=1; }
   grep -qF "| 404 | ${bad}/pinned-download | assets/data-sources.tsv:4 |" <<<"$out" || { echo "SELF-TEST FAIL: the pinned download URL was not reported"; fail=1; }
   grep -qF "| 404 | ${bad}/pinned-checksums | assets/data-sources.tsv:4 |" <<<"$out" || { echo "SELF-TEST FAIL: the pinned checksum-list URL was not reported"; fail=1; }
-  grep -qF "| no answer | https://192.0.2.1/unreachable.tgz |" <<<"$out" || { echo "SELF-TEST FAIL: a URL with no answer was not a failure"; fail=1; }
+  grep -qF -e "| no answer | https://192.0.2.1/unreachable.tgz |" -e "| timed out | https://192.0.2.1/unreachable.tgz |" <<<"$out" || { echo "SELF-TEST FAIL: a URL with no answer was not a failure"; fail=1; }
   grep -qF 'Checked 8 download URLs' <<<"$out" || { echo "SELF-TEST FAIL: expected 8 URLs from scripts, docs and the sources table"; fail=1; }
   grep -qF '5 of 8 did not answer 200' <<<"$out" || { echo "SELF-TEST FAIL: expected 5 of the 8 URLs to fail"; fail=1; }
   if grep -qF 'TESTREPO' <<<"$out"; then
@@ -315,13 +449,13 @@ EOF
   git -C "$g" init -q
   git -C "$g" add scripts
   git -C "$g" -c user.name=link-check -c user.email=link-check@example.invalid commit -q -m base
-  rc=0; out=$(LINKS_RETRY=0 check_tree "$g" HEAD 2>&1) || rc=$?
+  rc=0; out=$(check_tree "$g" HEAD 2>&1) || rc=$?
   outage "$out" || fail=1
   if [ "$rc" -ne 0 ] || ! grep -qF 'No new or changed download URL since HEAD (1 unchanged' <<<"$out"; then
     echo "$out"; echo "SELF-TEST FAIL: --since with no new URL did not pass"; fail=1
   fi
   echo "wget ${bad}/added-by-the-change" >> "${g}/scripts/b.sh"
-  rc=0; out=$(LINKS_RETRY=0 check_tree "$g" HEAD 2>&1) || rc=$?
+  rc=0; out=$(check_tree "$g" HEAD 2>&1) || rc=$?
   echo "$out"
   outage "$out" || fail=1
   if [ "$rc" -eq 0 ] || ! grep -qF "| 404 | ${bad}/added-by-the-change |" <<<"$out" \
