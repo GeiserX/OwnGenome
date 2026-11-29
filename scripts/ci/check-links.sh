@@ -308,7 +308,7 @@ read_outages() {
 # check_tree ROOT [SINCE]: check the URLs under ROOT; with SINCE (a git ref of
 # ROOT's repository), only the URLs that tree did not already have.
 check_tree() (
-  local root=$1 since=${2:-} list tmp n nbad=0 nold=0 noutages=0 url loc code expires
+  local root=$1 since=${2:-} list tmp n ngood=0 nbad=0 nold=0 noutages=0 url loc code expires
   if ! [[ "$JOBS" =~ ^[1-9][0-9]?$ && "$LINKS_REQUEST_TIMEOUT" =~ ^[1-9][0-9]?$ \
       && "$LINKS_URL_TIMEOUT" =~ ^[1-9][0-9]?$ && "$LINKS_BATCH_TIMEOUT" =~ ^[1-9][0-9]{0,2}$ \
       && "$LINKS_5XX_TRIES" =~ ^[1-5]$ && "$LINKS_5XX_DELAY" =~ ^[0-5]$ \
@@ -381,9 +381,13 @@ check_tree() (
     printf 'no URL to check\t%s\t-\n' "$root" >> "$tmp/failures"
   fi
 
+  if ! sort -t$'\t' -k2 "$tmp/codes" > "$tmp/results"; then
+    echo "ERROR: could not sort results" >&2
+    return 1
+  fi
   while IFS=$'\t' read -r code url; do
     case "$code" in
-      200|206) ;;
+      200|206) ngood=$((ngood + 1)) ;;
       *)
         loc=$(CHECK_URL="$url" awk -F'\t' '$1 == ENVIRON["CHECK_URL"] { print $2; exit }' <<<"$list")
         expires=$(OUTAGE_URL="$url" awk -F '\t' -v code="$code" '
@@ -399,7 +403,7 @@ check_tree() (
         fi
         ;;
     esac
-  done < <(sort -t$'\t' -k2 "$tmp/codes")
+  done < "$tmp/results"
   if [ -s "$tmp/failures" ]; then
     printf '\n| HTTP or check failure | URL or input | Where |\n|---|---|---|\n'
     while IFS=$'\t' read -r code url loc; do
@@ -410,7 +414,7 @@ check_tree() (
     printf '\n%s of %s failed.\n' "$nbad" "$n"
   fi
   if [ "$n" -gt 0 ]; then
-    printf '\n%s of %s answered successfully.\n' "$((n - nbad - noutages))" "$n"
+    printf '\n%s of %s answered successfully.\n' "$ngood" "$n"
   fi
   if [ "$noutages" -gt 0 ]; then
     printf '\nTemporary upstream outages\n\n'
@@ -422,7 +426,7 @@ check_tree() (
     ($1 == 200 || $1 == 206) && ($2 in active) {
       printf "- HTTP %s %s. Exception no longer needed, remove it.\n", $1, $2
     }
-  ' "$tmp/active" "$tmp/codes" > "$tmp/recovered"
+  ' "$tmp/active" "$tmp/results" > "$tmp/recovered"
   if [ -s "$tmp/recovered" ]; then
     printf '\nRecovered upstream URLs\n\n'
     cat "$tmp/recovered"

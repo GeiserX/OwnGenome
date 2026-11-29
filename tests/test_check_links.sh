@@ -446,4 +446,25 @@ if [ "$rc" -eq 0 ] && grep -Fq 'SELF-TEST OK' <<<"$out"; then
   pass "the smoke test uses a fixture outage list"
 else echo "$out"; fail "the smoke test picked up the expired production exception"; fi
 
+
+# A failed result sort must fail the check without reporting any probe totals.
+mkdir "$WORK/failing-sort" "$WORK/sort-curl"
+: > "$WORK/no-outages"
+real_sort=$(command -v sort)
+cat > "$WORK/failing-sort/sort" <<'SORT'
+#!/usr/bin/env bash
+case "${*: -1}" in */codes) exit 2 ;; esac
+exec "$REAL_SORT" "$@"
+SORT
+chmod +x "$WORK/failing-sort/sort"
+rc=0
+out=$(PATH="$WORK/failing-sort:$WORK/bin:$PATH" REAL_SORT="$real_sort" \
+  FAKE_CURL_STATE="$WORK/sort-curl" FAKE_OUTAGE_CODE=200 LINKS_5XX_DELAY=0 \
+  LINKS_OUTAGES_FILE="$WORK/no-outages" bash "$checker" "$monthly" 2>&1) || rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'could not sort results' <<<"$out" \
+  && [ "$(wc -l < "$WORK/sort-curl/calls")" -eq 6 ] \
+  && ! grep -Eq 'answered successfully|\| (404|410|503) \|' <<<"$out"; then
+  pass "a failed result sort fails the check without printing partial results"
+else echo "$out"; fail "a failed result sort passed or printed probe results"; fi
+
 [ "$FAILS" -eq 0 ]
