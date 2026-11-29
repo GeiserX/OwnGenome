@@ -1020,6 +1020,8 @@ fn set_cutoff_mtime(path: &Path) {
 
 fn cutoff_snapshot_server(w: &Work) -> Server {
     let mut c = config(w);
+    // Keep host disk telemetry out of the ETag comparison.
+    c.ops.disk_warn_percent = Some("invalid".into());
     c.results = Some(og_live::plugins::ResultsFns {
         build: og_live::results::build,
         overview: og_live::results::overview,
