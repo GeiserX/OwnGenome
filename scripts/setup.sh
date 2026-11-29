@@ -1395,6 +1395,10 @@ install_fine_maps() {
   echo "$gstamp" > "${dir}/maps/DONE"
 }
 
+panel_vcf_complete() {
+  [ -f "$1.vcf.gz" ] && [ -s "$1.vcf.gz" ] && [ -f "$1.vcf.gz.tbi" ] && [ -s "$1.vcf.gz.tbi" ]
+}
+
 # install_ancestry_fine_panel: the reference of step 26b, in
 # reference/ancestry_fine/ANCESTRY_FINE_PANEL (ANCESTRY_FINE_DIR: another
 # folder inside GENOME_DIR). Four parts, each redone only when its inputs change:
@@ -1507,10 +1511,14 @@ install_ancestry_fine_panel() {
   # panel/: redone when the pins, the regions or the people kept change; a
   # chromosome done by an interrupted run with the same inputs is kept.
   pstamp="pins=${ANCESTRY_FINE_PANEL_SHA256} regions=${rstamp:-all} thin=${thin} keep=$(_digest sha256 "${dir}/panel/keep.txt") bcftools=${BCFTOOLS_HTTPS_IMAGE}"
-  if [ "$(cat "${dir}/panel/DONE" 2>/dev/null)" != "$pstamp" ]; then
+  local panel_ready=yes
+  for c in $chroms; do
+    panel_vcf_complete "${dir}/panel/$c" || { panel_ready=no; break; }
+  done
+  if [ "$panel_ready" != yes ] || [ "$(cat "${dir}/panel/DONE" 2>/dev/null)" != "$pstamp" ]; then
     rm -f "${dir}/panel/DONE" "${dir}/model/DONE" || return 1
     for c in $chroms; do
-      [ ! -s "${dir}/panel/${c}.vcf.gz.tbi" ] || [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" != "$pstamp" ] || continue
+      panel_vcf_complete "${dir}/panel/$c" && [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" = "$pstamp" ] && continue
       rm -f "${dir}/panel/${c}.stamp" || return 1
       # A whole panel: each chromosome's file is downloaded to the downloads
       # folder, checked by the crc32c pins.tsv holds, and read there (kept,
@@ -1645,7 +1653,7 @@ install_mocha_data() {
     local total=0 size member
     for c in $chroms; do
       member="${dir}/panel/${c}.cnp.bed"
-      if ! { [ -f "$member" ] && size=$(wc -c < "$member"); }; then total=-1; break; fi
+      if ! { panel_vcf_complete "${dir}/panel/$c" && [ -f "$member" ] && size=$(wc -c < "$member"); }; then total=-1; break; fi
       total=$((total + size))
     done
     if size=$(wc -c < "${dir}/cnps.bed") && [ "$total" -eq "$size" ]; then
@@ -1655,7 +1663,7 @@ install_mocha_data() {
   fi
   rm -f "${dir}/DONE" || return 1
   for c in $chroms; do
-    [ -s "${dir}/panel/${c}.vcf.gz.tbi" ] && [ -f "${dir}/panel/${c}.cnp.bed" ] \
+    panel_vcf_complete "${dir}/panel/$c" && [ -f "${dir}/panel/${c}.cnp.bed" ] \
       && [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" = "$stamp" ] && continue
     rm -f "${dir}/panel/${c}.stamp" || return 1
     f=$(source_of mocha_panel --part "${c#chr}" path) || return 1

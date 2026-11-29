@@ -1406,6 +1406,29 @@ pub fn fine_maps(
     echo_to(&maps.join("DONE"), &stamp, err)
 }
 
+fn vcf_pair_complete(panel: &Path, chrom: &str) -> bool {
+    ["vcf.gz", "vcf.gz.tbi"].iter().all(|ext| {
+        fs::metadata(panel.join(format!("{chrom}.{ext}")))
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    })
+}
+
+fn fine_panel_complete(panel: &Path, chroms: &str, stamp: &str) -> bool {
+    cat(&panel.join("DONE")) == stamp
+        && chroms
+            .split_whitespace()
+            .all(|chrom| vcf_pair_complete(panel, chrom))
+}
+
+fn publish_fine_sites(panel: &Path, part: &Path, err: &mut dyn Write) -> Step {
+    let sites = fs::read(part).map_err(|e| {
+        let _ = writeln!(err, "cut: cannot read {}: {e}", show(part));
+        1
+    })?;
+    write_file(&panel.join("positions.tsv"), &cut_12(&sites), err)?;
+    mv(part, &panel.join("sites.tsv"), err)
+}
+
 /// install_ancestry_fine_panel: the reference of step 26b.
 pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     let fine = val(r, "ANCESTRY_FINE_PANEL");
@@ -1613,14 +1636,13 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
         &sha256(&keep),
         &val(r, "BCFTOOLS_HTTPS_IMAGE"),
     );
-    if cat(&panel.join("DONE")) != pstamp {
+    if !fine_panel_complete(&panel, &chroms, &pstamp) {
         invalidate_stamp(&panel.join("DONE"), err)?;
         invalidate_stamp(&model.join("DONE"), err)?;
         let pins_text = text(&pins);
         for c in chroms.split_whitespace() {
-            let tbi = panel.join(format!("{c}.vcf.gz.tbi"));
             let cstamp = panel.join(format!("{c}.stamp"));
-            if reuse_chromosome(nonempty(&tbi), &cstamp, &pstamp, err)? {
+            if reuse_chromosome(vcf_pair_complete(&panel, c), &cstamp, &pstamp, err)? {
                 continue;
             }
             let n = c.strip_prefix("chr").unwrap_or(c);
@@ -1687,12 +1709,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
         if !run_in(r, false, &[&dir], &a, To::File(&part), out, err)?.0 || !nonempty(&part) {
             return Err(warn(out, "[WARN] Could not list the panel's sites"));
         }
-        write_file(
-            &panel.join("positions.tsv"),
-            &cut_12(&fs::read(&part).unwrap_or_default()),
-            err,
-        )?;
-        mv(&part, &panel.join("sites.tsv"), err)?;
+        publish_fine_sites(&panel, &part, err)?;
         echo_to(&panel.join("DONE"), &pstamp, err)?;
     }
     let _ = writeln!(
@@ -1875,8 +1892,8 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     let mtext = text(&manifest);
     for c in chroms.split_whitespace() {
         let cstamp = panel.join(format!("{c}.stamp"));
-        let files_ready = nonempty(&panel.join(format!("{c}.vcf.gz.tbi")))
-            && panel.join(format!("{c}.cnp.bed")).is_file();
+        let files_ready =
+            vcf_pair_complete(&panel, c) && panel.join(format!("{c}.cnp.bed")).is_file();
         if reuse_chromosome(files_ready, &cstamp, &stamp, err)? {
             continue;
         }
@@ -1986,8 +2003,8 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     Ok(())
 }
 
-// Older installs could write DONE after a failed concatenation. Accept an
-// empty BED if every chromosome's BED exists and their lengths sum to zero.
+// Older installs could write DONE after a failed concatenation. Check the
+// chromosome files and accept empty BEDs when their lengths add up.
 fn mocha_bed_complete(dir: &Path, chroms: &str) -> bool {
     let Ok(aggregate) = fs::metadata(dir.join("cnps.bed")) else {
         return false;
@@ -1995,7 +2012,7 @@ fn mocha_bed_complete(dir: &Path, chroms: &str) -> bool {
     let panel = dir.join("panel");
     let size = chroms.split_whitespace().try_fold(0u64, |size, c| {
         let member = fs::metadata(panel.join(format!("{c}.cnp.bed"))).ok()?;
-        if !member.is_file() {
+        if !member.is_file() || !vcf_pair_complete(&panel, c) {
             return None;
         }
         size.checked_add(member.len())
@@ -2969,7 +2986,10 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
 
 #[cfg(test)]
 mod tests {
-    use super::{finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete, reuse_chromosome};
+    use super::{
+        fine_panel_complete, finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete,
+        publish_fine_sites, reuse_chromosome,
+    };
     use std::{fs, io, path::PathBuf};
 
     struct Fixture(PathBuf);
@@ -3048,6 +3068,28 @@ mod tests {
     }
 
     #[test]
+    fn fine_panel_done_needs_the_vcf_and_index_for_each_chromosome() {
+        let d = Fixture::new("fine-vcf-pair");
+        let data = d.0.join("chr22.vcf.gz");
+        let index = d.0.join("chr22.vcf.gz.tbi");
+        fs::write(d.0.join("DONE"), "stamp\n").unwrap();
+        fs::write(&index, "index").unwrap();
+        assert!(!fine_panel_complete(&d.0, "chr22", "stamp"));
+        fs::write(&data, "vcf").unwrap();
+        assert!(fine_panel_complete(&d.0, "chr22", "stamp"));
+        fs::write(&index, "").unwrap();
+        assert!(!fine_panel_complete(&d.0, "chr22", "stamp"));
+    }
+
+    #[test]
+    fn fine_panel_leaves_positions_absent_when_sites_cannot_be_read() {
+        let d = Fixture::new("fine-sites-absent");
+        let part = d.0.join("sites.tsv.part");
+        assert!(publish_fine_sites(&d.0, &part, &mut io::sink()).is_err());
+        assert!(!d.0.join("positions.tsv").exists());
+    }
+
+    #[test]
     fn mocha_can_publish_an_empty_cnv_bed() {
         let d = Fixture::new("cnp-empty");
         fs::create_dir(d.0.join("panel")).unwrap();
@@ -3055,7 +3097,12 @@ mod tests {
         finish_mocha_bed(&d.0, "chr1", "stamp", &mut io::sink()).unwrap();
         assert_eq!(fs::read(d.0.join("cnps.bed")).unwrap(), b"");
         assert_eq!(fs::read(d.0.join("DONE")).unwrap(), b"stamp\n");
+        fs::write(d.0.join("panel/chr1.vcf.gz.tbi"), "index").unwrap();
+        assert!(!mocha_bed_complete(&d.0, "chr1"));
+        fs::write(d.0.join("panel/chr1.vcf.gz"), "vcf").unwrap();
         assert!(mocha_bed_complete(&d.0, "chr1"));
+        fs::write(d.0.join("panel/chr2.vcf.gz.tbi"), "index").unwrap();
+        fs::write(d.0.join("panel/chr2.vcf.gz"), "vcf").unwrap();
         assert!(!mocha_bed_complete(&d.0, "chr1 chr2"));
         fs::write(d.0.join("panel/chr2.cnp.bed"), b"chr2\t1\t2\tCNV\n").unwrap();
         assert!(!mocha_bed_complete(&d.0, "chr1 chr2"));

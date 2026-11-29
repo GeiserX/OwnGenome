@@ -376,7 +376,7 @@ fn mem_script() -> String {
     );
     format!(
         "sysctl() {{ [ -n \"$MEMSIZE\" ] || return 1; printf '%s\\n' \"$MEMSIZE\"; }}\nMEMINFO=$1 MEMSIZE=$2\n{}\nprintf %s \"$mem_mb\"",
-        block.replace("/proc/meminfo", "$MEMINFO")
+        block.replace("/proc/meminfo", "\"$MEMINFO\"")
     )
 }
 
@@ -396,7 +396,7 @@ fn plink_memory_is_setup_sh_s_on_linux_and_macos() {
     ] {
         let t =
             format!("MemFree:         123 kB\nMemTotal:       {total} kB\n{rest}SwapTotal: 0 kB\n");
-        let f = d.join("meminfo");
+        let f = d.join("meminfo snapshot");
         write(&f, t.as_bytes());
         for awk in awks() {
             let (got, rc) = bash_rc(&script, &awk, &[&s(&f), ""]);
@@ -819,11 +819,11 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_ancestry_fine_panel",
-        "f9eb0325a6fd32b52045bb21400a70b1a6cec3e38a8c0ec5de1f6f9883b29a0e",
+        "8fc6079be4db43374ef59434f972c47651c866427aea6cfca8d219c99b463074",
     ),
     (
         "install_mocha_data",
-        "a76457a7adc62dedef4e191e88721c478556d525b140e0afa2a1c61784d8fcb3",
+        "d3cdc0db9bd6874ae95b88cc081ca804955330b7cd0943b4645799a2e0b9856f",
     ),
     (
         "install_ancient_panel",
