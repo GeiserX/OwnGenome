@@ -147,6 +147,27 @@ seed() {
   fi
 }
 
+# seed_links DIR: every link in the seed copy DIR must resolve inside DIR.
+# A link to elsewhere (an absolute link into the source seed, say) would
+# carry an installer's write out of this side: to the seed, and so to
+# side B. Links are not rewritten; the run stops and names each one.
+seed_links() {
+  [ -n "${AB_SEED:-}" ] || return 0
+  local root link to bad=0
+  root=$(cd "$1" && pwd -P)
+  while IFS= read -r -d '' link; do
+    to=$(readlink -f "$link" 2>/dev/null) || to=
+    case "$to" in
+      "$root" | "$root"/*) ;;
+      *)
+        echo "ERROR: seed link ${link#"$1"/} -> $(readlink "$link") does not resolve inside this side's copy of the seed${to:+ (it resolves to ${to})}; a write through it would change the seed. Make it a relative link inside AB_SEED." >&2
+        bad=1
+        ;;
+    esac
+  done < <(find "$1" -type l -print0)
+  return "$bad"
+}
+
 # named REF: whether side A's log names REF whole: not inside a longer tag,
 # and not after a registry or folder name, which a slash would join to it.
 named() {
@@ -279,6 +300,7 @@ for side in a b; do
   images >"${work}/${side}.before.images"
   mkdir "${work}/install" "${work}/${side}.nxf"
   seed "${work}/install"
+  seed_links "${work}/install" || exit 2
   echo "== side ${side}: ${cmd[*]} ${work}/install"
   start=$SECONDS
   rc=0
