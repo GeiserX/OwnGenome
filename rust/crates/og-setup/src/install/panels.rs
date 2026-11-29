@@ -198,13 +198,11 @@ fn write_file(f: &Path, bytes: &[u8], err: &mut dyn Write) -> Step {
 
 /// `mkdir -p DIR...`, with mkdir's message when one fails.
 fn mkdirs(dirs: &[&Path], err: &mut dyn Write) -> Step {
+    let mut ok = true;
     for d in dirs {
-        if let Err(e) = fs::create_dir_all(d) {
-            let _ = writeln!(err, "mkdir: cannot create directory '{}': {e}", show(d));
-            return Err(1);
-        }
+        ok &= keep::mkdir_p(&show(d), err);
     }
-    Ok(())
+    ok.then_some(()).ok_or(1)
 }
 
 /// [`keep::rm_rf`] of one path.
