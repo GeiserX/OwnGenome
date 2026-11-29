@@ -59,7 +59,7 @@ process DEEPVARIANT {
 
     script:
     def haploid = meta.sex == 'male' ? "--haploid_contigs=chrX,chrY --par_regions_bed=${par_bed}" : ''
-    def regions = deepvariant_regions(capture_bed)
+    def regions = '--regions chr20:10000000-10500000'
     """
     /opt/deepvariant/bin/run_deepvariant \\
         ${deepvariant_model()} \\
