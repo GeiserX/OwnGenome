@@ -92,8 +92,10 @@ derived from GIAB alignments, and the v4.2.1 confident-region BED and
 truth VCF. It verifies their SHA-256 checksums before it calls chr20
 bases 10,000,000 through 10,500,000 with DeepVariant. Hap.py reports
 genotype-aware SNV and indel precision, recall, and F1 for that slice.
-The job requires true-positive calls in both classes and archives the
-counts, scores, and checksums.
+The job calls and scores the same input twice. Each run requires
+true-positive calls in both classes. The artifact contains the counts,
+checksums, scores, and the spread for each chr20 metric. Pull requests
+that change the benchmark run the same job as a dry run.
 
 ```bash
 gh workflow run hg002-accuracy.yml --ref main

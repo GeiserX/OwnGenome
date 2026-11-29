@@ -1,6 +1,10 @@
 name: HG002 Accuracy
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/hg002-accuracy.yml', 'scripts/ci/hg002-release-evidence.sh']
 
 permissions:
   contents: read
@@ -11,7 +15,7 @@ concurrency:
 
 jobs:
   accuracy:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -25,11 +29,34 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           report="$RUNNER_TEMP/hg002-accuracy"
-          scripts/ci/hg002-release-evidence.sh run "$RUNNER_TEMP/hg002-work" "$report"
+          mkdir "$report"
+          for repeat in 1 2; do
+            scripts/ci/hg002-release-evidence.sh run "$RUNNER_TEMP/hg002-work" "$report/repeat-$repeat"
+          done
+          awk -F '\t' '
+            BEGIN {
+              split("precision recall f1", metric, " ")
+              print "region\tclass\tmetric\tfirst\tsecond\tspread"
+            }
+            FNR == 1 { next }
+            FNR == NR {
+              for (i = 7; i <= 9; i++) first[$1, $2, i] = $i
+              next
+            }
+            {
+              for (i = 7; i <= 9; i++) {
+                if (!(($1, $2, i) in first)) exit 1
+                a = first[$1, $2, i]
+                d = a - $i
+                printf "%s\t%s\t%s\t%.9f\t%.9f\t%.9f\n", $1, $2, metric[i-6], a, $i,
+                  (d < 0 ? -d : d)
+              }
+            }
+          ' "$report/repeat-1/scores.tsv" "$report/repeat-2/scores.tsv" > "$report/spread.tsv"
           {
-            echo 'GIAB v4.2.1 chr20:10000000-10500000'
+            echo 'GIAB v4.2.1 chr20 benchmark repeat scores'
             echo '```tsv'
-            cat "$report/scores.tsv"
+            cat "$report/spread.tsv"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -37,12 +64,13 @@ jobs:
         with:
           name: hg002-chr20-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/hg002-accuracy/chr20.summary.csv
-            ${{ runner.temp }}/hg002-accuracy/scores.tsv
-            ${{ runner.temp }}/hg002-accuracy/HG002.vcf.gz
-            ${{ runner.temp }}/hg002-accuracy/HG002.vcf.gz.tbi
-            ${{ runner.temp }}/hg002-accuracy/input-checksums.sha256
-            ${{ runner.temp }}/hg002-accuracy/SHA256SUMS
-            ${{ runner.temp }}/hg002-accuracy/source-revision.txt
+            ${{ runner.temp }}/hg002-accuracy/spread.tsv
+            ${{ runner.temp }}/hg002-accuracy/repeat-*/chr20.summary.csv
+            ${{ runner.temp }}/hg002-accuracy/repeat-*/scores.tsv
+            ${{ runner.temp }}/hg002-accuracy/repeat-*/HG002.vcf.gz
+            ${{ runner.temp }}/hg002-accuracy/repeat-*/HG002.vcf.gz.tbi
+            ${{ runner.temp }}/hg002-accuracy/repeat-*/input-checksums.sha256
+            ${{ runner.temp }}/hg002-accuracy/repeat-*/SHA256SUMS
+            ${{ runner.temp }}/hg002-accuracy/repeat-*/source-revision.txt
           if-no-files-found: error
           overwrite: true

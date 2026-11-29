@@ -185,7 +185,7 @@ jobs:
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
         run: |
-          test -s "$RUNNER_TEMP/hg002-accuracy/scores.tsv"
+          test -s "$RUNNER_TEMP/hg002-accuracy/spread.tsv"
           scripts/ci/check-release.sh source "$SHA" dist/source-revision.txt
           scripts/ci/check-release.sh dist dist
 
