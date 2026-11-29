@@ -269,6 +269,26 @@ fn og_clinvar_help_names_its_defaults() {
     let _ = std::fs::remove_dir_all(&here);
 }
 
+/// `og setup install --help` is the installer's own help, not its one
+/// usage line: it says how a flag is run and where to look.
+#[test]
+fn og_setup_install_help_is_the_installer_s() {
+    let here = scratch("setup-install");
+    for flag in ["--help", "-h"] {
+        let o = og_in(&here, &["setup", "install", flag]);
+        assert_eq!(o.code, Some(0), "og setup install {flag}: {}", o.stderr);
+        for want in [
+            "usage: og setup install [FLAG] <genome_dir>",
+            "--no-keep-downloads",
+            "og setup ported FLAG",
+            "OG_SETUP=bash",
+        ] {
+            assert!(o.stdout.contains(want), "{want} not in:\n{}", o.stdout);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&here);
+}
+
 #[test]
 fn og_run_state_with_out_prints_nothing_on_stdout() {
     // Output convention (docs/rust.md, "Command lines"): the result goes to
