@@ -144,8 +144,12 @@ score_summary "$evidence/chr20.summary.csv" /dev/null 0 > "$evidence/scores.tsv"
         printf '%s\t%s\n' "$image" "$(docker image inspect --format '{{json .RepoDigests}}' "$image")"
     done
 } > "$evidence/images.tsv"
-(cd "$evidence" && sha256sum calls/HG002/vcf/HG002.vcf.gz{,.tbi} chr20.summary.csv scores.tsv \
-    input-checksums.sha256 images.tsv nextflow-trace.tsv > SHA256SUMS)
+(
+    cd "$evidence"
+    sha256sum calls/HG002/vcf/HG002.vcf.gz{,.tbi} > call-checksums.sha256
+    sha256sum call-checksums.sha256 chr20.summary.csv scores.tsv input-checksums.sha256 \
+        images.tsv nextflow-trace.tsv > SHA256SUMS
+)
 if [[ "$(git rev-parse HEAD)" != "$revision" ]]; then
     die "pipeline revision changed during the benchmark"
 fi

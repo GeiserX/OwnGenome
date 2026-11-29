@@ -96,13 +96,32 @@ bcftools images and the pinned hap.py scorer. Hap.py scores PASS SNVs
 and indels in the v4.2.1 confident regions on chr20.
 [DeepTrio public input](https://github.com/google/deepvariant/blob/r1.10/docs/deeptrio-wgs-case-study.md#download-hg002-hg003-and-hg004-bam-files)
 
-A full-chr20 calibration run supplies the baseline counts. The six
-precision, recall, and F1 floors use the error allowances documented
-above. The workflow requires a frozen floor table before it can upload
-passing release evidence. The artifact includes GNU time output for the
-benchmark command, a Nextflow task trace, and sampled runner memory and
-disk use. The whole-genome scores and SVs are outside
-the release gate.
+Two independent GitHub-hosted x86 jobs calibrated the floors on
+2026-11-29. Both measured the same six scores. For each metric, use
+the lower observed score and apply the error allowance above to that
+run's counts. If the scores tie, use the lower floor. Round each floor
+down to six decimals.
+[Calibration job 1](https://github.com/Amigadelasmigas/OwnGenome/actions/runs/46302426039/job/141470118896)
+· [Calibration job 2](https://github.com/Amigadelasmigas/OwnGenome/actions/runs/46302426039/job/141470119215)
+
+| Class | Metric | Lowest calibration score | Absolute margin | Floor |
+|---|---|---:|---:|---:|
+| SNV | Precision | 0.999381179 | 0.000071179 | 0.999310 |
+| SNV | Recall | 0.995443904 | 0.000238904 | 0.995205 |
+| SNV | F1 | 0.997408656 | 0.000070656 | 0.997338 |
+| Indel | Precision | 0.998108991 | 0.000428991 | 0.997680 |
+| Indel | Recall | 0.994047619 | 0.000444619 | 0.993603 |
+| Indel | F1 | 0.996074165 | 0.000175165 | 0.995899 |
+
+The hosted workflow removes unused preinstalled toolchains and
+Docker images. It requires at least 20.34 GB free on the benchmark and
+Docker filesystems after cleanup, including 25% headroom above the
+observed 16.27 GB of extra disk use.
+
+The evidence includes the six scores, callset checksums, GNU time output,
+a Nextflow task trace, and sampled runner memory and disk use. On pull
+requests, a second run narrows the region in the Nextflow caller to 500 kb.
+The workflow requires that the same accuracy check reject its SNP recall.
 
 To prepare a release, dispatch `HG002 Accuracy` from `main` while it points
 to the release commit. If the evidence is missing or expired after main
