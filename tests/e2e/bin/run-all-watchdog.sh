@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 checkout="$work/checkout"
 mkdir -p "$checkout/scripts/lib" "$checkout/bin"
 cp "$REPO"/scripts/run-all.sh "$REPO"/scripts/cyrius-constraints.txt "$checkout/scripts/"
-cp "$REPO"/scripts/lib/*.sh "$checkout/scripts/lib/"
+cp "$REPO"/scripts/lib/* "$checkout/scripts/lib/"
 cp "$REPO/versions.env" "$checkout/"
 ln -s "$REPO/assets" "$checkout/assets"
 
@@ -22,10 +22,15 @@ profiles {
     }
 }
 process.errorStrategy = 'finish'
+trace.enabled = true
+trace.file = "${params.outdir}/pipeline_info/trace_test.txt"
+trace.overwrite = true
 executor.dumpInterval = '2 sec'
 CONFIG
 cat > "$checkout/main.nf" <<'PIPELINE'
 params.mode = 'healthy'
+params.first_line = 'first'
+params.allow_overwrite = false
 params.outdir = "."
 params.publish_dir_mode = 'copy'
 
@@ -34,7 +39,7 @@ process HOLD_TASK {
     '''
     echo "$$" > "${HELD_PID}"
     touch "${HELD_STARTED}"
-    sleep 32
+    sleep "${HELD_SECONDS}"
     touch "${HELD_FINISHED}"
     '''
 }
@@ -57,16 +62,24 @@ process QUEUED {
     '''
 }
 
+process FAIL {
+    script:
+    'exit 1'
+}
+
 process PUBLISH {
-    publishDir params.outdir + "/published", mode: params.publish_dir_mode, overwrite: false
+    publishDir params.outdir + "/published", mode: params.publish_dir_mode, overwrite: params.allow_overwrite
+
+    input:
+    val firstLine
 
     output:
     path "result.txt"
 
     script:
-    '''
-    printf "%s\\n" first second > result.txt
-    '''
+    """
+    printf '%s\n' '$firstLine' second > result.txt
+    """
 }
 
 process ADVANCE {
@@ -78,7 +91,7 @@ process ADVANCE {
 
     script:
     '''
-    sleep 5
+    sleep "${ADVANCE_SECONDS}"
     '''
 }
 
@@ -92,7 +105,10 @@ workflow {
         QUEUED(channel.of(true).map { Thread.sleep(3000); true })
     }
     else if (params.mode == 'publish') {
-        PUBLISH()
+        PUBLISH(params.first_line)
+    }
+    else if (params.mode == 'failed-trace') {
+        FAIL()
     }
     else {
         ADVANCE(channel.of(1, 2, 3))
@@ -105,15 +121,16 @@ export EH_CATALOG="$work/no-catalog" OWNGENOME_STALL_SECONDS=12
 export NXF_ANSI_LOG=false
 export HELD_STARTED="$work/held-started" HELD_FINISHED="$work/held-finished" HELD_PID="$work/held-pid"
 unset NXF_LOG_FILE NXF_WORK OWNGENOME_LIVE_URL
-test "$#" -gt 0 || set -- held healthy queued publish same-size existing tab
+test "$#" -gt 0 || set -- held healthy queued publish same-size existing tab stale-marker overwrite-false race failed-trace interrupted overwrite-owned identical
 for mode in "$@"; do
     sample="$mode"
-    GENOME_DIR="$work/genome"
+    GENOME_DIR="$work/genome-$mode"
     if [ "$mode" = tab ]; then GENOME_DIR="$work/genome"$'\t'"with space"; fi
     pipeline_mode="$mode"
-    case "$mode" in same-size|existing|tab) pipeline_mode=publish ;; esac
-    stall_seconds=12
-    if [ "$pipeline_mode" = publish ]; then stall_seconds=90; fi
+    case "$mode" in same-size|existing|tab|stale-marker|overwrite-false|race|interrupted|overwrite-owned|identical|fresh) pipeline_mode=publish ;; esac
+    stall_seconds=${WATCHDOG_CONTROL_SECONDS:-12}
+    export HELD_SECONDS=$((stall_seconds + 20)) ADVANCE_SECONDS=$(((stall_seconds + 1) / 2 - 1))
+    if [[ "$pipeline_mode" = publish || "$mode" = failed-trace ]]; then stall_seconds=180; fi
     export OWNGENOME_STALL_SECONDS=$stall_seconds
     rm -f "$HELD_STARTED" "$HELD_FINISHED" "$HELD_PID"
     launch="${GENOME_DIR}/${sample}/nextflow"
@@ -125,15 +142,124 @@ for mode in "$@"; do
         printf "executor.cpus = 1\n" > "$work/queued.config"
         args=(-c "$work/queued.config")
     fi
-    if [ "$pipeline_mode" = publish ]; then args+=(--publish_dir_mode copy -w "$work/work-$mode"); fi
+    if [[ "$pipeline_mode" = publish || "$mode" = failed-trace ]]; then args+=(--publish_dir_mode copy -w "$work/work-$mode"); fi
     destination="$GENOME_DIR/published/result.txt"
+    key=$(printf '%s' "$destination" | sha256sum | cut -d ' ' -f 1)
+    receipt="$launch/.published/$key"
+    case "$mode" in stale-marker|same-size|overwrite-owned) args+=(--allow_overwrite true) ;; esac
+    if [ "$mode" = identical ]; then
+        mkdir -p "${destination%/*}"
+        printf '%s\n' first second > "$destination"
+    fi
     if [ "$mode" = existing ]; then
         mkdir -p "${destination%/*}"
         printf 'keep this independently supplied result\n' > "$destination"
     fi
+    if [[ "$mode" = race || "$mode" = interrupted ]]; then
+        mkdir -p "$work/hook"
+        rm -f "$work/copy-hook-ran"
+        cat > "$work/hook/cp" <<'HOOK'
+#!/usr/bin/env bash
+if [[ "${1:-}" == -p && "${2:-}" == */result.txt && "${3:-}" == */.publish.*/output ]]; then
+    if [ "$COPY_MODE" = interrupted ]; then
+        printf 'fir' > "$3"
+        touch "$COPY_HOOK_RAN"
+        kill -KILL "$PPID"
+        exit 1
+    fi
+    printf 'independent result\n' > "$PLANTED_DESTINATION"
+    touch "$COPY_HOOK_RAN"
+fi
+exec /bin/cp "$@"
+HOOK
+        chmod +x "$work/hook/cp"
+        export PLANTED_DESTINATION="$destination" COPY_HOOK_RAN="$work/copy-hook-ran" COPY_MODE="$mode"
+        unhooked_path=$PATH; PATH="$work/hook:$PATH"
+    fi
     rc=0
     "$checkout/scripts/run-all.sh" "$sample" female --mode "$pipeline_mode" "${args[@]}" > "$work/$mode.log" 2>&1 || rc=$?
+    if [[ "$mode" = race || "$mode" = interrupted ]]; then PATH=$unhooked_path; fi
     cat "$work/$mode.log"
+    case "$mode" in
+        stale-marker|overwrite-false)
+            test "$rc" -eq 0
+            test "$(cat "$destination")" = $'first\nsecond'
+            test -s "$receipt"
+            expected=$'first\nsecond'
+            if [ "$mode" = stale-marker ]; then
+                printf 'independent result\n' > "$destination"
+                printf 'earlier published bytes\n' | sha256sum | cut -d ' ' -f 1 > "$receipt"
+                expected='independent result'
+            else
+                args+=(--first_line changed)
+            fi
+            cp "$receipt" "$work/prior-receipt"
+            rc=0
+            "$checkout/scripts/run-all.sh" "$sample" female --mode publish "${args[@]}" > "$work/resume.log" 2>&1 || rc=$?
+            cat "$work/resume.log"
+            if [ "$mode" = stale-marker ]; then
+                grep -Fq "Cached process > PUBLISH" "$work/resume.log"
+            else
+                grep -Fq "Submitted process > PUBLISH" "$work/resume.log"
+            fi
+            if [ "$rc" -ne 1 ] || [ "$(cat "$destination")" != "$expected" ] ||
+                ! grep -Fq 'Existing output differs from the task output' "$work/resume.log" ||
+                ! cmp -s "$receipt" "$work/prior-receipt"; then
+                echo "$mode regression: expected exit 1 and preserved bytes and marker (exit $rc)" >&2
+                exit 1
+            fi
+            echo "$mode control passed."
+            continue ;;
+        race)
+            test -f "$COPY_HOOK_RAN"
+            if [ "$rc" -ne 1 ] || [ "$(cat "$destination")" != 'independent result' ] ||
+                ! grep -Fq 'Existing output differs from the task output' "$work/$mode.log" ||
+                [ -e "$receipt" ]; then
+                echo "race regression: expected exit 1, preserved bytes, and no marker (exit $rc)" >&2
+                exit 1
+            fi
+            echo "race control passed."
+            continue ;;
+        interrupted)
+            test -f "$COPY_HOOK_RAN"
+            test "$rc" -eq 1
+            test ! -e "$destination"
+            test ! -e "$receipt"
+            "$checkout/scripts/run-all.sh" "$sample" female --mode publish "${args[@]}" > "$work/resume.log" 2>&1
+            grep -Fq 'Cached process > PUBLISH' "$work/resume.log"
+            test "$(cat "$destination")" = $'first\nsecond'
+            grep -Fxq "$(sha256sum < "$destination" | cut -d ' ' -f 1)" "$receipt"
+            echo "Interrupted-copy control passed."
+            continue ;;
+        overwrite-owned)
+            test "$rc" -eq 0
+            grep -Fxq "$(sha256sum < "$destination" | cut -d ' ' -f 1)" "$receipt"
+            "$checkout/scripts/run-all.sh" "$sample" female --mode publish --first_line changed "${args[@]}" > "$work/resume.log" 2>&1
+            grep -Fq 'Submitted process > PUBLISH' "$work/resume.log"
+            test "$(cat "$destination")" = $'changed\nsecond'
+            grep -Fxq "$(sha256sum < "$destination" | cut -d ' ' -f 1)" "$receipt"
+            echo "Owned-output overwrite control passed."
+            continue ;;
+        identical|fresh)
+            test "$rc" -eq 0
+            test "$(cat "$destination")" = $'first\nsecond'
+            grep -q $'\tPUBLISH\tCOMPLETED\t' "$GENOME_DIR/pipeline_info/trace_test.txt"
+            grep -Fxq 'report called' "$GENOME_DIR/$sample/logs/24-html-report.log"
+            checksum=$(sha256sum < "$destination" | cut -d ' ' -f 1)
+            if [ "$mode" = identical ]; then
+                grep -Fxq "$checksum" "$receipt"
+            fi
+            echo "Fresh output SHA-256 $checksum"
+            continue ;;
+        failed-trace)
+            test "$rc" -eq 1
+            if ! grep -q $'\tFAIL\tFAILED\t' "$GENOME_DIR/pipeline_info/trace_test.txt"; then
+                echo 'failed-trace regression: missing FAILED trace row at the normal path' >&2
+                exit 1
+            fi
+            echo "failed-trace control passed."
+            continue ;;
+    esac
     if [ "$mode" = existing ]; then
         grep -Fxq 'keep this independently supplied result' "$destination" || {
             echo 'copy verification overwrote the existing result' >&2
@@ -181,20 +307,22 @@ for mode in "$@"; do
         echo "Queued control passed: both running and queued tasks were named."
     elif [ "$pipeline_mode" = publish ]; then
         test "$rc" -eq 0
-        destination="$GENOME_DIR/published/result.txt"
         test "$(cat "$destination")" = $'first\nsecond'
+        checksum=$(sha256sum < "$destination" | cut -d ' ' -f 1)
+        grep -Fxq "$checksum" "$receipt"
         if [ "$mode" = same-size ]; then
-            printf "other\nsecond\n" > "$destination"
+            changed=$'other\nsecond'
         else
-            printf "first\n" > "$destination"
+            changed='first'
         fi
-        "$checkout/scripts/run-all.sh" "$sample" female --mode publish "${args[@]}" > "$work/resume.log" 2>&1
+        printf '%s\n' "$changed" > "$destination"
+        rc=0
+        "$checkout/scripts/run-all.sh" "$sample" female --mode publish "${args[@]}" > "$work/resume.log" 2>&1 || rc=$?
         grep -F "Cached process > PUBLISH" "$work/resume.log"
-        test "$(cat "$destination")" = $'first\nsecond' || { echo "cached resume retained the altered result" >&2; exit 1; }
-        # The receipt must describe the finished file, including after repair.
-        checksum=$(sha256sum < "$destination" | awk '{print $1}')
-        grep -Fxq "$checksum" "$launch"/.published/*
-        echo "Publication control passed: a cached resume restored the complete output and its checksum."
+        test "$rc" -eq 1
+        test "$(cat "$destination")" = "$changed"
+        grep -Fxq "$checksum" "$receipt"
+        echo "Publication control passed: cached resume preserved the changed file and reported a conflict."
     else
         if [ "$rc" -ne 0 ] || grep -qF 'ERROR: Nextflow made no task progress' "$work/$mode.log"; then
             echo "healthy control failed (exit $rc)" >&2

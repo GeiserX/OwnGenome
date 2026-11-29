@@ -12,7 +12,6 @@ set -uo pipefail
 if [[ "${1:-}" == -log && "${2:-}" == */.watchdog.*/config.log ]]; then
   case " $* " in
     *" -value docker.runOptions "*) echo "-u 1001:1001 -e HOME=/tmp" ;;
-    *" -value params.publish_dir_mode "*) echo copy ;;
     *) exit 2 ;;
   esac
   exit 0
@@ -21,10 +20,8 @@ fi
 # the labelled runtime config and publication staging vary on every launch.
 original=()
 while [ "$#" -gt 0 ]; do
-  if [[ "$1" == -c && "${2:-}" == */.watchdog.*/docker.config ]]; then
+  if [[ "$1" == -c && "${2:-}" == */.watchdog.*/@(docker|publish).config ]]; then
     shift 2
-  elif [[ "$1" == --outdir && "${2:-}" == */.watchdog.*/outputs && "${3:-}" == --publish_dir_mode && "${4:-}" == symlink ]]; then
-    shift 4
   else
     original+=("$1")
     shift

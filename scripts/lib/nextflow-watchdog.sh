@@ -211,8 +211,8 @@ run_nextflow() {
     wait "$watchdog_pid" 2>/dev/null || true
   fi
   trap - INT TERM USR1
-  if [ -f "$runtime/destination" ] && ! "$NEXTFLOW_OUTPUTS_UNSAFE" &&
-    ! publish_nextflow_outputs "$runtime" "$launch_dir/.published" "$rc"; then
+  if [ -d "$runtime/publish" ] && ! "$NEXTFLOW_OUTPUTS_UNSAFE" &&
+    ! publish_nextflow_outputs "$runtime" "$launch_dir/.published"; then
     NEXTFLOW_OUTPUTS_UNSAFE=true
   fi
   rm -rf "$runtime"
