@@ -8,10 +8,9 @@
 # runner word, Python heredoc, python #! line and run of the python image
 # with no program after it; one line can hold two): a new use is checked
 # against the reason before the count changes. marks
-# (optional) are texts separated by |; the code of every use line (without
-# its comments) must hold one of them, so a use swapped for another at the
-# same count fails too. Take a mark from the use itself (the tool's path),
-# never from text every line of the file holds (an image column).
+# (optional) are texts separated by |. A marked line must hold one use
+# and one command on a single physical line. Take a mark from the use
+# itself (the tool's path), never from text shared by every line.
 # file<TAB>uses<TAB>reason<TAB>marks
 .github/workflows/docs.yml	3	PYTHON_IMAGE: Zensical, the docs site builder, pip-installed from docs/requirements-docs.txt (every wheel hash-locked) and run inside the pinned python image	/tmp/docs
 modules/local/cyrius/main.nf	1	PYTHON_IMAGE: Cyrius, hash-locked by scripts/cyrius-constraints.txt, runs as python3 -m cyrius in the pinned python image	-m cyrius
@@ -28,10 +27,12 @@ scripts/20-mtoolbox.sh	1	EKLIPSE_IMAGE: eKLIPse's own eKLIPse.py, run by the ima
 scripts/21-cyrius.sh	1	PYTHON_IMAGE: Cyrius, hash-locked by scripts/cyrius-constraints.txt, runs as python3 -m cyrius in the pinned python image	-m cyrius
 scripts/setup.sh	1	PYTHON_IMAGE: install_cyrius pip-installs the hash-locked Cyrius wheels (scripts/cyrius-constraints.txt) inside the pinned python image	--require-hashes
 tests/e2e/pharmcat-indel-refblocks-1.sh	1	PHARMCAT_IMAGE: the case's control runs PharmCAT's own preprocessor in its image	/pharmcat/pharmcat_vcf_preprocessor
-tests/fake-docker/pgx-opt-in-steps.sh	6	PYTHON_IMAGE: reads the fake docker log for step 21's python image runs, its python3 -m cyrius call and the pip install it must no longer run; runs no Python	run_lines python|grep
+tests/fake-docker/pgx-opt-in-steps.sh	4	PYTHON_IMAGE: reads the fake docker log for step 21's python image runs, its python3 -m cyrius call and the pip install it must no longer run; runs no Python	cyrius_image=python|grep
 tests/fake-docker/single-source-run-in.sh	2	PYTHON_IMAGE: checks that setup.sh --cyrius ran the python image, and names its pip install in a failure message; runs no Python	docker_log_has|fail "
 tests/parity/gen/report-corpus.sh	1	PYTHON_IMAGE: names the python image in a made-up run manifest; runs no Python	"PYTHON_IMAGE"
-tests/smoke/commands.tsv	3	PHARMCAT_IMAGE, EKLIPSE_IMAGE: each row runs the tool's own Python script in its image (PharmCAT's preprocessor, eKLIPse.py) with the image's python3. PGSC_PYYAML_IMAGE: command -v python only finds the interpreter's path, to check that the yaml module sits in its site-packages; no Python runs	/pharmcat/pharmcat_vcf_preprocessor|"$EK"|readlink -f "$(command -v python)"
 tests/smoke/cyrius.sh	2	PYTHON_IMAGE: the Cyrius smoke run pip-installs the hash-locked wheels, then runs python3 -m cyrius, in the python image	--require-hashes|-m cyrius
+tests/smoke/eklipse.sh	1	EKLIPSE_IMAGE: runs the tool's own script with the image's interpreter	"$EK"
 tests/smoke/hipstr.sh	1	HIPSTR_IMAGE: prints the image's own python3 version for its smoke row	python_version.txt
+tests/smoke/pgsc-pyyaml.sh	1	PGSC_PYYAML_IMAGE: locates the interpreter to check its site-packages; runs no Python	interpreter=python
+tests/smoke/pharmcat.sh	1	PHARMCAT_IMAGE: runs the tool's own preprocessor with the image's interpreter	/pharmcat/pharmcat_vcf_preprocessor
 tests/test_owngenome_view.sh	3	a python3 that exits 127, put first on PATH to prove the viewer runs with no Python; runs no Python	NOPY
