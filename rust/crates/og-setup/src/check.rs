@@ -645,7 +645,7 @@ impl Check {
     /// [`Check::table`] when the row of KEY lists TEMPLATE, else None and
     /// nothing is seen. For a file a check reads whether or not its row
     /// lists it yet: the caller names it by its own path when it is None.
-    fn table_if_listed(&self, key: &str, template: &str) -> Result<Option<String>, String> {
+    pub fn table_if_listed(&self, key: &str, template: &str) -> Result<Option<String>, String> {
         components::by_key(key)
             .is_some_and(|row| row.installed.contains(&template))
             .then(|| self.table(key, template))
