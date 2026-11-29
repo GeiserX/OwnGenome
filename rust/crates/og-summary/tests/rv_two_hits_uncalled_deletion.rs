@@ -86,8 +86,8 @@ fn a_reference_genotype_still_pairs_with_nothing() {
 }
 
 #[test]
-fn a_called_deletion_still_makes_a_homozygous_variant_hemizygous() {
-    for gt in ["0/1", "1/0", "./1", "1/1", "0|1"] {
+fn a_single_copy_deletion_makes_a_homozygous_variant_hemizygous() {
+    for gt in ["0/1", "1/0", "0|1"] {
         let v = snv("1/1", 2);
         let found = pair(Some(gt), &v);
         let e = &found.entries["G"];
@@ -100,6 +100,17 @@ fn a_called_deletion_still_makes_a_homozygous_variant_hemizygous() {
             e.why
         );
         assert!(found.hemi.contains_key(&("G".to_owned(), v.key.clone())));
+    }
+}
+
+#[test]
+fn a_deletion_with_zero_or_unresolved_remaining_copies_does_not_make_a_hemizygote() {
+    for gt in ["./1", "1/.", "1/1", "1|1"] {
+        let found = pair(Some(gt), &snv("1/1", 2));
+        let e = &found.entries["G"];
+        assert_eq!(e.verdict, Verdict::PossiblyBiallelic, "GT {gt}");
+        assert_ne!(e.genotype, "hemizygous", "GT {gt}");
+        assert!(found.hemi.is_empty(), "GT {gt}");
     }
 }
 

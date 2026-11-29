@@ -897,25 +897,29 @@ fn tied_combined_rows_are_grouped_before_their_parts_in_either_order() {
     let key = ("chr1", 45_331_560, "AG", "TA");
     let phased = hit(key, "MUTYH", "GT:GQ:DP:PS", "0|1:50:30:9", joined);
     let unphased = hit(key, "MUTYH", "GT:GQ:DP", "0/1:50:30", joined);
-    let parts = [
+    let rows = [
+        phased,
+        unphased,
         good(("chr1", 45_331_560, "A", "T"), "MUTYH", "0/1", None),
         good(("chr1", 45_331_561, "G", "A"), "MUTYH", "0/1", None),
     ];
     let mut wrong = Vec::new();
-    for (name, combined) in [
-        ("phased first", [phased.clone(), unphased.clone()]),
-        ("unphased first", [unphased, phased]),
-    ] {
-        let hits: Vec<_> = combined.into_iter().chain(parts.clone()).collect();
-        let dels = no_deletions();
-        let card = sf(hits.clone(), &dels);
-        let carrier = list(hits, &dels);
-        for (view, answer) in [
-            ("SF", sf_answer(&card, "MUTYH")),
-            ("carrier", carrier_answer(&carrier, "MUTYH")),
-        ] {
-            if answer != Some("possibly biallelic") {
-                wrong.push(format!("{name} {view}: {answer:?}"));
+    for a in 0..4 {
+        for b in (0..4).filter(|&i| i != a) {
+            for c in (0..4).filter(|&i| i != a && i != b) {
+                let order = [a, b, c, 6 - a - b - c];
+                let hits = order.iter().map(|&i| rows[i].clone()).collect::<Vec<_>>();
+                let dels = no_deletions();
+                let card = sf(hits.clone(), &dels);
+                let carrier = list(hits, &dels);
+                for (view, answer) in [
+                    ("SF", sf_answer(&card, "MUTYH")),
+                    ("carrier", carrier_answer(&carrier, "MUTYH")),
+                ] {
+                    if answer != Some("possibly biallelic") {
+                        wrong.push(format!("{order:?} {view}: {answer:?}"));
+                    }
+                }
             }
         }
     }
@@ -933,6 +937,208 @@ fn opposite_confident_calls_of_one_variant_leave_deletion_phase_unresolved() {
         ("cis first", vec![cis, trans]),
     ] {
         check_deletion_pair(name, hits, &dels, "possibly biallelic", &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn round_two_conflicting_copy_counts_never_prove_two_copies() {
+    let site = ("chr1", 45_336_000, "A", "T");
+    let rows = vec![
+        good(site, "MUTYH", "1/1", None),
+        good(site, "MUTYH", "1|0", Some("9")),
+        weak(site, "MUTYH", "0|1", Some("9")),
+    ];
+    let mut wrong = Vec::new();
+    for (name, dels, expected_hemi) in [
+        ("no deletion", no_deletions(), false),
+        (
+            "overlapping deletion",
+            mutyh_deletion("0|1", Some("9")),
+            false,
+        ),
+    ] {
+        for hits in [rows.clone(), rows.iter().rev().cloned().collect()] {
+            let card = sf(hits.clone(), &dels);
+            let carrier = list(hits, &dels);
+            for (view, answer) in [
+                ("SF", sf_answer(&card, "MUTYH")),
+                ("carrier", carrier_answer(&carrier, "MUTYH")),
+            ] {
+                if answer != Some("possibly biallelic") {
+                    wrong.push(format!("{name} {view}: {answer:?}"));
+                }
+            }
+            let hemi = of(&carrier, "hom_or_hemizygous", "MUTYH")
+                .iter()
+                .any(|r| s(r, "zygosity") == "hemizygous");
+            if hemi != expected_hemi {
+                wrong.push(format!("{name}: hemizygosity = {hemi}"));
+            }
+        }
+    }
+    let mut independent = rows;
+    independent.extend([
+        good(MUTYH_A, "MUTYH", "0|1", Some("7")),
+        good(MUTYH_B, "MUTYH", "1|0", Some("7")),
+    ]);
+    let card = sf(independent.clone(), &no_deletions());
+    let carrier = list(independent, &no_deletions());
+    assert_eq!(sf_answer(&card, "MUTYH"), Some("biallelic"));
+    assert_eq!(carrier_answer(&carrier, "MUTYH"), Some("biallelic"));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn round_two_deletion_observations_must_support_the_same_pair() {
+    let mut wrong = Vec::new();
+    for (name, other_span, other_gt, want) in [
+        (
+            "duplicate conflict",
+            "chr1:45335000-45337000",
+            "0|1",
+            "possibly biallelic",
+        ),
+        (
+            "overlap conflict",
+            "chr1:45336000-45338000",
+            "0|1",
+            "possibly biallelic",
+        ),
+        ("identical", "chr1:45335000-45337000", "1|0", "biallelic"),
+        (
+            "adjacent opposite",
+            "chr1:45337000-45338000",
+            "0|1",
+            "biallelic",
+        ),
+        (
+            "compatible overlap",
+            "chr1:45336000-45338000",
+            "1|0",
+            "biallelic",
+        ),
+    ] {
+        let mut dels = mutyh_deletion("1|0", Some("9"));
+        let records = dels.annotsv.as_mut().unwrap().as_mut().unwrap();
+        records.push(SvRow {
+            sv: other_span.into(),
+            gt: Some(other_gt.into()),
+            ..records[0].clone()
+        });
+        for reverse in [false, true] {
+            if reverse {
+                dels.annotsv.as_mut().unwrap().as_mut().unwrap().reverse();
+            }
+            let hits = vec![good(MUTYH_A, "MUTYH", "0|1", Some("9"))];
+            check_deletion_pair(name, hits, &dels, want, &mut wrong);
+        }
+    }
+    let mut dels = mutyh_deletion("1|0", Some("9"));
+    let records = dels.annotsv.as_mut().unwrap().as_mut().unwrap();
+    records.push(SvRow {
+        gt: Some("0|1".into()),
+        ps: Some("7".into()),
+        ..records[0].clone()
+    });
+    let hits = vec![
+        good(MUTYH_A, "MUTYH", "0|1", Some("9")),
+        good(MUTYH_A, "MUTYH", "0|1", Some("7")),
+    ];
+    for hits in [hits.clone(), hits.into_iter().rev().collect()] {
+        check_deletion_pair(
+            "duplicate with a contrary result in another phase set",
+            hits,
+            &dels,
+            "possibly biallelic",
+            &mut wrong,
+        );
+        dels.annotsv.as_mut().unwrap().as_mut().unwrap().reverse();
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn round_two_hemizygosity_requires_one_remaining_copy() {
+    let mut wrong = Vec::new();
+    for (gt, want, genotype) in [
+        ("1|1", "possibly biallelic", "unknown"),
+        ("1|0", "biallelic", "hemizygous"),
+    ] {
+        let dels = mutyh_deletion(gt, Some("9"));
+        let hits = vec![good(("chr1", 45_336_000, "A", "T"), "MUTYH", "1/1", None)];
+        check_deletion_pair(gt, hits.clone(), &dels, want, &mut wrong);
+        let card = sf(hits.clone(), &dels);
+        let carrier = list(hits, &dels);
+        let sf_row = of(&card, "clinvar_hits", "MUTYH")[0];
+        let carrier_rows: Vec<_> = ["carriers", "hom_or_hemizygous"]
+            .into_iter()
+            .flat_map(|k| of(&carrier, k, "MUTYH"))
+            .collect();
+        for (view, row) in [("SF", sf_row), ("carrier", carrier_rows[0])] {
+            if s(row, "genotype") != genotype {
+                wrong.push(format!("{gt} {view} genotype: {}", s(row, "genotype")));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn round_two_only_a_conflict_for_the_pair_can_hide_supported_trans() {
+    let joined = ";PGP_JOINED_FROM=chr1:45331560:A:T|chr1:45331561:G:A";
+    let key = ("chr1", 45_331_560, "AG", "TA");
+    let combined = |gt, ps, q| {
+        hit(
+            key,
+            "MUTYH",
+            "GT:GQ:DP:PS",
+            &format!("{gt}:{q}:{ps}"),
+            joined,
+        )
+    };
+    let first = combined("0|1", "9", "50:30");
+    let mut wrong = Vec::new();
+    for (name, extra, want) in [
+        ("valid direct trans", vec![], "biallelic"),
+        (
+            "unphased duplicate",
+            vec![combined("0/1", ".", "50:30")],
+            "biallelic",
+        ),
+        (
+            "unrelated phase conflict",
+            vec![combined("0|1", "7", "50:30"), combined("1|0", "7", "50:30")],
+            "biallelic",
+        ),
+        (
+            "same-set conflict",
+            vec![combined("1|0", "9", "50:30")],
+            "possibly biallelic",
+        ),
+        ("identical duplicate", vec![first.clone()], "biallelic"),
+        (
+            "weak contradiction",
+            vec![combined("1|0", "9", "5:4")],
+            "biallelic",
+        ),
+    ] {
+        let rows: Vec<_> = [first.clone(), good(MUTYH_C, "MUTYH", "1|0", Some("9"))]
+            .into_iter()
+            .chain(extra)
+            .collect();
+        for hits in [rows.clone(), rows.iter().rev().cloned().collect()] {
+            let card = sf(hits.clone(), &no_deletions());
+            let carrier = list(hits, &no_deletions());
+            for (view, answer) in [
+                ("SF", sf_answer(&card, "MUTYH")),
+                ("carrier", carrier_answer(&carrier, "MUTYH")),
+            ] {
+                if answer != Some(want) {
+                    wrong.push(format!("{name} {view}: {answer:?}"));
+                }
+            }
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

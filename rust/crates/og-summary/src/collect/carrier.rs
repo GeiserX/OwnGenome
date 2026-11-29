@@ -25,29 +25,17 @@ use super::clinvar::{
     Floor, Hit, HitRecords, VarKey, allele_copies, carrier_genotype, condition_fields, obj,
     opt_int, zygosity_word,
 };
-use super::phase::{
-    AlleleCall, AlleleGroups, HetPhases, allele_groups_by_gene, consistent_phases, half_hap,
-};
+use super::phase::{AlleleCall, allele_groups_by_gene, small_pairs};
 use super::text::{self, gt_field};
-use super::two_hits::{DeletionInputs, PairCall, Spans, Variant, gene_deletions, two_hits_from};
+use super::two_hits::{
+    DeletionInputs, PairCall, Spans, Variant, Verdict, gene_deletions, two_hits_from,
+};
 use indexmap::IndexMap;
 use pycompat::json::Value;
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The section's data: the list, or why it could not be made.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Carrier(pub Value);
-
-/// One heterozygous carrier hit of a recessive gene, as the pair rule
-/// counts it.
-struct Het {
-    key: VarKey,
-    gt: String,
-    ps: Option<String>,
-    /// The parts of a combined allele (step 06's `PGP_JOINED_FROM`).
-    joined: Vec<VarKey>,
-    low: bool,
-}
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
 fn joined_keys(r: &[String]) -> Vec<VarKey> {
@@ -64,90 +52,6 @@ fn joined_keys(r: &[String]) -> Vec<VarKey> {
             Some((chrom.to_owned(), pos, rf.to_owned(), alt.to_owned()))
         })
         .collect()
-}
-
-/// How two or more different heterozygous hits of one gene pair up: the
-/// pair word (`two hits`, `possible two hits`, none when they sit on one
-/// copy) and why. `None` when fewer than two distinct alleles are left
-/// once a combined allele and its parts count once. The hets are counted
-/// twice, all of them and the confident ones alone: two hits when the
-/// confident ones prove it; else possible two hits when the confident ones
-/// still count two copies of unknown phase, whatever a low-confidence call
-/// adds; else the low-confidence word when a pair needs a low-confidence
-/// call.
-fn het_pair(hets: &[(Het, usize)]) -> Option<(Option<String>, String)> {
-    let groups = AlleleGroups::new(hets.iter().map(|(h, _)| AlleleCall {
-        key: &h.key,
-        joined: &h.joined,
-        gt: &h.gt,
-        ps: h.ps.as_deref(),
-        low: h.low,
-    }));
-    let mut kept: BTreeMap<&VarKey, Vec<&Het>> = BTreeMap::new();
-    for (h, _) in hets {
-        kept.entry(groups.key(&h.key)).or_default().push(h);
-    }
-    if kept.len() < 2 {
-        return None;
-    }
-
-    let mut all_phases = HetPhases::default();
-    let mut firm_phases = HetPhases::default();
-    for (key, group) in kept {
-        let confident = group.iter().any(|h| !h.low);
-        let calls = group.into_iter().filter(|h| !confident || !h.low);
-        let sets = consistent_phases(
-            calls
-                .clone()
-                .map(|c| (c.gt.as_str(), groups.phase(&c.key, c.ps.as_deref()))),
-        );
-        let halves: BTreeSet<_> = calls
-            .filter(|c| &c.key == key)
-            .filter_map(|c| half_hap(&c.gt))
-            .collect();
-        let half = (halves.len() == 1).then(|| (key.0.as_str(), key.1, *halves.first().unwrap()));
-        if confident {
-            firm_phases.add(sets.clone(), half);
-        }
-        all_phases.add(sets, half);
-    }
-    let (n, proof, cis) = all_phases.finish();
-    let (n_firm, proof_firm, _) = firm_phases.finish();
-    let n = n.max(n_firm);
-    let cis = cis.into_iter().next();
-    // A pair that needs a low-confidence call is only possible until the
-    // call is confirmed.
-    let low = |why: String| {
-        Some((
-            Some("possible two hits (low-confidence call)".to_owned()),
-            format!(
-                "a call below the call floor (low confidence) is one of them, so confirm it first; {why}"
-            ),
-        ))
-    };
-    let unknown = "phase unknown: no read-backed phase links the variants, so they may sit on the \
-                   same copy (cis)"
-        .to_owned();
-    match (proof_firm, proof, cis) {
-        (Some(f), _, _) => Some((Some("two hits".to_owned()), f)),
-        (None, Some(_), _) if n_firm >= 2 => Some((Some("possible two hits".to_owned()), unknown)),
-        (None, Some(p), _) => low(p),
-        (None, None, _) if n >= 2 && n_firm >= 2 => {
-            Some((Some("possible two hits".to_owned()), unknown))
-        }
-        (None, None, _) if n >= 2 => low(unknown),
-        (None, None, Some(ps)) => Some((
-            None,
-            format!(
-                "two heterozygous variants in cis: read-backed phase puts them on the same copy \
-                 (phase set {ps}), so one copy is hit"
-            ),
-        )),
-        (None, None, None) => Some((
-            None,
-            "the variants sit on one copy, so one copy is hit".to_owned(),
-        )),
-    }
 }
 
 impl Carrier {
@@ -175,9 +79,6 @@ impl Carrier {
         let mut variants: Vec<(Variant, usize)> = Vec::new();
         // The parts of each variant's combined allele, by the same index.
         let mut vjoined: Vec<Vec<VarKey>> = Vec::new();
-        // The heterozygous carrier hits of each recessive gene, with the
-        // items they are.
-        let mut hets: IndexMap<String, Vec<(Het, usize)>> = IndexMap::new();
         for r in recs.iter().filter(|r| r.len() >= 8) {
             let row = Hit::parse(r, floor)?;
             let gt = text::gt_of(r).to_owned();
@@ -227,18 +128,6 @@ impl Carrier {
                 };
                 items.push(item);
                 aside.push(sev.is_some());
-                if sev.is_none() && x.inheritance == "AR" && copies == 1 && ploidy == 2 {
-                    hets.entry(g.to_owned()).or_default().push((
-                        Het {
-                            key: key.clone(),
-                            gt: gt.clone(),
-                            ps: gt_field(r, "PS"),
-                            joined: joined_keys(r),
-                            low: row.low_confidence,
-                        },
-                        items.len() - 1,
-                    ));
-                }
                 // A record with no alt copy called is no hit to pair.
                 if copies > 0 && sev.is_none_or(|s| s.kind.as_deref() == Some("hypomorph")) {
                     variants.push((
@@ -261,18 +150,6 @@ impl Carrier {
                 }
             }
         }
-        for list in hets.values() {
-            let Some((word, why)) = het_pair(list) else {
-                continue;
-            };
-            for (_, at) in list {
-                let item = &mut items[*at];
-                if let Some(w) = &word {
-                    item.insert("pair".into(), Value::Str(w.clone()));
-                }
-                item.insert("phase".into(), Value::Str(why.clone()));
-            }
-        }
         let spans: Spans = genes
             .iter()
             .map(|(g, x)| (g.clone(), x.span.clone()))
@@ -292,21 +169,72 @@ impl Carrier {
                     },
                 )
             }));
-        let pair_calls = variants.iter().map(|(v, at)| {
-            let group = &groups[&v.gene];
-            PairCall {
-                unit: group.key(&v.key),
-                variant: v,
-                ps: group.phase(&v.key, v.ps.as_deref()),
-                low: is_low(*at),
+        let pair_calls: Vec<_> = variants
+            .iter()
+            .map(|(v, at)| {
+                let group = &groups[&v.gene];
+                PairCall {
+                    unit: group.key(&v.key),
+                    variant: v,
+                    ps: group.phase(&v.key, v.ps.as_deref()),
+                    low: is_low(*at),
+                }
+            })
+            .collect();
+        let found = two_hits_from(pair_calls.iter().copied(), &dels);
+        let mut by_gene: IndexMap<&str, Vec<(&PairCall<'_>, usize)>> = IndexMap::new();
+        for (call, (_, at)) in pair_calls.iter().zip(&variants) {
+            let v = call.variant;
+            if v.allele.is_none() && genes[&v.gene].inheritance == "AR" {
+                by_gene.entry(&v.gene).or_default().push((call, *at));
             }
-        });
-        let found = two_hits_from(pair_calls, &dels);
+        }
+        for calls in by_gene.values() {
+            let summary = small_pairs(calls.iter().map(|(c, _)| *c), &found.uncertain);
+            for (c, at) in calls {
+                let v = c.variant;
+                let disputed = found.uncertain.contains(&(v.gene.clone(), v.key.clone()));
+                if !disputed && (v.copies != 1 || v.ploidy != 2) {
+                    continue;
+                }
+                let disputed_call = summary.single.as_ref().filter(|(verdict, _)| {
+                    disputed
+                        && matches!(verdict, Verdict::PossiblyBiallelic | Verdict::LowConfidence)
+                });
+                if let Some((verdict, reason)) = summary
+                    .pair
+                    .iter()
+                    .chain(disputed_call)
+                    .min_by_key(|(v, _)| *v)
+                {
+                    let item = &mut items[*at];
+                    let (word, why) = match verdict {
+                        Verdict::Biallelic => (Some("two hits"), reason.clone()),
+                        Verdict::PossiblyBiallelic => (Some("possible two hits"), reason.clone()),
+                        Verdict::LowConfidence => (
+                            Some("possible two hits (low-confidence call)"),
+                            format!(
+                                "a call below the call floor (low confidence) is one of them, so confirm it first; {reason}"
+                            ),
+                        ),
+                        Verdict::Cis => (None, format!("{reason}, so one copy is hit")),
+                    };
+                    if let Some(w) = word {
+                        item.insert("pair".into(), Value::Str(w.into()));
+                    }
+                    item.insert("phase".into(), Value::Str(why));
+                }
+            }
+        }
         for (v, at) in &variants {
-            if v.copies >= 2
-                && let Some(t) = found.hemi.get(&(v.gene.clone(), v.key.clone()))
+            let key = (v.gene.clone(), v.key.clone());
+            let item = &mut items[*at];
+            if found.uncertain.contains(&key) {
+                item.insert("genotype".into(), Value::Str("unknown".into()));
+                item.insert("zygosity".into(), Value::Str("unknown".into()));
+            } else if v.copies >= 2
+                && let Some(t) = found.hemi.get(&key)
             {
-                let item = &mut items[*at];
                 item.insert("genotype".into(), Value::Str("hemizygous".into()));
                 item.insert("zygosity".into(), Value::Str("hemizygous".into()));
                 item.insert(

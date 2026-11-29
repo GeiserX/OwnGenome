@@ -454,6 +454,54 @@ fn ids_without_a_name_are_kept_and_never_mark() {
 fn cardiomyopathy_matches_the_listed_subtype_and_table_footnotes() {
     let mut wrong = Vec::new();
     for (gene, info, different) in [
+        ("MYH7", ";CLNDN=Dilated_cardiomyopathy_1S", false),
+        (
+            "MYH7",
+            ";CLNDN=Unknown_disease_name;CLNDISDB=OMIM:613426",
+            false,
+        ),
+        ("TNNT2", ";CLNDN=Hypertrophic_cardiomyopathy_2", false),
+        (
+            "TNNT2",
+            ";CLNDN=Unknown_disease_name;CLNDISDB=OMIM:115195",
+            false,
+        ),
+        (
+            "PRKAG2",
+            ";CLNDN=Unknown_disease_name;CLNDISDB=OMIM:261740",
+            false,
+        ),
+        (
+            "PRKAG2",
+            ";CLNDN=Unknown_disease_name;CLNDISDB=OMIM:194200",
+            false,
+        ),
+        (
+            "PRKAG2",
+            ";CLNDN=Lethal_congenital_glycogen_storage_disease_of_heart",
+            false,
+        ),
+        (
+            "PRKAG2",
+            ";CLNDN=Glycogen_storage_disease_of_heart,_lethal_congenital;CLNDISDB=OMIM:261740",
+            false,
+        ),
+        ("LMNA", ";CLNDN=Atrial_fibrillation", false),
+        (
+            "PKP2",
+            ";CLNDN=Left-dominant_arrhythmogenic_cardiomyopathy",
+            true,
+        ),
+        (
+            "PKP2",
+            ";CLNDN=Arrhythmogenic_left_ventricular_cardiomyopathy",
+            true,
+        ),
+        (
+            "PKP2",
+            ";CLNDN=Arrhythmogenic_cardiomyopathy|Dilated_cardiomyopathy",
+            true,
+        ),
         ("TTN", ";CLNDN=Cardiomyopathy,_dilated,_1G", false),
         ("TTN", ";CLNDN=Hypertrophic_cardiomyopathy", true),
         ("TTN", ";CLNDN=Cardiomyopathy", false),
@@ -547,4 +595,68 @@ fn cardiomyopathy_matches_the_listed_subtype_and_table_footnotes() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn table_one_cardiomyopathy_rows_match_the_primary_name_and_id_independently() {
+    type ListedConditions<'a> = (&'a str, &'a [(&'a str, &'a str)]);
+    let groups: &[ListedConditions<'_>] = &[
+        (
+            "Arrhythmogenic_right_ventricular_cardiomyopathy",
+            &[
+                ("PKP2", "609040"),
+                ("DSP", "607450"),
+                ("DSC2", "610476"),
+                ("TMEM43", "604400"),
+                ("DSG2", "610193"),
+            ],
+        ),
+        (
+            "Dilated_cardiomyopathy",
+            &[
+                ("TNNT2", "601494"),
+                ("LMNA", "115200"),
+                ("FLNC", "617047"),
+                ("TTN", "604145"),
+                ("BAG3", "613881"),
+                ("DES", "604765"),
+                ("RBM20", "613172"),
+                ("TNNC1", "611879"),
+                ("PLN", "609909"),
+            ],
+        ),
+        (
+            "Hypertrophic_cardiomyopathy",
+            &[
+                ("MYH7", "192600"),
+                ("MYBPC3", "115197"),
+                ("TNNI3", "613690"),
+                ("TPM1", "115196"),
+                ("MYL3", "608751"),
+                ("ACTC1", "612098"),
+                ("PRKAG2", "600858"),
+                ("MYL2", "608758"),
+            ],
+        ),
+    ];
+    for &(disease, genes) in groups {
+        for &(gene, id) in genes {
+            let (chrom, pos) = if gene == "TTN" {
+                ("chr2", 178_600_001)
+            } else {
+                ("chr1", 1_000_000)
+            };
+            for info in [
+                format!(";CLNDN={disease}"),
+                format!(";CLNDN=Unknown_disease_name;CLNDISDB=OMIM:{id}"),
+            ] {
+                let card = tier(ASSETS, vec![hit(chrom, pos, gene, &info)]);
+                assert_eq!(
+                    mark(sf_row(&card, pos)),
+                    Some(&Value::Bool(false)),
+                    "{gene} {info}"
+                );
+            }
+        }
+    }
 }

@@ -1,7 +1,7 @@
 //! Count phase evidence from distinct alleles, including combined calls and their parts.
 
-use super::two_hits::{VKey, phase_haps};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use super::two_hits::{PairCall, VKey, Verdict, phase_haps};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 type PhaseSets<'a> = BTreeMap<&'a str, Option<BTreeSet<usize>>>;
 
@@ -81,9 +81,6 @@ impl AlleleGroups {
             let phases = consistent_phases(preferred.clone().map(|c| (c.gt, c.ps)));
             let in_phase = preferred.clone().all(|c| phased(c.gt, c.ps).is_some())
                 && phases.values().all(Option::is_some);
-            if !in_phase {
-                unphased.insert(key.clone());
-            }
             let parts: Vec<_> = joined
                 .into_iter()
                 .filter(|&k| k != key)
@@ -91,6 +88,7 @@ impl AlleleGroups {
                 .collect();
             let whole = indexes[key];
             if !in_phase && parts.len() > 1 {
+                unphased.insert(key.clone());
                 link(&mut parent, &mut folded, whole, parts[0]);
             } else {
                 for part in parts {
@@ -148,79 +146,266 @@ fn link(parent: &mut [usize], folded: &mut [bool], from: usize, to: usize) {
     folded[from] = true;
 }
 
-#[derive(Default)]
-pub(super) struct HetPhases<'a> {
-    alleles: usize,
-    sets: BTreeMap<&'a str, BTreeMap<usize, Vec<usize>>>,
-    halves: BTreeMap<(&'a str, i128), BTreeSet<usize>>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Source<'a> {
+    ReadBacked(&'a str),
+    Split(&'a VKey),
 }
 
-impl<'a> HetPhases<'a> {
-    pub(super) fn add(&mut self, phases: PhaseSets<'a>, half: Option<(&'a str, i128, usize)>) {
-        let allele = self.alleles;
-        self.alleles += 1;
-        if phases.is_empty()
-            && let Some((chrom, pos, hap)) = half
-        {
-            self.halves.entry((chrom, pos)).or_default().insert(hap);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Relation<'a> {
+    Unknown,
+    Conflict,
+    Cis(&'a str),
+    Trans(Source<'a>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Copies {
+    One,
+    Homozygous,
+    Disputed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Context {
+    Single,
+    Pair,
+    DeletionOutside,
+    DeletionInsideOneLeft,
+    DeletionInsideUnresolved,
+    DeletionInsideNoneLeft,
+}
+
+/// The shared decision table. Callers supply evidence from the actual
+/// observations being compared. Neither phase nor dosage can be inferred
+/// from the representative key of a combined allele.
+pub(super) fn decide(
+    relation: Relation<'_>,
+    copies: Copies,
+    confident: bool,
+    context: Context,
+) -> Verdict {
+    use Context::*;
+    use Verdict::*;
+    match (relation, copies, confident, context) {
+        (_, Copies::One, _, Single) => Cis,
+        (_, _, false, _) => LowConfidence,
+        (Relation::Conflict, _, _, _)
+        | (_, Copies::Disputed, _, _)
+        | (_, _, _, DeletionInsideNoneLeft) => PossiblyBiallelic,
+        (_, Copies::Homozygous, _, Single | DeletionInsideOneLeft)
+        | (Relation::Trans(_), Copies::One, _, Pair | DeletionOutside) => Biallelic,
+        (Relation::Cis(_), Copies::One, _, _) => Cis,
+        _ => PossiblyBiallelic,
+    }
+}
+
+pub(super) const UNKNOWN_PHASE: &str = "phase unknown: no read-backed phase links the variants, so they may sit on the same copy (cis)";
+
+pub(super) fn trans_reason(source: Source<'_>) -> String {
+    match source {
+        Source::ReadBacked(ps) => {
+            format!("in trans: read-backed phase puts them on different copies (phase set {ps})")
         }
-        for (ps, haps) in phases {
-            if let Some(h) = haps
-                && h.len() == 1
-            {
-                self.sets
-                    .entry(ps)
-                    .or_default()
-                    .entry(*h.first().unwrap())
-                    .or_default()
-                    .push(allele);
+        Source::Split((chrom, pos, _, _)) => {
+            format!("in trans: the two alt alleles of one call at {chrom}:{pos}")
+        }
+    }
+}
+
+pub(super) type Finding = (Verdict, String);
+
+#[derive(Default)]
+pub(super) struct SmallPairs {
+    pub single: Option<Finding>,
+    pub pair: Option<Finding>,
+    pub has_call: bool,
+    pub has_confident: bool,
+}
+
+impl SmallPairs {
+    pub(super) fn best(&self) -> Option<&Finding> {
+        self.single
+            .iter()
+            .chain(&self.pair)
+            .min_by_key(|(verdict, _)| *verdict)
+    }
+}
+
+fn keep_best(best: &mut Option<Finding>, verdict: Verdict, reason: impl FnOnce() -> String) {
+    if best.as_ref().is_none_or(|(old, _)| verdict < *old) {
+        *best = Some((verdict, reason()));
+    }
+}
+
+type SplitSite<'a> = (&'a str, i128, &'a str);
+type SplitAllele<'a> = (&'a VKey, usize);
+
+struct Placement<'a> {
+    sets: BTreeMap<(&'a str, &'a str), Option<usize>>,
+    halves: BTreeMap<SplitSite<'a>, Option<SplitAllele<'a>>>,
+    confident: bool,
+    disputed: bool,
+}
+
+fn agreement<K: Ord, V: Eq>(map: &mut BTreeMap<K, Option<V>>, key: K, value: V) {
+    map.entry(key)
+        .and_modify(|old| {
+            if old.as_ref() != Some(&value) {
+                *old = None;
+            }
+        })
+        .or_insert(Some(value));
+}
+
+fn between<'a>(a: &Placement<'a>, b: &Placement<'a>) -> Relation<'a> {
+    let mut cis = None;
+    let mut trans = None;
+    for (&key, &left) in &a.sets {
+        if let Some(&right) = b.sets.get(&key) {
+            match (left, right) {
+                (Some(x), Some(y)) if x == y => {
+                    cis.get_or_insert(key.1);
+                }
+                (Some(_), Some(_)) => {
+                    trans.get_or_insert(Source::ReadBacked(key.1));
+                }
+                _ => return Relation::Conflict,
             }
         }
     }
-
-    /// Count one copy per group of cis-linked alleles. One allele can have
-    /// evidence in more than one set, but still counts only once. A trans
-    /// proof needs distinct alleles without a contradictory cis link.
-    pub(super) fn finish(self) -> (usize, Option<String>, Vec<String>) {
-        let mut parent: Vec<usize> = (0..self.alleles).collect();
-        let mut cis = Vec::new();
-        for (ps, haps) in &self.sets {
-            for group in haps.values() {
-                let (first, rest) = group.split_first().unwrap();
-                for &allele in rest {
-                    let (a, b) = (root(&mut parent, *first), root(&mut parent, allele));
-                    parent[b] = a;
-                }
-            }
-            if haps.len() == 1 && haps.values().any(|g| g.len() > 1) {
-                cis.push((*ps).to_owned());
+    if a.sets.is_empty() && b.sets.is_empty() {
+        for (key, left) in &a.halves {
+            if let (Some((raw, x)), Some(Some((other, y)))) = (left, b.halves.get(key))
+                && raw != other
+                && x != y
+            {
+                trans.get_or_insert(Source::Split(raw));
             }
         }
-        let mut n = parent.iter().enumerate().filter(|&(i, p)| i == *p).count();
-        for (ps, haps) in self.sets.iter().filter(|(_, h)| h.len() > 1) {
-            // Conflicting trans and cis evidence leaves the phase uncertain.
-            n = n.max(2);
-            let roots: BTreeSet<_> = haps
-                .values()
-                .flatten()
-                .map(|&a| root(&mut parent, a))
-                .collect();
-            if roots.len() > 1 {
-                return (
-                    n,
-                    Some(format!(
-                        "in trans: read-backed phase puts them on different copies (phase set {ps})"
-                    )),
-                    cis,
+    }
+    match (cis, trans) {
+        (Some(_), Some(_)) => Relation::Conflict,
+        (Some(ps), None) => Relation::Cis(ps),
+        (None, Some(source)) => Relation::Trans(source),
+        _ => Relation::Unknown,
+    }
+}
+
+pub(super) fn small_pairs<'a>(
+    calls: impl IntoIterator<Item = &'a PairCall<'a>>,
+    uncertain: &HashSet<(String, VKey)>,
+) -> SmallPairs {
+    let mut groups: BTreeMap<&VKey, Vec<&PairCall<'_>>> = BTreeMap::new();
+    let mut result = SmallPairs::default();
+    for c in calls {
+        result.has_call = true;
+        result.has_confident |= !c.low;
+        groups.entry(c.unit).or_default().push(c);
+    }
+
+    let mut hets = Vec::new();
+    for group in groups.values() {
+        let confident = group.iter().any(|c| !c.low);
+        let mut placement = Placement {
+            sets: BTreeMap::new(),
+            halves: BTreeMap::new(),
+            confident,
+            disputed: false,
+        };
+        let mut is_het = false;
+        for c in group {
+            let v = c.variant;
+            let disputed = uncertain.contains(&(v.gene.clone(), v.key.clone()));
+            let copies = if disputed {
+                Copies::Disputed
+            } else if v.copies == 2 && v.ploidy == 2 {
+                Copies::Homozygous
+            } else {
+                Copies::One
+            };
+            let verdict = decide(Relation::Unknown, copies, !c.low, Context::Single);
+            if verdict != Verdict::Cis {
+                keep_best(&mut result.single, verdict, || {
+                    if disputed {
+                        "phase unknown: conflicting copy-number or genotype calls".into()
+                    } else {
+                        let (chrom, pos, rf, alt) = &v.key;
+                        format!("homozygous: one call puts {chrom}:{pos} {rf}>{alt} on both copies")
+                    }
+                });
+            }
+            if (confident && c.low) || (!disputed && (v.copies != 1 || v.ploidy != 2)) {
+                continue;
+            }
+            is_het = true;
+            if disputed {
+                placement.disputed = true;
+                continue;
+            }
+            if let Some((ps, haps)) = phased(&v.gt, c.ps)
+                && haps.len() == 1
+            {
+                agreement(
+                    &mut placement.sets,
+                    (v.chrom.as_str(), ps),
+                    *haps.first().unwrap(),
+                );
+            } else if c.unit == &v.key
+                && let Some(hap) = half_hap(&v.gt)
+            {
+                agreement(
+                    &mut placement.halves,
+                    (v.chrom.as_str(), v.pos, v.key.2.as_str()),
+                    (&v.key, hap),
                 );
             }
         }
-        let split = self.halves.into_iter().find(|(_, haps)| haps.len() > 1);
-        let proof = split.map(|((chrom, pos), _)| {
-            format!("in trans: the two alt alleles of one call at {chrom}:{pos}")
-        });
-        (n, proof, cis)
+        if is_het {
+            hets.push(placement);
+        }
     }
+
+    let mut parent: Vec<_> = (0..hets.len()).collect();
+    let mut pairs = Vec::new();
+    for (i, a) in hets.iter().enumerate() {
+        for (j, b) in hets.iter().enumerate().skip(i + 1) {
+            let relation = between(a, b);
+            let confident = a.confident && b.confident;
+            if confident && let Relation::Cis(_) = relation {
+                let (x, y) = (root(&mut parent, i), root(&mut parent, j));
+                parent[x] = y;
+            }
+            pairs.push((i, j, relation, confident));
+        }
+    }
+    for (i, j, mut relation, confident) in pairs {
+        let linked = root(&mut parent, i) == root(&mut parent, j);
+        if linked && matches!(relation, Relation::Trans(_)) {
+            relation = Relation::Conflict;
+        } else if linked && relation == Relation::Unknown {
+            // Every path considered here consists of confident cis links.
+            continue;
+        }
+        let only_disputed =
+            |p: &Placement<'_>| p.disputed && p.sets.is_empty() && p.halves.is_empty();
+        let dosage = if only_disputed(&hets[i]) || only_disputed(&hets[j]) {
+            Copies::Disputed
+        } else {
+            Copies::One
+        };
+        let verdict = decide(relation, dosage, confident, Context::Pair);
+        keep_best(&mut result.pair, verdict, || match relation {
+            Relation::Trans(source) if dosage == Copies::One => trans_reason(source),
+            Relation::Cis(ps) if verdict == Verdict::Cis => format!(
+                "two heterozygous variants in cis: read-backed phase puts them on the same copy (phase set {ps})"
+            ),
+            Relation::Conflict => "phase unknown: confident phase placements disagree".into(),
+            _ => UNKNOWN_PHASE.into(),
+        });
+    }
+    result
 }
 
 fn root(parent: &mut [usize], mut i: usize) -> usize {
