@@ -272,9 +272,6 @@ fn awk_reads_numbers_as_og_does() {
         "5abc",
         "abc",
         "",
-        "0x10",
-        "inf",
-        "nan",
         ".",
         "-",
         "1e",
@@ -282,6 +279,11 @@ fn awk_reads_numbers_as_og_does() {
         "4.9999999",
         "00012",
     ];
+    // Awk implementations disagree on hexadecimal and bare inf/nan. The
+    // gnomAD-SV fields are decimal, and og gives these other forms zero.
+    for word in ["0x10", "inf", "nan"] {
+        assert_eq!(annotation::awk_number(word.as_bytes()), 0.0, "{word}");
+    }
     let dir = scratch("numbers");
     let input = dir.join("words");
     fs::write(&input, words.join("\n") + "\n").unwrap();
@@ -297,11 +299,6 @@ fn awk_reads_numbers_as_og_does() {
                 } else {
                     "0"
                 };
-                // mawk reads hexadecimal and inf/nan as strtod does; gawk,
-                // like og, does not. gnomAD-SV writes neither.
-                if awk.contains("mawk") && matches!(*w, "0x10" | "inf" | "nan") {
-                    continue;
-                }
                 assert_eq!(og, g, "{awk}: '{w}' + 0 < {t}");
             }
         }
