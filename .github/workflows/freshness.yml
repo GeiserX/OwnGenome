@@ -216,7 +216,7 @@ jobs:
         # the failure has to leave as the left side's status (pipefail).
         run: |
           export LINKS_BATCH_DEADLINE=$(($(date +%s) + 240))
-          { rc=0; for b in $BASES; do scripts/ci/check-links.sh --since "$b" || rc=1; done; exit "$rc"; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { rc=0; for b in $BASES; do scripts/ci/check-links.sh --since "$b" || rc=1; done; exit "$rc"; } 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Every PGS ID's label matches the PGS Catalog
         if: steps.changed.outputs.prs == 'true'
@@ -236,10 +236,10 @@ jobs:
           exit "$rc"
 
   # Only main writes the issue, so a manual run on another branch cannot
-  # replace the report with that branch's results.
+  # replace the report with that branch's results. The report runs separately
+  # from self-tests so a failed control cannot hide the scheduled report.
   report:
-    if: ${{ !cancelled() && needs.self-tests.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
-    needs: self-tests
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -272,7 +272,7 @@ jobs:
           out="${RUNNER_TEMP}"
           f=0; l=0; p=0
           rust/target/release/og dev freshness --out "${out}/fresh.md" > /dev/null || f=$?
-          scripts/ci/check-links.sh > "${out}/links.md" || l=$?
+          scripts/ci/check-links.sh > "${out}/links.md" 2>&1 || l=$?
           scripts/ci/check-pgs-labels.sh > "${out}/pgs.md" || p=$?
           part() {
             if [ -s "$1" ]; then cat "$1"; else echo "(no output; the check exited $2, see the run log)"; fi

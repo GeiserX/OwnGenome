@@ -15,12 +15,11 @@
 # (the PCGR bundle date, the GRIDSS commit) is checked at that pin. A URL that
 # still holds a variable, a printf %s or a glob is listed as skipped.
 #
-# Each URL gets a HEAD request (redirects followed); when that is not 200, a GET
-# of one byte (Range: bytes=0-0), since some servers refuse HEAD. 200 and 206
-# pass. A 404 or 410 fails immediately. The checker retries one transport
-# failure and backs off for HTTP 408, 429 and 5xx. A HEAD error can fall back
-# to a one-byte Range GET. Curl's response status still counts when its body
-# exceeds the one-byte transfer limit.
+# Each URL gets a HEAD request with redirects followed. A HEAD error can
+# fall back to a one-byte Range GET. A 200 or 206 passes when curl completes
+# or stops at the Range size cap. A 404, a 410, or a redirect from a resource
+# to a homepage fails. The checker retries one transport failure and backs
+# off for HTTP 408, 429 and 5xx.
 # Requests are capped at 8 seconds each, 25 seconds per URL and 240 seconds
 # per batch by default. A confirmed upstream 5xx can be listed in the dated
 # check-links-outages.tsv file. The checker still probes it and reports it.
@@ -187,12 +186,11 @@ unresolved() {
   return 1
 }
 
-# Each host has one worker. Every request shares the same batch deadline and
-# every retry of a URL shares its shorter deadline. Curl performs one request
-# per call, so Retry-After and curl's own retry loop cannot extend these limits.
+# Clip each curl attempt, including redirects and a Range GET, to both
+# the URL and batch deadlines.
 request() {
-  local url=$1 deadline=$2 now remaining limit code rc=0
-  shift 2
+  local url=$1 deadline=$2 method=$3 now remaining limit response code effective rc=0
+  local -a args
   now=$(date +%s)
   if [ "$now" -ge "$LINKS_BATCH_DEADLINE" ]; then
     echo 'batch budget exhausted'
@@ -204,20 +202,39 @@ request() {
     return
   fi
   limit=$((remaining < LINKS_REQUEST_TIMEOUT ? remaining : LINKS_REQUEST_TIMEOUT))
-  code=$(curl -q -s -o /dev/null -w '%{http_code}' -L --globoff --path-as-is \
+  if [ "$method" = head ]; then args=(-I); else args=(-r 0-0 --max-filesize 1); fi
+  response=$(curl -q -s -o /dev/null -w '%{http_code}\t%{url_effective}' -L --globoff --path-as-is \
     --connect-timeout "$limit" --max-time "$limit" \
-    -A 'OwnGenome link check (curl)' "$@" "$url" 2>/dev/null) || rc=$?
-  # Curl can have a final response even if it aborts the body. In particular,
-  # preserve 404 and the 200 of a server that ignored the Range header.
+    -A 'OwnGenome link check (curl)' "${args[@]}" "$url" 2>/dev/null) || rc=$?
+  IFS=$'\t' read -r code effective <<< "$response"
+
   case "$code" in
-    200|206|[45][0-9][0-9]) printf '%s\n' "$code" ;;
-    *)
-      if [ "$rc" -eq 28 ]; then echo 'timed out'
-      elif [ "$rc" -eq 0 ]; then echo "${code:-000}"
-      else echo '000'
+    [45][0-9][0-9])
+      printf '%s\n' "$code"
+      return
+      ;;
+    200|206)
+      # A size abort on the capped GET still identifies the resource. A
+      # timed-out 2xx transfer needs the normal transport retry.
+      if [ "$rc" -eq 0 ] || { [ "$method" = get ] && [ "$rc" -eq 63 ]; }; then
+        local origin=${url%%[?#]*} target=${effective%%[?#]*} authority
+        local root_url='^https?://[^/]+/?$'
+        if [[ "$target" =~ $root_url && ! "$origin" =~ $root_url ]]; then
+          authority=${target#*://}
+          # Report the destination without signed parameters or user info.
+          printf 'homepage redirect to %s://%s\n' "${target%%://*}" "${authority##*@}"
+        else
+          printf '%s\n' "$code"
+        fi
+        return
       fi
       ;;
   esac
+
+  if [ "$rc" -eq 28 ]; then echo 'timed out'
+  elif [ "$rc" -eq 0 ]; then echo "${code:-000}"
+  else echo '000'
+  fi
 }
 
 probe_url() {
@@ -226,15 +243,9 @@ probe_url() {
   deadline=$((now + LINKS_URL_TIMEOUT))
   if [ "$deadline" -gt "$LINKS_BATCH_DEADLINE" ]; then deadline=$LINKS_BATCH_DEADLINE; fi
   while :; do
-    if [ "$method" = head ]; then
-      code=$(request "$url" "$deadline" -I)
-    else
-      # Servers that ignore Range must still have their response checked
-      # without fetching the file. Curl reports HTTP status on a size abort.
-      code=$(request "$url" "$deadline" -r 0-0 --max-filesize 1)
-    fi
+    code=$(request "$url" "$deadline" "$method")
     case "$code" in
-      200|206|404|410|'batch budget exhausted') break ;;
+      200|206|404|410|'batch budget exhausted'|'homepage redirect to '*) break ;;
       'timed out'|000)
         [ "$transport_retried" -eq 0 ] || break
         transport_retried=1
@@ -414,6 +425,17 @@ check_tree() {
     printf '\nTemporary upstream outages\n\n'
     cat "$tmp/outages"
   fi
+  # Report successful probes that still have active outage entries.
+  awk -F '\t' '
+    FILENAME == ARGV[1] { if ($0 !~ /^#/) active[$3] = 1; next }
+    ($1 == 200 || $1 == 206) && ($2 in active) {
+      printf "- HTTP %s %s. Exception no longer needed, remove it.\n", $1, $2
+    }
+  ' "$LINKS_OUTAGES_FILE" "$tmp/codes" > "$tmp/recovered"
+  if [ -s "$tmp/recovered" ]; then
+    printf '\nRecovered upstream URLs\n\n'
+    cat "$tmp/recovered"
+  fi
   report_skips "$tmp/skip"
   rm -rf "$tmp"
   [ "$nbad" -eq 0 ]
@@ -438,6 +460,9 @@ self_test() {
   local rc out fail=0
   d=$(mktemp -d)
   trap 'rm -rf "$d"' EXIT
+  # Smoke controls use a fixture list independent of the live exceptions.
+  local LINKS_OUTAGES_FILE="$d/outages.tsv"
+  : > "$LINKS_OUTAGES_FILE"
   local good=https://github.com/GeiserX/OwnGenome
   local bad=https://github.com/GeiserX/OwnGenome/blob/main/no-such-file-link-check-control
   mkdir -p "${d}/scripts/ci" "${d}/docs"

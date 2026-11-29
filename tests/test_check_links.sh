@@ -44,6 +44,20 @@ case "$url" in
     printf 200
     if [[ " $* " == *' --max-filesize 1 '* ]]; then exit 63; fi
     exit 28 ;;
+  */body-times-out)
+    if [[ " $* " == *' -I '* ]]; then printf 405; exit 0; fi
+    if [[ " $* " == *' --max-time 1 '* ]]; then
+      printf '200'; exit 28
+    fi
+    printf 200; exit 0 ;;
+  */redirect-root)
+    printf 200
+    if [[ "$*" == *'%{url_effective}'* ]]; then printf '\t%s' 'https://redirected.test/?key=synthetic-query'; fi
+    exit 0 ;;
+  */redirect-deep)
+    printf 200
+    if [[ "$*" == *'%{url_effective}'* ]]; then printf '\t%s' 'https://redirected.test/files/replacement'; fi
+    exit 0 ;;
   */outage) printf '%s' "${FAKE_OUTAGE_CODE:-502}"; exit 0 ;;
   */gone)
     if [[ " $* " == *' -I '* ]]; then printf 410; else printf 200; fi
@@ -239,11 +253,14 @@ timeout|setup|1|files/timeout||https://transport.test/timeout-twice|||||-
 fallback|setup|1|files/fallback||https://transport.test/head-503|||||-
 headers|setup|1|files/headers||https://transport.test/body-stalls|||||-
 gone|setup|1|files/gone||https://transport.test/gone|||||-
+stalled|setup|1|files/stalled||https://transport.test/body-times-out|||||-
+homepage|setup|1|files/homepage||https://transport.test/redirect-root|||||-
+moved|setup|1|files/moved||https://transport.test/redirect-deep|||||-
 TABLE
 state="$WORK/transport-curl"
 mkdir "$state"
 rc=0
-out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" LINKS_5XX_DELAY=0 bash "$checker" "$transport") || rc=$?
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" LINKS_5XX_DELAY=0 LINKS_REQUEST_TIMEOUT=1 bash "$checker" "$transport") || rc=$?
 
 # shellcheck disable=SC2016  # the literal dollar path is the control
 if [ "$rc" -eq 1 ] \
@@ -271,6 +288,15 @@ if [ "$(grep -cxF 'https://transport.test/body-stalls' "$state/calls")" -eq 2 ] 
   && [ "$(grep -cxF 'https://transport.test/gone' "$state/calls")" -eq 1 ]; then
   pass "a capped body preserves HTTP 200, and a 410 fails on its first response"
 else fail "the body hid an HTTP status or a 410 was retried"; fi
+if [ "$(grep -cxF 'https://transport.test/body-times-out' "$state/calls")" -eq 3 ] \
+  && grep -qF '| timed out | https://transport.test/body-times-out |' <<<"$out"; then
+  pass "a GET with 200 headers still times out and obeys the one-second request limit"
+else fail "a stalled GET was passed or did not use the request limit"; fi
+if grep -qF '| homepage redirect to https://redirected.test/ | https://transport.test/redirect-root |' <<<"$out" \
+  && ! grep -qF 'synthetic-query' <<<"$out" \
+  && ! grep -qF 'https://transport.test/redirect-deep' <<<"$out"; then
+  pass "a final homepage is broken and a final resource passes"
+else fail "a homepage redirect passed or the deeper redirect failed"; fi
 if [ "$FAILS" -gt 0 ]; then echo "$out"; fi
 
 
@@ -297,6 +323,15 @@ if [ "$rc" -eq 1 ] && grep -qF '| 404 | https://transport.test/outage |' <<<"$ou
   pass "the 502 exception cannot hide a 404"
 else echo "$out"; fail "an exception matched a different HTTP status"; fi
 
+
+# A recovered exception is an actionable note. It must not fail the check.
+rc=0
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=200 LINKS_OUTAGES_FILE="$allowlist" \
+  bash "$checker" "$outage_tree") || rc=$?
+if [ "$rc" -eq 0 ] && grep -qF 'Exception no longer needed, remove it.' <<<"$out"; then
+  pass "a recovered URL reports its unnecessary exception and passes"
+else echo "$out"; fail "a recovered URL did not report its unnecessary exception"; fi
+
 printf '2000-01-01\t502\thttps://transport.test/outage\tfixture outage\n' > "$allowlist"
 rc=0
 out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=200 LINKS_OUTAGES_FILE="$allowlist" \
@@ -304,5 +339,71 @@ out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=200 LINKS
 if [ "$rc" -eq 1 ] && grep -qF 'outage exception expired on 2000-01-01 UTC' <<<"$out"; then
   pass "an expired exception fails even after the URL recovers"
 else echo "$out"; fail "an expired exception passed"; fi
+
+
+# Exercise the actual scheduled-report shell blocks with an expired entry.
+# The two unrelated checks and issue writer have local stand-ins.
+monthly="$WORK/monthly"
+mkdir -p "$monthly/rust/target/release" "$monthly/scripts/ci" "$monthly/out"
+ln -s "$checker" "$monthly/scripts/ci/check-links.sh"
+cat > "$monthly/rust/target/release/og" <<'MOCK'
+#!/usr/bin/env bash
+case "$3" in
+  --out) printf 'PIN REPORT\n' > "$4" ;;
+  --update-issue) cp "$4" "$RUNNER_TEMP/issue.md" ;;
+  *) exit 2 ;;
+esac
+MOCK
+printf '#!/usr/bin/env bash\nprintf "PGS REPORT\\n"\n' > "$monthly/scripts/ci/check-pgs-labels.sh"
+chmod +x "$monthly/rust/target/release/og" "$monthly/scripts/ci/check-pgs-labels.sh"
+workflow="$REPO/.github/workflows/freshness.yml"
+workflow_run() {
+  awk -v marker="$1" '
+    index($0, marker) { step=1 }
+    step && /^        run: \|$/ { body=1; next }
+    body && /^          / { print substr($0, 11); next }
+    body { exit }
+  ' "$workflow"
+}
+reports=$(workflow_run 'id: checks')
+fail_check=$(workflow_run 'name: Fail when a check needs attention')
+issue_write=$(awk '
+  /name: Create or edit the one freshness issue/ { step=1 }
+  step && /^        run: / {
+    sub(/^        run: /, "")
+    sub(/ --repo .*/, " --repo fixture/example")
+    print
+    exit
+  }
+' "$workflow")
+if (
+  cd "$monthly"
+  export RUNNER_TEMP="$monthly/out" GITHUB_STEP_SUMMARY="$monthly/summary" GITHUB_OUTPUT="$monthly/status"
+  export RUN_URL=https://fixture.test/scheduled-run LINKS_OUTAGES_FILE="$allowlist"
+  bash -euo pipefail -c "$reports" || exit 1
+  grep -qxF 'rc=1' "$GITHUB_OUTPUT" || exit 1
+  grep -qF 'PIN REPORT' "$GITHUB_STEP_SUMMARY" || exit 1
+  grep -qF 'outage exception expired on 2000-01-01 UTC' "$GITHUB_STEP_SUMMARY" || exit 1
+  grep -qF 'PGS REPORT' "$GITHUB_STEP_SUMMARY" || exit 1
+  bash -euo pipefail -c "$issue_write" || exit 1
+  cmp -s "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/issue.md" || exit 1
+  rc=0
+  bash -euo pipefail -c "$fail_check" >/dev/null || rc=$?
+  [ "$rc" -eq 1 ]
+) && awk '
+  /^  report:$/ { in_report=1; next }
+  in_report && /^  [a-zA-Z-]+:/ { exit }
+  in_report && /self-tests/ { bad=1 }
+  END { exit (!in_report || bad) }
+' "$workflow"; then
+  pass "the scheduled job publishes all sections and the expired URL before failing"
+else fail "an expired exception blocked or disappeared from the scheduled report"; fi
+
+rc=0
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=200 LINKS_OUTAGES_FILE="$allowlist" \
+  bash "$checker" --self-test 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] && grep -Fq 'SELF-TEST OK' <<<"$out"; then
+  pass "the smoke test uses a fixture outage list"
+else echo "$out"; fail "the smoke test picked up the expired production exception"; fi
 
 [ "$FAILS" -eq 0 ]
