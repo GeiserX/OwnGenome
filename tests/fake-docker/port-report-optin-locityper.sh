@@ -110,7 +110,7 @@ step53() {
 }
 step53 s53-preflight "$GOOD"
 expect_rc s53-preflight 2
-output_has s53-preflight 'Locityper.*24 GiB.*16.*GiB.*LOCITYPER_MEM'
+output_has s53-preflight 'Locityper.*24 GiB.*reports 17\.18 GB.*LOCITYPER_MEM'
 FAKE_DOCKER_MEM_BYTES=34359738368 step53 s53-other "$OTHER"
 output_has s53-other 'built from another reference'
 output_lacks s53-other 'Database:'

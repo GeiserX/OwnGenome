@@ -993,9 +993,8 @@ scatter_beds() {
   ls "$dir"/*.bed
 }
 
-# container_memory_gib ENGINE: round the engine's memory to the nearest GiB.
-# The guest kernel reserves some memory, so a VM may report less than its configured size.
-container_memory_gib() {
+# container_memory_bytes ENGINE: report the memory Docker or Podman exposes.
+container_memory_bytes() {
   local engine=$1 bytes
   bytes=$("$engine" info --format '{{.MemTotal}}' 2>/dev/null) || bytes=
   if [[ ! "$bytes" =~ ^[1-9][0-9]*$ ]]; then
@@ -1003,28 +1002,24 @@ container_memory_gib() {
     bytes=$("$engine" info --format '{{.Host.MemTotal}}' 2>/dev/null) || bytes=
   fi
   [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || return 1
-  printf '%s\n' "$(( (bytes + 536870912) / 1073741824 ))"
+  printf '%s\n' "$bytes"
 }
 
-# scatter_jobs GB: how many units of a scattered caller run at once, when
-# each unit's container may use GB gigabytes. SCATTER_JOBS when it is set.
-# Else THREADS/2 (at least 1), lowered to the number of units whose GB fit
-# in the memory the container engine has (`info`'s MemTotal, to the nearest
-# GB; at least 1), with a NOTE on stderr that says so. Four 8 GB units do
-# not fit a 16 GB engine, and the kernel kills a container that runs out.
-# The rounding is on purpose: a VM given 16 GB reports a little less, and
-# two units should still run there. So the units' limits may exceed the
-# reported memory by up to half a GB; a limit is a ceiling, not what a unit
-# uses.
+# scatter_jobs GB: how many units of a scattered caller run at once.
+# SCATTER_JOBS overrides the estimate. Otherwise, cap THREADS/2 by the
+# number of units that fit in Docker or Podman's reported memory, with a
+# minimum of one. As in the standalone preflight, compare the engine's
+# bytes against 10^9 bytes per GB of the requested budget.
 # When the engine does not say, THREADS alone counts.
 scatter_jobs() {
-  local gb=$1 jobs have fit
+  local gb=$1 jobs bytes fit
   if [ -n "${SCATTER_JOBS:-}" ]; then echo "$SCATTER_JOBS"; return 0; fi
   jobs=$(( THREADS / 2 > 1 ? THREADS / 2 : 1 ))
-  if have=$(container_memory_gib "$CONTAINER_ENGINE"); then
-    fit=$(( have / gb > 1 ? have / gb : 1 ))
+  if bytes=$(container_memory_bytes "$CONTAINER_ENGINE"); then
+    fit=$((bytes / (gb * 1000000000)))
+    if [ "$fit" -lt 1 ]; then fit=1; fi
     if [ "$fit" -lt "$jobs" ]; then
-      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} has ${have} GB and each unit may use ${gb} GB. SCATTER_JOBS sets the number." >&2
+      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} reports $((bytes / 1000000000)) GB and each unit may use ${gb} GiB. SCATTER_JOBS sets the number." >&2
       jobs=$fit
     fi
   fi

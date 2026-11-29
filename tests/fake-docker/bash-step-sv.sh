@@ -82,7 +82,7 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/sv-hook"
 # --- TIDDIT ---------------------------------------------------------------------------
 : > "${REF}.bwt.2bit.64"
 TIDDIT_MEM=32 run_expect 2 tiddit-preflight "${SCRIPTS}/04a-tiddit.sh" sample1
-output_has tiddit-preflight 'TIDDIT.*32 GiB.*16.*GiB.*TIDDIT_MEM'
+output_has tiddit-preflight 'TIDDIT.*32 GiB.*reports 17\.18 GB.*TIDDIT_MEM'
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 tiddit-mem2 "${SCRIPTS}/04a-tiddit.sh" sample1
 output_has tiddit-mem2 'assembly skipped'
@@ -114,6 +114,9 @@ if grep -q -- '--skip_assembly' "$FAKE_DOCKER_LOG"; then fail "TIDDIT skipped as
 FAKE_TIDDIT_NO_VCF=1 run_rc tiddit-no-vcf "${SCRIPTS}/04a-tiddit.sh" sample1
 [ "$RC" -ne 0 ] || fail "step 04a exited 0 although TIDDIT wrote no VCF"
 output_has tiddit-no-vcf 'the BAM index does not match'
+output_lacks tiddit-no-vcf 'sv_tiddit/\.tiddit\.[[:alnum:]]+'
+output_has tiddit-no-vcf 'By default, TIDDIT removes the workspace'
+output_has tiddit-no-vcf 'TIDDIT_KEEP_WORK=true to keep it and its full log'
 
 # --- GRIDSS ---------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"

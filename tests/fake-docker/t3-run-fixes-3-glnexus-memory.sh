@@ -22,8 +22,8 @@ chmod +x "${CASE_WORK}/glnexus-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/glnexus-hook"
 
 run_expect 2 glnexus-preflight env -u GLNEXUS_MEM "${SCRIPTS}/38-family.sh" family
-output_has glnexus-preflight 'GLnexus.*32 GiB.*16.*GiB.*GLNEXUS_MEM'
-FAKE_DOCKER_MEM_BYTES=68719476736 run_expect 33 glnexus-default env -u GLNEXUS_MEM "${SCRIPTS}/38-family.sh" family
+output_has glnexus-preflight 'GLnexus.*32 GiB.*reports 17\.18 GB.*GLNEXUS_MEM'
+FAKE_DOCKER_MEM_BYTES=33252012032 run_expect 33 glnexus-default env -u GLNEXUS_MEM "${SCRIPTS}/38-family.sh" family
 docker_log_has '^run image=[^ ]*glnexus.* --memory 32g .* glnexus_cli .* --mem-gbytes 8 ' \
   "step 38 did not pass the 32 GB default to Docker and the 8 GB budget to GLnexus"
 : > "$FAKE_DOCKER_LOG"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A VM's MemTotal is a little below its configured size. Both the step
-# preflight and scatter_jobs use the same whole-GiB estimate.
+# Both preflight and scatter sizing use decimal GB to assess the engine's
+# reported capacity. Include engine readings from small VMs and Linux hosts.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../scripts/lib/common.sh
@@ -18,10 +18,15 @@ memory_fits() {
   fi
 }
 memory_fits colima-15.58 16 16734240768
-memory_fits colima-7.79 8 8364448809
-memory_fits colima-5.84 6 6270652252
-FAKE_DOCKER_MEM_BYTES=16632260854 run_expect 2 below-half-gib check_step_memory "$CONTAINER_ENGINE" TIDDIT TIDDIT_MEM 16
+memory_fits colima-7.74 8 8308289536
+memory_fits colima-5.77 6 6198562816
+memory_fits bare-metal-32 32 33252012032
+memory_fits bare-metal-64 64 67024510976
+memory_fits exact-decimal-16 16 16000000000
+FAKE_DOCKER_MEM_BYTES=15999999999 run_expect 2 below-decimal-16 check_step_memory "$CONTAINER_ENGINE" TIDDIT TIDDIT_MEM 16
 FAKE_DOCKER_MEM_BYTES=16734240768 run_expect 2 larger-than-engine check_step_memory "$CONTAINER_ENGINE" TIDDIT TIDDIT_MEM 32
 jobs=$(THREADS=4 FAKE_DOCKER_MEM_BYTES=16734240768 scatter_jobs 8)
-[ "$jobs" -eq 2 ] || fail "scatter_jobs did not use the same 16 GiB estimate"
-[ "$bad" -eq 0 ] || fail "a nominal limit within half a GiB was refused"
+[ "$jobs" -eq 2 ] || fail "scatter_jobs did not fit two 8 GB units in the reported memory"
+jobs=$(THREADS=8 FAKE_DOCKER_MEM_BYTES=33252012032 scatter_jobs 8)
+[ "$jobs" -eq 4 ] || { echo "FAIL: bare-metal-32 did not fit four 8 GB scatter units"; bad=1; }
+[ "$bad" -eq 0 ] || fail "an engine-memory check did not use decimal GB"

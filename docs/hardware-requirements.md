@@ -141,7 +141,7 @@ Every step runs in a Docker container with a hard `--memory` limit. The two entr
 | 50 (MEI): AnnotSV on the insertions and the calls table | 4 / 8 GB for AnnotSV, 1 / 2 GB for the table | `MEI_REPORT` 4 / 8 GB with `--annotsv_annotations`, 1 / 2 GB without |
 | 53 (Locityper) | `THREADS` (8) / `LOCITYPER_MEM` (24 GiB) | 8 / 32 GiB, capped by `--max_memory` |
 
-Steps 4a, 38 and 53 check the container engine's memory at script startup. The scripts round the reported memory to the nearest GiB, then refuse to start if it falls below the limit. Set `TIDDIT_MEM`, `GLNEXUS_MEM`, or `LOCITYPER_MEM` in whole GiB to change the corresponding script's limit.
+Steps 4a, 38 and 53 check the container engine's memory at script startup. A limit of N GiB requires the engine to report at least N decimal GB (N × 1,000,000,000 bytes). The scripts stop before starting the tool if the engine reports less. Set `TIDDIT_MEM`, `GLNEXUS_MEM`, or `LOCITYPER_MEM` in whole GiB to change the corresponding script's limit.
 
 TIDDIT removes its private workspace after each call. Set `TIDDIT_KEEP_WORK=true` to keep the workspace and log when a call fails. TIDDIT prints the workspace path when it keeps it.
 
@@ -150,7 +150,7 @@ These are limits, not measured peaks. The two step 44 rows were measured on a 4-
 **Minimum system RAM:** 16 GB. `run-all.sh` passes the machine's RAM as `--max_memory` (the container engine's when it has less, as on Docker Desktop and colima), so on a 16 GB machine the 32 GB tasks run capped at about 15 GB. A task that needs more is killed (exit 137); its one retry asks for double, and the cap cuts that back to the same 15 GB. With the step scripts, lower DeepVariant's shards and memory with `THREADS` and `DV_MEM`, for example `THREADS=4 DV_MEM=12g ./scripts/03-deepvariant.sh <sample> [male|female]`. Steps 4a, 38 and 53 read `TIDDIT_MEM`, `GLNEXUS_MEM` and `LOCITYPER_MEM`, respectively. Most other step scripts set a fixed `--memory` limit. Step 25's pgsc_calc is the exception that does not fit: its first task needs about 14 to 18 GB on the default scores and was killed under a 14.1 GB limit when the host has no swap, so a 16 GB machine needs swap for it ([step 25, Memory](25-prs.md#memory)).
 **Recommended:** 32 GB or more, so minimap2 and DeepVariant get close to the 32 GB they ask for.
 **GRIDSS (step 4b, opt-in):** its container takes 32 GB (a 28 GB Java heap plus overhead), so it needs a machine with 32 GB or more even when nothing else runs.
-**Scattered callers (steps 03a, 03b, and 29 with `INTERVALS=genome`):** each unit's container takes 8 GB, and `THREADS`/2 units run at once by default. When they do not fit in the memory the container engine reports (`docker info`, rounded to the nearest GB, so a VM given 16 GB that reports 15.6 still counts as 16), fewer run, and the step prints a note that says so: four 8 GB units on a 16 GB engine would be killed. `SCATTER_JOBS` sets the number by hand.
+**Scattered callers (steps 03a, 03b, and 29 with `INTERVALS=genome`):** each unit's container has an 8 GiB limit, and `THREADS`/2 units run at once by default. When they do not fit in the memory the container engine reports (Docker or Podman reports the capacity in bytes, and each unit needs 8 decimal GB for this check), fewer run, and the step prints a note that says so: four 8 GB units on a 16 GB engine would be killed. `SCATTER_JOBS` sets the number by hand.
 
 ---
 
