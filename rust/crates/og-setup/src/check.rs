@@ -930,7 +930,7 @@ impl Check {
     /// check_reference_content: REF_FASTA holds the bases of NCBI's GRCh38
     /// no-ALT analysis set, or of its masked copy when its name says so, by
     /// the M5s REF_DICT holds.
-    fn check_reference_content(&self, r: &mut Report, fai: &str) {
+    fn check_reference_content(&self, r: &mut Report, fai_path: &str, fai_text: &str) {
         const SHAPE: &str = "8502b755744bd2d708d866bf3e68a58c7bd9369c737e922ba32d7fea4aedaf51";
         const STOCK: &str = "f6d0a052602c69fe61c3efe9aab12112f1cafc2b4a5140d4fd240d27e6ba8743";
         const STOCK_MASKED: &str =
@@ -959,7 +959,7 @@ impl Check {
         } else {
             rows.iter().map(|(n, l, _)| format!("{n}\t{l}")).collect()
         };
-        let fai_shape: Vec<String> = lines(fai)
+        let fai_shape: Vec<String> = lines(fai_text)
             .iter()
             .map(|l| {
                 let f: Vec<&str> = l.split('\t').collect();
@@ -973,7 +973,7 @@ impl Check {
         let trim = |v: &[String]| v.join("\n").trim_end_matches('\n').to_owned();
         if trim(&shape_lines) != trim(&fai_shape) {
             r.fail(&format!(
-                "The sequence dictionary {dict} does not list the names and lengths of {fai}: it was made from another FASTA"
+                "The sequence dictionary {dict} does not list the names and lengths of {fai_path}: it was made from another FASTA"
             ));
             r.say(&format!(
                 "       Delete it and run ./scripts/setup.sh {g}, which makes it again from REF_FASTA."
@@ -1014,7 +1014,7 @@ impl Check {
             .map(|(n, l, m)| format!("{n}\t{l}\t{m}"))
             .collect();
         let bases = digest(&full);
-        let nseq = count_nonempty(fai);
+        let nseq = count_nonempty(fai_text);
         match (bases.as_str(), masked) {
             (STOCK, false) => r.pass(&format!(
                 "Reference bases: NCBI's GRCh38 no-ALT analysis set (the MD5 of each of its {nseq} sequences in the .dict is the pinned one)"
@@ -2209,7 +2209,7 @@ impl Check {
         }
 
         if let Some(text) = fai.as_deref() {
-            self.check_reference_content(r, text);
+            self.check_reference_content(r, &fai_path, text);
         }
         Ok(fai)
     }
@@ -3139,17 +3139,26 @@ const HELP: &str = "usage: og setup check [SAMPLE]
   still does through og: the system, GENOME_DIR, the reference data the
   component table names, the images of versions.env and their pinned tags,
   og's own binaries, and with SAMPLE the sample's reads, BAM or VCF (in the
-  samtools and bcftools images). A failed engine version probe returns its
-  exit status. Otherwise the check returns 0 when ready, 1 for check or
-  configuration failures, and 2 for an invalid sample name, an out-of-tree
-  reference, or an unreadable FASTA index. Reads GENOME_DIR, REF_FASTA,
-  INPUT, TOOLS, ALLOW_ALT_REFERENCE,
+  samtools and bcftools images).
+
+  Exit codes
+    0  Setup is ready.
+    1  A readiness or configuration check failed.
+    2  Invalid sample name, reference outside GENOME_DIR, or unreadable FASTA index.
+  A failed container-engine version probe returns the engine's exit status.
+
+  Reads GENOME_DIR, REF_FASTA, INPUT, TOOLS, ALLOW_ALT_REFERENCE,
   READ_COUNT_CHECK, NXF_WORK, OG_ARCHES, THREADS and CONTAINER_ENGINE.
 ";
 
 /// `og setup check [SAMPLE]`.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
-    if matches!(args.first().map(String::as_str), Some("--help" | "-h")) {
+    if args
+        .iter()
+        .map(String::as_str)
+        .take_while(|arg| *arg != "--")
+        .any(|arg| matches!(arg, "--help" | "-h"))
+    {
         let _ = write!(out, "{HELP}");
         return 0;
     }

@@ -10,6 +10,7 @@
 //! to the terminal as they did.
 
 use crate::install::Vars;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -17,15 +18,16 @@ use std::process::{Command, Stdio};
 /// The container engine: CONTAINER_ENGINE, docker by default.
 #[derive(Debug, Clone)]
 pub struct Engine {
-    pub cmd: String,
+    pub cmd: OsString,
 }
 
 impl Engine {
     pub fn from_vars(v: &Vars) -> Engine {
         Engine {
             cmd: v
-                .nonempty("CONTAINER_ENGINE")
-                .unwrap_or("docker")
+                .get_os("CONTAINER_ENGINE")
+                .filter(|cmd| !cmd.is_empty())
+                .unwrap_or(OsStr::new("docker"))
                 .to_owned(),
         }
     }

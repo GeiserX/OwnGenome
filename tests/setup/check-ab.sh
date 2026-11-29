@@ -78,7 +78,7 @@ OG_SETUP=bash "\${here}/validate-setup.real.sh" "\$@" > "\${d}/a.out" 2> "\${d}/
 mid=\$(size)
 og=\${OG:-\${here}/../bin/og}
 if check_help=\$("\$og" setup check --help 2>/dev/null < /dev/null) &&
-    [ "\$check_help" = 'usage: og setup check [SAMPLE]' ]; then
+    [ "\${check_help%%$'\n'*}" = 'usage: og setup check [SAMPLE]' ]; then
   echo og > "\${d}/b.by"
 else
   echo bash > "\${d}/b.by"

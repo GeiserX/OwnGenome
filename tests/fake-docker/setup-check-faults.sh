@@ -38,6 +38,22 @@ run_expect 0 engine-info "$engine" info
 CONTAINER_ENGINE=$engine run_expect 42 failed-version "${check[@]}"
 output_lacks failed-version 'Docker installed|Docker daemon is running'
 
+raw=$(printf '\377')
+raw_engine="$engine-$raw"
+cp -p "$engine" "$raw_engine"
+CONTAINER_ENGINE=$raw_engine run_expect 42 raw-engine-path "${check[@]}"
+PATH="$CASE_WORK:$PATH" CONTAINER_ENGINE="${raw_engine##*/}" \
+  run_expect 42 raw-engine-command "${check[@]}"
+output_lacks raw-engine-path 'Docker installed|Docker daemon is running'
+output_lacks raw-engine-command 'Docker installed|Docker daemon is running'
+
+dict="${fasta%.fasta}.dict"
+printf '@SQ\tSN:chr2\tLN:1234\n' > "$dict"
+run_expect 1 dictionary-mismatch "${check[@]}"
+grep -Fx "  [FAIL]  The sequence dictionary $dict does not list the names and lengths of $fasta.fai: it was made from another FASTA" \
+  "$CASE_WORK/dictionary-mismatch.out" || fail 'the dictionary diagnostic did not name the FASTA index path'
+rm -f "$dict"
+
 copy="${CASE_WORK}/checkout"
 mkdir -p "$copy/scripts" "$copy/assets" "$copy/rust"
 cp -R "${SCRIPTS}/lib" "$copy/scripts/"
@@ -54,7 +70,6 @@ for pin in ROH_AF_PANEL_URL KIR_DB_RELEASE; do
 done
 cp "$REPO_ROOT/versions.env" "$copy/"
 
-raw=$(printf '\377')
 REF_FASTA="${fasta}-$raw" run_expect 1 raw-fasta "${check[@]}"
 output_has raw-fasta 'REF_FASTA.*not valid UTF-8'
 output_lacks raw-fasta '\[OK\].*GRCh38 FASTA:'

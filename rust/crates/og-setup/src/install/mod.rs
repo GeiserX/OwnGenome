@@ -44,6 +44,7 @@ use crate::fetch::{
     versions_pins,
 };
 use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -543,28 +544,33 @@ pub fn shell_quote(s: &str) -> String {
 /// would have set (GENOME_DIR, OG_DOWNLOADS, SETUP_KEEP_DOWNLOADS, REF_FASTA).
 #[derive(Debug, Clone, Default)]
 pub struct Vars {
-    map: BTreeMap<String, String>,
+    map: BTreeMap<String, OsString>,
 }
 
 impl Vars {
-    /// The process's environment. A variable whose name or value is not
-    /// UTF-8 is left out (none of setup's settings can be one), where
-    /// `std::env::vars` would panic.
+    /// The process's environment. Setup uses UTF-8 variable names and
+    /// preserves the value's OS representation for paths such as CONTAINER_ENGINE.
     pub fn from_process() -> Vars {
         Vars {
             map: std::env::vars_os()
-                .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+                .filter_map(|(k, v)| Some((k.into_string().ok()?, v)))
                 .collect(),
         }
     }
 
     pub fn from_map(map: BTreeMap<String, String>) -> Vars {
-        Vars { map }
+        Vars {
+            map: map.into_iter().map(|(k, v)| (k, v.into())).collect(),
+        }
     }
 
-    /// The value, set or empty.
+    pub(crate) fn get_os(&self, k: &str) -> Option<&OsStr> {
+        self.map.get(k).map(OsString::as_os_str)
+    }
+
+    /// The text value, including an empty setting.
     pub fn get(&self, k: &str) -> Option<&str> {
-        self.map.get(k).map(String::as_str)
+        self.get_os(k).and_then(OsStr::to_str)
     }
 
     /// The value when it is not empty (`${NAME:-}`).
@@ -573,13 +579,13 @@ impl Vars {
     }
 
     pub fn set(&mut self, k: &str, v: &str) {
-        self.map.insert(k.to_owned(), v.to_owned());
+        self.map.insert(k.to_owned(), v.into());
     }
 
     /// A lookup for the fetch and plan code.
     pub fn lookup(&self) -> impl Fn(&str) -> Option<String> + 'static {
-        let m = self.map.clone();
-        move |k| m.get(k).cloned()
+        let vars = self.clone();
+        move |k| vars.get(k).map(str::to_owned)
     }
 
     pub fn boxed(&self) -> FetchEnv {
@@ -957,11 +963,13 @@ pub fn is_executable(p: &Path) -> bool {
 }
 
 /// `command -v NAME`: a path is taken as it is, a name is looked up on PATH.
-pub fn command_v(name: &str) -> bool {
-    if name.contains('/') {
-        is_executable(Path::new(name))
+pub fn command_v(name: impl AsRef<OsStr>) -> bool {
+    let name = name.as_ref();
+    let path = Path::new(name);
+    if name.as_encoded_bytes().contains(&b'/') {
+        is_executable(path)
     } else {
-        fetch::on_path(name).is_some()
+        fetch::on_path(path).is_some()
     }
 }
 

@@ -323,3 +323,30 @@ fn og_run_state_with_out_prints_nothing_on_stdout() {
     assert!(out.is_file(), "no {}", out.display());
     let _ = std::fs::remove_dir_all(&here);
 }
+
+#[test]
+fn setup_check_help_explains_exit_codes() {
+    let here = scratch("setup-check-help");
+    for args in [
+        &["setup", "check", "--help"][..],
+        &["setup", "check", "-h"][..],
+        &["setup", "check", "sample", "--help"][..],
+    ] {
+        let help = og_in(&here, args);
+        assert_eq!(help.code, Some(0), "{args:?}: {}", help.stderr);
+        assert!(help.stderr.is_empty(), "{}", help.stderr);
+        assert_eq!(
+            help.stdout.lines().next(),
+            Some("usage: og setup check [SAMPLE]")
+        );
+        for line in [
+            "0  Setup is ready.",
+            "1  A readiness or configuration check failed.",
+            "2  Invalid sample name, reference outside GENOME_DIR, or unreadable FASTA index.",
+            "A failed container-engine version probe returns the engine's exit status.",
+        ] {
+            assert!(help.stdout.lines().any(|row| row.trim() == line), "{line}");
+        }
+    }
+    std::fs::remove_dir_all(&here).unwrap();
+}

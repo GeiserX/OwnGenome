@@ -18,7 +18,7 @@ case "${OG_SETUP:-}" in
     og_cmd=${OG:-${og_root}/bin/og}
     # Older og returns generic setup help with success even for an unknown verb.
     if check_help=$("$og_cmd" setup check --help 2>/dev/null < /dev/null) &&
-        [ "$check_help" = 'usage: og setup check [SAMPLE]' ]; then
+        [ "${check_help%%$'\n'*}" = 'usage: og setup check [SAMPLE]' ]; then
       PGP_ROOT=$og_root exec "$og_cmd" setup check "$@"
     elif [ "${OG_SETUP:-}" = og ]; then
       echo "ERROR: OG_SETUP=og but ${og_cmd} cannot run og setup check: run scripts/setup.sh --og" >&2
