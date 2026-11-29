@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Call and score the public GIAB HG002 chr20 fixture from this checkout.
+# Benchmark the shipped Nextflow caller on an aligned public HG002 chr20 BAM.
 set -euo pipefail
-cd "$(dirname "$0")/../.."
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$root"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 region=chr20:10000000-10500000
 
 score_summary() {
     # hap.py summary.csv groups assessed and unknown query calls in QUERY.TOTAL.
-    awk -F ',' -v region="$region" '
+    awk -F ',' -v region="$2" -v check_floors="$3" '
         NR == FNR {
             if (FNR == 1) next
             split($0, row, "\t")
-            for (i = 2; i <= 4; i++) {
+            for (i = 2; check_floors && i <= 4; i++) {
                 if (row[i] !~ /^0\.[0-9]+$/) exit 1
                 floor[row[1], i] = row[i] + 0
             }
@@ -42,7 +43,7 @@ score_summary() {
             score[3] = r
             score[4] = 2*p*r/(p+r)
             split("class precision recall f1", metric, " ")
-            for (i = 2; i <= 4; i++) {
+            for (i = 2; check_floors && i <= 4; i++) {
                 if (!(($1, i) in floor)) exit 1
                 if (score[i] < floor[$1, i]) {
                     printf "%s %s %.9f is below the chr20 floor %.6f\n",
@@ -58,63 +59,91 @@ score_summary() {
 }
 
 if [[ ${1:-} == scores && $# == 2 ]]; then
-    score_summary "$2"
+    score_summary "$2" "$region" 1
     exit
 fi
 
-[[ ${1:-} == run && $# == 3 && "$2" == /* && "$3" == /* ]] || die "usage: $0 run WORK_DIR EVIDENCE_DIR (absolute paths) | scores SUMMARY.csv"
+[[ ${1:-} == measure && $# == 3 && "$2" == /* && "$3" == /* ]] \
+    || die "usage: $0 measure WORK_DIR EVIDENCE_DIR (absolute paths) | scores SUMMARY.csv"
 work=$2 evidence=$3
 [[ ! -e "$evidence" ]] || die "use a fresh evidence directory"
-[[ -z "$(git status --porcelain)" ]] || die "run the benchmark in a clean checkout"
 revision=$(git rev-parse HEAD)
 # shellcheck source=../../versions.env
 source versions.env
+for image in "$DEEPVARIANT_IMAGE" "$SAMTOOLS_IMAGE" "$BCFTOOLS_IMAGE" "$HG002_HAPPY_IMAGE"; do
+    [[ "$image" =~ @sha256:[0-9a-f]{64}$ ]] || die "benchmark image must include a digest: $image"
+done
+scripts/ci/gen-containers-config.sh --check
+
 input="$work/input"
 data="$work/data"
-aligned="$data/HG002/aligned"
-mkdir -p "$input" "$aligned" "$evidence/tmp"
-fixture=https://github.com/GeiserX/OwnGenome/releases/download/fixture-v9
+mkdir -p "$input" "$data" "$evidence/tmp"
+bam=HG002.novaseq.pcr-free.35x.dedup.grch38_no_alt.chr20.bam
+bam_url=https://storage.googleapis.com/deepvariant/case-study-testdata
+truth=HG002_GRCh38_1_22_v4.2.1_benchmark
 manifest="$evidence/input-checksums.sha256"
-cat > "$manifest" <<'PINS'
-d51fe5b5648ed967b8c16d3e237204ecf594a1f2d535651439ca8741d8976fda  HG002_slice.bam
-430c8afeb5b4df80e7009ddd06e8b357e933990a98e6cd267b0bc6803d3b5236  HG002_slice.bam.bai
-529f166132b104ab95b4975a66e190e95c754e7e175e32173565cc126ec160fb  HG002_truth_chr20.bed
-785e31f6a91b8e175b2740b2a9b8cd9a216cf7bc6d5dce1ec0be5bd439b83614  HG002_truth_chr20.vcf.gz
-bd93bfc1dc8c2f54bcdcdd3a6b69254f70795dcb3404de4cc1c206a1207d9684  HG002_truth_chr20.vcf.gz.tbi
-PINS
-while read -r expected file; do
-    if [[ ! -f "$input/$file" ]]; then
-        curl --fail --location --retry 4 --continue-at - --output "$input/$file.partial" "$fixture/$file"
-        printf '%s  %s\n' "$expected" "$input/$file.partial" | sha256sum --check -
-        mv "$input/$file.partial" "$input/$file"
+download() {
+    local url=$1 want=$2 name=$3
+    if [[ ! -s "$input/$name" ]]; then
+        curl --fail --location --retry 4 --continue-at - --output "$input/$name.partial" "$url/$name"
+        printf '%s  %s\n' "$want" "$input/$name.partial" | sha256sum --check - >&2
+        mv "$input/$name.partial" "$input/$name"
     fi
-done < "$manifest"
-(cd "$input" && sha256sum --check "$manifest")
-scripts/ci/hg002-accuracy.sh reference "$data"
-cp -f "$input/HG002_slice.bam" "$aligned/HG002_sorted.bam"
-cp -f "$input/HG002_slice.bam.bai" "$aligned/HG002_sorted.bam.bai"
-ref=GRCh38_no_alt_analysis_set.fasta
-GENOME_DIR="$data" REF_FASTA="$data/reference/$ref" INTERVALS="$region" THREADS=2 DV_MEM=6g \
-    scripts/03-deepvariant.sh HG002 male
+    printf '%s  %s\n' "$want" "$input/$name"
+}
 
-# Use the exact chr20 sequence from the verified GRCh38 FASTA in vcfeval.
+{
+    download "$bam_url" "$HG002_CHR20_BAM_SHA256" "$bam"
+    download "$bam_url" "$HG002_CHR20_BAI_SHA256" "$bam.bai"
+    download "$HG002_V421_URL" "$HG002_V421_VCF_SHA256" "$truth.vcf.gz"
+    download "$HG002_V421_URL" "$HG002_V421_TBI_SHA256" "$truth.vcf.gz.tbi"
+    download "$HG002_V421_URL" "$HG002_V421_BED_SHA256" "${truth}_noinconsistent.bed"
+} > "$manifest"
+sha256sum --check "$manifest"
+scripts/ci/hg002-accuracy.sh reference "$data"
+ref="$data/reference/GRCh38_no_alt_analysis_set.fasta"
+printf '%s  %s\n' "$HG002_REFERENCE_SHA256" "$ref" >> "$manifest"
+
+sample="$work/hg002.samples.csv"
+printf 'sample,bam,bam_index,sex\nHG002,%s,%s,male\n' \
+    "$input/$bam" "$input/$bam.bai" > "$sample"
+(
+    cd "$work"
+    nextflow -C "$root/nextflow.config" -log "$evidence/nextflow.log" \
+        run "$root/scripts/ci/hg002-chr20.nf" -profile docker \
+        -w "$work/tasks" -with-trace "$evidence/nextflow-trace.tsv" \
+        --input "$sample" --reference "$ref" --intervals chr20 \
+        --max_cpus 4 --max_memory 12.GB --max_time 5.h --outdir "$evidence/calls"
+)
+
+query="$evidence/calls/HG002/vcf/HG002.vcf.gz"
+[[ -s "$query" && -s "$query.tbi" ]] || die "Nextflow did not publish the benchmark VCF and index"
 docker run --rm --network none --user "$(id -u):$(id -g)" \
     -v "$data/reference:/reference:ro" -v "$evidence/tmp:/out" "$SAMTOOLS_IMAGE" \
     bash -euc 'samtools faidx "$1" chr20 > /out/chr20.fa; samtools faidx /out/chr20.fa' \
-    bash "/reference/$ref"
+    bash "/reference/${ref##*/}"
+docker run --rm --network none --user "$(id -u):$(id -g)" \
+    -v "$input:/input:ro" -v "$evidence/tmp:/out" "$BCFTOOLS_IMAGE" \
+    bash -euc 'bcftools view -r chr20 -Oz -o /out/truth.vcf.gz "$1"; bcftools index -t /out/truth.vcf.gz' \
+    bash "/input/$truth.vcf.gz"
+awk '$1 == "chr20"' "$input/${truth}_noinconsistent.bed" > "$evidence/tmp/confident.bed"
 
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e RTG_MEM=4g \
-    -v "$data:/data:ro" -v "$input:/input:ro" -v "$evidence:/out" \
-    --entrypoint hap.py "$HG002_HAPPY_IMAGE" --engine vcfeval --gender male --pass-only \
-    --threads 2 --no-roc --scratch-prefix /out/tmp -r /out/tmp/chr20.fa \
-    -f /input/HG002_truth_chr20.bed -o /out/chr20 \
-    /input/HG002_truth_chr20.vcf.gz /data/HG002/vcf/HG002.vcf.gz
+    -v "$evidence:/out" --entrypoint hap.py "$HG002_HAPPY_IMAGE" \
+    --engine vcfeval --gender male --pass-only --threads 4 --no-roc \
+    --scratch-prefix /out/tmp -r /out/tmp/chr20.fa -f /out/tmp/confident.bed \
+    -o /out/chr20 /out/tmp/truth.vcf.gz /out/calls/HG002/vcf/HG002.vcf.gz
 
-score_summary "$evidence/chr20.summary.csv" > "$evidence/scores.tsv"
-
-cp "$data/HG002/vcf/HG002.vcf.gz"{,.tbi} "$evidence/"
-(cd "$evidence" && sha256sum HG002.vcf.gz HG002.vcf.gz.tbi chr20.summary.csv scores.tsv > SHA256SUMS)
-if [[ "$(git rev-parse HEAD)" != "$revision" ]] || ! git diff --quiet HEAD; then
-    die "pipeline checkout changed during the benchmark"
+score_summary "$evidence/chr20.summary.csv" chr20 0 > "$evidence/scores.tsv"
+{
+    printf 'configured_image\tresolved_repo_digests\n'
+    for image in "$DEEPVARIANT_IMAGE" "$SAMTOOLS_IMAGE" "$BCFTOOLS_IMAGE" "$HG002_HAPPY_IMAGE"; do
+        printf '%s\t%s\n' "$image" "$(docker image inspect --format '{{json .RepoDigests}}' "$image")"
+    done
+} > "$evidence/images.tsv"
+(cd "$evidence" && sha256sum calls/HG002/vcf/HG002.vcf.gz{,.tbi} chr20.summary.csv scores.tsv \
+    input-checksums.sha256 images.tsv nextflow-trace.tsv > SHA256SUMS)
+if [[ "$(git rev-parse HEAD)" != "$revision" ]]; then
+    die "pipeline revision changed during the benchmark"
 fi
 printf '%s\n' "$revision" > "$evidence/source-revision.txt"

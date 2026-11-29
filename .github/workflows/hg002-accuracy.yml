@@ -1,10 +1,16 @@
 name: HG002 Accuracy
 
 on:
-  workflow_dispatch:
   pull_request:
     branches: [main]
-    paths: ['.github/workflows/hg002-accuracy.yml', 'scripts/ci/hg002-release-evidence.sh', 'scripts/ci/hg002-accuracy-chr20.tsv']
+    paths:
+      - .github/workflows/hg002-accuracy.yml
+      - scripts/ci/hg002-*
+      - modules/local/deepvariant/**
+      - nextflow.config
+      - conf/base.config
+      - conf/containers.config
+      - versions.env
 
 permissions:
   contents: read
@@ -15,22 +21,38 @@ concurrency:
 
 jobs:
   accuracy:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Call and score public HG002 chr20
+      - name: Resolve the pipeline's Nextflow version
+        id: nf
         shell: bash
+        run: |
+          source versions.env
+          printf 'version=%s\n' "$NEXTFLOW_VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: "nf-core/setup-nextflow@893c28b667aedeba26e37f296d260ccc5bc4d914" # v3.0.1
+        with:
+          version: ${{ steps.nf.outputs.version }}
+
+      - name: Call and score full public HG002 chr20
+        shell: bash
+        timeout-minutes: 319
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           report="$RUNNER_TEMP/hg002-accuracy"
           mkdir "$report"
-          # Include download, container setup, both calls and both scores.
+          # Include download, container setup, the Nextflow call and score.
           sample="$RUNNER_TEMP/hg002-resources-samples.tsv"
           docker_root=$(docker info --format '{{.DockerRootDir}}')
           sample_resources() {
@@ -70,56 +92,37 @@ jobs:
             cat "$report/resources.tsv" >> "$GITHUB_STEP_SUMMARY"
           }
           trap finish_resources EXIT
-          for repeat in 1 2; do
-            scripts/ci/hg002-release-evidence.sh run "$RUNNER_TEMP/hg002-work" "$report/repeat-$repeat"
-          done
-          awk -F '\t' '
-            BEGIN {
-              split("precision recall f1", metric, " ")
-              print "region\tclass\tmetric\tfirst\tsecond\tspread"
-            }
-            FNR == 1 { next }
-            FNR == NR {
-              for (i = 7; i <= 9; i++) first[$1, $2, i] = $i
-              next
-            }
-            {
-              for (i = 7; i <= 9; i++) {
-                if (!(($1, $2, i) in first)) exit 1
-                a = first[$1, $2, i]
-                d = a - $i
-                printf "%s\t%s\t%s\t%.9f\t%.9f\t%.9f\n", $1, $2, metric[i-6], a, $i,
-                  (d < 0 ? -d : d)
-              }
-            }
-          ' "$report/repeat-1/scores.tsv" "$report/repeat-2/scores.tsv" > "$report/spread.tsv"
-          {
-            echo 'GIAB v4.2.1 chr20 benchmark repeat scores'
-            echo '```tsv'
-            cat "$report/spread.tsv"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          /usr/bin/time -v -o "$report/time.txt" \
+            scripts/ci/hg002-release-evidence.sh measure "$RUNNER_TEMP/hg002-work" "$report/baseline"
+          cat "$report/baseline/scores.tsv" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hg002-chr20-gate-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/hg002-accuracy/spread.tsv
-            ${{ runner.temp }}/hg002-accuracy/resources.tsv
-            ${{ runner.temp }}/hg002-accuracy/repeat-*/chr20.summary.csv
-            ${{ runner.temp }}/hg002-accuracy/repeat-*/scores.tsv
-            ${{ runner.temp }}/hg002-accuracy/repeat-*/HG002.vcf.gz
-            ${{ runner.temp }}/hg002-accuracy/repeat-*/HG002.vcf.gz.tbi
-            ${{ runner.temp }}/hg002-accuracy/repeat-*/input-checksums.sha256
-            ${{ runner.temp }}/hg002-accuracy/repeat-*/SHA256SUMS
-            ${{ runner.temp }}/hg002-accuracy/repeat-*/source-revision.txt
-          if-no-files-found: error
-          overwrite: true
+      - name: Run a Nextflow-only coverage regression
+        shell: bash
+        run: |
+          module=modules/local/deepvariant/main.nf
+          trap 'git restore -- "$module"' EXIT
+          sed -i "s/def regions = deepvariant_regions(capture_bed)/def regions = '--regions chr20:10000000-10500000'/" "$module"
+          git diff --exit-code -- "$module" && exit 1
+          git diff -- "$module"
+          scripts/ci/hg002-release-evidence.sh measure "$RUNNER_TEMP/hg002-work" "$RUNNER_TEMP/hg002-accuracy/control"
 
-      - name: Archive resource measurements even when the benchmark fails
-        if: failure()
+      - name: Archive calibration scores, control and resource measurements
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hg002-chr20-resources-${{ github.sha }}
-          path: ${{ runner.temp }}/hg002-accuracy/resources.tsv
+          name: hg002-full-chr20-calibration-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/hg002-accuracy/resources.tsv
+            ${{ runner.temp }}/hg002-accuracy/time.txt
+            ${{ runner.temp }}/hg002-accuracy/*/chr20.summary.csv
+            ${{ runner.temp }}/hg002-accuracy/*/scores.tsv
+            ${{ runner.temp }}/hg002-accuracy/*/calls/HG002/vcf/HG002.vcf.gz
+            ${{ runner.temp }}/hg002-accuracy/*/calls/HG002/vcf/HG002.vcf.gz.tbi
+            ${{ runner.temp }}/hg002-accuracy/*/input-checksums.sha256
+            ${{ runner.temp }}/hg002-accuracy/*/images.tsv
+            ${{ runner.temp }}/hg002-accuracy/*/nextflow.log
+            ${{ runner.temp }}/hg002-accuracy/*/nextflow-trace.tsv
+            ${{ runner.temp }}/hg002-accuracy/*/SHA256SUMS
+            ${{ runner.temp }}/hg002-accuracy/*/source-revision.txt
+          if-no-files-found: error
           overwrite: true

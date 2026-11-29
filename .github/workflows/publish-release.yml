@@ -152,9 +152,10 @@ jobs:
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
           REPO: ${{ github.repository }}
         run: |
-          run=$(scripts/ci/check-release.sh accuracy-fetch "$SHA" "$REPO")
+          run=$(scripts/ci/check-release.sh accuracy-fetch "$SHA" "$REPO" "$TAG")
           printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
           {
             printf '\n## HG002 accuracy\n\n'
@@ -212,7 +213,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: read
       id-token: write
       attestations: write
     steps:

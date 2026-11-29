@@ -159,35 +159,73 @@ accuracy_runs() {
   jq -s '{workflow_runs: .}' > "$T/accuracy.json"
 }
 accuracy_runs </dev/null
-expect 1 "a release with green ci-ok and no HG002 result is refused" accuracy "$sha" "$T/accuracy.json"
+expect 1 "a release with green ci-ok and no HG002 result is refused" accuracy "$sha" "$T/accuracy.json" v1.0.0
 cause "no HG002 Accuracy run for the tagged commit"
 accuracy_run "$old_sha" success | accuracy_runs
-expect 1 "a green HG002 result for the previous commit is refused" accuracy "$sha" "$T/accuracy.json"
+expect 1 "a green HG002 result for the previous commit is refused" accuracy "$sha" "$T/accuracy.json" v1.0.0
 cause "no HG002 Accuracy run for the tagged commit"
 accuracy_run "$sha" success topic | accuracy_runs
-expect 1 "a green HG002 result run off main is refused" accuracy "$sha" "$T/accuracy.json"
+expect 1 "a green HG002 result run off main is refused" accuracy "$sha" "$T/accuracy.json" v1.0.0
 cause "no HG002 Accuracy run for the tagged commit"
 accuracy_run "$sha" success | jq '.event = "push"' | accuracy_runs
-expect 1 "a green HG002 result from an event other than dispatch is refused" accuracy "$sha" "$T/accuracy.json"
+expect 1 "a green HG002 result from an event other than dispatch is refused" accuracy "$sha" "$T/accuracy.json" v1.0.0
 cause "no HG002 Accuracy run for the tagged commit"
 { accuracy_run "$sha" success
   accuracy_run "$sha" success main 2 | jq '.status = "queued" | .conclusion = null'
 } | accuracy_runs
-expect 1 "a queued retry for the same commit takes precedence over a passing result" accuracy "$sha" "$T/accuracy.json"
+expect 1 "a queued retry for the same commit takes precedence over a passing result" accuracy "$sha" "$T/accuracy.json" v1.0.0
 cause "HG002 Accuracy run 2 did not succeed"
 accuracy_run "$sha" success | jq '.path = ".github/workflows/another.yml"' | accuracy_runs
-expect 1 "a successful result from another workflow is refused" accuracy "$sha" "$T/accuracy.json"
+expect 1 "a successful result from another workflow is refused" accuracy "$sha" "$T/accuracy.json" v1.0.0
 cause "no HG002 Accuracy run for the tagged commit"
 jq -nc --arg sha "$sha" '{source_revision: $sha, result: "pass", workflow_runs: []}' > "$T/accuracy.json"
-expect 1 "a relabelled result without an Actions run is refused" accuracy "$sha" "$T/accuracy.json"
+expect 1 "a relabelled result without an Actions run is refused" accuracy "$sha" "$T/accuracy.json" v1.0.0
 cause "no HG002 Accuracy run for the tagged commit"
 for result in failure cancelled skipped neutral; do
   { accuracy_run "$sha" success; accuracy_run "$sha" "$result" main 2; } | accuracy_runs
-  expect 1 "the latest HG002 result of $result blocks release" accuracy "$sha" "$T/accuracy.json"
+  expect 1 "the latest HG002 result of $result blocks release" accuracy "$sha" "$T/accuracy.json" v1.0.0
   cause "HG002 Accuracy run 2 did not succeed"
 done
 accuracy_run "$sha" success | accuracy_runs
-expect 0 "a passing HG002 result for the tagged commit is accepted" accuracy "$sha" "$T/accuracy.json"
+expect 0 "a passing HG002 result for the tagged commit is accepted" accuracy "$sha" "$T/accuracy.json" v1.0.0
+
+accuracy_run "$sha" success v1.0.0 | jq '.path += "@refs/tags/v1.0.0"' | accuracy_runs
+expect 0 "a fresh dispatch on the exact older release tag is eligible" accuracy "$sha" "$T/accuracy.json" v1.0.0
+accuracy_run "$sha" success v1.0.0 | jq '.path += "@refs/tags/v1.0.0" | .head_branch = null' | accuracy_runs
+expect 0 "an explicitly qualified tag path can identify a tag run" accuracy "$sha" "$T/accuracy.json" v1.0.0
+accuracy_run "$old_sha" success v1.0.0 | accuracy_runs
+expect 1 "the release tag name cannot make a different commit eligible" accuracy "$sha" "$T/accuracy.json" v1.0.0
+cause "no HG002 Accuracy run for the tagged commit"
+accuracy_run "$sha" success v1.0.1 | accuracy_runs
+expect 1 "a dispatch from another release tag is ineligible" accuracy "$sha" "$T/accuracy.json" v1.0.0
+cause "no HG002 Accuracy run for the tagged commit"
+accuracy_run "$sha" success v1.0.0 | jq '.path += "@refs/heads/v1.0.0"' | accuracy_runs
+expect 1 "an explicitly named branch is ineligible for a tag retry" accuracy "$sha" "$T/accuracy.json" v1.0.0
+cause "no HG002 Accuracy run for the tagged commit"
+
+g update-ref refs/remotes/origin/main "$sha"
+expect 0 "an accuracy dispatch from main is accepted" --repo "$T" accuracy-source refs/heads/main "$sha" false
+g checkout -q --detach "$old_sha"
+expect 0 "an older protected annotated tag on main can run accuracy" \
+  --repo "$T" accuracy-source refs/tags/v1.0.0 "$old_sha" true
+expect 1 "an unprotected tag cannot run accuracy" \
+  --repo "$T" accuracy-source refs/tags/v1.0.0 "$old_sha" false
+cause "accuracy dispatch requires a protected release tag"
+expect 1 "a tag dispatch whose checkout differs from its event SHA is refused" \
+  --repo "$T" accuracy-source refs/tags/v1.0.0 "$sha" true
+cause "accuracy checkout does not match the event SHA"
+expect 1 "a tag dispatch whose peeled commit differs from its event SHA is refused" \
+  --repo "$T" accuracy-source refs/tags/v1.0.1 "$old_sha" true
+cause "accuracy dispatch must match the peeled tag commit"
+g commit -q --allow-empty -m "test: off-main tag fixture"
+off_main=$(g rev-parse HEAD)
+g tag v1.0.3 "$off_main"
+expect 1 "an off-main protected tag is refused" \
+  --repo "$T" accuracy-source refs/tags/v1.0.3 "$off_main" true
+cause "accuracy dispatch commit is not on main"
+expect 1 "an arbitrary branch cannot run the release benchmark" \
+  --repo "$T" accuracy-source refs/heads/topic "$off_main" true
+cause "dispatch HG002 Accuracy from main or the release tag"
 
 # The stub models gh returning page data and then failing after an earlier
 # page succeeded. It also lets us test complete and truncated pagination.
@@ -204,24 +242,24 @@ accuracy_run "$sha" success | jq '
 ' > "$T/complete-pages.json"
 (
   export PATH="$T/mock-bin:$PATH" GH_PAGE_EXIT=0 HG002_PAGES="$T/complete-pages.json"
-  expect 0 "the complete workflow run pages select the newest result" accuracy-fetch "$sha" test/repo
+  expect 0 "the complete workflow run pages select the newest result" accuracy-fetch "$sha" test/repo v1.0.0
   [[ "$out" == 101 ]] || bad "accuracy-fetch selected run $out instead of 101"
 
   export HG002_PAGES="$T/partial-pages.json"
   jq '.[0:1]' "$T/complete-pages.json" > "$HG002_PAGES"
   export GH_PAGE_EXIT=1
-  expect 1 "an API error after a successful page blocks release" accuracy-fetch "$sha" test/repo
+  expect 1 "an API error after a successful page blocks release" accuracy-fetch "$sha" test/repo v1.0.0
   cause "could not fetch all HG002 Accuracy workflow run pages"
   export GH_PAGE_EXIT=0
-  expect 1 "a truncated list of pages blocks release even with exit zero" accuracy-fetch "$sha" test/repo
+  expect 1 "a truncated list of pages blocks release even with exit zero" accuracy-fetch "$sha" test/repo v1.0.0
   cause "workflow run pages are incomplete or malformed"
 
   jq '.[1].workflow_runs = null' "$T/complete-pages.json" > "$HG002_PAGES"
-  expect 1 "a malformed later API page blocks release" accuracy-fetch "$sha" test/repo
+  expect 1 "a malformed later API page blocks release" accuracy-fetch "$sha" test/repo v1.0.0
   cause "workflow run pages are incomplete or malformed"
 
   jq '.[1].workflow_runs[0].id = .[0].workflow_runs[0].id' "$T/complete-pages.json" > "$HG002_PAGES"
-  expect 1 "a repeated run in the API pages cannot fill a missing entry" accuracy-fetch "$sha" test/repo
+  expect 1 "a repeated run in the API pages cannot fill a missing entry" accuracy-fetch "$sha" test/repo v1.0.0
   cause "workflow run pages are incomplete or malformed"
   [ "$fails" -eq 0 ]
 ) || bad "paginated workflow runs"
