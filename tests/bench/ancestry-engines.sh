@@ -171,6 +171,7 @@ for c in $CHROMS; do
   done
 done
 [ -x "$OG" ] || { echo "ERROR: no og binary at ${OG}: build it with scripts/setup.sh --og, or set OG" >&2; exit 2; }
+OG="$(cd "$(dirname "$OG")" && pwd)/$(basename "$OG")"
 mkdir -p "$WORK_IN"
 WORK=$(cd "$WORK_IN" && pwd)
 mkdir -p "${WORK}/stats" "${WORK}/tmp" "${WORK}/maps"
