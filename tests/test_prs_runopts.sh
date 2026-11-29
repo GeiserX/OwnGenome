@@ -136,8 +136,46 @@ wrapper() {
   printf '### name: "WORKFLOW:%s (test)"\n  %s\n' "$1" "$2" \
     > "$RUNNER_TEMP/test-work/$1/.command.run"
 }
+# Model the create, inspect and remove calls without requiring a Docker daemon.
+mkdir "$WORK/docker-bin"
+export STUB_DOCKER_STATE="$WORK/docker-state"
+cat > "$WORK/docker-bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  create)
+    [ "$2" = --pull=never ] && [ ! -e "$STUB_DOCKER_STATE" ] || exit 2
+    shift 2
+    user=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --user) user=$2; shift 2 ;;
+        --network) [ "$2" = none ]; shift 2 ;;
+        --label) [ "$2" = note=ok ]; shift 2 ;;
+        *) break ;;
+      esac
+    done
+    [ "$#" -eq 1 ] && [ "$1" = alpine ] || exit 2
+    printf '%s\n' "$user" > "$STUB_DOCKER_STATE"
+    echo stub-container
+    ;;
+  inspect)
+    [ "$2" = -f ] && [ "$3" = '{{.Config.User}}' ] && [ "$4" = stub-container ] || exit 2
+    cat "$STUB_DOCKER_STATE"
+    ;;
+  rm)
+    [ "$2" = -v ] && [ "$3" = stub-container ] || exit 2
+    rm "$STUB_DOCKER_STATE"
+    ;;
+  *) exit 2 ;;
+esac
+DOCKER
+chmod +x "$WORK/docker-bin/docker"
 stub_guard() {
-  (cd "$REPO" && bash "$WORK/stub-check.sh") > "$WORK/stub.log"
+  local status=0
+  (cd "$REPO" && PATH="$WORK/docker-bin:$PATH" bash "$WORK/stub-check.sh") > "$WORK/stub.log" || status=$?
+  [ ! -e "$STUB_DOCKER_STATE" ] || return 2
+  return "$status"
 }
 stub_refuses() {
   ! stub_guard && grep -Fq 'option errors: 1' "$WORK/stub.log"
@@ -145,6 +183,7 @@ stub_refuses() {
 # shellcheck disable=SC2016  # literal placeholders from Nextflow
 wrapper MOSDEPTH 'docker run --label "note=$(printf ok)" --network none --user ${UID}:${GROUPS} alpine'
 wrapper MITO_VARIANTS 'docker run --user 0:0 --network none alpine'
+wrapper CNVPYTOR 'docker run --user 0:0 --network none alpine'
 check "exact CI check accepts a quoted substitution before the caller user" stub_guard
 # shellcheck disable=SC2016
 wrapper MOSDEPTH 'docker run --network none --user ${UID}:${GROUPS} alpine\'
