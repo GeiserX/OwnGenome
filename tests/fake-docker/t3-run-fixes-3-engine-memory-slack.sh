@@ -29,4 +29,14 @@ jobs=$(THREADS=4 FAKE_DOCKER_MEM_BYTES=16734240768 scatter_jobs 8)
 [ "$jobs" -eq 2 ] || fail "scatter_jobs did not fit two 8 GB units in the reported memory"
 jobs=$(THREADS=8 FAKE_DOCKER_MEM_BYTES=33252012032 scatter_jobs 8)
 [ "$jobs" -eq 4 ] || { echo "FAIL: bare-metal-32 did not fit four 8 GB scatter units"; bad=1; }
+cat > "${CASE_WORK}/podman" <<'PODMAN'
+#!/usr/bin/env bash
+case "$*" in
+  'info --format {{.Host.MemTotal}}') printf '%s\n' 17179869184 ;;
+  *) exit 1 ;;
+esac
+PODMAN
+chmod +x "${CASE_WORK}/podman"
+jobs=$(CONTAINER_ENGINE="${CASE_WORK}/podman" THREADS=8 scatter_jobs 8)
+[ "$jobs" -eq 2 ] || fail "Podman scatter jobs did not use the engine's memory"
 [ "$bad" -eq 0 ] || fail "an engine-memory check did not use decimal GB"

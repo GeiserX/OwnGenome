@@ -1008,8 +1008,8 @@ container_memory_bytes() {
 # scatter_jobs GB: how many units of a scattered caller run at once.
 # SCATTER_JOBS overrides the estimate. Otherwise, cap THREADS/2 by the
 # number of units that fit in Docker or Podman's reported memory, with a
-# minimum of one. As in the standalone preflight, compare the engine's
-# bytes against 10^9 bytes per GB of the requested budget.
+# minimum of one. As in the standalone preflight, require 10^9 reported
+# bytes per GiB of the configured container limit.
 # When the engine does not say, THREADS alone counts.
 scatter_jobs() {
   local gb=$1 jobs bytes fit

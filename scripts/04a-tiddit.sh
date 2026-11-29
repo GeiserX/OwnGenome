@@ -131,7 +131,7 @@ run_in -v "$MOUNT" --cpus "$THREADS" --memory "${TIDDIT_MEM}g" \
 
 if ! have_output "${WORK}/${run_sample}.vcf"; then
   printf '%s\n' 'ERROR: TIDDIT wrote no VCF. By default, TIDDIT removes the workspace.' \
-  'Set TIDDIT_KEEP_WORK=true to keep it and its full log. Last log lines:' >&2
+    'Set TIDDIT_KEEP_WORK=true to keep it and its full log. Last log lines:' >&2
   tail -n 20 "$TIDDIT_LOG" >&2
   exit 1
 fi
