@@ -113,7 +113,7 @@ RUNS=$(grep '^run image=' "$FAKE_DOCKER_LOG")
 if grep -v -- '--network none' <<<"$RUNS"; then fail "a container of step 21 had network"; fi
 grep -q 'mosdepth' <<<"$RUNS" || fail "step 21 ran no depth check before Cyrius"
 grep -q -- 'python3 -m cyrius' <<<"$RUNS" || fail "step 21 did not run Cyrius from the install"
-if grep -q 'pip install' <<<"$RUNS"; then fail "step 21 still installs with pip"; fi
+if grep -q 'pip install' <<<"$RUNS"; then fail "grep found that step 21 still installs with pip"; fi
 og_runs() {  # og_runs STEP OUTDIR: the depth check runs og from OUTDIR, never the Python
   local verb
   for verb in bed check; do
