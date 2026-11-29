@@ -53,14 +53,14 @@
 #      and the wall time and peak memory of each engine.
 #
 # Two seed sets are gated, with the same floors: the tuning seeds (genomes
-# 1 to 20, the default), on which og's settings were chosen, and the judge
-# seeds (BENCH_FIRST=21 BENCH_GENOMES=10, genomes 21 to 30), which no
+# 1 to 30, the default), on which og's settings were chosen, and the judge
+# seeds (BENCH_FIRST=31 BENCH_GENOMES=10, genomes 31 to 40), which no
 # tuning step saw. Each floor is og's score on the tuning seeds less three
 # jackknife standard errors (one genome left out at a time), and at least
 # 0.01 below it; S0 also needs accuracy of 0.98 or more. Every run prints
 # the floors its own genomes give, so a tuning run shows the numbers the
 # floors below were set from. A change to the painter is tuned on genomes
-# 1 to 20 only, and judged once on 21 to 30
+# 1 to 30 only, and judged once on 31 to 40
 # (docs/research/ancestry-engine-benchmark.md): a run on the judge seeds is
 # gated only when it painted all of them itself, with no painting reused
 # from an earlier run. The gate exits 1 when any row fails and 0 when all
@@ -81,8 +81,8 @@
 #   BENCH_CHROMS     chromosomes to simulate, in chromosome order (default chr9
 #                    chr15 chr16 chr21: about 114,000 panel SNVs and 5.0 Morgans,
 #                    with the flat map around the centromeres of chr9 and chr16)
-#   BENCH_GENOMES    genomes per scenario (default 20)
-#   BENCH_FIRST      the number of the first genome (default 1; 21 for the
+#   BENCH_GENOMES    genomes per scenario (default 30)
+#   BENCH_FIRST      the number of the first genome (default 1; 31 for the
 #                    judge seeds)
 #   BENCH_SCENARIOS  scenarios to run (default S0 S1 S2 S3 S4)
 #   BENCH_JOBS       scenarios run at once (default 1); it changes no score,
@@ -103,7 +103,7 @@ WORK_IN=${2:?Usage: $0 <panel_dir> <work_dir>}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 DEFAULT_THREADS=4
 DEFAULT_CHROMS="chr9 chr15 chr16 chr21"
-DEFAULT_GENOMES=20
+DEFAULT_GENOMES=30
 DEFAULT_SCENARIOS="S0 S1 S2 S3 S4"
 THREADS=${THREADS:-$DEFAULT_THREADS}
 CHROMS=${BENCH_CHROMS:-$DEFAULT_CHROMS}
@@ -303,7 +303,7 @@ done
 # Pin the painting references and model markers used for the floors in both
 # the input panel and the prepared model, which may come from a cached run.
 GATED=0
-case "${FIRST}:${GENOMES}" in 1:20) SEEDS=tuning ;; 21:10) SEEDS=judge ;; *) SEEDS=other ;; esac
+case "${FIRST}:${GENOMES}" in 1:30) SEEDS=tuning ;; 31:10) SEEDS=judge ;; *) SEEDS=other ;; esac
 if [[ "$CHROMS" == "$DEFAULT_CHROMS" && "$SEEDS" != other &&
       "$SCENARIOS" == "$DEFAULT_SCENARIOS" && "$THREADS" == "$DEFAULT_THREADS" &&
       ( "$SHIFT" == 0 || "$SHIFT" == 1 ) &&
@@ -314,7 +314,7 @@ if [[ "$CHROMS" == "$DEFAULT_CHROMS" && "$SEEDS" != other &&
   GATED=1
   echo "Gated run on the ${SEEDS} seeds (genomes ${FIRST} to ${LAST})"
 else
-  echo "floors not applicable, ungated run (requires default settings, genomes 1 to 20 or BENCH_FIRST=21 BENCH_GENOMES=10, and the benchmark panel and model)"
+  echo "floors not applicable, ungated run (requires default settings, genomes 1 to 30 or BENCH_FIRST=31 BENCH_GENOMES=10, and the benchmark panel and model)"
 fi
 
 # --- 2. and 3. Genomes and engines ---------------------------------------------------
@@ -595,7 +595,7 @@ echo ""
 echo "Per scenario, genomes ${FIRST} to ${LAST} pooled (og = og ancestry-fine paint and project, rf = RFMix and ADMIXTURE -P):"
 awk -F'\t' -v OFS='\t' -v gated="$GATED" '
   BEGIN {
-    # Floors: og on the tuning seeds (genomes 1 to 20) less max(0.01, 3
+    # Floors: og on the tuning seeds (genomes 1 to 30) less max(0.01, 3
     # jackknife standard errors), rounded down: the "floors these genomes
     # give" of a tuning run. docs/research/ancestry-engine-benchmark.md has
     # the scores and the errors.
