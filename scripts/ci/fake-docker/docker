@@ -23,7 +23,13 @@ set -uo pipefail
 
 LOG=${FAKE_DOCKER_LOG:-/dev/null}
 ARGV=$(printf '%q ' "$@")
-record() { printf '%s :: %s\n' "$1" "$ARGV" >> "$LOG"; }
+record() {
+  # Scatter workers share this file. Keep each complete call on its own line.
+  {
+    if [ -f "$LOG" ] && command -v flock >/dev/null; then flock 9 || return; fi
+    printf "%s\n" "$1 :: $ARGV" >&9
+  } 9>>"$LOG"
+}
 
 # takes_value OPTION: true for a `docker run` option that takes a value.
 takes_value() {
