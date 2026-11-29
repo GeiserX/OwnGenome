@@ -183,8 +183,9 @@ jobs:
             if ! grep -Fq -- '-u ${UID}:${GROUPS}' <<<"$line"; then
               echo "FAIL ${name}: no caller UID:GID"; bad=$((bad + 1))
             fi
-            case "$name" in
-              *CPSR*|*CNVPYTOR*) want_root=true ;;
+            process_name=${name%% *}
+            case "${process_name##*:}" in
+              CPSR|CNVPYTOR|MITO_VARIANTS) want_root=true ;;
               *) want_root=false ;;
             esac
             if grep -Eq -- '(-u|--user) 0:0' <<<"$line"; then
