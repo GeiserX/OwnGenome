@@ -21,10 +21,8 @@
 //! The sample checks run samtools and bcftools in their images, as
 //! validate-setup.sh does (scripts/lib/common.sh `run_in`). Every engine
 //! call is the shell's, with the same arguments and in the same order, so a
-//! fake engine logs the same lines for both. One difference on purpose: the
-//! engine's memory is read from CONTAINER_ENGINE (validate-setup.sh asked a
-//! literal `docker`), and from podman's `{{.Host.MemTotal}}` when
-//! `{{.MemTotal}}` gives none.
+//! fake engine logs the same lines for both. The memory probe calls `docker`
+//! by name, as validate-setup.sh does.
 
 use crate::child;
 use crate::components;
@@ -35,7 +33,8 @@ use crate::install::keep::{dirname, exists, is_file};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::io::{IsTerminal, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -274,6 +273,17 @@ pub enum M5 {
     Differ,
     /// Anything else.
     Unknown,
+}
+
+enum CheckError {
+    Configuration(String),
+    Stop(u8),
+}
+
+impl From<String> for CheckError {
+    fn from(message: String) -> Self {
+        Self::Configuration(message)
+    }
 }
 
 /// Everything one check reads: the checkout, the environment as common.sh
@@ -618,12 +628,13 @@ impl Check {
         })
     }
 
-    /// A versions.env value, or a setting of common.sh (the environment's
-    /// when common.sh takes it from there); "" when neither has it.
-    pub fn v(&self, name: &str) -> String {
-        self.ctx
-            .expand(&format!("${{{name}}}"), None)
-            .unwrap_or_default()
+    /// A required versions.env value or setting of common.sh.
+    fn v(&self, name: &str) -> Result<String, String> {
+        let value = self.ctx.expand(&format!("${{{name}}}"), None)?;
+        if value.is_empty() {
+            return Err(format!("{name} is empty"));
+        }
+        Ok(value)
     }
 
     /// An environment variable, "" when unset.
@@ -634,17 +645,18 @@ impl Check {
     /// [`Check::table`] when the row of KEY lists TEMPLATE, else None and
     /// nothing is seen. For a file a check reads whether or not its row
     /// lists it yet: the caller names it by its own path when it is None.
-    pub fn table_if_listed(&self, key: &str, template: &str) -> Option<String> {
+    fn table_if_listed(&self, key: &str, template: &str) -> Result<Option<String>, String> {
         components::by_key(key)
             .is_some_and(|row| row.installed.contains(&template))
             .then(|| self.table(key, template))
+            .transpose()
     }
 
     /// The installed path TEMPLATE of the component KEY, expanded: the one
     /// way a check names a file an installer writes. Panics when the row
     /// has no such template (a check that drifted from the table, caught by
     /// the tests).
-    pub fn table(&self, key: &str, template: &str) -> String {
+    pub fn table(&self, key: &str, template: &str) -> Result<String, String> {
         let row = components::by_key(key)
             .unwrap_or_else(|| panic!("og setup check: no component {key} in the table"));
         let i = row
@@ -657,17 +669,15 @@ impl Check {
         self.seen
             .borrow_mut()
             .insert((key.to_owned(), template.to_owned()));
-        let paths = row
-            .installed_paths(
-                &self.ctx,
-                Path::new(&self.genome),
-                Path::new(&self.ref_fasta),
-            )
-            .unwrap_or_default();
+        let paths = row.installed_paths(
+            &self.ctx,
+            Path::new(&self.genome),
+            Path::new(&self.ref_fasta),
+        )?;
         paths
             .get(i)
             .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("{}/{template}", self.genome))
+            .ok_or_else(|| format!("{key}: could not expand installed path {template}"))
     }
 
     /// The steps of KEY's row.
@@ -724,12 +734,12 @@ impl Check {
     /// check_bam_reference HEADER: the BAM's @SQ names and lengths are the
     /// .fai's in the same order, its M5s REF_DICT's, and it is
     /// coordinate-sorted.
-    pub fn check_bam_reference(&self, r: &mut Report, header: &str) -> M5 {
-        let fai = format!("{}.fai", self.ref_fasta);
+    fn check_bam_reference(&self, r: &mut Report, header: &str, fai: Option<&str>) -> M5 {
         let mut bam_m5 = M5::Unknown;
         let hl = lines(header);
-        if is_file(&fai) && hl.iter().any(|l| l.starts_with("@SQ")) {
-            let fai_text = read_text(&fai);
+        if let Some(fai_text) = fai
+            && hl.iter().any(|l| l.starts_with("@SQ"))
+        {
             let bam: Vec<String> = hl
                 .iter()
                 .filter(|l| l.starts_with("@SQ"))
@@ -738,7 +748,7 @@ impl Check {
                     format!("{} ({} bp)", last_tag(&f, "SN"), last_tag(&f, "LN"))
                 })
                 .collect();
-            let reference: Vec<String> = lines(&fai_text)
+            let reference: Vec<String> = lines(fai_text)
                 .iter()
                 .filter_map(|l| {
                     let f: Vec<&str> = l.split('\t').collect();
@@ -761,7 +771,7 @@ impl Check {
             if diff.is_empty() {
                 r.pass(&format!(
                     "BAM header matches the reference: the same {} sequences in the same order",
-                    count_nonempty(&fai_text)
+                    count_nonempty(fai_text)
                 ));
                 if s(&self.ref_dict) {
                     match self.m5_compare(&hl) {
@@ -920,14 +930,13 @@ impl Check {
     /// check_reference_content: REF_FASTA holds the bases of NCBI's GRCh38
     /// no-ALT analysis set, or of its masked copy when its name says so, by
     /// the M5s REF_DICT holds.
-    pub fn check_reference_content(&self, r: &mut Report) {
+    fn check_reference_content(&self, r: &mut Report, fai: &str) {
         const SHAPE: &str = "8502b755744bd2d708d866bf3e68a58c7bd9369c737e922ba32d7fea4aedaf51";
         const STOCK: &str = "f6d0a052602c69fe61c3efe9aab12112f1cafc2b4a5140d4fd240d27e6ba8743";
         const STOCK_MASKED: &str =
             "73724d8ce85ff35460f369c9d0cd899a285258e1e66dcbaeedf22ab90518712c";
         let dict = &self.ref_dict;
-        let fai = format!("{}.fai", self.ref_fasta);
-        if !(s(dict) && is_file(&fai)) {
+        if !s(dict) {
             return;
         }
         let g = &self.genome;
@@ -950,8 +959,7 @@ impl Check {
         } else {
             rows.iter().map(|(n, l, _)| format!("{n}\t{l}")).collect()
         };
-        let fai_text = read_text(&fai);
-        let fai_shape: Vec<String> = lines(&fai_text)
+        let fai_shape: Vec<String> = lines(fai)
             .iter()
             .map(|l| {
                 let f: Vec<&str> = l.split('\t').collect();
@@ -1006,7 +1014,7 @@ impl Check {
             .map(|(n, l, m)| format!("{n}\t{l}\t{m}"))
             .collect();
         let bases = digest(&full);
-        let nseq = count_nonempty(&fai_text);
+        let nseq = count_nonempty(fai);
         match (bases.as_str(), masked) {
             (STOCK, false) => r.pass(&format!(
                 "Reference bases: NCBI's GRCh38 no-ALT analysis set (the MD5 of each of its {nseq} sequences in the .dict is the pinned one)"
@@ -1071,10 +1079,9 @@ impl Check {
     }
 
     /// check_bam_quickcheck.
-    fn check_bam_quickcheck(&self, r: &mut Report) {
-        let img = self.v("SAMTOOLS_IMAGE");
+    fn check_bam_quickcheck(&self, r: &mut Report, img: &str) {
         let bam = self.bam_c();
-        if self.run_in(&[&img, "samtools", "quickcheck", &bam]).0 == 0 {
+        if self.run_in(&[img, "samtools", "quickcheck", &bam]).0 == 0 {
             r.pass("BAM passes samtools quickcheck");
         } else {
             r.fail("BAM fails samtools quickcheck (truncated, no sequences in its header, or not a BAM): realign with step 02");
@@ -1083,7 +1090,7 @@ impl Check {
 
     /// check_bam_read_count: the BAM's primary records equal the reads fastp
     /// wrote, when fastp's report is there.
-    fn check_bam_read_count(&self, r: &mut Report, sample_dir: &str) {
+    fn check_bam_read_count(&self, r: &mut Report, sample_dir: &str, img: &str) {
         let sm = &self.sample;
         let json = format!("{sample_dir}/fastq_trimmed/{sm}_fastp.json");
         let table = format!("{sample_dir}/qc/{sm}_read_count.tsv");
@@ -1116,11 +1123,10 @@ impl Check {
             "Counting the BAM's primary records against fastp's {reads} reads (a few minutes on a 30x BAM)..."
         ));
         r.flush();
-        let img = self.v("SAMTOOLS_IMAGE");
         let threads = self.vars.nonempty("THREADS").unwrap_or("8").to_owned();
         let bam_c = self.bam_c();
         let (rc, out) = self.run_in(&[
-            "--memory", "2g", &img, "samtools", "view", "-c", "-F", "0x900", "-@", &threads, &bam_c,
+            "--memory", "2g", img, "samtools", "view", "-c", "-F", "0x900", "-@", &threads, &bam_c,
         ]);
         let primary = if rc == 0 { out } else { String::new() };
         let src = format!("fastq_trimmed/{sm}_fastp.json");
@@ -1158,38 +1164,64 @@ impl Check {
 
     /// check_vcf_ref_bases: the REF bases of the VCF's first 1000 records
     /// against REF_FASTA (bcftools norm -c x).
-    fn check_vcf_ref_bases(&self, r: &mut Report) {
+    fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) {
         let v = format!("/genome/{0}/vcf/{0}.vcf.gz", self.sample);
         let script = format!(
             "set -e\n    bcftools view -h '{v}' > /tmp/in.vcf\n    bcftools view -H '{v}' | head -n 1000 >> /tmp/in.vcf\n    bcftools norm -c x -f '{}' -o /tmp/kept.vcf /tmp/in.vcf 2>/dev/null\n    echo \"$(grep -vc '^#' /tmp/in.vcf) $(grep -vc '^#' /tmp/kept.vcf)\"",
             self.ref_fasta_c
         );
-        let img = self.v("BCFTOOLS_IMAGE");
-        let (rc, out) = self.run_in(&[&img, "sh", "-c", &script]);
+        let (rc, out) = self.run_in(&[img, "sh", "-c", &script]);
         let counts = if rc == 0 { out } else { String::new() };
         let (n, kept) = vcf_counts(&counts);
         r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref());
     }
 
     /// The whole check; its exit status.
-    pub fn run(&self, r: &mut Report) -> u8 {
-        let free_gb = self.system(r);
-        self.environment(r);
-        self.reference(r);
-        let missing_images = self.images(r);
-        self.og_binary(r);
-        if !self.sample.is_empty() {
-            self.sample_data(r, free_gb);
+    pub fn run(&self, r: &mut Report, err: &mut dyn Write) -> u8 {
+        // Keep readiness output private until the pins and installed paths
+        // needed by this run have resolved. Sample checks then stream as usual.
+        let mut out = Vec::new();
+        let mut diagnostics = Vec::new();
+        let mut staged = Report::new(&mut out, r.c.clone());
+        let checks = (|| -> Result<_, CheckError> {
+            let free_gb = self.system(&mut staged).map_err(CheckError::Stop)?;
+            self.environment(&mut staged);
+            let fai = self.reference(&mut staged, &mut diagnostics)?;
+            let missing_images = self.images(&mut staged)?;
+            self.og_binary(&mut staged);
+            let sample_images = if !self.sample.is_empty() && is_dir(&self.genome) {
+                Some((self.v("SAMTOOLS_IMAGE")?, self.v("BCFTOOLS_IMAGE")?))
+            } else {
+                None
+            };
+            Ok((free_gb, fai, missing_images, sample_images))
+        })();
+        if let Err(CheckError::Configuration(message)) = checks {
+            let _ = writeln!(err, "ERROR: setup check configuration: {message}");
+            return 1;
         }
-        summary(r, missing_images);
-        u8::from(r.failures != 0)
+
+        (r.failures, r.warnings) = (staged.failures, staged.warnings);
+        let _ = r.out.write_all(&out);
+        let _ = err.write_all(&diagnostics);
+        match checks {
+            Ok((free_gb, fai, missing_images, sample_images)) => {
+                if !self.sample.is_empty() {
+                    self.sample_data(r, free_gb, fai.as_deref(), sample_images);
+                }
+                summary(r, missing_images);
+                u8::from(r.failures != 0)
+            }
+            Err(CheckError::Stop(code)) => code,
+            Err(CheckError::Configuration(_)) => unreachable!(),
+        }
     }
 
     // --- 1. System Requirements -------------------------------------------------------------
 
     /// The system section; the free GB of GENOME_DIR's disk, which the
     /// sample section reads.
-    fn system(&self, r: &mut Report) -> Option<i64> {
+    fn system(&self, r: &mut Report) -> Result<Option<i64>, u8> {
         r.header("System Requirements");
         // 4.4: run-all.sh refuses anything older (it expands empty arrays
         // under set -u). The bash on PATH, which runs run-all.sh.
@@ -1216,8 +1248,24 @@ impl Check {
         let e = &self.engine;
         let have = command_v(&e.cmd);
         if have {
-            let (_, ver) = capture(&e.cmd, &["--version"]);
-            let first = ver.lines().next().unwrap_or("").to_owned();
+            let version =
+                child::output(Command::new(&e.cmd).arg("--version").stderr(Stdio::null()))
+                    .map_err(|e| {
+                        if e.kind() == io::ErrorKind::NotFound {
+                            127u8
+                        } else {
+                            126
+                        }
+                    })?;
+            if !version.status.success() {
+                return Err(version
+                    .status
+                    .code()
+                    .unwrap_or_else(|| 128 + version.status.signal().unwrap_or(1))
+                    as u8);
+            }
+            let ver = String::from_utf8_lossy(&version.stdout);
+            let first = ver.lines().next().unwrap_or("");
             r.pass(&format!("Docker installed: {first}"));
         } else {
             r.fail("Docker is not installed. Install from https://docs.docker.com/get-docker/");
@@ -1226,7 +1274,8 @@ impl Check {
         let mut engine_mem = String::new();
         if have && e.quiet(&["info"]) {
             r.pass("Docker daemon is running");
-            engine_mem = self.engine_memory();
+            let (ok, output) = capture("docker", &["info", "--format", "{{.MemTotal}}"]);
+            engine_mem = if ok { output } else { or_zero(output) };
             if test_int(&engine_mem).is_some_and(|n| n > 0) {
                 let bytes: f64 = engine_mem.trim().parse().unwrap_or(0.0);
                 let gb = fixed(bytes / 1_073_741_824.0, 1);
@@ -1359,7 +1408,7 @@ impl Check {
         } else {
             r.info(&format!("Architecture: {arch} ({os})"));
         }
-        free_gb
+        Ok(free_gb)
     }
 
     /// `$(uname ARG 2>/dev/null || echo unknown)`.
@@ -1371,26 +1420,6 @@ impl Check {
             "unknown".to_owned()
         } else {
             format!("{o}\nunknown")
-        }
-    }
-
-    /// The engine's memory in bytes, as `$(ENGINE info --format
-    /// '{{.MemTotal}}' 2>/dev/null || echo 0)` gives it; podman keeps it in
-    /// `{{.Host.MemTotal}}`, asked when the first gives no number.
-    fn engine_memory(&self) -> String {
-        let ask = |f: &str| {
-            let (ok, o) = self.engine.capture(&["info", "--format", f]);
-            if ok { o } else { or_zero(o) }
-        };
-        let m = ask("{{.MemTotal}}");
-        if test_int(&m).is_some_and(|n| n > 0) {
-            return m;
-        }
-        let h = ask("{{.Host.MemTotal}}");
-        if test_int(&h).is_some_and(|n| n > 0) {
-            h
-        } else {
-            m
         }
     }
 
@@ -1723,62 +1752,68 @@ impl Check {
 
     // --- 3. Reference Data ------------------------------------------------------------------
 
-    fn reference(&self, r: &mut Report) {
+    fn reference(&self, r: &mut Report, err: &mut dyn Write) -> Result<Option<String>, CheckError> {
         r.header("Reference Data");
         let g = &self.genome;
         if g.is_empty() {
             r.info("Skipping reference data checks (GENOME_DIR not set)");
-            return;
+            return Ok(None);
         }
         // Every installed path a check below reads, asked of the table first,
         // whichever branch then reads it.
         let qc_rows = components::by_key("sample-qc-data").map_or(&[][..], |c| c.installed);
         let qc: Vec<(String, &str)> = qc_rows
             .iter()
-            .map(|t| (self.table("sample-qc-data", t), *t))
-            .collect();
+            .map(|t| self.table("sample-qc-data", t).map(|path| (path, *t)))
+            .collect::<Result<_, _>>()?;
         let vep_info = self.table(
             "vep-cache",
             "vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt",
-        );
+        )?;
         let clinical_vep = self.table(
             "clinical-data",
             "vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt",
-        );
+        )?;
         debug_assert_eq!(vep_info, clinical_vep);
-        let pcgr_dir = self.table("clinical-data", "pcgr_data/${PCGR_DATA_BUNDLE}/data");
+        let pcgr_dir = self.table("clinical-data", "pcgr_data/${PCGR_DATA_BUNDLE}/data")?;
         let annotsv_genes = self.table(
             "annotsv-data",
             "annotsv_annotations/Annotations_Human/Genes/GRCh38",
-        );
-        let mane_tx = self.table("annotsv-data", "annotsv_annotations/mane_select_refseq.txt");
+        )?;
+        let mane_tx = self.table("annotsv-data", "annotsv_annotations/mane_select_refseq.txt")?;
         let mane_release = self.table(
             "annotsv-data",
             "annotsv_annotations/mane_select_refseq.release",
-        );
-        let cyrius = self.table("cyrius", "tools/cyrius-${CYRIUS_VERSION}/INSTALLED");
+        )?;
+        let cyrius = self.table("cyrius", "tools/cyrius-${CYRIUS_VERSION}/INSTALLED")?;
         let parascopy = self.table(
             "parascopy-data",
             "reference/parascopy-${PARASCOPY_DATA_VERSION}/homology_table/GRCh38.bed.gz",
-        );
-        let kir = self.table("kir-data", "kir/IPD-KIR_${KIR_DB_RELEASE}/kir.dat");
+        )?;
+        let kir = self.table("kir-data", "kir/IPD-KIR_${KIR_DB_RELEASE}/kir.dat")?;
         let consumer = self.table(
             "consumer-sites",
             "reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz",
-        );
+        )?;
         let panel = self.table(
             "ancestry-panel",
             "reference/pgsc_calc/${PGSC_PANEL}.tar.zst",
-        );
+        )?;
         let fine_done = self.table(
             "ancestry-fine-panel",
             "reference/ancestry_fine/${ANCESTRY_FINE_PANEL}/model/DONE",
-        );
+        )?;
 
         // --- GRCh38 FASTA ---
         let fasta = &self.ref_fasta;
         if is_file(fasta) {
-            let size = std::fs::metadata(fasta).map_or(0, |m| m.len());
+            let size = match std::fs::File::open(fasta).and_then(|file| file.metadata()) {
+                Ok(metadata) => metadata.len(),
+                Err(error) => {
+                    let _ = writeln!(err, "ERROR: cannot read reference FASTA {fasta}: {error}");
+                    0
+                }
+            };
             let gb = fixed(size as f64 / 1_073_741_824.0, 1);
             if size > 3_000_000_000 {
                 r.pass(&format!("GRCh38 FASTA: {gb} GB"));
@@ -1792,18 +1827,23 @@ impl Check {
         }
 
         // --- FASTA index (.fai) ---
-        let fai = format!("{fasta}.fai");
-        if is_file(&fai) {
+        let fai_path = format!("{fasta}.fai");
+        let fai = if is_file(&fai_path) {
+            let bytes = std::fs::read(&fai_path).map_err(|error| {
+                let _ = writeln!(err, "ERROR: cannot read FASTA index {fai_path}: {error}");
+                CheckError::Stop(2)
+            })?;
             r.pass("FASTA index (.fai) present");
+            Some(String::from_utf8_lossy(&bytes).into_owned())
         } else {
-            r.fail(&format!("FASTA index not found at: {fai}"));
+            r.fail(&format!("FASTA index not found at: {fai_path}"));
             r.say(&format!("       Download it: ./scripts/setup.sh {g}"));
-        }
+            None
+        };
 
         // --- No ALT or HLA contigs ---
-        if is_file(&fai) {
-            let text = read_text(&fai);
-            let alt: Vec<&str> = lines(&text)
+        if let Some(text) = fai.as_deref() {
+            let alt: Vec<&str> = lines(text)
                 .iter()
                 .map(|l| l.split('\t').next().unwrap_or(""))
                 .filter(|n| n.ends_with("_alt") || n.starts_with("HLA-"))
@@ -1811,7 +1851,7 @@ impl Check {
             if alt.is_empty() {
                 r.pass(&format!(
                     "Reference has no ALT or HLA contigs ({} sequences)",
-                    count_nonempty(&text)
+                    count_nonempty(text)
                 ));
             } else if self.env("ALLOW_ALT_REFERENCE") == "true" {
                 r.warn(&format!(
@@ -1838,8 +1878,8 @@ impl Check {
         self.clinvar(r);
 
         // --- Small pinned data files (setup.sh installs them) ---
-        let hla = self.v("HLA_DB_RELEASE");
-        let gencode = self.v("GENCODE_RELEASE");
+        let hla = self.v("HLA_DB_RELEASE")?;
+        let gencode = self.v("GENCODE_RELEASE")?;
         let asset = self.root.join("assets/reference/cytoBand.hg38.txt");
         for name in DATA_FILES {
             let (what, path) = match name {
@@ -1889,12 +1929,12 @@ impl Check {
         }
 
         // --- gnomAD v3.1's chrM sites, for step 20's annotation ---
-        let url = self.v("GNOMAD_MITO_URL");
+        let url = self.v("GNOMAD_MITO_URL")?;
         let mito = format!("{g}/gnomad_mito/{}", url.rsplit('/').next().unwrap_or(&url));
         if !s(&mito) {
             r.warn(&format!("gnomAD v3.1 mitochondrial sites (step 20 leaves its gnomAD columns empty) not found at: {mito}"));
             r.say(&format!("       Install it: ./scripts/setup.sh {g}"));
-        } else if sha256(Path::new(&mito)) != self.v("GNOMAD_MITO_SHA256") {
+        } else if sha256(Path::new(&mito)) != self.v("GNOMAD_MITO_SHA256")? {
             r.fail(&format!("gnomAD v3.1 mitochondrial sites (step 20): {mito} is not the pinned file (sha256 differs from GNOMAD_MITO_SHA256)"));
             r.say(&format!(
                 "       Delete it and reinstall: ./scripts/setup.sh {g}"
@@ -1907,12 +1947,12 @@ impl Check {
         // Missing is a warning: step 11 runs, with AF 0.4 at every site. A
         // file that is not the pinned one is a failure; a panel with no
         // index is not used.
-        let url = self.v("ROH_AF_PANEL_URL");
+        let url = self.v("ROH_AF_PANEL_URL")?;
         let roh = format!("{g}/roh_af/{}", url.rsplit('/').next().unwrap_or(&url));
         if !s(&roh) {
             r.warn(&format!("ROH allele-frequency panel (step 11 gives every site AF 0.4 without it) not found at: {roh}"));
             r.say(&format!("       Install it: ./scripts/setup.sh {g}"));
-        } else if sha256(Path::new(&roh)) != self.v("ROH_AF_PANEL_SHA256") {
+        } else if sha256(Path::new(&roh)) != self.v("ROH_AF_PANEL_SHA256")? {
             r.fail(&format!("ROH allele-frequency panel (step 11): {roh} is not the pinned file (sha256 differs from ROH_AF_PANEL_SHA256)"));
             r.say(&format!(
                 "       Delete it and reinstall: ./scripts/setup.sh {g}"
@@ -1947,8 +1987,8 @@ impl Check {
         }
 
         // --- Clinical data installed by default by setup.sh ---
-        let vep_rel = self.v("VEP_CACHE_RELEASE");
-        let pcgr_rel = self.v("PCGR_VEP_CACHE_RELEASE");
+        let vep_rel = self.v("VEP_CACHE_RELEASE")?;
+        let pcgr_rel = self.v("PCGR_VEP_CACHE_RELEASE")?;
         let vep_release_dir = dirname(&vep_info);
         let vep_dir = dirname(&vep_release_dir);
         if is_file(&vep_info) {
@@ -1969,7 +2009,7 @@ impl Check {
             .table_if_listed(
                 "clinical-data",
                 "vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt",
-            )
+            )?
             .unwrap_or_else(|| format!("{vep_dir}/{pcgr_rel}_GRCh38/info.txt"));
         if is_file(&pcgr_info) {
             r.pass(&format!("VEP {pcgr_rel} cache (step 17 CPSR): present"));
@@ -1980,7 +2020,7 @@ impl Check {
             ));
             r.say(&format!(
                 "       Required for step 17 (CPSR). {} needs VEP {pcgr_rel}, separate from step 13's VEP {vep_rel}.",
-                self.v("PCGR_IMAGE")
+                self.v("PCGR_IMAGE")?
             ));
             r.say(&format!("       Missing cache skips step 17. Install it: ./scripts/setup.sh --clinical-data \"{g}\""));
             r.say("       See docs/17-cpsr.md for full instructions.");
@@ -2002,11 +2042,11 @@ impl Check {
         let annotsv_dir = dirname(&mane_tx);
         if is_dir(&annotsv_genes) {
             r.pass("AnnotSV annotation data (step 5): present");
-            let sv = self.v("GNOMAD_SV_VERSION");
+            let sv = self.v("GNOMAD_SV_VERSION")?;
             let stamp = format!(
                 "{annotsv_dir}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.installed"
             );
-            if cat(&stamp) == format!("gnomAD-SV {sv} sha256 {}", self.v("GNOMAD_SV_SHA256")) {
+            if cat(&stamp) == format!("gnomAD-SV {sv} sha256 {}", self.v("GNOMAD_SV_SHA256")?) {
                 r.pass(&format!(
                     "AnnotSV benign set (step 5): gnomAD-SV {sv} common SVs added"
                 ));
@@ -2014,10 +2054,10 @@ impl Check {
                 r.fail(&format!("AnnotSV benign set (step 5): gnomAD-SV {sv} not added ({stamp} missing or of another release)"));
                 r.say(&format!("       Without it AnnotSV grades common deletions as if no one carried them. Add it with: ./scripts/setup.sh --annotsv-data {g}"));
             }
-            let mane = self.v("MANE_RELEASE");
+            let mane = self.v("MANE_RELEASE")?;
             if s(&mane_tx)
                 && cat(&mane_release)
-                    == format!("MANE {mane} sha256 {}", self.v("MANE_SUMMARY_SHA256"))
+                    == format!("MANE {mane} sha256 {}", self.v("MANE_SUMMARY_SHA256")?)
             {
                 let n = std::fs::read(&mane_tx)
                     .map(|b| b.iter().filter(|c| **c == b'\n').count())
@@ -2036,12 +2076,12 @@ impl Check {
             r.say(&format!("       Step 5 (AnnotSV) will be skipped. Download it (~5.3 GB, ~20 GB unpacked) with: ./scripts/setup.sh {g}"));
         }
 
-        self.annotation_scores(r);
+        self.annotation_scores(r)?;
 
         // --- Opt-in steps: Cyrius (21), Parascopy (35), IPD-KIR (08 with KIR=true), the raw-data export (40) ---
-        let cv = self.v("CYRIUS_VERSION");
+        let cv = self.v("CYRIUS_VERSION")?;
         let lock = sha256(&self.root.join("scripts/cyrius-constraints.txt"));
-        let py = self.v(Self::image_var("cyrius", "PYTHON_IMAGE"));
+        let py = self.v(Self::image_var("cyrius", "PYTHON_IMAGE"))?;
         if cat(&cyrius) == format!("python={py} lock={lock}") {
             r.pass(&format!(
                 "Cyrius {cv} (opt-in step {}): installed",
@@ -2054,7 +2094,7 @@ impl Check {
                 Self::flag("cyrius")
             ));
         }
-        let pv = self.v("PARASCOPY_DATA_VERSION");
+        let pv = self.v("PARASCOPY_DATA_VERSION")?;
         if s(&parascopy) {
             r.pass(&format!(
                 "Parascopy {pv} homology table and models (opt-in step {}): present",
@@ -2067,7 +2107,7 @@ impl Check {
                 Self::flag("parascopy-data")
             ));
         }
-        let kv = self.v("KIR_DB_RELEASE");
+        let kv = self.v("KIR_DB_RELEASE")?;
         if s(&kir) {
             r.pass(&format!(
                 "IPD-KIR {kv} (step {} with KIR=true): present",
@@ -2080,11 +2120,11 @@ impl Check {
                 Self::flag("kir-data")
             ));
         }
-        let build = self.v("CONSUMER_DBSNP_BUILD");
+        let build = self.v("CONSUMER_DBSNP_BUILD")?;
         let flag = Self::flag("consumer-sites");
         let step = Self::steps("consumer-sites");
         if s(&consumer) && gzip_t(&consumer) {
-            if consumer_sites_digest(&consumer) == self.v("CONSUMER_SITES_TABLE_SHA256") {
+            if consumer_sites_digest(&consumer) == self.v("CONSUMER_SITES_TABLE_SHA256")? {
                 r.pass(&format!("Site table of the raw-data export (opt-in step {step}, dbSNP {build}): present, the same as the pinned build"));
             } else if !consumer_sites_current(&consumer) {
                 r.fail(&format!("Site table {consumer} was built before og took each site's strand from the liftover chain: it has the wrong bases at sites on inverted blocks, and step {step} refuses it. Build it again: ./scripts/setup.sh {flag} {g}, or delete it if you do not use step {step}: rm {consumer}"));
@@ -2100,9 +2140,85 @@ impl Check {
         }
 
         // --- Step 25 (pgsc_calc, its scores) and its ancestry panel (step 26) ---
+        let manifest = self.root.join("assets/pgs_scores.tsv");
+        match pgs_rows(&manifest) {
+            Ok(rows) => self.pgs_scores(r, rows),
+            Err(error) => {
+                let _ = writeln!(
+                    err,
+                    "ERROR: cannot read PGS manifest {}: {error}",
+                    manifest.display()
+                );
+            }
+        }
+        let pc = self.v("PGSC_CALC_VERSION")?;
+        if is_file(&format!("{g}/tools/pgsc_calc-{pc}/main.nf")) {
+            r.pass(&format!("pgsc_calc {pc} (step 25): present"));
+        } else {
+            r.warn(&format!(
+                "pgsc_calc {pc} not installed (step 25 fetches it): ./scripts/setup.sh {g}"
+            ));
+        }
+        let pflag = Self::flag("ancestry-panel");
+        let sites = format!(
+            "{}_GRCh38_sites.tsv",
+            panel.strip_suffix(".tar.zst").unwrap_or(&panel)
+        );
+        if s(&panel) && s(&sites) {
+            r.pass(&format!(
+                "Ancestry panel {} (step 26, percentiles in step 25): present",
+                self.v("PGSC_PANEL")?
+            ));
+        } else if s(&panel) {
+            r.fail(&format!(
+                "Ancestry panel {panel} has no site list beside it: ./scripts/setup.sh {pflag} {g}"
+            ));
+        } else {
+            r.info(&format!("Ancestry panel not installed (step 26; step 25 reports raw scores only): ./scripts/setup.sh {pflag} {g}"));
+        }
+        // Step 26b's panel: model/DONE is the last file setup.sh --ancestry-fine-panel writes.
+        let af_panel = dirname(&dirname(&fine_done));
+        let fflag = Self::flag("ancestry-fine-panel");
+        let fstep = Self::steps("ancestry-fine-panel");
+        if s(&fine_done) {
+            r.pass(&format!(
+                "Fine-grained ancestry panel {} (step {fstep}): present",
+                self.v("ANCESTRY_FINE_PANEL")?
+            ));
+        } else if is_dir(&af_panel) {
+            r.warn(&format!("Fine-grained ancestry panel {af_panel} is not finished (no model/DONE): ./scripts/setup.sh {fflag} {g}"));
+        } else {
+            r.info(&format!("Fine-grained ancestry panel not installed (step {fstep}, opt-in): ./scripts/setup.sh {fflag} {g}"));
+        }
+
+        // --- GATK sequence dictionary (optional) ---
+        let dict = &self.ref_dict;
+        if is_file(dict) {
+            r.pass("GATK sequence dictionary (.dict): present");
+        } else {
+            r.warn(&format!("GATK sequence dictionary not found at: {dict}"));
+            r.say("       Some tools (GATK Mutect2/step 20) require it. Generate with:");
+            r.say(&format!(
+                "       docker run --rm -v \"{g}:/genome\" {} \\",
+                self.v("GATK_IMAGE")?
+            ));
+            r.say(&format!(
+                "         gatk CreateSequenceDictionary -R {}",
+                self.ref_fasta_c
+            ));
+        }
+
+        if let Some(text) = fai.as_deref() {
+            self.check_reference_content(r, text);
+        }
+        Ok(fai)
+    }
+
+    fn pgs_scores(&self, r: &mut Report, rows: Vec<(String, String)>) {
+        let g = &self.genome;
         let (mut n_pgs, mut n_acad) = (0, 0);
         let (mut missing_pgs, mut missing_acad) = (String::new(), String::new());
-        for (id, lic) in pgs_rows(&self.root.join("assets/pgs_scores.tsv")) {
+        for (id, lic) in rows {
             let there = s(&format!("{g}/prs_scores/{id}.txt.gz"));
             if lic == "academic-research" {
                 n_acad += 1;
@@ -2131,64 +2247,6 @@ impl Check {
                 Self::flag("prs-academic")
             ));
         }
-        let pc = self.v("PGSC_CALC_VERSION");
-        if is_file(&format!("{g}/tools/pgsc_calc-{pc}/main.nf")) {
-            r.pass(&format!("pgsc_calc {pc} (step 25): present"));
-        } else {
-            r.warn(&format!(
-                "pgsc_calc {pc} not installed (step 25 fetches it): ./scripts/setup.sh {g}"
-            ));
-        }
-        let pflag = Self::flag("ancestry-panel");
-        let sites = format!(
-            "{}_GRCh38_sites.tsv",
-            panel.strip_suffix(".tar.zst").unwrap_or(&panel)
-        );
-        if s(&panel) && s(&sites) {
-            r.pass(&format!(
-                "Ancestry panel {} (step 26, percentiles in step 25): present",
-                self.v("PGSC_PANEL")
-            ));
-        } else if s(&panel) {
-            r.fail(&format!(
-                "Ancestry panel {panel} has no site list beside it: ./scripts/setup.sh {pflag} {g}"
-            ));
-        } else {
-            r.info(&format!("Ancestry panel not installed (step 26; step 25 reports raw scores only): ./scripts/setup.sh {pflag} {g}"));
-        }
-        // Step 26b's panel: model/DONE is the last file setup.sh --ancestry-fine-panel writes.
-        let af_panel = dirname(&dirname(&fine_done));
-        let fflag = Self::flag("ancestry-fine-panel");
-        let fstep = Self::steps("ancestry-fine-panel");
-        if s(&fine_done) {
-            r.pass(&format!(
-                "Fine-grained ancestry panel {} (step {fstep}): present",
-                self.v("ANCESTRY_FINE_PANEL")
-            ));
-        } else if is_dir(&af_panel) {
-            r.warn(&format!("Fine-grained ancestry panel {af_panel} is not finished (no model/DONE): ./scripts/setup.sh {fflag} {g}"));
-        } else {
-            r.info(&format!("Fine-grained ancestry panel not installed (step {fstep}, opt-in): ./scripts/setup.sh {fflag} {g}"));
-        }
-
-        // --- GATK sequence dictionary (optional) ---
-        let dict = &self.ref_dict;
-        if is_file(dict) {
-            r.pass("GATK sequence dictionary (.dict): present");
-        } else {
-            r.warn(&format!("GATK sequence dictionary not found at: {dict}"));
-            r.say("       Some tools (GATK Mutect2/step 20) require it. Generate with:");
-            r.say(&format!(
-                "       docker run --rm -v \"{g}:/genome\" {} \\",
-                self.v("GATK_IMAGE")
-            ));
-            r.say(&format!(
-                "         gatk CreateSequenceDictionary -R {}",
-                self.ref_fasta_c
-            ));
-        }
-
-        self.check_reference_content(r);
     }
 
     /// The ClinVar lines: the two files step 06 needs (a warning when TOOLS
@@ -2279,16 +2337,16 @@ impl Check {
     /// setup.sh --annotation-scores writes them). The files that flag
     /// installs come from its row; a user's own raw SpliceAI files and the
     /// gnomAD constraint table are in no row.
-    fn annotation_scores(&self, r: &mut Report) {
+    fn annotation_scores(&self, r: &mut Report) -> Result<(), String> {
         let d = format!("{}/annotations", self.genome);
         // Both paths are asked for before either is tested, so each is seen
         // whatever is on disk.
-        let both = |f: &str| {
+        let both = |f: &str| -> Result<bool, String> {
             let (t, i) = (
-                self.table("annotation-scores", &format!("annotations/{f}")),
-                self.table("annotation-scores", &format!("annotations/{f}.tbi")),
+                self.table("annotation-scores", &format!("annotations/{f}"))?,
+                self.table("annotation-scores", &format!("annotations/{f}.tbi"))?,
             );
-            is_file(&t) && is_file(&i)
+            Ok(is_file(&t) && is_file(&i))
         };
         let own = |f: &str| is_file(&format!("{d}/{f}")) && is_file(&format!("{d}/{f}.tbi"));
         let total = 7;
@@ -2302,15 +2360,15 @@ impl Check {
             }
         };
         one(
-            both("whole_genome_SNVs.tsv.gz"),
+            both("whole_genome_SNVs.tsv.gz")?,
             "CADD SNVs (whole_genome_SNVs.tsv.gz + .tbi)".to_owned(),
         );
         one(
-            both("gnomad.genomes.r4.0.indel.tsv.gz"),
+            both("gnomad.genomes.r4.0.indel.tsv.gz")?,
             "CADD indels (gnomad.genomes.r4.0.indel.tsv.gz + .tbi)".to_owned(),
         );
         for kind in ["snv", "indel"] {
-            let masked = both(&format!("spliceai_scores.masked.{kind}.hg38.vcf.gz"));
+            let masked = both(&format!("spliceai_scores.masked.{kind}.hg38.vcf.gz"))?;
             let ok = own(&format!("spliceai_scores.raw.{kind}.hg38.vcf.gz")) || masked;
             one(
                 ok,
@@ -2320,11 +2378,11 @@ impl Check {
             );
         }
         one(
-            both("revel_grch38.tsv.gz"),
+            both("revel_grch38.tsv.gz")?,
             "REVEL (revel_grch38.tsv.gz + .tbi)".to_owned(),
         );
         one(
-            both("AlphaMissense_hg38.tsv.gz"),
+            both("AlphaMissense_hg38.tsv.gz")?,
             "AlphaMissense (AlphaMissense_hg38.tsv.gz + .tbi)".to_owned(),
         );
         one(
@@ -2342,12 +2400,13 @@ impl Check {
         } else {
             r.info("Annotation databases not downloaded (steps 30-31 will be skipped). See docs/00-reference-setup.md");
         }
+        Ok(())
     }
 
     // --- 4. Docker Images -------------------------------------------------------------------
 
     /// The image lines; the number of images not pulled.
-    fn images(&self, r: &mut Report) -> usize {
+    fn images(&self, r: &mut Report) -> Result<usize, String> {
         r.header("Docker Images");
         // The opt-in images and the data that makes them matter, from their rows.
         let opts: Vec<(&str, &str, String, &str)> = [
@@ -2377,17 +2436,17 @@ impl Check {
             let data = if self.genome.is_empty() {
                 String::new()
             } else {
-                self.table(k, t)
+                self.table(k, t)?
             };
-            (*k, Self::image_var(k, var), data, Self::flag(k))
+            Ok((*k, Self::image_var(k, var), data, Self::flag(k)))
         })
-        .collect();
+        .collect::<Result<_, String>>()?;
         let e = &self.engine;
         if !command_v(&e.cmd) || !e.quiet(&["info"]) {
             r.info("Skipping Docker image checks (Docker not available)");
-            return 0;
+            return Ok(0);
         }
-        let imgs = images::pipeline_images(&self.root).unwrap_or_default();
+        let imgs = images::pipeline_images(&self.root)?;
         let (mut pulled, mut missing) = (0, Vec::new());
         let (mut untagged, mut no_pinned, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
         for img in &imgs {
@@ -2454,7 +2513,7 @@ impl Check {
                 if !s(data) {
                     continue;
                 }
-                let img = self.v(var);
+                let img = self.v(var)?;
                 let step = Self::steps(k);
                 if e.has(&img) {
                     r.pass(&format!(
@@ -2469,7 +2528,7 @@ impl Check {
                 }
             }
         }
-        missing.len()
+        Ok(missing.len())
     }
 
     // --- OwnGenome's og binary --------------------------------------------------------------
@@ -2525,17 +2584,23 @@ impl Check {
 
     // --- 5. Sample Data ---------------------------------------------------------------------
 
-    fn sample_data(&self, r: &mut Report, free_gb: Option<i64>) {
+    fn sample_data(
+        &self,
+        r: &mut Report,
+        free_gb: Option<i64>,
+        fai: Option<&str>,
+        images: Option<(String, String)>,
+    ) {
         let (g, sm) = (&self.genome, &self.sample);
         r.header(&format!("Sample Data: {sm}"));
-        if g.is_empty() {
-            r.info("Skipping sample checks (GENOME_DIR not set)");
+        let Some((samtools, bcftools)) = images else {
+            if g.is_empty() {
+                r.info("Skipping sample checks (GENOME_DIR not set)");
+            } else {
+                r.info("Skipping sample checks (GENOME_DIR does not exist)");
+            }
             return;
-        }
-        if !is_dir(g) {
-            r.info("Skipping sample checks (GENOME_DIR does not exist)");
-            return;
-        }
+        };
         let sd = format!("{g}/{sm}");
         let fq = format!("{sd}/fastq");
         let (mut has_ora, mut has_fastq, mut has_bam, mut has_vcf) = (false, false, false, false);
@@ -2585,8 +2650,6 @@ impl Check {
             }
         }
 
-        let samtools = self.v("SAMTOOLS_IMAGE");
-        let bcftools = self.v("BCFTOOLS_IMAGE");
         let bam = format!("{sd}/aligned/{sm}_sorted.bam");
         let bai = format!("{bam}.bai");
         if is_file(&bam) {
@@ -2695,7 +2758,7 @@ impl Check {
             // and DeepVariant takes the sample name from it.
             let (rc, header) = self.run_in(&[&samtools, "samtools", "view", "-H", &bam_c]);
             if rc == 0 {
-                let m5 = self.check_bam_reference(r, &header);
+                let m5 = self.check_bam_reference(r, &header, fai);
                 self.check_bam_masked_reference(r, &header, m5);
                 if lines(&header).iter().any(|l| l.starts_with("@RG")) {
                     r.pass("BAM has a read group (@RG)");
@@ -2722,8 +2785,8 @@ impl Check {
             } else {
                 r.fail("Could not read the BAM header (samtools view -H failed): the BAM is unreadable or not a BAM");
             }
-            self.check_bam_quickcheck(r);
-            self.check_bam_read_count(r, &sd);
+            self.check_bam_quickcheck(r, &samtools);
+            self.check_bam_read_count(r, &sd, &samtools);
         }
 
         let mut vcf_header = None;
@@ -2764,7 +2827,7 @@ impl Check {
                         "VCF header has no ##contig lines, so it does not show the genome build",
                     );
                 }
-                self.check_vcf_ref_bases(r);
+                self.check_vcf_ref_bases(r, &bcftools);
             }
 
             // One sample per run: a joint-called VCF holds one column per person.
@@ -2938,8 +3001,9 @@ fn count_in(dir: &str, m: impl Fn(&str) -> bool) -> usize {
 /// The (pgs_id, licence) rows of assets/pgs_scores.tsv, as validate-setup.sh's
 /// awk reads them: from the header line that starts with pgs_id on, every
 /// line whose first column is PGS and digits.
-pub fn pgs_rows(p: &Path) -> Vec<(String, String)> {
-    let text = read_text(&p.to_string_lossy());
+pub fn pgs_rows(p: &Path) -> io::Result<Vec<(String, String)>> {
+    let bytes = std::fs::read(p)?;
+    let text = String::from_utf8_lossy(&bytes);
     let mut col: Option<usize> = None;
     let mut header = false;
     let mut out = Vec::new();
@@ -2960,7 +3024,7 @@ pub fn pgs_rows(p: &Path) -> Vec<(String, String)> {
             out.push((id.to_owned(), lic.trim_end_matches('\t').to_owned()));
         }
     }
-    out
+    Ok(out)
 }
 
 /// `gzip -t FILE 2>/dev/null`, with the host's gzip as the shell ran it.
@@ -3087,6 +3151,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{HELP}");
         return 0;
     }
+    for name in ["GENOME_DIR", "REF_FASTA", "OG_DOWNLOADS", "NXF_WORK", "PWD"] {
+        if std::env::var_os(name).is_some_and(|path| path.to_str().is_none()) {
+            let _ = writeln!(err, "ERROR: {name} contains a path that is not valid UTF-8");
+            return 1;
+        }
+    }
     let root = fetch::root_of(None);
     let sample = args.first().cloned().unwrap_or_default();
     let check = match Check::new(&root, Vars::from_process(), &sample) {
@@ -3103,7 +3173,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 2;
     }
     let mut r = Report::new(out, Colors::for_stdout());
-    let code = check.run(&mut r);
+    let code = check.run(&mut r, err);
     r.flush();
     code
 }

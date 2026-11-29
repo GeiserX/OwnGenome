@@ -327,7 +327,28 @@ fn main() -> ExitCode {
         eprintln!("ERROR: path is not valid UTF-8");
         return ExitCode::from(2);
     }
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let setup_check = raw
+        .get(..2)
+        .is_some_and(|prefix| prefix == ["setup", "check"]);
+    if setup_check
+        && let Some(sample) = raw.get(2)
+        && sample.to_str().is_none()
+    {
+        let mut err = std::io::stderr().lock();
+        let _ = err.write_all(b"ERROR: invalid sample name '");
+        let _ = err.write_all(sample.as_encoded_bytes());
+        let _ = err
+            .write_all(b"'. Use only letters, digits, '.', '_' and '-' (and not '.' or '..').\n");
+        return ExitCode::from(2);
+    }
+    let mut args: Vec<String> = if setup_check {
+        // Only the sample argument is used. Leave later help flags visible.
+        raw.iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    } else {
+        std::env::args().skip(1).collect()
+    };
     if let Some(code) = help(&mut args) {
         return code;
     }

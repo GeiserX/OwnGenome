@@ -16,11 +16,8 @@
 #   tests/setup/check-ab.sh -- scripts/ci/run-fake-docker-suite.sh base-validate
 #   tests/setup/check-ab.sh -- bash tests/test_og_check.sh
 #
-# Side A is validate-setup.sh with one change made in the copy only: it asks
-# the engine's memory of CONTAINER_ENGINE, with podman's {{.Host.MemTotal}}
-# when {{.MemTotal}} gives no number, as og does (validate-setup.sh asked a
-# literal docker). Side B runs with OG_SETUP unset, the default: og when it
-# can run og setup check, else validate-setup.sh's own checks; the report
+# Side A runs the unchanged bash checks. Side B runs with OG_SETUP unset,
+# the default: og when it can run og setup check, else bash. The report
 # counts the calls og answered and those it left to bash. A call made with
 # OG_SETUP=bash (a test of the bash checks themselves) runs side A only and
 # is not counted.
@@ -63,13 +60,6 @@ $control && : > "${ab}/control"
 
 real="${copy}/scripts/validate-setup.real.sh"
 mv "${copy}/scripts/validate-setup.sh" "$real"
-# Side A asks CONTAINER_ENGINE for its memory, as og does.
-old="DOCKER_MEM_BYTES=\$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
-grep -qF "$old" "$real" || { echo "ERROR: validate-setup.sh no longer reads the engine memory as check-ab.sh expects" >&2; exit 2; }
-new="DOCKER_MEM_BYTES=\$(\"\${CONTAINER_ENGINE:-docker}\" info --format '{{.MemTotal}}' 2>/dev/null || echo 0); if ! [ \"\$DOCKER_MEM_BYTES\" -gt 0 ] 2>/dev/null; then ab_mem=\$(\"\${CONTAINER_ENGINE:-docker}\" info --format '{{.Host.MemTotal}}' 2>/dev/null || echo 0); if [ \"\$ab_mem\" -gt 0 ] 2>/dev/null; then DOCKER_MEM_BYTES=\$ab_mem; fi; fi"
-OLD=$old NEW=$new awk 'index($0, ENVIRON["OLD"]) { i = index($0, ENVIRON["OLD"]); $0 = substr($0, 1, i - 1) ENVIRON["NEW"] substr($0, i + length(ENVIRON["OLD"])) } 1' \
-  "$real" > "${real}.tmp" && cat "${real}.tmp" > "$real" && rm "${real}.tmp"
-
 cat > "${copy}/scripts/validate-setup.sh" <<SHIM
 #!/usr/bin/env bash
 # check-ab.sh's shim: side A, side B, compare, then side B's output.
@@ -87,7 +77,12 @@ pre=\$(size)
 OG_SETUP=bash "\${here}/validate-setup.real.sh" "\$@" > "\${d}/a.out" 2> "\${d}/a.err" < /dev/null; echo \$? > "\${d}/a.rc"
 mid=\$(size)
 og=\${OG:-\${here}/../bin/og}
-if "\$og" setup check --help > /dev/null 2>&1; then echo og > "\${d}/b.by"; else echo bash > "\${d}/b.by"; fi
+if check_help=\$("\$og" setup check --help 2>/dev/null < /dev/null) &&
+    [ "\$check_help" = 'usage: og setup check [SAMPLE]' ]; then
+  echo og > "\${d}/b.by"
+else
+  echo bash > "\${d}/b.by"
+fi
 (unset OG_SETUP; "\${here}/validate-setup.real.sh" "\$@") > "\${d}/b.out" 2> "\${d}/b.err" < /dev/null; echo \$? > "\${d}/b.rc"
 post=\$(size)
 if [ -n "\$log" ] && [ -f "\$log" ]; then

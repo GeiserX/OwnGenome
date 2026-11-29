@@ -44,7 +44,7 @@ fn seen_over(genome: &Path) -> BTreeSet<(String, String)> {
     let c = Check::new(&root(), Vars::from_map(env), "").unwrap();
     let mut out = Vec::new();
     let mut r = Report::new(&mut out, Colors::default());
-    c.run(&mut r);
+    c.run(&mut r, &mut Vec::new());
     c.seen.into_inner()
 }
 
@@ -113,12 +113,13 @@ fn a_check_of_a_path_the_row_does_not_have_panics() {
     let g = scratch("panic");
     let env = BTreeMap::from([("GENOME_DIR".to_owned(), g.to_string_lossy().into_owned())]);
     let c = Check::new(&root(), Vars::from_map(env), "").unwrap();
-    c.table("kir-data", "kir/elsewhere.dat");
+    let _ = c.table("kir-data", "kir/elsewhere.dat");
 }
 
 #[test]
 fn academic_scores_are_the_prs_academic_row() {
     let tsv: BTreeSet<String> = pgs_rows(&root().join("assets/pgs_scores.tsv"))
+        .unwrap()
         .into_iter()
         .filter(|(_, lic)| lic == "academic-research")
         .map(|(id, _)| format!("prs_scores/{id}.txt.gz"))
