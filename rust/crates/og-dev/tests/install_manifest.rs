@@ -1060,11 +1060,229 @@ fn csi_depth_10_has_htslib_s_pseudo_bin() {
             csi_of(3, 10, 1227133514, 153391713),
             1,
         ),
+        ("depth 11", csi_of(0, 11, 3, 100), 1),
+        ("depth 15", csi_of(0, 15, 9363, 100), 1),
+        ("depth 20", csi_of(0, 20, 306783379, 100), 1),
         ("depth 21", csi_of(0, 21, 153391690, 0), 1),
         ("a negative shift", csi_of(-1, 5, 37450, 4681), 1),
     ] {
         // Same bytes on both sides: equal unless the index is invalid.
         if let Some(m) = index_lookup_miss("csi", &data, csi.clone(), csi, expected) {
+            misses.push(format!("{what}: {m}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// htslib requires META_BIN to carry two chunks (offsets then record counts)
+/// and refuses duplicate bin numbers within a reference. Volatile offsets in
+/// chunk 0 of META_BIN must fit the data file without changing the digest;
+/// separate references may share bin numbers, and empty or unplaced
+/// references stay valid.
+#[test]
+fn index_rejects_bad_meta_bin_and_duplicate_bins() {
+    type BinSpec<'a> = (u32, &'a [(u64, u64)]);
+    let data = bgzf(&[7u8; 300]);
+    let csi_refs = |shift: i32, depth: i32, refs: &[&[BinSpec<'_>]], no_coor: Option<u64>| {
+        let mut v = b"CSI\x01".to_vec();
+        for f in [shift, depth, 0, refs.len() as i32] {
+            v.extend(f.to_le_bytes());
+        }
+        for bins in refs {
+            v.extend((bins.len() as i32).to_le_bytes());
+            for (bin, chunks) in *bins {
+                v.extend(bin.to_le_bytes());
+                v.extend(0u64.to_le_bytes());
+                v.extend((chunks.len() as i32).to_le_bytes());
+                for (b, e) in *chunks {
+                    v.extend(b.to_le_bytes());
+                    v.extend(e.to_le_bytes());
+                }
+            }
+        }
+        if let Some(n) = no_coor {
+            v.extend(n.to_le_bytes());
+        }
+        v
+    };
+    let tbi_bins = |bins: &[BinSpec<'_>]| {
+        let mut v = b"TBI\x01".to_vec();
+        for field in [1i32, 2, 1, 2, 0, i32::from(b'#'), 0, 5] {
+            v.extend(field.to_le_bytes());
+        }
+        v.extend(b"chr1\0");
+        v.extend((bins.len() as i32).to_le_bytes());
+        for (bin, chunks) in bins {
+            v.extend(bin.to_le_bytes());
+            v.extend((chunks.len() as i32).to_le_bytes());
+            for (b, e) in *chunks {
+                v.extend(b.to_le_bytes());
+                v.extend(e.to_le_bytes());
+            }
+        }
+        v.extend(1i32.to_le_bytes());
+        v.extend(1u64.to_le_bytes());
+        v
+    };
+
+    let mut misses = Vec::new();
+    for (what, ext, a, b, expected) in [
+        (
+            "meta n_chunk 0",
+            "csi",
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[])]], None),
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[])]], None),
+            1,
+        ),
+        (
+            "meta n_chunk 1",
+            "csi",
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[(0, 300)])]], None),
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[(0, 300)])]], None),
+            1,
+        ),
+        (
+            "meta n_chunk 3 (depth-10 bin-1 collision)",
+            "csi",
+            csi_refs(3, 10, &[&[(1, &[(0, 300), (0, 300), (1, 0)])]], None),
+            csi_refs(3, 10, &[&[(1, &[(0, 300), (0, 300), (1, 0)])]], None),
+            1,
+        ),
+        (
+            "meta chunk 0 past EOF",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(0, 1 << 40), (2, 0)])]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(0, 1 << 40), (2, 0)])]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "meta chunk 0 reversed",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(300, 100), (2, 0)])]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(300, 100), (2, 0)])]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "meta volatile offsets keep one digest",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(0, 100), (2, 0)])]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(50, 300), (2, 0)])]],
+                None,
+            ),
+            0,
+        ),
+        (
+            "duplicate bin in CSI ref",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 100)]),
+                    (4681, &[(100, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 100)]),
+                    (4681, &[(100, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "duplicate meta bin in CSI ref",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "duplicate bin in TBI ref",
+            "tbi",
+            tbi_bins(&[(4681, &[(0, 100)]), (4681, &[(100, 300)])]),
+            tbi_bins(&[(4681, &[(0, 100)]), (4681, &[(100, 300)])]),
+            1,
+        ),
+        (
+            "shared bin across refs plus empty/unplaced ref",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[
+                    &[(4681, &[(0, 100)]), (37450, &[(0, 100), (1, 0)])],
+                    &[],
+                    &[(4681, &[(100, 300)]), (37450, &[(100, 300), (1, 0)])],
+                ],
+                Some(3),
+            ),
+            csi_refs(
+                14,
+                5,
+                &[
+                    &[(4681, &[(0, 100)]), (37450, &[(0, 100), (1, 0)])],
+                    &[],
+                    &[(4681, &[(100, 300)]), (37450, &[(100, 300), (1, 0)])],
+                ],
+                Some(3),
+            ),
+            0,
+        ),
+    ] {
+        if let Some(m) = index_lookup_miss(ext, &data, a, b, expected) {
             misses.push(format!("{what}: {m}"));
         }
     }

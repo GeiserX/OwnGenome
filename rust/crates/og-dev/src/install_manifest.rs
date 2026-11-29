@@ -882,18 +882,29 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
         h.update(depth);
         let shift = i64::from(i32::from_le_bytes(shift.try_into().unwrap_or_default()));
         let depth = i64::from(i32::from_le_bytes(depth.try_into().unwrap_or_default()));
-        // hts_bin_maxpos shifts a signed 64-bit 1. Keep the result positive.
+        // hts_bin_maxpos shifts a signed 64-bit 1; keep the result positive:
         // https://github.com/samtools/htslib/blob/1.22/htslib/hts.h#L1547-L1551
+        // Upstream idx_read rejects depth > 9:
+        // https://github.com/samtools/htslib/blob/eb1e527c34/hts.c#L3107-L3117
+        // Pinned htslib 1.19 and 1.22 tools still write depth 10 for -m 1..3
+        // (tabix and bcftools 1.16..1.25 read it cleanly), whereas depth > 10
+        // overflows 1 << (3 * l) in reg2bins_narrow:
+        // https://github.com/samtools/htslib/blob/1.25/hts.c#L3252-L3256
+        // causing downstream tabix/bcftools to hang (depth 11) or return no
+        // records (depths 12..=20).
         let max_shift = i64::from(i64::BITS - 2);
-        if shift < 0 || depth < 0 || shift + 3 * depth > max_shift {
+        if shift < 0 || depth < 0 || depth > 10 || shift + 3 * depth > max_shift {
             return Ok(None);
         }
-        // hts_idx_init computes n_bins with a signed 32-bit shift.
+        // hts_idx_init computes n_bins with a signed 32-bit shift:
         // https://github.com/samtools/htslib/blob/1.19/hts.c#L2298-L2306
-        // The x86-64 htslib 1.16 and 1.19 builds mask the shift count to
-        // five bits, so a depth-10 CSI stores its metadata in bin 1.
-        let shift_by = (3 * depth + 3) as u32;
-        meta_bin = (1u32.wrapping_shl(shift_by) - 1) / 7 + 1;
+        // On x86-64 and arm64 the 5-bit shift mask gives n_bins = 0 at depth 10,
+        // so META_BIN(idx) = n_bins + 1 = 1.
+        meta_bin = if depth == 10 {
+            1
+        } else {
+            (((1u32 << (3 * depth + 3)) - 1) / 7) + 1
+        };
         let Some(aux) = c.take(l_aux) else {
             return Ok(None);
         };
@@ -922,6 +933,9 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
         };
         // The pseudo-bin's record counts (mapped, unmapped), when present.
         let mut counts: Option<(u64, u64)> = None;
+        // htslib refuses duplicate bin numbers within a reference:
+        // https://github.com/samtools/htslib/blob/1.25/hts.c#L3045-L3047
+        let mut seen_bins = HashSet::new();
         for _ in 0..n_bin {
             let Some(bin) = c
                 .take(4)
@@ -929,6 +943,9 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
             else {
                 return Ok(None);
             };
+            if !seen_bins.insert(bin) {
+                return Ok(None);
+            }
             if csi {
                 let Some(lower) = c.u64() else {
                     return Ok(None);
@@ -940,18 +957,34 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
             let Some(n_chunk) = c.count() else {
                 return Ok(None);
             };
-            for i in 0..n_chunk {
+            if bin == meta_bin {
+                // hts_idx_finish writes exactly two chunks to META_BIN:
+                // chunk 0 holds (off_beg, off_end) and chunk 1 holds
+                // (n_mapped, n_unmapped):
+                // https://github.com/samtools/htslib/blob/1.25/hts.c#L2620-L2624
+                if n_chunk != 2 {
+                    return Ok(None);
+                }
+                let (Some(b0), Some(e0), Some(mapped), Some(unmapped)) =
+                    (c.u64(), c.u64(), c.u64(), c.u64())
+                else {
+                    return Ok(None);
+                };
+                if b0 > e0 {
+                    return Ok(None);
+                }
+                offsets.extend([b0, e0]);
+                counts = Some((mapped, unmapped));
+                continue;
+            }
+            for _ in 0..n_chunk {
                 let (Some(b), Some(e)) = (c.u64(), c.u64()) else {
                     return Ok(None);
                 };
-                if bin != meta_bin {
-                    if b > e {
-                        return Ok(None);
-                    }
-                    offsets.extend([b, e]);
-                } else if i == 1 {
-                    counts = Some((b, e));
+                if b > e {
+                    return Ok(None);
                 }
+                offsets.extend([b, e]);
             }
         }
         match counts {
