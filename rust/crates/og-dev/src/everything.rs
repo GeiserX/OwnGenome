@@ -233,41 +233,35 @@ fn setup_flags(setup: &str) -> Result<Option<BTreeSet<String>>, String> {
     Ok(Some(out))
 }
 
-/// Whether SETUP is the forwarding wrapper, and nothing more: past its
-/// `#!` line, comments and blank lines, each line is `set -...` or a plain
-/// assignment (`NAME=...`, `export NAME=...`), and the last is an unindented
-/// `exec ... setup install "$@"`. No line holds `;`, `&`, `|`, a backslash at
-/// its end or a `case`, so the exec is the one way out and no flag hides
-/// before it.
+/// Recognize the setup forwarder's supported forms. The optional preamble
+/// uses the literal og path, so environment-prefixed shell commands cannot
+/// hide an installer from the flag check.
 fn is_wrapper(setup: &str) -> bool {
+    const OG_PATH: &str = r#""$(dirname "$0")/../bin/og""#;
     let code: Vec<&str> = setup
         .lines()
-        .skip(usize::from(setup.starts_with("#!")))
         .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
         .collect();
     let Some((last, before)) = code.split_last() else {
         return false;
     };
-    let plain = |l: &str| {
-        !l.contains([';', '&', '|'])
-            && !l.ends_with('\\')
-            && !l.split_whitespace().any(|w| w == "case")
-    };
-    let assignment = |l: &str| {
-        let l = l.trim();
-        let l = l.strip_prefix("export ").unwrap_or(l);
-        l.split_once('=').is_some_and(|(n, _)| {
-            n.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        })
-    };
-    code.iter().all(|l| plain(l))
-        && before
-            .iter()
-            .all(|l| l.trim().starts_with("set -") || assignment(l))
-        && last.starts_with("exec ")
-        && last.contains(" setup install ")
-        && last.trim_end().ends_with(r#""$@""#)
+    let before = before
+        .strip_prefix(&["set -euo pipefail"])
+        .unwrap_or(before);
+    let executable = last
+        .trim_end()
+        .strip_prefix("exec ")
+        .and_then(|l| l.strip_suffix(r#" setup install "$@""#));
+    match (executable, before) {
+        (Some("og" | OG_PATH), []) => true,
+        (Some(r#""$OG""#), [assignment]) => {
+            assignment
+                .strip_prefix("OG=")
+                .or_else(|| assignment.strip_prefix("export OG="))
+                == Some(OG_PATH)
+        }
+        _ => false,
+    }
 }
 
 /// The images of `versions.env` whose comment starts with `optional`.
@@ -769,6 +763,42 @@ mod tests {
         let (code, out) = run(&d);
         let _ = fs::remove_dir_all(&d);
         assert_eq!(code, 0, "{out}");
+    }
+
+    #[test]
+    fn environment_prefixed_commands_are_not_wrapper_assignments() {
+        let d = copy("setup-prefixed-command");
+        edit(
+            &d,
+            "scripts/setup.sh",
+            "|--archaic)",
+            "|--archaic|--planted-data)",
+        );
+        assert_eq!(run(&d).0, 1, "the planted flag must be visible");
+        let setup = d.join("scripts/setup.sh");
+        fs::rename(&setup, d.join("scripts/setup-legacy.sh")).unwrap();
+
+        let commands = [
+            r#"LEGACY=1 source "$(dirname "$0")/setup-legacy.sh" "$@""#,
+            r#"LEGACY=1 . "$(dirname "$0")/setup-legacy.sh" "$@""#,
+            "A=1 exit 0",
+        ];
+        let results = commands.map(|line| {
+            fs::write(
+                &setup,
+                format!(
+                    "#!/usr/bin/env bash\nset -euo pipefail\n{line}\nexec og setup install \"$@\"\n"
+                ),
+            )
+            .unwrap();
+            let (code, out) = run(&d);
+            (line, code, out)
+        });
+        let _ = fs::remove_dir_all(&d);
+        assert!(
+            results.iter().all(|(_, code, _)| *code == 2),
+            "{results:#?}"
+        );
     }
 
     #[test]
