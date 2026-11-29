@@ -1351,12 +1351,12 @@ ancestry_fine_pins() {
   command -v curl >/dev/null 2>&1 || { echo "ERROR: --ancestry-fine-panel needs curl to check the panel's files" >&2; return 1; }
   for c in $(seq 1 22); do
     u=$(source_of ancestry_fine_bcf --part "$c" url) || return 1
-    # curl --retry asks again after a timeout or a 408, 429 or 5xx answer
-    # only. The bucket can also answer once without the crc32c or the size,
-    # or with another error, so each file gets 3 tries, 5 s apart.
+    # Retry transport and HTTP errors as well as replies missing metadata.
+    # Each file gets at most three HEAD requests, five seconds apart.
     for n in 1 2 3; do
-      line=$(curl -fsI --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 5 "$u" | tr -d '\r' \
-        | awk -v c="chr${c}" 'tolower($1) == "x-goog-hash:" && $2 ~ /^crc32c=/ {h = substr($2, 8)}
+      line=$(curl -fsI --connect-timeout 20 --max-time 60 "$u" | tr -d '\r' \
+        | awk -v c="chr${c}" '$1 ~ /^HTTP\// {h = ""; n = ""}
+                              tolower($1) == "x-goog-hash:" && $2 ~ /^crc32c=/ {h = substr($2, 8)}
                               tolower($1) == "content-length:" {n = $2}
                               END {if (h == "" || n == "") exit 1; print c "\t" h "\t" n}') && break
       line=
@@ -1508,9 +1508,10 @@ install_ancestry_fine_panel() {
   # chromosome done by an interrupted run with the same inputs is kept.
   pstamp="pins=${ANCESTRY_FINE_PANEL_SHA256} regions=${rstamp:-all} thin=${thin} keep=$(_digest sha256 "${dir}/panel/keep.txt") bcftools=${BCFTOOLS_HTTPS_IMAGE}"
   if [ "$(cat "${dir}/panel/DONE" 2>/dev/null)" != "$pstamp" ]; then
-    rm -f "${dir}/panel/DONE" "${dir}/model/DONE"
+    rm -f "${dir}/panel/DONE" "${dir}/model/DONE" || return 1
     for c in $chroms; do
       [ ! -s "${dir}/panel/${c}.vcf.gz.tbi" ] || [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" != "$pstamp" ] || continue
+      rm -f "${dir}/panel/${c}.stamp" || return 1
       # A whole panel: each chromosome's file is downloaded to the downloads
       # folder, checked by the crc32c pins.tsv holds, and read there (kept,
       # done_with). With ANCESTRY_FINE_REGIONS only those regions are read
@@ -1546,7 +1547,7 @@ install_ancestry_fine_panel() {
         echo "[WARN] Could not read ${c} of the panel; run: $0 --ancestry-fine-panel ${GENOME_DIR}"
         return 1
       fi
-      echo "$pstamp" > "${dir}/panel/${c}.stamp"
+      echo "$pstamp" > "${dir}/panel/${c}.stamp" || return 1
       [ -z "$bcf" ] || done_with "$bcf"
     done
     # sites.tsv: chrN, position, REF and ALT of every SNV; positions.tsv: the
@@ -1558,9 +1559,9 @@ install_ancestry_fine_panel() {
       echo "[WARN] Could not list the panel's sites"
       return 1
     fi
-    cut -f1,2 "${dir}/panel/sites.tsv.part" > "${dir}/panel/positions.tsv"
-    mv "${dir}/panel/sites.tsv.part" "${dir}/panel/sites.tsv"
-    echo "$pstamp" > "${dir}/panel/DONE"
+    cut -f1,2 "${dir}/panel/sites.tsv.part" > "${dir}/panel/positions.tsv" || return 1
+    mv "${dir}/panel/sites.tsv.part" "${dir}/panel/sites.tsv" || return 1
+    echo "$pstamp" > "${dir}/panel/DONE" || return 1
   fi
   echo "  panel: $(wc -l < "${dir}/panel/sites.tsv" | tr -d ' ') SNVs of $(wc -l < "${dir}/panel/keep.txt" | tr -d ' ') people"
 
@@ -1571,7 +1572,8 @@ install_ancestry_fine_panel() {
   mstamp="panel=$(_digest sha256 "${dir}/panel/sites.tsv") samples=$(_digest sha256 "${dir}/samples.tsv") freqs=og-1"
   if [ "$(cat "${dir}/model/DONE" 2>/dev/null)" != "$mstamp" ]; then
     tmp="${dir}/model/tmp"
-    rm -rf "$tmp" "${dir}/model/DONE"
+    rm -f "${dir}/model/DONE" || return 1
+    rm -rf "$tmp"
     mkdir -p "$tmp"
     awk -F'\t' 'NR > 1 && $5 == 1 {print $1}' "${dir}/samples.tsv" > "${tmp}/ref.txt"
     echo "  model: LD pruning on $(wc -l < "${tmp}/ref.txt" | tr -d ' ') reference individuals, then each group's allele frequencies..."
@@ -1638,11 +1640,24 @@ install_mocha_data() {
     for c in $(seq 1 22); do chroms+="chr${c} "; done
   fi
   stamp="manifest=${MOCHA_PANEL_MANIFEST_SHA256} regions=${rstamp} bcftools=${MOCHA_IMAGE} cnp=1"
-  [ "$(cat "${dir}/DONE" 2>/dev/null)" = "$stamp" ] && { echo "[OK] MoChA's phasing panel (step 51) already installed: ${dir}"; return 0; }
-  rm -f "${dir}/DONE"
+  # Older runs could stamp DONE after publishing an incomplete CNV BED.
+  if [ "$(cat "${dir}/DONE" 2>/dev/null)" = "$stamp" ] && [ -f "${dir}/cnps.bed" ]; then
+    local total=0 size member
+    for c in $chroms; do
+      member="${dir}/panel/${c}.cnp.bed"
+      if ! { [ -f "$member" ] && size=$(wc -c < "$member"); }; then total=-1; break; fi
+      total=$((total + size))
+    done
+    if size=$(wc -c < "${dir}/cnps.bed") && [ "$total" -eq "$size" ]; then
+      echo "[OK] MoChA's phasing panel (step 51) already installed: ${dir}"
+      return 0
+    fi
+  fi
+  rm -f "${dir}/DONE" || return 1
   for c in $chroms; do
-    [ -s "${dir}/panel/${c}.vcf.gz.tbi" ] && [ -e "${dir}/panel/${c}.cnp.bed" ] \
+    [ -s "${dir}/panel/${c}.vcf.gz.tbi" ] && [ -f "${dir}/panel/${c}.cnp.bed" ] \
       && [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" = "$stamp" ] && continue
+    rm -f "${dir}/panel/${c}.stamp" || return 1
     f=$(source_of mocha_panel --part "${c#chr}" path) || return 1
     f=${f##*/}
     for e in "" .tbi; do
@@ -1669,7 +1684,7 @@ install_mocha_data() {
       echo "[WARN] Could not cut ${c} of the panel"
       return 1
     fi
-    echo "$stamp" > "${dir}/panel/${c}.stamp"
+    echo "$stamp" > "${dir}/panel/${c}.stamp" || return 1
     done_with "${raw}/${f}" "${raw}/${f}.tbi"
   done
   # The genetic map: the PLINK GRCh38 map of step 26b, from its host or the mirror.
@@ -1688,8 +1703,15 @@ install_mocha_data() {
     echo "[WARN] Could not unpack the genetic map"
     return 1
   fi
-  for c in $chroms; do cat "${dir}/panel/${c}.cnp.bed"; done > "${dir}/cnps.bed.part" && mv "${dir}/cnps.bed.part" "${dir}/cnps.bed"
-  echo "$stamp" > "${dir}/DONE"
+  for c in $chroms; do
+    cat "${dir}/panel/${c}.cnp.bed" || return 1
+  done > "${dir}/cnps.bed.part" || return 1
+  if [ -d "${dir}/cnps.bed" ]; then
+    printf "mv: cannot replace '%s': is a directory\n" "${dir}/cnps.bed" >&2
+    return 1
+  fi
+  mv "${dir}/cnps.bed.part" "${dir}/cnps.bed" || return 1
+  echo "$stamp" > "${dir}/DONE" || return 1
   echo "[OK] MoChA's phasing panel (step 51, ${chroms% }): ${dir} ($(du -sh "$dir" | cut -f1), $(wc -l < "${dir}/cnps.bed" | tr -d ' ') common CNVs)"
 }
 
@@ -2242,10 +2264,11 @@ install_archaic() {
     echo "[OK] archaic data ${ARCHAIC_DATA_VERSION} (step 43): ${dir}"
     return 0
   fi
-  rm -f "${dir}/DONE"
+  rm -f "${dir}/DONE" || return 1
   local sites="${adl}/1kg_sites.vcf.gz"
   for c in $chroms; do
     [ -s "${dir}/chr${c}.tsv.gz" ] && [ "$(cat "${dir}/chr${c}.stamp" 2>/dev/null)" = "$stamp" ] && continue
+    rm -f "${dir}/chr${c}.stamp" || return 1
     if [ ! -s "${sites}.tbi" ]; then
       # A whole copy already there (an earlier run that stopped at the index) is kept.
       { [ -s "$sites" ] && [ "$(_digest md5 "$sites")" = "$ARCHAIC_1KG_SITES_MD5" ]; } \
@@ -2362,8 +2385,8 @@ install_archaic() {
     fi
     n=$(gzip -dc "${dir}/chr${c}.tsv.gz.part" | awk 'END {print NR - 1}')
     if [ "$n" -lt 1 ]; then echo "[WARN] chr${c} of the table has no row"; rm -f "${dir}/chr${c}.tsv.gz.part"; return 1; fi
-    mv "${dir}/chr${c}.tsv.gz.part" "${dir}/chr${c}.tsv.gz"
-    echo "$stamp" > "${dir}/chr${c}.stamp"
+    mv "${dir}/chr${c}.tsv.gz.part" "${dir}/chr${c}.tsv.gz" || return 1
+    echo "$stamp" > "${dir}/chr${c}.stamp" || return 1
     echo "  chr${c}: ${n} sites ($(awk '!/^#/ {n++} END {print n+0}' "${wk}/rejected.vcf" 2>/dev/null || echo 0) not lifted)"
     for v in $genomes; do done_with "${adl}/${v%%:*}.chr${c}.vcf.gz"; done
     rm -rf "$wk"

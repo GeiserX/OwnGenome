@@ -196,6 +196,32 @@ fn lines_of(f: &Path) -> i64 {
     wc_l(f).parse().unwrap_or(0)
 }
 
+/// Keep a chromosome built from the current inputs, or invalidate its
+/// stamp before any of its files can be replaced.
+fn reuse_chromosome(
+    files_ready: bool,
+    stamp_file: &Path,
+    stamp: &str,
+    err: &mut dyn Write,
+) -> Result<bool, u8> {
+    if files_ready && cat(stamp_file) == stamp {
+        return Ok(true);
+    }
+    invalidate_stamp(stamp_file, err)?;
+    Ok(false)
+}
+
+fn invalidate_stamp(stamp: &Path, err: &mut dyn Write) -> Step {
+    match fs::remove_file(stamp) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => {
+            let _ = writeln!(err, "rm: cannot remove '{}': {e}", show(stamp));
+            Err(1)
+        }
+    }
+}
+
 /// `echo "TEXT" > FILE`.
 fn echo_to(f: &Path, text: &str, err: &mut dyn Write) -> Step {
     write_file(f, format!("{text}\n").as_bytes(), err)
@@ -948,10 +974,14 @@ pub fn fine_pin_line(c: &str, head: &str) -> Option<String> {
             f.first().copied().unwrap_or(""),
             f.get(1).copied().unwrap_or(""),
         );
-        if k.to_lowercase() == "x-goog-hash:" && v.starts_with("crc32c=") {
+        if k.starts_with("HTTP/") {
+            h.clear();
+            n.clear();
+        }
+        if k.eq_ignore_ascii_case("x-goog-hash:") && v.starts_with("crc32c=") {
             h = v.chars().skip(7).collect();
         }
-        if k.to_lowercase() == "content-length:" {
+        if k.eq_ignore_ascii_case("content-length:") {
             n = v.to_owned();
         }
     }
@@ -1285,9 +1315,7 @@ fn fine_pins(r: &Run, pins: &Path, err: &mut dyn Write) -> bool {
     fine_pins_with(r, pins, std::time::Duration::from_secs(5), err)
 }
 
-/// The tries of each file's HEAD in ancestry_fine_pins. curl --retry asks
-/// again after a timeout or a 408, 429 or 5xx answer only; the bucket can
-/// also answer once without the crc32c or the size, or with another error.
+/// The total number of HEAD attempts per file, including incomplete replies.
 pub const FINE_PIN_TRIES: u32 = 3;
 
 /// fine_pins with PAUSE between two tries of a file (setup.sh's is 5 s).
@@ -1316,18 +1344,7 @@ pub fn fine_pins_with(
                 let o = crate::child::output(
                     Command::new("curl")
                         .stdin(Stdio::null())
-                        .args([
-                            "-fsI",
-                            "--connect-timeout",
-                            "20",
-                            "--max-time",
-                            "60",
-                            "--retry",
-                            "3",
-                            "--retry-delay",
-                            "5",
-                            &u,
-                        ])
+                        .args(["-fsI", "--connect-timeout", "20", "--max-time", "60", &u])
                         .stderr(Stdio::inherit()),
                 );
                 line = o.ok().filter(|o| o.status.success()).and_then(|o| {
@@ -1597,12 +1614,13 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
         &val(r, "BCFTOOLS_HTTPS_IMAGE"),
     );
     if cat(&panel.join("DONE")) != pstamp {
-        rm_rf(&panel.join("DONE"), err);
-        rm_rf(&model.join("DONE"), err);
+        invalidate_stamp(&panel.join("DONE"), err)?;
+        invalidate_stamp(&model.join("DONE"), err)?;
         let pins_text = text(&pins);
         for c in chroms.split_whitespace() {
             let tbi = panel.join(format!("{c}.vcf.gz.tbi"));
-            if nonempty(&tbi) && cat(&panel.join(format!("{c}.stamp"))) == pstamp {
+            let cstamp = panel.join(format!("{c}.stamp"));
+            if reuse_chromosome(nonempty(&tbi), &cstamp, &pstamp, err)? {
                 continue;
             }
             let n = c.strip_prefix("chr").unwrap_or(c);
@@ -1648,7 +1666,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
                     &format!("[WARN] Could not read {c} of the panel; {retry}"),
                 ));
             }
-            echo_to(&panel.join(format!("{c}.stamp")), &pstamp, err)?;
+            echo_to(&cstamp, &pstamp, err)?;
             if let Some(b) = &bcf {
                 done_with(r, &[b], out, err);
             }
@@ -1690,8 +1708,8 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
     let mstamp = fine_model_stamp(&sha256(&panel.join("sites.tsv")), &sha256(&samples));
     if cat(&model.join("DONE")) != mstamp {
         let tmp = model.join("tmp");
+        invalidate_stamp(&model.join("DONE"), err)?;
         rm_rf(&tmp, err);
-        rm_rf(&model.join("DONE"), err);
         mkdirs(&[&tmp], err)?;
         let reft = tmp.join("ref.txt");
         let st = text(&samples);
@@ -1845,7 +1863,7 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         (sha256(&bed), regions_chroms(&text(&bed), true))
     };
     let stamp = mocha_stamp(&msha, &rstamp, &val(r, "MOCHA_IMAGE"));
-    if cat(&dir.join("DONE")) == stamp {
+    if cat(&dir.join("DONE")) == stamp && mocha_bed_complete(&dir, &chroms) {
         let _ = writeln!(
             out,
             "[OK] MoChA's phasing panel (step 51) already installed: {}",
@@ -1853,13 +1871,13 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         );
         return Ok(());
     }
-    rm_rf(&dir.join("DONE"), err);
+    invalidate_stamp(&dir.join("DONE"), err)?;
     let mtext = text(&manifest);
     for c in chroms.split_whitespace() {
-        if nonempty(&panel.join(format!("{c}.vcf.gz.tbi")))
-            && panel.join(format!("{c}.cnp.bed")).exists()
-            && cat(&panel.join(format!("{c}.stamp"))) == stamp
-        {
+        let cstamp = panel.join(format!("{c}.stamp"));
+        let files_ready = nonempty(&panel.join(format!("{c}.vcf.gz.tbi")))
+            && panel.join(format!("{c}.cnp.bed")).is_file();
+        if reuse_chromosome(files_ready, &cstamp, &stamp, err)? {
             continue;
         }
         let n = c.strip_prefix("chr").unwrap_or(c);
@@ -1915,7 +1933,7 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         if !run_in(r, false, &[&dir], &a, To::Terminal, out, err)?.0 {
             return Err(warn(out, &format!("[WARN] Could not cut {c} of the panel")));
         }
-        echo_to(&panel.join(format!("{c}.stamp")), &stamp, err)?;
+        echo_to(&cstamp, &stamp, err)?;
         done_with(r, &[&raw.join(&f), &raw.join(format!("{f}.tbi"))], out, err);
     }
     // The genetic map: the PLINK GRCh38 map of step 26b, from its host or the mirror.
@@ -1942,27 +1960,7 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     if !og_tool(r, &a, To::Terminal, out, err)?.0 {
         return Err(warn(out, "[WARN] Could not unpack the genetic map"));
     }
-    // for c in $chroms; do cat panel/c.cnp.bed; done > cnps.bed.part && mv
-    let mut cnps = Vec::new();
-    let mut last_ok = true;
-    for c in chroms.split_whitespace() {
-        let f = panel.join(format!("{c}.cnp.bed"));
-        match fs::read(&f) {
-            Ok(b) => {
-                cnps.extend_from_slice(&b);
-                last_ok = true;
-            }
-            Err(e) => {
-                let _ = writeln!(err, "cat: {}: {e}", show(&f));
-                last_ok = false;
-            }
-        }
-    }
-    let cnps_part = dir.join("cnps.bed.part");
-    if write_file(&cnps_part, &cnps, err).is_ok() && last_ok {
-        mv(&cnps_part, &dir.join("cnps.bed"), err)?;
-    }
-    echo_to(&dir.join("DONE"), &stamp, err)?;
+    finish_mocha_bed(&dir, &chroms, &stamp, err)?;
     let du = crate::child::output(
         Command::new("du")
             .args(["-sh"])
@@ -1986,6 +1984,51 @@ pub fn mocha_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         wc_l(&dir.join("cnps.bed"))
     );
     Ok(())
+}
+
+// Older installs could write DONE after a failed concatenation. Accept an
+// empty BED if every chromosome's BED exists and their lengths sum to zero.
+fn mocha_bed_complete(dir: &Path, chroms: &str) -> bool {
+    let Ok(aggregate) = fs::metadata(dir.join("cnps.bed")) else {
+        return false;
+    };
+    let panel = dir.join("panel");
+    let size = chroms.split_whitespace().try_fold(0u64, |size, c| {
+        let member = fs::metadata(panel.join(format!("{c}.cnp.bed"))).ok()?;
+        if !member.is_file() {
+            return None;
+        }
+        size.checked_add(member.len())
+    });
+    aggregate.is_file() && size == Some(aggregate.len())
+}
+
+fn finish_mocha_bed(dir: &Path, chroms: &str, stamp: &str, err: &mut dyn Write) -> Step {
+    let panel = dir.join("panel");
+    let mut cnps = Vec::new();
+    for c in chroms.split_whitespace() {
+        let f = panel.join(format!("{c}.cnp.bed"));
+        match fs::read(&f) {
+            Ok(b) => cnps.extend_from_slice(&b),
+            Err(e) => {
+                let _ = writeln!(err, "cat: {}: {e}", show(&f));
+                return Err(1);
+            }
+        }
+    }
+    let cnps_part = dir.join("cnps.bed.part");
+    let target = dir.join("cnps.bed");
+    write_file(&cnps_part, &cnps, err)?;
+    if target.is_dir() {
+        let _ = writeln!(
+            err,
+            "mv: cannot replace '{}': is a directory",
+            show(&target)
+        );
+        return Err(1);
+    }
+    mv(&cnps_part, &target, err)?;
+    echo_to(&dir.join("DONE"), stamp, err)
 }
 
 // --- --ancient-panel -----------------------------------------------------------------
@@ -2441,14 +2484,14 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         let _ = writeln!(out, "[OK] archaic data {version} (step 43): {}", show(&dir));
         return Ok(());
     }
-    rm_rf(&dir.join("DONE"), err);
+    invalidate_stamp(&dir.join("DONE"), err)?;
     let sites = adl.join("1kg_sites.vcf.gz");
     let sites_tbi = p(&format!("{}.tbi", show(&sites)));
     let bcftools = val(r, "BCFTOOLS_IMAGE");
     for c in chroms.split_whitespace() {
         let table = dir.join(format!("chr{c}.tsv.gz"));
         let cstamp = dir.join(format!("chr{c}.stamp"));
-        if nonempty(&table) && cat(&cstamp) == stamp {
+        if reuse_chromosome(nonempty(&table), &cstamp, &stamp, err)? {
             continue;
         }
         if !nonempty(&sites_tbi) {
@@ -2922,4 +2965,90 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{finish_mocha_bed, mocha_bed_complete, reuse_chromosome};
+    use std::{fs, io, path::PathBuf};
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("og-panels-{}-{name}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_replaced_chromosome_cannot_reuse_its_previous_stamp() {
+        let d = Fixture::new("stale-stamp");
+        let stamp = d.0.join("chr22.stamp");
+        fs::write(&stamp, "regions=A\n").unwrap();
+        let mut err = io::sink();
+        assert!(reuse_chromosome(true, &stamp, "regions=A", &mut err).unwrap());
+        assert!(!reuse_chromosome(true, &stamp, "regions=B", &mut err).unwrap());
+        assert!(!stamp.exists());
+        assert!(!reuse_chromosome(true, &stamp, "regions=A", &mut err).unwrap());
+    }
+
+    #[test]
+    fn a_chromosome_cannot_be_replaced_when_its_stamp_cannot_be_removed() {
+        let d = Fixture::new("stamp-directory");
+        let stamp = d.0.join("chr22.stamp");
+        fs::create_dir(&stamp).unwrap();
+        assert!(reuse_chromosome(true, &stamp, "regions=B", &mut io::sink()).is_err());
+        assert!(stamp.is_dir());
+    }
+
+    #[test]
+    fn mocha_leaves_done_absent_when_an_earlier_cnv_file_cannot_be_read() {
+        let d = Fixture::new("cnp-read");
+        fs::create_dir(d.0.join("panel")).unwrap();
+        fs::write(d.0.join("panel/chr2.cnp.bed"), "").unwrap();
+        assert!(finish_mocha_bed(&d.0, "chr1 chr2", "stamp", &mut io::sink()).is_err());
+        assert!(!d.0.join("DONE").exists());
+    }
+
+    #[test]
+    fn mocha_leaves_done_absent_when_the_aggregate_cannot_be_written() {
+        let d = Fixture::new("cnp-write");
+        fs::create_dir(d.0.join("panel")).unwrap();
+        fs::write(d.0.join("panel/chr1.cnp.bed"), "").unwrap();
+        fs::create_dir(d.0.join("cnps.bed.part")).unwrap();
+        assert!(finish_mocha_bed(&d.0, "chr1", "stamp", &mut io::sink()).is_err());
+        assert!(!d.0.join("DONE").exists());
+    }
+
+    #[test]
+    fn mocha_leaves_done_absent_when_the_aggregate_target_is_a_directory() {
+        let d = Fixture::new("cnp-move");
+        fs::create_dir(d.0.join("panel")).unwrap();
+        fs::write(d.0.join("panel/chr1.cnp.bed"), "").unwrap();
+        fs::create_dir(d.0.join("cnps.bed")).unwrap();
+        assert!(finish_mocha_bed(&d.0, "chr1", "stamp", &mut io::sink()).is_err());
+        assert!(!d.0.join("DONE").exists());
+    }
+
+    #[test]
+    fn mocha_can_publish_an_empty_cnv_bed() {
+        let d = Fixture::new("cnp-empty");
+        fs::create_dir(d.0.join("panel")).unwrap();
+        fs::write(d.0.join("panel/chr1.cnp.bed"), "").unwrap();
+        finish_mocha_bed(&d.0, "chr1", "stamp", &mut io::sink()).unwrap();
+        assert_eq!(fs::read(d.0.join("cnps.bed")).unwrap(), b"");
+        assert_eq!(fs::read(d.0.join("DONE")).unwrap(), b"stamp\n");
+        assert!(mocha_bed_complete(&d.0, "chr1"));
+        assert!(!mocha_bed_complete(&d.0, "chr1 chr2"));
+        fs::write(d.0.join("panel/chr2.cnp.bed"), b"chr2\t1\t2\tCNV\n").unwrap();
+        assert!(!mocha_bed_complete(&d.0, "chr1 chr2"));
+    }
 }

@@ -698,6 +698,12 @@ fn fine_pin_line_is_setup_sh_s() {
             }
         }
     }
+    let incomplete =
+        "HTTP/1.1 103 Early Hints\nx-goog-hash: crc32c=AAAA\n\nHTTP/2 200\ncontent-length: 5\n";
+    for awk in awks() {
+        assert_eq!(bash_rc(&script, &awk, &["7", incomplete]).1, 1);
+    }
+    assert_eq!(p::fine_pin_line("chr7", incomplete), None);
     assert_eq!(
         p::fine_pin_line("chr7", &heads[0].replace('\r', "")).unwrap(),
         "chr7\tZz9w==\t1234"
@@ -805,7 +811,7 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "ancestry_fine_pins",
-        "c9a66ea71b4c3e1635f861eea2424e38d3d233a4c9c3943348757239541275d7",
+        "de89ab26917816cadd41f2accaad0d2c326794f3639b0e8a93a93a22795c7994",
     ),
     (
         "install_fine_maps",
@@ -813,11 +819,11 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_ancestry_fine_panel",
-        "c2849557d5d2511325d2f1fdfeba8f0e7fe27f4453e510c3226c3fa318bbdd78",
+        "f9eb0325a6fd32b52045bb21400a70b1a6cec3e38a8c0ec5de1f6f9883b29a0e",
     ),
     (
         "install_mocha_data",
-        "9803bdfb3bf3e346c587bcc2a6838d3521cd4dfc5b5978af698c247e9e5b5357",
+        "a76457a7adc62dedef4e191e88721c478556d525b140e0afa2a1c61784d8fcb3",
     ),
     (
         "install_ancient_panel",
@@ -833,7 +839,7 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_archaic",
-        "b4d9cf02813a58531269ebc27ff78b72ccffad45acf240e68fc836c4e6135968",
+        "52c360203f850e29de5236b37ce26d324bc158a482093330bab1e9067cd3f6e1",
     ),
     (
         "install_consumer_sites",
@@ -1164,6 +1170,7 @@ fn cp_gives_the_mode_the_host_s_cp_gives() {
 enum Miss {
     Header,
     Forbidden,
+    Unavailable,
 }
 
 type Counts = std::sync::Arc<std::sync::Mutex<BTreeMap<u32, u32>>>;
@@ -1205,6 +1212,9 @@ fn bucket(misses: &[(u32, u32, Miss)]) -> (String, Counts) {
             let reply = match miss {
                 Some(Miss::Forbidden) => {
                     "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n".to_owned()
+                }
+                Some(Miss::Unavailable) => {
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n".to_owned()
                 }
                 Some(Miss::Header) => {
                     format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", 1000 + c)
@@ -1286,7 +1296,7 @@ fn fine_pins_ask_again_after_one_miss() {
 /// stops with the error that names it, by og and by setup.sh.
 #[test]
 fn fine_pins_stop_after_three_misses() {
-    let always = [(11, u32::MAX, Miss::Header)];
+    let always = [(11, u32::MAX, Miss::Unavailable)];
     let (url, counts) = bucket(&always);
     let (out, rc) = bash_pins(&url);
     assert_eq!((out.as_str(), rc), (pins_to(10).as_str(), 1), "setup.sh");
