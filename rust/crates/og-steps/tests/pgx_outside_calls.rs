@@ -674,7 +674,9 @@ fn case14_pypgx_tables_beside_the_pypgx_on_path() {
     for name in ["gene-table.csv", "allele-table.csv"] {
         fs::copy(fixtures().join("summary").join(name), data.join(name)).unwrap();
     }
-    std::os::unix::fs::symlink("python3.12", prefix.join("lib/python3.1")).unwrap();
+    let target = "python3.12";
+    let link = prefix.join("lib/python3.1");
+    std::os::unix::fs::symlink(target, link).unwrap();
     fs::create_dir_all(prefix.join("bin")).unwrap();
     let pypgx = prefix.join("bin/pypgx");
     fs::write(&pypgx, "#!/usr/local/bin/python3.12\n").unwrap();

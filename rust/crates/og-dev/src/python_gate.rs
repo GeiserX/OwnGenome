@@ -112,14 +112,14 @@
 //! check of a log, a stub, an image's name). Each row is `file<TAB>uses<TAB>reason[<TAB>marks]`,
 //! where `uses` is the number of findings (one per use: a line with two
 //! Python commands holds two) and `marks`, if given, is a `|`-separated
-//! list of texts one of which each use's command, without its
-//! comments, must hold (`/pharmcat/pharmcat_vcf_preprocessor`), so a use swapped for
+//! list of texts. A mark can allow a physical line with exactly one use.
+//! The line, without comments, must hold one of the marks (`/pharmcat/pharmcat_vcf_preprocessor`), so a use swapped for
 //! another at the same count fails too. The gate fails when
 //!
 //! - a finding is in a file no row names;
 //! - a row names a missing file, a directory or a glob, or has no reason;
-//! - a use's command holds none of its row's marks, or a mark is
-//!   empty;
+//! - a marked line holds more than one use or none of its row's marks,
+//!   or a mark is empty;
 //! - a reason names an `*_IMAGE` variable that `versions.env` does not set,
 //!   or sets to "";
 //! - a row covers nothing (the Python left that file: delete the row);
@@ -175,7 +175,7 @@ pub struct Finding {
     pub kind: &'static str,
     /// The line, trimmed and cut to 120 characters.
     pub text: String,
-    /// The command text searched for the use's allow-list marks.
+    /// The comment-free text of this physical line, when it can carry a mark.
     pub code: String,
 }
 
@@ -574,12 +574,14 @@ fn word_start(b: &[u8], s: usize) -> bool {
     }
 }
 
-/// Where each Python program word starts in the command.
-fn python_word_offsets(code: &str) -> impl Iterator<Item = usize> + '_ {
+/// How many Python program words a code line holds (python, python3,
+/// pythonX.Y, pip, pip3, pipx, uv, uvx): each is a use.
+fn python_words(code: &str) -> usize {
     let b = code.as_bytes();
-    (0..b.len()).filter(move |&s| {
+    let mut uses = 0;
+    for s in 0..b.len() {
         if !matches!(b[s], b'p' | b'u') || !word_start(b, s) {
-            return false;
+            continue;
         }
         let mut e = s;
         while e < b.len() && (b[e].is_ascii_lowercase() || b[e].is_ascii_digit() || b[e] == b'.') {
@@ -597,8 +599,11 @@ fn python_word_offsets(code: &str) -> impl Iterator<Item = usize> + '_ {
         // `{python}`, `${python}`: a variable or a format placeholder.
         let braced = s > 0 && b[s - 1] == b'{' && b.get(e) == Some(&b'}');
         let word = &code[s..e];
-        after_ok && !braced && (is_python_program(word) || is_runner_program(word))
-    })
+        if after_ok && !braced && (is_python_program(word) || is_runner_program(word)) {
+            uses += 1;
+        }
+    }
+    uses
 }
 
 /// A workflow step that installs a Python: its `uses:` key, in a block
@@ -743,149 +748,6 @@ fn close_paren(c: &[char], open: usize) -> usize {
         i += 1;
     }
     c.len()
-}
-
-/// A command's byte span and the quoted or nested text it contains.
-#[derive(Default)]
-struct ShellSpan {
-    code: std::ops::Range<usize>,
-    inner: Vec<std::ops::Range<usize>>,
-}
-
-/// Split a line at shell command separators, keeping redirects and quoted
-/// or parenthesized arguments with the command. Keep the inner spans for
-/// commands such as sh -c or command substitutions.
-fn shell_spans(code: &str, mut quotes: Quotes) -> Vec<ShellSpan> {
-    let (offsets, chars): (Vec<_>, Vec<_>) = code.char_indices().unzip();
-    let byte = |i| offsets.get(i).copied().unwrap_or(code.len());
-    let mut out = Vec::new();
-    let mut span = ShellSpan::default();
-    let mut quote_at = None;
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
-        let quoted = quotes.single || quotes.double;
-        let next = chars.get(i + 1).copied();
-        if ch == '\\' && !quotes.single {
-            i += 2;
-            continue;
-        }
-        if !quoted && matches!(ch, '"' | '\'') && next == Some(ch) && chars.get(i + 2) == Some(&ch)
-        {
-            i += 3;
-            continue;
-        }
-        if (ch == '\'' && !quotes.double) || (ch == '"' && !quotes.single) {
-            if quoted {
-                if let Some(start) = quote_at.take() {
-                    span.inner.push(start..byte(i));
-                }
-            } else if code[span.code.start..byte(i)]
-                .split_whitespace()
-                .next_back()
-                .and_then(|word| word.strip_prefix('-'))
-                .is_some_and(|options| {
-                    options.contains('c') && options.bytes().all(|opt| opt.is_ascii_alphabetic())
-                })
-            {
-                quote_at = Some(byte(i + 1));
-            }
-            quotes.single ^= ch == '\'';
-            quotes.double ^= ch == '"';
-        } else if !quotes.single && (ch == '\x60' || (ch == '$' && next == Some('('))) {
-            let (start, end) = if ch == '\x60' {
-                let end = (i + 1..chars.len())
-                    .find(|&j| chars[j] == '\x60')
-                    .unwrap_or(chars.len());
-                (i + 1, end)
-            } else {
-                let end = close_paren(&chars, i + 1);
-                (i + 2, end - usize::from(chars.get(end - 1) == Some(&')')))
-            };
-            if quote_at.is_none() {
-                span.inner.push(byte(start)..byte(end));
-            }
-            i = end + 1;
-            continue;
-        } else if !quoted && ch == '(' {
-            let end = close_paren(&chars, i);
-            let inside_end = end - usize::from(chars.get(end - 1) == Some(&')'));
-            span.inner.push(byte(i + 1)..byte(inside_end));
-            i = end;
-            continue;
-        } else if !quoted && ch == '>' && next == Some('|') {
-            i += 2;
-            continue;
-        } else if !quoted
-            && (matches!(ch, ';' | '|')
-                || (ch == '&'
-                    && next != Some('>')
-                    && !matches!(i.checked_sub(1).and_then(|j| chars.get(j)), Some('<' | '>'))))
-        {
-            span.code.end = byte(i);
-            if !code[span.code.clone()].trim().is_empty() {
-                out.push(span);
-            }
-            span = ShellSpan {
-                code: byte(i + 1)..code.len(),
-                inner: Vec::new(),
-            };
-        }
-        i += 1;
-    }
-    span.code.end = code.len();
-    if !code[span.code.clone()].trim().is_empty() {
-        out.push(span);
-    }
-    out
-}
-
-/// The command text for one detected program word. A wrapper around a
-/// single command keeps its arguments as context. When the wrapper has
-/// several commands, each command supplies its own context.
-fn word_command(code: &str, span: &ShellSpan, at: usize, words: &[usize]) -> String {
-    if let Some(inner) = span.inner.iter().find(|r| r.contains(&at)) {
-        let piece = &code[inner.clone()];
-        let nested = shell_spans(piece, Quotes::default());
-        let outer = &code[span.code.clone()];
-        if (nested.len() > 1
-            || words.iter().any(|p| !inner.contains(p))
-            || runs_python_image_default(&shell_tokens(outer).0))
-            && let Some(command) = nested.iter().find(|s| s.code.contains(&(at - inner.start)))
-        {
-            let offsets: Vec<_> = words
-                .iter()
-                .filter(|p| inner.contains(p))
-                .map(|p| p - inner.start)
-                .filter(|p| command.code.contains(p))
-                .collect();
-            return word_command(piece, command, at - inner.start, &offsets);
-        }
-    }
-    command_source(code, span, |range| {
-        !range.contains(&at) && nested_python_use(&code[range.clone()])
-    })
-}
-
-/// Remove independent nested commands before testing marks in the parent.
-fn command_source(
-    code: &str,
-    span: &ShellSpan,
-    omit: impl Fn(&std::ops::Range<usize>) -> bool,
-) -> String {
-    let mut scoped = String::new();
-    let mut start = span.code.start;
-    for other in span.inner.iter().filter(|range| omit(range)) {
-        scoped.push_str(&code[start..other.start]);
-        scoped.push(' ');
-        start = other.end;
-    }
-    scoped.push_str(&code[start..span.code.end]);
-    scoped
-}
-
-fn nested_python_use(code: &str) -> bool {
-    python_word_offsets(code).next().is_some() || !python_image_commands(code).is_empty()
 }
 
 /// The words and operators of a shell command, and the text inside its
@@ -1155,22 +1017,12 @@ fn other_image_var(word: &str) -> bool {
 /// image's variable (`other_image_var`): that is the image operand, and a
 /// python image after it is an argument of its program. A command inside
 /// quotes or a substitution is read the same way (`sh -c '…'`, `$(…)`).
-fn python_image_commands(code: &str) -> Vec<String> {
-    let mut uses = Vec::new();
-    for span in shell_spans(code, Quotes::default()) {
-        let command = &code[span.code.clone()];
-        let (tokens, inner) = shell_tokens(command);
-        if runs_python_image_default(&tokens) {
-            uses.push(command_source(code, &span, |range| {
-                nested_python_use(&code[range.clone()])
-            }));
-        }
-        uses.extend(inner.iter().flat_map(|child| python_image_commands(child)));
-    }
-    uses
+fn python_image_runs(code: &str) -> usize {
+    let (tokens, inner) = shell_tokens(code);
+    count_image_defaults(&tokens) + inner.iter().map(|s| python_image_runs(s)).sum::<usize>()
 }
 
-fn runs_python_image_default(toks: &[String]) -> bool {
+fn count_image_defaults(toks: &[String]) -> usize {
     // `;`, `|`, `&`, `&&`, `||`, `(` and `)` end the command; `<`, `>`,
     // `<<`, `<<<`, `>&`, `&>` and the like are redirections, each with one
     // word after it. A process substitution is a word.
@@ -1196,6 +1048,7 @@ fn runs_python_image_default(toks: &[String]) -> bool {
                 !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphabetic()) && c.contains('i')
             })
     };
+    let mut count = 0;
     for i in 0..toks.len() {
         let mut from = None;
         let mut create = false;
@@ -1247,7 +1100,7 @@ fn runs_python_image_default(toks: &[String]) -> bool {
                 continue;
             }
             if python_image_ref(&toks[j]) {
-                if entrypoint || !stdin || python_word_offsets(&toks[j]).next().is_some() {
+                if entrypoint || !stdin || python_words(&toks[j]) > 0 {
                     break;
                 }
                 // The program: the first word after the image that is no
@@ -1255,8 +1108,14 @@ fn runs_python_image_default(toks: &[String]) -> bool {
                 let mut p = j + 1;
                 loop {
                     match toks.get(p) {
-                        None => return true,
-                        Some(t) if control(t) => return true,
+                        None => {
+                            count += 1;
+                            break;
+                        }
+                        Some(t) if control(t) => {
+                            count += 1;
+                            break;
+                        }
                         Some(t) if redirect(t) => p += 2,
                         Some(_) if fd(p) => p += 1,
                         Some(_) => break,
@@ -1267,7 +1126,7 @@ fn runs_python_image_default(toks: &[String]) -> bool {
             j += 1;
         }
     }
-    false
+    count
 }
 
 /// A shell command continued with `\` from the lines before, so a run of
@@ -1278,7 +1137,7 @@ struct Continued(String);
 impl Continued {
     /// Accumulate a continuation. On its last line, return the commands
     /// that run a Python image's default program.
-    fn python_image_runs(&mut self, code: &str) -> Vec<String> {
+    fn python_image_runs(&mut self, code: &str) -> usize {
         let whole = if self.0.is_empty() {
             code.to_owned()
         } else {
@@ -1287,65 +1146,52 @@ impl Continued {
         match whole.trim_end().strip_suffix('\\') {
             Some(head) => {
                 self.0 = head.to_owned();
-                Vec::new()
+                0
             }
             None => {
                 self.0.clear();
-                python_image_commands(&whole)
+                python_image_runs(&whole)
             }
         }
     }
 }
 
-/// A use and the command text that supplies its allow-list marks.
+/// Scan the full code line. The lexer consumes redirections and parameter
+/// expansions before looking for a container image or a command separator.
 fn script_uses(
     code: &str,
-    state: &ShellQuotes,
+    start: &ShellQuotes,
     workflow: bool,
-    joins_next_line: bool,
-    continued: &mut Continued,
-) -> Vec<(&'static str, String)> {
-    let mut uses = Vec::new();
-    let mut spans = shell_spans(code, state.current);
-    if spans.is_empty() {
-        spans.push(ShellSpan::default());
-    }
-    let last = spans.len() - 1;
-    let kind = if python_heredoc(code, state) {
-        "heredoc"
+    image_runs: usize,
+) -> (usize, &'static str) {
+    let words = python_words(code);
+    let setup = usize::from(workflow && setup_python(code));
+    let calls = words + setup + image_runs;
+    if python_heredoc(code, start) {
+        // A heredoc and its interpreter can describe one use. With shell
+        // operators on the line they may be separate, so disallow a mark
+        // even if only one interpreter word was recognized.
+        let separate = code.contains([';', '|', '&']);
+        (
+            if separate { calls.max(2) } else { calls.max(1) },
+            "heredoc",
+        )
     } else {
-        "call"
-    };
-    for (i, span) in spans.iter().enumerate() {
-        let command = &code[span.code.clone()];
-        let words: Vec<_> = python_word_offsets(command)
-            .map(|at| at + span.code.start)
-            .collect();
-        let default = ShellQuotes::default();
-        let command_state = if i == 0 { state } else { &default };
-        let heredoc = kind == "heredoc" && python_heredoc(command, command_state);
-        let images = if joins_next_line && i == last {
-            continued.python_image_runs(&format!("{command} \\"))
-        } else {
-            continued.python_image_runs(command)
-        };
-        if heredoc {
-            if words.is_empty() {
-                uses.push((kind, command.to_owned()));
-            }
-        } else {
-            if workflow && setup_python(command) {
-                uses.push((kind, command.to_owned()));
-            }
-            uses.extend(images.into_iter().map(|image| (kind, image)));
-        }
-        uses.extend(
-            words
-                .iter()
-                .map(|&at| (kind, word_command(code, span, at, &words))),
-        );
+        (calls, "call")
     }
-    uses
+}
+
+/// A suspected inline comment can be inside shell syntax whose quote
+/// state is ambiguous. Scan that text as well, with no marks for any uses
+/// found only by this fallback.
+fn possible_shell_tail(line: &str, code: &str, start: &ShellQuotes) -> bool {
+    !code.trim().is_empty()
+        && line.strip_prefix(code).is_some_and(|tail| {
+            !tail.is_empty()
+                && (!start.substitutions.is_empty()
+                    || ["$(", "${", "<<"].iter().any(|s| tail.contains(s))
+                    || tail.contains('\x60'))
+        })
 }
 
 fn excerpt(line: &str) -> String {
@@ -1359,7 +1205,7 @@ fn excerpt(line: &str) -> String {
 }
 
 /// A finding on line `line` (1-based, 0 for the file) of `rel`: `text` is
-/// the whole line and `code` is the command text searched for marks.
+/// the whole line and `code` is its comment-free text for mark checks.
 fn finding(rel: &str, line: usize, kind: &'static str, text: &str, code: &str) -> Finding {
     Finding {
         file: rel.to_owned(),
@@ -1481,19 +1327,24 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
                         None => bodies.extend(heredoc_delims(code, starting_quotes.clone())),
                     }
                 }
-                for (kind, command) in script_uses(
-                    code,
-                    &starting_quotes,
-                    l == Lang::Workflow,
-                    in_block(|b| &b.folded, i),
-                    &mut command,
-                ) {
-                    // The image column is part of each command-table use.
-                    let marked = match column {
-                        Some(_) => format!("{}\t{command}", line.split('\t').next().unwrap_or("")),
-                        None => command,
-                    };
-                    out.push(finding(rel, n, kind, line, &marked));
+                let workflow = l == Lang::Workflow;
+                let images = if in_block(|b| &b.folded, i) {
+                    command.python_image_runs(&format!("{code} \\"))
+                } else {
+                    command.python_image_runs(code)
+                };
+                let (count, kind) = script_uses(code, &starting_quotes, workflow, images);
+                for _ in 0..count {
+                    out.push(finding(rel, n, kind, line, code));
+                }
+                if matches!(l, Lang::Shell | Lang::Workflow | Lang::CommandTable)
+                    && possible_shell_tail(field, code, &starting_quotes)
+                {
+                    let (possible, kind) =
+                        script_uses(field, &starting_quotes, workflow, python_image_runs(field));
+                    for _ in count..possible {
+                        out.push(finding(rel, n, kind, line, ""));
+                    }
                 }
             }
         }
@@ -1683,68 +1534,6 @@ fn literal_lines(body: &str, start: usize, raw: bool) -> Vec<(String, usize)> {
     out
 }
 
-/// The Rust statement around a literal or constructor. When a statement
-/// holds several uses, commas also separate their argument text.
-fn rust_use_span(
-    src: &str,
-    parts: &[Part],
-    start: usize,
-    end: usize,
-    commas: bool,
-) -> std::ops::Range<usize> {
-    let b = src.as_bytes();
-    let separates = |i: usize| {
-        parts[i] == Part::Code && (matches!(b[i], b'\n' | b';') || (commas && b[i] == b','))
-    };
-    let first = (0..start)
-        .rev()
-        .find(|&i| separates(i))
-        .map_or(0, |i| i + 1);
-    let last = (end..b.len())
-        .find(|&i| separates(i))
-        .map_or(b.len(), |i| if b[i] == b',' { i + 1 } else { i });
-    first..last
-}
-
-/// One Rust constructor and its chained method calls, including arguments
-/// that continue onto the next line.
-fn rust_command_end(b: &[u8], parts: &[Part], mut open: usize) -> usize {
-    let skip = |mut at: usize| {
-        while at < b.len() && (b[at].is_ascii_whitespace() || parts[at] == Part::Comment) {
-            at += 1;
-        }
-        at
-    };
-    loop {
-        let mut depth = 1;
-        let mut end = open + 1;
-        while end < b.len() && depth != 0 {
-            if parts[end] == Part::Code {
-                match b[end] {
-                    b'(' => depth += 1,
-                    b')' => depth -= 1,
-                    _ => {}
-                }
-            }
-            end += 1;
-        }
-        let dot = skip(end);
-        if b.get(dot) != Some(&b'.') {
-            return end;
-        }
-        let name = skip(dot + 1);
-        let name_end = b[name..]
-            .iter()
-            .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
-            .count()
-            + name;
-        open = skip(name_end);
-        if name == name_end || b.get(open) != Some(&b'(') {
-            return end;
-        }
-    }
-}
-
 fn rust_code(src: &[u8], parts: &[Part], range: std::ops::Range<usize>) -> String {
     let kept: Vec<_> = range
         .filter(|&i| parts[i] != Part::Comment)
@@ -1756,10 +1545,10 @@ fn rust_code(src: &[u8], parts: &[Part], range: std::ops::Range<usize>) -> Strin
 fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
     let part = rust_parts(src);
     let line_of = |pos: usize| src[..pos].bytes().filter(|&c| c == b'\n').count() + 1;
-    let line_text = |pos: usize| {
+    let line_range = |pos: usize| {
         let s = src[..pos].rfind('\n').map_or(0, |k| k + 1);
         let e = src[pos..].find('\n').map_or(src.len(), |k| pos + k);
-        &src[s..e]
+        s..e
     };
     // Source offsets keep findings in order and tie a constructor to its
     // program literal even when the two start on different lines.
@@ -1805,8 +1594,7 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
         let base = prog.rsplit('/').next().unwrap_or(&prog);
         if is_python_program(base) {
             programs.insert(body);
-            let call_end = rust_command_end(b, &part, from - 1);
-            uses.push((s, call_end, Some(rust_code(b, &part, s..call_end))));
+            uses.push((s, line_of(s) == line_of(body)));
         }
     }
     // The oracle variable, in code or in a string (env::var("…")).
@@ -1820,7 +1608,7 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
             && !word(s.checked_sub(1).and_then(|p| src.as_bytes().get(p)))
             && !word(src.as_bytes().get(from))
         {
-            uses.push((s, from, None));
+            uses.push((s, true));
         }
     }
     // Every string literal, read with the shell rules on each of its lines
@@ -1845,37 +1633,34 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
             continue;
         }
         let mut command = Continued::default();
-        let pieces = literal_lines(&src[start..i], start, raw);
-        let single_line = pieces.len() == 1;
-        for (piece, at) in pieces {
+        for (piece, at) in literal_lines(&src[start..i], start, raw) {
             if shebang_is_python(&piece) {
-                uses.push((at, at, Some(piece)));
+                uses.push((at, true));
                 continue;
             }
             let code = strip_line_comment(&piece);
-            for (_, marked) in
-                script_uses(code, &ShellQuotes::default(), false, false, &mut command)
-            {
-                let marked = (!(single_line && marked == code)).then_some(marked);
-                uses.push((at, i, marked));
+            let start = ShellQuotes::default();
+            let images = command.python_image_runs(code);
+            let (count, _) = script_uses(code, &start, false, images);
+            uses.extend(std::iter::repeat_n((at, true), count));
+            if possible_shell_tail(&piece, code, &start) {
+                let (possible, _) = script_uses(&piece, &start, false, python_image_runs(&piece));
+                uses.extend(std::iter::repeat_n(
+                    (at, false),
+                    possible.saturating_sub(count),
+                ));
             }
         }
     }
-    uses.sort_by_key(|(at, _, _)| *at);
-    for (i, (at, end, marked)) in uses.iter().enumerate() {
-        let code = marked.clone().unwrap_or_else(|| {
-            let mut span = rust_use_span(src, &part, *at, *end, false);
-            let shared = i.checked_sub(1).is_some_and(|p| span.contains(&uses[p].0))
-                || uses.get(i + 1).is_some_and(|u| span.contains(&u.0));
-            // Bare string arguments can describe the same operation. An
-            // embedded command or constructor needs its own argument span.
-            let source = &src[*at..*end];
-            if shared && source.contains(char::is_whitespace) {
-                span = rust_use_span(src, &part, *at, *end, true);
-            }
-            rust_code(b, &part, span)
-        });
-        out.push(finding(rel, line_of(*at), "rust", line_text(*at), &code));
+    uses.sort_by_key(|(at, _)| *at);
+    for (at, markable) in uses {
+        let range = line_range(at);
+        let code = if markable {
+            rust_code(b, &part, range.clone())
+        } else {
+            String::new()
+        };
+        out.push(finding(rel, line_of(at), "rust", &src[range], &code));
     }
 }
 
@@ -1886,7 +1671,7 @@ struct Row {
     /// How many Python uses (findings) the file holds.
     uses: usize,
     reason: String,
-    /// Marks required in each use's command. An empty list allows any command.
+    /// Marks required on each line with one use. An empty list checks only the count.
     marks: Vec<String>,
     line: usize,
 }
@@ -2096,9 +1881,20 @@ pub fn check(root: &Path, allow: &Path) -> Result<Report, String> {
                 r.file
             ));
         } else if !r.marks.is_empty() {
-            // A use swapped for another at the same count still fails.
+            // A marked line must contain exactly one use. The text from any
+            // other line is irrelevant, even in a continued command.
+            let mut by_line = BTreeMap::<usize, Vec<&Finding>>::new();
             for f in &fs_here {
-                if !r.marks.iter().any(|m| f.code.contains(m.as_str())) {
+                by_line.entry(f.line).or_default().push(f);
+            }
+            for line in by_line.values() {
+                let f = line[0];
+                if line.len() > 1 {
+                    failures.push(format!(
+                        "{at}: {}:{} has {} Python uses on one line. Split them before using a mark: {}",
+                        f.file, f.line, line.len(), f.text
+                    ));
+                } else if !r.marks.iter().any(|m| f.code.contains(m.as_str())) {
                     failures.push(format!(
                         "{at}: {}:{} holds none of the row's marks ({}): {}",
                         f.file,
@@ -2710,7 +2506,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             "{f:?}"
         );
         assert!(
-            f[1].contains("s.sh:1 holds none of the row's marks"),
+            f[1].contains("s.sh:1 has 2 Python uses on one line"),
             "{f:?}"
         );
         // A mark in a comment does not count: it must be in the code.
@@ -2723,9 +2519,9 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
     }
 
     #[test]
-    fn a_mark_applies_to_one_command_at_the_same_line_and_use_count() {
+    fn marked_shell_and_rust_lines_must_each_have_one_use() {
         let row = "s.sh\t2\tTOOL_IMAGE: x\t/tool/pre\n";
-        let ok = [("s.sh", "@p3 /tool/pre; @p3 /tool/pre\n")];
+        let ok = [("s.sh", "@p3 /tool/pre\n@p3 /tool/pre\n")];
         assert!(gate("two-marked", &ok, row).is_empty());
         for (name, text) in [
             ("two-shell", "@p3 /tool/pre; @p3 -V\n"),
@@ -2734,7 +2530,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             let f = gate(name, &[("s.sh", text)], row);
             assert_eq!(f.len(), 1, "{f:?}");
             assert!(
-                f[0].contains("s.sh:1 holds none of the row's marks"),
+                f[0].contains("s.sh:1 has 2 Python uses on one line"),
                 "{f:?}"
             );
         }
@@ -2748,7 +2544,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         );
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(
-            f[0].contains("x.rs:1 holds none of the row's marks"),
+            f[0].contains("x.rs:1 has 2 Python uses on one line"),
             "{f:?}"
         );
     }
@@ -2774,7 +2570,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         );
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(
-            f[0].contains("s.sh:1 holds none of the row's marks"),
+            f[0].contains("s.sh:1 has 2 Python uses on one line"),
             "{f:?}"
         );
     }
@@ -2788,7 +2584,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         );
         assert_eq!(f.len(), 1, "{f:?}");
         assert!(
-            f[0].contains("s.sh:1 holds none of the row's marks"),
+            f[0].contains("s.sh:1 has 2 Python uses on one line"),
             "{f:?}"
         );
     }
@@ -2808,14 +2604,80 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
                 2,
             ),
         ];
-        let failures = cases.map(|(name, text, _)| gate(name, &[("x.rs", text)], row));
-        for ((name, _, line), f) in cases.into_iter().zip(&failures) {
+        let [inline, nearby] = cases.map(|(name, text, _)| gate(name, &[("x.rs", text)], row));
+        assert!(
+            inline.len() == 1 && inline[0].contains("x.rs:1 has 2 Python uses on one line"),
+            "{inline:?}"
+        );
+        assert_eq!(nearby.len(), 2, "{nearby:?}");
+        for (i, failure) in nearby.iter().enumerate() {
             assert!(
-                f.len() == 1
-                    && f[0].contains(&format!("x.rs:{line} holds none of the row's marks")),
-                "{name}: {failures:?}"
+                failure.contains(&format!("x.rs:{} holds none of the row's marks", i + 1)),
+                "{nearby:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_mark_never_allows_an_ansi_c_wrapper_with_two_uses() {
+        let f = gate(
+            "ansi-c-mark",
+            &[("s.sh", "bash -c $'@p3 /tool/pre; @p3 -V'\n")],
+            "s.sh\t2\tTOOL_IMAGE: x\t/tool/pre\n",
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("s.sh:1 has 2 Python uses on one line"),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn a_mark_never_allows_a_rust_argument_with_two_uses() {
+        let f = gate(
+            "nested-rust-mark",
+            &[(
+                "x.rs",
+                r#"Command::new("@p3").arg({ let _ = Command::new("@p3").arg("/tool/pre").status(); "-V" }).status()"#,
+            )],
+            "x.rs\t2\tTOOL_IMAGE: x\t/tool/pre\n",
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("x.rs:1 has 2 Python uses on one line"),
+            "{f:?}"
+        );
+    }
+
+    #[test]
+    fn marked_uses_must_be_split_even_if_both_carry_the_mark() {
+        let row = "s.sh\t2\tTOOL_IMAGE: x\t/tool/pre\n";
+        let line = "docker run -i @p:3 < /tool/pre; docker run -i @p:3 < /tool/pre\n";
+        let f = gate("two-images-inline", &[("s.sh", line)], row);
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("s.sh:1 has 2 Python uses on one line"),
+            "{f:?}"
+        );
+        let split = "docker run -i @p:3 < /tool/pre\ndocker run -i @p:3 < /tool/pre\n";
+        assert!(gate("two-images-split", &[("s.sh", split)], row).is_empty());
+    }
+
+    #[test]
+    fn the_mark_must_be_on_the_physical_line_with_the_use() {
+        let f = gate(
+            "next-line-mark",
+            &[(
+                "x.rs",
+                "Command::new(\"@p3\").arg(\"/tool/pre\").status();\nCommand::new(\"@p3\")\n    .arg(\"/tool/pre\").status();\n",
+            )],
+            "x.rs\t2\tTOOL_IMAGE: x\t/tool/pre\n",
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(
+            f[0].contains("x.rs:2 holds none of the row's marks"),
+            "{f:?}"
+        );
     }
 
     #[test]
