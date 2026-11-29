@@ -8,13 +8,23 @@ const CORPUS: &str = include_str!("../../../../tests/rust/vectors/python-gate-ma
 
 #[test]
 fn the_gate_preserves_mains_detections() {
-    let Value::Object(corpus) = loads(CORPUS).unwrap() else {
+    preserves_mains_detections(CORPUS, 38);
+}
+
+#[test]
+fn the_gate_preserves_mains_review_three_detections() {
+    let corpus = include_str!("../../../../tests/rust/vectors/python-gate-review3.json");
+    preserves_mains_detections(corpus, 39);
+}
+
+fn preserves_mains_detections(source: &str, case_count: usize) {
+    let Value::Object(corpus) = loads(source).unwrap() else {
         panic!("expected an object with the recorded main detections");
     };
     let Value::Array(cases) = &corpus["cases"] else {
         panic!("expected recorded detection cases");
     };
-    assert_eq!(cases.len(), 38);
+    assert_eq!(cases.len(), case_count);
 
     let mut lost = Vec::new();
     for case in cases {

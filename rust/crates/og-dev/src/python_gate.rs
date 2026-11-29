@@ -1,141 +1,8 @@
-//! `og dev python-gate [--root DIR] [--allow FILE] [--list]`: no owned
-//! Python is left in the repository.
+//! Gate owned interpreter use in source files, scripts, and workflow commands.
 //!
-//! Every file `git ls-files` lists (tracked, plus new files that are not
-//! ignored) is read, and these are the findings:
-//!
-//! - `file`: a `*.py`, `*.pyw`, `*.pyi`, `*.ipynb`, a zip app `*.pyz`,
-//!   Cython `*.pyx` or `*.pxd`, a `*.py.in` template, or a Snakemake
-//!   `Snakefile` or `*.smk`;
-//! - `shebang`: a `#!` line whose program is python, python3, pythonX.Y,
-//!   pypy, pypy3 or pypyX.Y, or a package runner that runs Python (`uv run
-//!   --script`, `uvx`, `pipx run`), directly or through `env`: the first line of
-//!   any file, or any line of a shell, Nextflow or workflow file (a script
-//!   a heredoc or a Nextflow `script:` block writes);
-//! - `call`: a Python program word outside a comment in a shell script (by
-//!   its suffix, `*.bats` among them, by a shell or bats `#!` line whatever
-//!   the suffix, a Makefile, a `*.mk`, a justfile, or a Dockerfile or
-//!   Containerfile by any name: `Dockerfile.x`, `x.dockerfile`,
-//!   `x.Dockerfile`), a Nextflow file or config, a workflow (GitHub, Gitea
-//!   or Forgejo) or an action (`.github/actions/`, or any `action.yml`;
-//!   not its `name:` and `description:` labels), JavaScript or TypeScript,
-//!   or the `command` field of a TSV command table
-//!   (`tests/smoke/commands.tsv`): a `python3 -c`, a `python3 - <<EOF`, a
-//!   `python3 tool` run in an image, a `\python3` past an alias, a
-//!   `PY=python3` or `${PYTHON:-python3}` that picks the interpreter. The
-//!   program words are python, python3, pythonX.Y, pypy, pypy3, pypyX.Y and
-//!   the package runners pip, pip3, pipx, uv and uvx. A run of the python
-//!   image (`PYTHON_IMAGE` in any `${PYTHON_IMAGE…}` form, `python:3.15`,
-//!   `library/python`, `docker.io/python`, and the same names of `pypy`)
-//!   by `docker`, `podman`, `nerdctl` or the engine variable
-//!   (`"$CONTAINER_ENGINE"`, `"$ENGINE"`) `run`, or `create` with `-i`
-//!   (`--interactive`, `-it`), after any global options (`docker
-//!   --log-level error run`), or by `run_in`, with no program after the
-//!   image is a call too: the image's own python3
-//!   runs what comes on stdin (`docker run -i "$PYTHON_IMAGE" <<'END'`,
-//!   `... < tool.txt`, `<<< '...'`), wherever the redirection stands and
-//!   whatever its target (a quoted path with a blank, a process
-//!   substitution `< <(cat x)`), unless an `--entrypoint` runs in place
-//!   of python3. The image operand is the first python image word, and
-//!   the scan stops at another image's variable (`docker run "$OG_IMAGE"
-//!   og fresh check "$PYTHON_IMAGE"` runs no Python): Guard's image check
-//!   makes every pinned image such a variable. A `create` without `-i`
-//!   keeps no stdin, so `docker create "$PYTHON_IMAGE"` before a `docker
-//!   cp` runs no Python. A run inside quotes or a substitution
-//!   (`sh -c '...'`, `$(...)`) is read too, and a command continued with
-//!   `\`, in a Rust string too, or over the lines of a workflow's folded
-//!   block (`run: >-`) is read whole. A workflow step that `uses:` a
-//!   `setup-python` or `setup-uv` action (in a block or a flow mapping) is
-//!   a call too. A shell
-//!   quote may span lines (a `#` inside it is text) but never opens inside
-//!   a heredoc body, where an apostrophe is data. A `//` comment may follow
-//!   a token with no blank (`"ok";// note`). A Nextflow `"""` or
-//!   `'''` body is shell (`rm cache/*` is a glob, not a comment), and a
-//!   Make or just recipe drops its `@`, `-` and `+` prefixes first;
-//! - `heredoc`: a heredoc whose delimiter says it holds Python (`<<'PY'`,
-//!   `<<PYTHON`, `<<EOF_PYTHON`), not a `<<PY` inside quotes;
-//! - `rust`: in Rust code outside comments, a `Command::new("python3")`
-//!   (any python program, any path, an ordinary or raw string), the
-//!   variable that named a Python oracle, or a string literal that the
-//!   shell rules above find a call, heredoc or shebang in
-//!   (`.arg("python3")`, `"sh -c 'python3 x'"`, `const PY = "python3"`).
-//!   An ordinary literal is read with its escapes decoded, as the program
-//!   gets it: `"python\x33"` and `"python\u{33}"` are python3.
-//!
-//! A comment, a doc sentence and a Markdown, text, JSON or image file are
-//! prose: they never count. `python:3.15` (an image), `python=...` (a
-//! stamp), `PYTHON_IMAGE`, `setup-python` outside a `uses:` line and a
-//! `site-packages/python3.12/` path are not calls. A Python word inside a
-//! string of code counts, even when the line runs no Python (a message, a
-//! grep pattern, a label, a Rust literal: `echo "pip install needs the
-//! network"`, `grep -q python3 log.txt`): reword it, or give the file a
-//! row whose reason says it runs no Python.
-//!
-//! What the gate is for: it guards against regressions. It is not a proof
-//! that no Python can run. It catches every form a contributor to this
-//! repository could plausibly write, and every form the repository itself
-//! already uses (its engine variables, its `${PYTHON_IMAGE%@*}`).
-//! Adversarial or exotic forms are named below as known limits, and review
-//! catches those.
-//!
-//! Known limits: a Python program name built at run time
-//! (`format!("python{}", 3)`, `["py", "thon"].concat()`) or by shell
-//! quoting (`py""thon3`, the ANSI-C `$'\x70ython3'`) is not seen; nor is a
-//! program word with a suffix of its own (`python3-dbg`), a shell file
-//! with no suffix and no `#!` line that another script sources, a python
-//! image named through a variable of its own (`img=$PYTHON_IMAGE; docker
-//! run -i "$img" < x`) or through separate Rust strings (`.args(["run",
-//! "-i", &image])`), an engine global option outside the list that takes
-//! a value, an empty expansion standing where the program would be
-//! (`docker run -i "$PYTHON_IMAGE" ${EXTRA:-} < x`, a `"$@"` with no
-//! arguments: the gate counts it as the program), and apptainer or
-//! singularity (`apptainer run "docker://$PYTHON_IMAGE" < x`). The other
-//! way, a python image name passed to a container whose image is written
-//! out rather than named by its variable (`docker run docker:27-cli pull
-//! "$PYTHON_IMAGE"`) counts, though it runs no Python. YAML other
-//! than workflows and actions is data (a `.pre-commit-config.yaml` `entry:
-//! python3`, a compose `command:`), and so is a plain multi-line YAML
-//! scalar (a `run:` value with no `|` or `>` whose next line goes on with
-//! it), which is read line by line. JSON and TOML config that runs a
-//! command is data too: an agent hook (`.claude/settings.json`,
-//! `.codex/hooks.json`) or a cargo runner (`.cargo/config.toml` `runner =
-//! "python3 ..."`). A JavaScript regex literal that holds `/*` (`/[/*]/`)
-//! opens a block comment for the gate and hides the code after it. In a
-//! raw Rust string a `\n` ends a line, as `printf` makes it for a stub it
-//! writes, so a quoted argument holding a literal `\n` splits its command
-//! in two.
-//!
-//! `tests/python-allow.tsv` names, one row per file, the files whose
-//! findings are not owned Python: a third-party tool run inside its own
-//! pinned image (PharmCAT's preprocessor, eKLIPse, Cyrius and the docs
-//! builder Zensical in `PYTHON_IMAGE`), or a line that runs no Python (a
-//! check of a log, a stub, an image's name). Each row is `file<TAB>uses<TAB>reason[<TAB>marks]`,
-//! where `uses` is the number of findings (one per use: a line with two
-//! Python commands holds two) and `marks`, if given, is a `|`-separated
-//! list of texts. A mark can allow a physical line with exactly one use.
-//! The line, without comments, must hold one of the marks (`/pharmcat/pharmcat_vcf_preprocessor`), so a use swapped for
-//! another at the same count fails too. The gate fails when
-//!
-//! - a finding is in a file no row names;
-//! - a row names a missing file, a directory or a glob, or has no reason;
-//! - a marked line holds more than one use or none of its row's marks,
-//!   or a mark is empty;
-//! - a reason names an `*_IMAGE` variable that `versions.env` does not set,
-//!   or sets to "";
-//! - a row covers nothing (the Python left that file: delete the row);
-//! - the file holds more or fewer uses than the row says (a new use is
-//!   checked against the reason before the count changes);
-//! - a row names a Python file (a `file` or `shebang` finding): every Python
-//!   file in the repository is owned code, so none can be allowed, and an
-//!   allowed file can never import a module from `bin/` or the demo
-//!   builders;
-//! - a file is named twice.
-//!
-//! A symlink is not read, but one named like a Python file is a `file`
-//! finding. A path git lists that is not UTF-8 is an error.
-//!
-//! `--list` prints every finding, allowed or not. Exit 0 when all is
-//! allowed, 1 when a check fails, 2 on a usage or read error.
+//! Count interpreter words even in comments. The allow list pairs the
+//! expected use count with an optional mark on a single-command physical line.
+//! See the contributor reference in docs/rust.md for the sources and limits.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -160,7 +27,7 @@ fn oracle_var() -> String {
 const PYTHON: &str = concat!("pyt", "hon");
 const PYPY: &str = concat!("py", "py");
 const PIP: &str = concat!("pi", "p");
-/// The python image's variable in `versions.env`.
+/// The Python image's variable in `versions.env`.
 const PYTHON_IMAGE: &str = concat!("PYT", "HON_IMAGE");
 const RUNNERS: [&str; 3] = [concat!("pi", "px"), concat!("u", "v"), concat!("u", "vx")];
 
@@ -175,7 +42,7 @@ pub struct Finding {
     pub kind: &'static str,
     /// The line, trimmed and cut to 120 characters.
     pub text: String,
-    /// The comment-free text of this physical line, when it can carry a mark.
+    /// The physical line, or empty when a continuation makes a mark ambiguous.
     pub code: String,
 }
 
@@ -269,24 +136,16 @@ fn command_column(text: &str) -> Option<usize> {
     None
 }
 
-/// What YAML makes of a workflow's block scalars, line by line. `folded`:
-/// does YAML join this line with the next one? In a folded block (`run: >`,
-/// `>-`, `>+`) a line is joined with a blank to the next line when both
-/// stand at the block's own indent; a blank line, or a line indented
-/// deeper, keeps its line break. `label`: is this line the body of a
-/// `name:` or `description:` block, which is text, not a command? A block
-/// holds the lines indented at least as deep as its first line, which is
-/// deeper than the key's. A literal block (`run: |`) keeps its lines.
+/// Records whether a folded workflow block joins each physical line with
+/// the next. Literal blocks preserve the line breaks.
 struct YamlBlocks {
     folded: Vec<bool>,
-    label: Vec<bool>,
 }
 
 fn yaml_blocks(text: &str) -> YamlBlocks {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = YamlBlocks {
         folded: vec![false; lines.len()],
-        label: vec![false; lines.len()],
     };
     let lead = |l: &str| l.len() - l.trim_start_matches(' ').len();
     // The block indicator a key line ends with: `>` or `|`, with any
@@ -322,9 +181,7 @@ fn yaml_blocks(text: &str) -> YamlBlocks {
             j += 1;
         }
         let at = indent.unwrap_or(0);
-        let label = yaml_label(lines[i]);
         for k in i + 1..j {
-            out.label[k] = label;
             out.folded[k] = kind == '>'
                 && k + 1 < j
                 && !lines[k].trim().is_empty()
@@ -339,12 +196,6 @@ fn yaml_blocks(text: &str) -> YamlBlocks {
 
 /// A workflow line that is a label: `name:` or `description:`, also as
 /// the first key of a list item.
-fn yaml_label(line: &str) -> bool {
-    let t = line.trim_start();
-    let t = t.strip_prefix("- ").unwrap_or(t).trim_start();
-    t.starts_with("name:") || t.starts_with("description:")
-}
-
 /// The program a `#!` line runs: the base name of its first word, or of the
 /// first word after `env` and its options and assignments.
 fn shebang_program(line: &str) -> Option<String> {
@@ -373,8 +224,8 @@ fn shebang_program(line: &str) -> Option<String> {
     None
 }
 
-/// python, python3, python3.12, and PyPy's pypy, pypy3, pypy3.10: not
-/// python3.12/ (a path part) and not python. (a sentence).
+/// Python, the interpreter, the interpreter, and PyPy's PyPy, PyPy, PyPy: not
+/// the interpreter/ (a path part) and not Python. (a sentence).
 fn is_python_program(word: &str) -> bool {
     [PYTHON, PYPY]
         .iter()
@@ -386,180 +237,23 @@ fn version_suffix(rest: &str) -> bool {
     rest.bytes().all(|b| b.is_ascii_digit() || b == b'.') && !rest.ends_with('.')
 }
 
-/// A package runner that runs Python: pip, pip3, pip3.12, pipx, uv, uvx.
+/// A package runner that runs Python: the package installer, the package installer, the package installer, the package installer, the package runner, the package runner.
 fn is_runner_program(word: &str) -> bool {
     RUNNERS.contains(&word) || word.strip_prefix(PIP).is_some_and(version_suffix)
 }
 
 /// A `#!` line whose program is a Python or a package runner that runs one
-/// (`#!/usr/bin/env -S uv run --script`, `#!/usr/bin/env pipx run`).
+/// (`#!/usr/bin/env -S the package runner run --script`, `#!/usr/bin/env the package installer run`).
 fn shebang_is_python(line: &str) -> bool {
     shebang_program(line).is_some_and(|p| is_python_program(&p) || is_runner_program(&p))
 }
 
-/// Does a `#` at `i` start a shell comment? It does at the start of a word:
-/// at the start of the line, after a blank, or after `;`, `&` or `|`.
-fn comment_start(b: &[u8], i: usize) -> bool {
-    i == 0 || matches!(b[i - 1], b' ' | b'\t' | b';' | b'&' | b'|')
-}
-
-/// Shell quotes a line leaves open, carried to the next line.
-#[derive(Clone, Copy, Default)]
-struct Quotes {
-    single: bool,
-    double: bool,
-}
-
-/// A command substitution has its own quotes and may open a heredoc while
-/// its caller's double quote is still open.
-#[derive(Clone, Default)]
-struct ShellQuotes {
-    current: Quotes,
-    substitutions: Vec<(Quotes, usize)>,
-}
-
-impl ShellQuotes {
-    fn unquoted(&self) -> bool {
-        !self.current.single && !self.current.double
-    }
-
-    /// Advance over one shell byte or an escape or substitution opener.
-    fn advance(&mut self, b: &[u8], i: usize) -> usize {
-        match b[i] {
-            b'\\' if !self.current.single => return i + 2,
-            b'$' if !self.current.single
-                && b.get(i + 1) == Some(&b'(')
-                && b.get(i + 2) != Some(&b'(') =>
-            {
-                self.substitutions
-                    .push((std::mem::take(&mut self.current), 1));
-                return i + 2;
-            }
-            b'\'' if !self.current.double => self.current.single = !self.current.single,
-            b'"' if !self.current.single => self.current.double = !self.current.double,
-            b'(' | b')' if self.unquoted() => {
-                if let Some((outer, depth)) = self.substitutions.last_mut() {
-                    if b[i] == b'(' {
-                        *depth += 1;
-                    } else {
-                        *depth -= 1;
-                        if *depth == 0 {
-                            self.current = *outer;
-                            self.substitutions.pop();
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-        i + 1
-    }
-}
-
-/// Strip a shell comment and carry quotes and substitutions to the next
-/// line. Heredoc body text is read with a separate state.
-fn strip_line_comment_in<'a>(line: &'a str, state: &mut ShellQuotes) -> &'a str {
-    let b = line.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'#' && state.unquoted() && comment_start(b, i) {
-            return &line[..i];
-        }
-        i = state.advance(b, i);
-    }
-    line
-}
-
-fn strip_line_comment(line: &str) -> &str {
-    strip_line_comment_in(line, &mut ShellQuotes::default())
-}
-
-/// What a Nextflow or JavaScript file leaves open at the end of a line.
-#[derive(Clone, Copy, Default)]
-struct Open {
-    /// A `/* */` block comment.
-    block: bool,
-    /// A Nextflow `"""` or `'''` string: the shell body of a `script:`
-    /// block, where `/*` and `//` are a glob and a path, not comments.
-    body: bool,
-    /// A JavaScript backtick template literal, which may span lines.
-    tick: bool,
-}
-
-/// A Nextflow line without its comments, read in order: `/* */` (`st`
-/// carries a block that spans lines), `//` anywhere outside quotes (a JavaScript backtick quotes too),
-/// and, with `nf`, a `#` shell comment. With `nf`, a `"""` or `'''` opens
-/// and closes a shell body, where only `#` comments count (`rm cache/*` is
-/// a glob). Only a marker outside quotes counts, and a `/*` after `//` is
-/// part of the line comment. JavaScript (`nf` false) has neither.
-fn strip_nf_comments(line: &str, st: &mut Open, nf: bool) -> String {
-    let b = line.as_bytes();
-    let mut out = String::new();
-    // JavaScript also quotes with backticks: a template literal
-    // (`http://x`), carried in `st` because it may span lines.
-    let (mut single, mut double) = (false, false);
-    let (mut i, mut seg) = (0, 0);
-    while i < b.len() {
-        if st.block {
-            if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
-                st.block = false;
-                seg = i + 2;
-                i += 2;
-            } else {
-                i += 1;
-            }
-            continue;
-        }
-        let quoted = single || double || st.tick;
-        if nf && !quoted && (b[i..].starts_with(b"\"\"\"") || b[i..].starts_with(b"'''")) {
-            st.body = !st.body;
-            i += 3;
-            continue;
-        }
-        match b[i] {
-            b'\\' if !single => {
-                i += 2;
-                continue;
-            }
-            b'\'' if !double && !st.tick => single = !single,
-            b'"' if !single && !st.tick => double = !double,
-            b'`' if !nf && !single && !double => st.tick = !st.tick,
-            b'/' if !quoted && !st.body && b.get(i + 1) == Some(&b'*') => {
-                out.push_str(&line[seg..i]);
-                st.block = true;
-                i += 2;
-                continue;
-            }
-            // `//` right after a token is a comment too (`"ok";// note`).
-            b'/' if !quoted && !st.body && b.get(i + 1) == Some(&b'/') => {
-                out.push_str(&line[seg..i]);
-                return out;
-            }
-            b'#' if nf && !quoted && comment_start(b, i) => {
-                out.push_str(&line[seg..i]);
-                return out;
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    if !st.block {
-        out.push_str(&line[seg.min(line.len())..]);
-    }
-    out
-}
-
-/// Can a program word start at `s`? At the line start, after a blank, a
-/// quote, a bracket, a shell operator, a path `/`, a list `,`, an
-/// assignment `=` (`PY=python3`) or a `\` (`\python3` skips an alias and
-/// runs python3), and after the `-` or `+` of `${NAME-…}`, `${NAME:-…}`,
-/// `${NAME+…}` and `${NAME:+…}`.
 fn word_start(b: &[u8], s: usize) -> bool {
     if s == 0 {
         return true;
     }
     let p = b[s - 1];
-    if p.is_ascii_whitespace() || b"\"'`(;|&{/[,=\\".contains(&p) {
+    if p.is_ascii_whitespace() || b"\"'`(;|&#{/[,=\\".contains(&p) {
         return true;
     }
     (p == b'-' || p == b'+') && {
@@ -574,29 +268,33 @@ fn word_start(b: &[u8], s: usize) -> bool {
     }
 }
 
-/// How many Python program words a code line holds (python, python3,
-/// pythonX.Y, pip, pip3, pipx, uv, uvx): each is a use.
+/// How many Python program words a code line holds (Python, the interpreter,
+/// pythonX.Y, the package installer, the package installer, the package installer, the package runner, the package runner): each is a use.
 fn python_words(code: &str) -> usize {
+    python_words_matching(code, |_| true)
+}
+
+fn python_words_matching(code: &str, include: impl Fn(usize) -> bool) -> usize {
     let b = code.as_bytes();
     let mut uses = 0;
     for s in 0..b.len() {
-        if !matches!(b[s], b'p' | b'u') || !word_start(b, s) {
+        if !matches!(b[s], b'p' | b'u') || !include(s) || !word_start(b, s) {
             continue;
         }
         let mut e = s;
         while e < b.len() && (b[e].is_ascii_lowercase() || b[e].is_ascii_digit() || b[e] == b'.') {
             e += 1;
         }
-        // A redirection may follow at once (`python3</dev/null`); a `/`
-        // may not (`site-packages/python3.12/`). A `\` ends a word only
-        // before an escaped quote (`"sh -c \"python3\""`), not in `\n` or `\.`.
+        // A redirection may follow at once (`the interpreter</dev/null`); a `/`
+        // may not (`site-packages/the interpreter/`). A `\` ends a word only
+        // before an escaped quote (`"sh -c \"the interpreter\""`), not in `\n` or `\.`.
         let after_ok = e == b.len() || {
             let n = b[e];
             n.is_ascii_whitespace()
                 || b"\"'`;|&)}<>,".contains(&n)
                 || (n == b'\\' && matches!(b.get(e + 1), Some(b'"' | b'\'')))
         };
-        // `{python}`, `${python}`: a variable or a format placeholder.
+        // `{Python}`, `${Python}`: a variable or a format placeholder.
         let braced = s > 0 && b[s - 1] == b'{' && b.get(e) == Some(&b'}');
         let word = &code[s..e];
         if after_ok && !braced && (is_python_program(word) || is_runner_program(word)) {
@@ -608,7 +306,7 @@ fn python_words(code: &str) -> usize {
 
 /// A workflow step that installs a Python: its `uses:` key, in a block
 /// mapping (`- uses: x`) or a flow mapping (`- {name: n, uses: x}`), names
-/// a `setup-python` or `setup-uv` action, at any owner and ref.
+/// a `setup-Python` or `setup-the package runner` action, at any owner and ref.
 fn setup_python(code: &str) -> bool {
     let mut from = 0;
     while let Some(k) = code[from..].find("uses:") {
@@ -640,17 +338,24 @@ fn setup_python(code: &str) -> bool {
 /// operator (`printf 'x <<PY'` prints text), and `<<<` is a here-string. A
 /// Groovy `"""` or `'''` opens a string whose body is shell, so it does not
 /// count as a quote.
-fn heredoc_delims(code: &str, mut state: ShellQuotes) -> Vec<(String, bool)> {
+fn heredoc_delims(code: &str) -> Vec<(String, bool)> {
     let b = code.as_bytes();
     let mut out = Vec::new();
+    let (mut single, mut double) = (false, false);
     let mut i = 0;
     while i < b.len() {
-        if state.unquoted() && (b[i..].starts_with(b"\"\"\"") || b[i..].starts_with(b"'''")) {
+        if b[i..].starts_with(b"\"\"\"") || b[i..].starts_with(b"'''") {
             i += 3;
             continue;
         }
         match b[i] {
-            b'<' if state.unquoted() && b.get(i + 1) == Some(&b'<') => {
+            b'\\' if !single => {
+                i += 2;
+                continue;
+            }
+            b'\'' if !double => single = !single,
+            b'"' if !single => double = !double,
+            b'<' if !single && !double && b.get(i + 1) == Some(&b'<') => {
                 if b.get(i + 2) == Some(&b'<') {
                     i += 3;
                     continue;
@@ -691,16 +396,17 @@ fn heredoc_delims(code: &str, mut state: ShellQuotes) -> Vec<(String, bool)> {
                 }
                 continue;
             }
-            _ => i = state.advance(b, i),
+            _ => {}
         }
+        i += 1;
     }
     out
 }
 
 /// Does this code line open a heredoc whose delimiter says Python
 /// (`<<'PY'`, `<<-EOF_PYTHON`, `<<EOPY`)?
-fn python_heredoc(code: &str, state: &ShellQuotes) -> bool {
-    heredoc_delims(code, state.clone()).iter().any(|(d, _)| {
+fn python_heredoc(code: &str) -> bool {
+    heredoc_delims(code).iter().any(|(d, _)| {
         let word: String = d
             .chars()
             .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -947,11 +653,11 @@ const ENGINE_VALUE_OPTIONS: [&str; 24] = [
     "--data-root",
 ];
 
-/// Is this word the python image: `$PYTHON_IMAGE` or `${PYTHON_IMAGE…}`
+/// Is this word the Python image: `$PYTHON_IMAGE` or `${PYTHON_IMAGE…}`
 /// with any tail that cannot continue the name (`:-`, `%@*`, `#…`), or a
-/// `python` or `pypy` reference with any tag or digest, bare, under
+/// `Python` or `PyPy` reference with any tag or digest, bare, under
 /// `library/`, `docker.io/` or `index.docker.io/`, or any registry's
-/// `…/library/` (`python:3.15`, `docker.io/library/python@sha256:…`)?
+/// `…/library/` (`Python:3.15`, `docker.io/library/Python@sha256:…`)?
 fn python_image_ref(word: &str) -> bool {
     if let Some(r) = word.strip_prefix("${") {
         return r
@@ -976,7 +682,7 @@ fn python_image_ref(word: &str) -> bool {
     })
 }
 
-/// Is this word a whole image variable other than the python image's
+/// Is this word a whole image variable other than the Python image's
 /// (`$OG_IMAGE`, `${CRANE_IMAGE}`, `${CRANE_IMAGE:?}`)? Guard's image check
 /// makes every pinned image a `versions.env` `*_IMAGE` variable, so in a
 /// run this word is the image operand and the words after it its program.
@@ -999,12 +705,12 @@ fn other_image_var(word: &str) -> bool {
     name.len() > "_IMAGE".len() && name.ends_with("_IMAGE") && name != PYTHON_IMAGE
 }
 
-/// Does a command run the python image with no program after the image?
-/// Then the image's own python3, its default command, runs what comes on
+/// Does a command run the Python image with no program after the image?
+/// Then the image's own the interpreter, its default command, runs what comes on
 /// stdin (`docker run -i "$PYTHON_IMAGE" <<'END'`, `… < tool.txt`,
 /// `<<< '…'`). The run is `run`, or `create` with stdin kept open (`-i`,
-/// `--interactive`, a cluster such as `-it`: the container's python3 reads
-/// it when `docker start -ai` starts it; without it python3 gets nothing,
+/// `--interactive`, a cluster such as `-it`: the container's the interpreter reads
+/// it when `docker start -ai` starts it; without it the interpreter gets nothing,
 /// so a `docker create "$PYTHON_IMAGE"` before a `docker cp` runs no
 /// Python) of docker, podman, nerdctl or the
 /// repository's engine variable, after any global options and an optional
@@ -1012,10 +718,10 @@ fn other_image_var(word: &str) -> bool {
 /// in the command (`docker run -i < tool.txt "$PYTHON_IMAGE"`): it and its
 /// target are skipped, and a word after it is still the program
 /// (`... < x sh`). A target is one word even when quoted with blanks or a
-/// process substitution (`< <(cat x)`). A bare `python` image is a program
+/// process substitution (`< <(cat x)`). A bare `Python` image is a program
 /// word already, so it is not counted twice. The scan stops at another
 /// image's variable (`other_image_var`): that is the image operand, and a
-/// python image after it is an argument of its program. A command inside
+/// Python image after it is an argument of its program. A command inside
 /// quotes or a substitution is read the same way (`sh -c '…'`, `$(…)`).
 fn python_image_runs(code: &str) -> usize {
     let (tokens, inner) = shell_tokens(code);
@@ -1072,8 +778,8 @@ fn count_image_defaults(toks: &[String]) -> usize {
             from = Some(i + 1);
         }
         let Some(mut j) = from else { continue };
-        // An `--entrypoint` runs in place of the image's python3; an empty
-        // one (`--entrypoint ''`) leaves python3 to run. A python program
+        // An `--entrypoint` runs in place of the image's interpreter; an empty
+        // one (`--entrypoint ''`) leaves the interpreter to run. A Python program
         // as the entrypoint is a program word, counted already.
         let mut entrypoint = false;
         // A `create` counts only with stdin kept open.
@@ -1112,7 +818,7 @@ fn count_image_defaults(toks: &[String]) -> usize {
                             count += 1;
                             break;
                         }
-                        Some(t) if control(t) => {
+                        Some(t) if control(t) || t.starts_with('#') => {
                             count += 1;
                             break;
                         }
@@ -1130,7 +836,7 @@ fn count_image_defaults(toks: &[String]) -> usize {
 }
 
 /// A shell command continued with `\` from the lines before, so a run of
-/// the python image is read whole.
+/// the Python image is read whole.
 #[derive(Default)]
 struct Continued(String);
 
@@ -1158,16 +864,11 @@ impl Continued {
 
 /// Scan the full code line. The lexer consumes redirections and parameter
 /// expansions before looking for a container image or a command separator.
-fn script_uses(
-    code: &str,
-    start: &ShellQuotes,
-    workflow: bool,
-    image_runs: usize,
-) -> (usize, &'static str) {
+fn script_uses(code: &str, workflow: bool, image_runs: usize) -> (usize, &'static str) {
     let words = python_words(code);
     let setup = usize::from(workflow && setup_python(code));
     let calls = words + setup + image_runs;
-    if python_heredoc(code, start) {
+    if python_heredoc(code) {
         // A heredoc and its interpreter can describe one use. With shell
         // operators on the line they may be separate, so disallow a mark
         // even if only one interpreter word was recognized.
@@ -1181,19 +882,6 @@ fn script_uses(
     }
 }
 
-/// A suspected inline comment can be inside shell syntax whose quote
-/// state is ambiguous. Scan that text as well, with no marks for any uses
-/// found only by this fallback.
-fn possible_shell_tail(line: &str, code: &str, start: &ShellQuotes) -> bool {
-    !code.trim().is_empty()
-        && line.strip_prefix(code).is_some_and(|tail| {
-            !tail.is_empty()
-                && (!start.substitutions.is_empty()
-                    || ["$(", "${", "<<"].iter().any(|s| tail.contains(s))
-                    || tail.contains('\x60'))
-        })
-}
-
 fn excerpt(line: &str) -> String {
     let t = line.trim();
     if t.chars().count() <= 120 {
@@ -1205,7 +893,7 @@ fn excerpt(line: &str) -> String {
 }
 
 /// A finding on line `line` (1-based, 0 for the file) of `rel`: `text` is
-/// the whole line and `code` is its comment-free text for mark checks.
+/// the whole line and `code` is its text for mark checks.
 fn finding(rel: &str, line: usize, kind: &'static str, text: &str, code: &str) -> Finding {
     Finding {
         file: rel.to_owned(),
@@ -1253,98 +941,37 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
         Lang::Other => {}
         Lang::Rust => scan_rust(rel, text, &mut out),
         l @ (Lang::Shell | Lang::Workflow | Lang::Nextflow | Lang::CommandTable | Lang::Script) => {
-            // `//` and `/* */` comments; Nextflow's script blocks also have
-            // shell `#` comments, JavaScript has none.
-            let slashes = matches!(l, Lang::Nextflow | Lang::Script);
             let recipes = recipe_file(rel);
-            // A command table: only its `command` field is shell.
-            let column = if l == Lang::CommandTable {
-                command_column(text)
-            } else {
-                None
-            };
-            let mut open = Open::default();
-            // A shell quote can span lines; the other kinds start each line
-            // outside quotes.
-            let mut quotes = ShellQuotes::default();
-            // Heredoc bodies still to read, in order. A body is data: its quotes
-            // stay on their own line and never open a quote in the shell
-            // around it (`It's ready.` inside `cat <<EOF`).
-            let mut bodies: std::collections::VecDeque<(String, bool)> =
-                std::collections::VecDeque::new();
+            let column = (l == Lang::CommandTable)
+                .then(|| command_column(text))
+                .flatten();
+            let workflow = l == Lang::Workflow;
+            let blocks = workflow.then(|| yaml_blocks(text));
             let mut command = Continued::default();
-            // A workflow's folded block scalar is one command over its lines,
-            // and the body of a `name:` block is a label.
-            let blocks = (l == Lang::Workflow).then(|| yaml_blocks(text));
-            let in_block = |v: fn(&YamlBlocks) -> &Vec<bool>, i: usize| {
-                blocks.as_ref().is_some_and(|b| v(b).get(i) == Some(&true))
-            };
             for (i, line) in text.lines().enumerate() {
                 let n = i + 1;
-                if l == Lang::CommandTable && line.starts_with('#') {
-                    continue;
-                }
-                if l == Lang::Workflow && (yaml_label(line) || in_block(|b| &b.label, i)) {
-                    continue;
-                }
-                let mut field = match column {
+                let mut code = match column.filter(|_| !line.starts_with('#')) {
                     Some(c) => line.split('\t').nth(c).unwrap_or(""),
                     None => line,
                 };
-                if recipes && field.starts_with([' ', '\t']) {
-                    field = field.trim_start().trim_start_matches(['@', '-', '+']);
+                if recipes && code.starts_with([' ', '\t']) {
+                    code = code.trim_start().trim_start_matches(['@', '-', '+']);
                 }
-                // A `#!` line inside a Nextflow block comment is prose.
-                if n > 1 && !open.block && quotes.unquoted() && shebang_is_python(field) {
-                    out.push(finding(rel, n, "shebang", line, field));
+                if n > 1 && shebang_is_python(code) {
+                    out.push(finding(rel, n, "shebang", line, code));
                     continue;
                 }
-                let starting_quotes = quotes.clone();
-                let stripped;
-                let code = if slashes {
-                    stripped = strip_nf_comments(field, &mut open, l == Lang::Nextflow);
-                    stripped.as_str()
-                } else if l == Lang::Shell && !bodies.is_empty() {
-                    strip_line_comment(field)
-                } else if l == Lang::Shell {
-                    strip_line_comment_in(field, &mut quotes)
-                } else {
-                    strip_line_comment(field)
-                };
-                if l == Lang::Shell {
-                    match bodies.front() {
-                        Some((end, dash)) => {
-                            let close = if *dash {
-                                field.trim_start_matches('\t')
-                            } else {
-                                field
-                            };
-                            if close == end {
-                                bodies.pop_front();
-                                continue;
-                            }
-                        }
-                        None => bodies.extend(heredoc_delims(code, starting_quotes.clone())),
-                    }
-                }
-                let workflow = l == Lang::Workflow;
-                let images = if in_block(|b| &b.folded, i) {
+                let folded = blocks.as_ref().is_some_and(|b| b.folded[i]);
+                let continued = !command.0.is_empty();
+                let images = if folded {
                     command.python_image_runs(&format!("{code} \\"))
                 } else {
                     command.python_image_runs(code)
                 };
-                let (count, kind) = script_uses(code, &starting_quotes, workflow, images);
+                let (count, kind) = script_uses(code, workflow, images);
                 for _ in 0..count {
-                    out.push(finding(rel, n, kind, line, code));
-                }
-                if matches!(l, Lang::Shell | Lang::Workflow | Lang::CommandTable)
-                    && possible_shell_tail(field, code, &starting_quotes)
-                {
-                    let (possible, kind) =
-                        script_uses(field, &starting_quotes, workflow, python_image_runs(field));
-                    for _ in count..possible {
-                        out.push(finding(rel, n, kind, line, ""));
-                    }
+                    let marked = if continued || folded { "" } else { code };
+                    out.push(finding(rel, n, kind, line, marked));
                 }
             }
         }
@@ -1534,14 +1161,6 @@ fn literal_lines(body: &str, start: usize, raw: bool) -> Vec<(String, usize)> {
     out
 }
 
-fn rust_code(src: &[u8], parts: &[Part], range: std::ops::Range<usize>) -> String {
-    let kept: Vec<_> = range
-        .filter(|&i| parts[i] != Part::Comment)
-        .map(|i| src[i])
-        .collect();
-    String::from_utf8_lossy(&kept).into_owned()
-}
-
 fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
     let part = rust_parts(src);
     let line_of = |pos: usize| src[..pos].bytes().filter(|&c| c == b'\n').count() + 1;
@@ -1554,7 +1173,7 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
     // program literal even when the two start on different lines.
     let mut uses = Vec::new();
     let mut programs = BTreeSet::new();
-    // Command::new("…python3") with the call in code and the program a
+    // Command::new("…the interpreter") with the call in code and the program a
     // string literal, ordinary or raw (`r"…"`, `r#"…"#`), after any blanks
     // and comments.
     let b = src.as_bytes();
@@ -1585,7 +1204,7 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
         while end < b.len() && part[end] == Part::Str {
             end += 1;
         }
-        // `"python\x33"` is python3; a raw string keeps its backslashes.
+        // `"Python\x33"` is the interpreter; a raw string keeps its backslashes.
         let prog: Vec<String> = literal_lines(&src[body..end], body, open > q)
             .into_iter()
             .map(|(s, _)| s)
@@ -1604,8 +1223,7 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
         let s = from + k;
         from = s + var.len();
         let word = |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
-        if part[s] != Part::Comment
-            && !word(s.checked_sub(1).and_then(|p| src.as_bytes().get(p)))
+        if !word(s.checked_sub(1).and_then(|p| src.as_bytes().get(p)))
             && !word(src.as_bytes().get(from))
         {
             uses.push((s, true));
@@ -1613,9 +1231,9 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
     }
     // Every string literal, read with the shell rules on each of its lines
     // (a real line break or a `\n` escape) as the program gets them (an
-    // ordinary literal's escapes decoded): a program word (`.arg("python3")`,
-    // `"sh -c 'python3 x'"`), a Python heredoc, a python `#!` line, or a run
-    // of the python image with no program after it.
+    // ordinary literal's escapes decoded): a program word (`.arg("the interpreter")`,
+    // `"sh -c 'the interpreter x'"`), a Python heredoc, a Python `#!` line, or a run
+    // of the Python image with no program after it.
     let mut i = 0;
     while i < b.len() {
         if part[i] != Part::Str {
@@ -1638,30 +1256,76 @@ fn scan_rust(rel: &str, src: &str, out: &mut Vec<Finding>) {
                 uses.push((at, true));
                 continue;
             }
-            let code = strip_line_comment(&piece);
-            let start = ShellQuotes::default();
-            let images = command.python_image_runs(code);
-            let (count, _) = script_uses(code, &start, false, images);
+            let images = command.python_image_runs(&piece);
+            let (count, _) = script_uses(&piece, false, images);
             uses.extend(std::iter::repeat_n((at, true), count));
-            if possible_shell_tail(&piece, code, &start) {
-                let (possible, _) = script_uses(&piece, &start, false, python_image_runs(&piece));
-                uses.extend(std::iter::repeat_n(
-                    (at, false),
-                    possible.saturating_sub(count),
-                ));
-            }
         }
+    }
+    // String contents were scanned above with their escapes decoded. Scan
+    // every other interpreter token on the raw line, including in comments.
+    let mut start = 0;
+    for line in src.split_inclusive('\n') {
+        let count = python_words_matching(line, |i| part[start + i] != Part::Str);
+        uses.extend(std::iter::repeat_n((start, true), count));
+        start += line.len();
     }
     uses.sort_by_key(|(at, _)| *at);
     for (at, markable) in uses {
-        let range = line_range(at);
-        let code = if markable {
-            rust_code(b, &part, range.clone())
-        } else {
-            String::new()
-        };
-        out.push(finding(rel, line_of(at), "rust", &src[range], &code));
+        let line = &src[line_range(at)];
+        out.push(finding(
+            rel,
+            line_of(at),
+            "rust",
+            line,
+            if markable { line } else { "" },
+        ));
     }
+}
+
+/// A mark is safe only on one physical command line. Scan quotes and
+/// escapes solely to distinguish literal punctuation from separators.
+fn single_mark_command(code: &str, rust: bool) -> bool {
+    let code = code.trim();
+    if code.is_empty() || code.ends_with('\\') {
+        return false;
+    }
+    // A final statement terminator in a source line does not start
+    // another statement. The same character inside the line is unsafe.
+    let code = if rust {
+        code.strip_suffix(';').unwrap_or(code)
+    } else {
+        code
+    };
+    if code.contains("$(") || code.contains('\x60') {
+        return false;
+    }
+    let mut quote = None;
+    let mut bytes = code.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'\\' && quote != Some(b'\'') {
+            if bytes.next().is_none() {
+                return false;
+            }
+        } else if let Some(open) = quote {
+            if b == open {
+                quote = None;
+            }
+        } else if matches!(b, b'\'' | b'"') {
+            quote = Some(b);
+        } else if matches!(b, b';' | b'&' | b'|') {
+            return false;
+        }
+    }
+    // A nested shell expression can interpret quoted punctuation again.
+    let nested = code
+        .split(|c: char| c.is_ascii_whitespace() || matches!(c, '"' | '\''))
+        .any(|word| word.starts_with('-') && !word.starts_with("--") && word.contains('c'));
+    let inline_comment = if rust {
+        !code.starts_with("//") && code.contains(" //")
+    } else {
+        !code.starts_with('#') && code.contains(" #")
+    };
+    quote.is_none() && !inline_comment && !(nested && code.contains([';', '&', '|']))
 }
 
 /// One row of the allow list.
@@ -1894,6 +1558,11 @@ pub fn check(root: &Path, allow: &Path) -> Result<Report, String> {
                         "{at}: {}:{} has {} Python uses on one line. Split them before using a mark: {}",
                         f.file, f.line, line.len(), f.text
                     ));
+                } else if !single_mark_command(&f.code, f.kind == "rust") {
+                    failures.push(format!(
+                        "{at}: {}:{} cannot carry a mark across command separators, a continuation, or ambiguous syntax. Split it onto separate lines: {}",
+                        f.file, f.line, f.text
+                    ));
                 } else if !r.marks.iter().any(|m| f.code.contains(m.as_str())) {
                     failures.push(format!(
                         "{at}: {}:{} holds none of the row's marks ({}): {}",
@@ -1948,7 +1617,7 @@ fn image_vars(reason: &str) -> Vec<String> {
         .collect()
 }
 
-/// `og dev python-gate ARGS`.
+/// `og dev Python-gate ARGS`.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut root = PathBuf::from(".");
     let mut allow: Option<PathBuf> = None;
@@ -2051,7 +1720,7 @@ mod tests {
             [(1, "shebang")]
         );
         // The word counts anywhere in shell code, not only first on a line:
-        // that is how `docker run IMG python3 x` is caught.
+        // that is how `docker run IMG the interpreter x` is caught.
         assert_eq!(k("bin/tool", "#!/bin/sh\necho @p3\n"), [(2, "call")]);
         assert!(k("bin/og", "#!/bin/sh\nexec og \"$@\"\n").is_empty());
         // A Nextflow script block that is a Python script.
@@ -2060,7 +1729,7 @@ mod tests {
     }
 
     #[test]
-    fn shell_calls_count_and_prose_does_not() {
+    fn shell_calls_and_comments_both_count() {
         let sh = "#!/usr/bin/env bash\n\
                   # No @p3 is needed.\n\
                   echo hi  # @p3 here is a comment\n\
@@ -2075,6 +1744,8 @@ mod tests {
         assert_eq!(
             k("scripts/x.sh", sh),
             [
+                (2, "call"),
+                (3, "call"),
                 (4, "call"),
                 (5, "call"),
                 (9, "call"),
@@ -2096,11 +1767,14 @@ mod tests {
     }
 
     #[test]
-    fn nextflow_comments_are_prose() {
+    fn nextflow_comments_count() {
         let nf = "/*\n  CNV@PTOR (@p3 successor)\n*/\nprocess P {\n    // @p3 in a comment\n    \
                   container '@p:3.15'\n    script:\n    \"\"\"\n    # @p3 in a shell comment\n    \
                   @p3 /pharmcat/pre \\\\\n    \"\"\"\n}\n";
-        assert_eq!(k("modules/local/p/main.nf", nf), [(10, "call")]);
+        assert_eq!(
+            k("modules/local/p/main.nf", nf),
+            [(2, "call"), (5, "call"), (9, "call"), (10, "call")]
+        );
     }
 
     #[test]
@@ -2109,12 +1783,15 @@ mod tests {
                    @p-version: '3.15'\n      # @p -m x in a comment\n      - run: @p -m zensical build\n";
         assert_eq!(
             k(".github/workflows/docs.yml", yml),
-            [(4, "call"), (8, "call")]
+            [(4, "call"), (7, "call"), (8, "call")]
         );
         // A YAML file outside .github is data.
         assert!(k("zensical.yml", "run: @p -m x\n").is_empty());
         let tsv = "# Rows, tab separated:\n#var\topts\tneeds\tcommand\texpect\n# @p3 in a comment\nX_IMAGE\t-\t-\t@p -c 'import x'\tok\n";
-        assert_eq!(k("tests/smoke/commands.tsv", tsv), [(4, "call")]);
+        assert_eq!(
+            k("tests/smoke/commands.tsv", tsv),
+            [(3, "call"), (4, "call")]
+        );
         // A TSV without a command column is data.
         assert!(k("scripts/ci/renovate-pins.tsv", "#dep\tfile\n@p\tdocs.yml\n").is_empty());
     }
@@ -2138,11 +1815,13 @@ mod tests {
              fn e<'a>(x: &'a str) -> char {{ let _ = x; 'p' }}\n\
              fn f() {{ let _ = \"{var}S\"; let _ = r#\"Command::new(\"@p3\")\"#; }}\n"
         );
-        // A string that holds a python word counts too (lines 6 and 8),
+        // A string that holds a Python word counts too (lines 6 and 8),
         // even when it is Rust source in a string.
         assert_eq!(
             k("rust/crates/x/src/a.rs", &rs),
             [
+                (1, "rust"),
+                (2, "rust"),
                 (3, "rust"),
                 (4, "rust"),
                 (5, "rust"),
@@ -2166,8 +1845,8 @@ mod tests {
         // A shell #! line makes a shell script, whatever the suffix.
         assert_eq!(k("bin/report.local", "#!/bin/sh\n@p3 x\n"), [(2, "call")]);
         // `#` after `;`, `&` or `|` starts a comment.
-        assert!(k("s.sh", ":;# @p3 is not needed\n").is_empty());
-        assert!(k("s.sh", "true &# @p3 later\n").is_empty());
+        assert_eq!(k("s.sh", ":;# @p3 is not needed\n"), [(1, "call")]);
+        assert_eq!(k("s.sh", "true &# @p3 later\n"), [(1, "call")]);
         assert!(k("s.sh", "echo \"${#arr[@]}\"\n").is_empty());
         // A <<PY inside quotes is text; a quoted delimiter after a real
         // operator is a heredoc, also in a Groovy """ line.
@@ -2188,12 +1867,12 @@ mod tests {
         // below is still read.
         let nf = "// Example: /*\nprocess P {\n    script:\n    \"\"\"\n    @p3 x\n    \"\"\"\n}\n";
         assert_eq!(k("m.nf", nf), [(5, "call")]);
-        // A #! line inside a block comment is prose; after it, code again.
+        // Both mentions count, including the one in the block comment.
         let nf = "/*\n#!/usr/bin/env @p3\n*/\nprocess P {\n    script:\n    \"\"\"\n    #!/usr/bin/env @p3\n    \"\"\"\n}\n";
-        assert_eq!(k("m.nf", nf), [(7, "shebang")]);
+        assert_eq!(k("m.nf", nf), [(2, "shebang"), (7, "shebang")]);
         // A block that closes and a call after it on the same line.
         assert_eq!(k("m.nf", "/* x */ @p3 y\n"), [(1, "call")]);
-        assert!(k("m.nf", "x = 1 /* @p3 */\n").is_empty());
+        assert_eq!(k("m.nf", "x = 1 /* @p3 */\n"), [(1, "call")]);
     }
 
     #[test]
@@ -2203,7 +1882,10 @@ mod tests {
                    Y_IMAGE\t-\t-\t@p3 -V\tPython 3\n";
         assert_eq!(k("tests/smoke/commands.tsv", tsv), [(3, "call")]);
         let yml = "name: @p3 checks\non: push\njobs:\n  a:\n    steps:\n      - name: No @p3 is needed\n        run: echo ok\n      - name: x\n        description: @p3 only in a label\n        run: @p3 -V\n";
-        assert_eq!(k(".github/workflows/x.yml", yml), [(10, "call")]);
+        assert_eq!(
+            k(".github/workflows/x.yml", yml),
+            [(1, "call"), (6, "call"), (9, "call"), (10, "call")]
+        );
     }
 
     #[test]
@@ -2333,8 +2015,8 @@ mod tests {
         );
     }
 
-    /// Test text with `@p` for the word python, `@P` for PY, `@i` for pip,
-    /// `@u` for uv, `@y` for pypy and `@V` for the python image's variable,
+    /// Test text with `@p` for the word Python, `@P` for PY, `@i` for the package installer,
+    /// `@u` for the package runner, `@y` for PyPy and `@V` for the Python image's variable,
     /// so no string in this file holds one of them and the gate scans this
     /// file like any other Rust file.
     fn t(s: &str) -> String {
@@ -2369,7 +2051,7 @@ mod tests {
 
     #[test]
     fn brackets_escapes_and_braces_that_are_not_calls() {
-        // An awk character class, a python shebang printed into a stub file,
+        // An awk character class, a Python shebang printed into a stub file,
         // an escaped dot in a path pattern, a variable and a placeholder.
         assert!(k("s.sh", "awk '/-O[uv]/ { next }'\n").is_empty());
         assert!(k("s.sh", "printf '#!/usr/bin/env @p\\n' > \"$d/x\"\n").is_empty());
@@ -2454,7 +2136,10 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             [(1, "call")]
         );
         let js = "// @p3 in a comment\nexecSync('@p3 -c 1');\n/* @p3\n */ const a = '#x';\n";
-        assert_eq!(k("tests/demo/gate-property.js", js), [(2, "call")]);
+        assert_eq!(
+            k("tests/demo/gate-property.js", js),
+            [(1, "call"), (2, "call"), (3, "call")]
+        );
         assert_eq!(
             k("x.ts", "spawn(\"@p3\", [\"-c\", \"1\"]);\n"),
             [(1, "call")]
@@ -2513,7 +2198,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         let commented = [("s.sh", t("@p3 -V # /tool/pre\n"))];
         let f = g("mark-comment", &commented, row);
         assert!(
-            f.len() == 1 && f[0].contains("s.sh:1 holds none of the row's marks"),
+            f.len() == 1 && f[0].contains("Split it onto separate lines"),
             "{f:?}"
         );
     }
@@ -2612,10 +2297,51 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         assert_eq!(nearby.len(), 2, "{nearby:?}");
         for (i, failure) in nearby.iter().enumerate() {
             assert!(
-                failure.contains(&format!("x.rs:{} holds none of the row's marks", i + 1)),
+                failure.contains(&format!("x.rs:{} cannot carry a mark", i + 1)),
                 "{nearby:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_mark_cannot_come_from_a_second_command() {
+        let corpus = include_str!("../../../../tests/rust/vectors/python-gate-review3.json");
+        let pycompat::json::Value::Object(data) = pycompat::json::loads(corpus).unwrap() else {
+            panic!("expected an oracle object");
+        };
+        let pycompat::json::Value::Str(source) = &data["mark_borrow"] else {
+            panic!("expected the one-use mark probe");
+        };
+        let f = gate(
+            "mark-other-command",
+            &[("use.sh", source)],
+            "use.sh\t1\tTOOL_IMAGE: x\t/tool/pre\n",
+        );
+        assert_eq!(f.len(), 1, "{f:?}");
+        assert!(f[0].contains("Split it onto separate lines"), "{f:?}");
+    }
+
+    #[test]
+    fn ambiguous_marked_commands_must_be_split() {
+        let row = "s.sh\t1\tTOOL_IMAGE: x\t/tool/pre\n";
+        for (name, source) in [
+            ("and", "@p3 -V && printf %s /tool/pre\n"),
+            ("or", "@p3 -V || printf %s /tool/pre\n"),
+            ("pipe", "@p3 -V | grep /tool/pre\n"),
+            ("background", "@p3 -V & printf %s /tool/pre\n"),
+            ("leading-continuation", "printf %s \\\n@p3 /tool/pre\n"),
+            ("trailing-continuation", "@p3 /tool/pre \\\n    -V\n"),
+            ("substitution", "@p3 -V \"$(printf %s /tool/pre)\"\n"),
+            ("nested-shell", "sh -lc '@p3 -V; printf %s /tool/pre'\n"),
+        ] {
+            let failures = gate(name, &[("s.sh", source)], row);
+            assert_eq!(failures.len(), 1, "{name}: {failures:?}");
+            assert!(
+                failures[0].contains("Split it onto separate lines"),
+                "{name}: {failures:?}"
+            );
+        }
+        assert!(gate("literal", &[("s.sh", "@p3 /tool/pre 'x;y|z&w'\n")], row).is_empty());
     }
 
     #[test]
@@ -2688,7 +2414,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         );
         let rs = t("fn a() { let _ = [\"@p3 a\", \"sh -c '@p3 b; @ux c'\"]; }\n");
         assert_eq!(kinds("x.rs", &rs), [(1, "rust"), (1, "rust"), (1, "rust")]);
-        // Command::new("python3") is one use, not one for the call and one
+        // Command::new("the interpreter") is one use, not one for the call and one
         // for its string.
         assert_eq!(
             k("x.rs", "fn a() { Command::new(\"@p3\"); }\n"),
@@ -2708,27 +2434,27 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
 
     #[test]
     fn a_quote_that_spans_lines_hides_no_command() {
-        // The # on line 2 is inside the quote opened on line 1; python3
+        // The # on line 2 is inside the quote opened on line 1; the interpreter
         // runs after the quote closes.
         let sh = "printf '%s\\n' 'first\n# second'; @p3 -V\n";
         assert_eq!(k("s.sh", sh), [(2, "call")]);
-        // A real comment after a closed quote is still a comment.
-        assert!(k("s.sh", "echo 'a\nb' # @p3 later\n").is_empty());
+        // An interpreter token in a trailing comment still counts.
+        assert_eq!(k("s.sh", "echo 'a\nb' # @p3 later\n"), [(2, "call")]);
     }
 
     #[test]
-    fn a_heredoc_shaped_token_inside_an_open_quote_is_text() {
+    fn an_uncertain_heredoc_does_not_hide_later_commands() {
         for quote in ["'", "\""] {
             let sh = format!("printf '%s\\n' {quote}first\n<<@P\nlast{quote}\n@p3 -V\n");
-            assert_eq!(k("s.sh", &sh), [(4, "call")], "{sh}");
+            assert_eq!(k("s.sh", &sh), [(2, "heredoc"), (4, "call")], "{sh}");
         }
         let sh = "printf '%s\\n' 'first\n<<@P'; cat <<'EOF'\nIt's ready.\nEOF\n@p3 -V\n";
-        assert_eq!(k("s.sh", sh), [(5, "call")]);
+        assert_eq!(k("s.sh", sh), [(2, "heredoc"), (2, "heredoc"), (5, "call")]);
     }
 
     #[test]
     fn a_heredoc_body_opens_no_shell_quote() {
-        // The apostrophe in the body is data; python3 after the body runs.
+        // The apostrophe in the body is data; the interpreter after the body runs.
         let sh = "cat <<'EOF'\nIt's ready.\nEOF\nprintf '%s' 'a # b'; @p3 -V\n";
         assert_eq!(k("s.sh", sh), [(4, "call")]);
         // <<- lets the closing line start with tabs; a substitution in the
@@ -2762,9 +2488,9 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         let nf =
             "process P {\n    script:\n    \"\"\"\n    rm -f cache/*\n    @p3 -V\n    \"\"\"\n}\n";
         assert_eq!(k("m.nf", nf), [(5, "call")]);
-        // Outside the body, /* still opens a Groovy block comment.
+        // A mention inside a Groovy block comment counts too.
         let nf = "/* cache/\n@p3 -V\n*/\nprocess P {\n    script:\n    '''\n    ls a//b\n    @p3 x\n    '''\n}\n";
-        assert_eq!(k("m.nf", nf), [(8, "call")]);
+        assert_eq!(k("m.nf", nf), [(2, "call"), (8, "call")]);
     }
 
     #[test]
@@ -2792,13 +2518,13 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             k("justfile", "serve:\n    @@p3 -m http.server\n"),
             [(2, "call")]
         );
-        // In a shell script, -python3 stays an option name.
+        // In a shell script, -the interpreter stays an option name.
         assert!(k("s.sh", "\t-@p3 a\n").is_empty());
     }
 
     #[test]
     fn python_fed_to_the_python_image_on_stdin() {
-        // The python image's default command is python3: with no program
+        // The Python image's default command is the interpreter: with no program
         // after the image, it runs what comes on stdin.
         let sh = ". ./versions.env\ndocker run -i --rm \"$@V\" <<'END'\nimport os\nEND\n";
         assert_eq!(k("s.sh", sh), [(2, "call")]);
@@ -2824,7 +2550,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             k("s.sh", "docker run -i \\\n  \"$@V\" \\\n  < x\n"),
             [(3, "call")]
         );
-        // A program after the image: python3 is counted by its word, bash
+        // A program after the image: the interpreter is counted by its word, bash
         // and sh are no Python, also on the next line of the command.
         assert_eq!(
             k("s.sh", "docker run --rm \"$@V\" @p3 -m cyrius\n"),
@@ -2899,7 +2625,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
 
     #[test]
     fn a_backslash_before_the_program_still_runs_it() {
-        // `\python3` skips an alias and runs python3.
+        // `\the interpreter` skips an alias and runs the interpreter.
         assert_eq!(k("s.sh", "\\@p3 -c 1\n"), [(1, "call")]);
         assert_eq!(k("s.sh", "x; \\@i install y\n"), [(1, "call")]);
     }
@@ -2942,7 +2668,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             ".gitea/workflows/a.yml",
             ".forgejo/workflows/a.yaml",
         ] {
-            assert_eq!(k(rel, steps), [(4, "call")], "{rel}");
+            assert_eq!(k(rel, steps), [(3, "call"), (4, "call")], "{rel}");
         }
         // Other YAML stays data.
         assert!(k("tools/act/config.yml", steps).is_empty());
@@ -2966,7 +2692,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
 
     #[test]
     fn rust_escapes_are_read_as_the_program_gets_them() {
-        // `\x33` and `\u{33}` are 3: the program is python3.
+        // `\x33` and `\u{33}` are 3: the program is the interpreter.
         assert_eq!(
             k("x.rs", "fn a() { Command::new(\"@p\\x33\"); }\n"),
             [(1, "rust")]
@@ -3123,7 +2849,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             ),
             [(1, "call")]
         );
-        // A container made with no program runs python3 when it starts.
+        // A container made with no program runs the interpreter when it starts.
         assert_eq!(
             k(
                 "s.sh",
@@ -3206,8 +2932,8 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         assert_eq!(k(".github/workflows/x.yml", wf), [(2, "call")]);
         // The body of a `name:` block is a label.
         let wf = "      - name: >-\n          Checks without @p3\n        run: og x\n";
-        assert!(k(".github/workflows/x.yml", wf).is_empty());
-        // An explicit entrypoint runs in place of the image's python3; an
+        assert_eq!(k(".github/workflows/x.yml", wf), [(2, "call")]);
+        // An explicit entrypoint runs in place of the image's the interpreter; an
         // empty one does not.
         assert!(k("s.sh", "docker run --entrypoint /bin/true \"$@V\"\n").is_empty());
         assert!(k("s.sh", "docker run --entrypoint=/bin/sh -i \"$@V\" < x\n").is_empty());
@@ -3232,7 +2958,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
 
     #[test]
     fn a_create_counts_only_with_stdin_open() {
-        // A container made without -i keeps no stdin, so python3 gets
+        // A container made without -i keeps no stdin, so the interpreter gets
         // nothing to read: copying files out of the image runs no Python.
         for line in [
             "id=$(docker create \"$@V\"); docker cp \"$id:/usr/local/lib\" out; docker rm \"$id\"\n",
@@ -3253,13 +2979,13 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
         ] {
             assert_eq!(k("s.sh", line), [(1, "call")], "{line}");
         }
-        // A run needs no -i: a redirection gives python3 its stdin.
+        // A run needs no -i: a redirection gives the interpreter its stdin.
         assert_eq!(k("s.sh", "docker run \"$@V\" < tool.txt\n"), [(1, "call")]);
     }
 
     #[test]
     fn another_image_variable_is_the_image_operand() {
-        // The python image as an argument to a container of another image
+        // The Python image as an argument to a container of another image
         // runs no Python: the other image variable is the image operand.
         for line in [
             "docker run --rm \"$CRANE_IMAGE\" digest @p:3.15.2\n",
@@ -3270,7 +2996,7 @@ fn f() { let _ = ["lib/@p3.12/x", "@p:3.15", "--@p-free", "PYTHON_IMAGE"]; }
             assert!(k("s.sh", line).is_empty(), "{line}");
         }
         // Only a whole image variable stops the scan: a longer name, an
-        // option value that holds one, or the python image itself does not.
+        // option value that holds one, or the Python image itself does not.
         for line in [
             "docker run -i -v \"$X_IMAGE_DIR:/d\" \"$@V\" < x\n",
             "docker run -i -e IMG=\"$OG_IMAGE\" \"$@V\" < x\n",

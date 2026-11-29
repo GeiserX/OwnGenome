@@ -727,7 +727,7 @@ mod python_tests {
             r"(?x) a + # comment",
         ] {
             for text in ["", "aa", "a\n", "a\n\n", "\u{301}aİıſK9\u{1c}\u{345}Ιι"] {
-                let python = answer("spans", &format!("{pattern}\u{0}{text}"));
+                let oracle = answer("spans", &format!("{pattern}\u{0}{text}"));
                 let rule = PythonRule::compile(pattern, false).expect("supported span pattern");
                 let actual = rule
                     .find_iter(text)
@@ -741,7 +741,7 @@ mod python_tests {
                     })
                     .collect::<Vec<_>>()
                     .join(",");
-                assert_eq!(actual, python, "{pattern:?} on {text:?}");
+                assert_eq!(actual, oracle, "{pattern:?} on {text:?}");
             }
         }
     }

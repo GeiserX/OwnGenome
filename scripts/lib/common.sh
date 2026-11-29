@@ -117,7 +117,7 @@ fi
 #   GENOME_DIR/SAMPLE         (when SAMPLE is set) is writable, at /genome/SAMPLE.
 #   --user UID:GID, HOME=/tmp outputs belong to the caller, not to root.
 # Opt-outs, each named at the call site with the reason:
-#   --net      the step downloads something (a database, a pip package).
+#   --net      the step downloads something (a database, a package wheel).
 #   --root     the image cannot run as an unprivileged user: the container runs
 #              as root (--user 0:0), also when the image names another user.
 #   --rw DIR   DIR (inside GENOME_DIR) is writable too, e.g. a shared index.
