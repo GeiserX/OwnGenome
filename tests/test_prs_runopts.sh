@@ -122,7 +122,7 @@ expect "Docker's API socket alias keeps its explicit false value" \
 # shellcheck disable=SC2016  # the options expand in the nested Docker wrapper
 users='-u $(id -u):$(id -g) --user "$(id -u):$(id -g)" -u `id -u`:`id -g`'
 expect "user values with substitutions keep their spelling" \
-  "$users --net=host --cpu-shares 256" "" "$FIXED $users --cpu-shares 256"
+  "$users --cpu-shares 256" "" "$FIXED $users --cpu-shares 256"
 # shellcheck disable=SC2016
 expect "the caller placeholder is forwarded for the nested wrapper to expand" \
   '-u ${UID}:${GROUPS} -e HOME=/tmp' "" "$FIXED "'-u ${UID}:${GROUPS} -e HOME=/tmp'
@@ -140,25 +140,23 @@ long_user=$(printf '%04096d' 1)
 expect "a 4096-character user value is forwarded whole" \
   "--user=${long_user} --label a=b" "" "$FIXED --user=${long_user} --label a=b"
 
-# shellcheck disable=SC2016  # Bash expands the options in the Docker wrapper
-process_values='--env-file <(printf %s "$(printf %s --network=host)") --label log=>(cat <(printf %s --net=inside))'
-expect "nested process substitutions stay opaque and adjacent networks are removed" \
-  "$process_values --net host --network=<(printf %s bridge) --cpu-shares 256" "" \
-  "$FIXED $process_values --cpu-shares 256"
-expect "an equals-form value and a quoted literal stay intact" \
-  '--env-file=<(printf %s KEY=VALUE) --label "note=<(literal text)" --network none' "" \
+process_values='--env-file <(printf %s KEY=VALUE) --label log=>(cat <(printf %s log))'
+expect "nested process substitutions without a network flag pass through" \
+  "$process_values --cpu-shares 256" "" "$FIXED $process_values --cpu-shares 256"
+expect "an equals-form substitution and a quoted literal stay intact" \
+  '--env-file=<(printf %s KEY=VALUE) --label "note=<(literal text)"' "" \
   "$FIXED "'--env-file=<(printf %s KEY=VALUE) --label "note=<(literal text)"'
 # shellcheck disable=SC2016  # command substitutions are source, not test code
 dynamic_network='--net$(printf work)=host'
 expect "a flag produced by expansion is outside the literal network filter" \
-  "$dynamic_network --network=none" "" "$FIXED $dynamic_network"
+  "$dynamic_network" "" "$FIXED $dynamic_network"
 
-case_value='--env-file <(case env in env) printf "%s\n" KEY=VALUE --net=inside;; esac)'
-expect "a case statement stays intact and the following network flag is removed" \
-  "$case_value --network=host -it --cpu-shares 256" "" "$FIXED ${case_value//\\/\\\\} -it --cpu-shares 256"
+case_value='--env-file <(case env in env) printf "%s\n" KEY=VALUE;; esac)'
+expect "a case statement stays intact without a network-shaped word" \
+  "$case_value -it --cpu-shares 256" "" "$FIXED ${case_value//\\/\\\\} -it --cpu-shares 256"
 
-# shellcheck disable=SC2016  # the filter must not run this command substitution
-command_value='--label note=$(printf %s --network=inside)'
+# shellcheck disable=SC2016  # quote the value before presenting it to the filter
+command_value='--label "note=$(printf %s --network=inside)"'
 expect "only literal top-level network words are removed" \
   "$command_value --network host --net=host --network=none \"--network=host\" -it --cpu-shares 256" "" \
   "$FIXED $command_value -it --cpu-shares 256"
@@ -167,6 +165,73 @@ if [ "$("${REPO}/bin/docker_run_options" filter $'  -it\t--cpu-shares 256  ')" =
   echo "ok:   unfiltered words and their separators are byte-identical"
 else
   echo "FAIL: the filter changed unfiltered words or their separators"
+  FAILS=$((FAILS + 1))
+fi
+
+expect_filter() {
+  printf '%s' "$3" > "${WORK}/want"
+  if "${REPO}/bin/docker_run_options" filter "$2" > "${WORK}/got" && cmp -s "${WORK}/want" "${WORK}/got"; then
+    echo "ok:   $1"
+  else
+    echo "FAIL: $1"
+    FAILS=$((FAILS + 1))
+  fi
+}
+expect_ambiguous() {
+  local status=0
+  "${REPO}/bin/docker_run_options" filter "$2" > "${WORK}/out" 2> "${WORK}/err" || status=$?
+  if [ "$status" -eq 2 ] && [ ! -s "${WORK}/out" ] &&
+     grep -Fxq "ERROR: Cannot locate $3 alongside an unquoted substitution. Move network settings out of docker.runOptions or quote the substitution." "${WORK}/err" &&
+     [ "$(wc -l < "${WORK}/err")" -eq 1 ]; then
+    echo "ok:   $1"
+  else
+    echo "FAIL: $1"
+    FAILS=$((FAILS + 1))
+  fi
+}
+
+unclosed='--label "--network=host'
+expect_filter "an unfinished quoted label is preserved whole" "$unclosed" "$unclosed"
+unclosed='--network="host -it --cpu-shares 256'
+expect_filter "an unfinished quoted network word is preserved whole" "$unclosed" "$unclosed"
+unclosed='--net=host --env-file <(printf %s x) --label "unfinished'
+expect_filter "unbalanced quotes win over removal and ambiguity" "$unclosed" "$unclosed"
+expect_filter "two-word removal preserves the preceding tab run" \
+  $'-it\t \t--network \t host  \t --cpu-shares 256  ' $'-it\t \t--cpu-shares 256  '
+expect_filter "removal at EOF takes the preceding separator" \
+  $'-it\t \t--net=host' '-it'
+expect_filter "an all-flag input retains its leading separator" \
+  $' \t--net=host\t  ' $' \t'
+expect_filter "adjacent removals preserve only the surviving separator runs" \
+  $' \t-it\t --net=host  \t--network none\t\t--cpu-shares 256 \t' $' \t-it\t --cpu-shares 256 \t'
+expect_filter "an escaped newline outside the removed span survives" \
+  $'-it  \\\n \t--net=host' $'-it  \\\n'
+expect_filter "a network-like prefix that does not match stays in place" \
+  '--network-alias host --netstat yes --net=host' '--network-alias host --netstat yes'
+expect_filter "an escaped substitution marker is ordinary word text" \
+  '--label literal=\` --network=host -it' '--label literal=\` -it'
+expect_ambiguous "a case process substitution and separate network flag are ambiguous" \
+  "$case_value --net=host -it" --net
+expect_ambiguous "the network-shaped word inside a process substitution is ambiguous" \
+  '--env-file <(printf %s --network=inside)' --network
+expect_ambiguous "a flag next to the command-substitution closing delimiter is ambiguous" \
+  '--label note=$(printf %s --network)' --network
+expect_ambiguous "output substitution with a quoted network word is ambiguous" \
+  '--label log=>(cat) "--network=host"' --network
+expect_ambiguous "backtick substitution with a two-word network flag is ambiguous" \
+  '--label note=`printf a` --net host' --net
+expect_ambiguous "runtime-generated flag beside a literal network word is ambiguous" \
+  "$dynamic_network --network=none" --network
+
+status=0
+# shellcheck disable=SC2016  # caller placeholders are literal in the wrapper
+"${REPO}/bin/docker_run_options" user 'docker run --user ${UID}:${GROUPS} alpine\' \
+  > "${WORK}/guard.out" 2> "${WORK}/guard.err" || status=$?
+if [ "$status" -eq 2 ] && [ ! -s "${WORK}/guard.out" ] &&
+   grep -Fxq 'ERROR: trailing escape in Docker options' "${WORK}/guard.err"; then
+  echo "ok:   the user guard rejects a trailing backslash"
+else
+  echo "FAIL: the user guard accepts a trailing backslash"
   FAILS=$((FAILS + 1))
 fi
 

@@ -8,25 +8,48 @@ case "$mode" in filter|user) ;; *) exit 2 ;; esac
 # shellcheck disable=SC2016  # awk source, not shell expansions
 DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
   function fail(message) {
-    print "ERROR: " message " in Docker options" > "/dev/stderr"
+    print "ERROR: " message > "/dev/stderr"
     exit 2
   }
-  function emit(word, dynamic, first, last,    raw, name, equal, offset, letter) {
-    raw = substr(text, first, last - first + 1)
-    if (mode == "filter") {
-      if (!previous) leading = substr(text, 1, first - 1)
-      if (skip) skip = 0
-      else if (word == "--network" || word == "--net") skip = 1
-      else if (word !~ /^--(network|net)=/) {
-        printf "%s%s", kept ? substr(text, previous + 1, first - previous - 1) : leading, raw
-        kept = 1
-      }
-      previous = last
+  function filter(    i, first, last, left, cursor) {
+    if (quote || substitution) {
+      if (!quote && network)
+        fail("Cannot locate " network " alongside an unquoted substitution. Move network settings out of docker.runOptions or quote the substitution.")
+      printf "%s", text
       return
     }
+    cursor = 1
+    for (i = 1; i <= words; i++) {
+      if (!drop[i]) continue
+      first = starts[i]
+      left = ends[i - 1] + 1
+      # Consecutive removals share the runs between them.
+      while (drop[i + 1] && (drop[i + 1] == 2 || substr(text, ends[i] + 1, starts[i + 1] - ends[i] - 1) ~ /^[ \t\n]+$/)) i++
+      last = ends[i] + 1
+      if (match(substr(text, last), /^[ \t\n]+/)) last += RLENGTH
+      else if (match(substr(text, left, first - left), /[ \t\n]+$/)) {
+        first = left + RSTART - 1
+        if (first > left && substr(text, first - 1, 2) == "\\\n") first++
+      }
+      printf "%s", substr(text, cursor, first - cursor)
+      cursor = last
+    }
+    printf "%s", substr(text, cursor)
+  }
+  function emit(word, dynamic, first, last,    raw, name, equal, offset, letter, operand) {
+    if (mode == "filter") {
+      if (!network && word ~ /^--(network|net)([=);|&`]|$)/)
+        network = word ~ /^--network/ ? "--network" : "--net"
+      starts[++words] = first
+      ends[words] = last
+      drop[words] = skip ? 2 : word ~ /^--(network|net)(=|$)/
+      skip = !skip && (word == "--network" || word == "--net")
+      return
+    }
+    raw = substr(text, first, last - first + 1)
     if (prefix < 2) {
       if (dynamic || word != (prefix == 0 ? "docker" : "run") &&
-          !(prefix == 1 && word == "create")) fail("expected docker run or docker create")
+          !(prefix == 1 && word == "create")) fail("expected docker run or docker create in Docker options")
       prefix++
       return
     }
@@ -36,7 +59,7 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
       return
     }
     if (word == "--" || substr(word, 1, 1) != "-" || word == "-") {
-      if (dynamic) fail("expected a Docker option, got " raw)
+      if (dynamic) fail("expected a Docker option, got " raw " in Docker options")
       done = 1
       return
     }
@@ -44,41 +67,23 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
       equal = index(word, "=")
       name = equal ? substr(word, 3, equal - 3) : substr(word, 3)
       if ((dynamic && (!equal || dynamic <= equal)) || !(name in arity))
-        fail("unknown Docker option " raw)
-      if (arity[name]) {
-        if (!equal) pending = name
-        else if (name == "user") user = substr(word, equal + 1)
+        fail("unknown Docker option " raw " in Docker options")
+      operand = equal ? equal + 1 : 0
+    } else {
+      # The first short flag with a value takes the rest of the group or
+      # the next word. A boolean can end a group with "=true/false".
+      for (offset = 2; offset <= length(word); offset++) {
+        letter = substr(word, offset, 1)
+        if ((dynamic && dynamic <= offset) || !(letter in short_name))
+          fail("unknown Docker option -" letter " in " raw " in Docker options")
+        name = short_name[letter]
+        equal = substr(word, offset + 1, 1) == "="
+        if (arity[name] || equal) break
       }
-      return
+      operand = offset < length(word) ? offset + 1 + equal : 0
     }
-    # Each short flag before the first flag with a value stands on its own.
-    # A value takes the rest of the group (with an optional leading "=")
-    # or the next word. A boolean can also end the group with "=true/false".
-    for (offset = 2; offset <= length(word); offset++) {
-      letter = substr(word, offset, 1)
-      if ((dynamic && dynamic <= offset) || !(letter in short_name))
-        fail("unknown Docker option -" letter " in " raw)
-      name = short_name[letter]
-      equal = substr(word, offset + 1, 1) == "="
-      if (arity[name]) {
-        if (offset == length(word)) pending = name
-        else if (name == "user") user = substr(word, offset + 1 + equal)
-        break
-      }
-      if (equal) break
-    }
-  }
-  # Let Bash find the end of an opaque expansion. The probe only checks
-  # syntax. Single-quote the entire source for the shell launching Bash.
-  function opaque_end(first, closer, quote,    end, source) {
-    for (end = first + (closer == bt ? 1 : 2); end <= n; end++) {
-      if (substr(text, end, 1) != closer) continue
-      source = ": " quote substr(text, first, end - first + 1) quote
-      gsub(sq, sq dq sq dq sq, source)
-      if (system("BASH_ENV=/dev/null bash --noprofile --norc -n -c " sq source sq " 2>/dev/null") == 0)
-        return end
-    }
-    return 0
+    if (arity[name] && !operand) pending = name
+    if (name == "user" && operand) user = substr(word, operand)
   }
   function literal(c) {
     # The guard distinguishes an escaped dollar from a variable reference.
@@ -116,42 +121,27 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
       }
       if (!start && c == "\\" && following == "\n") { i++; continue }
       if (!start) start = i
-      if (mode == "user" && c == "\\\\" && !following && quote != sq)
-        fail("trailing escape")
-      if (c == quote) quote = ""
+      if (mode == "user" && c == "\\" && !following && quote != sq)
+        fail("trailing escape in Docker options")
+      if (c == quote || (!quote && (c == sq || c == dq))) quote = quote ? "" : c
       else if (quote == sq) word = word literal(c)
       else if (c == "\\" && following != "" &&
                (!quote || following == dq || following ~ /[\\$\n]/ || following == bt)) {
         if (following != "\n") word = word literal(following)
         i++
       } else {
-        closer = ""
-        if (c == bt) closer = bt
-        else if (c == "$" && following == "{") closer = "}"
-        else if ((c == "$" || (!quote && (c == "<" || c == ">"))) && following == "(") closer = ")"
-        else if (!quote && c == "$" && (following == sq || following == dq)) closer = following
-        if (closer) {
-          end = opaque_end(i, closer, quote)
-          if (!end) {
-            if (mode == "user") fail("unclosed substitution")
-            end = n
-          }
-          if (!dynamic) dynamic = length(word) + 1
-          word = word substr(text, i, end - i + 1)
-          i = end
-        } else if (!quote && (c == sq || c == dq)) quote = c
-        else {
-          if (c == "$" && !dynamic && following ~ /[[:alnum:]_@*#?$!-]/) dynamic = length(word) + 1
-          word = word c
-        }
+        opener = c == bt || following == "(" && (c == "$" || !quote && (c == "<" || c == ">"))
+        if (opener && !quote) substitution = 1
+        if (opener && mode == "user") fail("unsupported substitution in Docker command in Docker options")
+        if (c == "$" && !dynamic && following ~ /[[:alnum:]_@*#?$!{-]/) dynamic = length(word) + 1
+        word = word c
       }
     }
-    if (mode == "user" && !done && quote) fail("unclosed quote")
+    if (mode == "user" && !done && quote) fail("unclosed quote in Docker options")
     if (!done && start) emit(word, dynamic, start, n)
-    if (mode == "filter") {
-      if (kept || !previous) printf "%s", substr(text, previous + 1)
-    } else {
-      if (pending) fail("missing value for " pending)
+    if (mode == "filter") filter()
+    else {
+      if (pending) fail("missing value for " pending " in Docker options")
       print user
     }
   }
