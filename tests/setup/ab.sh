@@ -156,11 +156,13 @@ seed_links() {
   local root link to bad=0
   root=$(cd "$1" && pwd -P)
   while IFS= read -r -d '' link; do
-    to=$(readlink -f "$link" 2>/dev/null) || to=
+    # Keep trailing newlines in the name. -n omits the output delimiter.
+    to=$(readlink -fn -- "$link" 2>/dev/null && printf x) || to=
+    to=${to%x}
     case "$to" in
       "$root" | "$root"/*) ;;
       *)
-        echo "ERROR: seed link ${link#"$1"/} -> $(readlink "$link") does not resolve inside this side's copy of the seed${to:+ (it resolves to ${to})}; a write through it would change the seed. Make it a relative link inside AB_SEED." >&2
+        echo "ERROR: seed link ${link#"$1"/} -> $(readlink -- "$link") does not resolve inside this side's copy of the seed${to:+ (it resolves to ${to})}; a write through it would change the seed. Make it a relative link inside AB_SEED." >&2
         bad=1
         ;;
     esac

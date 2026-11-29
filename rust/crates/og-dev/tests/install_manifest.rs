@@ -830,7 +830,7 @@ fn csi_meta(end: u64, mapped: u64, no_coor: Option<u64>) -> Vec<u8> {
     bgzf(&v)
 }
 
-/// The index EXT beside a BGZF file of DATA, GOOD in tree A and OTHER in
+/// The index EXT beside the BGZF file DATA, GOOD in tree A and OTHER in
 /// tree B, compared under an index row: EXPECTED is the exit code.
 fn index_lookup_case(ext: &str, data: &[u8], good: Vec<u8>, other: Vec<u8>, expected: u8) {
     if let Some(e) = index_lookup_miss(ext, data, good, other, expected) {
@@ -847,10 +847,9 @@ fn index_lookup_miss(
     expected: u8,
 ) -> Option<String> {
     let (t, a, b) = pair("index-lookup");
-    let data = bgzf(data);
     let name = format!("x/data.bgz.{ext}");
     for (dir, raw) in [(&a, good), (&b, other)] {
-        write(&dir.join("x/data.bgz"), &data, 0o644);
+        write(&dir.join("x/data.bgz"), data, 0o644);
         write(&dir.join(&name), &bgzf(&raw), 0o644);
     }
     let allow = allow_file(
@@ -863,7 +862,9 @@ fn index_lookup_miss(
             "{ext}: exit {code}, expected {expected}:\n{out}{err}"
         ));
     }
-    if expected == 1 && !out.contains(&format!("DIFF\tcontent\t{name}\tindex ")) {
+    let prefix = format!("DIFF\tcontent\t{name}\tindex");
+    if expected == 1 && !out.contains(&format!("{prefix} ")) && !out.contains(&format!("{prefix}:"))
+    {
         return Some(format!("{ext}: no index difference for {name}:\n{out}"));
     }
     None
@@ -900,7 +901,7 @@ fn tbi_with_linear(end: u64, linear: u64) -> Vec<u8> {
 
 #[test]
 fn csi_lower_offsets_must_fit_the_data() {
-    let data = [7u8; 300];
+    let data = bgzf(&[7u8; 300]);
     for offset in [1 << 40, 301] {
         let (good, bad) = (csi_with_lower(300, 1), csi_with_lower(300, offset));
         index_lookup_case("csi", &data, good, bad, 1);
@@ -916,7 +917,7 @@ fn csi_lower_offsets_must_fit_the_data() {
 
 #[test]
 fn tbi_linear_offsets_must_fit_the_data() {
-    let data = [7u8; 300];
+    let data = bgzf(&[7u8; 300]);
     for offset in [1 << 40, 301] {
         let (good, bad) = (tbi_with_linear(300, 1), tbi_with_linear(300, offset));
         index_lookup_case("tbi", &data, good, bad, 1);
@@ -939,7 +940,8 @@ fn lookup_offsets_must_point_at_a_record() {
     let vcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tC\t.\t.\t.\n";
     let end = vcf.len() as u64;
     let record = vcf.windows(5).position(|w| w == b"chr1\t").unwrap() as u64;
-    let size = bgzf(vcf).len() as u64;
+    let data = bgzf(vcf);
+    let size = data.len() as u64;
     let eof_block = size - 28;
     let mut misses = Vec::new();
     for (what, lookup, expected) in [
@@ -952,13 +954,118 @@ fn lookup_offsets_must_point_at_a_record() {
         let csi = |v| csi_with_lower(end, v);
         let tbi = |v| tbi_with_linear(end, v);
         for miss in [
-            index_lookup_miss("csi", vcf, csi(record), csi(lookup), expected),
-            index_lookup_miss("tbi", vcf, tbi(record), tbi(lookup), expected),
+            index_lookup_miss("csi", &data, csi(record), csi(lookup), expected),
+            index_lookup_miss("tbi", &data, tbi(record), tbi(lookup), expected),
         ]
         .into_iter()
         .flatten()
         {
             misses.push(format!("lookup offset at {what}: {miss}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// bgzip members joined with cat, one of them empty: the header's member,
+/// an empty one, then the record's. That leaves two empty blocks between
+/// the header and the record, and htslib points the record's lookup and
+/// chunk start at the first of them. A reader walks over empty blocks, so
+/// a lookup there, or anywhere before the record, finds it. A lookup with
+/// only empty blocks after it finds nothing.
+#[test]
+fn lookup_offsets_may_point_at_empty_blocks_before_a_record() {
+    let header = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let record = b"chr1\t1\t.\tA\tC\t.\t.\t.\n";
+    let member = |body: &[u8]| {
+        let z = bgzf(body);
+        z[..z.len() - 28].to_vec()
+    };
+    let empty = bgzf(b"");
+    assert_eq!(empty.len(), 28, "an empty member is the EOF block alone");
+    let h = member(header);
+    let r = member(record);
+    let (e1, e2) = (h.len() as u64, (h.len() + 28) as u64);
+    let r_at = (h.len() + 56) as u64;
+    let data = [h.as_slice(), &empty, &empty, &r, &empty, &empty].concat();
+    let size = data.len() as u64;
+    let record_end = (r_at << 16) | record.len() as u64;
+    // A chunk can end at physical EOF even when the last blocks are empty.
+    let end = size << 16;
+    let csi = |v| {
+        let mut raw = csi_with_lower(end, v);
+        // The chunk starts where htslib puts the record: the first empty block.
+        raw[40..48].copy_from_slice(&(e1 << 16).to_le_bytes());
+        raw
+    };
+    let tbi = |v| tbi_with_linear(end, v);
+    let mut misses = Vec::new();
+    for (what, lookup, expected) in [
+        ("the first empty block", e1 << 16, 0),
+        ("the second empty block", e2 << 16, 0),
+        ("the end of the header block", header.len() as u64, 0),
+        ("the record", r_at << 16, 0),
+        ("the end of the record's block", record_end, 1),
+        ("the first trailing empty block", (size - 56) << 16, 1),
+        ("the second trailing empty block", (size - 28) << 16, 1),
+        ("the end of the file", size << 16, 1),
+    ] {
+        for miss in [
+            index_lookup_miss("csi", &data, csi(e1 << 16), csi(lookup), expected),
+            index_lookup_miss("tbi", &data, tbi(e1 << 16), tbi(lookup), expected),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            misses.push(format!("lookup offset at {what}: {miss}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// `bcftools index -c -m 3` on a 2^31-base sequence writes a CSI of depth
+/// 10 with htslib 1.16 and 1.19, and its pseudo-bin is bin 1: htslib
+/// computes the bin count in a 32-bit int, and the shift for depth 10
+/// passes 31. tabix reads it and returns the records. Depth 9 keeps the
+/// usual pseudo-bin. A depth whose positions pass 2^62 is not an index.
+#[test]
+fn csi_depth_10_has_htslib_s_pseudo_bin() {
+    let data = bgzf(&[7u8; 300]);
+    let csi_of = |shift: i32, depth: i32, meta: u32, leaf: u32| {
+        let mut v = b"CSI\x01".to_vec();
+        for f in [shift, depth, 0, 1, 2] {
+            v.extend(f.to_le_bytes()); // shift, depth, l_aux, n_ref, n_bin
+        }
+        // A leaf bin with one chunk, then the pseudo-bin with its offsets
+        // and its mapped and unmapped counts.
+        v.extend(leaf.to_le_bytes());
+        v.extend(0u64.to_le_bytes());
+        v.extend(1i32.to_le_bytes());
+        v.extend(0u64.to_le_bytes());
+        v.extend(300u64.to_le_bytes());
+        v.extend(meta.to_le_bytes());
+        v.extend(0u64.to_le_bytes());
+        v.extend(2i32.to_le_bytes());
+        for x in [0u64, 300, 2, 0] {
+            v.extend(x.to_le_bytes());
+        }
+        v
+    };
+    let mut misses = Vec::new();
+    for (what, csi, expected) in [
+        ("depth 10, -m 3", csi_of(3, 10, 1, 153391713), 0),
+        ("depth 10, -m 1", csi_of(1, 10, 1, 153391788), 0),
+        ("depth 9", csi_of(4, 9, 153391690, 19173973), 0),
+        (
+            "depth 10 with a 64-bit pseudo-bin",
+            csi_of(3, 10, 1227133514, 153391713),
+            1,
+        ),
+        ("depth 21", csi_of(0, 21, 153391690, 0), 1),
+        ("a negative shift", csi_of(-1, 5, 37450, 4681), 1),
+    ] {
+        // Same bytes on both sides: equal unless the index is invalid.
+        if let Some(m) = index_lookup_miss("csi", &data, csi.clone(), csi, expected) {
+            misses.push(format!("{what}: {m}"));
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
@@ -1874,6 +1981,19 @@ fn ab_sh_refuses_a_seed_link_that_leaves_the_copy() {
     symlink("ref.fa", t.0.join("ref.link")).unwrap();
     let (code, out) = ab("ab-link-in", "ok", &[("AB_SEED", &s(&t.0))]);
     assert_eq!(code, 0, "a relative link inside the seed is red:\n{out}");
+}
+
+/// The link check keeps a trailing newline of the resolved target: a link
+/// to `../install<NL>` names a folder beside the copy, not the copy.
+#[test]
+fn ab_sh_refuses_a_seed_link_to_a_name_ending_in_a_newline() {
+    let (code, out) = ab_with("ab-link-nl", "ok", &[], &|t| {
+        fs::create_dir_all(t.join("work/install\n")).unwrap();
+        symlink("../install\n", t.join("seed/out")).unwrap();
+    });
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("seed link out"), "{out}");
+    assert!(!out.contains("== side a"), "side A ran:\n{out}");
 }
 
 #[test]

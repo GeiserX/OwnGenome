@@ -51,13 +51,15 @@
 //!   holding a record); then the count of records with no position, when the
 //!   index has it. `invalid` when it does not fit the data file, when bytes
 //!   other than that count follow the last sequence, or when the index is
-//!   over 64 MiB. Each chunk start, chunk end, CSI lower offset, and TBI
-//!   linear offset must point into a BGZF block that decodes whole, to at
-//!   most 64 KiB, with matching CRC and length. An offset can point to the
-//!   end of a decoded block or to byte 0 at the end of the file. The digest
-//!   leaves out offsets and bin numbers because they can move when the data
-//!   file changes. htslib merges bins whose chunks span less than 64 KiB of
-//!   the compressed file into their parents.
+//!   over 64 MiB. Chunk offsets can point anywhere in a BGZF block up to
+//!   its decoded end, or to byte 0 at the end of the file. A lookup offset
+//!   (a CSI lower offset or a TBI linear offset) can be 0, htslib's sentinel.
+//!   Any other lookup offset must point into a block and have data at or
+//!   after it, possibly after a run of empty blocks. Each block checked
+//!   must decode whole to at most 64 KiB, with matching CRC and length.
+//!   The digest leaves out offsets and bin numbers because they can move
+//!   when the data file changes. htslib merges bins whose chunks span
+//!   less than 64 KiB of the compressed file into their parents.
 //! - `jellyfish`: a jellyfish file (9 digits, then its JSON header of at
 //!   most 16 MiB): the header with the values of `hostname`, `pwd` and
 //!   `time` masked (the host, the folder and the time of the count), then
@@ -119,7 +121,7 @@ use flate2::bufread::GzDecoder;
 use flate2::read::MultiGzDecoder;
 use regex::Regex;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
@@ -878,8 +880,20 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
         };
         h.update(shift);
         h.update(depth);
-        let depth = u32::from_le_bytes(depth.try_into().unwrap_or_default());
-        meta_bin = (((1u64 << (3 * depth.min(9) + 3)) - 1) / 7 + 1) as u32;
+        let shift = i64::from(i32::from_le_bytes(shift.try_into().unwrap_or_default()));
+        let depth = i64::from(i32::from_le_bytes(depth.try_into().unwrap_or_default()));
+        // hts_bin_maxpos shifts a signed 64-bit 1. Keep the result positive.
+        // https://github.com/samtools/htslib/blob/1.22/htslib/hts.h#L1547-L1551
+        let max_shift = i64::from(i64::BITS - 2);
+        if shift < 0 || depth < 0 || shift + 3 * depth > max_shift {
+            return Ok(None);
+        }
+        // hts_idx_init computes n_bins with a signed 32-bit shift.
+        // https://github.com/samtools/htslib/blob/1.19/hts.c#L2298-L2306
+        // The x86-64 htslib 1.16 and 1.19 builds mask the shift count to
+        // five bits, so a depth-10 CSI stores its metadata in bin 1.
+        let shift_by = (3 * depth + 3) as u32;
+        meta_bin = (1u32.wrapping_shl(shift_by) - 1) / 7 + 1;
         let Some(aux) = c.take(l_aux) else {
             return Ok(None);
         };
@@ -979,8 +993,7 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
     // compares a link's text, never its target's bytes, and a FIFO would
     // block the read). Every chunk offset points into a BGZF block or to
     // byte 0 at the end of the file. Every lookup offset but htslib's 0
-    // has a record byte after it: inside its block, or at the end of its
-    // block when the next block holds data.
+    // has data at or after it, including across empty blocks.
     if !fs::symlink_metadata(data).is_ok_and(|m| m.is_file()) {
         return Ok(None);
     }
@@ -1009,14 +1022,26 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
         let w = starts.entry(v >> 16).or_default();
         *w = (*w).max(v & 0xffff);
     }
+    let mut checked = HashSet::new();
     for (&at, &within) in &starts {
-        let Some((len, next)) = bgzf_block(&d, size, at)? else {
+        let Some((len, mut next)) = bgzf_block(&d, size, at)? else {
             return Ok(None);
         };
-        let has_data = within < len
-            || (within == len && bgzf_block(&d, size, next)?.is_some_and(|(n, _)| n > 0));
-        if !has_data {
+        if within > len {
             return Ok(None);
+        }
+        if within == len {
+            // Joined bgzip members can put several empty blocks here.
+            // Reuse the walk when other lookups start in the same run.
+            while checked.insert(next) {
+                let Some((len, after)) = bgzf_block(&d, size, next)? else {
+                    return Ok(None);
+                };
+                if len > 0 {
+                    break;
+                }
+                next = after;
+            }
         }
     }
     drop_cache(&d);
