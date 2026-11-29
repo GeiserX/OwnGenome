@@ -169,7 +169,7 @@ pub const SWITCHES: &[&str] = &[
     "NXF_WORK",
     "NXF_HOME",
     "NXF_OFFLINE",
-    "OWNGENOME_STALL_SECONDS",
+    "OWNGENOME_STALL_GRACE_SECONDS",
 ];
 
 /// The names of `meta switches` that are also in [`SWITCHES`].

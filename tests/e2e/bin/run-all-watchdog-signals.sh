@@ -78,6 +78,7 @@ case "$mode" in *watchdog|resistant|late-worker) limit=1 ;; esac
 run_nextflow "$CASE_DIR" "$limit" "$CASE_DIR" controls 2 "$mode"
 LAUNCHER
 chmod +x "$work/nextflow" "$work/launcher" "$work/docker"
+mkdir -p "$work/controls"
 
 alive() {
   local state
@@ -89,7 +90,7 @@ failed=0
 sleep 90 &
 sibling=$!
 for mode in before-term after-term before-watchdog after-watchdog resistant late-worker; do
-  rm -f "$work/before-wait" "$work/worker" "$work/.owngenome-incomplete"
+  rm -f "$work/before-wait" "$work/worker" "$work/controls/.owngenome-incomplete"
   started=$SECONDS
   "$work/launcher" "$REPO" "$mode" > "$work/$mode.log" 2>&1 &
   launcher=$!
@@ -117,7 +118,7 @@ for mode in before-term after-term before-watchdog after-watchdog resistant late
     printf '%s: exit %s, expected %s before natural exit (%ss)\n' "$mode" "$status" "$want" "$((SECONDS - started))" >&2
     cat "$work/$mode.log" >&2
     failed=1
-  elif [ ! -s "$work/.owngenome-incomplete" ]; then
+  elif [ ! -s "$work/controls/.owngenome-incomplete" ]; then
     echo "$mode: the driver stop left no incomplete-output sentinel" >&2
     cat "$work/$mode.log" >&2
     failed=1

@@ -5,6 +5,14 @@
 # work directory. Keep the hash as the identity even when task names coincide.
 nextflow_progress() {
   awk '
+    BEGIN {
+      # Some Linux installations use mawk without interval expressions.
+      hex = "[a-f0-9]"
+      short_hash = hex hex "/" hex hex hex hex hex hex
+      work_hash = short_hash
+      for (i=6; i<30; i++) work_hash = work_hash hex
+      submitted = " - \\[" short_hash "\\] (Submitted|Re-submitted) process > "
+    }
     function name_pending(name) {
       if (name in named) return
       names = names (names == "" ? "" : ", ") name
@@ -28,11 +36,9 @@ nextflow_progress() {
       next
     }
     { executor = "" }
-    / - \[[a-f0-9]{2}\/[a-f0-9]{6}\] (Submitted|Re-submitted) process > / {
-      entry = $0
-      match(entry, / - \[[a-f0-9]{2}\/[a-f0-9]{6}\] (Submitted|Re-submitted) process > /)
-      hash = substr(entry, RSTART + 4, 9)
-      name = substr(entry, RSTART + RLENGTH)
+    match($0, submitted) {
+      hash = substr($0, RSTART + 4, 9)
+      name = substr($0, RSTART + RLENGTH)
       active[hash] = name
       for (key in queued) {
         split(key, task, SUBSEP)
@@ -42,13 +48,16 @@ nextflow_progress() {
     }
     / - \[[^]]+\] Cached process > / { progress++ }
     / - Task (completed|timed-out) > TaskHandler\[/ {
-      if (match($0, /\/[a-f0-9]{2}\/[a-f0-9]{30}\]/)) {
+      if (match($0, "/" work_hash)) {
         delete active[substr($0, RSTART+1, 9)]
       }
       progress++
     }
-    / - Waiting for file transfers to complete/ { publishing = 1 }
-    / - Thread pool .PublishDir. shutdown completed/ { publishing = 0; progress++ }
+    / - OwnGenome max_time milliseconds: [0-9]+$/ { task_time_ms = $NF; progress++ }
+    / - Waiting for file transfers to complete/ {
+      if (!publishing++) progress++
+    }
+    / - Thread pool .PublishDir. shutdown completed/ { progress++ }
     END {
       for (hash in active) name_pending(active[hash])
       for (key in queued) if (queued[key] > 0) {
@@ -56,20 +65,18 @@ nextflow_progress() {
         name_pending(task[2])
       }
       print progress + 0
-      print publishing + 0
       print names == "" ? "none recorded" : names
+      print task_time_ms == "" ? "0" : task_time_ms
       for (hash in active) print hash
     }' "$1"
 }
 
-# For task cancellation require one exact id across all engine selectors. A
-# context alias can show the same id twice. Different ids are ambiguous.
-# With no task hash this is only an idle check, and a failed query is unsafe.
+# Require one exact id across all engine selectors. A context alias can show
+# the same id twice. Different ids are ambiguous.
 nextflow_task_container() (
-  local run_id=$1 runtime=$2 hash=${3:-} receipt key ids id target="" attempt
-  local -a options filters=(--filter "label=org.owngenome.run=$run_id") route=()
+  local run_id=$1 runtime=$2 hash=$3 receipt key ids id target="" attempt
+  local -a options route=() filters=(--filter "label=org.owngenome.run=$run_id" --filter "label=org.owngenome.task=$hash")
   local -A seen=()
-  if [ -n "$hash" ]; then filters+=(--filter "label=org.owngenome.task=$hash"); fi
   shopt -s nullglob
   for receipt in "$runtime"/daemon.*; do
     mapfile -d '' -t options < "$receipt"
@@ -77,10 +84,6 @@ nextflow_task_container() (
     [ -z "${seen[$key]:-}" ] || continue
     seen[$key]=1
     ids=$(docker "${options[@]}" ps --quiet --no-trunc "${filters[@]}") || return 1
-    if [ -z "$hash" ]; then
-      [ -z "$ids" ] || return 1
-      continue
-    fi
     while IFS= read -r id; do
       [ -n "$id" ] || continue
       [[ "$id" =~ ^[0-9a-f]{64}$ && ( -z "$target" || "$target" == "$id" ) ]] || return 1
@@ -88,26 +91,28 @@ nextflow_task_container() (
       route=("${options[@]}")
     done <<< "$ids"
   done
-  [ -n "$hash" ] || return 0
   [ -n "$target" ] || return 1
-  attempt=$(docker "${route[@]}" inspect --format '{{index .Config.Labels "org.owngenome.task-attempt"}}' "$target") || return 1
-  [[ "$attempt" =~ ^nxf-[[:alnum:]]+$ ]] || return 1
-  : > "$runtime/stopped.$attempt" || return 1
-  : > "$runtime/stalled"
-  printf 'Stopping Nextflow task [%s] in container %s.\n' "$hash" "$target" >&2
-  if ! docker "${route[@]}" kill "$target" </dev/null >/dev/null; then
-    rm -f "$runtime/stopped.$attempt"
+  attempt=$(docker "${route[@]}" inspect --format '{{.State.Running}} {{index .Config.Labels "org.owngenome.task-attempt"}}' "$target") || return 1
+  [[ "$attempt" =~ ^true\ nxf-[[:alnum:]]+$ ]] || return 1
+  [ "${4:-kill}" != check ] || return 0
+  attempt=${attempt#true }
+  local pending="$runtime/stopping.$attempt"
+  (set -o noclobber; : > "$pending") || return 1
+  if ! docker "${route[@]}" kill "$target" </dev/null >/dev/null 2>&1; then
+    rm -f "$pending"
     return 1
   fi
+  : > "$runtime/stalled" || return 1
+  mv -f "$pending" "$runtime/stopped.$attempt" || return 1
+  printf 'Stopped Nextflow task [%s] in container %s.\n' "$hash" "$target" >&2
 )
 
 watch_nextflow() {
-  local pid=$1 owner=$2 log=$3 started=$4 limit=$5 grace=$6
-  local runtime=$7 run_id=$8
-  local poll=$(( (limit + 3) / 4 )) last_progress=$SECONDS seen_progress=0 sleep_pid=""
-  local snapshot=$'0\n0\nnone recorded' current hash killed warned=0 elapsed driver_cpu="" cpu
+  local pid=$1 owner=$2 log=$3 started=$4 limit=$5 margin=$6 runtime=$7 run_id=$8
+  local last_progress=$SECONDS seen_progress=0 last_stop=0 sleep_pid="" poll=1
+  local snapshot=$'0\nnone recorded\n0' current warned=0 elapsed
+  local fallback_grace=$(( margin < 600 ? margin : 600 ))
   local -a status
-  (( poll <= 10 )) || poll=10
   trap 'if [ -n "$sleep_pid" ]; then
     kill "$sleep_pid" 2>/dev/null || true
     wait "$sleep_pid" 2>/dev/null || true
@@ -117,48 +122,44 @@ watch_nextflow() {
     sleep_pid=$!
     wait "$sleep_pid"
     sleep_pid=""
-    # Ignore an earlier run's log until Nextflow rotates it and writes this one.
+    # Ignore an earlier run's log until Nextflow rotates it.
     if [ -f "$log" ] && [ "$log" -nt "$started" ] && current=$(nextflow_progress "$log"); then
       snapshot=$current
     fi
     mapfile -t status <<< "$snapshot"
-    if (( status[0] != seen_progress )); then
-      last_progress=$SECONDS seen_progress=${status[0]} warned=0
+    if (( status[2] > 0 )); then
+      limit=$(( (status[2] - 1) / 1000 + 1 + margin ))
     fi
-    # Task events time active work. While the driver is alone, give it a
-    # fresh grace period whenever its CPU clock advances.
-    if (( ${#status[@]} == 3 )); then
-      cpu=$(ps -o time= -p "$pid") || continue
-      if [ "$cpu" != "$driver_cpu" ]; then
-        driver_cpu=$cpu
-        last_progress=$SECONDS
-      fi
-    else
-      driver_cpu=""
+    poll=$(( (limit + 3) / 4 ))
+    (( poll <= 10 )) || poll=10
+    if (( status[0] != seen_progress )); then
+      last_progress=$SECONDS seen_progress=${status[0]} warned=0 last_stop=0
     fi
     elapsed=$((SECONDS - last_progress))
     if (( elapsed < limit )) || ! kill -0 "$pid" 2>/dev/null; then continue; fi
-    if (( ${#status[@]} > 3 )); then
-      if (( ! warned )); then
-        printf 'ERROR: Nextflow made no task progress for %s seconds. Unfinished tasks: %s. See %s.\n' \
-          "$limit" "${status[2]}" "$log" >&2
-        warned=1
-      fi
-      killed=false
-      for hash in "${status[@]:3}"; do
-        if nextflow_task_container "$run_id" "$runtime" "$hash"; then killed=true; fi
-      done
-      if "$killed"; then last_progress=$SECONDS; fi
-    # Nextflow logs its file-transfer wait after five seconds.
-    elif (( elapsed >= limit + grace && elapsed >= 6 && ! status[1] )) &&
-      nextflow_task_container "$run_id" "$runtime"; then
-      printf 'ERROR: Nextflow made no task progress and the driver stayed idle. Unfinished tasks: %s. See %s.\n' \
-        "${status[2]}" "$log" >&2
-      printf '%s\n%s\n' "$driver_cpu" "$snapshot" > "$runtime/idle"
+    if (( ! warned )); then
+      printf 'ERROR: Nextflow made no task progress for %s seconds. Unfinished tasks: %s. See %s.\n' \
+        "$limit" "${status[1]}" "$log" >&2
+      warned=1
+    fi
+    if stop_nextflow_tasks "$run_id" "$runtime" kill "${status[@]:3}"; then
+      last_stop=$SECONDS
+    # Allow normal publishing to enter its logged wait before considering a driver stop.
+    elif (( elapsed >= limit + fallback_grace && elapsed >= 6 &&
+            (! last_stop || SECONDS - last_stop >= fallback_grace) )); then
+      printf '%s\n' "$snapshot" > "$runtime/fallback"
       kill -USR1 "$owner"
-      last_progress=$SECONDS
     fi
   done
+}
+
+stop_nextflow_tasks() {
+  local run_id=$1 runtime=$2 action=$3 hash stopped=1
+  shift 3
+  for hash in "$@"; do
+    if nextflow_task_container "$run_id" "$runtime" "$hash" "$action"; then stopped=0; fi
+  done
+  return "$stopped"
 }
 
 remove_nextflow_daemon_workers() {
@@ -236,23 +237,27 @@ stop_nextflow() {
   (( stop != 0 )) || stop=$1
   [ -n "$nextflow_pid" ] && (( ! stopping )) || return 0
   if (( stop == 124 )); then
-    # Recheck after crossing from the watcher to the launcher. Nextflow may
-    # have started another task or entered its file-transfer wait meanwhile.
-    local observed=$'0\n0\nnone recorded' idle cpu
-    idle=$(cat "$runtime/idle") || { stop=0; return 0; }
+    # Recheck after crossing from the watcher to the launcher. A task or
+    # publisher may have progressed, or an image pull may have finished.
+    watchdog_interrupt=1
+    local observed=$'0\nnone recorded\n0' requested
+    local -a status
+    requested=$(cat "$runtime/fallback") || { stop=0; return 0; }
     if [ -f "$log" ] && [ "$log" -nt "$started" ]; then
       observed=$(nextflow_progress "$log") || { stop=0; return 0; }
     fi
-    cpu=$(ps -o time= -p "$nextflow_pid") || { stop=0; return 0; }
-    if [ "$observed" != "${idle#*$'\n'}" ] || [ "$cpu" != "${idle%%$'\n'*}" ] ||
-      ! nextflow_task_container "$run_id" "$runtime"; then
+    if [ "$observed" != "$requested" ] || ! kill -0 "$nextflow_pid" 2>/dev/null; then
+      stop=0
+      return 0
+    fi
+    mapfile -t status <<< "$observed"
+    if stop_nextflow_tasks "$run_id" "$runtime" check "${status[@]:3}"; then
       stop=0
       return 0
     fi
   fi
   if ! mark_incomplete_pipeline_outputs "$outdir" "$sample" "$run_id"; then
-    echo "ERROR: Could not record incomplete outputs in $outdir." >&2
-    if (( stop == 124 )); then stop=0; return 0; fi
+    echo "ERROR: Could not record incomplete outputs in $outdir/$sample." >&2
   fi
   stopping=1
   NEXTFLOW_OUTPUTS_UNSAFE=true
@@ -272,7 +277,7 @@ stop_nextflow() {
 
 run_nextflow() {
   local launch_dir=$1 limit=$2 outdir=$3 sample=$4 grace=$5 log=${NXF_LOG_FILE:-.nextflow.log} started runtime run_id docker_bin
-  local nextflow_pid="" watchdog_pid="" owner=$BASHPID stop=0 stopping=0 rc=0 job_flags=$-
+  local nextflow_pid="" watchdog_pid="" owner=$BASHPID stop=0 stopping=0 rc=0 watchdog_interrupt=0 driver_interrupted=0 job_flags=$-
   shift 5
   NEXTFLOW_OUTPUTS_UNSAFE=false
   launch_dir=$(cd "$launch_dir" && pwd -P) || return 1
@@ -297,26 +302,47 @@ run_nextflow() {
     launch_nextflow "$runtime" "$run_id" "$docker_bin" "$@"
   ) </dev/null &
   nextflow_pid=$!
-  [[ "$job_flags" == *m* ]] || set +m
   if (( stop != 0 )); then
     stop_nextflow "$stop"
   else
-    watch_nextflow "$nextflow_pid" "$owner" "$log" "$started" "$limit" "$grace" "$runtime" "$run_id" &
+    (
+      set +m
+      watch_nextflow "$nextflow_pid" "$owner" "$log" "$started" "$limit" "$grace" "$runtime" "$run_id"
+    ) &
     watchdog_pid=$!
   fi
-  wait "$nextflow_pid" 2>/dev/null || rc=$?
-  if (( stop != 0 )); then
-    wait "$nextflow_pid" 2>/dev/null || true
-    rc=$stop
+  [[ "$job_flags" == *m* ]] || set +m
+  while :; do
+    rc=0 watchdog_interrupt=0
+    wait "$nextflow_pid" 2>/dev/null || rc=$?
+    if (( stop != 0 )); then
+      wait "$nextflow_pid" 2>/dev/null || true
+      rc=$stop
+    elif (( watchdog_interrupt && rc > 128 )); then
+      # Bash wait can return for a USR1 that the recheck declined to act on.
+      continue
+    fi
+    break
+  done
+  # Nextflow can catch SIGTERM or SIGINT and exit 1 after logging the signal.
+  if (( stop == 0 )) && { (( rc > 128 )) ||
+    { (( rc != 0 )) && [ -f "$log" ] && [ "$log" -nt "$started" ] &&
+      grep -qE ' - Session aborted -- Cause: SIG(INT|TERM|HUP|QUIT)$' "$log"; }; }; then
+    driver_interrupted=1
+    if ! mark_incomplete_pipeline_outputs "$outdir" "$sample" "$run_id"; then
+      echo "ERROR: Could not record incomplete outputs in $outdir/$sample." >&2
+    fi
+    NEXTFLOW_OUTPUTS_UNSAFE=true
+    printf 'ERROR: Nextflow exited on a signal. Outputs may be incomplete. Rerun this sample without -resume.\n' >&2
   fi
   if [ -n "$watchdog_pid" ]; then
-    kill "$watchdog_pid" 2>/dev/null || true
+    kill -TERM -- "-$watchdog_pid" 2>/dev/null || true
     wait "$watchdog_pid" 2>/dev/null || true
   fi
   trap - INT TERM USR1
-  if (( stop != 0 )) || [ -f "$runtime/stalled" ]; then
+  if (( stop != 0 || driver_interrupted )) || [ -f "$runtime/stalled" ]; then
     cleanup_nextflow_workers
-    if (( stop == 0 )); then
+    if (( stop == 0 && ! driver_interrupted )); then
       printf 'Nextflow exited with status %s after task cancellation.\n' "$rc" >&2
       rc=124
     fi

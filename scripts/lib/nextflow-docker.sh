@@ -47,8 +47,12 @@ if [ "${1:-}" = run ]; then
   "$engine" "${prefix[@]}" run "${labels[@]}" "$@" || rc=$?
   # A watchdog timeout should follow the pipeline's timeout policy. A kill
   # with status 137 would otherwise trigger the same retry as an OOM.
-  if [ "$rc" -eq 137 ] && [ -f "$OWNGENOME_DOCKER_RUN_DIR/stopped.$task_box" ]; then
-    exit 124
+  if [ "$rc" -eq 137 ]; then
+    deadline=$((SECONDS + 5))
+    while [ -f "$OWNGENOME_DOCKER_RUN_DIR/stopping.$task_box" ] && (( SECONDS < deadline )); do
+      sleep 0.1
+    done
+    if [ -f "$OWNGENOME_DOCKER_RUN_DIR/stopped.$task_box" ]; then exit 124; fi
   fi
   exit "$rc"
 fi

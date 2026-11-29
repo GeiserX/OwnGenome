@@ -19,7 +19,7 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
-require_complete_pipeline_outputs "$GENOME_DIR"
+require_complete_pipeline_outputs "$GENOME_DIR" "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 OUTPUT="${SAMPLE_DIR}/${SAMPLE}_report.html"
 

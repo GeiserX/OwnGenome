@@ -19,13 +19,23 @@ esac
 case "${1:-}" in
   run) ;;
   ps)
-    if [[ " $* " == *' --filter label=org.owngenome.run=control '* ]]; then
+    if [[ " $* " == *' --filter label=org.owngenome.task=12/345678 '* ]]; then
+      printf '%s\n' "$OUTER"
+    elif [[ " $* " == *' --filter label=org.owngenome.run=control '* ]]; then
       if [ ! -f "$CASE_DIR/removed-outer" ]; then printf '%s\n' "$OUTER"; fi
       if [ -e "$CASE_DIR/late" ] && [ ! -f "$CASE_DIR/removed-inner" ]; then printf '%s\n' "$INNER"; fi
     else
       printf '%s nxf-unrelated\n' "$OTHER"
     fi ;;
-  inspect) printf '%s\n' "$CASE_DIR/task/work/cc/${OTHER:2:30}" ;;
+  inspect)
+    case "$3" in
+      *State.Running*) echo 'true nxf-race' ;;
+      *) echo nxf-race ;;
+    esac ;;
+  kill)
+    [[ "${@: -1}" == "$OUTER" ]] || exit 2
+    touch "$CASE_DIR/finished-before-kill"
+    exit 1 ;;
   rm)
     case "${@: -1}" in
       "$OUTER") touch "$CASE_DIR/removed-outer" "$CASE_DIR/late" ;;
@@ -62,4 +72,12 @@ fi
 remove_nextflow_containers control "$work"
 grep -Fq -- "--context guarded ps --all --quiet --no-trunc --filter label=org.owngenome.run=control" "$work/commands" || failed=1
 if [ "$failed" -eq 0 ]; then echo "Cleanup selected only the exact label, caught the late worker and reused the launch context."; fi
+if nextflow_task_container control "$work" 12/345678 2> "$work/race.log" ||
+  [ ! -e "$work/finished-before-kill" ] || [ -e "$work/stalled" ] ||
+  grep -Eq 'Stopp(ed|ing)' "$work/race.log"; then
+  echo 'A task that finished before kill was recorded as stopped.' >&2
+  failed=1
+else
+  echo 'A task that finished before kill did not mark the run stalled.'
+fi
 exit "$failed"

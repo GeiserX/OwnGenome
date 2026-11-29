@@ -58,6 +58,8 @@ include { exome_dropped } from './workflows/exome'
 */
 
 workflow {
+    // The launcher uses the resolved parameter, including config and params files.
+    log.debug "OwnGenome max_time milliseconds: ${nextflow.util.Duration.of(params.max_time.toString()).toMillis()}"
 
     // ─── Validate inputs ────────────────────────────────────────────────
     // Every parameter must be one nextflow_schema.json declares: Nextflow
