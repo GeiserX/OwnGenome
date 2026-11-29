@@ -856,7 +856,10 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
     }
     let mut c = Cursor(&plain);
     let mut h = Sha256::new();
+    // Chunk starts and ends, and the lookup offsets (CSI lower offsets,
+    // TBI linear offsets) where a reader starts to look for records.
     let mut offsets = Vec::new();
+    let mut lookups = Vec::new();
     let Some(magic) = c.take(4) else {
         return Ok(None);
     };
@@ -917,7 +920,7 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
                     return Ok(None);
                 };
                 if bin != meta_bin {
-                    offsets.push(lower);
+                    lookups.push(lower);
                 }
             }
             let Some(n_chunk) = c.count() else {
@@ -955,7 +958,7 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
             let Some(linear) = n_intv.checked_mul(8).and_then(|n| c.take(n)) else {
                 return Ok(None);
             };
-            offsets.extend(
+            lookups.extend(
                 linear
                     .chunks_exact(8)
                     .map(|b| u64::from_le_bytes(b.try_into().expect("an eight-byte offset"))),
@@ -974,8 +977,10 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
     }
     // Valid for the data file: a regular file, not a link (the manifest
     // compares a link's text, never its target's bytes, and a FIFO would
-    // block the read), and every stored offset points into a BGZF block
-    // or to byte 0 at the end of the file.
+    // block the read). Every chunk offset points into a BGZF block or to
+    // byte 0 at the end of the file. Every lookup offset but htslib's 0
+    // has a record byte after it: inside its block, or at the end of its
+    // block when the next block holds data.
     if !fs::symlink_metadata(data).is_ok_and(|m| m.is_file()) {
         return Ok(None);
     }
@@ -999,6 +1004,21 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
             return Ok(None);
         }
     }
+    let mut starts: BTreeMap<u64, u64> = BTreeMap::new();
+    for v in lookups.into_iter().filter(|&v| v != 0) {
+        let w = starts.entry(v >> 16).or_default();
+        *w = (*w).max(v & 0xffff);
+    }
+    for (&at, &within) in &starts {
+        let Some((len, next)) = bgzf_block(&d, size, at)? else {
+            return Ok(None);
+        };
+        let has_data = within < len
+            || (within == len && bgzf_block(&d, size, next)?.is_some_and(|(n, _)| n > 0));
+        if !has_data {
+            return Ok(None);
+        }
+    }
     drop_cache(&d);
     Ok(Some(hex(h)))
 }
@@ -1008,31 +1028,41 @@ fn read_index(path: &Path, mut f: &fs::File) -> std::io::Result<Option<String>> 
 /// the file. The block must decode as one whole gzip member, its CRC and
 /// ISIZE matching what it decodes to.
 fn in_block(d: &fs::File, size: u64, at: u64, within: u64) -> std::io::Result<bool> {
+    if at == size {
+        return Ok(within == 0);
+    }
+    Ok(bgzf_block(d, size, at)?.is_some_and(|(len, _)| within <= len))
+}
+
+/// The BGZF block at file offset `at`: its decoded length and where the
+/// next block starts; None at the end of the file or when it is not one
+/// whole gzip member, CRC and ISIZE matching, decoding to at most 64 KiB.
+fn bgzf_block(d: &fs::File, size: u64, at: u64) -> std::io::Result<Option<(u64, u64)>> {
     use std::os::unix::fs::FileExt;
     let read = |buf: &mut [u8], off: u64| match d.read_exact_at(buf, off) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
         Err(e) => Err(e),
     };
-    if at == size {
-        return Ok(within == 0);
+    if at >= size {
+        return Ok(None);
     }
     let mut b = [0u8; 18];
     if !read(&mut b, at)? {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(bsize) = bgzf_bsize(&b) else {
-        return Ok(false);
+        return Ok(None);
     };
     // BSIZE is the block's length less one: the 18-byte header (XLEN 6),
     // the deflate data, then the CRC and ISIZE.
     let end = at + bsize + 1;
     if end > size || end < at + 26 {
-        return Ok(false);
+        return Ok(None);
     }
     let mut block = vec![0u8; (bsize + 1) as usize];
     if !read(&mut block, at)? {
-        return Ok(false);
+        return Ok(None);
     }
     // The decoder checks the CRC and ISIZE; the member must use the whole
     // block, no more and no less, and decode to at most 64 KiB.
@@ -1045,9 +1075,9 @@ fn in_block(d: &fs::File, size: u64, at: u64, within: u64) -> std::io::Result<bo
         || plain.len() as u64 > BGZF_MAX
         || !dec.into_inner().is_empty()
     {
-        return Ok(false);
+        return Ok(None);
     }
-    Ok(within <= plain.len() as u64)
+    Ok(Some((plain.len() as u64, end)))
 }
 
 /// A path's bytes as one TSV field: valid UTF-8 as it is, except `\`, tab,
@@ -1340,13 +1370,24 @@ fn content(ea: &Entry, eb: &Entry, row: Option<&Allow>) -> Verdict {
         };
     }
     if ea.size == eb.size && ea.sha == eb.sha {
-        // Equal bytes, but an index must still fit its data file.
-        if row.and_then(|r| r.content.as_deref()) == Some("index")
-            && [ea, eb]
-                .iter()
-                .any(|e| e.digests.get("index").is_none_or(|v| v == "invalid"))
-        {
-            return Verdict::Differs("index: the index does not fit its data file".into());
+        // Equal bytes, but an index must still fit its data file, and a
+        // jellyfish file must still be one.
+        match row.and_then(|r| r.content.as_deref()) {
+            Some("index")
+                if [ea, eb]
+                    .iter()
+                    .any(|e| e.digests.get("index").is_none_or(|v| v == "invalid")) =>
+            {
+                return Verdict::Differs("index: the index does not fit its data file".into());
+            }
+            Some("jellyfish")
+                if [ea, eb]
+                    .iter()
+                    .any(|e| !e.digests.contains_key("jellyfish")) =>
+            {
+                return Verdict::Differs("jellyfish: not a valid jellyfish file".into());
+            }
+            _ => {}
         }
         return Verdict::Same;
     }

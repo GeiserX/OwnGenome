@@ -830,9 +830,24 @@ fn csi_meta(end: u64, mapped: u64, no_coor: Option<u64>) -> Vec<u8> {
     bgzf(&v)
 }
 
-fn index_lookup_case(ext: &str, good: Vec<u8>, other: Vec<u8>, expected: u8) {
+/// The index EXT beside a BGZF file of DATA, GOOD in tree A and OTHER in
+/// tree B, compared under an index row: EXPECTED is the exit code.
+fn index_lookup_case(ext: &str, data: &[u8], good: Vec<u8>, other: Vec<u8>, expected: u8) {
+    if let Some(e) = index_lookup_miss(ext, data, good, other, expected) {
+        panic!("{e}");
+    }
+}
+
+/// [`index_lookup_case`], with what went wrong returned, not raised.
+fn index_lookup_miss(
+    ext: &str,
+    data: &[u8],
+    good: Vec<u8>,
+    other: Vec<u8>,
+    expected: u8,
+) -> Option<String> {
     let (t, a, b) = pair("index-lookup");
-    let data = bgzf(&[7u8; 300]);
+    let data = bgzf(data);
     let name = format!("x/data.bgz.{ext}");
     for (dir, raw) in [(&a, good), (&b, other)] {
         write(&dir.join("x/data.bgz"), &data, 0o644);
@@ -843,52 +858,110 @@ fn index_lookup_case(ext: &str, good: Vec<u8>, other: Vec<u8>, expected: u8) {
         &format!("x/*.{ext}\tindex\ttest\tlookup offsets can move\t-\n"),
     );
     let (code, out, err) = compare(&manifest(&a, &[]), &manifest(&b, &[]), Some(&allow));
-    assert_eq!(code, expected, "{out}{err}");
-    if expected == 1 {
-        assert!(
-            out.contains(&format!("DIFF\tcontent\t{name}\tindex ")),
-            "{out}"
-        );
+    if code != expected {
+        return Some(format!(
+            "{ext}: exit {code}, expected {expected}:\n{out}{err}"
+        ));
     }
+    if expected == 1 && !out.contains(&format!("DIFF\tcontent\t{name}\tindex ")) {
+        return Some(format!("{ext}: no index difference for {name}:\n{out}"));
+    }
+    None
+}
+
+/// The decompressed bytes of a CSI with one chunk ending at `end` and the
+/// bin's lower offset `lower`.
+fn csi_with_lower(end: u64, lower: u64) -> Vec<u8> {
+    let mut raw = csi_plain(end, b"");
+    // Magic, shift, depth, l_aux, n_ref, n_bin and bin precede loffset.
+    raw[28..36].copy_from_slice(&lower.to_le_bytes());
+    raw
+}
+
+/// The decompressed bytes of a TBI with one chunk ending at `end` and one
+/// linear window at `linear`.
+fn tbi_with_linear(end: u64, linear: u64) -> Vec<u8> {
+    let mut raw = b"TBI\x01".to_vec();
+    // One reference and the six tabix format fields, followed by its name.
+    for field in [1i32, 2, 1, 2, 0, i32::from(b'#'), 0, 5] {
+        raw.extend(field.to_le_bytes());
+    }
+    raw.extend(b"chr1\0");
+    // One bin with one chunk.
+    for field in [1i32, 4681, 1] {
+        raw.extend(field.to_le_bytes());
+    }
+    raw.extend(0u64.to_le_bytes());
+    raw.extend(end.to_le_bytes());
+    raw.extend(1i32.to_le_bytes()); // one linear window
+    raw.extend(linear.to_le_bytes());
+    raw
 }
 
 #[test]
 fn csi_lower_offsets_must_fit_the_data() {
-    let with_lower_offset = |offset: u64| {
-        let mut raw = csi_plain(300, b"");
-        // Magic, shift, depth, l_aux, n_ref, n_bin and bin precede loffset.
-        raw[28..36].copy_from_slice(&offset.to_le_bytes());
-        raw
-    };
+    let data = [7u8; 300];
     for offset in [1 << 40, 301] {
-        index_lookup_case("csi", with_lower_offset(1), with_lower_offset(offset), 1);
+        let (good, bad) = (csi_with_lower(300, 1), csi_with_lower(300, offset));
+        index_lookup_case("csi", &data, good, bad, 1);
     }
-    index_lookup_case("csi", with_lower_offset(1), with_lower_offset(2), 0);
+    index_lookup_case(
+        "csi",
+        &data,
+        csi_with_lower(300, 1),
+        csi_with_lower(300, 2),
+        0,
+    );
 }
 
 #[test]
 fn tbi_linear_offsets_must_fit_the_data() {
-    let with_linear_offset = |offset: u64| {
-        let mut raw = b"TBI\x01".to_vec();
-        // One reference and the six tabix format fields, followed by its name.
-        for field in [1i32, 2, 1, 2, 0, i32::from(b'#'), 0, 5] {
-            raw.extend(field.to_le_bytes());
-        }
-        raw.extend(b"chr1\0");
-        // One bin with one chunk.
-        for field in [1i32, 4681, 1] {
-            raw.extend(field.to_le_bytes());
-        }
-        raw.extend(0u64.to_le_bytes());
-        raw.extend(300u64.to_le_bytes());
-        raw.extend(1i32.to_le_bytes()); // one linear window
-        raw.extend(offset.to_le_bytes());
-        raw
-    };
+    let data = [7u8; 300];
     for offset in [1 << 40, 301] {
-        index_lookup_case("tbi", with_linear_offset(1), with_linear_offset(offset), 1);
+        let (good, bad) = (tbi_with_linear(300, 1), tbi_with_linear(300, offset));
+        index_lookup_case("tbi", &data, good, bad, 1);
     }
-    index_lookup_case("tbi", with_linear_offset(1), with_linear_offset(2), 0);
+    index_lookup_case(
+        "tbi",
+        &data,
+        tbi_with_linear(300, 1),
+        tbi_with_linear(300, 2),
+        0,
+    );
+}
+
+/// A lookup offset is where a reader starts to look for a region's
+/// records. One at the end of the file, on the empty EOF block, or at the
+/// end of the last data block finds no record, so tabix returns nothing
+/// for a region that has one.
+#[test]
+fn lookup_offsets_must_point_at_a_record() {
+    let vcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tC\t.\t.\t.\n";
+    let end = vcf.len() as u64;
+    let record = vcf.windows(5).position(|w| w == b"chr1\t").unwrap() as u64;
+    let size = bgzf(vcf).len() as u64;
+    let eof_block = size - 28;
+    let mut misses = Vec::new();
+    for (what, lookup, expected) in [
+        ("the record", record, 0),
+        ("the zero sentinel", 0, 0),
+        ("the end of the file", size << 16, 1),
+        ("the empty EOF block", eof_block << 16, 1),
+        ("the end of the last data block", end, 1),
+    ] {
+        let csi = |v| csi_with_lower(end, v);
+        let tbi = |v| tbi_with_linear(end, v);
+        for miss in [
+            index_lookup_miss("csi", vcf, csi(record), csi(lookup), expected),
+            index_lookup_miss("tbi", vcf, tbi(record), tbi(lookup), expected),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            misses.push(format!("lookup offset at {what}: {miss}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
 #[test]
@@ -1077,6 +1150,34 @@ fn jellyfish_mode_rejects_invalid_header_escapes() {
         row,
     );
     assert_eq!(code, 1, "a malformed Jellyfish header is green:\n{out}");
+}
+
+/// Equal bytes are not enough under a jellyfish row: the file must be
+/// one. An empty header or a header that is not JSON is red even when
+/// both trees hold the same bytes.
+#[test]
+fn jellyfish_mode_rejects_identical_malformed_files() {
+    let row = "locityper/*.jf\tjellyfish\ttest\tthe header holds the host, folder and time of the count\t-\n";
+    let good = jf("host", &[1, 2, 3, 4]);
+    let (code, out) = modes_case("jf-same", "locityper/c.jf", &good, &good, row);
+    assert_eq!(
+        code, 0,
+        "two identical good Jellyfish files are red:\n{out}"
+    );
+    for (tag, body) in [
+        ("jf-empty-same", b"000000000{}\x01\x02\x03\x04".to_vec()),
+        ("jf-escape-same", jf(r"bad\q", &[1, 2, 3, 4])),
+    ] {
+        let (code, out) = modes_case(tag, "locityper/c.jf", &body, &body, row);
+        assert_eq!(
+            code, 1,
+            "{tag}: two identical malformed files are green:\n{out}"
+        );
+        assert!(
+            out.contains("DIFF\tcontent\tlocityper/c.jf\tjellyfish"),
+            "{tag}: {out}"
+        );
+    }
 }
 
 #[test]
@@ -1607,6 +1708,10 @@ case "$AB_STUB" in
   rewrite-seed)
     grep -qx ACGT "$dir/ref.fa" || { echo "wrong seed baseline"; exit 1; }
     printf 'TGCA\n' >"$dir/ref.fa" ;;
+  write-through-link)
+    printf 'TGCA\n' >"$dir/ref.link"
+    mkdir -p "$dir/kir"
+    printf 'the KIR data, longer than the seed file\n' >"$dir/kir/kir.dat" ;;
   fail)
     mkdir -p "$dir/kir"
     printf 'half of it\n' >"$dir/kir/kir.part"
@@ -1743,6 +1848,32 @@ fn ab_sh_gives_both_installers_an_independent_seed() {
     assert_eq!(fs::read(t.0.join("ref.fa")).unwrap(), b"ACGT\n", "{out}");
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("[OK]   seed-unchanged"), "{out}");
+}
+
+/// A seed link whose target is outside the side's own copy (here an
+/// absolute link into the source seed) would carry an installer's write
+/// back to the seed: ab.sh stops before side A runs. A relative link
+/// inside the seed stays inside each copy and is fine.
+#[test]
+fn ab_sh_refuses_a_seed_link_that_leaves_the_copy() {
+    let t = Tmp::new("ab-seed-link");
+    write(&t.0.join("ref.fa"), b"ACGT\n", 0o644);
+    symlink(t.0.join("ref.fa"), t.0.join("ref.link")).unwrap();
+    let (code, out) = ab(
+        "ab-link-out",
+        "write-through-link",
+        &[("AB_SEED", &s(&t.0))],
+    );
+    assert_eq!(fs::read(t.0.join("ref.fa")).unwrap(), b"ACGT\n", "{out}");
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("seed link ref.link"), "{out}");
+    assert!(!out.contains("== side a"), "side A ran:\n{out}");
+
+    let t = Tmp::new("ab-seed-link-in");
+    write(&t.0.join("ref.fa"), b"ACGT\n", 0o644);
+    symlink("ref.fa", t.0.join("ref.link")).unwrap();
+    let (code, out) = ab("ab-link-in", "ok", &[("AB_SEED", &s(&t.0))]);
+    assert_eq!(code, 0, "a relative link inside the seed is red:\n{out}");
 }
 
 #[test]
