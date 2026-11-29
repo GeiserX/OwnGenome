@@ -328,6 +328,17 @@ if [ -n "$TRUTH_VCF" ]; then
     echo ""
     echo "=== Running hap.py: ${CALLER} vs truth ==="
 
+    if [ "$CALLER" = Octopus ]; then
+      # Octopus emits filtered calls meant for comparison too. Clear FILTER
+      # on a private copy so hap.py includes them in its PASS summary.
+      octopus_tmp=$(mktemp -d "${BENCHMARK_DIR}/.octopus.XXXXXX")
+      trap 'rm -rf -- "$octopus_tmp"' EXIT
+      octopus_query=$(cpath "${octopus_tmp}/query.vcf.gz")
+      run_in --cpus 1 --memory 2g "$BCFTOOLS_IMAGE" \
+        bcftools annotate -x FILTER -Oz --write-index=tbi -o "$octopus_query" "$VCF_CONTAINER"
+      VCF_CONTAINER=$octopus_query
+    fi
+
     # --root: the hap.py image has not been shown to run as an unprivileged user.
     # shellcheck disable=SC2086
     run_in --root \
