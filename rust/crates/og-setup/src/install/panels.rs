@@ -31,10 +31,22 @@ use std::process::{Command, Stdio};
 /// makes it.
 pub const PORTED: &[Ported] = &[
     Ported::downloaded("ancestry-panel"),
-    Ported::made("ancestry-fine-panel", "tests/panels.rs"),
-    Ported::made("mocha-data", "tests/panels.rs"),
-    Ported::made("ancient-panel", "tests/panels.rs"),
-    Ported::made("archaic", "tests/panels.rs"),
+    Ported::made("ancestry-fine-panel", "tests/panels.rs").unchecked(&[(
+        "reference/ancestry_fine/${ANCESTRY_FINE_PANEL}/panel/DONE",
+        "model/DONE, which is checked, is written after it: a finished model means a finished panel",
+    )]),
+    Ported::made("mocha-data", "tests/panels.rs").unchecked(&[(
+        "reference/mocha-${MOCHA_PANEL_VERSION}/DONE",
+        "opt-in data validate-setup.sh has no line for",
+    )]),
+    Ported::made("ancient-panel", "tests/panels.rs").unchecked(&[(
+        "reference/ancient/aadr_${AADR_VERSION}/DONE",
+        "opt-in data validate-setup.sh has no line for; main.nf checks this DONE before step 44",
+    )]),
+    Ported::made("archaic", "tests/panels.rs").unchecked(&[(
+        "reference/archaic/${ARCHAIC_DATA_VERSION}/DONE",
+        "opt-in data validate-setup.sh has no line for; main.nf checks this DONE before step 43",
+    )]),
     Ported::made("consumer-sites", "tests/panels.rs"),
 ];
 
