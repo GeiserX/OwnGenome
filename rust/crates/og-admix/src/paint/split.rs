@@ -4,10 +4,11 @@
 //! haplotypes of a alone (jump rate rho_a, mismatch epsilon), run left to
 //! right and right to left. Its per-site predictive probabilities
 //! P(x_m | x_<m, a) and P(x_m | x_>m, a) give the local evidence ell_a(m),
-//! the mean of their logs. Every group is measured on subsets of the size
-//! of the smallest group, and ell_a is the mean over a's subsets
-//! ([`local_evidence`]), so a group does not win by having more
-//! references. Each group's copying keeps running whatever the ancestry
+//! the mean of their logs. Every group is measured on subsets of about the
+//! size of the smallest group, dealt by the haplotypes' alleles, and
+//! ell_a is the mean over a's subsets ([`local_evidence`]), so a group
+//! does not win by having more references, and the order of the panel
+//! changes nothing. Each group's copying keeps running whatever the ancestry
 //! is, so a within-group haplotype switch never costs an ancestry switch.
 //!
 //! Level 2: an ancestry HMM over the A groups, events at rate T per Morgan
@@ -31,19 +32,27 @@ pub const LAMBDA: f64 = 0.2;
 
 /// Site by site, the local evidence of each group: `ell[m * A + a]`.
 ///
-/// Every group's evidence is measured on panels of one size, the
-/// haplotypes `n` of the smallest group. Group a's n_a haplotypes are dealt
-/// in panel order into k_a = max(1, floor(n_a / n)) subsets, haplotype r of
-/// the group to subset r mod k_a; the copying model runs on each subset
-/// alone, and ell_a(m) is the mean of the subsets' evidence at m. One pass
-/// over all n_a haplotypes favours the larger group: among more haplotypes
-/// one matches the target closely by chance, so its predictive
-/// probabilities are higher wherever two groups share haplotypes. With 64
-/// Native American and 392 East Asian reference haplotypes, that painted
-/// one copy of a simulated Native American genome East Asian on 13% of its
-/// bases (`tests/bench/ancestry-engines.sh`). A subset of n_s haplotypes
-/// jumps at rho_a n_a / n_s, which is 4 Ne / n_s from the start. The passes
-/// visit every haplotype once, so the cost is that of one pass over all.
+/// Every group's evidence is measured on panels of about one size, the
+/// haplotypes `n` of the smallest group. Group a's n_a haplotypes are put
+/// in content order (`content_order`) and dealt into k_a = max(1,
+/// floor(n_a / n)) subsets, haplotype r of that order to subset r mod k_a,
+/// so each subset holds floor(n_a / k_a) or one more: for 392 against 64,
+/// six subsets of 65 or 66. The copying model runs on each subset alone,
+/// and ell_a(m) is the mean of the subsets' evidence at m. One pass over
+/// all n_a haplotypes favours the larger group: among more haplotypes one
+/// matches the target closely by chance, so its predictive probabilities
+/// are higher wherever two groups share haplotypes. With 64 Native
+/// American and 392 East Asian reference haplotypes, that painted one copy
+/// of a simulated Native American genome East Asian on 13% of its bases
+/// (`tests/bench/ancestry-engines.sh`). A subset of n_s haplotypes jumps at
+/// rho_a n_a / n_s, which is 4 Ne / n_s from the start. The passes visit
+/// every haplotype once, so the cost is that of one pass over all.
+///
+/// The subsets depend only on the alleles each group holds, never on where
+/// a haplotype sits in the panel or which homolog of a person is written
+/// first. Dealt in panel order, with 8 and 16 haplotypes, writing four
+/// people of the larger group 1|0 in place of 0|1 turned every call of a
+/// test genome from one group to the other.
 pub fn local_evidence(panel: &RefPanel, cm: &[f64], target: &Bits, params: &Params) -> Vec<f64> {
     let sites = panel.sites();
     let na = panel.groups();
@@ -53,7 +62,8 @@ pub fn local_evidence(panel: &RefPanel, cm: &[f64], target: &Bits, params: &Para
     let mut ell = vec![0.0f64; sites * na];
     let mut part = vec![0.0f64; sites];
     for a in 0..na {
-        let all: Vec<usize> = (0..panel.haplotypes()).filter(|&h| group[h] == a).collect();
+        let mut all: Vec<usize> = (0..panel.haplotypes()).filter(|&h| group[h] == a).collect();
+        content_order(panel, &mut all);
         let k = (all.len() / smallest).max(1);
         for j in 0..k {
             let idx: Vec<usize> = all.iter().skip(j).step_by(k).copied().collect();
@@ -68,6 +78,20 @@ pub fn local_evidence(panel: &RefPanel, cm: &[f64], target: &Bits, params: &Para
         }
     }
     ell
+}
+
+/// Sorts the haplotypes `haps` by their alleles, site 0 first, 0 before 1.
+/// Two haplotypes that tie carry the same allele at every site, so which
+/// comes first changes no number of the copying model. Neighbours in this
+/// order share their first sites, and dealing it round the subsets spreads
+/// them over all of them.
+fn content_order(panel: &RefPanel, haps: &mut [usize]) {
+    let sites = panel.sites();
+    haps.sort_by(|&x, &y| {
+        (0..sites)
+            .map(|m| panel.allele(m, x))
+            .cmp((0..sites).map(|m| panel.allele(m, y)))
+    });
 }
 
 /// The copying model over the haplotypes `idx` alone (jump rate `rho` per
@@ -381,8 +405,10 @@ mod tests {
     }
 
     // Group 1 has 5 haplotypes and the smallest group 2, so its evidence is
-    // the mean of two subsets: ranks 0, 2 and 4 (haplotypes 2, 4 and 6) and
-    // ranks 1 and 3 (haplotypes 3 and 5), each jumping at rho n_a / n_s.
+    // the mean of two subsets. By their alleles at sites 0 to 4, haplotypes
+    // 2 to 6 read 10010, 00100, 11100, 01110 and 01011, so their content
+    // order is 3, 6, 5, 2, 4: ranks 0, 2 and 4 (haplotypes 3, 5 and 4) and
+    // ranks 1 and 3 (haplotypes 6 and 2), each jumping at rho n_a / n_s.
     #[test]
     fn a_larger_group_is_measured_on_subsets_of_the_smallest_size() {
         let mut panel = RefPanel::new(vec![0, 0, 1, 1, 1, 1, 1], 2).unwrap();
@@ -409,8 +435,8 @@ mod tests {
                 evidence[site * 2],
                 exact(&[0, 1], 40.0, site),
             );
-            let mean = (exact(&[2, 4, 6], 90.0 * 5.0 / 3.0, site)
-                + exact(&[3, 5], 90.0 * 5.0 / 2.0, site))
+            let mean = (exact(&[3, 5, 4], 90.0 * 5.0 / 3.0, site)
+                + exact(&[6, 2], 90.0 * 5.0 / 2.0, site))
                 / 2.0;
             close(
                 &format!("group 1 at site {site}"),

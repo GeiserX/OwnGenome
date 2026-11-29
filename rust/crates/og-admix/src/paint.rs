@@ -10,8 +10,9 @@
 //! give the local evidence ell_a(m) of each group. Each group's copying
 //! keeps running whatever the ancestry is, so a switch of copied haplotype
 //! inside a group never costs an ancestry switch. Every group is measured
-//! on subsets of reference haplotypes of the size of the smallest group,
-//! so a group does not win by having more references.
+//! on subsets of reference haplotypes of about the size of the smallest
+//! group, dealt by their alleles, so a group does not win by having more
+//! references and the order of the panel changes nothing.
 //!
 //! Level 2 ([`split::ancestry_fb`]): an ancestry HMM over the A groups.
 //! Ancestry events come at rate T per Morgan and draw the new ancestry

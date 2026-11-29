@@ -148,7 +148,8 @@ fn read_paint_map(path: &Path) -> Result<Vec<(String, String)>> {
 
 /// The groups of the painting: those of the continental level that have a
 /// painting reference, in the level's order, then any other group of the
-/// references in order of first appearance.
+/// references in name order, so the order of the paint map changes
+/// nothing.
 fn groups(refs: &[(String, String)], continent: Option<&LevelRow>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for code in continent.map_or(&[][..], |l| &l.codes[..]) {
@@ -156,11 +157,14 @@ fn groups(refs: &[(String, String)], continent: Option<&LevelRow>) -> Vec<String
             out.push(code.clone());
         }
     }
-    for (_, g) in refs {
-        if !out.contains(g) {
-            out.push(g.clone());
-        }
-    }
+    let mut rest: Vec<String> = refs
+        .iter()
+        .map(|(_, g)| g.clone())
+        .filter(|g| !out.contains(g))
+        .collect();
+    rest.sort();
+    rest.dedup();
+    out.extend(rest);
     out
 }
 
