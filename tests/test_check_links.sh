@@ -467,4 +467,61 @@ if [ "$rc" -eq 1 ] && grep -qF 'could not sort results' <<<"$out" \
   pass "a failed result sort fails the check without printing partial results"
 else echo "$out"; fail "a failed result sort passed or printed probe results"; fi
 
+
+# Inject failures at the count and scan boundaries. Each fault would omit the
+# broken URL if the checker used the remaining output.
+scan_tree="$WORK/scan-tree"
+mkdir -p "$scan_tree/scripts" "$scan_tree/docs" "$WORK/scan-bin" "$WORK/scan-curl"
+git -C "$scan_tree" init -q
+git -C "$scan_tree" -c user.name=link-check -c user.email=link-check@example.invalid commit -qm base --allow-empty
+printf '%s\n' 'fetch https://fixture.test/no-such-file' > "$scan_tree/scripts/a-broken.sh"
+printf '%s\n' 'fetch https://fixture.test/script-ok' > "$scan_tree/scripts/b-good.sh"
+printf '%s\n' '~~~sh' 'fetch https://fixture.test/docs-ok' '~~~' > "$scan_tree/docs/good.md"
+real_awk=$(command -v awk)
+real_grep=$(command -v grep)
+real_wc=$(command -v wc)
+cat > "$WORK/scan-bin/sort" <<'SORT'
+#!/usr/bin/env bash
+if [ "$SOURCE_FAULT" = sort ] && [ "$#" -eq 0 ]; then
+  input=$(cat) || exit 2
+  if [[ "$input" == *'/scripts/a-broken.sh'* ]]; then exit 2; fi
+  exec "$REAL_SORT" <<<"$input"
+fi
+exec "$REAL_SORT" "$@"
+SORT
+cat > "$WORK/scan-bin/awk" <<'AWK'
+#!/usr/bin/env bash
+case "$SOURCE_FAULT:${*: -1}" in awk:*/scripts/a-broken.sh) exit 2 ;; esac
+exec "$REAL_AWK" "$@"
+AWK
+cat > "$WORK/scan-bin/grep" <<'GREP'
+#!/usr/bin/env bash
+case "$SOURCE_FAULT:$1:${*: -1}" in count:-c:*/check|grep:-oE:*) exit 2 ;; esac
+exec "$REAL_GREP" "$@"
+GREP
+cat > "$WORK/scan-bin/wc" <<'WC'
+#!/usr/bin/env bash
+if [ "$SOURCE_FAULT" = count ] && [ "$1" = -l ]; then exit 2; fi
+exec "$REAL_WC" "$@"
+WC
+chmod +x "$WORK/scan-bin/"*
+for fault in count sort awk grep; do
+  : > "$WORK/scan-curl/calls"
+  args=("$scan_tree")
+  diagnostic='could not scan sources'
+  if [ "$fault" = count ]; then
+    args=(--since HEAD "$scan_tree")
+    diagnostic='could not count URLs'
+  fi
+  rc=0
+  out=$(PATH="$WORK/scan-bin:$WORK/bin:$PATH" SOURCE_FAULT="$fault" \
+    REAL_SORT="$real_sort" REAL_AWK="$real_awk" REAL_GREP="$real_grep" REAL_WC="$real_wc" \
+    FAKE_CURL_STATE="$WORK/scan-curl" LINKS_OUTAGES_FILE="$WORK/no-outages" \
+    bash "$checker" "${args[@]}" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ] && grep -qF "$diagnostic" <<<"$out" && [ ! -s "$WORK/scan-curl/calls" ] \
+    && ! grep -qF 'No new or changed download URL' <<<"$out"; then
+    pass "the $fault fault fails before probing"
+  else echo "$out"; fail "the $fault fault was discarded"; fi
+done
+
 [ "$FAILS" -eq 0 ]
