@@ -1008,7 +1008,7 @@ jobs:
           expect_red 'a planted bin/*.py' 'FAIL bin/planted_gate_probe.py:0: file'
           rm -f bin/planted_gate_probe.py
           printf '#!/usr/bin/env bash\npython3 -c "print(1)"\n' > scripts/planted-gate-probe.sh
-          expect_red 'a planted Python call' 'FAIL scripts/planted-gate-probe.sh:2: call'
+          expect_red 'a planted Python call' 'FAIL scripts/planted-gate-probe.sh:2: mention'
           rm -f scripts/planted-gate-probe.sh
           remove_row() {
             local rc=0

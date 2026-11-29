@@ -13,9 +13,7 @@
 //! - `og dev helpers` ([`helpers`]): the helper binaries each script and
 //!   module calls, and the image the call runs in
 //!   (`scripts/ci/check-container-helpers.sh`).
-//! - `og dev python-gate` ([`python_gate`]): no owned Python is left; the
-//!   third-party Python the pipeline runs in its own images is named in
-//!   `tests/python-allow.tsv`.
+//! - `og dev python-gate` ([`python_gate`]): reject owned scripts and check interpreter counts in tests/python-allow.tsv.
 //! - `og dev scan personal-data` ([`personal_data`]): no tracked file holds
 //!   a home path, a private address or a genotype.
 //! - `og dev scan images`, `og dev versions coupled` ([`images`]): no file

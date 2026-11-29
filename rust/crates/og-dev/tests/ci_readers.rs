@@ -572,7 +572,7 @@ fn differential_json_controls() {
                 assert_eq!(oracle, rust.status.success(), "{var} {index} {value}");
             }
             println!(
-                "{var}/{index} {value}: Python={python} jq={} deliberate={deliberate}",
+                "{var}/{index} {value}: Python={oracle} jq={} deliberate={deliberate}",
                 rust.status.success()
             );
         }
