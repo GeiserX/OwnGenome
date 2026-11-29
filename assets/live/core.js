@@ -162,8 +162,7 @@
   // may still be readable and counted below, so the text speaks of the state only.
   var UNREAD_TEXT = "This page could not read this run's state, so it keeps its results closed.";
   var TRANSFER = 'og-report-opening', NONCE = 'og-report-opening:';
-  var snapshotHash = root.getAttribute('data-pgp-snapshot');
-  if (!/^[a-f0-9]{64}$/.test(snapshotHash)) { snapshotHash = null; }
+  var livePerson = document.body.classList.contains('page-person') && root.getAttribute('data-mode') === 'live';
   var snapshot = null;
   var findingPath = /\/finding\//.test(location.pathname) ? location.pathname : null;
   // The opening ticket of the navigation that replaced the last document (transfer below): read and removed at
@@ -345,7 +344,7 @@
     add(wrap, el('h1', {}, current.unread ? 'Results not loaded' : 'Results about a child'));
     add(wrap, controls(current, function () { if (shut(current)) { renderGate(); } else { transfer(); } }, ''));
     add(document.body, wrap);
-    root.setAttribute('data-pgp-status', current.unread && snapshotHash ? 'offline' : 'ready');
+    root.setAttribute('data-pgp-status', current.unread && livePerson ? 'offline' : 'ready');
     root.setAttribute('data-pgp-gated', 'true');
   }
   function proof(rec) {
@@ -354,8 +353,9 @@
   }
   // Replacing the document discards every view closure, image, chart, search cache and in-flight callback. Only
   // which acts are open crosses it, with a digest of their records and a nonce for the next navigation only.
-  function transfer(reload) {
+  function transfer(reload, allowReload) {
     return proof(current).then(function (stamp) {
+      if (allowReload && !allowReload()) { return; }
       var ids = current.acts.map(function (f) { return f.id; }), b = new Uint8Array(16);
       crypto.getRandomValues(b);
       var nonce = Array.from(b).map(function (v) { return v.toString(16).padStart(2, '0'); }).join('');
@@ -404,30 +404,30 @@
     return originalFetch(url + 'snapshot.json', NO_STORE).then(function (r) {
       if (r.status === 401) { location.href = '/login?next=' + encodeURIComponent(location.pathname); return; }
       if (!r.ok) { throw new Error('snapshot request failed'); }
-      if (r.headers.get('ETag') !== '"' + snapshotHash + '"') {
-        // The publication moved between navigation and this read. Wait a
-        // poll interval before navigating so this race cannot cause a loop.
-        setTimeout(function () { location.reload(); }, 5000);
-        return;
-      }
-      return r.json();
-    }).then(function (doc) {
-      if (doc === undefined) { return; }
-      if (!doc || !doc.state || !doc.state.run || !Array.isArray(doc.state.steps) || !doc.state.plugins ||
-          !doc.results || !Array.isArray(doc.results.chapters)) {
-        throw new Error('incomplete snapshot');
-      }
-      var fam = doc.state.plugins.family;
-      var child = !!(fam && (fam.unknown || (fam.kind === 'member' && fam.child !== false)));
-      current = records[url] = makeRecord(url, child, doc.results);
-      return consume(current).then(function () {
-        showGateIfClosed();
-        if (!ownsPage) { snapshot = doc; }
-      });
+      var match = /^"([a-f0-9]{64})"$/.exec(r.headers.get('ETag') || '');
+      if (!match) { throw new Error('invalid snapshot ETag'); }
+      return r.json().then(function (doc) { return acceptSnapshot(url, doc, match[1]); });
     }).catch(function () {
       current = { child: true, unread: true, acts: null, opened: {}, order: [], perm: [] };
       ownsPage = true;
       renderGate();
+    });
+  }
+
+  function acceptSnapshot(url, doc, hash) {
+    if (!doc || !doc.state || !doc.state.run || !Array.isArray(doc.state.steps) || !doc.state.plugins ||
+        !doc.results || !Array.isArray(doc.results.chapters)) {
+      throw new Error('incomplete snapshot');
+    }
+    var fam = doc.state.plugins.family;
+    var child = !!(fam && (fam.unknown || (fam.kind === 'member' && fam.child !== false)));
+    current = records[url] = makeRecord(url, child, doc.results);
+    return consume(current).then(function () {
+      showGateIfClosed();
+      if (!ownsPage) {
+        snapshot = doc;
+        root.setAttribute('data-pgp-snapshot', hash);
+      }
     });
   }
 
@@ -591,7 +591,7 @@
     return Promise.resolve(projectRuns(data));
   }
   var ready = Promise.resolve();
-  if (document.body.classList.contains('page-person') && snapshotHash) {
+  if (livePerson) {
     ready = prepareSnapshot();
   } else if (document.body.classList.contains('page-person') || document.body.classList.contains('page-finding')) {
     ready = preparePerson();
@@ -650,11 +650,12 @@
   window.addEventListener('pageshow', function (e) { if (e.persisted && cleaned) { location.reload(); } });
   window.PGPUI.ready = ready;
   window.PGPUI.snapshot = function () { return ownsPage ? null : snapshot; };
-  window.PGPUI.reloadSnapshot = function () {
+  window.PGPUI.reloadSnapshot = function (allowReload) {
+    function reload() { if (!allowReload || allowReload()) { location.reload(); } }
     if (current && current.child && current.order.length) {
-      return transfer(true).catch(function () { location.reload(); });
+      return transfer(true, allowReload).catch(reload);
     }
-    location.reload();
+    reload();
   };
   window.PGPUI.gateOwnsPage = function () { return ownsPage; };
   // Whether the gate treats this page's person as a child (the server's one rule), for person.js's closed page.

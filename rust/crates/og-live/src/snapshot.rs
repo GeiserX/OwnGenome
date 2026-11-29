@@ -5,7 +5,7 @@ use crate::family::inside;
 use crate::ops::{self, Ctx};
 use crate::plugins;
 use crate::runs::Run;
-use crate::state::{Live, Obj, dumps_compact};
+use crate::state::{Live, Obj, SummaryError, dumps_compact, obj, s};
 use og_runlog::{host::System, state::RunState};
 use pycompat::json::Value;
 use sha2::{Digest, Sha256};
@@ -22,8 +22,15 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub(crate) fn read(live: &Live, run: &Run) -> Result<Self, String> {
         let d = run.folder(&live.root);
+        let run_id = live.run_id(&d).map_err(|_| "run identity not readable")?;
         let (st, events) = live.base_state(run);
-        let summary = live.summary_with_error(&run.name, &d, &st);
+        let summary = live.summary_for_run(&run.name, &d, &st, run_id.as_deref());
+        let unpublished = matches!(summary, Err(SummaryError::Unpublished));
+        let producer = if matches!(summary, Ok(Some(_))) {
+            run_id.as_deref().map_or(Value::Null, s)
+        } else {
+            Value::Null
+        };
         // This is the time shown alongside the recorded progress. It does
         // not advance just because another request arrives.
         let at = st
@@ -45,7 +52,7 @@ impl Snapshot {
         let mut addons = plugins::state_hooks_with(live, &d, || {
             ops::hook(Some(&d), &st, &events, &live.cfg.ops, &ctx).to_json()
         });
-        visible_addons(&mut addons, &d, &live.root);
+        visible_addons(&mut addons, &d, &live.root, unpublished);
         let mut state = live.state_json(
             &st,
             events.len(),
@@ -69,11 +76,14 @@ impl Snapshot {
         if let Value::Object(results) = &mut results {
             results.shift_remove("generated_utc");
         }
-        let body = format!(
-            r#"{{"state":{},"results":{}}}"#,
-            dumps_compact(&state),
-            dumps_compact(&results),
-        );
+        if live.run_id(&d).map_err(|_| "run identity not readable")? != run_id {
+            return Err("run changed during snapshot".into());
+        }
+        let body = dumps_compact(&obj([
+            ("state", state),
+            ("results", results.clone()),
+            ("summary_run_id", producer),
+        ]));
         let hash = hex(&Sha256::digest(body.as_bytes()));
         Ok(Self {
             body,
@@ -84,13 +94,16 @@ impl Snapshot {
     }
 }
 
-fn visible_addons(addons: &mut Value, d: &Path, root: &Path) {
+fn visible_addons(addons: &mut Value, d: &Path, root: &Path, unpublished: bool) {
     let Value::Object(addons) = addons else {
         return;
     };
     for kind in ["charts", "search"] {
         if let Some(Value::Object(addon)) = addons.get_mut(kind) {
             addon.shift_remove("mtime");
+            if unpublished {
+                addon.shift_remove("file");
+            }
             let data = match addon.get("file") {
                 Some(Value::Str(file)) => {
                     let p = d.join(file);
@@ -104,7 +117,9 @@ fn visible_addons(addons: &mut Value, d: &Path, root: &Path) {
                 }
                 _ => None,
             };
-            addon.insert("data".into(), data.unwrap_or(Value::Null));
+            let mut data = data.unwrap_or(Value::Null);
+            canonical_sidecar(&mut data);
+            addon.insert("data".into(), data);
         }
     }
     if let Some(Value::Object(recheck)) = addons.get_mut("recheck") {
@@ -119,6 +134,19 @@ fn visible_addons(addons: &mut Value, d: &Path, root: &Path) {
                 }
             }
         }
+    }
+}
+
+// Chart fields are addressed by name. Search sorts its matches, and
+// arrays carry the display order in both files.
+fn canonical_sidecar(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            fields.sort_keys();
+            fields.values_mut().for_each(canonical_sidecar);
+        }
+        Value::Array(items) => items.iter_mut().for_each(canonical_sidecar),
+        _ => {}
     }
 }
 

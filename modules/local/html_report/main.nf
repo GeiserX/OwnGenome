@@ -57,7 +57,7 @@ process HTML_REPORT {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf, stageAs: 'input/sample.vcf.gz'), path(outputs, stageAs: 'input/*')
@@ -84,6 +84,7 @@ process HTML_REPORT {
     // The run's --tools names (main.nf checks each against its known list),
     // single-quoted below like gvcf
     def tools = (meta.tools ?: []).join(' ').replace("'", "'\\''")
+    def run_id = meta.run_id.toString().replace("'", "'\\''")
     def model_type = meta.model_type == 'WES' ? 'WES' : ''
     """
     # Where og summary collect looks for each output (rust/crates/og-summary)
@@ -181,6 +182,7 @@ process HTML_REPORT {
         --sample ${id} \\
         --sample-dir "\$S" \\
         --json summary.json \\
+        --run-id '${run_id}' \\
         --declared-sex "${meta.sex ?: ''}" \\
         -o ${id}_report.html \\
         --search-index ${id}_search_index.json \\

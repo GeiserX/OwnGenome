@@ -623,20 +623,7 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     let name = run.name.as_str();
     match rest {
         "" => {
-            let snapshot = if run.is_family() {
-                None
-            } else {
-                match crate::snapshot::Snapshot::read(req.live, run) {
-                    Ok(snapshot) => Some(snapshot.hash),
-                    Err(_) => return req.deny(500, None),
-                }
-            };
-            let page = sf::run_page(
-                &req.live.cfg.assets,
-                name,
-                run.is_family(),
-                snapshot.as_deref(),
-            );
+            let page = sf::run_page(&req.live.cfg.assets, name, run.is_family());
             req.log("run", name, "-", 200);
             return match page {
                 Ok(p) => req.send_body(200, "text/html; charset=utf-8", p),

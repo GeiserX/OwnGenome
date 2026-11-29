@@ -21,6 +21,9 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 validate_sample "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 OUTPUT="${SAMPLE_DIR}/${SAMPLE}_report.html"
+run_id=$(summary_run_id "$SAMPLE_DIR")
+provenance=()
+[ -z "$run_id" ] || provenance=(--run-id "$run_id")
 
 if [ ! -d "$SAMPLE_DIR" ]; then
   echo "ERROR: Sample directory not found: ${SAMPLE_DIR}" >&2
@@ -46,6 +49,7 @@ rm -f "$OUTPUT" "${SAMPLE_DIR}/${SAMPLE}_search_index.json" "${SAMPLE_DIR}/${SAM
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
   /pgp-bin/og report render \
+    "${provenance[@]}" \
     --assets /pgp-assets \
     --sample "$SAMPLE" \
     --sample-dir "/genome/${SAMPLE}" \

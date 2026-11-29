@@ -521,7 +521,7 @@ pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<Value, S
 fn results_from(
     run: &Run,
     fns: &ResultsFns,
-    summary: Result<Option<std::sync::Arc<Value>>, &'static str>,
+    summary: crate::state::SummaryRead,
 ) -> Result<Value, String> {
     match summary {
         Ok(Some(sm)) => {
@@ -533,9 +533,19 @@ fn results_from(
             (fns.build)(&run.name, &sm, Some(&files))
         }
         Ok(None) => Ok(note(&run.name, NO_STEP_NOTE)),
-        Err(why) => Ok(note(
+        Err(crate::state::SummaryError::Unpublished) => {
+            let mut result = note(&run.name, "No results yet for this run.");
+            if let Value::Object(fields) = &mut result {
+                fields.insert("awaiting_publication".into(), Value::Bool(true));
+            }
+            Ok(result)
+        }
+        Err(crate::state::SummaryError::Cutoff) => Ok(note(
             &run.name,
-            &format!("The saved summary could not be read. {why}."),
+            &format!(
+                "The saved summary could not be read. {}.",
+                og_summary::callability::CUTOFF_ERROR
+            ),
         )),
     }
 }

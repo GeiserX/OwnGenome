@@ -463,6 +463,12 @@ if [ "${#EVMISS[@]}" -gt 0 ]; then
   trap - EXIT; if [ -f "${STATUS}.prev" ]; then mv "${STATUS}.prev" "$STATUS"; else rm -f "$STATUS"; fi; exit 2
 fi
 rm -f "${STATUS}.prev"
+# Pin every publication to this invocation, including a resumed Nextflow run.
+OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+export OWNGENOME_RUN_ID
+RUN_ID_TMP=$(mktemp "${LOG_DIR}/.run-id.XXXXXXXX")
+printf '%s\n' "$OWNGENOME_RUN_ID" > "$RUN_ID_TMP"
+mv -f "$RUN_ID_TMP" "${LOG_DIR}/run_id"
 arg --cytoband "$(data_file cytoband || true)"; ! GEX=$(data_file gencode_exons) || NF+=(--gencode_exons "$GEX"); arg --delly_exclude "$(data_file delly_exclude || true)"; arg --manta_call_regions "${MANTA_CALL_REGIONS:-}"
 # Step 20's annotation of the chrM calls (MITO_VARIANTS_ANNOTATE): ClinVar with its index, and gnomAD's chrM sites.
 MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -s "$MC" ] && [ -s "${MC}.tbi" ]; then NF+=(--mito_clinvar "$MC"); fi; arg --gnomad_mito "${G}/gnomad_mito/${GNOMAD_MITO_URL##*/}"

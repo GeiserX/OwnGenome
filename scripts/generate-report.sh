@@ -25,6 +25,7 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 validate_sample "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 REPORT="${SAMPLE_DIR}/${SAMPLE}_report.txt"
+run_id=$(summary_run_id "$SAMPLE_DIR")
 
 # Check sample directory exists
 if [ ! -d "$SAMPLE_DIR" ]; then
@@ -49,6 +50,7 @@ fi
 summary_current() {
   local s="${SAMPLE_DIR}/summary.json" newer src
   [ -s "$s" ] && [ ! -L "$s" ] || return 1
+  [ -z "$run_id" ] || grep -Fqx -e " \"run_id\": \"$run_id\"" -e " \"run_id\": \"$run_id\"," "$s" || return 1
   if grep -q '^  "status_file": true' "$s"; then
     [ -e "${SAMPLE_DIR}/logs/run_status.tsv" ] || return 1
   fi
@@ -80,6 +82,7 @@ if summary_current; then
 else
   # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
   from=(--assets /pgp-assets --json "/genome/${SAMPLE}/summary.json")
+  [ -z "$run_id" ] || from+=(--run-id "$run_id")
 fi
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \

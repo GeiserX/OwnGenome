@@ -671,7 +671,7 @@ impl Demo<'_> {
             );
         }
         let html =
-            pages::run_page(&self.live.cfg.assets, name, false, None).map_err(|e| e.to_string())?;
+            pages::run_page(&self.live.cfg.assets, name, false).map_err(|e| e.to_string())?;
         put(&dst.join("index.html"), &page(html, "../../"))?;
         put_json(&dst.join("results.json"), &results)?;
         let mut extras = BTreeSet::new();
@@ -811,7 +811,7 @@ impl Demo<'_> {
             &family_dst.join("frames.json"),
             &frame_document(vec![frame(checked, state)]),
         )?;
-        let html = pages::run_page(assets, FAMILY, true, None).map_err(|e| e.to_string())?;
+        let html = pages::run_page(assets, FAMILY, true).map_err(|e| e.to_string())?;
         put(&family_dst.join("index.html"), &page(html, "../../"))?;
         let people = family::members_of(&family_src)?;
         let files = out.join("family").join(FAMILY);

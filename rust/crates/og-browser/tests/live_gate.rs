@@ -280,8 +280,10 @@ fn bare_core(source: &str) -> String {
     format!(
         "{prefix}
   var snapshot = null;
-  var hasSnapshot = /^[a-f0-9]{{64}}$/.test(document.documentElement.getAttribute('data-pgp-snapshot'));
-  PGPUI.ready = hasSnapshot ? PGPUI.getJSON('snapshot.json').then(function (doc) {{ snapshot = doc; }}) : Promise.resolve();
+  var hasSnapshot = document.body.classList.contains('page-person') && document.documentElement.dataset.mode === 'live';
+  PGPUI.ready = hasSnapshot ? fetch('snapshot.json', {{cache: 'no-store', credentials: 'same-origin'}}).then(function (r) {{
+    return r.json().then(function (doc) {{ snapshot = doc; document.documentElement.dataset.pgpSnapshot = r.headers.get('ETag').slice(1, -1); }});
+  }}) : Promise.resolve();
   PGPUI.snapshot = function () {{ return snapshot; }};
   PGPUI.reloadSnapshot = function () {{ location.reload(); }};
   PGPUI.gateOwnsPage = function () {{ return false; }};

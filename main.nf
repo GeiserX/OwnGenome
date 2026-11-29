@@ -497,6 +497,25 @@ workflow {
         }
     }
 
+    // run-all.sh already recorded its attempt. Standalone Nextflow gets a
+    // fresh id even with -resume, before tasks can publish anything.
+    def report_run_id = System.getenv('OWNGENOME_RUN_ID')
+    if (!report_run_id) {
+        report_run_id = UUID.randomUUID().toString()
+        samplesheet_rows.each { row ->
+            def logs = file("${params.outdir}/${row.sample}/logs")
+            java.nio.file.Files.createDirectories(logs)
+            def temp = java.nio.file.Files.createTempFile(logs, '.run-id.', '.tmp')
+            try {
+                java.nio.file.Files.writeString(temp, report_run_id + '\n')
+                java.nio.file.Files.move(temp, logs.resolve('run_id'),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                java.nio.file.Files.deleteIfExists(temp)
+            }
+        }
+    }
+
     ch_rows = Channel
         .fromList(samplesheet_rows)
         .map { row -> [[id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null], row] }
@@ -1389,7 +1408,7 @@ workflow {
         .join(ch_gvcf.map { meta, gvcf, idx -> [meta.id, [gvcf, idx]] }, remainder: true)
         .filter { items -> items[1] != null }
         .map { id, meta, vcf, files, gvcf ->
-            def report_meta = meta + [tools: tools_list, model_type: params.model_type]
+            def report_meta = meta + [tools: tools_list, model_type: params.model_type, run_id: report_run_id]
             gvcf ? [report_meta + [gvcf: gvcf.collect { f -> f.name }], vcf, files + gvcf] : [report_meta, vcf, files]
         }
 

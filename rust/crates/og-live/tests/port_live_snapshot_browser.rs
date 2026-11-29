@@ -181,7 +181,7 @@ fn fresh_snapshot_reloads_when_a_restarted_server_has_different_content() {
 }
 
 #[test]
-fn fresh_snapshot_reloads_if_the_initial_fetch_crosses_a_publication() {
+fn fresh_snapshot_bootstraps_if_the_initial_fetch_crosses_a_publication() {
     let w = Work::new("fresh-mid-fetch");
     let script = format!(
         "{COUNT}\n{}",
@@ -214,11 +214,11 @@ fn fresh_snapshot_reloads_if_the_initial_fetch_crosses_a_publication() {
         wait(
             &mut b,
             &format!(
-                "Number(sessionStorage.r8Navigations) === 2 && {} && document.querySelector('g.box[data-step=\"07\"]').dataset.state === 'waiting'",
+                "Number(sessionStorage.r8Navigations) === 1 && {} && document.querySelector('g.box[data-step=\"07\"]').dataset.state === 'waiting'",
                 ready_with(NEW)
             )
         ),
-        "state and results from different publications did not trigger a clean navigation"
+        "snapshot bootstrap did not render both updates in the first document"
     );
 }
 
@@ -379,4 +379,170 @@ fn fresh_snapshot_bounds_reload_rate_during_trace_progress() {
         gaps.iter().all(|gap| *gap >= 5_000.0),
         "reloaded too often: {gaps:?}"
     );
+}
+
+fn current_run(w: &Work, id: &str) {
+    write(&w.root().join(RUN).join("logs/run_id"), id);
+}
+
+fn publish_as(w: &Work, id: &str) {
+    let d = w.root().join(RUN);
+    publication(w, OLD, "");
+    let path = d.join("summary.json");
+    let body = fs::read_to_string(&path).unwrap();
+    let temp = d.join("summary.new");
+    write(&temp, &format!(r#"{{"run_id":"{id}",{}"#, &body[1..]));
+    fs::rename(temp, path).unwrap();
+}
+
+#[test]
+fn an_unpublished_rerun_has_no_old_results_in_http_or_chromium() {
+    let w = Work::new("unpublished-rerun");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, true);
+    let route = format!("/runs/{RUN}/snapshot.json");
+    current_run(&w, "first-run");
+    publish_as(&w, "first-run");
+    let before = get(server.port(), &route);
+    assert!(before.text().contains(OLD));
+    current_run(&w, "next-run");
+    store(&w, RUN, &[TASK, DONE, FINISHED]);
+    let after = get(server.port(), &route);
+    assert_eq!(after.status, 200);
+
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY));
+    let shown = b.eval(CARD).unwrap();
+    assert!(
+        !after.text().contains(OLD) && !format!("{shown:?}").contains(OLD),
+        "HTTP and browser must both withhold the previous finding (HTTP: {}, browser: {shown:?})",
+        after.text().contains(OLD)
+    );
+    assert!(after.text().contains("No results yet for this run"));
+    assert!(format!("{shown:?}").contains("No results yet for this run"));
+
+    // The new attempt can publish the same findings without inheriting the old publication.
+    publish_as(&w, "next-run");
+    let republished = get(server.port(), &route);
+    assert!(republished.text().contains(OLD));
+    assert!(
+        republished
+            .text()
+            .contains(r#""summary_run_id":"next-run""#)
+    );
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, &ready_with(OLD)));
+}
+
+const ACCELERATED: &str = r#"
+const realTimeout = window.setTimeout.bind(window);
+window.setTimeout = (callback, ms, ...args) => realTimeout(callback, ms === 5000 ? 100 : ms, ...args);
+"#;
+
+#[test]
+fn a_hidden_finished_document_bootstraps_from_one_response() {
+    let w = Work::new("initial-snapshot-mismatches");
+    let script = format!(
+        "{COUNT}\n{ACCELERATED}\n{}",
+        r#"
+        Object.defineProperty(document, 'visibilityState', {get: () => 'hidden'});
+        const counted = window.fetch;
+        window.fetch = async (url, opts) => {
+          const response = await counted(url, opts);
+          const fetches = Number(sessionStorage.r8Requests);
+          if (!String(url).endsWith('snapshot.json') || fetches > 3) return response;
+          const headers = new Headers(response.headers);
+          headers.set('ETag', '"' + String(fetches).repeat(64) + '"');
+          return new Response(await response.text(), {status: response.status, headers});
+        };
+        "#,
+    );
+    let Some(mut b) = browser(&w, &script) else {
+        return;
+    };
+    let server = fixture(&w, true);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, &ready_with(OLD)));
+    thread::sleep(Duration::from_millis(450));
+    assert_eq!(
+        b.eval("Number(sessionStorage.r8Navigations)").unwrap(),
+        Value::Int(1),
+        "bootstrap mismatch reloaded a hidden, finished page"
+    );
+    assert!(is_true(
+        &mut b,
+        "sessionStorage.r8Requests === '1' && document.documentElement.dataset.pgpSnapshot === '1'.repeat(64)"
+    ));
+}
+
+#[test]
+fn repeated_poll_mismatches_allow_only_one_automatic_reload() {
+    let w = Work::new("repeat-snapshot-mismatches");
+    let script = format!(
+        "{COUNT}\n{ACCELERATED}\n{}",
+        r#"
+        const counted = window.fetch;
+        window.fetch = async (url, opts) => {
+          const response = await counted(url, opts);
+          if (!String(url).endsWith('snapshot.json') || opts.method !== 'HEAD') return response;
+          sessionStorage.r9Mismatch = Number(sessionStorage.r9Mismatch || 0) + 1;
+          return new Response(null, {headers: {'ETag': '"' + 'a'.repeat(64) + '"', 'X-Run-Active': 'true'}});
+        };
+        "#,
+    );
+    let Some(mut b) = browser(&w, &script) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, "Number(sessionStorage.r9Mismatch) >= 2"));
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        b.eval("Number(sessionStorage.r8Navigations)").unwrap(),
+        Value::Int(2),
+        "more than one automatic reload targeted the same hash"
+    );
+    assert!(is_true(
+        &mut b,
+        "document.body.textContent.includes('Results changed. Reload')"
+    ));
+}
+
+#[test]
+fn a_poll_reporting_final_never_navigates() {
+    let w = Work::new("finished-snapshot-mismatch");
+    let Some(mut b) = browser(&w, &format!("{COUNT}\n{ACCELERATED}")) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, &ready_with(OLD)));
+    publication(&w, NEW, "");
+    store(&w, RUN, &[FINISHED]);
+    thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        b.eval("Number(sessionStorage.r8Navigations)").unwrap(),
+        Value::Int(1),
+        "the finished run triggered a navigation"
+    );
+    assert!(is_true(
+        &mut b,
+        "document.body.textContent.includes('Results changed. Reload')"
+    ));
+}
+
+#[test]
+fn chart_object_key_order_does_not_change_the_snapshot_etag() {
+    let w = Work::new("snapshot-chart-order");
+    let server = fixture(&w, false);
+    let route = format!("/runs/{RUN}/snapshot.json");
+    let charts = w.root().join(RUN).join(format!("{RUN}_charts.json"));
+    write(&charts, r#"{"charts":[],"unused":{"a":1,"b":2}}"#);
+    let original = get(server.port(), &route);
+    assert!(original.text().contains(r#""unused""#));
+    write(&charts, r#"{"unused":{"b":2,"a":1},"charts":[]}"#);
+    let reordered = get(server.port(), &route);
+    assert_eq!(original.header("etag"), reordered.header("etag"));
 }
