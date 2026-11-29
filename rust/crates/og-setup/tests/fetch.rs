@@ -196,8 +196,9 @@ fn plain<'a>(url: &'a str, dest: &'a Path, kind: Kind, want: &'a str) -> Fetch<'
 
 /// A URL on a port nothing listens on: a host that is down, and the two ends of the connection
 /// that hold the port. The port is the local end of a connection to a listener of our own: a
-/// connection to it is refused at once, and the system gives it to no other socket while it is
-/// held.
+/// connection to it is refused at once, and while it is held the system gives it to no socket
+/// that asks for port 0. On macOS a socket that binds it by number with SO_REUSEADDR can still
+/// take it.
 fn down_url(path: &str) -> (String, [TcpStream; 2]) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();

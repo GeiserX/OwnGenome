@@ -1148,7 +1148,8 @@ fn a_lookup_that_fails_after_the_replay_makes_the_command_exit_1() {
 
 /// A port of 127.0.0.1 where nothing listens, and the two ends of the connection that hold it:
 /// the port is the local end of a connection to a listener of our own. A connection to it is
-/// refused at once, and the system gives it to no other socket while it is held.
+/// refused at once, and while it is held the system gives it to no socket that asks for port 0.
+/// On macOS a socket that binds it by number with SO_REUSEADDR can still take it.
 fn closed_port() -> ([std::net::TcpStream; 2], u16) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let c = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
