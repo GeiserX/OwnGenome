@@ -1095,8 +1095,8 @@ fn gzip_to(f: &Path, bytes: &[u8], err: &mut dyn Write) -> Step {
     let file = fs::File::create(f)
         .map_err(|e| fail(format!("ERROR: cannot write {}: {e}", show(f)), err))?;
     let mut c = Command::new("gzip");
-    c.arg("-c").stdin(Stdio::piped()).stdout(file);
-    let (mut child, ticket) = crate::child::spawn(&mut c)
+    c.arg("-c").stdout(file);
+    let (mut child, ticket) = crate::child::spawn_piped(&mut c)
         .map_err(|e| fail(format!("ERROR: cannot run gzip: {e}"), err))?;
     let fed = child
         .stdin
@@ -2969,7 +2969,7 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
 
 #[cfg(test)]
 mod tests {
-    use super::{finish_mocha_bed, mocha_bed_complete, reuse_chromosome};
+    use super::{finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete, reuse_chromosome};
     use std::{fs, io, path::PathBuf};
 
     struct Fixture(PathBuf);
@@ -3036,6 +3036,15 @@ mod tests {
         fs::create_dir(d.0.join("cnps.bed")).unwrap();
         assert!(finish_mocha_bed(&d.0, "chr1", "stamp", &mut io::sink()).is_err());
         assert!(!d.0.join("DONE").exists());
+    }
+
+    #[test]
+    fn gzip_feeds_the_exclusion_and_table_data_to_the_child() {
+        let d = Fixture::new("gzip-input");
+        let file = d.0.join("data.tsv.gz");
+        let contents = b"chr22\t1\t10\n";
+        gzip_to(&file, contents, &mut io::sink()).unwrap();
+        assert_eq!(gunzip(&file), contents);
     }
 
     #[test]
