@@ -164,7 +164,7 @@ run_in() {
   # Exit 137 is a SIGKILL, under a --memory limit nearly always the kernel's
   # out-of-memory killer. Most steps run under set -e and end right after
   # this call, so without this line the step's log just stopped.
-  if [ "$rc" -eq 137 ]; then run_in_killed "$@" >&2; fi
+  if [ "$rc" -eq 137 ]; then run_in_killed "$@" >&2 || true; fi
   if [ "$rc" -ne 0 ] && ! $root && [ -n "${SAMPLE:-}" ]; then
     # A root-owned *.lock (left by a Nextflow CRAM_ARCHIVE task under
     # --user root) is opened read-only and blocks nothing: not worth the hint.

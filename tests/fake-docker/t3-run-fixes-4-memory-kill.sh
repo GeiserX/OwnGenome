@@ -98,7 +98,7 @@ printf 'fai=%s fasta=%s image=x panel=y loci=z\n' "$(sha256sum "${REF}.fai" | cu
 TABLE="${GENOME_DIR}/sample1/locityper/sample1_locityper.tsv"
 
 step53() {
-  HOOK_RC=$2 run_rc "$1" env HOME="${CASE_WORK}/home53" bash "${SCRIPTS}/53-locityper.sh" sample1
+  HOOK_RC=$2 run_rc "$1" env HOME="${CASE_WORK}/home53" LOCITYPER_MEM=8 bash "${SCRIPTS}/53-locityper.sh" sample1
 }
 step53 l137 137
 expect_rc l137 137

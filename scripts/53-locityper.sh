@@ -86,9 +86,10 @@ awk -F'\t' 'NR > 1 {printf "  %-9s %-7s %s %s\n", $1, $3, ($4 == "." ? "" : $4),
 echo "Table: ${TABLE}"
 
 # A kill is no result: 137 (as for memory) or 143 ends the step with that
-# code, so run-all.sh and the caller see it fail. The table above still marks
-# the loci Locityper did not finish. The Nextflow LOCITYPER task retries such
-# a kill once with twice the memory.
+# code, so you, or a script that runs this one, see it fail. The table above
+# still marks the loci Locityper did not finish. run-all.sh runs step 53 as
+# the Nextflow LOCITYPER task instead, which retries such a kill once with
+# twice the memory.
 case "$rc" in
   137|143)
     why=""
