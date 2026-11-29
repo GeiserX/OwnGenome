@@ -139,11 +139,11 @@ TNNI3	HGNC:11947	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	
 TPM1	HGNC:12010	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:115196; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic	0	no	.
 MYL3	HGNC:7584	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:608751; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic	0	no	.
 ACTC1	HGNC:143	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:612098; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic	1	no	.
-PRKAG2	HGNC:9386	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:600858; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic; wolff parkinson white	0	no	.
+PRKAG2	HGNC:9386	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:600858; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic; wolff parkinson white; MedGen:C1833236; MedGen:CN375941; MedGen:C6063050; MONDO:MONDO:0010946; MONDO:MONDO:0800484; prkag2 related cardiomyopathy; prkag2 cardiomyopathy; prkag2 cardiac syndrome; prkag2 syndrome	0	no	.
 MYL2	HGNC:7583	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OMIM:608758; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic	30	no	.
 KCNQ1	HGNC:6294	AD	any	.	no	.	.	1.0	All P and LP	.	long QT syndrome type 1	OMIM:192500; long qt; romano ward	3	yes	.
 KCNH2	HGNC:6251	AD	any	.	no	.	.	1.0	All P and LP	.	long QT syndrome type 2	OMIM:613688; long qt; romano ward	3	yes	.
-SCN5A	HGNC:10593	AD	any	.	no	.	.	1.0	All P and LP	.	long QT syndrome type 3, Brugada syndrome	OMIM:603830; OMIM:601144; long qt; brugada; romano ward	3	yes	.
+SCN5A	HGNC:10593	AD	any	.	no	.	.	1.0	All P and LP	.	long QT syndrome type 3, Brugada syndrome	OMIM:603830; OMIM:601144; long qt; brugada; romano ward; OMIM:601154; MedGen:C1832680; MONDO:MONDO:0011003; dilated cardiomyopathy; cardiomyopathy dilated	3	yes	.
 CALM1	HGNC:1442	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 14	OMIM:616247; long qt	0	no	.
 CALM2	HGNC:1445	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 15	OMIM:616249; long qt	0	no	.
 CALM3	HGNC:1449	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 16	OMIM:618782; long qt	0	no	.

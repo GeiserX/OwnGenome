@@ -866,6 +866,100 @@ fn fu3_deletion_can_pair_with_a_confident_part_of_a_weak_combined_homozygote() {
 }
 
 #[test]
+fn an_inside_part_cannot_prove_trans_from_the_combined_calls_outside_position() {
+    let outside = ("chr1", 45_334_999, "A", "T");
+    let inside = ("chr1", 45_335_001, "G", "A");
+    let combined = hit(
+        ("chr1", 45_334_999, "ACG", "TCA"),
+        "MUTYH",
+        "GT:GQ:DP:PS",
+        "0|1:5:4:9",
+        ";PGP_JOINED_FROM=chr1:45334999:A:T|chr1:45335001:G:A",
+    );
+    let dels = mutyh_deletion("1|0", Some("9"));
+    let mut wrong = Vec::new();
+    for hits in [
+        vec![combined.clone(), good(inside, "MUTYH", "0|1", Some("9"))],
+        vec![
+            combined,
+            good(outside, "MUTYH", "0/1", None),
+            good(inside, "MUTYH", "0|1", Some("9")),
+        ],
+    ] {
+        check_deletion_pair("inside part", hits, &dels, "possibly biallelic", &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn tied_combined_rows_are_grouped_before_their_parts_in_either_order() {
+    let joined = ";PGP_JOINED_FROM=chr1:45331560:A:T|chr1:45331561:G:A";
+    let key = ("chr1", 45_331_560, "AG", "TA");
+    let phased = hit(key, "MUTYH", "GT:GQ:DP:PS", "0|1:50:30:9", joined);
+    let unphased = hit(key, "MUTYH", "GT:GQ:DP", "0/1:50:30", joined);
+    let parts = [
+        good(("chr1", 45_331_560, "A", "T"), "MUTYH", "0/1", None),
+        good(("chr1", 45_331_561, "G", "A"), "MUTYH", "0/1", None),
+    ];
+    let mut wrong = Vec::new();
+    for (name, combined) in [
+        ("phased first", [phased.clone(), unphased.clone()]),
+        ("unphased first", [unphased, phased]),
+    ] {
+        let hits: Vec<_> = combined.into_iter().chain(parts.clone()).collect();
+        let dels = no_deletions();
+        let card = sf(hits.clone(), &dels);
+        let carrier = list(hits, &dels);
+        for (view, answer) in [
+            ("SF", sf_answer(&card, "MUTYH")),
+            ("carrier", carrier_answer(&carrier, "MUTYH")),
+        ] {
+            if answer != Some("possibly biallelic") {
+                wrong.push(format!("{name} {view}: {answer:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn opposite_confident_calls_of_one_variant_leave_deletion_phase_unresolved() {
+    let trans = good(("chr1", 45_334_900, "A", "T"), "MUTYH", "0|1", Some("9"));
+    let cis = good(("chr1", 45_334_900, "A", "T"), "MUTYH", "1|0", Some("9"));
+    let dels = mutyh_deletion("1|0", Some("9"));
+    let mut wrong = Vec::new();
+    for (name, hits) in [
+        ("trans first", vec![trans.clone(), cis.clone()]),
+        ("cis first", vec![cis, trans]),
+    ] {
+        check_deletion_pair(name, hits, &dels, "possibly biallelic", &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn check_deletion_pair(
+    name: &str,
+    hits: Vec<Vec<String>>,
+    dels: &DeletionInputs,
+    want: &str,
+    wrong: &mut Vec<String>,
+) {
+    let card = sf(hits.clone(), dels);
+    let carrier = list(hits, dels);
+    let deletion = two_hit_verdict(&carrier, "MUTYH");
+    for (view, answer) in [
+        ("SF", sf_answer(&card, "MUTYH")),
+        ("carrier deletion", Some(deletion.as_str())),
+    ] {
+        if answer != Some(want) {
+            wrong.push(format!(
+                "{name} {view}: expected {want}, observed {answer:?}"
+            ));
+        }
+    }
+}
+
+#[test]
 fn the_carrier_list_and_the_sf_card_agree_on_a_gene_on_both_lists() {
     let (a, b, cc) = (MUTYH_A, MUTYH_B, MUTYH_C);
     let g = |site, gt, ps| good(site, "MUTYH", gt, ps);

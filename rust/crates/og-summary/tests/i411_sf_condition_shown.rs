@@ -506,6 +506,21 @@ fn cardiomyopathy_matches_the_listed_subtype_and_table_footnotes() {
             false,
         ),
         ("LMNA", ";CLNDN=Emery-Dreifuss_muscular_dystrophy", true),
+        ("SCN5A", ";CLNDN=Dilated_cardiomyopathy_1E", false),
+        (
+            "SCN5A",
+            ";CLNDN=Condition_of_uncertain_name;CLNDISDB=OMIM:601154",
+            false,
+        ),
+        ("SCN5A", ";CLNDN=Hypertrophic_cardiomyopathy", true),
+        ("PRKAG2", ";CLNDN=PRKAG2-related_cardiomyopathy", false),
+        ("PRKAG2", ";CLNDN=PRKAG2_syndrome", false),
+        (
+            "PRKAG2",
+            ";CLNDN=Condition_of_uncertain_name;CLNDISDB=MedGen:C6063050",
+            false,
+        ),
+        ("PRKAG2", ";CLNDN=Dilated_cardiomyopathy", true),
         (
             "TTN",
             ";CLNDN=Hypertrophic_cardiomyopathy|Dilated_cardiomyopathy",

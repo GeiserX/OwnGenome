@@ -1,7 +1,7 @@
 //! Count phase evidence from distinct alleles, including combined calls and their parts.
 
-use super::two_hits::phase_haps;
-use std::collections::{BTreeMap, BTreeSet};
+use super::two_hits::{VKey, phase_haps};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 type PhaseSets<'a> = BTreeMap<&'a str, Option<BTreeSet<usize>>>;
 
@@ -38,6 +38,114 @@ pub(super) fn half_hap(gt: &str) -> Option<usize> {
         [".", y] if !matches!(*y, "0" | ".") => Some(1),
         _ => None,
     }
+}
+
+pub(super) struct AlleleCall<'a> {
+    pub key: &'a VKey,
+    pub joined: &'a [VKey],
+    pub gt: &'a str,
+    pub ps: Option<&'a str>,
+    pub low: bool,
+}
+
+pub(super) struct AlleleGroups {
+    units: BTreeMap<VKey, VKey>,
+    unphased: BTreeSet<VKey>,
+}
+
+impl AlleleGroups {
+    /// Resolve the parts after grouping every call of the same key. A
+    /// combined allele with unresolved phase and multiple present parts
+    /// counts through those parts. Its own call can supply no placement.
+    pub(super) fn new<'a>(calls: impl IntoIterator<Item = AlleleCall<'a>>) -> Self {
+        let mut by_key: BTreeMap<&VKey, Vec<AlleleCall<'_>>> = BTreeMap::new();
+        for c in calls {
+            by_key.entry(c.key).or_default().push(c);
+        }
+        let indexes: BTreeMap<_, _> = by_key
+            .keys()
+            .copied()
+            .enumerate()
+            .map(|(i, key)| (key, i))
+            .collect();
+        let mut parent: Vec<usize> = (0..indexes.len()).collect();
+        let mut folded = vec![false; indexes.len()];
+        let mut unphased = BTreeSet::new();
+        for (&key, calls) in &by_key {
+            let joined: BTreeSet<_> = calls.iter().flat_map(|c| c.joined).collect();
+            if joined.is_empty() {
+                continue;
+            }
+            let confident = calls.iter().any(|c| !c.low);
+            let preferred = calls.iter().filter(|c| !confident || !c.low);
+            let phases = consistent_phases(preferred.clone().map(|c| (c.gt, c.ps)));
+            let in_phase = preferred.clone().all(|c| phased(c.gt, c.ps).is_some())
+                && phases.values().all(Option::is_some);
+            if !in_phase {
+                unphased.insert(key.clone());
+            }
+            let parts: Vec<_> = joined
+                .into_iter()
+                .filter(|&k| k != key)
+                .filter_map(|k| indexes.get(k).copied())
+                .collect();
+            let whole = indexes[key];
+            if !in_phase && parts.len() > 1 {
+                link(&mut parent, &mut folded, whole, parts[0]);
+            } else {
+                for part in parts {
+                    link(&mut parent, &mut folded, part, whole);
+                }
+            }
+        }
+
+        // Prefer the unfolded key. Connected components also resolve
+        // overlapping or nested declarations without a chain or cycle.
+        let mut representative = vec![None; indexes.len()];
+        for &i in indexes.values() {
+            let rep = &mut representative[root(&mut parent, i)];
+            let priority = |j: usize| (folded[j], j);
+            if rep.is_none_or(|j| priority(i) < priority(j)) {
+                *rep = Some(i);
+            }
+        }
+        let keys: Vec<_> = indexes.keys().copied().collect();
+        let units = indexes
+            .iter()
+            .filter_map(|(&key, &i)| {
+                let rep = representative[root(&mut parent, i)].unwrap();
+                (rep != i).then(|| (key.clone(), keys[rep].clone()))
+            })
+            .collect();
+        Self { units, unphased }
+    }
+
+    pub(super) fn key<'a>(&'a self, key: &'a VKey) -> &'a VKey {
+        self.units.get(key).unwrap_or(key)
+    }
+
+    pub(super) fn phase<'a>(&self, key: &VKey, ps: Option<&'a str>) -> Option<&'a str> {
+        ps.filter(|_| !self.unphased.contains(key))
+    }
+}
+
+pub(super) fn allele_groups_by_gene<'a>(
+    calls: impl IntoIterator<Item = (&'a str, AlleleCall<'a>)>,
+) -> HashMap<String, AlleleGroups> {
+    let mut genes: HashMap<&str, Vec<AlleleCall<'_>>> = HashMap::new();
+    for (gene, call) in calls {
+        genes.entry(gene).or_default().push(call);
+    }
+    genes
+        .into_iter()
+        .map(|(gene, calls)| (gene.to_owned(), AlleleGroups::new(calls)))
+        .collect()
+}
+
+fn link(parent: &mut [usize], folded: &mut [bool], from: usize, to: usize) {
+    let (a, b) = (root(parent, from), root(parent, to));
+    parent[a] = b;
+    folded[from] = true;
 }
 
 #[derive(Default)]

@@ -25,12 +25,14 @@ use super::clinvar::{
     Floor, Hit, HitRecords, VarKey, allele_copies, carrier_genotype, condition_fields, obj,
     opt_int, zygosity_word,
 };
-use super::phase::{HetPhases, consistent_phases, half_hap, phased};
+use super::phase::{
+    AlleleCall, AlleleGroups, HetPhases, allele_groups_by_gene, consistent_phases, half_hap,
+};
 use super::text::{self, gt_field};
-use super::two_hits::{DeletionInputs, Spans, Variant, gene_deletions, two_hits_from};
+use super::two_hits::{DeletionInputs, PairCall, Spans, Variant, gene_deletions, two_hits_from};
 use indexmap::IndexMap;
 use pycompat::json::Value;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The section's data: the list, or why it could not be made.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,7 +40,6 @@ pub struct Carrier(pub Value);
 
 /// One heterozygous carrier hit of a recessive gene, as the pair rule
 /// counts it.
-#[derive(Clone)]
 struct Het {
     key: VarKey,
     gt: String,
@@ -74,65 +75,41 @@ fn joined_keys(r: &[String]) -> Vec<VarKey> {
 /// still count two copies of unknown phase, whatever a low-confidence call
 /// adds; else the low-confidence word when a pair needs a low-confidence
 /// call.
-fn het_pair(hets: &[Het]) -> Option<(Option<String>, String)> {
-    let mut seen = HashSet::new();
-    let distinct: Vec<&Het> = hets.iter().filter(|h| seen.insert(&h.key)).collect();
-    // A combined allele and its parts count once, under the combined
-    // allele, when its call is phased or at most one part is here; an
-    // unphased one with two or more parts here counts through its parts,
-    // which may sit on different copies.
-    let present: HashSet<&VarKey> = hets.iter().map(|h| &h.key).collect();
-    let mut gone: HashSet<&VarKey> = HashSet::new();
-    for h in distinct.iter().filter(|h| !h.joined.is_empty()) {
-        let parts: Vec<&VarKey> = h.joined.iter().filter(|k| present.contains(k)).collect();
-        if phased(&h.gt, h.ps.as_deref()).is_some() || parts.len() <= 1 {
-            gone.extend(parts);
-        } else {
-            gone.insert(&h.key);
-        }
+fn het_pair(hets: &[(Het, usize)]) -> Option<(Option<String>, String)> {
+    let groups = AlleleGroups::new(hets.iter().map(|(h, _)| AlleleCall {
+        key: &h.key,
+        joined: &h.joined,
+        gt: &h.gt,
+        ps: h.ps.as_deref(),
+        low: h.low,
+    }));
+    let mut kept: BTreeMap<&VarKey, Vec<&Het>> = BTreeMap::new();
+    for (h, _) in hets {
+        kept.entry(groups.key(&h.key)).or_default().push(h);
     }
-    let kept: Vec<&Het> = distinct
-        .into_iter()
-        .filter(|h| !gone.contains(&h.key))
-        .collect();
     if kept.len() < 2 {
         return None;
     }
-    // Keep every confident call of an allele, including its folded parts.
-    let mut firm: HashMap<&VarKey, Vec<&Het>> = HashMap::new();
-    for h in hets.iter().filter(|h| !h.low) {
-        if !gone.contains(&h.key) {
-            firm.entry(&h.key).or_default().push(h);
-        }
-        if !h.joined.is_empty()
-            && gone.contains(&h.key)
-            && let Some(k) = h.joined.iter().find(|k| present.contains(k))
-        {
-            firm.entry(k).or_default().push(h);
-        }
-    }
+
     let mut all_phases = HetPhases::default();
     let mut firm_phases = HetPhases::default();
-    for h in kept {
-        let at = |i| (h.key.0.as_str(), h.key.1, i);
-        all_phases.add(
-            consistent_phases([(&*h.gt, h.ps.as_deref())]),
-            half_hap(&h.gt).map(at),
+    for (key, group) in kept {
+        let confident = group.iter().any(|h| !h.low);
+        let calls = group.into_iter().filter(|h| !confident || !h.low);
+        let sets = consistent_phases(
+            calls
+                .clone()
+                .map(|c| (c.gt.as_str(), groups.phase(&c.key, c.ps.as_deref()))),
         );
-        let mut calls = firm.remove(&h.key).unwrap_or_default();
-        if !h.joined.is_empty() {
-            calls.extend(hets.iter().filter(|p| !p.low && h.joined.contains(&p.key)));
+        let halves: BTreeSet<_> = calls
+            .filter(|c| &c.key == key)
+            .filter_map(|c| half_hap(&c.gt))
+            .collect();
+        let half = (halves.len() == 1).then(|| (key.0.as_str(), key.1, *halves.first().unwrap()));
+        if confident {
+            firm_phases.add(sets.clone(), half);
         }
-        if !calls.is_empty() {
-            let sets = consistent_phases(calls.iter().map(|c| (c.gt.as_str(), c.ps.as_deref())));
-            let halves: BTreeSet<_> = calls
-                .iter()
-                .filter(|c| c.key == h.key)
-                .filter_map(|c| half_hap(&c.gt))
-                .collect();
-            let half = (halves.len() == 1).then(|| *halves.first().unwrap());
-            firm_phases.add(sets, half.map(at));
-        }
+        all_phases.add(sets, half);
     }
     let (n, proof, cis) = all_phases.finish();
     let (n_firm, proof_firm, _) = firm_phases.finish();
@@ -285,8 +262,7 @@ impl Carrier {
             }
         }
         for list in hets.values() {
-            let distinct: Vec<Het> = list.iter().map(|(h, _)| h.clone()).collect();
-            let Some((word, why)) = het_pair(&distinct) else {
+            let Some((word, why)) = het_pair(list) else {
                 continue;
             };
             for (_, at) in list {
@@ -302,39 +278,34 @@ impl Carrier {
             .map(|(g, x)| (g.clone(), x.span.clone()))
             .collect();
         let (dels, read, unread) = gene_deletions(deletions, &spans);
-        let is_low = |i: usize| items[variants[i].1]["low_confidence"] == Value::Bool(true);
-        // The first part of combined row j present in the gene, in
-        // PGP_JOINED_FROM order. Only an unphased combination lends its
-        // call to that part. The combination can use its own parts.
-        let first_part = |j: usize| {
-            let g = &variants[j].0.gene;
-            vjoined[j]
-                .iter()
-                .find(|k| variants.iter().any(|(x, _)| &x.gene == g && &x.key == *k))
-        };
-        let pair_calls = variants.iter().enumerate().map(|(i, (v, _))| {
-            if !is_low(i) {
-                return (v, false, Vec::new());
+        let is_low = |at: usize| items[at]["low_confidence"] == Value::Bool(true);
+        let groups =
+            allele_groups_by_gene(variants.iter().zip(&vjoined).map(|((v, at), joined)| {
+                (
+                    v.gene.as_str(),
+                    AlleleCall {
+                        key: &v.key,
+                        joined,
+                        gt: &v.gt,
+                        ps: v.ps.as_deref(),
+                        low: is_low(*at),
+                    },
+                )
+            }));
+        let pair_calls = variants.iter().map(|(v, at)| {
+            let group = &groups[&v.gene];
+            PairCall {
+                unit: group.key(&v.key),
+                variant: v,
+                ps: group.phase(&v.key, v.ps.as_deref()),
+                low: is_low(*at),
             }
-            let confident = variants
-                .iter()
-                .enumerate()
-                .filter_map(|(j, (c, _))| {
-                    (c.gene == v.gene
-                        && !is_low(j)
-                        && (vjoined[i].contains(&c.key)
-                            || (c.copies >= v.copies
-                                && (c.key == v.key
-                                    || phased(&c.gt, c.ps.as_deref()).is_none()
-                                        && first_part(j) == Some(&v.key)))))
-                    .then_some(c)
-                })
-                .collect();
-            (v, true, confident)
         });
         let found = two_hits_from(pair_calls, &dels);
         for (v, at) in &variants {
-            if let Some(t) = found.hemi.get(&(v.gene.clone(), v.key.clone())) {
+            if v.copies >= 2
+                && let Some(t) = found.hemi.get(&(v.gene.clone(), v.key.clone()))
+            {
                 let item = &mut items[*at];
                 item.insert("genotype".into(), Value::Str("hemizygous".into()));
                 item.insert("zygosity".into(), Value::Str("hemizygous".into()));

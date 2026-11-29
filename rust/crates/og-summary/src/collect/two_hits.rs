@@ -24,6 +24,7 @@
 //! their own modules.
 
 use super::clinvar::obj;
+use super::phase::{consistent_phases, phased};
 use super::text::{self, ReadError, cell, columns, digits, rows};
 use indexmap::IndexMap;
 use og_steps::sv::postfilter::{BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, Membership};
@@ -31,9 +32,6 @@ use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use pycompat::text::isdigit;
 use std::collections::{BTreeSet, HashMap};
-
-use super::phase::{consistent_phases, phased};
-use std::borrow::Cow;
 
 /// Gene spans: chrom, start, end (1-based, inclusive).
 pub type Spans = IndexMap<String, (String, i128, i128)>;
@@ -151,6 +149,10 @@ pub fn phase_haps(gt: Option<&str>) -> Option<BTreeSet<usize>> {
 
 /// The verdict of one deletion and one small variant in one gene, and why.
 pub fn pair_phase(dl: &Deletion, v: &Variant) -> (Verdict, String) {
+    pair_phase_with_set(dl, v, v.ps.as_deref())
+}
+
+fn pair_phase_with_set(dl: &Deletion, v: &Variant, variant_ps: Option<&str>) -> (Verdict, String) {
     let inside = dl.inside && dl.chrom == v.chrom && dl.start <= v.pos && v.pos <= dl.end;
     // Read-backed phase first: on the same copy (cis) is no second hit,
     // wherever the variant sits.
@@ -159,7 +161,7 @@ pub fn pair_phase(dl: &Deletion, v: &Variant) -> (Verdict, String) {
     let mut phased: Option<(Verdict, String)> = None;
     if let (Some(hd), Some(hv)) = (&hd, &hv)
         && let Some(ps) = dl.ps.as_deref().filter(|p| !p.is_empty())
-        && Some(ps) == v.ps.as_deref()
+        && Some(ps) == variant_ps
     {
         if hd == hv {
             return (
@@ -248,76 +250,89 @@ pub fn two_hits_with(
     dels: &HashMap<String, Vec<Deletion>>,
     low: impl Fn(&Variant) -> bool,
 ) -> TwoHits {
-    two_hits_from(variants.iter().map(|v| (v, low(v), Vec::new())), dels)
+    two_hits_from(
+        variants.iter().map(|v| PairCall {
+            unit: &v.key,
+            variant: v,
+            ps: v.ps.as_deref(),
+            low: low(v),
+        }),
+        dels,
+    )
 }
 
-/// Judge the deletion with the strongest confident dosage and every
-/// matching phase call. When only a smaller dosage is confident, use the
-/// supporting call's own position as well as its copy count.
-fn deletion_call<'a>(
-    variant: &'a Variant,
-    confident: &[&'a Variant],
+pub(super) struct PairCall<'a> {
+    pub unit: &'a VKey,
+    pub variant: &'a Variant,
+    pub ps: Option<&'a str>,
+    pub low: bool,
+}
+
+/// Compare each observation at its own position. If placements disagree
+/// in the deletion's phase set, judge the calls with phase unresolved.
+fn deletion_pair<'a>(
+    calls: &[&PairCall<'a>],
     deletion: &Deletion,
-) -> Cow<'a, Variant> {
-    let Some(max_copies) = confident.iter().map(|c| c.copies).max() else {
-        return Cow::Borrowed(variant);
-    };
-    let calls = confident.iter().copied().filter(|c| c.copies == max_copies);
-    let sets = consistent_phases(calls.clone().map(|c| (c.gt.as_str(), c.ps.as_deref())));
-    let phase = deletion
+) -> (&'a Variant, Verdict, String) {
+    let sets = consistent_phases(calls.iter().map(|c| (c.variant.gt.as_str(), c.ps)));
+    let deletion_set = deletion
         .gt
         .as_deref()
         .and_then(|gt| phased(gt, deletion.ps.as_deref()))
-        .map(|(ps, _)| ps)
-        .filter(|ps| sets.get(ps).is_some_and(Option::is_some));
-    let matching = |c: &Variant| {
-        phase.is_some() && c.ps.as_deref() == phase && phased(&c.gt, c.ps.as_deref()).is_some()
+        .map(|(ps, _)| ps);
+    let matching_set = deletion_set.filter(|ps| sets.get(ps).is_some_and(Option::is_some));
+    let matching_call = |c: &PairCall<'_>| {
+        matching_set.is_some() && c.ps == matching_set && phased(&c.variant.gt, c.ps).is_some()
     };
-    let effective = |c: &Variant| {
-        let mut call = if max_copies < variant.copies {
-            c.clone()
-        } else {
-            variant.clone()
-        };
-        if call.copies != c.copies || call.ploidy != c.ploidy {
-            call.genotype = c.genotype.clone();
-        }
-        call.copies = c.copies;
-        call.ploidy = c.ploidy;
-        call.gt = c.gt.clone();
-        call.ps = phase.map(str::to_owned);
-        call
-    };
-    let best = calls
-        .filter(|c| phase.is_none() || matching(c))
-        .map(effective)
-        .min_by_key(|c| {
-            let (verdict, _) = pair_phase(deletion, c);
-            (verdict, c.key.clone(), c.gt.clone())
+    calls
+        .iter()
+        .copied()
+        .filter(|c| matching_set.is_none() || matching_call(c))
+        .map(|c| {
+            let (verdict, reason) = pair_phase_with_set(deletion, c.variant, matching_set);
+            (c.variant, verdict, reason)
         })
-        .expect("a confident call was selected");
-    Cow::Owned(best)
+        .min_by(|(a, av, aw), (b, bv, bw)| {
+            (av, &a.key, &a.gt, &a.genotype, aw).cmp(&(bv, &b.key, &b.gt, &b.genotype, bw))
+        })
+        .expect("a deletion pair has at least one call")
 }
 
 pub(super) fn two_hits_from<'a>(
-    variants: impl IntoIterator<Item = (&'a Variant, bool, Vec<&'a Variant>)>,
+    variants: impl IntoIterator<Item = PairCall<'a>>,
     dels: &HashMap<String, Vec<Deletion>>,
 ) -> TwoHits {
+    let mut grouped: IndexMap<(&str, &VKey), Vec<PairCall<'_>>> = IndexMap::new();
+    for c in variants {
+        if dels.contains_key(&c.variant.gene) {
+            grouped
+                .entry((&c.variant.gene, c.unit))
+                .or_default()
+                .push(c);
+        }
+    }
     let mut out = TwoHits::default();
-    let mut best: HashMap<(String, VKey), Verdict> = HashMap::new();
-    for (primary, low, confident) in variants {
-        let k = (primary.gene.clone(), primary.key.clone());
-        for dl in dels.get(&primary.gene).map_or(&[][..], Vec::as_slice) {
-            let v = deletion_call(primary, &confident, dl);
-            let (mut verdict, mut why) = pair_phase(dl, &v);
-            if verdict == Verdict::Biallelic && why.starts_with("the variant is called homozygous")
-            {
-                out.hemi.insert(k.clone(), dl.text.clone());
+    for ((gene, unit), calls) in grouped {
+        let key = (gene.to_owned(), unit.clone());
+        let low = calls.iter().all(|c| c.low);
+        let preferred = calls.iter().filter(|c| low || !c.low);
+        let max_copies = preferred.clone().map(|c| c.variant.copies).max().unwrap();
+        let preferred: Vec<_> = preferred
+            .filter(|c| c.variant.copies == max_copies)
+            .collect();
+        let mut best = None;
+        for dl in &dels[gene] {
+            let (v, mut verdict, mut why) = deletion_pair(&preferred, dl);
+            let hemi = verdict == Verdict::Biallelic
+                && why.starts_with("the variant is called homozygous");
+            if hemi {
+                out.hemi
+                    .insert((v.gene.clone(), v.key.clone()), dl.text.clone());
             }
             if verdict == Verdict::Cis {
                 continue;
             }
-            if low && confident.is_empty() {
+            if low {
                 verdict = Verdict::LowConfidence;
                 why = format!(
                     "the variant's call is below the call floor (low confidence), so confirm it \
@@ -330,7 +345,7 @@ pub(super) fn two_hits_from<'a>(
                 why: why.clone(),
                 deletion: dl.text.clone(),
                 variant: v.text.clone(),
-                genotype: if out.hemi.contains_key(&k) {
+                genotype: if hemi {
                     "hemizygous".into()
                 } else {
                     v.genotype.clone()
@@ -343,10 +358,10 @@ pub(super) fn two_hits_from<'a>(
                     out.entries.insert(v.gene.clone(), e);
                 }
             }
-            if best.get(&k).is_none_or(|b| verdict < *b) {
-                best.insert(k.clone(), verdict);
+            if best.is_none_or(|b| verdict < b) {
+                best = Some(verdict);
                 out.pairs.insert(
-                    k.clone(),
+                    key.clone(),
                     format!("{} with {}: {why}", verdict.word(), dl.text),
                 );
             }
