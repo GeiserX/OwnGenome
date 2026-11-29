@@ -30,6 +30,25 @@ case "$url" in
   */slow-first) sleep 2; printf '000'; exit 28 ;;
   https://192.0.2.1/*) printf '000'; exit 28 ;;
 esac
+case "$url" in
+  */literal/\$TOKEN) printf 404; exit 0 ;;
+  */timeout-once)
+    if [ "$n" -eq 1 ]; then printf '000'; exit 28; fi
+    printf 200; exit 0 ;;
+  */timeout-twice) printf '000'; exit 28 ;;
+  */head-503)
+    if [[ " $* " == *' -I '* ]]; then printf 503; else printf 206; fi
+    exit 0 ;;
+  */body-stalls)
+    if [[ " $* " == *' -I '* ]]; then printf 405; exit 0; fi
+    printf 200
+    if [[ " $* " == *' --max-filesize 1 '* ]]; then exit 63; fi
+    exit 28 ;;
+  */outage) printf '%s' "${FAKE_OUTAGE_CODE:-502}"; exit 0 ;;
+  */gone)
+    if [[ " $* " == *' -I '* ]]; then printf 410; else printf 200; fi
+    exit 0 ;;
+esac
 if [ "$n" -le "${FAKE_CURL_5XX_CALLS:-0}" ]; then printf '%s' "${FAKE_CURL_RETRY_CODE:-503}"; exit 0; fi
 case "$url" in
   *no-such-file*) printf '404' ;;
@@ -70,7 +89,7 @@ fi
 # 503 on every try: a failure that names the outage, after a bounded number of tries.
 run_self_test down 1000
 if [ "$RC" -ne 0 ]; then pass "a persistent 503 fails the self-test"; else fail "a persistent 503 passed the self-test"; fi
-if grep -qE 'SELF-TEST FAIL: github\.com answered 503 .*on all 3 tries.*outage at github\.com' <<<"$OUT"; then
+if grep -qE 'SELF-TEST FAIL: github\.com answered 503 .*after its allowed attempts.*outage at github\.com' <<<"$OUT"; then
   pass "the failure names the github.com outage"
 else
   echo "$OUT"; fail "the failure does not name the github.com outage"
@@ -207,5 +226,83 @@ elif grep -qF 'assets/data-sources.tsv:8: cannot resolve url for unknown' <<<"$o
 else
   echo "$out"; fail "an unresolved table URL lost its location"
 fi
+
+
+transport="$WORK/transport"
+mkdir -p "$transport/assets"
+printf '%s\n' 'TOKEN="substituted"' > "$transport/versions.env"
+cat <<'TABLE' | tr '|' '\t' > "$transport/assets/data-sources.tsv"
+id|installers|steps|path|parts|url|check|value|bytes|licence|installed
+literal|setup|1|files/literal||https://transport.test/literal/$TOKEN|||||-
+retry|setup|1|files/retry||https://transport.test/timeout-once|||||-
+timeout|setup|1|files/timeout||https://transport.test/timeout-twice|||||-
+fallback|setup|1|files/fallback||https://transport.test/head-503|||||-
+headers|setup|1|files/headers||https://transport.test/body-stalls|||||-
+gone|setup|1|files/gone||https://transport.test/gone|||||-
+TABLE
+state="$WORK/transport-curl"
+mkdir "$state"
+rc=0
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" LINKS_5XX_DELAY=0 bash "$checker" "$transport") || rc=$?
+
+# shellcheck disable=SC2016  # the literal dollar path is the control
+if [ "$rc" -eq 1 ] \
+  && grep -qF '| 404 | https://transport.test/literal/$TOKEN | assets/data-sources.tsv:2 |' <<<"$out" \
+  && [ "$(grep -cxF 'https://transport.test/literal/$TOKEN' "$state/calls")" -eq 1 ] \
+  && ! grep -qxF 'https://transport.test/literal/substituted' "$state/calls"; then
+  pass "literal dollar path returns its own 404 on the first request"
+else fail "a literal dollar path was changed or retried"; fi
+
+if [ "$(grep -cxF 'https://transport.test/timeout-once' "$state/calls")" -eq 2 ] \
+  && ! grep -Fq 'https://transport.test/timeout-once' <<<"$out" \
+  && [ "$(grep -cxF 'https://transport.test/timeout-twice' "$state/calls")" -eq 2 ] \
+  && grep -qF '| timed out | https://transport.test/timeout-twice |' <<<"$out"; then
+  pass "one timeout retries, and a second timeout still fails"
+else fail "the timeout retry did not recover or report the final timeout"; fi
+
+if [ "$(grep -cxF 'https://transport.test/head-503' "$state/calls")" -eq 2 ] \
+  && ! grep -Fq 'https://transport.test/head-503' <<<"$out"; then
+  pass "HEAD 503 recovers through a Range GET"
+else fail "HEAD 503 blocked the working Range GET"; fi
+
+if [ "$(grep -cxF 'https://transport.test/body-stalls' "$state/calls")" -eq 2 ] \
+  && ! grep -Fq 'https://transport.test/body-stalls' <<<"$out" \
+  && grep -qF '| 410 | https://transport.test/gone |' <<<"$out" \
+  && [ "$(grep -cxF 'https://transport.test/gone' "$state/calls")" -eq 1 ]; then
+  pass "a capped body preserves HTTP 200, and a 410 fails on its first response"
+else fail "the body hid an HTTP status or a 410 was retried"; fi
+if [ "$FAILS" -gt 0 ]; then echo "$out"; fi
+
+
+outage_tree="$WORK/outage-tree"
+mkdir -p "$outage_tree/scripts"
+printf '%s\n' 'fetch https://transport.test/outage' > "$outage_tree/scripts/one.sh"
+allowlist="$WORK/outages.tsv"
+state="$WORK/outage-curl"
+mkdir "$state"
+printf '2099-01-01\t502\thttps://transport.test/outage\tfixture outage\n' > "$allowlist"
+rc=0
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" LINKS_OUTAGES_FILE="$allowlist" LINKS_5XX_DELAY=0 \
+  bash "$checker" "$outage_tree") || rc=$?
+if [ "$rc" -eq 0 ] \
+  && [ "$(grep -cxF 'https://transport.test/outage' "$state/calls")" -eq 3 ] \
+  && grep -qF 'HTTP 502 https://transport.test/outage' <<<"$out"; then
+  pass "an active exact-status exception still probes and reports the outage"
+else echo "$out"; fail "an active exception hid the outage or stopped probing"; fi
+
+rc=0
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=404 LINKS_OUTAGES_FILE="$allowlist" \
+  bash "$checker" "$outage_tree") || rc=$?
+if [ "$rc" -eq 1 ] && grep -qF '| 404 | https://transport.test/outage |' <<<"$out"; then
+  pass "the 502 exception cannot hide a 404"
+else echo "$out"; fail "an exception matched a different HTTP status"; fi
+
+printf '2000-01-01\t502\thttps://transport.test/outage\tfixture outage\n' > "$allowlist"
+rc=0
+out=$(PATH="$WORK/bin:$PATH" FAKE_CURL_STATE="$state" FAKE_OUTAGE_CODE=200 LINKS_OUTAGES_FILE="$allowlist" \
+  bash "$checker" "$outage_tree" 2>&1) || rc=$?
+if [ "$rc" -eq 1 ] && grep -qF 'outage exception expired on 2000-01-01 UTC' <<<"$out"; then
+  pass "an expired exception fails even after the URL recovers"
+else echo "$out"; fail "an expired exception passed"; fi
 
 [ "$FAILS" -eq 0 ]

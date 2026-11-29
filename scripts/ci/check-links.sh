@@ -17,10 +17,13 @@
 #
 # Each URL gets a HEAD request (redirects followed); when that is not 200, a GET
 # of one byte (Range: bytes=0-0), since some servers refuse HEAD. 200 and 206
-# pass. HTTP 408, 429, and 5xx are retried with short backoff. Requests are capped
-# at 8 seconds each, 25 seconds per URL and 240 seconds per batch by default.
-# A timeout or a URL left over when the batch budget expires fails the check.
-# The self-test names github.com if the controls keep receiving 5xx there.
+# pass. A 404 or 410 fails immediately. The checker retries one transport
+# failure and backs off for HTTP 408, 429 and 5xx. A HEAD error can fall back
+# to a one-byte Range GET. Curl's response status still counts when its body
+# exceeds the one-byte transfer limit.
+# Requests are capped at 8 seconds each, 25 seconds per URL and 240 seconds
+# per batch by default. A confirmed upstream 5xx can be listed in the dated
+# check-links-outages.tsv file. The checker still probes it and reports it.
 #
 # Usage:
 #   scripts/ci/check-links.sh [ROOT]     check the tree at ROOT (default: repo)
@@ -44,6 +47,7 @@ LINKS_URL_TIMEOUT=${LINKS_URL_TIMEOUT:-25}
 LINKS_BATCH_TIMEOUT=${LINKS_BATCH_TIMEOUT:-240}
 LINKS_5XX_TRIES=${LINKS_5XX_TRIES:-3}
 LINKS_5XX_DELAY=${LINKS_5XX_DELAY:-2}
+LINKS_OUTAGES_FILE=${LINKS_OUTAGES_FILE:-$REPO_ROOT/scripts/ci/check-links-outages.tsv}
 
 # Prints "URL<TAB>file:line" for every candidate URL under $1, before variable
 # expansion.
@@ -77,8 +81,8 @@ expand_vars() {
 }
 
 # Enumerate the URL and checksum-list fields, then resolve them with setup's
-# own parser. The link checker has also accepted bare $NAME pins. Convert
-# them to setup's braced spelling in a temporary copy before resolving.
+# own parser. Only a whole-field bare $NAME pin needs conversion. In a
+# literal HTTP field, a dollar sign is part of the URL unless setup expands it.
 table_urls() (
   local root table tmp file id line field part url
   local -a args
@@ -100,14 +104,8 @@ table_urls() (
   done
 
   awk -F '\t' -v OFS='\t' -v dest="$tmp/assets/data-sources.tsv" '
-    function brace(s,   out, token) {
-      while (match(s, /\$\{[^}]*\}|\$[A-Z][A-Z0-9_]*/)) {
-        token = substr(s, RSTART, RLENGTH)
-        out = out substr(s, 1, RSTART - 1)
-        out = out (substr(token, 2, 1) == "{" ? token : "$" "{" substr(token, 2) "}")
-        s = substr(s, RSTART + RLENGTH)
-      }
-      return out s
+    function brace(s) {
+      return s ~ /^\$[A-Z][A-Z0-9_]*$/ ? "$" "{" substr(s, 2) "}" : s
     }
     function emit(field, part) { print $1, FNR, field, part }
     !/^#/ && $1 != "id" && NF >= 8 {
@@ -209,43 +207,62 @@ request() {
   code=$(curl -q -s -o /dev/null -w '%{http_code}' -L --globoff --path-as-is \
     --connect-timeout "$limit" --max-time "$limit" \
     -A 'OwnGenome link check (curl)' "$@" "$url" 2>/dev/null) || rc=$?
-  case "$rc" in
-    0) echo "${code:-000}" ;;
-    28) echo 'timed out' ;;
-    *) echo '000' ;;
+  # Curl can have a final response even if it aborts the body. In particular,
+  # preserve 404 and the 200 of a server that ignored the Range header.
+  case "$code" in
+    200|206|[45][0-9][0-9]) printf '%s\n' "$code" ;;
+    *)
+      if [ "$rc" -eq 28 ]; then echo 'timed out'
+      elif [ "$rc" -eq 0 ]; then echo "${code:-000}"
+      else echo '000'
+      fi
+      ;;
   esac
 }
 
-probe_host() {
-  local url code deadline now i delay
-  while IFS= read -r url; do
-    now=$(date +%s)
-    deadline=$((now + LINKS_URL_TIMEOUT))
-    if [ "$deadline" -gt "$LINKS_BATCH_DEADLINE" ]; then deadline=$LINKS_BATCH_DEADLINE; fi
-    for ((i=1; i<=LINKS_5XX_TRIES; i++)); do
+probe_url() {
+  local url=$1 code deadline now delay method=head http_attempt=1 transport_retried=0
+  now=$(date +%s)
+  deadline=$((now + LINKS_URL_TIMEOUT))
+  if [ "$deadline" -gt "$LINKS_BATCH_DEADLINE" ]; then deadline=$LINKS_BATCH_DEADLINE; fi
+  while :; do
+    if [ "$method" = head ]; then
       code=$(request "$url" "$deadline" -I)
-      case "$code" in
-        200|206|408|429|5[0-9][0-9]|000|'timed out'|'batch budget exhausted') ;;
-        *) code=$(request "$url" "$deadline" -r 0-0) ;;
-      esac
-      case "$code" in
-        408|429|5[0-9][0-9]) ;;
-        *) break ;;
-      esac
-      [ "$i" -lt "$LINKS_5XX_TRIES" ] || break
-      now=$(date +%s)
-      delay=$((LINKS_5XX_DELAY * i))
-      if [ "$((now + delay))" -ge "$deadline" ]; then
-        if [ "$deadline" -eq "$LINKS_BATCH_DEADLINE" ]; then
-          code='batch budget exhausted'
-        else
-          code='timed out'
-        fi
-        break
-      fi
-      if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
-    done
-    printf '%s\t%s\n' "$code" "$url"
+    else
+      # Servers that ignore Range must still have their response checked
+      # without fetching the file. Curl reports HTTP status on a size abort.
+      code=$(request "$url" "$deadline" -r 0-0 --max-filesize 1)
+    fi
+    case "$code" in
+      200|206|404|410|'batch budget exhausted') break ;;
+      'timed out'|000)
+        [ "$transport_retried" -eq 0 ] || break
+        transport_retried=1
+        delay=$LINKS_5XX_DELAY
+        ;;
+      408|429|5[0-9][0-9])
+        [ "$http_attempt" -lt "$LINKS_5XX_TRIES" ] || break
+        delay=$((LINKS_5XX_DELAY * http_attempt))
+        http_attempt=$((http_attempt + 1))
+        method='get'
+        ;;
+      *)
+        [ "$method" = head ] || break
+        method='get'
+        delay=0
+        ;;
+    esac
+    now=$(date +%s)
+    [ "$((now + delay))" -lt "$deadline" ] || break
+    if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
+  done
+  printf '%s\t%s\n' "$code" "$url"
+}
+
+probe_host() {
+  local url
+  while IFS= read -r url; do
+    probe_url "$url"
   done < "$1"
 }
 
@@ -262,10 +279,29 @@ report_skips() {
   fi
 }
 
+# The exception list is for exact, observed upstream 5xx responses. Validate
+# the expiry even when --since finds no changed links or the host has recovered.
+validate_outages() {
+  local today expires status url reason
+  today=$(date -u +%F) || return 1
+  while IFS=$'\t' read -r expires status url reason || [ -n "$expires" ]; do
+    case "$expires" in ""|\#*) continue ;; esac
+    if ! [[ "$expires" =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ \
+        && "$status" =~ ^5[0-9]{2}$ && "$url" =~ ^https?://[^[:space:]]+$ && -n "$reason" ]]; then
+      echo "ERROR: invalid outage entry in $LINKS_OUTAGES_FILE" >&2
+      return 1
+    fi
+    if [[ "$expires" < "$today" || "$expires" == "$today" ]]; then
+      echo "ERROR: link outage exception expired on $expires UTC for $url" >&2
+      return 1
+    fi
+  done < "$LINKS_OUTAGES_FILE"
+}
+
 # check_tree ROOT [SINCE]: check the URLs under ROOT; with SINCE (a git ref of
 # ROOT's repository), only the URLs that tree did not already have.
 check_tree() {
-  local root=$1 since=${2:-} list tmp n=0 nbad=0 nold=0 url loc code
+  local root=$1 since=${2:-} list tmp n=0 nbad=0 nold=0 noutages=0 url loc code expires
   if ! [[ "$JOBS" =~ ^[1-9][0-9]?$ && "$LINKS_REQUEST_TIMEOUT" =~ ^[1-9][0-9]?$ \
       && "$LINKS_URL_TIMEOUT" =~ ^[1-9][0-9]?$ && "$LINKS_BATCH_TIMEOUT" =~ ^[1-9][0-9]{0,2}$ \
       && "$LINKS_5XX_TRIES" =~ ^[1-5]$ && "$LINKS_5XX_DELAY" =~ ^[0-5]$ \
@@ -273,9 +309,11 @@ check_tree() {
     echo "ERROR: invalid link worker, timeout or retry setting" >&2
     return 1
   fi
+  validate_outages || return 1
   list=$(collect "$root") || { echo "ERROR: could not read the URLs under ${root}" >&2; return 1; }
   tmp=$(mktemp -d)
   : > "${tmp}/check"; : > "${tmp}/skip"; : > "${tmp}/old"
+  : > "$tmp/outages"
   if [ -z "$list" ]; then
     echo "ERROR: no URL found under ${root}; the extraction is broken or the tree is wrong." >&2
     rm -rf "$tmp"
@@ -324,7 +362,7 @@ check_tree() {
   if [ -z "${LINKS_BATCH_DEADLINE:-}" ] || [ "$LINKS_BATCH_DEADLINE" -gt "$deadline" ]; then
     LINKS_BATCH_DEADLINE=$deadline
   fi
-  export -f request probe_host
+  export -f request probe_url probe_host
   export LINKS_BATCH_DEADLINE LINKS_REQUEST_TIMEOUT LINKS_URL_TIMEOUT LINKS_5XX_TRIES LINKS_5XX_DELAY
   # Host files hold URLs verbatim. xargs receives only file names, via NUL.
   awk -F/ -v dir="$tmp" '
@@ -350,6 +388,14 @@ check_tree() {
     case "$code" in
       200|206) ;;
       *)
+        expires=$(OUTAGE_URL="$url" awk -F '\t' -v code="$code" '
+          $2 == code && $3 == ENVIRON["OUTAGE_URL"] { print $1; exit }
+        ' "$LINKS_OUTAGES_FILE")
+        if [ -n "$expires" ]; then
+          noutages=$((noutages + 1))
+          printf -- '- HTTP %s %s (%s), expires %s UTC\n' "$code" "$url" "$loc" "$expires" >> "$tmp/outages"
+          continue
+        fi
         nbad=$((nbad + 1))
         loc=$(CHECK_URL="$url" awk -F'\t' '$1 == ENVIRON["CHECK_URL"] { print $2; exit }' <<<"$list")
         [ "$nbad" -eq 1 ] && { echo "| HTTP | URL | Where |"; echo "|---|---|---|"; }
@@ -359,10 +405,14 @@ check_tree() {
     esac
   done < <(sort -t$'\t' -k2 "${tmp}/codes")
   if [ "$nbad" -eq 0 ]; then
-    echo "All ${n} answered 200."
+    echo "$((n - noutages)) of ${n} answered successfully."
   else
     echo ""
-    echo "${nbad} of ${n} did not answer 200."
+    echo "${nbad} of ${n} failed."
+  fi
+  if [ "$noutages" -gt 0 ]; then
+    printf '\nTemporary upstream outages\n\n'
+    cat "$tmp/outages"
   fi
   report_skips "$tmp/skip"
   rm -rf "$tmp"
@@ -378,7 +428,7 @@ outage() {
     code=${code// /} url=${url// /}
     [[ "$code" == 5[0-9][0-9] ]] || continue
     host=${url#*://}; host=${host%%/*}
-    echo "SELF-TEST FAIL: ${host} answered ${code} to ${url} on all ${LINKS_5XX_TRIES:-3} tries: that is an outage at ${host}, not a fault in this check. Rerun the job once ${host} answers again."
+    echo "SELF-TEST FAIL: ${host} answered ${code} to ${url} after its allowed attempts: that is an outage at ${host}, not a fault in this check. Rerun the job once ${host} answers again."
     n=$((n + 1))
   done < <(grep -E '^\| 5[0-9]{2} \|' <<<"$1" || true)
   [ "$n" -eq 0 ]
@@ -432,7 +482,7 @@ EOF
   grep -qF "| 404 | ${bad}/pinned-checksums | assets/data-sources.tsv:4 |" <<<"$out" || { echo "SELF-TEST FAIL: the pinned checksum-list URL was not reported"; fail=1; }
   grep -qF -e "| no answer | https://192.0.2.1/unreachable.tgz |" -e "| timed out | https://192.0.2.1/unreachable.tgz |" <<<"$out" || { echo "SELF-TEST FAIL: a URL with no answer was not a failure"; fail=1; }
   grep -qF 'Checked 8 download URLs' <<<"$out" || { echo "SELF-TEST FAIL: expected 8 URLs from scripts, docs and the sources table"; fail=1; }
-  grep -qF '5 of 8 did not answer 200' <<<"$out" || { echo "SELF-TEST FAIL: expected 5 of the 8 URLs to fail"; fail=1; }
+  grep -qF '5 of 8 failed' <<<"$out" || { echo "SELF-TEST FAIL: expected 5 of the 8 URLs to fail"; fail=1; }
   if grep -qF 'TESTREPO' <<<"$out"; then
     echo "SELF-TEST FAIL: \${TESTREPO} was not filled in from versions.env"; fail=1
   fi
