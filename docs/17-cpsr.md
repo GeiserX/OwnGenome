@@ -47,18 +47,20 @@ CPSR needs 16 GB of memory on a whole genome: its trace in our end test showed a
 ## Command
 ```bash
 source versions.env   # from the repository root
-docker run --rm --user root \
+out="$GENOME_DIR/$SAMPLE/cpsr"
+mkdir -p "$out/report"
+docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
   --cpus 4 --memory 16g \
   -v ${GENOME_DIR}/vep_cache:/mnt/.vep \
   -v ${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}:/mnt/bundle \
   -v ${GENOME_DIR}/${SAMPLE}/vcf:/mnt/inputs \
-  -v ${GENOME_DIR}/${SAMPLE}/cpsr:/mnt/outputs \
+  -v "$out:/mnt/outputs" \
   "${PCGR_IMAGE}" \
   cpsr \
     --input_vcf /mnt/inputs/${SAMPLE}.vcf.gz \
     --vep_dir /mnt/.vep \
     --refdata_dir /mnt/bundle \
-    --output_dir /mnt/outputs \
+    --output_dir /mnt/outputs/report \
     --genome_assembly grch38 \
     --sample_id ${SAMPLE} \
     --panel_id 0 \
@@ -66,7 +68,7 @@ docker run --rm --user root \
     --force_overwrite
 ```
 
-Run by hand like this, `--sample_id` must be 3 to 40 characters long. The script and the Nextflow module handle that for you (see Notes).
+The command writes its reports under `cpsr/report` so the sorter can create a temporary sibling inside the mounted directory. Run by hand like this, `--sample_id` must be 3 to 40 characters long. The script and the Nextflow module handle that for you (see Notes).
 
 ## Panel Options
 `--panel_id` takes one or more of these ids, comma-separated. The list is the one PCGR 2.3.2 ships (`pcgr/pcgr_vars.py`); GEP means Genomics England PanelApp. 2.3 dropped 2.2.5's panel 38 (Rhabdoid tumour predisposition), so the ids from 38 up moved down by one.

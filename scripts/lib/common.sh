@@ -145,7 +145,7 @@ run_in() {
   if $isolate; then args+=(--network none); fi
   # --root is explicit: the container runs as root (--user 0:0) even when
   # the image names another user. It is for an image that has not been shown
-  # to run unprivileged, for example PCGR in scripts/17-cpsr.sh.
+  # to run unprivileged, such as the shifted-reference GATK pass in scripts/20-mtoolbox.sh.
   if $root; then
     args+=(--user 0:0)
   else

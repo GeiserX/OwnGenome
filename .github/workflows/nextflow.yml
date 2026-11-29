@@ -183,7 +183,7 @@ jobs:
             # shellcheck disable=SC2016  # the task's Bash expands the caller IDs
             expected_user='${UID}:${GROUPS}'
             case "${process_name##*:}" in
-              CPSR|CNVPYTOR|MITO_VARIANTS) expected_user=0:0 ;;
+              CNVPYTOR|MITO_VARIANTS) expected_user=0:0 ;;
             esac
             if ! user=$(bin/docker_run_options user "$line") || [ "$user" != "$expected_user" ]; then
               echo "FAIL ${name}: effective user '${user:-unset}', expected '$expected_user'"

@@ -156,7 +156,7 @@ process PRS {
     // input_kind: gvcf when vcf is PRS_SCORE_SITES' output, vcf for the
     // sample's variants-only VCF. scores: PRS_PREPARE's, of the sample's set.
     tuple val(meta), path(vcf, stageAs: 'target/*'), val(input_kind), path(scores, stageAs: 'pgs')
-    path(panel)          // [] without an ancestry panel
+    path(panel, stageAs: 'ancestry-panel.tar.zst')  // [] without an ancestry panel
 
     output:
     tuple val(meta), path("pgsc_calc"), val(input_kind), emit: results
@@ -170,7 +170,7 @@ process PRS {
     // Absolute: the task runs in its own work folder, where a relative
     // --pgsc_calc would name nothing.
     def pipeline = params.pgsc_calc ? "${file(params.pgsc_calc).toAbsolutePath()}/main.nf" : 'pgsc_calc-src/main.nf'
-    def ancestry = panel ? "--run_ancestry \$(readlink -f ${panel})" : ''
+    def ancestry = panel ? '--run_ancestry "$(readlink -f -- ancestry-panel.tar.zst)"' : ''
     // PRS_PREPARE kept the strand-ambiguous rows of the scores that passed
     // its strand check; pgsc_calc keeps them too. WGS only, as step 25: the
     // genotypes must come from the sample's gVCF.

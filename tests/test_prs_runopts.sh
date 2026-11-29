@@ -96,8 +96,19 @@ expect "every user and network form is dropped, the rest kept in order" \
   "${FIXED} --cpu-shares 256 --memory-swappiness 0 --label a=b"
 expect "the sex folder's mount stays before the outer flags" \
   "--cpu-shares 256" ' -v "/w/sex:/w/sex:ro"' "${FIXED}"' -v "/w/sex:/w/sex:ro" --cpu-shares 256'
-expect "a glob is passed as it is, not expanded to the files of the task folder" \
-  "--cpu-shares 256 *" "" "${FIXED} --cpu-shares 256 *"
+expect "a glob in an option value is passed through without expansion" \
+  "--label name=* --cpu-shares 256" "" "${FIXED} --label name=* --cpu-shares 256"
+expect "grouped and shell-quoted user flags are removed" \
+  '-iu0:0 --us"er"=0:0 --label a=b' "" "${FIXED}"' -i --label a=b'
+expect "removing a grouped user flag preserves the spelling of the other flags" \
+  '-"i"u0:0 "-tiu"0:0 --la"bel" a=b' "" "${FIXED} -\"i\" \"-ti\" --la\"bel\" a=b"
+expect "a flag-like label value is kept whole" \
+  '--label -update=kept --user 0:0' "" "${FIXED} --label -update=kept"
+if "${REPO}/bin/docker_run_options" filter --not-a-docker-option > "${WORK}/unknown.out" 2> "${WORK}/unknown.err" ||
+   ! grep -q -- '--not-a-docker-option' "${WORK}/unknown.err"; then
+  echo "FAIL: unknown Docker option was not diagnosed"
+  FAILS=$((FAILS + 1))
+fi
 # A quote and a backslash, escaped for the single-quoted config string.
 expect "a quote and a backslash are escaped for the config" \
   "--label 'a=b c' --env X=a\\b" "" "${FIXED} --label \\'a=b c\\' --env X=a\\\\b"
@@ -201,7 +212,7 @@ wrapper MOSDEPTH "$caller"
 wrapper MITO_VARIANTS "$caller --user 0:0"
 if bash "${WORK}/stub-check.sh" > "${WORK}/stub.log"; then echo "ok:   caller and root wrappers pass"
 else cat "${WORK}/stub.log"; FAILS=$((FAILS + 1)); fi
-for opts in '--user root' '--user 23:42' '--user=23:42' '-u23:42' '-u=23:42'; do
+for opts in '-iu23:42' '--us"er"=23:42' '--user root' '--user 23:42' '--user=23:42' '-u23:42' '-u=23:42'; do
   wrapper MOSDEPTH "$caller $opts"
   if bash "${WORK}/stub-check.sh" > "${WORK}/stub.log"; then
     echo "FAIL: wrapper accepts later user option $opts"
