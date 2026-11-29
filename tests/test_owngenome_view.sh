@@ -53,7 +53,8 @@ PORT=$((20000 + RANDOM % 20000))
 # A python3 that fails, first on PATH: the viewer must not need one.
 NOPY="${WORK}/nopy"
 mkdir -p "$NOPY"
-printf '#!/bin/sh\necho "python3 was called: $*" >&2\nexit 127\n' > "${NOPY}/python3"
+NOPY_STUB='#!/bin/sh\necho "python3 was called: $*" >&2\nexit 127\n'
+printf '%b' "$NOPY_STUB" > "${NOPY}/python3"
 chmod 755 "${NOPY}/python3"
 
 view() {
