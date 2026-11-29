@@ -47,6 +47,10 @@ intentionally differs from the archived oracle. To recompute a checksum, pass
 the comparison kind and the actual filename to
 `og dev parity-compare --canonical` and pipe the result to `sha256sum`.
 
+The `report-render` goldens also cover scope marks and the `stale` case. When a
+summary title or scope line changes, regenerate them with the `og` built from
+the merged tree and review the `known.tsv` rows.
+
 The `cn-engine` goldens come from the per-gene tools at
 605645249e6762c52a84ac58a28968f269b16536. The E2E case checks HBA regions and
 tables, the RhD rows, and the LPA table and interval against those results.
