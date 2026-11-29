@@ -332,7 +332,7 @@ fn timeout_retries_once_and_range_is_hard_limited() {
                 } else {
                     0
                 };
-                classify(url, method, exit, code)
+                classify(url, method, exit, &format!("{code}\t{url}\t0\t"))
             },
         );
         assert_eq!(status, result);
@@ -375,7 +375,10 @@ fn batch_timeout_reports_every_unstarted_url() {
 #[test]
 fn curl_distinguishes_range_caps_from_a_reset_or_stalled_body() {
     let output = |message: &str| format!("200\t{HOST}\t1\t{message}");
-    assert_eq!(classify(HOST, Method::Range, 63, "200").unwrap(), Ok(200));
+    assert_eq!(
+        classify(HOST, Method::Range, 63, &output("")).unwrap(),
+        Ok(200)
+    );
     assert_eq!(
         classify(
             HOST,
@@ -397,10 +400,13 @@ fn curl_distinguishes_range_caps_from_a_reset_or_stalled_body() {
         Ok(0)
     );
     assert_eq!(
-        classify(HOST, Method::Range, 28, "200").unwrap(),
+        classify(HOST, Method::Range, 28, &output("")).unwrap(),
         Err("timed out".into())
     );
-    assert_eq!(classify(HOST, Method::Head, 28, "410").unwrap(), Ok(410));
+    assert_eq!(
+        classify(HOST, Method::Head, 28, &format!("410\t{HOST}\t0\t")).unwrap(),
+        Ok(410)
+    );
 }
 
 #[test]
@@ -688,7 +694,10 @@ fn invalid_probe_result_cannot_drop_failure_rows_or_change_counts() {
         None,
         &Outages::default(),
         &test_config(),
-        &|url, method, _| classify(url, method, 0, url.rsplit('/').next().unwrap()),
+        &|url, method, _| {
+            let code = url.rsplit('/').next().unwrap();
+            classify(url, method, 0, &format!("{code}\t{url}\t0\t"))
+        },
     )
     .unwrap();
     let (status, text) = render(&report);
@@ -1065,4 +1074,77 @@ fn scheduled_workflow_publishes_other_sections_when_the_link_report_is_unreadabl
         assert!(summary.contains(text), "{summary}");
     }
     assert_eq!(read(&root.join("status")).unwrap(), "rc=1\n");
+}
+
+#[test]
+fn inventory_sorts_full_paths_in_c_order() {
+    let tree = Scratch::new().unwrap();
+    write_fixture(
+        &tree.0,
+        "scripts/foo/bar.sh",
+        "fetch https://fixture.test/nested\nfetch https://fixture.test/shared\n",
+    );
+    write_fixture(
+        &tree.0,
+        "scripts/foo-bar.sh",
+        "fetch https://fixture.test/sibling\nfetch https://fixture.test/shared\n",
+    );
+    let mut out = Vec::new();
+    let status = run(&["--list".into(), tree.0.display().to_string()], &mut out).unwrap();
+    assert_eq!(status, 0);
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        concat!(
+            "https://fixture.test/sibling\tscripts/foo-bar.sh:1\n",
+            "https://fixture.test/shared\tscripts/foo-bar.sh:2, scripts/foo/bar.sh:2\n",
+            "https://fixture.test/nested\tscripts/foo/bar.sh:1\n",
+        ),
+    );
+}
+
+#[test]
+fn batch_deadline_dispatches_ten_groups_in_hostname_order() {
+    let urls: IndexMap<_, _> = (1..=10)
+        .map(|n| (format!("https://host{n}.test/file"), format!("a:{n}")))
+        .collect();
+    let config = Config {
+        jobs: 1,
+        batch_timeout: Duration::from_millis(400),
+        ..test_config()
+    };
+    let calls = Mutex::new(Vec::new());
+    let results = probe::all(&urls, &config, &|url, _, limit| {
+        calls.lock().unwrap().push(url.to_owned());
+        if url == "https://host2.test/file" {
+            std::thread::sleep(limit);
+            return Ok(Err("timed out".into()));
+        }
+        Ok(Ok(if url == "https://host10.test/file" {
+            404
+        } else {
+            200
+        }))
+    })
+    .unwrap();
+    assert_eq!(
+        calls.into_inner().unwrap(),
+        [
+            "https://host1.test/file",
+            "https://host10.test/file",
+            "https://host2.test/file",
+        ],
+    );
+    assert_eq!(results.len(), 10);
+    assert_eq!(results[0].2, Ok(200));
+    assert_eq!(results[1].2, Ok(404));
+    assert_eq!(
+        results[2].2.as_ref().map_err(String::as_str),
+        Err("timed out")
+    );
+    assert!(
+        results[3..]
+            .iter()
+            .all(|(_, _, status)| status.as_ref().map_err(String::as_str)
+                == Err("batch budget exhausted"))
+    );
 }

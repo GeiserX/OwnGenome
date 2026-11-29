@@ -27,6 +27,7 @@ rustix.workspace = true
 fancy-regex = "=0.16.2"
 regex-syntax = "=0.8.11"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+url = "2"
 
 [lints]
 workspace = true

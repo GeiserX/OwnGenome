@@ -120,6 +120,8 @@ pub(super) fn all<'a>(
             rows.push((url, loc, Err("could not determine URL host".into())));
         }
     }
+    // Host groups are dispatched in hostname order.
+    groups.sort_keys();
     let batch = config.end()?;
     let next = AtomicUsize::new(0);
     thread::scope(|scope| -> Result<()> {
@@ -245,20 +247,18 @@ pub(super) fn curl(url: &str, method: Method, timeout: Duration) -> Result<Statu
         .ok_or_else(|| format!("curl terminated: {}", result.status))?;
     let output = std::str::from_utf8(&result.stdout)
         .map_err(|e| format!("could not read curl result: {e}"))?;
-    if output.splitn(4, '\t').count() != 4 {
-        return Err(format!(
-            "could not read curl result (exit {exit}): incomplete response metadata"
-        ));
-    }
     classify(url, method, exit, output)
 }
 
 pub(super) fn classify(url: &str, method: Method, exit: i32, output: &str) -> Result<Status> {
     let mut fields = output.splitn(4, '\t');
-    let code = fields.next().unwrap_or_default();
-    let effective = fields.next().unwrap_or_default();
-    let size = fields.next().unwrap_or_default();
-    let error = fields.next().unwrap_or_default();
+    let (Some(code), Some(effective), Some(size), Some(error)) =
+        (fields.next(), fields.next(), fields.next(), fields.next())
+    else {
+        return Err(format!(
+            "could not read curl result (exit {exit}): incomplete response metadata"
+        ));
+    };
     if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
         return Err(format!(
             "could not read curl result (exit {exit}): expected an HTTP status"
@@ -267,6 +267,22 @@ pub(super) fn classify(url: &str, method: Method, exit: i32, output: &str) -> Re
     let code = code
         .parse::<u16>()
         .map_err(|e| format!("could not read curl HTTP status: {e}"))?;
+    // Curl uses 000 when it received no HTTP response. A real status must
+    // have an effective URL, which we validate without rewriting its path.
+    if code != 0
+        && (inventory::authority(effective).is_none()
+            || effective.contains(|c: char| c.is_whitespace() || c.is_control() || c == '\\')
+            || url::Url::parse(effective).is_err())
+    {
+        return Err(format!(
+            "could not read curl result (exit {exit}): expected an HTTP(S) effective URL"
+        ));
+    }
+    if !size.bytes().all(|b| b.is_ascii_digit()) || size.parse::<u64>().is_err() {
+        return Err(format!(
+            "could not read curl result (exit {exit}): expected a numeric download size"
+        ));
+    }
     if (400..600).contains(&code) {
         // Keep a known server error even if its body did not finish.
         return Ok(Ok(code));

@@ -31,7 +31,12 @@ pub(super) fn scan(root: &Path) -> Result<Inventory> {
         if optional_metadata(&directory)?.is_some() {
             discover(&directory, extension, &root.join("scripts/ci"), &mut files)?;
         }
-        files.sort();
+        // The prefix is common to all files, so these bytes sort the relative paths in C order.
+        files.sort_unstable_by(|a, b| {
+            a.as_os_str()
+                .as_encoded_bytes()
+                .cmp(b.as_os_str().as_encoded_bytes())
+        });
         for file in files {
             let relative = file
                 .strip_prefix(root)
