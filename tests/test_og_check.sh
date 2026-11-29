@@ -150,9 +150,16 @@ mkdir -p "${T}/fake" "${T}/genome"
 printf '#!/bin/sh\necho "openjdk version \\"17.0.1\\"" >&2\n' > "${T}/fake/java"
 printf '#!/bin/sh\necho "fake nextflow: must not be reached" >&2\nexit 99\n' > "${T}/fake/nextflow"
 chmod 755 "${T}/fake/java" "${T}/fake/nextflow"
-out=$(PATH="${T}/fake:${PATH}" GENOME_DIR="${T}/genome" SKIP_VALIDATION=true bash "${C}/scripts/run-all.sh" s1 male 2>&1); rc=$?
-expect "run-all.sh with SKIP_VALIDATION=true stops on a stale og" "$rc" 2 "$out" "*ERROR: og is stale:*run scripts/setup.sh --og*"
-[[ "$out" != *"must not be reached"* ]] && ok "run-all.sh stopped before nextflow" || bad "run-all.sh reached nextflow"
+# run-all.sh needs Bash 4.4. Find a supported interpreter even when the suite
+# itself runs under the system Bash 3.2; without one, skip only these two checks.
+launcher_bash=$(PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}" command -v bash)
+if [ -n "$launcher_bash" ] && "$launcher_bash" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'; then
+  out=$(PATH="${T}/fake:${PATH}" GENOME_DIR="${T}/genome" SKIP_VALIDATION=true "$launcher_bash" "${C}/scripts/run-all.sh" s1 male 2>&1); rc=$?
+  expect "run-all.sh with SKIP_VALIDATION=true stops on a stale og" "$rc" 2 "$out" "*ERROR: og is stale:*run scripts/setup.sh --og*"
+  [[ "$out" != *"must not be reached"* ]] && ok "run-all.sh stopped before nextflow" || bad "run-all.sh reached nextflow"
+else
+  echo "SKIP: launcher assertions need bash >= 4.4"
+fi
 out=$(GENOME_DIR="${T}/genome" bash "${C}/scripts/validate-setup.sh" 2>&1); rc=$?
 expect "validate-setup.sh fails a stale og" "$rc" 1 "$out" "*[[]FAIL[]]*og is stale:*run scripts/setup.sh --og*"
 plant "$h1"
