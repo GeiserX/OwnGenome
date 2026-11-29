@@ -18,6 +18,8 @@ static MENTIONS: LazyLock<Regex> = LazyLock::new(|| {
         r"|(?-u:\b(?:pipx|uv|uvx|PYTHON_IMAGE|OG_PYTHON)\b)",
         // Raw spellings that the earlier gate recognized when reading literals.
         r"|(?-u:\B)\\(?:x70|u\{0*70\})(?:ython|ypy|ip)[0-9]*(?:\.[0-9]+)*(?-u:\b)",
+        // Consume the full run before a heredoc can match its last two brackets.
+        r"|<{3,}",
         r#"|<<-?[ \t]*['"\\]?(?i:py[a-z0-9_]*|[a-z0-9_]*python[a-z0-9_]*|eopy)(?-u:\b)"#,
     ))
     .expect("valid interpreter mention pattern")
@@ -113,8 +115,10 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
         } else {
             "mention"
         };
-        for _ in MENTIONS.find_iter(line) {
-            findings.push(finding(rel, index + 1, kind, line));
+        for mention in MENTIONS.find_iter(line) {
+            if !mention.as_str().starts_with("<<<") {
+                findings.push(finding(rel, index + 1, kind, line));
+            }
         }
     }
     findings
@@ -382,6 +386,18 @@ mod tests {
                 [finding(path, 1, "mention", "/*python3*/")]
             );
         }
+    }
+
+    #[test]
+    fn here_strings_do_not_match_heredoc_delimiters() {
+        let report = run("here-string", "script.sh", "cat <<<pyproject\n", "");
+        assert!(report.failures.is_empty(), "{:?}", report.failures);
+        assert!(scan_text("script.sh", "cat <<<<pyproject\n").is_empty());
+        assert_eq!(scan_text("script.sh", "cat <<<python\n").len(), 1);
+        assert_eq!(
+            scan_text("script.sh", "cat <<'PY'\nprint(1)\nPY\n").len(),
+            1
+        );
     }
 
     #[test]

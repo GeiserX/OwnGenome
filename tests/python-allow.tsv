@@ -10,7 +10,7 @@ modules/local/mito_variants/main.nf	1
 modules/local/pharmcat/main.nf	1
 rust/crates/og-dev/src/images.rs	6
 rust/crates/og-dev/src/lib.rs	4
-rust/crates/og-dev/src/python_gate.rs	43
+rust/crates/og-dev/src/python_gate.rs	45
 rust/crates/og-dev/tests/ci_readers.rs	2
 rust/crates/og-dev/tests/python_gate_oracle.rs	2
 rust/crates/og-facts/src/vrs.rs	4
