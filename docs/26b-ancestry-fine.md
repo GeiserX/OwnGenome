@@ -139,6 +139,20 @@ End-to-end timings in CI on the reduced panel (the fixture's slices plus chr22:2
 | The step with the painting of chr22:20-35 Mb | 18 s | 100 bootstrap replicates (about 5 s), Beagle phasing (about 11 s), painting with 1,670 reference haplotypes (under 1 s) |
 | The same through the Nextflow pipeline, with the HTML report | 47 s | about 25 s of it is Nextflow starting |
 
+### On a whole genome
+
+One run of the step on the whole-genome gVCF of DeepVariant 1.6.1's public case study (GIAB's HG003), against the full panel, with `THREADS=4`. The panel has 1,012,613 SNVs, 111,071 of them in the model, and 835 painting references. The host was a shared x86-64 Linux machine, in November 2026. Peak memory is the peak resident memory of the tool's process.
+
+| Part | Time | Peak memory |
+|---|---|---|
+| Genotyping the panel's SNVs from the gVCF | 1 min 30 s | |
+| `og ancestry-fine project`, 100 bootstrap replicates | 4 min 45 s to 5 min 6 s | 234 MiB |
+| Beagle phasing of the 22 chromosomes | 10 min 53 s | 1.9 GB |
+| `og ancestry-fine paint`: 984,558 SNVs, 1,670 reference haplotypes, 5 rounds of fitting | 29 to 31 s | 647 MiB |
+| The whole step | 18 min | 1.9 GB (Beagle) |
+
+The step wrote 13 MB. `setup.sh --ancestry-fine-panel` took 73 minutes. It stores the panel in 1.7 GB and keeps gnomAD's 22 panel files, 19 GB, in the downloads folder, unless setup runs with `--no-keep-downloads`. On nine simulated whole genomes painted at weight 0.2, one per genome, the painting took 28 to 84 seconds with 4 threads on the shared host, and peaked at 628 to 640 MiB.
+
 ### Painting accuracy and runtime
 
 The benchmark used five simulated genomes per scenario, covering chromosomes 9, 15, and 21. Both engines painted with the same references from a panel capped at 200 per group. The simulator used a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each of the other groups contributes four. The held-out people were removed from the phasing panel, painting map, and frequency model.
@@ -151,7 +165,9 @@ The benchmark used five simulated genomes per scenario, covering chromosomes 9, 
 | S3 | 0.7227 | 0.6267 | 0.7469 | 0.6618 | 15 | 2123 | 182 | 1272 |
 | S4 | 0.7817 | 0.6622 | 0.8049 | 0.6899 | 9 | 2880 | 206 | 1280 |
 
-In base-pair accuracy, og scored higher than RFMix on unadmixed genomes (S0, 0.9981 vs 0.9927) and on S3 (0.7227 vs 0.6267) and S4 (0.7817 vs 0.6622). og was slightly behind on recent two-way admixture (S1, 0.9614 vs 0.9657) and behind on recent three-way admixture (S2, 0.8764 vs 0.8983). For the recent mixes (S1 and S2), painting took about 20 seconds per genome and peaked at about 200 MB for og, compared with about 47 minutes and 1.3 GB for RFMix. Across all five scenarios, the range was 9 to 22 seconds and 140 to 216 MiB for og, and 35 to 48 minutes and 1,272 to 1,309 MiB for RFMix. The 1.1 follow-up will work on the gap in recent three-way admixture. The [ancestry engine benchmark](https://github.com/GeiserX/OwnGenome/blob/main/docs/research/ancestry-engine-benchmark.md) has the simulation, the scoring, the breakpoint counts and the fraction errors.
+In base-pair accuracy on these genomes, og scored higher than RFMix on unadmixed genomes (S0, 0.9981 vs 0.9927) and on S3 (0.7227 vs 0.6267) and S4 (0.7817 vs 0.6622). og was slightly behind on recent two-way admixture (S1, 0.9614 vs 0.9657) and behind on recent three-way admixture (S2, 0.8764 vs 0.8983). For the recent mixes (S1 and S2), painting took about 20 seconds per genome and peaked at about 200 MB for og, compared with about 47 minutes and 1.3 GB for RFMix. Across all five scenarios, the range was 9 to 22 seconds and 140 to 216 MiB for og, and 35 to 48 minutes and 1,272 to 1,309 MiB for RFMix. The 1.1 follow-up will work on the gap in recent three-way admixture. These times and peaks cover the three benchmark chromosomes. On a whole genome, the painting takes 28 to 84 seconds and peaks at about 650 MiB ([On a whole genome](#on-a-whole-genome)).
+
+The table comes from the seeds that the painter's evidence weight (0.2) was chosen on. On five new genomes per scenario, made with other seeds, og scored 0.9718 in S0, 0.9453 in S1, 0.8660 in S2, 0.7137 in S3 and 0.8126 in S4. In S0, RFMix painted all five new genomes without an error (1.0000). On one unadmixed Native American genome, og painted one of the two copies East Asian on 13% of the bases of the three benchmark chromosomes (accuracy 0.8723). On all 22 chromosomes, the same genome scored 0.9756, and the five new unadmixed genomes together scored 0.9939. Between the two seed sets, og's score changed by 0.026 in S0, 0.016 in S1, 0.010 in S2, 0.009 in S3 and 0.031 in S4. RFMix was run on the new seeds in S0 only. The [ancestry engine benchmark](https://github.com/GeiserX/OwnGenome/blob/main/docs/research/ancestry-engine-benchmark.md) has the simulation, the scoring, the breakpoint counts and the fraction errors.
 
 ## Interpreting Results
 
@@ -166,7 +182,7 @@ In base-pair accuracy, og scored higher than RFMix on unadmixed genomes (S0, 0.9
 - Continental-level similarity is well supported. Country-level similarity is supported only where the panel has that country and its neighbours are genetically apart. Below that the step says little.
 - Splits within Iberia are weak for every method; the panel has IBS (Spanish) and Basque only.
 - Greek and Southern Italian ancestry overlap, and the panel has no Greek population at all: a Greek genome is described with Italy, the Levant and the Caucasus.
-- Groups the panel samples poorly (Native American, North African) are estimated less well. Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
+- Groups the panel samples poorly (Native American, North African) are estimated less well. The painting has 70 Native American reference haplotypes and can paint part of a Native American genome as East Asian. One simulated unadmixed Native American genome scored 0.9756 over the 22 autosomes (2.4% of its bases painted wrong). Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
 - A population the panel lacks, Ashkenazi Jewish for one, gets no group of its own: its genomes are described with the nearest groups.
 - The panel is small for regional answers. The smallest regional group, Southern Africa, has 12 reference people, and a regional fraction rests on that group's frequencies.
 - The painting uses the continental groups only. It cannot say which part of Europe a segment is most similar to.
@@ -175,7 +191,7 @@ In base-pair accuracy, og scored higher than RFMix on unadmixed genomes (S0, 0.9
 
 ## Notes
 
-- The e2e case (`tests/e2e/ancestry-fine-grained-1.sh`) checks HG002 from its gVCF, HG002's GIAB genotypes on chr22:20-35 Mb, and a planted person whose first half comes from a Yoruba and second half from a Han Chinese person (both left out of the panel): the planted person must come out near half and half with a painting that switches at the junction. A red control in the same case moves every reference person's label to the next group and checks that the HG002 checks then fail. The case also checks that Oceania is left out and named, and that og writes its fitted painting parameters for chr22. A two-sample gVCF must stop the step and the Nextflow module with the reason and no fractions.
+- The e2e case (`tests/e2e/ancestry-fine-grained-1.sh`) checks HG002 from its gVCF, HG002's GIAB genotypes on chr22:20-35 Mb, and a planted person whose first half comes from a Yoruba and second half from a Han Chinese person (both left out of the panel): the planted person must come out near half and half with a painting that switches at the junction. A red control in the same case moves every reference person's label to the next group and checks that the HG002 checks then fail. Three genomes simulated with `og ancestry-fine simulate` from the people left out of the panel are painted and scored against their known truth on chr22:20-35 Mb: Africa and East Asia mixed, West Eurasia and East Asia mixed, and one West Eurasian. Each floor is that genome's own measured score with a margin, so the floors catch a change in og's results on these three genomes and do not bound its accuracy on others. They have three red controls: the first genome against the panel with rotated labels, and the second genome's painting moved 1.5 Mb or over-segmented. The case also checks that Oceania is left out and named, and that og writes its fitted painting parameters for chr22. A two-sample gVCF must stop the step and the Nextflow module with the reason and no fractions.
 
 ## Links
 
