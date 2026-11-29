@@ -111,7 +111,10 @@ step53() {
 step53 s53-other "$OTHER"
 output_has s53-other 'built from another reference'
 output_lacks s53-other 'Database:'
+: > "$FAKE_DOCKER_LOG"
 step53 s53-good "$GOOD"
+docker_log_has '^run image=[^ ]*locityper.* --memory 24g .* bash -c ' \
+  "standalone Locityper did not give its preproc/genotype container 24 GB"
 output_lacks s53-good 'another reference'
 output_has s53-good 'Database: '
 step53 s53-none ""

@@ -57,7 +57,10 @@ case "$args" in
     fi
     o=$(sed -n 's/.* -o \([^ ]*\) .*/\1/p' <<<"$args")
     h=$(host_path "$o")
-    mkdir -p "$(dirname "$h")"
+    if ! mkdir "${h}_tiddit" 2>/dev/null; then
+      echo "fake TIDDIT: output folder exists"
+      exit 0
+    fi
     printf '##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' > "${h}.vcf" ;;
   *" gridss "*|*"gridss.sh "*|*"/gridss "*)
     w=$(sed -n 's/.* --workingdir \([^ ]*\) .*/\1/p' <<<"$args")
@@ -82,9 +85,26 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/sv-hook"
 run_expect 0 tiddit-mem2 "${SCRIPTS}/04a-tiddit.sh" sample1
 output_has tiddit-mem2 'assembly skipped'
 docker_log_has '^run image=[^ ]*tiddit.* --skip_assembly ' "TIDDIT ran without --skip_assembly although only a BWA-MEM2 index exists"
+tiddit_bad=0
+if ! grep -qE '^run image=[^ ]*tiddit.* --memory 16g .* tiddit --sv ' "$FAKE_DOCKER_LOG"; then
+  echo "FAIL: TIDDIT's default container did not get 16 GB"
+  tiddit_bad=1
+fi
 for ext in amb ann bwt pac sa; do : > "${REF}.${ext}"; done
+OUT="${GENOME_DIR}/sample1/sv_tiddit"
+: > "${OUT}/keep.txt"
 : > "$FAKE_DOCKER_LOG"
-run_expect 0 tiddit-bwa "${SCRIPTS}/04a-tiddit.sh" sample1
+TIDDIT_MEM=20 run_rc tiddit-bwa "${SCRIPTS}/04a-tiddit.sh" sample1
+if [ "$RC" -ne 0 ]; then
+  echo "FAIL: TIDDIT could not rerun with its previous work directory present"
+  tiddit_bad=1
+fi
+if ! grep -qE '^run image=[^ ]*tiddit.* --memory 20g .* tiddit --sv ' "$FAKE_DOCKER_LOG"; then
+  echo "FAIL: TIDDIT_MEM=20 did not reach the TIDDIT container"
+  tiddit_bad=1
+fi
+[ "$tiddit_bad" -eq 0 ] || fail "TIDDIT rerun or memory limit"
+[ -f "${OUT}/keep.txt" ] && [ -f "${OUT}/sample1_sv.vcf.gz.tbi" ] || fail "TIDDIT lost a sibling file or did not index the rerun"
 output_has tiddit-bwa 'local assembly enabled'
 if grep -q -- '--skip_assembly' "$FAKE_DOCKER_LOG"; then fail "TIDDIT skipped assembly although the classic BWA index exists"; fi
 FAKE_TIDDIT_NO_VCF=1 run_rc tiddit-no-vcf "${SCRIPTS}/04a-tiddit.sh" sample1

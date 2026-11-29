@@ -67,7 +67,7 @@ echo "[1/2] Locityper preproc and genotype (${THREADS} threads)..."
 # stops leaves its loci "not called", with the log beside the table.
 rc=0
 # shellcheck disable=SC2016  # $1 to $7 belong to the inner bash
-run_in --cpus "$THREADS" --memory 16g "$LOCITYPER_IMAGE" bash -c '
+run_in --cpus "$THREADS" --memory 24g "$LOCITYPER_IMAGE" bash -c '
     { locityper preproc -a "$1" -r "$2" -j "$3/counts.jf" -o "$4/preproc" -@ "$5" ${6:+-b "$6"} \
         && locityper genotype -a "$1" -d "$3/db" -p "$4/preproc" -o "$4/gt" -@ "$5"; } > "$7" 2>&1' \
   _ "$(cpath "$BAM")" "$REF_FASTA_C" "$(cpath "$DATA")" "$(cpath "$WORK")" "$THREADS" \

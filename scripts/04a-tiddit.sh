@@ -4,6 +4,7 @@
 # Input: sorted BAM + GRCh38 reference
 # Output: SV VCF in $GENOME_DIR/<sample>/sv_tiddit/
 # Runtime: ~30-60 minutes per 30X genome (with --skip_assembly)
+# TIDDIT_MEM: container memory limit in GiB (default 16).
 # NOTE: TIDDIT's local assembly realigns contigs with classic `bwa mem`, so it
 # needs the classic BWA index next to the reference (.amb .ann .bwt .pac .sa,
 # the files GRIDSS needs too). BWA-MEM2's index (.bwt.2bit.64) does not count.
@@ -13,6 +14,7 @@ set -euo pipefail
 SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 THREADS=${THREADS:-4}   # common.sh defaults to 8
+TIDDIT_MEM=${TIDDIT_MEM:-16}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
@@ -59,9 +61,11 @@ fi
 # TIDDIT exits 0 when one of its own checks fails, so its output is checked
 # below and its log kept for the error message.
 TIDDIT_LOG="${OUTPUT_DIR}/${SAMPLE}_tiddit.log"
-rm -f "${OUTPUT_DIR}/${SAMPLE}.vcf"
+# TIDDIT refuses to start when its work directory from an earlier call exists.
+rm -rf -- "${OUTPUT_DIR}/${SAMPLE}_tiddit"
+rm -f -- "${OUTPUT_DIR}/${SAMPLE}.vcf"
 echo "[1/3] Running TIDDIT SV caller..."
-run_in --cpus "$THREADS" --memory 8g \
+run_in --cpus "$THREADS" --memory "${TIDDIT_MEM}g" \
   "$TIDDIT_IMAGE" \
   tiddit --sv \
     --bam "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
