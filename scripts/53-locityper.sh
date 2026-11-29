@@ -63,8 +63,9 @@ rm -rf "$WORK" "$TABLE" "$LOG"
 mkdir -p "$WORK"
 
 echo "[1/2] Locityper preproc and genotype (${THREADS} threads)..."
-# Locityper's exit code goes to the table, not to this script: a run that
-# stops leaves its loci "not called", with the log beside the table.
+# Locityper's exit code goes to the table: a run that stops leaves its loci
+# "not called", with the log beside the table. A kill (137 or 143) also
+# fails the step, after the table (the end of this script).
 rc=0
 # shellcheck disable=SC2016  # $1 to $7 belong to the inner bash
 run_in --cpus "$THREADS" --memory 16g "$LOCITYPER_IMAGE" bash -c '
@@ -83,3 +84,16 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 1g "$LOCITYPER_IMAGE" 
 echo ""
 awk -F'\t' 'NR > 1 {printf "  %-9s %-7s %s %s\n", $1, $3, ($4 == "." ? "" : $4), ($12 == "." ? "" : "(filter " $12 ")")}' "$TABLE"
 echo "Table: ${TABLE}"
+
+# A kill is no result: 137 (as for memory) or 143 ends the step with that
+# code, so run-all.sh and the caller see it fail. The table above still marks
+# the loci Locityper did not finish. The Nextflow LOCITYPER task retries such
+# a kill once with twice the memory.
+case "$rc" in
+  137|143)
+    why=""
+    [ "$rc" -ne 137 ] || why=", most likely out of memory"
+    echo "ERROR: 53-locityper.sh: Locityper was killed (exit ${rc})${why}, so the loci it did not finish read \"not called\". Run step 53 through run-all.sh (TOOLS=...,locityper): its LOCITYPER task retries a kill once with twice the memory, up to --max_memory." >&2
+    exit "$rc"
+    ;;
+esac
