@@ -7,6 +7,15 @@
 #       version the release is named after. The release notes are the tag's
 #       CHANGELOG.md entry; scripts/ci/release-notes.sh checks and writes them.
 #
+#   check-release.sh tag-sha TAG
+#       Resolve the fully qualified local tag to its commit.
+#
+#   check-release.sh remote-tag TAG SHA
+#       Check that origin still advertises that tag and its peeled commit.
+#
+#   check-release.sh source SHA FILE
+#       Check the build artifact's recorded source SHA.
+#
 #   check-release.sh checks RUNS.TSV [--ignore NAME]...
 #       RUNS.TSV is the tagged commit's check runs, one per line:
 #       name<TAB>status<TAB>conclusion (as `gh api .../commits/SHA/check-runs`
@@ -17,6 +26,9 @@
 #   check-release.sh accuracy SHA RUNS.JSON
 #       RUNS.JSON lists runs of hg002-accuracy.yml from the repository's
 #       Actions API. The latest dispatch on main at SHA must have succeeded.
+#
+#   check-release.sh full-accuracy
+#       The hosted chr20 benchmark cannot satisfy the full-genome floors.
 #
 #   check-release.sh declared
 #       The working tree: nextflow.config declares exactly one manifest
@@ -60,16 +72,40 @@ manifest_version() {
   printf '%s\n' "$v"
 }
 
+tag_sha() {
+  [[ "$1" =~ $semver ]] || die "the tag is not of the form vMAJOR.MINOR.PATCH"
+  git -C "$ROOT" rev-parse -q --verify "refs/tags/$1^{commit}" \
+    || die "tag $1 does not exist or does not point to a commit"
+}
+
 case "$MODE" in
   tag)
     TAG=${1:?Usage: $0 tag TAG}
     [ $# -eq 1 ] || die "tag takes one argument, TAG; the release notes come from scripts/ci/release-notes.sh"
-    [[ "$TAG" =~ $semver ]] || die "the tag is not of the form vMAJOR.MINOR.PATCH"
-    git -C "$ROOT" rev-parse -q --verify "refs/tags/${TAG}" >/dev/null || die "tag ${TAG} does not exist in this repository"
-    declared=$(git -C "$ROOT" show "${TAG}:nextflow.config" | manifest_version)
+    src=$(tag_sha "$TAG")
+    declared=$(git -C "$ROOT" show "${src}:nextflow.config" | manifest_version)
     [ "v${declared}" = "$TAG" ] \
       || die "tag ${TAG} does not match the version nextflow.config declares at that commit (${declared}): bump manifest.version in a pull request, then tag the merged commit"
     echo "OK: ${TAG} matches manifest.version"
+    ;;
+  tag-sha)
+    [ $# -eq 1 ] || die "tag-sha takes one argument, TAG"
+    tag_sha "$1"
+    ;;
+  remote-tag)
+    [ $# -eq 2 ] && [[ "$1" =~ $semver && "$2" =~ ^[0-9a-f]{40}$ ]] \
+      || die "remote-tag needs a release tag and commit SHA"
+    tag_ref="refs/tags/$1"
+    refs=$(git -C "$ROOT" ls-remote --exit-code origin "$tag_ref" "$tag_ref^{}") \
+      || die "could not read $tag_ref from origin"
+    remote_sha=$(awk -v ref="$tag_ref" '$2 == ref {tag=$1} $2 == ref "^{}" {peeled=$1}
+      END {print (peeled ? peeled : tag)}' <<< "$refs")
+    [ "$remote_sha" = "$2" ] || die "$tag_ref no longer points to the built commit $2"
+    ;;
+  source)
+    [ $# -eq 2 ] && [[ "$1" =~ ^[0-9a-f]{40}$ ]] || die "source needs a commit SHA and source file"
+    [ -f "$2" ] && cmp -s "$2" <(printf '%s\n' "$1") \
+      || die "release artifact source revision does not match $1"
     ;;
   checks)
     RUNS=${1:?Usage: $0 checks RUNS.TSV [--ignore NAME]...}
@@ -107,14 +143,20 @@ case "$MODE" in
     RUNS=${2:?Usage: $0 accuracy SHA RUNS.JSON}
     [ $# -eq 2 ] && [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "expected a commit SHA and HG002 workflow runs"
     run=$(jq -c --arg sha "$SHA" '
-      .workflow_runs | map(select(.head_sha == $sha and .head_branch == "main"
-                                  and .event == "workflow_dispatch")) | max_by(.run_number)
+      ".github/workflows/hg002-accuracy.yml" as $path
+      | .workflow_runs
+      | map(select(.head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch"
+                   and (.path == $path or .path == ($path + "@main") or .path == ($path + "@refs/heads/main"))))
+      | max_by(.run_number)
     ' "$RUNS") || die "could not read HG002 Accuracy workflow runs"
     [ "$run" != null ] || die "no HG002 Accuracy run for the tagged commit $SHA"
     id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid HG002 Accuracy run ID"
     jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
       || die "HG002 Accuracy run $id did not succeed for the tagged commit $SHA"
     echo "$id"
+    ;;
+  full-accuracy)
+    die "full-genome HG002 requires a trusted runner host; chr20 evidence cannot satisfy the release floors"
     ;;
   declared)
     declared=$(manifest_version < "${ROOT}/nextflow.config")
@@ -142,6 +184,6 @@ case "$MODE" in
     echo "OK: the og binaries and THIRD-PARTY-LICENSES.txt match SHA256SUMS, and the notices of the Rust standard library, musl, htslib and htscodecs are in it"
     ;;
   *)
-    die "usage: $0 [--repo DIR] {tag TAG | checks RUNS.TSV [--ignore NAME]... | accuracy SHA RUNS.JSON | declared | dist DIR}"
+    die "usage: $0 [--repo DIR] {tag TAG | tag-sha TAG | remote-tag TAG SHA | source SHA FILE | checks RUNS.TSV [--ignore NAME]... | accuracy SHA RUNS.JSON | full-accuracy | declared | dist DIR}"
     ;;
 esac

@@ -59,11 +59,12 @@ MEGAnE output. [Step 50 benchmark and E2E case](50-mei.md)
 | GIAB v4.2.1 | Tandem repeats | Indel | 0.989010 | 0.977141 | 0.983039 |
 | Q100 v5.0q | All | SV | 0.876108 | 0.231196 | 0.365848 |
 
-## Fixed release gate
+## Whole-genome comparison floors
 
-The gate compares precision, recall, and F1 on each of the 17 rows to the
-checked-in floors. All three metrics come from the archived counts.
-[Release floors](https://github.com/GeiserX/OwnGenome/blob/main/assets/hg002-accuracy-gate.tsv)
+The offline whole-genome gate compares precision, recall, and F1 on each
+of the 17 rows to the checked-in floors. All three metrics come from the
+archived counts.
+[Whole-genome floors](https://github.com/GeiserX/OwnGenome/blob/main/assets/hg002-accuracy-full-genome.tsv)
 · [Baseline counts](https://github.com/GeiserX/OwnGenome/blob/main/rust/crates/og-dev/tests/data/hg002-accuracy-baseline.tsv)
 
 For each row, the false-positive and false-negative allowances are 5% of
@@ -73,8 +74,8 @@ query true positives. The recall floor moves the false-negative allowance
 from truth true positives to false negatives. The F1 floor uses half of
 each allowance, rounded down to whole calls, to catch smaller simultaneous
 drops in precision and recall. Each floor rounds down to six decimal places.
-These allowances are regression budgets for one measured baseline. There
-are no repeat measurements of run-to-run variation.
+These allowances are regression budgets for a single archived
+whole-genome run.
 
 The scoring script records the SHA-256 of each summary, truth VCF,
 confident-region BED, reference, query VCF, and applicable stratification
@@ -83,22 +84,31 @@ name and checks the summary hash and pinned input hashes. It exits with
 status 1 when evidence is missing, hashes differ, a required row is
 absent, or any metric falls below its floor.
 
-GitHub Release requires a successful `HG002 Accuracy` workflow dispatch
-on `main` for the exact tagged commit. From a clean checkout of that
-commit on a benchmark host, run the following commands. Use fresh
-directories on a disk with space for a whole-genome FASTQ run. Install
-the [setup prerequisites](getting-started.md) first.
+## Hosted release benchmark
+
+Dispatch `HG002 Accuracy` on `main` while the commit to check is its
+tip. The hosted job uses the public [HG002 fixture](https://github.com/GeiserX/OwnGenome/releases/tag/fixture-v9),
+derived from GIAB alignments, and the v4.2.1 confident-region BED and
+truth VCF. It verifies their SHA-256 checksums before it calls chr20
+bases 10,000,000 through 10,500,000 with DeepVariant. Hap.py reports
+genotype-aware SNV and indel precision, recall, and F1 for that slice.
+The job requires true-positive calls in both classes and archives the
+counts, scores, and checksums.
 
 ```bash
-./scripts/ci/hg002-release-evidence.sh run "$GENOME_DIR" "$EVIDENCE"
-gh workflow run hg002-accuracy.yml --ref main -F "evidence=@$EVIDENCE/payload.txt"
+gh workflow run hg002-accuracy.yml --ref main
 ```
 
-The benchmark regenerates the aligned BAM and callsets from the pinned
-FASTQs. Dispatch while the scored commit is the tip of `main`. GitHub
-verifies the bundle's source SHA and reruns the score checks before it
-archives the passing table, provenance, and `samtools coverage -r chr20`
-from Manta's input BAM. The release notes link that workflow run.
+Release checks the workflow path, commit SHA, and successful conclusion
+in GitHub's run metadata before downloading the chr20 artifact by run
+ID. It checks that the binaries were built from the same commit. The
+51 whole-genome floors are outside this hosted benchmark. Release
+remains blocked until a trusted runner host can produce full-genome
+HG002 evidence for the tagged commit.
+
+Use `publish-release.yml` for releases. The legacy `release.yml`
+workflow is disabled, and release tags are protected against updates
+and deletions.
 
 ## Published comparisons
 
@@ -134,6 +144,7 @@ source versions.env
 
 export GENOME_DIR=/path/to/data
 EVIDENCE=/path/to/evidence
+mkdir -p "$EVIDENCE"
 ./scripts/ci/hg002-accuracy.sh reads "$GENOME_DIR"
 ```
 
@@ -187,7 +198,7 @@ with MAFFT refinement.
 ```bash
 ./scripts/ci/hg002-accuracy.sh score "$GENOME_DIR" "$EVIDENCE"
 sv_summary="$EVIDENCE/q100-sv/refine.variant_summary.json"
-gate=assets/hg002-accuracy-gate.tsv
+gate=assets/hg002-accuracy-full-genome.tsv
 ./bin/og dev evidence accuracy \
     "$EVIDENCE/q100.extended.csv" "$EVIDENCE/v421.extended.csv" \
     "$sv_summary" "$gate" versions.env

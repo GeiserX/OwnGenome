@@ -79,6 +79,33 @@ g add -A && g commit -qm "fix: a patch after 1.0.0"
 g tag v1.0.1
 expect 0 "patch tag v1.0.1 with matching manifest.version passes" --repo "$T" tag v1.0.1
 
+# A same-named branch and tag can select different revisions. Only the tag
+# names the build, and the tag must still point there before publishing.
+source=$(g rev-parse HEAD)
+previous=$(g rev-parse HEAD^)
+g branch v1.0.1 "$previous"
+expect 0 "the release source resolves the tag in preference to a same-name branch" --repo "$T" tag-sha v1.0.1
+[[ "$out" == "$source" ]] || bad "tag-sha gave $out instead of $source"
+test "$source" != "$previous" || bad "the branch and tag must differ in this fixture"
+bare="$T/remote.git"
+git init -q --bare "$bare"
+g remote add origin "$bare"
+g push -q origin refs/tags/v1.0.1
+expect 0 "the original remote release tag is accepted" --repo "$T" remote-tag v1.0.1 "$source"
+g tag -a -m "Annotated tag fixture" v1.0.2 "$previous"
+g push -q origin refs/tags/v1.0.2
+expect 0 "an annotated remote tag is checked against its peeled commit" --repo "$T" remote-tag v1.0.2 "$previous"
+expect 1 "a remote ref to a different commit is refused" --repo "$T" remote-tag v1.0.1 "$previous"
+cause "no longer points to the built commit"
+expect 1 "a missing remote tag is refused" --repo "$T" remote-tag v1.0.3 "$source"
+cause "could not read refs/tags/v1.0.3 from origin"
+printf '%s\n' "$source" > "$T/build-sha.txt"
+expect 0 "a binary artifact from the selected commit passes" source "$source" "$T/build-sha.txt"
+expect 1 "a binary artifact from another commit is refused" source "$previous" "$T/build-sha.txt"
+cause "release artifact source revision does not match"
+expect 1 "a binary artifact without a source revision is refused" source "$source" "$T/no-build-sha.txt"
+cause "release artifact source revision does not match"
+
 # --- checks ---
 tab=$'\t'
 runs() { printf '%s\n' "$@" > "${T}/runs.tsv"; }
@@ -112,7 +139,8 @@ old_sha=$(g rev-parse HEAD^)
 accuracy_run() {
   jq -nc --arg sha "$1" --arg state "$2" --arg branch "${3:-main}" --argjson number "${4:-1}" '
     {id: $number, run_number: $number, head_sha: $sha, head_branch: $branch,
-     event: "workflow_dispatch", status: "completed", conclusion: $state}'
+     event: "workflow_dispatch", path: ".github/workflows/hg002-accuracy.yml",
+       status: "completed", conclusion: $state}'
 }
 accuracy_runs() {
   jq -s '{workflow_runs: .}' > "$T/accuracy.json"
@@ -126,6 +154,20 @@ cause "no HG002 Accuracy run for the tagged commit"
 accuracy_run "$sha" success topic | accuracy_runs
 expect 1 "a green HG002 result run off main is refused" accuracy "$sha" "$T/accuracy.json"
 cause "no HG002 Accuracy run for the tagged commit"
+accuracy_run "$sha" success | jq '.event = "push"' | accuracy_runs
+expect 1 "a green HG002 result from an event other than dispatch is refused" accuracy "$sha" "$T/accuracy.json"
+cause "no HG002 Accuracy run for the tagged commit"
+{ accuracy_run "$sha" success
+  accuracy_run "$sha" success main 2 | jq '.status = "queued" | .conclusion = null'
+} | accuracy_runs
+expect 1 "a queued retry for the same commit takes precedence over a passing result" accuracy "$sha" "$T/accuracy.json"
+cause "HG002 Accuracy run 2 did not succeed"
+accuracy_run "$sha" success | jq '.path = ".github/workflows/another.yml"' | accuracy_runs
+expect 1 "a successful result from another workflow is refused" accuracy "$sha" "$T/accuracy.json"
+cause "no HG002 Accuracy run for the tagged commit"
+jq -nc --arg sha "$sha" '{source_revision: $sha, result: "pass", workflow_runs: []}' > "$T/accuracy.json"
+expect 1 "a relabelled result without an Actions run is refused" accuracy "$sha" "$T/accuracy.json"
+cause "no HG002 Accuracy run for the tagged commit"
 for result in failure cancelled skipped neutral; do
   { accuracy_run "$sha" success; accuracy_run "$sha" "$result" main 2; } | accuracy_runs
   expect 1 "the latest HG002 result of $result blocks release" accuracy "$sha" "$T/accuracy.json"
@@ -133,6 +175,11 @@ for result in failure cancelled skipped neutral; do
 done
 accuracy_run "$sha" success | accuracy_runs
 expect 0 "a passing HG002 result for the tagged commit is accepted" accuracy "$sha" "$T/accuracy.json"
+
+# The hosted workflow covers one slice. None of the whole-genome floors
+# can be satisfied by a successful run of that workflow.
+expect 1 "a passing chr20 result does not permit full-genome release" full-accuracy
+cause "full-genome HG002 requires a trusted runner host"
 
 # --- declared ---
 D="${T}/declared"

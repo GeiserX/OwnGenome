@@ -1,72 +1,80 @@
 #!/usr/bin/env bash
-# Produce or verify an HG002 release evidence bundle.
+# Call and score the public GIAB HG002 chr20 fixture from this checkout.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 die() { echo "ERROR: $*" >&2; exit 1; }
-files=(
-    q100.extended.csv q100.extended.csv.provenance.json
-    v421.extended.csv v421.extended.csv.provenance.json
-    refine.variant_summary.json refine.variant_summary.json.provenance.json
-    manta-chr20-coverage.tsv
-)
+[[ ${1:-} == run && $# == 3 && "$2" == /* && "$3" == /* ]] || die "usage: $0 run WORK_DIR EVIDENCE_DIR (absolute paths)"
+work=$2 evidence=$3
+[[ ! -e "$evidence" ]] || die "use a fresh evidence directory"
+[[ -z "$(git status --porcelain)" ]] || die "run the benchmark in a clean checkout"
+revision=$(git rev-parse HEAD)
+# shellcheck source=../../versions.env
+source versions.env
+input="$work/input"
+data="$work/data"
+aligned="$data/HG002/aligned"
+mkdir -p "$input" "$aligned" "$evidence/tmp"
+fixture=https://github.com/GeiserX/OwnGenome/releases/download/fixture-v9
+region=chr20:10000000-10500000
+manifest="$evidence/input-checksums.sha256"
+cat > "$manifest" <<'PINS'
+d51fe5b5648ed967b8c16d3e237204ecf594a1f2d535651439ca8741d8976fda  HG002_slice.bam
+430c8afeb5b4df80e7009ddd06e8b357e933990a98e6cd267b0bc6803d3b5236  HG002_slice.bam.bai
+529f166132b104ab95b4975a66e190e95c754e7e175e32173565cc126ec160fb  HG002_truth_chr20.bed
+785e31f6a91b8e175b2740b2a9b8cd9a216cf7bc6d5dce1ec0be5bd439b83614  HG002_truth_chr20.vcf.gz
+bd93bfc1dc8c2f54bcdcdd3a6b69254f70795dcb3404de4cc1c206a1207d9684  HG002_truth_chr20.vcf.gz.tbi
+PINS
+while read -r expected file; do
+    if [[ ! -f "$input/$file" ]]; then
+        curl --fail --location --retry 4 --continue-at - --output "$input/$file.partial" "$fixture/$file"
+        printf '%s  %s\n' "$expected" "$input/$file.partial" | sha256sum --check -
+        mv "$input/$file.partial" "$input/$file"
+    fi
+done < "$manifest"
+(cd "$input" && sha256sum --check "$manifest")
+scripts/ci/hg002-accuracy.sh reference "$data"
+cp -f "$input/HG002_slice.bam" "$aligned/HG002_sorted.bam"
+cp -f "$input/HG002_slice.bam.bai" "$aligned/HG002_sorted.bam.bai"
+ref=GRCh38_no_alt_analysis_set.fasta
+GENOME_DIR="$data" REF_FASTA="$data/reference/$ref" INTERVALS="$region" THREADS=2 DV_MEM=6g \
+    scripts/03-deepvariant.sh HG002 male
 
-gate() {
-    local dir=$1
-    bin/og dev evidence accuracy "$dir/q100.extended.csv" "$dir/v421.extended.csv" \
-        "$dir/refine.variant_summary.json" assets/hg002-accuracy-gate.tsv versions.env
-}
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -e RTG_MEM=4g \
+    -v "$data:/data:ro" -v "$input:/input:ro" -v "$evidence:/out" \
+    --entrypoint hap.py "$HG002_HAPPY_IMAGE" --engine vcfeval --gender male --pass-only \
+    --threads 2 --no-roc --scratch-prefix /out/tmp -r "/data/reference/$ref" \
+    -f /input/HG002_truth_chr20.bed -o /out/chr20 \
+    /input/HG002_truth_chr20.vcf.gz /data/HG002/vcf/HG002.vcf.gz
 
-case ${1:-} in
-    run)
-        [[ $# == 3 && "$2" == /* && "$3" == /* ]] || die "run needs two absolute paths, DATA_DIR and EVIDENCE_DIR"
-        data=$2 evidence=$3
-        [[ ! -e "$data" && ! -e "$evidence" ]] || die "use fresh directories for release benchmark data and evidence"
-        [[ -z "$(git status --porcelain)" ]] || die "run the release benchmark in a clean checkout"
-        revision=$(git rev-parse HEAD)
-        # shellcheck source=../../versions.env
-        source versions.env
-        scripts/ci/hg002-accuracy.sh reads "$data"
-        scripts/ci/hg002-accuracy.sh reference "$data"
-        rust/og.sh build
-        GENOME_DIR="$data" INPUT=fastq TOOLS=manta SKIP_VALIDATION=true THREADS=16 \
-            scripts/run-all.sh HG002 male --max_memory 30.GB --publish_dir_mode link
-        scripts/ci/hg002-accuracy.sh score "$data" "$evidence"
-        cp "$evidence"/q100-sv/refine.variant_summary.json{,.provenance.json} "$evidence/"
-        docker run --rm --user "$(id -u):$(id -g)" \
-            -v "$data/HG002/aligned:/aligned:ro" "$SAMTOOLS_IMAGE" \
-            samtools coverage -r chr20 /aligned/HG002_sorted.bam > "$evidence/manta-chr20-coverage.tsv"
-        gate "$evidence" > "$evidence/result.md"
-        [[ "$(git rev-parse HEAD)" == "$revision" ]] && git diff --quiet HEAD \
-            || die "pipeline checkout changed during the benchmark"
-        args=()
-        for file in "${files[@]}"; do args+=(--rawfile "$file" "$evidence/$file"); done
-        # The expected summary CSVs fit in a workflow_dispatch input when compressed.
-        jq -nc --arg source_revision "$revision" "${args[@]}" \
-            '{source_revision: $source_revision, files: ($ARGS.named | del(.source_revision))}' \
-            | gzip -n -c | base64 | tr -d '\n' > "$evidence/payload.txt"
-        [[ "$(wc -c < "$evidence/payload.txt")" -lt 65000 ]] || die "encoded HG002 evidence exceeds the dispatch input limit"
-        ;;
-    verify)
-        [[ $# == 4 && "$2" =~ ^[0-9a-f]{40}$ ]] || die "verify needs a commit SHA, PAYLOAD and a fresh output directory"
-        revision=$2 payload=$3 evidence=$4
-        [[ ! -e "$evidence" ]] || die "use a fresh output directory"
-        [[ -s "$payload" && "$(wc -c < "$payload")" -lt 65000 ]] || die "invalid HG002 evidence payload size"
-        mkdir "$evidence"
-        bundle="$evidence/bundle.json"
-        base64 -d < "$payload" | gzip -dc | head -c 524289 > "$bundle"
-        [[ "$(wc -c < "$bundle")" -le 524288 ]] || die "decoded HG002 evidence exceeds the size limit"
-        jq -e -s --arg sha "$revision" 'length == 1 and .[0].source_revision == $sha' "$bundle" >/dev/null \
-            || die "HG002 evidence source revision does not match $revision"
-        for file in "${files[@]}"; do
-            jq -ej --arg name "$file" '.files[$name] | select(type == "string" and length > 0)' \
-                "$bundle" > "$evidence/$file" || die "HG002 evidence is missing $file"
-        done
-        rm "$bundle"
-        printf '%s\n' "$revision" > "$evidence/source-revision.txt"
-        gate "$evidence" | tee "$evidence/result.md"
-        printf '\n%s\n' "The mei-1 E2E case checks step 50 (MEGAnE) on chr20. Whole-genome MEGAnE execution awaits a completed all-in run." \
-            | tee -a "$evidence/result.md"
-        ;;
-    *) die "usage: $0 {run DATA_DIR EVIDENCE_DIR | verify SHA PAYLOAD OUT_DIR}" ;;
-esac
+# Report genotype-aware precision, recall and F1. Require assessed truth and
+# query calls, including matches for both variant classes in the pinned BED.
+awk -F ',' -v region="$region" '
+    NR == 1 {
+        for (i = 1; i <= NF; i++) col[$i] = i
+        printf "region\tclass\ttruth_tp\tquery_tp\tfn\tfp\tprecision\trecall\tf1\n"
+        next
+    }
+    $1 == "SNP" || $1 == "INDEL" {
+        if ($(col["Filter"]) != "PASS") next
+        if (++seen[$1] != 1) exit 1
+        split("TRUTH.TP QUERY.TP TRUTH.FN QUERY.FP", field, " ")
+        for (i = 1; i <= 4; i++) {
+            if (!(field[i] in col) || $(col[field[i]]) !~ /^[0-9]+$/) exit 1
+            count[i] = $(col[field[i]]) + 0
+        }
+        if (count[1] == 0 || count[2] == 0) exit 1
+        p = count[2] / (count[2] + count[4])
+        r = count[1] / (count[1] + count[3])
+        printf "%s\t%s\t%d\t%d\t%d\t%d\t%.9f\t%.9f\t%.9f\n", region, $1,
+            count[1], count[2], count[3], count[4], p, r, 2*p*r/(p+r)
+    }
+    END { if (seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1 }
+' "$evidence/chr20.summary.csv" > "$evidence/scores.tsv" \
+    || die "hap.py did not report assessed PASS SNP and INDEL matches in $region"
+
+cp "$data/HG002/vcf/HG002.vcf.gz"{,.tbi} "$evidence/"
+(cd "$evidence" && sha256sum HG002.vcf.gz HG002.vcf.gz.tbi chr20.summary.csv scores.tsv > SHA256SUMS)
+[[ "$(git rev-parse HEAD)" == "$revision" ]] && git diff --quiet HEAD \
+    || die "pipeline checkout changed during the benchmark"
+printf '%s\n' "$revision" > "$evidence/source-revision.txt"

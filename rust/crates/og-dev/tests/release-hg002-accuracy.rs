@@ -338,7 +338,7 @@ fn controls_change_one_percent_and_preserve_other_records() {
 #[test]
 fn release_floors_reject_small_regressions_in_every_row_and_metric() {
     const BASELINE: &str = include_str!("data/hg002-accuracy-baseline.tsv");
-    const FLOORS: &str = include_str!("../../../../assets/hg002-accuracy-gate.tsv");
+    const FLOORS: &str = include_str!("../../../../assets/hg002-accuracy-full-genome.tsv");
     const CSV_HEADER: &str =
         "Type,Subtype,Subset,Filter,Genotype,QQ.Field,QQ,TRUTH.TP,QUERY.TP,TRUTH.FN,QUERY.FP\n";
     let dir = Scratch::new();
