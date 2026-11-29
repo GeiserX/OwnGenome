@@ -76,7 +76,7 @@ fn on_signals() -> std::io::Result<()> {
                         std::process::exit(128 + sig);
                     }
                 })
-                .map(drop)
+                .map(|_| crate::child::own_groups())
                 .map_err(|e| e.to_string())
         })
         .clone()
@@ -134,9 +134,10 @@ pub fn alive(pid: &str) -> bool {
 }
 
 /// Whether a lock folder with no pid is older than a minute
-/// (`find LOCK -maxdepth 0 -mmin +1`).
+/// (`find LOCK -maxdepth 0 -mmin +1`). As find, it looks at the entry
+/// itself: a symlink by its own age, whether or not it leads anywhere.
 pub fn older_than_a_minute(lock: &Path, now: SystemTime) -> bool {
-    std::fs::metadata(lock)
+    std::fs::symlink_metadata(lock)
         .and_then(|m| m.modified())
         .ok()
         .and_then(|t| now.duration_since(t).ok())
@@ -203,7 +204,10 @@ pub fn acquire(lock: &Path, out: &mut dyn Write) -> std::io::Result<Lock> {
             continue;
         }
         // A lock that vanished between the two reads is taken next round.
-        if !lock.exists() {
+        // Anything else there (a symlink, dangling or not, or a file) is
+        // waited for as a lock with no pid, and taken over as stale after
+        // a minute, as lock_acquire does.
+        if std::fs::symlink_metadata(lock).is_err() {
             continue;
         }
         let pid = std::fs::read_to_string(lock.join("pid"))
@@ -309,6 +313,95 @@ mod tests {
 
     /// A folder this user may not write into is no contention: acquire
     /// says so at once instead of trying again (it spun with no message).
+    /// A buffer two threads can write and read.
+    #[derive(Clone, Default)]
+    struct Shared(std::sync::Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Shared {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// A dangling symlink where the lock goes (mkdir says it exists, and
+    /// the link leads nowhere) is a lock with no pid, as for lock_acquire:
+    /// waited for with its notice, never spun on in silence.
+    #[test]
+    fn a_dangling_symlink_at_the_lock_is_waited_for() {
+        let d = tmp("dangling");
+        let lock = d.join("x.lock");
+        std::os::unix::fs::symlink(d.join("nowhere"), &lock).unwrap();
+        let out = Shared::default();
+        let mut w = out.clone();
+        let l = lock.clone();
+        std::thread::spawn(move || {
+            let _ = acquire(&l, &mut w);
+        });
+        let want = format!(
+            "  Waiting for {} (held by process starting)...\n",
+            lock.display()
+        );
+        let start = std::time::Instant::now();
+        let mut said = String::new();
+        while start.elapsed() < Duration::from_secs(3) {
+            said = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+            if said.contains(&want) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // Without its folder the waiter's next round fails, and it ends.
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(
+            said.starts_with(&want),
+            "no waiting notice in 3 s: {said:?}"
+        );
+    }
+
+    /// A dangling symlink older than a minute is a stale lock: moved aside
+    /// and replaced by this process's lock, with lock_acquire's message.
+    #[test]
+    fn an_old_dangling_symlink_at_the_lock_is_taken_over() {
+        let d = tmp("dangling-old");
+        let lock = d.join("x.lock");
+        std::os::unix::fs::symlink(d.join("nowhere"), &lock).unwrap();
+        let old = rustix::fs::Timespec {
+            tv_sec: (SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                - 120) as _,
+            tv_nsec: 0,
+        };
+        rustix::fs::utimensat(
+            rustix::fs::CWD,
+            &lock,
+            &rustix::fs::Timestamps {
+                last_access: old,
+                last_modification: old,
+            },
+            rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let held = acquire(&lock, &mut out).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!(
+                "  Removing stale lock {} (no owner after a minute).\n",
+                lock.display()
+            )
+        );
+        assert!(std::fs::symlink_metadata(&lock).unwrap().is_dir());
+        assert!(!d.join("nowhere").exists(), "the link was followed");
+        drop(held);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_lock_that_cannot_be_made_is_an_error() {
         use std::os::unix::fs::PermissionsExt;
@@ -458,6 +551,85 @@ mod tests {
             !rest.iter().any(|l| l.contains("went on after its child")),
             "the waiting thread went on: {rest:?}"
         );
+    }
+
+    /// A child's own children are stopped too before the lock goes: a
+    /// wrapper that dies on the signal must not leave its curl writing.
+    /// The child here is a shell that starts a writer in the background and
+    /// waits; on SIGTERM the shell ends at once, and the writer, its child,
+    /// would write a second later. This test runs itself as og.
+    #[test]
+    fn a_signal_stops_a_child_s_children_before_the_lock_goes() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+        const CHILD: &str = "OG_LOCK_TEST_GRANDCHILD";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let dir = PathBuf::from(dir);
+            let _held = acquire(&dir.join("x.lock"), &mut std::io::sink()).unwrap();
+            println!("lock-held");
+            let _ = std::io::stdout().flush();
+            let _ = crate::child::status(
+                Command::new("bash")
+                    .args([
+                        "-c",
+                        "( while :; do echo late >> \"$0/written\"; sleep 0.2; done ) & echo $! > \"$0/w.tmp\" && mv \"$0/w.tmp\" \"$0/writer.pid\"; wait",
+                    ])
+                    .arg(&dir)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null()),
+            );
+            std::process::exit(9);
+        }
+        if ignored_at_start().contains(&rustix::process::Signal::TERM.as_raw()) {
+            return;
+        }
+        let d = tmp("grandchild");
+        let mut og = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "lock::tests::a_signal_stops_a_child_s_children_before_the_lock_goes",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, &d)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = std::io::BufReader::new(og.stdout.take().unwrap()).lines();
+        assert!(lines.any(|l| l.is_ok_and(|l| l.contains("lock-held"))));
+        let pid_file = d.join("writer.pid");
+        let start = std::time::Instant::now();
+        while !(pid_file.exists() && d.join("written").exists())
+            && start.elapsed() < Duration::from_secs(20)
+        {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let writer: i32 = std::fs::read_to_string(&pid_file)
+            .expect("the writer never started")
+            .trim()
+            .parse()
+            .unwrap();
+        let writer = rustix::process::Pid::from_raw(writer).unwrap();
+        let og_pid = rustix::process::Pid::from_raw(og.id() as i32).unwrap();
+        rustix::process::kill_process(og_pid, rustix::process::Signal::TERM).unwrap();
+        let status = og.wait().unwrap();
+        // Looked at the moment og is gone: the writer must be gone already.
+        let left = rustix::process::test_kill_process(writer).is_ok();
+        let lock_left = d.join("x.lock").exists();
+        let before = std::fs::read_to_string(d.join("written")).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(600));
+        let after = std::fs::read_to_string(d.join("written")).unwrap_or_default();
+        if left {
+            let _ = rustix::process::kill_process(writer, rustix::process::Signal::KILL);
+        }
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(!left, "og exited and left its child's writer running");
+        assert_eq!(before, after, "the writer wrote after the lock went");
+        assert_eq!(status.code(), Some(143), "{status}");
+        assert!(!lock_left, "the lock stayed");
     }
 
     /// Ctrl-C, a kill or a closed terminal removes the lock and exits
