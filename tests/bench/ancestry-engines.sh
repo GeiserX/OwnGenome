@@ -79,7 +79,7 @@
 # Env:
 #   THREADS          threads for each tool (default 4)
 #   BENCH_CHROMS     chromosomes to simulate, in chromosome order (default chr9
-#                    chr15 chr16 chr21: about 115,000 panel SNVs and 4.7 Morgans,
+#                    chr15 chr16 chr21: about 114,000 panel SNVs and 5.0 Morgans,
 #                    with the flat map around the centromeres of chr9 and chr16)
 #   BENCH_GENOMES    genomes per scenario (default 20)
 #   BENCH_FIRST      the number of the first genome (default 1; 21 for the
@@ -304,7 +304,7 @@ if [[ "$CHROMS" == "$DEFAULT_CHROMS" && "$SEEDS" != other &&
       $(cksum < "${PANEL}/model/paint_map.tsv") == "2775196785 11436" &&
       $(cksum < "${PANEL}/model/ref.bim") == "1310136243 3254674" &&
       $(cksum < "${WORK}/model/paint_map.tsv") == "166177856 11188" &&
-      $(cksum < "${WORK}/model/ref.bim") == "1786942341 309260" ]]; then
+      $(cksum < "${WORK}/model/ref.bim") == "675302804 422440" ]]; then
   GATED=1
   echo "Gated run on the ${SEEDS} seeds (genomes ${FIRST} to ${LAST})"
 else
@@ -589,11 +589,11 @@ awk -F'\t' -v OFS='\t' -v gated="$GATED" '
     # jackknife standard errors), rounded down: the "floors these genomes
     # give" of a tuning run. docs/research/ancestry-engine-benchmark.md has
     # the scores and the errors.
-    acc["S0"] = 0.9878; dosage["S0"] = 0.9886
-    acc["S1"] = 0.9418; dosage["S1"] = 0.9541
-    acc["S2"] = 0.8908; dosage["S2"] = 0.8948
-    acc["S3"] = 0.7130; dosage["S3"] = 0.7406
-    acc["S4"] = 0.7360; dosage["S4"] = 0.7390
+    acc["S0"] = 0.9879; dosage["S0"] = 0.9886
+    acc["S1"] = 0.9651; dosage["S1"] = 0.9705
+    acc["S2"] = 0.9032; dosage["S2"] = 0.9066
+    acc["S3"] = 0.7067; dosage["S3"] = 0.7396
+    acc["S4"] = 0.7851; dosage["S4"] = 0.8094
   }
   NR == 1 { next }
   {
