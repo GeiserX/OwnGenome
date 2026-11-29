@@ -33,6 +33,7 @@ use crate::install::keep::{dirname, exists, is_file};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::ExitStatusExt;
@@ -243,6 +244,17 @@ impl<'a> Report<'a> {
         self.warnings += 1;
     }
 
+    pub fn warn_bytes(&mut self, prefix: &str, tail: &[u8]) {
+        let _ = write!(
+            self.out,
+            "  {}[WARN]{}  {prefix}",
+            self.c.yellow, self.c.reset
+        );
+        let _ = self.out.write_all(tail);
+        let _ = self.out.write_all(b"\n");
+        self.warnings += 1;
+    }
+
     pub fn fail(&mut self, m: &str) {
         let l = format!("  {}[FAIL]{}  {m}", self.c.red, self.c.reset);
         self.say(&l);
@@ -306,6 +318,7 @@ pub struct Check {
     pub ref_dict: String,
     pub ref_fasta_c: String,
     cwd: String,
+    pipeline_images: Vec<String>,
     /// The (component, template) pairs a check asked the table for.
     pub seen: RefCell<BTreeSet<(String, String)>>,
 }
@@ -320,17 +333,25 @@ fn s(p: &str) -> bool {
     nonempty(Path::new(p))
 }
 
-fn mtime(p: &str) -> Option<SystemTime> {
+fn mtime_path(p: &Path) -> Option<SystemTime> {
     std::fs::metadata(p).ok().and_then(|m| m.modified().ok())
 }
 
-/// `[ A -ot B ]`: A is older than B, or B exists and A does not.
-pub fn older(a: &str, b: &str) -> bool {
-    match (mtime(a), mtime(b)) {
+fn mtime(p: &str) -> Option<SystemTime> {
+    mtime_path(Path::new(p))
+}
+
+fn older_path(a: &Path, b: &Path) -> bool {
+    match (mtime_path(a), mtime_path(b)) {
         (Some(x), Some(y)) => x < y,
         (None, Some(_)) => true,
         _ => false,
     }
+}
+
+/// `[ A -ot B ]`: A is older than B, or B exists and A does not.
+pub fn older(a: &str, b: &str) -> bool {
+    older_path(Path::new(a), Path::new(b))
 }
 
 /// `[ A -nt B ]`: A is newer than B, or A exists and B does not.
@@ -609,15 +630,15 @@ impl Check {
     /// folder, REF_FASTA (absolute, inside GENOME_DIR), REF_DICT and
     /// REF_FASTA_C, CONTAINER_ENGINE and THREADS; SAMPLE is the argument.
     /// `Err` carries the exit code and a configuration or reference error.
-    pub fn new(root: &Path, vars: Vars, sample: &str) -> Result<Check, (u8, String)> {
-        if root.to_str().is_none() {
-            return Err((
+    pub fn new(root: &Path, mut vars: Vars, sample: &str) -> Result<Check, (u8, String)> {
+        let root_str = root.to_str().ok_or_else(|| {
+            (
                 1,
                 format!(
                     "ERROR: setup check configuration: checkout path {root:?} is not valid UTF-8\n"
                 ),
-            ));
-        }
+            )
+        })?;
         let cwd = std::env::current_dir()
             .map_err(|error| {
                 (
@@ -633,16 +654,27 @@ impl Check {
                     format!("ERROR: setup check configuration: working directory path {cwd:?} is not valid UTF-8\n"),
                 )
             })?;
+        // Load and validate every configuration file once up front before
+        // defaults, reference normalization, or any probe.
+        let snapshot = fetch::ConfigSnapshot::load(root).map_err(|message| {
+            let message = message.strip_prefix("ERROR: ").unwrap_or(&message);
+            (1, format!("ERROR: setup check configuration: {message}\n"))
+        })?;
+        let pipeline_images = images::pipeline_images_from_str(snapshot.versions_text());
+
         let genome_dir = vars.get("GENOME_DIR").unwrap_or("").to_owned();
-        let genome_clean = genome_dir.strip_suffix('/').unwrap_or(&genome_dir);
+        let genome = genome_dir
+            .strip_suffix('/')
+            .unwrap_or(&genome_dir)
+            .to_owned();
         let work_check = match vars.nonempty("NXF_WORK") {
             Some(w) if w.starts_with('/') => w.to_owned(),
-            Some(w) if !sample.is_empty() && !genome_clean.is_empty() => {
-                format!("{genome_clean}/{sample}/nextflow/{w}")
+            Some(w) if !sample.is_empty() && !genome.is_empty() => {
+                format!("{genome}/{sample}/nextflow/{w}")
             }
             Some(w) => w.to_owned(),
-            None if !sample.is_empty() && !genome_clean.is_empty() => {
-                format!("{genome_clean}/{sample}/nextflow/work")
+            None if !sample.is_empty() && !genome.is_empty() => {
+                format!("{genome}/{sample}/nextflow/work")
             }
             None => String::new(),
         };
@@ -655,29 +687,43 @@ impl Check {
                 "ERROR: setup check configuration: work directory is not valid UTF-8\n".to_owned(),
             ));
         }
-        let mut msg = Vec::new();
-        let run = crate::install::Run::new(root, vars, "", &genome_dir, true, &mut msg)
-            .map_err(|c| (c, String::from_utf8_lossy(&msg).into_owned()))?;
-        let mut vars = run.vars;
+
+        rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
+        vars.set("SETUP_KEEP_DOWNLOADS", "true");
+        vars.set("PGP_ROOT", root_str);
         vars.set("SAMPLE", sample);
-        let genome = run.genome;
+
         let (ref_fasta, ref_dict, ref_fasta_c) = if genome.is_empty() {
             (String::new(), String::new(), String::new())
         } else {
-            let r = vars.get("REF_FASTA").unwrap_or("").to_owned();
+            vars.set("GENOME_DIR", &genome);
+            let pwd = vars
+                .nonempty("PWD")
+                .map(str::to_owned)
+                .unwrap_or_else(|| cwd.clone());
+            let dl = match vars.nonempty("OG_DOWNLOADS") {
+                Some(d) if d.starts_with('/') => d.to_owned(),
+                Some(d) => format!("{pwd}/{d}"),
+                None => format!("{genome}/downloads"),
+            };
+            let dl = dl.strip_suffix('/').unwrap_or(&dl).to_owned();
+            vars.set("OG_DOWNLOADS", &dl);
+            let r = match vars.nonempty("REF_FASTA") {
+                Some(r) if r.starts_with('/') => r.to_owned(),
+                Some(r) => format!("{genome}/{r}"),
+                None => format!("{genome}/reference/GRCh38_no_alt_analysis_set.fasta"),
+            };
+            vars.set("REF_FASTA", &r);
             let d = r.strip_suffix(".gz").unwrap_or(&r);
             let d = match d.rfind('.') {
                 Some(i) => format!("{}.dict", &d[..i]),
                 None => format!("{d}.dict"),
             };
-            let c = crate::engine::cpath(&genome, vars.nonempty("OG_DOWNLOADS"), &r)
+            let c = crate::engine::cpath(&genome, Some(&dl), &r)
                 .map_err(|m| (2u8, format!("{m}\n")))?;
             (r, d, c)
         };
-        let ctx = Ctx::new(root, vars.boxed()).map_err(|message| {
-            let message = message.strip_prefix("ERROR: ").unwrap_or(&message);
-            (1, format!("ERROR: setup check configuration: {message}\n"))
-        })?;
+        let ctx = snapshot.into_ctx(vars.boxed());
         let engine = Engine::from_vars(&vars);
         Ok(Check {
             root: root.to_path_buf(),
@@ -690,6 +736,7 @@ impl Check {
             ref_dict,
             ref_fasta_c,
             cwd,
+            pipeline_images,
             seen: RefCell::new(BTreeSet::new()),
         })
     }
@@ -1121,28 +1168,37 @@ impl Check {
     /// the order `find` walks the folder.
     pub fn check_stale_indexes(&self, r: &mut Report, dir: &str) {
         let mut found = Vec::new();
-        walk(Path::new(dir), &format!("{dir}/nextflow"), &mut found);
+        let skip = PathBuf::from(format!("{dir}/nextflow"));
+        walk(Path::new(dir), &skip, &mut found);
         let mut n = 0;
+        let genome_prefix = format!("{}/", self.genome);
         for idx in found {
-            let mut data = match idx.rfind('.') {
-                Some(i) if !idx[i..].contains('/') => idx[..i].to_owned(),
+            let bytes = idx.as_os_str().as_bytes();
+            let mut data = match bytes.iter().rposition(|&b| b == b'.') {
+                Some(i) if !bytes[i..].contains(&b'/') => {
+                    PathBuf::from(OsStr::from_bytes(&bytes[..i]))
+                }
                 _ => idx.clone(),
             };
-            if !exists(&data) {
-                if let Some(b) = idx.strip_suffix(".bai") {
-                    data = format!("{b}.bam");
-                } else if let Some(b) = idx.strip_suffix(".crai") {
-                    data = format!("{b}.cram");
+            if !data.exists() {
+                if let Some(stem) = bytes.strip_suffix(b".bai") {
+                    let mut v = stem.to_vec();
+                    v.extend_from_slice(b".bam");
+                    data = PathBuf::from(OsStr::from_bytes(&v));
+                } else if let Some(stem) = bytes.strip_suffix(b".crai") {
+                    let mut v = stem.to_vec();
+                    v.extend_from_slice(b".cram");
+                    data = PathBuf::from(OsStr::from_bytes(&v));
                 }
             }
-            if !(exists(&data) && older(&idx, &data)) {
+            if !(data.exists() && older_path(&idx, &data)) {
                 continue;
             }
             n += 1;
-            let shown = idx
-                .strip_prefix(&format!("{}/", self.genome))
-                .unwrap_or(&idx);
-            r.warn(&format!("Index older than its data file: {shown}"));
+            let shown = bytes
+                .strip_prefix(genome_prefix.as_bytes())
+                .unwrap_or(bytes);
+            r.warn_bytes("Index older than its data file: ", shown);
         }
         if n > 0 {
             r.say("       If the data file changed after its index was made, index it again (samtools index for a BAM or CRAM, bcftools index for a VCF); if it was only copied, touch the index.");
@@ -1681,26 +1737,26 @@ fn check_free(r: &mut Report, kb: &str, mount: &str, what: &str, resume: &str, t
 /// The files under DIR named *.bai, *.crai, *.csi or *.tbi, not under
 /// SKIP, in the order `find DIR -path SKIP -prune -o -type f ... -print`
 /// gives them.
-fn walk(dir: &Path, skip: &str, out: &mut Vec<String>) {
+fn walk(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return;
     };
     for e in rd.flatten() {
         let p = e.path();
-        let ps = p.to_string_lossy().into_owned();
-        if ps == skip {
+        if p == skip {
             continue;
         }
         let Ok(ft) = e.file_type() else { continue };
         if ft.is_dir() {
             walk(&p, skip, out);
         } else if ft.is_file() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if [".bai", ".crai", ".csi", ".tbi"]
+            let name = e.file_name();
+            let bytes = name.as_bytes();
+            if [b".bai".as_slice(), b".crai", b".csi", b".tbi"]
                 .iter()
-                .any(|x| n.ends_with(x))
+                .any(|x| bytes.ends_with(x))
             {
-                out.push(ps);
+                out.push(p);
             }
         }
     }
@@ -2555,10 +2611,10 @@ impl Check {
             r.info("Skipping Docker image checks (Docker not available)");
             return Ok(0);
         }
-        let imgs = images::pipeline_images(&self.root)?;
+        let imgs = &self.pipeline_images;
         let (mut pulled, mut missing) = (0, Vec::new());
         let (mut untagged, mut no_pinned, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
-        for img in &imgs {
+        for img in imgs {
             if e.has(img) {
                 pulled += 1;
                 if !images::pinned_tag_present(e, img) {
@@ -3099,9 +3155,7 @@ fn contig_lengths(l: &str) -> String {
 /// whose name matches.
 fn count_in(dir: &str, m: impl Fn(&[u8]) -> bool) -> usize {
     std::fs::read_dir(dir).map_or(0, |d| {
-        d.flatten()
-            .filter(|e| m(e.file_name().as_bytes()))
-            .count()
+        d.flatten().filter(|e| m(e.file_name().as_bytes())).count()
     })
 }
 
@@ -3283,7 +3337,13 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         }
     };
-    let root = fetch::root_of(vars.nonempty("PGP_ROOT"));
+    let root = match fetch::checked_root_of(vars.nonempty("PGP_ROOT")) {
+        Ok(root) => root,
+        Err(message) => {
+            let _ = writeln!(err, "ERROR: setup check configuration: {message}");
+            return 1;
+        }
+    };
     let sample = args.first().cloned().unwrap_or_default();
     let check = match Check::new(&root, vars, &sample) {
         Ok(c) => c,

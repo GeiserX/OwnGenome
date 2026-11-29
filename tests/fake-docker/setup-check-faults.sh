@@ -190,3 +190,60 @@ run_expect 0 legacy-fallback env -u OG_SETUP OG="$legacy" "$validator"
 output_has legacy-fallback 'FASTA index \(\.fai\) present'
 OG="$legacy" run_expect 1 legacy-explicit "${check[@]}"
 output_has legacy-explicit 'cannot run og setup check'
+
+# Trailing-newline REF_FASTA with no trimmed-name alias: both Bash and Rust
+# preserve REF_FASTA_C and catch the REF mismatch.
+nl_fasta="$GENOME_DIR/reference/GRCh38_nl.fasta"$'\n'
+ln -s "$fasta" "$nl_fasta"
+ln -s "$fasta.fai" "${nl_fasta}.fai"
+cat > "${CASE_WORK}/vcf-nl-hook" <<'HOOK'
+#!/usr/bin/env bash
+shift
+case "$1:$2:$3" in
+  bcftools:view:-h)
+    printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
+  sh:-c:*)
+    want="/genome/reference/GRCh38_nl.fasta"$'\n'
+    [ "${6:-}" = "$want" ] || exit 4
+    echo '5 1' ;;
+esac
+HOOK
+chmod +x "${CASE_WORK}/vcf-nl-hook"
+for mode in bash og; do
+  run_expect 1 "trailing-nl-ref-$mode" env OG_SETUP="$mode"     REF_FASTA="$nl_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-nl-hook" "$validator" sample1
+  output_has "trailing-nl-ref-$mode" 'VCF REF bases differ from the reference in 4 of the first 5 records'
+done
+
+# Non-UTF-8 resolved work dir is refused up front in both Bash and Rust.
+raw_fe=$(printf '\376')
+mkdir -p "${CASE_WORK}/wdir-${raw}" "${CASE_WORK}/wdir-${raw_fe}"
+touch "${CASE_WORK}/wdir-${raw_fe}/task1"
+ln -s "${CASE_WORK}/wdir-${raw}" "${CASE_WORK}/wlink-a"
+ln -s "${CASE_WORK}/wdir-${raw_fe}" "${CASE_WORK}/wlink-b"
+for mode in bash og; do
+  n_calls=$(wc -l < "$FAKE_DOCKER_LOG")
+  run_expect 1 "raw-workdir-$mode" env OG_SETUP="$mode" NXF_WORK="${CASE_WORK}/wlink-b" "$validator" sample1
+  output_has "raw-workdir-$mode" 'setup check configuration: work directory is not valid UTF-8'
+  output_lacks "raw-workdir-$mode" 'System Requirements|\[OK\]'
+  [ "$n_calls" -eq "$(wc -l < "$FAKE_DOCKER_LOG")" ] || fail "raw-workdir-$mode called engine before refusal"
+done
+
+# Invalid UTF-8 in a settings file precedes outside REF_FASTA (exit 1, not 2).
+printf '# bad config comment: \377\n' > "$copy/scripts/setup.sh"
+n_calls=$(wc -l < "$FAKE_DOCKER_LOG")
+run_expect 1 raw-settings-before-ref env REF_FASTA="/outside/ref.fasta" "${check_copy[@]}"
+output_has raw-settings-before-ref 'setup check configuration: cannot read .*scripts/setup.sh'
+output_lacks raw-settings-before-ref 'outside GENOME_DIR'
+[ "$n_calls" -eq "$(wc -l < "$FAKE_DOCKER_LOG")" ] || fail "raw-settings-before-ref called engine before refusal"
+rm -f "$copy/scripts/setup.sh"
+
+# Stale index with a non-UTF-8 filename warns in both Bash and Rust.
+mkdir -p "$GENOME_DIR/sample1/aligned"
+touch -d '2020-01-01 00:00:00 UTC' "$GENOME_DIR/sample1/aligned/bad-${raw}.bam.bai"
+printf 'bam\n' > "$GENOME_DIR/sample1/aligned/bad-${raw}.bam"
+for mode in bash og; do
+  run_expect 0 "stale-raw-index-$mode" env OG_SETUP="$mode" "$validator" sample1
+  LC_ALL=C grep -aqF "Index older than its data file: sample1/aligned/bad-${raw}.bam.bai" "$CASE_WORK/stale-raw-index-$mode.out" ||
+    fail "stale-raw-index-$mode did not warn for raw-byte stale index"
+done
+rm -f "$GENOME_DIR/sample1/aligned/bad-${raw}.bam" "$GENOME_DIR/sample1/aligned/bad-${raw}.bam.bai"

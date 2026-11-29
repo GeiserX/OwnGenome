@@ -1305,10 +1305,20 @@ pub fn versions_pins(text: &str) -> IndexMap<String, String> {
     m
 }
 
-impl Ctx {
-    pub fn new(root: &Path, env: Env) -> Result<Ctx, String> {
+/// Single validated configuration snapshot of versions.env and the shell
+/// setting files, read once up front and reused across context expansion and
+/// image listing.
+pub struct ConfigSnapshot {
+    root: PathBuf,
+    versions_text: String,
+    pins: IndexMap<String, String>,
+    shell: IndexMap<String, Setting>,
+}
+
+impl ConfigSnapshot {
+    pub fn load(root: &Path) -> Result<ConfigSnapshot, String> {
         let p = root.join("versions.env");
-        let t = fs::read_to_string(&p)
+        let versions_text = fs::read_to_string(&p)
             .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
         let mut shell = IndexMap::new();
         for f in SETTING_FILES {
@@ -1325,12 +1335,32 @@ impl Ctx {
                 shell.entry(key).or_insert(setting);
             }
         }
-        Ok(Ctx {
+        let pins = versions_pins(&versions_text);
+        Ok(ConfigSnapshot {
             root: root.to_path_buf(),
-            pins: versions_pins(&t),
+            versions_text,
+            pins,
             shell,
-            env,
         })
+    }
+
+    pub fn versions_text(&self) -> &str {
+        &self.versions_text
+    }
+
+    pub fn into_ctx(self, env: Env) -> Ctx {
+        Ctx {
+            root: self.root,
+            pins: self.pins,
+            shell: self.shell,
+            env,
+        }
+    }
+}
+
+impl Ctx {
+    pub fn new(root: &Path, env: Env) -> Result<Ctx, String> {
+        ConfigSnapshot::load(root).map(|s| s.into_ctx(env))
     }
 
     pub fn from_env(root: &Path) -> Result<Ctx, String> {
@@ -1573,6 +1603,42 @@ pub fn root_of(arg: Option<&str>) -> PathBuf {
         }
     }
     PathBuf::from(".")
+}
+
+/// Checkout discovery that enforces the UTF-8 rule before probing any
+/// checkout marker on disk.
+pub fn checked_root_of(arg: Option<&str>) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().ok();
+    checked_root_with(arg, exe.as_deref(), |r| r.join(TABLE).is_file())
+}
+
+/// Testable core of [`checked_root_of`]: validates candidate paths before
+/// invoking `has_marker`.
+pub fn checked_root_with(
+    arg: Option<&str>,
+    exe: Option<&Path>,
+    mut has_marker: impl FnMut(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    if let Some(r) = arg {
+        return Ok(PathBuf::from(r));
+    }
+    if let Some(r) = std::env::var_os("PGP_ROOT").filter(|v| !v.is_empty()) {
+        if r.to_str().is_none() {
+            return Err("PGP_ROOT is not valid UTF-8".to_owned());
+        }
+        return Ok(PathBuf::from(r));
+    }
+    if let Some(exe) = exe
+        && let Some(r) = exe.parent().and_then(Path::parent).and_then(Path::parent)
+    {
+        if r.to_str().is_none() {
+            return Err(format!("checkout path {r:?} is not valid UTF-8"));
+        }
+        if has_marker(r) {
+            return Ok(r.to_path_buf());
+        }
+    }
+    Ok(PathBuf::from("."))
 }
 
 /// Takes `--name VALUE` out of ARGS.

@@ -548,3 +548,141 @@ fn a_modules_unchecked_path_is_listed() {
     assert!(check::uncovered(rows(), &seen).is_empty());
     let _ = std::fs::remove_dir_all(&g);
 }
+
+#[test]
+fn checked_root_refuses_non_utf8_before_marker_probe() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::PathBuf;
+
+    let raw_exe = PathBuf::from(OsStr::from_bytes(b"/tmp/bad-\xff/bin/.og/og-linux-x86_64"));
+    let mut probes = 0usize;
+    let err = og_setup::fetch::checked_root_with(None, Some(&raw_exe), |_| {
+        probes += 1;
+        true
+    })
+    .unwrap_err();
+    assert_eq!(
+        probes, 0,
+        "marker probe must not run on non-UTF-8 candidate"
+    );
+    assert!(err.contains("is not valid UTF-8"), "got: {err}");
+
+    let ok_exe = PathBuf::from("/tmp/good-checkout/bin/.og/og-linux-x86_64");
+    let mut ok_probes = 0usize;
+    let found = og_setup::fetch::checked_root_with(None, Some(&ok_exe), |_| {
+        ok_probes += 1;
+        true
+    })
+    .unwrap();
+    assert_eq!(ok_probes, 1);
+    assert_eq!(found, PathBuf::from("/tmp/good-checkout"));
+}
+
+#[test]
+fn settings_file_utf8_error_precedes_outside_ref_fasta() {
+    let d = scratch("order-settings");
+    let g = d.join("genome");
+    std::fs::create_dir_all(&g).unwrap();
+    let copy = d.join("checkout");
+    std::fs::create_dir_all(copy.join("scripts/lib")).unwrap();
+    std::fs::copy(root().join("versions.env"), copy.join("versions.env")).unwrap();
+    std::fs::copy(
+        root().join("scripts/lib/common.sh"),
+        copy.join("scripts/lib/common.sh"),
+    )
+    .unwrap();
+    std::fs::write(copy.join("scripts/setup.sh"), b"# bad: \xff\n").unwrap();
+
+    let env = BTreeMap::from([
+        ("GENOME_DIR".to_owned(), g.to_str().unwrap().to_owned()),
+        ("REF_FASTA".to_owned(), "/outside/ref.fasta".to_owned()),
+    ]);
+    let (code, msg) = Check::new(&copy, Vars::from_map(env), "").err().unwrap();
+    assert_eq!(
+        code, 1,
+        "expected config status 1 before outside REF_FASTA, got {code}: {msg}"
+    );
+    assert!(
+        msg.contains("setup check configuration: cannot read"),
+        "got: {msg}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn non_utf8_resolved_work_dir_is_refused_up_front() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::symlink;
+
+    let d = scratch("work-dir-utf8");
+    let g = d.join("genome");
+    std::fs::create_dir_all(&g).unwrap();
+    let mut raw = d.as_os_str().as_bytes().to_vec();
+    raw.extend_from_slice(b"/work-\xff");
+    let target = std::path::PathBuf::from(OsStr::from_bytes(&raw));
+    std::fs::create_dir_all(&target).unwrap();
+    let link = d.join("work-link");
+    symlink(&target, &link).unwrap();
+
+    let env = BTreeMap::from([
+        ("GENOME_DIR".to_owned(), g.to_str().unwrap().to_owned()),
+        ("NXF_WORK".to_owned(), link.to_str().unwrap().to_owned()),
+    ]);
+    let (code, msg) = Check::new(&root(), Vars::from_map(env), "sample1")
+        .err()
+        .unwrap();
+    assert_eq!(code, 1, "expected status 1, got {code}: {msg}");
+    assert!(
+        msg.contains("work directory is not valid UTF-8"),
+        "got: {msg}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn stale_index_warns_for_raw_byte_filename() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let d = scratch("stale-raw");
+    let g = d.join("genome");
+    let aligned = g.join("s1/aligned");
+    std::fs::create_dir_all(&aligned).unwrap();
+
+    let mut bai_bytes = aligned.as_os_str().as_bytes().to_vec();
+    bai_bytes.extend_from_slice(b"/bad-\xff.bam.bai");
+    let bai = std::path::PathBuf::from(OsStr::from_bytes(&bai_bytes));
+    std::fs::write(&bai, b"idx").unwrap();
+
+    // Ensure BAM mtime is strictly newer than BAI mtime.
+    let mut bam_bytes = aligned.as_os_str().as_bytes().to_vec();
+    bam_bytes.extend_from_slice(b"/bad-\xff.bam");
+    let bam = std::path::PathBuf::from(OsStr::from_bytes(&bam_bytes));
+    let _ = std::process::Command::new("touch")
+        .args([
+            OsStr::new("-d"),
+            OsStr::new("2020-01-01 00:00:00 UTC"),
+            bai.as_os_str(),
+        ])
+        .status();
+    std::fs::write(&bam, b"bam").unwrap();
+
+    let env = BTreeMap::from([("GENOME_DIR".to_owned(), g.to_str().unwrap().to_owned())]);
+    let c = Check::new(&root(), Vars::from_map(env), "s1").unwrap();
+    let mut out = Vec::new();
+    let mut r = check::Report::new(&mut out, check::Colors::default());
+    c.check_stale_indexes(&mut r, g.join("s1").to_str().unwrap());
+    assert_eq!(
+        r.warnings, 1,
+        "expected stale-index warning for raw-byte BAM"
+    );
+    assert!(
+        out.windows(b"s1/aligned/bad-\xff.bam.bai".len())
+            .any(|w| w == b"s1/aligned/bad-\xff.bam.bai"),
+        "missing raw-byte path in output: {:?}",
+        out
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
