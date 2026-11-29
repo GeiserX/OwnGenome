@@ -928,3 +928,74 @@ fn live_results_explain_an_invalid_current_cutoff_and_recollect_only_when_stale_
     assert!(has_cards(&absent), "an absent summary must recollect");
     assert!(!format!("{absent:?}").contains("SAVEDGENE"));
 }
+
+#[test]
+fn a_late_trace_completion_invalidates_a_cached_callability_cutoff_notice() {
+    let w = Work::new("late-trace-cutoff");
+    let root = make_root(&w);
+    store(&w, RUN, &[CLINVAR_DONE, STEP06_OK]);
+    let path = root.join(RUN).join("summary.json");
+    write(
+        &path,
+        r#"{"sample":"DEMO-001","sections":{"callability":{"state":"ok","data":{
+            "min_share":0.9041234560000011,"not_read":[],"not_read_owned":[]
+        }}}}"#,
+    );
+    let summary_time = std::time::UNIX_EPOCH + Duration::from_secs(1_767_398_400);
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(summary_time)
+        .unwrap();
+
+    let mut c = config(&w);
+    c.results = Some(og_live::plugins::ResultsFns {
+        build: og_live::results::build,
+        overview: og_live::results::overview,
+    });
+    let srv = start(c);
+    let json = |name: &str| {
+        let response = get(srv.port(), &format!("/runs/{RUN}/{name}.json"));
+        assert_eq!(response.status, 200);
+        response.json()
+    };
+    let before = json("state");
+    assert!(s(get_key(&json("results"), "note")).contains("15 decimal places"));
+    write(
+        &root.join("pipeline_info/trace_2026-01-04_12-00-00.txt"),
+        &format!(
+            "task_id\thash\tnative_id\tname\tstatus\texit\tsubmit\tduration\trealtime\n\
+             19\tab/000019\t1\tCLINICAL:CLINVAR_SCREEN ({RUN})\tCOMPLETED\t0\t2026-01-04 12:00:00.000\t5m\t5m\n"
+        ),
+    );
+    let after = json("state");
+    assert_eq!(get_key(&before, "events"), get_key(&after, "events"));
+    assert_eq!(steps_of(&before), steps_of(&after));
+    assert_eq!(
+        fs::metadata(&path).unwrap().modified().unwrap(),
+        summary_time
+    );
+    let completed = |state: &Value| {
+        let Value::Array(steps) = get_key(state, "steps") else {
+            panic!("expected steps")
+        };
+        let step = steps
+            .iter()
+            .find(|step| s(get_key(step, "step")) == "06")
+            .unwrap();
+        s(get_key(step, "ended_utc")).to_owned()
+    };
+    assert!(
+        completed(&after) > completed(&before),
+        "the late trace must advance the done step"
+    );
+
+    let result = json("results");
+    assert!(
+        s(get_key(&result, "note")).is_empty(),
+        "{:?}",
+        get_key(&result, "note")
+    );
+    assert!(matches!(get_key(&result, "chapters"), Value::Array(c) if !c.is_empty()));
+}

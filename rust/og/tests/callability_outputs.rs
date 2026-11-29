@@ -249,3 +249,64 @@ fn all_outputs_distinguish_saved_and_unknown_caller_status() {
         }
     }
 }
+
+#[test]
+fn all_outputs_keep_caller_status_for_fixed_panels_without_their_screen() {
+    let owned = r#"
+        {"gene":"PMS2","owner":"parascopy","owner_step":"35","share":0,"status":"not read"},
+        {"gene":"SMN1","owner":"parascopy","owner_step":"35","owner_status":null,"share":0.31,
+         "status":"not read","worst_exon":{"exon":"SMN1:exon1","share":0.12}},
+        {"gene":"CYP2D6","owner":"pypgx","owner_step":"32","owner_status":"ran","share":0,"status":"not read"}
+    "#;
+    let out = render("fixed-panels-no-screen", &fixture("0.9", "", owned));
+    let clinvar = "the ClinVar screen (step 06) did not run";
+    let cases = [
+        (
+            "PMS2",
+            "acmg_sf_v3.3",
+            "parascopy (step 35 unknown)",
+            "PMS2 (0.0%) by parascopy, owner step 35 unknown",
+            clinvar,
+            "run status of the dedicated caller (parascopy, step 35) is unknown",
+        ),
+        (
+            "SMN1",
+            "carrier",
+            "parascopy (step 35 unknown)",
+            "SMN1 (31.0%; exon SMN1:exon1 not read, 12.0%) by parascopy, owner step 35 unknown",
+            clinvar,
+            "run status of the dedicated caller (parascopy, step 35) is unknown",
+        ),
+        (
+            "CYP2D6",
+            "cpic",
+            "pypgx (step 32 ran)",
+            "CYP2D6 (0.0%) by pypgx",
+            "the PGx steps (07, 27) did not run",
+            "the dedicated caller (pypgx, step 32) ran",
+        ),
+    ];
+    let mut missing = Vec::new();
+    for (gene, panel, live, report, screen, caller) in cases {
+        assert_eq!(string(&out.live_row(gene)[3]), live);
+        out.report_line(report);
+        let row = out.coverage(gene);
+        assert_eq!(string(field(row, "panel")), panel, "{gene}");
+        assert_eq!(string(field(row, "state")), "not_assessed", "{gene}");
+        assert_eq!(string(field(row, "reason")), "not_run", "{gene}");
+        let note = string(field(row, "note"));
+        assert!(note.starts_with(screen), "{gene}: {note}");
+        if note.matches(caller).count() != 1 {
+            missing.push(format!(
+                "{gene}: expected one dedicated caller note, got {note}"
+            ));
+        }
+        if gene == "SMN1" {
+            assert!(
+                note.ends_with("Exon SMN1:exon1 was not read (12.0% callable)"),
+                "{note}"
+            );
+        }
+    }
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
+}

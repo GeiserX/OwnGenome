@@ -1313,14 +1313,35 @@ fn cov(
     o
 }
 
-fn unread_exon_note(e: &Value, min_share: f64) -> Option<String> {
+fn unread_exon_note(e: &Value, min_share: f64, limit: usize) -> Option<String> {
     let exon = text(e, &["worst_exon", "exon"])?;
     let share = number(get(e, &["worst_exon", "share"]))?;
     let percent = format_percent(share, min_share);
     let suffix = format!(" was not read ({percent}% callable)");
-    let max_name = MAX_TEXT.saturating_sub("Exon ".len() + suffix.chars().count());
+    let max_name = limit.saturating_sub("Exon ".len() + suffix.chars().count());
     let name: String = exon.chars().take(max_name).collect();
     Some(format!("Exon {name}{suffix}"))
+}
+
+fn dedicated_caller_note(e: &Value) -> Option<String> {
+    let owner = text(e, &["owner"])?;
+    let caller = match text(e, &["owner_step"]) {
+        Some(step) => format!("{owner}, step {step}"),
+        None => owner.to_owned(),
+    };
+    let (prefix, suffix) = match OwnerStatus::from_row(e) {
+        OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
+        OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
+        OwnerStatus::Earlier => (
+            "the dedicated caller (",
+            ") has a result from an earlier run",
+        ),
+        OwnerStatus::Unknown => ("run status of the dedicated caller (", ") is unknown"),
+    };
+    // Bound a saved caller label so both the status and an exon can fit.
+    let max_caller = MAX_TEXT / 2 - prefix.len() - suffix.len();
+    let caller: String = caller.chars().take(max_caller).collect();
+    Some(format!("{prefix}{caller}{suffix}"))
 }
 
 /// The callability catalogue's verdict on a gene short reads did not read.
@@ -1333,35 +1354,22 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
             _ => None,
         })
         .collect();
-    let owner_status = OwnerStatus::from_row(e);
-    let owner_note = text(e, &["owner"]).map(|owner| {
-        let caller = match text(e, &["owner_step"]) {
-            Some(step) => format!("{owner}, step {step}"),
-            None => owner.to_owned(),
-        };
-        match owner_status {
-            OwnerStatus::Ran => format!("the dedicated caller ({caller}) ran"),
-            OwnerStatus::NotRun => format!("the dedicated caller ({caller}) did not run"),
-            OwnerStatus::Earlier => {
-                format!("the dedicated caller ({caller}) has a result from an earlier run")
-            }
-            OwnerStatus::Unknown => {
-                format!("run status of the dedicated caller ({caller}) is unknown")
-            }
-        }
-    });
-    let current_owner_run = owner_note.is_some() && owner_status == OwnerStatus::Ran;
+    let current_owner_run =
+        text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
     let state = if share.is_some_and(has_callable_bases) || current_owner_run {
         "partial"
     } else {
         "not_assessed"
     };
     let Some(share) = share else {
-        let mut note = "not on the reference this run used".to_owned();
-        if let Some(owner_note) = owner_note {
-            note.push_str(&format!(". {owner_note}"));
-        }
-        return cov(id, panel, state, Some("other"), None, Some(note));
+        return cov(
+            id,
+            panel,
+            state,
+            Some("other"),
+            None,
+            Some("not on the reference this run used".to_owned()),
+        );
     };
     let reason = if reasons
         .iter()
@@ -1378,9 +1386,6 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
         format!("{percent}% of the gene had 10 or more reads of mapping quality 20 or more");
     if !reasons.is_empty() {
         note.push_str(&format!(" ({})", reasons.join(", ")));
-    }
-    if let Some(owner_note) = owner_note {
-        note.push_str(&format!(". {owner_note}"));
     }
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
@@ -1688,27 +1693,36 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             }
         }
     }
-    // Panel-specific states and reasons describe their tests. Each gene
-    // can also have an exon measurement from the independent depth check.
+    // Keep the panel's state and reason. Add the independent coverage facts
+    // after the row is built so every panel keeps the same evidence.
     for row in &mut rows {
-        if let Some(exon) = text(row, &["id"])
-            .and_then(|gene| unread.get(gene))
-            .and_then(|callability| unread_exon_note(callability, min_share))
-        {
-            let room = MAX_TEXT.saturating_sub(exon.chars().count() + ". ".len());
-            let prefix: String = text(row, &["note"])
-                .unwrap_or_default()
-                .chars()
-                .take(room)
-                .collect();
-            let prefix = prefix.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
-            let note = if prefix.is_empty() {
-                exon
-            } else {
-                format!("{prefix}. {exon}")
-            };
-            put(row, "note", s(&clean_text(&note)));
+        let Some(e) = text(row, &["id"]).and_then(|gene| unread.get(gene)) else {
+            continue;
+        };
+        let caller = dedicated_caller_note(e);
+        let caller_len = caller.as_ref().map_or(0, |note| note.chars().count() + 2);
+        let exon = unread_exon_note(e, min_share, MAX_TEXT - caller_len);
+        let evidence = [caller, exon]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(". ");
+        if evidence.is_empty() {
+            continue;
         }
+        let room = MAX_TEXT.saturating_sub(evidence.chars().count() + 2);
+        let prefix: String = text(row, &["note"])
+            .unwrap_or_default()
+            .chars()
+            .take(room)
+            .collect();
+        let prefix = prefix.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+        let note = if prefix.is_empty() {
+            evidence
+        } else {
+            format!("{prefix}. {evidence}")
+        };
+        put(row, "note", s(&clean_text(&note)));
     }
     rows
 }

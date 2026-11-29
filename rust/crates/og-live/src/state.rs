@@ -566,11 +566,11 @@ fn summary_file(d: &Path, st: &Value) -> Result<Option<Value>, &'static str> {
     }
 }
 
-/// The cache key of a run's summary: the done steps, the message count and
-/// summary.json's stamp.
+/// The cache key of a run's summary: the completed steps and their end times,
+/// the message count and summary.json's stamp.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SummaryKey {
-    pub done: Vec<String>,
+    pub done: Vec<(String, Option<String>)>,
     pub events: Option<Value>,
     pub stamp: Option<(i128, u64)>,
 }
@@ -799,7 +799,12 @@ impl Live {
         SummaryKey {
             done: done_steps(st)
                 .iter()
-                .filter_map(|s| get_str(s, "step").map(str::to_owned))
+                .filter_map(|s| {
+                    Some((
+                        get_str(s, "step")?.to_owned(),
+                        get_str(s, "ended_utc").map(str::to_owned),
+                    ))
+                })
                 .collect(),
             events: get(st, "events").cloned(),
             stamp: d.and_then(|d| file_stamp(&d.join("summary.json"))),
@@ -808,7 +813,7 @@ impl Live {
 
     /// The run's summary for the steps that are done: its summary.json when
     /// that is newer than the end of every done step, else collected now.
-    /// Read again only when the done steps, the message count or
+    /// Read again only when a completed step or its end time, the message count or
     /// summary.json change; `None` while nothing is done.
     pub fn summary(&self, sample: &str, d: &Path, st: &Value) -> Option<Arc<Value>> {
         self.summary_with_error(sample, d, st).ok().flatten()
