@@ -2493,13 +2493,13 @@ impl Check {
         let og_sh = self.root.join("rust/og.sh");
         let o = child::output(
             Command::new("bash")
+                .stdin(Stdio::null())
                 .args([
                     "-c",
                     "exec bash \"$0\" check --required 2>&1",
                     &og_sh.to_string_lossy(),
                 ])
                 .env("OG_ARCHES", &arches)
-                .stdin(Stdio::null())
                 .stderr(Stdio::null()),
         );
         let (ok, msg) = match o {
