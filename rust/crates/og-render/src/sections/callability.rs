@@ -5,6 +5,7 @@
 //! body passed names the coding exon that did not; an owned gene says when
 //! its own step did not run.
 
+use og_summary::callability::format_percent;
 use pycompat::fmt::fixed;
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, State, Summary};
@@ -14,32 +15,22 @@ use crate::{html, text};
 
 const TITLE: &str = "Genes This Genome Could Not Read Reliably";
 
-/// `share` as a percent at one decimal. A share under `min` never prints at
-/// or above it: 0.8999 is 89.9%, not 90.0%. The bar is compared as printed,
-/// since `100.0 * 0.55` is `55.00000000000001` and `55.0` would pass under it.
-pub fn percent(share: f64, min: f64) -> String {
-    let p = 100.0 * share;
-    let t = fixed(p, 1);
-    let bar = fixed(100.0 * min, 1).parse::<f64>().unwrap_or(100.0 * min);
-    if share < min && t.parse::<f64>().is_ok_and(|x| x >= bar) {
-        let down = (p * 10.0).floor() / 10.0;
-        return fixed(if down >= bar { bar - 0.1 } else { down }, 1);
-    }
-    t
-}
-
 /// `GENE (37.0%)`, `GENE (95.0%; exon GENE:exon3 not read, 41.0%)`, or
 /// `GENE (not on this reference)`.
 fn gene(g: &D<'_>, min: f64) -> Result<String, Malformed> {
     if g.at("status")?.is("not on this reference") {
         return Ok(format!("{} (not on this reference)", g.s("gene")?));
     }
-    let mut out = format!("{} ({}%", g.s("gene")?, percent(g.at("share")?.num()?, min));
+    let mut out = format!(
+        "{} ({}%",
+        g.s("gene")?,
+        format_percent(g.at("share")?.num()?, min, 1)
+    );
     if let Some(w) = g.opt("worst_exon")? {
         out += &format!(
             "; exon {} not read, {}%",
             w.s("exon")?,
-            percent(w.at("share")?.num()?, min)
+            format_percent(w.at("share")?.num()?, min, 1)
         );
     }
     out.push(')');

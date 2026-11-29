@@ -1,5 +1,6 @@
 use super::*;
-use og_render::sections::{callability, qc};
+use og_render::sections::qc;
+use og_summary::callability::{CALLABLE_SHARE, format_percent};
 use pycompat::fmt::fixed;
 
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
@@ -116,9 +117,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 );
             }
             // The report's rule: one decimal, never at the bar when under it.
-            let min = num(get(d, "min_share")).unwrap_or(0.9);
-            let pct =
-                |v: Option<&Value>| num(v).map(|n| format!("{}%", callability::percent(n, min)));
+            let min = num(get(d, "min_share")).unwrap_or(CALLABLE_SHARE);
+            let pct = |v: Option<&Value>| num(v).map(|n| format!("{}%", format_percent(n, min, 1)));
             let rows = genes
                 .iter()
                 .map(|g| {
@@ -370,6 +370,35 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
                 "1"
             ])]
         );
+    }
+
+    #[test]
+    fn live_callability_shows_body_and_exon_percentage_edges() {
+        for (share, display) in [
+            (0.8999, "89.9%"),
+            (0.89995, "89.9%"),
+            (0.9, "90.0%"),
+            (0.90004, "90.0%"),
+            (0.0, "0.0%"),
+            (1.0, "100.0%"),
+            (0.4286, "42.9%"),
+        ] {
+            let summary = Summary::parse(&format!(
+                r#"{{"sections":{{"callability":{{"state":"ok","data":{{
+                    "min_share":0.9,"catalog_genes":1,"read":0,"not_read_owned":[],
+                    "not_read":[{{"gene":"GENE","reasons":[],"share":{share},"status":"exon not read",
+                        "worst_exon":{{"exon":"GENE:exon1","share":{share}}}}}]
+                }}}}}}}}"#
+            ))
+            .unwrap();
+            let table = card("callability", &summary).unwrap().table.unwrap();
+            let exon = format!("exon GENE:exon1 not read, {display}");
+            assert_eq!(
+                val(&table, "rows"),
+                &Value::Array(vec![strings(["GENE", &exon, display, "."])]),
+                "{share}"
+            );
+        }
     }
 
     #[test]

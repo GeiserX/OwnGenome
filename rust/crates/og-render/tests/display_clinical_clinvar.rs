@@ -191,22 +191,22 @@ fn a_list_that_was_not_checked_never_reads_as_zero() {
 
 #[test]
 fn a_share_under_any_bar_never_prints_the_bar() {
-    use og_render::sections::callability::percent;
+    use og_summary::callability::format_percent;
     use pycompat::fmt::fixed;
     // 100 * 0.55 is 55.00000000000001 in binary, so a check against the
     // unrounded bar let 0.5499999 print as 55.0.
-    assert_eq!(percent(0.5499999, 0.55), "54.9");
+    assert_eq!(format_percent(0.5499999, 0.55, 1), "54.9");
     for b in 50..100 {
         let min = f64::from(b) / 100.0;
         let bar = fixed(100.0 * min, 1);
         for share in [min - 1e-7, min - 1e-9, f64::from_bits(min.to_bits() - 1)] {
             assert_ne!(
-                percent(share, min),
+                format_percent(share, min, 1),
                 bar,
                 "share {share} under the bar {min}"
             );
         }
-        assert_eq!(percent(min, min), bar);
+        assert_eq!(format_percent(min, min, 1), bar);
     }
 }
 
@@ -227,4 +227,29 @@ fn an_exon_table_with_no_catalog_exon_says_no_exon_was_checked() {
         text.contains("the 812 coding exons checked must pass too"),
         "{text}"
     );
+}
+
+#[test]
+fn text_and_html_show_callability_edges_for_bodies_and_exons() {
+    // Saved summaries can contain a measured share on either side of the
+    // threshold. Rendering reads the saved verdict and formats both shares.
+    let cases = [
+        (0.8999, "89.9"),
+        (0.89995, "89.9"),
+        (0.9, "90.0"),
+        (0.90004, "90.0"),
+        (0.0, "0.0"),
+        (1.0, "100.0"),
+        (0.4286, "42.9"),
+    ];
+    for (share, display) in cases {
+        let gene = format!(
+            r#"{{"gene":"GENE","reasons":[],"share":{share},"status":"exon not read",
+              "worst_exon":{{"exon":"GENE:exon1","share":{share}}}}}"#
+        );
+        let expected = format!("GENE ({display}%; exon GENE:exon1 not read, {display}%)");
+        for report in reports(&callability(&gene, "", "")) {
+            assert!(report.contains(&expected), "{share}: {report}");
+        }
+    }
 }

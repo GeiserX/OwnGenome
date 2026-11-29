@@ -1483,3 +1483,110 @@ fn a_wes_manifest_is_an_exome_without_coverage() {
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
 }
+
+const CALLABILITY_PERCENT_CASES: [(&str, f64, &str, &str); 8] = [
+    ("below", 0.8999, "89", "89.9"),
+    ("rounds-up", 0.89995, "89", "89.9"),
+    ("equal", 0.9, "90", "90.0"),
+    ("above", 0.90004, "90", "90.0"),
+    ("empty", 0.0, "0", "0.0"),
+    ("one-base", 1.0, "100", "100.0"),
+    ("ordinary", 0.4286, "43", "42.9"),
+    ("above-rounds", 0.9009, "90", "90.1"),
+];
+
+#[test]
+fn coverage_keeps_unread_exons_for_each_hla_and_cpic_route() {
+    let mut failures = Vec::new();
+    for (tag, call_state, hla_state) in [
+        ("present", "ok", "partial"),
+        ("typed", "ok", "assessed"),
+        ("missing", "missing", "not_assessed"),
+    ] {
+        let mut sections = full_sections()
+            .replacen(
+                "\"hla\":{\"state\":\"ok\"",
+                &format!("\"hla\":{{\"state\":\"{call_state}\""),
+                1,
+            )
+            .replacen(
+                "\"cpic\":{\"state\":\"ok\"",
+                &format!("\"cpic\":{{\"state\":\"{call_state}\""),
+                1,
+            );
+        if tag == "typed" {
+            sections = sections.replacen(r#""state":"not_determined""#, r#""state":"absent""#, 1);
+        }
+        for (edge, share, _, display) in CALLABILITY_PERCENT_CASES {
+            let rows = ["HLA-A", "CYP2B6", "VKORC1", "GJB2", "OR4F5"].map(|gene| {
+                format!(
+                    r#"{{"gene":"{gene}","reasons":[],"share":0.95,"status":"exon not read","worst_exon":{{"exon":"{gene}:exon2","share":{share}}}}}"#
+                )
+            });
+            let owned = format!(
+                r#""not_read_owned":[{{"gene":"CYP2D6","owner":"pypgx","share":0.95,"status":"exon not read",
+                    "worst_exon":{{"exon":"CYP2D6:exon2","share":{share}}}}}]"#
+            );
+            let sections = sections
+                .replace(
+                    r#"{"gene":"OR4F5","reasons":["segdup"],"share":0.0,"status":"not read"},"#,
+                    "",
+                )
+                .replacen(
+                    r#""not_read":["#,
+                    &format!(r#""not_read":[{},"#, rows.join(",")),
+                    1,
+                )
+                .replacen(r#""not_read_owned":[]"#, &owned, 1);
+            let (bundle, _) = run(&format!("coverage-exon-path-{tag}-{edge}"), &sections);
+            let pgx_state = if call_state == "ok" {
+                "partial"
+            } else {
+                "not_assessed"
+            };
+            for (gene, state) in [
+                ("HLA-A", hla_state),
+                ("CYP2B6", "not_assessed"),
+                ("VKORC1", pgx_state),
+                ("CYP2D6", pgx_state),
+                ("GJB2", "partial"),
+                ("OR4F5", "partial"),
+            ] {
+                let row = coverage(&bundle, gene)[0];
+                let exon = format!("{gene}:exon2 was not read ({display}% callable)");
+                if st(row, &["state"]) != state
+                    || get(row, &["note"]).is_none()
+                    || st(row, &["note"]).matches(&exon).count() != 1
+                {
+                    failures.push(format!(
+                        "{tag} {edge} {gene}: expected {state} with the exon once, got {row:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn coverage_percentages_respect_the_cutoff_and_round_to_the_nearest_when_possible() {
+    let mut failures = Vec::new();
+    for (tag, share, body, exon) in CALLABILITY_PERCENT_CASES {
+        let sections = full_sections().replace(
+            r#""share":0.81,"status":"not read""#,
+            &format!(
+                r#""share":{share},"status":"not read","worst_exon":{{"exon":"PMS2:exon3","share":{share}}}"#
+            ),
+        );
+        let (bundle, _) = run(&format!("coverage-percent-{tag}"), &sections);
+        let note = st(coverage(&bundle, "PMS2")[0], &["note"]);
+        if !note.starts_with(&format!("{body}% of the gene"))
+            || !note.ends_with(&format!("PMS2:exon3 was not read ({exon}% callable)"))
+        {
+            failures.push(format!(
+                "{tag}: expected {body}% body and {exon}% exon, got {note}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

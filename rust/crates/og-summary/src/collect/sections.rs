@@ -4,10 +4,12 @@
 //! the step wrote nothing, or the note of an unreadable section.
 
 use super::model::{Manifest, RUN_ALL_STEPS, RunStatus, Section, State, is_stale, opt_str};
+use crate::callability::{CALLABLE_SHARE, CallableBases};
 use crate::{basename, float, int, text_lines};
 use indexmap::IndexMap;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::json::Value;
+use std::collections::HashMap;
 use std::io::BufRead;
 
 /// The data of one section.
@@ -271,9 +273,6 @@ pub fn selected_no_result(
 
 // --- gene callability (step 16b) -----------------------------------------------------
 
-/// A gene counts as read when this share of its bases reached the depth.
-pub const CALLABLE_SHARE: f64 = 0.9;
-
 /// The share of a gene's bases at the depth, and what it means.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reading {
@@ -423,8 +422,8 @@ pub struct Callability {
 }
 
 /// The data rows of a mosdepth thresholds table of one depth: the depth,
-/// and (chrom, region, bases, bases at the depth) of each row.
-type Thresholds = (i128, Vec<(String, String, i128, i128)>);
+/// and each row's chromosome, region and callable counts.
+type Thresholds = (i128, Vec<(String, String, CallableBases)>);
 
 fn thresholds(table: &str) -> Result<Thresholds, String> {
     let name = basename(table);
@@ -461,42 +460,36 @@ fn thresholds(table: &str) -> Result<Thresholds, String> {
         }
         let v = |s: &str| int(s).map_err(|e| py_error("ValueError", &e));
         let (start, end, ok) = (v(&c[1])?, v(&c[2])?, v(&c[4])?);
-        out.push((c[0].clone(), c[3].clone(), end - start, ok));
+        let counts = end
+            .checked_sub(start)
+            .and_then(|total| CallableBases::new(ok, total))
+            .ok_or_else(|| format!("{name}: invalid callable base count for {}", c[3]))?;
+        out.push((c[0].clone(), c[3].clone(), counts));
     }
     Ok((min_depth, out))
 }
 
-/// The share of `n` bases that `ok` are, to four decimals; 0 for no bases.
-fn share(n: i128, ok: i128) -> Result<f64, String> {
-    if n == 0 {
-        return Ok(0.0);
-    }
-    pycompat::fmt::round(ok as f64 / n as f64, 4)
-        .map_err(|e| py_error(e.exception(), &e.to_string()))
+struct MeasuredExon {
+    exon: String,
+    number: u64,
+    counts: CallableBases,
 }
 
-/// Step 16b's exon table (`<s>_callability_exons.bed.gz`, rows named
-/// `GENE:exonN`) read against the catalog: the worst coding exon of each
-/// catalog gene it has rows for (the lower exon number on a tie), and how
-/// many exon rows of catalog genes it holds. Rows of other genes are left
-/// out: the table follows the catalog it was measured with.
-fn worst_exons(
+/// Read the exon table against the catalog. Keep each gene's least
+/// callable unread exon, using its exon number to break exact ties.
+fn worst_unread_exons(
     catalog: &[CatalogRow],
     table: &str,
-) -> Result<(std::collections::HashMap<String, WorstExon>, usize), String> {
+) -> Result<(HashMap<String, MeasuredExon>, usize), String> {
     let name = basename(table);
     let (_, rows) = thresholds(table)?;
     let genes: std::collections::HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
-    let number = |exon: &str| {
-        exon.rsplit_once(":exon")
-            .and_then(|(_, n)| n.parse::<u64>().ok())
-    };
-    let mut worst: std::collections::HashMap<String, WorstExon> = std::collections::HashMap::new();
+    let mut worst: HashMap<String, MeasuredExon> = HashMap::new();
     let mut checked = 0;
-    for (_, region, n, ok) in rows {
-        let Some((gene, _)) = region
+    for (_, region, counts) in rows {
+        let Some((gene, number)) = region
             .rsplit_once(":exon")
-            .filter(|_| number(&region).is_some())
+            .and_then(|(gene, n)| n.parse::<u64>().ok().map(|number| (gene, number)))
         else {
             return Err(format!("{name}: {region:?} is not named GENE:exonN"));
         };
@@ -504,17 +497,21 @@ fn worst_exons(
             continue;
         }
         checked += 1;
-        let s = share(n, ok)?;
-        let gene = gene.to_owned();
-        let better = worst
-            .get(&gene)
-            .is_none_or(|w| (s, number(&region)) < (w.share, number(&w.exon)));
-        if better {
+        if counts.is_read() {
+            continue;
+        }
+        if worst.get(gene).is_none_or(|w| {
+            counts
+                .compare_share(w.counts)
+                .then_with(|| number.cmp(&w.number))
+                .is_lt()
+        }) {
             worst.insert(
-                gene,
-                WorstExon {
+                gene.to_owned(),
+                MeasuredExon {
                     exon: region,
-                    share: s,
+                    number,
+                    counts,
                 },
             );
         }
@@ -595,11 +592,10 @@ impl Callability {
     pub fn read(catalog: &[CatalogRow], table: &str) -> Result<Callability, String> {
         let name = basename(table);
         let (min_depth, rows) = thresholds(table)?;
-        let mut bases: std::collections::HashMap<&str, (i128, i128)> =
-            std::collections::HashMap::new();
-        for (_, region, n, ok) in &rows {
-            bases.insert(region, (*n, *ok));
-        }
+        let bases: HashMap<&str, CallableBases> = rows
+            .iter()
+            .map(|(_, region, counts)| (region.as_str(), *counts))
+            .collect();
         if bases.is_empty() {
             return Err(format!("{name} has no gene rows"));
         }
@@ -628,39 +624,37 @@ impl Callability {
         });
         let (worst, exons_checked) = match &exon_table {
             Some(p) => {
-                let (w, n) = worst_exons(catalog, p)?;
+                let (w, n) = worst_unread_exons(catalog, p)?;
                 (w, Some(n))
             }
-            None => (std::collections::HashMap::new(), None),
+            None => (HashMap::new(), None),
         };
         let mut genes = Vec::with_capacity(catalog.len());
         for r in catalog {
-            let reading = if r.start == "." || !contigs.contains(r.chrom.as_str()) {
-                Reading::NotOnReference
+            let (reading, worst_exon) = if r.start == "." || !contigs.contains(r.chrom.as_str()) {
+                (Reading::NotOnReference, None)
             } else {
-                let Some(&(n, ok)) = bases.get(r.gene.as_str()) else {
+                let Some(&counts) = bases.get(r.gene.as_str()) else {
                     return Err(format!(
                         "{name} has no row for {}: it was written from another assets/callability_genes.tsv; run step 16b again",
                         r.gene
                     ));
                 };
-                let share = share(n, ok)?;
-                if share < CALLABLE_SHARE {
+                let read = counts.is_read();
+                let share = counts.summary_share();
+                let worst_exon = worst.get(r.gene.as_str()).map(|w| WorstExon {
+                    exon: w.exon.clone(),
+                    share: w.counts.summary_share(),
+                });
+                let reading = if !read {
                     Reading::NotRead(share)
-                } else if worst
-                    .get(r.gene.as_str())
-                    .is_some_and(|w| w.share < CALLABLE_SHARE)
-                {
+                } else if worst_exon.is_some() {
                     Reading::ExonNotRead(share)
                 } else {
                     Reading::Read(share)
-                }
+                };
+                (reading, worst_exon)
             };
-            // The worst coding exon, named only when it was not read.
-            let worst_exon = worst
-                .get(r.gene.as_str())
-                .filter(|w| w.share < CALLABLE_SHARE && reading != Reading::NotOnReference)
-                .cloned();
             let owner = (r.owner != ".").then(|| r.owner.clone());
             let owner_run = match (folder, sample) {
                 (Some(dir), Some(s)) => owner_file(r, dir, s).map(|(step, file)| OwnerRun {

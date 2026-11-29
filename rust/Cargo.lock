@@ -827,6 +827,7 @@ dependencies = [
  "og-dev",
  "og-intervals",
  "og-pgx",
+ "og-summary",
  "pycompat",
  "sha2",
 ]

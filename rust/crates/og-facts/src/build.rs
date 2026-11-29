@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
+use og_summary::callability::{CALLABLE_SHARE, format_percent};
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
@@ -1310,21 +1311,15 @@ fn cov(
     o
 }
 
-/// Add the exon measurement even when the ClinVar screen did not run.
-fn append_unread_exon(note: &mut String, e: &Value) {
-    let exon = text(e, &["worst_exon", "exon"]);
-    let share = number(get(e, &["worst_exon", "share"]));
-    if let (Some(exon), Some(share)) = (exon, share) {
-        // Round down so an unread exon never appears to reach the cutoff.
-        let percent = (share * 1000.0).floor() / 10.0;
-        note.push_str(&format!(
-            ". Exon {exon} was not read ({percent:.1}% callable)"
-        ));
-    }
+fn unread_exon_note(e: &Value, min_share: f64) -> Option<String> {
+    let exon = text(e, &["worst_exon", "exon"])?;
+    let share = number(get(e, &["worst_exon", "share"]))?;
+    let percent = format_percent(share, min_share, 1);
+    Some(format!("Exon {exon} was not read ({percent}% callable)"))
 }
 
 /// The callability catalogue's verdict on a gene short reads did not read.
-fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
+fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
     let share = number(get(e, &["share"]));
     let reasons: Vec<&str> = list(e, &["reasons"])
         .iter()
@@ -1354,17 +1349,15 @@ fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
     } else {
         "low_depth"
     };
-    let mut note = format!(
-        "{:.0}% of the gene had 10 or more reads of mapping quality 20 or more",
-        share * 100.0
-    );
+    let percent = format_percent(share, min_share, 0);
+    let mut note =
+        format!("{percent}% of the gene had 10 or more reads of mapping quality 20 or more");
     if !reasons.is_empty() {
         note.push_str(&format!(" ({})", reasons.join(", ")));
     }
     if let Some(o) = owner {
         note.push_str(&format!("; called by its own method ({o})"));
     }
-    append_unread_exon(&mut note, e);
     let state = if share > 0.0 || owner.is_some() {
         "partial"
     } else {
@@ -1388,6 +1381,9 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             }
         }
     }
+    let min_share = call
+        .and_then(|c| number(get(c, &["min_share"])))
+        .unwrap_or(CALLABLE_SHARE);
     let clinvar = section(summary, "clinvar").is_some();
     let cpic = section(summary, "cpic");
     let hla = section(summary, "hla");
@@ -1418,23 +1414,18 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let mut rows = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     let screen = |gene: &str, panel: &str| -> Value {
-        let callability = unread.get(gene).copied();
         if !clinvar {
-            let mut note = "the ClinVar screen (step 06) did not run".to_owned();
-            if let Some(e) = callability {
-                append_unread_exon(&mut note, e);
-            }
             return cov(
                 gene,
                 panel,
                 "not_assessed",
                 Some("not_run"),
                 None,
-                Some(note),
+                Some("the ClinVar screen (step 06) did not run".to_owned()),
             );
         }
-        match (callability, &unproven) {
-            (Some(e), _) => callability_row(gene, panel, e),
+        match (unread.get(gene), &unproven) {
+            (Some(e), _) => callability_row(gene, panel, e, min_share),
             (None, Some((reason, note))) => cov(
                 gene,
                 panel,
@@ -1533,7 +1524,9 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         } else if ctx.panels.carrier_gene(gene).is_some() {
             Some(screen(gene, "carrier"))
         } else {
-            unread.get(gene).map(|e| callability_row(gene, "cpic", e))
+            unread
+                .get(gene)
+                .map(|e| callability_row(gene, "cpic", e, min_share))
         };
         let rest = rest.filter(|r| text(r, &["state"]) != Some("assessed"));
         let mut row = row;
@@ -1588,7 +1581,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     }
     for (gene, e) in &unread {
         if seen.insert(gene.clone()) {
-            rows.push(callability_row(gene, "callability", e));
+            rows.push(callability_row(gene, "callability", e, min_share));
         }
     }
     // A gene with a PGx or HLA call that no panel names (CYP3A4 has DPWG
@@ -1674,6 +1667,20 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 }
                 rows.push(r);
             }
+        }
+    }
+    // Panel-specific states and reasons describe their tests. Each gene
+    // can also have an exon measurement from the independent depth check.
+    for row in &mut rows {
+        if let Some(exon) = text(row, &["id"])
+            .and_then(|gene| unread.get(gene))
+            .and_then(|callability| unread_exon_note(callability, min_share))
+        {
+            let note = match text(row, &["note"]) {
+                Some(note) => format!("{}. {exon}", note.trim_end_matches('.')),
+                None => exon,
+            };
+            put(row, "note", s(&clean_text(&note)));
         }
     }
     rows
