@@ -1400,6 +1400,8 @@ fn the_log_compare_skips_download_retries_and_nothing_else() {
         "ERROR: could not download https://ftp.ebi.ac.uk/x.tar.gz (the partial file /g/x.part is kept and resumed next time)\n",
         "  Pull attempt 1/3 failed: ubuntu:24.04 (Docker's message is above)\n",
         "note: curl: (22) quoted in a sentence\n",
+        // curl's message with no retry notice after it: a failure of its own.
+        "curl: (23) Failure writing output to destination, passed 1 bytes and got 0\n",
     ] {
         let c = log(
             "c.log",
@@ -1417,6 +1419,51 @@ fn the_log_compare_skips_download_retries_and_nothing_else() {
             "{out}"
         );
     }
+}
+
+/// A curl failure no retry follows is a difference: a log with curl's one
+/// message (a write into a folder, exit 23) is not the same as an empty log.
+/// A curl message is left out only when fetch's retry notice comes next,
+/// other curl messages between them included.
+#[test]
+fn the_log_compare_keeps_a_curl_failure_no_retry_follows() {
+    let t = Tmp::new("lone-curl");
+    let log = |name: &str, body: &str| {
+        let p = t.0.join(name);
+        fs::write(&p, body).unwrap();
+        s(&p)
+    };
+    let empty = log("empty.log", "");
+    let lone = log(
+        "lone.log",
+        "curl: (23) client returned ERROR on write of 1 bytes\n",
+    );
+    let (code, out, err) = run(&["--compare-logs", &empty, &lone]);
+    assert_eq!(code, 1, "a lone curl failure is green:\n{out}{err}");
+    assert!(
+        out.contains("DIFF\tlog\tB only\tcurl: (23) client returned ERROR on write of 1 bytes"),
+        "{out}"
+    );
+    let (code, _, _) = run(&["--compare-logs", &lone, &empty]);
+    assert_eq!(code, 1);
+    // Before a notice, and with a progress row between: a retry's.
+    let retried = log(
+        "retried.log",
+        "curl: (35) TLS connect error\ncurl: (56) Recv failure: Connection reset by peer\n100  1024    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0\n  Download attempt 1/3 failed: https://example.org/x\n",
+    );
+    let (code, out, err) = run(&["--compare-logs", &empty, &retried]);
+    assert_eq!(code, 0, "a retry is red:\n{out}{err}");
+    // A line between the curl message and the notice ends the tie.
+    let apart = log(
+        "apart.log",
+        "curl: (23) Failure writing output to destination\n[WARN] the optional list was not written\n  Download attempt 1/3 failed: https://example.org/x\n",
+    );
+    let (code, out, _) = run(&["--compare-logs", &empty, &apart]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("B only\tcurl: (23) Failure writing output"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -1595,15 +1642,61 @@ case "$AB_STUB" in
     printf 'registry.example/example/tool:%s\tid8\n' "$t" >>"$AB_ENGINE_STATE"
     echo "Status: Downloaded newer image for registry.example/example/tool:$t"
     # A digest-pinned image, pulled only when the engine lacks it, as
-    # setup does; the pull gives it NAME:<none> and the digest reference.
-    # An image already there is pinned without a word, as setup does.
+    # setup does; the pull gives it its digest reference. An image already
+    # there is pinned without a word, as setup does.
     d=$(printf 'example/pin@sha256:%064d' 7)
+    pulled=1
     if ! "$CONTAINER_ENGINE" image inspect --format '{{.Id}}' "$d" >/dev/null 2>&1; then
       echo "  Pulling: $d"
-      printf '%s\tid4\n' "$d" >>"$AB_ENGINE_STATE.digests"
-      printf 'example/pin:<none>\tid4\n' >>"$AB_ENGINE_STATE"
+      printf '%s\tid4\n' "$d" >>"$AB_ENGINE_STATE"
+      pulled=2
     fi
-    printf 'localhost/pgp-pinned/example/pin:sha256-%064d\tid4\n' 7 >>"$AB_ENGINE_STATE" ;;
+    printf 'localhost/pgp-pinned/example/pin:sha256-%064d\tid4\n' 7 >>"$AB_ENGINE_STATE"
+    if [ -n "${AB_OPTIONAL_PIN:-}" ] && [ ! -e "$AB_ENGINE_STATE.other" ]; then
+      : >"$AB_ENGINE_STATE.other"
+      printf 'localhost/pgp-pinned/example/other:sha256-%064d\tid5\n' 9 >>"$AB_ENGINE_STATE"
+    fi
+    echo "[OK] Docker images: $pulled pulled, $((2 - pulled)) already present, 0 failed, 1 pgp-pinned tag(s) added." ;;
+  pinonly)
+    # --pull-only on an engine that has every image: setup pins without a
+    # word and pulls nothing. On a shared engine another job can add an
+    # image at the same time, but that still proves no pull by setup.
+    printf 'localhost/pgp-pinned/example/pin:sha256-%064d\tid4\n' 7 >>"$AB_ENGINE_STATE"
+    if [ -n "${AB_CONCURRENT_PULL:-}" ]; then
+      printf 'registry.example/example/other:2.0\tid10\n' >>"$AB_ENGINE_STATE"
+    fi
+    echo "[OK] Docker images: 0 pulled, 1 already present, 0 failed, 1 pgp-pinned tag(s) added." ;;
+  unrelated)
+    mkdir -p "$dir/kir"
+    printf 'the KIR data, longer than the seed file\n' >"$dir/kir/kir.dat"
+    printf 'registry.example/example/kir:1.0\tid1\n' >>"$AB_ENGINE_STATE"
+    echo "Status: Downloaded newer image for registry.example/example/kir:1.0"
+    # Another job pins, once, an image versions.env pins for another
+    # component, without a word in this log.
+    if [ ! -e "$AB_ENGINE_STATE.other" ]; then
+      : >"$AB_ENGINE_STATE.other"
+      printf 'localhost/pgp-pinned/example/other:sha256-%064d\tid5\n' 9 >>"$AB_ENGINE_STATE"
+    fi ;;
+  replace)
+    # The tag was on the engine at another image: the pull moves it.
+    mkdir -p "$dir/kir"
+    printf 'the KIR data, longer than the seed file\n' >"$dir/kir/kir.dat"
+    awk -F'\t' '$1 != "registry.example/example/kir:1.0"' "$AB_ENGINE_STATE" >"$AB_ENGINE_STATE.new"
+    mv "$AB_ENGINE_STATE.new" "$AB_ENGINE_STATE"
+    printf 'registry.example/example/kir:1.0\tidnew\n' >>"$AB_ENGINE_STATE"
+    echo "Status: Downloaded newer image for registry.example/example/kir:1.0" ;;
+  alias)
+    # A pull by digest of an image the engine has under another name: it
+    # adds only the digest reference.
+    mkdir -p "$dir/kir"
+    printf 'the KIR data, longer than the seed file\n' >"$dir/kir/kir.dat"
+    d=$(printf 'example/alias@sha256:%064d' 9)
+    if "$CONTAINER_ENGINE" image inspect --format '{{.Id}}' "$d" >/dev/null 2>&1; then
+      echo "  $d is here already"
+    else
+      echo "  Pulling: $d"
+      printf '%s\tid9\n' "$d" >>"$AB_ENGINE_STATE"
+    fi ;;
   nothing)
     echo "nothing to do" ;;
   foreign)
@@ -1772,68 +1865,96 @@ fn ab_sh_refuses_a_checkout_another_run_uses() {
     );
 }
 
-/// A container engine whose images are the lines of `$AB_ENGINE_STATE`
-/// (`NAME:TAG<tab>ID`): `image ls` prints them and `rmi TAG` removes one.
-/// A digest reference (`NAME@sha256:HEX<tab>ID` in `$AB_ENGINE_STATE.digests`)
-/// stays when the image's tags go, as in Docker: `image inspect` finds
-/// it, and only `rmi NAME@sha256:HEX` removes it with its `NAME:<none>` line.
+/// A container engine whose references are the lines of `$AB_ENGINE_STATE`
+/// (`NAME:TAG<tab>ID` or `NAME@sha256:HEX<tab>ID`). `image ls` prints them
+/// through its `--format`, `image inspect REF` prints REF's image, `rmi REF`
+/// removes one reference and `tag ID REF` points REF at an image the engine
+/// has had, as in Docker: an image stays when its last reference goes.
 const STATE_ENGINE: &[u8] = br#"#!/usr/bin/env bash
 st=$AB_ENGINE_STATE
-touch "$st.digests"
+touch "$st" "$st.ids"
+cut -f2 "$st" >>"$st.ids"
 case "$1 ${2:-}" in
-  "image ls") cat "$st" ;;
+  "image ls")
+    f='{{.Repository}}:{{.Tag}}\t{{.ID}}'
+    while [ $# -gt 0 ]; do [ "$1" = --format ] && f=$2; shift; done
+    awk -F'\t' -v f="$f" '{
+      r = $1; d = "<none>"; t = "<none>"
+      if (r ~ /@sha256:/) { n = r; sub(/@.*/, "", n); d = r; sub(/^[^@]*@/, "", d) }
+      else { n = r; sub(/:[^:\/]*$/, "", n); t = substr(r, length(n) + 2) }
+      o = f; gsub(/\\t/, "\t", o)
+      gsub(/\{\{\.Repository\}\}/, n, o); gsub(/\{\{\.Tag\}\}/, t, o)
+      gsub(/\{\{\.Digest\}\}/, d, o); gsub(/\{\{\.ID\}\}/, $2, o)
+      print o
+    }' "$st" ;;
   "image inspect")
-    awk -F'\t' -v r="${!#}" '$1 == r { print "sha256:" $2; f = 1 } END { exit !f }' "$st.digests" ;;
-  rmi\ *@sha256:*)
-    id=$(awk -F'\t' -v r="$2" '$1 == r { print $2 }' "$st.digests")
-    [ -n "$id" ] || exit 1
-    awk -F'\t' -v r="$2" '$1 != r' "$st.digests" >"$st.new" && mv "$st.new" "$st.digests"
-    awk -F'\t' -v t="${2%@*}:<none>" -v i="$id" '!($1 == t && $2 == i)' "$st" >"$st.new" && mv "$st.new" "$st" ;;
-  rmi\ *) awk -F'\t' -v t="$2" '$1 != t' "$st" >"$st.new" && mv "$st.new" "$st" ;;
+    awk -F'\t' -v r="${!#}" '$1 == r { print "sha256:" $2; f = 1 } END { exit !f }' "$st" ;;
+  tag\ *)
+    id=${2#sha256:}
+    grep -qxF -- "$id" "$st.ids" || exit 1
+    awk -F'\t' -v r="$3" '$1 != r' "$st" >"$st.new" && printf '%s\t%s\n' "$3" "$id" >>"$st.new" && mv "$st.new" "$st" ;;
+  rmi\ *)
+    awk -F'\t' -v r="$2" '$1 == r { f = 1 } END { exit !f }' "$st" || exit 1
+    awk -F'\t' -v r="$2" '$1 != r' "$st" >"$st.new" && mv "$st.new" "$st" ;;
 esac
 "#;
 
-/// ab.sh pull-only against [`STATE_ENGINE`], with `env` on top, the engine
-/// holding the images `before` gives (its image list and its digest
-/// references); its exit code and output.
-fn ab_pull_only(
+/// ab.sh COMP against [`STATE_ENGINE`], with `env` on top, the engine
+/// holding the references `before` lists and versions.env pinning the
+/// stub's image (`PIN_IMAGE`) and another component's (`OTHER_IMAGE`); its
+/// exit code and output, and the engine's references afterwards.
+fn ab_engine(
     tag: &str,
+    comp: &str,
     stub: &str,
     env: &[(&str, &str)],
-    before: (&str, &str),
-) -> (i32, String) {
+    before: &str,
+) -> (i32, String, String) {
     let t = Tmp::new(&format!("{tag}-engine"));
     let engine = t.0.join("engine");
     write(&engine, STATE_ENGINE, 0o755);
     let state = t.0.join("images.tsv");
-    fs::write(&state, before.0).unwrap();
-    fs::write(t.0.join("images.tsv.digests"), before.1).unwrap();
-    let (engine, state) = (s(&engine), s(&state));
+    fs::write(&state, before).unwrap();
+    let (engine_s, state_s) = (s(&engine), s(&state));
     let mut all = vec![
-        ("CONTAINER_ENGINE", engine.as_str()),
-        ("AB_ENGINE_STATE", state.as_str()),
+        ("CONTAINER_ENGINE", engine_s.as_str()),
+        ("AB_ENGINE_STATE", state_s.as_str()),
     ];
     all.extend_from_slice(env);
-    // The stub's digest-pinned image is one versions.env pins.
-    let pins = format!("PIN_IMAGE=example/pin@sha256:{:064}\n", 7);
-    ab_comp(tag, "pull-only", stub, &all, &|t| {
+    let pins = format!(
+        "PIN_IMAGE=example/pin@sha256:{:064}\nOTHER_IMAGE=example/other@sha256:{:064} # optional\n",
+        7, 9
+    );
+    let (code, out) = ab_run(tag, &["--bash-vs-bash", comp], stub, &all, &|t| {
         fs::write(t.join("repo/versions.env"), &pins).unwrap();
-    })
+    });
+    (code, out, fs::read_to_string(&state).unwrap_or_default())
+}
+
+/// [`ab_engine`] for pull-only: its exit code and output.
+fn ab_pull_only(tag: &str, stub: &str, env: &[(&str, &str)], before: &str) -> (i32, String) {
+    let (code, out, _) = ab_engine(tag, "pull-only", stub, env, before);
+    (code, out)
 }
 
 #[test]
 fn ab_sh_compares_pull_only_by_its_images() {
-    let (code, out) = ab_pull_only("ab-pull", "pull", &[], ("", ""));
+    let (code, out) = ab_pull_only("ab-pull", "pull", &[], "");
     assert_eq!(code, 0, "a pull-only run is not green:\n{out}");
-    assert!(out.contains("side A: 3 image tag(s) added"), "{out}");
-    assert!(out.contains("removed 2 image tag(s) side A added"), "{out}");
-    // The digest-pinned image goes too, or side B finds it and pulls nothing.
     assert!(
-        out.contains("removed 1 digest reference(s) of images side A pulled"),
+        out.contains("side A: 3 image reference(s) added, 2 image(s) pulled"),
         "{out}"
     );
+    // The tag, the pinned tag and the digest reference: side B pulls again.
     assert!(
-        out.contains("[OK]   control: side B's image list less example/pin:<none> is red"),
+        out.contains("removed 3 image reference(s) side A added"),
+        "{out}"
+    );
+    let pin = format!("example/pin@sha256:{:064}", 7);
+    assert!(
+        out.contains(&format!(
+            "[OK]   control: side B's image list less {pin} is red"
+        )),
         "the image-only control did not run:\n{out}"
     );
     assert!(!out.contains("flipped bit"), "{out}");
@@ -1841,29 +1962,36 @@ fn ab_sh_compares_pull_only_by_its_images() {
 
 #[test]
 fn ab_sh_keeps_a_digest_image_the_engine_had_before_side_a() {
-    // The digest-pinned image is on the engine already, untagged: neither
-    // side pulls it, and ab.sh must not remove it between them. Each side
-    // pins it without a word in the log; the pinned tag side A added goes,
-    // for side B to add again.
+    // The digest-pinned image is on the engine already: neither side pulls
+    // it, and ab.sh must not remove it between them. Each side pins it
+    // without a word in the log; the pinned tag side A added goes, for
+    // side B to add again.
     let ref7 = format!("example/pin@sha256:{:064}", 7);
-    let (code, out) = ab_pull_only(
+    let (code, out, left) = ab_engine(
         "ab-pull-had",
+        "pull-only",
         "pull",
         &[],
-        ("example/pin:<none>\tid4\n", &format!("{ref7}\tid4\n")),
+        &format!("{ref7}\tid4\n"),
     );
     assert_eq!(code, 0, "{out}");
-    assert!(out.contains("side A: 2 image tag(s) added"), "{out}");
-    assert!(out.contains("removed 2 image tag(s) side A added"), "{out}");
     assert!(
-        !out.contains("digest reference(s)"),
-        "an image that was there before side A was removed:\n{out}"
+        out.contains("side A: 2 image reference(s) added, 1 image(s) pulled"),
+        "{out}"
+    );
+    assert!(
+        out.contains("removed 2 image reference(s) side A added"),
+        "{out}"
+    );
+    assert!(
+        left.contains(&format!("{ref7}\tid4")),
+        "an image that was there before side A was removed:\n{left}\n{out}"
     );
 }
 
 #[test]
 fn ab_sh_is_red_when_pull_only_pulls_another_image() {
-    let (code, out) = ab_pull_only("ab-pull-skew", "pull", &[("AB_PULL_SKEW", "1")], ("", ""));
+    let (code, out) = ab_pull_only("ab-pull-skew", "pull", &[("AB_PULL_SKEW", "1")], "");
     assert_eq!(code, 1, "side B pulling another tag is green:\n{out}");
     assert!(out.contains("[RED]  images"), "{out}");
     assert!(out.contains("registry.example/example/tool:1.1"), "{out}");
@@ -1871,28 +1999,57 @@ fn ab_sh_is_red_when_pull_only_pulls_another_image() {
 
 #[test]
 fn ab_sh_stops_when_pull_only_adds_no_image() {
-    let (code, out) = ab_pull_only("ab-pull-nothing", "nothing", &[], ("", ""));
+    let (code, out) = ab_pull_only("ab-pull-nothing", "nothing", &[], "");
     assert_eq!(code, 2, "a pull-only run that adds no image passes:\n{out}");
-    assert!(out.contains("side A added no image"), "{out}");
+    assert!(out.contains("side A pulled no image"), "{out}");
+}
+
+/// A pull-only run on an engine that has every image only pins: it adds a
+/// tag and pulls nothing, so it proves nothing about the pulls.
+#[test]
+fn ab_sh_stops_when_pull_only_only_pins() {
+    let ref7 = format!("example/pin@sha256:{:064}", 7);
+    let (code, out) = ab_pull_only("ab-pull-pin", "pinonly", &[], &format!("{ref7}\tid4\n"));
+    assert_eq!(code, 2, "a pull-only run that pulls nothing passes:\n{out}");
+    assert!(
+        out.contains("side A pulled no image") && out.contains("1 reference(s) added"),
+        "{out}"
+    );
+}
+
+#[test]
+fn ab_sh_stops_when_pull_only_only_pins_during_an_unrelated_pull() {
+    let ref7 = format!("example/pin@sha256:{:064}", 7);
+    let (code, out) = ab_pull_only(
+        "ab-unrelated-pull",
+        "pinonly",
+        &[("AB_CONCURRENT_PULL", "1")],
+        &format!("{ref7}\tid4\n"),
+    );
+    assert_eq!(code, 2, "setup did not pull anything:\n{out}");
+    assert!(out.contains("side A pulled no image"), "{out}");
+}
+
+#[test]
+fn ab_sh_pull_only_leaves_an_optional_pin_alone() {
+    let (_, out, left) = ab_engine(
+        "ab-pull-optional",
+        "pull-only",
+        "pull",
+        &[("AB_OPTIONAL_PIN", "1")],
+        "",
+    );
+    let other = format!("localhost/pgp-pinned/example/other:sha256-{:064}\tid5", 9);
+    assert!(
+        left.contains(&other),
+        "optional pin was removed:\n{left}\n{out}"
+    );
 }
 
 #[test]
 fn ab_sh_leaves_another_tag_of_the_same_image_name_alone() {
-    let t = Tmp::new("ab-engine");
-    let engine = t.0.join("engine");
-    write(&engine, STATE_ENGINE, 0o755);
-    let state = t.0.join("images.tsv");
-    fs::write(&state, "").unwrap();
-    let (_, out) = ab(
-        "ab-images",
-        "images",
-        &[
-            ("CONTAINER_ENGINE", &s(&engine)),
-            ("AB_ENGINE_STATE", &s(&state)),
-        ],
-    );
-    assert!(out.contains("removed 3 image tag(s)"), "{out}");
-    let left = fs::read_to_string(&state).unwrap();
+    let (_, out, left) = ab_engine("ab-images", "kir-data", "images", &[], "");
+    assert!(out.contains("removed 3 image reference(s)"), "{out}");
     let other = format!("\nlocalhost/pgp-pinned/example/other:sha256-{:064}\t", 7);
     let crossed = format!("\nlocalhost/pgp-pinned/example/pin:sha256-{:064}\t", 8);
     for tag in [
@@ -1906,6 +2063,63 @@ fn ab_sh_leaves_another_tag_of_the_same_image_name_alone() {
             "another job's tag {tag:?} was removed:\n{left}\n{out}"
         );
     }
+}
+
+/// Another job pins an image versions.env pins for another component while
+/// side A runs. Side A's log never names it, and kir-data pulls no image of
+/// versions.env, so the pinned tag is not side A's and stays.
+#[test]
+fn ab_sh_leaves_another_component_s_pin_alone() {
+    let (_, out, left) = ab_engine("ab-unrelated", "kir-data", "unrelated", &[], "");
+    let other = format!("localhost/pgp-pinned/example/other:sha256-{:064}\tid5", 9);
+    assert!(
+        left.contains(&other),
+        "another component's pinned tag was removed:\n{left}\n{out}"
+    );
+    assert!(out.contains("removed 1 image reference(s)"), "{out}");
+}
+
+/// Side A moves a tag the engine had at another image. ab.sh points it back
+/// at that image before side B, so side B moves it the same way and the
+/// two image lists match.
+#[test]
+fn ab_sh_puts_back_a_tag_side_a_moved() {
+    let (code, out, left) = ab_engine(
+        "ab-replace",
+        "kir-data",
+        "replace",
+        &[],
+        "registry.example/example/kir:1.0\tidold\n",
+    );
+    assert_eq!(
+        code, 0,
+        "a tag side A moved turns identical sides red:\n{out}"
+    );
+    assert!(
+        out.contains("put back 1 image reference(s) side A moved or removed"),
+        "{out}"
+    );
+    assert!(
+        left.contains("registry.example/example/kir:1.0\tidnew"),
+        "{left}"
+    );
+}
+
+/// Side A pulls by digest an image the engine has under another name: the
+/// pull adds only the digest reference. It must go before side B, or side
+/// B finds it and pulls nothing.
+#[test]
+fn ab_sh_removes_a_digest_reference_side_a_added_to_an_image_it_had() {
+    let (code, out, left) = ab_engine(
+        "ab-alias",
+        "kir-data",
+        "alias",
+        &[],
+        "example/other:1\tid9\n",
+    );
+    assert_eq!(code, 0, "side B found side A's digest reference:\n{out}");
+    assert!(!out.contains("is here already"), "{out}");
+    assert!(left.contains("example/other:1\tid9"), "{left}");
 }
 
 /// A component og does not run would be handed back to setup.sh on side
