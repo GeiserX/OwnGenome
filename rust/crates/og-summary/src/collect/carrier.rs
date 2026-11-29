@@ -25,8 +25,9 @@ use super::clinvar::{
     Floor, Hit, HitRecords, VarKey, allele_copies, carrier_genotype, condition_fields, obj,
     opt_int, zygosity_word,
 };
+use super::phase::{HetPhases, consistent_phases, half_hap, phased};
 use super::text::{self, gt_field};
-use super::two_hits::{DeletionInputs, Spans, Variant, gene_deletions, phase_haps, two_hits_with};
+use super::two_hits::{DeletionInputs, Spans, Variant, gene_deletions, two_hits_from};
 use indexmap::IndexMap;
 use pycompat::json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -45,26 +46,6 @@ struct Het {
     /// The parts of a combined allele (step 06's `PGP_JOINED_FROM`).
     joined: Vec<VarKey>,
     low: bool,
-}
-
-impl Het {
-    /// The copies read-backed phase puts the alt allele on, with its phase
-    /// set: only a `|` GT with every copy called and a non-empty PS.
-    fn phased(&self) -> Option<(&str, BTreeSet<usize>)> {
-        let ps = self.ps.as_deref().filter(|p| !p.is_empty())?;
-        let h = phase_haps(Some(&self.gt)).filter(|h| !h.is_empty())?;
-        Some((ps, h))
-    }
-
-    /// The copy a half call (`1/.`, `./1`) puts its alt allele on.
-    fn half(&self) -> Option<usize> {
-        let a: Vec<&str> = self.gt.split(['/', '|']).collect();
-        match a.as_slice() {
-            [x, "."] if !matches!(*x, "0" | ".") => Some(0),
-            [".", y] if !matches!(*y, "0" | ".") => Some(1),
-            _ => None,
-        }
-    }
 }
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
@@ -94,103 +75,69 @@ fn joined_keys(r: &[String]) -> Vec<VarKey> {
 /// adds; else the low-confidence word when a pair needs a low-confidence
 /// call.
 fn het_pair(hets: &[Het]) -> Option<(Option<String>, String)> {
+    let mut seen = HashSet::new();
+    let distinct: Vec<&Het> = hets.iter().filter(|h| seen.insert(&h.key)).collect();
     // A combined allele and its parts count once, under the combined
     // allele, when its call is phased or at most one part is here; an
     // unphased one with two or more parts here counts through its parts,
     // which may sit on different copies.
     let present: HashSet<&VarKey> = hets.iter().map(|h| &h.key).collect();
     let mut gone: HashSet<&VarKey> = HashSet::new();
-    for h in hets.iter().filter(|h| !h.joined.is_empty()) {
+    for h in distinct.iter().filter(|h| !h.joined.is_empty()) {
         let parts: Vec<&VarKey> = h.joined.iter().filter(|k| present.contains(k)).collect();
-        if h.phased().is_some() || parts.len() <= 1 {
+        if phased(&h.gt, h.ps.as_deref()).is_some() || parts.len() <= 1 {
             gone.extend(parts);
         } else {
             gone.insert(&h.key);
         }
     }
-    let kept: Vec<&Het> = hets.iter().filter(|h| !gone.contains(&h.key)).collect();
+    let kept: Vec<&Het> = distinct
+        .into_iter()
+        .filter(|h| !gone.contains(&h.key))
+        .collect();
     if kept.len() < 2 {
         return None;
     }
-    // A kept allele is firm when a call of it is confident: its own, or a
-    // call folded into it (a part under its combined allele, or an unphased
-    // combined allele under its first part), as the secondary-findings card
-    // counts it. The confident count takes that call's GT and phase set: a
-    // phase only a low-confidence call gives proves nothing.
-    let mut firm: HashMap<&VarKey, &Het> = kept
-        .iter()
-        .filter(|h| !h.low)
-        .map(|h| (&h.key, *h))
-        .collect();
-    for h in hets.iter().filter(|h| !h.joined.is_empty()) {
-        if gone.contains(&h.key) {
-            if !h.low
-                && let Some(k) = h.joined.iter().find(|k| present.contains(k))
-            {
-                firm.entry(k).or_insert(h);
-            }
-        } else if let Some(p) = hets.iter().find(|p| !p.low && h.joined.contains(&p.key)) {
-            firm.entry(&h.key).or_insert(p);
+    // Keep every confident call of an allele, including its folded parts.
+    let mut firm: HashMap<&VarKey, Vec<&Het>> = HashMap::new();
+    for h in hets.iter().filter(|h| !h.low) {
+        if !gone.contains(&h.key) {
+            firm.entry(&h.key).or_default().push(h);
+        }
+        if !h.joined.is_empty()
+            && gone.contains(&h.key)
+            && let Some(k) = h.joined.iter().find(|k| present.contains(k))
+        {
+            firm.entry(k).or_default().push(h);
         }
     }
-    // The copies a set of hets hits: the count, the proof of two copies if a
-    // call gives one, and the first phase set holding two or more of them on
-    // one copy (cis).
-    let count = |hs: &[&Het]| -> (usize, Option<String>, Option<String>) {
-        let mut n = 0;
-        let mut sets: IndexMap<&str, (BTreeSet<usize>, usize)> = IndexMap::new();
-        let mut halves: IndexMap<(&str, i128), (BTreeSet<usize>, usize)> = IndexMap::new();
-        for h in hs {
-            if let Some((ps, s)) = h.phased() {
-                let e = sets.entry(ps).or_default();
-                e.0.extend(s);
-                e.1 += 1;
-            } else if let Some(i) = h.half() {
-                let e = halves.entry((h.key.0.as_str(), h.key.1)).or_default();
-                e.0.insert(i);
-                e.1 += 1;
-            } else {
-                n += 1;
-            }
+    let mut all_phases = HetPhases::default();
+    let mut firm_phases = HetPhases::default();
+    for h in kept {
+        let at = |i| (h.key.0.as_str(), h.key.1, i);
+        all_phases.add(
+            consistent_phases([(&*h.gt, h.ps.as_deref())]),
+            half_hap(&h.gt).map(at),
+        );
+        let mut calls = firm.remove(&h.key).unwrap_or_default();
+        if !h.joined.is_empty() {
+            calls.extend(hets.iter().filter(|p| !p.low && h.joined.contains(&p.key)));
         }
-        let mut proof: Option<String> = None;
-        let mut cis: Option<String> = None;
-        for (ps, (h, count)) in &sets {
-            n += h.len();
-            if h.len() >= 2 {
-                proof.get_or_insert_with(|| {
-                    format!(
-                        "in trans: read-backed phase puts them on different copies (phase set {ps})"
-                    )
-                });
-            } else if *count >= 2 {
-                cis.get_or_insert_with(|| (*ps).to_owned());
-            }
+        if !calls.is_empty() {
+            let sets = consistent_phases(calls.iter().map(|c| (c.gt.as_str(), c.ps.as_deref())));
+            let halves: BTreeSet<_> = calls
+                .iter()
+                .filter(|c| c.key == h.key)
+                .filter_map(|c| half_hap(&c.gt))
+                .collect();
+            let half = (halves.len() == 1).then(|| *halves.first().unwrap());
+            firm_phases.add(sets, half.map(at));
         }
-        for ((chrom, pos), (h, count)) in &halves {
-            if h.len() >= 2 {
-                n += 2 + count - h.len();
-                proof.get_or_insert_with(|| {
-                    format!("in trans: the two alt alleles of one call at {chrom}:{pos}")
-                });
-            } else {
-                n += count;
-            }
-        }
-        (n, proof, cis)
-    };
-    let (n, proof, cis) = count(&kept);
-    let sure: Vec<Het> = kept
-        .iter()
-        .filter_map(|h| {
-            firm.get(&h.key).map(|c| Het {
-                gt: c.gt.clone(),
-                ps: c.ps.clone(),
-                ..(*h).clone()
-            })
-        })
-        .collect();
-    let (n_firm, proof_firm, _) = count(&sure.iter().collect::<Vec<_>>());
+    }
+    let (n, proof, cis) = all_phases.finish();
+    let (n_firm, proof_firm, _) = firm_phases.finish();
+    let n = n.max(n_firm);
+    let cis = cis.into_iter().next();
     // A pair that needs a low-confidence call is only possible until the
     // call is confirmed.
     let low = |why: String| {
@@ -251,7 +198,6 @@ impl Carrier {
         let mut variants: Vec<(Variant, usize)> = Vec::new();
         // The parts of each variant's combined allele, by the same index.
         let mut vjoined: Vec<Vec<VarKey>> = Vec::new();
-        let mut low: HashSet<(String, VarKey)> = HashSet::new();
         // The heterozygous carrier hits of each recessive gene, with the
         // items they are.
         let mut hets: IndexMap<String, Vec<(Het, usize)>> = IndexMap::new();
@@ -304,9 +250,6 @@ impl Carrier {
                 };
                 items.push(item);
                 aside.push(sev.is_some());
-                if row.low_confidence {
-                    low.insert((g.to_owned(), key.clone()));
-                }
                 if sev.is_none() && x.inheritance == "AR" && copies == 1 && ploidy == 2 {
                     hets.entry(g.to_owned()).or_default().push((
                         Het {
@@ -342,13 +285,7 @@ impl Carrier {
             }
         }
         for list in hets.values() {
-            // The same record twice (a duplicate line) is one allele.
-            let mut seen = HashSet::new();
-            let distinct: Vec<Het> = list
-                .iter()
-                .filter(|(h, _)| seen.insert(h.key.clone()))
-                .map(|(h, _)| h.clone())
-                .collect();
+            let distinct: Vec<Het> = list.iter().map(|(h, _)| h.clone()).collect();
             let Some((word, why)) = het_pair(&distinct) else {
                 continue;
             };
@@ -365,49 +302,37 @@ impl Carrier {
             .map(|(g, x)| (g.clone(), x.span.clone()))
             .collect();
         let (dels, read, unread) = gene_deletions(deletions, &spans);
-        // A low-confidence row pairs with a deletion by a confident call of
-        // its combined allele, as the secondary-findings card counts it: the
-        // first confident row of the gene, with as many copies, that is a
-        // part of it, or an unphased combined allele whose first part present
-        // it is (the card counts such an allele under that part). A phased
-        // combined allele stands for its parts, so it never lends them its
-        // phase. That row's GT and phase set stand for it, and the pair no
-        // longer needs a low-confidence call.
-        let mut vs: Vec<Variant> = variants.iter().map(|(v, _)| v.clone()).collect();
-        let mut low_pair = low.clone();
-        let is_low = |v: &Variant| low.contains(&(v.gene.clone(), v.key.clone()));
-        let phased = |v: &Variant| {
-            v.ps.as_deref().is_some_and(|p| !p.is_empty())
-                && phase_haps(Some(&v.gt)).is_some_and(|h| !h.is_empty())
-        };
-        // The first part of combined row `j` present among the gene's
-        // variants, in `PGP_JOINED_FROM` order.
+        let is_low = |i: usize| items[variants[i].1]["low_confidence"] == Value::Bool(true);
+        // The first part of combined row j present in the gene, in
+        // PGP_JOINED_FROM order. Only an unphased combination lends its
+        // call to that part. The combination can use its own parts.
         let first_part = |j: usize| {
             let g = &variants[j].0.gene;
             vjoined[j]
                 .iter()
                 .find(|k| variants.iter().any(|(x, _)| &x.gene == g && &x.key == *k))
         };
-        for (i, (v, _)) in variants.iter().enumerate() {
-            if !is_low(v) {
-                continue;
+        let pair_calls = variants.iter().enumerate().map(|(i, (v, _))| {
+            if !is_low(i) {
+                return (v, false, Vec::new());
             }
-            let sure = variants.iter().enumerate().find(|(j, (c, _))| {
-                c.gene == v.gene
-                    && !is_low(c)
-                    && c.copies >= v.copies
-                    && (vjoined[i].contains(&c.key)
-                        || (!phased(c) && first_part(*j) == Some(&v.key)))
-            });
-            if let Some((_, (c, _))) = sure {
-                vs[i].gt = c.gt.clone();
-                vs[i].ps = c.ps.clone();
-                low_pair.remove(&(v.gene.clone(), v.key.clone()));
-            }
-        }
-        let found = two_hits_with(&vs, &dels, |v| {
-            low_pair.contains(&(v.gene.clone(), v.key.clone()))
+            let confident = variants
+                .iter()
+                .enumerate()
+                .filter_map(|(j, (c, _))| {
+                    (c.gene == v.gene
+                        && !is_low(j)
+                        && (vjoined[i].contains(&c.key)
+                            || (c.copies >= v.copies
+                                && (c.key == v.key
+                                    || phased(&c.gt, c.ps.as_deref()).is_none()
+                                        && first_part(j) == Some(&v.key)))))
+                    .then_some(c)
+                })
+                .collect();
+            (v, true, confident)
         });
+        let found = two_hits_from(pair_calls, &dels);
         for (v, at) in &variants {
             if let Some(t) = found.hemi.get(&(v.gene.clone(), v.key.clone())) {
                 let item = &mut items[*at];

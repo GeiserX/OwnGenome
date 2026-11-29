@@ -449,3 +449,87 @@ fn ids_without_a_name_are_kept_and_never_mark() {
     assert!(m.contains_key("acmg_phenotype"), "{m:?}");
     assert_eq!(mark(m), Some(&Value::Bool(false)), "{m:?}");
 }
+
+#[test]
+fn cardiomyopathy_matches_the_listed_subtype_and_table_footnotes() {
+    let mut wrong = Vec::new();
+    for (gene, info, different) in [
+        ("TTN", ";CLNDN=Cardiomyopathy,_dilated,_1G", false),
+        ("TTN", ";CLNDN=Hypertrophic_cardiomyopathy", true),
+        ("TTN", ";CLNDN=Cardiomyopathy", false),
+        ("TTN", ";CLNDN=Familial_cardiomyopathy", false),
+        ("TTN", ";CLNDN=Primary_familial_cardiomyopathy", false),
+        (
+            "TTN",
+            ";CLNDN=Early-onset_myopathy_with_fatal_cardiomyopathy",
+            true,
+        ),
+        ("TNNI3", ";CLNDN=Restrictive_cardiomyopathy", true),
+        ("FLNC", ";CLNDN=Restrictive_cardiomyopathy", true),
+        (
+            "TTN",
+            ";CLNDN=Cardiomyopathy|Hypertrophic_cardiomyopathy",
+            true,
+        ),
+        ("TTN", ";CLNDN=Limb-girdle_muscular_dystrophy", true),
+        (
+            "MYBPC3",
+            ";CLNDN=Cardiomyopathy,_familial_hypertrophic,_4",
+            false,
+        ),
+        ("MYBPC3", ";CLNDN=Dilated_cardiomyopathy", true),
+        (
+            "MYBPC3",
+            ";CLNDN=Left_ventricular_noncompaction_cardiomyopathy",
+            true,
+        ),
+        (
+            "PKP2",
+            ";CLNDN=Arrhythmogenic_right_ventricular_dysplasia",
+            false,
+        ),
+        ("PKP2", ";CLNDN=Arrhythmogenic_cardiomyopathy", false),
+        ("PKP2", ";CLNDN=Dilated_cardiomyopathy", true),
+        ("DSP", ";CLNDN=Dilated_cardiomyopathy", false),
+        ("MYH7", ";CLNDN=Dilated_cardiomyopathy", false),
+        ("FLNC", ";CLNDN=Hypertrophic_cardiomyopathy", false),
+        ("TNNT2", ";CLNDN=Hypertrophic_cardiomyopathy", false),
+        ("PLN", ";CLNDN=Hypertrophic_cardiomyopathy", false),
+        (
+            "PLN",
+            ";CLNDN=Arrhythmogenic_right_ventricular_cardiomyopathy",
+            false,
+        ),
+        (
+            "LMNA",
+            ";CLNDN=Arrhythmogenic_right_ventricular_cardiomyopathy",
+            false,
+        ),
+        ("LMNA", ";CLNDN=Emery-Dreifuss_muscular_dystrophy", true),
+        (
+            "TTN",
+            ";CLNDN=Hypertrophic_cardiomyopathy|Dilated_cardiomyopathy",
+            false,
+        ),
+        (
+            "TTN",
+            ";CLNDN=Condition_of_uncertain_name;CLNDISDB=OMIM:604145",
+            false,
+        ),
+    ] {
+        let (chrom, pos) = if gene == "TTN" {
+            // A synthetic site inside the high-PSI regions in the shipped rules.
+            ("chr2", 178_600_001)
+        } else {
+            ("chr1", 1_000_000)
+        };
+        let card = tier(ASSETS, vec![hit(chrom, pos, gene, info)]);
+        let observed = mark(sf_row(&card, pos)).cloned();
+        if observed != Some(Value::Bool(different)) {
+            wrong.push(format!(
+                "{gene} {info}: expected {different}, got {observed:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

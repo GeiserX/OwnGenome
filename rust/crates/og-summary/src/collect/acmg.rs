@@ -58,9 +58,10 @@ use super::clinvar::{
     COMMON_AF, Condition, Floor, Hit, HitRecords, allele_copies, condition_fields, floor_values,
     obj, opt_int, opt_s,
 };
+use super::phase::{HetPhases, consistent_phases, half_hap, phased};
 use super::text::{self, digits, format_map, gt_field, info_map};
 use super::two_hits::{
-    DeletionInputs, Entry, Spans, Variant, Verdict, gene_deletions, phase_haps, two_hits_with,
+    DeletionInputs, Entry, Spans, Variant, Verdict, gene_deletions, two_hits_from,
 };
 use indexmap::IndexMap;
 use pycompat::json::Value;
@@ -619,12 +620,18 @@ impl Cand {
     }
 }
 
-/// One distinct variant of a gene as the verdict counts it: its alt
-/// copies, ploidy, GT and phase set, whether it stands for a combined
-/// allele and its parts, and the alt copies its confident calls give (`firm`:
-/// 0 when every call of it is low confidence: below step 06's call floor, or
-/// a weak HIGH-impact call), with the GT and phase set of the confident call
-/// that gives them.
+/// A confident call counted under an allele, including calls of its parts.
+#[derive(Debug, Clone, PartialEq)]
+struct ConfidentCall {
+    copies: usize,
+    ploidy: usize,
+    gt: String,
+    ps: Option<String>,
+    own_key: bool,
+}
+
+/// One distinct variant of a gene as the verdict counts it. It can stand
+/// for a combined allele and its parts.
 #[derive(Debug, Clone, PartialEq)]
 struct Allele {
     copies: usize,
@@ -632,9 +639,7 @@ struct Allele {
     gt: String,
     ps: Option<String>,
     combined: bool,
-    firm: usize,
-    firm_gt: String,
-    firm_ps: Option<String>,
+    firm: Vec<ConfidentCall>,
     /// Some call of it is more than a HIGH-impact call of unknown frequency
     /// or with no GQ, DP or AD ([`Cand::unsure`]). An SV or a deletion is.
     sure: bool,
@@ -648,39 +653,19 @@ impl Allele {
             gt: String::new(),
             ps: None,
             combined: false,
-            firm: 0,
-            firm_gt: String::new(),
-            firm_ps: None,
+            firm: Vec::new(),
             sure: true,
         }
     }
 
-    /// Count a confident call of this allele: the most copies one gives,
-    /// with that call's GT and phase set.
-    fn confirm(&mut self, copies: usize, gt: &str, ps: &Option<String>) {
-        if copies > self.firm {
-            self.firm = copies;
-            self.firm_gt = gt.to_owned();
-            self.firm_ps = ps.clone();
-        }
-    }
-
-    /// The copies read-backed phase puts the alt allele on, with its phase
-    /// set: only a `|` GT with every copy called and a non-empty PS.
-    fn phased(&self) -> Option<(&str, BTreeSet<usize>)> {
-        let ps = self.ps.as_deref().filter(|p| !p.is_empty())?;
-        let h = phase_haps(Some(&self.gt)).filter(|h| !h.is_empty())?;
-        Some((ps, h))
-    }
-
-    /// The copy a half call (`1/.`, `./1`) puts its alt allele on.
-    fn half(&self) -> Option<usize> {
-        let a: Vec<&str> = self.gt.split(['/', '|']).collect();
-        match a.as_slice() {
-            [x, "."] if !matches!(*x, "0" | ".") => Some(0),
-            [".", y] if !matches!(*y, "0" | ".") => Some(1),
-            _ => None,
-        }
+    fn confirm(&mut self, c: &Cand, own_key: bool) {
+        self.firm.push(ConfidentCall {
+            copies: c.copies,
+            ploidy: c.ploidy,
+            gt: c.gt.clone(),
+            ps: c.ps.clone(),
+            own_key,
+        });
     }
 }
 
@@ -689,65 +674,63 @@ impl Allele {
 /// heterozygote of unknown phase; and why.
 type Pair = (&'static str, String);
 
-/// The copies of a gene hit, over its counted variants: the count, the
-/// proof of two copies if a call gives one, and the phase sets in which
-/// two or more variants sit on one copy (cis).
-fn copies_hit(kept: &IndexMap<AKey, Allele>) -> (usize, Option<String>, Vec<String>) {
+/// The count, a proof of two copies, and the phase sets that show cis.
+fn copies_hit(
+    kept: &IndexMap<AKey, Allele>,
+    confident_only: bool,
+) -> (usize, Option<String>, Vec<String>) {
     let mut n = 0;
-    let mut proof: Option<String> = None;
-    let mut sets: IndexMap<&str, (BTreeSet<usize>, usize)> = IndexMap::new();
-    let mut halves: IndexMap<(&str, i128), (BTreeSet<usize>, usize)> = IndexMap::new();
+    let mut hom = None;
+    let mut phases = HetPhases::default();
     for (k, a) in kept {
         let AKey::Small(key) = k else {
             n += 1;
             continue;
         };
-        if a.ploidy == 1 {
-            n += a.copies;
-        } else if a.copies >= 2 {
+        let (copies, ploidy) = if confident_only {
+            let Some(call) = a.firm.iter().max_by_key(|c| (c.copies, c.ploidy)) else {
+                continue;
+            };
+            (call.copies, call.ploidy)
+        } else {
+            (a.copies, a.ploidy)
+        };
+        if ploidy == 1 {
+            n += copies;
+        } else if copies >= 2 {
             n += 2;
-            proof.get_or_insert_with(|| {
-                format!(
-                    "homozygous: one call puts {}:{} {}>{} on both copies",
-                    key.0, key.1, key.2, key.3
-                )
-            });
-        } else if let Some((ps, h)) = a.phased() {
-            let s = sets.entry(ps).or_default();
-            s.0.extend(h);
-            s.1 += 1;
-        } else if let Some(i) = a.half() {
-            let s = halves.entry((key.0.as_str(), key.1)).or_default();
-            s.0.insert(i);
-            s.1 += 1;
+            if hom.is_none_or(|first: &Key| key < first) {
+                hom = Some(key);
+            }
         } else {
-            n += 1;
-        }
-    }
-    let mut cis = Vec::new();
-    for (ps, (h, count)) in &sets {
-        n += h.len();
-        if h.len() >= 2 {
-            proof.get_or_insert_with(|| {
-                format!(
-                    "in trans: read-backed phase puts them on different copies (phase set {ps})"
+            let (sets, half) = if confident_only {
+                let calls = a
+                    .firm
+                    .iter()
+                    .filter(|c| c.copies == copies && c.ploidy == ploidy);
+                let sets =
+                    consistent_phases(calls.clone().map(|c| (c.gt.as_str(), c.ps.as_deref())));
+                let halves: BTreeSet<_> = calls
+                    .filter(|c| c.own_key)
+                    .filter_map(|c| half_hap(&c.gt))
+                    .collect();
+                (sets, (halves.len() == 1).then(|| *halves.first().unwrap()))
+            } else {
+                (
+                    consistent_phases([(&*a.gt, a.ps.as_deref())]),
+                    half_hap(&a.gt),
                 )
-            });
-        } else if *count >= 2 {
-            cis.push((*ps).to_owned());
+            };
+            phases.add(sets, half.map(|i| (key.0.as_str(), key.1, i)));
         }
     }
-    for ((chrom, pos), (h, count)) in &halves {
-        if h.len() >= 2 {
-            n += 2 + count - h.len();
-            proof.get_or_insert_with(|| {
-                format!("in trans: the two alt alleles of one call at {chrom}:{pos}")
-            });
-        } else {
-            n += count;
-        }
-    }
-    (n, proof, cis)
+    let (hets, proof, cis) = phases.finish();
+    let proof = hom
+        .map(|(chrom, pos, rf, alt)| {
+            format!("homozygous: one call puts {chrom}:{pos} {rf}>{alt} on both copies")
+        })
+        .or(proof);
+    (n + hets, proof, cis)
 }
 
 /// What [`sf_verdicts`] gives a gene: for each distinct variant `None`
@@ -793,7 +776,9 @@ fn sf_verdicts(
             }
         }
     }
-    let (n, proof, cis) = copies_hit(&kept);
+    let (n, proof, cis) = copies_hit(&kept, false);
+    let (n_firm, proof_firm, _) = copies_hit(&kept, true);
+    let n = n.max(n_firm);
     let ri = rule.report_if.as_str();
     let hemi = kept.values().any(|a| a.ploidy == 1);
     let counted = ri == "biallelic" || (ri == "hemizygous" && !hemi);
@@ -833,26 +818,6 @@ fn sf_verdicts(
         };
         out.insert(k.clone(), why);
     }
-    // The count again with only the copies confident calls give: a pair
-    // that needs a low-confidence call is only possible until the call is
-    // confirmed. A small allele no confident call gives drops out; any other
-    // takes the copies, GT and phase set of the confident call that gives
-    // them, so a phase only a low call gives proves nothing. A deletion
-    // counts as it is: its pair is judged by `two_hits_with`.
-    let firm: IndexMap<AKey, Allele> = kept
-        .iter()
-        .filter(|(k, a)| !matches!(k, AKey::Small(_)) || a.firm > 0)
-        .map(|(k, a)| {
-            let mut f = a.clone();
-            if matches!(k, AKey::Small(_)) {
-                f.copies = a.firm;
-                f.gt = a.firm_gt.clone();
-                f.ps = a.firm_ps.clone();
-            }
-            (k.clone(), f)
-        })
-        .collect();
-    let (n_firm, proof_firm, _) = copies_hit(&firm);
     let low = |why: String| {
         (
             Verdict::LowConfidence.word(),
@@ -895,12 +860,15 @@ fn sf_verdicts(
         .filter(|(_, a)| a.sure)
         .map(|(k, a)| (k.clone(), a.clone()))
         .collect();
-    let pair_note = (pair.is_some() && copies_hit(&sure).0 < 2).then(|| {
-        "the pair needs a HIGH-impact call of unknown frequency or with no GQ, DP or AD to \
+    let pair_note = (pair.is_some()
+        && copies_hit(&sure, false).0 < 2
+        && copies_hit(&sure, true).0 < 2)
+        .then(|| {
+            "the pair needs a HIGH-impact call of unknown frequency or with no GQ, DP or AD to \
          judge it: check that call (its frequency in gnomAD, its reads) before you count both \
          copies"
-            .to_owned()
-    });
+                .to_owned()
+        });
     let hypo: Vec<&str> = out
         .iter()
         .filter(|(_, why)| why.is_none())
@@ -949,14 +917,7 @@ fn counting_keys(cands: &[&Cand]) -> HashMap<(String, AKey), AKey> {
             .iter()
             .filter(|k| present.contains(&(x.gene.as_str(), *k)))
             .collect();
-        let phased = Allele {
-            gt: x.gt.clone(),
-            ps: x.ps.clone(),
-            ..Allele::of(x.copies, x.ploidy)
-        }
-        .phased()
-        .is_some();
-        if phased || parts.len() <= 1 {
+        if phased(&x.gt, x.ps.as_deref()).is_some() || parts.len() <= 1 {
             for p in parts {
                 map.entry((x.gene.clone(), AKey::Small(p.clone())))
                     .or_insert_with(|| x.key.clone());
@@ -1075,7 +1036,7 @@ const ID_PREFIXES: [&str; 4] = ["OMIM:", "MedGen:", "MONDO:", "Orphanet:"];
 /// Condition names that ClinVar gives a whole panel of genes, not one
 /// disease (normalized as [`words`] writes them). They say nothing for or
 /// against the ACMG disease, so they never set the mark.
-const PANEL_TERMS: [&str; 7] = [
+const PANEL_TERMS: [&str; 10] = [
     "not provided",
     "not specified",
     "see cases",
@@ -1083,6 +1044,9 @@ const PANEL_TERMS: [&str; 7] = [
     "hereditary cancer predisposing syndrome",
     "cardiovascular phenotype",
     "cardiac arrhythmia",
+    "cardiomyopathy",
+    "familial cardiomyopathy",
+    "primary familial cardiomyopathy",
 ];
 
 /// What follows the gene in ClinVar's name for every disease of one gene,
@@ -1444,7 +1408,7 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
                 ..Allele::of(x.copies, p)
             });
         if !is_low(x) {
-            a.confirm(x.copies, &x.gt, &x.ps);
+            a.confirm(x, true);
         }
         a.sure |= !x.unsure();
     }
@@ -1463,7 +1427,7 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
         a.copies = a.copies.max(x.copies);
         a.combined = true;
         if !is_low(x) {
-            a.confirm(x.copies, &x.gt, &x.ps);
+            a.confirm(x, false);
         }
         a.sure |= !x.unsure();
     }
@@ -1485,56 +1449,63 @@ fn tier(i: &Inputs) -> Result<Result<Value, String>, String> {
         ),
     };
     let (dels, _, _) = gene_deletions(i.deletions, &spans);
-    // The confident call of a small allele whose own call is low, when it
-    // gives as many copies: a combined allele counts as confident when any
-    // call of it is, and its pair with a deletion then rests on that call's
-    // GT and phase set, not on the low call's.
-    let confirmed = |x: &Cand| {
-        alleles
-            .get(&x.gene)
-            .and_then(|a| a.get(&x.key))
-            .filter(|a| is_low(x) && a.firm >= x.copies)
-            .map(|a| (a.firm_gt.clone(), a.firm_ps.clone()))
-    };
-    let mut seen = HashSet::new();
-    let mut variants = Vec::new();
-    for x in &own {
-        let AKey::Small(k) = &x.key else { continue };
-        let pseudo = rules[&x.gene].severity_kind(k) == Some("pseudodeficiency");
-        if !pseudo && seen.insert((x.gene.clone(), k.clone())) {
-            let (gt, ps) = confirmed(x).unwrap_or_else(|| (x.gt.clone(), x.ps.clone()));
-            variants.push(Variant {
-                gene: x.gene.clone(),
-                key: k.clone(),
-                chrom: k.0.clone(),
-                pos: k.1,
-                text: match &x.fields["variant"] {
-                    Value::Str(s) => s.clone(),
-                    _ => String::new(),
-                },
-                genotype: match &x.fields["genotype"] {
-                    Value::Str(s) => s.clone(),
-                    _ => String::new(),
-                },
-                copies: x.copies,
-                ploidy: if x.ploidy == 0 { 2 } else { x.ploidy },
-                gt,
-                ps,
-                allele: None,
-            });
-        }
-    }
-    let low: HashSet<(String, Key)> = own
+    // Keep the location of each confident call. A part can support one
+    // copy when only the weak combined call claims two.
+    let variants: Vec<_> = small
         .iter()
-        .filter(|x| is_low(x) && confirmed(x).is_none())
-        .filter_map(|x| match &x.key {
-            AKey::Small(k) => Some((x.gene.clone(), k.clone())),
-            _ => None,
+        .filter_map(|&x| {
+            let AKey::Small(k) = &x.key else { return None };
+            if rules[&x.gene].severity_kind(k) == Some("pseudodeficiency") {
+                return None;
+            }
+            Some((
+                x,
+                Variant {
+                    gene: x.gene.clone(),
+                    key: k.clone(),
+                    chrom: k.0.clone(),
+                    pos: k.1,
+                    text: match &x.fields["variant"] {
+                        Value::Str(s) => s.clone(),
+                        _ => String::new(),
+                    },
+                    genotype: match &x.fields["genotype"] {
+                        Value::Str(s) => s.clone(),
+                        _ => String::new(),
+                    },
+                    copies: x.copies,
+                    ploidy: if x.ploidy == 0 { 2 } else { x.ploidy },
+                    gt: x.gt.clone(),
+                    ps: x.ps.clone(),
+                    allele: None,
+                },
+            ))
         })
         .collect();
-    let mut found = two_hits_with(&variants, &dels, |v| {
-        low.contains(&(v.gene.clone(), v.key.clone()))
+    let mut confirmed: HashMap<(&str, AKey), Vec<&Variant>> = HashMap::new();
+    for (x, v) in &variants {
+        if !is_low(x) {
+            confirmed
+                .entry((x.gene.as_str(), unit(x)))
+                .or_default()
+                .push(v);
+        }
+    }
+    let mut seen = HashSet::new();
+    let pair_calls = variants.iter().filter_map(|(x, v)| {
+        let key = unit(x);
+        if key != x.key || !seen.insert((&*x.gene, &x.key)) {
+            return None;
+        }
+        Some((
+            v,
+            is_low(x),
+            confirmed
+                .remove(&(x.gene.as_str(), key))
+                .unwrap_or_default(),
+        ))
     });
+    let mut found = two_hits_from(pair_calls, &dels);
     // The card's low calls include a weak HIGH-impact call, so its pairs
     // name both kinds, as its own low-confidence word does.
     let (floor, either) = (

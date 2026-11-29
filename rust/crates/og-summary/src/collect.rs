@@ -36,6 +36,7 @@ pub mod cpsr;
 pub mod group_b;
 pub mod group_c;
 pub mod model;
+mod phase;
 pub mod pgx;
 pub mod post;
 pub mod scan;

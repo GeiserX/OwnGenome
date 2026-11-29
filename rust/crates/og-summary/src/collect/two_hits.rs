@@ -32,6 +32,9 @@ use pycompat::json::Value;
 use pycompat::text::isdigit;
 use std::collections::{BTreeSet, HashMap};
 
+use super::phase::{consistent_phases, phased};
+use std::borrow::Cow;
+
 /// Gene spans: chrom, start, end (1-based, inclusive).
 pub type Spans = IndexMap<String, (String, i128, i128)>;
 
@@ -245,12 +248,68 @@ pub fn two_hits_with(
     dels: &HashMap<String, Vec<Deletion>>,
     low: impl Fn(&Variant) -> bool,
 ) -> TwoHits {
+    two_hits_from(variants.iter().map(|v| (v, low(v), Vec::new())), dels)
+}
+
+/// Judge the deletion with the strongest confident dosage and every
+/// matching phase call. When only a smaller dosage is confident, use the
+/// supporting call's own position as well as its copy count.
+fn deletion_call<'a>(
+    variant: &'a Variant,
+    confident: &[&'a Variant],
+    deletion: &Deletion,
+) -> Cow<'a, Variant> {
+    let Some(max_copies) = confident.iter().map(|c| c.copies).max() else {
+        return Cow::Borrowed(variant);
+    };
+    let calls = confident.iter().copied().filter(|c| c.copies == max_copies);
+    let sets = consistent_phases(calls.clone().map(|c| (c.gt.as_str(), c.ps.as_deref())));
+    let phase = deletion
+        .gt
+        .as_deref()
+        .and_then(|gt| phased(gt, deletion.ps.as_deref()))
+        .map(|(ps, _)| ps)
+        .filter(|ps| sets.get(ps).is_some_and(Option::is_some));
+    let matching = |c: &Variant| {
+        phase.is_some() && c.ps.as_deref() == phase && phased(&c.gt, c.ps.as_deref()).is_some()
+    };
+    let effective = |c: &Variant| {
+        let mut call = if max_copies < variant.copies {
+            c.clone()
+        } else {
+            variant.clone()
+        };
+        if call.copies != c.copies || call.ploidy != c.ploidy {
+            call.genotype = c.genotype.clone();
+        }
+        call.copies = c.copies;
+        call.ploidy = c.ploidy;
+        call.gt = c.gt.clone();
+        call.ps = phase.map(str::to_owned);
+        call
+    };
+    let best = calls
+        .filter(|c| phase.is_none() || matching(c))
+        .map(effective)
+        .min_by_key(|c| {
+            let (verdict, _) = pair_phase(deletion, c);
+            (verdict, c.key.clone(), c.gt.clone())
+        })
+        .expect("a confident call was selected");
+    Cow::Owned(best)
+}
+
+pub(super) fn two_hits_from<'a>(
+    variants: impl IntoIterator<Item = (&'a Variant, bool, Vec<&'a Variant>)>,
+    dels: &HashMap<String, Vec<Deletion>>,
+) -> TwoHits {
     let mut out = TwoHits::default();
     let mut best: HashMap<(String, VKey), Verdict> = HashMap::new();
-    for v in variants {
-        let k = (v.gene.clone(), v.key.clone());
-        for dl in dels.get(&v.gene).map_or(&[][..], Vec::as_slice) {
-            let (mut verdict, mut why) = pair_phase(dl, v);
+    for (primary, low, confident) in variants {
+        let k = (primary.gene.clone(), primary.key.clone());
+        for dl in dels.get(&primary.gene).map_or(&[][..], Vec::as_slice) {
+            let v = deletion_call(primary, &confident, dl);
+            let (mut verdict, mut why) = pair_phase(dl, &v);
             if verdict == Verdict::Biallelic && why.starts_with("the variant is called homozygous")
             {
                 out.hemi.insert(k.clone(), dl.text.clone());
@@ -258,7 +317,7 @@ pub fn two_hits_with(
             if verdict == Verdict::Cis {
                 continue;
             }
-            if low(v) {
+            if low && confident.is_empty() {
                 verdict = Verdict::LowConfidence;
                 why = format!(
                     "the variant's call is below the call floor (low confidence), so confirm it \

@@ -767,6 +767,105 @@ fn sf_answer(c: &IndexMap<String, Value>, gene: &str) -> Option<&'static str> {
 }
 
 #[test]
+fn x1_combined_allele_uses_all_confident_phase_evidence_in_either_row_order() {
+    let first = ("chr1", 45_331_560, "A", "T");
+    let second = ("chr1", 45_331_561, "G", "A");
+    let joined = ";PGP_JOINED_FROM=chr1:45331560:A:T|chr1:45331561:G:A";
+    let combined = hit(
+        ("chr1", 45_331_560, "AG", "TA"),
+        "MUTYH",
+        "GT:GQ:DP:PS",
+        "0|1:5:4:9",
+        joined,
+    );
+    let mut wrong = Vec::new();
+    for (second_set, third, want, names) in [
+        ("7", true, Some("biallelic"), ["X1", "X1r"]),
+        (
+            "9",
+            true,
+            Some("possibly biallelic"),
+            ["conflict", "conflict reversed"],
+        ),
+        (
+            "7",
+            false,
+            None,
+            ["combined alone", "combined alone reversed"],
+        ),
+    ] {
+        let mut rows = vec![
+            combined.clone(),
+            good(first, "MUTYH", "0|1", Some("9")),
+            good(second, "MUTYH", "1|0", Some(second_set)),
+        ];
+        if third {
+            rows.push(good(MUTYH_C, "MUTYH", "1|0", Some("9")));
+        }
+        let reversed = rows.iter().rev().cloned().collect();
+        for (name, hits) in names.into_iter().zip([rows, reversed]) {
+            let card = sf(hits.clone(), &no_deletions());
+            let carrier = list(hits, &no_deletions());
+            for (view, observed) in [
+                ("SF", sf_answer(&card, "MUTYH")),
+                ("carrier", carrier_answer(&carrier, "MUTYH")),
+            ] {
+                if observed != want {
+                    wrong.push(format!(
+                        "{name} {view}: expected {want:?}, got {observed:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn fu3_deletion_can_pair_with_a_confident_part_of_a_weak_combined_homozygote() {
+    let joined = ";PGP_JOINED_FROM=chr1:45336999:A:T|chr1:45337001:G:A";
+    let combined = hit(
+        ("chr1", 45_336_999, "ACG", "TCA"),
+        "MUTYH",
+        "GT:GQ:DP",
+        "1/1:5:4",
+        joined,
+    );
+    let mut wrong = Vec::new();
+    for (gt, ps, expected) in [
+        ("0/1", None, "possibly biallelic"),
+        ("1|0", Some("9"), "biallelic"),
+    ] {
+        let dels = mutyh_deletion(gt, ps);
+        let hits = vec![
+            combined.clone(),
+            good(("chr1", 45_337_001, "G", "A"), "MUTYH", "0|1", Some("9")),
+        ];
+        let card = sf(hits.clone(), &dels);
+        let carrier = list(hits, &dels);
+        let deletion_verdict = two_hit_verdict(&carrier, "MUTYH");
+        for row in of(&card, "clinvar_hits", "MUTYH") {
+            if s(row, "genotype") == "hemizygous" {
+                wrong.push(format!(
+                    "deletion {gt}, SF: weak homozygous call relabelled hemizygous"
+                ));
+            }
+        }
+        for (view, observed) in [
+            ("SF", sf_answer(&card, "MUTYH")),
+            ("carrier deletion pair", Some(deletion_verdict.as_str())),
+        ] {
+            if observed != Some(expected) {
+                wrong.push(format!(
+                    "deletion {gt}, {view}: expected {expected}, got {observed:?}"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
 fn the_carrier_list_and_the_sf_card_agree_on_a_gene_on_both_lists() {
     let (a, b, cc) = (MUTYH_A, MUTYH_B, MUTYH_C);
     let g = |site, gt, ps| good(site, "MUTYH", gt, ps);
