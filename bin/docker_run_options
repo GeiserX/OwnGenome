@@ -5,36 +5,38 @@ set -euo pipefail
 mode=${1:?Usage: docker_run_options filter|user OPTIONS}
 case "$mode" in filter|user) ;; *) exit 2 ;; esac
 
-# Read Bash words without executing expansions, then interpret Docker's options
-# through the image name. The filter uses the original spelling of each word.
 # shellcheck disable=SC2016  # awk source, not shell expansions
 DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
   function fail(message) {
     print "ERROR: " message " in Docker options" > "/dev/stderr"
     exit 2
   }
-  function output(raw) {
-    printf "%s%s", sep, raw
-    sep = " "
-  }
-  function reserved(name) {
-    return name == "network" || name == "net"
-  }
-  function emit(raw, word, dynamic,    name, equal, offset, letter) {
-    if (mode == "user" && prefix < 2) {
+  function emit(word, dynamic, first, last,    raw, name, equal, offset, letter) {
+    raw = substr(text, first, last - first + 1)
+    if (mode == "filter") {
+      if (!previous) leading = substr(text, 1, first - 1)
+      if (skip) skip = 0
+      else if (word == "--network" || word == "--net") skip = 1
+      else if (word !~ /^--(network|net)=/) {
+        printf "%s%s", kept ? substr(text, previous + 1, first - previous - 1) : leading, raw
+        kept = 1
+      }
+      previous = last
+      return
+    }
+    if (prefix < 2) {
       if (dynamic || word != (prefix == 0 ? "docker" : "run") &&
           !(prefix == 1 && word == "create")) fail("expected docker run or docker create")
       prefix++
       return
     }
     if (pending) {
-      if (mode == "user" && pending == "user") user = word
-      if (mode == "filter" && !reserved(pending)) output(raw)
+      if (pending == "user") user = word
       pending = ""
       return
     }
     if (word == "--" || substr(word, 1, 1) != "-" || word == "-") {
-      if (mode == "filter" || dynamic) fail("expected a Docker option, got " raw)
+      if (dynamic) fail("expected a Docker option, got " raw)
       done = 1
       return
     }
@@ -45,9 +47,8 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
         fail("unknown Docker option " raw)
       if (arity[name]) {
         if (!equal) pending = name
-        else if (mode == "user" && name == "user") user = substr(word, equal + 1)
+        else if (name == "user") user = substr(word, equal + 1)
       }
-      if (mode == "filter" && !reserved(name)) output(raw)
       return
     }
     # Each short flag before the first flag with a value stands on its own.
@@ -61,102 +62,97 @@ DOCKER_OPTIONS=${2-} LC_ALL=C awk -v mode="$mode" '
       equal = substr(word, offset + 1, 1) == "="
       if (arity[name]) {
         if (offset == length(word)) pending = name
-        else if (mode == "user" && name == "user") user = substr(word, offset + 1 + equal)
+        else if (name == "user") user = substr(word, offset + 1 + equal)
         break
       }
       if (equal) break
     }
-    if (mode == "filter") output(raw)
+  }
+  # Let Bash find the end of an opaque expansion. The probe only checks
+  # syntax. Single-quote the entire source for the shell launching Bash.
+  function opaque_end(first, closer, quote,    end, source) {
+    for (end = first + (closer == bt ? 1 : 2); end <= n; end++) {
+      if (substr(text, end, 1) != closer) continue
+      source = ": " quote substr(text, first, end - first + 1) quote
+      gsub(sq, sq dq sq dq sq, source)
+      if (system("BASH_ENV=/dev/null bash --noprofile --norc -n -c " sq source sq " 2>/dev/null") == 0)
+        return end
+    }
+    return 0
   }
   function literal(c) {
-    # The guard compares the user with Bash variable references. A dollar
-    # protected by single quotes or a backslash must not match a reference.
-    word = word (c == "$" ? "\\" c : c)
+    # The guard distinguishes an escaped dollar from a variable reference.
+    return c == "$" && mode == "user" ? "\\" c : c
   }
   BEGIN {
-    values = "add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop "
-    values = values "cgroup-parent cgroupns cidfile cpu-count cpu-percent cpu-period cpu-quota cpu-rt-period cpu-rt-runtime cpu-shares cpus cpuset-cpus cpuset-mems "
-    values = values "detach-keys device device-cgroup-rule device-read-bps device-read-iops device-write-bps device-write-iops dns dns-option dns-opt dns-search domainname "
-    values = values "entrypoint env env-file expose gpus group-add health-cmd health-interval health-retries health-start-interval health-start-period health-timeout hostname "
-    values = values "io-maxbandwidth io-maxiops ip ip6 ipc isolation kernel-memory label label-file link link-local-ip log-driver log-opt mac-address memory memory-reservation memory-swap memory-swappiness "
-    values = values "mount name net net-alias network network-alias oom-score-adj pid pids-limit platform publish pull restart runtime security-opt shm-size stop-signal stop-timeout storage-opt sysctl tmpfs ulimit user userns uts volume volume-driver volumes-from workdir"
-    n = split(values, names, " ")
-    for (i = 1; i <= n; i++) arity[names[i]] = 1
-    n = split("disable-content-trust init interactive no-healthcheck oom-kill-disable privileged publish-all quiet read-only rm sig-proxy tty detach use-api use-api-socket", names, " ")
-    for (i = 1; i <= n; i++) arity[names[i]] = 0
-    n = split("a:attach c:cpu-shares d:detach e:env h:hostname i:interactive l:label m:memory p:publish P:publish-all q:quiet t:tty u:user v:volume w:workdir", names, " ")
-    for (i = 1; i <= n; i++) short_name[substr(names[i], 1, 1)] = substr(names[i], 3)
+    if (mode == "user") {
+      values = "add-host annotation attach blkio-weight blkio-weight-device cap-add cap-drop "
+      values = values "cgroup-parent cgroupns cidfile cpu-count cpu-percent cpu-period cpu-quota cpu-rt-period cpu-rt-runtime cpu-shares cpus cpuset-cpus cpuset-mems "
+      values = values "detach-keys device device-cgroup-rule device-read-bps device-read-iops device-write-bps device-write-iops dns dns-option dns-opt dns-search domainname "
+      values = values "entrypoint env env-file expose gpus group-add health-cmd health-interval health-retries health-start-interval health-start-period health-timeout hostname "
+      values = values "io-maxbandwidth io-maxiops ip ip6 ipc isolation kernel-memory label label-file link link-local-ip log-driver log-opt mac-address memory memory-reservation memory-swap memory-swappiness "
+      values = values "mount name net net-alias network network-alias oom-score-adj pid pids-limit platform publish pull restart runtime security-opt shm-size stop-signal stop-timeout storage-opt sysctl tmpfs ulimit user userns uts volume volume-driver volumes-from workdir"
+      n = split(values, names, " ")
+      for (i = 1; i <= n; i++) arity[names[i]] = 1
+      n = split("disable-content-trust init interactive no-healthcheck oom-kill-disable privileged publish-all quiet read-only rm sig-proxy tty detach use-api use-api-socket", names, " ")
+      for (i = 1; i <= n; i++) arity[names[i]] = 0
+      n = split("a:attach c:cpu-shares d:detach e:env h:hostname i:interactive l:label m:memory p:publish P:publish-all q:quiet t:tty u:user v:volume w:workdir", names, " ")
+      for (i = 1; i <= n; i++) short_name[substr(names[i], 1, 1)] = substr(names[i], 3)
+    }
 
     text = ENVIRON["DOCKER_OPTIONS"]
     sq = sprintf("%c", 39)
     dq = sprintf("%c", 34)
     bt = sprintf("%c", 96)
     n = length(text)
-    start = 1
     for (i = 1; i <= n && !done; i++) {
       c = substr(text, i, 1)
       following = substr(text, i + 1, 1)
-      delimiter = close_at[depth]
-      # Substitutions are opaque. Track their delimiters to find the end of
-      # the word, then copy their source without looking at their contents.
-      if (c == "\\" && delimiter != sq) {
-        if (i == n) fail("trailing escape")
-        if (delimiter != dq || following == dq || following == "\\" ||
-            following == "$" || following == bt || following == "\n") {
-          if (!opaque && following != "\n") literal(following)
-          i++
-          continue
-        }
-      }
-      if (c == delimiter || (delimiter == "ansi" && c == sq)) {
-        if (depth-- == opaque) {
-          word = word substr(text, expansion, i - expansion + 1)
-          opaque = 0
-        }
-        continue
-      }
-      # ANSI-C quotes interpret backslash escapes but contain no other
-      # quote or substitution syntax. The escape and closing quote are
-      # handled above, and the original spelling is kept for Bash.
-      if (delimiter == sq || delimiter == "ansi") {
-        if (!opaque) literal(c)
-        continue
-      }
-      if ((c == "$" && (following == "(" || following == "{" ||
-          (delimiter != dq && (following == sq || following == dq)))) || c == bt ||
-          (delimiter != dq && (c == "<" || c == ">") && following == "(")) {
-        if (!opaque) {
-          opaque = depth + 1
-          expansion = i
-          if (!dynamic) dynamic = length(word) + 1
-        }
-        if (c == bt) close_at[++depth] = bt
-        else if (following == "(") close_at[++depth] = ")"
-        else if (following == "{") close_at[++depth] = "}"
-        else close_at[++depth] = (following == sq ? "ansi" : dq)
-        if (c != bt) i++
-        continue
-      }
-      if (delimiter != dq && (c == sq || c == dq)) {
-        close_at[++depth] = c
-        continue
-      }
-      if (delimiter == ")" && c == "(") { close_at[++depth] = ")"; continue }
-      if (opaque) continue
-      if (!depth && c ~ /[[:space:]]/) {
-        if (i > start) emit(substr(text, start, i - start), word, dynamic)
-        start = i + 1
+      if (!quote && c ~ /[ \t\n]/) {
+        if (start) emit(word, dynamic, start, i - 1)
+        start = dynamic = 0
         word = ""
-        dynamic = 0
+        continue
+      }
+      if (!start && c == "\\" && following == "\n") { i++; continue }
+      if (!start) start = i
+      if (mode == "user" && c == "\\\\" && !following && quote != sq)
+        fail("trailing escape")
+      if (c == quote) quote = ""
+      else if (quote == sq) word = word literal(c)
+      else if (c == "\\" && following != "" &&
+               (!quote || following == dq || following ~ /[\\$\n]/ || following == bt)) {
+        if (following != "\n") word = word literal(following)
+        i++
       } else {
-        if (c == "$" && !dynamic && following ~ /[[:alnum:]_@*#?$!-]/)
-          dynamic = length(word) + 1
-        word = word c
+        closer = ""
+        if (c == bt) closer = bt
+        else if (c == "$" && following == "{") closer = "}"
+        else if ((c == "$" || (!quote && (c == "<" || c == ">"))) && following == "(") closer = ")"
+        else if (!quote && c == "$" && (following == sq || following == dq)) closer = following
+        if (closer) {
+          end = opaque_end(i, closer, quote)
+          if (!end) {
+            if (mode == "user") fail("unclosed substitution")
+            end = n
+          }
+          if (!dynamic) dynamic = length(word) + 1
+          word = word substr(text, i, end - i + 1)
+          i = end
+        } else if (!quote && (c == sq || c == dq)) quote = c
+        else {
+          if (c == "$" && !dynamic && following ~ /[[:alnum:]_@*#?$!-]/) dynamic = length(word) + 1
+          word = word c
+        }
       }
     }
-    if (depth && !done) fail("unclosed quote or substitution")
-    if (!done && n >= start) emit(substr(text, start), word, dynamic)
-    if (pending) fail("missing value for " pending)
-    if (mode == "user") print user
+    if (mode == "user" && !done && quote) fail("unclosed quote")
+    if (!done && start) emit(word, dynamic, start, n)
+    if (mode == "filter") {
+      if (kept || !previous) printf "%s", substr(text, previous + 1)
+    } else {
+      if (pending) fail("missing value for " pending)
+      print user
+    }
   }
 '

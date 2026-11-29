@@ -104,11 +104,8 @@ expect "quoted letters in a grouped flag keep their spelling" \
   '-"i"u0:0 "-tiu"0:0 --la"bel" a=b' "" "${FIXED}"' -"i"u0:0 "-tiu"0:0 --la"bel" a=b'
 expect "a flag-like label value is kept whole" \
   '--label -update=kept --user 0:0' "" "${FIXED} --label -update=kept --user 0:0"
-if "${REPO}/bin/docker_run_options" filter --not-a-docker-option > "${WORK}/unknown.out" 2> "${WORK}/unknown.err" ||
-   ! grep -q -- '--not-a-docker-option' "${WORK}/unknown.err"; then
-  echo "FAIL: unknown Docker option was not diagnosed"
-  FAILS=$((FAILS + 1))
-fi
+expect "an unknown Docker flag passes through" \
+  "--not-a-docker-option --net=host" "" "$FIXED --not-a-docker-option"
 # A quote and a backslash, escaped for the single-quoted config string.
 expect "a quote and a backslash are escaped for the config" \
   "--label 'a=b c' --env X=a\\b" "" "${FIXED} --label \\'a=b c\\' --env X=a\\\\b"
@@ -151,9 +148,25 @@ expect "nested process substitutions stay opaque and adjacent networks are remov
 expect "an equals-form value and a quoted literal stay intact" \
   '--env-file=<(printf %s KEY=VALUE) --label "note=<(literal text)" --network none' "" \
   "$FIXED "'--env-file=<(printf %s KEY=VALUE) --label "note=<(literal text)"'
-# shellcheck disable=SC2016  # the lexer must not resolve a dynamic option name
-if "${REPO}/bin/docker_run_options" filter '--net$(printf work)=host' >/dev/null 2>&1; then
-  echo "FAIL: the filter accepts a dynamic network option name"
+# shellcheck disable=SC2016  # command substitutions are source, not test code
+dynamic_network='--net$(printf work)=host'
+expect "a flag produced by expansion is outside the literal network filter" \
+  "$dynamic_network --network=none" "" "$FIXED $dynamic_network"
+
+case_value='--env-file <(case env in env) printf "%s\n" KEY=VALUE --net=inside;; esac)'
+expect "a case statement stays intact and the following network flag is removed" \
+  "$case_value --network=host -it --cpu-shares 256" "" "$FIXED ${case_value//\\/\\\\} -it --cpu-shares 256"
+
+# shellcheck disable=SC2016  # the filter must not run this command substitution
+command_value='--label note=$(printf %s --network=inside)'
+expect "only literal top-level network words are removed" \
+  "$command_value --network host --net=host --network=none \"--network=host\" -it --cpu-shares 256" "" \
+  "$FIXED $command_value -it --cpu-shares 256"
+
+if [ "$("${REPO}/bin/docker_run_options" filter $'  -it\t--cpu-shares 256  ')" = $'  -it\t--cpu-shares 256  ' ]; then
+  echo "ok:   unfiltered words and their separators are byte-identical"
+else
+  echo "FAIL: the filter changed unfiltered words or their separators"
   FAILS=$((FAILS + 1))
 fi
 
