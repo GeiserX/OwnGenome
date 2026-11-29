@@ -848,24 +848,24 @@ impl SexCheck {
                 basename(path)
             ));
         }
-        let count = head.len();
-        let copy_columns =
-            ["CNchrX", "CNchrY"].map(|key| head.iter().position(|name| *name == key));
-        let rows = checked.collect(rows.iter().skip(1), |row| {
-            if row.len() != count {
-                return Err("an indexcov record has the wrong number of fields");
-            }
-            for column in copy_columns.into_iter().flatten() {
-                let cn = row[column].as_str();
-                if !matches!(cn, "" | "." | "NA" | "nan" | "NaN")
-                    && !cn.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0)
-                {
-                    return Err("an indexcov record has an invalid copy number");
-                }
-            }
-            Ok(row)
-        });
         let last = if let Some(sample) = sample {
+            let count = head.len();
+            let copy_columns =
+                ["CNchrX", "CNchrY"].map(|key| head.iter().position(|name| *name == key));
+            let rows = checked.collect(rows.iter().skip(1), |row| {
+                if row.len() != count {
+                    return Err("an indexcov record has the wrong number of fields");
+                }
+                for column in copy_columns.into_iter().flatten() {
+                    let cn = row[column].as_str();
+                    if !matches!(cn, "" | "." | "NA" | "nan" | "NaN")
+                        && !cn.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 0.0)
+                    {
+                        return Err("an indexcov record has an invalid copy number");
+                    }
+                }
+                Ok(row)
+            });
             let column = head
                 .iter()
                 .position(|&key| key == "sample_id")
@@ -882,7 +882,7 @@ impl SexCheck {
             }
             row
         } else {
-            rows.last().copied().ok_or("No usable sample row")?
+            rows.last().expect("at least two rows")
         };
         let mut row: IndexMap<&str, &str> = IndexMap::new();
         for (k, v) in head.iter().zip(last) {
