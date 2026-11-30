@@ -157,7 +157,7 @@ The step wrote 13 MB. `setup.sh --ancestry-fine-panel` took 73 minutes. It store
 
 ### Painting accuracy and runtime
 
-The benchmark simulates genomes in five scenarios on chromosomes 9, 15, 16 and 21. It builds them from a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each other group gives four. The held-out people are removed from the phasing panel, the painting map and the frequency model. Both engines paint the same phased genomes with the same references, from a panel capped at 200 per group. The painter is tuned on genomes 1 to 30 and judged once on genomes 31 to 40, which did not exist when the painter and the floors were fixed. These are the judge results:
+The benchmark simulates genomes in five scenarios on chromosomes 9, 15, 16 and 21. It builds them from a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each other group gives four. The held-out people are removed from the phasing panel, the painting map and the frequency model. Both engines paint the same phased genomes with the same references, from a panel capped at 200 per group. The painter was tuned on genomes 1 to 30. The painter and the original floors were fixed before genomes 31 to 40 were generated for the judge run. The table reports the judge results.
 
 | Scenario | og accuracy | RFMix accuracy | og dosage R² | RFMix dosage R² | og seconds | RFMix seconds | og peak MiB | RFMix peak MiB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

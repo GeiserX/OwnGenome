@@ -60,13 +60,13 @@
 # S0 also needs accuracy of 0.98 or more. For S1, where two held-out judge
 # genomes (33 and 34) lost the flat chr9 pericentromeric stretch, the floors
 # come from the held-out judge score (0.9567 acc, SE 0.0102; 0.9654 r2, SE
-# 0.0080) less max(0.01, 1 jackknife standard error), rounded down. Every run prints
-# the floors its own genomes give, so a tuning run shows the numbers the
-# floors below were set from. A change to the painter is tuned on genomes
-# 1 to 30 only, and judged once on 31 to 40
-# (docs/research/ancestry-engine-benchmark.md): a run on the judge seeds is
-# gated only when it painted all of them itself, with no painting reused
-# from an earlier run. The gate exits 1 when any row fails and 0 when all
+# 0.0080) less max(0.01, 1 jackknife standard error), rounded down. The
+# diagnostic at the end of a judge run uses that margin for S1 and the
+# 3-SE margin for other scenarios. Tuning runs print 3-SE floors. Tune
+# painter changes on genomes 1 to 30 and judge future changes once on
+# fresh seeds (see docs/research/ancestry-engine-benchmark.md).
+# A run on the judge seeds is gated only when it painted all of them
+# itself. The gate exits 1 when any row fails and 0 when all
 # rows pass. Other settings report scores for both engines without
 # applying floors. BENCH_SHIFT=1 can test the gate on the default settings
 # and panel.
@@ -192,7 +192,7 @@ done
 # settings that change the genomes and STEPS. Bump STEPS when a command of
 # steps 1 to 3 changes; a change to the scoring or the floors needs none,
 # since every run scores again.
-STEPS=2
+STEPS=3
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 RUN_START=$(date -u +%FT%TZ)
 sha() { sha256sum "$1" | cut -d' ' -f1; }
@@ -598,7 +598,7 @@ mv "${SCORES}.part" "$SCORES"
 echo ""
 [ "$SHIFT" = 1 ] && echo "RED CONTROL: og's group labels are moved one place before scoring."
 echo "Per scenario, genomes ${FIRST} to ${LAST} pooled (og = og ancestry-fine paint and project, rf = RFMix and ADMIXTURE -P):"
-awk -F'\t' -v OFS='\t' -v gated="$GATED" '
+awk -F'\t' -v OFS='\t' -v gated="$GATED" -v seeds="$SEEDS" '
   BEGIN {
     # Floors: S0, S2, S3 and S4 are og on the tuning seeds (genomes 1 to 30)
     # less max(0.01, 3 jackknife standard errors), rounded down. S1 is og on
@@ -644,7 +644,11 @@ awk -F'\t' -v OFS='\t' -v gated="$GATED" '
     for (i = 1; i <= n; i++) { qa += (ta[i] - sa) ^ 2; qr += (tr[i] - sr) ^ 2 }
     jse_acc[s] = sqrt((n - 1) / n * qa); jse_r2[s] = sqrt((n - 1) / n * qr)
   }
-  function floor_of(x, se,   m) { m = 3 * se; if (m < 0.01) m = 0.01; return int((x - m) * 10000) / 10000 }
+  function floor_of(x, se, se_count,   margin) {
+    margin = se_count * se
+    if (margin < 0.01) margin = 0.01
+    return int((x - margin) * 10000) / 10000
+  }
   END {
     printf "%-4s %-6s %-6s %-6s %-6s %-6s %-6s %-11s %-11s %-11s %-6s %-6s %-12s %-13s %-13s %s\n",
       "scen", "acc og", "acc rf", "r2 og", "r2 rf", "hap og", "hap rf", "segs t/og/rf", "miss og/rf/t", "false og/rf",
@@ -676,11 +680,14 @@ awk -F'\t' -v OFS='\t' -v gated="$GATED" '
         sprintf("%.0f/%.0f", pk[s, "og"] / 1048576, pk[s, "rfmix"] / 1048576), gate
     }
     print ""
-    print "Floors these genomes give: og less max(0.01, 3 jackknife standard errors), rounded down"
+    print "Floors these genomes give: og less max(0.01, 3 jackknife standard errors), rounded down."
+    if (seeds == "judge") print "S1 uses max(0.01, 1 jackknife standard error) on these judge seeds."
     for (j = 1; j <= ns; j++) {
       s = order[j]; jack(s)
       ao = a[s, "og", 5] / a[s, "og", 4]; ro = r2(s, "og")
-      printf "%-4s acc %.4f se %.4f floor %.4f   r2 %.4f se %.4f floor %.4f\n", s, ao, jse_acc[s], floor_of(ao, jse_acc[s]), ro, jse_r2[s], floor_of(ro, jse_r2[s])
+      se_count = s == "S1" && seeds == "judge" ? 1 : 3
+      printf "%-4s acc %.4f se %.4f floor %.4f   r2 %.4f se %.4f floor %.4f\n",
+        s, ao, jse_acc[s], floor_of(ao, jse_acc[s], se_count), ro, jse_r2[s], floor_of(ro, jse_r2[s], se_count)
     }
     print ""
     print "acc, r2 and hap pool the bases of the genomes; segs are stretches per genome (truth/og/RFMix);"
