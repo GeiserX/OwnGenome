@@ -11,14 +11,12 @@
 # The fixture's synthetic REVEL table is put back afterwards.
 . "$(dirname "$0")/lib.sh"
 
-if ! command -v tabix >/dev/null || ! command -v bgzip >/dev/null; then
-  sudo apt-get update -q >/dev/null && sudo apt-get install -y -q tabix >/dev/null
-fi
-check "bgzip and tabix are available" command -v tabix
+check "the bcftools image provides bgzip and tabix" \
+  in_genome "$BCFTOOLS_IMAGE" sh -c 'command -v bgzip && command -v tabix'
 
 S2="${SAMPLE}revel"
-ANN="${GENOME_DIR}/annotations"
-REVEL="${ANN}/revel_grch38.tsv.gz"
+REVEL_PATH="annotations/revel_grch38.tsv.gz"
+REVEL="${GENOME_DIR}/${REVEL_PATH}"
 mv "$REVEL" "${CASE_TMP}/revel.orig.tsv.gz"
 mv "${REVEL}.tbi" "${CASE_TMP}/revel.orig.tsv.gz.tbi"
 restore() {
@@ -41,8 +39,8 @@ table() {
   local header=$1; shift
   rm -f "$REVEL" "${REVEL}.tbi"
   { printf '%s\n' "$header"; awk -F'\t' 'BEGIN {OFS = "\t"} {print $1, $2, $3, $4, "0.7"}' <<< "$SITES"; } \
-    | bgzip -c > "$REVEL"
-  tabix -f "$@" "$REVEL"
+    | in_genome "$BCFTOOLS_IMAGE" bgzip -c > "$REVEL"
+  in_genome "$BCFTOOLS_IMAGE" tabix -f "$@" "$REVEL_PATH"
 }
 rerun() {
   rm -f "${GENOME_DIR}/${S2}/vep/${S2}_annotated.vcf.gz" "${GENOME_DIR}/${S2}/vep/${S2}_annotated.vcf.gz.tbi"

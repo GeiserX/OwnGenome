@@ -15,6 +15,8 @@
 //! Outputs must agree byte for byte, except `generated_utc` (the clock), and
 //! the disk and host memory lines of `headroom`, which describe the machine
 //! the answers were recorded on.
+//! Case state-6 reads the live demo weblog and the catalogue its answer was
+//! recorded on, frozen in `tests/vectors/run_state_live`.
 //! `og run state` says its one sentence on stderr where the Python said it on
 //! stdout. A case whose answer is missing fails: its input changed.
 
@@ -257,11 +259,15 @@ fn state_case(dir: &Path) -> (PathBuf, PathBuf) {
 }
 
 fn state_parity(label: &str, sample: &str, dir: &Path, extra: &[&str]) {
-    let st = steps();
+    state_parity_on(label, sample, dir, extra, &steps());
+}
+
+/// [`state_parity`] on the catalogue `st`.
+fn state_parity_on(label: &str, sample: &str, dir: &Path, extra: &[&str], st: &str) {
     let py_out = dir.join("py.json");
     let og_out = dir.join("og.json");
     let d = dir.to_string_lossy().into_owned();
-    let mut base = vec!["--sample", sample, "--sample-dir", &d, "--steps", &st];
+    let mut base = vec!["--sample", sample, "--sample-dir", &d, "--steps", st];
     base.extend_from_slice(extra);
     let po = py_out.to_string_lossy().into_owned();
     let oo = og_out.to_string_lossy().into_owned();
@@ -332,12 +338,18 @@ fn state_not_started_and_the_live_fixture() {
         &repo().join("tests/fixtures/live/DEMO-001"),
         &live.join("DEMO-001"),
     );
-    let ev = repo().join("tests/fixtures/live/demo-001.weblog.jsonl");
-    state_parity(
+    // The weblog and the catalogue the answer was recorded on, frozen in
+    // tests/vectors/run_state_live: the live fixture and assets/steps.tsv
+    // change with the pipeline's processes (og dev demo-events writes the
+    // fixture from the catalogue).
+    let frozen = repo().join("rust/crates/og-runlog/tests/vectors/run_state_live");
+    let ev = frozen.join("demo-001.weblog.jsonl");
+    state_parity_on(
         "state-6",
         "DEMO-001",
         &live.join("DEMO-001"),
         &["--events", &ev.to_string_lossy()],
+        &frozen.join("steps.tsv").to_string_lossy(),
     );
     let ops = tmp("state-ops");
     fs::create_dir_all(ops.join("OPS-001/logs")).unwrap();
@@ -498,11 +510,10 @@ fn eta_hours_left_of_a_run_going() {
 /// warning (how full and how big the disk is), and the host's memory size.
 /// The memory line keeps `max_memory`, and keeps its warning only for a
 /// `max_memory` of a terabyte or more, which is above any machine the
-/// answers were recorded or checked on, when og knows the host's memory
-/// (`known`; og reads it on Linux only and says `unknown` elsewhere, where
-/// it cannot warn). Below a terabyte, whether the warning shows depends on
-/// the machine.
-fn mask_host(text: &str, known: bool) -> String {
+/// answers were recorded on, when og measured this host below a terabyte
+/// (`small_host`, from [`small_host`]). Otherwise whether the warning shows
+/// depends on the machine.
+fn mask_host(text: &str, small_host: bool) -> String {
     text.lines()
         .map(|l| {
             if l.starts_with("disk ") {
@@ -524,7 +535,7 @@ fn mask_host(text: &str, known: bool) -> String {
                 if let Some(m) = max {
                     out += ", max_memory ";
                     out += m;
-                    if let Some(w) = warn.filter(|_| known && m.ends_with(" TB")) {
+                    if let Some(w) = warn.filter(|_| small_host && m.ends_with(" TB")) {
                         out += "; WARN: ";
                         out += w;
                     }
@@ -538,6 +549,43 @@ fn mask_host(text: &str, known: bool) -> String {
         .join("\n")
 }
 
+/// Whether og's headroom answer measured this host below a terabyte (its
+/// sizes go up to TB): only then is a `max_memory` of a terabyte or more
+/// sure to warn. og reads the host memory on Linux only and says `unknown`
+/// elsewhere, where it cannot warn; a host of a terabyte or more may hold
+/// the `max_memory` asked for.
+fn small_host(og_stdout: &str) -> bool {
+    og_stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("memory host: "))
+        .map(|r| r.split([',', ';']).next().unwrap_or(r))
+        .is_some_and(|h| h != "unknown" && !h.ends_with(" TB"))
+}
+
+#[test]
+fn the_terabyte_warning_is_compared_only_on_a_host_below_a_terabyte() {
+    assert!(small_host(
+        "memory host: 15.6 GB, max_memory 2.0 TB; WARN: x\n"
+    ));
+    assert!(small_host("disk /w: 1 GB\nmemory host: 512.0 GB\n"));
+    // A host of a terabyte or more, or one og cannot measure: not compared.
+    assert!(!small_host(
+        "memory host: 1.0 TB, max_memory 2.0 TB; WARN: x\n"
+    ));
+    assert!(!small_host("memory host: 2.0 TB, max_memory 1.5 TB\n"));
+    assert!(!small_host("memory host: unknown, max_memory 2.0 TB\n"));
+    assert!(!small_host("no memory line\n"));
+    // So the answer of a host with 2 TB, with no warning, matches the one
+    // recorded on a smaller machine, which warned.
+    let recorded =
+        "memory host: 15.6 GB, max_memory 2.0 TB; WARN: max_memory is above the host's memory";
+    let big = "memory host: 2.0 TB, max_memory 2.0 TB";
+    assert_eq!(
+        mask_host(recorded, small_host(big)),
+        mask_host(big, small_host(big))
+    );
+}
+
 fn headroom_parity(label: &str, args: &[&str]) -> String {
     let st = steps();
     let mut oa = vec!["headroom", "--steps", &st];
@@ -545,16 +593,16 @@ fn headroom_parity(label: &str, args: &[&str]) -> String {
     let (p, o) = (py(label, "run_headroom", args), og(&oa));
     assert_eq!(p.code, o.code, "{}{}", p.stderr, o.stderr);
     if p.code == 0 {
-        let known = !o.stdout.contains("memory host: unknown");
         assert!(
-            known || !cfg!(target_os = "linux"),
+            !o.stdout.contains("memory host: unknown") || !cfg!(target_os = "linux"),
             "og reads the host memory on Linux: {}",
             o.stdout
         );
+        let small = small_host(&o.stdout);
         same(
             "headroom lines",
-            &mask_host(&p.stdout, known),
-            &mask_host(&o.stdout, known),
+            &mask_host(&p.stdout, small),
+            &mask_host(&o.stdout, small),
         );
     } else {
         let last = |e: &str| {
