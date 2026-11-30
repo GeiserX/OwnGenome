@@ -88,7 +88,7 @@ if [ -n "${NXF_WORK:-}" ]; then
 elif [ -n "$SAMPLE" ] && [ -n "$_g_clean" ]; then
   WORK_DIR="${_g_clean}/${SAMPLE}/nextflow/work"
 fi
-if [ -n "$WORK_DIR" ] && command -v iconv >/dev/null 2>&1; then
+if [ -n "$WORK_DIR" ] && { [ -z "$SAMPLE" ] || printf '%s' "$SAMPLE" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; } && command -v iconv >/dev/null 2>&1; then
   if ! printf '%s' "$WORK_DIR" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
     exit 1
