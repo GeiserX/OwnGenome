@@ -194,9 +194,9 @@ process HTML_REPORT {
     stub:
     """
     touch ${meta.id}_report.html
-    printf '{"run_id":"%s","sections":{}}\n' '${meta.run_id}' > summary.json
-    printf '{}\n' > ${meta.id}_search_index.json
-    printf '{}\n' > ${meta.id}_charts.json
+    printf '{"run_id":"%s","sections":{}}\\n' '${meta.run_id}' > summary.json
+    printf '{}\\n' > ${meta.id}_search_index.json
+    printf '{}\\n' > ${meta.id}_charts.json
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
