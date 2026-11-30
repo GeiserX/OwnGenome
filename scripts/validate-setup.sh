@@ -646,16 +646,20 @@ if [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ] && [ -n "$WORK_DIR" ] && [ -d "$
     RESUME_WORK=$WORK_DIR
   fi
 fi
-# path_dev DIR: st_dev of DIR or its nearest existing parent.
+# path_dev DIR: st_dev of DIR (following symlinks) or its nearest existing parent.
 path_dev() {
   local d=$1
-  while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do d=$(dirname "$d"); done
-  stat -c %d "$d" 2>/dev/null || stat -f %d "$d" 2>/dev/null || true
+  while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do
+    d=$(dirname -- "$d" && printf x); d=${d%$'\n'x}
+  done
+  stat -L -c %d "$d" 2>/dev/null || stat -L -f %d "$d" 2>/dev/null || true
 }
 # disk_of DIR: "<free KB> <mount point>" of the disk that holds DIR, or its nearest parent that exists.
 disk_of() {
   local d=$1
-  while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do d=$(dirname "$d"); done
+  while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do
+    d=$(dirname -- "$d" && printf x); d=${d%$'\n'x}
+  done
   df -Pk "$d" 2>/dev/null | awk 'NR == 2 {m = $6; for (i = 7; i <= NF; i++) m = m " " $i; print $4, m}'
 }
 # check_free FREE_KB MOUNT WHAT: the 200 GB minimum and the 500 GB advice, for the disk WHAT names.
