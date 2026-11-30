@@ -85,8 +85,9 @@ process MOCHA_PHASE {
     task.ext.when == null || task.ext.when
 
     script:
-    // Beagle's heap: the task's memory less 2 GB for the JVM itself.
-    def heap = Math.max(1, (task.memory ? task.memory.toGiga() : 8) - 2)
+    // Beagle's heap: 75% of the task's memory (12 GB in a 16 GB container),
+    // leaving native and page-cache headroom for large chromosomes.
+    def heap = Math.max(1, (int) ((task.memory ? task.memory.toGiga() : 8) * 3 / 4))
     """
     set -euo pipefail
     mkdir -p phase

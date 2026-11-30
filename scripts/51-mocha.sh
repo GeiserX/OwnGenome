@@ -98,7 +98,7 @@ if [ "$PHASING" = beagle ]; then
   # shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
   run_in --cpus "$THREADS" --memory 16g "$BEAGLE_IMAGE" bash -euo pipefail -c '
       for c in $4; do
-        beagle -Xmx14g gt="$2/phase_in.vcf.gz" chrom="$c" ref="$1/panel/$c.vcf.gz" map="$1/maps/$c.map" \
+        beagle -Xmx12g gt="$2/phase_in.vcf.gz" chrom="$c" ref="$1/panel/$c.vcf.gz" map="$1/maps/$c.map" \
           out="$2/phase/$c" impute=false seed=1 nthreads="$3" > "$2/phase/$c.out" 2>&1 \
           || { tail -n 20 "$2/phase/$c.out"; exit 1; }
       done' _ "$D" "$WC" "$THREADS" "$PHASE" \

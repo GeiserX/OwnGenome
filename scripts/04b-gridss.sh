@@ -135,7 +135,7 @@ GRIDSS_ARGS=(
   -o "/genome/${SAMPLE}/sv_gridss/${SAMPLE}_gridss.vcf.gz"
   -a "/genome/${SAMPLE}/sv_gridss/${SAMPLE}_assembly.bam"
   -t "${THREADS}"
-  --jvmheap 28g
+  --jvmheap 24g
   --workingdir "/genome/${SAMPLE}/sv_gridss/work"
 )
 
@@ -153,7 +153,7 @@ echo "Running GRIDSS (this takes 4-8 hours for 30X WGS)..."
 # sv_gridss/work/, removed once the VCF is written; -w puts its log in sv_gridss/.
 run_in --rw "$(dirname "$REF_FASTA")" -w "/genome/${SAMPLE}/sv_gridss" \
   --cpus "${THREADS}" --memory 32g \
-  -e JAVA_TOOL_OPTIONS="-Xmx28g" \
+  -e JAVA_TOOL_OPTIONS="-Xmx24g" \
   "${GRIDSS_IMAGE}" \
   "${GRIDSS_ARGS[@]}"
 

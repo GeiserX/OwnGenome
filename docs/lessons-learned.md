@@ -299,7 +299,7 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 
 ### GRIDSS: 32 GB memory requirement
 - **Observed:** GRIDSS assembly-based SV calling needs ~28 GB JVM heap for 30X WGS
-- **Fix:** Container runs with `--memory 32g` and `-Xmx28g` JVM argument. Will fail silently on machines with < 32 GB RAM.
+- **Fix:** Container runs with `--memory 32g` and `-Xmx24g` JVM argument. Will fail silently on machines with < 32 GB RAM.
 
 ### GRIDSS: ENCODE blacklist download
 - **Observed:** GRIDSS benefits from an ENCODE blacklist to suppress known artifact regions
