@@ -126,19 +126,31 @@ The workflow requires that the same accuracy check reject its SNP recall.
 To prepare a release, dispatch `HG002 Accuracy` from `main` while it points
 to the release commit. If the evidence is missing or expired after main
 advances, dispatch the benchmark again from the protected release tag.
-The tag's peeled commit must be on main. After the accuracy run succeeds,
-dispatch Release from the same tag.
+The tag's peeled commit must be on main.
 
 ```bash
 gh workflow run hg002-accuracy.yml --ref v1.0.0
+```
+
+In GitHub Actions, wait for that exact HG002 Accuracy run to succeed.
+With the CLI, pass its run ID to `gh run watch` with `--exit-status`.
+Then dispatch Release from the same tag.
+
+```bash
 gh workflow run publish-release.yml --ref v1.0.0 -f tag=v1.0.0
 ```
 
-Release verifies the workflow path, exact tagged commit, and successful
-conclusion in GitHub's run metadata and downloads the artifact by run ID.
-The validator checks the archived score and the binary source. Pull
-requests that change benchmark paths run it as a dry run once they carry
-the `hg002-accuracy` label.
+Release requires the latest main-push attempt of each release workflow on
+the tagged commit, including the E2E and strict Docs checks. If a selective
+retry omitted a required job, choose **Re-run all jobs** in that workflow.
+
+Release checks the latest qualifying HG002 dispatch on the tagged commit and
+downloads that run attempt's artifact. The validator checks the archived
+score and binary source. Before publication, Release confirms that the
+approved CI and HG002 attempts are still current. Choose **Re-run all jobs**
+in Release to refresh approval after a publisher-only retry. Pull requests
+that change benchmark paths run the accuracy dry run once they carry the
+`hg002-accuracy` label.
 
 Use `publish-release.yml` for releases. The legacy `release.yml` workflow
 is disabled, and release tags are protected against updates and deletions.

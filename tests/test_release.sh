@@ -132,7 +132,9 @@ set -euo pipefail
 [ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || exit 23
 workflow='^repos/test/repo/actions/workflows/([^/]+)/runs\?branch=main&event=push&head_sha=([0-9a-f]{40})&per_page=100$'
 jobs='^repos/test/repo/actions/runs/([0-9]+)/attempts/([0-9]+)/jobs\?per_page=100$'
-if [[ "$4" =~ $workflow ]]; then
+if [[ "$4" =~ /hg002-accuracy[.]yml/runs[?] ]]; then
+  cat "$HG002_PAGES"
+elif [[ "$4" =~ $workflow ]]; then
   jq -e --arg wf "${BASH_REMATCH[1]}" '.runs[$wf]' "$CHECK_REPLAY"
 elif [[ "$4" =~ $jobs ]]; then
   jq --arg id "${BASH_REMATCH[1]}" --arg attempt "${BASH_REMATCH[2]}" \
@@ -142,10 +144,11 @@ else
 fi
 GH
 chmod +x "$T/check-api/gh"
+check_api_path="$T/check-api:$PATH"
 release_sha=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].head_sha' "$fixture")
 guard_id=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].id' "$fixture")
 lint_id=$(jq -r '.runs["lint.yml"][0].workflow_runs[0].id' "$fixture")
-replay_checks() { CHECK_REPLAY="$check_replay" PATH="$T/check-api:$PATH" expect "$@" checks-fetch "$release_sha" test/repo; }
+replay_checks() { CHECK_REPLAY="$check_replay" PATH="$check_api_path" expect "$@" checks-fetch "$release_sha" test/repo; }
 replay_checks 0 "recorded successful main pushes satisfy every required release job"
 
 for state in queued failure; do
@@ -212,13 +215,52 @@ jq --arg id "$guard_id" '.jobs[$id]["1"][0].total_count+=1' "$fixture" > "$check
 replay_checks 1 "an incomplete jobs response cannot establish a pass"
 cause "incomplete or malformed API pages"
 
+# With no eligible push or aggregate, an applicable integration check cannot
+# be inferred from other successful jobs or a manual dispatch.
+for entry in 'e2e.yml|e2e' 'docs.yml|build (strict)'; do
+  IFS='|' read -r wf name <<< "$entry"
+  id=$(jq -r --arg wf "$wf" '.runs[$wf][0].workflow_runs[0].id' "$fixture")
+  for state in queued failure absent; do
+    jq --arg wf "$wf" --arg state "$state" '
+      .runs[$wf][0] |= if $state == "absent" then {total_count:0,workflow_runs:[]}
+        else .workflow_runs[0] |= (.status=(if $state=="queued" then "queued" else "completed" end)
+          | .conclusion=(if $state=="queued" then null else "failure" end)) end
+    ' "$fixture" > "$check_replay"
+    replay_checks 1 "$wf with $state push evidence blocks publication"
+    if [ "$state" = absent ]; then cause "$wf has no main push run"; else cause "$wf main push run $id attempt 1 did not succeed"; fi
+  done
+  jq --arg id "$id" --arg name "$name" '
+    .jobs[$id]["1"][0] |= (.jobs |= map(select(.name != $name)) | .total_count = (.jobs|length))
+  ' "$fixture" > "$check_replay"
+  replay_checks 1 "$wf without its aggregate job is refused despite workflow success"
+  cause "requires exactly one successful job '$name'"
+done
+cp "$fixture" "$check_replay"
+
+# --- main-push release contract ---
+expect 0 "the actual workflows define each required main-push job" workflow-contract
+contract="$T/contract/.github/workflows"
+mkdir -p "$contract"
+cp "$REPO"/.github/workflows/*.yml "$contract/"
+sed -i.bak "s/'26\.10'/'27.04'/" "$contract/nextflow.yml"
+expect 1 "a workflow-only matrix rename breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named nextflow (26.10)"
+cp "$REPO/.github/workflows/nextflow.yml" "$contract/nextflow.yml"
+yq -i '."on".push.paths = ["docs/**"]' "$contract/docs.yml"
+expect 1 "a workflow-level path filter breaks the release contract" --repo "$T/contract" workflow-contract
+cause "the workflow must run on every main push"
+cp "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"
+CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.e2e.if = strenv(CONDITION)' "$contract/e2e.yml"
+expect 1 "a job condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named e2e"
+
 # --- exact-commit HG002 accuracy ---
 sha=$(g rev-parse HEAD)
 old_sha=$(g rev-parse HEAD^)
 accuracy_run() {
   jq -nc --arg sha "$1" --arg state "$2" --arg branch "${3:-main}" --argjson number "${4:-1}" '
     {id: $number, run_number: $number, head_sha: $sha, head_branch: $branch,
-     event: "workflow_dispatch", path: ".github/workflows/hg002-accuracy.yml",
+     event: "workflow_dispatch", path: ".github/workflows/hg002-accuracy.yml", run_attempt: 1,
        status: "completed", conclusion: $state}'
 }
 accuracy_runs() {
@@ -310,6 +352,8 @@ accuracy_run "$sha" success | jq '
   export PATH="$T/mock-bin:$PATH" GH_PAGE_EXIT=0 HG002_PAGES="$T/complete-pages.json"
   expect 0 "the complete workflow run pages select the newest result" accuracy-fetch "$sha" test/repo v1.0.0
   [[ "$out" == 101 ]] || bad "accuracy-fetch selected run $out instead of 101"
+  expect 0 "release can select an attempt-specific accuracy artifact" accuracy-fetch "$sha" test/repo v1.0.0 --with-attempt
+  [[ "$out" == $'101\t1' ]] || bad "accuracy-fetch selected the wrong run and attempt: $out"
 
   export HG002_PAGES="$T/partial-pages.json"
   jq '.[0:1]' "$T/complete-pages.json" > "$HG002_PAGES"
@@ -386,7 +430,134 @@ else
   bad "release workflow must validate read-only before the publisher"
 fi
 
+# Run the publisher's actual shell steps with retained job outputs and a
+# replay of the live API. No publisher action runs in this test.
+step() {
+  JOB="$2" STEP="$3" yq -er '.jobs[strenv(JOB)].steps[] | select(.name == strenv(STEP)) | .run' "$1"
+}
+attempt_gate="$T/attempt-gate.sh"
+freshness_gate="$T/freshness-gate.sh"
+step "$workflow" create-release 'Require validation in this release attempt' > "$attempt_gate"
+step "$workflow" create-release 'Confirm the approved CI and HG002 attempts are still current' > "$freshness_gate"
+if out=$(GITHUB_RUN_ATTEMPT=2 APPROVED_ATTEMPT=1 bash -euo pipefail "$attempt_gate" 2>&1); then
+  bad "a publisher-only rerun reused validation from an earlier attempt"
+else
+  cause "Release approval is from a different attempt"
+  ok "a publisher-only rerun cannot reuse validation from an earlier attempt"
+fi
+if GITHUB_RUN_ATTEMPT=2 APPROVED_ATTEMPT=2 bash -euo pipefail "$attempt_gate"; then
+  ok "a release can publish on a rerun after validation in the same attempt"
+else
+  bad "the same-attempt approval was refused"
+fi
+
+hg_live="$T/hg-live.json"
+hg_green="$T/hg-green.json"
+accuracy_run "$release_sha" success | jq '[{total_count:1, workflow_runs:[.]}]' > "$hg_green"
+cp "$hg_green" "$hg_live"
+approval=$(CHECK_REPLAY="$fixture" PATH="$check_api_path" \
+  bash "$CHECK" checks-fetch "$release_sha" test/repo 2>"$T/approval.log" | jq -cs .) || bad "capture approval"
+hg_id=$(jq -r '.[0].workflow_runs[0].id' "$hg_green")
+publisher_check() {
+  SHA="$release_sha" TAG=v1.0.0 GITHUB_REPOSITORY=test/repo \
+    ACCURACY_RUN="$hg_id" ACCURACY_ATTEMPT=1 APPROVED_CHECKS="$approval" \
+    CHECK_REPLAY="$check_replay" HG002_PAGES="$hg_live" PATH="$check_api_path" \
+    bash -euo pipefail "$freshness_gate"
+}
+if out=$(publisher_check 2>&1); then
+  ok "the publisher accepts the same successful main push and accuracy attempts"
+else
+  bad "current publisher approval was refused: $out"
+fi
+for state in queued failure; do
+  jq --arg state "$state" '.[0] |= (.total_count = 2 | .workflow_runs +=
+    [(.workflow_runs[0] | .id += 1 | .run_number += 1 |
+      if $state == "queued" then .status="queued" | .conclusion=null else .conclusion="failure" end)])' \
+    "$hg_green" > "$hg_live"
+  if out=$(publisher_check 2>&1); then
+    bad "approval remained valid with a newer $state accuracy dispatch"
+  else
+    cause "hg002-accuracy.yml run $hg_id attempt 1 is no longer current successful evidence"
+    ok "a newer $state accuracy dispatch invalidates any retained approval"
+  fi
+done
+jq '.[0].workflow_runs[0].run_attempt = 2' "$hg_green" > "$hg_live"
+if out=$(publisher_check 2>&1); then
+  bad "approval for an older HG002 artifact survived a successful new attempt of that run"
+else
+  cause "hg002-accuracy.yml run $hg_id attempt 1 is no longer current successful evidence"
+  ok "each HG002 attempt needs its own approved artifact"
+fi
+cp "$hg_green" "$hg_live"
+jq '.runs["guard.yml"][0].workflow_runs[0] |= (.run_attempt=2 | .conclusion="failure")' \
+  "$fixture" > "$check_replay"
+if out=$(publisher_check 2>&1); then
+  bad "approval remained valid with a newer failed main-push attempt"
+else
+  cause "guard.yml run $guard_id attempt 1 is no longer current successful evidence"
+  ok "a failed main-push retry invalidates approval before publication"
+fi
+
+# --- scoped main-push workflow paths ---
+scope_dir="$T/scope-tree"
+mkdir -p "$scope_dir/scripts/ci" "$scope_dir/modules" "$scope_dir/docs"
+cp "$REPO/scripts/ci/"{e2e-scope,push-paths}.sh "$scope_dir/scripts/ci/"
+step "$REPO/.github/workflows/e2e.yml" e2e-scope 'Pick the cases' > "$T/e2e-scope.sh"
+step "$REPO/.github/workflows/docs.yml" scope 'Check the docs paths on pushes' > "$T/docs-scope.sh"
+scopecase() {
+  local before=$1 want_e2e=$2 want_docs=$3
+  : > "$T/e2e-scope.out"
+  : > "$T/docs-scope.out"
+  if (cd "$scope_dir" &&
+      EVENT=push BEFORE="$before" GITHUB_OUTPUT="$T/e2e-scope.out" bash -e "$T/e2e-scope.sh" &&
+      GITHUB_EVENT_NAME=push BEFORE="$before" GITHUB_OUTPUT="$T/docs-scope.out" bash -e "$T/docs-scope.sh") &&
+      grep -qx "run=$want_e2e" "$T/e2e-scope.out" &&
+      grep -qx "run=$want_docs" "$T/docs-scope.out"; then
+    ok "main-push scope classifies $4"
+  else
+    bad "wrong main-push scope for $4: $(cat "$T/"{e2e,docs}-scope.out)"
+  fi
+}
+scope_git() { g -C "$scope_dir" "$@"; }
+scope_git init -q
+printf 'input\n' > "$scope_dir/modules/input.nf"
+scope_git add modules && scope_git commit -qm 'Add a pipeline input'
+before=$(scope_git rev-parse HEAD)
+printf 'docs\n' > "$scope_dir/docs/testing.md"
+scope_git add docs && scope_git commit -qm 'Change docs only'
+scopecase "$before" false true "a documentation-only change"
+before=$(scope_git rev-parse HEAD)
+scope_git mv modules/input.nf README.md
+scope_git commit -qm 'Move a pipeline input out of scope'
+scopecase "$before" true false "a pipeline file moved to an out-of-scope path"
+scopecase 0000000000000000000000000000000000000000 true true "a push with no available base"
+
+step "$REPO/.github/workflows/docs.yml" build 'Verify the scoped build result' > "$T/docs-aggregate.sh"
+if SCOPE=success RUN=false BUILD=skipped bash -e "$T/docs-aggregate.sh" &&
+   SCOPE=success RUN=true BUILD=success bash -e "$T/docs-aggregate.sh"; then
+  ok "the strict docs check accepts a successful build or a verified out-of-scope push"
+else
+  bad "the strict docs check rejected a valid scope and build result"
+fi
+for result in skipped failure; do
+  if out=$(SCOPE=success RUN=true BUILD="$result" bash -e "$T/docs-aggregate.sh" 2>&1); then
+    bad "the strict docs check passed with an applicable $result build"
+  else
+    cause "Expected a successful docs build or proof it was out of scope"
+    ok "the strict docs check rejects an applicable $result build"
+  fi
+done
+
+step "$REPO/.github/workflows/e2e.yml" e2e 'Does anything need to run' > "$T/e2e-aggregate.sh"
+if out=$(SCOPE=success RUN='' bash -e "$T/e2e-aggregate.sh" 2>&1); then
+  bad "the e2e gate passed with a missing scope answer"
+else
+  cause "e2e-scope did not report whether to run the cases"
+  ok "the e2e gate rejects a missing scope answer"
+fi
+
 # --- declared ---
+
 D="${T}/declared"
 mkdir -p "$D"
 cat > "${D}/nextflow.config" <<'NF'

@@ -18,14 +18,20 @@
 #
 #   check-release.sh checks-fetch SHA REPO
 #       Require the fixed release jobs in each workflow's newest main push
-#       on the tagged commit, using that run's latest attempt.
+#       on the tagged commit, using that run's latest attempt. Print the
+#       approved workflow, run ID and attempt as JSON records.
+#
+#   check-release.sh workflow-contract
+#       Check the required job names and main-push triggers in the checkout.
+#       Requires Mike Farah's yq v4.
 #
 #   check-release.sh accuracy SHA RUNS.JSON TAG
 #       RUNS.JSON lists runs of hg002-accuracy.yml from the repository's
 #       Actions API. The latest dispatch on main or TAG at SHA must have succeeded.
 #
-#   check-release.sh accuracy-fetch SHA REPO TAG
-#       Fetch every page of the HG002 workflow runs API before selecting a run.
+#   check-release.sh accuracy-fetch SHA REPO TAG [--with-attempt]
+#       Fetch every HG002 workflow run page before selecting a run. With
+#       --with-attempt, print its run ID and attempt as a tab-separated row.
 #
 #   check-release.sh accuracy-source REF EVENT_SHA REF_PROTECTED
 #       Verify a dispatch from main or an immutable release tag on main.
@@ -83,15 +89,15 @@ tag_sha() {
 }
 
 select_accuracy_run() {
-  local sha=$1 tag=$2 run id
-  shift 2
+  local sha=$1 tag=$2 with_attempt=$3 run id attempt
+  shift 3
   run=$(jq -c --arg sha "$sha" --arg tag "$tag" '
     ".github/workflows/hg002-accuracy.yml" as $path
     | .workflow_runs
     | map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
           (.head_branch == "main" and (.path == $path or .path == ($path + "@main")
             or .path == ($path + "@refs/heads/main")))
-                    or (.head_branch == $tag and (.path == $path or .path == ($path + "@" + $tag)))
+          or (.head_branch == $tag and (.path == $path or .path == ($path + "@" + $tag)))
           or ((.head_branch == $tag or .head_branch == ("refs/tags/" + $tag) or .head_branch == null)
             and .path == ($path + "@refs/tags/" + $tag))
         )))
@@ -101,7 +107,13 @@ select_accuracy_run() {
   id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$run") || die "invalid HG002 Accuracy run ID"
   jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
     || die "HG002 Accuracy run $id did not succeed for the tagged commit $sha"
-  echo "$id"
+  if [ "$with_attempt" = --with-attempt ]; then
+    attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0 and floor == .)' <<< "$run") \
+      || die "HG002 Accuracy run $id has an invalid latest attempt"
+    printf '%s\t%s\n' "$id" "$attempt"
+  else
+    echo "$id"
+  fi
 }
 
 release_api_entries() {
@@ -121,10 +133,61 @@ release_api_entries() {
   ' <<< "$pages" || die "incomplete or malformed API pages for $endpoint"
 }
 
+required_push_jobs() {
+  cat <<'REQUIRED'
+docs.yml|build (strict)
+e2e.yml|e2e
+guard.yml|ci-ok
+lint.yml|actionlint|data-sources|gitleaks|markdown-links|promtool|shellcheck
+nextflow.yml|nextflow (pinned)|nextflow (26.10)
+personal-data.yml|personal-data
+REQUIRED
+}
+
+check_workflow_contract() {
+  local workflow required definition
+  while IFS='|' read -r workflow required; do
+    definition=$(yq -o=json '.' "$ROOT/.github/workflows/$workflow") \
+      || die "could not read the definition of $workflow"
+    # The required jobs use literal names or one literal matrix axis. A job
+    # that depends on other jobs needs an explicit aggregate condition, since
+    # GitHub otherwise skips it if a dependency fails or is skipped.
+    jq -er --arg required "$required" '
+      def main_push:
+        .on | if type == "string" then . == "push"
+        elif type == "array" then index("push") != null
+        elif type == "object" and has("push") then
+          .push | . == null or (type == "object" and
+            (keys - ["branches", "tags", "tags-ignore"] | length == 0) and
+            (.branches == null or (.branches | index("main") != null and all(.[]; startswith("!") | not))))
+        else false end;
+      def eligible:
+        (.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
+        | ($condition == "" and (.needs == null or .needs == []))
+          or $condition == "always()" or $condition == "!cancelled()";
+      def names:
+        (.value.name // .key) as $name
+        | (.value.strategy.matrix // null) as $matrix
+        | if $matrix == null then $name
+          elif ($matrix | type == "object" and length == 1) then
+            ($matrix | to_entries[]) as $axis
+            | select($axis.key != "include" and $axis.key != "exclude" and ($axis.value | type == "array"))
+            | $axis.value[] as $v
+            | $name | gsub("[$][{][{][[:space:]]*matrix[.]" + $axis.key + "[[:space:]]*[}][}]"; ($v | tostring))
+          else empty end;
+      if main_push | not then error("the workflow must run on every main push") else . end
+      | [.jobs | to_entries[] | select(.value | eligible) | names] as $names
+      | ($required | split("|"))[] as $name
+      | if ($names | map(select(. == $name)) | length) == 1 then "OK: \($name)"
+        else error("expected one main-push job named \($name)") end
+    ' <<< "$definition" || die "$workflow does not match the release workflow contract"
+  done < <(required_push_jobs)
+}
+
 check_push_jobs() {
   local sha=$1 repo=$2 workflow required runs run id attempt jobs name
-  # These workflows run on every push to main. Guard's ci-ok covers its
-  # dependencies. E2E and Docs have path filters on main pushes.
+  # These workflows run on every main push. E2E and Docs jobs aggregate
+  # their path-scoped results inside the workflow.
   while IFS='|' read -r workflow required; do
     runs=$(release_api_entries \
       "repos/$repo/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$sha&per_page=100" workflow_runs) \
@@ -155,13 +218,10 @@ check_push_jobs() {
         map(select(.name == $name)) | length == 1 and .[0].status == "completed" and .[0].conclusion == "success"
       ' <<< "$jobs" >/dev/null || die "$workflow run $id attempt $attempt requires exactly one successful job '$name'"
     done < <(printf '%s\n' "$required" | tr '|' '\n')
-    echo "OK: $workflow main push run $id attempt $attempt passed its required jobs"
-  done <<'REQUIRED'
-guard.yml|ci-ok
-lint.yml|actionlint|data-sources|gitleaks|markdown-links|promtool|shellcheck
-nextflow.yml|nextflow (pinned)|nextflow (26.10)
-personal-data.yml|personal-data
-REQUIRED
+    echo "OK: $workflow main push run $id attempt $attempt passed its required jobs" >&2
+    jq -nc --arg workflow "$workflow" --argjson id "$id" --argjson attempt "$attempt" \
+  '{workflow: $workflow, id: $id, attempt: $attempt}'
+  done < <(required_push_jobs)
 }
 
 case "$MODE" in
@@ -199,16 +259,22 @@ case "$MODE" in
       || die "expected a commit SHA and repository for the required main push jobs"
     check_push_jobs "$1" "$2"
     ;;
+  workflow-contract)
+    [ $# -eq 0 ] || die "workflow-contract takes no arguments"
+    check_workflow_contract
+    ;;
   accuracy)
     SHA=${1:?Usage: $0 accuracy SHA RUNS.JSON TAG}
     RUNS=${2:?Usage: $0 accuracy SHA RUNS.JSON TAG}
     [ $# -eq 3 ] && [[ "$SHA" =~ ^[0-9a-f]{40}$ && "$3" =~ $semver ]] \
       || die "expected a commit SHA, HG002 workflow runs and release tag"
-    select_accuracy_run "$SHA" "$3" "$RUNS"
+    select_accuracy_run "$SHA" "$3" "" "$RUNS"
     ;;
   accuracy-fetch)
-    [ $# -eq 3 ] && [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$3" =~ $semver ]] \
-      || die "expected a commit SHA, repository and release tag for HG002 workflow runs"
+    if ! [[ "$#" -eq 3 || ("$#" -eq 4 && "$4" == --with-attempt) ]] ||
+        ! [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$3" =~ $semver ]]; then
+      die "expected a commit SHA, repository and release tag for HG002 workflow runs"
+    fi
     SHA=$1
     if ! pages=$(gh api --paginate --slurp \
       "repos/$2/actions/workflows/hg002-accuracy.yml/runs?head_sha=$SHA&event=workflow_dispatch&per_page=100"); then
@@ -236,7 +302,7 @@ case "$MODE" in
                and (unique_by(.run_number) | length) == $total)
       | {workflow_runs: .}
     ' <<< "$pages") || die "HG002 Accuracy workflow run pages are incomplete or malformed"
-    select_accuracy_run "$SHA" "$3" <<< "$runs"
+    select_accuracy_run "$SHA" "$3" "${4:-}" <<< "$runs"
     ;;
   accuracy-source)
     [ $# -eq 3 ] && [[ "$2" =~ ^[0-9a-f]{40}$ ]] || die "expected an accuracy dispatch ref, commit SHA and protection status"
@@ -289,6 +355,6 @@ case "$MODE" in
     echo "OK: the og binaries and THIRD-PARTY-LICENSES.txt match SHA256SUMS, and the notices of the Rust standard library, musl, htslib and htscodecs are in it"
     ;;
   *)
-    die "usage: $0 [--repo DIR] {tag TAG | tag-sha TAG | remote-tag TAG SHA | source SHA FILE | checks RUNS.TSV [--ignore NAME]... | accuracy SHA RUNS.JSON TAG | accuracy-fetch SHA REPO TAG | accuracy-source REF EVENT_SHA REF_PROTECTED | release-source EVENT REF EVENT_SHA TAG | declared | dist DIR}"
+    die "usage: $0 [--repo DIR] {tag TAG | tag-sha TAG | remote-tag TAG SHA | source SHA FILE | checks-fetch SHA REPO | workflow-contract | accuracy SHA RUNS.JSON TAG | accuracy-fetch SHA REPO TAG [--with-attempt] | accuracy-source REF EVENT_SHA REF_PROTECTED | release-source EVENT REF EVENT_SHA TAG | declared | dist DIR}"
     ;;
 esac

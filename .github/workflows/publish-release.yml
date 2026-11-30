@@ -104,6 +104,10 @@ jobs:
       actions: read
     outputs:
       artifact-id: ${{ steps.approved.outputs.artifact-id }}
+      approval-attempt: ${{ steps.ci.outputs.attempt }}
+      ci-checks: ${{ steps.ci.outputs.checks }}
+      accuracy-run: ${{ steps.hg002.outputs.run }}
+      accuracy-attempt: ${{ steps.hg002.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,6 +116,7 @@ jobs:
           persist-credentials: false
 
       - name: The tagged commit is on main and its checks passed
+        id: ci
         shell: bash
         env:
           SHA: ${{ needs.resolve.outputs.sha }}
@@ -124,7 +129,8 @@ jobs:
             echo "ERROR: $TAG ($SHA) is not a commit on main" >&2
             exit 1
           fi
-          scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY"
+          checks=$(scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY" | jq -cs .)
+          printf 'checks=%s\nattempt=%s\n' "$checks" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
       - name: The tag matches manifest.version, and the notes exist
         env:
@@ -150,8 +156,9 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           test -s scripts/ci/hg002-accuracy-chr20.tsv
-          run=$(scripts/ci/check-release.sh accuracy-fetch "$SHA" "$REPO" "$TAG")
-          printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
+          proof=$(scripts/ci/check-release.sh accuracy-fetch "$SHA" "$REPO" "$TAG" --with-attempt)
+          IFS=$'\t' read -r run attempt <<< "$proof"
+          printf 'run=%s\nattempt=%s\n' "$run" "$attempt" >> "$GITHUB_OUTPUT"
           {
             printf '\n## HG002 accuracy\n\n'
             printf 'GitHub-hosted CI calls full GRCh38 chromosome 20 from a prealigned public HG002 BAM using the Nextflow DEEPVARIANT process from the tagged commit. It scores PASS SNVs and indels in GIAB v4.2.1 confident regions.\n\n'
@@ -164,7 +171,7 @@ jobs:
       - name: Download the verified HG002 artifact from that run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hg002-full-chr20-gate-${{ needs.resolve.outputs.sha }}
+          name: hg002-full-chr20-gate-${{ needs.resolve.outputs.sha }}-attempt-${{ steps.hg002.outputs.attempt }}
           run-id: ${{ steps.hg002.outputs.run }}
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
@@ -204,9 +211,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
       id-token: write
       attestations: write
     steps:
+      - name: Require validation in this release attempt
+        env:
+          APPROVED_ATTEMPT: ${{ needs.validate.outputs.approval-attempt }}
+        run: |
+          if [ "$APPROVED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]; then
+            echo '::error::Release approval is from a different attempt. Re-run all jobs to validate this attempt.'
+            exit 1
+          fi
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.validate.outputs.artifact-id }}
@@ -235,6 +252,68 @@ jobs:
             ${{ runner.temp }}/approved/dist/og-darwin-arm64
             ${{ runner.temp }}/approved/dist/og-darwin-x86_64
             ${{ runner.temp }}/approved/dist/THIRD-PARTY-LICENSES.txt
+
+      # The approved run/attempt pairs identify immutable completed job results.
+      # Re-select both kinds of evidence here, without checking out candidate code.
+      - name: Confirm the approved CI and HG002 attempts are still current
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          APPROVED_CHECKS: ${{ needs.validate.outputs.ci-checks }}
+          ACCURACY_RUN: ${{ needs.validate.outputs.accuracy-run }}
+          ACCURACY_ATTEMPT: ${{ needs.validate.outputs.accuracy-attempt }}
+        run: |
+          runs() {
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/$1/runs?$2&head_sha=$SHA&per_page=100" |
+              jq -ce '
+                .[0].total_count as $total
+                | select(type == "array" and length > 0 and all(.[];
+                    .total_count == $total and (.workflow_runs | type == "array")))
+                | [.[].workflow_runs[]]
+                | select(length == $total and (unique_by(.id) | length) == $total)
+              '
+          }
+
+          ensure_current() {
+            local workflow=$1 id=$2 attempt=$3
+            if ! jq -e --arg id "$id" --arg attempt "$attempt" '
+              (.id | tostring) == $id and (.run_attempt | tostring) == $attempt
+              and .status == "completed" and .conclusion == "success"
+            ' > /dev/null; then
+              echo "::error::$workflow run $id attempt $attempt is no longer current successful evidence. Re-run all Release jobs."
+              exit 1
+            fi
+          }
+
+          rows=$(jq -er '
+            def positive_integer: type == "number" and . > 0 and floor == .;
+            select(type == "array" and length > 0 and (unique_by(.workflow) | length) == length)
+            | select(all(.[]; (.workflow | test("^[a-z0-9-]+[.]yml$"))
+                and (.id | positive_integer) and (.attempt | positive_integer)))
+            | .[] | [.workflow, .id, .attempt] | @tsv
+          ' <<< "$APPROVED_CHECKS")
+          while IFS=$'\t' read -r workflow id attempt; do
+            runs "$workflow" 'branch=main&event=push' |
+              jq -c --arg sha "$SHA" '
+                map(select(.event == "push" and .head_branch == "main" and .head_sha == $sha))
+                | max_by(.id)
+              ' | ensure_current "$workflow" "$id" "$attempt"
+          done <<< "$rows"
+
+          runs hg002-accuracy.yml 'event=workflow_dispatch' |
+            jq -c --arg sha "$SHA" --arg tag "$TAG" '
+              ".github/workflows/hg002-accuracy.yml" as $path
+              | map(select(.head_sha == $sha and .event == "workflow_dispatch" and (
+                  (.head_branch == "main" and (.path == $path or .path == ($path + "@main")
+                    or .path == ($path + "@refs/heads/main")))
+                  or (.head_branch == $tag and (.path == $path or .path == ($path + "@" + $tag)))
+                  or ((.head_branch == $tag or .head_branch == ("refs/tags/" + $tag) or .head_branch == null)
+                    and .path == ($path + "@refs/tags/" + $tag))
+                )))
+              | max_by(.run_number)
+            ' | ensure_current hg002-accuracy.yml "$ACCURACY_RUN" "$ACCURACY_ATTEMPT"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3

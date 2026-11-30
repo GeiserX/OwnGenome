@@ -168,7 +168,7 @@ jobs:
         if: steps.call.outputs.passed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hg002-full-chr20-gate-${{ github.sha }}
+          name: hg002-full-chr20-gate-${{ github.sha }}-attempt-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/hg002-accuracy/resources.tsv
             ${{ runner.temp }}/hg002-accuracy/time.txt
