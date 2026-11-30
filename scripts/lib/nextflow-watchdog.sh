@@ -71,10 +71,37 @@ nextflow_progress() {
     }' "$1"
 }
 
+docker_watchdog_request() {
+  local request=$1 timeout_bin rc=0
+  shift
+  if timeout_bin=$(type -P timeout || type -P gtimeout); then
+    "$timeout_bin" -k 1 3 docker "$@" || rc=$?
+  else
+    # macOS without GNU coreutils. Bound the Docker client and any remote
+    # transport it starts by placing them in a group owned by this request.
+    (
+      set -m
+      (set +m; exec docker "$@") &
+      local client=$! timer status=0
+      (set +m; command -p sleep 3; kill -KILL -- "-$client" 2>/dev/null || true) &
+      timer=$!
+      wait "$client" 2>/dev/null || status=$?
+      kill -TERM -- "-$timer" 2>/dev/null || true
+      wait "$timer" 2>/dev/null || true
+      exit "$status"
+    ) || rc=$?
+  fi
+  if (( rc == 124 || rc == 137 )); then
+    printf 'ERROR: Docker request timed out (%s).\n' "$request" >&2
+    return 124
+  fi
+  return "$rc"
+}
+
 # Require one exact id across all engine selectors. A context alias can show
 # the same id twice. Different ids are ambiguous.
 nextflow_task_container() (
-  local run_id=$1 runtime=$2 hash=$3 receipt key ids id target="" attempt
+  local run_id=$1 runtime=$2 hash=$3 receipt key ids id target="" attempt rc
   local -a options route=() filters=(--filter "label=org.owngenome.run=$run_id" --filter "label=org.owngenome.task=$hash")
   local -A seen=()
   shopt -s nullglob
@@ -83,7 +110,7 @@ nextflow_task_container() (
     printf -v key '%q ' "${options[@]}"
     [ -z "${seen[$key]:-}" ] || continue
     seen[$key]=1
-    ids=$(docker "${options[@]}" ps --quiet --no-trunc "${filters[@]}") || return 1
+    ids=$(docker_watchdog_request ps "${options[@]}" ps --quiet --no-trunc "${filters[@]}") || return $?
     while IFS= read -r id; do
       [ -n "$id" ] || continue
       [[ "$id" =~ ^[0-9a-f]{64}$ && ( -z "$target" || "$target" == "$id" ) ]] || return 1
@@ -92,16 +119,17 @@ nextflow_task_container() (
     done <<< "$ids"
   done
   [ -n "$target" ] || return 1
-  attempt=$(docker "${route[@]}" inspect --format '{{.State.Running}} {{index .Config.Labels "org.owngenome.task-attempt"}}' "$target") || return 1
+  attempt=$(docker_watchdog_request inspect "${route[@]}" inspect --format '{{.State.Running}} {{index .Config.Labels "org.owngenome.task-attempt"}}' "$target") || return $?
   [[ "$attempt" =~ ^true\ nxf-[[:alnum:]]+$ ]] || return 1
   [ "${4:-kill}" != check ] || return 0
   attempt=${attempt#true }
   local pending="$runtime/stopping.$attempt"
   (set -o noclobber; : > "$pending") || return 1
-  if ! docker "${route[@]}" kill "$target" </dev/null >/dev/null 2>&1; then
+  docker_watchdog_request kill "${route[@]}" kill "$target" </dev/null >/dev/null || {
+    rc=$?
     rm -f "$pending"
-    return 1
-  fi
+    return "$rc"
+  }
   : > "$runtime/stalled" || return 1
   mv -f "$pending" "$runtime/stopped.$attempt" || return 1
   printf 'Stopped Nextflow task [%s] in container %s.\n' "$hash" "$target" >&2
@@ -110,7 +138,7 @@ nextflow_task_container() (
 watch_nextflow() {
   local pid=$1 owner=$2 log=$3 started=$4 limit=$5 margin=$6 runtime=$7 run_id=$8
   local last_progress=$SECONDS seen_progress=0 last_stop=0 sleep_pid="" poll=1
-  local snapshot=$'0\nnone recorded\n0' current warned=0 elapsed
+  local snapshot=$'0\nnone recorded\n0' current warned=0 elapsed stop_rc
   local fallback_grace=$(( margin < 600 ? margin : 600 ))
   local -a status
   trap 'if [ -n "$sleep_pid" ]; then
@@ -142,47 +170,56 @@ watch_nextflow() {
         "$limit" "${status[1]}" "$log" >&2
       warned=1
     fi
-    if stop_nextflow_tasks "$run_id" "$runtime" kill "${status[@]:3}"; then
+    stop_rc=0
+    stop_nextflow_tasks "$run_id" "$runtime" kill "${status[@]:3}" || stop_rc=$?
+    if (( stop_rc == 0 )); then
       last_stop=$SECONDS
-    # Allow normal publishing to enter its logged wait before considering a driver stop.
-    elif (( elapsed >= limit + fallback_grace && elapsed >= 6 &&
-            (! last_stop || SECONDS - last_stop >= fallback_grace) )); then
-      printf '%s\n' "$snapshot" > "$runtime/fallback"
+    # Give publishing time to enter its logged wait on the ordinary fallback.
+    elif (( stop_rc == 124 || (elapsed >= limit + fallback_grace && elapsed >= 6 &&
+            (! last_stop || SECONDS - last_stop >= fallback_grace)) )); then
+      printf '%s\n%s\n' "$stop_rc" "$snapshot" > "$runtime/fallback"
       kill -USR1 "$owner"
     fi
   done
 }
 
 stop_nextflow_tasks() {
-  local run_id=$1 runtime=$2 action=$3 hash stopped=1
+  local run_id=$1 runtime=$2 action=$3 hash stopped=1 rc
   shift 3
   for hash in "$@"; do
-    if nextflow_task_container "$run_id" "$runtime" "$hash" "$action"; then stopped=0; fi
+    rc=0
+    nextflow_task_container "$run_id" "$runtime" "$hash" "$action" || rc=$?
+    if (( rc == 124 )); then return 124; fi
+    if (( rc == 0 )); then stopped=0; fi
   done
   return "$stopped"
 }
 
 remove_nextflow_daemon_workers() {
-  local run_id=$1 pass=0 ids id remaining
+  local run_id=$1 pass=0 ids id remaining deadline=$((SECONDS + 15))
   shift
   while (( pass < 2 )); do
     ((++pass))
-    ids=$(docker "$@" ps --all --quiet --no-trunc --filter "label=org.owngenome.run=$run_id") || return 1
+    (( SECONDS < deadline )) || return 1
+    ids=$(docker_watchdog_request ps "$@" ps --all --quiet --no-trunc --filter "label=org.owngenome.run=$run_id") || return 1
     while IFS= read -r id; do
       [ -n "$id" ] || continue
       [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
-      if ! docker "$@" rm -f "$id" </dev/null >/dev/null; then
-        remaining=$(docker "$@" ps --all --quiet --no-trunc --filter "id=$id") || return 1
+      (( SECONDS < deadline )) || return 1
+      if ! docker_watchdog_request rm "$@" rm -f "$id" </dev/null >/dev/null; then
+        (( SECONDS < deadline )) || return 1
+        remaining=$(docker_watchdog_request ps "$@" ps --all --quiet --no-trunc --filter "id=$id") || return 1
         [ -z "$remaining" ] || return 1
       fi
     done <<< "$ids"
   done
-  remaining=$(docker "$@" ps --all --quiet --no-trunc --filter "label=org.owngenome.run=$run_id") || return 1
+  (( SECONDS < deadline )) || return 1
+  remaining=$(docker_watchdog_request ps "$@" ps --all --quiet --no-trunc --filter "label=org.owngenome.run=$run_id") || return 1
   [ -z "$remaining" ]
 }
 
 remove_nextflow_containers() (
-  local run_id=$1 runtime=$2 receipt key
+  local run_id=$1 runtime=$2 receipt key rc=0
   local -a options
   local -A seen=()
   shopt -s nullglob
@@ -191,25 +228,21 @@ remove_nextflow_containers() (
     printf -v key '%q ' "${options[@]}"
     [ -z "${seen[$key]:-}" ] || continue
     seen[$key]=1
-    remove_nextflow_daemon_workers "$run_id" "${options[@]}" || return 1
+    if ! remove_nextflow_daemon_workers "$run_id" "${options[@]}"; then
+      printf 'ERROR: Could not confirm Docker worker shutdown for selector %s.\n' "$key" >&2
+      rc=1
+    fi
   done
+  return "$rc"
 )
 
-cancel_nextflow_containers() {
-  local run_id=$1 runtime=$2 cleanup_pid until_at job_flags=$-
-  compgen -G "$runtime/daemon.*" >/dev/null || return 0
-  set -m
-  remove_nextflow_containers "$run_id" "$runtime" &
-  cleanup_pid=$!
-  [[ "$job_flags" == *m* ]] || set +m
-  until_at=$((SECONDS + 15))
-  while kill -0 "$cleanup_pid" 2>/dev/null && (( SECONDS < until_at )); do
-    command -p sleep 1
-  done
-  if kill -0 "$cleanup_pid" 2>/dev/null; then
-    kill -KILL -- "-$cleanup_pid" 2>/dev/null || true
+# Keep the current launcher and all later reports behind the same fence.
+fence_nextflow_outputs() {
+  NEXTFLOW_OUTPUTS_UNSAFE=true
+  if ! mark_incomplete_pipeline_outputs "$outdir" "$sample" "$run_id"; then
+    printf 'ERROR: Could not record incomplete outputs in %s/%s.\n' "$outdir" "$sample" >&2
   fi
-  wait "$cleanup_pid" 2>/dev/null
+  printf 'ERROR: Outputs may be incomplete. Rerun this sample without -resume.\n' >&2
 }
 
 # This runs after the driver has exited, including after a task-level stop.
@@ -225,9 +258,8 @@ cleanup_nextflow_workers() {
     command -p sleep 1
     kill -KILL -- "-$nextflow_pid" 2>/dev/null || true
   fi
-  if ! cancel_nextflow_containers "$run_id" "$runtime"; then
-    echo "ERROR: Could not confirm shutdown of this run's Docker containers." >&2
-    NEXTFLOW_OUTPUTS_UNSAFE=true
+  if ! remove_nextflow_containers "$run_id" "$runtime"; then
+    fence_nextflow_outputs
   fi
 }
 
@@ -240,28 +272,25 @@ stop_nextflow() {
     # Recheck after crossing from the watcher to the launcher. A task or
     # publisher may have progressed, or an image pull may have finished.
     watchdog_interrupt=1
-    local observed=$'0\nnone recorded\n0' requested
+    local observed=$'0\nnone recorded\n0' requested stop_rc
     local -a status
     requested=$(cat "$runtime/fallback") || { stop=0; return 0; }
     if [ -f "$log" ] && [ "$log" -nt "$started" ]; then
       observed=$(nextflow_progress "$log") || { stop=0; return 0; }
     fi
-    if [ "$observed" != "$requested" ] || ! kill -0 "$nextflow_pid" 2>/dev/null; then
+    stop_rc=${requested%%$'\n'*}
+    if [ "$observed" != "${requested#*$'\n'}" ] || ! kill -0 "$nextflow_pid" 2>/dev/null; then
       stop=0
       return 0
     fi
     mapfile -t status <<< "$observed"
-    if stop_nextflow_tasks "$run_id" "$runtime" check "${status[@]:3}"; then
+    if [ "$stop_rc" != 124 ] && stop_nextflow_tasks "$run_id" "$runtime" check "${status[@]:3}"; then
       stop=0
       return 0
     fi
   fi
-  if ! mark_incomplete_pipeline_outputs "$outdir" "$sample" "$run_id"; then
-    echo "ERROR: Could not record incomplete outputs in $outdir/$sample." >&2
-  fi
   stopping=1
-  NEXTFLOW_OUTPUTS_UNSAFE=true
-  printf 'ERROR: Outputs may be incomplete. Rerun this sample without -resume.\n' >&2
+  fence_nextflow_outputs
   kill -TERM "$nextflow_pid" 2>/dev/null || true
   local deadline=$((SECONDS + 4))
   while kill -0 "$nextflow_pid" 2>/dev/null && (( SECONDS < deadline )); do
@@ -329,11 +358,7 @@ run_nextflow() {
     { (( rc != 0 )) && [ -f "$log" ] && [ "$log" -nt "$started" ] &&
       grep -qE ' - Session aborted -- Cause: SIG(INT|TERM|HUP|QUIT)$' "$log"; }; }; then
     driver_interrupted=1
-    if ! mark_incomplete_pipeline_outputs "$outdir" "$sample" "$run_id"; then
-      echo "ERROR: Could not record incomplete outputs in $outdir/$sample." >&2
-    fi
-    NEXTFLOW_OUTPUTS_UNSAFE=true
-    printf 'ERROR: Nextflow exited on a signal. Outputs may be incomplete. Rerun this sample without -resume.\n' >&2
+    fence_nextflow_outputs
   fi
   if [ -n "$watchdog_pid" ]; then
     kill -TERM -- "-$watchdog_pid" 2>/dev/null || true

@@ -174,10 +174,27 @@ if [[ -e "$sentinel" || -L "$sentinel" ]]; then
 fi
 B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
 input_mode=${INPUT:-auto}
-row="" input_files=()
+SHEET="${S}/nextflow/samplesheet.csv"
+row="" input_files=() original_gvcf="" original_gvcf_index=""
 # Check an explicit input before replacing the previous run's status or samplesheet.
 case "$input_mode" in
-  auto) ;;
+  auto)
+    if [ -n "$recovery" ]; then
+      IFS=, read -r recorded_sample fastq1 fastq2 bam bam_index vcf vcf_index _ original_gvcf original_gvcf_index \
+        < <(sed -n '2p' "$SHEET" 2>/dev/null) || true
+      if [ "$recorded_sample" != "$SAMPLE" ] || [ -z "$fastq1$bam$vcf" ]; then
+        echo "ERROR: No original inputs for $SAMPLE in $SHEET. Restore the inputs before choosing INPUT." >&2
+        exit 2
+      fi
+      for f in "$fastq1" "$fastq2" "$bam" "$bam_index" "$vcf" "$vcf_index" "$original_gvcf" "$original_gvcf_index"; do
+        [ -z "$f" ] || [ -f "$f" ] || { echo "ERROR: Original input is missing: $f. Restore it before rerunning." >&2; exit 2; }
+      done
+      if [[ -z "$original_gvcf" && -n "$original_gvcf_index" || -n "$original_gvcf" && -z "$original_gvcf_index" ]]; then
+        echo "ERROR: The original samplesheet $SHEET has an incomplete gVCF pair." >&2
+        exit 2
+      fi
+      row="$fastq1,$fastq2,$bam,$bam_index,$vcf,$vcf_index"
+    fi ;;
   fastq) input_files=("${F}1.fastq.gz" "${F}2.fastq.gz"); row="${F}1.fastq.gz,${F}2.fastq.gz,,,," ;;
   bam) input_files=("$B" "${B}.bai"); row=",,${B},${B}.bai,," ;;
   vcf) input_files=("$V" "${V}.tbi"); row=",,,,${V},${V}.tbi" ;;
@@ -308,12 +325,23 @@ done
 # (ALIGN_DIR) and either it starts no earlier in that list or the run that wrote it did not end (so -resume continues it).
 # A run ended when main.nf wrote process_status.tsv with no failed, ignored or unfinished task: after it, a FASTQ row
 # gives way to the BAM and VCF that run produced.
-SHEET="${S}/nextflow/samplesheet.csv"
+pipeline_finished_without_failures() {
+  local launch_dir=$1
+  [[ ! -e "$launch_dir/failed_tasks.tsv" && ! -L "$launch_dir/failed_tasks.tsv" ]] &&
+    awk -F'\t' '
+      NR == 1 {
+        complete = $0 == "process\tsucceeded\tcached\tfailed\tignored\tunfinished"
+        next
+      }
+      NF != 6 || $4 !~ /^0$/ || $5 !~ /^0$/ || $6 !~ /^0$/ { complete = 0; exit }
+      END { exit !complete }
+    ' "$launch_dir/process_status.tsv" 2>/dev/null
+}
 rank() { local f1 b v; IFS=, read -r f1 _ b _ v _ <<< "$1"  # 1 BAM+VCF, 2 BAM, 3 FASTQ, 4 VCF: the order of the first match
   if [ -n "$b" ] && [ -n "$v" ]; then echo 1; elif [ -n "$b" ]; then echo 2; elif [ -n "$f1" ]; then echo 3; else echo 4; fi; }
-if [ "$input_mode" = auto ]; then
-  first="" ended="" PT="${S}/nextflow/process_status.tsv"
-  [ ! -s "$PT" ] || ! awk -F'\t' 'NR > 1 && ($4 + $5 + $6) > 0 {bad = 1} END {exit bad}' "$PT" || ended=1
+if [ "$input_mode" = auto ] && [ -z "$recovery" ]; then
+  first="" ended=""
+  pipeline_finished_without_failures "${S}/nextflow" && ended=1
   [ ! -f "$SHEET" ] || row=$(awk -F, 'NR == 2 {print $2","$3","$4","$5","$6","$7}' "$SHEET")
   IFS=, read -r -a cols <<< "$row"; for f in "${cols[@]}"; do [ -z "$f" ] || [ -e "$f" ] || row=""; done
   [ "${cols[2]:-}" = "$B" ] || [ -z "${cols[2]:-}${ALIGN_DIR:-}" ] || row=""
@@ -321,11 +349,7 @@ if [ "$input_mode" = auto ]; then
   elif [ -f "$B" ] && [ -f "${B}.bai" ]; then first=",,${B},${B}.bai,,"
   elif [ -f "${F}1.fastq.gz" ] && [ -f "${F}2.fastq.gz" ]; then first="${F}1.fastq.gz,${F}2.fastq.gz,,,,"
   elif [ -f "$V" ] && [ -f "${V}.tbi" ]; then first=",,,,${V},${V}.tbi"; fi
-  if [ -n "$recovery" ]; then
-    [ -n "$row" ] || { echo "ERROR: The previous inputs for $SAMPLE are unavailable. Set INPUT to the original input type." >&2; exit 2; }
-  else
-    [ -n "$row" ] && { [ -z "$first" ] || [ -z "$ended" ] || [ "$(rank "$row")" -le "$(rank "$first")" ]; } || row=$first
-  fi
+  [ -n "$row" ] && { [ -z "$first" ] || [ -z "$ended" ] || [ "$(rank "$row")" -le "$(rank "$first")" ]; } || row=$first
   [ -n "$row" ] || { echo "ERROR: no input for ${SAMPLE}: no ${B}, no ${F}1/2.fastq.gz and no ${V}, each with its index." >&2; exit 1; }
 fi
 IFS=, read -r f1 _ fb _ fv _ <<< "$row"; NOBAM=${f1}${fb} GV="${S}/vcf/${SAMPLE}.g.vcf.gz" GCOL="" GROW=""
@@ -333,11 +357,12 @@ if [ -n "$f1" ]; then
   echo "Starting from FASTQ: aligning and calling"
 elif [ -n "$fb" ] && [ -n "$fv" ]; then
   echo "Starting from the existing BAM and VCF: alignment and calling are reused"
-  # A recovery may reuse an input gVCF, but never adopt a newly published one.
-  if { [ -z "$recovery" ] || awk -F, -v gv="$GV" 'NR == 2 {exit !($9 == gv && $10 == gv ".tbi")}' "$SHEET"; } &&
-    [ -f "$GV" ] && [ -f "${GV}.tbi" ]; then
-    GCOL=",gvcf,gvcf_index" GROW=",${GV},${GV}.tbi"
-    echo "NOTE: PharmCAT and PRS read the gVCF beside it (${GV})."
+  if [ -z "$recovery" ] && [ -f "$GV" ] && [ -f "${GV}.tbi" ]; then
+    original_gvcf=$GV original_gvcf_index=${GV}.tbi
+  fi
+  if [ -n "$original_gvcf" ]; then
+    GCOL=",gvcf,gvcf_index" GROW=",$original_gvcf,$original_gvcf_index"
+    echo "NOTE: PharmCAT and PRS read its gVCF ($original_gvcf)."
   else
     echo "NOTE: starting from the existing VCF, with no gVCF with its index beside it (${GV}). PharmCAT and PRS read its variant sites only. Set INPUT=bam to call again and write a gVCF."
   fi
@@ -593,7 +618,11 @@ rc=0; run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTD
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" "$@" || rc=$?
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
-  clear_incomplete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" "$recovery" || exit 1
+  if ! pipeline_finished_without_failures "${S}/nextflow"; then
+    echo "ERROR: Fresh recovery did not confirm completion of all tasks. See ${S}/nextflow/.nextflow.log." >&2
+  else
+    clear_incomplete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" "$recovery" || exit 1
+  fi
 fi
 require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || exit 1
 if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi

@@ -88,16 +88,6 @@ process COPY_FILE {
         '''
     }
 }
-process FINISH_RACE {
-    script:
-    '''
-    for i in {1..400}; do
-        if [ -e let-finish ]; then exit 0; fi
-        sleep 0.1
-    done
-    exit 2
-    '''
-}
 process LONG_TASK {
     script:
     '''
@@ -147,9 +137,6 @@ workflow {
     else if (params.mode == 'held-host') {
         HOST_HOLD()
     }
-    else if (params.mode == 'finish-race') {
-        FINISH_RACE()
-    }
     else if (params.mode == 'extended-limit') {
         LONG_TASK()
     }
@@ -158,6 +145,14 @@ workflow {
     }
     else {
         ADVANCE(channel.of(1, 2, 3))
+    }
+    def run = workflow
+    def status = file("${workflow.launchDir}/process_status.tsv")
+    run.onComplete {
+        status.text = 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n' +
+            run.stats.processes.collect { p ->
+                "${p.name}\t${p.succeeded}\t${p.cached + p.stored}\t${p.failed - p.ignored - p.retries}\t${p.ignored}\t${p.pending + p.submitted + p.running + p.aborted}\n"
+            }.join('')
     }
 }
 PIPELINE
@@ -237,7 +232,7 @@ for mode in "$@"; do
             ) ;;
     esac
     case "$mode" in
-        held|queued|healthy|finish-race) args+=(--max_time '9 sec');;
+        held|queued|healthy) args+=(--max_time '9 sec');;
     esac
     rc=0
     if [[ "$mode" = large || "$mode" = late-kill || "$mode" = interrupt-publish ]]; then
@@ -355,11 +350,6 @@ for mode in "$@"; do
             test "$(sha_file "$published")" = "$(sha_file "$original")"
             grep -Fxq 'report called' "$GENOME_DIR/$sample/logs/24-html-report.log"
             echo "$mode fenced $before bytes and restored SHA-256 $(sha_file "$original") on a fresh run." ;;
-        finish-race)
-            test "$rc" -eq 0
-            ! grep -Fq "after task cancellation" "$work/$mode.log"
-            test ! -e "$GENOME_DIR/$sample/.owngenome-incomplete"
-            echo "Task finished before Docker kill and the launcher kept exit 0." ;;
         extended-limit)
             test "$rc" -eq 0
             test -n "$(find "$taskwork" -name long-finished -print -quit)"

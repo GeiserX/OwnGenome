@@ -351,7 +351,7 @@ The `work/` folder holds a copy of every intermediate file (from FASTQ, several 
 
 **After an interrupted driver.** If the driver is idle or the watchdog cannot stop an unfinished task through the container engine, the watchdog gives Nextflow up to another 10 minutes to make progress before it stops the driver. A driver stop can interrupt a file copy. Ctrl-C, TERM, and other signals that end the driver can do the same. The launcher writes `<sample>/.owngenome-incomplete` under the results directory. The three report scripts refuse that sample while its marker exists. Other samples can still run and produce reports.
 
-To clear the marker, rerun the same command without an explicit `-resume`, for example `./scripts/run-all.sh your_name male`. Keep the other options from the interrupted run. The launcher suppresses its automatic `-resume` and clears the marker once Nextflow succeeds. If the original inputs have moved, locate them and set `INPUT` to their input type before rerunning. If you abandon the run, discard its incomplete published outputs before removing the marker. Keep the original inputs.
+To clear the marker, rerun the same command without an explicit `-resume`, for example `./scripts/run-all.sh your_name male`. Keep the other options from the interrupted run. The launcher suppresses its automatic `-resume` and clears the marker once Nextflow succeeds with no failed or ignored tasks. If the original inputs have moved, restore them to the expected paths under `GENOME_DIR`, then rerun with `INPUT` set to their input type. If you abandon the run, discard its incomplete published outputs before removing the marker. Keep the original inputs.
 
 ### Every optional step
 

@@ -39,6 +39,9 @@
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
 check "launcher stops stalled tasks and refuses reports after a driver stop" bash "${REPO}/tests/e2e/bin/run-all-watchdog.sh"
 check "real launcher reaches the ROH stub through the pipeline schema" bash "${REPO}/tests/e2e/bin/run-all-real-entry.sh"
+for mode in max-time-unset max-time-empty max-time-invalid ignored-recovery missing-gvcf missing-gvcf-index; do
+  check "real launcher guard for $mode" bash "${REPO}/tests/e2e/bin/run-all-real-entry.sh" "$mode"
+done
 check "watchdog handles signals around wait and stops its workers" bash "${REPO}/tests/e2e/bin/run-all-watchdog-signals.sh"
 check "watchdog cleans only labelled Docker workers" bash "${REPO}/tests/e2e/bin/run-all-watchdog-containers.sh"
 P=HG002P
