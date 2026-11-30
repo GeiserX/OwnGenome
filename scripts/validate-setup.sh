@@ -6,6 +6,103 @@
 # sample data readiness. Exits 0 if all critical checks pass, 1 otherwise.
 set -euo pipefail
 
+# --help / -h before preflight or dispatch, matching og setup check --help in both modes.
+for _arg in "$@"; do
+  case "$_arg" in
+    --) break ;;
+    --help|-h)
+      cat <<'EOF'
+usage: og setup check [SAMPLE]
+
+  Checks system requirements, reference data, Docker images and (with
+  SAMPLE) the sample's reads, BAM or VCF before a run: what
+  scripts/validate-setup.sh checks, reading the installed paths from the
+  component table og setup install installs from.
+
+  Exit 0 when every critical check passes, 1 on a [FAIL] or invalid
+  configuration, 2 when SAMPLE or REF_FASTA is refused. The selected
+  engine version probe returns the status of the version pipeline.
+
+  Requires UTF-8 environment variables and configuration paths.
+
+  Reads GENOME_DIR, REF_FASTA, INPUT, TOOLS, ALLOW_ALT_REFERENCE,
+  READ_COUNT_CHECK, NXF_WORK, OG_ARCHES, THREADS and CONTAINER_ENGINE.
+EOF
+      exit 0 ;;
+  esac
+done
+
+# One up-front UTF-8 preflight before any og --help probe, PGP_ROOT handling,
+# or common.sh / REF_FASTA normalization: covers inherited env, caller cwd,
+# discovered checkout root, settings files, and resolved work directory.
+_dir0=$(dirname -- "$0" && printf x); _dir0=${_dir0%$'\n'x}
+og_root=$(cd -- "${_dir0}/.." && pwd && printf x); og_root=${og_root%$'\n'x}
+_cfg_root=${PGP_ROOT:-$og_root}
+
+if command -v iconv >/dev/null 2>&1; then
+  # Fast path: validate entire inherited environment in one pass; only loop to name the bad key on failure.
+  if ! (env -0 2>/dev/null || env) | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+    while IFS= read -r -d '' _kv; do
+      _k=${_kv%%=*}
+      _v=${_kv#*=}
+      if ! printf '%s' "$_k" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+        echo "ERROR: setup check configuration: environment variable name is not valid UTF-8" >&2
+        exit 1
+      fi
+      if ! printf '%s' "$_v" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+        echo "ERROR: setup check configuration: ${_k} is not valid UTF-8" >&2
+        exit 1
+      fi
+    done < <(env -0 2>/dev/null)
+    echo "ERROR: setup check configuration: environment contains invalid UTF-8" >&2
+    exit 1
+  fi
+  _cwd=$(pwd && printf x); _cwd=${_cwd%$'\n'x}
+  if ! printf '%s' "$_cwd" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+    echo "ERROR: setup check configuration: working directory path is not valid UTF-8" >&2
+    exit 1
+  fi
+  if ! printf '%s' "$_cfg_root" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+    echo "ERROR: setup check configuration: PGP_ROOT is not valid UTF-8" >&2
+    exit 1
+  fi
+  for _sf in versions.env scripts/lib/common.sh scripts/setup.sh; do
+    _sp="${_cfg_root}/${_sf}"
+    if [ "$_sf" = versions.env ] || [ -e "$_sp" ]; then
+      if [ ! -r "$_sp" ] || ! iconv -f UTF-8 -t UTF-8 "$_sp" >/dev/null 2>&1; then
+        echo "ERROR: setup check configuration: cannot read ${_sp}: stream did not contain valid UTF-8" >&2
+        exit 1
+      fi
+    fi
+  done
+fi
+
+# Nextflow's work directory: NXF_WORK, which run-all.sh sets to the one its run uses (-w, -work-dir or NXF_WORK),
+# else <sample>/nextflow/work. A relative one is under <sample>/nextflow, where run-all.sh starts Nextflow.
+SAMPLE="${1:-}"
+_g_clean="${GENOME_DIR:-}"; _g_clean="${_g_clean%/}"
+WORK_DIR=""
+if [ -n "${NXF_WORK:-}" ]; then
+  WORK_DIR=$NXF_WORK
+  case "$WORK_DIR" in /*) ;; *) if [ -n "$SAMPLE" ] && [ -n "$_g_clean" ]; then WORK_DIR="${_g_clean}/${SAMPLE}/nextflow/${WORK_DIR}"; fi ;; esac
+elif [ -n "$SAMPLE" ] && [ -n "$_g_clean" ]; then
+  WORK_DIR="${_g_clean}/${SAMPLE}/nextflow/work"
+fi
+if [ -n "$WORK_DIR" ] && command -v iconv >/dev/null 2>&1; then
+  if ! printf '%s' "$WORK_DIR" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+    echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
+    exit 1
+  fi
+  if [ -d "$WORK_DIR" ]; then
+    work_phys=$(cd -- "$WORK_DIR" 2>/dev/null && pwd -P && printf x) || work_phys=""
+    work_phys=${work_phys%$'\n'x}
+    if [ -n "$work_phys" ] && ! printf '%s' "$work_phys" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+      echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
+      exit 1
+    fi
+  fi
+fi
+
 # og runs these checks (og setup check, rust/crates/og-setup/src/check.rs),
 # reading the component table og setup install installs from. OG_SETUP=bash
 # keeps this script's own checks, the reference tests/setup/check-ab.sh
@@ -14,12 +111,11 @@ set -euo pipefail
 case "${OG_SETUP:-}" in
   bash) ;;
   ""|og)
-    og_root=$(cd "$(dirname "$0")/.." && pwd)
     og_cmd=${OG:-${og_root}/bin/og}
     # Older og returns generic setup help with success even for an unknown verb.
     if check_help=$("$og_cmd" setup check --help 2>/dev/null < /dev/null) &&
         [ "${check_help%%$'\n'*}" = 'usage: og setup check [SAMPLE]' ]; then
-      PGP_ROOT=$og_root exec "$og_cmd" setup check "$@"
+      PGP_ROOT=$_cfg_root exec "$og_cmd" setup check "$@"
     elif [ "${OG_SETUP:-}" = og ]; then
       echo "ERROR: OG_SETUP=og but ${og_cmd} cannot run og setup check: run scripts/setup.sh --og" >&2
       exit 1
@@ -31,33 +127,8 @@ esac
 # image list and by the sample checks, which also run when the Docker daemon
 # is not up.
 # shellcheck source=lib/common.sh
-. "$(dirname "$0")/lib/common.sh"
-SAMPLE="${1:-}"
+. "${_dir0}/lib/common.sh"
 if [ -n "$SAMPLE" ]; then validate_sample "$SAMPLE"; fi
-
-# Nextflow's work directory: NXF_WORK, which run-all.sh sets to the one its run uses (-w, -work-dir or NXF_WORK),
-# else <sample>/nextflow/work. A relative one is under <sample>/nextflow, where run-all.sh starts Nextflow.
-WORK_DIR=""
-if [ -n "${NXF_WORK:-}" ]; then
-  WORK_DIR=$NXF_WORK
-  case "$WORK_DIR" in /*) ;; *) if [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ]; then WORK_DIR="${GENOME_DIR}/${SAMPLE}/nextflow/${WORK_DIR}"; fi ;; esac
-elif [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ]; then
-  WORK_DIR="${GENOME_DIR}/${SAMPLE}/nextflow/work"
-fi
-if [ -n "$WORK_DIR" ] && command -v iconv >/dev/null 2>&1; then
-  if ! printf '%s' "$WORK_DIR" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
-    echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
-    exit 1
-  fi
-  if [ -d "$WORK_DIR" ]; then
-    work_phys=$(cd -- "$WORK_DIR" 2>/dev/null && pwd -P && printf x) || work_phys=""
-    work_phys=${work_phys%x}
-    if [ -n "$work_phys" ] && ! printf '%s' "$work_phys" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
-      echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
-      exit 1
-    fi
-  fi
-fi
 
 ###############################################################################
 # Color helpers (gracefully degrade if terminal does not support colors)
@@ -562,12 +633,20 @@ RESUME_WORK=""
 if [ -n "$SAMPLE" ] && [ -n "${GENOME_DIR:-}" ] && [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ] \
   && [ -n "$(ls -A "$WORK_DIR" 2>/dev/null)" ] \
   && compgen -G "${GENOME_DIR}/${SAMPLE}/nextflow/.nextflow/cache/*/db" > /dev/null; then
-  # Nextflow writes an absolute -w as given and a relative one from the physical launch directory: compare both resolved.
-  LAST_WORK=$(nf_last_work_dir "${GENOME_DIR}/${SAMPLE}/nextflow/.nextflow.log")
-  if [ -n "$LAST_WORK" ] && [ "$(cd -- "$LAST_WORK" 2>/dev/null && pwd -P)" = "$(cd -- "$WORK_DIR" 2>/dev/null && pwd -P)" ]; then
+  # Compare directory identity directly (-ef compares st_dev and st_ino).
+  LAST_WORK=$(nf_last_work_dir "${GENOME_DIR}/${SAMPLE}/nextflow/.nextflow.log" && printf x)
+  LAST_WORK=${LAST_WORK%x}
+  LAST_WORK=${LAST_WORK%$'\n'}
+  if [ -n "$LAST_WORK" ] && [ -d "$LAST_WORK" ] && [ "$LAST_WORK" -ef "$WORK_DIR" ]; then
     RESUME_WORK=$WORK_DIR
   fi
 fi
+# path_dev DIR: st_dev of DIR or its nearest existing parent.
+path_dev() {
+  local d=$1
+  while [ ! -e "$d" ] && [ "$d" != / ] && [ "$d" != . ]; do d=$(dirname "$d"); done
+  stat -c %d "$d" 2>/dev/null || stat -f %d "$d" 2>/dev/null || true
+}
 # disk_of DIR: "<free KB> <mount point>" of the disk that holds DIR, or its nearest parent that exists.
 disk_of() {
   local d=$1
@@ -607,8 +686,10 @@ if command -v df &>/dev/null; then
   # Nextflow writes every task's files into the work directory: when it is on another disk (-w), that disk needs
   # the room too.
   if [ -n "$WORK_DIR" ]; then
+    CHECK_DEV=$(path_dev "$CHECK_DIR")
+    WORK_DEV=$(path_dev "$WORK_DIR")
     read -r WORK_KB WORK_MOUNT < <(disk_of "$WORK_DIR") || true
-    if [ -n "${WORK_KB:-}" ] && [ "$WORK_KB" -ge 0 ] 2>/dev/null && [ "${WORK_MOUNT:-}" != "${CHECK_MOUNT:-}" ]; then
+    if [ -n "${WORK_KB:-}" ] && [ "$WORK_KB" -ge 0 ] 2>/dev/null       && { [ -z "$CHECK_DEV" ] || [ "$WORK_DEV" != "$CHECK_DEV" ] || [ "${WORK_MOUNT:-}" != "${CHECK_MOUNT:-}" ]; }; then
       check_free "$WORK_KB" "$WORK_MOUNT" "Free disk space for Nextflow's work directory ${WORK_DIR}"
     fi
   fi
@@ -978,26 +1059,33 @@ else
   # --- Step 25 (pgsc_calc, its scores) and its ancestry panel (step 26) ---
   # The four scores free for academic research use only (licence
   # academic-research) are opt-in: setup.sh --prs-academic, PRS_ACADEMIC=true.
-  n_pgs=0 missing_pgs="" n_acad=0 missing_acad=""
-  while IFS=$'\t' read -r id lic; do
-    if [ "$lic" = academic-research ]; then
-      n_acad=$((n_acad + 1))
-      [ -s "${GENOME_DIR}/prs_scores/${id}.txt.gz" ] || missing_acad="${missing_acad} ${id}"
-      continue
-    fi
-    n_pgs=$((n_pgs + 1))
-    [ -s "${GENOME_DIR}/prs_scores/${id}.txt.gz" ] || missing_pgs="${missing_pgs} ${id}"
-  done < <(awk -F'\t' '!h && $1 == "pgs_id" { for (i = 1; i <= NF; i++) c[$i] = i; h = 1; next }
-    h && $1 ~ /^PGS[0-9]+$/ { print $1 "\t" (c["licence"] ? $c["licence"] : "") }' "${PGP_ROOT}/assets/pgs_scores.tsv")
-  if [ -z "$missing_pgs" ]; then
-    pass "PGS Catalog scores (step 25): all ${n_pgs} of assets/pgs_scores.tsv present"
+  pgs_manifest="${PGP_ROOT}/assets/pgs_scores.tsv"
+  if [ ! -f "$pgs_manifest" ] || [ ! -r "$pgs_manifest" ]; then
+    warn "PGS Catalog manifest missing or unreadable: ${pgs_manifest} (step 25 score check skipped). Restore it from the repository checkout."
   else
-    warn "PGS Catalog scores missing (step 25 downloads them, run-all.sh skips PRS until then):${missing_pgs}"
-  fi
-  if [ "$n_acad" -gt 0 ] && [ -z "$missing_acad" ]; then
-    pass "Academic-only PGS Catalog scores (step 25 with PRS_ACADEMIC=true): all ${n_acad} present"
-  elif [ "$n_acad" -gt 0 ]; then
-    info "Academic-only PGS Catalog scores not installed (opt-in, PRS_ACADEMIC=true):${missing_acad}: ./scripts/setup.sh --prs-academic ${GENOME_DIR}"
+    pgs_rows=$(awk -F'\t' '!h && $1 == "pgs_id" { for (i = 1; i <= NF; i++) c[$i] = i; h = 1; next }
+      h && $1 ~ /^PGS[0-9]+$/ { print $1 "\t" (c["licence"] ? $c["licence"] : "") }' "$pgs_manifest" 2>/dev/null) || pgs_rows=""
+    n_pgs=0 missing_pgs="" n_acad=0 missing_acad=""
+    while IFS=$'\t' read -r id lic; do
+      [ -n "${id:-}" ] || continue
+      if [ "$lic" = academic-research ]; then
+        n_acad=$((n_acad + 1))
+        [ -s "${GENOME_DIR}/prs_scores/${id}.txt.gz" ] || missing_acad="${missing_acad} ${id}"
+        continue
+      fi
+      n_pgs=$((n_pgs + 1))
+      [ -s "${GENOME_DIR}/prs_scores/${id}.txt.gz" ] || missing_pgs="${missing_pgs} ${id}"
+    done <<< "$pgs_rows"
+    if [ -z "$missing_pgs" ]; then
+      pass "PGS Catalog scores (step 25): all ${n_pgs} of assets/pgs_scores.tsv present"
+    else
+      warn "PGS Catalog scores missing (step 25 downloads them, run-all.sh skips PRS until then):${missing_pgs}"
+    fi
+    if [ "$n_acad" -gt 0 ] && [ -z "$missing_acad" ]; then
+      pass "Academic-only PGS Catalog scores (step 25 with PRS_ACADEMIC=true): all ${n_acad} present"
+    elif [ "$n_acad" -gt 0 ]; then
+      info "Academic-only PGS Catalog scores not installed (opt-in, PRS_ACADEMIC=true):${missing_acad}: ./scripts/setup.sh --prs-academic ${GENOME_DIR}"
+    fi
   fi
   if [ -f "${GENOME_DIR}/tools/pgsc_calc-${PGSC_CALC_VERSION}/main.nf" ]; then
     pass "pgsc_calc ${PGSC_CALC_VERSION} (step 25): present"

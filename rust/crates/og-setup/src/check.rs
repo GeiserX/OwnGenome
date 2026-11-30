@@ -2348,12 +2348,11 @@ impl Check {
         let manifest = self.root.join("assets/pgs_scores.tsv");
         match pgs_rows(&manifest) {
             Ok(rows) => self.pgs_scores(r, rows),
-            Err(error) => {
-                let _ = writeln!(
-                    err,
-                    "ERROR: cannot read PGS manifest {}: {error}",
+            Err(_) => {
+                r.warn(&format!(
+                    "PGS Catalog manifest missing or unreadable: {} (step 25 score check skipped). Restore it from the repository checkout.",
                     manifest.display()
-                );
+                ));
             }
         }
         let pc = self.v("PGSC_CALC_VERSION")?;

@@ -78,7 +78,8 @@ for setting in CONTAINER_ENGINE OG_ARCHES TOOLS THREADS READ_COUNT_CHECK HLA_DB_
 done
 raw_checkout="${CASE_WORK}/checkout-$raw"
 ln -s "$REPO_ROOT" "$raw_checkout"
-run_expect 0 raw-checkout-bash env OG_SETUP=bash "$raw_checkout/scripts/validate-setup.sh"
+run_expect 1 raw-checkout-bash env OG_SETUP=bash "$raw_checkout/scripts/validate-setup.sh"
+output_has raw-checkout-bash 'setup check configuration: PGP_ROOT is not valid UTF-8'
 run_expect 1 raw-checkout-og env OG_SETUP=og "$raw_checkout/scripts/validate-setup.sh"
 output_has raw-checkout-og 'setup check configuration: PGP_ROOT is not valid UTF-8'
 output_lacks raw-checkout-og 'System Requirements|\[OK\]'
@@ -165,15 +166,25 @@ LC_ALL=C grep -aqF "invalid sample name 'sample-$raw'" "$CASE_WORK/raw-sample.ou
 
 if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$copy/assets/pgs_scores.tsv"
-  run_expect 0 unreadable-pgs "${check_copy[@]}"
-  output_has unreadable-pgs 'cannot read PGS manifest.*Permission denied'
-  output_lacks unreadable-pgs 'all 0 of assets/pgs_scores.tsv'
+  for mode in bash og; do
+    run_expect 0 "unreadable-pgs-$mode" env OG_SETUP="$mode" PGP_ROOT="$copy" "$validator"
+    output_has "unreadable-pgs-$mode" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
+    output_lacks "unreadable-pgs-$mode" 'all 0 of assets/pgs_scores.tsv'
+  done
   chmod 600 "$copy/assets/pgs_scores.tsv"
 fi
 rm -f "$copy/assets/pgs_scores.tsv"
-run_expect 0 missing-pgs "${check_copy[@]}"
-output_has missing-pgs 'cannot read PGS manifest.*No such file'
-output_lacks missing-pgs 'all 0 of assets/pgs_scores.tsv'
+for mode in bash og; do
+  run_expect 0 "missing-pgs-$mode" env OG_SETUP="$mode" PGP_ROOT="$copy" "$validator"
+  output_has "missing-pgs-$mode" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
+  output_lacks "missing-pgs-$mode" 'all 0 of assets/pgs_scores.tsv'
+done
+
+# --help works identically in both bash and og modes.
+for mode in bash og; do
+  run_expect 0 "help-$mode" env OG_SETUP="$mode" "$validator" --help
+  output_has "help-$mode" 'usage: og setup check \[SAMPLE\]'
+done
 
 # An older og lists setup verbs and returns 0 for unknown-verb help.
 legacy="${CASE_WORK}/og-before-check"
