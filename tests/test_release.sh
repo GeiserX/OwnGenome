@@ -249,6 +249,9 @@ cp "$REPO/.github/workflows/nextflow.yml" "$contract/nextflow.yml"
 yq -i '."on".push.paths = ["docs/**"]' "$contract/docs.yml"
 expect 1 "a workflow-level path filter breaks the release contract" --repo "$T/contract" workflow-contract
 cause "the workflow must run on every main push"
+yq -i '."on".push = {"tags": ["v*"]}' "$contract/docs.yml"
+expect 1 "a tag-only push trigger breaks the release contract" --repo "$T/contract" workflow-contract
+cause "the workflow must run on every main push"
 cp "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"
 CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.e2e.if = strenv(CONDITION)' "$contract/e2e.yml"
 expect 1 "a job condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract

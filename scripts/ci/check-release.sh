@@ -159,12 +159,14 @@ check_workflow_contract() {
         elif type == "object" and has("push") then
           .push | . == null or (type == "object" and
             (keys - ["branches", "tags", "tags-ignore"] | length == 0) and
-            (.branches == null or (.branches | index("main") != null and all(.[]; startswith("!") | not))))
+            ((.branches == null and (has("tags") or has("tags-ignore") | not)) or
+             (.branches | type == "array" and index("main") != null and all(.[]; startswith("!") | not))))
         else false end;
       def eligible:
         (.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
-        | ($condition == "" and (.needs == null or .needs == []))
-          or $condition == "always()" or $condition == "!cancelled()";
+        | .["runs-on"] != null and (
+          ($condition == "" and (.needs == null or .needs == []))
+          or $condition == "always()" or $condition == "!cancelled()");
       def names:
         (.value.name // .key) as $name
         | (.value.strategy.matrix // null) as $matrix
