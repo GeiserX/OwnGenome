@@ -1159,3 +1159,10 @@ fn snapshot_ignores_a_summary_mtime_change_with_unchanged_content() {
     );
     assert_eq!(snapshot_hash(&server), before);
 }
+
+#[test]
+fn parallel_fixtures_with_the_same_label_have_distinct_directories() {
+    let first = Work::new("parallel-fixture");
+    let second = Work::new("parallel-fixture");
+    assert_ne!(first.dir, second.dir);
+}

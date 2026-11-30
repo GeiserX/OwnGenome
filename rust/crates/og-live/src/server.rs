@@ -658,15 +658,25 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     let root = req.live.root.clone();
     let d = run.dir.as_deref();
     if rest == "report.html" {
-        let p = d.map(|d| d.join(format!("{name}_report.html")));
-        let ok = matches!((&p, d), (Some(p), Some(d)) if p.is_file() && inside(p, &realpath(d)));
-        let page = p.filter(|_| ok).and_then(|p| fs::read(p).ok());
+        let page = d.and_then(|d| match req.live.publication(d) {
+            Ok(Some(p)) => p.text("html").map(str::to_owned),
+            Err(_) => None,
+            Ok(None) => {
+                let path = d.join(format!("{name}_report.html"));
+                if path.is_file() && inside(&path, d) {
+                    fs::read(path)
+                        .ok()
+                        .map(|data| String::from_utf8_lossy(&data).into_owned())
+                } else {
+                    None
+                }
+            }
+        });
         let Some(page) = page else {
             req.log("report", name, "-", 404);
             return req.deny(404, None);
         };
-        let page =
-            plugins::report_filter(req.live, name, String::from_utf8_lossy(&page).into_owned());
+        let page = plugins::report_filter(req.live, name, page);
         req.log("report", name, "-", 200);
         return req.send(
             200,
@@ -677,6 +687,23 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         );
     }
     let rel = sf::normpath(&unquote(rest));
+    if let Some(d) = d {
+        for (suffix, field) in [("_search_index.json", "search"), ("_charts.json", "charts")] {
+            if rel != format!("{name}{suffix}") {
+                continue;
+            }
+            match req.live.publication(d) {
+                Ok(Some(publication)) => {
+                    if let Some(data) = publication.value(field) {
+                        return req.send_json(data);
+                    }
+                    return req.deny(404, None);
+                }
+                Err(_) => return req.deny(404, None),
+                Ok(None) => break,
+            }
+        }
+    }
     let Some(d) = d.filter(|_| {
         !rel.starts_with("..") && !rel.starts_with('/') && runs::file_allowed(run, &root, &rel)
     }) else {

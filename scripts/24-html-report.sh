@@ -44,7 +44,15 @@ if [ ! -f "${SAMPLE_DIR}/run_manifest.tsv" ]; then
 fi
 
 echo "Reading pipeline outputs and writing the report..."
-rm -f "$OUTPUT" "${SAMPLE_DIR}/${SAMPLE}_search_index.json" "${SAMPLE_DIR}/${SAMPLE}_charts.json"
+destination="/genome/$SAMPLE"
+stage=
+if [ -n "$run_id" ] && [ -f "$SAMPLE_DIR/logs/run_snapshot.json" ]; then
+  stage=$(mktemp -d "$SAMPLE_DIR/logs/.report.XXXXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+  destination="/genome/$SAMPLE/logs/${stage##*/}"
+else
+  rm -f "$OUTPUT" "$SAMPLE_DIR/${SAMPLE}_search_index.json" "$SAMPLE_DIR/${SAMPLE}_charts.json"
+fi
 # assets/: the ACMG SF rules (acmg_sf.tsv) and the carrier list (carrier_genes.tsv).
 # og is the static binary, so OG_IMAGE (stock Ubuntu) runs it.
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "${OG_IMAGE}" \
@@ -53,10 +61,14 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" "
     --assets /pgp-assets \
     --sample "$SAMPLE" \
     --sample-dir "/genome/${SAMPLE}" \
-    --json "/genome/${SAMPLE}/summary.json" \
-    -o "/genome/${SAMPLE}/${SAMPLE}_report.html" \
-    --search-index "/genome/${SAMPLE}/${SAMPLE}_search_index.json" \
-    --charts-json "/genome/${SAMPLE}/${SAMPLE}_charts.json"
+    --json "${destination}/summary.json" \
+    -o "${destination}/${SAMPLE}_report.html" \
+    --search-index "${destination}/${SAMPLE}_search_index.json" \
+    --charts-json "${destination}/${SAMPLE}_charts.json"
+
+if [ -n "${stage:-}" ]; then
+  bash "$PGP_ROOT/scripts/publish-run.sh" report "$SAMPLE_DIR" "$run_id" "$stage"
+fi
 
 if [ ! -f "$OUTPUT" ]; then
   echo "ERROR: the report was not written: ${OUTPUT}" >&2

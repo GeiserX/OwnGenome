@@ -229,6 +229,28 @@ mk() {
     *) mkdir -p "$(dirname "$h")"; : > "$h" ;;
   esac
 }
+# A tracked report is promoted by the real publisher, which reads its JSON.
+if [ "$#" -ge 3 ] && [ "$1 $2 $3" = '/pgp-bin/og report render' ]; then
+  run_id= summary= search= charts=
+  while [ "$#" -ge 2 ]; do
+    case "$1" in
+      --run-id) run_id=$2 ;;
+      --json) summary=$2 ;;
+      --search-index) search=$2 ;;
+      --charts-json) charts=$2 ;;
+    esac
+    shift
+  done
+  if [ -n "$run_id" ] && [ -n "$summary" ]; then
+    mk "$summary"
+    printf '{"run_id":"%s","sections":{}}\n' "$run_id" > "$(host_path "$summary")"
+    for output in "$search" "$charts"; do
+      [ -n "$output" ] || continue
+      mk "$output"
+      printf '{}\n' > "$(host_path "$output")"
+    done
+  fi
+fi
 q="['\"]?"
 path='/[^[:space:];&|"'\'']+'
 while read -r p; do

@@ -26,6 +26,7 @@ use og_runlog::state::{Inputs, RunState, State, StepState, trace_files};
 use og_runlog::steps::Step;
 use og_runlog::tasks;
 use og_summary::callability::{CUTOFF_ERROR, load_summary};
+use og_summary::publication::{Publication, SNAPSHOT};
 use pycompat::json::{self, Dump, Value};
 use pycompat::value::{py_str, truthy};
 use sha2::{Digest, Sha256};
@@ -692,14 +693,25 @@ impl Live {
     /// home page's view), and its messages.
     pub fn base_state(&self, run: &Run) -> (State<'_>, Arc<Vec<Value>>) {
         let d = run.folder(&self.root);
+        let publication = self.publication(&d).ok().flatten();
+        self.published_state(run, publication.as_ref())
+    }
+
+    pub(crate) fn published_state(
+        &self,
+        run: &Run,
+        publication: Option<&Publication>,
+    ) -> (State<'_>, Arc<Vec<Value>>) {
+        let d = run.folder(&self.root);
         let events = self.store.events(&run.name);
-        let st = self.base_state_of(&run.name, &d, &events);
+        let st = self.base_state_of_at(&run.name, &d, &events, None, publication);
         (st, events)
     }
 
-    /// [`Live::base_state`] of the messages `events`.
+    /// Run state from the supplied messages.
     pub fn base_state_of(&self, name: &str, d: &Path, events: &[Value]) -> State<'_> {
-        self.base_state_of_at(name, d, events, None)
+        let publication = self.publication(d).ok().flatten();
+        self.base_state_of_at(name, d, events, None, publication.as_ref())
     }
 
     fn base_state_of_at(
@@ -708,14 +720,46 @@ impl Live {
         d: &Path,
         events: &[Value],
         replay: Option<f64>,
+        publication: Option<&Publication>,
     ) -> State<'_> {
-        let cur = current_run(events);
-        let status = files::read_run_status(&d.join("logs").join("run_status.tsv"))
-            .ok()
-            .flatten();
+        let status = match publication {
+            Some(p) => Some(files::RunStatus::from_text(
+                p.text("progress").unwrap_or_default(),
+            )),
+            None => files::read_run_status(&d.join("logs/run_status.tsv"))
+                .ok()
+                .flatten(),
+        };
         let started = status.as_ref().and_then(|s| s.started());
+        let scoped;
+        let events = if let Some(p) = publication {
+            scoped = events
+                .iter()
+                .filter(|event| {
+                    if get_str(event, "event").is_some_and(|kind| kind.starts_with("pgp_"))
+                        && let Some(id) = get_str(event, "runId")
+                    {
+                        return id == p.run_id();
+                    }
+                    started.is_some_and(|start| {
+                        get_str(event, "utcTime")
+                            .and_then(utc_seconds)
+                            .is_some_and(|at| at >= start.floor())
+                    })
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            &scoped
+        } else {
+            events
+        };
+        let cur = current_run(events);
         let pt_path = d.join("nextflow").join("process_status.tsv");
-        let mut pt = files::read_process_status(&pt_path).ok().flatten();
+        let mut pt = if publication.is_none() {
+            files::read_process_status(&pt_path).ok().flatten()
+        } else {
+            None
+        };
         if pt.is_some()
             && let Some(st) = started
             && pycompat::mtime::mtime(&pt_path).is_ok_and(|m| m < st)
@@ -767,9 +811,13 @@ impl Live {
     /// the headlines and what the plugins add.
     pub fn state(&self, run: &Run) -> Value {
         let d = run.folder(&self.root);
-        let (st, events) = self.base_state(run);
-        let plugins = crate::plugins::state_hooks(self, run, &d, &st, &Value::Null, &events);
-        let summary = self.summary_with_error(&run.name, &d, &st);
+        let publication = self.publication(&d).ok().flatten();
+        let (st, events) = self.published_state(run, publication.as_ref());
+        let mut plugins = crate::plugins::state_hooks(self, run, &d, &st, &Value::Null, &events);
+        if let Some(p) = &publication {
+            crate::snapshot::published_addons(&mut plugins, p);
+        }
+        let summary = self.summary_for_snapshot(&run.name, &d, &st, publication.as_ref());
         self.state_json(
             &st,
             events.len(),
@@ -787,7 +835,7 @@ impl Live {
     ) -> Value {
         let d = run.folder(&self.root);
         let events = self.store.events(&run.name);
-        let st = self.base_state_of_at(&run.name, &d, &events, Some(at));
+        let st = self.base_state_of_at(&run.name, &d, &events, Some(at), None);
         let ctx = crate::ops::Ctx {
             now: at,
             steps: &self.steps,
@@ -834,6 +882,14 @@ impl Live {
         self.summary_with_error(sample, d, st).ok().flatten()
     }
 
+    pub(crate) fn publication(&self, d: &Path) -> Result<Option<Publication>, SummaryError> {
+        let path = d.join(SNAPSHOT);
+        if !inside(&path, d) || !inside(&path, &self.root) {
+            return Err(SummaryError::Unpublished);
+        }
+        Publication::read(d).map_err(|_| SummaryError::Unpublished)
+    }
+
     pub(crate) fn run_id(&self, d: &Path) -> Result<Option<String>, SummaryError> {
         let path = d.join("logs/run_id");
         if !inside(&path, d) || !inside(&path, &self.root) {
@@ -847,11 +903,29 @@ impl Live {
     }
 
     pub(crate) fn summary_with_error(&self, sample: &str, d: &Path, st: &State<'_>) -> SummaryRead {
+        let publication = self.publication(d)?;
+        self.summary_for_snapshot(sample, d, st, publication.as_ref())
+    }
+
+    pub(crate) fn summary_for_snapshot(
+        &self,
+        sample: &str,
+        d: &Path,
+        st: &State<'_>,
+        publication: Option<&Publication>,
+    ) -> SummaryRead {
+        if let Some(p) = publication {
+            return p
+                .value("summary")
+                .cloned()
+                .map(|summary| Some(Arc::new(summary)))
+                .ok_or(SummaryError::Unpublished);
+        }
         let run_id = self.run_id(d)?;
         self.summary_for_run(sample, d, st, run_id.as_deref())
     }
 
-    pub(crate) fn summary_for_run(
+    fn summary_for_run(
         &self,
         sample: &str,
         d: &Path,
@@ -912,6 +986,20 @@ impl Live {
 
     /// The saved summary's overview and its time. The content hash keys the cache.
     pub fn overview(&self, d: &Path) -> (Overview, Option<f64>) {
+        match self.publication(d) {
+            Ok(Some(publication)) => {
+                let summary = publication.value("summary");
+                let value = self
+                    .cfg
+                    .results
+                    .as_ref()
+                    .and_then(|fns| (fns.overview)(summary?).ok());
+                let modified = summary.and_then(|_| pycompat::mtime::mtime(d.join(SNAPSHOT)).ok());
+                return (value, modified);
+            }
+            Err(_) => return (None, None),
+            Ok(None) => {}
+        }
         let saved = SavedSummary::read(d, &self.root);
         self.saved_overview(d, saved.as_ref())
     }
@@ -1031,8 +1119,7 @@ impl Live {
             item.insert("done".into(), Value::Int(count("done")));
             item.insert("running".into(), Value::Int(count("running")));
             item.insert("failed".into(), Value::Int(count("failed")));
-            let saved = SavedSummary::read(&d, &self.root);
-            let (mut o, mtime) = self.saved_overview(&d, saved.as_ref());
+            let (mut o, mtime) = self.overview(&d);
             // A child's results to act on decide whether its own page is
             // closed: when the summary its results.json reads, or the
             // overview above, has one, that summary's overview replaces it,

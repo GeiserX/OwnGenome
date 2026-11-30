@@ -7,6 +7,7 @@ use crate::plugins;
 use crate::runs::Run;
 use crate::state::{Live, Obj, SummaryError, dumps_compact, obj, s};
 use og_runlog::{host::System, state::RunState};
+use og_summary::publication::Publication;
 use pycompat::json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -22,10 +23,17 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub(crate) fn read(live: &Live, run: &Run) -> Result<Self, String> {
         let d = run.folder(&live.root);
-        let run_id = live.run_id(&d).map_err(|_| "run identity not readable")?;
-        let (st, events) = live.base_state(run);
-        let summary = live.summary_for_run(&run.name, &d, &st, run_id.as_deref());
-        let unpublished = matches!(summary, Err(SummaryError::Unpublished));
+        let published = live
+            .publication(&d)
+            .map_err(|_| "run snapshot not readable")?;
+        let publication = published.as_ref();
+        let run_id = match publication {
+            Some(p) => Some(p.run_id().to_owned()),
+            None => live.run_id(&d).map_err(|_| "run identity not readable")?,
+        };
+        let (st, events) = live.published_state(run, publication);
+        let summary = live.summary_for_snapshot(&run.name, &d, &st, publication);
+        let tracked = run_id.is_some() || matches!(summary, Err(SummaryError::Unpublished));
         let producer = if matches!(summary, Ok(Some(_))) {
             run_id.as_deref().map_or(Value::Null, s)
         } else {
@@ -52,7 +60,7 @@ impl Snapshot {
         let mut addons = plugins::state_hooks_with(live, &d, || {
             ops::hook(Some(&d), &st, &events, &live.cfg.ops, &ctx).to_json()
         });
-        visible_addons(&mut addons, &d, &live.root, unpublished);
+        visible_addons(&mut addons, &d, &live.root, publication, tracked);
         let mut state = live.state_json(
             &st,
             events.len(),
@@ -75,8 +83,21 @@ impl Snapshot {
         let mut results = plugins::run_results(live, run, summary)?;
         if let Value::Object(results) = &mut results {
             results.shift_remove("generated_utc");
+            if let Some(p) = publication {
+                results.insert(
+                    "report_available".into(),
+                    Value::Bool(p.text("html").is_some()),
+                );
+            }
         }
-        if live.run_id(&d).map_err(|_| "run identity not readable")? != run_id {
+        let latest = live
+            .publication(&d)
+            .map_err(|_| "run snapshot not readable")?;
+        let active_id = match latest.as_ref() {
+            Some(p) => Some(p.run_id().to_owned()),
+            None => live.run_id(&d).map_err(|_| "run identity not readable")?,
+        };
+        if active_id != run_id {
             return Err("run changed during snapshot".into());
         }
         let body = dumps_compact(&obj([
@@ -94,28 +115,49 @@ impl Snapshot {
     }
 }
 
-fn visible_addons(addons: &mut Value, d: &Path, root: &Path, unpublished: bool) {
+pub(crate) fn published_addons(addons: &mut Value, publication: &Publication) {
     let Value::Object(addons) = addons else {
         return;
     };
     for kind in ["charts", "search"] {
-        if let Some(Value::Object(addon)) = addons.get_mut(kind) {
+        let mut data = publication.value(kind).cloned().unwrap_or(Value::Null);
+        canonical_sidecar(&mut data);
+        addons.insert(kind.into(), obj([("data", data)]));
+    }
+}
+
+fn visible_addons(
+    addons: &mut Value,
+    d: &Path,
+    root: &Path,
+    publication: Option<&Publication>,
+    tracked: bool,
+) {
+    if let Some(p) = publication {
+        published_addons(addons, p);
+    }
+    let Value::Object(addons) = addons else {
+        return;
+    };
+    for kind in ["charts", "search"] {
+        if publication.is_none()
+            && let Some(Value::Object(addon)) = addons.get_mut(kind)
+        {
             addon.shift_remove("mtime");
-            if unpublished {
+            let data = if tracked {
                 addon.shift_remove("file");
-            }
-            let data = match addon.get("file") {
-                Some(Value::Str(file)) => {
-                    let p = d.join(file);
-                    if inside(&p, d) && inside(&p, root) {
-                        fs::read_to_string(p)
-                            .ok()
-                            .and_then(|text| pycompat::json::loads(&text).ok())
-                    } else {
-                        None
-                    }
+                None
+            } else if let Some(Value::Str(file)) = addon.get("file") {
+                let p = d.join(file);
+                if inside(&p, d) && inside(&p, root) {
+                    fs::read_to_string(p)
+                        .ok()
+                        .and_then(|text| pycompat::json::loads(&text).ok())
+                } else {
+                    None
                 }
-                _ => None,
+            } else {
+                None
             };
             let mut data = data.unwrap_or(Value::Null);
             canonical_sidecar(&mut data);

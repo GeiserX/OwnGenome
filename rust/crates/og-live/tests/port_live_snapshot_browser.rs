@@ -376,23 +376,33 @@ fn fresh_snapshot_bounds_reload_rate_during_trace_progress() {
         "too few trace reloads to measure: {gaps:?}"
     );
     assert!(
-        gaps.iter().all(|gap| *gap >= 5_000.0),
+        gaps.first().is_some_and(|gap| *gap >= 5_000.0)
+            && gaps.iter().skip(1).all(|gap| *gap >= 10_000.0),
         "reloaded too often: {gaps:?}"
     );
 }
 
 fn current_run(w: &Work, id: &str) {
-    write(&w.root().join(RUN).join("logs/run_id"), id);
+    let d = w.root().join(RUN);
+    let progress = fs::read_to_string(d.join("logs/run_status.tsv")).unwrap();
+    og_summary::publication::start(&d, id).unwrap();
+    assert!(og_summary::publication::progress(&d, id, progress).unwrap());
 }
 
-fn publish_as(w: &Work, id: &str) {
+fn publish_as(w: &Work, id: &str) -> bool {
     let d = w.root().join(RUN);
-    publication(w, OLD, "");
-    let path = d.join("summary.json");
-    let body = fs::read_to_string(&path).unwrap();
-    let temp = d.join("summary.new");
-    write(&temp, &format!(r#"{{"run_id":"{id}",{}"#, &body[1..]));
-    fs::rename(temp, path).unwrap();
+    let stage = w.dir.join(format!("stage-{id}"));
+    write(
+        &stage.join("summary.json"),
+        &format!(
+            r#"{{"run_id":"{id}","sample":"{RUN}","sections":{{"clinvar":{{"state":"ok","data":{{"hits":[{{"gene":"{OLD}","chrom":"chr1","pos":100,"ref":"A","alt":"G","significance":"Pathogenic","stars":2}}]}}}}}}}}"#
+        ),
+    );
+    write(
+        &stage.join(format!("{RUN}_search_index.json")),
+        r#"{"terms":{"CURRENTSEARCH":[{"anchor":"clinvar","label":"CURRENTSEARCH"}]}}"#,
+    );
+    og_summary::publication::report(&d, id, &stage).unwrap()
 }
 
 #[test]
@@ -404,7 +414,7 @@ fn an_unpublished_rerun_has_no_old_results_in_http_or_chromium() {
     let server = fixture(&w, true);
     let route = format!("/runs/{RUN}/snapshot.json");
     current_run(&w, "first-run");
-    publish_as(&w, "first-run");
+    assert!(publish_as(&w, "first-run"));
     let before = get(server.port(), &route);
     assert!(before.text().contains(OLD));
     current_run(&w, "next-run");
@@ -424,7 +434,7 @@ fn an_unpublished_rerun_has_no_old_results_in_http_or_chromium() {
     assert!(format!("{shown:?}").contains("No results yet for this run"));
 
     // The new attempt can publish the same findings without inheriting the old publication.
-    publish_as(&w, "next-run");
+    assert!(publish_as(&w, "next-run"));
     let republished = get(server.port(), &route);
     assert!(republished.text().contains(OLD));
     assert!(
@@ -545,4 +555,152 @@ fn chart_object_key_order_does_not_change_the_snapshot_etag() {
     write(&charts, r#"{"unused":{"b":2,"a":1},"charts":[]}"#);
     let reordered = get(server.port(), &route);
     assert_eq!(original.header("etag"), reordered.header("etag"));
+}
+
+#[test]
+fn a_new_progress_file_cannot_pair_with_an_old_summary() {
+    let w = Work::new("publication-progress");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    current_run(&w, "first-run");
+    assert!(publish_as(&w, "first-run"));
+    let route = format!("/runs/{RUN}/snapshot.json");
+    let old = get(server.port(), &route);
+    assert!(old.text().contains(OLD));
+
+    // Pause Bash immediately after the write that used to precede the ID transition.
+    let status = w.root().join(RUN).join("logs/run_status.tsv");
+    write(&status, "meta\tstarted_epoch\t1767348277\nstep\t06\tok\n");
+    let current = get(server.port(), &route);
+    assert_eq!(current.status, 200);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY));
+    let mixed_http = current.text().contains("10:04:37Z") && current.text().contains(OLD);
+    let mixed_browser = is_true(
+        &mut b,
+        &format!(
+            "window.PGP.state.run.started_utc === '2026-01-02T10:04:37Z' && {CARD}.includes('{OLD}')"
+        ),
+    );
+    assert!(
+        !mixed_http && !mixed_browser,
+        "new progress and the old finding appeared together"
+    );
+}
+
+#[test]
+fn a_current_summary_cannot_expose_an_older_search_sidecar() {
+    let w = Work::new("publication-search");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, true);
+    current_run(&w, "current-run");
+    assert!(publish_as(&w, "current-run"));
+    write(
+        &w.root().join(RUN).join(format!("{RUN}_search_index.json")),
+        r#"{"terms":{"OLDERSEARCH":[{"anchor":"clinvar","label":"OLDERSEARCH"}]}}"#,
+    );
+    for file in [
+        format!("{RUN}_search_index.json"),
+        format!("{RUN}%5fsearch_index.json"),
+    ] {
+        let export = get(server.port(), &format!("/runs/{RUN}/{file}"));
+        assert_eq!(export.status, 200);
+        assert!(export.text().contains("CURRENTSEARCH"));
+        assert!(!export.text().contains("OLDERSEARCH"));
+    }
+    let response = get(server.port(), &format!("/runs/{RUN}/snapshot.json"));
+    assert_eq!(response.status, 200);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, &ready_with(OLD)));
+    assert!(
+        response.text().contains("CURRENTSEARCH")
+            && !response.text().contains("OLDERSEARCH")
+            && is_true(
+                &mut b,
+                "!JSON.stringify(window.PGP.state.plugins.search).includes('OLDERSEARCH')"
+            ),
+        "the older search index accompanied the current finding"
+    );
+}
+
+#[test]
+fn an_older_publication_cannot_make_current_results_disappear() {
+    let w = Work::new("publication-order");
+    let Some(mut b) = browser(&w, COUNT) else {
+        return;
+    };
+    let server = fixture(&w, true);
+    current_run(&w, "current-run");
+    assert!(publish_as(&w, "current-run"));
+    let route = format!("/runs/{RUN}/snapshot.json");
+    let current = get(server.port(), &route);
+    assert!(current.text().contains(OLD));
+
+    // Leave the old writer's compatibility export as a synthetic late write.
+    assert!(!publish_as(&w, "previous-run"));
+    let d = w.root().join(RUN);
+    assert!(
+        fs::read_to_string(d.join("summary.json"))
+            .unwrap()
+            .contains("current-run")
+    );
+    fs::copy(
+        w.dir.join("stage-previous-run/summary.json"),
+        d.join("summary.json"),
+    )
+    .unwrap();
+    let next = get(server.port(), &route);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY));
+    assert!(
+        next.text().contains(OLD) && is_true(&mut b, &ready_with(OLD)),
+        "a late writer hid the committed current finding"
+    );
+}
+
+#[test]
+fn distinct_etags_share_a_ten_second_reload_window() {
+    let w = Work::new("distinct-reload-window");
+    let script = format!(
+        "{COUNT}\n{ACCELERATED}\n{}",
+        r#"
+        const counted = window.fetch;
+        window.fetch = async (url, opts) => {
+          const response = await counted(url, opts);
+          if (!String(url).endsWith('snapshot.json') || opts.method !== 'HEAD') return response;
+          const count = Number(sessionStorage.r10Changes || 0) + 1;
+          sessionStorage.r10Changes = count;
+          const next = String(Math.min(count, 3)).repeat(64);
+          return new Response(null, {headers: {'ETag': '"' + next + '"', 'X-Run-Active': 'true'}});
+        };
+        "#,
+    );
+    let Some(mut b) = browser(&w, &script) else {
+        return;
+    };
+    let server = fixture(&w, false);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, "Number(sessionStorage.r10Changes) >= 3"));
+    thread::sleep(Duration::from_millis(250));
+    assert_eq!(
+        b.eval("Number(sessionStorage.r8Navigations)").unwrap(),
+        Value::Int(2),
+        "three rapid distinct ETags may cause only one reload"
+    );
+    assert!(
+        b.wait(
+            "Number(sessionStorage.r8Navigations) === 3",
+            Duration::from_secs(12)
+        )
+        .is_some(),
+        "the latest change did not reload after the window"
+    );
+    assert!(is_true(
+        &mut b,
+        "JSON.parse(sessionStorage.r8NavigationTimes).slice(-2).reduce((first, last) => last - first) >= 10000"
+    ));
 }

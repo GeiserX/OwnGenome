@@ -286,7 +286,7 @@
       if (U.gateOwnsPage()) { return; }
       var doc = U.snapshot();
       if (!doc) { return; }
-      if (doc.results.awaiting_publication) { document.getElementById('report-link').hidden = true; }
+      if (doc.results.awaiting_publication || doc.results.report_available === false) { document.getElementById('report-link').hidden = true; }
       return show(doc.state, doc.results).then(function () {
         if (doc.state.run.state === 'running') { watch(); }
       });
@@ -295,6 +295,8 @@
 
   function watch() {
     var timer = null, active = true, checking = false;
+    var reloadKey = 'og-snapshot-reload:' + location.pathname + ':';
+    var reloadWindow = 10000;
     var hash = '"' + root.getAttribute('data-pgp-snapshot') + '"';
     function visible() { return document.visibilityState === 'visible'; }
     function schedule() {
@@ -309,15 +311,26 @@
       note.appendChild(button);
       document.getElementById('content').prepend(note);
     }
-    function reloadOnce(next) {
-      if (!visible()) { changed(); return false; }
-      var key = 'og-snapshot-reload:' + location.pathname + ':' + next;
+    function stop() {
+      active = false;
+      document.removeEventListener('visibilitychange', schedule);
+    }
+    function changedWhileActive(next) {
+      var now = performance.timeOrigin + performance.now();
       try {
-        if (sessionStorage.getItem(key)) { changed(); return false; }
-        sessionStorage.setItem(key, '1');
-      } catch (e) { changed(); return false; }
-      root.setAttribute('data-pgp-status', 'loading');
-      return true;
+        if (sessionStorage.getItem(reloadKey + next)) { stop(); changed(); return; }
+        if (now < Number(sessionStorage.getItem(reloadKey + 'last')) + reloadWindow) { return; }
+      } catch (e) { stop(); changed(); return; }
+      stop();
+      window.PGPUI.reloadSnapshot(function () {
+        if (!visible()) { changed(); return false; }
+        try {
+          sessionStorage.setItem(reloadKey + next, '1');
+          sessionStorage.setItem(reloadKey + 'last', String(performance.timeOrigin + performance.now()));
+        } catch (e) { changed(); return false; }
+        root.setAttribute('data-pgp-status', 'loading');
+        return true;
+      });
     }
     function check() {
       if (!active || checking || !visible()) { return; }
@@ -333,13 +346,10 @@
           throw new Error('snapshot check failed');
         }
         if (running === 'false') {
-          active = false;
-          document.removeEventListener('visibilitychange', schedule);
+          stop();
           if (next !== hash) { changed(); }
         } else if (next !== hash && visible()) {
-          active = false;
-          document.removeEventListener('visibilitychange', schedule);
-          window.PGPUI.reloadSnapshot(function () { return reloadOnce(next); });
+          changedWhileActive(next);
         } else if (next === hash) {
           root.setAttribute('data-pgp-status', 'ready');
         }

@@ -18,6 +18,7 @@ pub mod callability;
 pub mod collect;
 pub mod mito;
 pub mod prs;
+pub mod publication;
 pub mod qc;
 
 mod args;

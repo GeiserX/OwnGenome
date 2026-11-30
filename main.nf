@@ -57,6 +57,18 @@ include { exome_dropped } from './workflows/exome'
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+def publish_run(publisher, String action, sample, String id, stage = null) {
+    def command = ['bash', publisher.toString(), action, sample.toString(), id]
+    if (stage != null) {
+        command.add(stage.toString())
+    }
+    def child = command.execute()
+    child.consumeProcessOutput(System.out, System.err)
+    if (child.waitFor() != 0) {
+        throw new IllegalStateException("Could not ${action} the report publication for ${sample.name}")
+    }
+}
+
 workflow {
 
     // ─── Validate inputs ────────────────────────────────────────────────
@@ -499,20 +511,19 @@ workflow {
 
     // run-all.sh already recorded its attempt. Standalone Nextflow gets a
     // fresh id even with -resume, before tasks can publish anything.
+    def publisher = file("${projectDir}/scripts/publish-run.sh")
+    def report_destinations = samplesheet_rows.collectEntries { row ->
+        [(row.sample): file("${params.outdir}/${row.sample}")]
+    }
     def report_run_id = System.getenv('OWNGENOME_RUN_ID')
-    if (!report_run_id) {
+    if (report_run_id && !(report_run_id ==~ /[0-9a-f]{32}/)) {
+        error 'Invalid run id from run-all.sh'
+    }
+    def standalone_report = !report_run_id
+    if (standalone_report) {
         report_run_id = UUID.randomUUID().toString()
-        samplesheet_rows.each { row ->
-            def logs = file("${params.outdir}/${row.sample}/logs")
-            java.nio.file.Files.createDirectories(logs)
-            def temp = java.nio.file.Files.createTempFile(logs, '.run-id.', '.tmp')
-            try {
-                java.nio.file.Files.writeString(temp, report_run_id + '\n')
-                java.nio.file.Files.move(temp, logs.resolve('run_id'),
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            } finally {
-                java.nio.file.Files.deleteIfExists(temp)
-            }
+        report_destinations.values().each { sample ->
+            publish_run(publisher, 'start', sample, report_run_id)
         }
     }
 
@@ -1419,6 +1430,10 @@ workflow {
         ch_report_inputs,
         ch_multiqc_files
     )
+    REPORTING.out.report_bundles.subscribe { meta, report, summary, search, charts ->
+        publish_run(publisher, 'report', report_destinations[meta.id], meta.run_id, summary.parent)
+    }
+
 
     // ─── Software versions ──────────────────────────────────────────────
     // Every task writes a versions.yml whose first line is the tag of the
@@ -1503,6 +1518,13 @@ workflow {
         .collect { d -> file("${params.outdir}/${d}") }
     def index_skip  = workflow.workDir.toAbsolutePath().normalize().toString() + '/'
     run_info.onComplete {
+        if (standalone_report) {
+            def stamp = java.time.Instant.now().toString()
+            report_destinations.values().each { sample ->
+                publish_run(publisher, 'finish', sample, report_run_id, stamp)
+            }
+        }
+
         try {
             def start_ms = run_info.start.toInstant().toEpochMilli()
             def kept = []
