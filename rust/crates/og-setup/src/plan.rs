@@ -44,10 +44,20 @@ pub fn chosen<'a>(s: &'a Sources, installers: &[String]) -> Vec<&'a Source> {
 pub fn free_bytes(path: &Path) -> Option<(PathBuf, u64)> {
     let mut p = path.to_path_buf();
     while !p.exists() {
-        p = p.parent()?.to_path_buf();
+        let parent = p.parent()?;
+        if parent.as_os_str().is_empty() {
+            p = PathBuf::from(".");
+            break;
+        }
+        p = parent.to_path_buf();
     }
     let st = rustix::fs::statvfs(&p).ok()?;
-    Some((p, st.f_bavail.saturating_mul(st.f_frsize)))
+    let unit = if st.f_frsize > 0 {
+        st.f_frsize
+    } else {
+        st.f_bsize
+    };
+    Some((p, st.f_bavail.saturating_mul(unit)))
 }
 
 /// One row of the plan.
@@ -139,7 +149,7 @@ pub fn held_bytes(d: &Path, others: &[PathBuf]) -> Option<u64> {
                 continue;
             }
             let p = e.path();
-            let Ok(m) = std::fs::metadata(&p) else {
+            let Ok(m) = std::fs::symlink_metadata(&p) else {
                 continue;
             };
             if m.is_dir() {
@@ -397,5 +407,27 @@ mod tests {
         assert_eq!(human(999), "999 bytes");
         assert_eq!(human(1_500), "1.5 kB");
         assert_eq!(human(26_000_000_000), "26.0 GB");
+    }
+
+    #[test]
+    fn free_bytes_handles_nonexistent_relative_path() {
+        let rel = std::path::Path::new("nonexistent-hunt-core-rel-dir/sub");
+        assert!(
+            super::free_bytes(rel).is_some(),
+            "free_bytes returned None for nonexistent relative path"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn held_bytes_ignores_symlink_loops() {
+        let d = std::env::temp_dir().join(format!("og-plan-symlink-loop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.bin"), b"0123456789").unwrap();
+        std::os::unix::fs::symlink(".", d.join("loop")).unwrap();
+        let got = super::held_bytes(&d, &[]);
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(got, Some(10));
     }
 }

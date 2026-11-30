@@ -548,6 +548,99 @@ fn the_engine_argv_is_run_ins_for_every_mix_setup_uses() {
 }
 
 #[test]
+fn cpath_matches_bash_common_sh_table() {
+    let cases = [
+        // root
+        ("/data/genome", "/mnt/dl", "/data/genome"),
+        ("/data/genome/", "/mnt/dl/", "/data/genome"),
+        // root with slash
+        ("/data/genome", "/mnt/dl", "/data/genome/"),
+        ("/data/genome/", "/mnt/dl/", "/data/genome/"),
+        // subpath and trailing slash
+        ("/data/genome", "/mnt/dl", "/data/genome/ref"),
+        ("/data/genome", "/mnt/dl", "/data/genome/ref/"),
+        ("/data/genome/", "/mnt/dl/", "/data/genome/ref/"),
+        // downloads root (rejected like Bash)
+        ("/data/genome", "/mnt/dl", "/mnt/dl"),
+        ("/data/genome/", "/mnt/dl/", "/mnt/dl"),
+        // path under downloads, with and without trailing slash
+        ("/data/genome", "/mnt/dl", "/mnt/dl/sub"),
+        ("/data/genome", "/mnt/dl", "/mnt/dl/sub/"),
+        ("/data/genome/", "/mnt/dl/", "/mnt/dl/sub/"),
+        // path outside both and sibling prefix traps
+        ("/data/genome", "/mnt/dl", "/tmp/other"),
+        ("/data/genome", "/mnt/dl", "/data/genome2/ref"),
+        ("/data/genome", "/mnt/dl", "/mnt/dl2/sub"),
+        // relative path
+        ("/data/genome", "/mnt/dl", "ref/foo"),
+        // .. segments
+        ("/data/genome", "/mnt/dl", "/data/genome/../other"),
+        ("/data/genome", "/mnt/dl", "../genome/ref"),
+    ];
+    for (genome, downloads, host) in cases {
+        let o = Command::new("bash")
+            .args(["-c", ". \"$1/scripts/lib/common.sh\" && cpath \"$2\"", "_"])
+            .arg(root())
+            .arg(host)
+            .env_clear()
+            .env("PATH", std::env::var("PATH").unwrap_or_default())
+            .env("GENOME_DIR", genome)
+            .env("OG_DOWNLOADS", downloads)
+            .output()
+            .unwrap();
+        let bash_code = o.status.code().unwrap_or(-1);
+        let bash_out = String::from_utf8(o.stdout).unwrap();
+        let (rust_code, rust_out) = match og_setup::engine::cpath(genome, Some(downloads), host) {
+            Ok(s) => (0, s),
+            Err(_) => (1, String::new()),
+        };
+        assert_eq!(
+            (rust_code, rust_out.as_str()),
+            (bash_code, bash_out.as_str()),
+            "cpath mismatch for genome={genome:?} downloads={downloads:?} host={host:?}"
+        );
+    }
+}
+
+#[test]
+fn run_in_trims_root_trailing_slashes_and_rejects_downloads_root_rw() {
+    let d = scratch("runin-trim");
+    let g = d.join("genome").to_string_lossy().into_owned();
+    let dl = d.join("shared-dl").to_string_lossy().into_owned();
+    fs::create_dir_all(&g).unwrap();
+    fs::create_dir_all(&dl).unwrap();
+    let place = Place {
+        genome: format!("{g}/"),
+        downloads: Some(format!("{dl}/")),
+        sample: Some("S1".into()),
+        uid: 1000,
+        gid: 1000,
+    };
+    let argv = RunIn::default().argv(&place, &["img".into()]).unwrap();
+    assert!(
+        argv.iter().any(|a| a == &format!("{g}:/genome:ro")),
+        "expected trimmed genome mount, got {argv:?}"
+    );
+    assert!(
+        argv.iter().any(|a| a == &format!("{dl}:/downloads:ro")),
+        "expected trimmed downloads mount, got {argv:?}"
+    );
+    assert!(
+        argv.iter().any(|a| a == &format!("{g}/S1:/genome/S1")),
+        "expected trimmed sample mount without //, got {argv:?}"
+    );
+    let rw_dl = RunIn {
+        rw: vec![dl.clone()],
+        ..Default::default()
+    };
+    assert!(
+        rw_dl.argv(&place, &["img".into()]).is_err(),
+        "RunIn --rw must reject OG_DOWNLOADS root"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
 fn pinned_tags_match_the_shell() {
     let h = "0123456789abcdef".repeat(4);
     let shapes = [
