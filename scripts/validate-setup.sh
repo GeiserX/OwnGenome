@@ -83,48 +83,91 @@ if command -v iconv >/dev/null 2>&1; then
   done
 fi
 
-# Nextflow's work directory: NXF_WORK, which run-all.sh sets to the one its run uses (-w, -work-dir or NXF_WORK),
-# else <sample>/nextflow/work. A relative one is under <sample>/nextflow, where run-all.sh starts Nextflow.
-SAMPLE="${1:-}"
-_g_clean="${GENOME_DIR:-}"; _g_clean="${_g_clean%/}"
-WORK_DIR=""
-if [ -n "${NXF_WORK:-}" ]; then
-  WORK_DIR=$NXF_WORK
-  case "$WORK_DIR" in /*) ;; *) if [ -n "$SAMPLE" ] && [ -n "$_g_clean" ]; then WORK_DIR="${_g_clean}/${SAMPLE}/nextflow/${WORK_DIR}"; fi ;; esac
-elif [ -n "$SAMPLE" ] && [ -n "$_g_clean" ]; then
-  WORK_DIR="${_g_clean}/${SAMPLE}/nextflow/work"
-fi
-# Nextflow makes a local work path absolute and removes . and .. before
-# looking it up. Resolve symlinks only after that normalization.
-normalize_work_dir() {
-  local part normalized=''
+# FileHelper.toCanonicalPath in Nextflow 26.10.5 resolves a relative work
+# path against NXF_FILE_ROOT when set. Otherwise toAbsolutePath uses the
+# JVM's user.dir (getcwd), which is the physical launch directory.
+# Path.normalize removes . and .. before filesystem operations follow
+# work-path symlinks. Keep that normalized spelling for the report.
+nextflow_local_path() {
+  local uri='^[a-zA-Z][a-zA-Z0-9]*://.+$'
+  case "$1" in
+    file://|file://[!/]*) echo "ERROR: setup check configuration: malformed Nextflow file URI" >&2; return 1 ;;
+    file:/*) printf '%s' "${1#file:}" ;;
+    *) [[ "$1" =~ $uri ]] || printf '%s' "$1" ;;
+  esac
+}
+
+nextflow_work_dir() {
+  local work=$1 root=$2 genome=$3 sample=$4 cwd=$5 base launch suffix='' physical part normalized=''
+  local whitespace='^[[:space:]]|[[:space:]]$' invalid_uri='^[a-zA-Z][a-zA-Z0-9]*:/[^/].+'
+  local LC_ALL=C
+  if [ -z "$work" ] && [ -z "$root" ] && { [ -z "$sample" ] || [ -z "$genome" ]; }; then return 0; fi
+  work=${work:-work}
+  if [[ "$work" =~ $whitespace ]]; then
+    echo "ERROR: setup check configuration: Nextflow work directory has leading or trailing whitespace" >&2
+    return 1
+  fi
+  if [[ "$work" != file:/* && "$work" =~ $invalid_uri ]]; then
+    echo "ERROR: setup check configuration: Nextflow work directory has an invalid URI scheme" >&2
+    return 1
+  fi
+  work=$(nextflow_local_path "$work" && printf x) || return 1
+  work=${work%x}
+  [ -n "$work" ] || return 0  # Plugin paths have no local disk to check.
+  if [[ "$work" != /* ]]; then
+    base=$cwd
+    if [ -n "$root" ]; then
+      base=$(nextflow_local_path "$root" && printf x) || return 1
+      base=${base%x}
+      [ -n "$base" ] || return 0
+      if [[ "$base" != /* ]]; then
+        echo "ERROR: setup check configuration: NXF_FILE_ROOT must be an absolute path or a path URI" >&2
+        return 1
+      fi
+    elif [ -n "$sample" ] && [ -n "$genome" ]; then
+      launch="$genome/$sample/nextflow"
+      [[ "$launch" = /* ]] || launch="$cwd/$launch"
+      # Validation precedes mkdir of the launch directory. Follow symlinks
+      # through its deepest existing parent and append the remaining parts.
+      while [ "$launch" != / ] && ! physical=$(cd -P -- "$launch" 2>/dev/null && pwd -P && printf x); do
+        suffix="/${launch##*/}$suffix"
+        launch=${launch%/*}
+        launch=${launch:-/}
+      done
+      if [ "$launch" = / ]; then base=$suffix; else base="${physical%$'\n'x}$suffix"; fi
+    fi
+    work="$base/$work"
+  fi
+
   while IFS= read -r -d / part; do
     case "$part" in
       ''|.) ;;
       ..) normalized=${normalized%/*} ;;
       *) normalized+="/$part" ;;
     esac
-  done < <(printf '%s/' "$1")
-  printf '%s' "${normalized:-/}"
-}
-if [ -n "$WORK_DIR" ]; then
-  case "$WORK_DIR" in /*) ;; *) WORK_DIR="${_cwd}/${WORK_DIR}" ;; esac
-  WORK_DIR=$(normalize_work_dir "$WORK_DIR" && printf x)
-  WORK_DIR=${WORK_DIR%x}
-fi
-if [ -n "$WORK_DIR" ] && { [ -z "$SAMPLE" ] || printf '%s' "$SAMPLE" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; } && command -v iconv >/dev/null 2>&1; then
-  if ! printf '%s' "$WORK_DIR" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
-    echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
-    exit 1
-  fi
-  if [ -d "$WORK_DIR" ]; then
-    work_phys=$(cd -P -- "$WORK_DIR" 2>/dev/null && pwd -P && printf x) || work_phys=""
-    work_phys=${work_phys%$'\n'x}
-    if [ -n "$work_phys" ] && ! printf '%s' "$work_phys" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+  done < <(printf '%s/' "$work")
+  work=${normalized:-/}
+  if command -v iconv >/dev/null 2>&1; then
+    physical=$work
+    if [ -d "$work" ] && base=$(cd -P -- "$work" 2>/dev/null && pwd -P && printf x); then
+      physical=${base%$'\n'x}
+    fi
+    if ! printf '%s\n%s' "$work" "$physical" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
       echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
-      exit 1
+      return 1
     fi
   fi
+  printf '%s' "$work"
+}
+
+# run-all.sh passes its -w / -work-dir override in NXF_WORK. Leave a raw,
+# invalid sample name to the sample check so it still reports exit 2.
+SAMPLE="${1:-}"
+_g_clean="${GENOME_DIR:-}"; _g_clean="${_g_clean%/}"
+WORK_DIR=""
+if ! command -v iconv >/dev/null 2>&1 || printf '%s' "$SAMPLE" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+  WORK_DIR=$(nextflow_work_dir "${NXF_WORK:-}" "${NXF_FILE_ROOT:-}" "$_g_clean" "$SAMPLE" "$_cwd" && printf x) || exit 1
+  WORK_DIR=${WORK_DIR%x}
 fi
 
 # og runs these checks (og setup check, rust/crates/og-setup/src/check.rs),

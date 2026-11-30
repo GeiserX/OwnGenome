@@ -38,7 +38,7 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -647,34 +647,120 @@ fn count_index_lines(bytes: &[u8]) -> usize {
         .count()
 }
 
-/// Nextflow makes the local work path absolute and normalizes its components
-/// before following symlinks. Relative paths use the sample's launch folder
-/// when known, otherwise the caller's working directory.
-fn nextflow_work_dir(work: Option<&str>, genome: &str, sample: &str, cwd: &str) -> String {
-    let path = match work {
-        Some(path) if path.starts_with('/') => path.to_owned(),
-        _ if !sample.is_empty() && !genome.is_empty() => {
-            format!("{genome}/{sample}/nextflow/{}", work.unwrap_or("work"))
+// Nextflow's FileHelper.asPath accepts native paths and file URIs. A
+// plugin path has no local work disk to probe.
+fn nextflow_local_path(path: &str) -> Result<Option<&str>, &'static str> {
+    if let Some(local) = path.strip_prefix("file:/") {
+        if let Some(authority) = local.strip_prefix('/')
+            && !authority.starts_with('/')
+        {
+            return Err("malformed Nextflow file URI");
         }
-        Some(path) => path.to_owned(),
-        None => return String::new(),
+        return Ok(Some(&path["file:".len()..]));
+    }
+    if path
+        .split_once("://")
+        .is_some_and(|(scheme, authority)| is_nextflow_uri_scheme(scheme) && !authority.is_empty())
+    {
+        return Ok(None);
+    }
+    Ok(Some(path))
+}
+
+fn is_nextflow_uri_scheme(scheme: &str) -> bool {
+    scheme
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_alphabetic)
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// FileHelper.toCanonicalPath uses NXF_FILE_ROOT for a relative path when
+/// set. Otherwise the JVM's user.dir comes from getcwd in the launch
+/// directory. Normalize only after joining, before following work symlinks.
+fn nextflow_work_dir(
+    work: Option<&str>,
+    file_root: Option<&str>,
+    genome: &str,
+    sample: &str,
+    cwd: &str,
+) -> Result<String, &'static str> {
+    let has_launch = !sample.is_empty() && !genome.is_empty();
+    if work.is_none() && file_root.is_none() && !has_launch {
+        return Ok(String::new());
+    }
+    let work = work.unwrap_or("work");
+    if work.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b') != work {
+        return Err("Nextflow work directory has leading or trailing whitespace");
+    }
+    if work.split_once(":/").is_some_and(|(scheme, tail)| {
+        scheme != "file"
+            && is_nextflow_uri_scheme(scheme)
+            && !tail.starts_with('/')
+            && tail.chars().count() > 1
+    }) {
+        return Err("Nextflow work directory has an invalid URI scheme");
+    }
+    let Some(work) = nextflow_local_path(work)? else {
+        return Ok(String::new());
     };
-    let absolute = if path.starts_with('/') {
-        path
-    } else {
-        format!("{cwd}/{path}")
-    };
-    let mut components = Vec::new();
-    for part in absolute.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                components.pop();
+
+    let work = Path::new(work);
+    let absolute = if work.is_absolute() {
+        work.to_owned()
+    } else if let Some(file_root) = file_root {
+        let Some(root) = nextflow_local_path(file_root)? else {
+            return Ok(String::new());
+        };
+        let root = Path::new(root);
+        if !root.is_absolute() {
+            return Err("NXF_FILE_ROOT must be an absolute path or a path URI");
+        }
+        root.join(work)
+    } else if has_launch {
+        let launch = Path::new(cwd).join(format!("{genome}/{sample}/nextflow"));
+        let launch = launch
+            .to_str()
+            .expect("launch is assembled from UTF-8 paths");
+        // run-all.sh creates the launch directory after validation. Follow
+        // its existing prefix before appending any yet-to-be-created parts.
+        let mut ancestor = launch;
+        let base = loop {
+            if let Ok(physical) = std::fs::canonicalize(ancestor)
+                && physical.is_dir()
+            {
+                break physical.join(launch[ancestor.len()..].trim_start_matches('/'));
             }
-            _ => components.push(part),
+            let (parent, _) = ancestor.rsplit_once('/').expect("launch path is absolute");
+            if parent.is_empty() {
+                break PathBuf::from(launch);
+            }
+            ancestor = parent;
+        };
+        base.join(work)
+    } else {
+        Path::new(cwd).join(work)
+    };
+
+    let mut normalized = PathBuf::from("/");
+    for part in absolute.components() {
+        match part {
+            Component::Normal(part) => normalized.push(part),
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            _ => (),
         }
     }
-    format!("/{}", components.join("/"))
+    let utf8_error = "work directory is not valid UTF-8";
+    let work = normalized.to_str().ok_or(utf8_error)?;
+    if normalized.is_dir()
+        && let Ok(physical) = std::fs::canonicalize(&normalized)
+        && physical.to_str().is_none()
+    {
+        return Err(utf8_error);
+    }
+    Ok(work.to_owned())
 }
 
 impl Check {
@@ -735,16 +821,14 @@ impl Check {
             .strip_suffix('/')
             .unwrap_or(&genome_dir)
             .to_owned();
-        let work_dir = nextflow_work_dir(vars.nonempty("NXF_WORK"), &genome, sample, &cwd);
-        if is_dir(&work_dir)
-            && let Ok(resolved) = std::fs::canonicalize(&work_dir)
-            && resolved.to_str().is_none()
-        {
-            return Err((
-                1,
-                "ERROR: setup check configuration: work directory is not valid UTF-8\n".to_owned(),
-            ));
-        }
+        let work_dir = nextflow_work_dir(
+            vars.nonempty("NXF_WORK"),
+            vars.nonempty("NXF_FILE_ROOT"),
+            &genome,
+            sample,
+            &cwd,
+        )
+        .map_err(|message| (1, format!("ERROR: setup check configuration: {message}\n")))?;
 
         rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
         vars.set("SETUP_KEEP_DOWNLOADS", "true");

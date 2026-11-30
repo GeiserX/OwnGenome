@@ -2,7 +2,8 @@
 # validate-setup.sh and a Nextflow work directory on another disk (-w).
 # run-all.sh hands validate-setup.sh the work directory its run gives
 # Nextflow, as NXF_WORK: -w or -work-dir, else NXF_WORK, else
-# <sample>/nextflow/work, a relative one under <sample>/nextflow. Before,
+# work. Nextflow resolves a relative work path against its file root or its
+# physical launch directory. Before,
 # validate-setup.sh looked for a resume only at <sample>/nextflow/work and
 # measured free space only where GENOME_DIR is, so:
 #   1. a resume whose work directory is elsewhere, with GENOME_DIR under the
@@ -146,6 +147,19 @@ nf_log "${G}/sample1/nextflow/rel"
 with_free 150 600 run_expect 0 relative env NXF_WORK=rel "${SCRIPTS}/validate-setup.sh" sample1
 output_has relative "but ${G}/sample1/nextflow/rel exists"
 
+# Check the expected work path as well as Bash/og parity. Each control can
+# report its own failure even when an earlier one fails on a pre-fix validator.
+validate="${SCRIPTS}/validate-setup.sh"
+resolution_rc=0
+resolution_case() { ( "$@" ) || resolution_rc=1; }
+expect_resume() {
+  local name=$1 work=$2
+  shift 2
+  mkdir -p "$work/ab"
+  nf_log "$work"
+  with_free 150 600 run_expect 0 "$name" "$@"
+  output_has "$name" "but $work exists: a resume"
+}
 # Nextflow collapses link/.. before accessing the filesystem. The work
 # directory is UTF-8 even though traversing the link would land elsewhere.
 raw=$(printf '\377')
@@ -158,17 +172,18 @@ printf 'workdir probe: %s\n' "$*" >> "$FAKE_DOCKER_LOG"
 exit 42
 PROBE
 chmod +x "$probe"
-run_expect 42 workdir-link-parent env CONTAINER_ENGINE="$probe" \
-  NXF_WORK="${CASE_WORK}/logical/link/../work" "${SCRIPTS}/validate-setup.sh" sample1
-[ "$(grep -c '^workdir probe: --version$' "$FAKE_DOCKER_LOG")" -eq 1 ] || fail 'workdir-link-parent did not reach the engine probe once'
+check_lexical_parent() {
+  run_expect 42 workdir-link-parent env CONTAINER_ENGINE="$probe" \
+    NXF_WORK="${CASE_WORK}/logical/link/../work" "$validate" sample1
+  [ "$(grep -c '^workdir probe: --version$' "$FAKE_DOCKER_LOG")" -eq 1 ] || fail 'workdir-link-parent did not reach the engine probe once'
+}
+resolution_case check_lexical_parent
 
-# Nextflow removes link/.. before looking up the work directory. The tasks
-# and session log belong to the normalized relative path.
+# The tasks and session log belong to the normalized relative path.
 mkdir -p "${WDISK}/other/child" "${WDISK}/other/rel/ab"
 ln -s "${WDISK}/other/child" "${G}/sample1/nextflow/link"
-with_free 150 600 run_expect 0 relative-link-parent env NXF_WORK=link/../rel "${SCRIPTS}/validate-setup.sh" sample1
-output_has relative-link-parent "but ${G}/sample1/nextflow/rel exists: a resume"
-output_lacks relative-link-parent "Free disk space for Nextflow's work directory"
+resolution_case expect_resume relative-link-parent "${G}/sample1/nextflow/rel" \
+  env NXF_WORK=link/../rel "$validate" sample1
 
 # 3. run-all.sh passes -w on: the resume of case 1 reaches Nextflow.
 use_output_hook
@@ -202,4 +217,73 @@ output_lacks run-all-env 'setup validation failed'
 rm -rf "${G}/sample1/nextflow/rel" "${G}/sample1/nextflow/w2"
 with_free 150 600 run_expect 1 run-all-no-w "${SCRIPTS}/run-all.sh" sample1 male
 output_has run-all-no-w 'setup validation failed'
+launch="${WDISK}/physical/deep/launch"
+mkdir -p "$(dirname "$launch")"
+mv "${G}/sample1/nextflow" "$launch"
+ln -s "$launch" "${G}/sample1/nextflow"
+
+resolution_case expect_resume symlink-launch "${launch%/*}/work" \
+  env NXF_WORK=../work "$validate" sample1
+resolution_case expect_resume run-all-symlink-launch "${launch%/*}/work" \
+  "${SCRIPTS}/run-all.sh" sample1 male -w ../work
+resolution_case expect_resume file-root-unset "$launch/work" \
+  env -u NXF_FILE_ROOT -u NXF_WORK "$validate" sample1
+
+root="${WDISK}/file-root"
+mkdir -p "$root"
+ln -s "${WDISK}/other/child" "$root/link"
+resolution_case expect_resume file-root-absolute "$root/tasks" \
+  env NXF_FILE_ROOT="$root/link/.." NXF_WORK=./tasks "$validate" sample1
+resolution_case expect_resume file-root-default "$root/work" \
+  env -u NXF_WORK NXF_FILE_ROOT="$root" "$validate" sample1
+resolution_case expect_resume file-root-uri "$root/tasks" \
+  env NXF_FILE_ROOT="file://$root" NXF_WORK=tasks "$validate" sample1
+resolution_case expect_resume run-all-file-root "$root/tasks" \
+  env NXF_FILE_ROOT="$root" NXF_WORK=ignored "${SCRIPTS}/run-all.sh" sample1 male -w ./tasks
+
+check_invalid_root() {
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 file-root-relative env NXF_FILE_ROOT=relative NXF_WORK=./tasks "$validate" sample1
+  output_has file-root-relative 'NXF_FILE_ROOT must be an absolute path or a path URI'
+  [ ! -s "$FAKE_DOCKER_LOG" ] || fail 'file-root-relative reached the engine'
+}
+resolution_case check_invalid_root
+
+# These inputs resolve to distinct paths. The old path handling could address
+# the same inode but still report the unnormalized spelling as the work path.
+resolution_case expect_resume leading-parent "${launch%/*}/leading-parent" \
+  env NXF_WORK=../leading-parent "$validate" sample1
+resolution_case expect_resume past-root "${WDISK}/past-root" \
+  env NXF_WORK="/../../..${WDISK}/past-root" "$validate" sample1
+resolution_case expect_resume trailing-slash "$launch/trailing" \
+  env NXF_WORK="trailing/" "$validate" sample1
+resolution_case expect_resume dot-segments "$launch/dots/work" \
+  env NXF_WORK="./dots/./work/." "$validate" sample1
+
+# With no launch directory yet, use its existing symlinked parent. The
+# predicted work path falls on the work disk, so its free space is checked.
+check_missing_launch() {
+  mv "${G}/sample1" "${G}/sample1.saved"
+  mkdir -p "${WDISK}/not-launched"
+  ln -s "${WDISK}/not-launched" "${G}/sample1"
+  with_free 600 150 run_rc missing-launch env NXF_WORK=../work "$validate" sample1
+  rm -f "${G}/sample1"
+  mv "${G}/sample1.saved" "${G}/sample1"
+  expect_rc missing-launch 1
+  output_has missing-launch "Free disk space for Nextflow's work directory ${WDISK}/not-launched/work: 150 GB"
+}
+resolution_case check_missing_launch
+
+# The retained symlink is looked up after normalization. Its physical target
+# is still invalid UTF-8, unlike the symlink removed in workdir-link-parent.
+check_raw_target() {
+  ln -s "${WDISK}/raw-${raw}/work" "${launch%/*}/raw-target"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 retained-raw-target env NXF_WORK=../raw-target CONTAINER_ENGINE="$probe" "$validate" sample1
+  output_has retained-raw-target 'work directory is not valid UTF-8'
+  [ ! -s "$FAKE_DOCKER_LOG" ] || fail 'retained-raw-target reached the engine'
+}
+resolution_case check_raw_target
+[ "$resolution_rc" -eq 0 ] || fail 'Nextflow work path resolution'
+
 echo "PASS validate-setup.sh sees a -w work directory: a resume there is a WARN, its disk is checked, run-all.sh passes it on"
