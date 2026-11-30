@@ -18,18 +18,39 @@ use std::process::Command;
 
 /// The container path of HOST inside the install folder GENOME (or the
 /// downloads folder DOWNLOADS), or common.sh's message.
+fn trim_slash(s: &str) -> &str {
+    let t = s.trim_end_matches('/');
+    if t.is_empty() && !s.is_empty() {
+        "/"
+    } else {
+        t
+    }
+}
+
+fn sub_path<'a>(base: &str, host: &'a str) -> Option<&'a str> {
+    if base == "/" {
+        host.starts_with('/').then_some(host)
+    } else {
+        host.strip_prefix(base).filter(|r| r.starts_with('/'))
+    }
+}
+
 pub fn cpath(genome: &str, downloads: Option<&str>, host: &str) -> Result<String, String> {
-    if host == genome {
+    let g = trim_slash(genome);
+    let h = trim_slash(host);
+    if h == g {
         return Ok("/genome".to_owned());
     }
-    if let Some(rest) = host.strip_prefix(genome).filter(|r| r.starts_with('/')) {
+    if let Some(rest) = sub_path(g, h) {
         return Ok(format!("/genome{rest}"));
     }
-    let dl = downloads
-        .filter(|d| !d.is_empty())
-        .unwrap_or("/nonexistent");
-    if let Some(rest) = host.strip_prefix(dl).filter(|r| r.starts_with('/')) {
-        return Ok(format!("/downloads{rest}"));
+    if let Some(dl) = downloads.map(trim_slash).filter(|d| !d.is_empty()) {
+        if h == dl {
+            return Ok("/downloads".to_owned());
+        }
+        if let Some(rest) = sub_path(dl, h) {
+            return Ok(format!("/downloads{rest}"));
+        }
     }
     Err(format!(
         "ERROR: {host} is outside GENOME_DIR ({genome}); containers only see GENOME_DIR (and OG_DOWNLOADS)."
@@ -98,11 +119,13 @@ impl RunIn {
             ]);
         }
         a.extend(["-v".into(), format!("{}:/genome:ro", p.genome)]);
-        if let Some(dl) = &p.downloads
-            && !dl.starts_with(&format!("{}/", p.genome))
-            && Path::new(dl).is_dir()
-        {
-            a.extend(["-v".into(), format!("{dl}:/downloads:ro")]);
+        let g = trim_slash(&p.genome);
+        if let Some(dl) = &p.downloads {
+            let dl_t = trim_slash(dl);
+            let inside = dl_t == g || sub_path(g, dl_t).is_some();
+            if !inside && Path::new(dl).is_dir() {
+                a.extend(["-v".into(), format!("{dl}:/downloads:ro")]);
+            }
         }
         if let Some(s) = &p.sample {
             let host = format!("{}/{s}", p.genome);
@@ -128,6 +151,81 @@ impl RunIn {
                 .args(&a)
                 .stdin(std::process::Stdio::null()),
         )
-        .map_or(1, |s| s.code().unwrap_or(1)))
+        .map_or(1, exit_code))
+    }
+}
+
+#[cfg(unix)]
+fn exit_code(s: std::process::ExitStatus) -> i32 {
+    use std::os::unix::process::ExitStatusExt;
+    s.code()
+        .or_else(|| s.signal().map(|sig| 128 + sig))
+        .unwrap_or(1)
+}
+
+#[cfg(not(unix))]
+fn exit_code(s: std::process::ExitStatus) -> i32 {
+    s.code().unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cpath_accepts_downloads_root_and_trailing_slashes() {
+        assert_eq!(
+            cpath("/data/genome", Some("/mnt/dl"), "/mnt/dl"),
+            Ok("/downloads".to_owned())
+        );
+        assert_eq!(
+            cpath("/data/genome/", None, "/data/genome/ref"),
+            Ok("/genome/ref".to_owned())
+        );
+        assert_eq!(
+            cpath("/data/genome/", Some("/mnt/dl/"), "/mnt/dl/sub"),
+            Ok("/downloads/sub".to_owned())
+        );
+        let d = std::env::temp_dir().join(format!("og-engine-slash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let dl = d.join("downloads");
+        std::fs::create_dir_all(&dl).unwrap();
+        let place = Place {
+            genome: format!("{}/", d.display()),
+            downloads: Some(dl.to_string_lossy().into_owned()),
+            sample: None,
+            uid: 1000,
+            gid: 1000,
+        };
+        let argv = RunIn::default().argv(&place, &["img".into()]).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert!(
+            !argv.iter().any(|a| a.ends_with(":/downloads:ro")),
+            "redundant /downloads mount added: {argv:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_preserves_signal_exit_code() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("og-engine-sig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let script = d.join("kill.sh");
+        std::fs::write(&script, "#!/bin/sh\nkill -9 $$\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let place = Place {
+            genome: d.to_string_lossy().into_owned(),
+            downloads: None,
+            sample: None,
+            uid: 1000,
+            gid: 1000,
+        };
+        let code = RunIn::default()
+            .run(&script.to_string_lossy(), &place, &[])
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+        assert_eq!(code, 137);
     }
 }
