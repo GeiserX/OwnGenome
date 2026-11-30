@@ -1702,10 +1702,7 @@ fn nf_last_work_dir_os(log: &Path) -> Option<PathBuf> {
     for l in bytes.split(|&b| b == b'\n') {
         let mut from = l.len();
         while from >= marker.len() {
-            let Some(i) = l[..from]
-                .windows(marker.len())
-                .rposition(|w| w == marker)
-            else {
+            let Some(i) = l[..from].windows(marker.len()).rposition(|w| w == marker) else {
                 break;
             };
             let rest = &l[i + marker.len()..];
@@ -1744,7 +1741,9 @@ fn disk_of_raw(dir: &str) -> Option<(String, Vec<u8>)> {
         .split(|&b| b == b' ' || b == b'\t')
         .filter(|f| !f.is_empty())
         .collect();
-    let kb = std::str::from_utf8(fields.get(3).copied()?).ok()?.to_owned();
+    let kb = std::str::from_utf8(fields.get(3).copied()?)
+        .ok()?
+        .to_owned();
     if kb.is_empty() {
         return None;
     }
