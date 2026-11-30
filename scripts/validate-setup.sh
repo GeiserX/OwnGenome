@@ -66,6 +66,10 @@ if command -v iconv >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: PGP_ROOT is not valid UTF-8" >&2
     exit 1
   fi
+  if [ ! -f "${_cfg_root}/scripts/lib/common.sh" ]; then
+    echo "ERROR: setup check configuration: ${_cfg_root} is not an OwnGenome checkout (missing scripts/lib/common.sh)" >&2
+    exit 1
+  fi
   for _sf in versions.env scripts/lib/common.sh scripts/setup.sh; do
     _sp="${_cfg_root}/${_sf}"
     if [ "$_sf" = versions.env ] || [ -e "$_sp" ]; then
@@ -126,13 +130,8 @@ esac
 # Image versions, data versions and the docker wrapper. They are needed by the
 # image list and by the sample checks, which also run when the Docker daemon
 # is not up.
-# shellcheck source=lib/common.sh
-. "${_dir0}/lib/common.sh"
-if [ "$_cfg_root" != "$PGP_ROOT" ]; then
-  PGP_ROOT=$_cfg_root
-  # shellcheck disable=SC1091
-  . "${PGP_ROOT}/versions.env"
-fi
+# shellcheck disable=SC1091
+. "${_cfg_root}/scripts/lib/common.sh"
 if [ -n "$SAMPLE" ]; then validate_sample "$SAMPLE"; fi
 
 ###############################################################################

@@ -1325,7 +1325,15 @@ impl ConfigSnapshot {
             let path = root.join(f);
             let text = match fs::read_to_string(&path) {
                 Ok(text) => text,
-                // A checkout without them (a test's) has no settings.
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound && f == "scripts/lib/common.sh" =>
+                {
+                    return Err(format!(
+                        "{} is not an OwnGenome checkout (missing scripts/lib/common.sh)",
+                        root.display()
+                    ));
+                }
+                // A copied checkout without setup.sh (a test's) has no setup.sh settings.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => {
                     return Err(format!("ERROR: cannot read {}: {error}", path.display()));
