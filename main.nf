@@ -57,6 +57,18 @@ include { exome_dropped } from './workflows/exome'
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+def publish_run(publisher, String action, sample, String id, stage = null) {
+    def command = ['bash', publisher.toString(), action, sample.toString(), id]
+    if (stage != null) {
+        command.add(stage.toString())
+    }
+    def child = command.execute()
+    child.consumeProcessOutput(System.out, System.err)
+    if (child.waitFor() != 0) {
+        throw new IllegalStateException("Could not ${action} the report publication for ${sample.name}")
+    }
+}
+
 workflow {
     // ─── Validate inputs ────────────────────────────────────────────────
     // Every parameter must be one nextflow_schema.json declares: Nextflow
@@ -507,6 +519,24 @@ workflow {
             error "Sample '${row.sample}' is in --pedigree, and the family joint call reads each member's gVCF, but " +
                   "its row gives a vcf without a gvcf. Add the gvcf and gvcf_index columns (step 03 and DEEPVARIANT " +
                   "write <sample>.g.vcf.gz), or give the row's BAM or FASTQ instead so DeepVariant calls it here."
+        }
+    }
+
+    // run-all.sh already recorded its attempt. Standalone Nextflow gets a
+    // fresh id even with -resume, before tasks can publish anything.
+    def publisher = file("${projectDir}/scripts/publish-run.sh")
+    def report_destinations = samplesheet_rows.collectEntries { row ->
+        [(row.sample): file("${params.outdir}/${row.sample}")]
+    }
+    def report_run_id = System.getenv('OWNGENOME_RUN_ID')
+    if (report_run_id && !(report_run_id ==~ /[0-9a-f]{32}/)) {
+        error 'Invalid run id from run-all.sh'
+    }
+    def standalone_report = !report_run_id
+    if (standalone_report) {
+        report_run_id = UUID.randomUUID().toString()
+        report_destinations.values().each { sample ->
+            publish_run(publisher, 'start', sample, report_run_id)
         }
     }
 
@@ -1411,7 +1441,7 @@ workflow {
         .join(ch_gvcf.map { meta, gvcf, idx -> [meta.id, [gvcf, idx]] }, remainder: true)
         .filter { items -> items[1] != null }
         .map { id, meta, vcf, files, gvcf ->
-            def report_meta = meta + [tools: tools_list, model_type: params.model_type]
+            def report_meta = meta + [tools: tools_list, model_type: params.model_type, run_id: report_run_id]
             gvcf ? [report_meta + [gvcf: gvcf.collect { f -> f.name }], vcf, files + gvcf] : [report_meta, vcf, files]
         }
 
@@ -1422,6 +1452,10 @@ workflow {
         ch_report_inputs,
         ch_multiqc_files
     )
+    REPORTING.out.report_bundles.subscribe { meta, report, summary, search, charts ->
+        publish_run(publisher, 'report', report_destinations[meta.id], meta.run_id, summary.parent)
+    }
+
 
     // ─── Software versions ──────────────────────────────────────────────
     // Every task writes a versions.yml whose first line is the tag of the
@@ -1506,6 +1540,13 @@ workflow {
         .collect { d -> file("${params.outdir}/${d}") }
     def index_skip  = workflow.workDir.toAbsolutePath().normalize().toString() + '/'
     run_info.onComplete {
+        if (standalone_report) {
+            def stamp = java.time.Instant.now().toString()
+            report_destinations.values().each { sample ->
+                publish_run(publisher, 'finish', sample, report_run_id, stamp)
+            }
+        }
+
         try {
             def start_ms = run_info.start.toInstant().toEpochMilli()
             def kept = []

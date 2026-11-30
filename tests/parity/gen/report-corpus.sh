@@ -203,7 +203,7 @@ optin='.sections.chip += {state: "ok", source: "chip/S1_chip.tsv", file_date: "2
       {gene: "FKTN", element: "SVA", condition: "Fukuyama congenital muscular dystrophy", inheritance: "autosomal recessive",
        status: "seen", mean_depth: "30.0", call: "chr9:105639660 SVA_F 1 copy PASS"},
       {gene: "TAF1", element: "SVA", condition: "X-linked dystonia-parkinsonism", inheritance: "X-linked",
-       status: "not callable", mean_depth: ".", call: "."}]}}
+       status: "not assessed", mean_depth: ".", call: "."}]}}
   | .sections.mosaic += {state: "ok", source: "mosaic/S1_mocha_summary.tsv", data: {status: "assessed", message: ".",
     depth: "30.0", het_sites: "2090000", het_per_10mb: "3000", chromosomes: "chr1-chr22", floor_read: "0.020",
     floor_min: "0.05", floor: "0.050", calls_mocha: "3", calls_reported: "1", phasing: "input", not_reported: 2, calls: [

@@ -76,6 +76,12 @@ impl Carrier {
                     for (k, v) in condition_fields(c) {
                         item.insert(k.into(), v);
                     }
+                    if let Some(p) = phenotypes.get(g) {
+                        item.insert(
+                            "condition_not_acmg".into(),
+                            Value::Bool(p.other_disease(g, c)),
+                        );
+                    }
                 }
                 if row.combined_allele != "." {
                     item.insert(

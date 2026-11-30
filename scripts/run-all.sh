@@ -249,20 +249,25 @@ if [ -n "${FAMILIES:-}" ]; then
 fi
 mkdir -p "${S}/nextflow" "$LOG_DIR"
 GENOME_DIR="$G" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX" || echo "WARNING: could not write ${S}/run_manifest.tsv"
-STATUS="${LOG_DIR}/run_status.tsv"  # og summary collect marks results older than this run stale
-# EVERYTHING=true can still refuse before Nextflow: keep the last run's status to put back then.
-[ -z "$EV" ] || [ ! -f "$STATUS" ] || cp "$STATUS" "${STATUS}.prev"
+STATUS_STAGE=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
+STATUS="$STATUS_STAGE/run_status.tsv"
+started=false
+publish_progress() {
+  bash "$SCRIPT_DIR/publish-run.sh" progress "$S" "$OWNGENOME_RUN_ID" "$STATUS"
+}
 printf '# run-all.sh: when this run started and how each step ended\nmeta\tstarted_epoch\t%s\nmeta\tstarted_utc\t%s\nmeta\tdeclared_sex\t%s\nmeta\tcommand\t%s\nmeta\tswitches\t%s\n' \
   "$(date +%s)" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$SEX" "$RERUN_CMD" "${SWITCHES[*]}" > "$STATUS"
 # As run-all.sh ends, however it ends: a step still 'planned' did not finish, and the time is recorded
 # (og run state reads both). A planned row gives way to the step's result, so each step keeps one row.
 finish_status() {
   local rc=$?
-  live_post "$SAMPLE" "{\"event\":\"pgp_run_finished\",\"exit\":${rc},\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+  if ! $started; then rm -rf "$STATUS_STAGE"; return; fi
+  live_post "$SAMPLE" "{\"event\":\"pgp_run_finished\",\"exit\":${rc},\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"runId\":\"$OWNGENOME_RUN_ID\"}"
   awk -F'\t' -v OFS='\t' 'NR == FNR { if ($1 == "step" && $3 != "planned") ended[$2] = 1; next }
     $1 == "step" && $3 == "planned" { if ($2 in ended) next; $3 = "not finished" } { print }' "$STATUS" "$STATUS" \
     > "${STATUS}.tmp" && mv "${STATUS}.tmp" "$STATUS" || true
-  printf 'meta\tfinished_utc\t%s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$STATUS" || true
+  printf 'meta\tfinished_utc\t%s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$STATUS" && publish_progress || true
+  rm -rf "$STATUS_STAGE"
 }
 trap finish_status EXIT
 NF=() SEL=() RUNS=() KNOWN="" OPTIN=()  # every step of a default run: it runs, or it is skipped with the reason
@@ -528,9 +533,14 @@ if [ "${#EVMISS[@]}" -gt 0 ]; then
   { echo "ERROR: EVERYTHING=true runs every optional step, and ${#EVMISS[@]} cannot run (Nextflow did not start):"; printf '  %s\n' "${EVMISS[@]}"
     echo "Install what is missing, or run without EVERYTHING=true to skip them."; } >&2
   # Nothing ran: the last run's status stays as it was (or there is none), and no run-finished event goes out.
-  trap - EXIT; if [ -f "${STATUS}.prev" ]; then mv "${STATUS}.prev" "$STATUS"; else rm -f "$STATUS"; fi; exit 2
+  exit 2
 fi
-rm -f "${STATUS}.prev"
+# Switch identity before the staged progress is committed.
+OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+export OWNGENOME_RUN_ID
+bash "$SCRIPT_DIR/publish-run.sh" start "$S" "$OWNGENOME_RUN_ID"
+started=true
+publish_progress
 arg --cytoband "$(data_file cytoband || true)"; ! GEX=$(data_file gencode_exons) || NF+=(--gencode_exons "$GEX"); arg --delly_exclude "$(data_file delly_exclude || true)"; arg --manta_call_regions "${MANTA_CALL_REGIONS:-}"
 # Step 20's annotation of the chrM calls (MITO_VARIANTS_ANNOTATE): ClinVar with its index, and gnomAD's chrM sites.
 MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -s "$MC" ] && [ -s "${MC}.tbi" ]; then NF+=(--mito_clinvar "$MC"); fi; arg --gnomad_mito "${G}/gnomad_mito/${GNOMAD_MITO_URL##*/}"
@@ -606,11 +616,12 @@ if [ -n "${OWNGENOME_LIVE_URL:-}" ]; then
 else
   rm -f "${S}/nextflow/live.config"
 fi
-live_step() { live_post "$SAMPLE" "{\"event\":\"pgp_step\",\"step\":\"$1\",\"state\":\"$2\",\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"; }
+live_step() { live_post "$SAMPLE" "{\"event\":\"pgp_step\",\"step\":\"$1\",\"state\":\"$2\",\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"runId\":\"$OWNGENOME_RUN_ID\"}"; }
 echo "[Nextflow ${NXF_VER}] launch directory ${S}/nextflow: .nextflow.log, and every task's files under work/"
 FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f "$FT" "$PT"  # main.nf writes both as the run ends
 # Every step that will run, before it starts: 'planned' until its result row (og run state shows the run as it goes).
 for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || printf 'step\t%s\tplanned\n' "$n" >> "$STATUS"; done
+publish_progress
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.
@@ -701,6 +712,7 @@ family_steps() {
     *) printf 'step\t39\tskipped (%s)\n' "${d39#*$'\t'}" >> "$STATUS"; echo "  39 Couple carrier screen: skipped: ${d39#*$'\t'}" ;;
   esac
 }
+publish_progress
 # The OwnHealth file reads summary.json, so it is written only after step 24 wrote a fresh one.
 report=failed facts=skipped
 for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh; do
@@ -710,7 +722,7 @@ for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh;
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
   r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
-  if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$r" >> "$STATUS"; live_step "${sc%%-*}" "$r"; fi
+  if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then printf 'step\t%s\t%s\n' "${sc%%-*}" "$r" >> "$STATUS"; publish_progress; live_step "${sc%%-*}" "$r"; fi
 done
 [ "$rc" -eq 0 ] || exit "$rc"
 [ "$facts" = ok ] && oh=", the OwnHealth file ${S}/facts/${SAMPLE}_genome_facts.json" || oh="; the OwnHealth file was not written (${facts})"

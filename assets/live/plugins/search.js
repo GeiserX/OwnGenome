@@ -142,9 +142,19 @@
     if (note) { out.appendChild(note); }
   }
 
+  function useIndex(data) {
+    if (!data || !data.terms) { return; }
+    index = data;
+    input.disabled = false;
+    input.placeholder = 'Gene or rsID, like BRCA2';
+    status.textContent = Object.keys(data.terms).length + ' genes and rsIDs in these results. Typing searches them here, in this browser.';
+    show();
+  }
+
   function onState(state) {
     var c = state && state.plugins && state.plugins.search;
     if (!out || !c) { return; }
+    if ('data' in c) { useIndex(c.data); return; }
     if (!c.file) {
       // The file went away (step 24 deletes it before it writes the report again).
       if (shownKey !== null) {
@@ -152,7 +162,7 @@
       }
       return;
     }
-    var key = c.file + '@' + c.mtime;
+    var key = c.file;
     if (key === shownKey) { return; }
     shownKey = key;
     fetch(encodeURIComponent(c.file), { credentials: 'same-origin', cache: 'no-store' })
@@ -163,13 +173,7 @@
         return r.json();
       })
       .then(function (data) {
-        if (key !== shownKey || !data || !data.terms) { return; }
-        index = data;
-        input.disabled = false;
-        input.placeholder = 'Gene or rsID, like BRCA2';
-        status.textContent = Object.keys(data.terms).length + ' genes and rsIDs in these results. Typing searches them here, '
-          + 'in this browser.';
-        show();
+        if (key === shownKey) { useIndex(data); }
       })
       .catch(function () { if (key === shownKey) { shownKey = null; } });
   }

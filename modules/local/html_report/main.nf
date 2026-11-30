@@ -57,16 +57,14 @@ process HTML_REPORT {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, saveAs: { name -> name == "versions.yml" ? name : null }
 
     input:
     tuple val(meta), path(vcf, stageAs: 'input/sample.vcf.gz'), path(outputs, stageAs: 'input/*')
 
     output:
-    tuple val(meta), path("${meta.id}_report.html"), emit: html_report
-    tuple val(meta), path("summary.json"),             emit: summary
-    tuple val(meta), path("${meta.id}_search_index.json"), emit: search_index
-    tuple val(meta), path("${meta.id}_charts.json"),   emit: charts
+    tuple val(meta), path("${meta.id}_report.html"), path("summary.json"),
+        path("${meta.id}_search_index.json"), path("${meta.id}_charts.json"), emit: bundle
     path "versions.yml",                              emit: versions
 
     when:
@@ -84,6 +82,7 @@ process HTML_REPORT {
     // The run's --tools names (main.nf checks each against its known list),
     // single-quoted below like gvcf
     def tools = (meta.tools ?: []).join(' ').replace("'", "'\\''")
+    def run_id = meta.run_id.toString().replace("'", "'\\''")
     def model_type = meta.model_type == 'WES' ? 'WES' : ''
     """
     # Where og summary collect looks for each output (rust/crates/og-summary)
@@ -182,6 +181,7 @@ process HTML_REPORT {
         --sample ${id} \\
         --sample-dir "\$S" \\
         --json summary.json \\
+        --run-id '${run_id}' \\
         --declared-sex "${meta.sex ?: ''}" \\
         -o ${id}_report.html \\
         --search-index ${id}_search_index.json \\
@@ -193,7 +193,10 @@ process HTML_REPORT {
 
     stub:
     """
-    touch ${meta.id}_report.html summary.json ${meta.id}_search_index.json ${meta.id}_charts.json
+    touch ${meta.id}_report.html
+    printf '{"run_id":"%s","sections":{}}\n' '${meta.run_id}' > summary.json
+    printf '{}\n' > ${meta.id}_search_index.json
+    printf '{}\n' > ${meta.id}_charts.json
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

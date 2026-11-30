@@ -445,17 +445,17 @@ fn family_entry(port: u16, name: &str) -> Value {
 
 #[test]
 fn home_counts_a_childs_results_to_act_on_from_the_summary_results_json_reads() {
-    // child_a's summary.json has no result to act on and is older than its
-    // step 06; the summary the site collects (results.json's) has two.
+    // Without a publication, the site collects two results to act on.
+    // The saved control below publishes an empty result.
     let f = Fam::new("switch-stale-child");
     f.run("child_a", r#"{"sections": {}, "planted_attention": 5}"#);
-    f.stale("child_a");
+    fs::remove_file(f.w.root().join("child_a/summary.json")).unwrap();
     let srv = start(f.config());
     let e = index_entry(srv.port(), "child_a");
     assert_eq!(
         acts(&e),
         Some(Value::Int(2)),
-        "home counts the stale summary.json: {e:?}"
+        "home failed to count the collected summary: {e:?}"
     );
     assert_eq!(
         field(&family_entry(srv.port(), "child_a"), "attention"),
@@ -501,7 +501,6 @@ fn a_child_with_no_result_to_act_on_keeps_the_numbers_of_its_summary_json() {
         Some(Value::Str("stale lead".into())),
     ];
     for round in ["first", "second"] {
-        // The second request finds the collected summary cached by the first.
         let e = index_entry(srv.port(), "father_a");
         assert_eq!(want(&e), stale, "{round} /runs.json: {e:?}");
     }

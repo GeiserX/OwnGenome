@@ -395,3 +395,50 @@ fn a_finding_page_is_served_only_for_a_finding_of_the_run() {
         .to_lowercase();
     assert!(!log.contains("plantgene1"), "the gene in the access log");
 }
+
+#[test]
+fn the_map_only_uses_results_from_the_requested_snapshot() {
+    let m = Map::new("snapshot-map");
+    let mut cfg = m.config(true);
+    cfg.ops.disk_warn_percent = Some("invalid".into());
+    let server = start(cfg);
+    let route = format!("/runs/{RUN}/snapshot.json");
+    let hash = |response: &Resp| {
+        assert_eq!(response.status, 200);
+        response
+            .header("etag")
+            .unwrap()
+            .trim_matches('"')
+            .to_owned()
+    };
+    let before = hash(&get(server.port(), &route));
+    write(
+        &m.w.root().join(RUN).join("summary.json"),
+        r#"{"sections": {}, "planted": false}"#,
+    );
+    let request_map = |hash: &str| {
+        get(
+            server.port(),
+            &format!("/runs/{RUN}/map.json?snapshot={hash}"),
+        )
+    };
+    let old = request_map(&before);
+    assert_eq!(
+        old.status, 409,
+        "a map was built with newer results than its page"
+    );
+    assert!(m.calls().is_empty());
+
+    let current = get(server.port(), &route);
+    let want = current.json();
+    assert_eq!(request_map(&hash(&current)).status, 200);
+    let calls = m.calls();
+    assert_eq!(calls.len(), 1);
+    let Value::Object(sent) = loads(&calls[0].1).unwrap() else {
+        panic!("invalid map input");
+    };
+    let Value::Object(want) = want else {
+        panic!("invalid snapshot");
+    };
+    assert_eq!(sent.get("results"), want.get("results"));
+}

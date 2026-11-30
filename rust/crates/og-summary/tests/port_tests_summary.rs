@@ -1453,6 +1453,70 @@ fn combined_ugt1a1_agrees(case: &str, pharmcat: &str) {
 }
 
 #[test]
+fn extra_repeats_do_not_compare_an_incomplete_ugt1a1_call() {
+    let d = Sample::new("extra-repeats-incomplete-ugt1a1", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            ugt: "7/7",
+            ..ExtraRepeats::default()
+        },
+    );
+    let cpic = "Gene\tDiplotype\tPhenotype\tStatus\n\
+UGT1A1\t*1/*1\tNormal Metabolizer\t";
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}incomplete\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*1", "not_compared");
+    let ugt = repeat_reading(&summary, "UGT1A1");
+    expect(ugt, "pharmcat", r#"".""#);
+    assert!(string(ugt, "reading").contains("Not compared with PharmCAT"));
+
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}normal\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*1", "agrees");
+    expect(repeat_reading(&summary, "UGT1A1"), "pharmcat", r#""*1/*1""#);
+}
+
+#[test]
+fn extra_repeats_do_not_compare_a_non_normal_ugt1a1_call_with_unread_sites() {
+    let d = Sample::new("extra-repeats-ugt1a1-unread-sites", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            ugt: "7/8",
+            ..ExtraRepeats::default()
+        },
+    );
+    let cpic = "Gene\tDiplotype\tPhenotype\tStatus\n\
+UGT1A1\t*1/*28\tIntermediate Metabolizer";
+    d.put(
+        "cpic/S_phenotypes.tsv",
+        format!("{cpic} [incomplete: positions not read: rs1]\tnon-normal\n"),
+    );
+
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*28", "not_compared");
+    let ugt = repeat_reading(&summary, "UGT1A1");
+    expect(ugt, "status", r#""read""#);
+    expect(ugt, "pharmcat", r#"".""#);
+    let reading = string(ugt, "reading");
+    assert!(reading.contains("1 decreased-function allele"), "{reading}");
+    assert!(
+        reading.contains("did not read all defining positions"),
+        "{reading}"
+    );
+
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}\tnon-normal\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*28", "agrees");
+    expect(
+        repeat_reading(&summary, "UGT1A1"),
+        "pharmcat",
+        r#""*1/*28""#,
+    );
+}
+
+#[test]
 fn extra_repeats_compare_a_combined_pharmcat_allele() {
     combined_ugt1a1_agrees("extra-repeats-exf", "*80+*28/*1");
 }

@@ -54,7 +54,7 @@ use std::io::Write;
 use std::path::Path;
 
 const USAGE: &str = "usage: og summary collect --sample SAMPLE --sample-dir SAMPLE_DIR [--out OUT]
-                          [--declared-sex DECLARED_SEX] [--assets ASSETS] [--only {a,b,c}]
+                          [--declared-sex DECLARED_SEX] [--assets ASSETS] [--only {a,b,c}] [--run-id ID]
 ";
 
 const OPTS: &[Opt] = &[
@@ -62,6 +62,7 @@ const OPTS: &[Opt] = &[
     Opt("--sample-dir", Kind::Value, true),
     Opt("--declared-sex", Kind::Value, false),
     Opt("--out", Kind::Value, false),
+    Opt("--run-id", Kind::Value, false),
     Opt("--assets", Kind::Value, false),
     Opt("--only", Kind::Choice(&["a", "b", "c"]), false),
 ];
@@ -148,10 +149,18 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
         Group::B => group_b::collect(&input).map(|s| s.to_json()),
         Group::A | Group::C => collect(&input).map(|s| s.to_json()),
     };
-    let value = match read {
+    let mut value = match read {
         Ok(v) => v,
         Err(e) => return crate::finish(Err(e), err),
     };
+    if let Some(run_id) = a.get("--run-id")
+        && let pycompat::json::Value::Object(fields) = &mut value
+    {
+        fields.insert(
+            "run_id".into(),
+            pycompat::json::Value::Str(run_id.to_owned()),
+        );
+    }
     let body = match dumps(
         &value,
         &Dump {
