@@ -2,8 +2,8 @@
 # tests/setup/ab.sh: install one setup component twice, with bash (side A)
 # and with og (side B), and compare everything the two runs left: the
 # install trees file by file (og dev install-manifest), the exit codes, the
-# logs with times masked, the missing list, the images and pinned tags each
-# side added or removed, the Nextflow plugin folder, bin/.og, and who owns
+# logs with times masked, the missing list, the image references (tags,
+# pinned tags and digest references) each side added, moved or removed, the Nextflow plugin folder, bin/.og, and who owns
 # what each side wrote (skipped, with [SKIP], where WORK_DIR keeps no file
 # owners).
 #
@@ -14,15 +14,16 @@
 #   side A: OG_SETUP=bash scripts/setup.sh --COMPONENT <install folder>
 #   side B: OG_SETUP=og og setup install --COMPONENT <install folder>
 # Side B calls og directly and never setup.sh, so it cannot fall back to
-# bash; when og has no `setup install`, ab.sh stops before side A, so build
-# an og that has it first. --bash-vs-bash runs side A's command on both
+# bash; when og has no `setup install`, or does not run COMPONENT itself
+# (og setup ported), ab.sh stops before side A. --bash-vs-bash runs side A's command on both
 # sides: it finds the bytes that change from one run to the next (the
 # allowlist's rows), and its result says no og side ran.
 #
 # Both sides install into the same empty folder, WORK_DIR/install, moved to
 # WORK_DIR/a or WORK_DIR/b afterwards, so a path written into a file is the
-# same on both. WORK_DIR must not hold install, a or b; it defaults to a new
-# temporary folder and is kept, with each side's log, exit code, manifests
+# same on both. WORK_DIR must not hold install, a, b or og.before; it
+# defaults to a new temporary folder and is kept, with each side's log,
+# exit code, manifests
 # (and their errors, NAME.manifest.err), and the compares.
 #
 # Environment (anything else exported, such as ARCHAIC_REGIONS, reaches
@@ -49,9 +50,18 @@
 # component wrote and the compare reads byte for byte is flipped in tree B,
 # and the compare must go red and name it.
 #
+# pull-only runs in image-only mode: --pull-only installs no files, so both
+# sides run without an install folder, as a user runs it, and side A must
+# pull at least one image instead (run it on an engine that lacks some of
+# versions.env's images; a pin alone is not a pull). The control drops one image side B added from
+# its image list, and the images compare must go red and name it. Every
+# other check runs as for any component.
+#
 # Exit 0 when every check is green, 1 when one is red, 2 when an argument is
 # wrong, side B has no og to run, a manifest cannot be taken, tree A holds
-# nothing new, or the control did not go red.
+# nothing new (pull-only: side A pulled no image), a reference side A
+# changed cannot be put back before side B, or the control did not go
+# red.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -70,6 +80,9 @@ fi
 comp=$1
 case "$comp" in '' | -* | */* | *' '*) usage ;; esac
 if [ "$comp" = refresh-clinvar ]; then words=(--refresh clinvar); else words=("--${comp}"); fi
+# --pull-only writes no files: compare it by what it does to the images.
+images_only=false
+if [ "$comp" = pull-only ]; then images_only=true; fi
 expect=${AB_EXPECT_EXIT:-0}
 case "$expect" in '' | *[!0-9]*)
   echo "ERROR: AB_EXPECT_EXIT=${expect} is not an exit code." >&2
@@ -83,9 +96,9 @@ else
   work=$(mktemp -d "${TMPDIR:-/tmp}/og-ab.XXXXXX")
 fi
 work=$(cd "$work" && pwd)
-for d in install a b; do
+for d in install a b og.before; do
   if [ -e "${work}/${d}" ]; then
-    echo "ERROR: ${work}/${d} exists; give a WORK_DIR without install, a and b." >&2
+    echo "ERROR: ${work}/${d} exists; give a WORK_DIR without install, a, b and og.before." >&2
     exit 2
   fi
 done
@@ -119,6 +132,12 @@ else
     echo "       build og from this checkout (scripts/setup.sh --og), or pass --bash-vs-bash to compare bash with bash." >&2
     exit 2
   fi
+  # A flag og does not run goes back to setup.sh: side B would be bash too.
+  if ! "$OG" setup ported "${words[0]}" >/dev/null 2>&1; then
+    echo "ERROR: og does not run ${words[0]} (og setup ported ${words[0]}): side B would hand it back to setup.sh, so both sides would be bash." >&2
+    echo "       Pass --bash-vs-bash to compare bash with bash." >&2
+    exit 2
+  fi
 fi
 
 manifest() { "$OG" dev install-manifest "$@"; }
@@ -133,9 +152,15 @@ take() {
   }
 }
 
-# images: the engine's tags and image ids, sorted; "unavailable" without one.
+# images: every reference on the engine with the full id of its image, one
+# per line, sorted: each tag NAME:TAG and each digest reference
+# NAME@sha256:HEX; "unavailable" without an engine.
 images() {
-  "$ENGINE" image ls --digests --format '{{.Repository}}:{{.Tag}}\t{{.ID}}' 2>/dev/null | LC_ALL=C sort \
+  "$ENGINE" image ls --digests --no-trunc --format '{{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.ID}}' 2>/dev/null \
+    | awk -F'\t' '$1 != "" && $1 != "<none>" {
+        if ($2 != "" && $2 != "<none>") print $1 ":" $2 "\t" $4
+        if ($3 != "" && $3 != "<none>") print $1 "@" $3 "\t" $4
+      }' | LC_ALL=C sort -u \
     || echo unavailable
 }
 
@@ -165,35 +190,103 @@ named() {
     END { exit !found }' "${work}/a.log"
 }
 
-# undo_images: remove the tags side A added for an image its log names (an
-# image with no other tag goes with its last one), so side B starts from the
-# images side A started from: it pulls and pins what side A pulled and
-# pinned, and logs it the same way. A tag another job on the engine added
-# while side A ran is not named in side A's log and is left alone. A tag is
-# named by its full NAME:TAG. A pinned tag, which the log does not print, is
-# side A's only when the log prints one digest reference NAME[:TAG]@sha256:HEX
-# that gives that tag the way setup.sh's pinned_tag does. Another tag of the
-# same image name, another image's pinned tag at the same digest, or a tag
-# with the name of one logged image and the digest of another, is not side A's.
-undo_images() {
-  local tag ref name last pinned n=0
-  pinned=$(grep -oE '[[:alnum:]][[:alnum:]_./:-]*@sha256:[0-9a-f]{64}' "${work}/a.log" |
+# digest_refs: each digest reference side A's log prints, as NAME@sha256:HEX
+# (a NAME:TAG@sha256:HEX loses its tag, as the engine keeps it).
+digest_refs() {
+  grep -oE '[[:alnum:]][[:alnum:]_./:-]*@sha256:[0-9a-f]{64}' "${work}/a.log" |
     while IFS= read -r ref; do
       name=${ref%@sha256:*} last=${ref%@sha256:*}
       last=${last##*/}
       [[ "$last" == *:* ]] && name=${name%:*}
-      printf 'localhost/pgp-pinned/%s:sha256-%s\n' "${name//:/-}" "${ref##*@sha256:}"
-    done || true)
-  while IFS=$'\t' read -r tag _; do
-    case "$tag" in
-      */pgp-pinned/*:sha256-*)
-        grep -qxF -- "$tag" <<<"$pinned" || continue
-        ;;
-      *) named "$tag" || continue ;;
+      printf '%s@sha256:%s\n' "$name" "${ref##*@sha256:}"
+    done | LC_ALL=C sort -u || true
+}
+
+# own_images: the versions.env variables of the images the component pulls
+# (og setup flags --long); for pull-only, skip optional images as setup does.
+own_images() {
+  if [ "$comp" = pull-only ]; then
+    awk -F= '/^[A-Z0-9_]+_IMAGE=/ && !/# optional/ { print $1 }' "${ROOT}/versions.env" 2>/dev/null || true
+  else
+    "$OG" setup flags --long 2>/dev/null | awk -F'\t' -v f="${words[0]}" '$1 == f { n = split($4, v, /[, ]+/); for (i = 1; i <= n; i++) if (v[i] != "") print v[i] }' || true
+  fi
+}
+
+# pinned_tags: the localhost/pgp-pinned/ tag setup's pinned_tag gives each
+# digest reference side A's log prints, and each digest versions.env pins
+# for one of the component's own images, which setup pins without a word
+# when the image is there already.
+pinned_tags() {
+  local v ref name last
+  {
+    grep -oE '[[:alnum:]][[:alnum:]_./:-]*@sha256:[0-9a-f]{64}' "${work}/a.log" || true
+    if [ -f "${ROOT}/versions.env" ]; then
+      for v in $(own_images); do
+        grep -E "^${v}=" "${ROOT}/versions.env" | grep -oE '[[:alnum:]][[:alnum:]_./:-]*@sha256:[0-9a-f]{64}' || true
+      done
+    fi
+  } | while IFS= read -r ref; do
+    name=${ref%@sha256:*} last=${ref%@sha256:*}
+    last=${last##*/}
+    [[ "$last" == *:* ]] && name=${name%:*}
+    printf 'localhost/pgp-pinned/%s:sha256-%s\n' "${name//:/-}" "${ref##*@sha256:}"
+  done | LC_ALL=C sort -u
+}
+
+# undo_images: put the engine's references back as they were before side A,
+# for those side A changed, so side B starts where side A started and must
+# pull and pin the same images again. Each reference side A added, moved to
+# another image or removed is compared, from the image lists before and
+# after side A. One is side A's when its log names it: a tag by its full
+# NAME:TAG (never the image name alone), a digest reference by
+# NAME@sha256:HEX, a pinned tag by the digest reference that gives it, as
+# setup.sh's pinned_tag does, or by a digest versions.env pins for one of
+# the component's own images. A digest reference is side A's too when one
+# of side A's tags of the same NAME points at its image (a pull by tag adds
+# both). Any other change is another job's and is left alone. A reference
+# side A added goes; one it moved or removed is tagged again onto the image
+# it had. ab.sh stops when a reference of side A's cannot be put back.
+undo_images() {
+  local digests pinned ref id old sign n=0 m=0 bad=""
+  digests=$(digest_refs)
+  pinned=$(pinned_tags)
+  LC_ALL=C comm -3 "${work}/a.before.images" "${work}/a.images" \
+    | awk -F'\t' '{ if ($1 != "") print "-\t" $1 "\t" $2; else print "+\t" $2 "\t" $3 }' >"${work}/a.changed"
+  : >"${work}/a.owned"
+  while IFS=$'\t' read -r sign ref id; do
+    case "$ref" in
+      */pgp-pinned/*:sha256-*) grep -qxF -- "$ref" <<<"$pinned" || continue ;;
+      *@sha256:*) grep -qxF -- "$ref" <<<"$digests" || continue ;;
+      *) named "$ref" || continue ;;
     esac
-    "$ENGINE" rmi "$tag" >/dev/null 2>&1 && n=$((n + 1))
-  done < <(LC_ALL=C comm -13 "${work}/a.before.images" "${work}/a.images" | grep -v ':<none>' || true)
-  echo "   removed ${n} image tag(s) side A added, for side B to add again"
+    printf '%s\t%s\t%s\n' "$sign" "$ref" "$id" >>"${work}/a.owned"
+  done <"${work}/a.changed"
+  # A digest reference of an image one of side A's own tags of that name points at.
+  awk -F'\t' '
+    FILENAME == ARGV[1] { if ($1 == "+" && $2 !~ /@sha256:/) { n = $2; sub(/:[^:\/]*$/, "", n); tag[n "\t" $3] = 1 } next }
+    $1 == "+" && $2 ~ /@sha256:/ { n = $2; sub(/@sha256:.*/, "", n); if ((n "\t" $3) in tag) print }
+  ' "${work}/a.owned" "${work}/a.changed" >"${work}/a.owned.digests"
+  LC_ALL=C sort -u -o "${work}/a.owned" "${work}/a.owned" "${work}/a.owned.digests"
+  # Tags first: a digest reference may go with its image's last tag.
+  while IFS=$'\t' read -r ref; do
+    old=$(awk -F'\t' -v r="$ref" '$1 == r { print $2 }' "${work}/a.before.images")
+    if [ -n "$old" ]; then
+      "$ENGINE" tag "$old" "$ref" >/dev/null 2>&1 && m=$((m + 1))
+    elif "$ENGINE" rmi "$ref" >/dev/null 2>&1; then
+      n=$((n + 1))
+    fi
+  done < <(cut -f2 "${work}/a.owned" | LC_ALL=C sort -u | awk '{ print ($0 ~ /@sha256:/ ? 1 : 0) "\t" $0 }' | LC_ALL=C sort -k1,1n -s | cut -f2)
+  echo "   removed ${n} image reference(s) side A added, for side B to add again"
+  if [ "$m" -gt 0 ]; then echo "   put back ${m} image reference(s) side A moved or removed"; fi
+  # Each of side A's references must be as it was before side A.
+  images >"${work}/a.undone.images"
+  while IFS= read -r ref; do
+    [ "$(awk -F'\t' -v r="$ref" '$1 == r' "${work}/a.before.images")" = "$(awk -F'\t' -v r="$ref" '$1 == r' "${work}/a.undone.images")" ] || bad+=" ${ref}"
+  done < <(cut -f2 "${work}/a.owned" | LC_ALL=C sort -u)
+  if [ -n "$bad" ]; then
+    echo "ERROR: cannot put back the image reference(s) side A changed:${bad}; side B would not start where side A started." >&2
+    exit 2
+  fi
 }
 
 # delta SIDE: what the side changed in the image list, "+" added and "-"
@@ -281,10 +374,13 @@ for side in a b; do
   images >"${work}/${side}.before.images"
   mkdir "${work}/install" "${work}/${side}.nxf"
   seed "${work}/install"
-  echo "== side ${side}: ${cmd[*]} ${work}/install"
+  # A user runs --pull-only with no folder.
+  dir="${work}/install"
+  if $images_only; then dir=""; fi
+  echo "== side ${side}: ${cmd[*]}${dir:+ ${dir}}"
   start=$SECONDS
   rc=0
-  NXF_HOME="${work}/${side}.nxf" "${cmd[@]}" "${work}/install" >"${work}/${side}.log" 2>&1 || rc=$?
+  NXF_HOME="${work}/${side}.nxf" "${cmd[@]}" ${dir:+"$dir"} >"${work}/${side}.log" 2>&1 || rc=$?
   echo "$rc" >"${work}/${side}.exit"
   echo "   exit ${rc} after $((SECONDS - start)) s"
   mv "${work}/install" "${work}/${side}"
@@ -300,15 +396,28 @@ done
 
 # Tree A must hold something the seed did not: a file or link that is not
 # in the seed as it is, or a new folder. Otherwise the run proves nothing.
-new=$(awk -F'\t' '
-  FILENAME == ARGV[1] { if (FNR > 2) { row[$0] = 1; if ($2 == "d") dir[$1] = 1 } next }
-  FNR > 2 && !($0 in row) && !($2 == "d" && ($1 in dir)) { n++ }
-  END { print n + 0 }' "$seed_tsv" "${work}/a.tsv")
-if [ "$new" -eq 0 ]; then
-  echo "ERROR: tree A holds nothing the seed did not (side A exit $(cat "${work}/a.exit")): the compare would prove nothing; read ${work}/a.log." >&2
-  exit 2
+# In image-only mode, side A must pull an image and add a reference.
+if $images_only; then
+  added=$(grep -c '^+' "${work}/a.images.delta" || true)
+  # Setup reports successful pulls. Another job can add an ID, and a pull
+  # can add a reference to an ID already present under another name.
+  pulled=$(awk '/^\[OK\] Docker images: [0-9]+ pulled,/ { n = $4 } END { print n + 0 }' "${work}/a.log")
+  if [ "$added" -eq 0 ] || [ "$pulled" -eq 0 ]; then
+    echo "ERROR: side A pulled no image (side A exit $(cat "${work}/a.exit"), ${added} reference(s) added): the compare would prove nothing; run on an engine that lacks some of versions.env's images, and read ${work}/a.log." >&2
+    exit 2
+  fi
+  echo "   side A: ${added} image reference(s) added, ${pulled} image(s) pulled"
+else
+  new=$(awk -F'\t' '
+    FILENAME == ARGV[1] { if (FNR > 2) { row[$0] = 1; if ($2 == "d") dir[$1] = 1 } next }
+    FNR > 2 && !($0 in row) && !($2 == "d" && ($1 in dir)) { n++ }
+    END { print n + 0 }' "$seed_tsv" "${work}/a.tsv")
+  if [ "$new" -eq 0 ]; then
+    echo "ERROR: tree A holds nothing the seed did not (side A exit $(cat "${work}/a.exit")): the compare would prove nothing; read ${work}/a.log." >&2
+    exit 2
+  fi
+  echo "   tree A: ${new} entries the seed did not hold"
 fi
-echo "   tree A: ${new} entries the seed did not hold"
 
 red=0
 check() { # NAME COMMAND...: run a check, print its verdict, keep its output.
@@ -364,47 +473,63 @@ if [ -n "${AB_SEED:-}" ]; then
 fi
 grep '^ALLOWED' "${work}/check.tree.txt" "${work}/check.nxf-home.txt" 2>/dev/null | sed 's/^/         /' || true
 
-# The control: one flipped bit in a file the component wrote in tree B must
-# turn the tree compare red.
-control_args=(--control "${work}/b.tsv" --allow "$allow")
-# With no seed there is nothing to leave out.
-if [ -n "${AB_SEED:-}" ]; then control_args+=(--not-in "$seed_tsv"); fi
-path=$(manifest "${control_args[@]}") || {
-  echo "ERROR: tree B has no file the component wrote that is compared byte for byte, to plant the control in." >&2
-  exit 2
-}
-# The file may still be a hard link into the seed: give B its own copy first.
-# printf -v keeps a trailing newline in the name, which $( ) would strip.
-printf -v rel '%b' "$path"
-real="${work}/b/${rel}"
-# A short name beside it: a 255-byte name plus a suffix would be too long.
-copy=$(mktemp "${real%/*}/.ab-copy.XXXXXX")
-if ! cp -p "$real" "$copy" || ! mv -f "$copy" "$real"; then
-  rm -f "$copy"
-  echo "ERROR: could not give tree B its own copy of ${path}; a flip could reach the seed through a hard link." >&2
-  exit 2
-fi
-# A read-only file gets owner write for each flip only, so tree B keeps its
-# mode and the compare sees one difference, the content.
-flip() {
-  if [ -w "$real" ]; then
-    manifest --flip "${work}/b" "$path" >/dev/null
-  else
-    chmod u+w "$real"
-    manifest --flip "${work}/b" "$path" >/dev/null
-    chmod u-w "$real"
+# The control. In image-only mode, side B's image list less one image it
+# added must turn the images compare red. Otherwise one flipped bit in a
+# file the component wrote in tree B must turn the tree compare red.
+if $images_only; then
+  line=$(grep -m 1 '^+' "${work}/b.images.delta" || true)
+  tag=$(printf '%s\n' "$line" | cut -f 2)
+  ctl=0
+  if [ -n "$line" ]; then
+    grep -vxF -- "$line" "${work}/b.images.delta" >"${work}/b.images.control" || true
+    same_file "${work}/a.images.delta" "${work}/b.images.control" >"${work}/check.control.txt" 2>&1 || ctl=$?
   fi
-}
-flip
-take b.control "${work}/b"
-crc=0
-manifest --compare "${work}/a.tsv" "${work}/b.control.tsv" --allow "$allow" >"${work}/check.control.txt" || crc=$?
-flip
-if [ "$crc" -ne 1 ] || ! grep -qF "DIFF	content	${path}	" "${work}/check.control.txt"; then
-  echo "ERROR: one flipped bit in ${path} did not turn the compare red (exit ${crc}): the compare cannot fail." >&2
-  exit 2
+  if [ -z "$line" ] || [ "$ctl" -eq 0 ] || ! grep -qF -- "$tag" "${work}/check.control.txt"; then
+    echo "ERROR: side B's image list less one image it added did not turn the images compare red${tag:+ (${tag})}: the compare cannot fail." >&2
+    exit 2
+  fi
+  echo "[OK]   control: side B's image list less ${tag} is red"
+else
+  control_args=(--control "${work}/b.tsv" --allow "$allow")
+  # With no seed there is nothing to leave out.
+  if [ -n "${AB_SEED:-}" ]; then control_args+=(--not-in "$seed_tsv"); fi
+  path=$(manifest "${control_args[@]}") || {
+    echo "ERROR: tree B has no file the component wrote that is compared byte for byte, to plant the control in." >&2
+    exit 2
+  }
+  # The file may still be a hard link into the seed: give B its own copy first.
+  # printf -v keeps a trailing newline in the name, which $( ) would strip.
+  printf -v rel '%b' "$path"
+  real="${work}/b/${rel}"
+  # A short name beside it: a 255-byte name plus a suffix would be too long.
+  copy=$(mktemp "${real%/*}/.ab-copy.XXXXXX")
+  if ! cp -p "$real" "$copy" || ! mv -f "$copy" "$real"; then
+    rm -f "$copy"
+    echo "ERROR: could not give tree B its own copy of ${path}; a flip could reach the seed through a hard link." >&2
+    exit 2
+  fi
+  # A read-only file gets owner write for each flip only, so tree B keeps its
+  # mode and the compare sees one difference, the content.
+  flip() {
+    if [ -w "$real" ]; then
+      manifest --flip "${work}/b" "$path" >/dev/null
+    else
+      chmod u+w "$real"
+      manifest --flip "${work}/b" "$path" >/dev/null
+      chmod u-w "$real"
+    fi
+  }
+  flip
+  take b.control "${work}/b"
+  crc=0
+  manifest --compare "${work}/a.tsv" "${work}/b.control.tsv" --allow "$allow" >"${work}/check.control.txt" || crc=$?
+  flip
+  if [ "$crc" -ne 1 ] || ! grep -qF "DIFF	content	${path}	" "${work}/check.control.txt"; then
+    echo "ERROR: one flipped bit in ${path} did not turn the compare red (exit ${crc}): the compare cannot fail." >&2
+    exit 2
+  fi
+  echo "[OK]   control: one flipped bit in ${path} is red, and restored"
 fi
-echo "[OK]   control: one flipped bit in ${path} is red, and restored"
 
 if $bvb; then label="bash vs bash (no og side ran)"; else label="bash vs og"; fi
 if [ "$red" -eq 0 ]; then
