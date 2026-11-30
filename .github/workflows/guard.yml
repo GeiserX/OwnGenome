@@ -526,54 +526,16 @@ jobs:
       - name: cargo test (workspace except the two crates with Chrome tests)
         run: cargo test --workspace --locked --no-fail-fast --exclude og-browser --exclude og-live
 
-      # Cargo lists og-live's test-enabled targets and doctests. Integration
-      # tests that call chrome_or_skip run in chrome. The remaining integration
-      # tests, unit tests, and doctests run in rust.
+      - name: Control (og-live targets follow Cargo's resolved features)
+        run: ../scripts/ci/og-live-test-targets.sh --self-test
+
+      # Chrome runs integration tests that call chrome_or_skip. Rust runs
+      # the other integration tests, unit tests, and doctests.
       - &og_live_targets
         name: Sort og-live's test targets into Chrome and the rest
         if: ${{ !cancelled() }}
         shell: bash
-        run: |
-          rows=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "og-live") | .targets[]
-              | select(.test or .doctest)
-              | [.name, .kind[0], .test, .doctest, .src_path] | @tsv')
-          chrome=() rust_args=()
-          rust_doctests=false
-          while IFS=$'\t' read -r name kind test_enabled doctest src; do
-            if [ "$doctest" = true ]; then rust_doctests=true; fi
-            if [ "$test_enabled" != true ]; then continue; fi
-            case "$kind" in
-              test)
-                [ -f "$src" ] || { echo "ERROR: no source ${src} for the og-live target ${name}"; exit 1; }
-                if grep -qF chrome_or_skip "$src"; then
-                  chrome+=("$name")
-                else
-                  rust_args+=(--test "$name")
-                fi
-                ;;
-              bin|example|bench)
-                rust_args+=("--$kind" "$name")
-                ;;
-              lib|rlib|dylib|cdylib|staticlib|proc-macro)
-                rust_args+=(--lib)
-                ;;
-              *)
-                echo "ERROR: cannot assign og-live target ${name} of kind ${kind}"
-                exit 1
-                ;;
-            esac
-          done <<< "$rows"
-          if [ "${#chrome[@]}" -eq 0 ]; then
-            echo "ERROR: no og-live integration tests call chrome_or_skip"
-            exit 1
-          fi
-          echo "Chrome job: ${chrome[*]}"
-          echo "Rust job: ${rust_args[*]} (doctests: ${rust_doctests})"
-          printf '%s\n' \
-            "OG_LIVE_CHROME_TARGETS=${chrome[*]}" \
-            "OG_LIVE_RUST_ARGS=${rust_args[*]}" \
-            "OG_LIVE_DOCTESTS=${rust_doctests}" >> "$GITHUB_ENV"
+        run: ../scripts/ci/og-live-test-targets.sh >> "$GITHUB_ENV"
 
       - name: cargo test (og-live without Chrome)
         if: ${{ !cancelled() && env.OG_LIVE_RUST_ARGS != '' }}
@@ -1025,16 +987,8 @@ jobs:
           echo "$out"
           if grep -q '^skip: bin/og is not built' <<<"$out"; then echo "ERROR: the case was skipped, with og built"; exit 1; fi
 
-      # No owned Python: every *.py file, python shebang, Python heredoc,
-      # python, pip or uv call and setup-python step in shell, Makefiles,
-      # Nextflow, workflows, JavaScript and command tables, and Python run
-      # from a Rust string fails unless tests/python-allow.tsv names its file
-      # (third-party Python in its own pinned image, or a line that runs none).
-      # The matching rules have their planted cases in og-dev's cargo tests;
-      # the four controls here prove the gate reads this checkout: a new
-      # untracked .py file, a new python3 call in a script, the list without
-      # one of its rows, and a setup-python step back in docs.yml (the site
-      # is built in PYTHON_IMAGE) each turn it red.
+      # Check interpreter uses in the working tree. The controls plant an
+      # owned script, a call, a missing allow row and a setup action.
       - name: og dev python-gate
         working-directory: .
         run: |
@@ -1054,12 +1008,21 @@ jobs:
           expect_red 'a planted bin/*.py' 'FAIL bin/planted_gate_probe.py:0: file'
           rm -f bin/planted_gate_probe.py
           printf '#!/usr/bin/env bash\npython3 -c "print(1)"\n' > scripts/planted-gate-probe.sh
-          expect_red 'a planted Python call' 'FAIL scripts/planted-gate-probe.sh:2: call'
+          expect_red 'a planted Python call' 'FAIL scripts/planted-gate-probe.sh:2: mention'
           rm -f scripts/planted-gate-probe.sh
-          # The gate's own rule for a row: not blank, not a # comment.
+          remove_row() {
+            local rc=0
+            grep -vxF -- "$1" "$2" || rc=$?
+            if [ "$rc" -eq 1 ]; then return 0; fi
+            return "$rc"
+          }
+          # The gate skips blank lines and lines that start with #.
           row=$(grep -v -m 1 -E '^(#|[[:space:]]*$)' tests/python-allow.tsv || true)
           if [ -n "$row" ]; then
-            grep -vxF -- "$row" tests/python-allow.tsv > "${ctl}/allow.tsv"
+            printf '%s\n' "$row" > "${ctl}/sole.tsv"
+            remove_row "$row" "${ctl}/sole.tsv" > "${ctl}/empty.tsv"
+            test ! -s "${ctl}/empty.tsv"
+            remove_row "$row" tests/python-allow.tsv > "${ctl}/allow.tsv"
             expect_red 'the list without its first row' "FAIL ${row%%$'\t'*}:" --allow "${ctl}/allow.tsv"
           else
             echo "The allow list has no row, so there is no row to remove."

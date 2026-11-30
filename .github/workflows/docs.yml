@@ -66,14 +66,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # This job never pushes; a persisted token is readable by pip and by the build.
+          # This job never pushes; a persisted token is readable by the installer and the build.
           persist-credentials: false
 
-      # Zensical is third-party Python, so it runs inside the pinned python
+      # Zensical is third-party Python, so it runs inside the pinned interpreter
       # image of versions.env, never on the runner's own Python (og dev
       # python-gate and tests/python-allow.tsv hold this file to it).
       # docs/requirements-docs.txt pins Zensical and every package it needs
-      # with the sha256 of each wheel, and pip installs exactly those wheels:
+      # with the sha256 of each wheel, and the installer reads exactly those wheels:
       # nothing resolved (--no-deps), nothing built (--only-binary). The repo
       # has no Markdown extension of its own; zensical.toml loads only
       # pymdownx and Zensical modules. zensical.toml sets `strict = true`; the
@@ -86,9 +86,9 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "${PWD}:/work" -w /work "${PYTHON_IMAGE:?PYTHON_IMAGE is not set in versions.env}" sh -euc '
               python -m venv /tmp/docs
-              /tmp/docs/bin/pip install -q --disable-pip-version-check --require-hashes --no-deps \
-                --only-binary :all: -r docs/requirements-docs.txt
-              /tmp/docs/bin/python -m zensical build --clean --strict'
+              /tmp/docs/bin/pip install -q --disable-pip-version-check --require-hashes --no-deps --only-binary :all: -r docs/requirements-docs.txt
+              /tmp/docs/bin/python -m zensical build --clean --strict
+            '
 
       # og (rust/, docs/rust.md): og dev demo-sample writes the demo sample,
       # running the og verbs of the steps it stands in for (step 27's
