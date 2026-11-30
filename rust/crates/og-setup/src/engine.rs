@@ -37,23 +37,19 @@ fn sub_path<'a>(base: &str, host: &'a str) -> Option<&'a str> {
 
 pub fn cpath(genome: &str, downloads: Option<&str>, host: &str) -> Result<String, String> {
     let g = trim_slash(genome);
-    let h = trim_slash(host);
-    if h == g {
+    if host == g {
         return Ok("/genome".to_owned());
     }
-    if let Some(rest) = sub_path(g, h) {
+    if let Some(rest) = sub_path(g, host) {
         return Ok(format!("/genome{rest}"));
     }
-    if let Some(dl) = downloads.map(trim_slash).filter(|d| !d.is_empty()) {
-        if h == dl {
-            return Ok("/downloads".to_owned());
-        }
-        if let Some(rest) = sub_path(dl, h) {
-            return Ok(format!("/downloads{rest}"));
-        }
+    if let Some(dl) = downloads.map(trim_slash).filter(|d| !d.is_empty())
+        && let Some(rest) = sub_path(dl, host)
+    {
+        return Ok(format!("/downloads{rest}"));
     }
     Err(format!(
-        "ERROR: {host} is outside GENOME_DIR ({genome}); containers only see GENOME_DIR (and OG_DOWNLOADS)."
+        "ERROR: {host} is outside GENOME_DIR ({g}); containers only see GENOME_DIR (and OG_DOWNLOADS)."
     ))
 }
 
@@ -118,17 +114,17 @@ impl RunIn {
                 "HOME=/tmp".into(),
             ]);
         }
-        a.extend(["-v".into(), format!("{}:/genome:ro", p.genome)]);
         let g = trim_slash(&p.genome);
+        a.extend(["-v".into(), format!("{g}:/genome:ro")]);
         if let Some(dl) = &p.downloads {
             let dl_t = trim_slash(dl);
             let inside = dl_t == g || sub_path(g, dl_t).is_some();
-            if !inside && Path::new(dl).is_dir() {
-                a.extend(["-v".into(), format!("{dl}:/downloads:ro")]);
+            if !inside && Path::new(dl_t).is_dir() {
+                a.extend(["-v".into(), format!("{dl_t}:/downloads:ro")]);
             }
         }
         if let Some(s) = &p.sample {
-            let host = format!("{}/{s}", p.genome);
+            let host = format!("{g}/{s}");
             std::fs::create_dir_all(&host)
                 .map_err(|e| format!("ERROR: cannot make {host}: {e}"))?;
             a.extend(["-v".into(), format!("{host}:/genome/{s}")]);
@@ -173,18 +169,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cpath_accepts_downloads_root_and_trailing_slashes() {
-        assert_eq!(
-            cpath("/data/genome", Some("/mnt/dl"), "/mnt/dl"),
-            Ok("/downloads".to_owned())
-        );
+    fn cpath_matches_bash_trailing_slashes_and_rejects_downloads_root() {
+        assert!(cpath("/data/genome", Some("/mnt/dl"), "/mnt/dl").is_err());
         assert_eq!(
             cpath("/data/genome/", None, "/data/genome/ref"),
             Ok("/genome/ref".to_owned())
         );
         assert_eq!(
-            cpath("/data/genome/", Some("/mnt/dl/"), "/mnt/dl/sub"),
-            Ok("/downloads/sub".to_owned())
+            cpath("/data/genome/", None, "/data/genome/ref/"),
+            Ok("/genome/ref/".to_owned())
+        );
+        assert_eq!(
+            cpath("/data/genome/", Some("/mnt/dl/"), "/mnt/dl/sub/"),
+            Ok("/downloads/sub/".to_owned())
         );
         let d = std::env::temp_dir().join(format!("og-engine-slash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
