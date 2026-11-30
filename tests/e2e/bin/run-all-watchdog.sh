@@ -13,6 +13,9 @@ cp "$REPO"/scripts/lib/* "$checkout/scripts/lib/"
 cp "$REPO"/versions.env "$checkout/"
 ln -s "$REPO/assets" "$checkout/assets"
 printf 'echo "report called"\n' > "$checkout/scripts/24-html-report.sh"
+# run-all.sh may publish the report run through scripts/publish-run.sh; like
+# the report steps, publication is stubbed here.
+printf 'exit 0\n' > "$checkout/scripts/publish-run.sh"
 touch "$checkout/bin/write_manifest.sh" "$checkout/scripts/generate-report.sh" "$checkout/scripts/ownhealth-facts.sh"
 
 # The task image is the runtime image from versions.env.
