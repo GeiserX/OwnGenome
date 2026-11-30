@@ -38,7 +38,7 @@ check_eq "the cDNA check table has the cdna_check column" \
   "$(head -n 1 "$T1" 2>/dev/null | tr '\t' '\n' | grep -cx cdna_check)" 1
 check_eq "one row per hit" "$(awk 'NR > 1' "$T1" 2>/dev/null | wc -l | tr -d ' ')" \
   "$(awk 'NR > 1' "$HITS_TSV" | wc -l | tr -d ' ')"
-check_eq "no real hit is flagged" "$(awk -F'\t' 'NR > 1 && $9 == "flagged"' "$T1" 2>/dev/null | wc -l | tr -d ' ')" 0
+check_eq "no real hit is flagged" "$(awk_count "$T1" -F'\t' 'NR > 1 && $9 == "flagged"')" 0
 check_eq "the planted hit on genomic reads is checked and clear" \
   "$(awk -F'\t' -v c="$CHR" -v p="$POS" '$1 == c && $2 == p {print $9}' "$T1" 2>/dev/null)" clear
 check_ge "the planted hit's alt reads are counted" \
@@ -106,7 +106,7 @@ check_eq "the spliced alt reads at the planted hit are flagged" "$(cut -f9 <<< "
 check_eq "12 of 12 alt reads and 0 of 10 ref reads clipped at the exon edge" "$(cut -f5-8 <<< "$ROW" | tr '\t' ' ')" "12 12 10 0"
 check "the step's log names the flagged hit" has "FLAGGED ${CHR}:${POS} " "$(cat "$STEP_LOG")"
 check_eq "the other hits stay unflagged" \
-  "$(awk -F'\t' -v c="$CHR" -v p="$POS" 'NR > 1 && $9 == "flagged" && !($1 == c && $2 == p)' "$T2" 2>/dev/null | wc -l | tr -d ' ')" 0
+  "$(awk_count "$T2" -F'\t' -v c="$CHR" -v p="$POS" 'NR > 1 && $9 == "flagged" && !($1 == c && $2 == p)')" 0
 
 # --- 3. both reports print the flag beside the hit --------------------------------
 FLAG="possible cDNA/transgene contamination: check the reads"

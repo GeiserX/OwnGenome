@@ -67,7 +67,7 @@ check_eq "control CHPS: GENEC with the deletion on the other copy reads trans" \
 H="${GENOME_DIR}/${SAMPLE}/slivar/${SAMPLE}_compound_het_pairs.tsv"
 check_eq "${SAMPLE} (case 42): step 31 wrote the pairs table" "$(head -1 "$H" 2>/dev/null)" "$COLS"
 check_eq "${SAMPLE}: every pair is trans, cis or unknown" \
-  "$(awk -F'\t' 'NR > 1 && $10 !~ /^(trans|cis|unknown)$/' "$H" 2>/dev/null | wc -l | tr -d ' ')" 0
+  "$(awk_count "$H" -F'\t' 'NR > 1 && $10 !~ /^(trans|cis|unknown)$/')" 0
 M="${GENOME_DIR}/MANEQ/slivar/MANEQ_compound_het_pairs.tsv"
 if [ -s "$M" ]; then
   check_eq "MANEQ (no BAM): the GENEH pair is unknown, with the reason" \
