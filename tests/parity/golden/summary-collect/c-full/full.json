@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "sample": "S",
- "generated_utc": "2026-11-16 16:16 UTC",
+ "generated_utc": "2026-11-30 23:29 UTC",
  "run": {
   "status_file": false,
   "started_utc": null,
@@ -751,8 +751,8 @@
     "total": 8,
     "deletions": 5,
     "duplications": 3,
-    "significant": 7,
-    "significant_filtered": 4,
+    "significant": 6,
+    "significant_filtered": 3,
     "filtered_chry": 1,
     "dropped": {
      "q0": 1,

@@ -52,23 +52,6 @@ fn leading_number(s: &[u8]) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// GRCh38's pseudoautosomal regions, 1-based and inclusive, as in
-/// `assets/par_grch38.bed`.
-const PAR_X: [(u64, u64); 2] = [(10_001, 2_781_479), (155_701_383, 156_030_895)];
-const PAR_Y: [(u64, u64); 2] = [(10_001, 2_781_479), (56_887_903, 57_217_415)];
-
-/// True where a caller may write one copy: chrX and chrY outside the
-/// pseudoautosomal regions, and mitochondrial contigs (chrM/MT).
-fn one_copy(chrom: &[u8], pos: u64) -> bool {
-    let par = match chrom.strip_prefix(b"chr").unwrap_or(chrom) {
-        b"X" => &PAR_X,
-        b"Y" => &PAR_Y,
-        b"M" | b"MT" => return true,
-        _ => return false,
-    };
-    !par.iter().any(|&(a, b)| (a..=b).contains(&pos))
-}
-
 /// What a record's GT says.
 #[derive(Clone, Copy, PartialEq)]
 enum Gt {
@@ -240,7 +223,7 @@ fn lines(text: &[u8]) -> Vec<&[u8]> {
 /// The call at one site.
 fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (Vec<u8>, Vec<u8>) {
     let pos = leading_number(nth(st, 2));
-    let haploid = one_copy(nth(st, 1), pos as u64);
+    let haploid = og_io::one_copy(nth(st, 1), pos as u64);
     let (mut found, mut other, mut why, mut why_other) = (None, Vec::new(), None, None);
     for vr in vcf {
         if !same(nth(vr, 1), nth(st, 1)) || !same(nth(vr, 2), nth(st, 2)) {
@@ -357,7 +340,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                     }
                 }
             }
-            if !gap && covered_to.is_some_and(|cur| cur >= site_end) {
+            if first_non_ref.is_none() && !gap && covered_to.is_some_and(|cur| cur >= site_end) {
                 let rank = |call: &[u8]| match call {
                     b"ref (low confidence)" => 0u8,
                     b"ref (shallow)" => 1,
@@ -839,6 +822,22 @@ mod tests {
                 true
             ),
             "hemizygous|GQ 99, DP 30"
+        );
+    }
+
+    #[test]
+    fn multi_base_deletion_with_overlapping_gvcf_alt_and_companion_ref_block_is_no_call() {
+        let del = "chr7\t1000\tACGTA\tA";
+        // Probe 3: earlier 0/1 deletion in gVCF plus companion 0/0 ref block covering the span.
+        assert_eq!(
+            run_at(
+                del,
+                "",
+                "chr7\t998\t1004\tTTACGTA\tT\t0/1\t50\t30\tPASS\n\
+                 chr7\t999\t1010\tT\t<*>\t0/0\t40\t28\tPASS\n",
+                true
+            ),
+            "no call|the gVCF record over the site is not a reference call (GT 0/1)"
         );
     }
 }

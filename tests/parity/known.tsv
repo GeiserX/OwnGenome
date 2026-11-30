@@ -150,3 +150,15 @@ consumer	export-old-table	stderr	og consumer export refuses a site table without
 consumer	export-old-table	out/S_23andme_v5.zip	og consumer export refuses a site table without the '## table_format: 2' line (built before the strand came from the liftover chain) with exit 2 and the rebuild command, where the oracle exported it
 consumer	export-old-table	out/S_ancestrydna_layout.zip	og consumer export refuses a site table without the '## table_format: 2' line (built before the strand came from the liftover chain) with exit 2 and the rebuild command, where the oracle exported it
 consumer	export-old-table	out/S_consumer_export.tsv	og consumer export refuses a site table without the '## table_format: 2' line (built before the strand came from the liftover chain) with exit 2 and the rebuild command, where the oracle exported it
+# Intentional clinical report and filter fixes (#681).
+lookup	site-in-deletion	stdout	#681: upstream passing called deletion (chr7:500 ACGT>A) now wins over the covering gVCF ref block (chr7:501-520)
+lookup	site-hemizygous-block	stdout	#681: haploid GT=0 gVCF ref block at non-PAR chrX:1500 is now labeled hemizygous reference
+vcf-csq-rank	gnomad	out.vcf	#681: CRLF line endings are stripped before reading trailing FORMAT fields (DP=10 -> PGP_CALL=ok) and 1/2 calls check alt allele balance (AB0.20 -> PGP_CALL=weak)
+vcf-csq-rank	edge	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
+vcf-csq-rank	edge-floors	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
+vcf-csq-rank	synthetic-500k	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
+summary-collect	c-full	full.json	#681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
+summary-collect	c-float-nan	float-nan.json	#681: CNVpytor NaN e-values no longer count as significant (1->0, significant_filtered 1->0)
+summary-collect	all	all.json	#681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
+summary-collect	all-history	all-history.json	#681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
+report-render	c-full,c-float-nan,all,all-history,a-*,s-*	*.html,*.txt	#681: rendered reports reflect CNVpytor NaN e-value fix from summary-collect (significant 7->6 / 1->0, significant_filtered 4->3 / 1->0)
