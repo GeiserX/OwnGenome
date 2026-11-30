@@ -53,37 +53,15 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
-process HTML_REPORT {
-    tag "$meta.id"
-    label 'process_low'
-
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, saveAs: { name -> name == "versions.yml" ? name : null }
-
-    input:
-    tuple val(meta), path(vcf, stageAs: 'input/sample.vcf.gz'), path(outputs, stageAs: 'input/*')
-
-    output:
-    tuple val(meta), path("${meta.id}_report.html"), path("summary.json"),
-        path("${meta.id}_search_index.json"), path("${meta.id}_charts.json"), emit: bundle
-    path "versions.yml",                              emit: versions
-
-    when:
-    task.ext.when == null || task.ext.when
-
-    script:
+// The task's first half, which the stub runs too: link each input into the
+// folder layout og summary collect reads. An input with no place stops the
+// task, so a stub run fails on an input the real task would reject.
+def report_layout(meta) {
     def id = meta.id
     // single-quoted on the command line below, so a ' in a name is closed, escaped and reopened
     def gvcf = meta.gvcf ? meta.gvcf[0].toString().replace("'", "'\\''") : ''
     def gvcf_index = meta.gvcf ? meta.gvcf[1].toString().replace("'", "'\\''") : ''
     def gvcf_suffix = gvcf_index.endsWith('.csi') ? 'csi' : 'tbi'
-    def release = workflow.manifest.version ?: ''
-    // --intervals as given, single-quoted below like gvcf; the task script puts it on one line
-    def intervals = params.intervals ? params.intervals.toString().replace("'", "'\\''") : ''
-    // The run's --tools names (main.nf checks each against its known list),
-    // single-quoted below like gvcf
-    def tools = (meta.tools ?: []).join(' ').replace("'", "'\\''")
-    def run_id = meta.run_id.toString().replace("'", "'\\''")
-    def model_type = meta.model_type == 'WES' ? 'WES' : ''
     """
     # Where og summary collect looks for each output (rust/crates/og-summary)
     S=layout/${id}
@@ -95,25 +73,6 @@ process HTML_REPORT {
         ln -s "\$(readlink -f "input/\$gvcf")" "\$S/vcf/${id}.g.vcf.gz"
         ln -s "\$(readlink -f "input/\$gvcf_index")" "\$S/vcf/${id}.g.vcf.gz.${gvcf_suffix}"
     fi
-    # The release this run is (bash: bin/write_manifest.sh's run pipeline_version row)
-    release='${release}'
-    [ -z "\$release" ] || printf 'run\\tpipeline_version\\t%s\\n' "\$release" >> "\$S/run_manifest.tsv"
-    # The regions this run was limited to (bash: the run intervals row), so
-    # og summary collect marks the genome-wide sections partial; one line with
-    # single spaces, as bin/write_manifest.sh writes INTERVALS
-    intervals='${intervals}'
-    read -r -d '' -a regions <<< "\$intervals" || true
-    [ "\${#regions[@]}" -eq 0 ] || printf 'run\\tintervals\\t%s\\n' "\${regions[*]}" >> "\$S/run_manifest.tsv"
-    # The steps this run selected (the bash runner records none), so og
-    # summary collect lists a selected step that wrote nothing as
-    # "selected, no result"
-    tools='${tools}'
-    [ -z "\$tools" ] || printf 'run\\ttools\\t%s\\n' "\$tools" >> "\$S/run_manifest.tsv"
-    # An exome (--model_type WES), so og summary collect reads mosdepth's
-    # on-target mean depth; no row for a whole genome, as the bash runner
-    # writes none
-    model_type='${model_type}'
-    [ -z "\$model_type" ] || printf 'run\\tmodel_type\\t%s\\n' "\$model_type" >> "\$S/run_manifest.tsv"
     for f in input/*; do
         n=\$(basename "\$f")
         if [ -n "\$gvcf" ] && { [ "\$n" = "\$gvcf" ] || [ "\$n" = "\$gvcf_index" ]; }; then continue; fi
@@ -174,6 +133,57 @@ process HTML_REPORT {
             *) echo "ERROR: HTML_REPORT got an input it has no place for: \$(basename "\$f")" >&2; exit 1 ;;
         esac
     done
+    """
+}
+
+process HTML_REPORT {
+    tag "$meta.id"
+    label 'process_low'
+
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, saveAs: { name -> name == "versions.yml" ? name : null }
+
+    input:
+    tuple val(meta), path(vcf, stageAs: 'input/sample.vcf.gz'), path(outputs, stageAs: 'input/*')
+
+    output:
+    tuple val(meta), path("${meta.id}_report.html"), path("summary.json"),
+        path("${meta.id}_search_index.json"), path("${meta.id}_charts.json"), emit: bundle
+    path "versions.yml",                              emit: versions
+
+    when:
+    task.ext.when == null || task.ext.when
+
+    script:
+    def id = meta.id
+    def release = workflow.manifest.version ?: ''
+    // --intervals as given, single-quoted below like report_layout's gvcf; the task script puts it on one line
+    def intervals = params.intervals ? params.intervals.toString().replace("'", "'\\''") : ''
+    // The run's --tools names (main.nf checks each against its known list),
+    // single-quoted below like report_layout's gvcf
+    def tools = (meta.tools ?: []).join(' ').replace("'", "'\\''")
+    def run_id = meta.run_id.toString().replace("'", "'\\''")
+    def model_type = meta.model_type == 'WES' ? 'WES' : ''
+    """
+    ${report_layout(meta)}
+    # The release this run is (bash: bin/write_manifest.sh's run pipeline_version row)
+    release='${release}'
+    [ -z "\$release" ] || printf 'run\\tpipeline_version\\t%s\\n' "\$release" >> "\$S/run_manifest.tsv"
+    # The regions this run was limited to (bash: the run intervals row), so
+    # og summary collect marks the genome-wide sections partial; one line with
+    # single spaces, as bin/write_manifest.sh writes INTERVALS
+    intervals='${intervals}'
+    read -r -d '' -a regions <<< "\$intervals" || true
+    [ "\${#regions[@]}" -eq 0 ] || printf 'run\\tintervals\\t%s\\n' "\${regions[*]}" >> "\$S/run_manifest.tsv"
+    # The steps this run selected (the bash runner records none), so og
+    # summary collect lists a selected step that wrote nothing as
+    # "selected, no result"
+    tools='${tools}'
+    [ -z "\$tools" ] || printf 'run\\ttools\\t%s\\n' "\$tools" >> "\$S/run_manifest.tsv"
+    # An exome (--model_type WES), so og summary collect reads mosdepth's
+    # on-target mean depth; no row for a whole genome, as the bash runner
+    # writes none
+    model_type='${model_type}'
+    [ -z "\$model_type" ] || printf 'run\\tmodel_type\\t%s\\n' "\$model_type" >> "\$S/run_manifest.tsv"
     find layout | sort
 
     og report render \\
@@ -193,6 +203,7 @@ process HTML_REPORT {
 
     stub:
     """
+    ${report_layout(meta)}
     touch ${meta.id}_report.html
     printf '{"run_id":"%s","sections":{}}\\n' '${meta.run_id}' > summary.json
     printf '{}\\n' > ${meta.id}_search_index.json
