@@ -128,6 +128,11 @@ esac
 # is not up.
 # shellcheck source=lib/common.sh
 . "${_dir0}/lib/common.sh"
+if [ "$_cfg_root" != "$PGP_ROOT" ]; then
+  PGP_ROOT=$_cfg_root
+  # shellcheck disable=SC1091
+  . "${PGP_ROOT}/versions.env"
+fi
 if [ -n "$SAMPLE" ]; then validate_sample "$SAMPLE"; fi
 
 ###############################################################################
