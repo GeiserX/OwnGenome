@@ -576,6 +576,19 @@ printf 'manifest {\n    name = "x"\n}\n' > "${D}/nextflow.config"
 expect 1 "a manifest with no version is refused" --repo "$D" declared
 cause "declares no version"
 
+# --- failed-run diagnostics ---
+# The benchmark and regression steps send all output to two logs; a failed
+# run must archive both, or it leaves nothing to explain the failure.
+wf="${REPO}/.github/workflows/hg002-accuracy.yml"
+archive=$(awk '/- name: Archive failed benchmark diagnostics/{f=1; next} f && /^      - name:/{f=0} f' "$wf")
+for log in hg002-benchmark.log hg002-regression.log; do
+  if grep -qF "runner.temp }}/${log}" <<< "$archive"; then
+    ok "a failed accuracy run archives ${log}"
+  else
+    bad "a failed accuracy run does not archive ${log}"
+  fi
+done
+
 # --- the real tree ---
 expect 0 "the real tree: the declared version" declared
 echo "$out"

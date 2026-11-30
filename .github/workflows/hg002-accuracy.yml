@@ -93,6 +93,7 @@ jobs:
           if ! scripts/ci/hg002-runner-resources.sh "$report" \
             scripts/ci/hg002-release-evidence.sh measure "$RUNNER_TEMP/hg002-work" "$report/baseline" \
             > "$RUNNER_TEMP/hg002-benchmark.log" 2>&1; then
+            tail -n 80 "$RUNNER_TEMP/hg002-benchmark.log" >&2
             echo 'ERROR: The full-chr20 benchmark did not finish. See the resource report and task trace.' >&2
             exit 1
           fi
@@ -117,6 +118,7 @@ jobs:
           if ! scripts/ci/hg002-runner-resources.sh "$report/control-resources" \
             scripts/ci/hg002-release-evidence.sh measure "$work" "$report/control" \
             > "$RUNNER_TEMP/hg002-regression.log" 2>&1; then
+            tail -n 80 "$RUNNER_TEMP/hg002-regression.log" >&2
             echo 'ERROR: The narrowed Nextflow benchmark did not finish. See its resource report and task trace.' >&2
             exit 1
           fi
@@ -136,6 +138,8 @@ jobs:
         with:
           name: hg002-full-chr20-calibration-${{ github.sha }}
           path: |
+            ${{ runner.temp }}/hg002-benchmark.log
+            ${{ runner.temp }}/hg002-regression.log
             ${{ runner.temp }}/hg002-accuracy/resources.tsv
             ${{ runner.temp }}/hg002-accuracy/time.txt
             ${{ runner.temp }}/hg002-accuracy/*/chr20.summary.csv
