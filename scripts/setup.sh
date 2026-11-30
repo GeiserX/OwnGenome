@@ -2475,13 +2475,15 @@ annotation_score_terms() {
 
 # Install the traps before creating the stage. The command substitution
 # ignores watched signals so it can return the path even if the whole
-# process group is signalled while mktemp is running.
+# process group is signalled while mktemp is running. Clean up and re-raise
+# the signal so Ctrl-C stops the enclosing installer instead of looking like
+# a handled exit 130.
 annotation_stage() {
   stage=""
   trap '[ -z "$stage" ] || rm -rf -- "$stage"' EXIT
-  trap 'exit 129' HUP
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"; stage=""; trap - HUP; kill -s HUP "$BASHPID"' HUP
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"; stage=""; trap - INT; kill -s INT "$BASHPID"' INT
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"; stage=""; trap - TERM; kill -s TERM "$BASHPID"' TERM
   stage=$(trap '' HUP INT TERM; mktemp -d "$1")
 }
 

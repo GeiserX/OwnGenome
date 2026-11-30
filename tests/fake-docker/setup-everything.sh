@@ -121,6 +121,10 @@ case "$1" in
     [ "$2/$3" = setup/revel ]
     "${REPO_ROOT}/bin/og" setup revel "$(host "$4")" "$(host "$5")" ;;
   bgzip)
+    if [ -n "${FAKE_REVEL_BGZIP_READY:-}" ]; then
+      : > "$FAKE_REVEL_BGZIP_READY"
+      exec /bin/sleep 30
+    fi
     # Like bgzip, a new file in the container's mode, not the input's.
     file=$(host "$3")
     gzip -nc "$file" > "${file}.gz" && rm -f "$file" ;;
@@ -373,3 +377,36 @@ printf 'setup\t--missing-installer\tvcfanno\t-\tplanted test row\n' >> "${COPY}/
 run_expect 3 unknown "$SETUP" --everything "$G"
 output_has unknown '^ERROR: unknown setup flag: --missing-installer$'
 output_has unknown '^  - --missing-installer \(planted test row\)$'
+
+# Ctrl-C (SIGINT to the process group) during REVEL staging must stop the
+# whole run, remove the stage, and leave AlphaMissense unstarted.
+rm -f "${G}/annotations/revel_grch38.tsv.gz" "${G}/annotations/revel_grch38.tsv.gz.tbi" \
+  "${G}/annotations/AlphaMissense_hg38.tsv.gz" "${G}/annotations/AlphaMissense_hg38.tsv.gz.tbi"
+ready="${CASE_WORK}/revel-sigint.ready"
+rm -f "$ready"
+: > "$FAKE_DOCKER_LOG"
+setsid env --default-signal=INT OG_SETUP=bash FAKE_REVEL_BGZIP_READY="$ready" \
+  "$SETUP" --annotation-scores "$G" > "${CASE_WORK}/revel-sigint.out" 2>&1 &
+pgid=$!
+waited=0
+while [ ! -e "$ready" ] && kill -0 "$pgid" 2>/dev/null; do
+  if [ "$waited" -ge 200 ]; then
+    kill -KILL -- "-$pgid" 2>/dev/null || true
+    fail 'REVEL staging did not reach bgzip'
+  fi
+  /bin/sleep 0.05
+  waited=$((waited + 1))
+done
+[ -e "$ready" ] || fail "REVEL staging exited before bgzip: $(cat "${CASE_WORK}/revel-sigint.out")"
+kill -INT -- "-$pgid"
+rc=0
+wait "$pgid" || rc=$?
+[ "$rc" -eq 130 ] || fail "SIGINT during REVEL staging exited ${rc}, expected 130: $(cat "${CASE_WORK}/revel-sigint.out")"
+leftover=$(find "${G}/annotations" -maxdepth 1 -name '.revel.*')
+[ -z "$leftover" ] || fail "SIGINT during REVEL staging left stage behind: ${leftover}"
+[ ! -e "${G}/annotations/.setup-scores.lock" ] || fail 'SIGINT during REVEL staging left .setup-scores.lock behind'
+[ ! -e "${G}/annotations/AlphaMissense_hg38.tsv.gz" ] && [ ! -e "${G}/annotations/AlphaMissense_hg38.tsv.gz.tbi" ] \
+  || fail 'SIGINT during REVEL staging continued to AlphaMissense'
+if grep -q 'AlphaMissense' "$FAKE_DOCKER_LOG" || grep -q 'Could not install REVEL' "${CASE_WORK}/revel-sigint.out"; then
+  fail "SIGINT during REVEL staging did not stop the run: $(cat "${CASE_WORK}/revel-sigint.out")"
+fi
