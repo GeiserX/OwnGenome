@@ -157,17 +157,17 @@ The step wrote 13 MB. `setup.sh --ancestry-fine-panel` took 73 minutes. It store
 
 ### Painting accuracy and runtime
 
-The benchmark simulates genomes in five scenarios on chromosomes 9, 15, 16 and 21. It builds them from a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each other group gives four. The held-out people are removed from the phasing panel, the painting map and the frequency model. Both engines paint the same phased genomes with the same references, from a panel capped at 200 per group. The painter is tuned on genomes 1 to 20 and judged once on genomes 21 to 30, which no tuning step saw. These are the judge results:
+The benchmark simulates genomes in five scenarios on chromosomes 9, 15, 16 and 21. It builds them from a fixed set of 19 held-out people who each project at least 99% to their own continental group. Three are Karitiana or Surui references for the Americas, and each other group gives four. The held-out people are removed from the phasing panel, the painting map and the frequency model. Both engines paint the same phased genomes with the same references, from a panel capped at 200 per group. The painter is tuned on genomes 1 to 30 and judged once on genomes 31 to 40, which did not exist when the painter and the floors were fixed. These are the judge results:
 
 | Scenario | og accuracy | RFMix accuracy | og dosage R² | RFMix dosage R² | og seconds | RFMix seconds | og peak MiB | RFMix peak MiB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| S0 | 0.9880 | 0.9962 | 0.9919 | 0.9976 | 18 | 541 | 186 | 1231 |
-| S1 | 0.9693 | 0.9648 | 0.9771 | 0.9738 | 13 | 540 | 150 | 1265 |
-| S2 | 0.9072 | 0.8764 | 0.9090 | 0.8807 | 20 | 540 | 151 | 1254 |
-| S3 | 0.7048 | 0.6533 | 0.7410 | 0.6742 | 13 | 540 | 120 | 1250 |
-| S4 | 0.8289 | 0.7228 | 0.8421 | 0.7376 | 14 | 540 | 122 | 1287 |
+| S0 | 0.9938 | 0.9948 | 0.9954 | 0.9967 | 10 | 508 | 114 | 1269 |
+| S1 | 0.9567 | 0.9558 | 0.9654 | 0.9647 | 10 | 500 | 117 | 1234 |
+| S2 | 0.9264 | 0.9069 | 0.9269 | 0.9104 | 11 | 507 | 108 | 1227 |
+| S3 | 0.7189 | 0.6445 | 0.7511 | 0.6712 | 5 | 374 | 123 | 1219 |
+| S4 | 0.8297 | 0.7228 | 0.8423 | 0.7203 | 4 | 372 | 118 | 1238 |
 
-The judge run failed one of its ten floors: S3 accuracy scored 0.7048 against a floor of 0.7067. In base-pair accuracy, og scored higher than RFMix in every admixed scenario: recent two-way (S1), recent three-way (S2), and the older mixes S3 and S4. RFMix scored higher on unadmixed genomes (S0, 0.9962 against 0.9880). Most of og's S0 loss is one call. In one East Asian genome, og painted one copy Central and South Asian across the flat map around chromosome 9's centromere: 28 Mb, but only 2.1 cM. og's other S0 errors were on the Native American genomes. RFMix calls about 2 to 4 times fewer false breakpoints. It also placed each group on the right copy more often in S0 and S1, and its stretch counts are nearer the truth in S0 to S2. Painting the four chromosomes took og 13 to 84 seconds and 120 to 186 MiB per genome, with the host under other load. RFMix took 4 to 9 minutes and 1.2 to 1.3 GB. On a whole genome, the painting took 27 to 114 seconds and peaked at about 665 MiB ([On a whole genome](#on-a-whole-genome)).
+The judge run failed two of its ten floors, both in S1: accuracy scored 0.9567 against a floor of 0.9617, and dosage R² 0.9654 against 0.9694. Most of the drop is one stretch. In two S1 genomes, og called the wrong pair of groups across the flat map around chromosome 9's centromere: about 25 Mb, but under 1 cM. In base-pair accuracy, og scored higher than RFMix in every admixed scenario: recent two-way (S1), recent three-way (S2), and the older mixes S3 and S4. RFMix scored higher on unadmixed genomes (S0, 0.9948 against 0.9938). RFMix calls about 2 to 4 times fewer false breakpoints. It also placed each group on the right copy more often in S0 to S2, and its stretch counts are nearer the truth in S0 to S2. Painting the four chromosomes took og 4 to 13 seconds and 108 to 172 MiB per genome. RFMix took 3 to 9 minutes and 1.2 to 1.3 GB. On a whole genome, the painting took 27 to 114 seconds and peaked at about 665 MiB ([On a whole genome](#on-a-whole-genome)).
 
 The painter as first shipped painted one copy of an unadmixed Native American genome East Asian on 13% of its bases. A group with six times more references matched by chance more often. And a flat stretch of the genetic map around chromosome 9's centromere let one call decide 26 Mb. Balanced evidence and the map floor ([The painting](#the-painting)) fixed that genome. The [ancestry engine benchmark](https://github.com/GeiserX/OwnGenome/blob/main/docs/research/ancestry-engine-benchmark.md) has the protocol, both seed sets, the floors, the breakpoint counts and the fraction errors.
 

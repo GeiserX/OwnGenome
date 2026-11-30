@@ -1,56 +1,78 @@
 # Ancestry engine benchmark
 
-Step 26b paints the chromosomes with OwnGenome's two-level painter, in place of the academic-only RFMix. We tune the painter on one set of simulated genomes. Then we judge it once on a second set that no tuning step saw. On the judge seeds og passed nine of its ten floors and failed one: S3 accuracy scored 0.7048 against a floor of 0.7067. In base-pair accuracy, og scored higher than RFMix in every admixed scenario. It scored 0.9693 against 0.9648 in S1 and 0.9072 against 0.8764 in S2. In S3 it scored 0.7048 against 0.6533, and in S4 0.8289 against 0.7228. RFMix scored higher on unadmixed genomes (S0, 0.9962 against 0.9880). For the four benchmark chromosomes, og painted a genome in 13 to 84 seconds with 120 to 186 MiB, depending on the host's load. RFMix took 4 to 9 minutes and 1.2 to 1.3 GB. On a public whole genome, the painting took 27 to 114 seconds on a host under light load and peaked at 659 to 665 MiB.
+Step 26b paints the chromosomes with OwnGenome's two-level painter, in place of the academic-only RFMix. We tune the painter on one set of simulated genomes. Then we judge it once on a second set that no tuning step saw. On the latest judge seeds (genomes 31 to 40) og passed eight of its ten floors and failed two, both in S1: accuracy scored 0.9567 against a floor of 0.9617, and dosage R² 0.9654 against 0.9694. Two S1 genomes lost the flat map around chromosome 9's centromere, and that stretch cost most of the drop. In base-pair accuracy, og scored higher than RFMix in every admixed scenario. It scored 0.9567 against 0.9558 in S1 and 0.9264 against 0.9069 in S2. In S3 it scored 0.7189 against 0.6445, and in S4 0.8297 against 0.7228. RFMix scored higher on unadmixed genomes (S0, 0.9948 against 0.9938). For the four benchmark chromosomes, og painted a genome in 4 to 13 seconds with 108 to 172 MiB. RFMix took 3 to 9 minutes and 1.2 to 1.3 GB. On a public whole genome, the painting took 27 to 114 seconds on a host under light load and peaked at 659 to 665 MiB.
 
 ## How we tune and judge
 
 The benchmark simulates genomes in five scenarios. Genome n of scenario Sk uses seed 100k + n.
 
-- The tuning seeds are genomes 1 to 20. We make every choice of the painter on these: its model, its evidence weight, its map floor, and the gate's floors. Genomes 11 to 20 were the judge seeds of an earlier painter. We have read their results since, so they now count as tuning seeds.
-- The judge seeds are genomes 21 to 30. We fixed the painter and the floors in one commit. Then one run painted the judge seeds from an empty work folder, with no result reused. A judge result changes neither the painter nor the floors.
+- The tuning seeds are genomes 1 to 30. We make every choice of the painter on these: its model, its evidence weight, its map floor, and the gate's floors. Genomes 11 to 30 were the judge seeds of earlier rounds. We have read their results since, so they now count as tuning seeds.
+- The judge seeds are genomes 31 to 40. We fixed the painter and the floors in one commit and pushed it before any of these genomes existed. Then one run made and painted the judge seeds from an empty work folder, with no result reused. A judge result changes neither the painter nor the floors.
 - Each floor is og's pooled score on the tuning seeds less three jackknife standard errors (one genome left out at a time), rounded down. The margin is at least 0.01. S0 accuracy must also be at least 0.98.
-- The judge run must pass the same floors. If it fails one, we report the drop. A later painter is then tuned again on genomes 1 to 30 and judged on new seeds.
+- The judge run must pass the same floors. If it fails one, we report the drop and stop. Whether to tune again is a separate decision.
 - RFMix paints the same phased genomes of both seed sets, with the same references.
 
-The bench reuses a finished step only when the step was made under the same key. The key is the sha256 of the og binary, of every panel file the bench reads, of the tool images and of the settings that change the genomes. A new og binary or a changed panel file therefore runs every step again. The log of each run starts with these sha256 sums and the key. It ends with how many genomes the run painted itself and how many it reused. `runs.tsv` in the work folder records every tool run, with its UTC start and end. A run on the judge seeds is gated only when it painted every genome and ran every RFMix batch itself. Otherwise it prints `GATE: REFUSED`. After the judge run, the bench script got four fixes to its cache and inputs. They change no score, floor or painter code: on a clean work folder, the old and the new script gave the same scores, byte for byte.
+The floors come from 30 tuning genomes, but the judge pools only 10. So the judge score varies about 1.7 times more than the standard error in a floor's margin. A painter that is just as good on new genomes can still miss a floor by chance, mostly in S3, where single genomes score from 0.63 to 0.86.
+
+The bench reuses a finished step only when the step was made under the same key. The key is the sha256 of the og binary, of every panel file the bench reads, of the tool images and of the settings that change the genomes. A new og binary or a changed panel file therefore runs every step again. The log of each run starts with these sha256 sums and the key. It ends with how many genomes the run painted itself and how many it reused. `runs.tsv` in the work folder records every tool run, with its UTC start and end. A run on the judge seeds is gated only when it painted every genome and ran every RFMix batch itself. Otherwise it prints `GATE: REFUSED`. Every bench step runs in a container with no network.
 
 ## Results on the judge seeds
 
-The judge run painted all 50 genomes and ran all 20 RFMix batches itself. An earlier attempt stopped before it scored any genome, because Beagle exited with an error while it phased one S3 genome on a heavily loaded host. We discarded that attempt and ran the judge again from an empty work folder. Each row pools 10 genomes on the same four chromosomes as the tuning seeds. The columns are as in the tuning tables below.
+The judge run made and painted all 50 genomes and ran all 20 RFMix batches itself. Each row pools 10 genomes on the same four chromosomes as the tuning seeds. The columns are as in the tuning tables below.
 
 | Scenario | og accuracy | RFMix accuracy | og dosage R² | RFMix dosage R² | og seconds | RFMix seconds | og peak MiB | RFMix peak MiB | Gate |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| S0 | 0.9880 | 0.9962 | 0.9919 | 0.9976 | 18 | 541 | 186 | 1231 | pass |
-| S1 | 0.9693 | 0.9648 | 0.9771 | 0.9738 | 13 | 540 | 150 | 1265 | pass |
-| S2 | 0.9072 | 0.8764 | 0.9090 | 0.8807 | 20 | 540 | 151 | 1254 | pass |
-| S3 | 0.7048 | 0.6533 | 0.7410 | 0.6742 | 13 | 540 | 120 | 1250 | **fail: accuracy** |
-| S4 | 0.8289 | 0.7228 | 0.8421 | 0.7376 | 14 | 540 | 122 | 1287 | pass |
+| S0 | 0.9938 | 0.9948 | 0.9954 | 0.9967 | 10 | 508 | 114 | 1269 | pass |
+| S1 | 0.9567 | 0.9558 | 0.9654 | 0.9647 | 10 | 500 | 117 | 1234 | **fail: accuracy and dosage R²** |
+| S2 | 0.9264 | 0.9069 | 0.9269 | 0.9104 | 11 | 507 | 108 | 1227 | pass |
+| S3 | 0.7189 | 0.6445 | 0.7511 | 0.6712 | 5 | 374 | 123 | 1219 | pass |
+| S4 | 0.8297 | 0.7228 | 0.8423 | 0.7203 | 4 | 372 | 118 | 1238 | pass |
 
 | Scenario | Haplotype accuracy (og / RFMix) | Stretches per genome (truth / og / RFMix) | Missed breakpoints (og / RFMix / true) | False breakpoints (og / RFMix) | Fitted T (og) | Fraction mean absolute error (og / ADMIXTURE) |
 |---|---:|---:|---:|---:|---:|---:|
-| S0 | 0.9938 / 0.9981 | 8 / 11 / 9 | 0 / 0 / 0 | 31 / 10 | 10.9 | 0.002 / 0.002 |
-| S1 | 0.9037 / 0.9062 | 26 / 56 / 38 | 15 / 43 / 183 | 297 / 99 | 15.4 | 0.016 / 0.016 |
-| S2 | 0.7722 / 0.7697 | 76 / 103 / 75 | 174 / 274 / 689 | 418 / 183 | 17.6 | 0.029 / 0.029 |
-| S3 | 0.7480 / 0.7348 | 106 / 73 / 34 | 679 / 841 / 980 | 351 / 117 | 15.6 | 0.019 / 0.019 |
-| S4 | 0.7609 / 0.7234 | 259 / 171 / 78 | 1237 / 1953 / 2515 | 340 / 94 | 34.0 | 0.012 / 0.012 |
+| S0 | 0.9967 / 0.9974 | 8 / 11 / 9 | 0 / 0 / 0 | 32 / 15 | 10.8 | 0.002 / 0.002 |
+| S1 | 0.8739 / 0.8794 | 26 / 65 / 46 | 27 / 51 / 182 | 363 / 133 | 16.8 | 0.015 / 0.015 |
+| S2 | 0.8056 / 0.8061 | 81 / 94 / 69 | 222 / 317 / 739 | 328 / 126 | 15.8 | 0.026 / 0.026 |
+| S3 | 0.7534 / 0.7283 | 115 / 76 / 32 | 725 / 930 / 1071 | 327 / 101 | 15.8 | 0.024 / 0.024 |
+| S4 | 0.7720 / 0.7436 | 256 / 169 / 74 | 1235 / 1957 / 2484 | 335 / 111 | 33.6 | 0.013 / 0.013 |
 
-**The judge run failed one floor.** S3 accuracy scored 0.7048 against a floor of 0.7067, 0.0019 short. S3 dosage R² passed (0.7410 against 0.7396), and so did every other row. og's S3 accuracy fell 0.039 from the tuning seeds, more than the three standard errors (0.037) the floor allows. The ten judge genomes of S3 scored from 0.6303 to 0.7541 each. We did not change the painter or the floors after this result.
+**The judge run failed two of its ten floors, both in S1.** S1 accuracy scored 0.9567 against a floor of 0.9617. S1 dosage R² scored 0.9654 against 0.9694. Every other row passed, S3 included (0.7189 against 0.7012). In S1, og still scored higher than RFMix (0.9567 against 0.9558). We did not change the painter or the floors after this result.
 
-S0 passed with no margin: 0.9880 against a floor of 0.9879. Nine of its ten genomes scored 0.984 or more. Genome 24, an unadmixed East Asian genome, scored 0.9081, and RFMix painted it right. og painted one of its copies Central and South Asian across chr9:38.6-66.9 Mb. That stretch is the flat map around chromosome 9's centromere: 28 Mb long, but only 2.1 cM and 965 panel SNVs. Base-pair accuracy weighs the stretch by its length in bases, so that one call cost the genome about 8% of its accuracy.
+Two S1 genomes cost most of the drop. In each, og called the wrong pair of groups across the flat map around chromosome 9's centromere. Genome 34 lost chr9:40.2-64.9 Mb: 25 Mb, but only 632 panel SNVs and 0.33 cM. og scored that genome 0.8929, and RFMix 0.9784. Genome 33 lost chr9:38.6-63.2 Mb. There RFMix erred too: og scored 0.9053 and RFMix 0.8976. The other eight S1 genomes scored 0.9472 to 0.9860. Base-pair accuracy weighs such a stretch by its bases, about 7% of a genome's bases on these four chromosomes.
 
-RFMix's time per genome is its batch time divided by the genome count. It trains once per batch, so its time per genome is higher with the 10 judge genomes than with the 20 tuning genomes.
+On the tuning seeds only one S1 genome scored below 0.94. So the floor's margin was narrow: three standard errors of 0.0038. The ten judge genomes vary more. Their own standard error is 0.0102.
+
+RFMix's time per genome is its batch time divided by the genome count. It trains once per batch, so its time per genome is higher with 10 genomes than with 30.
+
+### The first two judge runs
+
+Genomes 11 to 20 judged the painter as it first shipped. Genomes 21 to 30 judged the current painter, with floors from genomes 1 to 20. That run failed one floor: S3 accuracy scored 0.7048 against 0.7067. Its S0 row passed with no margin (0.9880 against 0.9879), because genome 24 lost the same chr9 stretch. Both seed sets are tuning seeds now.
+
+## The second tuning round
+
+On genomes 1 to 30 we tried the settings that act on the flat chr9 stretch and on the older mixes. For S0 to S2 the bench scored all 30 genomes. For S3 and S4 it scored genomes 1 to 12, because the others were still in phasing. Each cell is og accuracy.
+
+| Setting | S0 | S1 | S2 | S3 | S4 |
+|---|---:|---:|---:|---:|---:|
+| Current: evidence weight 0.2, map floor 0.1 cM per Mb | 0.9946 | 0.9732 | 0.9163 | 0.7411 | 0.8036 |
+| Evidence weight 0.1 | 0.9994 | 0.9692 | 0.8878 | not run | not run |
+| Evidence weight 0.15 | 0.9981 | 0.9731 | 0.9092 | 0.7115 | 0.7778 |
+| Evidence weight 0.25 | 0.9927 | 0.9697 | 0.9169 | 0.7506 | 0.8168 |
+| Map floor 1.0 cM per Mb | 0.9960 | 0.9735 | 0.9081 | 0.7338 | 0.7973 |
+
+A lower evidence weight paints the flat chr9 stretch right in unadmixed genomes, but it loses about 0.03 in S3 and S4. A higher weight gains about 0.01 in S3 and S4. It loses S0 and S1, and it calls 102 false breakpoints in S0 instead of 64. A higher map floor costs S2 to S4. An effective population size of 5,000 or 20,000 did not change tuning genome 24 of S0. No setting improved both the flat stretch and S3, so the painter stayed as it is. Only the floors changed: they now come from genomes 1 to 30.
 
 ## Results on the tuning seeds
 
-Both painters used the same phased inputs and the same 816 public references after hold-out, from a panel capped at 200 people per continental group. Each row pools 20 simulated genomes across chromosomes 9, 15, 16 and 21: 114,129 panel SNVs, about 5.0 Morgans.
+Both painters used the same phased inputs and the same 816 public references after hold-out, from a panel capped at 200 people per continental group. Each row pools 30 simulated genomes across chromosomes 9, 15, 16 and 21: 114,129 panel SNVs, about 5.0 Morgans.
 
 | Scenario | og accuracy | RFMix accuracy | og dosage R² | RFMix dosage R² | og seconds | RFMix seconds | og peak MiB | RFMix peak MiB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| S0 | 0.9979 | 0.9976 | 0.9986 | 0.9985 | 84 | 256 | 142 | 1246 |
-| S1 | 0.9751 | 0.9649 | 0.9806 | 0.9721 | 82 | 256 | 155 | 1274 |
-| S2 | 0.9208 | 0.8916 | 0.9233 | 0.8957 | 84 | 256 | 137 | 1253 |
-| S3 | 0.7434 | 0.6366 | 0.7688 | 0.6785 | 77 | 240 | 136 | 1249 |
-| S4 | 0.8139 | 0.7155 | 0.8319 | 0.7309 | 82 | 241 | 152 | 1257 |
+| S0 | 0.9946 | 0.9972 | 0.9964 | 0.9982 | 13 | 191 | 156 | 1252 |
+| S1 | 0.9732 | 0.9649 | 0.9794 | 0.9727 | 11 | 191 | 137 | 1272 |
+| S2 | 0.9163 | 0.8865 | 0.9184 | 0.8907 | 13 | 191 | 172 | 1258 |
+| S3 | 0.7305 | 0.6421 | 0.7595 | 0.6771 | 13 | 185 | 164 | 1263 |
+| S4 | 0.8189 | 0.7179 | 0.8353 | 0.7331 | 12 | 183 | 150 | 1285 |
 
 Accuracy is the share of bases where both ancestry copies are right, in either order. Dosage R² is the squared correlation of the predicted and true copy counts, pooled over bases and groups. Time is the wall time to paint one genome. RFMix paints all the genomes of a scenario in one run per chromosome, so its time is that run's time divided by the genome count. Memory is the highest peak of one container. The runs used 4 threads each, on a shared Linux host that other work loaded heavily. So the times compare the two painters with each other, not with another machine.
 
@@ -66,19 +88,19 @@ T is the simulator's ancestry switch rate, in events per Morgan. It roughly trac
 
 | Scenario | Haplotype accuracy (og / RFMix) | Stretches per genome (truth / og / RFMix) | Missed breakpoints (og / RFMix / true) | False breakpoints (og / RFMix) | Fitted T (og) | Fraction mean absolute error (og / ADMIXTURE) |
 |---|---:|---:|---:|---:|---:|---:|
-| S0 | 0.9989 / 0.9988 | 8 / 9 / 8 | 0 / 0 / 0 | 33 / 12 | 10.3 | 0.002 / 0.002 |
-| S1 | 0.9051 / 0.9076 | 28 / 55 / 38 | 67 / 136 / 412 | 532 / 181 | 14.5 | 0.014 / 0.014 |
-| S2 | 0.7843 / 0.7830 | 78 / 103 / 74 | 360 / 557 / 1413 | 803 / 331 | 17.4 | 0.030 / 0.030 |
-| S3 | 0.7701 / 0.7406 | 108 / 75 / 34 | 1335 / 1720 / 2001 | 682 / 234 | 15.8 | 0.020 / 0.020 |
-| S4 | 0.7667 / 0.7368 | 252 / 167 / 75 | 2474 / 3791 / 4893 | 733 / 189 | 33.3 | 0.013 / 0.013 |
+| S0 | 0.9972 / 0.9986 | 8 / 10 / 8 | 0 / 0 / 0 | 64 / 22 | 10.5 | 0.002 / 0.002 |
+| S1 | 0.9046 / 0.9071 | 27 / 55 / 38 | 82 / 179 / 595 | 829 / 280 | 14.8 | 0.014 / 0.014 |
+| S2 | 0.7802 / 0.7786 | 78 / 103 / 74 | 534 / 831 / 2102 | 1221 / 514 | 17.5 | 0.029 / 0.029 |
+| S3 | 0.7627 / 0.7387 | 107 / 74 / 34 | 2014 / 2561 / 2981 | 1033 / 351 | 15.7 | 0.019 / 0.019 |
+| S4 | 0.7647 / 0.7323 | 254 / 168 / 76 | 3711 / 5744 / 7408 | 1073 / 283 | 33.5 | 0.013 / 0.013 |
 
 Haplotype accuracy scores each copy's own group, with the better of the two phase alignments on each chromosome. Breakpoints are the places where the pair of groups changes. Calls and true breakpoints are matched one to one: in cM order, each true breakpoint takes the nearest call within 1 cM that no other true breakpoint took. A true breakpoint left over is missed, and a call left over is false. So three calls around one true breakpoint count as one match and two false calls. The continental fractions of og and of ADMIXTURE `-P` had the same mean absolute error in every scenario.
 
 ## Where RFMix still wins
 
-- Unadmixed genomes on the judge seeds (S0): RFMix scored 0.9962 against og's 0.9880 in accuracy, and 0.9976 against 0.9919 in dosage R². On the tuning seeds og scored slightly higher (0.9979 against 0.9976). Over the 30 S0 genomes, og erred on the six Native American genomes (0.9843 to 0.9950). It also erred on judge genome 24 (0.9081) and on one East Asian tuning genome (0.9950). RFMix scored 0.9939 to 1.0000 on the Native American genomes, and erred on 10 of the other 24 genomes (0.9843 to 0.9973).
-- Haplotype accuracy: RFMix scored higher in S0 and S1 on the judge seeds (S1: 0.9062 against 0.9037), and in S1 on the tuning seeds (0.9076 against 0.9051). Haplotype accuracy scores each copy's own group. So in S1, og's lead in base-pair accuracy is in the pair of groups at each base, not in which copy carries which group.
-- False breakpoints: RFMix called about 2 to 4 times fewer in every scenario. The ratio was 2.3 to 3.6 on the judge seeds and 2.4 to 3.9 on the tuning seeds. Its stretch counts are nearer the truth in S0 to S2. og misses fewer true breakpoints in S1 to S4.
+- Unadmixed genomes (S0): on the judge seeds RFMix scored 0.9948 against og's 0.9938 in accuracy, and 0.9967 against 0.9954 in dosage R². On the tuning seeds it scored 0.9972 against 0.9946. Over the 30 tuning genomes of S0, og erred on the six Native American genomes (0.9843 to 0.9950), on tuning genome 24 (0.9081) and on one other East Asian genome (0.9950). RFMix scored 0.9939 to 1.0000 on the Native American genomes and 1.0000 on genome 24. It erred on 12 of the 30 genomes (0.9843 to 0.9973).
+- Haplotype accuracy: RFMix scored higher in S0 to S2 on the judge seeds (S1: 0.8794 against 0.8739), and in S0 and S1 on the tuning seeds (S1: 0.9071 against 0.9046). Haplotype accuracy scores each copy's own group. So in S1, og's lead in base-pair accuracy is in the pair of groups at each base, not in which copy carries which group.
+- False breakpoints: RFMix called about 2 to 4 times fewer in every scenario. The ratio was 2.1 to 3.2 on the judge seeds and 2.4 to 3.8 on the tuning seeds. Its stretch counts are nearer the truth in S0 to S2. og misses fewer true breakpoints in S1 to S4.
 
 ## The order of the references
 
@@ -138,7 +160,7 @@ The floors check og's code on 30 fixed genomes per scenario. They do not bound o
 ## Known limits
 
 - The Native American references are few: 70 haplotypes in the full panel and 64 in the benchmark, against 392 for each other group. Balanced evidence takes away the advantage of the larger groups. It does not close the gap for a population with no reference of its own. The six Native American S0 genomes score 0.9843 to 0.9950.
-- The map floor lets the painter switch inside a flat block of the map, but one call can still decide most of the block. Base-pair accuracy counts such a block by its bases. So one wrong call there costs much more accuracy than its few SNVs and cM suggest, as in judge genome 24 of S0.
-- The S3 floor is 0.037 below its tuning score, and the S4 floor 0.029, because genomes with many switches vary a lot. A smaller drop in S3 or S4 does not fail the gate.
-- The judge seeds have now been read. A later change must be tuned on genomes 1 to 30 and judged on new seeds.
+- The map floor lets the painter switch inside a flat block of the map, but one call can still decide most of the block. Base-pair accuracy counts such a block by its bases. So one wrong call there costs much more accuracy than its few SNVs and cM suggest, as in genome 24 of S0 and genomes 33 and 34 of the S1 judge seeds. This stretch decided the failed S1 floors of the last judge run.
+- The S3 floor is 0.029 below its tuning score, and the S4 floor 0.021, because genomes with many switches vary a lot. A smaller drop in S3 or S4 does not fail the gate. The S0 to S2 margins are 0.010 to 0.016, smaller than the spread of a 10-genome judge pool when one genome loses the flat chr9 stretch.
+- Genomes 1 to 40 have now been read. A later change must be judged on new seeds, from genome 41 on.
 - og calls about 2 to 4 times the false breakpoints RFMix calls. A short stretch of a second group is weak evidence on its own.
