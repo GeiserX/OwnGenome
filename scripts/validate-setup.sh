@@ -57,7 +57,7 @@ if command -v iconv >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: environment contains invalid UTF-8" >&2
     exit 1
   fi
-  _cwd=$(pwd && printf x); _cwd=${_cwd%$'\n'x}
+  _cwd=$(pwd -P && printf x); _cwd=${_cwd%$'\n'x}
   if ! printf '%s' "$_cwd" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: working directory path is not valid UTF-8" >&2
     exit 1
