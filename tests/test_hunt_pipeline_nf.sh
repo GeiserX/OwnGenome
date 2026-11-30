@@ -136,7 +136,11 @@ CFG
   check_vntyper fail1  1 1   ""
   check_vntyper ok     1 0   ""
 else
-  echo "SKIP: cannot create /opt/vntyper for VNTYPER stand-in test"
+  if [ "${HUNT_PIPELINE_REQUIRE_NF:-}" = 1 ]; then
+    bad "VNTYPER: cannot create /opt/vntyper and HUNT_PIPELINE_REQUIRE_NF=1"
+  else
+    echo "SKIP: cannot create /opt/vntyper for VNTYPER stand-in test"
+  fi
 fi
 
 # ==============================================================================
@@ -174,13 +178,27 @@ printf '%s\n' "\$cur" > "${T}/state/cur"
 if [ "\$cur" -gt "\$max" ]; then printf '%s\n' "\$cur" > "${T}/state/max"; fi
 rmdir "\$lock"
 
-sleep 0.3
+sleep_wait() {
+  local spid
+  sleep "\$1" &
+  spid=\$!
+  trap 'kill "\$spid" 2>/dev/null || true; wait "\$spid" 2>/dev/null || true; exit 143' TERM
+  wait "\$spid"
+  trap - TERM
+}
+
 if [ -n "\${FAIL_ON_OUT:-}" ] && [[ "\$out" == *"\${FAIL_ON_OUT}"* ]]; then
+  sleep_wait "\${FAIL_SLEEP:-0.3}"
   while ! mkdir "\$lock" 2>/dev/null; do sleep 0.01; done
   cur=\$(cat "${T}/state/cur" 2>/dev/null || echo 1)
   printf '%s\n' "\$((cur - 1))" > "${T}/state/cur"
   rmdir "\$lock"
+  if [ -n "\${FAIL_TIME_FILE:-}" ]; then date +%s > "\${FAIL_TIME_FILE}"; fi
   exit 1
+fi
+sleep_wait "\${SIBLING_SLEEP:-0.3}"
+if [ -n "\${SURVIVED_DIR:-}" ]; then
+  : > "\${SURVIVED_DIR}/\$(basename "\$out")"
 fi
 printf 'ID\tchrom\tstart\tend\tslod\n' > "\$out"
 
@@ -231,12 +249,24 @@ else
   bad "ARCHAIC_IBDMIX run failed: $(tail -n 20 "${T}/nf.log")"
 fi
 
-# Verify a failing background ibdmix job fails the task
-rm -rf "${T}/state/cur" "${T}/state/max" "${T}/work-fail"
-if ( cd "$T" && FAIL_ON_OUT="chr2.Vindija" NXF_HOME="${WORK}/nxf-home" nextflow run "${NP}/main.nf" -c "${T}/run.config" -work-dir "${T}/work-fail" -ansi-log false > "${T}/nf-fail.log" 2>&1 ); then
+# Verify a failing background ibdmix job fails the task and stops sibling jobs
+rm -rf "${T}/state/cur" "${T}/state/max" "${T}/work-fail" "${T}/survived" "${T}/fail-time"
+mkdir -p "${T}/survived"
+if ( cd "$T" && FAIL_ON_OUT="chr2.Altai" FAIL_SLEEP=0.2 SIBLING_SLEEP=3 SURVIVED_DIR="${T}/survived" FAIL_TIME_FILE="${T}/fail-time" NXF_HOME="${WORK}/nxf-home" nextflow run "${NP}/main.nf" -c "${T}/run.config" -work-dir "${T}/work-fail" -ansi-log false > "${T}/nf-fail.log" 2>&1 ); then
   bad "ARCHAIC_IBDMIX exited 0 despite a failing ibdmix background job"
 else
-  ok "ARCHAIC_IBDMIX propagates failing background ibdmix job"
+  END_TS=$(date +%s)
+  FAIL_TS=$(cat "${T}/fail-time" 2>/dev/null || echo 0)
+  AFTER_FAIL=$((END_TS - FAIL_TS))
+  shopt -s nullglob
+  _survived=("${T}/survived"/*)
+  shopt -u nullglob
+  N_SURVIVED=${#_survived[@]}
+  if [ "$N_SURVIVED" -eq 0 ] && [ "$FAIL_TS" -gt 0 ] && [ "$AFTER_FAIL" -lt 6 ]; then
+    ok "ARCHAIC_IBDMIX propagates failing ibdmix job and stops siblings (survived=${N_SURVIVED} after_fail=${AFTER_FAIL}s)"
+  else
+    bad "ARCHAIC_IBDMIX did not stop sibling jobs on failure (survived=${N_SURVIVED} after_fail=${AFTER_FAIL}s; expected survived=0 and after_fail<6s)"
+  fi
 fi
 
 # ==============================================================================

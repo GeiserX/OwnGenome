@@ -80,13 +80,31 @@ process ARCHAIC_IBDMIX {
     """
     mkdir ibdmix
     cp ${gt}/spans.tsv ibdmix/spans.tsv
+    cleanup() {
+        local pids p
+        pids=\$(jobs -p)
+        if [ -n "\$pids" ]; then
+            while IFS= read -r p; do
+                [ -n "\$p" ] && kill "\$p" 2>/dev/null || true
+            done <<< "\$pids"
+            wait 2>/dev/null || true
+        fi
+    }
+    trap cleanup EXIT
     one() {
-        local f="\$1" c a
+        local f="\$1" c="" a pid=""
+        trap 'if [ -n "\${pid:-}" ]; then kill "\$pid" 2>/dev/null || true; wait "\$pid" 2>/dev/null || true; fi; if [ -n "\${c:-}" ]; then rm -f "\$c.gt" "ibdmix/\$c."*.txt.part; fi; exit 143' TERM
         c=\$(basename "\$f" .gt.gz)
-        gzip -dc "\$f" > "\$c.gt"
+        gzip -dc "\$f" > "\$c.gt" &
+        pid=\$!
+        wait "\$pid"
+        pid=""
         for a in Altai Vindija Denisova; do
             ibdmix -g "\$c.gt" -s ${gt}/samples.txt -n "\$a" -r "${gt}/\$c.\$a.mask.bed" -o "ibdmix/\$c.\$a.txt.part" \\
-                -d 4 -m 1 -a 0.01 -e 0.002 -c 2
+                -d 4 -m 1 -a 0.01 -e 0.002 -c 2 &
+            pid=\$!
+            wait "\$pid"
+            pid=""
             mv "ibdmix/\$c.\$a.txt.part" "ibdmix/\$c.\$a.txt"
         done
         rm -f "\$c.gt"
