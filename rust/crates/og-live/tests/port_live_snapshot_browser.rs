@@ -458,6 +458,21 @@ const realTimeout = window.setTimeout.bind(window);
 window.setTimeout = (callback, ms, ...args) => realTimeout(callback, ms === 5000 ? 100 : ms, ...args);
 "#;
 
+// Lets a test hold the HEAD polls. r8InFlight counts the polls the server
+// is still answering.
+const POLL_GATE: &str = r#"
+let r8Gate = null;
+window.r8InFlight = 0;
+window.r8Hold = () => { r8Gate = new Promise(resolve => { window.r8Release = resolve; }); return true; };
+const r8Ungated = window.fetch;
+window.fetch = async (url, opts) => {
+  if (!String(url).endsWith('snapshot.json') || !opts || opts.method !== 'HEAD') return r8Ungated(url, opts);
+  if (r8Gate) await r8Gate;
+  window.r8InFlight += 1;
+  try { return await r8Ungated(url, opts); } finally { window.r8InFlight -= 1; }
+};
+"#;
+
 #[test]
 fn a_hidden_finished_document_bootstraps_from_one_response() {
     let w = Work::new("initial-snapshot-mismatches");
@@ -530,14 +545,22 @@ fn repeated_poll_mismatches_allow_only_one_automatic_reload() {
 #[test]
 fn a_poll_reporting_final_never_navigates() {
     let w = Work::new("finished-snapshot-mismatch");
-    let Some(mut b) = browser(&w, &format!("{COUNT}\n{ACCELERATED}")) else {
+    let Some(mut b) = browser(&w, &format!("{COUNT}\n{ACCELERATED}\n{POLL_GATE}")) else {
         return;
     };
     let server = fixture(&w, false);
     b.go(&path(&server)).unwrap();
     assert!(wait(&mut b, &ready_with(OLD)));
+    // The new finding and the end of the run land in two files. Hold the
+    // polls so none reads one file without the other.
+    assert!(is_true(&mut b, "window.r8Hold()"));
+    assert!(
+        wait(&mut b, "window.r8InFlight === 0"),
+        "a poll never ended"
+    );
     publication(&w, NEW, "");
     store(&w, RUN, &[FINISHED]);
+    b.eval("window.r8Release(); true").unwrap();
     thread::sleep(Duration::from_millis(600));
     assert_eq!(
         b.eval("Number(sessionStorage.r8Navigations)").unwrap(),
