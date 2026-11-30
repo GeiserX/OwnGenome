@@ -71,6 +71,12 @@ pub const ARCHAIC_CHAIN_URL: &str =
 pub const ARCHAIC_TABLE_FORMAT: &str = "archaic-table-v1";
 pub const ARCHAIC_LIFTOVER_XMX: &str = "-Xmx5g";
 pub const ARCHAIC_LIFTOVER_MAX_RECORDS_IN_RAM: &str = "MAX_RECORDS_IN_RAM=50000";
+pub const CONSUMER_BUILD_CPUS: &str = "4";
+pub const CONSUMER_BUILD_MEMORY: &str = "4g";
+pub const ANCIENT_SELECT_LIFT_CPUS: &str = "1";
+pub const ANCIENT_SELECT_LIFT_MEMORY: &str = "4g";
+pub const ANCIENT_ALIGN_CPUS: &str = "1";
+pub const ANCIENT_ALIGN_MEMORY: &str = "2g";
 /// What code= held when bin/archaic_report.py built the table: a stamp
 /// with it is accepted once and rewritten (one release after 1.0.0).
 pub const ARCHAIC_TABLE_PYTHON_SHA256: &str =
@@ -87,6 +93,7 @@ pub const FINE_PANEL_SH: &str = r#"
                 | bcftools view -q 0.05:minor -Ou \
                 | bcftools annotate -x ID,INFO,^FORMAT/GT -Ou \
                 | bcftools +prune -n 1 -w "$5" -N maxAF -Oz -o "$3.part"; } 2> >(grep -v bcf_hdr_check_sanity >&2)
+            rm -f "$3.part.tbi"
             bcftools index -t "$3.part"
             mv "$3.part.tbi" "$3.tbi"; mv "$3.part" "$3""#;
 pub const FINE_SITES_SH: &str =
@@ -103,6 +110,12 @@ pub const MOCHA_CUT_SH: &str = r#"
             | bcftools annotate --no-version -x ID,QUAL,FILTER,INFO,^FMT/GT -Oz -o "$2.part"
           bcftools index -f -t "$2.part"
           mv "$4.part" "$4"; mv "$2.part.tbi" "$2.tbi"; mv "$2.part" "$2""#;
+pub const ANCIENT_SELECT_LIFT_SH: &str = r#"
+           /pgp-bin/og ancient select --anno "$1/aadr.anno" --ind "$1/aadr.ind" \
+             --out-ind "$2/panel.ind" --poplist "$2/poplist.txt" --ancients "$2/ancients.tsv"
+           /pgp-bin/og ancient lift --snp "$1/aadr.snp" --chain "$3" --fasta "$4" --out "$2/sites_grch38.tsv""#;
+pub const ARCHAIC_SITES_INDEX_SH: &str =
+    r#"rm -f "$1.tbi.part"; bcftools index -t -f -o "$1.tbi.part" "$1"; mv "$1.tbi.part" "$1.tbi""#;
 pub const ANCIENT_EIGENSOFT_SH: &str = r#"
          convertf -p "$1/convertf.par" > "$1/convertf.log"
          smartpca -p "$1/panel.par" > "$1/panel.log"
@@ -125,14 +138,16 @@ pub const ARCHAIC_GENOTYPES_SH: &str = r#"
 pub const ARCHAIC_LIFTED_SH: &str = r#"bcftools query -i "CHROM==\"chr$2\"" -f "%CHROM\t%POS\t%REF\t%ALT\t%INFO/Altai\t%INFO/Vindija\t%INFO/Denisova\t%INFO/AF_ALL\t%INFO/AF_AFR\t%INFO/AF_AMR\t%INFO/AF_EAS\t%INFO/AF_EUR\t%INFO/AF_SAS\n" "$1" > "$3/lifted.tsv""#;
 
 /// Every program above, for the test that finds each in setup.sh.
-pub const SHELL_PROGRAMS: [&str; 10] = [
+pub const SHELL_PROGRAMS: [&str; 12] = [
     PGSC_UNPACK_SH,
     FINE_SAMPLES_SH,
     FINE_PANEL_SH,
     FINE_SITES_SH,
     FINE_MODEL_SH,
     MOCHA_CUT_SH,
+    ANCIENT_SELECT_LIFT_SH,
     ANCIENT_EIGENSOFT_SH,
+    ARCHAIC_SITES_INDEX_SH,
     ARCHAIC_MODERN_SH,
     ARCHAIC_GENOTYPES_SH,
     ARCHAIC_LIFTED_SH,
@@ -463,6 +478,8 @@ enum To<'a> {
     Both(&'a Path),
     /// `$(...)`.
     Capture,
+    /// `> /dev/null 2>&1`.
+    Quiet,
 }
 
 /// Spawns COMMAND with its output sent to TO; its exit status (1 when it
@@ -494,6 +511,9 @@ fn spawn(
         }
         To::Capture => {
             c.stdout(Stdio::piped());
+        }
+        To::Quiet => {
+            c.stdout(Stdio::null()).stderr(Stdio::null());
         }
     }
     c.stdin(Stdio::null());
@@ -533,6 +553,32 @@ fn run_in(
     let mut c = Command::new(Engine::from_vars(&r.vars).cmd);
     c.args(argv);
     spawn(c, to, out, err)
+}
+
+/// Runs one of og's own panel tools inside OG_IMAGE with Bash's container
+/// CPU and memory caps (`--cpus`, `--memory`) and `bin/` mounted read-only.
+#[allow(clippy::too_many_arguments)]
+fn og_in_container(
+    r: &Run,
+    rw: &[&Path],
+    cpus: &str,
+    memory: &str,
+    cmd: &[String],
+    to: To,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<(bool, Vec<u8>), u8> {
+    let mut rest = vec![
+        s("-v"),
+        format!("{}:/pgp-bin:ro", show(&r.root.join("bin"))),
+        s("--cpus"),
+        s(cpus),
+        s("--memory"),
+        s(memory),
+        val(r, "OG_IMAGE"),
+    ];
+    rest.extend(cmd.iter().cloned());
+    run_in(r, false, rw, &rest, to, out, err)
 }
 
 /// One of og's own panel tools, run by this og on the host where bash ran
@@ -2180,7 +2226,7 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
     rm_rf(&part, err);
     mkdirs(&[&part], err)?;
     let (pc, rc) = (cpath(r, &part, err)?, cpath(r, &raw, err)?);
-    if cpath(r, &chain, err).is_err() {
+    let Ok(cc) = cpath(r, &chain, err) else {
         return Err(warn(
             out,
             &format!(
@@ -2188,42 +2234,35 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
                 show(&chain)
             ),
         ));
-    }
+    };
     let _ = writeln!(
         out,
         "  [1/5] Choosing the present-day reference people and the ancient people to project..."
     );
     let _ = writeln!(out, "  [2/5] Placing the 1240K sites on GRCh38...");
-    let rawh = |n: &str| show(&raw.join(n));
-    let parth = |n: &str| show(&part.join(n));
-    let select = vec![
-        s("ancient"),
-        s("select"),
-        s("--anno"),
-        rawh("aadr.anno"),
-        s("--ind"),
-        rawh("aadr.ind"),
-        s("--out-ind"),
-        parth("panel.ind"),
-        s("--poplist"),
-        parth("poplist.txt"),
-        s("--ancients"),
-        parth("ancients.tsv"),
+    let select_lift = vec![
+        s("bash"),
+        s("-euo"),
+        s("pipefail"),
+        s("-c"),
+        s(ANCIENT_SELECT_LIFT_SH),
+        s("_"),
+        rc.clone(),
+        pc.clone(),
+        cc,
+        ref_c(r, err)?,
     ];
-    let lift = vec![
-        s("ancient"),
-        s("lift"),
-        s("--snp"),
-        rawh("aadr.snp"),
-        s("--chain"),
-        show(&chain),
-        s("--fasta"),
-        fasta.clone(),
-        s("--out"),
-        parth("sites_grch38.tsv"),
-    ];
-    if !og_tool(r, &select, To::Terminal, out, err)?.0
-        || !og_tool(r, &lift, To::Terminal, out, err)?.0
+    if !og_in_container(
+        r,
+        &[&part],
+        ANCIENT_SELECT_LIFT_CPUS,
+        ANCIENT_SELECT_LIFT_MEMORY,
+        &select_lift,
+        To::Terminal,
+        out,
+        err,
+    )?
+    .0
     {
         return Err(warn(
             out,
@@ -2297,14 +2336,26 @@ pub fn ancient_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step 
         ));
     }
     let align = vec![
+        s("/pgp-bin/og"),
         s("ancient"),
         s("align"),
         s("--panel-evec"),
-        parth("panel.evec"),
+        format!("{pc}/panel.evec"),
         s("--run-evec"),
-        parth("check.evec"),
+        format!("{pc}/check.evec"),
     ];
-    if !og_tool(r, &align, To::Terminal, out, err)?.0 {
+    if !og_in_container(
+        r,
+        &[],
+        ANCIENT_ALIGN_CPUS,
+        ANCIENT_ALIGN_MEMORY,
+        &align,
+        To::Terminal,
+        out,
+        err,
+    )?
+    .0
+    {
         return Err(warn(
             out,
             &format!(
@@ -2507,35 +2558,60 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
     let sites = adl.join("1kg_sites.vcf.gz");
     let sites_tbi = p(&format!("{}.tbi", show(&sites)));
     let bcftools = val(r, "BCFTOOLS_IMAGE");
+    let mut sites_ready = false;
     for c in chroms.split_whitespace() {
         let table = dir.join(format!("chr{c}.tsv.gz"));
         let cstamp = dir.join(format!("chr{c}.stamp"));
         if reuse_chromosome(nonempty(&table), &cstamp, &stamp, err)? {
             continue;
         }
-        if !nonempty(&sites_tbi) {
-            let md5k = val(r, "ARCHAIC_1KG_SITES_MD5");
-            if !has_md5(&sites, &md5k) && !r.fetch(ARCHAIC_1KG_SITES_URL, &sites, "md5", &md5k, err)
-            {
-                return Err(warn(
+        if !sites_ready {
+            let sites_c = cpath(r, &sites, err)?;
+            let valid = nonempty(&sites_tbi)
+                && run_in(
+                    r,
+                    false,
+                    &[],
+                    &[
+                        bcftools.clone(),
+                        s("bcftools"),
+                        s("index"),
+                        s("-s"),
+                        sites_c.clone(),
+                    ],
+                    To::Quiet,
                     out,
-                    &format!("[WARN] Could not download the 1000 Genomes sites file; {retry}"),
-                ));
+                    err,
+                )?
+                .0;
+            if !valid {
+                let md5k = val(r, "ARCHAIC_1KG_SITES_MD5");
+                if !has_md5(&sites, &md5k)
+                    && !r.fetch(ARCHAIC_1KG_SITES_URL, &sites, "md5", &md5k, err)
+                {
+                    return Err(warn(
+                        out,
+                        &format!("[WARN] Could not download the 1000 Genomes sites file; {retry}"),
+                    ));
+                }
+                let a = [
+                    bcftools.clone(),
+                    s("bash"),
+                    s("-euo"),
+                    s("pipefail"),
+                    s("-c"),
+                    s(ARCHAIC_SITES_INDEX_SH),
+                    s("_"),
+                    sites_c,
+                ];
+                if !run_in(r, false, &[&adl], &a, To::Terminal, out, err)?.0 {
+                    return Err(warn(
+                        out,
+                        &format!("[WARN] Could not index {}", show(&sites)),
+                    ));
+                }
             }
-            let a = [
-                bcftools.clone(),
-                s("bcftools"),
-                s("index"),
-                s("-t"),
-                s("-f"),
-                cpath(r, &sites, err)?,
-            ];
-            if !run_in(r, false, &[&adl], &a, To::Terminal, out, err)?.0 {
-                return Err(warn(
-                    out,
-                    &format!("[WARN] Could not index {}", show(&sites)),
-                ));
-            }
+            sites_ready = true;
         }
         let wk = dir.join("work").join(c);
         rm_rf(&wk, err);
@@ -2944,25 +3020,37 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         "Building the site table (reads the whole dbSNP file once)..."
     );
     let a = vec![
+        s("/pgp-bin/og"),
         s("consumer"),
         s("build-sites"),
         s("--template"),
-        show(&tpl),
+        cpath(r, &tpl, err)?,
         s("--dbsnp"),
-        show(&db),
+        cpath(r, &db, err)?,
         s("--chain"),
-        show(&chain),
+        cpath(r, &chain, err)?,
         s("--out"),
-        show(&table),
+        cpath(r, &table, err)?,
         s("--dropped"),
-        show(&dropped),
+        cpath(r, &dropped, err)?,
         s("--source"),
         format!(
             "23andme2vcf {} 23andme_v5_hg19_ref.txt.gz; dbSNP {build} GCF_000001405.40; UCSC hg19ToHg38.over.chain.gz",
             val(r, "CONSUMER_SITES_COMMIT")
         ),
     ];
-    if !og_tool(r, &a, To::Terminal, out, err)?.0 {
+    if !og_in_container(
+        r,
+        &[&dir],
+        CONSUMER_BUILD_CPUS,
+        CONSUMER_BUILD_MEMORY,
+        &a,
+        To::Terminal,
+        out,
+        err,
+    )?
+    .0
+    {
         rm_rf(&table, err);
         return Err(warn(
             out,

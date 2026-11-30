@@ -835,7 +835,7 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_ancestry_fine_panel",
-        "8fc6079be4db43374ef59434f972c47651c866427aea6cfca8d219c99b463074",
+        "435d5aa45cab41c948431eb2db2780f6adf5315920669336cb15cb66d8ce67c6",
     ),
     (
         "install_mocha_data",
@@ -855,7 +855,7 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_archaic",
-        "fb64a395c422a12167415f9357322b5063de1da16feacbd03a21c546b099597c",
+        "ffe5e2fdd057cb1990e5a49998dfcfaa5943fec0aec62599b4934efb28e45958",
     ),
     (
         "install_consumer_sites",
@@ -1331,4 +1331,565 @@ fn fine_pins_stop_after_three_misses() {
     );
     let c = counts.lock().unwrap().clone();
     assert_eq!((c[&11], c.get(&12)), (3, None), "og's HEADs");
+}
+
+// --- Round 1 review fixes: red-first regression tests -------------------------------
+
+/// Finding 1: an interrupted fine-panel build can leave chrN.vcf.gz.part.tbi
+/// with an mtime equal to or newer than the rewritten chrN.vcf.gz.part. Pinned
+/// bcftools 1.25 refuses `bcftools index -t` without `-f` in that case, so the
+/// recipe must remove the stale staged index first.
+#[test]
+fn fine_panel_retry_clears_stale_staged_tbi() {
+    let d = scratch("fine-stale-tbi");
+    let bin = d.join("bin");
+    let panel = d.join("panel");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&panel).unwrap();
+    let bcftools = bin.join("bcftools");
+    write(
+        &bcftools,
+        br#"#!/bin/bash
+set -euo pipefail
+sub=${1:-}
+shift || true
+case "$sub" in
+  view)
+    if [[ " $* " == *" -q "* ]]; then cat >/dev/null; fi
+    printf '##fileformat=VCFv4.2\n'
+    ;;
+
+  annotate)
+    cat >/dev/null
+    printf '##fileformat=VCFv4.2\n'
+    ;;
+  +prune)
+    cat >/dev/null
+    out=""
+    while [ $# -gt 0 ]; do
+      if [ "$1" = "-o" ]; then out=$2; shift 2; else shift; fi
+    done
+    [ -n "$out" ] || exit 2
+    printf 'VCFDATA\n' > "$out"
+    ;;
+  index)
+    force=0
+    target=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -f) force=1; shift ;;
+        -t|-c) shift ;;
+        *) target=$1; shift ;;
+      esac
+    done
+    tbi="${target}.tbi"
+    if [ "$force" = 0 ] && [ -e "$tbi" ] && [ ! "$target" -nt "$tbi" ]; then
+      echo "[E::vcf_index] the index file exists. Please use '-f' to overwrite." >&2
+      exit 1
+    fi
+    printf 'VALID_TBI\n' > "$tbi"
+    ;;
+  *)
+    exit 9
+    ;;
+esac
+"#,
+    );
+    fs::set_permissions(&bcftools, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let in_bcf = d.join("chr22.bcf");
+    let keep = d.join("keep.txt");
+    let out_vcf = panel.join("chr22.vcf.gz");
+    let stale_tbi = panel.join("chr22.vcf.gz.part.tbi");
+    write(&in_bcf, b"bcf\n");
+    write(&keep, b"S1\n");
+    write(&stale_tbi, b"STALE_TBI\n");
+    let status = Command::new("touch")
+        .args(["-t", "209901010000", &s(&stale_tbi)])
+        .status()
+        .unwrap();
+    assert!(status.success(), "touch -t failed");
+
+    let path = format!("{}:{}", s(&bin), std::env::var("PATH").unwrap_or_default());
+    let res = Command::new("bash")
+        .args([
+            "-euo",
+            "pipefail",
+            "-c",
+            p::FINE_PANEL_SH,
+            "_",
+            &s(&in_bcf),
+            &s(&keep),
+            &s(&out_vcf),
+            "",
+            "2kb",
+        ])
+        .env("PATH", path)
+        .output()
+        .unwrap();
+    assert!(
+        res.status.success(),
+        "FINE_PANEL_SH failed with stale .part.tbi: stderr={}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    assert_eq!(cat(&out_vcf), "VCFDATA\n");
+    assert_eq!(cat(&panel.join("chr22.vcf.gz.tbi")), "VALID_TBI\n");
+    assert!(
+        !stale_tbi.exists(),
+        "stale staged index should not remain after publish"
+    );
+
+    // Control: without clearing the stale staged .part.tbi, pinned bcftools 1.25 refuses.
+    let without_rm = p::FINE_PANEL_SH.replace("            rm -f \"$3.part.tbi\"\n", "");
+    assert_ne!(
+        without_rm,
+        p::FINE_PANEL_SH,
+        "FINE_PANEL_SH must clear $3.part.tbi"
+    );
+    write(&stale_tbi, b"STALE_TBI\n");
+    let status = Command::new("touch")
+        .args(["-t", "209901010000", &s(&stale_tbi)])
+        .status()
+        .unwrap();
+    assert!(status.success(), "touch -t failed");
+    let ctrl = Command::new("bash")
+        .args([
+            "-euo",
+            "pipefail",
+            "-c",
+            &without_rm,
+            "_",
+            &s(&in_bcf),
+            &s(&keep),
+            &s(&out_vcf),
+            "",
+            "2kb",
+        ])
+        .env(
+            "PATH",
+            format!("{}:{}", s(&bin), std::env::var("PATH").unwrap_or_default()),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        !ctrl.status.success(),
+        "control without rm -f must fail against stale .part.tbi"
+    );
+    assert!(
+        String::from_utf8_lossy(&ctrl.stderr).contains("[E::vcf_index]"),
+        "expected bcftools vcf_index error, got: {}",
+        String::from_utf8_lossy(&ctrl.stderr)
+    );
+}
+
+/// Finding 2: archaic setup must not leave a truncated final .tbi on an
+/// interrupted index build, and must validate and repair a pre-existing
+/// nonempty truncated .tbi on retry.
+#[test]
+fn archaic_sites_index_recovers_truncated_tbi_and_publishes_atomically() {
+    let (checkout, d) = fake_checkout("archaic-tbi", 0);
+    let g = d.join("genome");
+    let v = {
+        let ver = fs::read_to_string(checkout.join("versions.env")).unwrap();
+        ver.lines()
+            .find_map(|l| l.strip_prefix("ARCHAIC_DATA_VERSION="))
+            .unwrap()
+            .trim_matches('"')
+            .to_owned()
+    };
+    let dir = g.join(format!("reference/archaic/{v}"));
+    let adl = g.join(format!("downloads/archaic-{v}"));
+    fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&adl).unwrap();
+    fs::create_dir_all(g.join("reference/liftover")).unwrap();
+    let fasta = g.join("reference/GRCh38_no_alt_analysis_set.fna");
+    write(&fasta, b">chr22\nACGT\n");
+    write(
+        &g.join("reference/GRCh38_no_alt_analysis_set.fna.fai"),
+        b"chr22\t4\t7\t4\t5\n",
+    );
+    write(
+        &g.join("reference/GRCh38_no_alt_analysis_set.dict"),
+        b"@HD\tVN:1.6\n",
+    );
+
+    fs::create_dir_all(dir.join("md5")).unwrap();
+    for gname in ["Altai", "Vindija33.19", "Denisova"] {
+        write(&dir.join(format!("md5/{gname}.txt")), b"md5list\n");
+    }
+    let chain = dir.join("hg19ToHg38.over.chain.gz");
+    let strict = dir.join("strict_GRCh38.bed");
+    let segdups = dir.join("segdups_hg19.txt.gz");
+    let sites = adl.join("1kg_sites.vcf.gz");
+    write(&chain, b"chain\n");
+    write(&strict, b"chr22\t0\t10\n");
+    write(&segdups, b"seg\n");
+    write(&sites, b"SITES_VCF\n");
+
+    let md5_out = Command::new("bash")
+        .args([
+            "-c",
+            "if command -v md5sum >/dev/null 2>&1; then md5sum \"$1\" | cut -d' ' -f1; else md5 -q \"$1\"; fi",
+            "_",
+            &s(&sites),
+        ])
+        .output()
+        .unwrap();
+    assert!(md5_out.status.success());
+    let sites_md5 = String::from_utf8(md5_out.stdout).unwrap().trim().to_owned();
+
+    let mut ver = String::new();
+    for l in fs::read_to_string(checkout.join("versions.env"))
+        .unwrap()
+        .lines()
+    {
+        if l.starts_with("ARCHAIC_1KG_SITES_MD5=")
+            || l.starts_with("ARCHAIC_CHAIN_SHA256=")
+            || l.starts_with("ARCHAIC_STRICT_MASK_SHA256=")
+            || l.starts_with("ARCHAIC_SEGDUPS_SHA256=")
+            || l.starts_with("ARCHAIC_ALTAI_MD5SUMS_SHA256=")
+            || l.starts_with("ARCHAIC_VINDIJA_MD5SUMS_SHA256=")
+            || l.starts_with("ARCHAIC_DENISOVA_MD5SUMS_SHA256=")
+        {
+            continue;
+        }
+        ver.push_str(l);
+        ver.push('\n');
+    }
+    ver.push_str(&format!("ARCHAIC_1KG_SITES_MD5=\"{sites_md5}\"\n"));
+    ver.push_str(&format!(
+        "ARCHAIC_CHAIN_SHA256=\"{}\"\n",
+        p::sha256_of(b"chain\n")
+    ));
+    ver.push_str(&format!(
+        "ARCHAIC_STRICT_MASK_SHA256=\"{}\"\n",
+        p::sha256_of(b"chr22\t0\t10\n")
+    ));
+    ver.push_str(&format!(
+        "ARCHAIC_SEGDUPS_SHA256=\"{}\"\n",
+        p::sha256_of(b"seg\n")
+    ));
+    let md5list_sha = p::sha256_of(b"md5list\n");
+    for k in [
+        "ARCHAIC_ALTAI_MD5SUMS_SHA256",
+        "ARCHAIC_VINDIJA_MD5SUMS_SHA256",
+        "ARCHAIC_DENISOVA_MD5SUMS_SHA256",
+    ] {
+        ver.push_str(&format!("{k}=\"{md5list_sha}\"\n"));
+    }
+    write(&checkout.join("versions.env"), ver.as_bytes());
+
+    let regions = d.join("regions.bed");
+    write(&regions, b"22\t0\t1000\n");
+
+    let bin = d.join("fake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let fail_flag = d.join("fail-index");
+    let fake_bcftools = bin.join("bcftools");
+    write(
+        &fake_bcftools,
+        format!(
+            r#"#!/bin/bash
+set -euo pipefail
+[ "${{1:-}}" = "index" ] || exit 9
+shift
+out="" target="" check=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -s) check=1; shift ;;
+    -o) out=$2; shift 2 ;;
+    -t|-f) shift ;;
+    *) target=$1; shift ;;
+  esac
+done
+if [ "$check" = 1 ]; then
+  [ -f "${{target}}.tbi" ] && [ "$(cat "${{target}}.tbi")" = "VALID_TBI" ]
+  exit $?
+fi
+dest=${{out:-${{target}}.tbi}}
+if [ -f "{fail_flag}" ]; then
+  printf 'PARTIAL' > "$dest"
+  exit 1
+fi
+printf 'VALID_TBI' > "$dest"
+"#,
+            fail_flag = s(&fail_flag),
+        )
+        .as_bytes(),
+    );
+    fs::set_permissions(&fake_bcftools, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let engine = d.join("docker");
+    write(
+        &engine,
+        format!(
+            r#"#!/bin/bash
+set -euo pipefail
+printf '%s\n' "$*" >> "{calls}"
+if [ "${{1:-}}" = "image" ] && [ "${{2:-}}" = "inspect" ]; then exit 0; fi
+[ "${{1:-}}" = "run" ] || exit 0
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rm) shift ;;
+    --network|--user|-e|-v|--cpus|--memory|-w) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+img=$1; shift
+export PATH="{bin}:$PATH"
+map() {{
+  case "$1" in
+    /genome*) printf '%s%s' "{g}" "${{1#/genome}}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}}
+if [ "${{1:-}}" = "bcftools" ]; then
+  args=()
+  for a in "$@"; do args+=("$(map "$a")"); done
+  exec "${{args[@]}}"
+fi
+if [ "${{1:-}}" = "bash" ] && [ "${{4:-}}" = "-c" ]; then
+  script=$5
+  case "$script" in
+    *indels.tsv*) exit 77 ;;
+    *bcftools\ index*)
+      shift 6
+      args=()
+      for a in "$@"; do args+=("$(map "$a")"); done
+      exec bash -euo pipefail -c "$script" _ "${{args[@]}}"
+      ;;
+  esac
+fi
+exit 0
+"#,
+            calls = s(&d.join("docker.calls")),
+            bin = s(&bin),
+            g = s(&g),
+        )
+        .as_bytes(),
+    );
+    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let make_run = || {
+        let mut vars = BTreeMap::new();
+        vars.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
+        vars.insert("CONTAINER_ENGINE".to_owned(), s(&engine));
+        vars.insert("ARCHAIC_REGIONS".to_owned(), s(&regions));
+        vars.insert("REF_FASTA".to_owned(), s(&fasta));
+        let mut r = Run::new(
+            &checkout,
+            Vars::from_map(vars),
+            "scripts/setup.sh",
+            &s(&g),
+            true,
+            &mut std::io::sink(),
+        )
+        .unwrap();
+        r.og = d.join("og");
+        r
+    };
+
+    let sites_tbi = adl.join("1kg_sites.vcf.gz.tbi");
+    let sites_part = adl.join("1kg_sites.vcf.gz.tbi.part");
+
+    // 1. Interrupted indexing must not leave a truncated final .tbi.
+    write(&fail_flag, b"1");
+    let r1 = make_run();
+    let rc1 = p::run("archaic", &r1, &mut Vec::new(), &mut Vec::new());
+    let _ = fs::remove_file(&fail_flag);
+    assert_eq!(rc1, Some(1));
+    assert!(
+        !sites_tbi.exists(),
+        "interrupted archaic indexing left final .tbi behind: {:?}",
+        fs::read_to_string(&sites_tbi).ok()
+    );
+
+    // 2. A pre-existing nonempty truncated .tbi must be detected and atomically replaced.
+    write(&sites_tbi, b"TRUNCATED");
+    let r2 = make_run();
+    let rc2 = p::run("archaic", &r2, &mut Vec::new(), &mut Vec::new());
+    assert_eq!(rc2, Some(1), "stopped at ARCHAIC_MODERN_SH after indexing");
+    assert_eq!(
+        cat(&sites_tbi),
+        "VALID_TBI",
+        "pre-existing truncated .tbi was not validated and rebuilt"
+    );
+    assert!(
+        !sites_part.exists(),
+        "staged .tbi.part should be renamed away after publish"
+    );
+    let logged = cat(&d.join("docker.calls"));
+    assert!(
+        logged.contains("bcftools index -s "),
+        "archaic did not validate existing .tbi with bcftools index -s:\n{logged}"
+    );
+}
+
+/// Finding 3: consumer build-sites and ancient select/lift/align must run in
+/// OG_IMAGE with Bash's container CPU/memory caps (4/4g, 1/4g, 1/2g).
+#[test]
+fn consumer_and_ancient_og_calls_preserve_container_caps() {
+    let (checkout, d) = fake_checkout("container-caps", 0);
+    let g = d.join("genome");
+    fs::create_dir_all(g.join("reference/consumer")).unwrap();
+    fs::create_dir_all(g.join("reference/liftover")).unwrap();
+    fs::create_dir_all(g.join("downloads")).unwrap();
+    let fasta = g.join("reference/GRCh38_no_alt_analysis_set.fna");
+    write(&fasta, b">chr22\nACGT\n");
+    write(
+        &g.join("reference/GRCh38_no_alt_analysis_set.fna.fai"),
+        b"chr22\t4\t7\t4\t5\n",
+    );
+
+    let tpl = g.join("reference/consumer/23andme_v5_hg19_ref.txt.gz");
+    let chain = g.join("reference/liftover/hg19ToHg38.over.chain.gz");
+    let dbsnp_build = {
+        let ver = fs::read_to_string(checkout.join("versions.env")).unwrap();
+        ver.lines()
+            .find_map(|l| l.strip_prefix("CONSUMER_DBSNP_BUILD="))
+            .unwrap()
+            .trim_matches('"')
+            .to_owned()
+    };
+    let db = g.join(format!("downloads/dbsnp_{dbsnp_build}_GRCh38.vcf.gz"));
+    write(&tpl, b"tpl\n");
+    write(&chain, b"chain\n");
+    write(&db, b"dbsnp\n");
+    let db_md5_out = Command::new("bash")
+        .args([
+            "-c",
+            "if command -v md5sum >/dev/null 2>&1; then md5sum \"$1\" | cut -d' ' -f1; else md5 -q \"$1\"; fi",
+            "_",
+            &s(&db),
+        ])
+        .output()
+        .unwrap();
+    assert!(db_md5_out.status.success());
+    let db_md5 = String::from_utf8(db_md5_out.stdout)
+        .unwrap()
+        .trim()
+        .to_owned();
+
+    let mut ver = String::new();
+    for l in fs::read_to_string(checkout.join("versions.env"))
+        .unwrap()
+        .lines()
+    {
+        if l.starts_with("CONSUMER_SITES_SHA256=")
+            || l.starts_with("CONSUMER_DBSNP_MD5=")
+            || l.starts_with("HG19_TO_HG38_CHAIN_SHA256=")
+        {
+            continue;
+        }
+        ver.push_str(l);
+        ver.push('\n');
+    }
+    ver.push_str(&format!(
+        "CONSUMER_SITES_SHA256=\"{}\"\n",
+        p::sha256_of(b"tpl\n")
+    ));
+    ver.push_str(&format!("CONSUMER_DBSNP_MD5=\"{db_md5}\"\n"));
+    ver.push_str(&format!(
+        "HG19_TO_HG38_CHAIN_SHA256=\"{}\"\n",
+        p::sha256_of(b"chain\n")
+    ));
+    write(&checkout.join("versions.env"), ver.as_bytes());
+
+    let engine = d.join("docker");
+    let calls_file = d.join("docker.calls");
+    write(
+        &engine,
+        format!(
+            r#"#!/bin/bash
+set -euo pipefail
+printf '%s\n' "$*" >> "{calls}"
+if [ "${{1:-}}" = "image" ] && [ "${{2:-}}" = "inspect" ]; then exit 0; fi
+case "$*" in
+  *"consumer build-sites"*) exit 1 ;;
+  *"ancient align"*) exit 1 ;;
+esac
+exit 0
+"#,
+            calls = s(&calls_file),
+        )
+        .as_bytes(),
+    );
+    fs::set_permissions(&engine, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // 1. consumer-sites must invoke docker with --cpus 4 --memory 4g and /pgp-bin/og consumer build-sites.
+    let mut vars = BTreeMap::new();
+    vars.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
+    vars.insert("CONTAINER_ENGINE".to_owned(), s(&engine));
+    vars.insert("REF_FASTA".to_owned(), s(&fasta));
+    let mut r = Run::new(
+        &checkout,
+        Vars::from_map(vars.clone()),
+        "scripts/setup.sh",
+        &s(&g),
+        true,
+        &mut std::io::sink(),
+    )
+    .unwrap();
+    r.og = d.join("og");
+    let _ = p::run("consumer-sites", &r, &mut Vec::new(), &mut Vec::new());
+
+    // 2. ancient-panel must invoke docker with --cpus 1 --memory 4g for select+lift and --cpus 1 --memory 2g for align.
+    let src = d.join("ancient-src");
+    fs::create_dir_all(&src).unwrap();
+    for ext in ["anno", "ind", "snp", "geno"] {
+        write(&src.join(format!("aadr.{ext}")), b"x\n");
+    }
+    vars.insert("ANCIENT_SOURCE_DIR".to_owned(), s(&src));
+    vars.insert("ANCIENT_CHAIN".to_owned(), s(&chain));
+    let mut r2 = Run::new(
+        &checkout,
+        Vars::from_map(vars),
+        "scripts/setup.sh",
+        &s(&g),
+        true,
+        &mut std::io::sink(),
+    )
+    .unwrap();
+    r2.og = d.join("og");
+    let _ = p::run("ancient-panel", &r2, &mut Vec::new(), &mut Vec::new());
+
+    let logged = cat(&calls_file);
+    assert!(
+        logged.lines().any(|l| l.contains("--cpus 4 --memory 4g")
+            && l.contains("/pgp-bin/og consumer build-sites")),
+        "consumer-sites did not run in container with --cpus 4 --memory 4g:\n{logged}"
+    );
+    assert!(
+        logged.contains("--cpus 1 --memory 4g")
+            && logged.contains("/pgp-bin/og ancient select")
+            && logged.contains("/pgp-bin/og ancient lift"),
+        "ancient select/lift did not run in container with --cpus 1 --memory 4g:
+{logged}"
+    );
+    assert!(
+        logged
+            .lines()
+            .any(|l| l.contains("--cpus 1 --memory 2g") && l.contains("/pgp-bin/og ancient align")),
+        "ancient align did not run in container with --cpus 1 --memory 2g:
+{logged}"
+    );
+    let cs = func("install_consumer_sites");
+    assert!(cs.contains(&format!(
+        "--cpus {} --memory {} \"$OG_IMAGE\"",
+        p::CONSUMER_BUILD_CPUS,
+        p::CONSUMER_BUILD_MEMORY
+    )));
+    let ap = func("install_ancient_panel");
+    assert!(ap.contains(&format!(
+        "--cpus {} --memory {} \"$OG_IMAGE\"",
+        p::ANCIENT_SELECT_LIFT_CPUS,
+        p::ANCIENT_SELECT_LIFT_MEMORY
+    )));
+    assert!(ap.contains(&format!(
+        "--cpus {} --memory {} \"$OG_IMAGE\"",
+        p::ANCIENT_ALIGN_CPUS,
+        p::ANCIENT_ALIGN_MEMORY
+    )));
 }

@@ -1547,6 +1547,7 @@ install_ancestry_fine_panel() {
                 | bcftools view -q 0.05:minor -Ou \
                 | bcftools annotate -x ID,INFO,^FORMAT/GT -Ou \
                 | bcftools +prune -n 1 -w "$5" -N maxAF -Oz -o "$3.part"; } 2> >(grep -v bcf_hdr_check_sanity >&2)
+            rm -f "$3.part.tbi"
             bcftools index -t "$3.part"
             mv "$3.part.tbi" "$3.tbi"; mv "$3.part" "$3"' \
             _ "$src" \
@@ -2273,17 +2274,21 @@ install_archaic() {
     return 0
   fi
   rm -f "${dir}/DONE" || return 1
-  local sites="${adl}/1kg_sites.vcf.gz"
+  local sites="${adl}/1kg_sites.vcf.gz" sites_ready=0
   for c in $chroms; do
     [ -s "${dir}/chr${c}.tsv.gz" ] && [ "$(cat "${dir}/chr${c}.stamp" 2>/dev/null)" = "$stamp" ] && continue
     rm -f "${dir}/chr${c}.stamp" || return 1
-    if [ ! -s "${sites}.tbi" ]; then
-      # A whole copy already there (an earlier run that stopped at the index) is kept.
-      { [ -s "$sites" ] && [ "$(_digest md5 "$sites")" = "$ARCHAIC_1KG_SITES_MD5" ]; } \
-        || fetch "$ARCHAIC_1KG_SITES_URL" "$sites" md5 "$ARCHAIC_1KG_SITES_MD5" \
-        || { echo "[WARN] Could not download the 1000 Genomes sites file; run: $0 --archaic ${GENOME_DIR}"; return 1; }
-      run_in --rw "$adl" "$BCFTOOLS_IMAGE" bcftools index -t -f "$(cpath "$sites")" \
-        || { echo "[WARN] Could not index ${sites}"; return 1; }
+    if [ "$sites_ready" = 0 ]; then
+      if [ ! -s "${sites}.tbi" ] || ! run_in "$BCFTOOLS_IMAGE" bcftools index -s "$(cpath "$sites")" > /dev/null 2>&1; then
+        # A whole copy already there (an earlier run that stopped at the index) is kept.
+        { [ -s "$sites" ] && [ "$(_digest md5 "$sites")" = "$ARCHAIC_1KG_SITES_MD5" ]; } \
+          || fetch "$ARCHAIC_1KG_SITES_URL" "$sites" md5 "$ARCHAIC_1KG_SITES_MD5" \
+          || { echo "[WARN] Could not download the 1000 Genomes sites file; run: $0 --archaic ${GENOME_DIR}"; return 1; }
+        # shellcheck disable=SC2016  # $1 belongs to the inner bash
+        run_in --rw "$adl" "$BCFTOOLS_IMAGE" bash -euo pipefail -c 'rm -f "$1.tbi.part"; bcftools index -t -f -o "$1.tbi.part" "$1"; mv "$1.tbi.part" "$1.tbi"' _ "$(cpath "$sites")" \
+          || { echo "[WARN] Could not index ${sites}"; return 1; }
+      fi
+      sites_ready=1
     fi
     wk="${dir}/work/${c}"
     rm -rf "$wk"; mkdir -p "$wk"
