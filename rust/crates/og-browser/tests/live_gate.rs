@@ -2363,9 +2363,7 @@ fn capture_live(
     held: &[(&str, u32)],
 ) -> Vec<Value> {
     fs::write(core, core_text).unwrap();
-    let mut ids = Vec::new();
-    ids.push(install(b, &hold(held)));
-    ids.push(install(b, REQUEST_LOG));
+    let ids = vec![install(b, &hold(held)), install(b, REQUEST_LOG)];
     go(b, url);
     wait(
         b,
