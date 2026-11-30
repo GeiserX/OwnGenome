@@ -58,7 +58,6 @@ include { exome_dropped } from './workflows/exome'
 */
 
 workflow {
-
     // ─── Validate inputs ────────────────────────────────────────────────
     // Every parameter must be one nextflow_schema.json declares: Nextflow
     // takes any --name as a new parameter, so a misspelt option (--outdirr,
@@ -74,6 +73,20 @@ workflow {
               "${unknown_params.collect { k -> '--' + k }.join(', ')}: not an option of this pipeline " +
               "(nextflow_schema.json lists them; options take underscores, as --max_cpus). Check the spelling."
     }
+
+    // Nextflow normalizes a separate empty CLI argument to the string 'true'.
+    // The original command line retains the blank argument.
+    def task_time = params.max_time?.toString()?.trim()
+    if (!task_time || (task_time == 'true' && workflow.commandLine =~ /(?:^| )--max_time (?: |$)/)) {
+        task_time = '48.h'
+    }
+    def task_time_ms = null
+    try {
+        task_time_ms = nextflow.util.Duration.of(task_time.toString()).toMillis()
+    } catch (e) {
+        error "Invalid --max_time. Use a Nextflow duration such as 48.h or '30 min'."
+    }
+    log.debug "OwnGenome max_time milliseconds: ${task_time_ms}"
 
     if (!params.input) {
         error "Please provide a samplesheet with --input <samplesheet.csv>"

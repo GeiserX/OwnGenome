@@ -11,6 +11,8 @@
 # With INPUT=auto, the first match is an indexed BAM with an indexed VCF, an indexed BAM, the two gzipped FASTQs,
 #   or an indexed VCF. The previous samplesheet can be reused while its files exist and its BAM matches ALIGN_DIR,
 #   if it ranks as high as the first match or the previous run did not finish.
+# The stall watchdog names unfinished tasks after --max_time plus OWNGENOME_STALL_GRACE_SECONDS (default 3600).
+# It stops exact task containers when possible. If the driver is interrupted, the sample must run fresh before reports.
 # Switches: INPUT=auto (default), fastq (align and call), bam (call from the indexed BAM), or vcf (use the indexed
 #   VCF alone). With auto, only a BAM+VCF row takes the indexed gVCF beside the VCF. With fastq or bam, DeepVariant
 #   writes a VCF and a gVCF. With vcf, the samplesheet gives PharmCAT and PRS the variant sites from the VCF.
@@ -62,6 +64,8 @@ SAMPLE=${1:-} SEX=${2:-}
   [ -z "$SEX" ] || echo "ERROR: sex must be 'male' or 'female', got '${SEX}'."; } >&2; exit 2; }
 ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404)) || { echo "ERROR: run-all.sh needs bash 4.4 or later (this is ${BASH_VERSION}); on macOS: brew install bash" >&2; exit 2; }
 shift 2; SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd) USER_THREADS=${THREADS:-}
+STALL_GRACE_SECONDS=${OWNGENOME_STALL_GRACE_SECONDS:-3600}
+[[ "$STALL_GRACE_SECONDS" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ERROR: OWNGENOME_STALL_GRACE_SECONDS must be a positive integer of at most nine digits." >&2; exit 2; }
 # The live site's ingest port (og live serve, docs/live-site.md), checked before anything is recorded. It speaks plain
 # HTTP and takes /ingest/<run> with its token (STATE_DIR/ingest-token) as the HTTP Basic password: https or another path
 # would lose every post. A URL that holds the token (http://host:port/<token>) is split here: the token goes to
@@ -85,7 +89,7 @@ fi
 SWITCHES=(GENOME_DIR INPUT SKIP_VALIDATION THREADS SKIP_TRIM INTERVALS ALIGN_DIR TOOLS KIR HLA_QC PRS_ACADEMIC HPO CPSR_SECONDARY_FINDINGS REF_FASTA EH_CATALOG
   MANTA_CALL_REGIONS PARASCOPY_POPULATION PARAPHASE_REGIONS ANCESTRY_PANEL ANCESTRY_FINE_DIR ARCHAIC_DIR ARCHAIC_POP
   PGSC_CALC_DIR ANCIENT_PANEL_DIR VIRAL_REF MEGANE_KMERS MOCHA_DATA GRIDSS TIDDIT IMPUTATION SOMATIC EXTRA_CALLERS BENCHMARK
-  FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE)
+  FAMILIES OWNGENOME_LIVE_URL OWNGENOME_LIVE_STATE_DIR LOCITYPER_DATA LOCITYPER_BG_REGION EVERYTHING NXF_VER NXF_WORK NXF_HOME NXF_OFFLINE OWNGENOME_STALL_GRACE_SECONDS)
 RERUN_CMD="cd $(printf '%q' "$PWD") && "; for v in "${SWITCHES[@]}"; do [ -z "${!v+x}" ] || RERUN_CMD+="${v}=$(printf '%q' "${!v}") "; done
 RERUN_CMD+=$(printf '%q ' "${SCRIPT_DIR}/run-all.sh" "$SAMPLE" "$SEX" "$@"); RERUN_CMD=${RERUN_CMD% }
 # With -bg nextflow returns at once, and the steps would be recorded and the reports written before the run ends.
@@ -106,6 +110,10 @@ if [ -n "${OWNGENOME_LIVE_URL:-}" ] && [ -z "${OWNGENOME_LIVE_TOKEN:-}" ]; then
 fi
 # shellcheck source=lib/common.sh
 . "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=scripts/lib/nextflow-watchdog.sh
+. "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
+# shellcheck source=scripts/lib/nextflow-launch.sh
+. "${SCRIPT_DIR}/lib/nextflow-launch.sh"
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
@@ -135,12 +143,58 @@ if [[ "${EVERYTHING:-}" =~ ^(true|1)$ ]]; then
   echo "[Everything] EVERYTHING=true: every optional step (${EVF}); one that lacks its data stops the run before Nextflow"
 fi
 G=$GENOME_DIR S="${GENOME_DIR}/${SAMPLE}" LOG_DIR="${GENOME_DIR}/${SAMPLE}/logs" T=${TOOLS:-} C=${EXTRA_CALLERS:-}
+# The last --outdir is what Nextflow uses. Relative paths start in its launch directory.
+NF_OUTDIR="$G" previous=""
+for option in "$@"; do
+  if [ "$previous" = --outdir ]; then
+    NF_OUTDIR=$option
+    previous=""
+  else
+    case "$option" in --outdir=*) NF_OUTDIR=${option#*=} ;; esac
+    previous=$option
+  fi
+done
+case "$NF_OUTDIR" in /*) ;; *) NF_OUTDIR="$S/nextflow/$NF_OUTDIR" ;; esac
+if [ "$NF_OUTDIR" != "$G" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
+resume=(-resume)
+recovery=""
+sentinel="$NF_OUTDIR/$SAMPLE/.owngenome-incomplete"
+if [[ -e "$sentinel" || -L "$sentinel" ]]; then
+  if [[ ! -f "$sentinel" || -L "$sentinel" ]]; then
+    require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE"
+    exit 1
+  fi
+  recovery=$(cat "$sentinel") || exit 1
+  [ -n "$recovery" ] || { require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE"; exit 1; }
+  for option in "$@"; do
+    case "$option" in -resume|-resume=*) require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE"; exit 2 ;; esac
+  done
+  resume=()
+  echo "Restarting $SAMPLE without -resume because the previous run left incomplete outputs."
+fi
 B="${S}/${ALIGN_DIR:-aligned}/${SAMPLE}_sorted.bam" V="${S}/vcf/${SAMPLE}.vcf.gz" F="${S}/fastq/${SAMPLE}_R"
 input_mode=${INPUT:-auto}
-row="" input_files=()
+SHEET="${S}/nextflow/samplesheet.csv"
+row="" input_files=() original_gvcf="" original_gvcf_index=""
 # Check an explicit input before replacing the previous run's status or samplesheet.
 case "$input_mode" in
-  auto) ;;
+  auto)
+    if [ -n "$recovery" ]; then
+      IFS=, read -r recorded_sample fastq1 fastq2 bam bam_index vcf vcf_index _ original_gvcf original_gvcf_index \
+        < <(sed -n '2p' "$SHEET" 2>/dev/null) || true
+      if [ "$recorded_sample" != "$SAMPLE" ] || [ -z "$fastq1$bam$vcf" ]; then
+        echo "ERROR: No original inputs for $SAMPLE in $SHEET. Restore the inputs before choosing INPUT." >&2
+        exit 2
+      fi
+      for f in "$fastq1" "$fastq2" "$bam" "$bam_index" "$vcf" "$vcf_index" "$original_gvcf" "$original_gvcf_index"; do
+        [ -z "$f" ] || [ -f "$f" ] || { echo "ERROR: Original input is missing: $f. Restore it before rerunning." >&2; exit 2; }
+      done
+      if [[ -z "$original_gvcf" && -n "$original_gvcf_index" || -n "$original_gvcf" && -z "$original_gvcf_index" ]]; then
+        echo "ERROR: The original samplesheet $SHEET has an incomplete gVCF pair." >&2
+        exit 2
+      fi
+      row="$fastq1,$fastq2,$bam,$bam_index,$vcf,$vcf_index"
+    fi ;;
   fastq) input_files=("${F}1.fastq.gz" "${F}2.fastq.gz"); row="${F}1.fastq.gz,${F}2.fastq.gz,,,," ;;
   bam) input_files=("$B" "${B}.bai"); row=",,${B},${B}.bai,," ;;
   vcf) input_files=("$V" "${V}.tbi"); row=",,,,${V},${V}.tbi" ;;
@@ -271,12 +325,23 @@ done
 # (ALIGN_DIR) and either it starts no earlier in that list or the run that wrote it did not end (so -resume continues it).
 # A run ended when main.nf wrote process_status.tsv with no failed, ignored or unfinished task: after it, a FASTQ row
 # gives way to the BAM and VCF that run produced.
-SHEET="${S}/nextflow/samplesheet.csv"
+pipeline_finished_without_failures() {
+  local launch_dir=$1
+  [[ ! -e "$launch_dir/failed_tasks.tsv" && ! -L "$launch_dir/failed_tasks.tsv" ]] &&
+    awk -F'\t' '
+      NR == 1 {
+        complete = $0 == "process\tsucceeded\tcached\tfailed\tignored\tunfinished"
+        next
+      }
+      NF != 6 || $4 !~ /^0$/ || $5 !~ /^0$/ || $6 !~ /^0$/ { complete = 0; exit }
+      END { exit !complete }
+    ' "$launch_dir/process_status.tsv" 2>/dev/null
+}
 rank() { local f1 b v; IFS=, read -r f1 _ b _ v _ <<< "$1"  # 1 BAM+VCF, 2 BAM, 3 FASTQ, 4 VCF: the order of the first match
   if [ -n "$b" ] && [ -n "$v" ]; then echo 1; elif [ -n "$b" ]; then echo 2; elif [ -n "$f1" ]; then echo 3; else echo 4; fi; }
-if [ "$input_mode" = auto ]; then
-  first="" ended="" PT="${S}/nextflow/process_status.tsv"
-  [ ! -s "$PT" ] || ! awk -F'\t' 'NR > 1 && ($4 + $5 + $6) > 0 {bad = 1} END {exit bad}' "$PT" || ended=1
+if [ "$input_mode" = auto ] && [ -z "$recovery" ]; then
+  first="" ended=""
+  pipeline_finished_without_failures "${S}/nextflow" && ended=1
   [ ! -f "$SHEET" ] || row=$(awk -F, 'NR == 2 {print $2","$3","$4","$5","$6","$7}' "$SHEET")
   IFS=, read -r -a cols <<< "$row"; for f in "${cols[@]}"; do [ -z "$f" ] || [ -e "$f" ] || row=""; done
   [ "${cols[2]:-}" = "$B" ] || [ -z "${cols[2]:-}${ALIGN_DIR:-}" ] || row=""
@@ -292,9 +357,12 @@ if [ -n "$f1" ]; then
   echo "Starting from FASTQ: aligning and calling"
 elif [ -n "$fb" ] && [ -n "$fv" ]; then
   echo "Starting from the existing BAM and VCF: alignment and calling are reused"
-  if [ -f "$GV" ] && [ -f "${GV}.tbi" ]; then
-    GCOL=",gvcf,gvcf_index" GROW=",${GV},${GV}.tbi"
-    echo "NOTE: PharmCAT and PRS read the gVCF beside it (${GV})."
+  if [ -z "$recovery" ] && [ -f "$GV" ] && [ -f "${GV}.tbi" ]; then
+    original_gvcf=$GV original_gvcf_index=${GV}.tbi
+  fi
+  if [ -n "$original_gvcf" ]; then
+    GCOL=",gvcf,gvcf_index" GROW=",$original_gvcf,$original_gvcf_index"
+    echo "NOTE: PharmCAT and PRS read its gVCF ($original_gvcf)."
   else
     echo "NOTE: starting from the existing VCF, with no gVCF with its index beside it (${GV}). PharmCAT and PRS read its variant sites only. Set INPUT=bam to call again and write a gVCF."
   fi
@@ -545,8 +613,19 @@ FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f
 for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || printf 'step\t%s\tplanned\n' "$n" >> "$STATUS"; done
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
-rc=0; (cd "${S}/nextflow" && nextflow run "${PGP_ROOT}/main.nf" -profile docker -resume --input "$SHEET" --reference "$REF_FASTA" \
-  --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" "$@") || rc=$?
+# Until the driver logs its resolved --max_time, use the default task time plus the margin.
+rc=0; run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" --input "$SHEET" --reference "$REF_FASTA" \
+  --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" "$@" || rc=$?
+if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
+if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
+  if ! pipeline_finished_without_failures "${S}/nextflow"; then
+    echo "ERROR: Fresh recovery did not confirm completion of all tasks. See ${S}/nextflow/.nextflow.log." >&2
+  else
+    clear_incomplete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" "$recovery" || exit 1
+  fi
+fi
+require_complete_pipeline_outputs "$NF_OUTDIR" "$SAMPLE" || exit 1
+if [ "$G" != "$NF_OUTDIR" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
 # A step's result is what Nextflow says of its tool's processes in this run. 'failed': a task failed (a report-only
 # tool's failure is ignored by the pipeline, which goes on; any other stops it). 'ok': the pipeline ended well, or it
 # stopped and process_status.tsv shows every process of the tool with a task that completed or came from the cache
