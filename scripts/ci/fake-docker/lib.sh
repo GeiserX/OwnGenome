@@ -93,11 +93,22 @@ seed_sample() {
   printf 'placeholder\n' > "${g}/${s}/vcf/${s}.vcf.gz.tbi"
 }
 
-# host_cpus, host_mem_gb: the --max_cpus and --max_memory (in GB) run-all.sh
-# passes when neither THREADS nor the option is given.
+# Host resources before the fake engine's memory cap.
 host_cpus() { getconf _NPROCESSORS_ONLN; }
 host_mem_gb() {
   awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null || echo $(( $(sysctl -n hw.memsize) / 1073741824 ))
+}
+
+# The fake Docker engine reports 16 GiB. run-all.sh uses that value when
+# the host has more RAM or cannot report its RAM.
+default_nextflow_mem_gb() {
+  local host_memory
+  host_memory=$(host_mem_gb)
+  if [ "$host_memory" -ge 1 ] && [ "$host_memory" -le 16 ]; then
+    echo "$host_memory"
+  else
+    echo 16
+  fi
 }
 
 # run_expect CODE NAME COMMAND [ARGS...]: run COMMAND, keep its output in
