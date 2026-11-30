@@ -1348,6 +1348,39 @@ impl ConfigSnapshot {
         &self.versions_text
     }
 
+    /// Discover the checkout root and load its validated configuration snapshot
+    /// without probing any separate checkout marker file.
+    pub fn discover(
+        arg: Option<&str>,
+        exe: Option<&Path>,
+    ) -> Result<(PathBuf, ConfigSnapshot), String> {
+        if let Some(r) = arg {
+            let root = PathBuf::from(r);
+            return Self::load(&root).map(|s| (root, s));
+        }
+        if let Some(r) = std::env::var_os("PGP_ROOT").filter(|v| !v.is_empty()) {
+            if r.to_str().is_none() {
+                return Err("PGP_ROOT is not valid UTF-8".to_owned());
+            }
+            let root = PathBuf::from(r);
+            return Self::load(&root).map(|s| (root, s));
+        }
+        if let Some(exe) = exe
+            && let Some(r) = exe.parent().and_then(Path::parent).and_then(Path::parent)
+        {
+            if r.to_str().is_none() {
+                return Err(format!("checkout path {r:?} is not valid UTF-8"));
+            }
+            match Self::load(r) {
+                Ok(snapshot) => return Ok((r.to_path_buf(), snapshot)),
+                Err(err) if r.join("versions.env").exists() => return Err(err),
+                Err(_) => {}
+            }
+        }
+        let root = PathBuf::from(".");
+        Self::load(&root).map(|s| (root, s))
+    }
+
     pub fn into_ctx(self, env: Env) -> Ctx {
         Ctx {
             root: self.root,
@@ -1360,7 +1393,23 @@ impl ConfigSnapshot {
 
 impl Ctx {
     pub fn new(root: &Path, env: Env) -> Result<Ctx, String> {
-        ConfigSnapshot::load(root).map(|s| s.into_ctx(env))
+        let p = root.join("versions.env");
+        let t = fs::read_to_string(&p)
+            .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
+        let mut shell = IndexMap::new();
+        for f in SETTING_FILES {
+            if let Ok(text) = fs::read_to_string(root.join(f)) {
+                for (key, setting) in shell_settings(&text) {
+                    shell.entry(key).or_insert(setting);
+                }
+            }
+        }
+        Ok(Ctx {
+            root: root.to_path_buf(),
+            pins: versions_pins(&t),
+            shell,
+            env,
+        })
     }
 
     pub fn from_env(root: &Path) -> Result<Ctx, String> {

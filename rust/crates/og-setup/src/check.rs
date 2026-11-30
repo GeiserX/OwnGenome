@@ -642,7 +642,28 @@ impl Check {
     /// folder, REF_FASTA (absolute, inside GENOME_DIR), REF_DICT and
     /// REF_FASTA_C, CONTAINER_ENGINE and THREADS; SAMPLE is the argument.
     /// `Err` carries the exit code and a configuration or reference error.
-    pub fn new(root: &Path, mut vars: Vars, sample: &str) -> Result<Check, (u8, String)> {
+    pub fn new(root: &Path, vars: Vars, sample: &str) -> Result<Check, (u8, String)> {
+        if root.to_str().is_none() {
+            return Err((
+                1,
+                format!(
+                    "ERROR: setup check configuration: checkout path {root:?} is not valid UTF-8\n"
+                ),
+            ));
+        }
+        let snapshot = fetch::ConfigSnapshot::load(root).map_err(|message| {
+            let message = message.strip_prefix("ERROR: ").unwrap_or(&message);
+            (1, format!("ERROR: setup check configuration: {message}\n"))
+        })?;
+        Self::new_with_snapshot(root, snapshot, vars, sample)
+    }
+
+    fn new_with_snapshot(
+        root: &Path,
+        snapshot: fetch::ConfigSnapshot,
+        mut vars: Vars,
+        sample: &str,
+    ) -> Result<Check, (u8, String)> {
         let root_str = root.to_str().ok_or_else(|| {
             (
                 1,
@@ -666,12 +687,6 @@ impl Check {
                     format!("ERROR: setup check configuration: working directory path {cwd:?} is not valid UTF-8\n"),
                 )
             })?;
-        // Load and validate every configuration file once up front before
-        // defaults, reference normalization, or any probe.
-        let snapshot = fetch::ConfigSnapshot::load(root).map_err(|message| {
-            let message = message.strip_prefix("ERROR: ").unwrap_or(&message);
-            (1, format!("ERROR: setup check configuration: {message}\n"))
-        })?;
         let pipeline_images = images::pipeline_images_from_str(snapshot.versions_text());
 
         let genome_dir = vars.get("GENOME_DIR").unwrap_or("").to_owned();
@@ -3375,15 +3390,18 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 1;
         }
     };
-    let root = match fetch::checked_root_of(vars.nonempty("PGP_ROOT")) {
-        Ok(root) => root,
-        Err(message) => {
-            let _ = writeln!(err, "ERROR: setup check configuration: {message}");
-            return 1;
-        }
-    };
+    let exe = std::env::current_exe().ok();
+    let (root, snapshot) =
+        match fetch::ConfigSnapshot::discover(vars.nonempty("PGP_ROOT"), exe.as_deref()) {
+            Ok(found) => found,
+            Err(message) => {
+                let message = message.strip_prefix("ERROR: ").unwrap_or(&message);
+                let _ = writeln!(err, "ERROR: setup check configuration: {message}");
+                return 1;
+            }
+        };
     let sample = args.first().cloned().unwrap_or_default();
-    let check = match Check::new(&root, vars, &sample) {
+    let check = match Check::new_with_snapshot(&root, snapshot, vars, &sample) {
         Ok(c) => c,
         Err((code, m)) => {
             let _ = write!(err, "{m}");
