@@ -870,7 +870,7 @@ fn live_results_explain_an_invalid_publication_and_collect_when_absent() {
         write(
             &path,
             &format!(
-                r#"{{"sample":"{RUN}","sections":{{"callability":{{"state":"ok","data":{{
+                r#"{{"run_id":"historical-save","sample":"{RUN}","sections":{{"callability":{{"state":"ok","data":{{
                 "min_share":{cutoff},"catalog_genes":1,"read":0,
                 "not_read":[{{"gene":"SAVEDGENE","share":0.9,"status":"not read"}}],
                 "not_read_owned":[]}}}}}}}}"#

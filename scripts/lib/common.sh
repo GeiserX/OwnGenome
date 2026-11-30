@@ -1154,7 +1154,5 @@ summary_run_id() {
     printf '%s\n' "$OWNGENOME_RUN_ID"
   elif [ -f "$1/logs/run_snapshot.json" ]; then
     bash "$PGP_ROOT/scripts/publish-run.sh" id "$1"
-  elif [ -f "$1/logs/run_id" ]; then
-    cat "$1/logs/run_id"
   fi
 }

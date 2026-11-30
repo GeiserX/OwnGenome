@@ -5,7 +5,7 @@ use crate::family::inside;
 use crate::ops::{self, Ctx};
 use crate::plugins;
 use crate::runs::Run;
-use crate::state::{Live, Obj, SummaryError, dumps_compact, obj, s};
+use crate::state::{Live, Obj, dumps_compact, obj, s};
 use og_runlog::{host::System, state::RunState};
 use og_summary::publication::Publication;
 use pycompat::json::Value;
@@ -27,15 +27,11 @@ impl Snapshot {
             .publication(&d)
             .map_err(|_| "run snapshot not readable")?;
         let publication = published.as_ref();
-        let run_id = match publication {
-            Some(p) => Some(p.run_id().to_owned()),
-            None => live.run_id(&d).map_err(|_| "run identity not readable")?,
-        };
+        let run_id = publication.map(Publication::run_id);
         let (st, events) = live.published_state(run, publication);
         let summary = live.summary_for_snapshot(&run.name, &d, &st, publication);
-        let tracked = run_id.is_some() || matches!(summary, Err(SummaryError::Unpublished));
         let producer = if matches!(summary, Ok(Some(_))) {
-            run_id.as_deref().map_or(Value::Null, s)
+            run_id.map_or(Value::Null, s)
         } else {
             Value::Null
         };
@@ -60,7 +56,7 @@ impl Snapshot {
         let mut addons = plugins::state_hooks_with(live, &d, || {
             ops::hook(Some(&d), &st, &events, &live.cfg.ops, &ctx).to_json()
         });
-        visible_addons(&mut addons, &d, &live.root, publication, tracked);
+        visible_addons(&mut addons, &d, &live.root, publication);
         let mut state = live.state_json(
             &st,
             events.len(),
@@ -93,11 +89,7 @@ impl Snapshot {
         let latest = live
             .publication(&d)
             .map_err(|_| "run snapshot not readable")?;
-        let active_id = match latest.as_ref() {
-            Some(p) => Some(p.run_id().to_owned()),
-            None => live.run_id(&d).map_err(|_| "run identity not readable")?,
-        };
-        if active_id != run_id {
+        if latest.as_ref().map(Publication::run_id) != run_id {
             return Err("run changed during snapshot".into());
         }
         let body = dumps_compact(&obj([
@@ -126,13 +118,7 @@ pub(crate) fn published_addons(addons: &mut Value, publication: &Publication) {
     }
 }
 
-fn visible_addons(
-    addons: &mut Value,
-    d: &Path,
-    root: &Path,
-    publication: Option<&Publication>,
-    tracked: bool,
-) {
+fn visible_addons(addons: &mut Value, d: &Path, root: &Path, publication: Option<&Publication>) {
     if let Some(p) = publication {
         published_addons(addons, p);
     }
@@ -144,10 +130,7 @@ fn visible_addons(
             && let Some(Value::Object(addon)) = addons.get_mut(kind)
         {
             addon.shift_remove("mtime");
-            let data = if tracked {
-                addon.shift_remove("file");
-                None
-            } else if let Some(Value::Str(file)) = addon.get("file") {
+            let data = if let Some(Value::Str(file)) = addon.get("file") {
                 let p = d.join(file);
                 if inside(&p, d) && inside(&p, root) {
                     fs::read_to_string(p)

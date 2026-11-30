@@ -890,18 +890,6 @@ impl Live {
         Publication::read(d).map_err(|_| SummaryError::Unpublished)
     }
 
-    pub(crate) fn run_id(&self, d: &Path) -> Result<Option<String>, SummaryError> {
-        let path = d.join("logs/run_id");
-        if !inside(&path, d) || !inside(&path, &self.root) {
-            return Err(SummaryError::Unpublished);
-        }
-        match fs::read_to_string(path) {
-            Ok(id) if !id.trim().is_empty() => Ok(Some(id.trim().to_owned())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            _ => Err(SummaryError::Unpublished),
-        }
-    }
-
     pub(crate) fn summary_with_error(&self, sample: &str, d: &Path, st: &State<'_>) -> SummaryRead {
         let publication = self.publication(d)?;
         self.summary_for_snapshot(sample, d, st, publication.as_ref())
@@ -921,45 +909,14 @@ impl Live {
                 .map(|summary| Some(Arc::new(summary)))
                 .ok_or(SummaryError::Unpublished);
         }
-        let run_id = self.run_id(d)?;
-        self.summary_for_run(sample, d, st, run_id.as_deref())
-    }
-
-    fn summary_for_run(
-        &self,
-        sample: &str,
-        d: &Path,
-        st: &State<'_>,
-        run_id: Option<&str>,
-    ) -> SummaryRead {
         if done_steps(st).next().is_none() || !d.is_dir() {
-            return if run_id.is_some() {
-                Err(SummaryError::Unpublished)
-            } else {
-                Ok(None)
-            };
+            return Ok(None);
         }
-        let saved = SavedSummary::read(d, &self.root);
-        match saved.as_ref().map_or(Ok(None), SavedSummary::parse) {
-            Ok(Some(summary)) if get_str(&summary, "run_id") == run_id => {
-                Ok(Some(Arc::new(summary)))
-            }
-            Ok(Some(_)) => Err(SummaryError::Unpublished),
-            Ok(None) if run_id.is_some() => Err(SummaryError::Unpublished),
-            Ok(None) => Ok(self.collect(sample, d).map(Arc::new)),
-            Err(_) => {
-                // Read the envelope even when validation rejected the cutoff.
-                // A previous run's invalid cutoff should not become this run's notice.
-                let published_id = saved
-                    .and_then(|s| json::loads(&String::from_utf8_lossy(&s.bytes)).ok())
-                    .and_then(|summary| get_str(&summary, "run_id").map(str::to_owned));
-                if published_id.as_deref() == run_id {
-                    Err(SummaryError::Cutoff)
-                } else {
-                    Err(SummaryError::Unpublished)
-                }
-            }
-        }
+        SavedSummary::read(d, &self.root)
+            .as_ref()
+            .map_or(Ok(None), SavedSummary::parse)
+            .map(|saved| saved.or_else(|| self.collect(sample, d)).map(Arc::new))
+            .map_err(|_| SummaryError::Cutoff)
     }
 
     /// `og summary collect` of the folder, in this process; `None` (and a

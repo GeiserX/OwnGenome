@@ -91,9 +91,12 @@ fn ready_with(gene: &str) -> String {
 
 const COUNT: &str = r#"
 sessionStorage.r8Navigations = Number(sessionStorage.r8Navigations || 0) + 1;
-const times = JSON.parse(sessionStorage.r8NavigationTimes || '[]');
-times.push(performance.timeOrigin);
-sessionStorage.r8NavigationTimes = JSON.stringify(times);
+const trigger = sessionStorage.getItem('og-snapshot-reload:' + location.pathname + ':last');
+if (trigger !== null) {
+  const triggers = JSON.parse(sessionStorage.reloadTriggers || '[]');
+  triggers.push(Number(trigger));
+  sessionStorage.reloadTriggers = JSON.stringify(triggers);
+}
 const r8Native = window.fetch.bind(window);
 window.fetch = (url, opts) => {
   if (/(state|snapshot)\.json$/.test(String(url))) sessionStorage.r8Requests = Number(sessionStorage.r8Requests || 0) + 1;
@@ -350,36 +353,40 @@ fn fresh_snapshot_bounds_reload_rate_during_trace_progress() {
         );
         thread::sleep(Duration::from_secs(1));
     }
+    assert!(
+        wait(&mut b, "Number(sessionStorage.r8Navigations) >= 3"),
+        "the second trace reload did not arrive"
+    );
     assert!(wait(&mut b, READY), "the last reload did not render");
-    let times = b
-        .eval("JSON.parse(sessionStorage.r8NavigationTimes)")
-        .unwrap();
-    let Value::Array(times) = times else {
-        panic!("missing navigation times");
-    };
-    let times: Vec<_> = times
-        .iter()
-        .map(|v| match v {
-            Value::Float(t) => *t,
-            Value::Int(t) => *t as f64,
-            _ => panic!("{v:?}"),
-        })
-        .collect();
-    let gaps: Vec<_> = times.windows(2).map(|p| p[1] - p[0]).collect();
+    let triggers = reload_triggers(&mut b);
+    let gaps: Vec<_> = triggers.windows(2).map(|p| p[1] - p[0]).collect();
     println!(
-        "17 trace publications over {:.2} seconds, {} reloads, navigation gaps (ms) {gaps:.1?}",
+        "17 trace publications over {:.2} seconds, {} reloads, trigger gaps (ms) {gaps:.1?}",
         publishing.elapsed().as_secs_f64(),
-        gaps.len(),
+        triggers.len(),
     );
+    assert!(!gaps.is_empty(), "too few reload triggers: {triggers:?}");
     assert!(
-        gaps.len() >= 2,
-        "too few trace reloads to measure: {gaps:?}"
-    );
-    assert!(
-        gaps.first().is_some_and(|gap| *gap >= 5_000.0)
-            && gaps.iter().skip(1).all(|gap| *gap >= 10_000.0),
+        gaps.iter().all(|gap| *gap >= 10_000.0),
         "reloaded too often: {gaps:?}"
     );
+}
+
+fn reload_triggers(b: &mut Browser) -> Vec<f64> {
+    let Value::Array(values) = b
+        .eval("JSON.parse(sessionStorage.reloadTriggers || '[]')")
+        .unwrap()
+    else {
+        panic!("missing reload trigger times");
+    };
+    values
+        .into_iter()
+        .map(|value| match value {
+            Value::Float(time) => time,
+            Value::Int(time) => time as f64,
+            _ => panic!("{value:?}"),
+        })
+        .collect()
 }
 
 fn current_run(w: &Work, id: &str) {
@@ -699,8 +706,10 @@ fn distinct_etags_share_a_ten_second_reload_window() {
         .is_some(),
         "the latest change did not reload after the window"
     );
-    assert!(is_true(
-        &mut b,
-        "JSON.parse(sessionStorage.r8NavigationTimes).slice(-2).reduce((first, last) => last - first) >= 10000"
-    ));
+    let triggers = reload_triggers(&mut b);
+    let [first, second] = triggers.as_slice() else {
+        panic!("expected two reload triggers, got {triggers:?}");
+    };
+    let gap = second - first;
+    assert!(gap >= 10_000.0, "reloads triggered {gap:.1} ms apart");
 }
