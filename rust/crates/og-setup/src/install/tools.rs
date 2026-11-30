@@ -547,6 +547,15 @@ pub fn cyrius(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 /// each checked against its md5 ([`PARASCOPY_FILES`]), unpacked by the
 /// host's tar into reference/parascopy-<v>, moved into place once whole.
 pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    parascopy_data_with(r, &PARASCOPY_FILES, out, err)
+}
+
+fn parascopy_data_with(
+    r: &Run,
+    files: &[(&str, &str)],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     let v = r.version("PARASCOPY_DATA_VERSION");
     let dest = format!("{}/reference/parascopy-{v}", r.genome);
     let part = format!("{dest}.part");
@@ -564,7 +573,7 @@ pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let raw = source_part(r, "parascopy_data", Some(part_name), "path", err)?;
         Some((url, raw))
     };
-    for (name, md5) in PARASCOPY_FILES {
+    for &(name, md5) in files {
         let Some((url, raw)) = urls(err, name) else {
             return 1;
         };
@@ -581,9 +590,10 @@ pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             err,
         );
     }
-    rm_rf(&p(&part), err);
-    let _ = mkdir(&p(&part), err);
-    for (name, md5) in PARASCOPY_FILES {
+    if !rm_rf(&p(&part), err) || !mkdir(&p(&part), err) {
+        return 1;
+    }
+    for &(name, md5) in files {
         let Some((url, raw)) = urls(err, name) else {
             return 1;
         };
@@ -601,8 +611,9 @@ pub fn parascopy_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         keep::done_with(r, &[&raw], out, err);
     }
     // Not kept: the older install, replaced.
-    rm_rf(&p(&dest), err);
-    let _ = mv(&p(&part), &p(&dest), err);
+    if !rm_rf(&p(&dest), err) || !mv(&p(&part), &p(&dest), err) {
+        return 1;
+    }
     let _ = writeln!(
         out,
         "[OK] Parascopy {v} homology table and models (step 35): {dest}"
@@ -655,8 +666,9 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             let _ = writeln!(out, "[WARN] Could not download Yleaf {v}.");
             return 1;
         }
-        rm_rf(&p(&part), err);
-        let _ = mkdir(&p(&part), err);
+        if !rm_rf(&p(&part), err) || !mkdir(&p(&part), err) {
+            return 1;
+        }
         let top = format!("Yleaf-{v}/yleaf/data");
         // tar's exit status is not read: the two files below are.
         host(
@@ -683,8 +695,9 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         keep::done_with(r, &[&tgz], out, err);
         // Not kept: the older install, replaced.
-        rm_rf(&p(&dest), err);
-        let _ = mv(&p(&part), &p(&dest), err);
+        if !rm_rf(&p(&dest), err) || !mv(&p(&part), &p(&dest), err) {
+            return 1;
+        }
         let _ = writeln!(
             out,
             "[OK] Yleaf {v} marker tables and trees (step 37): {dest}/data"
@@ -740,7 +753,9 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             show(&mask)
         );
         // Not kept: an installed mask that fails its sha256.
-        rm_rf(&mask, err);
+        if !rm_rf(&mask, err) {
+            return 1;
+        }
         if r.fetch(mask_url, &mask, "sha256", &mask_sha, err) {
             let _ = writeln!(
                 out,
@@ -754,16 +769,19 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         return 0;
     }
-    rm_rf(&p(&ytp), err);
-    let _ = mkdir(&p(&ytp), err);
+    if !rm_rf(&p(&ytp), err) || !mkdir(&p(&ytp), err) {
+        return 1;
+    }
     // A mask that matches its pin is kept: a new tree pin does not download
     // it again. The two position tables are fetched again with the tree.
-    if mask_ok {
-        let _ = cp(
+    if mask_ok
+        && !cp(
             &mask,
             &p(&format!("{ytp}/callable_mask_chrY.fasta.gz")),
             err,
-        );
+        )
+    {
+        return 1;
     }
     let got = r.fetch(
         tree_url,
@@ -812,10 +830,12 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         return 0;
     }
-    let _ = write_line(&p(&format!("{ytp}/version.txt")), &want, err);
-    // Not kept: the installed tree of an older pin, replaced.
-    rm_rf(&p(&yt), err);
-    let _ = mv(&p(&ytp), &p(&yt), err);
+    if !write_line(&p(&format!("{ytp}/version.txt")), &want, err)
+        || !rm_rf(&p(&yt), err)
+        || !mv(&p(&ytp), &p(&yt), err)
+    {
+        return 1;
+    }
     let _ = writeln!(
         out,
         "[OK] Current Y tree ({label}) and Yleaf {}'s SNP positions (step 37): {yt}",
@@ -1798,6 +1818,338 @@ mod tests {
         assert!(st.is_dir());
         drop(guard);
         assert!(!st.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn md5_hex(bytes: &[u8]) -> String {
+        use md5::Md5;
+        use sha2::Digest;
+        let mut h = Md5::new();
+        h.update(bytes);
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn is_root() -> bool {
+        let o = Command::new("id").arg("-u").output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim() == "0"
+    }
+
+    fn repo_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../..")
+            .canonicalize()
+            .unwrap()
+    }
+
+    #[test]
+    fn parascopy_data_fails_when_staging_or_publish_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        if is_root() {
+            eprintln!("skipped: root bypasses mode 500 directory permissions");
+            return;
+        }
+        let d =
+            std::env::temp_dir().join(format!("og-tools-parascopy-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+
+        let sr = d.join("root");
+        std::fs::create_dir_all(sr.join("assets")).unwrap();
+        std::fs::create_dir_all(sr.join("scripts")).unwrap();
+        std::fs::copy(repo_root().join("versions.env"), sr.join("versions.env")).unwrap();
+
+        let fixture = d.join("fixture");
+        std::fs::create_dir_all(&fixture).unwrap();
+        let v_env = std::fs::read_to_string(sr.join("versions.env")).unwrap();
+        let v = v_env
+            .lines()
+            .find_map(|l| l.strip_prefix("PARASCOPY_DATA_VERSION="))
+            .unwrap()
+            .trim_matches('"')
+            .to_owned();
+        let make_tgz = |name: &str, rel_file: &str, body: &str| -> (PathBuf, String) {
+            let stage = d.join(format!("tgz-{name}"));
+            let target = stage.join(rel_file);
+            std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+            std::fs::write(&target, body).unwrap();
+            let out = fixture.join(format!("{name}_v{v}.tar.gz"));
+            let st = Command::new("tar")
+                .args(["-czf", &show(&out), "-C", &show(&stage), "."])
+                .status()
+                .unwrap();
+            assert!(st.success(), "tar failed for {name}");
+            let md5 = md5_hex(&std::fs::read(&out).unwrap());
+            (out, md5)
+        };
+        let (_, m1) = make_tgz("GRCh38", "homology_table/GRCh38.bed.gz", "bed\n");
+        let (_, m2) = make_tgz(
+            "models_GRCh38_1KGP",
+            "models_GRCh38_1KGP/EUR/SMN1.gz",
+            "smn1\n",
+        );
+
+        let tsv = format!(
+            "id\tinstallers\tsteps\tpath\tparts\turl\tcheck\tvalue\tbytes\tlicence\tinstalled\n\
+             parascopy_data\tparascopy-data\t35\tdownloads/parascopy/{{part}}_v${{PARASCOPY_DATA_VERSION}}.tar.gz\tGRCh38 models_GRCh38_1KGP\tfile://{}/{{part}}_v${{PARASCOPY_DATA_VERSION}}.tar.gz\tmd5\t-\t100\tMIT\treference/parascopy-${{PARASCOPY_DATA_VERSION}}/homology_table/GRCh38.bed.gz reference/parascopy-${{PARASCOPY_DATA_VERSION}}/models_GRCh38_1KGP/EUR/SMN1.gz\n",
+            fixture.display()
+        );
+        std::fs::write(sr.join("assets/data-sources.tsv"), tsv).unwrap();
+
+        let mut env = std::collections::BTreeMap::new();
+        env.insert("PARASCOPY_DATA_VERSION".to_owned(), v.to_owned());
+        env.insert("PARASCOPY_DATA_RECORD".to_owned(), "1".to_owned());
+
+        // Case 1: old dest cannot be removed, so publishing fails.
+        let g1 = d.join("g1");
+        let locked_dest = g1.join(format!("reference/parascopy-{v}/locked"));
+        std::fs::create_dir_all(&locked_dest).unwrap();
+        std::fs::write(locked_dest.join("hold"), "x").unwrap();
+        std::fs::set_permissions(&locked_dest, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let run = Run::new(
+            &sr,
+            crate::install::Vars::from_map(env.clone()),
+            "setup.sh",
+            &show(&g1),
+            true,
+            &mut err,
+        )
+        .unwrap();
+        let rc = parascopy_data_with(
+            &run,
+            &[("GRCh38", &m1), ("models_GRCh38_1KGP", &m2)],
+            &mut out,
+            &mut err,
+        );
+        std::fs::set_permissions(&locked_dest, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out_s = String::from_utf8_lossy(&out);
+        let err_s = String::from_utf8_lossy(&err);
+        assert_eq!(
+            rc, 1,
+            "expected failure when dest cannot be replaced; out={out_s} err={err_s}"
+        );
+        assert!(
+            !out_s.contains("[OK]"),
+            "must not print [OK] on publish failure: {out_s}"
+        );
+        assert!(
+            err_s.contains("rm:") || err_s.contains("mv:"),
+            "expected rm/mv error on stderr, got: {err_s}"
+        );
+
+        // Case 2: stale .part cannot be cleared before fetching.
+        let g2 = d.join("g2");
+        let locked_part = g2.join(format!("reference/parascopy-{v}.part/locked"));
+        std::fs::create_dir_all(&locked_part).unwrap();
+        std::fs::write(locked_part.join("hold"), "x").unwrap();
+        std::fs::set_permissions(&locked_part, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        let (mut out2, mut err2) = (Vec::new(), Vec::new());
+        let run2 = Run::new(
+            &sr,
+            crate::install::Vars::from_map(env),
+            "setup.sh",
+            &show(&g2),
+            true,
+            &mut err2,
+        )
+        .unwrap();
+        let rc2 = parascopy_data_with(
+            &run2,
+            &[("GRCh38", &m1), ("models_GRCh38_1KGP", &m2)],
+            &mut out2,
+            &mut err2,
+        );
+        std::fs::set_permissions(&locked_part, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out2_s = String::from_utf8_lossy(&out2);
+        let err2_s = String::from_utf8_lossy(&err2);
+        assert_eq!(
+            rc2, 1,
+            "expected failure when .part cannot be cleared; out={out2_s} err={err2_s}"
+        );
+        assert!(
+            !out2_s.contains("[OK]"),
+            "must not print [OK] on staging failure: {out2_s}"
+        );
+        assert!(
+            err2_s.contains("rm:") || err2_s.contains("mkdir:"),
+            "expected rm/mkdir error on stderr, got: {err2_s}"
+        );
+        assert!(
+            !g2.join("downloads").exists(),
+            "must abort before fetching when .part fails"
+        );
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn yleaf_data_fails_without_deleting_good_mask_when_staging_or_publish_fails() {
+        use std::os::unix::fs::PermissionsExt;
+        if is_root() {
+            eprintln!("skipped: root bypasses mode 500 directory permissions");
+            return;
+        }
+        let d = std::env::temp_dir().join(format!("og-tools-yleaf-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+
+        let sr = d.join("root");
+        std::fs::create_dir_all(sr.join("assets")).unwrap();
+        std::fs::create_dir_all(sr.join("scripts")).unwrap();
+
+        let fixture = d.join("fixture");
+        std::fs::create_dir_all(&fixture).unwrap();
+        let mask_bytes = b"good-chry-mask-data\n";
+        let tree_bytes = b"{\"tree\":\"new\"}\n";
+        let ftdna_bytes = b"ftdna-pos\n";
+        let yfull_bytes = b"yfull-pos\n";
+        std::fs::write(fixture.join("mask.fasta.gz"), mask_bytes).unwrap();
+        std::fs::write(fixture.join("current_tree.json"), tree_bytes).unwrap();
+        std::fs::write(fixture.join("positions_ftdna_hg38.txt"), ftdna_bytes).unwrap();
+        std::fs::write(fixture.join("positions_yfull_hg38.txt"), yfull_bytes).unwrap();
+
+        let mask_sha = sha256_of(mask_bytes);
+        let tree_sha = sha256_of(tree_bytes);
+        let ftdna_sha = sha256_of(ftdna_bytes);
+        let yfull_sha = sha256_of(yfull_bytes);
+
+        let v_text = std::fs::read_to_string(repo_root().join("versions.env")).unwrap();
+        let new_versions: String = v_text
+            .lines()
+            .map(|l| {
+                if l.starts_with("YCALLABLE_MASK_SHA256=") {
+                    format!("YCALLABLE_MASK_SHA256=\"{mask_sha}\"\n")
+                } else if l.starts_with("YTREE_SHA256=") {
+                    format!("YTREE_SHA256=\"{tree_sha}\"\n")
+                } else if l.starts_with("YTREE_FTDNA_SHA256=") {
+                    format!("YTREE_FTDNA_SHA256=\"{ftdna_sha}\"\n")
+                } else if l.starts_with("YTREE_YFULL_SHA256=") {
+                    format!("YTREE_YFULL_SHA256=\"{yfull_sha}\"\n")
+                } else {
+                    format!("{l}\n")
+                }
+            })
+            .collect();
+        std::fs::write(sr.join("versions.env"), new_versions).unwrap();
+
+        let tsv = format!(
+            "id\tinstallers\tsteps\tpath\tparts\turl\tcheck\tvalue\tbytes\tlicence\tinstalled\n\
+             yleaf_data\tyleaf-data\t37\tdownloads/yleaf-${{YLEAF_DATA_VERSION}}.tar.gz\t\tfile://{0}/yleaf.tar.gz\tsha256\t${{YLEAF_DATA_SHA256}}\t10\tGPL\treference/yleaf-${{YLEAF_DATA_VERSION}}/data/hg38/new_positions.txt reference/yleaf-${{YLEAF_DATA_VERSION}}/data/hg_prediction_tables/tree.json\n\
+             ytree\tyleaf-data\t37\treference/yleaf-${{YLEAF_DATA_VERSION}}/data/ytree/current_tree.json\t\tfile://{0}/current_tree.json\tsha256\t${{YTREE_SHA256}}\t10\tCC\t-\n\
+             ytree_ftdna_positions\tyleaf-data\t37\treference/yleaf-${{YLEAF_DATA_VERSION}}/data/ytree/positions_ftdna_hg38.txt\t\tfile://{0}/positions_ftdna_hg38.txt\tsha256\t${{YTREE_FTDNA_SHA256}}\t10\tGPL\t-\n\
+             ytree_yfull_positions\tyleaf-data\t37\treference/yleaf-${{YLEAF_DATA_VERSION}}/data/ytree/positions_yfull_hg38.txt\t\tfile://{0}/positions_yfull_hg38.txt\tsha256\t${{YTREE_YFULL_SHA256}}\t10\tGPL\t-\n\
+             y_callable_mask\tyleaf-data\t37\treference/yleaf-${{YLEAF_DATA_VERSION}}/data/ytree/callable_mask_chrY.fasta.gz\t\tfile://{0}/mask.fasta.gz\tsha256\t${{YCALLABLE_MASK_SHA256}}\t10\tOpen\t-\n",
+            fixture.display()
+        );
+        std::fs::write(sr.join("assets/data-sources.tsv"), tsv).unwrap();
+
+        let setup_yleaf_base = |g: &Path, v: &str| -> (PathBuf, PathBuf, PathBuf) {
+            let dest = g.join(format!("reference/yleaf-{v}"));
+            std::fs::create_dir_all(dest.join("data/hg38")).unwrap();
+            std::fs::create_dir_all(dest.join("data/hg_prediction_tables")).unwrap();
+            std::fs::write(dest.join("data/hg38/new_positions.txt"), "pos\n").unwrap();
+            std::fs::write(dest.join("data/hg_prediction_tables/tree.json"), "{}\n").unwrap();
+            let yt = dest.join("data/ytree");
+            std::fs::create_dir_all(&yt).unwrap();
+            let mask = yt.join("callable_mask_chrY.fasta.gz");
+            std::fs::write(&mask, mask_bytes).unwrap();
+            (dest, yt, mask)
+        };
+
+        let yleaf_v = v_text
+            .lines()
+            .find_map(|l| l.strip_prefix("YLEAF_DATA_VERSION="))
+            .unwrap()
+            .trim_matches('"')
+            .to_owned();
+        let env = std::collections::BTreeMap::new();
+
+        // Case 1: ytree.part has an unremovable directory at the mask copy target.
+        let g1 = d.join("g1");
+        let (_dest1, yt1, mask1) = setup_yleaf_base(&g1, &yleaf_v);
+        let ytp_mask_dir = yt1
+            .with_extension("part")
+            .join("callable_mask_chrY.fasta.gz");
+        std::fs::create_dir_all(&ytp_mask_dir).unwrap();
+        std::fs::write(ytp_mask_dir.join("hold"), "x").unwrap();
+        std::fs::set_permissions(&ytp_mask_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        let (mut out1, mut err1) = (Vec::new(), Vec::new());
+        let run1 = Run::new(
+            &sr,
+            crate::install::Vars::from_map(env.clone()),
+            "setup.sh",
+            &show(&g1),
+            true,
+            &mut err1,
+        )
+        .unwrap();
+        let rc1 = yleaf_data(&run1, &mut out1, &mut err1);
+        let _ = std::fs::set_permissions(&ytp_mask_dir, std::fs::Permissions::from_mode(0o700));
+        let _ = std::fs::set_permissions(&mask1, std::fs::Permissions::from_mode(0o700));
+        let out1_s = String::from_utf8_lossy(&out1);
+        let err1_s = String::from_utf8_lossy(&err1);
+        assert_eq!(
+            rc1, 1,
+            "expected failure when ytree.part cannot be staged; out={out1_s} err={err1_s}"
+        );
+        assert!(
+            !out1_s.contains("[OK] Current Y tree"),
+            "must not print [OK] Current Y tree on staging failure: {out1_s}"
+        );
+        assert!(
+            err1_s.contains("rm:") || err1_s.contains("cp:") || err1_s.contains("mkdir:"),
+            "expected fs error on stderr, got: {err1_s}"
+        );
+        assert!(
+            mask1.is_file() && std::fs::read(&mask1).unwrap() == mask_bytes,
+            "good chrY mask must not be deleted when staging fails"
+        );
+
+        // Case 2: publishing yt fails (old yt has an unremovable subdir).
+        let g2 = d.join("g2");
+        let (_dest2, yt2, _mask2) = setup_yleaf_base(&g2, &yleaf_v);
+        let locked_yt = yt2.join("locked");
+        std::fs::create_dir_all(&locked_yt).unwrap();
+        std::fs::write(locked_yt.join("hold"), "x").unwrap();
+        std::fs::set_permissions(&locked_yt, std::fs::Permissions::from_mode(0o500)).unwrap();
+
+        let (mut out2, mut err2) = (Vec::new(), Vec::new());
+        let run2 = Run::new(
+            &sr,
+            crate::install::Vars::from_map(env),
+            "setup.sh",
+            &show(&g2),
+            true,
+            &mut err2,
+        )
+        .unwrap();
+        let rc2 = yleaf_data(&run2, &mut out2, &mut err2);
+        std::fs::set_permissions(&locked_yt, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out2_s = String::from_utf8_lossy(&out2);
+        let err2_s = String::from_utf8_lossy(&err2);
+        assert_eq!(
+            rc2, 1,
+            "expected failure when old ytree cannot be replaced; out={out2_s} err={err2_s}"
+        );
+        assert!(
+            !out2_s.contains("[OK] Current Y tree"),
+            "must not print [OK] Current Y tree on publish failure: {out2_s}"
+        );
+        assert!(
+            err2_s.contains("rm:") || err2_s.contains("mv:"),
+            "expected rm/mv error on stderr, got: {err2_s}"
+        );
+        let staged_mask2 = yt2
+            .with_extension("part")
+            .join("callable_mask_chrY.fasta.gz");
+        assert!(
+            staged_mask2.is_file() && std::fs::read(&staged_mask2).unwrap() == mask_bytes,
+            "staged chrY mask must remain in ytree.part when publish fails"
+        );
+
         let _ = std::fs::remove_dir_all(&d);
     }
 }
