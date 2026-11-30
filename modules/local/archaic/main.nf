@@ -75,20 +75,29 @@ process ARCHAIC_IBDMIX {
     task.ext.when == null || task.ext.when
 
     script:
-    // One chromosome after another, the three archaic genomes of each; the
-    // same options and per-genome mask (-r) as scripts/43-archaic.sh.
+    // Up to task.cpus chromosomes at a time, the three archaic genomes of each;
+    // the same options and per-genome mask (-r) as scripts/43-archaic.sh.
     """
     mkdir ibdmix
     cp ${gt}/spans.tsv ibdmix/spans.tsv
-    for f in ${gt}/chr*.gt.gz; do
+    one() {
+        local f="\$1" c a
         c=\$(basename "\$f" .gt.gz)
         gzip -dc "\$f" > "\$c.gt"
         for a in Altai Vindija Denisova; do
-            ibdmix -g "\$c.gt" -s ${gt}/samples.txt -n "\$a" -r "${gt}/\$c.\$a.mask.bed" -o "ibdmix/\$c.\$a.txt" \\
+            ibdmix -g "\$c.gt" -s ${gt}/samples.txt -n "\$a" -r "${gt}/\$c.\$a.mask.bed" -o "ibdmix/\$c.\$a.txt.part" \\
                 -d 4 -m 1 -a 0.01 -e 0.002 -c 2
+            mv "ibdmix/\$c.\$a.txt.part" "ibdmix/\$c.\$a.txt"
         done
         rm -f "\$c.gt"
+    }
+    n=0
+    for f in ${gt}/chr*.gt.gz; do
+        one "\$f" &
+        n=\$((n + 1))
+        if [ "\$n" -ge ${task.cpus} ]; then wait -n; n=\$((n - 1)); fi
     done
+    while [ "\$n" -gt 0 ]; do wait -n; n=\$((n - 1)); done
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
