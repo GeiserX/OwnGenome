@@ -110,8 +110,11 @@
 //! the middle of DIR/PATH (twice restores it); PATH must name a regular file
 //! inside DIR, reached through folders only. `--compare-logs A B` compares
 //! two setup logs with times, durations, speeds and download progress
-//! masked, and the missing list (`Missing (...)`, `  - item`, `retry:`)
-//! line by line, unmasked.
+//! masked and download retries left out (fetch's `Download attempt i/n
+//! failed: URL` and `Checksum download attempt i/n failed: URL`, and the
+//! `curl: (N) ...` message right before one; nothing else: a curl message
+//! no retry notice follows stays), and the missing list (`Missing (...)`,
+//! `  - item`, `retry:`) line by line, unmasked.
 //!
 //! Exit 0 when nothing differs outside the allowlist, 1 when something
 //! does, 2 when an argument, a manifest or the allowlist is wrong or a file
@@ -1523,6 +1526,22 @@ static CURL_ROW: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*\d{1,3}(\s+(\d+(\.\d+)?[kMGTP]?|[\d-]*:[\d:-]*)){7,11}\s*$")
         .expect("a valid pattern")
 });
+static RETRY: LazyLock<Regex> = LazyLock::new(|| {
+    // A download that failed and is tried again: fetch's notice for a file
+    // or a checksum list. A rerun meets another server state, so these
+    // lines come and go between two good runs. A check failure (`failed its
+    // check`), the last `ERROR: could not download` and a pull retry stay
+    // compared.
+    Regex::new(r"^  (Checksum d|D)ownload attempt \d+/\d+ failed: \S").expect("a valid pattern")
+});
+/// curl's own message, `curl: (N) ...`. It is a retry's only when fetch's
+/// retry notice comes next ([`masked_log`]): a curl failure with no notice
+/// after it (an optional command's, a fallback's) stays compared.
+/// Curl can omit the URL, so adjacency alone cannot tell a separate curl
+/// command's diagnostic from the retry's diagnostic.
+static CURL_ERROR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^curl: \(\d+\) ").expect("a valid pattern"));
+
 static PULL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^(Unable to find image '[^']+' locally$|[0-9a-f]{12}: (Pulling fs layer|Waiting|Downloading|Verifying Checksum|Download complete|Extracting|Pull complete|Already exists)|Digest: sha256:|Status: (Downloaded newer image|Image is up to date) for |\S+: Pulling from )",
@@ -1579,9 +1598,12 @@ static MASKS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     .collect()
 });
 
-/// A setup log's lines with progress dropped and times masked.
+/// A setup log's lines with progress dropped and times masked, and the
+/// download retries left out: fetch's retry notices, and each curl message
+/// that a notice follows (other curl messages between them included).
 fn masked_log(text: &str) -> Vec<String> {
-    text.split(['\n', '\r'])
+    let lines: Vec<&str> = text
+        .split(['\n', '\r'])
         .map(str::trim_end)
         .filter(|l| {
             !l.is_empty()
@@ -1590,7 +1612,26 @@ fn masked_log(text: &str) -> Vec<String> {
                 && !l.trim_start().starts_with("Dload")
                 && !PULL.is_match(l)
         })
-        .map(|l| {
+        .collect();
+    // From the end: whether the next line that is no curl message is a
+    // retry notice.
+    let mut notice_next = false;
+    let mut keep = vec![true; lines.len()];
+    for (i, l) in lines.iter().enumerate().rev() {
+        if RETRY.is_match(l) {
+            keep[i] = false;
+            notice_next = true;
+        } else if CURL_ERROR.is_match(l) {
+            keep[i] = !notice_next;
+        } else {
+            notice_next = false;
+        }
+    }
+    lines
+        .iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(l, _)| {
             MASKS.iter().fold(mask_dates(l), |s, (re, to)| {
                 re.replace_all(&s, *to).into_owned()
             })
