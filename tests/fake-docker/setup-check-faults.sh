@@ -141,6 +141,7 @@ done
 copy="${CASE_WORK}/checkout"
 mkdir -p "$copy/scripts" "$copy/assets" "$copy/rust"
 cp -R "${SCRIPTS}/lib" "$copy/scripts/"
+cp "${SCRIPTS}/validate-setup.sh" "$copy/scripts/"
 cp "$REPO_ROOT/assets/pgs_scores.tsv" "$copy/assets/"
 cp "$REPO_ROOT/rust/og.sh" "$copy/rust/"
 ln -s "$REPO_ROOT/bin" "$copy/bin"
@@ -167,7 +168,7 @@ LC_ALL=C grep -aqF "invalid sample name 'sample-$raw'" "$CASE_WORK/raw-sample.ou
 if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$copy/assets/pgs_scores.tsv"
   for mode in bash og; do
-    run_expect 0 "unreadable-pgs-$mode" env OG_SETUP="$mode" PGP_ROOT="$copy" "$validator"
+    run_expect 0 "unreadable-pgs-$mode" env OG_SETUP="$mode" "$copy/scripts/validate-setup.sh"
     output_has "unreadable-pgs-$mode" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
     output_lacks "unreadable-pgs-$mode" 'all 0 of assets/pgs_scores.tsv'
   done
@@ -175,7 +176,7 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 rm -f "$copy/assets/pgs_scores.tsv"
 for mode in bash og; do
-  run_expect 0 "missing-pgs-$mode" env OG_SETUP="$mode" PGP_ROOT="$copy" "$validator"
+  run_expect 0 "missing-pgs-$mode" env OG_SETUP="$mode" "$copy/scripts/validate-setup.sh"
   output_has "missing-pgs-$mode" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
   output_lacks "missing-pgs-$mode" 'all 0 of assets/pgs_scores.tsv'
 done
