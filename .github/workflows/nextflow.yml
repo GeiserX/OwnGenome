@@ -176,6 +176,9 @@ jobs:
             export NXF_BOXID="og-stub-user-$BASHPID"
             cid=
             trap '[ -z "$cid" ] || command docker rm -v "$cid" >/dev/null || exit 1' EXIT
+            # shellcheck disable=SC2329 # invoked indirectly via eval "$1"
+            nxf_container_env() { :; }
+            # shellcheck disable=SC2329 # invoked indirectly via eval "$1"
             docker() {
               [ "$1" = run ] && [ -z "$cid" ] || return 1
               shift

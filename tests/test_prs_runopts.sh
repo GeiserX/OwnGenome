@@ -118,9 +118,17 @@ check "inline comment is refused before the caller flag can be swallowed" block_
 check "even quoted hash characters are refused by the raw check" block_refuses \
   '--label "note=#literal"' 'Remove any #'
 check "an odd trailing backslash run is refused" block_refuses \
-  '--label note=ok\\\' 'Remove the trailing backslash'
+  "--label note=ok\\\\\\" 'Remove the trailing backslash'
 check "an even trailing backslash run is preserved" config_matches \
-  '--label note=ok\\' '' ' --label note=ok\\\\'
+  "--label note=ok\\\\" '' " --label note=ok\\\\\\\\"
+
+unknown_subcommand_loud() {
+  local status=0
+  "$CHECK" filter '--network bridge' > block.out 2> block.err || status=$?
+  [ "$status" -eq 2 ] && [ ! -s block.out ] &&
+    grep -Fq "Unknown docker_run_options subcommand 'filter'" block.err
+}
+check "unknown subcommand fails loudly with a message" unknown_subcommand_loud
 
 # Run the exact CI block against wrappers with ordinary and unsafe source.
 awk '
@@ -173,20 +181,23 @@ DOCKER
 chmod +x "$WORK/docker-bin/docker"
 stub_guard() {
   local status=0
-  (cd "$REPO" && PATH="$WORK/docker-bin:$PATH" bash "$WORK/stub-check.sh") > "$WORK/stub.log" || status=$?
+  (cd "$REPO" && PATH="$WORK/docker-bin:$PATH" bash "$WORK/stub-check.sh") > "$WORK/stub.log" 2> "$WORK/stub.err" || status=$?
   [ ! -e "$STUB_DOCKER_STATE" ] || return 2
   return "$status"
+}
+stub_guard_quiet() {
+  stub_guard && [ ! -s "$WORK/stub.err" ]
 }
 stub_refuses() {
   ! stub_guard && grep -Fq 'option errors: 1' "$WORK/stub.log"
 }
 # shellcheck disable=SC2016  # literal placeholders from Nextflow
-wrapper MOSDEPTH 'docker run --label "note=$(printf ok)" --network none --user ${UID}:${GROUPS} alpine'
+wrapper MOSDEPTH 'docker run $(nxf_container_env) --label "note=$(printf ok)" --network none --user ${UID}:${GROUPS} alpine'
 wrapper MITO_VARIANTS 'docker run --user 0:0 --network none alpine'
 wrapper CNVPYTOR 'docker run --user 0:0 --network none alpine'
-check "exact CI check accepts a quoted substitution before the caller user" stub_guard
+check "exact CI check accepts a quoted substitution and nxf_container_env cleanly" stub_guard_quiet
 # shellcheck disable=SC2016
-wrapper MOSDEPTH 'docker run --network none --user ${UID}:${GROUPS} alpine\'
+wrapper MOSDEPTH 'docker run --network none --user ${UID}:${GROUPS} alpine'"\\"
 check "exact CI check refuses a trailing escape" stub_refuses
 # shellcheck disable=SC2016
 wrapper MOSDEPTH 'docker run --network none # --user ${UID}:${GROUPS} alpine'

@@ -167,7 +167,7 @@ if why=$(whole "${T}/g/s1/run_manifest.tsv" "$REF"); then
 else
   bad "the manifest of three writers at once is not whole: ${why}"
 fi
-left=$(find "${T}/g/s1" -mindepth 1 ! -name run_manifest.tsv ! -name run_manifest.tsv.lock)
+left=$(find "${T}/g/s1" -mindepth 1 ! -name run_manifest.tsv)
 if [ -z "$left" ]; then
   ok "no temporary file is left beside the manifest"
 else

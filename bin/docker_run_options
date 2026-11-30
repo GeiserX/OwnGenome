@@ -12,7 +12,10 @@ case "${1:?Usage: docker_run_options prs|guard OPTIONS}" in
     fi
     ;;
   guard) ;;
-  *) exit 2 ;;
+  *)
+    printf "ERROR: Unknown docker_run_options subcommand '%s'. Expected prs or guard.\n" "$1" >&2
+    exit 2
+    ;;
 esac
 
 if [[ "$options" == *'#'* ]]; then
