@@ -11,6 +11,20 @@ pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
 const VERSION: i128 = 4;
+const PHASE_COLUMNS: [&str; 12] = [
+    "PGP_READ_PHASE_V1",
+    "CHROM",
+    "POS_1",
+    "REF_1",
+    "ALT_1",
+    "POS_2",
+    "REF_2",
+    "ALT_2",
+    "GENE",
+    "CIS_READS",
+    "TRANS_READS",
+    "PHASE",
+];
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Quality<'a> {
@@ -324,32 +338,25 @@ impl Context {
         file: &str,
     ) -> Result<(), String> {
         let columns = super::text::columns(path).map_err(|e| e.text())?;
-        if ![
-            "PGP_READ_PHASE_V1",
-            "CHROM",
-            "POS_1",
-            "REF_1",
-            "ALT_1",
-            "POS_2",
-            "REF_2",
-            "ALT_2",
-            "GENE",
-            "CIS_READS",
-            "TRANS_READS",
-            "PHASE",
-        ]
-        .iter()
-        .all(|name| columns.iter().any(|column| column == name))
+        if !PHASE_COLUMNS
+            .iter()
+            .all(|name| columns.iter().any(|column| column == name))
         {
             return Err("read-backed phase columns are missing".into());
         }
-        let rows = super::text::rows(path).map_err(|e| e.text())?;
-        self.phase = self.evidence.read_rows(
-            Scope::Phase,
-            "OwnGenome read-backed phase",
-            file,
-            |checked| checked.collect(&rows, |row| read_pair(row, sample)),
-        );
+        self.phase = self
+            .evidence
+            .read_file(
+                Scope::Phase,
+                "OwnGenome read-backed phase",
+                file,
+                |checked| {
+                    checked.table(path, &PHASE_COLUMNS, |row| {
+                        read_pair(&row, sample).map_err(Into::into)
+                    })
+                },
+            )
+            .unwrap_or_default();
         Ok(())
     }
 }

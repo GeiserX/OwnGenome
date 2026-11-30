@@ -1092,3 +1092,27 @@ fn every_clinical_evidence_reader_reports_a_malformed_row() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn extra_phase_extra_column() {
+    let scratch =
+        Scratch(std::env::temp_dir().join(format!("og-extra-phase-{}", std::process::id())));
+    let input = fixture(&scratch.0, "Auto", "OwnTrans");
+    let file = "slivar/S_compound_het_pairs.tsv";
+    let pairs = fs::read_to_string(scratch.0.join(file)).unwrap();
+    put(
+        &scratch.0,
+        file,
+        &format!("{}\tEXTRA_GARBAGE\n", pairs.trim_end_matches('\n')),
+    );
+
+    let summary = post::collect(&input).unwrap();
+    let views = observe(&summary, true);
+    let outcomes = views.each_ref().map(|v| mark(v));
+    let diagnostics = views
+        .each_ref()
+        .map(|v| v.contains(file) && v.contains("malformed row"));
+    println!("extra-phase-extra-column: {outcomes:?}, diagnostics={diagnostics:?}");
+    assert_eq!(outcomes, ["unclear+phase"; 6]);
+    assert_eq!(diagnostics, [true; 6]);
+}
