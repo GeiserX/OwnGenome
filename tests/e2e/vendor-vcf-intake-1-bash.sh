@@ -21,6 +21,7 @@ check_eq "hits TSV has one row per hit in the VCF" \
 check_ge "the planted hit is a TSV row with its gene ($(planted gene))" \
   "$(awk -F'\t' -v c="$(planted chrom)" -v p="$(planted pos)" -v g="$(planted gene)" \
       '$1 == c && $2 == p && index($7, g) && $5 ~ /1/' "$TSV" 2>/dev/null | wc -l | tr -d ' ')" 1
+# shellcheck disable=SC2016  # awk program
 check_eq "every hit's genotype carries an ALT allele" \
   "$(awk_count "$TSV" -F'\t' 'NR > 1 && $5 !~ /[1-9]/')" 0
 

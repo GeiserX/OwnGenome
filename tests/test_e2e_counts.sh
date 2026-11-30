@@ -26,12 +26,15 @@ expect_case() {
 }
 
 # 1. vcf_count: bcftools error must fail check_eq ... 0, not mask as 0.
+# shellcheck disable=SC2016  # body runs in the child shell
 expect_case "vcf_count fails check_eq 0 when bcf fails" 1 \
   'bcf() { echo "Failed to open" >&2; return 1; }
 check_eq "no records" "$(vcf_count bad.vcf.gz)" 0'
+# shellcheck disable=SC2016  # body runs in the child shell
 expect_case "vcf_count passes check_eq 0 when bcf succeeds with 0 records" 0 \
   'bcf() { return 0; }
 check_eq "no records" "$(vcf_count empty.vcf.gz)" 0'
+# shellcheck disable=SC2016  # body runs in the child shell
 expect_case "vcf_count counts records when bcf succeeds" 0 \
   'bcf() { printf "a\nb\nc\n"; }
 check_eq "three records" "$(vcf_count three.vcf.gz)" 3'
@@ -43,6 +46,9 @@ expect_case "awk_count fails check_eq 0 on missing file" 1 \
   "check_eq \"no rows\" \"\$(awk_count \"${T}/missing.tsv\" -F'\t' 'NR > 1')\" 0"
 expect_case "awk_count fails check_eq 0 on empty file" 1 \
   "check_eq \"no rows\" \"\$(awk_count \"${T}/empty.tsv\" -F'\t' 'NR > 1')\" 0"
+mkdir -p "${T}/a-dir"
+expect_case "awk_count fails check_eq 0 on a directory" 1 \
+  "check_eq \"no rows\" \"\$(awk_count \"${T}/a-dir\" -F'\t' 'NR > 1')\" 0"
 expect_case "awk_count fails check_eq 0 on bad awk program" 1 \
   "check_eq \"no rows\" \"\$(awk_count \"${T}/sample.tsv\" '{ syntax error(')\" 0"
 expect_case "awk_count passes check_eq 0 when valid file has 0 matches" 0 \

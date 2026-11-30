@@ -92,7 +92,7 @@ vcf_count() {
 awk_count() {
   local file=$1 n rc=0
   shift
-  if [ ! -s "$file" ]; then
+  if [ ! -f "$file" ] || [ ! -s "$file" ]; then
     printf 'ERR\n'
     return 1
   fi

@@ -176,6 +176,7 @@ cat "${CASE_TMP}/seg.log"
 read -r SEG_P SEG_M <<< "${SEGN:-0 0}"
 check_ge "HG002 segments from the father" "${SEG_P:-0}" 5
 check_ge "HG002 segments from the mother" "${SEG_M:-0}" 5
+# shellcheck disable=SC2016  # awk program
 check_eq "no segment from the father on chrX (HG002 is a son)" \
   "$(awk_count "$SEG" -F'\t' '$2 == "paternal" && $4 == "chrX"')" 0
 sed '1s/^Chr,/Chromosome,/' "$CSV" > "${CASE_TMP}/broken_dnapainter.csv" 2>/dev/null
@@ -273,6 +274,7 @@ SITE=$(bcf query -s HG002,HG003,HG004 -i 'TYPE="snp"' -f '%CHROM\t%POS[\t%GT\t%G
   | awk -F'\t' '$3 == "0/1" && $5 == "0/0" && $7 == "0/1" && $4 >= 30 && $6 >= 30 && $8 >= 30 {print $1 "\t" $2; exit}')
 read -r P_CHR P_POS <<< "${SITE:-none 0}"
 check "a site HG002 inherited from HG004 to plant at (${P_CHR}:${P_POS})" test "$P_POS" -gt 0
+# shellcheck disable=SC2016  # awk program
 check_eq "it is not a de novo candidate of the clean run" \
   "$(awk_count "${NF}/de_novo.tsv" -F'\t' -v c="$P_CHR" -v p="$P_POS" '$2 == c && $3 == p')" 0
 mkdir -p "${F}/planted"

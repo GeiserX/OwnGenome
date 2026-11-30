@@ -87,6 +87,7 @@ check_eq "one row per hit" "$(awk 'NR > 1' "$T1" 2>/dev/null | wc -l | tr -d ' '
 check_eq "the planted hit is flagged" "$(cut -f9 <<< "$NF_ROW")" flagged
 check_eq "the planted hit's counts and verdict match step 06's" "$(cut -f5-10 <<< "$NF_ROW")" "$(cut -f5-10 <<< "$BASH_ROW")"
 check_eq "12 of 12 alt reads and 0 of 10 ref reads clipped at the exon edge" "$(cut -f5-8 <<< "$NF_ROW" | tr '\t' ' ')" "12 12 10 0"
+# shellcheck disable=SC2016  # awk program
 check_eq "no other hit is flagged" \
   "$(awk_count "$T1" -F'\t' -v c="$CHR" -v p="$POS" 'NR > 1 && $9 == "flagged" && !($1 == c && $2 == p)')" 0
 check "the task log names the flagged hit" grep -rqs "FLAGGED ${CHR}:${POS} " "${E2E_WORK}/nf-work-cdna" --include=.command.out
@@ -94,6 +95,7 @@ check "the task log names the flagged hit" grep -rqs "FLAGGED ${CHR}:${POS} " "$
 # --- 2. no BAM: every hit not checked, with the reason ---------------------------------
 T2="${NF_OUT}/${SAMPLE}nobam/clinvar/${SAMPLE}nobam_clinvar_cdna_check.tsv"
 check "CLINVAR_CDNA_CHECK writes a table for the sample without a BAM" test -s "$T2"
+# shellcheck disable=SC2016  # awk program
 check_eq "every hit of the sample without a BAM is not checked" \
   "$(awk_count "$T2" -F'\t' 'NR > 1 && $9 != "not_checked"')" 0
 check_eq "rows that give no BAM as the reason" \

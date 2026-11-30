@@ -118,6 +118,7 @@ check_eq "one always-report row per site of the default list" "$(awk 'NR > 1' "$
 check_eq "the rows are the list's sites, in its order" \
   "$(awk -F'\t' 'NR > 1 {print $5 ":" $6}' "$DEEP" 2>/dev/null | paste -sd, -)" \
   "$(awk -F'\t' '!/^#/ && $1 != "chrom" {print $5 ":" $6}' "$LIST" | paste -sd, -)"
+# shellcheck disable=SC2016  # awk program
 check_eq "every row has a call and a detail" "$(awk_count "$DEEP" -F'\t' 'NR > 1 && ($8 == "" || $9 == "")')" 0
 "${REPO}/bin/og" report render --sample "$T" --sample-dir "${GENOME_DIR}/${T}" --json "${CASE_TMP}/t.json" \
   -o "${CASE_TMP}/t.txt" -o "${CASE_TMP}/t.html"
@@ -137,6 +138,7 @@ ln "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${R}/al
 ln "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" "${GENOME_DIR}/${R}/aligned/${R}_sorted.bam.bai"
 CLINVAR_ALWAYS_REPORT="$SITES" run_step 06-clinvar-screen.sh "$R"
 check_step_exit 06-clinvar-screen.sh
+# shellcheck disable=SC2016  # awk program
 check_eq "control: the genomic reads alone list no locus" \
   "$(awk_count "${GENOME_DIR}/${R}/clinvar/${R}_clinvar_cdna_scan.tsv" -F'\t' '!/^#/ && $1 != "chrom"')" 0
 check "control: the scan did read the exons" has '^# cdna_scan: read 3 exon regions on 1 contigs; 0 loci listed$' \
