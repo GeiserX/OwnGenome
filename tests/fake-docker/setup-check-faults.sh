@@ -48,8 +48,8 @@ cat > "$verbose" <<'ENGINE'
 #!/usr/bin/env bash
 if [ "$1" = --version ]; then
   echo 'client version'
-  head -c 1048576 /dev/zero | tr '\000' x
-  exit "$?"
+  # Restore default SIGPIPE so runners that start steps with SIGPIPE ignored still exit 141.
+  exec env --default-signal=PIPE sh -c 'head -c 1048576 /dev/zero | tr "\000" x'
 fi
 exec docker "$@"
 ENGINE

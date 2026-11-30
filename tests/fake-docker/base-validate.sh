@@ -122,6 +122,7 @@ output_has build-unknown '\[OK\].*VCF REF bases match the reference in all of th
 [ "$(cat "${CASE_WORK}/spot.args")" = "/genome/sample1/vcf/sample1.vcf.gz
 /genome/reference/GRCh38_no_alt_analysis_set.fasta" ] \
   || fail "build-unknown: wrong spot-check paths: $(cat "${CASE_WORK}/spot.args")"
+# shellcheck disable=SC2016 # literal "$2" inside the generated sh -c script
 grep -qF 'bcftools norm -c x -f "$2"' "${CASE_WORK}/spot.cmd" \
   || fail "build-unknown: the spot-check does not pass the reference to bcftools"
 grep -q "head -n 1000" "${CASE_WORK}/spot.cmd" || fail "build-unknown: the spot-check does not read the first 1000 records"

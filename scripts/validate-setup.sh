@@ -66,10 +66,12 @@ if command -v iconv >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: PGP_ROOT is not valid UTF-8" >&2
     exit 1
   fi
-  if [ ! -f "${_cfg_root}/scripts/lib/common.sh" ]; then
-    echo "ERROR: setup check configuration: ${_cfg_root} is not an OwnGenome checkout (missing scripts/lib/common.sh)" >&2
-    exit 1
-  fi
+fi
+if [ ! -f "${_cfg_root}/scripts/lib/common.sh" ]; then
+  echo "ERROR: setup check configuration: ${_cfg_root} is not an OwnGenome checkout (missing scripts/lib/common.sh)" >&2
+  exit 1
+fi
+if command -v iconv >/dev/null 2>&1; then
   for _sf in versions.env scripts/lib/common.sh scripts/setup.sh; do
     _sp="${_cfg_root}/${_sf}"
     if [ "$_sf" = versions.env ] || [ -e "$_sp" ]; then
