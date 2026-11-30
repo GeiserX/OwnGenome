@@ -2473,6 +2473,18 @@ annotation_score_terms() {
     'AlphaMissense: CC BY-NC-SA 4.0 (non-commercial, share-alike).'
 }
 
+# Install the traps before creating the stage. The command substitution
+# ignores watched signals so it can return the path even if the whole
+# process group is signalled while mktemp is running.
+annotation_stage() {
+  stage=""
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"' EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  stage=$(trap '' HUP INT TERM; mktemp -d "$1")
+}
+
 install_revel() (
   local dir=$1 dest="${1}/revel_grch38.tsv.gz" zip stage tsv bgz
   [ -s "$dest" ] && [ -s "${dest}.tbi" ] && exit 0
@@ -2481,8 +2493,7 @@ install_revel() (
   # The zip and its pin are row revel of assets/data-sources.tsv.
   zip=$(source_of revel path) || exit 1
   og_setup fetch --source revel > /dev/null || exit 1
-  stage=$(mktemp -d "${dir}/.revel.XXXXXX") || exit 1
-  trap 'rm -rf "$stage"' EXIT
+  annotation_stage "${dir}/.revel.XXXXXX" || exit 1
   tsv=$(cpath "${stage}/revel_grch38.tsv") || exit 1
   bgz="${tsv}.gz"
   run_in --rw "$stage" -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
@@ -2505,8 +2516,7 @@ install_alphamissense() (
     rm -f "${dest}.tbi" || exit 1
     fetch "$url" "$dest" sha256 "$sha" || exit 1
   fi
-  stage=$(mktemp -d "${dir}/.alphamissense.XXXXXX") || exit 1
-  trap 'rm -rf "$stage"' EXIT
+  annotation_stage "${dir}/.alphamissense.XXXXXX" || exit 1
   # The published file is BGZF. A hard link lets tabix write its index in
   # staging without another copy of the scores.
   ln "$dest" "${stage}/${dest##*/}" || cp -f "$dest" "${stage}/${dest##*/}" || exit 1
@@ -2554,9 +2564,13 @@ annotation_score_disk_ok() {
 }
 
 install_annotation_scores() (
-  local dir="${GENOME_DIR}/annotations" rc=0 i key file raw masked_files=""
+  local dir="${GENOME_DIR}/annotations" rc=0 i key file raw scores_fd masked_files=""
   local pin_keys=()
   mkdir -p "$dir" || exit 1
+  # Hold the same directory lock as og through PID-lock takeover, staging
+  # and cleanup. The descriptor is closed when this subshell exits.
+  exec {scores_fd}<"$dir" || exit 1
+  og_setup lock-scores "$dir" <&"$scores_fd" || exit 1
   lock_acquire "${dir}/.setup-scores.lock" || exit 1
   trap 'lock_release "${dir}/.setup-scores.lock"' EXIT
   read -r -a pin_keys <<< "$SPLICEAI_MASKED_FILES"

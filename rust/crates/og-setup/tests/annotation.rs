@@ -919,7 +919,7 @@ fn wait_until(what: &str, limit: std::time::Duration, mut pred: impl FnMut() -> 
 }
 
 /// Signal cancellation during REVEL or AlphaMissense staging must remove
-/// `.revel.XXXXXX` / `.alphamissense.XXXXXX` before releasing `.setup-scores.lock`
+/// the stage before releasing `.setup-scores.lock`
 /// and exiting 128 + signal, matching Bash's `trap 'rm -rf "$stage"' EXIT`.
 #[test]
 fn signal_during_score_stage_removes_staging_directory() {
@@ -943,7 +943,7 @@ fn signal_during_score_stage_removes_staging_directory() {
                 ("FETCH_WAIT", "0"),
             ],
         );
-        let rc = annotation::annotation_scores(&r, &mut std::io::sink(), &mut std::io::stderr());
+        let rc = annotation::annotation_scores(&r, &mut std::io::stdout(), &mut std::io::stderr());
         std::process::exit(i32::from(rc));
     }
 
@@ -1038,9 +1038,7 @@ fn signal_during_score_stage_removes_staging_directory() {
     }
 }
 
-/// If a prior run was killed with SIGKILL and left `.revel.XXXXXX` or
-/// `.alphamissense.XXXXXX` behind, the next run reclaims them under
-/// `.setup-scores.lock` without touching unrelated dotfiles.
+/// Reclaim released og stages and keep live, legacy, and unrelated paths.
 #[test]
 fn abandoned_score_stages_are_reclaimed_under_the_scores_lock() {
     let base = scratch("reclaim-stages");
@@ -1057,14 +1055,20 @@ fn abandoned_score_stages_are_reclaimed_under_the_scores_lock() {
         fs::write(ann.join(f), b"ok\n").unwrap();
     }
 
-    let stale_revel = ann.join(".revel.Ab12Cd");
-    let stale_am = ann.join(".alphamissense.Zy98Xw");
+    let stale_revel = ann.join(".revel.og-Ab12Cd");
+    let stale_am = ann.join(".alphamissense.og-Zy98Xw");
+    let live_revel = ann.join(".revel.og-Live01");
+    let legacy_revel = ann.join(".revel.Ab12Cd");
     let unrelated = ann.join(".revel.not-six");
     let keep_file = ann.join(".keep");
     fs::create_dir_all(&stale_revel).unwrap();
     fs::write(stale_revel.join("revel_grch38.tsv"), b"stale\n").unwrap();
     fs::create_dir_all(&stale_am).unwrap();
     fs::write(stale_am.join("AlphaMissense_hg38.tsv.gz"), b"stale\n").unwrap();
+    fs::create_dir(&live_revel).unwrap();
+    let live_owner = fs::File::open(&live_revel).unwrap();
+    live_owner.lock().unwrap();
+    fs::create_dir(&legacy_revel).unwrap();
     fs::create_dir_all(&unrelated).unwrap();
     fs::write(&keep_file, b"keep\n").unwrap();
 
@@ -1090,9 +1094,18 @@ fn abandoned_score_stages_are_reclaimed_under_the_scores_lock() {
         !stale_am.exists(),
         "abandoned .alphamissense stage was not reclaimed"
     );
+    assert!(live_revel.exists(), "a stage with a live owner was removed");
+    assert!(
+        legacy_revel.exists(),
+        "a stage with unknown ownership was removed"
+    );
     assert!(unrelated.exists(), "unrelated dir was removed");
     assert!(keep_file.exists(), "unrelated file was removed");
 
     let _ = fs::remove_dir_all(&base);
     let _ = fs::remove_dir_all(&ck);
 }
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[path = "annotation/score_races.rs"]
+mod score_races;

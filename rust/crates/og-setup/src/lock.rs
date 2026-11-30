@@ -4,7 +4,7 @@
 //! A lock is stale when that process is gone (a killed run), or when it has
 //! no pid a minute after it was made (a run killed between making the
 //! folder and writing the pid). A stale lock is renamed before it is
-//! removed, so of two waiters that judged it stale only one takes it over.
+//! removed. The scores installer also serializes takeover with Bash.
 //! A live one is waited for, five seconds at a time. The lock goes when its
 //! [`Lock`] is dropped, and when SIGINT, SIGTERM or SIGHUP ends og (Ctrl-C,
 //! a kill, a closed terminal): the shell's `trap 'lock_release ...' EXIT`
@@ -13,7 +13,11 @@
 //! ignored when og started (nohup's SIGHUP) stays ignored, as bash keeps
 //! it. A lock left by a run killed with SIGKILL is taken over as stale.
 
-use std::io::Write;
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, SystemTime};
@@ -50,10 +54,27 @@ fn cleanup_paths() -> MutexGuard<'static, Vec<PathBuf>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Registers PATH for removal if a watched signal ends this process before the
-/// caller's normal Drop runs.
-pub(crate) fn register_cleanup(path: PathBuf) {
-    cleanup_paths().push(path);
+/// Creates and registers a stage while the signal watcher cannot drain the
+/// registry. Keep the returned directory lock open until the stage is removed.
+pub(crate) fn create_cleanup_dir(path: &Path) -> io::Result<File> {
+    let mut paths = cleanup_paths();
+    fs::create_dir(path)?;
+    match try_lock_directory(path) {
+        Ok(owner) => {
+            paths.push(path.to_owned());
+            Ok(owner)
+        }
+        Err(e) => {
+            let _ = fs::remove_dir(path);
+            Err(e)
+        }
+    }
+}
+
+pub(crate) fn try_lock_directory(path: &Path) -> io::Result<File> {
+    let file = File::open(path)?;
+    flock(&file, FlockOperation::NonBlockingLockExclusive)?;
+    Ok(file)
 }
 
 /// Unregisters PATH after normal cleanup in Drop.
@@ -147,6 +168,53 @@ fn ignored_at_start() -> Vec<i32> {
             .find(|&s| signal_hook::low_level::signal_name(s) == Some(name.trim()))
         })
         .collect()
+}
+
+/// Hold the annotations directory while checking, taking over, or releasing
+/// its PID lock. Waiters cannot rename a replacement PID lock, and the stable
+/// directory inode needs no lock file to create or unlink.
+pub(crate) fn scores_guard(dir: &Path, out: &mut dyn Write) -> io::Result<File> {
+    on_signals()?;
+    let file = File::open(dir)?;
+    lock_scores(&file, dir, out)?;
+    Ok(file)
+}
+
+fn lock_scores(fd: impl AsFd, dir: &Path, out: &mut dyn Write) -> io::Result<()> {
+    match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => return Ok(()),
+        Err(Errno::WOULDBLOCK) => {
+            let _ = writeln!(
+                out,
+                "  Waiting for {} (held by another installer)...",
+                dir.join(".setup-scores.lock").display()
+            );
+            let _ = out.flush();
+        }
+        Err(e) => return Err(e.into()),
+    }
+    loop {
+        match flock(&fd, FlockOperation::LockExclusive) {
+            Err(Errno::INTR) => continue,
+            result => return result.map_err(Into::into),
+        }
+    }
+}
+
+/// Bash passes an open directory descriptor as stdin. The advisory lock
+/// stays held by the shell when this command closes its copy.
+pub fn scores_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let [dir] = args else {
+        let _ = writeln!(err, "Usage: og setup lock-scores DIR <&FD");
+        return 2;
+    };
+    match lock_scores(io::stdin(), Path::new(dir), out) {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: cannot lock annotation scores in {dir}: {e}");
+            1
+        }
+    }
 }
 
 /// Whether a process with this pid text is alive, as `kill -0 PID` says:

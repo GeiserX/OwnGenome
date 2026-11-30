@@ -213,9 +213,11 @@ fn c(r: &Run, host: &Path, err: &mut dyn Write) -> Option<String> {
     }
 }
 
-/// `mktemp -d DIR/.NAME.XXXXXX`, removed when dropped (the installer's
-/// `trap 'rm -rf "$stage"' EXIT`).
-struct Stage(PathBuf);
+/// A staging directory with a kernel-held ownership lock.
+struct Stage {
+    dir: PathBuf,
+    _owner: fs::File,
+}
 
 impl Stage {
     fn new(dir: &Path, name: &str, err: &mut dyn Write) -> Option<Stage> {
@@ -232,17 +234,19 @@ impl Stage {
                     .wrapping_add(1_442_695_040_888_963_407);
                 s.push(ABC[(seed >> 33) as usize % ABC.len()] as char);
             }
-            let d = dir.join(format!(".{name}.{s}"));
-            match fs::create_dir(&d) {
-                Ok(()) => {
-                    lock::register_cleanup(d.clone());
-                    return Some(Stage(d));
+            let d = dir.join(format!(".{name}.og-{s}"));
+            match lock::create_cleanup_dir(&d) {
+                Ok(owner) => {
+                    return Some(Stage {
+                        dir: d,
+                        _owner: owner,
+                    });
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => {
                     let _ = writeln!(
                         err,
-                        "mktemp: failed to create directory via template '{}/.{name}.XXXXXX': {e}",
+                        "mktemp: failed to create directory via template '{}/.{name}.og-XXXXXX': {e}",
                         show(dir)
                     );
                     return None;
@@ -255,21 +259,21 @@ impl Stage {
 
 impl Drop for Stage {
     fn drop(&mut self) {
-        keep::rm_rf(&[&show(&self.0)], &mut io::stderr());
-        lock::unregister_cleanup(&self.0);
+        keep::rm_rf(&[&show(&self.dir)], &mut io::stderr());
+        lock::unregister_cleanup(&self.dir);
     }
 }
 
 fn is_stage_dir_name(name: &str) -> bool {
     let suffix = name
-        .strip_prefix(".revel.")
-        .or_else(|| name.strip_prefix(".alphamissense."));
+        .strip_prefix(".revel.og-")
+        .or_else(|| name.strip_prefix(".alphamissense.og-"));
     suffix.is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-/// Reclaims `.revel.XXXXXX` and `.alphamissense.XXXXXX` directories left behind
-/// by a prior run that could not run cleanup (for example SIGKILL). Caller must
-/// hold `.setup-scores.lock`.
+/// Reclaims only og stages whose owner lock can be acquired. The caller holds
+/// the scores guard, which also covers the gap between mkdir and locking a new
+/// stage. Older og and Bash used unmarked names with no ownership proof.
 fn reclaim_abandoned_stages(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -279,8 +283,11 @@ fn reclaim_abandoned_stages(dir: &Path) {
             continue;
         }
         let name = entry.file_name();
-        if name.to_str().is_some_and(is_stage_dir_name) {
-            let _ = fs::remove_dir_all(entry.path());
+        let path = entry.path();
+        if name.to_str().is_some_and(is_stage_dir_name)
+            && let Ok(_owner) = lock::try_lock_directory(&path)
+        {
+            let _ = fs::remove_dir_all(&path);
         }
     }
 }
@@ -1170,6 +1177,17 @@ pub fn annotation_scores_with(
     if !keep::mkdir_p(&show(&dir), err) {
         return 1;
     }
+    let _guard = match lock::scores_guard(&dir, out) {
+        Ok(guard) => guard,
+        Err(e) => {
+            let _ = writeln!(
+                err,
+                "ERROR: cannot lock annotation scores in {}: {e}",
+                dir.display()
+            );
+            return 1;
+        }
+    };
     let Some(_held) = hold(&dir.join(".setup-scores.lock"), out, err) else {
         return 1;
     };
@@ -1324,7 +1342,7 @@ pub fn revel(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Write) -> b
     let Some(stage) = Stage::new(dir, "revel", err) else {
         return false;
     };
-    let tsv_host = stage.0.join("revel_grch38.tsv");
+    let tsv_host = stage.dir.join("revel_grch38.tsv");
     let Some(tsv) = c(r, &tsv_host, err) else {
         return false;
     };
@@ -1333,7 +1351,7 @@ pub fn revel(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Write) -> b
     if crate::revel::cli(&[zip.clone(), show(&tsv_host)], &mut io::sink(), err) != 0 {
         return false;
     }
-    let st: &[&Path] = &[&stage.0];
+    let st: &[&Path] = &[&stage.dir];
     if run_in(
         r,
         st,
@@ -1357,8 +1375,8 @@ pub fn revel(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Write) -> b
     if run_in(r, st, &tabix, err) != 0 {
         return false;
     }
-    let s_gz = stage.0.join("revel_grch38.tsv.gz");
-    let s_tbi = stage.0.join("revel_grch38.tsv.gz.tbi");
+    let s_gz = stage.dir.join("revel_grch38.tsv.gz");
+    let s_tbi = stage.dir.join("revel_grch38.tsv.gz.tbi");
     if !(nonempty(&s_gz) && nonempty(&s_tbi)) {
         return false;
     }
@@ -1404,7 +1422,7 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
     let Some(stage) = Stage::new(dir, "alphamissense", err) else {
         return false;
     };
-    let linked = stage.0.join(name);
+    let linked = stage.dir.join(name);
     if let Err(e) = fs::hard_link(&dest, &linked) {
         let _ = writeln!(
             err,
@@ -1430,9 +1448,9 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
         "2".into(),
         cl,
     ];
-    if run_in(r, &[&stage.0], &tabix, err) != 0 {
+    if run_in(r, &[&stage.dir], &tabix, err) != 0 {
         return false;
     }
-    let s_tbi = stage.0.join(format!("{name}.tbi"));
+    let s_tbi = stage.dir.join(format!("{name}.tbi"));
     nonempty(&s_tbi) && keep::mv(&show(&s_tbi), &show(&tbi), err)
 }
