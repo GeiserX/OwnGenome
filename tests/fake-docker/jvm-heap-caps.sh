@@ -24,6 +24,8 @@ printf 'chr1\t0\t1000\n' > "${GENOME_DIR}/reference/ENCFF356LFX.bed"
 mkdir -p "${GENOME_DIR}/reference_hg19" "${GENOME_DIR}/liftover" "${GENOME_DIR}/chip1/raw"
 printf 'placeholder\n' > "${GENOME_DIR}/reference_hg19/human_g1k_v37.fasta"
 printf '1\t1000\t0\t50\t51\n' > "${GENOME_DIR}/reference_hg19/human_g1k_v37.fasta.fai"
+mkdir -p "${GENOME_DIR}/chip1/raw/liftover_tmp"
+: > "${GENOME_DIR}/chip1/raw/liftover_tmp/keep"
 printf 'chain\n' | gzip -c > "${GENOME_DIR}/liftover/hg19ToHg38.over.chain.gz"
 printf 'rs1\t1\t100\tAG\n' > "${GENOME_DIR}/chip1/raw/chip1_raw.txt"
 
@@ -36,8 +38,13 @@ case "$*" in
     printf 'Het RA:\t10\nHet AA:\t0\n' >&2
     exit 0 ;;
   *LiftoverVcf*)
-    printf '%s\n' "$@" > "${CASE_WORK}/chip-liftover-args"; exit 1
-    exit 0 ;;
+    printf '%s\n' "$@" > "${CASE_WORK}/chip-liftover-args"
+    for arg in "$@"; do
+      case "$arg" in
+        TMP_DIR=*) test -d "$(host_path "${arg#TMP_DIR=}")" || exit 2 ;;
+      esac
+    done
+    exit 1 ;;
   *" gridss "*)
     printf '%s\n' "$@" > "${CASE_WORK}/gridss-args"
     exit 1 ;;
@@ -65,8 +72,13 @@ grep -qxF -- '-Xmx4g' "${CASE_WORK}/chip-liftover-args" \
   || fail "chip-to-vcf.sh Picard LiftoverVcf did not pass -Xmx4g (got: $(tr '\n' ' ' < "${CASE_WORK}/chip-liftover-args"))"
 grep -qxF -- 'MAX_RECORDS_IN_RAM=50000' "${CASE_WORK}/chip-liftover-args" \
   || fail "chip-to-vcf.sh Picard LiftoverVcf did not pass MAX_RECORDS_IN_RAM=50000"
-grep -qxF -- 'TMP_DIR=/genome/chip1/raw/liftover_tmp' "${CASE_WORK}/chip-liftover-args" \
-  || fail "chip-to-vcf.sh Picard LiftoverVcf did not pass TMP_DIR=/genome/chip1/raw/liftover_tmp"
+[ -f "${GENOME_DIR}/chip1/raw/liftover_tmp/keep" ] \
+  || fail "chip-to-vcf.sh deleted an existing raw folder"
+tmp=$(sed -n 's|^TMP_DIR=/genome/chip1/raw/||p' "${CASE_WORK}/chip-liftover-args")
+[[ $tmp =~ ^\.liftover\.[[:alnum:]]{6}$ ]] \
+  || fail "chip-to-vcf.sh Picard LiftoverVcf did not use a private temp folder"
+[ ! -e "${GENOME_DIR}/chip1/raw/$tmp" ] \
+  || fail "chip-to-vcf.sh left its temp folder after Picard failed"
 
 # --- 2. 04b-gridss.sh: --jvmheap 24g + JAVA_TOOL_OPTIONS=-Xmx24g in 32g -----
 : > "$FAKE_DOCKER_LOG"

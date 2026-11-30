@@ -85,7 +85,7 @@ process MOCHA_PHASE {
     task.ext.when == null || task.ext.when
 
     script:
-    // Beagle's heap: 75% of the task's memory (12 GB in a 16 GB container),
+    // Beagle's heap: 75% of the task's memory (24 GiB at the default 32 GiB),
     // leaving native and page-cache headroom for large chromosomes.
     def heap = Math.max(1, (int) ((task.memory ? task.memory.toGiga() : 8) * 3 / 4))
     """

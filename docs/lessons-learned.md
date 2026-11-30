@@ -298,8 +298,8 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 - **Note:** GRIDSS outputs ALL SVs as BND (breakend) notation. Standard DEL/DUP/INV types require post-processing conversion for SURVIVOR merge compatibility.
 
 ### GRIDSS: 32 GB memory requirement
-- **Observed:** GRIDSS assembly-based SV calling needs ~28 GB JVM heap for 30X WGS
-- **Fix:** Container runs with `--memory 32g` and `-Xmx24g` JVM argument. Will fail silently on machines with < 32 GB RAM.
+- **Observed:** A 28 GiB GRIDSS heap inside a 32 GiB container left 4 GiB for everything outside the heap, including BWA and samtools.
+- **Fix:** Run GRIDSS with `--memory 32g` and `-Xmx24g`. The synthetic deletion test returned the same breakend records with both heap ratios.
 
 ### GRIDSS: ENCODE blacklist download
 - **Observed:** GRIDSS benefits from an ENCODE blacklist to suppress known artifact regions

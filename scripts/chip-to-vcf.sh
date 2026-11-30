@@ -336,25 +336,23 @@ run_in "${BCFTOOLS_IMAGE}" \
 echo ""
 echo "--- Stage 2: Liftover to GRCh38 (Picard LiftoverVcf, chrM kept in place) ---"
 
-# Explicit -Xmx4g keeps the JVM inside the 8 GiB container cap (without -Xmx,
-# JVM ergonomics take 25% of host RAM rather than the container cap), leaving
-# headroom for the 3 GiB GRCh38 FASTA page cache and native overhead;
-# MAX_RECORDS_IN_RAM=50000 and TMP_DIR bound Picard's sort buffer on disk.
-LIFTOVER_TMP="${RAW_DIR}/liftover_tmp"
-rm -rf "$LIFTOVER_TMP"
-mkdir -p "$LIFTOVER_TMP"
-run_in --cpus 2 --memory 8g \
-  "${PICARD_IMAGE}" \
-  java -Xmx4g -jar /usr/picard/picard.jar LiftoverVcf \
-    I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
-    O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-    CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
-    R="${REF_FASTA_C}" \
-    REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-    WARN_ON_MISSING_CONTIG=true \
-    MAX_RECORDS_IN_RAM=50000 \
-    TMP_DIR="/genome/${SAMPLE}/raw/liftover_tmp"
-rm -rf "$LIFTOVER_TMP"
+# Cap the Java heap at 4 GiB in the 8 GiB container to leave room for native
+# memory and file cache. Spill Picard's sort buffer after 50,000 records.
+(
+  liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
+  trap 'rm -rf "$liftover_tmp"' EXIT
+  run_in --cpus 2 --memory 8g \
+    "${PICARD_IMAGE}" \
+    java -Xmx4g -jar /usr/picard/picard.jar LiftoverVcf \
+      I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
+      O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
+      CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
+      R="${REF_FASTA_C}" \
+      REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
+      WARN_ON_MISSING_CONTIG=true \
+      MAX_RECORDS_IN_RAM=50000 \
+      TMP_DIR="$(cpath "$liftover_tmp")"
+)
 
 # The lifted records and chrM in one file, sorted in the GRCh38 contig order.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
