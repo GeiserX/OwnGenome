@@ -281,6 +281,8 @@ reference="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
     "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/${v421}_noinconsistent.bed" \
     "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
 
+source "$SCORER/versions.env"
+
 for control in removed added; do
     docker run --rm --user "$(id -u):$(id -g)" -v "$EVIDENCE:/evidence" "$BCFTOOLS_IMAGE" \
         bcftools sort -T /evidence/tmp -Oz -o "/evidence/$control.vcf.gz" "/evidence/$control.vcf"
