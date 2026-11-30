@@ -244,9 +244,9 @@ scores() {
     fi
     OG_SETUP=$side run_expect "$rc" "$run" "$SETUP" --annotation-scores "$G"
     cp "${CASE_WORK}/${run}.out" "${CASE_WORK}/${name}.${side}.said"
-    # Staging folders are mktemp names, one per run.
+    # Normalize both installers' transient stage names.
     tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" \
-      | sed -E 's#/\.(revel|alphamissense)\.[A-Za-z0-9]+#/.\1.XXXXXX#g' > "${CASE_WORK}/${name}.${side}.calls"
+      | sed -E 's#/\.(revel|alphamissense)\.(og-)?[A-Za-z0-9]{6}#/.\1.XXXXXX#g' > "${CASE_WORK}/${name}.${side}.calls"
     side_tree > "${CASE_WORK}/${name}.${side}.tree"
   done
   for what in said calls tree; do
