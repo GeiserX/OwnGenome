@@ -98,7 +98,7 @@ pub fn cnvpytor(c: &Ctx<'_>) -> Out {
         dups += usize::from(c[0] == "duplication");
         let m = if c.len() > 4 { span(c[1]) } else { None };
         match c.get(4).map(|v| pycompat::num::parse_float(v)) {
-            Some(Ok(e)) if e.partial_cmp(&0.01).is_none_or(|o| o.is_lt()) => {}
+            Some(Ok(e)) if e < 0.01 => {}
             _ => continue,
         }
         sig += 1;

@@ -153,6 +153,7 @@ fn site_genotype(gvcf: &Region, chrom: &str, pos: u64, ref_: &str) -> Result<Vec
     let r = cover
         .iter()
         .find(|r| r.pos == pos && !r.is_block())
+        .or_else(|| cover.iter().find(|r| !r.is_block()))
         .or_else(|| cover.iter().find(|r| r.is_block()))
         .unwrap_or(&cover[0]);
     let (bases, phased) = r.bases()?;
@@ -182,7 +183,11 @@ fn site_genotype(gvcf: &Region, chrom: &str, pos: u64, ref_: &str) -> Result<Vec
                 .collect::<Vec<_>>()
                 .join("/");
             let what = if idx.iter().all(is_ref) {
-                "homozygous reference"
+                if idx.len() == 1 {
+                    "hemizygous reference"
+                } else {
+                    "homozygous reference"
+                }
             } else {
                 let marks: Vec<Option<u8>> = idx.iter().map(|i| is_ref(i).then_some(0)).collect();
                 zygosity(&marks)
@@ -529,5 +534,44 @@ mod tests {
         assert_eq!(zygosity(&[Some("A")]), "hemizygous");
         assert_eq!(zygosity::<&str>(&[None, None]), "no call");
         assert_eq!(zygosity::<&str>(&[]), "no call");
+    }
+
+    #[test]
+    fn site_genotype_prefers_overlapping_deletion_over_gvcf_ref_block() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+                rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
+            ],
+        };
+        let lines = site_genotype(&g, "7", 102, "G").unwrap();
+        assert_eq!(
+            lines[0],
+            "genotype: this position lies inside the variant called at chr7:100 ACGTA>A, genotype ACGTA/A (heterozygous)"
+        );
+    }
+
+    #[test]
+    fn site_genotype_labels_haploid_gvcf_ref_block_hemizygous_reference() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chrX\t101399700\t.\tC\t<*>\t0\t.\tEND=101399800\tGT:GQ:MIN_DP\t0:50:25"),
+                rec("chr1\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:50:25"),
+            ],
+        };
+        let hap = site_genotype(&g, "X", 101_399_747, "C").unwrap();
+        assert_eq!(
+            hap[0],
+            "genotype: C (hemizygous reference, inside the reference block chrX:101399700-101399800)"
+        );
+        let dip = site_genotype(&g, "1", 150, "A").unwrap();
+        assert_eq!(
+            dip[0],
+            "genotype: A/A (homozygous reference, inside the reference block chr1:100-200)"
+        );
     }
 }
