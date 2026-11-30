@@ -329,6 +329,7 @@ pub struct Check {
     pub ref_dict: String,
     pub ref_fasta_c: String,
     cwd: String,
+    work_dir: String,
     pipeline_images: Vec<String>,
     /// The (component, template) pairs a check asked the table for.
     pub seen: RefCell<BTreeSet<(String, String)>>,
@@ -646,6 +647,36 @@ fn count_index_lines(bytes: &[u8]) -> usize {
         .count()
 }
 
+/// Nextflow makes the local work path absolute and normalizes its components
+/// before following symlinks. Relative paths use the sample's launch folder
+/// when known, otherwise the caller's working directory.
+fn nextflow_work_dir(work: Option<&str>, genome: &str, sample: &str, cwd: &str) -> String {
+    let path = match work {
+        Some(path) if path.starts_with('/') => path.to_owned(),
+        _ if !sample.is_empty() && !genome.is_empty() => {
+            format!("{genome}/{sample}/nextflow/{}", work.unwrap_or("work"))
+        }
+        Some(path) => path.to_owned(),
+        None => return String::new(),
+    };
+    let absolute = if path.starts_with('/') {
+        path
+    } else {
+        format!("{cwd}/{path}")
+    };
+    let mut components = Vec::new();
+    for part in absolute.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                components.pop();
+            }
+            _ => components.push(part),
+        }
+    }
+    format!("/{}", components.join("/"))
+}
+
 impl Check {
     /// What common.sh sets up once sourced, from VARS (the process
     /// environment): GENOME_DIR without its trailing slash, the downloads
@@ -704,19 +735,9 @@ impl Check {
             .strip_suffix('/')
             .unwrap_or(&genome_dir)
             .to_owned();
-        let work_check = match vars.nonempty("NXF_WORK") {
-            Some(w) if w.starts_with('/') => w.to_owned(),
-            Some(w) if !sample.is_empty() && !genome.is_empty() => {
-                format!("{genome}/{sample}/nextflow/{w}")
-            }
-            Some(w) => w.to_owned(),
-            None if !sample.is_empty() && !genome.is_empty() => {
-                format!("{genome}/{sample}/nextflow/work")
-            }
-            None => String::new(),
-        };
-        if !work_check.is_empty()
-            && let Ok(resolved) = std::fs::canonicalize(&work_check)
+        let work_dir = nextflow_work_dir(vars.nonempty("NXF_WORK"), &genome, sample, &cwd);
+        if is_dir(&work_dir)
+            && let Ok(resolved) = std::fs::canonicalize(&work_dir)
             && resolved.to_str().is_none()
         {
             return Err((
@@ -773,6 +794,7 @@ impl Check {
             ref_dict,
             ref_fasta_c,
             cwd,
+            work_dir,
             pipeline_images,
             seen: RefCell::new(BTreeSet::new()),
         })
@@ -1602,19 +1624,6 @@ impl Check {
         }
     }
 
-    /// The work directory of SAMPLE's run: NXF_WORK, which run-all.sh sets
-    /// (a relative one under SAMPLE/nextflow), else SAMPLE/nextflow/work.
-    fn work_dir(&self) -> String {
-        let (g, sm) = (&self.genome, &self.sample);
-        match self.vars.nonempty("NXF_WORK") {
-            Some(w) if w.starts_with('/') => w.to_owned(),
-            Some(w) if !sm.is_empty() && !g.is_empty() => format!("{g}/{sm}/nextflow/{w}"),
-            Some(w) => w.to_owned(),
-            None if !sm.is_empty() && !g.is_empty() => format!("{g}/{sm}/nextflow/work"),
-            None => String::new(),
-        }
-    }
-
     /// The work directory when the run is a resume of an earlier one, ""
     /// otherwise: it holds tasks, SAMPLE's launch folder holds a cache of an
     /// earlier session, and its newest log names this work directory.
@@ -1654,8 +1663,8 @@ impl Check {
         } else {
             self.genome.clone()
         };
-        let work = self.work_dir();
-        let resume = self.resume_work(&work);
+        let work = &self.work_dir;
+        let resume = self.resume_work(work);
         let mut told = false;
         let mut free_gb = None;
         if command_v("df") {
@@ -1671,10 +1680,10 @@ impl Check {
             let work_dev = if work.is_empty() {
                 None
             } else {
-                path_dev(&work)
+                path_dev(work)
             };
             if !work.is_empty()
-                && let Some((kb, m)) = disk_of_raw(&work)
+                && let Some((kb, m)) = disk_of_raw(work)
                 && test_int(&kb).is_some_and(|k| k >= 0)
                 && !(check_dev.is_some()
                     && check_dev == work_dev

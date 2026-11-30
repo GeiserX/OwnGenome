@@ -38,6 +38,7 @@ done
 _dir0=$(dirname -- "$0" && printf x); _dir0=${_dir0%$'\n'x}
 og_root=$(cd -- "${_dir0}/.." && pwd && printf x); og_root=${og_root%$'\n'x}
 _cfg_root=${PGP_ROOT:-$og_root}
+_cwd=$(pwd -P && printf x); _cwd=${_cwd%$'\n'x}
 
 if command -v iconv >/dev/null 2>&1; then
   # Fast path: validate entire inherited environment in one pass; only loop to name the bad key on failure.
@@ -57,7 +58,6 @@ if command -v iconv >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: environment contains invalid UTF-8" >&2
     exit 1
   fi
-  _cwd=$(pwd -P && printf x); _cwd=${_cwd%$'\n'x}
   if ! printf '%s' "$_cwd" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: working directory path is not valid UTF-8" >&2
     exit 1
@@ -94,13 +94,31 @@ if [ -n "${NXF_WORK:-}" ]; then
 elif [ -n "$SAMPLE" ] && [ -n "$_g_clean" ]; then
   WORK_DIR="${_g_clean}/${SAMPLE}/nextflow/work"
 fi
+# Nextflow makes a local work path absolute and removes . and .. before
+# looking it up. Resolve symlinks only after that normalization.
+normalize_work_dir() {
+  local part normalized=''
+  while IFS= read -r -d / part; do
+    case "$part" in
+      ''|.) ;;
+      ..) normalized=${normalized%/*} ;;
+      *) normalized+="/$part" ;;
+    esac
+  done < <(printf '%s/' "$1")
+  printf '%s' "${normalized:-/}"
+}
+if [ -n "$WORK_DIR" ]; then
+  case "$WORK_DIR" in /*) ;; *) WORK_DIR="${_cwd}/${WORK_DIR}" ;; esac
+  WORK_DIR=$(normalize_work_dir "$WORK_DIR" && printf x)
+  WORK_DIR=${WORK_DIR%x}
+fi
 if [ -n "$WORK_DIR" ] && { [ -z "$SAMPLE" ] || printf '%s' "$SAMPLE" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; } && command -v iconv >/dev/null 2>&1; then
   if ! printf '%s' "$WORK_DIR" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
     echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2
     exit 1
   fi
   if [ -d "$WORK_DIR" ]; then
-    work_phys=$(cd -- "$WORK_DIR" 2>/dev/null && pwd -P && printf x) || work_phys=""
+    work_phys=$(cd -P -- "$WORK_DIR" 2>/dev/null && pwd -P && printf x) || work_phys=""
     work_phys=${work_phys%$'\n'x}
     if [ -n "$work_phys" ] && ! printf '%s' "$work_phys" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
       echo "ERROR: setup check configuration: work directory is not valid UTF-8" >&2

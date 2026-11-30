@@ -146,6 +146,30 @@ nf_log "${G}/sample1/nextflow/rel"
 with_free 150 600 run_expect 0 relative env NXF_WORK=rel "${SCRIPTS}/validate-setup.sh" sample1
 output_has relative "but ${G}/sample1/nextflow/rel exists"
 
+# Nextflow collapses link/.. before accessing the filesystem. The work
+# directory is UTF-8 even though traversing the link would land elsewhere.
+raw=$(printf '\377')
+mkdir -p "${CASE_WORK}/logical/work" "${WDISK}/raw-${raw}/child" "${WDISK}/raw-${raw}/work"
+ln -s "${WDISK}/raw-${raw}/child" "${CASE_WORK}/logical/link"
+probe="${CASE_WORK}/workdir-probe"
+cat > "$probe" <<'PROBE'
+#!/usr/bin/env bash
+printf 'workdir probe: %s\n' "$*" >> "$FAKE_DOCKER_LOG"
+exit 42
+PROBE
+chmod +x "$probe"
+run_expect 42 workdir-link-parent env CONTAINER_ENGINE="$probe" \
+  NXF_WORK="${CASE_WORK}/logical/link/../work" "${SCRIPTS}/validate-setup.sh" sample1
+[ "$(grep -c '^workdir probe: --version$' "$FAKE_DOCKER_LOG")" -eq 1 ] || fail 'workdir-link-parent did not reach the engine probe once'
+
+# Nextflow removes link/.. before looking up the work directory. The tasks
+# and session log belong to the normalized relative path.
+mkdir -p "${WDISK}/other/child" "${WDISK}/other/rel/ab"
+ln -s "${WDISK}/other/child" "${G}/sample1/nextflow/link"
+with_free 150 600 run_expect 0 relative-link-parent env NXF_WORK=link/../rel "${SCRIPTS}/validate-setup.sh" sample1
+output_has relative-link-parent "but ${G}/sample1/nextflow/rel exists: a resume"
+output_lacks relative-link-parent "Free disk space for Nextflow's work directory"
+
 # 3. run-all.sh passes -w on: the resume of case 1 reaches Nextflow.
 use_output_hook
 cat > "${CASE_WORK}/tools-hook" <<'HOOK'
