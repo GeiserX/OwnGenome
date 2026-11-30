@@ -239,6 +239,16 @@ impl<'a> Report<'a> {
         self.say(&l);
     }
 
+    pub fn pass_bytes(&mut self, prefix: &str, tail: &[u8]) {
+        let _ = write!(
+            self.out,
+            "  {}[OK]{}    {prefix}",
+            self.c.green, self.c.reset
+        );
+        let _ = self.out.write_all(tail);
+        let _ = self.out.write_all(b"\n");
+    }
+
     pub fn warn(&mut self, m: &str) {
         let l = format!("  {}[WARN]{}  {m}", self.c.yellow, self.c.reset);
         self.say(&l);
@@ -1655,8 +1665,7 @@ impl Check {
                 && let Some(k) = test_int(&kb).filter(|k| *k >= 0)
             {
                 free_gb = fixed(k as f64 / 1_048_576.0, 0).parse::<i64>().ok();
-                let m_disp = String::from_utf8_lossy(&m);
-                check_free(r, &kb, &m_disp, "Free disk space", &resume, &mut told);
+                check_free(r, &kb, &m, "Free disk space", &resume, &mut told);
                 mount = Some(m);
             }
             let work_dev = if work.is_empty() {
@@ -1671,11 +1680,10 @@ impl Check {
                     && check_dev == work_dev
                     && mount.as_deref() == Some(m.as_slice()))
             {
-                let m_disp = String::from_utf8_lossy(&m);
                 check_free(
                     r,
                     &kb,
-                    &m_disp,
+                    &m,
                     &format!("Free disk space for Nextflow's work directory {work}"),
                     &resume,
                     &mut told,
@@ -1758,11 +1766,11 @@ fn disk_of_raw(dir: &str) -> Option<(String, Vec<u8>)> {
 }
 
 /// check_free FREE_KB MOUNT WHAT: the 200 GB minimum and the 500 GB advice.
-fn check_free(r: &mut Report, kb: &str, mount: &str, what: &str, resume: &str, told: &mut bool) {
+fn check_free(r: &mut Report, kb: &str, mount: &[u8], what: &str, resume: &str, told: &mut bool) {
     let k: f64 = kb.trim().parse().unwrap_or(0.0);
     let gb: i64 = fixed(k / 1_048_576.0, 0).parse().unwrap_or(0);
     if gb >= 500 {
-        r.pass(&format!("{what}: {gb} GB in {mount}"));
+        r.pass_bytes(&format!("{what}: {gb} GB in "), mount);
     } else if gb >= 200 {
         r.warn(&format!(
             "{what}: {gb} GB — 500 GB+ recommended for full pipeline per sample"
