@@ -38,7 +38,7 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -329,7 +329,6 @@ pub struct Check {
     pub ref_dict: String,
     pub ref_fasta_c: String,
     cwd: String,
-    work_dir: String,
     pipeline_images: Vec<String>,
     /// The (component, template) pairs a check asked the table for.
     pub seen: RefCell<BTreeSet<(String, String)>>,
@@ -647,122 +646,6 @@ fn count_index_lines(bytes: &[u8]) -> usize {
         .count()
 }
 
-// Nextflow's FileHelper.asPath accepts native paths and file URIs. A
-// plugin path has no local work disk to probe.
-fn nextflow_local_path(path: &str) -> Result<Option<&str>, &'static str> {
-    if let Some(local) = path.strip_prefix("file:/") {
-        if let Some(authority) = local.strip_prefix('/')
-            && !authority.starts_with('/')
-        {
-            return Err("malformed Nextflow file URI");
-        }
-        return Ok(Some(&path["file:".len()..]));
-    }
-    if path
-        .split_once("://")
-        .is_some_and(|(scheme, authority)| is_nextflow_uri_scheme(scheme) && !authority.is_empty())
-    {
-        return Ok(None);
-    }
-    Ok(Some(path))
-}
-
-fn is_nextflow_uri_scheme(scheme: &str) -> bool {
-    scheme
-        .as_bytes()
-        .first()
-        .is_some_and(u8::is_ascii_alphabetic)
-        && scheme.bytes().all(|b| b.is_ascii_alphanumeric())
-}
-
-/// FileHelper.toCanonicalPath uses NXF_FILE_ROOT for a relative path when
-/// set. Otherwise the JVM's user.dir comes from getcwd in the launch
-/// directory. Normalize only after joining, before following work symlinks.
-fn nextflow_work_dir(
-    work: Option<&str>,
-    file_root: Option<&str>,
-    genome: &str,
-    sample: &str,
-    cwd: &str,
-) -> Result<String, &'static str> {
-    let has_launch = !sample.is_empty() && !genome.is_empty();
-    if work.is_none() && file_root.is_none() && !has_launch {
-        return Ok(String::new());
-    }
-    let work = work.unwrap_or("work");
-    if work.trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b') != work {
-        return Err("Nextflow work directory has leading or trailing whitespace");
-    }
-    if work.split_once(":/").is_some_and(|(scheme, tail)| {
-        scheme != "file"
-            && is_nextflow_uri_scheme(scheme)
-            && !tail.starts_with('/')
-            && tail.chars().count() > 1
-    }) {
-        return Err("Nextflow work directory has an invalid URI scheme");
-    }
-    let Some(work) = nextflow_local_path(work)? else {
-        return Ok(String::new());
-    };
-
-    let work = Path::new(work);
-    let absolute = if work.is_absolute() {
-        work.to_owned()
-    } else if let Some(file_root) = file_root {
-        let Some(root) = nextflow_local_path(file_root)? else {
-            return Ok(String::new());
-        };
-        let root = Path::new(root);
-        if !root.is_absolute() {
-            return Err("NXF_FILE_ROOT must be an absolute path or a path URI");
-        }
-        root.join(work)
-    } else if has_launch {
-        let launch = Path::new(cwd).join(format!("{genome}/{sample}/nextflow"));
-        let launch = launch
-            .to_str()
-            .expect("launch is assembled from UTF-8 paths");
-        // run-all.sh creates the launch directory after validation. Follow
-        // its existing prefix before appending any yet-to-be-created parts.
-        let mut ancestor = launch;
-        let base = loop {
-            if let Ok(physical) = std::fs::canonicalize(ancestor)
-                && physical.is_dir()
-            {
-                break physical.join(launch[ancestor.len()..].trim_start_matches('/'));
-            }
-            let (parent, _) = ancestor.rsplit_once('/').expect("launch path is absolute");
-            if parent.is_empty() {
-                break PathBuf::from(launch);
-            }
-            ancestor = parent;
-        };
-        base.join(work)
-    } else {
-        Path::new(cwd).join(work)
-    };
-
-    let mut normalized = PathBuf::from("/");
-    for part in absolute.components() {
-        match part {
-            Component::Normal(part) => normalized.push(part),
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            _ => (),
-        }
-    }
-    let utf8_error = "work directory is not valid UTF-8";
-    let work = normalized.to_str().ok_or(utf8_error)?;
-    if normalized.is_dir()
-        && let Ok(physical) = std::fs::canonicalize(&normalized)
-        && physical.to_str().is_none()
-    {
-        return Err(utf8_error);
-    }
-    Ok(work.to_owned())
-}
-
 impl Check {
     /// What common.sh sets up once sourced, from VARS (the process
     /// environment): GENOME_DIR without its trailing slash, the downloads
@@ -821,14 +704,26 @@ impl Check {
             .strip_suffix('/')
             .unwrap_or(&genome_dir)
             .to_owned();
-        let work_dir = nextflow_work_dir(
-            vars.nonempty("NXF_WORK"),
-            vars.nonempty("NXF_FILE_ROOT"),
-            &genome,
-            sample,
-            &cwd,
-        )
-        .map_err(|message| (1, format!("ERROR: setup check configuration: {message}\n")))?;
+        let work_check = match vars.nonempty("NXF_WORK") {
+            Some(w) if w.starts_with('/') => w.to_owned(),
+            Some(w) if !sample.is_empty() && !genome.is_empty() => {
+                format!("{genome}/{sample}/nextflow/{w}")
+            }
+            Some(w) => w.to_owned(),
+            None if !sample.is_empty() && !genome.is_empty() => {
+                format!("{genome}/{sample}/nextflow/work")
+            }
+            None => String::new(),
+        };
+        if !work_check.is_empty()
+            && let Ok(resolved) = std::fs::canonicalize(&work_check)
+            && resolved.to_str().is_none()
+        {
+            return Err((
+                1,
+                "ERROR: setup check configuration: work directory is not valid UTF-8\n".to_owned(),
+            ));
+        }
 
         rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
         vars.set("SETUP_KEEP_DOWNLOADS", "true");
@@ -878,7 +773,6 @@ impl Check {
             ref_dict,
             ref_fasta_c,
             cwd,
-            work_dir,
             pipeline_images,
             seen: RefCell::new(BTreeSet::new()),
         })
@@ -1708,6 +1602,22 @@ impl Check {
         }
     }
 
+    /// The work directory of SAMPLE's run, as given: NXF_WORK (a relative one
+    /// under SAMPLE/nextflow), else SAMPLE/nextflow/work. run-all.sh resolves
+    /// its run's folder once and passes the same absolute path here and to
+    /// Nextflow as -w, so this is the folder Nextflow writes to. A Nextflow
+    /// started another way may use another folder; that is not checked.
+    fn work_dir(&self) -> String {
+        let (g, sm) = (&self.genome, &self.sample);
+        match self.vars.nonempty("NXF_WORK") {
+            Some(w) if w.starts_with('/') => w.to_owned(),
+            Some(w) if !sm.is_empty() && !g.is_empty() => format!("{g}/{sm}/nextflow/{w}"),
+            Some(w) => w.to_owned(),
+            None if !sm.is_empty() && !g.is_empty() => format!("{g}/{sm}/nextflow/work"),
+            None => String::new(),
+        }
+    }
+
     /// The work directory when the run is a resume of an earlier one, ""
     /// otherwise: it holds tasks, SAMPLE's launch folder holds a cache of an
     /// earlier session, and its newest log names this work directory.
@@ -1747,8 +1657,8 @@ impl Check {
         } else {
             self.genome.clone()
         };
-        let work = &self.work_dir;
-        let resume = self.resume_work(work);
+        let work = self.work_dir();
+        let resume = self.resume_work(&work);
         let mut told = false;
         let mut free_gb = None;
         if command_v("df") {
@@ -1764,10 +1674,10 @@ impl Check {
             let work_dev = if work.is_empty() {
                 None
             } else {
-                path_dev(work)
+                path_dev(&work)
             };
             if !work.is_empty()
-                && let Some((kb, m)) = disk_of_raw(work)
+                && let Some((kb, m)) = disk_of_raw(&work)
                 && test_int(&kb).is_some_and(|k| k >= 0)
                 && !(check_dev.is_some()
                     && check_dev == work_dev
