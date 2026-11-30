@@ -161,6 +161,10 @@ run_in() {
     args+=(-v "${GENOME_DIR}/${SAMPLE}:/genome/${SAMPLE}")
   fi
   "$CONTAINER_ENGINE" "${args[@]}" ${extra[@]+"${extra[@]}"} "$@" || rc=$?
+  # Exit 137 is a SIGKILL, under a --memory limit nearly always the kernel's
+  # out-of-memory killer. Most steps run under set -e and end right after
+  # this call, so without this line the step's log just stopped.
+  if [ "$rc" -eq 137 ]; then run_in_killed "$@" >&2 || true; fi
   if [ "$rc" -ne 0 ] && ! $root && [ -n "${SAMPLE:-}" ]; then
     # A root-owned *.lock (left by a Nextflow CRAM_ARCHIVE task under
     # --user root) is opened read-only and blocks nothing: not worth the hint.
@@ -173,6 +177,27 @@ run_in() {
     fi
   fi
   return "$rc"
+}
+
+# run_in_killed DOCKER-RUN-ARGS...: the one ERROR line run_in prints when its
+# container exits 137: the step, the image and the --memory limit the call
+# gave it. The image is the first argument that is the value of a *_IMAGE
+# variable (versions.env); the limit is read only before it, since the
+# tool's own arguments follow the image.
+run_in_killed() {
+  local a v img="" mem="" prev=""
+  for a in "$@"; do
+    [ -n "$a" ] || { prev=$a; continue; }
+    for v in $(compgen -A variable -X '!*_IMAGE'); do
+      if [ "$a" = "${!v}" ]; then img=$a; break; fi
+    done
+    [ -z "$img" ] || break
+    case "$prev" in --memory|-m) mem=$a ;; esac
+    case "$a" in --memory=*) mem=${a#*=} ;; esac
+    prev=$a
+  done
+  if [ -n "$img" ]; then img="the container of ${img}"; else img="a container"; mem=""; fi
+  echo "ERROR: ${0##*/}: ${img} was killed (exit 137), most likely out of memory (its --memory limit${mem:+ of ${mem}}, the memory Docker may use, or the host's). Give it more memory and run the step again; docs/troubleshooting.md, \"Container exits immediately with no output\", says how to confirm it."
 }
 
 # --- The alignment read count (steps 02 and 02a, validate-setup.sh) ----------
