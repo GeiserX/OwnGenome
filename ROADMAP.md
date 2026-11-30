@@ -107,6 +107,12 @@ The next release, and the first stable one. From 1.0.0 on, options, config keys,
 - [x] **Database refresh** — `setup.sh --refresh clinvar` fetches the latest ClinVar in place, a monthly issue lists which databases and images have a newer release, and `bin/og recheck` says which results a newer ClinVar or catalog would change ([docs/updating.md](docs/updating.md), [docs/recheck.md](docs/recheck.md))
 - [x] **Progress dashboard** — a live web page, not a terminal UI: the step map, the time left as a range, and alerts before a task runs out of memory or disk ([docs/live-site.md](docs/live-site.md), [docs/run-state.md](docs/run-state.md), [docs/alerts.md](docs/alerts.md))
 
+## Planned — v1.1 follow-ups
+
+Known limits deferred from v1.0.0 so they can be addressed without regressing existing benchmarks.
+
+- [ ] **Step 26b flat-map pericentromeric stretches (chr9)** — on the held-out S1 ancestry-painting benchmark (genomes 31 to 40), two genomes (33 and 34) lost the ~25 Mb flat-map block around chromosome 9's centromere (about 632 panel SNVs, 0.33 cM; ~7% of bases on the four benchmark chromosomes), pulling S1 held-out accuracy to 0.9567 (0.8929 and 0.9053 on those two genomes). Investigate handling low-recombination pericentromeric blocks without regressing S3/S4 accuracy, and judge any painter change on new seeds (genomes 41+) ([docs/research/ancestry-engine-benchmark.md](docs/research/ancestry-engine-benchmark.md))
+
 ## Planned — Multi-sample & joint analysis
 
 Steps 38 and 39 already work across a family (v1.0.0 above). What is left has no release assigned yet.
