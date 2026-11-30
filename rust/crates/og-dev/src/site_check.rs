@@ -1006,6 +1006,12 @@ impl Url {
     }
 }
 
+/// Finds the end of the authority in the portion after `//`. Keep
+/// separators and escaped path bytes intact for callers that report URLs.
+pub(crate) fn url_authority_end(rest: &str) -> usize {
+    rest.find(['/', '?', '#']).unwrap_or(rest.len())
+}
+
 /// Python's `urllib.parse.urlparse(url)`: an error where it raises
 /// ValueError (a bad bracketed host).
 fn urlparse(url: &str) -> Result<Url, ()> {
@@ -1029,7 +1035,7 @@ fn urlparse(url: &str) -> Result<Url, ()> {
     }
     let mut netloc = String::new();
     if url.starts_with("//") {
-        let end = url[2..].find(['/', '?', '#']).map_or(url.len(), |e| e + 2);
+        let end = 2 + url_authority_end(&url[2..]);
         netloc = url[2..end].to_owned();
         url = url[end..].to_owned();
         let open = netloc.contains('[');

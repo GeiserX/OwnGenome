@@ -15,6 +15,7 @@ pycompat.workspace = true
 og-io.workspace = true
 og-nf.workspace = true
 og-runlog.workspace = true
+og-setup.workspace = true
 og-summary.workspace = true
 og-intervals.workspace = true
 og-browser.workspace = true
@@ -27,6 +28,7 @@ rustix.workspace = true
 fancy-regex = "=0.16.2"
 regex-syntax = "=0.8.11"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
+url = "2"
 
 [lints]
 workspace = true
