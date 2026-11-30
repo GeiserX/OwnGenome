@@ -234,7 +234,10 @@ impl Stage {
             }
             let d = dir.join(format!(".{name}.{s}"));
             match fs::create_dir(&d) {
-                Ok(()) => return Some(Stage(d)),
+                Ok(()) => {
+                    lock::register_cleanup(d.clone());
+                    return Some(Stage(d));
+                }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => {
                     let _ = writeln!(
@@ -253,6 +256,32 @@ impl Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         keep::rm_rf(&[&show(&self.0)], &mut io::stderr());
+        lock::unregister_cleanup(&self.0);
+    }
+}
+
+fn is_stage_dir_name(name: &str) -> bool {
+    let suffix = name
+        .strip_prefix(".revel.")
+        .or_else(|| name.strip_prefix(".alphamissense."));
+    suffix.is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+/// Reclaims `.revel.XXXXXX` and `.alphamissense.XXXXXX` directories left behind
+/// by a prior run that could not run cleanup (for example SIGKILL). Caller must
+/// hold `.setup-scores.lock`.
+fn reclaim_abandoned_stages(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name();
+        if name.to_str().is_some_and(is_stage_dir_name) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 
@@ -1144,6 +1173,7 @@ pub fn annotation_scores_with(
     let Some(_held) = hold(&dir.join(".setup-scores.lock"), out, err) else {
         return 1;
     };
+    reclaim_abandoned_stages(&dir);
     let keys: Vec<String> = r
         .version("SPLICEAI_MASKED_FILES")
         .split_whitespace()

@@ -40,6 +40,30 @@ fn held() -> MutexGuard<'static, Vec<PathBuf>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Temporary staging paths this process owns, removed by [`on_signals`] after
+/// children stop and before held locks are released.
+static CLEANUP: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn cleanup_paths() -> MutexGuard<'static, Vec<PathBuf>> {
+    CLEANUP
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Registers PATH for removal if a watched signal ends this process before the
+/// caller's normal Drop runs.
+pub(crate) fn register_cleanup(path: PathBuf) {
+    cleanup_paths().push(path);
+}
+
+/// Unregisters PATH after normal cleanup in Drop.
+pub(crate) fn unregister_cleanup(path: &Path) {
+    let mut c = cleanup_paths();
+    if let Some(i) = c.iter().rposition(|p| p == path) {
+        c.remove(i);
+    }
+}
+
 /// Once per process, before the first lock is made: on SIGINT, SIGTERM or
 /// SIGHUP, stop and reap every child og started, then remove every held
 /// lock and exit 128 + the signal (130, 143, 129), the status a shell gives
@@ -70,6 +94,10 @@ fn on_signals() -> std::io::Result<()> {
                         // Held to the end, so no lock is made or dropped
                         // after the list is emptied.
                         let mut h = held();
+                        let mut c = cleanup_paths();
+                        for p in c.drain(..) {
+                            let _ = std::fs::remove_dir_all(&p);
+                        }
                         for p in h.drain(..) {
                             let _ = std::fs::remove_dir_all(&p);
                         }

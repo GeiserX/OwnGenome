@@ -876,3 +876,223 @@ fn the_annotsv_data_and_exomiser_data_rows_name_what_their_installers_write() {
     let _ = fs::remove_dir_all(base);
     let _ = fs::remove_dir_all(ck);
 }
+
+fn stage_dirs(dir: &Path, prefix: &str) -> Vec<String> {
+    let want = format!(".{prefix}.");
+    let mut found = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir) {
+        for entry in rd.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&want) {
+                found.push(name);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn seed_complete_cadd_and_spliceai(ann: &Path) {
+    for f in [
+        "whole_genome_SNVs.tsv.gz",
+        "whole_genome_SNVs.tsv.gz.tbi",
+        "gnomad.genomes.r4.0.indel.tsv.gz",
+        "gnomad.genomes.r4.0.indel.tsv.gz.tbi",
+        "spliceai_scores.masked.snv.hg38.vcf.gz",
+        "spliceai_scores.masked.snv.hg38.vcf.gz.tbi",
+        "spliceai_scores.masked.indel.hg38.vcf.gz",
+        "spliceai_scores.masked.indel.hg38.vcf.gz.tbi",
+    ] {
+        fs::write(ann.join(f), b"ok\n").unwrap();
+    }
+}
+
+fn wait_until(what: &str, limit: std::time::Duration, mut pred: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !pred() {
+        assert!(
+            start.elapsed() < limit,
+            "timed out waiting for {what} after {limit:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+}
+
+/// Signal cancellation during REVEL or AlphaMissense staging must remove
+/// `.revel.XXXXXX` / `.alphamissense.XXXXXX` before releasing `.setup-scores.lock`
+/// and exiting 128 + signal, matching Bash's `trap 'rm -rf "$stage"' EXIT`.
+#[test]
+fn signal_during_score_stage_removes_staging_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    const CHILD_ENV: &str = "OG_TEST_ANNOT_STAGE_SIGNAL_CHILD";
+
+    if let Ok(spec) = std::env::var(CHILD_ENV) {
+        let mut parts = spec.splitn(2, '|');
+        let ck = PathBuf::from(parts.next().unwrap());
+        let g = PathBuf::from(parts.next().unwrap());
+        let dl = g.join("downloads");
+        let eng = g.join("fake-docker");
+        let r = run_for(
+            &ck,
+            &g,
+            "setup.sh",
+            &[
+                ("OG_DOWNLOADS", &dl.to_string_lossy()),
+                ("CONTAINER_ENGINE", &eng.to_string_lossy()),
+                ("FETCH_TRIES", "1"),
+                ("FETCH_WAIT", "0"),
+            ],
+        );
+        let rc = annotation::annotation_scores(&r, &mut std::io::sink(), &mut std::io::stderr());
+        std::process::exit(i32::from(rc));
+    }
+
+    for (kind, sig, want_code) in [
+        ("revel", rustix::process::Signal::TERM, 143),
+        ("revel", rustix::process::Signal::INT, 130),
+        ("alphamissense", rustix::process::Signal::TERM, 143),
+    ] {
+        let base = scratch(&format!("stage-sig-{kind}"));
+        let g = base.join("g");
+        let ann = g.join("annotations");
+        let dl = g.join("downloads");
+        fs::create_dir_all(&ann).unwrap();
+        fs::create_dir_all(&dl).unwrap();
+        seed_complete_cadd_and_spliceai(&ann);
+
+        let csv = b"chr,hg19_pos,grch38_pos,ref,alt,aaref,aaalt,REVEL,Ensembl_transcriptid\n1,20,30,A,G,K,E,0.5,ENST1\n";
+        let revel_zip = stored_zip("revel_with_transcript_ids", csv);
+        let revel_sha = sha256_hex(&revel_zip);
+        fs::write(dl.join("revel-v1.3_all_chromosomes.zip"), &revel_zip).unwrap();
+
+        let am_bytes = b"alphamissense-stub\n";
+        let am_sha = sha256_hex(am_bytes);
+        fs::write(ann.join("AlphaMissense_hg38.tsv.gz"), am_bytes).unwrap();
+
+        if kind == "alphamissense" {
+            fs::write(ann.join("revel_grch38.tsv.gz"), b"ok\n").unwrap();
+            fs::write(ann.join("revel_grch38.tsv.gz.tbi"), b"ok\n").unwrap();
+        }
+
+        let ck = checkout(
+            &format!("stage-sig-ck-{kind}"),
+            "CADD_BASE_URL=\"http://127.0.0.1:1\"\nSPLICEAI_MASKED_BASE_URL=\"http://127.0.0.1:1\"",
+        );
+        fs::create_dir_all(ck.join("assets")).unwrap();
+        let table = format!(
+            "id\tinstallers\tsteps\tpath\tparts\turl\tcheck\tvalue\tbytes\tlicence\tinstalled\n\
+             revel\tannotation-scores\t30\tdownloads/revel-v1.3_all_chromosomes.zip\t\thttps://example.invalid/revel.zip\tsha256\t{revel_sha}\t100\tREVEL\tannotations/revel_grch38.tsv.gz annotations/revel_grch38.tsv.gz.tbi\n\
+             alphamissense\tannotation-scores\t30\tannotations/AlphaMissense_hg38.tsv.gz\t\thttps://example.invalid/am.tsv.gz\tsha256\t{am_sha}\t100\tAM\t-\n"
+        );
+        fs::write(ck.join("assets/data-sources.tsv"), table).unwrap();
+
+        let ready = base.join("ready");
+        let eng = g.join("fake-docker");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = image ] && [ \"$2\" = inspect ]; then exit 0; fi\nif [ \"$1\" = run ]; then\n  : > '{}'\n  exec sleep 60\nfi\nexit 0\n",
+            ready.display()
+        );
+        fs::write(&eng, script).unwrap();
+        fs::set_permissions(&eng, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "signal_during_score_stage_removes_staging_directory",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, format!("{}|{}", ck.display(), g.display()))
+            .spawn()
+            .unwrap();
+
+        wait_until(
+            &format!("{kind} stage ready"),
+            std::time::Duration::from_secs(15),
+            || ready.exists(),
+        );
+        let before = stage_dirs(&ann, kind);
+        assert!(
+            !before.is_empty(),
+            "expected a .{kind}.XXXXXX staging dir while running, found none"
+        );
+
+        let pid = rustix::process::Pid::from_raw(child.id() as i32).unwrap();
+        rustix::process::kill_process(pid, sig).unwrap();
+        let status = child.wait().unwrap();
+        assert_eq!(
+            status.code(),
+            Some(want_code),
+            "{kind}: expected exit {want_code}, got {status:?}"
+        );
+        assert!(
+            !ann.join(".setup-scores.lock").exists(),
+            "{kind}: .setup-scores.lock was not removed on signal"
+        );
+        let after = stage_dirs(&ann, kind);
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&ck);
+        assert!(
+            after.is_empty(),
+            "{kind}: signal exit leaked staging dir(s): {after:?}"
+        );
+    }
+}
+
+/// If a prior run was killed with SIGKILL and left `.revel.XXXXXX` or
+/// `.alphamissense.XXXXXX` behind, the next run reclaims them under
+/// `.setup-scores.lock` without touching unrelated dotfiles.
+#[test]
+fn abandoned_score_stages_are_reclaimed_under_the_scores_lock() {
+    let base = scratch("reclaim-stages");
+    let g = base.join("g");
+    let ann = g.join("annotations");
+    fs::create_dir_all(&ann).unwrap();
+    seed_complete_cadd_and_spliceai(&ann);
+    for f in [
+        "revel_grch38.tsv.gz",
+        "revel_grch38.tsv.gz.tbi",
+        "AlphaMissense_hg38.tsv.gz",
+        "AlphaMissense_hg38.tsv.gz.tbi",
+    ] {
+        fs::write(ann.join(f), b"ok\n").unwrap();
+    }
+
+    let stale_revel = ann.join(".revel.Ab12Cd");
+    let stale_am = ann.join(".alphamissense.Zy98Xw");
+    let unrelated = ann.join(".revel.not-six");
+    let keep_file = ann.join(".keep");
+    fs::create_dir_all(&stale_revel).unwrap();
+    fs::write(stale_revel.join("revel_grch38.tsv"), b"stale\n").unwrap();
+    fs::create_dir_all(&stale_am).unwrap();
+    fs::write(stale_am.join("AlphaMissense_hg38.tsv.gz"), b"stale\n").unwrap();
+    fs::create_dir_all(&unrelated).unwrap();
+    fs::write(&keep_file, b"keep\n").unwrap();
+
+    let ck = checkout(
+        "reclaim-stages-ck",
+        "CADD_BASE_URL=\"http://127.0.0.1:1\"\nSPLICEAI_MASKED_BASE_URL=\"http://127.0.0.1:1\"",
+    );
+    let r = run_for(&ck, &g, "setup.sh", &[]);
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let rc = annotation::annotation_scores(&r, &mut out, &mut err);
+    assert_eq!(
+        rc,
+        0,
+        "{}{}",
+        String::from_utf8_lossy(&out),
+        String::from_utf8_lossy(&err)
+    );
+    assert!(
+        !stale_revel.exists(),
+        "abandoned .revel stage was not reclaimed"
+    );
+    assert!(
+        !stale_am.exists(),
+        "abandoned .alphamissense stage was not reclaimed"
+    );
+    assert!(unrelated.exists(), "unrelated dir was removed");
+    assert!(keep_file.exists(), "unrelated file was removed");
+
+    let _ = fs::remove_dir_all(&base);
+    let _ = fs::remove_dir_all(&ck);
+}
