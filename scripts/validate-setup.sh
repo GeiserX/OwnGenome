@@ -130,7 +130,7 @@ esac
 # Image versions, data versions and the docker wrapper. They are needed by the
 # image list and by the sample checks, which also run when the Docker daemon
 # is not up.
-# shellcheck disable=SC1091
+# shellcheck source=lib/common.sh
 . "${_cfg_root}/scripts/lib/common.sh"
 if [ -n "$SAMPLE" ]; then validate_sample "$SAMPLE"; fi
 
