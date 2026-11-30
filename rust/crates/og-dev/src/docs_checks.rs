@@ -18,12 +18,18 @@ pub const NEITHER: &str = "has neither `clinvar` nor `cpsr`";
 pub fn default_tools(config: &str) -> Result<Vec<String>, String> {
     for line in config.lines() {
         let t = line.trim_start();
-        let Some(rest) = t.strip_prefix("tools") else { continue };
-        let Some(rest) = rest.trim_start().strip_prefix('=') else { continue };
+        let Some(rest) = t.strip_prefix("tools") else {
+            continue;
+        };
+        let Some(rest) = rest.trim_start().strip_prefix('=') else {
+            continue;
+        };
         let rest = rest.trim();
         let q = rest.chars().next().filter(|c| *c == '\'' || *c == '"');
         let Some(q) = q else {
-            return Err(format!("nextflow.config: tools is not a quoted string: {t}"));
+            return Err(format!(
+                "nextflow.config: tools is not a quoted string: {t}"
+            ));
         };
         let Some(end) = rest[1..].find(q) else {
             return Err(format!("nextflow.config: tools has no closing quote: {t}"));
@@ -61,9 +67,8 @@ fn claims_default_on(line: &str) -> bool {
 
 /// The problems, one line each, of the docs under `repo`.
 pub fn check(repo: &Path) -> Result<Vec<String>, String> {
-    let read = |rel: &str| {
-        std::fs::read_to_string(repo.join(rel)).map_err(|e| format!("{rel}: {e}"))
-    };
+    let read =
+        |rel: &str| std::fs::read_to_string(repo.join(rel)).map_err(|e| format!("{rel}: {e}"));
     let tools = default_tools(&read("nextflow.config")?)?;
     let has = |t: &str| tools.iter().any(|x| x == t);
     let mut problems = Vec::new();
@@ -92,7 +97,11 @@ pub fn check(repo: &Path) -> Result<Vec<String>, String> {
                 problems.push(format!(
                     "{rel}:{}: says the default tools {NEITHER}, but nextflow.config's has {}",
                     n + 1,
-                    ["clinvar", "cpsr"].into_iter().filter(|t| has(t)).collect::<Vec<_>>().join(" and ")
+                    ["clinvar", "cpsr"]
+                        .into_iter()
+                        .filter(|t| has(t))
+                        .collect::<Vec<_>>()
+                        .join(" and ")
                 ));
             }
         }
@@ -129,7 +138,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 return 0;
             }
             other => {
-                let _ = writeln!(err, "og dev docs-check: unexpected argument {other:?}\n{USAGE}");
+                let _ = writeln!(
+                    err,
+                    "og dev docs-check: unexpected argument {other:?}\n{USAGE}"
+                );
                 return 2;
             }
         }

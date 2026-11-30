@@ -76,10 +76,17 @@ fn on_by_default_fails_while_the_defaults_lack_cpsr() {
 fn neither_fails_once_the_defaults_have_one() {
     let page = format!("The default `--tools` {NEITHER}, so it screens none.\n");
     let pages = [("docs/interpreting-results.md", page.as_str())];
-    assert!(check(&plant("neither-ok", DEFAULTS, &pages)).unwrap().is_empty());
+    assert!(
+        check(&plant("neither-ok", DEFAULTS, &pages))
+            .unwrap()
+            .is_empty()
+    );
     let p = check(&plant("neither", "roh,cpsr", &pages)).unwrap();
     assert_eq!(p.len(), 1, "{p:?}");
-    assert!(p[0].starts_with("docs/interpreting-results.md:1: "), "{p:?}");
+    assert!(
+        p[0].starts_with("docs/interpreting-results.md:1: "),
+        "{p:?}"
+    );
     assert!(p[0].ends_with("has cpsr"), "{p:?}");
 }
 
@@ -88,10 +95,17 @@ fn cli_exit_codes() {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let r = repo().display().to_string();
-    assert_eq!(cli(&["--repo".into(), r], &mut out, &mut err), 0, "{}", String::from_utf8_lossy(&err));
+    assert_eq!(
+        cli(&["--repo".into(), r], &mut out, &mut err),
+        0,
+        "{}",
+        String::from_utf8_lossy(&err)
+    );
 
     let page = "Secondary findings are on by default.\n";
-    let bad = plant("cli", DEFAULTS, &[("docs/x.md", page)]).display().to_string();
+    let bad = plant("cli", DEFAULTS, &[("docs/x.md", page)])
+        .display()
+        .to_string();
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(cli(&["--repo".into(), bad], &mut out, &mut err), 1);
     assert!(String::from_utf8(err).unwrap().contains("docs/x.md:1: "));
