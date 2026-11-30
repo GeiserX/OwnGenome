@@ -176,7 +176,8 @@ if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]
 # NXF_FILE_ROOT, a user.dir in NXF_OPTS or a workDir in a -c config cannot move the tasks from the folder checked.
 WD=${NXF_WORK:-} NFO=() prev=""
 for a in "$@"; do
-  case "$prev" in -w|-work-dir) [ -z "$a" ] || WD=$a ;; *) case "$a" in -w|-work-dir) ;; *) NFO+=("$a") ;; esac ;; esac
+  case "$prev" in -w|-work-dir) [ -z "$a" ] || WD=$a; prev=""; continue ;; esac
+  case "$a" in -w|-work-dir) ;; *) NFO+=("$a") ;; esac
   prev=$a
 done
 case "${WD:=work}" in
