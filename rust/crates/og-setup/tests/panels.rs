@@ -800,6 +800,22 @@ fn urls_are_setup_sh_s() {
     }
 }
 
+#[test]
+fn archaic_liftover_memory_is_setup_sh_s() {
+    let f = func("install_archaic");
+    for arg in [
+        p::ARCHAIC_LIFTOVER_XMX,
+        p::ARCHAIC_LIFTOVER_MAX_RECORDS_IN_RAM,
+    ] {
+        assert!(f.contains(arg), "install_archaic does not pass {arg}");
+        assert!(
+            !f.contains(&format!("{arg}x")),
+            "control for {arg} did not fail"
+        );
+    }
+    assert!(!f.contains("-Xmx8g"), "install_archaic still passes -Xmx8g");
+}
+
 /// The sha256 of each setup.sh function panels.rs was written from. A
 /// change to one of them (a fix that lands in setup.sh) must be ported to
 /// panels.rs, which runs these installers now: this test names the one
@@ -839,7 +855,7 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_archaic",
-        "52c360203f850e29de5236b37ce26d324bc158a482093330bab1e9067cd3f6e1",
+        "fb64a395c422a12167415f9357322b5063de1da16feacbd03a21c546b099597c",
     ),
     (
         "install_consumer_sites",

@@ -69,6 +69,8 @@ pub const ARCHAIC_CHAIN_URL: &str =
     "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz";
 /// The version of the table og archaic table and strict write.
 pub const ARCHAIC_TABLE_FORMAT: &str = "archaic-table-v1";
+pub const ARCHAIC_LIFTOVER_XMX: &str = "-Xmx5g";
+pub const ARCHAIC_LIFTOVER_MAX_RECORDS_IN_RAM: &str = "MAX_RECORDS_IN_RAM=50000";
 /// What code= held when bin/archaic_report.py built the table: a stamp
 /// with it is accepted once and rewritten (one release after 1.0.0).
 pub const ARCHAIC_TABLE_PYTHON_SHA256: &str =
@@ -2689,7 +2691,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
             s("10g"),
             val(r, "PICARD_IMAGE"),
             s("java"),
-            s("-Xmx8g"),
+            s(ARCHAIC_LIFTOVER_XMX),
             s("-jar"),
             s("/usr/picard/picard.jar"),
             s("LiftoverVcf"),
@@ -2699,6 +2701,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
             format!("R={}", ref_c(r, err)?),
             format!("REJECT={}", cpath(r, &wk.join("rejected.vcf"), err)?),
             s("WARN_ON_MISSING_CONTIG=true"),
+            s(ARCHAIC_LIFTOVER_MAX_RECORDS_IN_RAM),
             format!("TMP_DIR={}", cpath(r, &wk, err)?),
         ];
         if !run_in(r, false, &[&dir], &a, To::Both(&log), out, err)?.0 {
