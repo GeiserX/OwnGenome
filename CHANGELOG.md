@@ -10,6 +10,7 @@ OwnGenome 1.0.0 is the first stable release. It is one Nextflow pipeline that ta
 
 #### One pipeline from raw reads
 
+- Release requires a passing GitHub-hosted benchmark from the exact tagged commit. Nextflow DEEPVARIANT calls full GRCh38 chromosome 20 from a prealigned public HG002 BAM and checks six SNV and indel accuracy floors in GIAB v4.2.1 confident regions. The accuracy report also records the offline whole-genome SNV, indel, and SV scores measured on 2026-11-28. [HG002 accuracy report](docs/accuracy.md)
 - The Nextflow pipeline starts from FASTQ: fastp, minimap2 alignment with duplicate marking and the BAM index in one pass, and DeepVariant writing a VCF and a gVCF. Before, Nextflow started from a VCF and the alignment existed only as bash.
 - The gVCF means PRS and PharmCAT see the sites where you match the reference, instead of treating them as missing.
 - The alignment fails when the BAM lost input reads, instead of passing a BAM with a third missing.
