@@ -97,9 +97,12 @@ echo "Table: ${TABLE}"
 # twice the memory.
 case "$rc" in
   137|143)
-    why=""
-    [ "$rc" -ne 137 ] || why=", most likely out of memory"
-    echo "ERROR: 53-locityper.sh: Locityper was killed (exit ${rc})${why}, so the loci it did not finish read \"not called\". Run step 53 through run-all.sh (TOOLS=...,locityper): its LOCITYPER task retries a kill once with twice the memory, up to --max_memory." >&2
+    why="" again="Run step 53 through run-all.sh"
+    if [ "$rc" -eq 137 ]; then
+      why=", most likely out of memory"
+      again="Run this step again with LOCITYPER_MEM above ${LOCITYPER_MEM} (GiB, at most what ${CONTAINER_ENGINE} has), or run step 53 through run-all.sh"
+    fi
+    echo "ERROR: 53-locityper.sh: Locityper was killed (exit ${rc})${why}, so the loci it did not finish read \"not called\". ${again} (TOOLS=...,locityper): its LOCITYPER task retries a kill once with twice the memory, up to --max_memory." >&2
     exit "$rc"
     ;;
 esac

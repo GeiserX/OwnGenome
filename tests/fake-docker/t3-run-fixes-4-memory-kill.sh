@@ -106,11 +106,13 @@ expect_rc l137 137
 output_has l137 '^Table: '
 output_has l137 '^ERROR: 53-locityper\.sh: the container of [^ ]*locityper[^ ]* was killed \(exit 137\), most likely out of memory \(its --memory limit of [0-9]+g, '
 output_has l137 '^ERROR: 53-locityper\.sh: Locityper was killed \(exit 137\), most likely out of memory, so the loci it did not finish read "not called"'
+output_has l137 "Run this step again with LOCITYPER_MEM above 8 \\(GiB, at most what docker has\\), or run step 53 through run-all\\.sh"
 step53 l143 143
 expect_rc l143 143
 [ -s "$TABLE" ] || fail "l143: no table written before the step failed"
 output_has l143 '^ERROR: 53-locityper\.sh: Locityper was killed \(exit 143\), so the loci'
 output_lacks l143 'out of memory'
+output_lacks l143 "LOCITYPER_MEM above"
 step53 l1 1
 expect_rc l1 0
 [ -s "$TABLE" ] || fail "l1: no table"

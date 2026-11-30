@@ -21,7 +21,7 @@ Definitive reference for diagnosing and fixing problems with OwnGenome. Organize
 
 ### Container exits immediately with no output
 
-**Symptom:** a step stops, and its log ends with a line such as `ERROR: 38-family.sh: the container of <image> was killed (exit 137), most likely out of memory (its --memory limit of 16g, ...)`. `docker run` exited with code 137.
+**Symptom:** a step stops, and its log ends with a line such as `ERROR: 38-family.sh: the container of <image> was killed (exit 137), most likely out of memory (its --memory limit of 32g, ...)`. `docker run` exited with code 137.
 
 Every step script starts its containers through `run_in` (`scripts/lib/common.sh`), which prints that line on an exit 137 with the step, the image and the `--memory` limit of the call.
 
