@@ -59,11 +59,9 @@ case "$mode" in
 esac
 case "$mode" in
     ignored-recovery|missing-gvcf|missing-gvcf-index)
-        (
-            # shellcheck source=scripts/lib/common.sh
-            . "$checkout/scripts/lib/common.sh"
-            mark_incomplete_pipeline_outputs "$GENOME_DIR" "$sample" interrupted
-        ) ;;
+        # A child shell keeps the library's top-level settings out of this test.
+        bash -euo pipefail -c '. "$1/scripts/lib/common.sh"; mark_incomplete_pipeline_outputs "$2" "$3" interrupted' \
+            _ "$checkout" "$GENOME_DIR" "$sample" ;;
 esac
 rc=0
 "$checkout/scripts/run-all.sh" "$sample" female -stub -c "$work/local.config" \

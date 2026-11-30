@@ -160,6 +160,7 @@ chmod +x "$work/nextflow"
 for mode in cleanup-failure hang-ps hang-inspect hang-kill; do
   mkdir "$work/$mode"
   rc=0
+  # shellcheck disable=SC2016 # bash -c expands its own $1 and $2
   WATCHDOG_FAKE_CASE="$mode" timeout --preserve-status -k 16 14 bash -c '
     export GENOME_DIR=$2
     . "$1/scripts/lib/common.sh"
