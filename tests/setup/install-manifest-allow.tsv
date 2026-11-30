@@ -12,3 +12,5 @@ reference/exomiser-*/**_phenotype	perm	exomiser-data	the same umask difference a
 reference/exomiser-*/**/phenix	perm	exomiser-data	the same umask difference as reference/exomiser-*/**.db	-
 reference/exomiser-*/**/out	perm	exomiser-data	the same umask difference as reference/exomiser-*/**.db	-
 clinvar/clinvar_*chr.vcf.gz.tbi	index	refresh-clinvar	the header lines with a time change the size of the compressed header block, so every offset after it moves; the index of the same records holds the same names and must fit its file	-
+reference/ancestry_fine/*/panel/chr*.vcf.gz	vcf	ancestry-fine-panel	bcftools view, annotate and +prune write the time of each run into their ##bcftools_viewCommand, ##bcftools_annotateCommand and ##bcftools_plugin_pruneCommand header lines	-
+reference/ancestry_fine/*/panel/chr*.vcf.gz.tbi	index	ancestry-fine-panel	the header lines with a time change the size of the compressed header block, so every offset after it moves; the index of the same records holds the same names and must fit its file	-

@@ -62,7 +62,9 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook" FAKE_DOWNLOAD_DIR="$S" SETUP_DIS
 # shellcheck source=../../versions.env
 . "${REPO_ROOT}/versions.env"
 TABLE="${G}/reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz"
-builds() { grep -c 'consumer build-sites' "$FAKE_DOCKER_LOG" || true; }
+# og and bash both run og consumer build-sites in OG_IMAGE, so a build is
+# counted by the line both print before it.
+builds() { cat "${CASE_WORK}"/{first,stale,pinned}.out 2> /dev/null | grep -c '^Building the site table' || true; }
 
 # 1. A pin no build gives: setup builds the table and fails.
 pin_table 0000000000000000000000000000000000000000000000000000000000000000
