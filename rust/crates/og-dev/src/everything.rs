@@ -238,9 +238,16 @@ fn setup_flags(setup: &str) -> Result<Option<BTreeSet<String>>, String> {
 /// hide an installer from the flag check.
 fn is_wrapper(setup: &str) -> bool {
     const OG_PATH: &str = r#""$(dirname "$0")/../bin/og""#;
+    // Bash treats CR as input, and lines() would discard it in CRLF.
+    if setup.contains('\r') {
+        return false;
+    }
     let code: Vec<&str> = setup
         .lines()
-        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .filter(|line| {
+            let line = line.trim_start_matches([' ', '\t']);
+            !line.is_empty() && !line.starts_with('#')
+        })
         .collect();
     let Some((last, before)) = code.split_last() else {
         return false;
@@ -249,7 +256,7 @@ fn is_wrapper(setup: &str) -> bool {
         .strip_prefix(&["set -euo pipefail"])
         .unwrap_or(before);
     let executable = last
-        .trim_end()
+        .trim_end_matches([' ', '\t'])
         .strip_prefix("exec ")
         .and_then(|l| l.strip_suffix(r#" setup install "$@""#));
     match (executable, before) {
@@ -704,14 +711,22 @@ mod tests {
     #[test]
     fn a_forwarding_wrapper_has_no_case_to_compare() {
         let d = copy("setup-wrapper");
-        fs::write(
-            d.join("scripts/setup.sh"),
-            "#!/usr/bin/env bash\n# setup is og's now.\nexec \"$(dirname \"$0\")/../bin/og\" setup install \"$@\"\n",
-        )
-        .unwrap();
-        let (code, text) = run(&d);
+        let setup = d.join("scripts/setup.sh");
+        let accepted = [
+            " \t# setup is og's now.\n\t \nexec og setup install \"$@\" \t\n",
+            "exec \"$(dirname \"$0\")/../bin/og\" setup install \"$@\"\n",
+            "set -euo pipefail\nexport OG=\"$(dirname \"$0\")/../bin/og\"\nexec \"$OG\" setup install \"$@\"\n",
+        ]
+        .map(|body| {
+            fs::write(&setup, format!("#!/usr/bin/env bash\n{body}")).unwrap();
+            let (code, out) = run(&d);
+            (body, code, out)
+        });
         let _ = fs::remove_dir_all(&d);
-        assert_eq!(code, 0, "{text}");
+        assert!(
+            accepted.iter().all(|(_, code, _)| *code == 0),
+            "{accepted:#?}"
+        );
     }
 
     /// Only the wrapper itself skips the compare: a setup.sh with a case
@@ -743,17 +758,20 @@ mod tests {
         let (code, out) = run(&d);
         assert_eq!(code, 2, "{out}");
         assert!(out.contains("it is not a wrapper"), "{out}");
-        for body in [
+        let rejected = [
             "exit 0\nexec og setup install \"$@\"\n",
             "f() {\nexec og setup install \"$@\"\n}\n",
             "true || exec og setup install \"$@\"\n",
             "  exec og setup install \"$@\"\n",
             "X=1; exit\nexec og setup install \"$@\"\n",
-        ] {
+            "exec og setup install \"$@\"\r\n",
+            "set -euo pipefail\n\u{a0}#; exit 0\nexec og setup install \"$@\"\n",
+        ]
+        .map(|body| {
             fs::write(&p, format!("#!/usr/bin/env bash\n{body}")).unwrap();
             let (code, out) = run(&d);
-            assert_eq!(code, 2, "{body:?}: {out}");
-        }
+            (body, code, out)
+        });
         // The wrapper with a set line and an assignment is still one.
         fs::write(
             &p,
@@ -762,6 +780,10 @@ mod tests {
         .unwrap();
         let (code, out) = run(&d);
         let _ = fs::remove_dir_all(&d);
+        assert!(
+            rejected.iter().all(|(_, code, _)| *code == 2),
+            "{rejected:#?}"
+        );
         assert_eq!(code, 0, "{out}");
     }
 
