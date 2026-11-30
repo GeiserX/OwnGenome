@@ -36,6 +36,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Read, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -451,12 +452,23 @@ fn basename(p: &str) -> &str {
     t.rsplit('/').next().unwrap_or(t)
 }
 
-/// `cd -- DIR && pwd -P`: the physical directory path, `None` when DIR cannot be entered.
-fn physical(d: &str) -> Option<PathBuf> {
-    if d.is_empty() {
-        return None;
+/// `[ A -ef B ]` for two directories: compare `(st_dev, st_ino)` file identity.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (std::fs::metadata(a), std::fs::metadata(b)) {
+        (Ok(ma), Ok(mb)) => {
+            ma.is_dir() && mb.is_dir() && ma.dev() == mb.dev() && ma.ino() == mb.ino()
+        }
+        _ => false,
     }
-    std::fs::canonicalize(d).ok().filter(|p| p.is_dir())
+}
+
+/// `st_dev` of DIR or its nearest existing parent.
+fn path_dev(dir: &str) -> Option<u64> {
+    let mut d = dir.to_owned();
+    while !exists(&d) && d != "/" && d != "." {
+        d = dirname(&d);
+    }
+    std::fs::metadata(&d).ok().map(|m| m.dev())
 }
 
 /// fastp_total_reads JSON of common.sh: summary.after_filtering.total_reads,
@@ -1599,9 +1611,9 @@ impl Check {
         if !session {
             return String::new();
         }
-        let last = nf_last_work_dir(&format!("{g}/{sm}/nextflow/.nextflow.log"));
-        if !last.is_empty()
-            && matches!((physical(&last), physical(work)), (Some(a), Some(b)) if a == b)
+        let log = format!("{g}/{sm}/nextflow/.nextflow.log");
+        if let Some(last) = nf_last_work_dir_os(Path::new(&log))
+            && same_dir(&last, Path::new(work))
         {
             work.to_owned()
         } else {
@@ -1622,23 +1634,33 @@ impl Check {
         let mut told = false;
         let mut free_gb = None;
         if command_v("df") {
-            let mut mount = None;
-            if let Some((kb, m)) = disk_of(&check_dir)
+            let check_dev = path_dev(&check_dir);
+            let mut mount: Option<Vec<u8>> = None;
+            if let Some((kb, m)) = disk_of_raw(&check_dir)
                 && let Some(k) = test_int(&kb).filter(|k| *k >= 0)
             {
                 free_gb = fixed(k as f64 / 1_048_576.0, 0).parse::<i64>().ok();
-                check_free(r, &kb, &m, "Free disk space", &resume, &mut told);
+                let m_disp = String::from_utf8_lossy(&m);
+                check_free(r, &kb, &m_disp, "Free disk space", &resume, &mut told);
                 mount = Some(m);
             }
+            let work_dev = if work.is_empty() {
+                None
+            } else {
+                path_dev(&work)
+            };
             if !work.is_empty()
-                && let Some((kb, m)) = disk_of(&work)
+                && let Some((kb, m)) = disk_of_raw(&work)
                 && test_int(&kb).is_some_and(|k| k >= 0)
-                && Some(&m) != mount.as_ref()
+                && !(check_dev.is_some()
+                    && check_dev == work_dev
+                    && mount.as_deref() == Some(m.as_slice()))
             {
+                let m_disp = String::from_utf8_lossy(&m);
                 check_free(
                     r,
                     &kb,
-                    &m,
+                    &m_disp,
                     &format!("Free disk space for Nextflow's work directory {work}"),
                     &resume,
                     &mut told,
@@ -1652,57 +1674,73 @@ impl Check {
 /// `nf_last_work_dir LOG`: the work directory the last
 /// "nextflow.Session - Work-dir: PATH [fs]" line of LOG names, "" when none.
 pub fn nf_last_work_dir(log: &str) -> String {
-    let marker = " nextflow.Session - Work-dir: ";
-    let mut last = String::new();
-    for l in lines(&read_text(log)) {
-        // sed's `^.* nextflow\.Session - Work-dir: \(.*\) \[[^]]*\]$`: the
-        // last marker whose rest ends in one bracketed group.
+    nf_last_work_dir_os(Path::new(log))
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Raw-byte Nextflow work-dir extraction (no lossy UTF-8 replacement).
+fn nf_last_work_dir_os(log: &Path) -> Option<PathBuf> {
+    let bytes = std::fs::read(log).ok()?;
+    let marker = b" nextflow.Session - Work-dir: ";
+    let mut last: Option<Vec<u8>> = None;
+    for l in bytes.split(|&b| b == b'\n') {
         let mut from = l.len();
-        while let Some(i) = l[..from].rfind(marker) {
-            let rest = &l[i + marker.len()..];
-            if let Some(path) = bracket_tail(rest) {
-                last = path.to_owned();
+        while from >= marker.len() {
+            let Some(i) = l[..from]
+                .windows(marker.len())
+                .rposition(|w| w == marker)
+            else {
                 break;
-            }
-            if i == 0 {
+            };
+            let rest = &l[i + marker.len()..];
+            if let Some(path) = bracket_tail_bytes(rest) {
+                last = Some(path.to_vec());
                 break;
             }
             from = i;
         }
     }
-    last
+    last.filter(|v| !v.is_empty())
+        .map(|v| PathBuf::from(OsStr::from_bytes(&v)))
 }
 
-/// `\(.*\) \[[^]]*\]$` of REST: the text before its last ` [` when the line
-/// ends in `]` with no `]` between them.
-fn bracket_tail(rest: &str) -> Option<&str> {
-    let body = rest.strip_suffix(']')?;
-    let i = body.rfind(" [")?;
-    (!body[i + 2..].contains(']')).then(|| &body[..i])
+fn bracket_tail_bytes(rest: &[u8]) -> Option<&[u8]> {
+    let body = rest.strip_suffix(b"]")?;
+    let i = body.windows(2).rposition(|w| w == b" [")?;
+    (!body[i + 2..].contains(&b']')).then(|| &body[..i])
 }
 
-/// disk_of DIR: the free KB and the mount point of the disk that holds DIR,
-/// or its nearest parent that exists (`df -Pk`).
-fn disk_of(dir: &str) -> Option<(String, String)> {
+/// disk_of_raw DIR: free KB and raw mount-point bytes from `df -Pk`.
+fn disk_of_raw(dir: &str) -> Option<(String, Vec<u8>)> {
     let mut d = dir.to_owned();
     while !exists(&d) && d != "/" && d != "." {
         d = dirname(&d);
     }
-    let (_, out) = capture("df", &["-Pk", &d]);
-    let l = lines(&out).get(1).map(|l| (*l).to_owned())?;
-    let f: Vec<&str> = l.split_whitespace().collect();
-    let free = f.get(3).copied().unwrap_or("").to_owned();
-    let mount = if f.len() > 5 {
-        f[5..].join(" ")
-    } else {
-        String::new()
-    };
-    let line = format!("{free} {mount}");
-    // read -r FREE_KB CHECK_MOUNT
-    let mut it = line.trim().splitn(2, [' ', '\t']);
-    let kb = it.next().unwrap_or("").to_owned();
-    let m = it.next().unwrap_or("").trim().to_owned();
-    if kb.is_empty() { None } else { Some((kb, m)) }
+    let out = child::output(
+        Command::new("df")
+            .args(["-Pk", &d])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
+    let line = out.stdout.split(|&b| b == b'\n').nth(1)?;
+    let fields: Vec<&[u8]> = line
+        .split(|&b| b == b' ' || b == b'\t')
+        .filter(|f| !f.is_empty())
+        .collect();
+    let kb = std::str::from_utf8(fields.get(3).copied()?).ok()?.to_owned();
+    if kb.is_empty() {
+        return None;
+    }
+    let mut mount = Vec::new();
+    for (idx, f) in fields.iter().skip(5).enumerate() {
+        if idx > 0 {
+            mount.push(b' ');
+        }
+        mount.extend_from_slice(f);
+    }
+    Some((kb, mount))
 }
 
 /// check_free FREE_KB MOUNT WHAT: the 200 GB minimum and the 500 GB advice.
