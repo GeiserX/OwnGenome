@@ -169,7 +169,7 @@ This is every step script that no e2e case runs, plus the full-size index build 
 | 13 (VEP, offline) | the cache is 26 GB; the fixture's VEP subset was annotated once with `--database` instead | the image's smoke test, which annotates 50 records with `--database` |
 | 17 (CPSR) | the PCGR bundle (about 8 GB) plus a second VEP cache. CI never runs real CPSR | the image's smoke test, and the fake-docker cases for the command line |
 | 05 (AnnotSV) | the annotation data is 5.3 GB | the image's smoke test; the row that annotates the fixture's SV records with the full data runs monthly and on dispatch only |
-| 04b (GRIDSS) | needs a 31 GB Java heap | the image's smoke test |
+| 04b (GRIDSS) | needs a 32 GB container (a 23.75 GiB Java heap) | the image's smoke test |
 | 02a on GRCh38 (BWA-MEM2 index build) | about 90 GB of RAM | case `alignment-markdup-gvcf-sex-4-bwamem2` runs step 02a on an 8.4 Mb reference cut from the fixture's regions |
 | 01 (ORA to FASTQ) | needs Illumina's `orad` binary, which runs outside Docker | nothing |
 | 02b (long-read alignment) | long reads; the e2e fixture has none | the minimap2 image's smoke test, which maps synthetic HiFi reads with `-x map-hifi`; nothing runs the script |

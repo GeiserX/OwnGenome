@@ -145,13 +145,14 @@ if [ -z "$CHROMS" ]; then
 else
   # --- 3. Beagle: phasing against the panel ------------------------------------------
   echo "[3/5] Phasing with Beagle against the panel (${CHROMS})..."
-  # shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
+  # $5 is the -Xmx scripts/lib/jvm-heap.sh allows in the 8 GiB container.
+  # shellcheck disable=SC2016  # $1 to $5 belong to the inner bash
   run_in --cpus "$THREADS" --memory 8g "$BEAGLE_IMAGE" bash -euo pipefail -c '
       for c in $4; do
-        beagle -Xmx6g gt="$2/genotypes.vcf.gz" chrom="$c" ref="$1/panel/$c.vcf.gz" map="$1/maps/$c.map" \
+        beagle "$5" gt="$2/genotypes.vcf.gz" chrom="$c" ref="$1/panel/$c.vcf.gz" map="$1/maps/$c.map" \
           out="$2/phase/$c" impute=false seed=1 nthreads="$3" > "$2/phase/$c.out" 2>&1 \
           || { tail -n 20 "$2/phase/$c.out"; exit 1; }
-      done' _ "$P" "$W" "$THREADS" "$CHROMS" \
+      done' _ "$P" "$W" "$THREADS" "$CHROMS" "$(jvm_xmx 8g)" \
     || { echo "ERROR: Beagle failed (log above)" >&2; exit 1; }
 
   # --- 4. og ancestry-fine paint: the painting -----------------------------------------

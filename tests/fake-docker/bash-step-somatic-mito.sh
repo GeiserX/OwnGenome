@@ -128,12 +128,14 @@ if grep -q -- '--numt-default' "$FAKE_DOCKER_LOG"; then fail "step 20 with AUTOS
 
 # --- MITO_VARIANTS (Nextflow) ------------------------------------------------------------
 # The shell of the module's script block, with its Groovy values filled in:
-# prefix, bam, reference and the mosdepth files ('' without mosdepth).
+# prefix, bam, reference and the mosdepth files ('' without mosdepth), and xmx:
+# the heap jvm_heap.nf gives in process_medium's 8 GB (tests/test_jvm_heap.sh
+# renders the real one).
 MOD="${REPO_ROOT}/modules/local/mito_variants/main.nf"
 # shellcheck disable=SC2016  # the dollar signs are Groovy placeholders, matched literally
 render_mito() {
   awk '/^    script:/ { on = 1; next } on && /^    """/ { n++; if (n == 2) exit; next } on && n == 1' "$MOD" \
-    | sed -e 's/\${prefix}/sample1/g' -e 's/\${bam}/in.bam/g' -e 's/\${reference}/ref.fa/g' \
+    | sed -e 's/\${xmx}/-Xmx5888m/g' -e 's/\${prefix}/sample1/g' -e 's/\${bam}/in.bam/g' -e 's/\${reference}/ref.fa/g' \
           -e "s|\\\${depth_files}|$1|g" -e '/^ *cat <<-END_VERSIONS/,$d' \
           -e 's/\\\$/$/g' -e 's/\\\\/\\/g'
 }
@@ -142,6 +144,7 @@ mkdir -p "${NFW}/bin"
 cat > "${NFW}/bin/gatk" <<'FAKE'
 #!/usr/bin/env bash
 printf 'gatk %s\n' "$*" >> "${NFW_LOG:?}"
+printf '%s\n' "${JAVA_TOOL_OPTIONS:-none}" >> "${NFW_LOG}.heap"
 FAKE
 chmod +x "${NFW}/bin/gatk"
 cp "${M}/sample1.mosdepth.summary.txt" "${M}/sample1.mosdepth.global.dist.txt" "$NFW/"
@@ -149,10 +152,14 @@ cp "${M}/sample1.mosdepth.summary.txt" "${M}/sample1.mosdepth.global.dist.txt" "
 run_mito_module() {
   render_mito "$1" > "${NFW}/script.sh"
   : > "${NFW}/gatk.log"
+  : > "${NFW}/gatk.log.heap"
   (cd "$NFW" && PATH="${NFW}/bin:${PATH}" NFW_LOG="${NFW}/gatk.log" bash -euo pipefail script.sh) > "${NFW}/out.txt" 2>&1 \
     || { cat "${NFW}/script.sh" "${NFW}/out.txt"; fail "MITO_VARIANTS' script block failed with DEPTH_FILES='$1'"; }
   cat "${NFW}/out.txt"
   NUMT=$(grep ' NuMTFilterTool ' "${NFW}/gatk.log" || true)
+  # Every GATK JVM of the task inherits the heap the block exports.
+  [ "$(sort -u "${NFW}/gatk.log.heap")" = -Xmx5888m ] \
+    || fail "MITO_VARIANTS ran gatk without JAVA_TOOL_OPTIONS=-Xmx5888m: $(sort -u "${NFW}/gatk.log.heap" | tr '\n' ' ')"
 }
 run_mito_module "sample1.mosdepth.summary.txt sample1.mosdepth.global.dist.txt"
 [ -n "$NUMT" ] || fail "MITO_VARIANTS does not run NuMTFilterTool"

@@ -121,7 +121,7 @@ Both reports show a Mosaic Chromosomal Alterations (MoChA) section with the repo
 
 ## Runtime
 
-Not measured on a whole genome. Beagle's phasing of the 22 chromosomes takes most of the time; it runs with `THREADS` threads and a 12 GB heap (16 GB for the container). MoChA itself reads one phased BCF.
+Not measured on a whole genome. Beagle's phasing of the 22 chromosomes takes most of the time; it runs with `THREADS` threads and an 11.75 GiB heap (16 GB for the container). MoChA itself reads one phased BCF.
 
 ## Notes
 

@@ -20,6 +20,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+include { jvmXmx } from '../jvm_heap'
+
 process MOCHA_PREP {
     tag "$meta.id"
     label 'process_low'
@@ -85,9 +87,9 @@ process MOCHA_PHASE {
     task.ext.when == null || task.ext.when
 
     script:
-    // Beagle's heap: 75% of the task's memory (24 GiB at the default 32 GiB),
-    // leaving native and page-cache headroom for large chromosomes.
-    def heap = Math.max(1, (int) ((task.memory ? task.memory.toGiga() : 8) * 3 / 4))
+    // Beagle's heap: what jvm_heap.nf allows in the task's memory (23.75 GiB
+    // at the default 32 GB).
+    def xmx = jvmXmx(task.memory)
     """
     set -euo pipefail
     mkdir -p phase
@@ -95,7 +97,7 @@ process MOCHA_PHASE {
     cp ${mocha_data}/cnps.bed phase/cnps.bed
     for c in \$(cat ${chroms}); do
         [ -s ${mocha_data}/panel/\$c.vcf.gz ] || { echo "[WARN] The panel has no file for \$c: not phased, so a heterozygous site there makes the sample not assessed"; continue; }
-        beagle -Xmx${heap}g gt=${phase_in} chrom=\$c ref=${mocha_data}/panel/\$c.vcf.gz map=${mocha_data}/maps/\$c.map \\
+        beagle ${xmx} gt=${phase_in} chrom=\$c ref=${mocha_data}/panel/\$c.vcf.gz map=${mocha_data}/maps/\$c.map \\
             out=phase/\$c impute=false seed=1 nthreads=${task.cpus} > phase/\$c.out 2>&1 \\
             || { tail -n 20 phase/\$c.out; exit 1; }
         echo \$c >> phase/chroms.txt

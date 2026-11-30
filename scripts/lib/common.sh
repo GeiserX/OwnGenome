@@ -34,6 +34,8 @@
 PGP_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=../versions.env
 . "${PGP_ROOT}/versions.env"
+# shellcheck source=jvm-heap.sh
+. "${PGP_ROOT}/scripts/lib/jvm-heap.sh"
 
 umask 077
 CONTAINER_ENGINE=${CONTAINER_ENGINE:-docker}

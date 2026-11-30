@@ -47,6 +47,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+include { jvmXmx } from '../jvm_heap'
+
 process PHARMCAT_PREPROCESS {
     tag "$meta.id"
     label 'process_low'
@@ -124,6 +126,8 @@ process PHARMCAT {
     task.ext.when == null || task.ext.when
 
     script:
+    // PharmCAT's heap: what jvm_heap.nf allows in the task's memory.
+    def xmx = jvmXmx(task.memory)
     // PharmCAT up to 3.4.0 bundles vcf-parser 0.3.1, which stops with "Error
     // parsing metadata: character to be escaped is missing" on a backslash in
     // a ## header line. Such lines are valid VCF: bcftools writes one for a
@@ -163,7 +167,7 @@ process PHARMCAT {
     else
         echo "No outside calls: HLA and CYP2D6 stay uncalled."
     fi
-    java -jar /pharmcat/pharmcat.jar \\
+    java ${xmx} -jar /pharmcat/pharmcat.jar \\
         -vcf ${meta.id}.pharmcat_input.vcf \\
         \${PO[@]+"\${PO[@]}"} \\
         -o ./ \\

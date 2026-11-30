@@ -163,12 +163,13 @@ fi
 # directory. The image's is /pharmcat, which the calling user cannot write, so
 # logback printed a "pharmcat.log (Permission denied)" stack trace on every
 # run; /tmp is writable and goes away with the container.
+PHARMCAT_XMX=$(jvm_xmx 4g)
 run_in \
   --cpus 2 --memory 4g -w /tmp \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
   ${OUTSIDE_ARGS[@]+"${OUTSIDE_ARGS[@]}"} \
   "${PHARMCAT_IMAGE}" \
-  java -jar /pharmcat/pharmcat.jar \
+  java "$PHARMCAT_XMX" -jar /pharmcat/pharmcat.jar \
     -vcf "/data/${SAMPLE}.pharmcat_input.vcf" \
     ${PO_ARGS[@]+"${PO_ARGS[@]}"} \
     -o /data/ \

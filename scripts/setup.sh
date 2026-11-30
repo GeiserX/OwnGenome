@@ -2318,10 +2318,10 @@ install_archaic() {
       echo "[WARN] Could not merge chr${c}"; return 1
     fi
     echo "  chr${c}: lifting to GRCh38 (Picard LiftoverVcf, UCSC's chain)..."
-    if ! run_in --rw "$dir" --cpus 2 --memory 10g "$PICARD_IMAGE" java -Xmx8g -jar /usr/picard/picard.jar LiftoverVcf \
+    if ! run_in --rw "$dir" --cpus 2 --memory 10g "$PICARD_IMAGE" java -Xmx5g -jar /usr/picard/picard.jar LiftoverVcf \
           I="$(cpath "${wk}/hg19.vcf")" O="$(cpath "${wk}/hg38.vcf")" CHAIN="$(cpath "${dir}/hg19ToHg38.over.chain.gz")" \
           R="$REF_FASTA_C" REJECT="$(cpath "${wk}/rejected.vcf")" WARN_ON_MISSING_CONTIG=true \
-          TMP_DIR="$(cpath "$wk")" > "${wk}/liftover.log" 2>&1; then
+          MAX_RECORDS_IN_RAM=50000 TMP_DIR="$(cpath "$wk")" > "${wk}/liftover.log" 2>&1; then
       tail -n 20 "${wk}/liftover.log"
       echo "[WARN] Picard could not lift chr${c}"; return 1
     fi
@@ -3101,7 +3101,7 @@ else
   DICT_PART="${REF_DICT%.dict}.part.dict"
   rm -f "$DICT_PART"
   # The dictionary goes next to the FASTA, so its directory is writable here.
-  if run_in --rw "$REFDIR" "$GATK_IMAGE" \
+  if run_in --rw "$REFDIR" --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_xmx 4g)" "$GATK_IMAGE" \
        gatk CreateSequenceDictionary -R "$REF_FASTA_C" -O "$(cpath "$DICT_PART")" \
      && [ -s "$DICT_PART" ]; then
     mv -f "$DICT_PART" "$REF_DICT"

@@ -20,6 +20,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+include { jvmXmx } from '../jvm_heap'
+
 process ANCESTRY_FINE_GENOTYPE {
     tag "$meta.id"
     label 'process_low'
@@ -156,13 +158,13 @@ process ANCESTRY_FINE_PHASE {
     task.ext.when == null || task.ext.when
 
     script:
-    // Beagle's heap: the task's memory less 2 GB for the JVM itself.
-    def heap = Math.max(1, (task.memory ? task.memory.toGiga() : 8) - 2)
+    // Beagle's heap: what jvm_heap.nf allows in the task's memory.
+    def xmx = jvmXmx(task.memory)
     """
     set -euo pipefail
     mkdir -p phase
     for c in \$(cat ${chroms}); do
-        beagle -Xmx${heap}g gt=${genotypes} chrom=\$c ref=${panel}/panel/\$c.vcf.gz map=${panel}/maps/\$c.map \\
+        beagle ${xmx} gt=${genotypes} chrom=\$c ref=${panel}/panel/\$c.vcf.gz map=${panel}/maps/\$c.map \\
             out=phase/\$c impute=false seed=1 nthreads=${task.cpus} > phase/\$c.out 2>&1 \\
             || { tail -n 20 phase/\$c.out; exit 1; }
     done

@@ -336,8 +336,11 @@ run_in "${BCFTOOLS_IMAGE}" \
 echo ""
 echo "--- Stage 2: Liftover to GRCh38 (Picard LiftoverVcf, chrM kept in place) ---"
 
-# Cap the Java heap at 4 GiB in the 8 GiB container to leave room for native
-# memory and file cache. Spill Picard's sort buffer after 50,000 records.
+# A 4 GiB Java heap in the 8 GiB container, under the 5.75 GiB
+# scripts/lib/jvm-heap.sh allows there: Picard fills whatever heap it is
+# given, and the container's limit also counts the page cache. A 4 GiB heap
+# was measured with byte-identical output. Spill Picard's sort buffer after
+# 50,000 records.
 (
   liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
   trap 'rm -rf "$liftover_tmp"' EXIT
