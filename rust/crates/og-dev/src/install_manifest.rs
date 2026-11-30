@@ -16,9 +16,10 @@
 //! manifests. Left out: the folder `downloads` at the top (raw downloads,
 //! kept or not by choice) and each `--exclude` path with all under it. A
 //! file whose name ends in `.log` (a tool log, with times and hosts in it)
-//! is listed for its presence only: `f`, then `-` for its size, sha256,
-//! mode and digests. In a name, a tab, a newline, a carriage return, a
-//! backslash, any other control byte and any byte that is not UTF-8 are
+//! is listed for its presence only unless it is Locityper's `build.log`.
+//! Presence-only rows are `f`, then `-` for size, sha256, mode and digests.
+//! In a name, a tab, a newline, a carriage return, a backslash, any other
+//! control byte and any byte that is not UTF-8 are
 //! written as `\t`, `\n`, `\r`, `\\` and `\xHH`.
 //! A file that changes while it is read (its size, modification time or
 //! identity) stops the manifest with an error: its row would describe
@@ -68,6 +69,10 @@
 //!   header, since a longer host name needs fewer of them. The rest of the
 //!   header (the layout, the hash matrix, the command line) is compared:
 //!   it decides how the counts are read.
+//! - `locityper-log`: Locityper's `reference/locityper-*/build.log` with
+//!   the logger's clock prefixes, its startup date and the elapsed times in
+//!   the build summaries masked. The rest of the log is compared, including warnings,
+//!   commands and locus counts. Logs over 16 MiB are compared byte for byte.
 //! - `numeric`: a text file of at most 16 MiB with a decimal number in it:
 //!   its lines and whitespace-separated words, each word with a decimal
 //!   point or an exponent rounded to 4 significant digits, every other word
@@ -90,8 +95,8 @@
 //! `path mode component reason cannot_compare`. `path` is a pattern over the
 //! whole relative path: `*` and `?` match within one segment, `**` across
 //! segments; the first matching row counts. `mode` is one of `gzip`, `vcf`,
-//! `index`, `jellyfish`, `numeric` or `skip` (content not compared), and may
-//! add `perm` (`gzip,perm`, or `perm` alone): the permission bits may
+//! `index`, `jellyfish`, `locityper-log`, `numeric` or `skip` (content not
+//! compared), and may add `perm` (`gzip,perm`, or `perm` alone): the permission bits may
 //! differ. `component` and `reason` must not be empty; `cannot_compare` says
 //! why no other mode can compare the file: required for `skip`, and exactly
 //! `-` for any other mode. A manifest row that names one digest kind twice
@@ -143,6 +148,7 @@ pub(crate) const USAGE: &str = "usage: og dev install-manifest DIR [--exclude PA
 const MAGIC: &str = "#og-install-manifest 1";
 const COLUMNS: &str = "path\ttype\tsize\tsha256\tmode\tdigests";
 const ALLOW_COLUMNS: &str = "path\tmode\tcomponent\treason\tcannot_compare";
+const LOCITYPER_BUILD_LOG: &[u8] = b"reference/locityper-*/build.log";
 /// Files up to this size are read once into memory; larger ones are
 /// streamed. Decompressed content is always streamed.
 const SMALL: u64 = 16 << 20;
@@ -265,7 +271,8 @@ impl Walk {
                 continue;
             }
             let mode = format!("{:04o}", meta.permissions().mode() & 0o7777);
-            let row = if ft.is_file() && name.as_bytes().ends_with(b".log") {
+            let locityper_log = glob(LOCITYPER_BUILD_LOG, &path);
+            let row = if ft.is_file() && name.as_bytes().ends_with(b".log") && !locityper_log {
                 // A log's bytes hold times and hosts: its presence only.
                 "f\t-\t-\t-\t-".to_owned()
             } else if ft.is_symlink() {
@@ -274,7 +281,7 @@ impl Walk {
             } else if ft.is_dir() {
                 format!("d\t-\t-\t{mode}\t-")
             } else if ft.is_file() {
-                let (sha, digests) = digest_file(&full, &meta)?;
+                let (sha, digests) = digest_file(&full, &meta, locityper_log)?;
                 self.bytes += meta.len();
                 format!("f\t{}\t{sha}\t{mode}\t{digests}", meta.len())
             } else {
@@ -328,7 +335,11 @@ fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
 /// The sha256 of a file and its `digests` column. `meta` is what the walk
 /// saw: a file that is not that file, or changes while it is read, is an
 /// error, as its row would describe neither version.
-fn digest_file(path: &Path, meta: &fs::Metadata) -> Result<(String, String), String> {
+fn digest_file(
+    path: &Path,
+    meta: &fs::Metadata,
+    locityper_log: bool,
+) -> Result<(String, String), String> {
     let e = io_err(path);
     let len = meta.len();
     let mut f = fs::File::open(path).map_err(&e)?;
@@ -349,7 +360,11 @@ fn digest_file(path: &Path, meta: &fs::Metadata) -> Result<(String, String), Str
         let buf = read_capped(&f, len).map_err(&e)?;
         read = buf.len() as u64;
         sha = sha_of(&buf);
-        if gz {
+        if locityper_log {
+            if let Ok(log) = std::str::from_utf8(&buf) {
+                digests.push(("locityper-log", locityper_log_digest(log)));
+            }
+        } else if gz {
             let mut hr = Hashing {
                 inner: &buf[..],
                 h: Sha256::new(),
@@ -1115,7 +1130,7 @@ fn digest_ok(k: &str, v: &str) -> bool {
         "gzip" => v == "bad" || with(&["bgzf", "gzip"]),
         "vcf" => with(&["bgzf", "gzip", "plain"]),
         "index" => v == "invalid" || sha(v),
-        "jellyfish" | "numeric" => sha(v),
+        "jellyfish" | "locityper-log" | "numeric" => sha(v),
         _ => false,
     }
 }
@@ -1174,7 +1189,15 @@ fn read_manifest(path: &str) -> Result<BTreeMap<String, Entry>, String> {
     Ok(map)
 }
 
-const MODES: [&str; 6] = ["gzip", "vcf", "index", "jellyfish", "numeric", "skip"];
+const MODES: [&str; 7] = [
+    "gzip",
+    "vcf",
+    "index",
+    "jellyfish",
+    "locityper-log",
+    "numeric",
+    "skip",
+];
 
 struct Allow {
     pattern: String,
@@ -1564,6 +1587,21 @@ static STAGE: LazyLock<Regex> = LazyLock::new(|| {
     // download or a clone there, under a new random name each run.
     Regex::new(r"/\.([A-Za-z0-9_-]+)\.[A-Za-z0-9]{6}/").expect("a valid pattern")
 });
+/// Mask the timing fields of Locityper's logger and its target/augment summaries.
+/// Keep log levels, command paths, line order and every other message byte.
+fn locityper_log_digest(log: &str) -> String {
+    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\[[0-9]{2}:[0-9]{2}:[0-9]{2}( *(?:\x1b\[[0-9;]+m)?(?:DEBUG|INFO|WARN|ERROR|TRACE)(?:\x1b\[[0-9;]+m)?\] )")
+            .expect("a valid Locityper logger prefix")
+    });
+    static MESSAGE_TIME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^(\[<time>[^\n]*?\] (?:locityper v[^ \n]+ @ |Total time: |    Found ILP solution in ))(?:[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}|[0-9]+:[0-9]{2}:[0-9]{2}\.[0-9]{3})$")
+            .expect("a valid Locityper startup or duration line")
+    });
+    let log = PREFIX.replace_all(log, "[<time>$1");
+    sha_of(MESSAGE_TIME.replace_all(&log, "${1}<time>").as_bytes())
+}
+
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?")
         .expect("a valid pattern")
