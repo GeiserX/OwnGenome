@@ -5,8 +5,8 @@
 #             a matching tag passes, lightweight or annotated, major, minor or
 #             patch, with no notes page (the notes are the CHANGELOG.md entry,
 #             tests/test_release_notes.sh); a missing tag fails.
-#   checks:   a run still going, a failed or cancelled run, no ci-ok, or no
-#             runs at all fail; the ignored release job itself does not count.
+#   checks:   only the latest main push and attempt for each required
+#             workflow can satisfy the release's required jobs.
 #   declared: a declared X.Y.0 needs no notes page; a manifest with no
 #             version, or one not of the form MAJOR.MINOR.PATCH, fails.
 set -uo pipefail
@@ -119,86 +119,98 @@ cause "release artifact source revision does not match"
 expect 1 "a binary artifact without a source revision is refused" source "$source" "$T/no-build-sha.txt"
 cause "release artifact source revision does not match"
 
-# --- checks ---
-tab=$'\t'
-runs() { printf '%s\n' "$@" > "${T}/runs.tsv"; }
-runs "ci-ok${tab}completed${tab}success" "shellcheck${tab}completed${tab}success" "deploy${tab}completed${tab}skipped" \
-     "create-release${tab}in_progress${tab}"
-expect 0 "all checks green, the release job itself left out" checks "${T}/runs.tsv" --ignore create-release
-expect 1 "the release job counts when it is not left out" checks "${T}/runs.tsv"
-cause "NOT FINISHED: create-release"
-runs "ci-ok${tab}completed${tab}success" "nextflow (pinned)${tab}in_progress${tab}"
-expect 1 "a check still running is refused" checks "${T}/runs.tsv"
-cause "NOT FINISHED"
-runs "ci-ok${tab}completed${tab}success" "unit-tests${tab}completed${tab}failure"
-expect 1 "a failed check is refused" checks "${T}/runs.tsv"
-cause "NOT GREEN: unit-tests"
-runs "ci-ok${tab}completed${tab}success" "e2e${tab}completed${tab}cancelled"
-expect 1 "a cancelled check is refused" checks "${T}/runs.tsv"
-cause "NOT GREEN: e2e"
-runs "shellcheck${tab}completed${tab}success"
-expect 1 "no ci-ok among the checks is refused" checks "${T}/runs.tsv"
-cause "ci-ok did not succeed"
-runs "ci-ok${tab}completed${tab}failure"
-expect 1 "a failed ci-ok is refused" checks "${T}/runs.tsv"
-cause "ci-ok did not succeed"
-: > "${T}/runs.tsv"
-expect 1 "a commit with no check runs is refused" checks "${T}/runs.tsv"
-cause "no check runs"
-
-# The deploy and ci-ok rows were recorded from 6924c625 on GeiserX/OwnGenome.
-# The workflow list includes a stand-in for the currently running publisher.
-(
-  fixture="$REPO/tests/fixtures/release-check-runs.json"
-  export CHECK_REPLAY="$T/check-replay.json"
-  cp "$fixture" "$CHECK_REPLAY"
-  mkdir -p "$T/check-api"
-  cat > "$T/check-api/gh" <<'GH'
+# --- required release jobs ---
+# The GitHub Actions run and attempt-job pages were recorded from a main push
+# to GeiserX/OwnGenome at 106cd6c65325639d2fdfd6c656e32247a4c00ea0.
+fixture="$REPO/tests/fixtures/release-check-runs.json"
+check_replay="$T/check-replay.json"
+cp "$fixture" "$check_replay"
+mkdir -p "$T/check-api"
+cat > "$T/check-api/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-case "$*" in
-  *'/check-runs?filter=all&per_page=100'*) jq '.checks' "$CHECK_REPLAY" ;;
-  *'/actions/runs?head_sha='*'&per_page=100') jq '.workflows' "$CHECK_REPLAY" ;;
-  *) exit 23 ;;
-esac
+[ "$#" -eq 4 ] && [ "$1 $2 $3" = "api --paginate --slurp" ] || exit 23
+workflow='^repos/test/repo/actions/workflows/([^/]+)/runs\?branch=main&event=push&head_sha=([0-9a-f]{40})&per_page=100$'
+jobs='^repos/test/repo/actions/runs/([0-9]+)/attempts/([0-9]+)/jobs\?per_page=100$'
+if [[ "$4" =~ $workflow ]]; then
+  jq -e --arg wf "${BASH_REMATCH[1]}" '.runs[$wf]' "$CHECK_REPLAY"
+elif [[ "$4" =~ $jobs ]]; then
+  jq --arg id "${BASH_REMATCH[1]}" --arg attempt "${BASH_REMATCH[2]}" \
+    '.jobs[$id][$attempt] // [{total_count:0,jobs:[]}]' "$CHECK_REPLAY"
+else
+  exit 23
+fi
 GH
-  chmod +x "$T/check-api/gh"
-  replay_checks() { PATH="$T/check-api:$PATH" expect "$@"; }
-  sha=$(jq -r '.checks[0].check_runs[0].head_sha' "$fixture")
-  current=42280000020
-  # Replay the old publisher's TSV filter before asserting the new behavior.
-  jq -r '.checks[0].check_runs[] | [.name,.status,.conclusion]|@tsv' "$fixture" > "$T/stale.tsv"
-  expect 1 "the old check selection rejects the recorded stale deploy failure" checks "$T/stale.tsv"
-  cause "NOT GREEN: deploy (failure)"
-  replay_checks 0 "a newer successful deploy supersedes the recorded failure in its workflow" checks-fetch "$sha" test/repo "$current"
-  jq '(.checks[0].check_runs[]|select(.id==128070793727)|.conclusion)="failure"' \
-     "$fixture" > "$CHECK_REPLAY"
-  replay_checks 1 "the newest deploy failure is still refused" checks-fetch "$sha" test/repo "$current"
-  cause "NOT GREEN: deploy (failure)"
-  jq '(.workflows[0].workflow_runs[]|select(.id==42268006641)|.workflow_id)=123456' \
-     "$fixture" > "$CHECK_REPLAY"
-  replay_checks 1 "a same-named check in another workflow still counts" checks-fetch "$sha" test/repo "$current"
-  cause "NOT GREEN: deploy (failure)"
-  jq '(.checks[0].check_runs[]|select(.id==128070793727)) |=
-    (.status="in_progress"|.conclusion=null)' "$fixture" > "$CHECK_REPLAY"
-  replay_checks 1 "a newly running check takes precedence over older results" checks-fetch "$sha" test/repo "$current"
-  cause "NOT FINISHED: deploy"
-  jq '(.workflows[0].workflow_runs[]|select(.id==42268006641)) |=
-    (.workflow_id=777|.path=".github/workflows/publish-release.yml")
-    | (.checks[0].check_runs[]|select(.id==128065506213)|.name)="validate"' \
-    "$fixture" > "$CHECK_REPLAY"
-  replay_checks 0 "an earlier failed publication cannot block the current publisher before its own validation" checks-fetch "$sha" test/repo "$current"
-  jq '(.workflows[0].workflow_runs[]|select(.id==42268006641)) |=
-    (.id=42280000021|.workflow_id=777|.path=".github/workflows/publish-release.yml")
-    | (.checks[0].check_runs[]|select(.id==128065506213)|.name)="validate"' \
-    "$fixture" > "$CHECK_REPLAY"
-  replay_checks 1 "a newer publication failure is still refused" checks-fetch "$sha" test/repo "$current"
-  cause "NOT GREEN: validate (failure)"
-  jq '.checks[0].total_count+=1' "$fixture" > "$CHECK_REPLAY"
-  replay_checks 1 "incomplete check pagination is refused" checks-fetch "$sha" test/repo "$current"
-  cause "incomplete or repeated API entries"
-  [ "$fails" -eq 0 ]
-) || bad "latest release checks"
+chmod +x "$T/check-api/gh"
+release_sha=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].head_sha' "$fixture")
+guard_id=$(jq -r '.runs["guard.yml"][0].workflow_runs[0].id' "$fixture")
+lint_id=$(jq -r '.runs["lint.yml"][0].workflow_runs[0].id' "$fixture")
+replay_checks() { CHECK_REPLAY="$check_replay" PATH="$T/check-api:$PATH" expect "$@" checks-fetch "$release_sha" test/repo; }
+replay_checks 0 "recorded successful main pushes satisfy every required release job"
+
+for state in queued failure; do
+  jq --arg state "$state" '.runs["guard.yml"][0] |= (
+    .workflow_runs += [(.workflow_runs[0] | .id+=1 |
+      if $state=="queued" then .status="queued" | .conclusion=null else .conclusion="failure" end)]
+    | .total_count+=1
+  )' "$fixture" > "$check_replay"
+  replay_checks 1 "a newer Guard push with no jobs and state $state supersedes the old success"
+  cause "guard.yml main push run $((guard_id + 1)) attempt 1 did not succeed"
+done
+
+for event in workflow_dispatch pull_request; do
+  # The extra green run has its own successful job on the exact SHA.
+  jq --arg event "$event" --arg id "$guard_id" '
+    . as $baseline | ($id|tonumber|.+1) as $new
+    | .runs["guard.yml"][0] |= (.workflow_runs += [(.workflow_runs[0] | .id=$new | .event=$event)]
+        | .total_count+=1)
+    | .jobs[$new|tostring] = ($baseline.jobs[$id] | (.[].[].jobs[]) |= (.run_id=$new | .id+=1000))
+  ' "$fixture" > "$check_replay"
+  replay_checks 0 "a newer successful $event leaves the green main push eligible"
+  jq '.runs["guard.yml"][0].workflow_runs[0].conclusion="failure"' "$check_replay" > "$T/failed-push.json"
+  mv "$T/failed-push.json" "$check_replay"
+  replay_checks 1 "a newer successful $event cannot substitute for a failed push"
+  cause "guard.yml main push run $guard_id attempt 1 did not succeed"
+done
+
+jq '.runs["guard.yml"][0] |= (.workflow_runs +=
+  [(.workflow_runs[0] | .id+=1 | .head_sha=("a"*40) | .conclusion="failure")] | .total_count+=1
+)' "$fixture" > "$check_replay"
+replay_checks 0 "a newer failed push on another commit does not affect the tagged SHA"
+
+jq '.runs["guard.yml"][0].workflow_runs[0].run_attempt=2' "$fixture" > "$check_replay"
+replay_checks 1 "job success from a first attempt cannot fill an empty second attempt"
+cause "guard.yml run $guard_id attempt 2 requires exactly one successful job 'ci-ok'"
+jq --arg id "$guard_id" '
+  .jobs[$id]["2"] = (.jobs[$id]["1"] | (.[].jobs[]) |= (.id+=1000 | .run_attempt=2))
+' "$check_replay" > "$T/second-attempt.json"
+cp "$T/second-attempt.json" "$check_replay"
+replay_checks 0 "a successful latest attempt with its required job passes"
+[[ "$out" == *"guard.yml main push run $guard_id attempt 2 passed"* ]] \
+  || bad "the selected Guard run did not report attempt 2: $out"
+jq '.runs["guard.yml"][0].workflow_runs[0].conclusion="failure"' \
+  "$T/second-attempt.json" > "$check_replay"
+replay_checks 1 "a failed latest attempt supersedes an earlier successful attempt"
+cause "guard.yml main push run $guard_id attempt 2 did not succeed"
+jq --arg id "$guard_id" '.jobs[$id]["2"] = .jobs[$id]["1"]' "$T/second-attempt.json" > "$check_replay"
+replay_checks 1 "the jobs response must belong to the requested attempt"
+cause "guard.yml run $guard_id returned jobs from outside attempt 2"
+
+jq --arg id "$lint_id" '.jobs[$id]["1"][0] |=
+  (.jobs |= map(select(.name!="actionlint")) | .total_count=(.jobs|length))
+' "$fixture" > "$check_replay"
+replay_checks 1 "a successful Lint run with a required job missing is refused"
+cause "lint.yml run $lint_id attempt 1 requires exactly one successful job 'actionlint'"
+jq --arg id "$lint_id" '(.jobs[$id]["1"][0].jobs[] | select(.name=="actionlint")).conclusion="skipped"' \
+  "$fixture" > "$check_replay"
+replay_checks 1 "a required job that skipped is refused"
+cause "lint.yml run $lint_id attempt 1 requires exactly one successful job 'actionlint'"
+jq '.runs["personal-data.yml"][0] = {total_count:0,workflow_runs:[]}' "$fixture" > "$check_replay"
+replay_checks 1 "every required workflow must have a main push run"
+cause "personal-data.yml has no main push run"
+jq --arg id "$guard_id" '.jobs[$id]["1"][0].total_count+=1' "$fixture" > "$check_replay"
+replay_checks 1 "an incomplete jobs response cannot establish a pass"
+cause "incomplete or malformed API pages"
 
 # --- exact-commit HG002 accuracy ---
 sha=$(g rev-parse HEAD)

@@ -16,17 +16,9 @@
 #   check-release.sh source SHA FILE
 #       Check the build artifact's recorded source SHA.
 #
-#   check-release.sh checks RUNS.TSV [--ignore NAME]...
-#       RUNS.TSV is the tagged commit's check runs, one per line:
-#       name<TAB>status<TAB>conclusion (as `gh api .../commits/SHA/check-runs`
-#       gives them). Every run must have finished, and finished as success,
-#       skipped or neutral; Guard's ci-ok, which runs on every push to main,
-#       must be among them. NAME (the release job itself) is left out.
-#
-#   check-release.sh checks-fetch SHA REPO CURRENT_RUN_ID
-#       Fetch checks and their workflow identities. Require the latest job
-#       per workflow and check name, leaving the current publication DAG to
-#       validate itself.
+#   check-release.sh checks-fetch SHA REPO
+#       Require the fixed release jobs in each workflow's newest main push
+#       on the tagged commit, using that run's latest attempt.
 #
 #   check-release.sh accuracy SHA RUNS.JSON TAG
 #       RUNS.JSON lists runs of hg002-accuracy.yml from the repository's
@@ -40,7 +32,8 @@
 #
 #   check-release.sh release-source EVENT REF EVENT_SHA TAG
 #       Resolve a publishing event's tag and require that GitHub's attestation
-#       will use the resolved commit as its source.#
+#       will use the resolved commit as its source.
+#
 #   check-release.sh declared
 #       The working tree: nextflow.config declares exactly one manifest
 #       version, of the form MAJOR.MINOR.PATCH. Guard runs this through
@@ -59,8 +52,7 @@
 # default is the checkout this script is in.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ "${1:-}" = --repo ]; then ROOT=${2:?--repo needs a directory}; shift 2; fi
 MODE=${1:-}
 shift || true
@@ -112,27 +104,64 @@ select_accuracy_run() {
   echo "$id"
 }
 
-check_conclusions() {
-  local n=0 bad=0 cios=0 name status conclusion i skip
-  while IFS=$'\t' read -r name status conclusion || [ -n "$name" ]; do
-    [ -n "$name" ] || continue
-    skip=0
-    for i in "$@"; do [ "$name" != "$i" ] || skip=1; done
-    [ "$skip" = 0 ] || continue
-    n=$((n + 1))
-    if [ "$status" != completed ]; then
-      echo "NOT FINISHED: ${name} (${status})"; bad=1
-    else
-      case "$conclusion" in
-        success|skipped|neutral) [ "$name" != ci-ok ] || [ "$conclusion" != success ] || cios=1 ;;
-        *) echo "NOT GREEN: ${name} (${conclusion:-no conclusion})"; bad=1 ;;
-      esac
-    fi
-  done
-  [ "$n" -gt 0 ] || die "the tagged commit has no check runs: tag a commit that main's CI ran on"
-  [ "$cios" = 1 ] || die "Guard's ci-ok did not succeed on the tagged commit: tag a commit that main's CI ran on"
-  [ "$bad" = 0 ] || die "the tagged commit's checks are not all green: wait for them or fix main, then run the release again"
-  echo "OK: all ${n} check runs of the tagged commit finished green"
+release_api_entries() {
+  local endpoint=$1 key=$2 pages
+  pages=$(gh api --paginate --slurp "$endpoint") || die "could not fetch all pages for $endpoint"
+  jq -ces --arg key "$key" '
+    def natural: type == "number" and . >= 0 and floor == .;
+    select(length == 1) | .[0]
+    | select(type == "array" and length > 0)
+    | .[0].total_count as $total
+    | select(($total | natural) and all(.[]; .total_count == $total
+        and (.[$key] | type == "array" and length <= 100)))
+    | select(all(.[:-1][]; (.[$key] | length == 100)))
+    | [.[].[$key][]]
+    | select(length == $total and all(.[]; .id | natural and . > 0)
+        and (unique_by(.id) | length) == $total)
+  ' <<< "$pages" || die "incomplete or malformed API pages for $endpoint"
+}
+
+check_push_jobs() {
+  local sha=$1 repo=$2 workflow required runs run id attempt jobs name
+  # These workflows run on every push to main. Guard's ci-ok covers its
+  # dependencies. E2E and Docs have path filters on main pushes.
+  while IFS='|' read -r workflow required; do
+    runs=$(release_api_entries \
+      "repos/$repo/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$sha&per_page=100" workflow_runs) \
+      || exit 1
+    jq -e 'all(.[]; (.event | type == "string") and (.head_sha | type == "string" and test("^[0-9a-f]{40}$"))
+      and (has("head_branch") and (.head_branch | type == "string" or type == "null")))' <<< "$runs" >/dev/null \
+      || die "$workflow returned malformed workflow runs"
+    run=$(jq -ce --arg sha "$sha" '
+      map(select(.head_sha == $sha and .head_branch == "main" and .event == "push")) | max_by(.id)
+    ' <<< "$runs") || die "$workflow has no main push run for the tagged commit $sha"
+    id=$(jq -r '.id' <<< "$run")
+    jq -e --arg path ".github/workflows/$workflow" '
+      .path == $path or .path == ($path + "@main") or .path == ($path + "@refs/heads/main")
+    ' <<< "$run" >/dev/null || die "$workflow run $id has an unexpected workflow path"
+    attempt=$(jq -er '.run_attempt | select(type == "number" and . > 0 and floor == .)' <<< "$run") \
+      || die "$workflow run $id has an invalid latest attempt"
+    jq -e '.status == "completed" and .conclusion == "success"' <<< "$run" >/dev/null \
+      || die "$workflow main push run $id attempt $attempt did not succeed for the tagged commit $sha"
+
+    jobs=$(release_api_entries "repos/$repo/actions/runs/$id/attempts/$attempt/jobs?per_page=100" jobs) \
+      || exit 1
+    jq -e --argjson id "$id" --argjson attempt "$attempt" --arg sha "$sha" '
+      all(.[]; .run_id == $id and .run_attempt == $attempt and .head_sha == $sha)
+    ' <<< "$jobs" >/dev/null || die "$workflow run $id returned jobs from outside attempt $attempt or $sha"
+
+    while IFS= read -r name; do
+      jq -e --arg name "$name" '
+        map(select(.name == $name)) | length == 1 and .[0].status == "completed" and .[0].conclusion == "success"
+      ' <<< "$jobs" >/dev/null || die "$workflow run $id attempt $attempt requires exactly one successful job '$name'"
+    done < <(printf '%s\n' "$required" | tr '|' '\n')
+    echo "OK: $workflow main push run $id attempt $attempt passed its required jobs"
+  done <<'REQUIRED'
+guard.yml|ci-ok
+lint.yml|actionlint|data-sources|gitleaks|markdown-links|promtool|shellcheck
+nextflow.yml|nextflow (pinned)|nextflow (26.10)
+personal-data.yml|personal-data
+REQUIRED
 }
 
 case "$MODE" in
@@ -165,31 +194,10 @@ case "$MODE" in
       die "release artifact source revision does not match $1"
     fi
     ;;
-  checks)
-    RUNS=${1:?Usage: $0 checks RUNS.TSV [--ignore NAME]...}
-    shift
-    ignore=()
-    while [ $# -gt 0 ]; do
-      [ "$1" = --ignore ] || die "unknown option: $1"
-      ignore+=("${2:?--ignore needs a name}")
-      shift 2
-    done
-    [ -f "$RUNS" ] || die "no check-run list at ${RUNS}"
-    check_conclusions "${ignore[@]+"${ignore[@]}"}" < "$RUNS"
-    ;;
   checks-fetch)
-    [ "$#" -eq 3 ] && [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ && "$3" =~ ^[1-9][0-9]*$ ]] \
-      || die "expected a commit SHA, repository and the current release run ID"
-    if ! checks=$(gh api --paginate --slurp "repos/$2/commits/$1/check-runs?filter=all&per_page=100"); then
-      die "could not fetch all check run pages"
-    fi
-    if ! workflows=$(gh api --paginate --slurp "repos/$2/actions/runs?head_sha=$1&per_page=100"); then
-      die "could not fetch all workflow run pages"
-    fi
-    selected=$(printf '%s\n%s\n' "$checks" "$workflows" |
-      jq -ers --arg sha "$1" --argjson current "$3" -f "$SCRIPT_DIR/release-check-runs.jq") \
-      || die "could not select the latest checks for the tagged commit"
-    check_conclusions <<< "$selected"
+    [ "$#" -eq 2 ] && [[ "$1" =~ ^[0-9a-f]{40}$ && "$2" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ]] \
+      || die "expected a commit SHA and repository for the required main push jobs"
+    check_push_jobs "$1" "$2"
     ;;
   accuracy)
     SHA=${1:?Usage: $0 accuracy SHA RUNS.JSON TAG}

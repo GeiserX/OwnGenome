@@ -102,7 +102,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      checks: read
     outputs:
       artifact-id: ${{ steps.approved.outputs.artifact-id }}
     steps:
@@ -125,7 +124,7 @@ jobs:
             echo "ERROR: $TAG ($SHA) is not a commit on main" >&2
             exit 1
           fi
-          scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          scripts/ci/check-release.sh checks-fetch "$SHA" "$GITHUB_REPOSITORY"
 
       - name: The tag matches manifest.version, and the notes exist
         env:

@@ -1,94 +1,66 @@
 {
-  "checks": [
-    {
-      "total_count": 3,
-      "check_runs": [
-        {
-          "id": 128070793727,
-          "name": "deploy",
-          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
-          "status": "completed",
-          "conclusion": "success",
-          "check_suite": {
-            "id": 114530468069
-          },
-          "app": {
-            "id": 15368,
-            "slug": "github-actions"
-          }
-        },
-        {
-          "id": 128066304245,
-          "name": "ci-ok",
-          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
-          "status": "completed",
-          "conclusion": "success",
-          "check_suite": {
-            "id": 114525338719
-          },
-          "app": {
-            "id": 15368,
-            "slug": "github-actions"
-          }
-        },
-        {
-          "id": 128065506213,
-          "name": "deploy",
-          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
-          "status": "completed",
-          "conclusion": "failure",
-          "check_suite": {
-            "id": 114527050485
-          },
-          "app": {
-            "id": 15368,
-            "slug": "github-actions"
-          }
-        }
-      ]
-    }
-  ],
-  "workflows": [
-    {
-      "total_count": 4,
-      "workflow_runs": [
-        {
-          "id": 42269249447,
-          "workflow_id": 371492044,
-          "check_suite_id": 114530468069,
-          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
-          "path": ".github/workflows/docs.yml",
-          "event": "workflow_dispatch",
-          "head_branch": "main"
-        },
-        {
-          "id": 42268006641,
-          "workflow_id": 371492044,
-          "check_suite_id": 114527050485,
-          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
-          "path": ".github/workflows/docs.yml",
-          "event": "workflow_dispatch",
-          "head_branch": "main"
-        },
-        {
-          "id": 42267383389,
-          "workflow_id": 372092121,
-          "check_suite_id": 114525338719,
-          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
-          "path": ".github/workflows/guard.yml",
-          "event": "push",
-          "head_branch": "main"
-        },
-        {
-          "id": 42280000020,
-          "workflow_id": 777,
-          "check_suite_id": 114600000020,
-          "head_sha": "6924c625bc382c979a639e350f79d400a4ec48a1",
-          "path": ".github/workflows/publish-release.yml@refs/tags/v1.0.0",
-          "event": "workflow_dispatch",
-          "head_branch": "v1.0.0"
-        }
-      ]
-    }
-  ]
+  "runs": {
+    "guard.yml": [
+      {"total_count": 1, "workflow_runs": [
+        {"id": 46252913049, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "head_branch": "main", "event": "push", "path": ".github/workflows/guard.yml", "run_attempt": 1, "status": "completed", "conclusion": "success"}
+      ]}
+    ],
+    "lint.yml": [
+      {"total_count": 1, "workflow_runs": [
+        {"id": 46252913107, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "head_branch": "main", "event": "push", "path": ".github/workflows/lint.yml", "run_attempt": 1, "status": "completed", "conclusion": "success"}
+      ]}
+    ],
+    "nextflow.yml": [
+      {"total_count": 1, "workflow_runs": [
+        {"id": 46252913067, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "head_branch": "main", "event": "push", "path": ".github/workflows/nextflow.yml", "run_attempt": 1, "status": "completed", "conclusion": "success"}
+      ]}
+    ],
+    "personal-data.yml": [
+      {"total_count": 1, "workflow_runs": [
+        {"id": 46252913103, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "head_branch": "main", "event": "push", "path": ".github/workflows/personal-data.yml", "run_attempt": 1, "status": "completed", "conclusion": "success"}
+      ]}
+    ]
+  },
+  "jobs": {
+    "46252913049": {"1": [
+      {"total_count": 15, "jobs": [
+        {"id": 141314974927, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "og", "status": "completed", "conclusion": "success"},
+        {"id": 141314975245, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "mito-workdir", "status": "completed", "conclusion": "success"},
+        {"id": 141314975281, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "rust", "status": "completed", "conclusion": "success"},
+        {"id": 141314975295, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "image-vars", "status": "completed", "conclusion": "success"},
+        {"id": 141314975464, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "fake-docker", "status": "completed", "conclusion": "success"},
+        {"id": 141314975469, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "chrome", "status": "completed", "conclusion": "success"},
+        {"id": 141314975474, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "og-musl", "status": "completed", "conclusion": "success"},
+        {"id": 141314975535, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "parity", "status": "completed", "conclusion": "success"},
+        {"id": 141314975579, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "coupled-versions", "status": "completed", "conclusion": "success"},
+        {"id": 141320276575, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "images", "status": "completed", "conclusion": "success"},
+        {"id": 141320276607, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "helper-binaries", "status": "completed", "conclusion": "success"},
+        {"id": 141320276622, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "unit-tests (0)", "status": "completed", "conclusion": "success"},
+        {"id": 141320276635, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "unit-tests (2)", "status": "completed", "conclusion": "success"},
+        {"id": 141320276662, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "unit-tests (1)", "status": "completed", "conclusion": "success"},
+        {"id": 141336608738, "run_id": 46252913049, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "ci-ok", "status": "completed", "conclusion": "success"}
+      ]}
+    ]},
+    "46252913107": {"1": [
+      {"total_count": 6, "jobs": [
+        {"id": 141314975018, "run_id": 46252913107, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "data-sources", "status": "completed", "conclusion": "success"},
+        {"id": 141314975519, "run_id": 46252913107, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "actionlint", "status": "completed", "conclusion": "success"},
+        {"id": 141314975558, "run_id": 46252913107, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "shellcheck", "status": "completed", "conclusion": "success"},
+        {"id": 141314975561, "run_id": 46252913107, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "promtool", "status": "completed", "conclusion": "success"},
+        {"id": 141314975591, "run_id": 46252913107, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "markdown-links", "status": "completed", "conclusion": "success"},
+        {"id": 141314975726, "run_id": 46252913107, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "gitleaks", "status": "completed", "conclusion": "success"}
+      ]}
+    ]},
+    "46252913067": {"1": [
+      {"total_count": 2, "jobs": [
+        {"id": 141314974824, "run_id": 46252913067, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "nextflow (pinned)", "status": "completed", "conclusion": "success"},
+        {"id": 141314975362, "run_id": 46252913067, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "nextflow (26.10)", "status": "completed", "conclusion": "success"}
+      ]}
+    ]},
+    "46252913103": {"1": [
+      {"total_count": 1, "jobs": [
+        {"id": 141314974962, "run_id": 46252913103, "run_attempt": 1, "head_sha": "106cd6c65325639d2fdfd6c656e32247a4c00ea0", "name": "personal-data", "status": "completed", "conclusion": "success"}
+      ]}
+    ]}
+  }
 }
