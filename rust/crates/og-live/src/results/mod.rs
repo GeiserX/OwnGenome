@@ -786,7 +786,8 @@ impl Finding {
 /// The id of the finding that reads one variant or event, the same whichever
 /// source presents it, so a link to it holds while the run's steps finish.
 /// A key with a character an id cannot hold (a comma list, a symbolic allele)
-/// adds a digest of the key, so two keys never share an id.
+/// or too long for an id (80 characters) ends in a 64-bit digest of the key
+/// instead of its tail, so two keys share an id only by a 64-bit collision.
 fn key_id(key: &Key) -> String {
     let (head, parts) = match key {
         Key::Allele(k) => (
@@ -808,19 +809,23 @@ fn key_id(key: &Key) -> String {
             ],
         ),
     };
+    let mut all: Vec<&str> = vec![head];
+    all.extend(parts.iter().map(String::as_str));
+    let text = slug_text(&all);
     let plain = parts
         .iter()
         .all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric()));
-    let digest = format!("{:08x}", sha1_prefix(parts.join(":").as_bytes()));
-    let mut all: Vec<&str> = vec![head];
-    all.extend(parts.iter().map(String::as_str));
-    if !plain {
-        all.push(&digest);
+    if plain && text.len() <= 80 {
+        return text;
     }
-    slug(&all)
+    let d = sha1(format!("{head}:{}", parts.join(":")).as_bytes());
+    let digest = format!("{:08x}{:08x}", d[0], d[1]);
+    let keep = text.len().min(80 - 1 - digest.len());
+    format!("{}-{digest}", text[..keep].trim_end_matches('-'))
 }
 
-fn slug(parts: &[&str]) -> String {
+/// `parts` joined by `-`, lower case, every run of other characters one `-`.
+fn slug_text(parts: &[&str]) -> String {
     let raw = parts
         .iter()
         .copied()
@@ -840,6 +845,17 @@ fn slug(parts: &[&str]) -> String {
             gap = true;
         }
     }
+    id
+}
+
+fn slug(parts: &[&str]) -> String {
+    let raw = parts
+        .iter()
+        .copied()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    let mut id = slug_text(parts);
     if id.len() > 80 {
         // IDs are bookmarked URLs. Keep the original SHA-1 suffix for long alleles.
         id = format!(
@@ -853,6 +869,11 @@ fn slug(parts: &[&str]) -> String {
 
 // Only the first digest word is part of the existing finding ID format.
 fn sha1_prefix(bytes: &[u8]) -> u32 {
+    sha1(bytes)[0]
+}
+
+/// The SHA-1 digest of `bytes` as its five words.
+fn sha1(bytes: &[u8]) -> [u32; 5] {
     let mut message = bytes.to_vec();
     message.push(0x80);
     message.resize((message.len() + 8).div_ceil(64) * 64 - 8, 0);
@@ -892,7 +913,7 @@ fn sha1_prefix(bytes: &[u8]) -> u32 {
             *word = word.wrapping_add(x);
         }
     }
-    digest[0]
+    digest
 }
 
 fn error_kind(error: &Malformed) -> &'static str {
@@ -1285,20 +1306,46 @@ fn finding_rows_with_cards(
         }
     }
 
-    let mut merged = Vec::new();
+    let mut merged: Vec<Finding> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
     for slot in slots {
-        let f = match slot {
-            Slot::Plain(f) => Some(*f),
-            Slot::Group(g) => groups[g]
-                .take()
-                .and_then(|members| resolve_group(summary, steps, members, &mut covered_cards)),
+        let (f, keyed) = match slot {
+            Slot::Plain(f) => (Some(*f), false),
+            Slot::Group(g) => (
+                groups[g]
+                    .take()
+                    .and_then(|members| resolve_group(summary, steps, members, &mut covered_cards)),
+                true,
+            ),
         };
-        if let Some(f) = f
-            && seen_ids.insert(f.id.clone())
-        {
+        let Some(mut f) = f else { continue };
+        if keyed {
+            // A distinct variant or event is never dropped: on an id clash
+            // (a 64-bit digest collision) it takes the next free `-2`, `-3`.
+            let base = f.id.clone();
+            let mut n = 2;
+            while seen_ids.contains(&f.id) {
+                let tail = format!("-{n}");
+                let keep = base.len().min(80 - tail.len());
+                f.id = format!("{}{tail}", base[..keep].trim_end_matches('-'));
+                n += 1;
+            }
+        }
+        if seen_ids.insert(f.id.clone()) {
             merged.push(f);
         }
+    }
+    // An old id opens a finding only when it names that one finding: one
+    // that is another finding's id, or that two findings had, opens none.
+    let mut alias_count: HashMap<String, usize> = HashMap::new();
+    for f in &merged {
+        for a in &f.aliases {
+            *alias_count.entry(a.clone()).or_default() += 1;
+        }
+    }
+    for f in &mut merged {
+        f.aliases
+            .retain(|a| alias_count[a] == 1 && !seen_ids.contains(a));
     }
     (merged, covered_cards)
 }
@@ -1783,6 +1830,18 @@ mod key_tests {
         let ev = key_id(&Key::Event(EventKey::parse("DEL chr17:100-200").unwrap()));
         assert_eq!(ev, "event-17-100-200-del");
         assert!(plugins_valid(&ev) && plugins_valid(&id("13:200 A>C,G")));
+        // A key too long for an id ends in a 64-bit digest, within 80.
+        let long = |tail: &str| id(&format!("1:100 A>{}{tail}", "C".repeat(90)));
+        let (a, b) = (long("AGAATCAAC"), long("ATTACTAGT"));
+        assert_ne!(a, b);
+        for x in [&a, &b] {
+            assert!(x.len() <= 80 && plugins_valid(x), "{x}");
+            let digest = x.rsplit('-').next().unwrap();
+            assert!(
+                digest.len() == 16 && digest.bytes().all(|c| c.is_ascii_hexdigit()),
+                "{x}"
+            );
+        }
     }
 
     fn plugins_valid(id: &str) -> bool {

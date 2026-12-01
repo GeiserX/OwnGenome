@@ -1126,3 +1126,104 @@ fn a_held_act_never_hides_the_finished_review_of_the_same_allele() {
         [(id.to_owned(), "act".to_owned(), "cpsr".to_owned())]
     );
 }
+
+// A deletion and a duplication AnnotSV reads over one BRCA1 interval share
+// the old AnnotSV id (it has no SV type); the SF row reads the duplication.
+// Two ClinVar breakends at one locus share an old id the same way.
+const SHARED_OLD_IDS: &str = r#"{"databases": {}, "sections": {
+  "clinical": {"state": "ok", "step": "23", "data": {"acmg_sf": {"version": "ACMG SF v3.3",
+    "genes_on_list": 84, "high_impact_checked": false, "high_impact": [], "clinvar_hits": [],
+    "structural": [{"gene": "BRCA1", "variant": "DUP chr17:43057100-43060000",
+      "acmg_class": "5", "caller": null, "support": 2, "via": null}]}}},
+  "annotsv": {"state": "ok", "step": "46", "data": {"count": 2, "rows": [
+    {"type": "DEL", "sv": "chr17:43057100-43060000", "gt": "0/1", "length": "-2900",
+     "acmg_class": "5", "genes": ["BRCA1"], "caller": "manta", "support": null,
+     "support_callers": [], "exon_edge": "yes", "exon_edge_detail": "exon 2",
+     "population_af": 0.001, "population_source": "gnomAD", "common": false,
+     "annotsv_class": "5", "rule": "", "rule_detail": ""},
+    {"type": "DUP", "sv": "chr17:43057100-43060000", "gt": "0/1", "length": "2900",
+     "acmg_class": "5", "genes": ["BRCA1"], "caller": "manta", "support": null,
+     "support_callers": [], "exon_edge": "yes", "exon_edge_detail": "exon 2",
+     "population_af": 0.001, "population_source": "gnomAD", "common": false,
+     "annotsv_class": "5", "rule": "", "rule_detail": ""}]}},
+  "clinvar": {"state": "ok", "step": "06", "data": {"count": 2, "hits": [
+    {"chrom": "chr1", "pos": 120, "ref": "A", "alt": "A]chr2:100]", "genotype": "het",
+     "gene": "GENEA", "significance": "Pathogenic", "stars": 2, "low_confidence": false},
+    {"chrom": "chr1", "pos": 120, "ref": "A", "alt": "A[chr2:100[", "genotype": "het",
+     "gene": "GENEA", "significance": "Pathogenic", "stars": 2, "low_confidence": false}]}}}}"#;
+
+fn aliases(f: &Value) -> Vec<&str> {
+    list(field(f, "aliases")).iter().map(text).collect()
+}
+
+#[test]
+fn an_old_id_two_findings_shared_opens_neither() {
+    let run = LiveRun::new("rv-shared-old-ids", SHARED_OLD_IDS, &[]);
+    let findings = list(field(&run.results, "findings"));
+    let del = run.finding("event-17-43057100-43060000-del");
+    let dup = run.finding("event-17-43057100-43060000-dup");
+    let ends: Vec<&Value> = findings
+        .iter()
+        .filter(|f| text(field(f, "id")).starts_with("variant-1-120-"))
+        .collect();
+    assert_eq!(ends.len(), 2, "{:?}", ids(&run.results));
+    assert_ne!(field(ends[0], "id"), field(ends[1], "id"));
+    for old in [
+        "sv-chr17-43057100-43060000",
+        "clinvar-genea-chr1-120-a-a-chr2-100",
+    ] {
+        for f in findings {
+            assert!(!aliases(f).contains(&old), "{old} on {f:?}");
+        }
+        // The normal not-found answer, never another finding.
+        assert_eq!(run.page(old), 404, "{old}");
+    }
+    // An old id only one finding had still opens it; the new ids open too.
+    assert!(
+        aliases(dup).contains(&"sf-brca1-dup-chr17-43057100-43060000"),
+        "{dup:?}"
+    );
+    assert!(aliases(del).is_empty(), "{del:?}");
+    for id in [
+        "sf-brca1-dup-chr17-43057100-43060000",
+        "event-17-43057100-43060000-del",
+        "event-17-43057100-43060000-dup",
+        text(field(ends[0], "id")),
+        text(field(ends[1], "id")),
+    ] {
+        assert_eq!(run.page(id), 200, "{id}");
+    }
+}
+
+#[test]
+fn two_long_alleles_that_share_a_32_bit_digest_stay_two_findings() {
+    // These two keys give the same 32-bit SHA-1 prefix once cut to an id.
+    let alts = [
+        format!("{}AGAATCAAC", "C".repeat(90)),
+        format!("{}ATTACTAGT", "C".repeat(90)),
+    ];
+    let hit = |alt: &str| {
+        format!(
+            r#"{{"chrom": "chr1", "pos": 100, "ref": "A", "alt": "{alt}", "genotype": "het",
+              "gene": "GENEA", "significance": "Pathogenic", "stars": 2, "low_confidence": false}}"#
+        )
+    };
+    let mut seen = Vec::new();
+    for (a, b) in [(&alts[0], &alts[1]), (&alts[1], &alts[0])] {
+        let doc = build_from(&format!(
+            r#"{{"sections": {{"clinvar": {{"state": "ok", "data": {{"count": 2, "hits": [{}, {}]}}}}}}}}"#,
+            hit(a),
+            hit(b)
+        ));
+        let mut got: Vec<String> = ids(&doc).into_iter().map(|(id, _, _)| id).collect();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_ne!(got[0], got[1]);
+        for id in &got {
+            assert!(og_live::plugins::valid_finding_id(id), "{id}");
+        }
+        got.sort();
+        seen.push(got);
+    }
+    // The ids do not depend on the order of the rows.
+    assert_eq!(seen[0], seen[1]);
+}
