@@ -136,14 +136,14 @@ fn adopt_validates_copies_and_preserves_resumable_partials() {
     let new = d.join("new.tar");
     let old_part = d.join("old.tar.part");
     let new_part = d.join("new.tar.part");
-    let adopt = |checksum| {
+    let adopt = |has_url, has_checksum| {
         let verify = |file: &str| fs::read_to_string(file).is_ok_and(|body| body == "good");
         let mut err = Vec::new();
         keep::adopt_with(
             &old.to_string_lossy(),
             &new.to_string_lossy(),
-            true,
-            checksum,
+            has_url,
+            has_checksum,
             &verify,
             &mut Vec::new(),
             &mut err,
@@ -153,23 +153,23 @@ fn adopt_validates_copies_and_preserves_resumable_partials() {
 
     fs::write(&old, "good").unwrap();
     fs::write(&new, "bad").unwrap();
-    adopt(false);
+    adopt(false, false);
     assert_eq!(fs::read_to_string(&old).unwrap(), "good");
     assert_eq!(fs::read_to_string(&new).unwrap(), "bad");
-    adopt(true);
+    adopt(true, true);
     assert!(!old.exists());
     assert_eq!(fs::read_to_string(&new).unwrap(), "good");
 
     fs::write(&old, "good").unwrap();
     fs::write(&old_part, "old-part").unwrap();
-    adopt(true);
+    adopt(true, true);
     assert!(!old.exists());
     assert!(!old_part.exists());
     fs::remove_file(&new).unwrap();
 
     fs::write(&old_part, "long download").unwrap();
     fs::write(&new_part, "short").unwrap();
-    adopt(true);
+    adopt(true, true);
     assert_eq!(fs::read_to_string(&new_part).unwrap(), "long download");
     assert_eq!(fs::read_to_string(&old_part).unwrap(), "short");
     clear(&d);
