@@ -39,8 +39,10 @@ use std::path::{Path, PathBuf};
 pub const RUN_GLOBS: [&str; 3] = ["*_charts.json", "recheck/state.json", "*_search_index.json"];
 
 /// `results.json` of run `name` from its summary, given the files the
-/// run's report links (`None`: any).
-pub type BuildFn = fn(&str, &Value, Option<&BTreeSet<String>>) -> Result<Value, String>;
+/// run's report links (`None`: any) and the run's step states now
+/// (`state.json` `steps`; `None` when not known).
+pub type BuildFn =
+    fn(&str, &Value, Option<&BTreeSet<String>>, Option<&Value>) -> Result<Value, String>;
 
 /// Each person's results: what `og live results` gives the site.
 #[derive(Clone, Copy)]
@@ -524,7 +526,7 @@ pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<Value, S
             } else {
                 BTreeSet::new()
             };
-            (fns.build)(&run.name, &sm, Some(&files))
+            (fns.build)(&run.name, &sm, Some(&files), get(&v, "steps"))
         }
         None => Ok(note(&run.name, NO_STEP_NOTE)),
     }
@@ -598,9 +600,11 @@ fn finding(req: &mut Req<'_>, name: &str, id: &str) -> io::Result<()> {
         let (st, events) = live.base_state(run);
         let v = live.base_json(&st, events.len());
         let found = match live.summary(&run.name, &d, &v) {
-            Some(sm) => (fns.build)(&run.name, &sm, None).map(|b| match get(&b, "findings") {
-                Some(Value::Array(f)) => f.clone(),
-                _ => Vec::new(),
+            Some(sm) => (fns.build)(&run.name, &sm, None, get(&v, "steps")).map(|b| {
+                match get(&b, "findings") {
+                    Some(Value::Array(f)) => f.clone(),
+                    _ => Vec::new(),
+                }
             }),
             None => Ok(Vec::new()),
         };

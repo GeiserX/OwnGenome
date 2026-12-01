@@ -23,7 +23,10 @@ const TABLE_LIMIT: usize = 200;
 const USAGE: &str = "usage: og live results SUMMARY [--sample NAME] [--file PATH]... [--out PATH]\n       og live results SUMMARY --overview | --spans | --tag-search";
 
 /// The result builders used by the live server.
-pub const FNS: ResultsFns = ResultsFns { build, overview };
+pub const FNS: ResultsFns = ResultsFns {
+    build: build_with_steps,
+    overview,
+};
 
 type Read<T> = Result<T, Malformed>;
 
@@ -475,12 +478,15 @@ fn normal_chrom(chrom: &str) -> Option<String> {
 }
 
 /// True when one of the conditions ClinVar names for an allele
-/// (`clinvar_condition`, names joined by " / ") says "dominant" as a word, such as
+/// (`clinvar_condition`, names joined by " / ") says "dominant" or
+/// "semidominant" as a word ("semi-dominant" reads as "dominant"), such as
 /// "Autosomal dominant nonsyndromic hearing loss 3A".
 pub(crate) fn names_dominant_condition(condition: &Value) -> bool {
     str_val(condition)
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| word.eq_ignore_ascii_case("dominant"))
+        .any(|word| {
+            word.eq_ignore_ascii_case("dominant") || word.eq_ignore_ascii_case("semidominant")
+        })
 }
 
 /// Normalized `(chrom_no_chr, pos, ref, alt)` key for variant-level findings.
@@ -981,6 +987,57 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
     }
 }
 
+/// The run's step states now (`state.json` `steps`: step -> `done`,
+/// `running`, `waiting`, `failed`, ...), when the live site knows them.
+type LiveSteps = HashMap<String, String>;
+
+fn live_steps(steps: &Value) -> LiveSteps {
+    match steps {
+        Value::Array(rows) => rows
+            .iter()
+            .map(|r| (text(val(r, "step")), text(val(r, "state"))))
+            .filter(|(k, _)| !k.is_empty())
+            .collect(),
+        _ => LiveSteps::new(),
+    }
+}
+
+/// Whether the page shows card `id` now, by the same rule as `gate` in
+/// `assets/live/person.js`: a card shows once one of its steps is done
+/// (and it has a section), or when none of its steps is in the run and it
+/// has one; a step still waiting, running or failed holds it back.
+fn card_shows(summary: &Summary, id: &str, steps: &LiveSteps) -> bool {
+    let Some(sec) = og_render::chapters::section(id) else {
+        return true;
+    };
+    let raw = summary.get("sections").unwrap_or(&Value::Null);
+    let mut card_steps: Vec<String> = Vec::new();
+    for key in sec.keys {
+        let step = get(raw, key)
+            .and_then(|v| get(v, "step"))
+            .filter(|v| truthy(v))
+            .map_or_else(|| step_of(key).to_owned(), text);
+        if step != "?" && !card_steps.contains(&step) {
+            card_steps.push(step);
+        }
+    }
+    let missing = card_rank(summary, id) == 3;
+    let known: Vec<&str> = card_steps
+        .iter()
+        .filter_map(|s| steps.get(s).map(String::as_str))
+        .collect();
+    if known.contains(&"done") {
+        !missing
+    } else if known
+        .iter()
+        .any(|s| matches!(*s, "running" | "waiting" | "failed"))
+    {
+        false
+    } else {
+        known.is_empty() && !missing
+    }
+}
+
 /// How well the page can show card `id` and a finding filed under it: 0 for
 /// a card whose sections ran, 1 for one partly there, 2 for a failed or stale
 /// card (its step failed or must run again, so the page holds it back), 3 for
@@ -1038,6 +1095,7 @@ fn merged_af(members: &[Finding], shown: &Finding) -> Value {
 /// evidence, and their cards count as covered.
 fn resolve_group(
     summary: &Summary,
+    steps: Option<&LiveSteps>,
     mut members: Vec<Finding>,
     covered: &mut HashSet<&'static str>,
 ) -> Option<Finding> {
@@ -1064,7 +1122,10 @@ fn resolve_group(
         .iter()
         .enumerate()
         .filter(|(_, f)| at_level(f))
-        .min_by_key(|(i, f)| (card_rank(summary, f.card), *i))
+        .min_by_key(|(i, f)| {
+            let held = steps.is_some_and(|st| !card_shows(summary, f.card, st));
+            (held, card_rank(summary, f.card), *i)
+        })
         .map(|(i, _)| i)?;
     let viewer = canonical_viewer(&members);
     let af = merged_af(&members, &members[pick]);
@@ -1079,10 +1140,13 @@ fn resolve_group(
 }
 
 fn finding_rows(summary: &Summary) -> Vec<Finding> {
-    finding_rows_with_cards(summary).0
+    finding_rows_with_cards(summary, None).0
 }
 
-fn finding_rows_with_cards(summary: &Summary) -> (Vec<Finding>, HashSet<&'static str>) {
+fn finding_rows_with_cards(
+    summary: &Summary,
+    steps: Option<&LiveSteps>,
+) -> (Vec<Finding>, HashSet<&'static str>) {
     let mut raw = Vec::new();
     clinical::clinical_findings(summary, &mut raw);
     clinvar::findings(summary, &mut raw);
@@ -1153,7 +1217,7 @@ fn finding_rows_with_cards(summary: &Summary) -> (Vec<Finding>, HashSet<&'static
             Slot::Plain(f) => Some(*f),
             Slot::Group(g) => groups[g]
                 .take()
-                .and_then(|members| resolve_group(summary, members, &mut covered_cards)),
+                .and_then(|members| resolve_group(summary, steps, members, &mut covered_cards)),
         };
         if let Some(f) = f
             && seen_ids.insert(f.id.clone())
@@ -1353,10 +1417,33 @@ pub fn build(
     summary: &Value,
     files: Option<&BTreeSet<String>>,
 ) -> Result<Value, String> {
-    Ok(build_summary(sample, &parsed(summary)?, files))
+    Ok(build_summary(sample, &parsed(summary)?, files, None))
 }
 
-fn build_summary(sample: &str, summary: &Summary, files: Option<&BTreeSet<String>>) -> Value {
+/// [`build`] for the live site, which also knows the run's step states now
+/// (`state.json` `steps`): a variant several sources report is filed under a
+/// source whose card the page shows at this moment.
+pub fn build_with_steps(
+    sample: &str,
+    summary: &Value,
+    files: Option<&BTreeSet<String>>,
+    steps: Option<&Value>,
+) -> Result<Value, String> {
+    let steps = steps.map(live_steps);
+    Ok(build_summary(
+        sample,
+        &parsed(summary)?,
+        files,
+        steps.as_ref(),
+    ))
+}
+
+fn build_summary(
+    sample: &str,
+    summary: &Summary,
+    files: Option<&BTreeSet<String>>,
+    steps: Option<&LiveSteps>,
+) -> Value {
     let mut cards: Vec<_> = CHAPTERS
         .iter()
         .flat_map(|chapter| {
@@ -1366,7 +1453,7 @@ fn build_summary(sample: &str, summary: &Summary, files: Option<&BTreeSet<String
                 .map(|sec| card(sec, chapter.id, summary, files))
         })
         .collect();
-    let (mut found, covered_cards) = finding_rows_with_cards(summary);
+    let (mut found, covered_cards) = finding_rows_with_cards(summary, steps);
     let (levels, journal) = journal(&mut cards, &mut found, &covered_cards);
     let lead = headlines::lead(summary, &found);
     let veil = veil::build(summary, &found, &cards, &lead);
@@ -1474,7 +1561,7 @@ pub fn overview(summary: &Value) -> Result<Value, String> {
     let summary = parsed(summary)?;
     Ok(headlines::overview(
         &summary,
-        &build_summary("", &summary, None),
+        &build_summary("", &summary, None, None),
     ))
 }
 
@@ -1570,13 +1657,13 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             if args.spans {
                 veil::spans_json(&finding_rows(&summary))
             } else if args.overview {
-                headlines::overview(&summary, &build_summary("", &summary, None))
+                headlines::overview(&summary, &build_summary("", &summary, None, None))
             } else {
                 let sample = args
                     .sample
                     .as_deref()
                     .unwrap_or_else(|| string(summary.root(), "sample"));
-                build_summary(sample, &summary, Some(&args.files))
+                build_summary(sample, &summary, Some(&args.files), None)
             }
         };
         let body = dumps(
@@ -1656,6 +1743,40 @@ mod literal_tests {
         )));
         assert!(!names_dominant_condition(&Value::Str(
             "Codominant trait / recessive".into()
+        )));
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    #[test]
+    fn a_card_shows_by_the_page_gate() {
+        let sm = Summary::parse(
+            r#"{"sections": {"clinical": {"state": "ok", "step": "23", "data": {}},
+                "cpsr": {"state": "ok", "step": "17", "data": {}}}}"#,
+        )
+        .unwrap();
+        let st = |pairs: &[(&str, &str)]| -> LiveSteps {
+            pairs
+                .iter()
+                .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
+                .collect()
+        };
+        let waiting = st(&[("17", "done"), ("23", "waiting")]);
+        assert!(card_shows(&sm, "cpsr", &waiting));
+        assert!(!card_shows(&sm, "clinical-filter", &waiting));
+        for held in ["running", "failed"] {
+            assert!(!card_shows(&sm, "clinical-filter", &st(&[("23", held)])));
+        }
+        assert!(card_shows(&sm, "clinical-filter", &st(&[("23", "done")])));
+        assert!(card_shows(&sm, "clinical-filter", &st(&[])));
+        assert!(names_dominant_condition(&Value::Str(
+            "Autosomal semidominant X".into()
+        )));
+        assert!(names_dominant_condition(&Value::Str(
+            "Semi-dominant X".into()
         )));
     }
 }

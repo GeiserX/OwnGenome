@@ -785,3 +785,211 @@ fn unsplit_alt_lists_are_not_trimmed_into_another_variant() {
     let doc = cpsr_and_clinvar("13:200 AC>T,GC", &hit13("chr13", "A", "T,G", "null"));
     assert_eq!(ids(&doc).len(), 2, "{:?}", ids(&doc));
 }
+
+fn one_copy(gene: &str, chrom: &str, pos: u64, r: &str, a: &str, condition: &str) -> Value {
+    build_from(&format!(
+        r#"{{"sections": {{
+          "clinvar": {{"state": "ok", "data": {{"count": 1, "hits": [
+            {{"chrom": "{chrom}", "pos": {pos}, "ref": "{r}", "alt": "{a}", "genotype": "het",
+             "gene": "{gene}", "significance": "Pathogenic", "stars": 1, "low_confidence": false,
+             "clinvar_condition": "{condition}"}}]}}}},
+          "carrier": {{"state": "ok", "data": {{"genes_on_list": 1, "carriers": [
+            {{"gene": "{gene}", "variant": "{chrom}:{pos} {r}>{a}", "genotype": "het", "zygosity": "het",
+              "significance": "Pathogenic", "stars": 1, "gq": 60, "dp": 35, "low_confidence": false,
+              "inheritance": "AR", "condition": "Cond {gene}", "clinvar_condition": "{condition}"}}],
+            "hom_or_hemizygous": [], "set_aside": []}}}}
+        }}}}"#
+    ))
+}
+
+#[test]
+fn semidominant_clinvar_condition_is_not_a_carrier_result() {
+    // Public ClinVar 13675 (ALPL chr1:21563219 G>A) and 4852199 (COL4A3
+    // chr2:227259852 GC>G) name semidominant conditions.
+    for (gene, chrom, pos, r, a, condition) in [
+        (
+            "ALPL",
+            "chr1",
+            21563219,
+            "G",
+            "A",
+            "Semidominant ALPL-related disorders",
+        ),
+        (
+            "COL4A3",
+            "chr2",
+            227259852,
+            "GC",
+            "G",
+            "Autosomal semidominant COL4A3-related disorders",
+        ),
+        ("DEMO", "chr3", 100, "C", "T", "Semi-dominant demo disorder"),
+    ] {
+        let doc = one_copy(gene, chrom, pos, r, a, condition);
+        let findings = list(field(&doc, "findings"));
+        assert_eq!(findings.len(), 1, "{gene}: {:?}", ids(&doc));
+        let f = &findings[0];
+        assert_eq!(text(field(f, "level")), "review", "{f:?}");
+        assert!(!text(field(f, "text")).contains("not affected"), "{f:?}");
+        assert!(
+            evidence_pairs(f)
+                .iter()
+                .any(|(k, v)| k == "ClinVar condition" && v == condition),
+            "{f:?}"
+        );
+    }
+    let doc = one_copy(
+        "DEMO",
+        "chr3",
+        100,
+        "C",
+        "T",
+        "Autosomal recessive demo disorder",
+    );
+    assert_eq!(
+        text(field(&list(field(&doc, "findings"))[0], "level")),
+        "carrier"
+    );
+}
+
+#[path = "port_live_server_util.rs"]
+mod util;
+
+const CPSR_DONE: &str = r#"{"event": "process_completed", "utcTime": "2026-01-02T10:17:30Z", "trace": {"task_id": 31, "name": "CLINICAL:CPSR (DEMO-001)", "process": "CLINICAL:CPSR", "tag": "DEMO-001", "status": "COMPLETED", "exit": 0, "start": 1767348960000, "complete": 1767349050000}}"#;
+const CLINVAR_DONE: &str = r#"{"event": "process_completed", "utcTime": "2026-01-02T10:06:30Z", "trace": {"task_id": 9, "name": "CLINICAL:CLINVAR_SCREEN (DEMO-001)", "process": "CLINICAL:CLINVAR_SCREEN", "tag": "DEMO-001", "status": "COMPLETED", "exit": 0, "start": 1767348360000, "complete": 1767348390000}}"#;
+const FILTER_SUBMITTED: &str = r#"{"event": "process_submitted", "utcTime": "2026-01-02T10:18:00Z", "trace": {"task_id": 32, "name": "CLINICAL:CLINICAL_FILTER (DEMO-001)", "process": "CLINICAL:CLINICAL_FILTER", "tag": "DEMO-001", "status": "SUBMITTED"}}"#;
+const FILTER_DONE: &str = r#"{"event": "process_completed", "utcTime": "2026-01-02T10:19:00Z", "trace": {"task_id": 32, "name": "CLINICAL:CLINICAL_FILTER (DEMO-001)", "process": "CLINICAL:CLINICAL_FILTER", "tag": "DEMO-001", "status": "COMPLETED", "exit": 0, "start": 1767349080000, "complete": 1767349140000}}"#;
+
+/// `gate` and `findingsNow` of assets/live/person.js, on a state and the
+/// results the server sends.
+fn findings_now(state: &Value, results: &Value) -> Vec<(String, String, String)> {
+    let steps: std::collections::HashMap<String, String> = list(field(state, "steps"))
+        .iter()
+        .map(|s| {
+            (
+                text(field(s, "step")).to_owned(),
+                text(field(s, "state")).to_owned(),
+            )
+        })
+        .collect();
+    let cards: Vec<&Value> = list(field(results, "chapters"))
+        .iter()
+        .flat_map(|ch| list(field(ch, "sections")).iter())
+        .collect();
+    let shows = |c: &Value| {
+        let known: Vec<&str> = list(field(c, "steps"))
+            .iter()
+            .filter_map(|s| steps.get(text(s)).map(String::as_str))
+            .collect();
+        let missing = text(field(c, "state")) == "missing";
+        if known.contains(&"done") {
+            !missing
+        } else if known
+            .iter()
+            .any(|s| matches!(*s, "running" | "waiting" | "failed"))
+        {
+            false
+        } else {
+            known.is_empty() && !missing
+        }
+    };
+    list(field(results, "findings"))
+        .iter()
+        .filter(|f| {
+            cards
+                .iter()
+                .find(|c| text(field(c, "id")) == text(field(f, "card")))
+                .is_some_and(|c| shows(c))
+        })
+        .map(|f| {
+            (
+                text(field(f, "id")).to_owned(),
+                text(field(f, "level")).to_owned(),
+                text(field(f, "card")).to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_finished_cpsr_finding_shows_while_step_23_waits_in_a_live_rerun() {
+    // An older clinical summary still reads ok while the run's step 23 is
+    // submitted but not done; steps 06 and 17 are done.
+    let summary = r#"{"databases": {}, "sections": {
+      "clinical": {"state": "ok", "step": "23", "data": {"variants": 1, "acmg_sf": {
+        "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
+        "high_impact": [], "clinvar_hits": [{"gene": "BRCA1", "variant": "chr17:43057100 C>T",
+          "genotype": "het", "significance": "Pathogenic", "stars": 3, "low_confidence": false,
+          "rule": "All P and LP"}]}}},
+      "cpsr": {"state": "ok", "step": "17", "data": {"plp": [{"gene": "BRCA1",
+        "variant": "17:43057100 C>T", "final": "Pathogenic", "clinvar": "Pathogenic",
+        "low_confidence": false}]}}}}"#;
+    for (extra, want, card) in [
+        (
+            vec![CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED],
+            "cpsr-brca1-17-43057100-c-t",
+            "cpsr",
+        ),
+        (
+            vec![CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED, FILTER_DONE],
+            "sf-brca1-chr17-43057100-c-t",
+            "clinical-filter",
+        ),
+    ] {
+        let w = util::Work::new(&format!("rv-steps-{card}"));
+        util::make_root(&w);
+        util::write(&w.root().join(util::RUN).join("summary.json"), summary);
+        let ev = util::fixture_events();
+        util::store(
+            &w,
+            util::RUN,
+            &ev.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+        util::store(&w, util::RUN, &extra);
+        let mut c = util::config(&w);
+        c.results = Some(og_live::results::FNS);
+        let srv = util::start(c);
+        let p = srv.port();
+        let state = util::get(p, &format!("/runs/{}/state.json", util::RUN)).json();
+        let step = |n: &str| {
+            list(field(&state, "steps"))
+                .iter()
+                .find(|s| text(field(s, "step")) == n)
+                .map(|s| text(field(s, "state")).to_owned())
+                .unwrap_or_default()
+        };
+        assert_eq!(
+            (step("06"), step("17")),
+            ("done".to_owned(), "done".to_owned())
+        );
+        assert_eq!(
+            step("23") == "done",
+            card == "clinical-filter",
+            "step 23: {}",
+            step("23")
+        );
+        let results = util::get(p, &format!("/runs/{}/results.json", util::RUN)).json();
+        let shown: Vec<_> = findings_now(&state, &results)
+            .into_iter()
+            .filter(|(_, lv, _)| lv == "act")
+            .collect();
+        assert_eq!(
+            shown,
+            [(want.to_owned(), "act".to_owned(), card.to_owned())],
+            "{card}"
+        );
+        let f = list(field(&results, "findings"))
+            .iter()
+            .find(|f| text(field(f, "id")) == want)
+            .unwrap();
+        let ev = evidence_pairs(f);
+        assert!(ev.iter().any(|(k, _)| k == "Reporting list"), "{ev:?}");
+        assert!(
+            ev.iter().any(|(k, _)| k.contains("CPSR") || k == "Class"),
+            "{ev:?}"
+        );
+        // The finding page answers for the same id.
+        let page = util::get(p, &format!("/runs/{}/finding/{want}/", util::RUN));
+        assert_eq!(page.status, 200, "{want}");
+    }
+}

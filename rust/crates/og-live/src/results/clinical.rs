@@ -500,7 +500,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         Level::Review,
                         format!("{name}: one changed copy"),
                         format!(
-                            "This genome has one changed copy of {g}, {}. ClinVar also names a dominant condition for this change, where one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            "This genome has one changed copy of {g}, {}. ClinVar also names a dominant or semidominant condition for this change, where one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
                             of()
                         ),
                     ),

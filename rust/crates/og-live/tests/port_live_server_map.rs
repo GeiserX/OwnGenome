@@ -54,7 +54,12 @@ const FINDING: &str = "clinvar-plantgene1-1";
 
 /// The stub results: their answer carries every argument, so a site that
 /// built them unlike results.json sends og another body.
-fn build(name: &str, summary: &Value, files: Option<&BTreeSet<String>>) -> Result<Value, String> {
+fn build(
+    name: &str,
+    summary: &Value,
+    files: Option<&BTreeSet<String>>,
+    _: Option<&Value>,
+) -> Result<Value, String> {
     let files: Vec<String> = files
         .map(|f| f.iter().cloned().collect())
         .unwrap_or_default();
