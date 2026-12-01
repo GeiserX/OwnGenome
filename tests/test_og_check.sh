@@ -53,7 +53,7 @@ plant_mac() {  # plant_mac HASH: the macOS pair, stamped with HASH
 }
 
 committed_hash() {
-  printf '%s\n%s\n' "$(g rev-parse HEAD:rust)" "$(g rev-parse HEAD:assets/imprinted_regions.tsv)" | g hash-object --stdin
+  printf '%s\n' "$(g rev-parse HEAD:rust)" "$(g rev-parse HEAD:assets/imprinted_regions.tsv HEAD:assets/acmg_sf.tsv HEAD:assets/cpsr_acmg_primary.txt)" | g hash-object --stdin
 }
 h0=$(bash "$OG" tree-hash)
 [ "$h0" = "$(committed_hash)" ] && ok "source hash covers rust/ and the embedded table" || bad "source hash omits an input"
@@ -76,6 +76,17 @@ cp "${T}/imprinted.saved" "${C}/assets/imprinted_regions.tsv"
 out=$(bash "$OG" check); rc=$?
 expect "binaries of this rust/: OK" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64*${h0}*"
 out=$(bash "$OG" built); [ "$out" = "$h0" ] && ok "built prints the one hash" || bad "built printed '${out}'"
+
+for extra_asset in assets/acmg_sf.tsv assets/cpsr_acmg_primary.txt; do
+  cp "${C}/${extra_asset}" "${T}/extra.saved"
+  printf '\n# edited source\n' >> "${C}/${extra_asset}"
+  if [ "$(bash "$OG" tree-hash)" != "$h0" ]; then
+    ok "editing ${extra_asset} changes the source hash"
+  else
+    bad "editing ${extra_asset} did not change the hash"
+  fi
+  cp "${T}/extra.saved" "${C}/${extra_asset}"
+done
 
 # The macOS pair: fresh, it is named; stale, it is refused like a Linux one,
 # even though no pipeline step runs it (the live site's map does).
@@ -232,6 +243,23 @@ printf '#!/usr/bin/env bash\nfor arg in "$@"; do\n  case $arg in *"/assets/impri
 chmod 755 "${T}/fake/embed-engine"
 out=$(PATH="${T}/fake:${PATH}" CONTAINER_ENGINE=embed-engine bash "$OG" build 2>&1); rc=$?
 expect "the builder mounts its embedded table" "$rc" 99 "$out" "*EMBEDDED_TABLE_MOUNT_OK*"
+cat > "${T}/fake/embed-sf-engine" <<'EOF'
+#!/usr/bin/env bash
+acmg=0; primary=0
+for arg in "$@"; do
+  case $arg in
+    *"/assets/acmg_sf.tsv:/assets/acmg_sf.tsv:ro") acmg=1 ;;
+    *"/assets/cpsr_acmg_primary.txt:/assets/cpsr_acmg_primary.txt:ro") primary=1 ;;
+  esac
+done
+if [ "$acmg" -eq 1 ] && [ "$primary" -eq 1 ]; then
+  echo EMBEDDED_SF_MOUNTS_OK; exit 99
+fi
+echo EMBEDDED_SF_MOUNTS_MISSING; exit 98
+EOF
+chmod 755 "${T}/fake/embed-sf-engine"
+out=$(PATH="${T}/fake:${PATH}" CONTAINER_ENGINE=embed-sf-engine bash "$OG" build 2>&1); rc=$?
+expect "the builder mounts the secondary-findings assets" "$rc" 99 "$out" "*EMBEDDED_SF_MOUNTS_OK*"
 
 # Outside git the hash cannot be checked: a note, never a silent OK.
 N="${T}/nogit"
