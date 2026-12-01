@@ -39,6 +39,7 @@ got=""
 for c in 1g 1536m 2g 4g 8g 10g 16g 32g 64g; do got+="${c}=$(jvm_heap_mib "$c") "; done
 [ "${got% }" = "$want" ] || bad "jvm_heap_mib gives '${got% }', want '${want}'"
 [ "$(jvm_xmx 8g)" = "-Xmx5888m" ] || bad "jvm_xmx 8g gives '$(jvm_xmx 8g)', want -Xmx5888m"
+[ "$(jvm_opts 8g)" = "-Xmx5888m -XX:+ExitOnOutOfMemoryError" ] || bad "jvm_opts 8g gives '$(jvm_opts 8g)', want -Xmx5888m -XX:+ExitOnOutOfMemoryError"
 for c in 1023m 512m; do
   rc=0; err=$(jvm_heap_mib "$c" 2>&1) || rc=$?
   { [ "$rc" -eq 1 ] && [[ $err == *"too small for a Java tool"* ]]; } || bad "jvm_heap_mib ${c}: exit ${rc} '${err}', want exit 1 and the too-small error"
@@ -148,7 +149,10 @@ render() {
     [ -f "$run" ] || continue
     p=$(sed -n "s/^### name: [\"']\(.*\)[\"']\$/\1/p" "$run")
     p=${p%% *}
-    printf '%s %s\n' "$p" "$(grep -oE -- '-Xmx[0-9]+[kKmMgG]?' "$(dirname "$run")/.command.sh" | sort -u | tr '\n' ',' )"
+    local sh oom=0
+    sh="$(dirname "$run")/.command.sh"
+    grep -qF -- '-XX:+ExitOnOutOfMemoryError' "$sh" && oom=1
+    printf '%s %s %s\n' "$p" "$(grep -oE -- '-Xmx[0-9]+[kKmMgG]?' "$sh" | sort -u | tr '\n' ',' )" "$oom"
   done | sort
 }
 
@@ -161,11 +165,15 @@ check() {
       tag=$cap
       mib=$(( ${tag%[GM]} * $( [ "${tag: -1}" = G ] && echo 1024 || echo 1) ))
       want="-Xmx$(jvm_heap_mib "${mib}m")m,"
+      local oom
       line=$(awk -v n="${p}_C${tag}" '$1 == n { print $2 }' <<<"$out")
+      oom=$(awk -v n="${p}_C${tag}" '$1 == n { print $3 }' <<<"$out")
       if [ -z "$line" ]; then
         echo "  ${p} at ${tag}B: no rendered script"; rc=1
       elif [ "$line" != "$want" ]; then
         echo "  ${p} at ${tag}B: heap '${line%,}', want '${want%,}'"; rc=1
+      elif [ "$oom" != 1 ]; then
+        echo "  ${p} at ${tag}B: missing -XX:+ExitOnOutOfMemoryError"; rc=1
       fi
     done
   done <<<"$procs"
@@ -204,6 +212,18 @@ sed -i.bak 's/(mib \* 75)/(mib * 80)/' "${WORK}/mut-pct/jvm_heap.nf"
 grep -qF '(mib * 75)' "${WORK}/mut-pct/jvm_heap.nf" && bad "could not plant the 80% fault in jvm_heap.nf"
 out=$(render pct "${WORK}/mut-pct" "8G" "$MOCHA")
 if check "$out" "8G" "$MOCHA" > /dev/null; then bad "a jvm_heap.nf out of step with the Bash rule passed the check"; fi
+cp -R "${REPO}/modules/local" "${WORK}/mut-nooom"
+sed -i.bak 's/ -XX:+ExitOnOutOfMemoryError//' "${WORK}/mut-nooom/jvm_heap.nf"
+grep -qF -- '-XX:+ExitOnOutOfMemoryError' "${WORK}/mut-nooom/jvm_heap.nf" && bad "could not plant the missing-OOM-flag fault in jvm_heap.nf"
+out=$(render nooom "${WORK}/mut-nooom" "8G" "$MOCHA")
+if check "$out" "8G" "$MOCHA" > /dev/null; then bad "a jvm_heap.nf without -XX:+ExitOnOutOfMemoryError passed the check"; fi
+
+# The 4 Beagle/hap-ibd loops must preserve the JVM exit code (e.g. 3) instead of overwriting it with exit 1.
+for f in "${REPO}/modules/local/mocha/main.nf" "${REPO}/modules/local/ancestry_fine/main.nf" "${REPO}/modules/local/ibd/main.nf"; do
+  if grep -E 'tail -n 20 [^;]+; exit 1' "$f" > /dev/null; then
+    bad "${f} overwrites JVM exit code with exit 1 in a Beagle/hap-ibd loop"
+  fi
+done
 
 [ "$FAILS" -eq 0 ] || { echo "test_jvm_heap: ${FAILS} failure(s)"; exit 1; }
-echo "PASS test_jvm_heap: every JVM process renders the Bash rule's heap from 1 to 64 GB, stops under 1 GB, and both planted faults are reported"
+echo "PASS test_jvm_heap: every JVM process renders the Bash rule's heap and -XX:+ExitOnOutOfMemoryError from 1 to 64 GB, stops under 1 GB, and all three planted faults are reported"

@@ -149,9 +149,9 @@ else
   # shellcheck disable=SC2016  # $1 to $5 belong to the inner bash
   run_in --cpus "$THREADS" --memory 8g "$BEAGLE_IMAGE" bash -euo pipefail -c '
       for c in $4; do
-        beagle "$5" gt="$2/genotypes.vcf.gz" chrom="$c" ref="$1/panel/$c.vcf.gz" map="$1/maps/$c.map" \
+        beagle "$5" -XX:+ExitOnOutOfMemoryError gt="$2/genotypes.vcf.gz" chrom="$c" ref="$1/panel/$c.vcf.gz" map="$1/maps/$c.map" \
           out="$2/phase/$c" impute=false seed=1 nthreads="$3" > "$2/phase/$c.out" 2>&1 \
-          || { tail -n 20 "$2/phase/$c.out"; exit 1; }
+          || { rc=$?; tail -n 20 "$2/phase/$c.out"; exit "$rc"; }
       done' _ "$P" "$W" "$THREADS" "$CHROMS" "$(jvm_xmx 8g)" \
     || { echo "ERROR: Beagle failed (log above)" >&2; exit 1; }
 

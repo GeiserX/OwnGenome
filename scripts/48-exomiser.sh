@@ -105,7 +105,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 1g "$OG_IMAGE" \
 echo "[2/3] Exomiser..."
 # The image's entrypoint is bash; its exomiser wrapper starts Java with JAVA_OPTS.
 # The heap is what scripts/lib/jvm-heap.sh allows in the EXOMISER_MEM container.
-EXOMISER_XMX=$(jvm_xmx "${MEM}g")
+EXOMISER_XMX=$(jvm_opts "${MEM}g")
 # Exomiser reads its data folder and versions from these variables (its
 # installation docs) and needs no network.
 run_in --cpus "$THREADS" --memory "${MEM}g" --entrypoint /usr/local/bin/exomiser \

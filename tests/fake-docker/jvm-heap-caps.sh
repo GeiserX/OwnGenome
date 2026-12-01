@@ -52,7 +52,7 @@ has_heap() {
   local line
   line=$(run_line "$2")
   [ -n "$line" ] || fail "$1: no docker run of an image matching '$2'"
-  grep -qE -- "(^| |=)$(printf '%s' "$3" | sed 's/[.[\*^$]/\\&/g')( |$)" <<<"$line" \
+  grep -qF -- "$3" <<<"$line" \
     || fail "$1 did not run with ${3}: ${line}"
 }
 
@@ -116,6 +116,8 @@ docker_log_has 'run image=[^ ]*picard[^ ]* :: .* --cpus 2 --memory 8g .* Liftove
   "chip-to-vcf.sh did not run Picard LiftoverVcf with --cpus 2 --memory 8g"
 grep -qxF -- '-Xmx4g' "${CASE_WORK}/chip-liftover-args" \
   || fail "chip-to-vcf.sh Picard LiftoverVcf did not pass -Xmx4g (got: $(tr '\n' ' ' < "${CASE_WORK}/chip-liftover-args"))"
+grep -qxF -- '-XX:+ExitOnOutOfMemoryError' "${CASE_WORK}/chip-liftover-args" \
+  || fail "chip-to-vcf.sh Picard LiftoverVcf did not pass -XX:+ExitOnOutOfMemoryError"
 grep -qxF -- 'MAX_RECORDS_IN_RAM=50000' "${CASE_WORK}/chip-liftover-args" \
   || fail "chip-to-vcf.sh Picard LiftoverVcf did not pass MAX_RECORDS_IN_RAM=50000"
 [ -f "${G}/chip1/raw/liftover_tmp/keep" ] \
@@ -130,8 +132,8 @@ tmp=$(sed -n 's|^TMP_DIR=/genome/chip1/raw/||p' "${CASE_WORK}/chip-liftover-args
 : > "$FAKE_DOCKER_LOG"
 GRIDSS_MIN_MEM_GB=8 run_expect 1 gridss "${SCRIPTS}/04b-gridss.sh" sample1
 [ -s "${CASE_WORK}/gridss-args" ] || fail "04b-gridss.sh did not invoke gridss"
-docker_log_has 'run image=[^ ]*gridss[^ ]* :: .* --memory 32g -e JAVA_TOOL_OPTIONS=-Xmx24320m ' \
-  "04b-gridss.sh did not run GRIDSS with --memory 32g and JAVA_TOOL_OPTIONS=-Xmx24320m"
+docker_log_has 'run image=[^ ]*gridss[^ ]* :: .* --memory 32g -e JAVA_TOOL_OPTIONS=-Xmx24320m\\ -XX:\+ExitOnOutOfMemoryError ' \
+  "04b-gridss.sh did not run GRIDSS with --memory 32g and JAVA_TOOL_OPTIONS=-Xmx24320m -XX:+ExitOnOutOfMemoryError"
 awk 'prev == "--jvmheap" && $0 == "24320m" { ok = 1 } { prev = $0 } END { exit !ok }' "${CASE_WORK}/gridss-args" \
   || fail "04b-gridss.sh did not pass --jvmheap 24320m (got: $(tr '\n' ' ' < "${CASE_WORK}/gridss-args"))"
 
@@ -148,7 +150,7 @@ run_expect 1 mocha "${SCRIPTS}/51-mocha.sh" sample1
 [ -s "${CASE_WORK}/beagle-args" ] || fail "51-mocha.sh did not invoke Beagle"
 docker_log_has 'run image=[^ ]*beagle[^ ]* :: .* --memory 16g ' "51-mocha.sh did not run Beagle with --memory 16g"
 # shellcheck disable=SC2016  # the literal $5 of the inner script
-grep -qF -- 'beagle "$5" ' "${CASE_WORK}/beagle-args" || fail "51-mocha.sh's Beagle does not take its heap from \$5"
+grep -qF -- 'beagle "$5" -XX:+ExitOnOutOfMemoryError ' "${CASE_WORK}/beagle-args" || fail "51-mocha.sh's Beagle does not take its heap from \$5"
 [ "$(tail -n 1 "${CASE_WORK}/beagle-args")" = -Xmx12032m ] \
   || fail "51-mocha.sh did not give Beagle -Xmx12032m (got: $(tr '\n' ' ' < "${CASE_WORK}/beagle-args"))"
 
@@ -157,25 +159,25 @@ mkdir -p "${G}/sample1/mito"
 printf 'placeholder\n' > "${G}/sample1/mito/sample1_chrM_filtered.vcf.gz"
 : > "$FAKE_DOCKER_LOG"
 run_rc haplogroup "${SCRIPTS}/12-mito-haplogroup.sh" sample1
-has_heap "12-mito-haplogroup.sh's HaploGrep 3" 'haplogrep3' '_JAVA_OPTIONS=-Xmx1280m'
-has_heap "12-mito-haplogroup.sh's haplocheck" 'haplocheck' 'JAVA_TOOL_OPTIONS=-Xmx1280m'
+has_heap "12-mito-haplogroup.sh's HaploGrep 3" 'haplogrep3' '_JAVA_OPTIONS=-Xmx1280m\ -XX:+ExitOnOutOfMemoryError'
+has_heap "12-mito-haplogroup.sh's haplocheck" 'haplocheck' 'JAVA_TOOL_OPTIONS=-Xmx1280m\ -XX:+ExitOnOutOfMemoryError'
 
 # --- 5. 07-pharmacogenomics.sh: PharmCAT in --memory 4g ----------------------
 : > "$FAKE_DOCKER_LOG"
 run_rc pharmcat "${SCRIPTS}/07-pharmacogenomics.sh" sample1
-docker_log_has 'run image=[^ ]*pharmcat[^ ]* :: .* java -Xmx2816m -jar /pharmcat/pharmcat\.jar ' \
-  "07-pharmacogenomics.sh did not run PharmCAT with java -Xmx2816m"
+docker_log_has 'run image=[^ ]*pharmcat[^ ]* :: .* java -Xmx2816m -XX:\+ExitOnOutOfMemoryError -jar /pharmcat/pharmcat\.jar ' \
+  "07-pharmacogenomics.sh did not run PharmCAT with java -Xmx2816m -XX:+ExitOnOutOfMemoryError"
 
 # --- 6. 48-exomiser.sh: JAVA_OPTS for EXOMISER_MEM ---------------------------
 EX="${G}/reference/exomiser-${EXOMISER_DATA_VERSION}"
 mkdir -p "${EX}/2602_phenotype" "${EX}/2602_hg38"
 : > "$FAKE_DOCKER_LOG"
 HPO=HP:0001250 run_rc exomiser "${SCRIPTS}/48-exomiser.sh" sample1
-has_heap "48-exomiser.sh (EXOMISER_MEM 16)" 'exomiser' 'JAVA_OPTS=-Xmx12032m'
+has_heap "48-exomiser.sh (EXOMISER_MEM 16)" 'exomiser' 'JAVA_OPTS=-Xmx12032m\ -XX:+ExitOnOutOfMemoryError'
 docker_log_has 'run image=[^ ]*exomiser[^ ]* :: .* --memory 16g ' "48-exomiser.sh did not run Exomiser with --memory 16g"
 : > "$FAKE_DOCKER_LOG"
 EXOMISER_MEM=4 HPO=HP:0001250 run_rc exomiser-4 "${SCRIPTS}/48-exomiser.sh" sample1
-has_heap "48-exomiser.sh (EXOMISER_MEM 4)" 'exomiser' 'JAVA_OPTS=-Xmx2816m'
+has_heap "48-exomiser.sh (EXOMISER_MEM 4)" 'exomiser' 'JAVA_OPTS=-Xmx2816m\ -XX:+ExitOnOutOfMemoryError'
 
 # --- 7. 26b-ancestry-fine.sh: Beagle -Xmx5888m in --memory 8g ----------------
 AF="${G}/reference/ancestry_fine/${ANCESTRY_FINE_PANEL}"
@@ -190,7 +192,7 @@ run_rc ancestry-fine "${SCRIPTS}/26b-ancestry-fine.sh" sample1
 [ -s "${CASE_WORK}/beagle-args" ] || fail "26b-ancestry-fine.sh did not invoke Beagle"
 docker_log_has 'run image=[^ ]*beagle[^ ]* :: .* --memory 8g ' "26b-ancestry-fine.sh did not run Beagle with --memory 8g"
 # shellcheck disable=SC2016  # the literal $5 of the inner script
-grep -qF -- 'beagle "$5" ' "${CASE_WORK}/beagle-args" || fail "26b-ancestry-fine.sh's Beagle does not take its heap from \$5"
+grep -qF -- 'beagle "$5" -XX:+ExitOnOutOfMemoryError ' "${CASE_WORK}/beagle-args" || fail "26b-ancestry-fine.sh's Beagle does not take its heap from \$5"
 [ "$(tail -n 1 "${CASE_WORK}/beagle-args")" = -Xmx5888m ] \
   || fail "26b-ancestry-fine.sh did not give Beagle -Xmx5888m (got: $(tr '\n' ' ' < "${CASE_WORK}/beagle-args"))"
 
@@ -215,16 +217,25 @@ for t in beagle hapibd; do
     || fail "38-family.sh did not give ${t} -Xmx5888m (got: $(tr '\n' ' ' < "${CASE_WORK}/${t}-args"))"
 done
 # shellcheck disable=SC2016  # the literal $5 of the inner script
-grep -qF -- 'beagle "$5" ' "${CASE_WORK}/beagle-args" || fail "38-family.sh's Beagle does not take its heap from \$5"
+grep -qF -- 'beagle "$5" -XX:+ExitOnOutOfMemoryError ' "${CASE_WORK}/beagle-args" || fail "38-family.sh's Beagle does not take its heap from \$5"
 # shellcheck disable=SC2016  # the literal $5 of the inner script
-grep -qF -- 'hap-ibd "$5" ' "${CASE_WORK}/hapibd-args" || fail "38-family.sh's hap-ibd does not take its heap from \$5"
+grep -qF -- 'hap-ibd "$5" -XX:+ExitOnOutOfMemoryError ' "${CASE_WORK}/hapibd-args" || fail "38-family.sh's hap-ibd does not take its heap from \$5"
 
 # --- 9. 20-mtoolbox.sh with no sequence dictionary: GATK builds it in 4g ----
 mv "${G}/reference/GRCh38_no_alt_analysis_set.dict" "${CASE_WORK}/dict.keep"
 : > "$FAKE_DOCKER_LOG"
 run_rc mtoolbox-dict "${SCRIPTS}/20-mtoolbox.sh" sample1
-docker_log_has 'run image=[^ ]*gatk[^ ]* :: .* --memory 4g -e JAVA_TOOL_OPTIONS=-Xmx2816m .* gatk CreateSequenceDictionary ' \
-  "20-mtoolbox.sh did not build the dictionary with --memory 4g and JAVA_TOOL_OPTIONS=-Xmx2816m"
+docker_log_has 'run image=[^ ]*gatk[^ ]* :: .* --memory 4g -e JAVA_TOOL_OPTIONS=-Xmx2816m\\ -XX:\+ExitOnOutOfMemoryError .* gatk CreateSequenceDictionary ' \
+  "20-mtoolbox.sh did not build the dictionary with --memory 4g and JAVA_TOOL_OPTIONS=-Xmx2816m -XX:+ExitOnOutOfMemoryError"
 mv "${CASE_WORK}/dict.keep" "${G}/reference/GRCh38_no_alt_analysis_set.dict"
 
-echo "PASS jvm-heap-caps: chip-to-vcf -Xmx4g in 8g; GRIDSS 24320m in 32g; Beagle 12032m in 16g (51) and 5888m in 8g (26b, 38); hap-ibd 5888m in 8g; HaploGrep 3 and haplocheck 1280m in 2g; PharmCAT 2816m in 4g; Exomiser 12032m in 16g and 2816m in 4g; GATK CreateSequenceDictionary 2816m in 4g (20)"
+# --- 10. benchmark-variants.sh: hap.py / RTG Tools in --memory 8g ------------
+printf '##fileformat=VCFv4.2\n' | gzip -c > "${G}/truth.vcf.gz"
+: > "${G}/truth.vcf.gz.tbi"
+printf 'chr1\t0\t1000\n' > "${G}/truth.bed"
+: > "$FAKE_DOCKER_LOG"
+run_rc benchmark-variants "${SCRIPTS}/benchmark-variants.sh" sample1 --truth "${G}/truth.vcf.gz" --regions "${G}/truth.bed"
+has_heap "benchmark-variants.sh RTG_MEM" 'hap\.py' 'RTG_MEM=5888m'
+has_heap "benchmark-variants.sh JAVA_TOOL_OPTIONS" 'hap\.py' 'JAVA_TOOL_OPTIONS=-Xmx5888m\ -XX:+ExitOnOutOfMemoryError'
+
+echo "PASS jvm-heap-caps: benchmark-variants hap.py RTG_MEM=5888m in 8g; chip-to-vcf -Xmx4g in 8g; GRIDSS 24320m in 32g; Beagle 12032m in 16g (51) and 5888m in 8g (26b, 38); hap-ibd 5888m in 8g; HaploGrep 3 and haplocheck 1280m in 2g; PharmCAT 2816m in 4g; Exomiser 12032m in 16g and 2816m in 4g; GATK CreateSequenceDictionary 2816m in 4g (20)"

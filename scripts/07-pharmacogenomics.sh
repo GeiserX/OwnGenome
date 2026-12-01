@@ -169,7 +169,7 @@ run_in \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
   ${OUTSIDE_ARGS[@]+"${OUTSIDE_ARGS[@]}"} \
   "${PHARMCAT_IMAGE}" \
-  java "$PHARMCAT_XMX" -jar /pharmcat/pharmcat.jar \
+  java "$PHARMCAT_XMX" -XX:+ExitOnOutOfMemoryError -jar /pharmcat/pharmcat.jar \
     -vcf "/data/${SAMPLE}.pharmcat_input.vcf" \
     ${PO_ARGS[@]+"${PO_ARGS[@]}"} \
     -o /data/ \

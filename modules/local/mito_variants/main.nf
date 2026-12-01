@@ -88,7 +88,7 @@ process MITO_VARIANTS {
     # whatever docker.fixOwnership says.
     OWNER=\$(stat -c %u:%g .)
     trap 'chown -R "\$OWNER" . 2>/dev/null || true' EXIT
-    export JAVA_TOOL_OPTIONS=${xmx}
+    export JAVA_TOOL_OPTIONS="${xmx}"
 
     # Step 1: Extract chrM reads
     gatk PrintReads \\

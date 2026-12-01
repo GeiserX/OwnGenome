@@ -99,7 +99,7 @@ process MOCHA_PHASE {
         [ -s ${mocha_data}/panel/\$c.vcf.gz ] || { echo "[WARN] The panel has no file for \$c: not phased, so a heterozygous site there makes the sample not assessed"; continue; }
         beagle ${xmx} gt=${phase_in} chrom=\$c ref=${mocha_data}/panel/\$c.vcf.gz map=${mocha_data}/maps/\$c.map \\
             out=phase/\$c impute=false seed=1 nthreads=${task.cpus} > phase/\$c.out 2>&1 \\
-            || { tail -n 20 phase/\$c.out; exit 1; }
+            || { rc=\$?; tail -n 20 phase/\$c.out; exit "\$rc"; }
         echo \$c >> phase/chroms.txt
     done
     [ -s phase/chroms.txt ] || { echo "ERROR: the panel has none of the VCF's chromosomes (\$(paste -sd' ' ${chroms}))" >&2; exit 1; }

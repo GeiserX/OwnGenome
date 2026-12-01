@@ -94,7 +94,7 @@ process CHIP_MUTECT2 {
     // Every GATK JVM of the task gets the heap jvm_heap.nf allows in its memory.
     def xmx = jvmXmx(task.memory)
     """
-    export JAVA_TOOL_OPTIONS=${xmx}
+    export JAVA_TOOL_OPTIONS="${xmx}"
     gatk Mutect2 -R ${reference} -I ${bam} -L ${bed} -O unfiltered.vcf.gz --f1r2-tar-gz f1r2.tar.gz \\
         --native-pair-hmm-threads ${task.cpus} --max-mnp-distance 0 ${resources}
     gatk LearnReadOrientationModel -I f1r2.tar.gz -O orientation.tar.gz

@@ -40,13 +40,15 @@ if [ "${1:-}" = "--self-test" ]; then
   # minimum each fail.
   # shellcheck disable=SC2016  # the dollar signs are the test input
   printf '%s\n' '#!/usr/bin/env bash' \
-    'docker run --rm --memory 8g example/picard:1.0 java -Xmx5888m -jar picard.jar' \
-    'docker run --rm --memory 2g -e _JAVA_OPTIONS=-Xmx1280m example/haplogrep3:1.0 haplogrep3 classify' \
-    'docker run --rm --memory 8g example/beagle:1.0 bash -c "beagle \$1 gt=x" _ -Xmx4g' \
-    'docker run --rm --memory 32g example/gridss:1.0 gridss --jvmheap 24320m -r x' \
-    'docker run --rm --memory=4g --entrypoint=/usr/local/bin/exomiser -e JAVA_OPTS=-Xmx2816m example/exomiser:1.0 analyse' \
+    'docker run --rm --memory 8g example/picard:1.0 java -Xmx5888m -XX:+ExitOnOutOfMemoryError -jar picard.jar' \
+    'docker run --rm --memory 2g -e "_JAVA_OPTIONS=-Xmx1280m -XX:+ExitOnOutOfMemoryError" example/haplogrep3:1.0 haplogrep3 classify' \
+    'docker run --rm --memory 8g example/beagle:1.0 bash -c "beagle \$1 -XX:+ExitOnOutOfMemoryError gt=x" _ -Xmx4g' \
+    'docker run --rm --memory 32g -e "JAVA_TOOL_OPTIONS=-Xmx24320m -XX:+ExitOnOutOfMemoryError" example/gridss:1.0 gridss --jvmheap 24320m -r x' \
+    'docker run --rm --memory=4g --entrypoint=/usr/local/bin/exomiser -e "JAVA_OPTS=-Xmx2816m -XX:+ExitOnOutOfMemoryError" example/exomiser:1.0 analyse' \
+    'docker run --rm --memory 8g -e RTG_MEM=5888m -e "JAVA_TOOL_OPTIONS=-Xmx5888m -XX:+ExitOnOutOfMemoryError" example/happy:1.0 /opt/hap.py/bin/hap.py --engine=vcfeval' \
     'docker run --rm --memory 4g example/bcftools:1.0 bcftools view x' > "${tmp}/planted-jvm-ok.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm --memory 4g example/gatk:1.0 gatk Mutect2 -R x' > "${tmp}/planted-jvm-no-heap.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm --memory 4g -e JAVA_TOOL_OPTIONS=-Xmx2816m example/gatk:1.0 gatk Mutect2 -R x' > "${tmp}/planted-jvm-no-oom-exit.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm --memory 2g example/haplogrep3:1.0 bash -c "java -Xmx10G -jar h.jar" -Xmx1280m' > "${tmp}/planted-jvm-over.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm example/pharmcat:1.0 java -Xmx1g -jar pharmcat.jar' > "${tmp}/planted-jvm-no-memory.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm --memory 512m example/beagle:1.0 beagle -Xmx256m gt=x' > "${tmp}/planted-jvm-small.sh"
@@ -63,8 +65,9 @@ if [ "${1:-}" = "--self-test" ]; then
               'FAIL planted-jvm-over' 'bad docker call: JVM_HEAP heap 10G over the 1280 MiB rule for --memory 2g image=example/haplogrep3:1.0' \
               'FAIL planted-jvm-no-memory' 'bad docker call: JVM_HEAP no --memory image=example/pharmcat:1.0' \
               'FAIL planted-jvm-small' 'bad docker call: JVM_HEAP --memory 512m: ERROR: a 512 MiB container is too small for a Java tool' \
+              'FAIL planted-jvm-no-oom-exit' 'bad docker call: JVM_HEAP no -XX:+ExitOnOutOfMemoryError for --memory 4g image=example/gatk:1.0' \
               'FAIL planted-jvm-emptied' 'bad docker call: JVM_HEAP no -Xmx for --memory 8g image=example/gatk:1.0' \
-              '2 passed, 9 failed'; do
+              '2 passed, 10 failed'; do
     grep -qF "$want" <<<"$out" || { echo "self-test: missing '${want}'"; ok=false; }
   done
   if $ok; then

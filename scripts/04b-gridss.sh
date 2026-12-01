@@ -156,7 +156,7 @@ echo "Running GRIDSS (this takes 4-8 hours for 30X WGS)..."
 # sv_gridss/work/, removed once the VCF is written; -w puts its log in sv_gridss/.
 run_in --rw "$(dirname "$REF_FASTA")" -w "/genome/${SAMPLE}/sv_gridss" \
   --cpus "${THREADS}" --memory 32g \
-  -e JAVA_TOOL_OPTIONS="$GRIDSS_XMX" \
+  -e JAVA_TOOL_OPTIONS="$(jvm_opts 32g)" \
   "${GRIDSS_IMAGE}" \
   "${GRIDSS_ARGS[@]}"
 

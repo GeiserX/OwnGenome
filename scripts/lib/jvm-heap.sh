@@ -53,3 +53,14 @@ jvm_xmx() {
   h=$(jvm_heap_mib "${1:-}") || return
   echo "-Xmx${h}m"
 }
+
+# jvm_opts CAP: the -Xmx flag plus -XX:+ExitOnOutOfMemoryError so a Java heap
+# OOM exits 3 (which Nextflow retries with double memory) instead of 1. Use
+# this for option-string env vars (JAVA_TOOL_OPTIONS, _JAVA_OPTIONS, JAVA_OPTS);
+# callers that pass -Xmx as a single argv token pass -XX:+ExitOnOutOfMemoryError
+# as the next argument.
+jvm_opts() {
+  local xmx
+  xmx=$(jvm_xmx "${1:-}") || return
+  echo "${xmx} -XX:+ExitOnOutOfMemoryError"
+}

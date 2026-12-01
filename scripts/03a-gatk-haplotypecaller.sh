@@ -110,7 +110,7 @@ call_unit() {
   local -a ploidy=()
   [ "$ONE" = false ] || { cpus=$THREADS mem=32g; }
   local xmx
-  xmx=$(jvm_xmx "$mem") || return 1
+  xmx=$(jvm_opts "$mem") || return 1
   [[ "$bed" != *.hap.bed ]] || ploidy=(--sample-ploidy 1)
   run_in --cpus "$cpus" --memory "$mem" -e JAVA_TOOL_OPTIONS="$xmx" \
     "$GATK_IMAGE" \

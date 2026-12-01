@@ -57,11 +57,11 @@ jvm_rule="$(dirname "${BASH_SOURCE[0]}")/../../lib/jvm-heap.sh"
 # as a plain argument (og exomiser prepare) is not one.
 jvm_heap_check() {
   local image=$1 a line jvm=false heaps h v ceil
-  local tools='java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser'
+  local tools='java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser|hap\.py'
   local at_start="(^|[;|&(])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(${tools})([[:space:]]|$)"
   shift
-  case "${entrypoint##*/}" in java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser) jvm=true ;; esac
-  case "${1##*/}" in java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser) jvm=true ;; esac
+  case "${entrypoint##*/}" in java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser|hap.py) jvm=true ;; esac
+  case "${1##*/}" in java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser|hap.py) jvm=true ;; esac
   for a in "$@"; do
     case "$a" in *[[:space:]]*) ;; *) continue ;; esac
     while IFS= read -r line; do
@@ -83,6 +83,7 @@ jvm_heap_check() {
     esac
     [ "$v" -le "$ceil" ] || jvm_bad "JVM_HEAP heap ${h} over the ${ceil} MiB rule for --memory ${mem} image=${image}"
   done <<<"$heaps"
+  printf '%s\n' "${run_args[@]}" | grep -qF -- '-XX:+ExitOnOutOfMemoryError'     || jvm_bad "JVM_HEAP no -XX:+ExitOnOutOfMemoryError for --memory ${mem} image=${image}"
 }
 
 # takes_value OPTION: true for a `docker run` option that takes a value.

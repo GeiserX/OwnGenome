@@ -166,7 +166,7 @@ process ANCESTRY_FINE_PHASE {
     for c in \$(cat ${chroms}); do
         beagle ${xmx} gt=${genotypes} chrom=\$c ref=${panel}/panel/\$c.vcf.gz map=${panel}/maps/\$c.map \\
             out=phase/\$c impute=false seed=1 nthreads=${task.cpus} > phase/\$c.out 2>&1 \\
-            || { tail -n 20 phase/\$c.out; exit 1; }
+            || { rc=\$?; tail -n 20 phase/\$c.out; exit "\$rc"; }
     done
 
     cat <<-END_VERSIONS > versions.yml

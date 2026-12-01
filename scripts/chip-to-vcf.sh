@@ -346,7 +346,7 @@ echo "--- Stage 2: Liftover to GRCh38 (Picard LiftoverVcf, chrM kept in place) -
   trap 'rm -rf "$liftover_tmp"' EXIT
   run_in --cpus 2 --memory 8g \
     "${PICARD_IMAGE}" \
-    java -Xmx4g -jar /usr/picard/picard.jar LiftoverVcf \
+    java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar /usr/picard/picard.jar LiftoverVcf \
       I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
       O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
       CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \

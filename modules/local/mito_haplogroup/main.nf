@@ -97,7 +97,7 @@ process MITO_HAPLOGROUP {
     // _JAVA_OPTIONS, which the JVM reads after the command line, overrides it.
     def xmx = jvmXmx(task.memory)
     """
-    export _JAVA_OPTIONS=${xmx}
+    export _JAVA_OPTIONS="${xmx}"
     # The pinned Bioconda build uses the config and trees beside its jar
     # when the task directory has no haplogrep3.yaml. Stay in the task
     # directory, with no network, as the image smoke test does.
@@ -148,7 +148,7 @@ process HAPLOCHECK {
     // The wrapper sets no heap: JAVA_TOOL_OPTIONS gives it one.
     def xmx = jvmXmx(task.memory)
     """
-    JAVA_TOOL_OPTIONS=${xmx} haplocheck --out ${meta.id}_haplocheck.txt ${chrm_vcf}
+    JAVA_TOOL_OPTIONS="${xmx}" haplocheck --out ${meta.id}_haplocheck.txt ${chrm_vcf}
     [ -s ${meta.id}_haplocheck.txt ] || { echo "ERROR: haplocheck wrote no report" >&2; exit 1; }
 
     cat <<-END_VERSIONS > versions.yml
