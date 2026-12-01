@@ -633,8 +633,8 @@ fn the_partial_call_construct_scan_and_always_report_rows_reach_the_summary() {
     expect(cv, "construct_sites", "1");
     expect(
         data(&summary, "carrier"),
-        "carriers.0.genotype",
-        r#""one copy, other copy not called ref (1/.)""#,
+        "uncertain.0.interpretation",
+        r#""two variants found, phase not determined; confirm with clinical testing""#,
     );
 
     let mut hits = Vec::new();
@@ -751,12 +751,8 @@ fn annotsv_postfilter_preserves_the_phase_used_by_two_hits() {
     const INPUT: &str = "annotsv/S_sv_class4_5.tsv";
     const OUTPUT: &str = "annotsv/S_sv_class4_5_checked.tsv";
     let d = Sample::new("annotsv-phase", "S");
-    d.put(CLINVAR, format!("{VCF}chr1\t45332000\t.\tC\tT\t50\tPASS\tGENEINFO=MUTYH:4595;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT:GQ:DP:PS\t1|0:50:30:45330000\n"));
-    for (gt, verdict) in [
-        ("0|1", "biallelic"),
-        ("0/0", ""),
-        (".|1", "possibly biallelic"),
-    ] {
+    d.put(CLINVAR, format!("{VCF}chr1\t45332000\t.\tC\tT\t50\tPASS\tGENEINFO=MUTYH:4595;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT:GQ:DP:AD:PS\t1|0:50:30:15,15:45330000\n"));
+    for gt in ["0|1", "0/0", ".|1"] {
         d.put(INPUT, format!(
             "AnnotSV_ID\tSV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tID\tINFO\tFORMAT\tS\tAnnotation_mode\tGene_name\tB_loss_AFmax\tACMG_class\tAnnotSV_ranking_score\n\
              1_45335001_45337000_DEL_1\t1\t45335000\t45337000\t-2000\tDEL\tSV1\tEND=45337000;SVTYPE=DEL;SVCALLER=manta\tGT:PS\t{gt}:45330000\tfull\tMUTYH\t\t4\t0.95\n"
@@ -777,23 +773,10 @@ fn annotsv_postfilter_preserves_the_phase_used_by_two_hits() {
         let Value::Array(genes) = at(data(&summary, "carrier"), "two_hits.genes") else {
             panic!("missing two-hit gene list");
         };
-        let pair = genes
-            .iter()
-            .find(|row| matches!(at(row, "gene"), Value::Str(g) if g == "MUTYH"));
-        if verdict.is_empty() {
-            assert!(pair.is_none());
-        } else {
-            let pair = pair.expect("the MUTYH deletion and ClinVar hit should pair");
-            assert_eq!(at(pair, "verdict"), &Value::Str(verdict.into()));
-            let why = string(pair, "why");
-            if gt == "0|1" {
-                assert!(why.contains("in trans"), "{why}");
-                assert!(why.contains("phase set 45330000"), "{why}");
-            } else {
-                assert!(why.starts_with("phase unknown"), "{why}");
-                assert!(!why.contains("in cis"), "{why}");
-            }
-        }
+        assert!(
+            genes.is_empty(),
+            "structural calls cannot supply a phase witness"
+        );
     }
 }
 
@@ -1467,6 +1450,70 @@ fn combined_ugt1a1_agrees(case: &str, pharmcat: &str) {
         },
     );
     ugt1a1_call(&d.collect(), "*1/*28", "agrees");
+}
+
+#[test]
+fn extra_repeats_do_not_compare_an_incomplete_ugt1a1_call() {
+    let d = Sample::new("extra-repeats-incomplete-ugt1a1", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            ugt: "7/7",
+            ..ExtraRepeats::default()
+        },
+    );
+    let cpic = "Gene\tDiplotype\tPhenotype\tStatus\n\
+UGT1A1\t*1/*1\tNormal Metabolizer\t";
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}incomplete\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*1", "not_compared");
+    let ugt = repeat_reading(&summary, "UGT1A1");
+    expect(ugt, "pharmcat", r#"".""#);
+    assert!(string(ugt, "reading").contains("Not compared with PharmCAT"));
+
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}normal\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*1", "agrees");
+    expect(repeat_reading(&summary, "UGT1A1"), "pharmcat", r#""*1/*1""#);
+}
+
+#[test]
+fn extra_repeats_do_not_compare_a_non_normal_ugt1a1_call_with_unread_sites() {
+    let d = Sample::new("extra-repeats-ugt1a1-unread-sites", "S");
+    put_extra_repeats(
+        &d,
+        ExtraRepeats {
+            ugt: "7/8",
+            ..ExtraRepeats::default()
+        },
+    );
+    let cpic = "Gene\tDiplotype\tPhenotype\tStatus\n\
+UGT1A1\t*1/*28\tIntermediate Metabolizer";
+    d.put(
+        "cpic/S_phenotypes.tsv",
+        format!("{cpic} [incomplete: positions not read: rs1]\tnon-normal\n"),
+    );
+
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*28", "not_compared");
+    let ugt = repeat_reading(&summary, "UGT1A1");
+    expect(ugt, "status", r#""read""#);
+    expect(ugt, "pharmcat", r#"".""#);
+    let reading = string(ugt, "reading");
+    assert!(reading.contains("1 decreased-function allele"), "{reading}");
+    assert!(
+        reading.contains("did not read all defining positions"),
+        "{reading}"
+    );
+
+    d.put("cpic/S_phenotypes.tsv", format!("{cpic}\tnon-normal\n"));
+    let summary = d.collect();
+    ugt1a1_call(&summary, "*1/*28", "agrees");
+    expect(
+        repeat_reading(&summary, "UGT1A1"),
+        "pharmcat",
+        r#""*1/*28""#,
+    );
 }
 
 #[test]

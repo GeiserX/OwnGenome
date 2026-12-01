@@ -106,6 +106,7 @@ excluded	NXF_VER	-	-	the Nextflow release, not a step
 excluded	NXF_WORK	-	-	Nextflow's work folder, not a step
 excluded	NXF_HOME	-	-	Nextflow's home folder, not a step
 excluded	NXF_OFFLINE	-	-	Nextflow's offline mode, not a step
+excluded	OWNGENOME_STALL_GRACE_SECONDS	-	-	the watchdog margin added to Nextflow's max_time
 excluded	--allow_unfiltered	-	-	accepts a VCF with no FILTER=PASS record: an input choice, not a step
 excluded	--skip_trim	-	-	skips fastp, so it removes a step
 excluded	--prs_keep_ambiguous	-	-	changes which rows of a score count, not which steps run

@@ -88,41 +88,20 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
 /// row, then the pair word of a recessive gene with its phase and note.
 fn extra(x: &D<'_>) -> Result<String, Malformed> {
     let mut out = String::new();
-    for k in [
-        "severity",
-        "rule_note",
-        "rule_condition",
-        "mechanism_note",
-        "two_hit",
-    ] {
+    for k in ["rule_note", "rule_condition", "mechanism_note"] {
         if let Some(v) = x.opt(k)? {
             out += &format!("; {}", v.text()?);
         }
     }
-    if let Some(pair) = x.opt("pair")? {
-        let pair = pair.text()?;
-        let phase = match x.opt("phase")? {
-            Some(p) => p.text()?,
-            None => String::new(),
-        };
-        // The row's own two-hit note can already say it, word and phase
-        // alike (a deletion in trans by the same phase set): say it once.
-        let said = match x.opt("two_hit")? {
-            Some(t) => {
-                let t = t.text()?;
-                t.starts_with(&pair) && t.ends_with(&phase)
-            }
-            None => false,
-        };
-        if !said {
-            out += &format!("; {pair}");
-            if !phase.is_empty() {
-                out += &format!(": {phase}");
-            }
+    if let Some((meaning, witness)) = og_summary::collect::phase::interpretation(x.v) {
+        out += &format!("; {meaning}");
+        if !witness.is_empty() {
+            out += &format!(" ({})", witness.join(" and "));
         }
     }
-    if let Some(n) = x.opt("pair_note")? {
-        out += &format!("; {}", n.text()?);
+    let evidence = super::two_hits::evidence_notes(x)?;
+    if !evidence.is_empty() {
+        out += &format!(" ({evidence})");
     }
     Ok(out)
 }
@@ -315,12 +294,20 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 Some(g) => g.text()?,
                 None => ".".to_owned(),
             };
+            let reason = og_summary::collect::phase::interpretation(x.v)
+                .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?;
+            let evidence = super::two_hits::evidence_notes(&x)?;
+            let evidence = if evidence.is_empty() {
+                String::new()
+            } else {
+                format!(" ({evidence})")
+            };
             out.push(format!(
-                "{} {} {gt} ({}): not reported, {}",
+                "{} {} {gt} ({}): not reported, {}{evidence}",
                 x.s("gene")?,
                 x.s("variant")?,
                 x.s("source")?,
-                x.s("reason")?
+                reason
             ));
         }
     }
@@ -341,6 +328,17 @@ pub fn standalone(s: &Summary) -> Result<Option<Section<'_>>, Malformed> {
     }
     let sec = s.section("acmg_sf");
     Ok((sec.state.ran() && D::of(&sec).truthy()).then_some(sec))
+}
+
+/// The clinical-filter card, with the same standalone fallback as reports.
+pub fn selected(s: &Summary) -> Result<Option<D<'_>>, Malformed> {
+    let clinical = s.section("clinical");
+    if clinical.state.ran()
+        && let Some(card) = D::of(&clinical).opt("acmg_sf")?
+    {
+        return Ok(Some(card));
+    }
+    Ok(standalone(s)?.as_ref().map(D::of))
 }
 
 /// The text lines of the SF tier, indented as the clinical block indents

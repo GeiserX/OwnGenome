@@ -153,19 +153,34 @@
     show();
   }
 
+  function useIndex(data) {
+    if (!data || !data.terms) { return; }
+    index = data;
+    input.disabled = false;
+    input.placeholder = 'Gene or rsID, like BRCA2';
+    status.textContent = Object.keys(data.terms).length + ' genes and rsIDs in these results. Typing searches them here, in this browser.';
+    show();
+  }
+
   var reportPending, filtered = false;
   function onState(state) {
     var c = state && state.plugins && state.plugins.search;
     if (!out || !c) { return; }
     var nextFiltered = root.PGPUI.filteredResults(state);
-    if (shownKey !== null && (!c.file || (nextFiltered && !filtered))) { clear(); }
-    filtered = nextFiltered;
     if (reportPending !== state.report_pending) {
       reportPending = state.report_pending;
       if (index) { show(); }
     }
+    if ('data' in c) {
+      if (nextFiltered && !filtered) { clear(); }
+      filtered = nextFiltered;
+      useIndex(c.data);
+      return;
+    }
+    if (shownKey !== null && (!c.file || (nextFiltered && !filtered))) { clear(); }
+    filtered = nextFiltered;
     if (!c.file) { return; }
-    var key = c.file + '@' + c.mtime;
+    var key = c.file + '@' + (c.mtime || '');
     if (key === shownKey) { return; }
     shownKey = key;
     fetch(encodeURIComponent(c.file), { credentials: 'same-origin', cache: 'no-store' })
@@ -176,13 +191,7 @@
         return r.json();
       })
       .then(function (data) {
-        if (key !== shownKey || !data || !data.terms) { return; }
-        index = data;
-        input.disabled = false;
-        input.placeholder = 'Gene or rsID, like BRCA2';
-        status.textContent = Object.keys(data.terms).length + ' genes and rsIDs in these results. Typing searches them here, '
-          + 'in this browser.';
-        show();
+        if (key === shownKey) { useIndex(data); }
       })
       .catch(function () { if (key === shownKey) { shownKey = null; } });
   }

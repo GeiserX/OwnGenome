@@ -847,5 +847,6 @@ fn both_report_paths_write_the_charts_beside_the_report() {
             .unwrap()
             .contains("${meta.id}_charts.json")
     );
-    assert!(sh.contains("--charts-json \"/genome/${SAMPLE}/${SAMPLE}_charts.json\""));
+    assert!(sh.contains("--charts-json \"${destination}/${SAMPLE}_charts.json\""));
+    assert!(sh.contains("publish-run.sh\" report \"$SAMPLE_DIR\" \"$run_id\" \"$stage\""));
 }

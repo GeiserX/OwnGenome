@@ -121,9 +121,14 @@ pub fn list(root: &Path, known: &[String]) -> BTreeMap<String, Run> {
         if n.starts_with('.') || !valid_run(&n) || !inside(&d, root) || !d.is_dir() {
             continue;
         }
-        if ["logs/run_status.tsv", "nextflow", "run_manifest.tsv"]
-            .iter()
-            .any(|x| d.join(x).exists())
+        if [
+            og_summary::publication::SNAPSHOT,
+            "logs/run_status.tsv",
+            "nextflow",
+            "run_manifest.tsv",
+        ]
+        .iter()
+        .any(|x| d.join(x).exists())
         {
             out.insert(
                 n.clone(),

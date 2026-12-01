@@ -44,23 +44,35 @@ pub fn read_run_status(path: &Path) -> io::Result<Option<RunStatus>> {
     let Some(lines) = lines(path)? else {
         return Ok(None);
     };
-    let mut st = RunStatus::default();
-    for line in &lines {
-        let c: Vec<&str> = line.split('\t').collect();
-        if c.len() < 3 || c[0].starts_with('#') {
-            continue;
-        }
-        match c[0] {
-            "meta" => {
-                st.meta.insert(c[1].to_owned(), c[2].to_owned());
-            }
-            "step" => {
-                st.steps.insert(c[1].to_owned(), c[2].to_owned());
-            }
-            _ => {}
-        }
+    Ok(Some(RunStatus::from_lines(
+        lines.iter().map(String::as_str),
+    )))
+}
+
+impl RunStatus {
+    pub fn from_text(text: &str) -> Self {
+        Self::from_lines(text.lines())
     }
-    Ok(Some(st))
+
+    fn from_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut st = RunStatus::default();
+        for line in lines {
+            let c: Vec<&str> = line.split('\t').collect();
+            if c.len() < 3 || c[0].starts_with('#') {
+                continue;
+            }
+            match c[0] {
+                "meta" => {
+                    st.meta.insert(c[1].to_owned(), c[2].to_owned());
+                }
+                "step" => {
+                    st.steps.insert(c[1].to_owned(), c[2].to_owned());
+                }
+                _ => {}
+            }
+        }
+        st
+    }
 }
 
 /// One process's row of main.nf's `nextflow/process_status.tsv`.
@@ -143,13 +155,18 @@ pub fn read_events(path: Option<&Path>) -> io::Result<Vec<Value>> {
     }) else {
         return Ok(Vec::new());
     };
-    Ok(lines
-        .iter()
+    Ok(events_from_lines(lines.iter().map(String::as_str)))
+}
+
+/// Decode the JSON objects in a saved weblog snapshot.
+pub fn events_from_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<Value> {
+    lines
+        .into_iter()
         .map(|l| pycompat::text::strip(l, None))
         .filter(|l| !l.is_empty())
         .filter_map(|l| loads(l).ok())
         .filter(|v| matches!(v, Value::Object(_)))
-        .collect())
+        .collect()
 }
 
 /// `{section: (source path as summary.json gives it, its file time now)}`
