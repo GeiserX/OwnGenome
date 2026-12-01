@@ -966,5 +966,4 @@ mod tests {
             .expect("dropping the guard must release the same inode");
         let _ = std::fs::remove_dir_all(&d);
     }
-
 }

@@ -18,7 +18,9 @@ pub(super) fn guard(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> Opti
     }
     let path = Path::new(dir);
     lock::directory_guard(path, path, out)
-        .inspect_err(|e| { let _ = writeln!(err, "ERROR: cannot lock ClinVar in {dir}: {e}"); })
+        .inspect_err(|e| {
+            let _ = writeln!(err, "ERROR: cannot lock ClinVar in {dir}: {e}");
+        })
         .ok()
 }
 
@@ -42,7 +44,9 @@ pub(super) fn install(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
             return false;
         }
     }
-    if !keep::is_file(&format!("{dir}/{CHR}.tbi")) || !keep::is_file(&format!("{dir}/{PATHOGENIC}.tbi")) {
+    if !keep::is_file(&format!("{dir}/{CHR}.tbi"))
+        || !keep::is_file(&format!("{dir}/{PATHOGENIC}.tbi"))
+    {
         let stage = format!("{dir}/.build");
         if !keep::rm_rf(&[&stage], err)
             || !keep::mkdir_p(&stage, err)
@@ -55,15 +59,31 @@ pub(super) fn install(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
     if !keep::is_file(&format!("{dir}/RELEASE")) && !record_release(dir, out, err) {
         return false;
     }
-    let _ = writeln!(out, "[OK] ClinVar database and its chr-prefixed and pathogenic subsets are ready.");
+    let _ = writeln!(
+        out,
+        "[OK] ClinVar database and its chr-prefixed and pathogenic subsets are ready."
+    );
     true
 }
 
-fn build_derived(r: &Run, raw: &str, stage: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
-    let Some(raw) = container_path(r, raw, err) else { return false };
-    let Some(dest) = container_path(r, stage, err) else { return false };
+fn build_derived(
+    r: &Run,
+    raw: &str,
+    stage: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    let Some(raw) = container_path(r, raw, err) else {
+        return false;
+    };
+    let Some(dest) = container_path(r, stage, err) else {
+        return false;
+    };
     let rename = format!("{stage}/chr_rename.txt");
-    let map = (1..=22).map(|n| format!("{n} chr{n}\n")).collect::<String>() + "X chrX\nY chrY\nMT chrM\n";
+    let map = (1..=22)
+        .map(|n| format!("{n} chr{n}\n"))
+        .collect::<String>()
+        + "X chrX\nY chrY\nMT chrM\n";
     if let Err(e) = fs::write(&rename, map) {
         let _ = writeln!(err, "ERROR: cannot write {rename}: {e}");
         return false;
@@ -72,26 +92,96 @@ fn build_derived(r: &Run, raw: &str, stage: &str, out: &mut dyn Write, err: &mut
     let chr = format!("{dest}/{CHR}");
     let pathogenic = format!("{dest}/{PATHOGENIC}");
     let _ = writeln!(out, "  Creating chr-prefixed ClinVar...");
-    if !container(r, stage, &[&image, "bcftools", "annotate", "--rename-chrs", &format!("{dest}/chr_rename.txt"), &format!("{raw}/{RAW}"), "-Oz", "-o", &chr], out, err)
-        || !container(r, stage, &[&image, "bcftools", "index", "-f", "-t", &chr], out, err)
-    {
+    if !container(
+        r,
+        stage,
+        &[
+            &image,
+            "bcftools",
+            "annotate",
+            "--rename-chrs",
+            &format!("{dest}/chr_rename.txt"),
+            &format!("{raw}/{RAW}"),
+            "-Oz",
+            "-o",
+            &chr,
+        ],
+        out,
+        err,
+    ) || !container(
+        r,
+        stage,
+        &[&image, "bcftools", "index", "-f", "-t", &chr],
+        out,
+        err,
+    ) {
         return false;
     }
     let _ = writeln!(out, "  Creating pathogenic/likely pathogenic subset...");
-    container(r, stage, &[&image, "bcftools", "view", "-i", "CLNSIG~\"Pathogenic\" || CLNSIG~\"Likely_pathogenic\"", &chr, "-Oz", "-o", &pathogenic], out, err)
-        && container(r, stage, &[&image, "bcftools", "index", "-f", "-t", &pathogenic], out, err)
-        && keep::rm_rf(&[&rename], err)
+    container(
+        r,
+        stage,
+        &[
+            &image,
+            "bcftools",
+            "view",
+            "-i",
+            "CLNSIG~\"Pathogenic\" || CLNSIG~\"Likely_pathogenic\"",
+            &chr,
+            "-Oz",
+            "-o",
+            &pathogenic,
+        ],
+        out,
+        err,
+    ) && container(
+        r,
+        stage,
+        &[&image, "bcftools", "index", "-f", "-t", &pathogenic],
+        out,
+        err,
+    ) && keep::rm_rf(&[&rename], err)
 }
 
-fn build_conflicting(r: &Run, source: &str, stage: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
-    let Some(source) = container_path(r, source, err) else { return false };
-    let Some(dest) = container_path(r, stage, err) else { return false };
-    let _ = writeln!(out, "  Creating the conflicting subset (records some labs call pathogenic)...");
+fn build_conflicting(
+    r: &Run,
+    source: &str,
+    stage: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    let Some(source) = container_path(r, source, err) else {
+        return false;
+    };
+    let Some(dest) = container_path(r, stage, err) else {
+        return false;
+    };
+    let _ = writeln!(
+        out,
+        "  Creating the conflicting subset (records some labs call pathogenic)..."
+    );
     // These arguments are interpreted by Bash inside the bcftools container.
     let input = format!("{source}/{CHR}").replace('\'', "'\\''");
     let output = format!("{dest}/{CONFLICTING}").replace('\'', "'\\''");
-    let script = format!("set -e\n    /pgp-bin/og clinvar conflicting-subset '{input}' \\\n      | bcftools view --no-version -Oz -o '{output}' -\n    bcftools index -f -t '{output}'");
-    container(r, stage, &["-v", &format!("{}/bin:/pgp-bin:ro", r.root.display()), &r.version("BCFTOOLS_IMAGE"), "bash", "-o", "pipefail", "-c", &script], out, err)
+    let script = format!(
+        "set -e\n    /pgp-bin/og clinvar conflicting-subset '{input}' \\\n      | bcftools view --no-version -Oz -o '{output}' -\n    bcftools index -f -t '{output}'"
+    );
+    container(
+        r,
+        stage,
+        &[
+            "-v",
+            &format!("{}/bin:/pgp-bin:ro", r.root.display()),
+            &r.version("BCFTOOLS_IMAGE"),
+            "bash",
+            "-o",
+            "pipefail",
+            "-c",
+            &script,
+        ],
+        out,
+        err,
+    )
 }
 
 fn publish(stage: &str, dir: &str, err: &mut dyn Write) -> bool {
@@ -115,7 +205,10 @@ fn record_release(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
             .split(b'\n')
             .take(100)
             .map_while(Result::ok)
-            .find_map(|line| line.strip_prefix(b"##fileDate=").map(|v| String::from_utf8_lossy(v).into_owned()))
+            .find_map(|line| {
+                line.strip_prefix(b"##fileDate=")
+                    .map(|v| String::from_utf8_lossy(v).into_owned())
+            })
     });
     let date = date.unwrap_or_default();
     let date = if date.len() == 8 && date.bytes().all(|c| c.is_ascii_digit()) {
@@ -123,10 +216,19 @@ fn record_release(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
     } else {
         date
     };
-    if date.len() != 10 || !date.bytes().enumerate().all(|(i, b)| {
-        if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() }
-    }) {
-        let _ = writeln!(out, "[WARN] {raw} has no ##fileDate line; its release date is unknown.");
+    if date.len() != 10
+        || !date.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        let _ = writeln!(
+            out,
+            "[WARN] {raw} has no ##fileDate line; its release date is unknown."
+        );
         return true;
     }
     let path = format!("{dir}/RELEASE");
@@ -142,7 +244,13 @@ fn record_release(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
     true
 }
 
-pub(super) fn conflicting(r: &Run, dir: &str, missing: &mut Missing, out: &mut dyn Write, err: &mut dyn Write) {
+pub(super) fn conflicting(
+    r: &Run,
+    dir: &str,
+    missing: &mut Missing,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) {
     let chr = format!("{dir}/{CHR}");
     let subset = format!("{dir}/{CONFLICTING}");
     let mtime = |path| fs::metadata(path).and_then(|m| m.modified()).ok();
@@ -157,11 +265,24 @@ pub(super) fn conflicting(r: &Run, dir: &str, missing: &mut Missing, out: &mut d
         && build_conflicting(r, dir, &stage, out, err)
         && publish(&stage, dir, err)
     {
-        let _ = writeln!(out, "[OK] ClinVar conflicting subset (records some labs call pathogenic, step 06) built.");
+        let _ = writeln!(
+            out,
+            "[OK] ClinVar conflicting subset (records some labs call pathogenic, step 06) built."
+        );
     } else {
         keep::rm_rf(&[&stage], err);
-        let _ = writeln!(out, "[WARN] Could not build the conflicting ClinVar subset; step 06 says the records were not checked.");
-        missing.note("the conflicting ClinVar subset (step 06)", &format!("{} --refresh clinvar \"{}\"", shell_quote(&r.script), r.genome));
+        let _ = writeln!(
+            out,
+            "[WARN] Could not build the conflicting ClinVar subset; step 06 says the records were not checked."
+        );
+        missing.note(
+            "the conflicting ClinVar subset (step 06)",
+            &format!(
+                "{} --refresh clinvar \"{}\"",
+                shell_quote(&r.script),
+                r.genome
+            ),
+        );
     }
 }
 
@@ -176,7 +297,10 @@ pub(super) fn refresh(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
             if !entry.file_name().to_string_lossy().ends_with(".part") {
                 let path = entry.path();
                 if !keep::rm_rf(&[&path.to_string_lossy()], err) {
-                    return Err(std::io::Error::other(format!("could not remove {}", path.display())));
+                    return Err(std::io::Error::other(format!(
+                        "could not remove {}",
+                        path.display()
+                    )));
                 }
             }
         }
@@ -191,26 +315,42 @@ pub(super) fn refresh(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
         return false;
     }
     if !build_derived(r, &stage, &stage, out, err) {
-        let _ = writeln!(err, "ERROR: could not build the ClinVar files from the new release; the old ones are kept.");
+        let _ = writeln!(
+            err,
+            "ERROR: could not build the ClinVar files from the new release; the old ones are kept."
+        );
         return false;
     }
     if !panels::need_og(r, SUBSET_PURPOSE, out) || !build_conflicting(r, &stage, &stage, out, err) {
-        if !keep::rm_rf(&[
-            &format!("{stage}/{CONFLICTING}.tbi"),
-            &format!("{stage}/{CONFLICTING}"),
-            &format!("{dir}/{CONFLICTING}.tbi"),
-            &format!("{dir}/{CONFLICTING}"),
-        ], err) {
+        if !keep::rm_rf(
+            &[
+                &format!("{stage}/{CONFLICTING}.tbi"),
+                &format!("{stage}/{CONFLICTING}"),
+                &format!("{dir}/{CONFLICTING}.tbi"),
+                &format!("{dir}/{CONFLICTING}"),
+            ],
+            err,
+        ) {
             return false;
         }
-        let _ = writeln!(err, "[WARN] Could not build the conflicting ClinVar subset of the new release; step 06 says those records were not checked until setup.sh builds it.");
+        let _ = writeln!(
+            err,
+            "[WARN] Could not build the conflicting ClinVar subset of the new release; step 06 says those records were not checked until setup.sh builds it."
+        );
     }
-    if !keep::rm_rf(&[
-        &format!("{dir}/RELEASE"),
-        &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz"),
-        &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"),
-    ], err) || !publish(&stage, dir, err) {
-        let _ = writeln!(err, "ERROR: could not move the new ClinVar files into {dir}; they may mix two releases. Run setup.sh --refresh clinvar again.");
+    if !keep::rm_rf(
+        &[
+            &format!("{dir}/RELEASE"),
+            &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz"),
+            &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"),
+        ],
+        err,
+    ) || !publish(&stage, dir, err)
+    {
+        let _ = writeln!(
+            err,
+            "ERROR: could not move the new ClinVar files into {dir}; they may mix two releases. Run setup.sh --refresh clinvar again."
+        );
         return false;
     }
     record_release(dir, out, err)

@@ -1650,7 +1650,10 @@ static MASKS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     [
         // Side A's install occupies disk before side B runs. Keep the
         // status, any warning, and the measured path in the log comparison.
-        (r"^(\[OK\] |WARNING: Only )\d+( GB free in )", "${1}<space>${2}"),
+        (
+            r"^(\[OK\] |WARNING: Only )\d+( GB free in )",
+            "${1}<space>${2}",
+        ),
         (r"\b\d{1,2}:\d{2}:\d{2}\b", "<time>"),
         (r"\b\d+(\.\d+)?\s?[kMGT]i?B/s\b", "<speed>"),
         (
@@ -2143,7 +2146,9 @@ mod tests {
         );
         assert_eq!(l, ["kept"]);
         assert_eq!(
-            masked_log("[OK] 159 GB free in /data.\nWARNING: Only 32 GB free in /data. Need at least 50 GB for references.\n"),
+            masked_log(
+                "[OK] 159 GB free in /data.\nWARNING: Only 32 GB free in /data. Need at least 50 GB for references.\n"
+            ),
             [
                 "[OK] <space> GB free in /data.",
                 "WARNING: Only <space> GB free in /data. Need at least 50 GB for references.",

@@ -923,12 +923,12 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
     let key = p.mode.key().to_owned();
     run_module(&key, &run, out, err).unwrap_or_else(|| {
-            let _ = writeln!(
-                err,
-                "ERROR: og lists {key} as ported but runs no installer for it"
-            );
-            2
-        })
+        let _ = writeln!(
+            err,
+            "ERROR: og lists {key} as ported but runs no installer for it"
+        );
+        2
+    })
 }
 
 /// setup.sh's check that the kept downloads fit (`og setup plan --check`),
