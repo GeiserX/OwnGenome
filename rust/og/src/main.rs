@@ -206,11 +206,7 @@ const OWN_HELP: &[&str] = &[
     "viral report",
     "y str-bed|str-report|tree-positions|tree-place|private-snps|yleaf-positions",
     "exomiser prepare|report",
-<<<<<<< HEAD
     "setup check|install",
-=======
-    "setup install",
->>>>>>> origin/pr-648
     "dev freshness|contract|report-only|renovate-check|helpers|params-doc|traits-sources|links",
 ];
 
