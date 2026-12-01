@@ -142,7 +142,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
-pub(super) fn findings(summary: &Summary, excluded: &[&Value], found: &mut Vec<Finding>) {
+pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     for h in rows(val(data(summary, "clinvar"), "hits"))
         .iter()
         .take(HITS_SHOWN)
@@ -150,10 +150,6 @@ pub(super) fn findings(summary: &Summary, excluded: &[&Value], found: &mut Vec<F
         add_row(found, "clinvar", Level::Review, || {
             object_row(h)?;
             let gene = val(h, "gene");
-            let gene_excluded = str_val(gene)
-                .split(',')
-                .map(str::trim)
-                .any(|part| !part.is_empty() && excluded.iter().any(|e| str_val(e) == part));
             let d = D::new(h, "ClinVar hit");
             let significance = val(h, "significance");
             let genotype = val(h, "genotype");
@@ -170,7 +166,6 @@ pub(super) fn findings(summary: &Summary, excluded: &[&Value], found: &mut Vec<F
                     text(gene), text_or(significance, "").to_lowercase()))
                 .gene(gene)
                 .variant(VariantKey::from_parts(&key[1], &key[2], &key[3], &key[4]))
-                .merge_only(gene_excluded)
                 .detail(format!("{} {} {}", text(gene), variant(h), text_or(genotype, "")))
                 .evidence("Significance", significance).evidence("ClinVar review", &s(&stars(h, "0 stars")?))
                 .evidence("Genotype", genotype).evidence("Frequency", &s(&frequency(&d)?))
@@ -247,8 +242,8 @@ mod tests {
         assert!(with.lines.contains(&clinvar::CONFLICTING_NOTE.to_owned()));
         assert_eq!(with.table, plain.table);
         let (mut a, mut b) = (Vec::new(), Vec::new());
-        findings(&summary(LIST), &[], &mut a);
-        findings(&summary(""), &[], &mut b);
+        findings(&summary(LIST), &mut a);
+        findings(&summary(""), &mut b);
         assert_eq!(a.len(), 1);
         assert_eq!(
             a.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),

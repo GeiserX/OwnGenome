@@ -46,6 +46,27 @@ fn evidence_pairs(f: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+fn build_from(json: &str) -> Value {
+    build("S", &loads(json).expect("valid summary"), None).expect("build results")
+}
+
+fn ids(doc: &Value) -> Vec<(String, String, String)> {
+    list(field(doc, "findings"))
+        .iter()
+        .map(|f| {
+            (
+                text(field(f, "id")).to_owned(),
+                text(field(f, "level")).to_owned(),
+                text(field(f, "card")).to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn level(doc: &Value, name: &str) -> i128 {
+    int_val(field(field(doc, "levels"), name))
+}
+
 fn golden_all() -> Value {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../tests/parity/golden/summary-collect/all/all.json");
@@ -237,60 +258,46 @@ fn dominant_carrier_gene_never_emits_not_affected_finding() {
 }
 
 #[test]
-fn comma_joined_clinvar_gene_is_excluded_when_any_member_is_in_sf_or_carrier() {
-    let summary = loads(
-        r#"{
-          "sections": {
-            "clinical": {
-              "state": "ok",
-              "data": {
-                "acmg_sf": {
-                  "version": "ACMG SF v3.3",
-                  "genes_on_list": 84,
-                  "high_impact_checked": false,
-                  "high_impact": [],
-                  "clinvar_hits": [{
-                    "gene": "BRCA1",
-                    "variant": "chr17:43057100 C>T",
-                    "genotype": "het",
-                    "significance": "Pathogenic",
-                    "stars": 3,
-                    "low_confidence": false,
-                    "rule": "All P and LP"
-                  }]
-                }
-              }
-            },
-            "clinvar": {
-              "state": "ok",
-              "data": {
-                "count": 1,
-                "hits": [{
-                  "chrom": "chr17",
-                  "pos": 43099999,
-                  "ref": "A",
-                  "alt": "G",
-                  "genotype": "het",
-                  "gene": "BRCA1,NBR2",
-                  "significance": "Pathogenic",
-                  "stars": 2,
-                  "low_confidence": false
-                }]
-              }
-            }
-          }
-        }"#,
-    )
-    .unwrap();
-    let doc = build("S", &summary, None).expect("build results");
-    let findings = list(field(&doc, "findings"));
-    assert_eq!(
-        findings.len(),
-        1,
-        "BRCA1,NBR2 ClinVar hit should be guarded by excluded gene BRCA1: {findings:?}"
-    );
-    assert_eq!(int_val(field(field(&doc, "levels"), "review")), 0);
-    assert_eq!(int_val(field(field(&doc, "levels"), "act")), 1);
+fn different_multigene_allele_remains_visible() {
+    // A ClinVar row under a comma-joined gene list ("BRCA1,NBR2", with
+    // spaces and an empty member) at another allele of an SF gene is a
+    // finding of its own; the same allele folds into the SF finding.
+    for gene in ["BRCA1,NBR2", " BRCA1 , ,NBR2 "] {
+        let doc = build_from(&format!(
+            r#"{{"sections": {{
+              "clinical": {{"state": "ok", "data": {{"acmg_sf": {{
+                "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
+                "high_impact": [], "clinvar_hits": [{{"gene": "BRCA1", "variant": "chr17:43057100 C>T",
+                  "genotype": "het", "significance": "Pathogenic", "stars": 3,
+                  "low_confidence": false, "rule": "All P and LP"}}]}}}}}},
+              "clinvar": {{"state": "ok", "data": {{"count": 2, "hits": [
+                {{"chrom": "chr17", "pos": 43099999, "ref": "A", "alt": "G", "genotype": "het",
+                  "gene": "{gene}", "significance": "Pathogenic", "stars": 2, "low_confidence": false}},
+                {{"chrom": "chr17", "pos": 43057100, "ref": "C", "alt": "T", "genotype": "het",
+                  "gene": "{gene}", "significance": "Pathogenic", "stars": 3, "low_confidence": false}}
+              ]}}}}
+            }}}}"#
+        ));
+        let findings = list(field(&doc, "findings"));
+        assert_eq!(findings.len(), 2, "{gene:?}: {:?}", ids(&doc));
+        assert_eq!(int_val(field(field(&doc, "levels"), "act")), 1);
+        assert_eq!(int_val(field(field(&doc, "levels"), "review")), 1);
+        let review = findings
+            .iter()
+            .find(|f| text(field(f, "level")) == "review")
+            .unwrap();
+        assert!(text(field(review, "id")).contains("43099999"), "{review:?}");
+        let act = findings
+            .iter()
+            .find(|f| text(field(f, "level")) == "act")
+            .unwrap();
+        assert!(
+            evidence_pairs(act)
+                .iter()
+                .any(|(k, v)| k == "ClinVar review" && v == "★★★"),
+            "{act:?}"
+        );
+    }
 }
 
 #[test]
@@ -351,4 +358,341 @@ fn collision_across_chr_prefix_keeps_highest_level_and_merges_evidence() {
         ev.iter().any(|(k, v)| k == "ClinVar review" && v == "★★"),
         "{ev:?}"
     );
+}
+
+const CPSR_BRCA1: &str = r#""cpsr": {"state": "ok", "data": {"plp": [{"gene": "BRCA1",
+    "variant": "17:43057100 C>T", "final": "Pathogenic", "clinvar": "Pathogenic",
+    "low_confidence": false}]}}"#;
+
+#[test]
+fn public_clinvar_record_survives_unrelated_sf_allele() {
+    // Public ClinVar records: 37618 (BRCA1 chr17:43070927 C>A) is the SF
+    // finding; 91623 (chr17:43091437 A>C, GENEINFO BRCA1 and LOC126862571)
+    // is another allele and stays a ClinVar finding.
+    let doc = build_from(
+        r#"{"sections": {
+          "clinical": {"state": "ok", "data": {"acmg_sf": {
+            "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
+            "high_impact": [], "clinvar_hits": [{"gene": "BRCA1", "variant": "chr17:43070927 C>A",
+              "genotype": "het", "significance": "Pathogenic", "stars": 3,
+              "low_confidence": false, "rule": "All P and LP"}]}}},
+          "clinvar": {"state": "ok", "data": {"count": 2, "hits": [
+            {"chrom": "chr17", "pos": 43070927, "ref": "C", "alt": "A", "genotype": "het",
+             "gene": "BRCA1", "significance": "Pathogenic", "stars": 3, "low_confidence": false},
+            {"chrom": "chr17", "pos": 43091437, "ref": "A", "alt": "C", "genotype": "het",
+             "gene": "BRCA1,LOC126862571", "significance": "Pathogenic", "stars": 2,
+             "low_confidence": false}]}}
+        }}"#,
+    );
+    let got = ids(&doc);
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(
+        got.iter()
+            .any(|(id, lv, _)| id.starts_with("sf-brca1-chr17-43070927") && lv == "act"),
+        "{got:?}"
+    );
+    assert!(
+        got.iter()
+            .any(|(id, lv, _)| id.contains("43091437") && lv == "review"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn a_carrier_row_keeps_its_level_over_the_same_clinvar_record() {
+    // The carrier list is the ClinVar record read with the gene's
+    // inheritance, so a plain AR carrier stays a carrier finding with the
+    // ClinVar evidence; a dominant gene's single carrier row sets no level,
+    // so the ClinVar finding stands at review with the list's context.
+    let hit = |gene: &str, pos: u64, r: &str, a: &str| {
+        format!(
+            r#"{{"chrom": "chr7", "pos": {pos}, "ref": "{r}", "alt": "{a}", "genotype": "het",
+               "gene": "{gene}", "significance": "Pathogenic", "stars": 4, "low_confidence": false}}"#
+        )
+    };
+    let row = |gene: &str, variant: &str, dominant: &str| {
+        format!(
+            r#"{{"gene": "{gene}", "variant": "{variant}", "genotype": "het", "zygosity": "het",
+               "significance": "Pathogenic", "stars": 4, "low_confidence": false,
+               "inheritance": "AR", "condition": "Cond {gene}"{dominant}}}"#
+        )
+    };
+    let doc = build_from(&format!(
+        r#"{{"sections": {{
+          "clinvar": {{"state": "ok", "data": {{"count": 2, "hits": [{}, {}]}}}},
+          "carrier": {{"state": "ok", "data": {{"genes_on_list": 2, "carriers": [{}, {}],
+            "hom_or_hemizygous": [], "set_aside": []}}}}
+        }}}}"#,
+        hit("CFTR", 117559590, "ATCT", "A"),
+        hit("DOMG", 100, "C", "T"),
+        row("CFTR", "chr7:117559590 ATCT>A", ""),
+        row("DOMG", "chr7:100 C>T", r#", "dominant": "AD""#),
+    ));
+    let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 2, "{:?}", ids(&doc));
+    let cftr = findings
+        .iter()
+        .find(|f| text(field(f, "gene")) == "CFTR")
+        .unwrap();
+    assert_eq!(text(field(cftr, "level")), "carrier");
+    assert!(
+        evidence_pairs(cftr)
+            .iter()
+            .any(|(k, _)| k == "ClinVar review"),
+        "{cftr:?}"
+    );
+    let dom = findings
+        .iter()
+        .find(|f| text(field(f, "gene")) == "DOMG")
+        .unwrap();
+    assert_eq!(text(field(dom, "level")), "review");
+    assert!(!text(field(dom, "text")).contains("not affected"));
+    assert!(
+        evidence_pairs(dom)
+            .iter()
+            .any(|(k, v)| k == "Carrier list" && v.contains("dominant AD")),
+        "{dom:?}"
+    );
+}
+
+#[test]
+fn two_hit_gene_clinvar_row_folds_into_the_two_hits() {
+    let doc = build_from(
+        r#"{"sections": {
+          "clinvar": {"state": "ok", "data": {"count": 1, "hits": [
+            {"chrom": "chr5", "pos": 70951946, "ref": "C", "alt": "T", "genotype": "hom",
+             "gene": "SMN1", "significance": "Pathogenic", "stars": 2, "low_confidence": false}]}},
+          "carrier": {"state": "ok", "data": {"genes_on_list": 1, "carriers": [],
+            "hom_or_hemizygous": [{"gene": "SMN1", "variant": "chr5:70951946 C>T",
+              "genotype": "hemizygous", "zygosity": "hemizygous", "significance": "Pathogenic",
+              "stars": 2, "low_confidence": false, "inheritance": "AR",
+              "condition": "Spinal muscular atrophy"}],
+            "set_aside": [], "two_hits": {"genes": [{"gene": "SMN1", "verdict": "biallelic",
+              "variant": "chr5:70951946 C>T", "genotype": "hemizygous"}]}}}
+        }}"#,
+    );
+    let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+    assert_eq!(text(field(&findings[0], "id")), "two-hits-smn1");
+    assert!(
+        evidence_pairs(&findings[0])
+            .iter()
+            .any(|(k, _)| k == "ClinVar review"),
+        "{:?}",
+        findings[0]
+    );
+}
+
+#[test]
+fn completed_cpsr_has_a_visible_card_for_merged_result() {
+    // Step 06's SF card (sections.acmg_sf) and CPSR report one allele while
+    // step 23 has not written its card: the merged finding is filed under the
+    // CPSR card, which the page shows, with the SF evidence folded in.
+    let doc = build_from(&format!(
+        r#"{{"sections": {{
+          "acmg_sf": {{"state": "ok", "data": {{"version": "ACMG SF v3.3", "genes_on_list": 84,
+            "high_impact_checked": false, "high_impact": [], "clinvar_hits": [
+              {{"gene": "BRCA1", "variant": "chr17:43057100 C>T", "genotype": "het",
+                "significance": "Pathogenic", "stars": 3, "low_confidence": false,
+                "rule": "All P and LP"}}]}}}},
+          {CPSR_BRCA1}
+        }}}}"#
+    ));
+    let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+    let f = &findings[0];
+    assert_eq!(text(field(f, "card")), "cpsr");
+    assert_eq!(text(field(f, "level")), "act");
+    assert_eq!(list(field(f, "steps")), [Value::Str("17".into())]);
+    assert!(
+        evidence_pairs(f).iter().any(|(k, _)| k == "Reporting list"),
+        "{f:?}"
+    );
+    // Both on: the SF card presents, as before.
+    let doc = build_from(&format!(
+        r#"{{"sections": {{
+          "clinical": {{"state": "ok", "data": {{"acmg_sf": {{"version": "ACMG SF v3.3",
+            "genes_on_list": 84, "high_impact_checked": false, "high_impact": [], "clinvar_hits": [
+              {{"gene": "BRCA1", "variant": "chr17:43057100 C>T", "genotype": "het",
+                "significance": "Pathogenic", "stars": 3, "low_confidence": false,
+                "rule": "All P and LP"}}]}}}}}},
+          {CPSR_BRCA1}
+        }}}}"#
+    ));
+    assert_eq!(
+        ids(&doc),
+        [(
+            "sf-brca1-chr17-43057100-c-t".to_owned(),
+            "act".to_owned(),
+            "clinical-filter".to_owned()
+        )]
+    );
+}
+
+fn gla(genotype: &str, list_key: &str, inheritance: &str, dominant: &str) -> Value {
+    build_from(&format!(
+        r#"{{"sections": {{
+          "clinvar": {{"state": "ok", "data": {{"count": 1, "hits": [
+            {{"chrom": "chrX", "pos": 101398000, "ref": "C", "alt": "T", "genotype": "het",
+             "gene": "GLA", "significance": "Pathogenic", "stars": 2, "low_confidence": false}}]}}}},
+          "carrier": {{"state": "ok", "data": {{"genes_on_list": 1, "carriers": [], "hom_or_hemizygous": [],
+            "{list_key}": [{{"gene": "GLA", "variant": "chrX:101398000 C>T", "genotype": "{genotype}",
+              "zygosity": "{genotype}", "significance": "Pathogenic", "stars": 2,
+              "low_confidence": false, "inheritance": "{inheritance}", "condition": "Fabry disease"{dominant}}}],
+            "set_aside": []}}}}
+        }}}}"#
+    ))
+}
+
+#[test]
+fn heterozygous_xld_does_not_claim_unaffected() {
+    for (inheritance, dominant) in [("XL", r#", "dominant": "XLD""#), ("XLD", "")] {
+        let doc = gla("het", "carriers", inheritance, dominant);
+        let findings = list(field(&doc, "findings"));
+        assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+        let f = &findings[0];
+        assert_eq!(text(field(f, "level")), "review", "{f:?}");
+        assert_eq!(text(field(f, "card")), "carrier-list");
+        assert!(!text(field(f, "text")).contains("not affected"), "{f:?}");
+        assert!(!text(field(f, "title")).contains("carrier"), "{f:?}");
+        assert_eq!(level(&doc, "carrier"), 0);
+    }
+}
+
+#[test]
+fn male_hemizygous_xld_is_still_an_act_finding() {
+    let doc = gla(
+        "hemizygous",
+        "hom_or_hemizygous",
+        "XL",
+        r#", "dominant": "XLD""#,
+    );
+    let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+    assert_eq!(text(field(&findings[0], "level")), "act");
+    assert!(text(field(&findings[0], "text")).contains("no unchanged copy"));
+}
+
+fn cpsr_and_clinvar(cpsr_variant: &str, hits: &str) -> Value {
+    build_from(&format!(
+        r#"{{"sections": {{
+          "cpsr": {{"state": "ok", "data": {{"plp": [{{"gene": "DEMO", "variant": "{cpsr_variant}",
+            "final": "Pathogenic", "clinvar": "Pathogenic", "low_confidence": false}}]}}}},
+          "clinvar": {{"state": "ok", "data": {{"count": 1, "hits": [{hits}]}}}}
+        }}}}"#
+    ))
+}
+
+fn hit13(chrom: &str, r: &str, a: &str, af: &str) -> String {
+    format!(
+        r#"{{"chrom": "{chrom}", "pos": 200, "ref": "{r}", "alt": "{a}", "genotype": "het",
+            "gene": "DEMO", "significance": "Pathogenic", "stars": 1, "low_confidence": false, "af": {af}}}"#
+    )
+}
+
+#[test]
+fn indel_padding_does_not_create_another_finding() {
+    let doc = cpsr_and_clinvar("13:200 AGT>AT", &hit13("chr13", "AG", "A", "null"));
+    assert_eq!(ids(&doc).len(), 1, "{:?}", ids(&doc));
+    assert_eq!(level(&doc, "act"), 1);
+    assert_eq!(level(&doc, "review"), 0);
+}
+
+#[test]
+fn mixed_case_chromosome_prefix_normalizes() {
+    for cpsr in ["cHr13:200 a>g", "CHR13:200 A>G", "13:200 A>G"] {
+        let doc = cpsr_and_clinvar(cpsr, &hit13("chr13", "A", "G", "null"));
+        assert_eq!(ids(&doc).len(), 1, "{cpsr}: {:?}", ids(&doc));
+        assert_eq!(level(&doc, "review"), 0);
+    }
+    // A different ALT at the same place is another variant.
+    let doc = cpsr_and_clinvar("cHr13:200 A>G", &hit13("chr13", "A", "T", "null"));
+    assert_eq!(ids(&doc).len(), 2, "{:?}", ids(&doc));
+}
+
+#[test]
+fn merged_carrier_keeps_below_floor_warning() {
+    let doc = build_from(&format!(
+        r#"{{"sections": {{
+          {CPSR_BRCA1},
+          "carrier": {{"state": "ok", "data": {{"genes_on_list": 1, "carriers": [
+            {{"gene": "BRCA1", "variant": "chr17:43057100 C>T", "genotype": "het", "zygosity": "het",
+              "significance": "Pathogenic", "stars": 3, "low_confidence": true, "inheritance": "AR",
+              "condition": "Fanconi anemia", "dominant": "AD"}}],
+            "hom_or_hemizygous": [], "set_aside": []}}}}
+        }}}}"#
+    ));
+    let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+    let ev = evidence_pairs(&findings[0]);
+    assert!(
+        ev.iter()
+            .any(|(k, v)| k == "Carrier call" && v == "low confidence: check the reads"),
+        "{ev:?}"
+    );
+    assert!(
+        ev.iter()
+            .any(|(k, v)| k == "Carrier list" && v.contains("Fanconi anemia")),
+        "{ev:?}"
+    );
+}
+
+#[test]
+fn same_structural_event_counts_once_and_small_variant_at_start_survives() {
+    let doc = build_from(&format!(
+        r#"{{"sections": {{
+          "clinical": {{"state": "ok", "data": {{"acmg_sf": {{"version": "ACMG SF v3.3",
+            "genes_on_list": 84, "high_impact_checked": false, "high_impact": [], "clinvar_hits": [],
+            "structural": [{{"gene": "BRCA1", "variant": "DEL chr17:43057100-43060000",
+              "acmg_class": "5", "caller": null, "support": 2, "via": null}}]}}}}}},
+          "annotsv": {{"state": "ok", "data": {{"count": 1, "rows": [{{"type": "DEL",
+            "sv": "17:43057100-43060000", "gt": "0/1", "length": "-2900", "acmg_class": "5",
+            "genes": ["BRCA1"], "caller": "manta", "support": null, "support_callers": [],
+            "exon_edge": "yes", "exon_edge_detail": "exon 2", "population_af": 0.001,
+            "population_source": "gnomAD", "common": false, "annotsv_class": "5", "rule": "",
+            "rule_detail": ""}}]}}}},
+          {CPSR_BRCA1}
+        }}}}"#
+    ));
+    let got = ids(&doc);
+    assert_eq!(level(&doc, "act"), 2, "{got:?}");
+    assert_eq!(
+        got.iter().filter(|(_, lv, _)| lv == "act").count(),
+        2,
+        "{got:?}"
+    );
+    assert!(
+        got.iter().any(|(id, _, _)| id.starts_with("cpsr-brca1")),
+        "{got:?}"
+    );
+    let sv = list(field(&doc, "findings"))
+        .iter()
+        .find(|f| text(field(f, "id")).starts_with("sf-brca1-del"))
+        .unwrap_or_else(|| panic!("{got:?}"));
+    assert!(
+        evidence_pairs(sv)
+            .iter()
+            .any(|(k, v)| k == "AnnotSV class" && v == "5"),
+        "{sv:?}"
+    );
+}
+
+#[test]
+fn duplicate_clinvar_order_does_not_change_displayed_af() {
+    let a = hit13("13", "A", "G", "0.002");
+    let b = hit13("chr13", "A", "G", "0.0001");
+    let pick = |hits: String| {
+        let doc = cpsr_and_clinvar("13:200 A>G", &hits);
+        let findings = list(field(&doc, "findings"));
+        assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+        (
+            field(&findings[0], "af").clone(),
+            text(field(&findings[0], "viewer")).to_owned(),
+        )
+    };
+    let forward = pick(format!("{a}, {b}"));
+    let backward = pick(format!("{b}, {a}"));
+    assert_eq!(forward, backward);
+    // The highest known frequency, and the viewer spelling with chr.
+    assert_eq!(forward, (Value::Float(0.002), "chr13:200".to_owned()));
 }

@@ -448,6 +448,7 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 "structural-variants", &["sv", &text_or_null(sv)], format!("Large {kind} over {summary_genes}"),
                 format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short reads can misplace large changes: confirm it.", text(class)))
                 .gene(gene).detail(text_or(sv, ""))
+                .event(EventKey::from_parts(str_val(val(x, "type")), str_val(sv)))
                 .evidence("Class", class).evidence("Callers", &s(&annotsv_support(summary, &D::new(x, "AnnotSV row"))?))
                 .evidence("Genotype", val(x, "gt"))
                 .evidence("Benign records", &benign_records(x)?)

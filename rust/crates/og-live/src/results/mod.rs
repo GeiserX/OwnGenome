@@ -461,7 +461,23 @@ impl Level {
     }
 }
 
+/// A chromosome name without its `chr` prefix (any case), upper case, with
+/// `MT` read as `M`; `None` when empty or `.`.
+fn normal_chrom(chrom: &str) -> Option<String> {
+    let chrom = chrom.trim();
+    let chrom = match chrom.get(..3) {
+        Some(head) if head.eq_ignore_ascii_case("chr") => &chrom[3..],
+        _ => chrom,
+    };
+    let chrom = chrom.to_ascii_uppercase();
+    let chrom = if chrom == "MT" { "M".to_owned() } else { chrom };
+    (!chrom.is_empty() && chrom != ".").then_some(chrom)
+}
+
 /// Normalized `(chrom_no_chr, pos, ref, alt)` key for variant-level findings.
+/// Alleles are trimmed of the bases they share, last bases first, so a padded
+/// spelling (`200 AGT>AT`) and the minimal one (`200 AG>A`) are one key. A
+/// repeat that needs the reference to left-align is not shifted here.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct VariantKey {
     chrom: String,
@@ -477,23 +493,31 @@ impl VariantKey {
         ref_allele: &str,
         alt_allele: &str,
     ) -> Option<Self> {
-        let chrom = chrom.trim();
-        let chrom = chrom
-            .strip_prefix("chr")
-            .or_else(|| chrom.strip_prefix("CHR"))
-            .or_else(|| chrom.strip_prefix("Chr"))
-            .unwrap_or(chrom);
-        let chrom = chrom.to_ascii_uppercase();
-        let chrom = if chrom == "MT" { "M".to_owned() } else { chrom };
-        if chrom.is_empty() || chrom == "." {
-            return None;
-        }
-        let pos: u64 = pos.trim().parse().ok()?;
-        let ref_allele = ref_allele.trim().to_ascii_uppercase();
-        let alt_allele = alt_allele.trim().to_ascii_uppercase();
+        let chrom = normal_chrom(chrom)?;
+        let mut pos: u64 = pos.trim().parse().ok()?;
+        let mut ref_allele = ref_allele.trim().to_ascii_uppercase();
+        let mut alt_allele = alt_allele.trim().to_ascii_uppercase();
         if ref_allele.is_empty() || ref_allele == "." || alt_allele.is_empty() || alt_allele == "."
         {
             return None;
+        }
+        let ascii = ref_allele.is_ascii() && alt_allele.is_ascii();
+        while ascii
+            && ref_allele.len() > 1
+            && alt_allele.len() > 1
+            && ref_allele.as_bytes().last() == alt_allele.as_bytes().last()
+        {
+            ref_allele.pop();
+            alt_allele.pop();
+        }
+        while ascii
+            && ref_allele.len() > 1
+            && alt_allele.len() > 1
+            && ref_allele.as_bytes()[0] == alt_allele.as_bytes()[0]
+        {
+            ref_allele.remove(0);
+            alt_allele.remove(0);
+            pos += 1;
         }
         Some(Self {
             chrom,
@@ -525,6 +549,48 @@ impl VariantKey {
     }
 }
 
+/// Normalized `(chrom_no_chr, start, end, type)` key of one structural event,
+/// as the secondary findings (`DEL chr17:100-200`) and AnnotSV (`type` with
+/// `sv` `17:100-200`) write it. It never equals a small variant's key.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct EventKey {
+    chrom: String,
+    start: u64,
+    end: u64,
+    kind: String,
+}
+
+impl EventKey {
+    pub(crate) fn from_parts(kind: &str, span: &str) -> Option<Self> {
+        let (chrom, range) = span.trim().rsplit_once(':')?;
+        let (start, end) = range.split_once('-')?;
+        let kind = kind.trim().to_ascii_uppercase();
+        Some(Self {
+            chrom: normal_chrom(chrom)?,
+            start: start.trim().parse().ok()?,
+            end: end.trim().parse().ok()?,
+            kind: if matches!(kind.as_str(), "NONE" | ".") {
+                String::new()
+            } else {
+                kind
+            },
+        })
+    }
+
+    /// The secondary findings' `TYPE chrom:start-end`.
+    pub(crate) fn parse(variant: &str) -> Option<Self> {
+        let (kind, span) = variant.trim().split_once(char::is_whitespace)?;
+        Self::from_parts(kind, span)
+    }
+}
+
+/// What one finding reads: a small variant or a structural event.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Key {
+    Allele(VariantKey),
+    Event(EventKey),
+}
+
 pub(crate) struct Finding {
     pub(crate) id: String,
     pub(crate) level: Level,
@@ -536,7 +602,10 @@ pub(crate) struct Finding {
     evidence: Vec<Value>,
     pub(crate) viewer: Option<String>,
     af: Value,
-    variant: Option<VariantKey>,
+    key: Option<Key>,
+    /// Alleles a gene-level finding (two hits) stands for: a ClinVar row of
+    /// one of them that no other source read folds into it.
+    absorbs: Vec<VariantKey>,
     merge_only: bool,
     carrier_context: Option<String>,
 }
@@ -560,14 +629,32 @@ impl Finding {
             evidence: Vec::new(),
             viewer: None,
             af: Value::Null,
-            variant: None,
+            key: None,
+            absorbs: Vec::new(),
             merge_only: false,
             carrier_context: None,
         }
     }
 
     fn variant(mut self, key: Option<VariantKey>) -> Self {
-        self.variant = key;
+        self.key = key.map(Key::Allele);
+        self
+    }
+
+    fn event(mut self, key: Option<EventKey>) -> Self {
+        self.key = key.map(Key::Event);
+        self
+    }
+
+    fn event_if_none(mut self, key: Option<EventKey>) -> Self {
+        if self.key.is_none() {
+            self.key = key.map(Key::Event);
+        }
+        self
+    }
+
+    fn absorbs(mut self, keys: Vec<VariantKey>) -> Self {
+        self.absorbs = keys;
         self
     }
 
@@ -796,25 +883,23 @@ fn has_evidence_label(target: &[Value], label: &str) -> bool {
         .any(|item| evidence_label_value(item).is_some_and(|(k, _)| k == label))
 }
 
-/// Fold a secondary source's evidence, viewer locus and allele frequency into
-/// the winning finding for the same variant.
+/// Fold a secondary source's evidence into the finding that shows the same
+/// variant or event, each value under a label that names its source.
 fn merge_secondary(winner: &mut Finding, other: Finding) {
-    if winner.viewer.is_none() && other.viewer.is_some() {
-        winner.viewer = other.viewer;
-    }
-    if matches!(winner.af, Value::Null) && !matches!(other.af, Value::Null) {
-        winner.af = other.af;
-    }
     match other.card {
         "carrier-list" => {
             if let Some(ctx) = &other.carrier_context {
                 push_evidence_unique(&mut winner.evidence, "Carrier list", ctx);
             }
             for item in &other.evidence {
-                if let Some((k, v)) = evidence_label_value(item)
-                    && k == "Second hit in the gene"
-                {
-                    push_evidence_unique(&mut winner.evidence, k, v);
+                if let Some((k, v)) = evidence_label_value(item) {
+                    match k {
+                        "Second hit in the gene" => {
+                            push_evidence_unique(&mut winner.evidence, k, v)
+                        }
+                        "Call" => push_evidence_unique(&mut winner.evidence, "Carrier call", v),
+                        _ => {}
+                    }
                 }
             }
         }
@@ -848,6 +933,20 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
                 }
             }
         }
+        "structural-variants" => {
+            for item in &other.evidence {
+                if let Some((k, v)) = evidence_label_value(item) {
+                    let mapped = match k {
+                        "Class" => "AnnotSV class",
+                        "Genotype" if has_evidence_label(&winner.evidence, "Genotype") => {
+                            "AnnotSV genotype"
+                        }
+                        _ => k,
+                    };
+                    push_evidence_unique(&mut winner.evidence, mapped, v);
+                }
+            }
+        }
         _ => {
             for item in &other.evidence {
                 if let Some((k, v)) = evidence_label_value(item) {
@@ -858,57 +957,174 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
     }
 }
 
+/// True when no section of card `id` ran, so the page never shows the card
+/// or a finding filed under it.
+fn card_missing(summary: &Summary, id: &str) -> bool {
+    og_render::chapters::section(id).is_some_and(|sec| {
+        let states: Vec<_> = sec.keys.iter().map(|k| summary.section(k).state).collect();
+        matches!(FrameState::of(&states), FrameState::Missing)
+    })
+}
+
+/// The genome viewer locus of a merged finding: the spelling with a `chr`
+/// prefix first (the reference's names), then the smallest, so the order of
+/// the source rows never changes it.
+fn canonical_viewer(members: &[Finding]) -> Option<String> {
+    members
+        .iter()
+        .filter_map(|f| f.viewer.as_deref())
+        .min_by_key(|v| {
+            (
+                !v.get(..3).is_some_and(|h| h.eq_ignore_ascii_case("chr")),
+                *v,
+            )
+        })
+        .map(str::to_owned)
+}
+
+/// The allele frequency of a merged finding: the highest known one when
+/// several rows give one, so the order of the rows never changes it; the
+/// shown finding's own value when none is a number.
+fn merged_af(members: &[Finding], shown: &Finding) -> Value {
+    members
+        .iter()
+        .filter_map(|f| match &f.af {
+            v @ Value::Int(_) => Some((num(Some(v))?, v)),
+            v @ Value::Float(x) if x.is_finite() => Some((*x, v)),
+            _ => None,
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or_else(|| shown.af.clone(), |(_, v)| v.clone())
+}
+
+/// One finding for the sources that read one variant or event. The level is
+/// the highest a source gives. A ClinVar row does not set it when the carrier
+/// list reads the same allele: the list is that record read with the gene's
+/// inheritance, and ClinVar's own level stands for "inheritance not known". A
+/// row that may only merge (a dominant gene's single carrier row) never sets
+/// it, and alone it shows nothing. Of the sources at that level the first
+/// whose card the page can show presents the finding; the rest fold into its
+/// evidence, and their cards count as covered.
+fn resolve_group(
+    summary: &Summary,
+    mut members: Vec<Finding>,
+    covered: &mut HashSet<&'static str>,
+) -> Option<Finding> {
+    let inheritance_read = members
+        .iter()
+        .any(|f| f.card == "carrier-list" && !f.merge_only);
+    let sets_level = |f: &Finding| !(f.merge_only || (inheritance_read && f.card == "clinvar"));
+    let Some(level) = members
+        .iter()
+        .filter(|f| sets_level(f))
+        .map(|f| f.level)
+        .min()
+    else {
+        // Only rows that may merge, held back on purpose: their card is
+        // read, so it adds no "the report flags this section" finding.
+        covered.extend(members.iter().map(|f| f.card));
+        return None;
+    };
+    let at_level = |f: &Finding| sets_level(f) && f.level == level;
+    let pick = members
+        .iter()
+        .position(|f| at_level(f) && !card_missing(summary, f.card))
+        .or_else(|| members.iter().position(at_level))?;
+    let viewer = canonical_viewer(&members);
+    let af = merged_af(&members, &members[pick]);
+    let mut shown = members.remove(pick);
+    for other in members {
+        covered.insert(other.card);
+        merge_secondary(&mut shown, other);
+    }
+    shown.viewer = viewer;
+    shown.af = af;
+    Some(shown)
+}
+
 fn finding_rows(summary: &Summary) -> Vec<Finding> {
     finding_rows_with_cards(summary).0
 }
 
 fn finding_rows_with_cards(summary: &Summary) -> (Vec<Finding>, HashSet<&'static str>) {
     let mut raw = Vec::new();
-    let excluded = clinical::clinical_findings(summary, &mut raw);
-    clinvar::findings(summary, &excluded, &mut raw);
+    clinical::clinical_findings(summary, &mut raw);
+    clinvar::findings(summary, &mut raw);
     sv::findings(summary, &mut raw);
     clinical::family_findings(summary, &mut raw);
     pgx::findings(summary, &mut raw);
     qc::findings(summary, &mut raw);
 
-    let mut merged: Vec<Finding> = Vec::new();
-    let mut by_variant: HashMap<VariantKey, usize> = HashMap::new();
-    let mut seen_ids: HashSet<String> = HashSet::new();
-    let mut covered_cards: HashSet<&'static str> = HashSet::new();
-    let mut deferred: Vec<Finding> = Vec::new();
-
+    // Group the findings that read one variant or event, in the order the
+    // first of each was found.
+    enum Slot {
+        Plain(Box<Finding>),
+        Group(usize),
+    }
+    let mut slots = Vec::new();
+    let mut groups: Vec<Vec<Finding>> = Vec::new();
+    let mut group_of: HashMap<Key, usize> = HashMap::new();
     for f in raw {
-        covered_cards.insert(f.card);
-        if f.merge_only {
-            deferred.push(f);
-            continue;
-        }
-        if let Some(key) = f.variant.clone() {
-            if let Some(&idx) = by_variant.get(&key) {
-                if f.level < merged[idx].level {
-                    let prev = std::mem::replace(&mut merged[idx], f);
-                    merge_secondary(&mut merged[idx], prev);
+        match f.key.clone() {
+            Some(key) => {
+                if let Some(&g) = group_of.get(&key) {
+                    groups[g].push(f);
                 } else {
-                    merge_secondary(&mut merged[idx], f);
+                    group_of.insert(key, groups.len());
+                    slots.push(Slot::Group(groups.len()));
+                    groups.push(vec![f]);
                 }
-            } else {
-                seen_ids.insert(f.id.clone());
-                by_variant.insert(key, merged.len());
-                merged.push(f);
             }
-        } else if seen_ids.insert(f.id.clone()) {
+            None => slots.push(Slot::Plain(Box::new(f))),
+        }
+    }
+
+    // A ClinVar row no other source read, of an allele a gene-level finding
+    // stands for (the two hits of a gene), folds into that finding.
+    let mut absorber: HashMap<VariantKey, usize> = HashMap::new();
+    for (i, slot) in slots.iter().enumerate() {
+        if let Slot::Plain(f) = slot {
+            for k in &f.absorbs {
+                absorber.entry(k.clone()).or_insert(i);
+            }
+        }
+    }
+    let mut absorbed: Vec<(usize, usize)> = Vec::new();
+    for (g, members) in groups.iter().enumerate() {
+        if let Some(Key::Allele(k)) = members[0].key.as_ref()
+            && members.iter().all(|f| f.card == "clinvar")
+            && let Some(&i) = absorber.get(k)
+        {
+            absorbed.push((g, i));
+        }
+    }
+
+    let mut covered_cards: HashSet<&'static str> = HashSet::new();
+    let mut groups: Vec<Option<Vec<Finding>>> = groups.into_iter().map(Some).collect();
+    for &(g, i) in &absorbed {
+        if let (Some(members), Slot::Plain(target)) = (groups[g].take(), &mut slots[i]) {
+            for other in members {
+                covered_cards.insert(other.card);
+                merge_secondary(target, other);
+            }
+        }
+    }
+
+    let mut merged = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    for slot in slots {
+        let f = match slot {
+            Slot::Plain(f) => Some(*f),
+            Slot::Group(g) => groups[g]
+                .take()
+                .and_then(|members| resolve_group(summary, members, &mut covered_cards)),
+        };
+        if let Some(f) = f
+            && seen_ids.insert(f.id.clone())
+        {
             merged.push(f);
         }
     }
-
-    for f in deferred {
-        if let Some(key) = f.variant.as_ref()
-            && let Some(&idx) = by_variant.get(key)
-        {
-            merge_secondary(&mut merged[idx], f);
-        }
-    }
-
     (merged, covered_cards)
 }
 
@@ -1350,5 +1566,40 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             let _ = writeln!(err, "og live results: {why}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn allele_keys_trim_shared_bases_and_any_chr_case() {
+        let k = |c, p, r, a| VariantKey::from_parts(c, p, r, a).unwrap();
+        assert_eq!(k("13", "200", "AGT", "AT"), k("chr13", "200", "AG", "A"));
+        assert_eq!(k("cHr13", "200", "a", "g"), k("13", "200", "A", "G"));
+        assert_eq!(k("1", "100", "CAT", "CGT"), k("1", "101", "A", "G"));
+        assert_eq!(k("chrMT", "5", "A", "G"), k("M", "5", "A", "G"));
+        assert_ne!(k("13", "200", "A", "G"), k("13", "200", "A", "T"));
+        assert_ne!(k("13", "200", "AG", "A"), k("13", "201", "AG", "A"));
+    }
+
+    #[test]
+    fn event_keys_read_both_spellings_and_never_meet_alleles() {
+        let sf = EventKey::parse("DEL chr17:43057100-43060000").unwrap();
+        assert_eq!(
+            Some(sf.clone()),
+            EventKey::from_parts("del", "17:43057100-43060000")
+        );
+        assert_ne!(
+            Some(sf.clone()),
+            EventKey::from_parts("DUP", "17:43057100-43060000")
+        );
+        assert_eq!(EventKey::parse("chr17:43057100 C>T"), None);
+        assert_eq!(VariantKey::parse("DEL chr17:43057100-43060000"), None);
+        assert_ne!(
+            Key::Event(sf),
+            Key::Allele(VariantKey::parse("chr17:43057100 C>T").unwrap())
+        );
     }
 }

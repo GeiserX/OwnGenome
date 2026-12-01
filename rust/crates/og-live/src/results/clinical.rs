@@ -306,10 +306,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
-pub(super) fn clinical_findings<'a>(
-    summary: &'a Summary,
-    found: &mut Vec<Finding>,
-) -> Vec<&'a Value> {
+pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     // A run whose step 23 wrote no card shows the card step 6 built
     // (`sections.acmg_sf`), as both reports do.
     let clinical_sf = val(data(summary, "clinical"), "acmg_sf");
@@ -319,13 +316,6 @@ pub(super) fn clinical_findings<'a>(
         data(summary, "acmg_sf")
     };
     let car = data(summary, "carrier");
-    let sf_excluded = rows(val(sf, "clinvar_hits"))
-        .iter()
-        .filter(|x| matches!(x, Value::Object(_)))
-        .map(|x| val(x, "gene"));
-    let carrier_excluded = carrier_rows(car)
-        .filter(|x| matches!(x, Value::Object(_)) && !is_dominant_carrier_only(x))
-        .map(|x| val(x, "gene"));
     let two_hit: BTreeSet<_> = two_hit_genes(car)
         .map(str_val)
         .filter(|g| !g.is_empty())
@@ -367,6 +357,7 @@ pub(super) fn clinical_findings<'a>(
                         if genotype == "." { "" } else { &genotype }
                     ))
                     .variant(VariantKey::parse(&variant))
+                    .event_if_none(EventKey::parse(&variant))
                     .evidence("Variant", &s(&variant))
                     .evidence("Genotype", &s(&genotype))
                     .evidence("Reporting list", &s(&sf_list))
@@ -397,14 +388,22 @@ pub(super) fn clinical_findings<'a>(
         });
     }
     for gene in two_hit {
+        // The alleles the carrier list reads in the gene: their ClinVar rows
+        // are these two hits, not findings of their own.
+        let alleles = carrier_rows(car)
+            .filter(|c| str_val(val(c, "gene")) == gene)
+            .chain(
+                rows(val(val(car, "two_hits"), "genes"))
+                    .iter()
+                    .filter(|g| str_val(val(g, "gene")) == gene),
+            )
+            .filter_map(|c| VariantKey::parse(&text_or_null(val(c, "variant"))))
+            .collect();
         found.push(Finding::new(Level::Act, "carrier-list", &["two-hits", gene], format!("Two changes in {gene}"),
             format!("Two changes were found in {gene}, a gene where it takes two to cause the condition. Whether they sit on different copies decides whether it matters."))
-            .gene(&s(gene)));
+            .gene(&s(gene))
+            .absorbs(alleles));
     }
-    sf_excluded
-        .chain(carrier_excluded)
-        .chain(two_hit_genes(car))
-        .collect()
 }
 
 fn is_dominant_carrier_only(c: &Value) -> bool {
@@ -417,6 +416,12 @@ fn is_dominant_carrier_only(c: &Value) -> bool {
         return false;
     }
     matches!(str_val(val(c, "dominant")), "AD" | "SD")
+}
+
+/// A gene whose X-linked condition is dominant, by the list's dominant
+/// column or its inheritance column: one changed copy can cause signs.
+fn is_x_dominant(c: &Value) -> bool {
+    str_val(val(c, "dominant")) == "XLD" || str_val(val(c, "inheritance")) == "XLD"
 }
 
 pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
@@ -491,6 +496,14 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             }
                         ),
                     ),
+                    _ if is_x_dominant(c) => (
+                        Level::Review,
+                        format!("{name}: one changed copy"),
+                        format!(
+                            "This genome has one changed copy of {g}, {}. In an X-linked dominant condition one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            of()
+                        ),
+                    ),
                     _ => (
                         Level::Carrier,
                         if truthy(condition) {
@@ -523,7 +536,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let ctx = {
                 let cond = text_or(condition, &g);
                 let inh = text_or(val(c, "inheritance"), "inheritance not given");
-                if matches!(dom, "AD" | "SD") {
+                if matches!(dom, "AD" | "SD" | "XLD") {
                     format!("{cond} ({inh}; dominant {dom})")
                 } else {
                     format!("{cond} ({inh})")
@@ -916,14 +929,17 @@ mod tests {
                     "significance": "Pathogenic", "low_confidence": false}]}}"#,
         );
         let mut found = Vec::new();
-        let excluded = clinical_findings(&summary, &mut found);
+        clinical_findings(&summary, &mut found);
         let f = found
             .iter()
             .find(|f| f.title == "Secondary finding in BRCA1")
             .expect("the SF finding");
         assert!(f.level == Level::Act);
         assert!(f.text.contains("reporting rule counts"), "{}", f.text);
-        assert!(excluded.contains(&&s("BRCA1")));
+        assert_eq!(
+            f.key,
+            Some(Key::Allele(VariantKey::parse("17:100 C>T").unwrap()))
+        );
     }
     /// No SF card, or a card with no rows (unavailable), adds no finding:
     /// in particular not "A row of this section could not be read".
