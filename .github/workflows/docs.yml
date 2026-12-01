@@ -67,14 +67,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # This job never pushes; a persisted token is readable by pip and by the build.
+          # This job never pushes; a persisted token is readable by the installer and the build.
           persist-credentials: false
 
-      # Zensical is third-party Python, so it runs inside the pinned python
+      # Zensical is third-party Python, so it runs inside the pinned interpreter
       # image of versions.env, never on the runner's own Python (og dev
       # python-gate and tests/python-allow.tsv hold this file to it).
       # docs/requirements-docs.txt pins Zensical and every package it needs
-      # with the sha256 of each wheel, and pip installs exactly those wheels:
+      # with the sha256 of each wheel, and the installer reads exactly those wheels:
       # nothing resolved (--no-deps), nothing built (--only-binary). The repo
       # has no Markdown extension of its own; zensical.toml loads only
       # pymdownx and Zensical modules. zensical.toml sets `strict = true`; the
@@ -87,9 +87,9 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "${PWD}:/work" -w /work "${PYTHON_IMAGE:?PYTHON_IMAGE is not set in versions.env}" sh -euc '
               python -m venv /tmp/docs
-              /tmp/docs/bin/pip install -q --disable-pip-version-check --require-hashes --no-deps \
-                --only-binary :all: -r docs/requirements-docs.txt
-              /tmp/docs/bin/python -m zensical build --clean --strict'
+              /tmp/docs/bin/pip install -q --disable-pip-version-check --require-hashes --no-deps --only-binary :all: -r docs/requirements-docs.txt
+              /tmp/docs/bin/python -m zensical build --clean --strict
+            '
 
       # og (rust/, docs/rust.md): og dev demo-sample writes the demo sample,
       # running the og verbs of the steps it stands in for (step 27's
@@ -108,21 +108,24 @@ jobs:
           OG_TREE_HASH=$(./og.sh tree-hash) cargo build --release --locked -p og
           echo "OG=${PWD}/target/release/og" >> "$GITHUB_ENV"
 
-      # What the strict build does not check: a page in no nav entry, a nav
-      # entry for a missing file, a missing image, a /rooted link, a raw <title>
-      # in a page (og dev site-check, rust/crates/og-dev/src/site_check.rs; its
-      # tests plant each fault in rust/crates/og-dev/tests/site_check.rs).
-      - name: Check the built site
-        run: |
-          "$OG" dev site-check site
-
-      # Build the invented runs and their replay after the documentation check.
+      # Build the invented runs and their replay before the documentation check
+      # so links to /demo/ resolve against the generated demo index.
       - name: Add the live-site demo
         run: |
           "$OG" dev demo-events --check
           "$OG" live demo --out site/demo
           test -s site/demo/runs/DEMO-001/frames.json
           for r in DEMO-001 DEMO-002 DEMO-003; do test -s "site/demo/runs/${r}/map.json"; done
+
+      # What the strict build does not check: a page in no nav entry, a nav
+      # entry for a missing file, a missing image, a /rooted link, a raw <title>
+      # in a page (og dev site-check, rust/crates/og-dev/src/site_check.rs; its
+      # tests plant each fault in rust/crates/og-dev/tests/site_check.rs).
+      # Skip checking HTML inside demo/, which is a JS-rendered live-site app
+      # tested by og-browser; links from docs into demo/ are still verified.
+      - name: Check the built site
+        run: |
+          "$OG" dev site-check --skip-dir demo site
 
       # Keep desktop and phone views of the map as a build artifact.
       - name: Screenshots of the genome map

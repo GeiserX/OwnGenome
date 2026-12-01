@@ -59,7 +59,7 @@ check_eq "the HLA-DQB1 row of assets/locityper_loci.bed" "$(cut -f1,4 "$LOCI" | 
 run53() {
   echo "+ scripts/53-locityper.sh ${SAMPLE} (GENOME_DIR=${G})"
   GENOME_DIR="$G" LOCITYPER_BG_REGION=chr20:10000001-10500000 THREADS="${THREADS:-4}" \
-    "${REPO}/scripts/53-locityper.sh" "$SAMPLE" > "$1" 2>&1
+    LOCITYPER_MEM=6 "${REPO}/scripts/53-locityper.sh" "$SAMPLE" > "$1" 2>&1
   STEP_RC=$?
   cat "$1"
 }

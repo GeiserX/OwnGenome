@@ -46,7 +46,7 @@
 #      orad does not have.
 #
 # Scope: only these four helpers are checked. Probing every in-image command
-# (python3, awk, Rscript...) would mean pulling every image the pipeline
+# (Python, awk, Rscript...) would mean pulling every image the pipeline
 # uses, tens of GB, on each pull request.
 #
 # Usage:

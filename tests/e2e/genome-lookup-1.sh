@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scripts/owngenome-lookup.sh on the HG002 gVCF case 21 wrote and the annotated VCF
-# case 40 wrote, with the real bcftools and python images:
+# case 40 wrote, with the real bcftools and Python images:
 #   - an rsID the annotated VCF carries resolves to its position, and the
 #     answer has the genotype bcftools reads from the gVCF there, the gene
 #     and the rsID from VEP's CSQ;

@@ -78,11 +78,7 @@ process PHARMCAT_PREPROCESS {
     """
     """
     ${expand}
-    python3 /pharmcat/pharmcat_vcf_preprocessor \\
-        -vcf ${pgx_input} \\
-        -refFna ${reference} \\
-        -o ./ \\
-        -bf ${meta.id}
+    python3 /pharmcat/pharmcat_vcf_preprocessor -vcf ${pgx_input} -refFna ${reference} -o ./ -bf ${meta.id}
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
