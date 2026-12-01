@@ -19,6 +19,7 @@ use super::keep::{self, Check, exists, is_file};
 use super::{Missing, Ported, Run, Vars, shell_quote};
 use crate::disk;
 use crate::fetch::{self, Sources};
+use crate::lock;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -41,6 +42,22 @@ pub fn run(key: &str, r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Opti
 
 fn is_dir(p: &str) -> bool {
     Path::new(p).is_dir()
+}
+
+/// One completion check for both an existing and a staged PCGR/CPSR bundle.
+fn pcgr_bundle_ready(root: &str) -> bool {
+    is_dir(&format!("{root}/data/grch38"))
+}
+
+/// Acquire a directory lock for staging cleanup and publication.
+fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::Lock> {
+    match lock::acquire(lock_path, out) {
+        Ok(l) => Some(l),
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: {e}");
+            None
+        }
+    }
 }
 
 /// One field of a row of assets/data-sources.tsv (`source_of ID FIELD`:
@@ -216,7 +233,8 @@ pub fn install_cache_from(
         let _ = writeln!(err, "  Remove it and run again.");
         return false;
     }
-    if !keep::mkdir_p(&format!("{dir}/homo_sapiens"), err) {
+    let stage_parent = format!("{dir}/homo_sapiens");
+    if !keep::mkdir_p(&stage_parent, err) {
         return false;
     }
     let check = Check {
@@ -237,9 +255,27 @@ pub fn install_cache_from(
     if !r.fetch(url, Path::new(tarball), "sum", sums, err) {
         return false;
     }
+    // Serialize staging cleanup and atomic publication so a concurrent setup
+    // or step 13 cannot delete a live stage or race on the final directory.
+    let Some(_held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
+        return false;
+    };
+    if is_file(&format!("{fin}/info.txt")) {
+        let _ = writeln!(out, "[OK] VEP {rel} cache already present.");
+        return true;
+    }
+    if exists(&fin) {
+        let _ = writeln!(
+            err,
+            "ERROR: {fin} exists but has no info.txt (an interrupted extraction?)."
+        );
+        let _ = writeln!(err, "  Remove it and run again.");
+        return false;
+    }
     let _ = writeln!(out, "  Extracting {}...", base(tarball));
     clear_staging(dir, err);
-    let Some(tmp) = staging(dir, err) else {
+    clear_staging(&stage_parent, err);
+    let Some(tmp) = staging(&stage_parent, err) else {
         return false;
     };
     let unpacked = format!("{tmp}/homo_sapiens/{rel}_GRCh38");
@@ -251,11 +287,12 @@ pub fn install_cache_from(
         );
         return false;
     }
-    if !keep::mv(&unpacked, &fin, err) {
+    if !keep::rename_atomic(&unpacked, &fin, err) {
         keep::rm_rf(&[&tmp], err);
         return false;
     }
     keep::rm_rf(&[&tmp], err);
+    drop(_held);
     keep::done_with(r, &[tarball], out, err)
 }
 
@@ -265,9 +302,17 @@ pub fn install_cache_from(
 /// BUNDLE/data/).
 pub fn install_pcgr_bundle(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
     let bundle = r.version("PCGR_DATA_BUNDLE");
-    if is_dir(&format!("{dir}/{bundle}/data")) {
+    let dest = format!("{dir}/{bundle}");
+    if pcgr_bundle_ready(&dest) {
         let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
         return true;
+    }
+    if exists(&dest) {
+        let _ = writeln!(
+            err,
+            "ERROR: {dest} exists without data/grch38; remove it and retry."
+        );
+        return false;
     }
     let _ = writeln!(
         out,
@@ -302,6 +347,18 @@ pub fn install_bundle_from(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> bool {
+    let dest = format!("{dir}/{bundle}");
+    if pcgr_bundle_ready(&dest) {
+        let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
+        return true;
+    }
+    if exists(&dest) {
+        let _ = writeln!(
+            err,
+            "ERROR: {dest} exists without data/grch38; remove it and retry."
+        );
+        return false;
+    }
     if !keep::mkdir_p(dir, err) {
         return false;
     }
@@ -320,11 +377,25 @@ pub fn install_bundle_from(
     if !r.fetch(url, Path::new(tarball), "sha256", sha256, err) {
         return false;
     }
+    let Some(_held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
+        return false;
+    };
+    if pcgr_bundle_ready(&dest) {
+        let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
+        return true;
+    }
+    if exists(&dest) {
+        let _ = writeln!(
+            err,
+            "ERROR: {dest} exists without data/grch38; remove it and retry."
+        );
+        return false;
+    }
     clear_staging(dir, err);
     let Some(tmp) = staging(dir, err) else {
         return false;
     };
-    if !untar(tarball, &tmp, out, err) || !is_dir(&format!("{tmp}/data/grch38")) {
+    if !untar(tarball, &tmp, out, err) || !pcgr_bundle_ready(&tmp) {
         keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
@@ -332,20 +403,11 @@ pub fn install_bundle_from(
         );
         return false;
     }
-    // An incomplete destination is never mistaken for a completed bundle.
-    let dest = format!("{dir}/{bundle}");
-    if exists(&dest) {
-        keep::rm_rf(&[&tmp], err);
-        let _ = writeln!(
-            err,
-            "ERROR: {dest} exists without data; remove it and retry."
-        );
-        return false;
-    }
-    if !keep::mv(&tmp, &dest, err) {
+    if !keep::rename_atomic(&tmp, &dest, err) {
         keep::rm_rf(&[&tmp], err);
         return false;
     }
+    drop(_held);
     keep::done_with(r, &[tarball], out, err);
     let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle installed.");
     true
@@ -406,8 +468,8 @@ pub fn clinical_data(
             continue;
         }
         if rel == "bundle" {
-            let data = format!("{g}/pcgr_data/{bundle}/data");
-            if is_dir(&data) {
+            let dest = format!("{g}/pcgr_data/{bundle}");
+            if pcgr_bundle_ready(&dest) {
                 let _ = writeln!(out, "[OK] PCGR/CPSR bundle already present.");
                 continue;
             }
@@ -424,7 +486,7 @@ pub fn clinical_data(
             } else {
                 rc = 1;
             }
-            if !is_dir(&data) {
+            if !pcgr_bundle_ready(&dest) {
                 missing.note(
                     &format!("PCGR/CPSR bundle {bundle} (step 17)"),
                     &format!("{setup_cmd} --clinical-data \"{g}\""),

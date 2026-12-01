@@ -415,10 +415,11 @@ fn the_pcgr_bundle_is_checked_and_moved_into_place() {
         &mut Vec::new(),
         &mut err
     ));
-    // fetch first says it uses the kept, checked archive.
-    assert!(String::from_utf8(err).unwrap().ends_with(&format!(
-        "ERROR: {dir}/20260620 exists without data; remove it and retry.\n"
-    )));
+    // Partial destination is refused before any fetch or extraction.
+    assert_eq!(
+        String::from_utf8(err).unwrap(),
+        format!("ERROR: {dir}/20260620 exists without data/grch38; remove it and retry.\n")
+    );
     assert!(staging_left(Path::new(&dir)).is_empty());
     // A tarball without data/grch38 is refused.
     let src2 = d.join("src2");
@@ -524,4 +525,430 @@ fn the_common_sh_helpers_are_thin_calls() {
             "{f}"
         );
     }
+}
+
+/// Failed df or du (non-zero exit even with valid stdout) must fail the disk
+/// check, matching bash under `set -o pipefail`.
+#[test]
+fn failed_df_and_du_match_bash_and_refuse_install() {
+    const CHILD_DIR: &str = "OG_TEST_DISK_SHELL_DIR";
+    const CHILD_ARCHIVE: &str = "OG_TEST_DISK_SHELL_ARCHIVE";
+    const CHILD_OUT: &str = "OG_TEST_DISK_SHELL_OUT";
+    if let Ok(dir) = std::env::var(CHILD_DIR) {
+        let archive = std::env::var(CHILD_ARCHIVE).ok().filter(|s| !s.is_empty());
+        let mut out = Vec::new();
+        let ok = disk::clinical_disk_ok(
+            &disk::Shell,
+            Path::new(&dir),
+            56,
+            "VEP 116 cache",
+            archive.as_deref().map(Path::new),
+            "/g",
+            &mut out,
+        );
+        if let Ok(out_path) = std::env::var(CHILD_OUT) {
+            fs::write(out_path, &out).unwrap();
+        }
+        std::process::exit(if ok { 0 } else { 1 });
+    }
+
+    let cases = [
+        (
+            "df-exit-1",
+            "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho 'fakefs 83886080 0 83886080 0% /'\nexit 1\n",
+            "#!/bin/sh\nexit 0\n",
+            false,
+        ),
+        (
+            "du-exit-1",
+            "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho 'fakefs 41943040 0 41943040 0% /'\nexit 0\n",
+            "#!/bin/sh\nprintf '23068672\\t%s\\n' \"$2\"\nexit 1\n",
+            true,
+        ),
+    ];
+
+    let exe = std::env::current_exe().unwrap();
+    for (name, df_script, du_script, with_part) in cases {
+        let d = scratch(name);
+        let bin = d.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("df"), df_script).unwrap();
+        fs::write(bin.join("du"), du_script).unwrap();
+        fs::set_permissions(bin.join("df"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(bin.join("du"), fs::Permissions::from_mode(0o755)).unwrap();
+
+        let dir_b = d.join("bash_vep_cache");
+        let dir_o = d.join("og_vep_cache");
+        let archive = d.join("dl/cache.tar.gz");
+        fs::create_dir_all(d.join("dl")).unwrap();
+        if with_part {
+            fs::write(d.join("dl/cache.tar.gz.part"), b"x").unwrap();
+        }
+
+        let script = format!(
+            "set -o pipefail\n{}\nclinical_disk_ok {} 56 'VEP 116 cache' {}",
+            common_fn("clinical_disk_ok"),
+            dir_b.display(),
+            archive.display()
+        );
+        let (b_code, b_out, _) = bash(&script, &d, Some(&bin), &[("GENOME_DIR", "/g")]);
+
+        let out_file = d.join("og.out");
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let o = Command::new(&exe)
+            .args([
+                "--exact",
+                "failed_df_and_du_match_bash_and_refuse_install",
+                "--nocapture",
+            ])
+            .env("PATH", path)
+            .env(CHILD_DIR, &dir_o)
+            .env(CHILD_ARCHIVE, &archive)
+            .env(CHILD_OUT, &out_file)
+            .output()
+            .unwrap();
+        let o_code = o.status.code().unwrap_or(255);
+        let o_out = fs::read_to_string(&out_file).unwrap_or_default();
+        let _ = fs::remove_dir_all(&d);
+
+        assert_ne!(b_code, 0, "{name}: bash should fail");
+        assert_eq!(
+            o_code, b_code,
+            "{name}: og exit ({o_code}) != bash exit ({b_code}); og stdout: {o_out:?}"
+        );
+        assert_eq!(o_out, b_out, "{name}: og stdout != bash stdout");
+    }
+}
+
+/// When vep_cache/homo_sapiens exists, clinical_disk_ok must probe that
+/// directory (it may be on a separate filesystem) and reclaim any stopped
+/// staging directories inside it.
+#[test]
+fn vep_disk_check_probes_homo_sapiens_when_present() {
+    use std::cell::RefCell;
+    struct Spy(RefCell<Option<PathBuf>>);
+    impl Probe for Spy {
+        fn free_kib(&self, dir: &Path) -> Option<String> {
+            *self.0.borrow_mut() = Some(dir.to_path_buf());
+            Some(((56 + 5) * 1_048_576).to_string())
+        }
+        fn used_kib(&self, _: &Path) -> Option<String> {
+            None
+        }
+    }
+
+    let d = scratch("disk-probe-hs");
+    let vep = d.join("vep_cache");
+    let hs = vep.join("homo_sapiens");
+    let stale_stage = hs.join(".extract.stale1");
+    fs::create_dir_all(&stale_stage).unwrap();
+    fs::write(stale_stage.join("partial"), b"x").unwrap();
+
+    let spy = Spy(RefCell::new(None));
+    let mut out = Vec::new();
+    assert!(disk::clinical_disk_ok(
+        &spy,
+        &vep,
+        56,
+        "VEP 116 cache",
+        None,
+        "/g",
+        &mut out
+    ));
+    assert_eq!(
+        spy.0.borrow().as_deref(),
+        Some(hs.as_path()),
+        "clinical_disk_ok must probe vep_cache/homo_sapiens when it exists"
+    );
+    assert!(
+        !stale_stage.exists(),
+        "stale staging dir under vep_cache/homo_sapiens must be reclaimed"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A concurrent clinical_disk_ok must wait on the clinical lock and never
+/// delete a live staging directory while another run holds it.
+#[test]
+fn clinical_lock_serializes_cleanup_against_live_stage() {
+    let d = scratch("lock-stage");
+    let vep = d.join("vep_cache");
+    let hs = vep.join("homo_sapiens");
+    let live_outer = vep.join(".extract.live01");
+    let live_inner = hs.join(".extract.live02");
+    fs::create_dir_all(&live_outer).unwrap();
+    fs::create_dir_all(&live_inner).unwrap();
+    fs::write(live_outer.join("keep"), b"1").unwrap();
+    fs::write(live_inner.join("keep"), b"2").unwrap();
+
+    let held = og_setup::lock::acquire(&vep.join(".setup.lock"), &mut Vec::new()).unwrap();
+    let vep_clone = vep.clone();
+    let t = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        disk::clinical_disk_ok(
+            &Fixed(Some(((56 + 5) * 1_048_576).to_string()), None),
+            &vep_clone,
+            56,
+            "VEP 116 cache",
+            None,
+            "/g",
+            &mut out,
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(
+        live_outer.join("keep").is_file(),
+        "live outer stage was deleted while lock was held"
+    );
+    assert!(
+        live_inner.join("keep").is_file(),
+        "live inner stage was deleted while lock was held"
+    );
+    drop(held);
+    assert!(t.join().unwrap());
+    assert!(
+        !live_outer.exists(),
+        "outer stage should be cleaned after lock release"
+    );
+    assert!(
+        !live_inner.exists(),
+        "inner stage should be cleaned after lock release"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// An empty pcgr_data/<bundle>/data (without data/grch38) must NOT count as
+/// installed: install_pcgr_bundle refuses it with a recovery message without
+/// downloading, and clinical_data exits 1 and records it as missing.
+#[test]
+fn empty_pcgr_data_dir_is_refused_as_partial() {
+    let d = scratch("pcgr-partial");
+    let dl = d.join("dl");
+    fs::create_dir_all(&dl).unwrap();
+    let g = d.join("g");
+    let r = run_for(&g, &dl, true);
+    let bundle = r.version("PCGR_DATA_BUNDLE");
+    let pdir = format!("{}/pcgr_data", g.display());
+    fs::create_dir_all(format!("{pdir}/{bundle}/data")).unwrap();
+
+    // Also plant VEP 116 and VEP 115 info.txt so clinical_data only acts on PCGR.
+    for rel in [
+        r.version("VEP_CACHE_RELEASE"),
+        r.version("PCGR_VEP_CACHE_RELEASE"),
+    ] {
+        let vdir = g.join(format!("vep_cache/homo_sapiens/{rel}_GRCh38"));
+        fs::create_dir_all(&vdir).unwrap();
+        fs::write(vdir.join("info.txt"), b"ok\n").unwrap();
+    }
+
+    fs::set_permissions(&dl, fs::Permissions::from_mode(0o555)).unwrap();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let ok = clinical::install_pcgr_bundle(&r, &pdir, &mut out, &mut err);
+    assert!(
+        !ok,
+        "empty pcgr_data/{bundle}/data must not count as installed"
+    );
+    let err_s = String::from_utf8_lossy(&err);
+    assert!(
+        err_s.contains(&format!("{pdir}/{bundle}")) && err_s.contains("remove it and retry"),
+        "expected recovery message on stderr, got: {err_s:?}"
+    );
+    assert!(
+        !String::from_utf8_lossy(&out).contains("already present"),
+        "must not claim already present"
+    );
+
+    let mut missing = og_setup::install::Missing::default();
+    let (mut out2, mut err2) = (Vec::new(), Vec::new());
+    let rc = clinical::clinical_data(&r, &mut missing, &mut out2, &mut err2);
+    fs::set_permissions(&dl, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(rc, 1, "clinical_data must exit 1 on partial pcgr_data");
+    assert!(
+        !missing.is_empty(),
+        "clinical_data must record partial PCGR bundle as missing"
+    );
+    assert_eq!(
+        fs::read_dir(&dl).unwrap().count(),
+        0,
+        "nothing should be downloaded"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// The sha256 of each bash reference function clinical.rs and disk.rs were
+/// ported from. A change to one of them in common.sh or setup.sh must be
+/// ported to Rust before updating its sha256 here.
+const PORTED_FROM: [(&str, &str, &str); 5] = [
+    (
+        "scripts/lib/common.sh",
+        "clinical_disk_ok",
+        "2145b5d5487fe853e78a49664d3065cb77beaa0be0ab19907282e7f6d92f4d0a",
+    ),
+    (
+        "scripts/lib/common.sh",
+        "install_vep_cache",
+        "e1342bf381187a68467d8e142931122f618bd0509db4d6ed87ef3d67ff0a039a",
+    ),
+    (
+        "scripts/lib/common.sh",
+        "install_pcgr_bundle",
+        "76334418a2bb4116ba07405ccb45885a54bad634043c039b5b8dcdc41e61f794",
+    ),
+    (
+        "scripts/setup.sh",
+        "install_vep_cache_opt_in",
+        "b09a59476dda7e70b3a0345582ce2f51cc52af3c8db78752029d7693c88f42a8",
+    ),
+    (
+        "scripts/setup.sh",
+        "install_clinical_data",
+        "64a9f9bad1e5db4311e6bff34be063da4833ebe03cdeda7808088d95c9fc60e5",
+    ),
+];
+
+fn shell_fn(rel_path: &str, name: &str) -> String {
+    let t = fs::read_to_string(root().join(rel_path)).unwrap();
+    let start = t
+        .find(&format!("\n{name}() {{\n"))
+        .unwrap_or_else(|| panic!("{rel_path} has no {name}()"));
+    let body = &t[start + 1..];
+    let end = body.find("\n}\n").unwrap();
+    body[..end + 3].to_owned()
+}
+
+fn sha256_bytes(bytes: &[u8]) -> String {
+    let d = scratch("sha");
+    let f = d.join("in");
+    fs::write(&f, bytes).unwrap();
+    let h = digest(Kind::Sha256, &f).unwrap();
+    let _ = fs::remove_dir_all(&d);
+    h
+}
+
+#[test]
+fn bash_clinical_functions_are_the_ones_ported() {
+    let mut changed = Vec::new();
+    for (rel_path, name, want) in PORTED_FROM {
+        let got = sha256_bytes(shell_fn(rel_path, name).as_bytes());
+        if got != want {
+            changed.push(format!("{rel_path}:{name} {got}"));
+        }
+    }
+    assert!(
+        changed.is_empty(),
+        "bash clinical reference functions changed since rust/crates/og-setup/src/install/clinical.rs \
+         was written from them; port the change to Rust and update PORTED_FROM: {changed:#?}"
+    );
+    // Control: one extra character changes the sha256.
+    let f = shell_fn("scripts/lib/common.sh", "install_vep_cache");
+    assert_ne!(sha256_bytes(format!("{f} ").as_bytes()), PORTED_FROM[1].2);
+}
+
+/// Publishing a staged tree uses atomic rename(2) with no cross-filesystem
+/// copy fallback; when vep_cache/homo_sapiens lives on another filesystem,
+/// staging happens under homo_sapiens so publication stays atomic.
+#[test]
+fn atomic_publish_refuses_cross_fs_and_stages_under_homo_sapiens() {
+    use std::os::unix::fs::MetadataExt;
+
+    let d = scratch("atomic-pub");
+    // Always check: rename_atomic refuses an existing non-empty destination.
+    let src = d.join("src");
+    let dst = d.join("dst");
+    fs::create_dir_all(&src).unwrap();
+    fs::create_dir_all(&dst).unwrap();
+    fs::write(src.join("info.txt"), b"ok\n").unwrap();
+    fs::write(dst.join("existing"), b"keep\n").unwrap();
+    let mut err = Vec::new();
+    assert!(!og_setup::install::keep::rename_atomic(
+        &src.to_string_lossy(),
+        &dst.to_string_lossy(),
+        &mut err
+    ));
+    assert!(
+        String::from_utf8_lossy(&err).contains("ERROR: cannot publish"),
+        "expected publish error, got: {}",
+        String::from_utf8_lossy(&err)
+    );
+    assert!(dst.join("existing").is_file());
+    assert!(!dst.join("info.txt").exists());
+
+    // Cross-filesystem check: use OG_TEST_OTHER_FS when given, or /dev/shm
+    // when it is on a different device than scratch (true on Linux).
+    let d_dev = fs::metadata(&d).unwrap().dev();
+    let other_root = std::env::var_os("OG_TEST_OTHER_FS")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let shm = PathBuf::from("/dev/shm");
+            fs::metadata(&shm)
+                .ok()
+                .filter(|m| m.dev() != d_dev)
+                .map(|_| shm)
+        });
+    if let Some(other_root) = other_root {
+        let other = other_root.join(format!("og-setup-twofs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&other);
+        fs::create_dir_all(&other).unwrap();
+        assert_ne!(
+            fs::metadata(&other).unwrap().dev(),
+            d_dev,
+            "cross-fs test requires two distinct filesystems"
+        );
+
+        // 1. rename_atomic across filesystems refuses with EXDEV and leaves dest absent.
+        let xdst = other.join("xdev-dst");
+        let mut xerr = Vec::new();
+        assert!(!og_setup::install::keep::rename_atomic(
+            &src.to_string_lossy(),
+            &xdst.to_string_lossy(),
+            &mut xerr
+        ));
+        let xerr_s = String::from_utf8_lossy(&xerr);
+        assert!(
+            xerr_s.contains("atomically across filesystems"),
+            "expected cross-fs message, got: {xerr_s:?}"
+        );
+        assert!(!xdst.exists(), "cross-fs refusal must not copy any files");
+
+        // 2. install_cache_from with vep_cache/homo_sapiens on the other filesystem
+        // stages inside homo_sapiens and publishes atomically.
+        let served = d.join("served");
+        fs::create_dir_all(&served).unwrap();
+        let (url, sums) = served_cache(&served, "vep116.tar.gz", "116_GRCh38", false);
+        let g = d.join("g");
+        let vep = g.join("vep_cache");
+        fs::create_dir_all(&vep).unwrap();
+        let hs_target = other.join("homo_sapiens_mnt");
+        fs::create_dir_all(&hs_target).unwrap();
+        std::os::unix::fs::symlink(&hs_target, vep.join("homo_sapiens")).unwrap();
+
+        let dl = d.join("dl");
+        let tarball = format!("{}/vep116.tar.gz", dl.display());
+        let r = run_for(&g, &dl, true);
+        let (mut out, mut ierr) = (Vec::new(), Vec::new());
+        assert!(
+            clinical::install_cache_from(
+                &r,
+                &vep.to_string_lossy(),
+                "116",
+                &url,
+                &tarball,
+                &sums,
+                &mut out,
+                &mut ierr
+            ),
+            "install_cache_from across mount failed: {}",
+            String::from_utf8_lossy(&ierr)
+        );
+        assert!(hs_target.join("116_GRCh38/info.txt").is_file());
+        assert!(staging_left(&vep).is_empty());
+        assert!(staging_left(&hs_target).is_empty());
+        let _ = fs::remove_dir_all(&other);
+    }
+
+    let _ = fs::remove_dir_all(&d);
 }
