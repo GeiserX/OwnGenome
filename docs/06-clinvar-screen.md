@@ -170,7 +170,7 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 
 ## Important Notes
 - Most hits will be **heterozygous carriers of recessive conditions** — this is normal and expected
-- A typical 30X WGS shows 0-10 pathogenic/likely pathogenic overlaps. The majority are benign carrier states for recessive conditions
+- Most 30X genomes show a handful of pathogenic/likely pathogenic hits, mostly carrier states for recessive conditions. The count is a rough guide, not a measured range: it depends on your ancestry, the ClinVar release, read depth and the caller, and the screen counts records of every review status. A count outside it is not a finding by itself
 - Focus review on: homozygous pathogenic, any autosomal dominant pathogenic, and compound heterozygous variants in the same gene
 - The ClinVar pathogenic database must be chr-prefixed to match the BAM/VCF coordinate system (done in step 00)
 - ClinVar is updated monthly — re-download periodically to catch newly classified variants
