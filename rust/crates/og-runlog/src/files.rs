@@ -41,11 +41,19 @@ impl RunStatus {
 
 /// Reads `logs/run_status.tsv`; `None` when there is none.
 pub fn read_run_status(path: &Path) -> io::Result<Option<RunStatus>> {
-    let Some(lines) = lines(path)? else {
-        return Ok(None);
-    };
+    Ok(lines(path)?.map(|lines| run_status_of(&lines)))
+}
+
+/// `logs/run_status.tsv` from bytes already read (`og mcp` reads the file
+/// through its own confined reader), as [`read_run_status`] parses it.
+pub fn parse_run_status(bytes: &[u8]) -> io::Result<RunStatus> {
+    let lines = Lines::new(bytes, Utf8::Replace).collect::<io::Result<Vec<_>>>()?;
+    Ok(run_status_of(&lines))
+}
+
+fn run_status_of(lines: &[String]) -> RunStatus {
     let mut st = RunStatus::default();
-    for line in &lines {
+    for line in lines {
         let c: Vec<&str> = line.split('\t').collect();
         if c.len() < 3 || c[0].starts_with('#') {
             continue;
@@ -60,7 +68,7 @@ pub fn read_run_status(path: &Path) -> io::Result<Option<RunStatus>> {
             _ => {}
         }
     }
-    Ok(Some(st))
+    st
 }
 
 /// One process's row of main.nf's `nextflow/process_status.tsv`.
@@ -224,6 +232,8 @@ mod tests {
         assert_eq!(st.steps["11"], "ok");
         assert_eq!(st.steps["14"], "skipped (no BAM)");
         assert!(read_run_status(&d.join("none")).unwrap().is_none());
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!(parse_run_status(&bytes).unwrap(), st);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

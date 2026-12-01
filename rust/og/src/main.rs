@@ -43,6 +43,8 @@ Run a genome (docs/getting-started.md):
                        the live site of a run
   og view serve [args]
                        igv.js over one sample's reads and calls
+  og mcp [--genome-dir DIR] [--config FILE] [--share status|findings] [--sample [ALIAS=]FOLDER]... [args]
+                       experimental: a local, read-only MCP server over a run and its report, for an AI client (docs/mcp.md)
 
 Pipeline helpers (the steps run these):
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
@@ -606,6 +608,7 @@ fn main() -> ExitCode {
             None => usage_error("the following arguments are required: view tool"),
         },
         "facts" => io(og_facts::cli, rest),
+        "mcp" => og_mcp::run(rest, tree_hash()),
         "couple" => match rest.first().map(String::as_str) {
             Some("screen") => io(og_couple::screen::cli, &rest[1..]),
             Some("genes") => io(og_couple::genes::cli, &rest[1..]),
