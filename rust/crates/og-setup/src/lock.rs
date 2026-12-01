@@ -127,7 +127,9 @@ pub fn acquire(lock: &Path, out: &mut dyn Write) -> io::Result<Lock> {
         Err(TryLockError::WouldBlock) => {
             let _ = writeln!(
                 out,
-                "  Waiting for {} (held by another process)...",
+                "  Waiting for {} (held by another process)...\n  To see which process holds it: fuser -v {} (or lsof {}). Do not delete the file while a process holds it; stop that process instead.",
+                path.display(),
+                path.display(),
                 path.display()
             );
             let _ = out.flush();
