@@ -76,7 +76,7 @@ show() { echo "--- $1"; cat "${G}/$1/mosaic/$1_mocha_summary.tsv" "${G}/$1/mosai
 check "MOCHA_IMAGE is pinned by digest" has '@sha256:[0-9a-f]{64}$' "$MOCHA_IMAGE"
 USAGE=$(docker run --rm "$MOCHA_IMAGE" bcftools +mocha 2>&1 || true)
 check "the image's plugin prints MOCHA_VERSION (${MOCHA_VERSION})" has "\(version ${MOCHA_VERSION}" "$USAGE"
-define_at() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" | sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p'; }
+define_at() { curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" | sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p'; }
 retry define_at "$MOCHA_COMMIT" > "${T}/define.txt"
 check_eq "mocha.c at MOCHA_COMMIT defines MOCHA_VERSION" "$(cat "${T}/define.txt")" "$MOCHA_VERSION"
 retry define_at 3eacae195e6228877ab354b3bef6c6a7ad360700 > "${T}/define_old.txt"

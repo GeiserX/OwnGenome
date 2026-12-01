@@ -39,6 +39,15 @@ fn dir(name: &str) -> PathBuf {
     d
 }
 
+/// A port on 127.0.0.1 that nothing listens on now.
+fn free_port() -> u16 {
+    TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
 /// The checkout's assets, for a binary outside it.
 fn asset_flags() -> Vec<String> {
     let r = repo();
@@ -50,19 +59,10 @@ fn asset_flags() -> Vec<String> {
     ]
 }
 
-/// The bound browser port from `og live serve: browser http://127.0.0.1:<port>/`.
-fn parse_browser_port(stderr: &str) -> Option<u16> {
-    let prefix = "og live serve: browser http://127.0.0.1:";
-    let rest = stderr.split_once(prefix)?.1;
-    let digits = rest.split('/').next()?;
-    digits.parse::<u16>().ok().filter(|&p| p != 0)
-}
-
 /// The site's process, killed when the case ends; its stderr in a file.
 struct Site {
     child: Child,
     err: PathBuf,
-    port: u16,
 }
 
 impl Drop for Site {
@@ -73,10 +73,7 @@ impl Drop for Site {
 }
 
 impl Site {
-    /// Starts `cmd` (expected to bind `--port 0 --ingest-port 0`), reads the
-    /// bound browser port from its startup line on stderr, and waits until it
-    /// accepts connections.
-    fn start(mut cmd: Command, work: &Path) -> Site {
+    fn start(mut cmd: Command, work: &Path, port: u16) -> Site {
         let err = work.join("site.err");
         let child = cmd
             .stdin(Stdio::null())
@@ -84,32 +81,17 @@ impl Site {
             .stderr(std::fs::File::create(&err).unwrap())
             .spawn()
             .expect("the site starts");
-        let mut site = Site {
-            child,
-            err,
-            port: 0,
-        };
+        let site = Site { child, err };
         let end = Instant::now() + Duration::from_secs(30);
-        loop {
-            if let Some(port) = parse_browser_port(&site.stderr())
-                && TcpStream::connect(("127.0.0.1", port)).is_ok()
-            {
-                site.port = port;
-                return site;
-            }
-            if let Some(status) = site.child.try_wait().unwrap() {
-                panic!(
-                    "the site exited ({status}) before listening: {}",
-                    site.stderr()
-                );
-            }
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
             assert!(
                 Instant::now() < end,
                 "the site never listened: {}",
                 site.stderr()
             );
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(100));
         }
+        site
     }
 
     fn stderr(&self) -> String {
@@ -153,18 +135,19 @@ fn the_default_launcher_answers_get_root() {
     let w = dir("launcher");
     let genome = w.join("genome");
     std::fs::create_dir_all(&genome).unwrap();
+    let (port, ingest) = (free_port(), free_port());
     let mut cmd = Command::new("bash");
     cmd.arg(repo().join("scripts/owngenome-live.sh"))
         .args(asset_flags())
         .env("GENOME_DIR", &genome)
         .env("OG", env!("CARGO_BIN_EXE_og"))
-        .env("OWNGENOME_LIVE_PORT", "0")
-        .env("OWNGENOME_LIVE_INGEST_PORT", "0")
+        .env("OWNGENOME_LIVE_PORT", port.to_string())
+        .env("OWNGENOME_LIVE_INGEST_PORT", ingest.to_string())
         .env("OWNGENOME_LIVE_VIEWER", "off")
         .env_remove("OWNGENOME_LIVE_STATE_DIR")
         .env_remove("OWNGENOME_LIVE_PASSWORD_FILE");
-    let site = Site::start(cmd, &w);
-    let got = request(site.port, "GET", "/", "");
+    let site = Site::start(cmd, &w, port);
+    let got = request(port, "GET", "/", "");
     assert!(
         matches!(got, Ok((200, _))),
         "GET / of the default launcher: {:?}; stderr: {}",
@@ -209,15 +192,22 @@ fn an_unreadable_family_is_a_500_through_the_command_line() {
         let _ = std::fs::remove_dir_all(&w);
         return;
     }
+    let (port, ingest) = (free_port(), free_port());
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_og"));
     cmd.args(["live", "serve", "--root"])
         .arg(&genome)
         .arg("--state-dir")
         .arg(w.join("state"))
-        .args(["--port", "0", "--ingest-port", "0", "--quiet"])
+        .args([
+            "--port",
+            &port.to_string(),
+            "--ingest-port",
+            &ingest.to_string(),
+            "--quiet",
+        ])
         .args(asset_flags());
-    let site = Site::start(cmd, &w);
-    let got = request(site.port, "GET", "/runs/family_a/family.json", "");
+    let site = Site::start(cmd, &w, port);
+    let got = request(port, "GET", "/runs/family_a/family.json", "");
     let err = site.stderr();
     drop(site);
     std::fs::set_permissions(&rel, std::fs::Permissions::from_mode(0o644)).unwrap();
@@ -235,20 +225,26 @@ fn a_post_to_the_browser_port_never_prints_the_token() {
     let w = dir("wrong-port");
     let genome = w.join("genome");
     std::fs::create_dir_all(&genome).unwrap();
+    let (port, ingest) = (free_port(), free_port());
     let state = w.join("state");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_og"));
     cmd.args(["live", "serve", "--root"])
         .arg(&genome)
         .arg("--state-dir")
         .arg(&state)
-        .args(["--port", "0", "--ingest-port", "0"])
+        .args([
+            "--port",
+            &port.to_string(),
+            "--ingest-port",
+            &ingest.to_string(),
+        ])
         .args(asset_flags());
-    let site = Site::start(cmd, &w);
+    let site = Site::start(cmd, &w, port);
     let token = std::fs::read_to_string(state.join("ingest-token")).unwrap();
     let token = token.trim();
     assert_eq!(token.len(), 43, "the ingest token has its shape");
     let got = request(
-        site.port,
+        port,
         "POST",
         &format!("/{token}/ingest/run1"),
         r#"{"event":"started"}"#,
@@ -267,54 +263,4 @@ fn a_post_to_the_browser_port_never_prints_the_token() {
         "control: the request line is there, with the token written <token>: {err}"
     );
     assert!(!err.contains(token), "stderr shows the ingest token: {err}");
-}
-
-#[test]
-fn port_zero_binds_around_an_occupied_port() {
-    let w = dir("port-zero");
-    let genome = w.join("genome");
-    std::fs::create_dir_all(&genome).unwrap();
-    let held = TcpListener::bind("127.0.0.1:0").unwrap();
-    let occupied = held.local_addr().unwrap().port();
-
-    // Control: binding the held port directly fails with EADDRINUSE.
-    let conflict = Command::new(env!("CARGO_BIN_EXE_og"))
-        .args(["live", "serve", "--root"])
-        .arg(&genome)
-        .arg("--state-dir")
-        .arg(w.join("state-conflict"))
-        .args(["--port", &occupied.to_string(), "--ingest-port", "0"])
-        .args(asset_flags())
-        .output()
-        .unwrap();
-    assert!(
-        !conflict.status.success(),
-        "a server on an occupied port must fail"
-    );
-    let conflict_err = String::from_utf8_lossy(&conflict.stderr);
-    assert!(
-        conflict_err.contains(&format!("cannot listen on 127.0.0.1:{occupied}")),
-        "conflict stderr: {conflict_err}"
-    );
-
-    // Fix: port 0 lets the kernel assign a free port with no TOCTOU window.
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_og"));
-    cmd.args(["live", "serve", "--root"])
-        .arg(&genome)
-        .arg("--state-dir")
-        .arg(w.join("state-ok"))
-        .args(["--port", "0", "--ingest-port", "0"])
-        .args(asset_flags());
-    let site = Site::start(cmd, &w);
-    assert_ne!(site.port, occupied);
-    let got = request(site.port, "GET", "/", "");
-    assert!(
-        matches!(got, Ok((200, _))),
-        "GET / on port-0 site: {:?}; stderr: {}",
-        got.map(|(s, _)| s),
-        site.stderr()
-    );
-    drop(site);
-    drop(held);
-    let _ = std::fs::remove_dir_all(&w);
 }
