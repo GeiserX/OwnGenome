@@ -10,6 +10,13 @@ fasta="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 validator="${SCRIPTS}/validate-setup.sh"
 check=("$validator")
 
+run_expect 2 removed-bash-check env OG_SETUP=bash "$REPO_ROOT/bin/og" setup check
+run_expect 2 removed-bash-wrapper env OG_SETUP=bash "$validator"
+for case_name in removed-bash-check removed-bash-wrapper; do
+  output_has "$case_name" 'The Bash setup check has been removed.*Unset OG_SETUP'
+  output_lacks "$case_name" 'System Requirements|\[OK\]'
+done
+
 if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$fasta"
   run_expect 1 unreadable-fasta "${check[@]}"
@@ -167,7 +174,7 @@ output_has "missing-pgs-og" '\[WARN\].*PGS Catalog manifest missing or unreadabl
 output_lacks "missing-pgs-og" 'all 0 of assets/pgs_scores.tsv'
 
 # The compatibility wrapper passes --help to og.
-run_expect 0 "help-og" env "$validator" --help
+run_expect 0 "help-og" env OG_SETUP=bash "$validator" --help
 output_has "help-og" 'usage: og setup check \[SAMPLE\]'
 
 # Preserve the trailing newline in REF_FASTA and catch the REF mismatch.
