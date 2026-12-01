@@ -8,7 +8,20 @@ secondary_findings_setting() {
   elif [ -f "$dir/logs/run_status.tsv" ]; then
     value=$(awk -F '\t' '
       $1 == "meta" && $2 == "cpsr_secondary_findings" { setting = $3 }
-      $1 == "meta" && $2 == "command" && $3 ~ / CPSR_SECONDARY_FINDINGS=false .*\/run-all\.sh / { legacy = "false" }
+      $1 == "meta" && $2 == "command" {
+        n = split($3, words, /[[:space:]]+/)
+        legacy = ""
+        for (i = 4; i <= n && words[i] !~ /(^|\/)run-all\.sh$/; i++)
+          if (words[i] == "CPSR_SECONDARY_FINDINGS=false") legacy = "false"
+        if (i > n) legacy = ""
+        for (i += 3; i <= n; i++) {
+          if (words[i] == "--cpsr_secondary_findings" && i < n) legacy = words[++i]
+          else if (words[i] ~ /^--cpsr_secondary_findings=/) {
+            legacy = words[i]
+            sub(/^--cpsr_secondary_findings=/, "", legacy)
+          }
+        }
+      }
       END { print setting != "" ? setting : legacy }
     ' "$dir/logs/run_status.tsv") || return
   fi

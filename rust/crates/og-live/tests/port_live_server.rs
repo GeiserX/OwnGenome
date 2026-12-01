@@ -885,6 +885,7 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
         {"gene":"MYH7","chrom":"chr1","pos":100,"ref":"A","alt":"G","significance":"Pathogenic","stars":2}
     ]}}}}"#).unwrap();
     assert_eq!(get(srv.port(), &path("report.html")).status, 200);
+    assert_eq!(get(srv.port(), &path("clinvar/hits.tsv")).status, 200);
     assert!(
         get(srv.port(), &path("results.json"))
             .text()
@@ -893,7 +894,16 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
 
     fs::write(d.join(".owngenome-secondary-findings"), "false\n").unwrap();
     let pending = get(srv.port(), &path("report.html"));
+    let message = "The saved report is hidden until a filtered report is ready.";
+    assert_eq!(pending.status, 409);
     assert!(!pending.text().contains("MYH7"));
+    let run_page = get(srv.port(), &path("")).text();
+    assert!(run_page.contains(message));
+    assert!(run_page.contains(r#"id="report-link" hidden"#));
+    assert!(run_page.contains(r#"id="report-btn" hidden"#));
+    let state = get(srv.port(), &path("state.json")).json();
+    assert_eq!(s(get_key(&state, "report_pending")), message);
+    assert!(s(get_key(&state, "results_stamp")).ends_with("-filtered"));
     assert!(
         pending
             .text()
@@ -908,16 +918,105 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
     );
     assert!(!get(srv.port(), "/runs.json").text().contains("MYH7"));
 
-    fs::write(&html, "<meta name=\"owngenome-secondary-findings\" content=\"false\">\n<p>Cancer predisposition (BRCA1)</p>").unwrap();
+    fs::write(d.join("summary.json"), r#"{
+        "sample":"DEMO-001",
+        "secondary_findings":false,
+        "sections":{
+          "clinical":{"state":"ok","data":{"variants":1,"genes":1,"by_impact":{"HIGH":1}}},
+          "cpsr":{"state":"ok","data":{"classification":{"Pathogenic":1},"call_floor_dp":10,"low_confidence":0,"plp":[
+            {"gene":"BRCA1","variant":"chr1:102 A>C","final":"Pathogenic"}
+          ]}},
+          "cpic":{"state":"ok","data":{"non_normal":1,"ambiguous":0,"not_called":0,"warnings":[],"genes":[
+            {"gene":"RYR1","diplotype":"fixture","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"}
+          ]}}
+        }
+    }"#).unwrap();
+    let completed = [
+        ("CLINICAL:CPSR", 10),
+        ("ANNOTATION:CLINICAL_FILTER", 11),
+        ("PGX:CPIC_LOOKUP", 12),
+    ]
+    .map(|(process, id)| {
+        format!(
+        r#"{{"event":"process_completed","utcTime":"2026-01-02T10:07:00Z","trace":{{"task_id":{id},
+           "name":"{process} ({RUN})","process":"{process}","tag":"{RUN}","status":"COMPLETED",
+           "exit":0,"start":1767348360000,"complete":1767348420000}}}}"#
+    ).replace('\n', "")
+    });
+    store(&w, RUN, &completed.each_ref().map(String::as_str));
+    let results = get(srv.port(), &path("results.json")).text();
+    for expected in [
+        "Variants after the clinical filter",
+        "Cancer predisposition (BRCA1)",
+        "one finding should go to a doctor",
+        "One medicine result",
+        "RYR1: Malignant Hyperthermia Susceptibility",
+    ] {
+        assert!(results.contains(expected), "missing {expected}: {results}");
+    }
+    for hidden in ["MYH7", "ACMG SF", "Secondary finding"] {
+        assert!(!results.contains(hidden), "unexpected {hidden}");
+    }
+    let state = get(srv.port(), &path("state.json")).json();
+    assert_eq!(s(get_key(&state, "report_pending")), message);
+    assert!(s(get_key(&state, "results_stamp")).ends_with("-filtered"));
+    let headlines = get_key(&state, "headlines");
     assert!(
-        get(srv.port(), &path("report.html"))
-            .text()
-            .contains("BRCA1")
+        s(get_key(get_key(headlines, "cpsr"), "text"))
+            .contains("Pathogenic/Likely Pathogenic rows: 1"),
+        "{headlines:?}"
     );
+
+    // This raw path is allowed by a plugin even if the report links are
+    // pruned. Only the raw-result gate can withhold it.
+    fs::create_dir_all(d.join("recheck")).unwrap();
+    fs::write(d.join("recheck/state.json"), "{}").unwrap();
+    fs::create_dir_all(d.join("pharmcat")).unwrap();
+    fs::write(d.join("pharmcat/fixture.html"), "<p>Drug safety</p>").unwrap();
+    fs::create_dir_all(d.join("cpic")).unwrap();
+    fs::write(
+        d.join("cpic/fixture.tsv"),
+        "Gene\tPhenotype\nRYR1\tMalignant Hyperthermia Susceptibility\n",
+    )
+    .unwrap();
+    fs::write(
+        &html,
+        concat!(
+            "<meta name=\"owngenome-secondary-findings\" content=\"false\">\n",
+            "<p>Cancer predisposition (BRCA1)</p>",
+            "<a href=\"clinvar/hits.tsv\">ClinVar table</a>",
+            "<a href=\"recheck/state.json\">Raw recheck</a>",
+            "<a href=\"pharmcat/fixture.html\">PharmCAT</a>",
+            "<a href=\"cpic/fixture.tsv\">CPIC</a>",
+        ),
+    )
+    .unwrap();
+    let report = get(srv.port(), &path("report.html"));
+    assert_eq!(report.status, 200);
+    assert!(report.text().contains("BRCA1"));
+    assert!(report.text().contains("recheck/state.json"));
+    assert_eq!(get(srv.port(), &path("recheck/state.json")).status, 404);
+    assert_eq!(get(srv.port(), &path("clinvar/hits.tsv")).status, 404);
+    assert_eq!(get(srv.port(), &path("pharmcat/fixture.html")).status, 200);
+    assert_eq!(get(srv.port(), &path("cpic/fixture.tsv")).status, 200);
+    let ready = get(srv.port(), &path("state.json")).json();
+    assert_eq!(get_key(&ready, "report_pending"), &Value::Null);
+    assert_eq!(
+        get_key(&ready, "results_stamp"),
+        get_key(&state, "results_stamp")
+    );
+    let run_page = get(srv.port(), &path("")).text();
+    assert!(!run_page.contains(message));
+    assert!(!run_page.contains(r#"id="report-link" hidden"#));
+    assert!(!run_page.contains(r#"id="report-btn" hidden"#));
+
     fs::write(
         d.join(&search_name),
         r#"{"secondary_findings":false,"terms":{"BRCA1":[]}}"#,
     )
     .unwrap();
     assert_eq!(get(srv.port(), &path(&search_name)).status, 200);
+    fs::write(d.join(".owngenome-secondary-findings"), "true\n").unwrap();
+    assert_eq!(get(srv.port(), &path("recheck/state.json")).status, 200);
+    assert_eq!(get(srv.port(), &path("clinvar/hits.tsv")).status, 200);
 }

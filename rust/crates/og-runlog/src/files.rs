@@ -231,14 +231,35 @@ pub fn secondary_findings_enabled(dir: &Path) -> io::Result<bool> {
             .meta
             .get("command")
             .and_then(|command| shlex::split(command))
-            .is_some_and(|words| {
-                words
-                    .iter()
-                    .skip(3) // cd, working directory, &&
-                    .take_while(|word| !word.ends_with("/run-all.sh"))
-                    .any(|word| word == "CPSR_SECONDARY_FINDINGS=false")
-            })
+            .is_some_and(|words| recorded_opt_out(&words))
     }))
+}
+
+fn recorded_opt_out(words: &[String]) -> bool {
+    // cd, working directory, &&, assignments, run-all.sh, sample, sex, switches
+    let Some(launcher) = words
+        .iter()
+        .skip(3)
+        .position(|word| word == "run-all.sh" || word.ends_with("/run-all.sh"))
+        .map(|index| index + 3)
+    else {
+        return false;
+    };
+    let mut off = words[3..launcher]
+        .iter()
+        .any(|word| word == "CPSR_SECONDARY_FINDINGS=false");
+    let mut args = words.iter().skip(launcher + 3);
+    while let Some(arg) = args.next() {
+        let setting = if arg == "--cpsr_secondary_findings" {
+            args.next().map(String::as_str)
+        } else {
+            arg.strip_prefix("--cpsr_secondary_findings=")
+        };
+        if let Some(setting) = setting {
+            off = setting == "false";
+        }
+    }
+    off
 }
 
 /// This artifact was generated with filtering enabled.
@@ -271,6 +292,25 @@ mod tests {
         assert_eq!(st.steps["14"], "skipped (no BAM)");
         assert!(read_run_status(&d.join("none")).unwrap().is_none());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn secondary_findings_follow_the_recorded_launcher_command() {
+        let d = tmp("sf-recorded");
+        let logs = d.join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        let status = logs.join("run_status.tsv");
+        for command in [
+            "cd '/run folder' && CPSR_SECONDARY_FINDINGS=false ./scripts/run-all.sh S male",
+            "cd /run && ./scripts/run-all.sh S male --cpsr_secondary_findings false",
+            "cd /run && ./scripts/run-all.sh S male --cpsr_secondary_findings=false",
+        ] {
+            std::fs::write(&status, format!("meta\tcommand\t{command}\n")).unwrap();
+            assert!(!secondary_findings_enabled(&d).unwrap(), "{command}");
+        }
+        std::fs::write(d.join(PREFERENCE), "true\n").unwrap();
+        assert!(secondary_findings_enabled(&d).unwrap());
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

@@ -276,6 +276,9 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         .iter()
         .filter_map(|name| {
             let name = match *name {
+                "ACMG_NOTE" if og_summary::secondary_findings::filtered(summary.root()) => {
+                    return None;
+                }
                 "ROH_NOTE" => notes::roh_note_key(get(summary.section("roh").data, "af_used")),
                 name => name,
             };

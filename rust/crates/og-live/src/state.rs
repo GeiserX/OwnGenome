@@ -600,6 +600,7 @@ pub struct Live {
     pub max_streams: AtomicUsize,
     pub stopping: AtomicBool,
     summaries: Mutex<HashMap<String, SummaryEntry>>,
+    pub(crate) sidecars: crate::search::Sidecars,
     /// summary.json path -> (its stamp, its overview).
     attention_cache: Mutex<HashMap<PathBuf, Stamped>>,
     /// run -> (the summary results.json reads now, its overview).
@@ -633,6 +634,7 @@ impl Live {
             streams: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
             summaries: Mutex::new(HashMap::new()),
+            sidecars: crate::search::Sidecars::default(),
             attention_cache: Mutex::new(HashMap::new()),
             summary_overviews: Mutex::new(HashMap::new()),
             live_overview: Mutex::new(HashMap::new()),

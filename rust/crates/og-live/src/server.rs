@@ -623,7 +623,11 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     let name = run.name.as_str();
     match rest {
         "" => {
-            let page = sf::run_page(&req.live.cfg.assets, name, run.is_family());
+            let pending = run.dir.as_deref().is_some_and(|dir| {
+                !state::secondary_findings_enabled(dir) && !runs::filtered_report_exists(name, dir)
+            });
+            let page =
+                sf::run_page_with_report(&req.live.cfg.assets, name, run.is_family(), pending);
             req.log("run", name, "-", 200);
             return match page {
                 Ok(p) => req.send_body(200, "text/html; charset=utf-8", p),

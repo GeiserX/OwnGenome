@@ -196,9 +196,20 @@ fn one_gene(g: &str) -> BTreeSet<String> {
 
 /// The variants of step 23 or 31's summary table: the gene column (`GENE`
 /// or `SYMBOL`), and for step 31 the rsIDs of `Existing_variation`.
-fn table_records(path: &str, gene_col: &str, with_rsids: bool) -> Result<Vec<Record>, ReadError> {
+fn table_records(
+    path: &str,
+    gene_col: &str,
+    with_rsids: bool,
+    hide: bool,
+) -> Result<Vec<Record>, ReadError> {
     Ok(rows(path)?
         .iter()
+        .filter(|r| {
+            !hide
+                || !["GENE", "SYMBOL"]
+                    .iter()
+                    .any(|key| og_summary::secondary_findings::hides(cell_or(r, key)))
+        })
         .map(|r| {
             let c = |k: &str| cell(r, k).unwrap_or("None").to_owned();
             let (chrom, pos) = (c("CHROM"), c("POS"));
@@ -224,10 +235,15 @@ fn vcf_records(
     path: &str,
     gene_tag: Option<&str>,
     with_rsids: bool,
+    hide: bool,
 ) -> Result<Vec<Record>, ReadError> {
     let mut fmt: Option<Vec<String>> = None;
     let mut out = Vec::new();
+    let mut visibility = og_summary::secondary_findings::VcfGenes::default();
     each_line(path, |line| {
+        if hide && visibility.hides(line) {
+            return;
+        }
         if line.starts_with("##INFO=<ID=CSQ") {
             fmt = line.split_once("Format: ").and_then(|(_, f)| {
                 let f: String = f.chars().take_while(|&c| c != '"').collect();
@@ -282,13 +298,13 @@ fn vcf_records(
 /// The variants of a section whose genes are in its step's table, not in
 /// summary.json: step 23 (`clinical`) and step 31 (`slivar`). `None` for
 /// any other section.
-fn table_of(key: &str, path: &str) -> Option<Result<Vec<Record>, ReadError>> {
+fn table_of(key: &str, path: &str, hide: bool) -> Option<Result<Vec<Record>, ReadError>> {
     let tsv = path.ends_with(".tsv");
     Some(match (key, tsv) {
-        ("clinical", true) => table_records(path, "GENE", false),
-        ("clinical", false) => vcf_records(path, Some("PGP_GENE"), false),
-        ("slivar", true) => table_records(path, "SYMBOL", true),
-        ("slivar", false) => vcf_records(path, None, true),
+        ("clinical", true) => table_records(path, "GENE", false, hide),
+        ("clinical", false) => vcf_records(path, Some("PGP_GENE"), false, hide),
+        ("slivar", true) => table_records(path, "SYMBOL", true, hide),
+        ("slivar", false) => vcf_records(path, None, true, hide),
         _ => return None,
     })
 }
@@ -528,7 +544,7 @@ pub fn build(
         if !std::path::Path::new(&path).is_file() {
             continue;
         }
-        let records = match table_of(key, &path) {
+        let records = match table_of(key, &path, hide) {
             None => continue,
             Some(Ok(r)) => r,
             Some(Err(e)) => {
@@ -541,13 +557,6 @@ pub fn build(
             }
         };
         for (txt, locus, genes, rsids) in records {
-            if hide
-                && genes
-                    .iter()
-                    .any(|gene| og_summary::secondary_findings::hides(gene))
-            {
-                continue;
-            }
             for n in genes.union(&rsids) {
                 add(n, &txt, Some(&locus));
             }

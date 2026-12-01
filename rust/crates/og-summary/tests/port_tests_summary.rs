@@ -2215,3 +2215,83 @@ fn secondary_findings_opt_out_keeps_primary_cpsr_and_other_clinvar_results() {
             .contains("MYH7")
     );
 }
+
+#[test]
+fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
+    let d = Sample::new("sf-opt-out-sections", "S");
+    let header = VCF.replace(
+        "#CHROM",
+        "##INFO=<ID=CSQ,Description=\"Format: Allele|IMPACT|SYMBOL\">\n#CHROM",
+    );
+    let vcf = format!(
+        "{header}chr1\t101\t.\tA\tT\t.\tPASS\tPGP_GENE=CFTR;CSQ=T|HIGH|CFTR,T|LOW|MYH7\tGT\t0/1\n\
+         chr1\t102\t.\tA\tC\t.\tPASS\tGENEINFO=MYH7:1;CSQ=C|HIGH|CFTR\tGT\t0/1\n\
+         chr1\t103\t.\tA\tG\t.\tPASS\tGENEINFO=CFTR:2;CSQ=G|HIGH|CFTR\tGT\t0/1\n"
+    );
+    d.gzip(CLINICAL_VCF, &vcf);
+    d.gzip("slivar/S_prioritized.vcf.gz", &vcf);
+    d.put(
+        CLINVAR,
+        format!(
+            "{VCF}chr14\t23412800\t.\tA\tT\t.\tPASS\tGENEINFO=MYH7:1;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n\
+             chr7\t117530000\t.\tA\tG\t.\tPASS\tGENEINFO=CFTR:2;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n"
+        ),
+    );
+    d.put(
+        "annotsv/S_sv_class4_5_checked.tsv",
+        "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tCommon\n\
+         1\t14\t23412800\t23412900\tDEL\t4\tmanta\tMYH7;CFTR\tno\t\tno\n\
+         2\t7\t117530000\t117530100\tDEL\t4\tmanta\tCFTR\tno\t\tno\n",
+    );
+    d.put(
+        "exomiser/S_exomiser_top.tsv",
+        "rank\tgene\tmoi\texomiser_score\tphenotype_score\tvariant\tgenotype\tconsequence\thgvs\tacmg\tdisease\n\
+         1\tMYH7\tAD\t0.9\t0.8\tchr14:23412800\t0/1\tmissense\t.\tP\tCardiomyopathy\n\
+         2\tCFTR\tAR\t0.7\t0.6\tchr7:117530000\t0/1\tmissense\t.\tP\tCystic fibrosis\n",
+    );
+    d.put(
+        "couple/S_couple_carrier.tsv",
+        format!(
+            "{COUPLE_HEADER}MYH7\tAD\tACMG\tCardiomyopathy\tone_partner\t.\tS\tvariant\tB\t.\t.\n\
+             CFTR\tAR\tACMG\tCystic fibrosis\tone_partner\t.\tS\tvariant\tB\t.\t.\n"
+        ),
+    );
+    d.put(
+        CPIC,
+        "Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\tMalignant Hyperthermia Susceptibility\tnon-normal\n",
+    );
+    let before = d.collect();
+    for (section, field, n) in [
+        ("clinical", "variants", "3"),
+        ("slivar", "prioritized", "3"),
+        ("annotsv", "count", "2"),
+        ("couple", "one_partner", "2"),
+    ] {
+        expect(data(&before, section), field, n);
+    }
+    d.put(".owngenome-secondary-findings", "false\n");
+    let after = d.collect();
+    let snapshot = Value::Object(
+        [
+            ("clinical_variants", "clinical", "variants"),
+            ("slivar_prioritized", "slivar", "prioritized"),
+            ("carrier_gene", "carrier", "carriers.0.gene"),
+            ("annotsv_variants", "annotsv", "count"),
+            ("exomiser_gene", "exomiser", "genes.0.gene"),
+            ("couple_one_partner", "couple", "one_partner"),
+            ("cpic_non_normal", "cpic", "non_normal"),
+            ("cpic_gene", "cpic", "genes.0.gene"),
+            ("cpic_phenotype", "cpic", "genes.0.phenotype"),
+        ]
+        .into_iter()
+        .map(|(key, section, field)| (key.into(), at(data(&after, section), field).clone()))
+        .collect(),
+    );
+    assert_eq!(
+        snapshot,
+        loads(include_str!("acmg_opt_out_sections.json")).unwrap()
+    );
+    let json = dumps(&after, &Dump::default()).unwrap();
+    assert!(!json.contains("MYH7"));
+    assert!(!json.contains("ACMG SF"));
+}

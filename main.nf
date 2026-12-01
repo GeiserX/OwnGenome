@@ -508,24 +508,34 @@ workflow {
         if (saved != null && !(saved in ["true", "false"])) {
             error "Invalid secondary-findings preference for ${row.sample}"
         }
-        def enabled = (sf_choice ?: saved) != "false"
-        if (sf_choice != null && sf_choice != saved && (!enabled || saved != null)) {
+        def recorded = null
+        if (saved == null && dir.resolve("logs/run_status.tsv").exists()) {
+            // Match run-all.sh's fallback for a run without a preference file.
+            def setting = ['bash', '-c', '. "$0" && secondary_findings_setting "$1" ""',
+                "${projectDir}/scripts/lib/secondary-findings.sh", dir.toString()].execute()
+            recorded = setting.text.trim()
+            if (setting.waitFor() != 0) {
+                error "Cannot read the secondary-findings preference for ${row.sample}"
+            }
+        }
+        def previous = (saved ?: recorded) == "false" ? "false" : "true"
+        def choice = sf_choice ?: previous
+        if (choice != saved && (choice == "false" || choice != previous)) {
             java.nio.file.Files.createDirectories(dir)
             def tmp = java.nio.file.Files.createTempFile(dir, ".owngenome-secondary-findings.", ".tmp")
-            java.nio.file.Files.writeString(tmp, sf_choice + "\n")
+            java.nio.file.Files.writeString(tmp, choice + "\n")
             // The live site can run as a different account from Nextflow.
             tmp.toFile().setReadable(true, false)
             java.nio.file.Files.move(tmp, preference, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                 java.nio.file.StandardCopyOption.REPLACE_EXISTING)
         }
-        [(row.sample): enabled]
+        [(row.sample): choice != "false"]
     }
 
     ch_rows = Channel
         .fromList(samplesheet_rows)
         .map { row ->
             def meta = [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null]
-            if (!sf_by_sample[row.sample]) meta.secondary_findings = false
             [meta, row]
         }
 
@@ -923,7 +933,8 @@ workflow {
         ch_bam,
         ch_gencode_exons,
         ch_prs_score_sets,
-        ch_roh_af_panel
+        ch_roh_af_panel,
+        sf_by_sample
     )
 
     // ─── Traits panel (traits, step 42) ─────────────────────────────────
@@ -1418,6 +1429,7 @@ workflow {
         .filter { items -> items[1] != null }
         .map { id, meta, vcf, files, gvcf ->
             def report_meta = meta + [tools: tools_list, model_type: params.model_type]
+            if (!sf_by_sample[id]) report_meta.secondary_findings = false
             gvcf ? [report_meta + [gvcf: gvcf.collect { f -> f.name }], vcf, files + gvcf] : [report_meta, vcf, files]
         }
 

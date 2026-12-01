@@ -57,7 +57,8 @@ process HTML_REPORT {
     tag "$meta.id"
     label 'process_low'
 
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode
+    // Republish the selected preference's outputs when -resume reuses a previous task.
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
     tuple val(meta), path(vcf, stageAs: 'input/sample.vcf.gz'), path(outputs, stageAs: 'input/*')
@@ -193,8 +194,10 @@ process HTML_REPORT {
     """
 
     stub:
+    def sf_setting = meta.secondary_findings == false ? 'false' : 'true'
     """
-    touch ${meta.id}_report.html summary.json ${meta.id}_search_index.json ${meta.id}_charts.json
+    printf 'secondary_findings=%s\\n' '${sf_setting}' > ${meta.id}_report.html
+    touch summary.json ${meta.id}_search_index.json ${meta.id}_charts.json
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

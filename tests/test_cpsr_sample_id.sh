@@ -90,7 +90,7 @@ render() {
   awk -v block="$1" -v mid="$2" '
     function die(m) { print m > "/dev/stderr"; bad = 1; exit 1 }
     state == 0 && $0 ~ ("^[ \t]*" block ":[ \t]*$") { state = 1; next }
-    state == 1 && /^[ \t]*def sf_args = cpsrSecondaryArgs\(meta\.secondary_findings != false\)[ \t]*$/ { next }
+    state == 1 && /^[ \t]*def sf_args = cpsrSecondaryArgs\(secondary_findings\)[ \t]*$/ { next }
     state == 1 && /^[ \t]*"""[ \t]*$/ { state = 2; next }
     state == 1 { pre = pre $0 "\n"; next }
     state == 2 && /^[ \t]*"""[ \t]*$/ { state = 3; exit }

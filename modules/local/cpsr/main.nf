@@ -41,10 +41,11 @@ process CPSR {
     tag "$meta.id"
     label 'process_medium'
 
-    publishDir { "${params.outdir}/${meta.id}/cpsr" }, mode: params.publish_dir_mode
+    // Republish the selected preference's outputs when -resume reuses a previous task.
+    publishDir { "${params.outdir}/${meta.id}/cpsr" }, mode: params.publish_dir_mode, overwrite: true
 
     input:
-    tuple val(meta), path(vcf), path(vcf_index)
+    tuple val(meta), path(vcf), path(vcf_index), val(secondary_findings)
     path(pcgr_data)
     path(vep_cache_cpsr)
 
@@ -57,7 +58,7 @@ process CPSR {
     task.ext.when == null || task.ext.when
 
     script:
-    def sf_args = cpsrSecondaryArgs(meta.secondary_findings != false)
+    def sf_args = cpsrSecondaryArgs(secondary_findings)
     """
     # Root under Docker (nextflow.config): give every file of the work directory back on any exit,
     # also when the task fails or one of its programs is killed for memory (a kill of the whole container
@@ -87,11 +88,12 @@ process CPSR {
     """
 
     stub:
-    def sf_args = cpsrSecondaryArgs(meta.secondary_findings != false)
+    def sf_args = cpsrSecondaryArgs(secondary_findings)
     """
     echo "cpsr options: --panel_id 0 ${sf_args} --force_overwrite"
     cpsr_id=\$(cpsr_sample_id '${meta.id}')
-    touch "\$cpsr_id".cpsr.grch38.html "\$cpsr_id".cpsr.grch38.classification.tsv.gz
+    printf '%s\\n' '${sf_args}' > "\$cpsr_id".cpsr.grch38.html
+    touch "\$cpsr_id".cpsr.grch38.classification.tsv.gz
     cpsr_sample_id --rename . '${meta.id}'
 
     cat <<-END_VERSIONS > versions.yml

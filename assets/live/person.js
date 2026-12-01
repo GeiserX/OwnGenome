@@ -420,7 +420,8 @@
     }
     add(margin, U.caveat(c.caveat));
     var foot = el('p', { 'class': 'card-links' });
-    add(foot, el('a', { href: 'report.html#' + encodeURIComponent(c.anchor), 'class': 'report' }, 'Open in the report'));
+    add(foot, U.reportLink({ href: 'report.html#' + encodeURIComponent(c.anchor), 'class': 'report' },
+      'Open in the report', state && state.report_pending));
     var reads = c.viewer || [];
     if (g === 'show' && reads.length) {
       // The demo has no reads: say so here, not on the page the link would open.
@@ -1144,7 +1145,7 @@
   function restoreFolds() { foldKeys().forEach(function (x) { if (foldState[x[0]]) { x[1].open = true; } }); }
   function redraw(force) {
     var k = JSON.stringify([doneSet(), state && state.run && state.run.state, !!results, !!family, familyStatus, Object.keys(shown),
-      state && state.plugins && state.plugins.recheck && state.plugins.recheck.mtime,
+      state && state.report_pending, state && state.plugins && state.plugins.recheck && state.plugins.recheck.mtime,
       // Every step's state: one can move from waiting to not finished with the done set unchanged.
       ((state && state.steps) || []).map(function (s) { return s.step + ':' + s.state; })]);
     if (!force && k === drawnKey) { header(); return; }
@@ -1173,6 +1174,7 @@
     name: 'person',
     onState: function (s) {
       if (!openingSeeded) { shown = U.openedActs(); openingSeeded = true; }
+      if (U.filteredResults(s) && !U.filteredResults(state)) { results = null; }
       state = s;
       loadFamily();
       if (!replay || !results) { load(); }

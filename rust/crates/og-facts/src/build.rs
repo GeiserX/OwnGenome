@@ -491,7 +491,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
                 ("level", s("sensitive")),
                 (
                     "reason",
-                    s(if hide && g == "acmg_sf_cancer" {
+                    s(if hide && g.starts_with("acmg_sf_") {
                         "cancer_predisposition"
                     } else {
                         g

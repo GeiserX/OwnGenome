@@ -1450,6 +1450,37 @@ fn secondary_findings_opt_out_refuses_a_previous_summary() {
         body.insert_str(1, "\"secondary_findings\":false,");
         std::fs::write(path, body).unwrap();
     }
+    let tgf = panels
+        .sensitive
+        .iter()
+        .find(|(span, group)| span.gene == "TGFBR1" && group == "acmg_sf_cardiovascular")
+        .unwrap()
+        .0
+        .clone();
+    let pos = tgf.start + 1;
+    let hit = hit(&tgf.chrom, pos, "TGFBR1", "het", "Pathogenic", 2, None);
+    let (r, a) = snv(pos);
+    let vascular_dir = folder(
+        "sf-opt-out-tgfbr1",
+        &format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{hit}]}}}},
+            "cpsr":{{"state":"ok","data":{{"plp":[{{"gene":"TGFBR1","variant":"{}:{pos} {r}>{a}"}}]}}}}"#,
+            tgf.chrom
+        ),
+    );
+    let path = vascular_dir.join("summary.json");
+    let mut body = std::fs::read_to_string(&path).unwrap();
+    body.insert_str(1, "\"secondary_findings\":false,");
+    std::fs::write(path, body).unwrap();
+    let vascular = build(SAMPLE, &vascular_dir, &panels, &mut genome()).unwrap();
+    let primary = fact(&vascular, "monogenic_pathogenic", "TGFBR1");
+    assert_eq!(primary.len(), 1);
+    assert_eq!(
+        st(primary[0], &["sensitivity", "reason"]),
+        "cancer_predisposition"
+    );
+    std::fs::remove_dir_all(vascular_dir).unwrap();
+
     let cancer = build(SAMPLE, &d, &panels, &mut genome()).unwrap();
     assert!(fact(&cancer, "acmg_sf", "BRCA2").is_empty());
     assert_eq!(fact(&cancer, "monogenic_pathogenic", "BRCA2").len(), 1);

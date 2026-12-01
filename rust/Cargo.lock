@@ -898,6 +898,7 @@ version = "0.1.0"
 dependencies = [
  "memchr",
  "og-io",
+ "og-summary",
  "pycompat",
 ]
 

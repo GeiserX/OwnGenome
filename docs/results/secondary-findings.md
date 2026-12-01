@@ -66,9 +66,9 @@ CPSR_SECONDARY_FINDINGS=false ./scripts/run-all.sh <sample> <male|female>
 CPSR_SECONDARY_FINDINGS=false ./scripts/17-cpsr.sh <sample>
 ```
 
-With a direct Nextflow run, pass `--cpsr_secondary_findings false`. A new sample shows secondary findings by default. The sample keeps your choice for partial runs and `og recheck --rerun`. Set the same option to `true` to show secondary findings again.
+With a direct Nextflow run, pass `--cpsr_secondary_findings false`. A new sample shows secondary findings by default. The sample keeps your choice for partial runs and `og recheck --rerun`. Set the same option to `true` to include secondary findings the next time you generate the report. Changing the setting when you resume a Nextflow run reuses the cached results of unrelated steps.
 
-With the preference off, OwnGenome hides results for genes on the ACMG list that are outside the CPSR cancer panel. This applies to the report, live highlights and counts, ClinVar review rows, the search index, JSON exports and the OwnHealth handoff. CPSR still reports primary cancer findings in genes on both lists, such as BRCA1. OwnGenome counts them as primary findings.
+With the preference off, OwnGenome hides results for genes on the ACMG list that are outside the CPSR cancer panel. This applies to the report, live highlights and counts, ClinVar review rows, the search index, JSON exports and the OwnHealth handoff. Genotype lookup keeps the genotype and omits the ClinVar classification for a hidden gene. Rebuild the summary before using it with genotype lookup. CPSR still reports and counts its primary cancer findings, including genes on both lists such as BRCA1. Pharmacogenomic results also stay visible in the drug-safety sections, including results for RYR1 and CACNA1S associated with malignant hyperthermia. The reports label and count these results as pharmacogenomic findings. PharmCAT and CPIC results and links still work.
 
 The live site hides an older report until a filtered report is ready. Run step 24 to rebuild the HTML report and its exports. The live site also withholds links to unfiltered clinical analysis files. Those files stay on disk. You still have any copies you previously downloaded. The filtered OwnHealth export omits links to the unfiltered VCFs.
 

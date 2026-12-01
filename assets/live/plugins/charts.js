@@ -47,7 +47,8 @@
         : el('a', { href: 'viewer/#' + m.locus, 'class': 'viewer' }, 'See the reads at ' + m.locus));
       links.appendChild(document.createTextNode(' · '));
     }
-    links.appendChild(el('a', { href: 'report.html#' + (m.anchor || ''), 'class': 'report' }, 'Open it in the report'));
+    links.appendChild(window.PGPUI.reportLink({ href: 'report.html#' + (m.anchor || ''), 'class': 'report' },
+      'Open it in the report', window.PGP.state.report_pending));
     side.appendChild(links);
     var close = el('button', { type: 'button' }, 'Close');
     close.addEventListener('click', function () { side.hidden = true; side.textContent = ''; });
@@ -124,7 +125,16 @@
     document.documentElement.setAttribute('data-pgp-charts', String(data.charts.length));
   }
 
+  var reportPending, filtered = false;
   function onState(state) {
+    var nextFiltered = window.PGPUI.filteredResults(state);
+    if (nextFiltered && !filtered && shownKey !== null) { clear(); }
+    filtered = nextFiltered;
+    if (reportPending !== state.report_pending && side) {
+      reportPending = state.report_pending;
+      side.hidden = true;
+      side.textContent = '';
+    }
     var c = state && state.plugins && state.plugins.charts;
     if (!list || !c) { return; }
     if (!c.file) {

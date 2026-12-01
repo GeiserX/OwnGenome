@@ -26,7 +26,9 @@ static SECONDARY_ONLY: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
 pub fn hides(genes: &str) -> bool {
     genes.split(['|', ',', ';', '&', ' ']).any(|gene| {
         let symbol = gene.split(':').next().unwrap_or_default();
-        SECONDARY_ONLY.contains(&symbol)
+        SECONDARY_ONLY
+            .iter()
+            .any(|gene| gene.eq_ignore_ascii_case(symbol))
     })
 }
 
@@ -87,12 +89,13 @@ fn hidden_row(row: &Value) -> bool {
 /// Gene annotations in a clinical or prioritized VCF. Read the CSQ header
 /// once and use the same symbol field on every transcript in a record.
 #[derive(Default)]
-pub(crate) struct VcfGenes {
+pub struct VcfGenes {
     symbol: Option<usize>,
 }
 
 impl VcfGenes {
-    pub(crate) fn hides(&mut self, line: &str) -> bool {
+    /// Read the CSQ header or test a record for a secondary-only gene.
+    pub fn hides(&mut self, line: &str) -> bool {
         if line.starts_with("##INFO=<ID=CSQ") {
             self.symbol = line
                 .split_once("Format: ")

@@ -69,7 +69,7 @@
     add(box, cap);
     return box;
   }
-  function draw(r, family) {
+  function draw(r, family, pending) {
     var f = (r.findings || []).filter(function (x) { return x.id === fid; })[0];
     main.textContent = '';
     if (!f) {
@@ -125,7 +125,8 @@
     add(main0, cover);
     var acts = el('aside', { 'class': 'actions' });
     add(acts, el('a', { 'class': 'btn', href: BASE + '#f/' + f.id }, 'Back to the report'));
-    add(acts, el('a', { 'class': 'btn ghost', href: BASE + 'report.html#' + encodeURIComponent(f.anchor || f.card) }, 'This section in the full report'));
+    var reportHref = BASE + 'report.html#' + encodeURIComponent(f.anchor || f.card);
+    add(acts, U.reportLink({ 'class': 'btn ghost', href: reportHref }, 'This section in the full report', pending));
     var body = el('div', { 'class': 'jlayout' });
     var col = el('div', {});
     var top = el('div', { 'class': 'row' });
@@ -204,7 +205,7 @@
     add(sec4, add(el('div', { 'class': 'sechead' }), el('span', { 'class': 'secnum' }, ROMAN[parts.length - 1]), el('h2', { 'class': 'h2' }, 'Caveat and sources')));
     var src = el('p', { 'class': 'soft' });
     add(src, 'From the run’s ' + f.card + ' section (step ' + (f.steps || []).join(', ') + '). ',
-      el('a', { href: BASE + 'report.html#' + encodeURIComponent(f.anchor || f.card) }, 'Open it in the full report'), '.');
+      pending || U.reportLink({ href: reportHref }, 'Open it in the full report'), pending ? null : '.');
     add(sec4, src);
     add(col, sec4);
     add(body, rail, col);
@@ -236,8 +237,11 @@
   function start() {
     var st = replay ? U.getJSON(BASE + 'frames.json').then(function (d) { var fr = (d && d.frames) || []; return fr.length ? fr[fr.length - 1].state : null; })
       : U.getJSON(BASE + 'state.json');
-    Promise.all([U.getJSON(BASE + 'results.json'), st.then(familyOf).catch(function () { return UNKNOWN; })]).then(function (x) {
-      if (x[0]) { draw(x[0], x[1]); } else { failed(); }
+    Promise.all([U.getJSON(BASE + 'results.json'), st.catch(function () { return null; })]).then(function (x) {
+      if (!x[0]) { failed(); return; }
+      return familyOf(x[1]).catch(function () { return UNKNOWN; }).then(function (family) {
+        draw(x[0], family, x[1] && x[1].report_pending);
+      });
     }).catch(failed);
   }
   if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', start); } else { start(); }

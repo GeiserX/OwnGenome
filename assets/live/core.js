@@ -20,6 +20,12 @@
     if (text !== undefined && text !== null) { e.textContent = String(text); }
     return e;
   }
+  function filteredResults(state) {
+    return /(^|-)filtered$/.test((state && state.results_stamp) || '');
+  }
+  function reportLink(attrs, label, pending) {
+    return pending ? el('span', { 'class': 'note-stale' }, pending) : el('a', attrs, label);
+  }
   function svg(tag, attrs) {
     var e = document.createElementNS(SVGNS, tag);
     Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
@@ -146,7 +152,7 @@
     return isFinite(x) && isFinite(y) && y > x ? (y - x) / 3600e3 : null;
   }
 
-  window.PGPUI = { el: el, svg: svg, add: add, getJSON: getJSON, avatar: avatar, day: day, caveat: caveat,
+  window.PGPUI = { el: el, reportLink: reportLink, filteredResults: filteredResults, svg: svg, add: add, getJSON: getJSON, avatar: avatar, day: day, caveat: caveat,
     facts: facts, table: table, tablist: tablist, firstSentence: firstSentence, level: level, findingLevel: findingLevel,
     LEVEL_WORDS: LEVEL_WORDS, LEVEL_SHORT: LEVEL_SHORT, LEVEL_ORDER: LEVEL_ORDER,
     hm: hm, dm: dm, hours: hours };
