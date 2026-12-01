@@ -16,7 +16,8 @@ export PLATFORM=ont   # the long-read scripts ask for it before anything else
 checked=0
 for s in "${SCRIPTS}"/*.sh; do
   name=$(basename "$s")
-  [ "$name" != setup.sh ] || continue   # takes a directory, not a sample
+  # These commands take a directory path.
+  case "$name" in setup.sh|publish-run.sh) continue ;; esac
   for bad in '../x' '..' '.' 'a b' 'x;id' 'x$(id)' '-x' ''; do
     [ -n "$bad" ] || [ "$name" != validate-setup.sh ] || continue   # no sample is valid there
     rc=0
