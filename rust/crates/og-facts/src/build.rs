@@ -13,10 +13,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
+use og_summary::callability::{
+    CALLABLE_SHARE, OwnerStatus, format_percent, has_callable_bases, load_summary,
+};
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
-use crate::rules::{clean_text, drug_ok, fact_id, gene_ok, hex, term_ok};
+use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, term_ok};
 use crate::vrs::{self, Bases};
 
 /// The genome the calls were made on, read for VRS normalisation.
@@ -1310,8 +1313,39 @@ fn cov(
     o
 }
 
+fn unread_exon_note(e: &Value, min_share: f64, limit: usize) -> Option<String> {
+    let exon = text(e, &["worst_exon", "exon"])?;
+    let share = number(get(e, &["worst_exon", "share"]))?;
+    let percent = format_percent(share, min_share);
+    let suffix = format!(" was not read ({percent}% callable)");
+    let max_name = limit.saturating_sub("Exon ".len() + suffix.chars().count());
+    let name: String = exon.chars().take(max_name).collect();
+    Some(format!("Exon {name}{suffix}"))
+}
+
+fn dedicated_caller_note(e: &Value) -> Option<String> {
+    let owner = text(e, &["owner"])?;
+    let caller = match text(e, &["owner_step"]) {
+        Some(step) => format!("{owner}, step {step}"),
+        None => owner.to_owned(),
+    };
+    let (prefix, suffix) = match OwnerStatus::from_row(e) {
+        OwnerStatus::Ran => ("the dedicated caller (", ") ran"),
+        OwnerStatus::NotRun => ("the dedicated caller (", ") did not run"),
+        OwnerStatus::Earlier => (
+            "the dedicated caller (",
+            ") has a result from an earlier run",
+        ),
+        OwnerStatus::Unknown => ("run status of the dedicated caller (", ") is unknown"),
+    };
+    // Bound a saved caller label so both the status and an exon can fit.
+    let max_caller = MAX_TEXT / 2 - prefix.len() - suffix.len();
+    let caller: String = caller.chars().take(max_caller).collect();
+    Some(format!("{prefix}{caller}{suffix}"))
+}
+
 /// The callability catalogue's verdict on a gene short reads did not read.
-fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
+fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
     let share = number(get(e, &["share"]));
     let reasons: Vec<&str> = list(e, &["reasons"])
         .iter()
@@ -1320,12 +1354,18 @@ fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
             _ => None,
         })
         .collect();
-    let owner = text(e, &["owner"]);
+    let current_owner_run =
+        text(e, &["owner"]).is_some() && OwnerStatus::from_row(e) == OwnerStatus::Ran;
+    let state = if share.is_some_and(has_callable_bases) || current_owner_run {
+        "partial"
+    } else {
+        "not_assessed"
+    };
     let Some(share) = share else {
         return cov(
             id,
             panel,
-            "not_assessed",
+            state,
             Some("other"),
             None,
             Some("not on the reference this run used".to_owned()),
@@ -1341,21 +1381,12 @@ fn callability_row(id: &str, panel: &str, e: &Value) -> Value {
     } else {
         "low_depth"
     };
-    let mut note = format!(
-        "{:.0}% of the gene had 10 or more reads of mapping quality 20 or more",
-        share * 100.0
-    );
+    let percent = format_percent(share, min_share);
+    let mut note =
+        format!("{percent}% of the gene had 10 or more reads of mapping quality 20 or more");
     if !reasons.is_empty() {
         note.push_str(&format!(" ({})", reasons.join(", ")));
     }
-    if let Some(o) = owner {
-        note.push_str(&format!("; called by its own method ({o})"));
-    }
-    let state = if share > 0.0 || owner.is_some() {
-        "partial"
-    } else {
-        "not_assessed"
-    };
     cov(id, panel, state, Some(reason), Some(share), Some(note))
 }
 
@@ -1374,6 +1405,9 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             }
         }
     }
+    let min_share = call
+        .and_then(|c| number(get(c, &["min_share"])))
+        .unwrap_or(CALLABLE_SHARE);
     let clinvar = section(summary, "clinvar").is_some();
     let cpic = section(summary, "cpic");
     let hla = section(summary, "hla");
@@ -1415,7 +1449,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             );
         }
         match (unread.get(gene), &unproven) {
-            (Some(e), _) => callability_row(gene, panel, e),
+            (Some(e), _) => callability_row(gene, panel, e, min_share),
             (None, Some((reason, note))) => cov(
                 gene,
                 panel,
@@ -1514,7 +1548,9 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         } else if ctx.panels.carrier_gene(gene).is_some() {
             Some(screen(gene, "carrier"))
         } else {
-            unread.get(gene).map(|e| callability_row(gene, "cpic", e))
+            unread
+                .get(gene)
+                .map(|e| callability_row(gene, "cpic", e, min_share))
         };
         let rest = rest.filter(|r| text(r, &["state"]) != Some("assessed"));
         let mut row = row;
@@ -1569,7 +1605,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     }
     for (gene, e) in &unread {
         if seen.insert(gene.clone()) {
-            rows.push(callability_row(gene, "callability", e));
+            rows.push(callability_row(gene, "callability", e, min_share));
         }
     }
     // A gene with a PGx or HLA call that no panel names (CYP3A4 has DPWG
@@ -1656,6 +1692,37 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
                 rows.push(r);
             }
         }
+    }
+    // Keep the panel's state and reason. Add the independent coverage facts
+    // after the row is built so every panel keeps the same evidence.
+    for row in &mut rows {
+        let Some(e) = text(row, &["id"]).and_then(|gene| unread.get(gene)) else {
+            continue;
+        };
+        let caller = dedicated_caller_note(e);
+        let caller_len = caller.as_ref().map_or(0, |note| note.chars().count() + 2);
+        let exon = unread_exon_note(e, min_share, MAX_TEXT - caller_len);
+        let evidence = [caller, exon]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(". ");
+        if evidence.is_empty() {
+            continue;
+        }
+        let room = MAX_TEXT.saturating_sub(evidence.chars().count() + 2);
+        let prefix: String = text(row, &["note"])
+            .unwrap_or_default()
+            .chars()
+            .take(room)
+            .collect();
+        let prefix = prefix.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+        let note = if prefix.is_empty() {
+            evidence
+        } else {
+            format!("{prefix}. {evidence}")
+        };
+        put(row, "note", s(&clean_text(&note)));
     }
     rows
 }
@@ -1749,7 +1816,7 @@ pub fn build(
     let path = dir.join("summary.json");
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e} (step 24 writes it)", path.display()))?;
-    let summary = json::loads(&raw).map_err(|e| format!("{}: not JSON ({e:?})", path.display()))?;
+    let summary = load_summary(&raw).map_err(|e| format!("{}: {e}", path.display()))?;
     // The folder's own sample, or the file would carry one person's
     // findings under another's name.
     if let Some(named) = text(&summary, &["sample"]).filter(|n| *n != sample) {

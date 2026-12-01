@@ -21,7 +21,9 @@ Definitive reference for diagnosing and fixing problems with OwnGenome. Organize
 
 ### Container exits immediately with no output
 
-**Symptom:** a step stops with no error message. `docker run` exits with code 137.
+**Symptom:** a step stops, and its log ends with a line such as `ERROR: 38-family.sh: the container of <image> was killed (exit 137), most likely out of memory (its --memory limit of 32g, ...)`. `docker run` exited with code 137.
+
+Every step script starts its containers through `run_in` (`scripts/lib/common.sh`), which prints that line on an exit 137 with the step, the image and the `--memory` limit of the call.
 
 **Cause:** Exit code 137 is 128 + 9: the process got SIGKILL. The usual cause is a kill for memory: the kernel kills the container's process when it passes its `--memory` limit, or when the Docker Desktop VM runs out of memory. A `docker kill`, a `docker stop` past its grace period or another supervisor gives the same code. So 137 alone does not prove a kill for memory.
 

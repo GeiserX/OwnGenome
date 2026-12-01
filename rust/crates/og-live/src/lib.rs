@@ -19,6 +19,7 @@ pub mod results;
 pub mod runs;
 pub mod search;
 pub mod server;
+mod snapshot;
 pub mod state;
 pub mod static_files;
 pub mod veil;

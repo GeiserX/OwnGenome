@@ -35,24 +35,28 @@ fi
 two="${REPO}/tests/fixtures/families/two_families.tsv"
 
 # 1. --which, and its control
-got=$("$OG" family plan --families "$two" --sample partner_y --which 2> "${T}/err")
-if [ "$got" = "family_b" ]; then
+rc=0
+"$OG" family plan --families "$two" --sample partner_y --which > "$T/stdout" 2> "$T/err" || rc=$?
+printf 'family_b\n' > "$T/expected"
+if [ "$rc" -eq 0 ] && cmp -s "$T/expected" "$T/stdout"; then
   ok "plan --which: partner_y is in family_b"
 else
-  bad "plan --which: partner_y gave '${got}': $(cat "${T}/err")"
-fi
-got=$("$OG" family plan --families "$two" --sample child_a --which 2> /dev/null)
-if [ -n "$got" ] && [ "$got" != "family_b" ]; then
-  ok "control: child_a gives another family (${got}), so the check above can fail"
-else
-  bad "control: child_a gave '${got}'; the check above cannot fail"
+  bad "plan --which: partner_y wrote $(wc -c < "$T/stdout") stdout bytes (exit $rc): $(cat "$T/err")"
 fi
 rc=0
-got=$("$OG" family plan --families "$two" --sample nobody --which 2> /dev/null) || rc=$?
-if [ "$rc" -eq 0 ] && [ -z "$got" ]; then
-  ok "plan --which: a sample in no family prints nothing and exits 0"
+"$OG" family plan --families "$two" --sample child_a --which > "$T/stdout" 2> "$T/err" || rc=$?
+printf 'family_a\n' > "$T/expected"
+if [ "$rc" -eq 0 ] && cmp -s "$T/expected" "$T/stdout"; then
+  ok "control: child_a is in family_a"
 else
-  bad "plan --which: nobody printed '${got}' (exit ${rc})"
+  bad "control: child_a wrote $(wc -c < "$T/stdout") stdout bytes (exit $rc): $(cat "$T/err")"
+fi
+rc=0
+"$OG" family plan --families "$two" --sample nobody --which > "$T/stdout" 2> "$T/err" || rc=$?
+if [ "$rc" -eq 0 ] && [ ! -s "$T/stdout" ]; then
+  ok "plan --which: a sample in no family writes zero bytes and exits 0"
+else
+  bad "plan --which: nobody wrote $(wc -c < "$T/stdout") stdout bytes (exit $rc): $(cat "$T/err")"
 fi
 
 # 2. the plan table

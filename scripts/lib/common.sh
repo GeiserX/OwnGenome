@@ -68,15 +68,23 @@ require_image() {
   done
 }
 
-# cpath HOST_PATH: the path a container sees for a host path inside GENOME_DIR.
+# The marker survives argument expansion, even when the caller masks the
+# status of $(cpath ...). run_in rejects it before starting an engine.
+CPATH_ERROR=$'\x1fowngenome:cpath-error\x1f'
+
+# cpath HOST_PATH: the path a container sees for a mounted host path.
 cpath() {
-  case "$1" in
-    "${GENOME_DIR:?}") printf '/genome' ;;
-    "${GENOME_DIR}"/*) printf '/genome%s' "${1#"$GENOME_DIR"}" ;;
-    "${OG_DOWNLOADS:-/nonexistent}"/*) printf '/downloads%s' "${1#"$OG_DOWNLOADS"}" ;;
-    *) echo "ERROR: ${1} is outside GENOME_DIR (${GENOME_DIR}); containers only see GENOME_DIR (and OG_DOWNLOADS)." >&2
-       return 1 ;;
+  local path=${1:-}
+  case "$path" in
+    "${GENOME_DIR:-}") [ -z "$path" ] || { printf "/genome"; return; } ;;
+    "${GENOME_DIR:-}"/*) [ -z "${GENOME_DIR:-}" ] || { printf "/genome%s" "${path#"$GENOME_DIR"}"; return; } ;;
   esac
+  case "$path" in
+    "${OG_DOWNLOADS:-}"/*) [ -z "${OG_DOWNLOADS:-}" ] || { printf "/downloads%s" "${path#"$OG_DOWNLOADS"}"; return; } ;;
+  esac
+  echo "ERROR: ${path} is outside GENOME_DIR (${GENOME_DIR:-}); containers only see GENOME_DIR (and OG_DOWNLOADS)." >&2
+  printf "%s" "$CPATH_ERROR"
+  return 1
 }
 
 # shellcheck disable=SC2034  # REF_DICT and REF_FASTA_C are read by the scripts
@@ -117,7 +125,7 @@ fi
 #   GENOME_DIR/SAMPLE         (when SAMPLE is set) is writable, at /genome/SAMPLE.
 #   --user UID:GID, HOME=/tmp outputs belong to the caller, not to root.
 # Opt-outs, each named at the call site with the reason:
-#   --net      the step downloads something (a database, a pip package).
+#   --net      the step downloads something (a database, a package wheel).
 #   --root     the image cannot run as an unprivileged user: the container runs
 #              as root (--user 0:0), also when the image names another user.
 #   --rw DIR   DIR (inside GENOME_DIR) is writable too, e.g. a shared index.
@@ -126,7 +134,10 @@ fi
 # caller does not own (versions before this library ran every container as
 # root), run_in says how to take the directory back.
 run_in() {
-  local isolate=true root=false d c rc=0 other
+  local isolate=true root=false d c rc=0 other arg
+  for arg in "$@"; do
+    if [[ "$arg" == *"$CPATH_ERROR"* ]]; then exit 2; fi
+  done
   local -a extra=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -161,6 +172,10 @@ run_in() {
     args+=(-v "${GENOME_DIR}/${SAMPLE}:/genome/${SAMPLE}")
   fi
   "$CONTAINER_ENGINE" "${args[@]}" ${extra[@]+"${extra[@]}"} "$@" || rc=$?
+  # Exit 137 is a SIGKILL, under a --memory limit nearly always the kernel's
+  # out-of-memory killer. Most steps run under set -e and end right after
+  # this call, so without this line the step's log just stopped.
+  if [ "$rc" -eq 137 ]; then run_in_killed "$@" >&2 || true; fi
   if [ "$rc" -ne 0 ] && ! $root && [ -n "${SAMPLE:-}" ]; then
     # A root-owned *.lock (left by a Nextflow CRAM_ARCHIVE task under
     # --user root) is opened read-only and blocks nothing: not worth the hint.
@@ -173,6 +188,27 @@ run_in() {
     fi
   fi
   return "$rc"
+}
+
+# run_in_killed DOCKER-RUN-ARGS...: the one ERROR line run_in prints when its
+# container exits 137: the step, the image and the --memory limit the call
+# gave it. The image is the first argument that is the value of a *_IMAGE
+# variable (versions.env); the limit is read only before it, since the
+# tool's own arguments follow the image.
+run_in_killed() {
+  local a v img="" mem="" prev=""
+  for a in "$@"; do
+    [ -n "$a" ] || { prev=$a; continue; }
+    for v in $(compgen -A variable -X '!*_IMAGE'); do
+      if [ "$a" = "${!v}" ]; then img=$a; break; fi
+    done
+    [ -z "$img" ] || break
+    case "$prev" in --memory|-m) mem=$a ;; esac
+    case "$a" in --memory=*) mem=${a#*=} ;; esac
+    prev=$a
+  done
+  if [ -n "$img" ]; then img="the container of ${img}"; else img="a container"; mem=""; fi
+  echo "ERROR: ${0##*/}: ${img} was killed (exit 137), most likely out of memory (its --memory limit${mem:+ of ${mem}}, the memory Docker may use, or the host's). Give it more memory and run the step again; docs/troubleshooting.md, \"Container exits immediately with no output\", says how to confirm it."
 }
 
 # --- The alignment read count (steps 02 and 02a, validate-setup.sh) ----------
@@ -870,6 +906,34 @@ lock_release() {
   rm -rf "$1"
 }
 
+# Readers must stop before opening a report input after a driver was signalled.
+require_complete_pipeline_outputs() {
+  local marker="$1/$2/.owngenome-incomplete"
+  [ ! -e "$marker" ] && [ ! -L "$marker" ] && return 0
+  printf 'ERROR: Outputs may be incomplete. Rerun this sample without -resume. See %s.\n' "$marker" >&2
+  return 1
+}
+
+mark_incomplete_pipeline_outputs() (
+  local dir="$1/$2" run=$3 marker="$1/$2/.owngenome-incomplete" temporary=""
+  mkdir -p "$dir" && [ -w "$dir" ] && lock_acquire "$marker.lock" || return 1
+  trap 'lock_release "$marker.lock"; [ -z "$temporary" ] || rm -f "$temporary"' EXIT
+  [ ! -L "$marker" ] || return 1
+  temporary=$(mktemp "$dir/.owngenome-incomplete.XXXXXX") || return 1
+  printf 'Nextflow run %s may have left incomplete outputs. Rerun without -resume.\n' "$run" > "$temporary" &&
+    mv -f "$temporary" "$marker"
+)
+
+# Only clear the generation the successful rerun saw before launch.
+clear_incomplete_pipeline_outputs() (
+  local marker="$1/$2/.owngenome-incomplete" before=$3 current
+  lock_acquire "$marker.lock" || return 1
+  trap 'lock_release "$marker.lock"' EXIT
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 0
+  current=$(cat "$marker") || return 1
+  [ "$current" != "$before" ] || rm -f "$marker"
+)
+
 # pipeline_images: the value of every *_IMAGE in versions.env, one per line,
 # except those whose line is marked `# optional` (pulled on first use).
 pipeline_images() {
@@ -993,27 +1057,40 @@ scatter_beds() {
   ls "$dir"/*.bed
 }
 
-# scatter_jobs GB: how many units of a scattered caller run at once, when
-# each unit's container may use GB gigabytes. SCATTER_JOBS when it is set.
-# Else THREADS/2 (at least 1), lowered to the number of units whose GB fit
-# in the memory the container engine has (`info`'s MemTotal, to the nearest
-# GB; at least 1), with a NOTE on stderr that says so. Four 8 GB units do
-# not fit a 16 GB engine, and the kernel kills a container that runs out.
-# The rounding is on purpose: a VM given 16 GB reports a little less, and
-# two units should still run there. So the units' limits may exceed the
-# reported memory by up to half a GB; a limit is a ceiling, not what a unit
-# uses.
-# When the engine does not say, THREADS alone counts.
+# container_memory_bytes ENGINE: report the memory Docker or Podman exposes.
+container_memory_bytes() {
+  local engine=$1 bytes
+  bytes=$("$engine" info --format '{{.MemTotal}}' 2>/dev/null) || bytes=
+  if [[ ! "$bytes" =~ ^[1-9][0-9]*$ ]]; then
+    # Podman reports MemTotal under Host.
+    bytes=$("$engine" info --format '{{.Host.MemTotal}}' 2>/dev/null) || bytes=
+  fi
+  [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$bytes"
+}
+
+# scatter_jobs GIB: how many units fit both the thread budget and the engine's
+# reported memory. Docker reads a limit of Ng as N GiB. SCATTER_JOBS can
+# lower the count. Without a memory reading, use the thread budget.
 scatter_jobs() {
-  local gb=$1 jobs mem have fit
-  if [ -n "${SCATTER_JOBS:-}" ]; then echo "$SCATTER_JOBS"; return 0; fi
+  local gib=$1 jobs bytes fit cap_bytes
   jobs=$(( THREADS / 2 > 1 ? THREADS / 2 : 1 ))
-  mem=$("$CONTAINER_ENGINE" info --format '{{.MemTotal}}' 2>/dev/null || true)
-  if [[ "$mem" =~ ^[0-9]+$ ]] && [ "$mem" -gt 0 ]; then
-    have=$(( (mem + 536870912) / 1073741824 ))
-    fit=$(( have / gb > 1 ? have / gb : 1 ))
+  if [ -n "${SCATTER_JOBS:-}" ]; then
+    if [[ ! "$SCATTER_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+      echo "ERROR: SCATTER_JOBS must be a positive whole number." >&2
+      return 2
+    fi
+    jobs=$(awk -v requested="$SCATTER_JOBS" -v limit="$jobs" 'BEGIN {printf "%d", (requested < limit ? requested : limit)}')
+  fi
+  if bytes=$(container_memory_bytes "$CONTAINER_ENGINE"); then
+    cap_bytes=$((gib * 1073741824))
+    fit=$((bytes / cap_bytes))
+    if [ "$fit" -eq 0 ]; then
+      echo "ERROR: ${CONTAINER_ENGINE} reports ${bytes} bytes. A scatter worker needs ${gib} GiB (${cap_bytes} bytes)." >&2
+      return 2
+    fi
     if [ "$fit" -lt "$jobs" ]; then
-      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} has ${have} GB and each unit may use ${gb} GB. SCATTER_JOBS sets the number." >&2
+      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} reports ${bytes} bytes and each unit may use ${gib} GiB." >&2
       jobs=$fit
     fi
   fi
@@ -1145,4 +1222,14 @@ live_post() {
     OWNGENOME_LIVE_WARNED=1
   fi
   return 0
+}
+
+# The pipeline passes its own id even if another invocation starts before
+# publication. A manual report uses the attempt visible when it starts.
+summary_run_id() {
+  if [ -n "${OWNGENOME_RUN_ID:-}" ]; then
+    printf '%s\n' "$OWNGENOME_RUN_ID"
+  elif [ -f "$1/logs/run_snapshot.json" ]; then
+    bash "$PGP_ROOT/scripts/publish-run.sh" id "$1"
+  fi
 }

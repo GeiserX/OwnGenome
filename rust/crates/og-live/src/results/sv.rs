@@ -126,6 +126,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 if let Some(n) = annotsv::same_size_common(&d)? {
                     out.fact(annotsv::SAME_SIZE_LABEL, n);
                 }
+                // The SVs step 05's rules moved from class 4 or 5 to class 3
+                // (an MHC or repeat-locus call, say): the count and one line
+                // each, in the report's words and order, so the move is seen.
+                if let Some(down) = d.opt("downgraded")? {
+                    out.fact(annotsv::MOVED_LABEL, down.len()?.to_string());
+                    out.lines.push(annotsv::MOVED_HEAD.to_owned());
+                    for x in down.items()? {
+                        out.lines.push(annotsv::moved_text(&x)?);
+                    }
+                }
                 if annotsv::shows_evidence_note(&d)? {
                     out.lines.push(annotsv::BENIGN_EVIDENCE_NOTE.to_owned());
                 }
@@ -836,7 +846,7 @@ mod tests {
     }
 
     /// The MEI table names the call MEGAnE flagged, beside its status, and
-    /// shows a site with too few reads as not callable.
+    /// shows a site with too few reads as not assessed, including older summaries.
     #[test]
     fn live_mei_names_the_filtered_call_and_the_site_not_assessed() {
         let summary = parse(
@@ -862,7 +872,7 @@ mod tests {
                 "chr9:105639660 SVA_F 1 copy LC"
             ]
         );
-        assert_eq!(row(1)[4], "not callable");
+        assert_eq!(row(1)[4], "not assessed");
         assert!(shown.attention);
     }
 

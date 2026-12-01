@@ -38,6 +38,7 @@ Run a genome (docs/getting-started.md):
   og lookup query|resolve|report [args]
                        your genotype at an rsID, a position or in a gene, from a finished run
   og report render [args]
+  og report publish [args]
                        the text and HTML report from a run's summary.json
   og live serve [args]
                        the live site of a run
@@ -143,6 +144,7 @@ Developer and CI tools: og dev --help lists them.
 const DEV_USAGE: &str = "  og dev parity-compare|contract|schema|report-only [args]
   og dev scan personal-data|images [args]
   og dev versions check-run|expand|coupled [args]
+  og dev links [--list|--since REF|--self-test] [ROOT]
   og dev pgs trait|label-match|metric-match [args]
   og dev fixture comphet OUT [--swap]
   og dev fixture trim-pharmcat REPORT OUT [MAX]
@@ -195,6 +197,7 @@ const OWN_HELP: &[&str] = &[
     "str catalog",
     "qc sex-loss",
     "report render",
+    "report publish",
     "couple screen|genes",
     "ancestry-fine panel-map|check-map|freqs|project|chroms|report|simulate",
     "archaic table|strict|genotypes|report",
@@ -206,7 +209,7 @@ const OWN_HELP: &[&str] = &[
     "y str-bed|str-report|tree-positions|tree-place|private-snps|yleaf-positions",
     "exomiser prepare|report",
     "setup install",
-    "dev freshness|contract|report-only|renovate-check|helpers|params-doc|traits-sources",
+    "dev freshness|contract|report-only|renovate-check|helpers|params-doc|traits-sources|links",
 ];
 
 /// `og WORDS... -h|--help [...]`: the usage lines of the command named by
@@ -588,6 +591,7 @@ fn main() -> ExitCode {
                 &rest[1..],
             ),
             Some("charts") => io(og_render::charts::cli, &rest[1..]),
+            Some("publish") => io(og_summary::publication::cli, &rest[1..]),
             Some(other) => usage_error(&format!("unknown report tool '{other}'")),
             None => usage_error("the following arguments are required: report tool"),
         },
