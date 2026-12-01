@@ -519,7 +519,7 @@ workflow {
     if (report_run_id && !(report_run_id ==~ /[0-9a-f]{32}/)) {
         error 'Invalid run id from run-all.sh'
     }
-    def standalone_report = !report_run_id && !workflow.stubRun
+    def standalone_report = !report_run_id && !workflow.stubRun && !workflow.preview
     if (!report_run_id) {
         report_run_id = UUID.randomUUID().toString()
     }
@@ -1432,7 +1432,7 @@ workflow {
         ch_report_inputs,
         ch_multiqc_files
     )
-    if (!workflow.stubRun) {
+    if (!workflow.stubRun && !workflow.preview) {
         REPORTING.out.report_bundles.subscribe { meta, report, summary, search, charts ->
             publish_run(publisher, 'report', report_destinations[meta.id], meta.run_id, summary.parent)
         }
