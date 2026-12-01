@@ -1599,7 +1599,7 @@ static STAGE: LazyLock<Regex> = LazyLock::new(|| {
 /// Keep log levels, command paths, line order and every other message byte.
 fn locityper_log_digest(log: &str) -> String {
     static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^\[[0-9]{2}:[0-9]{2}:[0-9]{2}( *(?:\x1b\[[0-9;]+m)?(?:DEBUG|INFO|WARN|ERROR|TRACE)(?:\x1b\[[0-9;]+m)?\] )")
+        Regex::new(r"(?m)^\[[0-9]{2}:[0-9]{2}:[0-9]{2}( *(?:\x1b\[[0-9;]+m)? *(?:DEBUG|INFO|WARN|ERROR|TRACE)(?:\x1b\[[0-9;]+m)?\] )")
             .expect("a valid Locityper logger prefix")
     });
     static MESSAGE_TIME: LazyLock<Regex> = LazyLock::new(|| {

@@ -1025,6 +1025,30 @@ fn locityper_log_mode_masks_timing_and_compares_build_messages() {
     );
     assert_eq!(code, 1, "a changed error count is green:\n{out}");
     assert!(out.contains("DIFF\tcontent\t"), "{out}");
+
+    // Locityper 1.8.2 wraps the padding space before INFO inside the ANSI color sequence.
+    let ansi_a = "[12:16:16 \x1b[36mDEBUG\x1b[0m] locityper v1.8.2 @ 2026-12-01 12:16:16\n[12:16:29 \x1b[32m INFO\x1b[0m] Completed 2 loci, skipped 0, errors in 0 loci\n[12:16:29 \x1b[32m INFO\x1b[0m] Total time: 0:00:13.147\n[12:18:16 \x1b[36mDEBUG\x1b[0m]     Found ILP solution in 0:00:00.223\n";
+    let ansi_b = "[12:23:31 \x1b[36mDEBUG\x1b[0m] locityper v1.8.2 @ 2026-12-01 12:23:31\n[12:23:45 \x1b[32m INFO\x1b[0m] Completed 2 loci, skipped 0, errors in 0 loci\n[12:23:45 \x1b[32m INFO\x1b[0m] Total time: 0:00:13.821\n[12:25:30 \x1b[36mDEBUG\x1b[0m]     Found ILP solution in 0:00:00.211\n";
+    let (code, out) = modes_case(
+        "locityper-log-ansi-green",
+        path,
+        ansi_a.as_bytes(),
+        ansi_b.as_bytes(),
+        row,
+    );
+    assert_eq!(code, 0, "ANSI-colored INFO build times differ:\n{out}");
+    assert!(out.contains("ALLOWED\tcontent\t"), "{out}");
+
+    let ansi_changed = ansi_b.replace("errors in 0 loci", "errors in 1 loci");
+    let (code, out) = modes_case(
+        "locityper-log-ansi-red",
+        path,
+        ansi_a.as_bytes(),
+        ansi_changed.as_bytes(),
+        row,
+    );
+    assert_eq!(code, 1, "changed ANSI error count is green:\n{out}");
+    assert!(out.contains("DIFF\tcontent\t"), "{out}");
 }
 
 #[test]
