@@ -141,8 +141,8 @@ awk -v OFS='\t' '/^#/ {print; next} $2 != 500 {$7 = "PASS"; print}' \
 if ! sam faidx "$BENCH_REF" \
   || ! bcf view -Oz -o "$TRUTH" --write-index=tbi "$B/truth.vcf" \
   || ! bcf view -Oz -o "$QUERY" --write-index=tbi "$B/query.vcf" \
-  || ! ln -f "${GENOME_DIR}/$QUERY" "$GATK_QUERY" \
-  || ! ln -f "${GENOME_DIR}/$QUERY.tbi" "$GATK_QUERY.tbi"; then
+  || ! cp -f "${GENOME_DIR}/$QUERY" "$GATK_QUERY" \
+  || ! cp -f "${GENOME_DIR}/$QUERY.tbi" "$GATK_QUERY.tbi"; then
   fail "could not prepare the hap.py controls"
   finish
 fi
