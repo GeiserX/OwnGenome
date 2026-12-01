@@ -702,18 +702,21 @@ fn finding_rows(summary: &Summary) -> Vec<Finding> {
     rows_of(summary, true)
 }
 
-/// The findings of `summary`. With `exclude`, a ClinVar hit in a gene the
-/// clinical card or the carrier list already reports is left out, as the
-/// page shows it; without, every hit stays, for a reader that hides rows
-/// first and leaves the hit out only while that other row is shown.
-fn rows_of(summary: &Summary, exclude: bool) -> Vec<Finding> {
+/// The findings of `summary`. For the `page`, a ClinVar hit in a gene the
+/// clinical card or the carrier list already reports is left out, the
+/// ClinVar hits and the Exomiser genes are cut to what the page lists, and
+/// an Exomiser title gives the gene's rank. Otherwise every row stays and
+/// no title gives a rank, for a reader that hides rows first: it leaves a
+/// hit out only while that other row is shown, a hidden row takes no place
+/// from a shown one, and no rank shows a gap where a hidden gene sat.
+fn rows_of(summary: &Summary, page: bool) -> Vec<Finding> {
     let mut found = Vec::new();
     let mut excluded = clinical::clinical_findings(summary, &mut found);
-    if !exclude {
+    if !page {
         excluded.clear();
     }
-    clinvar::findings(summary, &excluded, &mut found);
-    sv::findings(summary, &mut found);
+    clinvar::findings(summary, &excluded, page, &mut found);
+    sv::findings(summary, page, &mut found);
     clinical::family_findings(summary, &mut found);
     pgx::findings(summary, &mut found);
     qc::findings(summary, &mut found);
@@ -1075,7 +1078,9 @@ pub struct FindingView {
 /// every ClinVar hit: the page leaves out a hit in a gene that the clinical
 /// card or the carrier list reports, and a reader that hides rows must
 /// apply that rule after it hides them, or a hidden row would remove a
-/// shown one. Related findings are left to the reader for the same reason.
+/// shown one. For the same reason it keeps every ClinVar hit and Exomiser
+/// gene past the page's cut, and an Exomiser title gives no rank. Related
+/// findings are left to the reader.
 pub fn findings(summary: &Value) -> Result<Vec<FindingView>, String> {
     let summary = parsed(summary)?;
     let cards: Vec<_> = CHAPTERS

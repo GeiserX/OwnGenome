@@ -155,19 +155,18 @@ pub fn opened(env: &Env, alias: &str) -> BTreeSet<Kind> {
 }
 
 /// The secondary-findings setting of a folder: its saved preference, then
-/// its run (see [`crate::policy::secondary_findings`]). Any read error is
-/// unknown.
+/// its run (see [`crate::policy::secondary_findings`]). The preference is
+/// read first and, when there is one, alone. Anything at its place that is
+/// not a readable file (a link, a folder) is unknown, as is a read error.
 pub fn sf_of(env: &Env, folder: &str) -> Sf {
-    let saved = match env.root.read(&[folder, crate::policy::SAVED], SAVED_CAP) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(ReadError::Missing) => Ok(None),
-        Err(_) => Err(()),
-    };
+    let place = [folder, crate::policy::SAVED];
+    match env.root.read(&place, SAVED_CAP) {
+        Ok(bytes) => return crate::policy::secondary_findings(Ok(Some(&bytes)), None),
+        Err(ReadError::Missing) if env.root.is_absent(&place) => {}
+        Err(_) => return Sf::Unknown,
+    }
     match run_status(env, folder) {
-        Ok(st) => crate::policy::secondary_findings(
-            saved.as_ref().map(|b| b.as_deref()).map_err(|_| ()),
-            st.as_ref(),
-        ),
+        Ok(st) => crate::policy::secondary_findings(Ok(None), st.as_ref()),
         Err(_) => Sf::Unknown,
     }
 }

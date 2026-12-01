@@ -119,6 +119,24 @@ impl Root {
         Ok((bytes, same))
     }
 
+    /// Whether no entry at all, not even a link, sits at `parts`. Any error
+    /// other than "no such entry" counts as an entry (fail closed).
+    pub fn is_absent(&self, parts: &[&str]) -> bool {
+        let Some((name, dirs)) = parts.split_last() else {
+            return false;
+        };
+        if !part_ok(name) {
+            return false;
+        }
+        let Ok(dir) = self.dir_of(dirs) else {
+            return false;
+        };
+        matches!(
+            rustix::fs::statat(&dir, *name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW),
+            Err(Errno::NOENT)
+        )
+    }
+
     /// The bytes of the file `parts` names under the root, at most `cap`.
     pub fn read(&self, parts: &[&str], cap: u64) -> Result<Vec<u8>, ReadError> {
         for _ in 0..2 {

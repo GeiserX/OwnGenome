@@ -569,6 +569,16 @@ fn every_gene_of_a_closed_structural_variant_is_veiled() {
     let got = ids(&v);
     assert!(got.iter().any(|i| i.starts_with("sv-")), "control: {v}");
     assert!(got.iter().any(|i| i.contains("gjb2")), "control: {v}");
+    // The gene filter reads every gene of the deletion too.
+    let v = structured(
+        &server(&b, &[Kind::Act, Kind::Sensitive]),
+        "og_findings",
+        json!({"gene": "GJB2", "limit": 50}),
+    );
+    assert!(
+        ids(&v).iter().any(|i| i.starts_with("sv-")),
+        "gene filter: {v}"
+    );
 }
 
 #[test]
@@ -585,4 +595,153 @@ fn the_audit_names_the_sample_a_call_defaults_to() {
     assert_eq!(alias(json!({"sample": "me"})).as_deref(), Some("me"));
     // A name the config does not list is never written down.
     assert_eq!(alias(json!({"sample": "S1"})), None);
+}
+
+#[test]
+fn the_saved_preference_wins_and_a_link_or_an_odd_command_is_unknown() {
+    let both = [Kind::Act, Kind::Sensitive];
+    let off = genome("sfp-off", &summary(&["CFTR", "GJB2"], &[]), OPTED_OUT);
+    let expect = answers(&server(&off, &both))[1..].to_vec();
+    let s = summary(&["CFTR", "GJB2", "BTD"], &[]);
+    let all = all_switches();
+    // A saved preference that is a link, even to a file that says false.
+    let g = genome_status("sfp-link", &s, &status(SHOWN, Some(&all), ""), None);
+    std::fs::write(g.dir.join("elsewhere"), "false\n").unwrap();
+    std::os::unix::fs::symlink(
+        g.dir.join("elsewhere"),
+        g.dir.join("genomes/S1/.owngenome-secondary-findings"),
+    )
+    .unwrap();
+    assert_eq!(answers(&server(&g, &both))[1..], expect[..], "link");
+    // The switch given twice, and a launcher with no sample or sex.
+    for (name, command) in [
+        (
+            "sfp-twice",
+            "cd /d && CPSR_SECONDARY_FINDINGS=false CPSR_SECONDARY_FINDINGS=true /x/scripts/run-all.sh S1 male",
+        ),
+        // The shell keeps the last one, which is false here.
+        (
+            "sfp-twice-last",
+            "cd /d && CPSR_SECONDARY_FINDINGS=true CPSR_SECONDARY_FINDINGS=false /x/scripts/run-all.sh S1 male",
+        ),
+        ("sfp-bare", "cd /d && /x/scripts/run-all.sh"),
+    ] {
+        let g = genome_status(name, &s, &status(command, Some(&all), ""), None);
+        assert_eq!(answers(&server(&g, &both))[1..], expect[..], "{name}");
+    }
+    // The saved preference is read first: a log the server cannot read
+    // does not turn a saved "false" into "unknown".
+    let big = format!("meta\tnote\t{}\n", "x".repeat(5 * 1024 * 1024));
+    let g = genome_status(
+        "sfp-big-log",
+        &s,
+        &status(SHOWN, Some(&all), &big),
+        Some("false\n"),
+    );
+    let v = structured(&server(&g, &both), "og_status", json!({}));
+    assert_eq!(
+        v["samples"][0]["settings"]["secondary_findings"], "off",
+        "{v}"
+    );
+}
+
+#[test]
+fn a_couple_screen_naming_the_partner_leaves_no_trace() {
+    let both = [Kind::Act, Kind::Sensitive];
+    let a = genome("couple-a", &summary(&["CFTR", "GJB2"], &[]), SHOWN);
+    let mut s = summary(&["CFTR", "GJB2"], &[]);
+    let mut c = fixture()["sections"]["couple"].clone();
+    c["data"]["partner"] = json!("S2");
+    s["sections"]["couple"] = c;
+    // Control: the report names the partner.
+    let rows = og_live::results::findings(&pycompat::json::loads(&s.to_string()).unwrap()).unwrap();
+    assert!(
+        rows.iter()
+            .any(|r| r.evidence.iter().any(|(_, v)| v == "S2")),
+        "control: no row names S2"
+    );
+    let b = genome("couple-b", &s, SHOWN);
+    assert_eq!(answers(&server(&a, &both)), answers(&server(&b, &both)));
+}
+
+#[test]
+fn a_hidden_row_takes_no_place_from_a_shown_one() {
+    // ClinVar: as many shown hits as the page shows, with and without a
+    // hidden BTD hit (secondary findings off) ahead of them.
+    let both = [Kind::Act, Kind::Sensitive];
+    let with_hits = |hidden: bool| {
+        let mut v = summary(&["CFTR"], &[]);
+        let base = v["sections"]["clinvar"]["data"]["hits"][0].clone();
+        let mut hits: Vec<Value> = Vec::new();
+        if hidden {
+            let mut h = base.clone();
+            h["gene"] = json!("BTD");
+            hits.push(h);
+        }
+        for i in 0..og_render::sections::clinvar::HITS_SHOWN {
+            let mut h = base.clone();
+            h["gene"] = json!(format!("GENE{i:03}"));
+            h["pos"] = json!(1000 + i);
+            hits.push(h);
+        }
+        v["sections"]["clinvar"]["data"]["count"] = json!(hits.len());
+        v["sections"]["clinvar"]["data"]["hits"] = Value::Array(hits);
+        v
+    };
+    let a = genome("cap-a", &with_hits(false), OPTED_OUT);
+    let b = genome("cap-b", &with_hits(true), OPTED_OUT);
+    assert_eq!(answers(&server(&a, &both)), answers(&server(&b, &both)));
+    // Exomiser: the page lists three genes by rank. A hidden first gene
+    // (BRCA1, sensitive) must not drop the third shown one or leave a gap
+    // in the ranks.
+    let sensitive_closed = [Kind::Act];
+    let with_ranks = |genes: &[&str]| {
+        let mut v = summary(&["CFTR"], &[]);
+        let mut e = fixture()["sections"]["exomiser"].clone();
+        let first = e["data"]["genes"][0].clone();
+        let rows: Vec<Value> = genes
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                let mut r = first.clone();
+                r["gene"] = json!(g);
+                r["rank"] = json!((i + 1).to_string());
+                r
+            })
+            .collect();
+        e["data"]["genes"] = Value::Array(rows);
+        v["sections"]["exomiser"] = e;
+        v
+    };
+    let a = genome("rank-a", &with_ranks(&["GENE2", "GENE3", "GENE4"]), SHOWN);
+    let b = genome(
+        "rank-b",
+        &with_ranks(&["BRCA1", "GENE2", "GENE3", "GENE4"]),
+        SHOWN,
+    );
+    assert_eq!(
+        answers(&server(&a, &sensitive_closed)),
+        answers(&server(&b, &sensitive_closed))
+    );
+}
+
+#[test]
+fn an_unreadable_row_leaves_no_trace() {
+    // A structural variant whose gene list holds a value that cannot be
+    // read: the page shows a placeholder, which may stand for a closed row.
+    let both = [Kind::Act, Kind::Sensitive];
+    let with_sv = |genes: Value| {
+        let mut v = summary(&["CFTR", "GJB2"], &[]);
+        let mut a = fixture()["sections"]["annotsv"].clone();
+        let mut row = a["data"]["rows"][0].clone();
+        row["genes"] = genes;
+        a["data"]["rows"] = json!([row]);
+        a["data"]["count"] = json!(1);
+        a["data"]["downgraded"] = json!([]);
+        v["sections"]["annotsv"] = a;
+        v
+    };
+    let a = genome("unreadable-a", &summary(&["CFTR", "GJB2"], &[]), OPTED_OUT);
+    let b = genome("unreadable-b", &with_sv(json!(["BRCA1", null])), OPTED_OUT);
+    assert_eq!(answers(&server(&a, &both)), answers(&server(&b, &both)));
 }

@@ -430,7 +430,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
-pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
     for x in rows(val(data(summary, "annotsv"), "rows")) {
         add_row(found, "structural-variants", Level::Act, || {
             object_row(x)?;
@@ -635,20 +635,29 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             ))
         });
     }
-    for x in rows(val(data(summary, "exomiser"), "genes")).iter().take(3) {
+    let listed = if page { 3 } else { usize::MAX };
+    for x in rows(val(data(summary, "exomiser"), "genes"))
+        .iter()
+        .take(listed)
+    {
         add_row(found, "exomiser", Level::Review, || {
             object_row(x)?;
             let gene = val(x, "gene");
+            let title = if page {
+                format!(
+                    "Symptom ranking: {} ranks {}",
+                    text(gene),
+                    text(val(x, "rank"))
+                )
+            } else {
+                format!("Symptom ranking: {}", text(gene))
+            };
             Ok(Some(
                 Finding::new(
                     Level::Review,
                     "exomiser",
                     &["exomiser", &text_or_null(gene)],
-                    format!(
-                        "Symptom ranking: {} ranks {}",
-                        text(gene),
-                        text(val(x, "rank"))
-                    ),
+                    title,
                     "A ranking to bring to a clinical geneticist, not a diagnosis.",
                 )
                 .gene(gene)
@@ -668,7 +677,7 @@ mod tests {
 
     fn findings_of(summary: &Summary) -> Vec<Finding> {
         let mut found = Vec::new();
-        findings(summary, &mut found);
+        findings(summary, true, &mut found);
         found
     }
 

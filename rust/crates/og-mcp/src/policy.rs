@@ -15,9 +15,12 @@
 //! 4. The row names the gene or locus of a row hidden by 1 to 3.
 //! 5. For a child, or while any family folder cannot be read, `open` is
 //!    ignored: 2 and 3 always apply.
-//! 6. It names another sample: the sample-identity matches, whose title
-//!    and evidence carry the other sample's folder name. This version
-//!    serves one sample at a time under its alias, so they never leave.
+//! 6. It names another sample: the sample-identity matches and the couple
+//!    screen, whose text and evidence carry the other sample's folder
+//!    name. This version serves one sample at a time under its alias, so
+//!    they never leave.
+//! 7. It stands for a row the report could not read. What that row held,
+//!    and so whether 1 to 4 would hide it, cannot be told.
 
 use crate::config::Kind;
 use og_facts::panels::{Panels, SPAN_PAD_BP};
@@ -121,6 +124,8 @@ pub const SAVED: &str = ".owngenome-secondary-findings";
 /// `CPSR_SECONDARY_FINDINGS` and `TOOLS`, so an unset switch is told from
 /// one the run did not record. Its `--cpsr_secondary_findings` arguments
 /// pass on to Nextflow; when they and the switch disagree, it is unknown.
+/// A switch given twice, or a launcher without its sample and sex, is
+/// unknown too.
 /// A run limited with `TOOLS` may have rerun a few steps of an earlier
 /// opted-out run, so only an explicit `true` shows the findings then.
 pub fn secondary_findings(saved: Result<Option<&[u8]>, ()>, status: Option<&RunStatus>) -> Sf {
@@ -155,10 +160,15 @@ pub fn secondary_findings(saved: Result<Option<&[u8]>, ()>, status: Option<&RunS
     let Some(call) = og_recheck::rerun::parse_call(cmd, switches) else {
         return Sf::Unknown;
     };
+    // A switch given twice, or a launcher without its sample and sex, is a
+    // command of another shape.
+    let times = |k: &str| call.env.iter().filter(|(n, _)| n == k).count();
+    if times("CPSR_SECONDARY_FINDINGS") > 1 || times("TOOLS") > 1 || call.args.len() < 2 {
+        return Sf::Unknown;
+    }
     let get = |k: &str| {
         call.env
             .iter()
-            .rev()
             .find(|(n, _)| n == k)
             .map(|(_, v)| v.as_str())
     };
@@ -362,12 +372,19 @@ impl Ctx {
     }
 }
 
-/// The ids of the rows that name another sample (rule 6).
+/// The ids of the sample-identity rows that name another sample (rule 6).
 const OTHER_SAMPLE: [&str; 2] = ["same-person", "possible-same-person"];
+
+/// Rules 6 and 7: rows no setting shows.
+fn never_shown(row: &FindingView) -> bool {
+    OTHER_SAMPLE.contains(&row.id.as_str())
+        || row.section == "couple"
+        || row.id.starts_with("unreadable-")
+}
 
 /// Whether `row` may leave the server.
 pub fn visible(row: &FindingView, ctx: &Ctx) -> bool {
-    if OTHER_SAMPLE.contains(&row.id.as_str()) {
+    if never_shown(row) {
         return false;
     }
     !(ctx.act_closed && row.level == "act") && veil_of(&ctx.spans, &row_text(row)).is_none()
@@ -450,6 +467,11 @@ pub(crate) mod tests {
             )),
             Sf::Unknown
         );
+        assert_eq!(
+            run("CPSR_SECONDARY_FINDINGS=false CPSR_SECONDARY_FINDINGS=true "),
+            Sf::Unknown
+        );
+        assert_eq!(sf(&status("cd /d && /x/scripts/run-all.sh")), Sf::Unknown);
         // Without a switches line naming both switches, unset is unknown.
         let mut st = status(&base.replace("{}", ""));
         st.meta.shift_remove("switches");
