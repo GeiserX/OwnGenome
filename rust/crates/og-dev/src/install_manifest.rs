@@ -1662,6 +1662,11 @@ static MASKS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
             "${1}<container-id>${2}",
         ),
         (r"^(Runtime\.totalMemory\(\)=)\d+$", "${1}<bytes>"),
+        // du reports allocated space, which can differ for identical files.
+        (
+            r"^(\[OK\] AnnotSV annotation data: .*/ \()\d+(?:[.,]\d+)?[KMGTPEZY]?(\))$",
+            "${1}<space>${2}",
+        ),
         (r"\b\d+(\.\d+)?\s?[kMGT]i?B/s\b", "<speed>"),
         (
             r"\b\d+(\.\d+)?\s?(ms|s|sec|secs|seconds|min|mins|minutes|h|hours)\b",
@@ -2157,6 +2162,17 @@ Runtime.totalMemory()=100\n";
             "Name or service not known",
         );
         assert_ne!(masked_log(first), masked_log(&changed));
+    }
+
+    #[test]
+    fn annotsv_log_masks_allocated_space_and_keeps_the_path() {
+        let first = "[OK] AnnotSV annotation data: /data/annotsv_annotations/ (18G)";
+        let second = first.replace("18G", "20G");
+        assert_eq!(masked_log(first), masked_log(&second));
+        assert_ne!(
+            masked_log(first),
+            masked_log(&second.replace("/data/", "/elsewhere/"))
+        );
     }
 
     #[test]
