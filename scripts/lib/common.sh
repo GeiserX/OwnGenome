@@ -70,15 +70,23 @@ require_image() {
   done
 }
 
-# cpath HOST_PATH: the path a container sees for a host path inside GENOME_DIR.
+# The marker survives argument expansion, even when the caller masks the
+# status of $(cpath ...). run_in rejects it before starting an engine.
+CPATH_ERROR=$'\x1fowngenome:cpath-error\x1f'
+
+# cpath HOST_PATH: the path a container sees for a mounted host path.
 cpath() {
-  case "$1" in
-    "${GENOME_DIR:?}") printf '/genome' ;;
-    "${GENOME_DIR}"/*) printf '/genome%s' "${1#"$GENOME_DIR"}" ;;
-    "${OG_DOWNLOADS:-/nonexistent}"/*) printf '/downloads%s' "${1#"$OG_DOWNLOADS"}" ;;
-    *) echo "ERROR: ${1} is outside GENOME_DIR (${GENOME_DIR}); containers only see GENOME_DIR (and OG_DOWNLOADS)." >&2
-       return 1 ;;
+  local path=${1:-}
+  case "$path" in
+    "${GENOME_DIR:-}") [ -z "$path" ] || { printf "/genome"; return; } ;;
+    "${GENOME_DIR:-}"/*) [ -z "${GENOME_DIR:-}" ] || { printf "/genome%s" "${path#"$GENOME_DIR"}"; return; } ;;
   esac
+  case "$path" in
+    "${OG_DOWNLOADS:-}"/*) [ -z "${OG_DOWNLOADS:-}" ] || { printf "/downloads%s" "${path#"$OG_DOWNLOADS"}"; return; } ;;
+  esac
+  echo "ERROR: ${path} is outside GENOME_DIR (${GENOME_DIR:-}); containers only see GENOME_DIR (and OG_DOWNLOADS)." >&2
+  printf "%s" "$CPATH_ERROR"
+  return 1
 }
 
 # shellcheck disable=SC2034  # REF_DICT and REF_FASTA_C are read by the scripts
@@ -128,7 +136,10 @@ fi
 # caller does not own (versions before this library ran every container as
 # root), run_in says how to take the directory back.
 run_in() {
-  local isolate=true root=false d c rc=0 other
+  local isolate=true root=false d c rc=0 other arg
+  for arg in "$@"; do
+    if [[ "$arg" == *"$CPATH_ERROR"* ]]; then exit 2; fi
+  done
   local -a extra=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -897,6 +908,34 @@ lock_release() {
   rm -rf "$1"
 }
 
+# Readers must stop before opening a report input after a driver was signalled.
+require_complete_pipeline_outputs() {
+  local marker="$1/$2/.owngenome-incomplete"
+  [ ! -e "$marker" ] && [ ! -L "$marker" ] && return 0
+  printf 'ERROR: Outputs may be incomplete. Rerun this sample without -resume. See %s.\n' "$marker" >&2
+  return 1
+}
+
+mark_incomplete_pipeline_outputs() (
+  local dir="$1/$2" run=$3 marker="$1/$2/.owngenome-incomplete" temporary=""
+  mkdir -p "$dir" && [ -w "$dir" ] && lock_acquire "$marker.lock" || return 1
+  trap 'lock_release "$marker.lock"; [ -z "$temporary" ] || rm -f "$temporary"' EXIT
+  [ ! -L "$marker" ] || return 1
+  temporary=$(mktemp "$dir/.owngenome-incomplete.XXXXXX") || return 1
+  printf 'Nextflow run %s may have left incomplete outputs. Rerun without -resume.\n' "$run" > "$temporary" &&
+    mv -f "$temporary" "$marker"
+)
+
+# Only clear the generation the successful rerun saw before launch.
+clear_incomplete_pipeline_outputs() (
+  local marker="$1/$2/.owngenome-incomplete" before=$3 current
+  lock_acquire "$marker.lock" || return 1
+  trap 'lock_release "$marker.lock"' EXIT
+  [ -f "$marker" ] && [ ! -L "$marker" ] || return 0
+  current=$(cat "$marker") || return 1
+  [ "$current" != "$before" ] || rm -f "$marker"
+)
+
 # pipeline_images: the value of every *_IMAGE in versions.env, one per line,
 # except those whose line is marked `# optional` (pulled on first use).
 pipeline_images() {
@@ -1185,4 +1224,14 @@ live_post() {
     OWNGENOME_LIVE_WARNED=1
   fi
   return 0
+}
+
+# The pipeline passes its own id even if another invocation starts before
+# publication. A manual report uses the attempt visible when it starts.
+summary_run_id() {
+  if [ -n "${OWNGENOME_RUN_ID:-}" ]; then
+    printf '%s\n' "$OWNGENOME_RUN_ID"
+  elif [ -f "$1/logs/run_snapshot.json" ]; then
+    bash "$PGP_ROOT/scripts/publish-run.sh" id "$1"
+  fi
 }

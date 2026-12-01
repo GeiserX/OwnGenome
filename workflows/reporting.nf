@@ -27,6 +27,7 @@ workflow REPORTING {
     main:
     ch_versions     = Channel.empty()
     ch_html_reports = Channel.empty()
+    ch_report_bundles = Channel.empty()
     ch_multiqc_html = Channel.empty()
 
     //
@@ -34,7 +35,8 @@ workflow REPORTING {
     //
     if (params.tools && params.tools.split(',').collect{ it.trim() }.contains('html_report')) {
         HTML_REPORT(ch_report_inputs)
-        ch_html_reports = HTML_REPORT.out.html_report
+        ch_report_bundles = HTML_REPORT.out.bundle
+        ch_html_reports = ch_report_bundles.map { meta, report, summary, search, charts -> [meta, report] }
         ch_versions     = ch_versions.mix(HTML_REPORT.out.versions)
     }
 
@@ -79,6 +81,7 @@ workflow REPORTING {
     }
 
     emit:
+    report_bundles = ch_report_bundles
     html_reports = ch_html_reports  // channel: [meta, html]
     multiqc_html = ch_multiqc_html  // channel: [meta, html], one per sample
     versions     = ch_versions      // channel: path(versions.yml)
