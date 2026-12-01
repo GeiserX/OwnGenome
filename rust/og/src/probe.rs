@@ -461,7 +461,7 @@ pub fn run(input: impl BufRead, output: impl Write) -> io::Result<()> {
     out.flush()
 }
 
-/// `og pycompat-probe` against what CPython (`python3 -I` in PYTHON_IMAGE)
+/// `og pycompat-probe` against what isolated CPython in PYTHON_IMAGE
 /// answered: the oracle's hand-picked hard cases, then 1000 random cases
 /// per operation, drawn once by the oracle of the commit that recorded them, frozen in `tests/rust/vectors/pycompat` (see
 /// its README). `cases.tsv.gz` holds each case line and the answer line

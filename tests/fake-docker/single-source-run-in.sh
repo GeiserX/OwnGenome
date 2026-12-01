@@ -28,7 +28,7 @@ docker_log_has "^run image=[^ ]*bcftools[^ ]* :: .*--network none .*--user [0-9]
   "step 11 did not run bcftools with --network none, the caller's user, /genome read-only and the sample directory writable"
 [ -f "${GENOME_DIR}/sample1/vcf/sample1_roh.txt" ] || fail "step 11 wrote no output (the hook did not run)"
 
-# --- a setup that downloads and installs (Cyrius: pip, setup.sh --cyrius) ----
+# --- a setup that downloads and installs (Cyrius wheels via setup.sh --cyrius) ----
 : > "$FAKE_DOCKER_LOG"
 run_rc cyrius "${SCRIPTS}/setup.sh" --cyrius "$GENOME_DIR"
 docker_log_has '^run image=[^ ]*python' "setup.sh --cyrius never ran the python image"
