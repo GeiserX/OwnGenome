@@ -2333,9 +2333,10 @@ fn a_planted_delete_of_a_download_is_caught() {
 
 /// Why a network read may stream: `slice` (only the regions a user chose,
 /// kept), or a read of no source's data.
-const NET_REASONS: [&str; 6] = [
+const NET_REASONS: [&str; 7] = [
     "slice",
     "pip",
+    "package install",
     "git clone",
     "plugin install",
     "sample header",
