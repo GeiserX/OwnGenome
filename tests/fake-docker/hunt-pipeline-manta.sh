@@ -22,7 +22,7 @@ case "${1##*/}" in
     done
     d=$(host "$run_dir")
     mkdir -p "$d"
-    printf '#!/usr/bin/env python\n' > "${d}/runWorkflow.py"
+    : > "${d}/runWorkflow.py"
     ;;
   runWorkflow.py)
     printf '%s\n' "$*" > "${CASE_WORK:?}/manta-run-args"
