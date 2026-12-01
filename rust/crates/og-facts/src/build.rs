@@ -18,6 +18,7 @@ use pycompat::json::{self, Value};
 use crate::panels::{Panels, Site};
 use crate::rules::{clean_text, drug_ok, fact_id, gene_ok, hex, term_ok};
 use crate::vrs::{self, Bases};
+use og_summary::secondary_findings;
 
 /// The genome the calls were made on, read for VRS normalisation.
 pub trait Genome {
@@ -237,6 +238,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
     }
     // The hits step 23 reports under ACMG SF v3.3 (its report_if rules met),
     // each with the gene it reports it under.
+    let hide = secondary_findings::filtered(summary);
     let sf: HashSet<(&str, &str)> = list(
         summary,
         &["sections", "clinical", "data", "acmg_sf", "clinvar_hits"],
@@ -244,6 +246,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
     .iter()
     .filter_map(|h| Some((text(h, &["variant"])?, text(h, &["gene"])?)))
     .collect();
+    let primary: HashSet<(&str, &str)> = if hide {
+        list(summary, &["sections", "cpsr", "data", "plp"])
+            .iter()
+            .filter_map(|h| Some((text(h, &["variant"])?, text(h, &["gene"])?)))
+            .collect()
+    } else {
+        HashSet::new()
+    };
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     for h in list(data, &["hits"]) {
@@ -268,10 +278,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
             .split(['|', ',', '&', ';'])
             .map(str::trim)
             .collect();
-        let is_sf = |g: &str| sf.contains(&(at.as_str(), g));
+        if hide && genes.iter().any(|gene| secondary_findings::hides(gene)) {
+            continue;
+        }
+        let is_sf = |g: &str| !hide && sf.contains(&(at.as_str(), g));
+        let is_primary = |g: &str| primary.contains(&(at.as_str(), g));
         let gene = genes
             .iter()
-            .find(|g| is_sf(g))
+            .find(|g| is_sf(g) || is_primary(g))
             .or_else(|| genes.iter().find(|g| ctx.panels.carrier_gene(g).is_some()))
             .or(genes.first())
             .copied()
@@ -304,7 +318,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
         let recessive = carrier.as_ref().is_some_and(|c| {
             c.inheritance == "AR" || (female && matches!(c.inheritance.as_str(), "XL" | "XLR"))
         });
-        let carrier_het = recessive && zygosity == "het" && ctx.panels.in_carrier_span(chrom, pos);
+        let carrier_het = recessive
+            && !is_primary(&gene)
+            && zygosity == "het"
+            && ctx.panels.in_carrier_span(chrom, pos);
         let key = format!("{chrom}:{pos}:{r}:{a}");
         if let Some((_, kind)) = carrier
             .as_ref()
@@ -433,7 +450,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
             ("summary", s(&clean_text(&summary_text))),
         ]);
         let cond = match (&carrier, category) {
-            (Some(c), "carrier" | "monogenic_pathogenic") => {
+            (Some(c), "carrier" | "monogenic_pathogenic") if !is_primary(&gene) => {
                 let mut o = obj([("name", s(&clean_text(&c.condition)))]);
                 if let Some(i) = inheritance(&c.inheritance) {
                     put(&mut o, "inheritance", s(i));
@@ -470,7 +487,17 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
             obj([("level", s(conf)), ("basis", s(&basis))]),
         );
         let sens = match &group {
-            Some(g) => obj([("level", s("sensitive")), ("reason", s(g))]),
+            Some(g) => obj([
+                ("level", s("sensitive")),
+                (
+                    "reason",
+                    s(if hide && g == "acmg_sf_cancer" {
+                        "cancer_predisposition"
+                    } else {
+                        g
+                    }),
+                ),
+            ]),
             None => obj([("level", s("normal"))]),
         };
         put(&mut fact, "sensitivity", sens);
@@ -1427,9 +1454,12 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
             (None, None) => cov(gene, panel, "assessed", None, None, None),
         }
     };
+    let hide = secondary_findings::filtered(summary);
     for (gene, _) in &ctx.panels.acmg {
-        if seen.insert(gene.clone()) {
-            rows.push(screen(gene, ACMG_SF));
+        if hide && secondary_findings::hides(gene) {
+            seen.insert(gene.clone());
+        } else if seen.insert(gene.clone()) {
+            rows.push(screen(gene, if hide { "other" } else { ACMG_SF }));
         }
     }
     for gene in &ctx.panels.cpic {
@@ -1750,6 +1780,10 @@ pub fn build(
     let raw = std::fs::read_to_string(&path)
         .map_err(|e| format!("{}: {e} (step 24 writes it)", path.display()))?;
     let summary = json::loads(&raw).map_err(|e| format!("{}: not JSON ({e:?})", path.display()))?;
+    let hide = secondary_findings::filtered(&summary);
+    if !secondary_findings::enabled(dir).map_err(|e| e.to_string())? && !hide {
+        return Err("secondary findings are off. Generate a filtered summary first.".into());
+    }
     // The folder's own sample, or the file would carry one person's
     // findings under another's name.
     if let Some(named) = text(&summary, &["sample"]).filter(|n| *n != sample) {
@@ -1872,7 +1906,14 @@ pub fn build(
         ),
         ("assay", assay),
         ("provenance", provenance),
-        ("files", Value::Array(files(sample, dir)?)),
+        (
+            "files",
+            Value::Array(if hide {
+                Vec::new()
+            } else {
+                files(sample, dir)?
+            }),
+        ),
         ("coverage", Value::Array(cover)),
         ("facts", Value::Array(std::mem::take(&mut ctx.facts))),
     ]);

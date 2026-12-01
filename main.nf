@@ -359,7 +359,7 @@ workflow {
             error "Samplesheet row without a 'sample' value. Columns found: ${row.keySet()}"
         }
         // Sanitize sample ID — used in shell commands, file paths, and HTML output
-        if (!(row.sample ==~ /^[a-zA-Z0-9._-]+$/)) {
+        if (!(row.sample ==~ /^[a-zA-Z0-9._-]+$/) || row.sample in ['.', '..']) {
             error "Sample name '${row.sample}' contains invalid characters. Use only a-z, A-Z, 0-9, '.', '_', '-'"
         }
         // CPSR and og take the id as an argument value, where '-x' would
@@ -497,9 +497,37 @@ workflow {
         }
     }
 
+    def sf_choice = params.cpsr_secondary_findings?.toString()
+    if (sf_choice != null && !(sf_choice in ["true", "false"])) {
+        error "--cpsr_secondary_findings must be true or false, got '${sf_choice}'"
+    }
+    def sf_by_sample = samplesheet_rows.collectEntries { row ->
+        def dir = file("${params.outdir}/${row.sample}")
+        def preference = dir.resolve(".owngenome-secondary-findings")
+        def saved = preference.exists() ? preference.text.trim() : null
+        if (saved != null && !(saved in ["true", "false"])) {
+            error "Invalid secondary-findings preference for ${row.sample}"
+        }
+        def enabled = (sf_choice ?: saved) != "false"
+        if (sf_choice != null && sf_choice != saved && (!enabled || saved != null)) {
+            java.nio.file.Files.createDirectories(dir)
+            def tmp = java.nio.file.Files.createTempFile(dir, ".owngenome-secondary-findings.", ".tmp")
+            java.nio.file.Files.writeString(tmp, sf_choice + "\n")
+            // The live site can run as a different account from Nextflow.
+            tmp.toFile().setReadable(true, false)
+            java.nio.file.Files.move(tmp, preference, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        [(row.sample): enabled]
+    }
+
     ch_rows = Channel
         .fromList(samplesheet_rows)
-        .map { row -> [[id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null], row] }
+        .map { row ->
+            def meta = [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null]
+            if (!sf_by_sample[row.sample]) meta.secondary_findings = false
+            [meta, row]
+        }
 
     // The PRS score sets the run needs, from the samplesheet alone: with_x for
     // a row that gives the sex, autosomes for one that does not (the rule

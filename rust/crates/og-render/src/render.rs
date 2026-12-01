@@ -177,6 +177,12 @@ fn empty_index(root: &Value) -> Value {
     m.insert("sample".to_owned(), field("sample"));
     m.insert("generated_utc".to_owned(), field("generated_utc"));
     m.insert("terms".to_owned(), Value::Object(indexmap::IndexMap::new()));
+    if og_summary::secondary_findings::filtered(root) {
+        m.insert(
+            og_summary::secondary_findings::FIELD.into(),
+            Value::Bool(false),
+        );
+    }
     Value::Object(m)
 }
 
@@ -256,6 +262,9 @@ fn render(
         Ok(s) => s,
         Err(why) => return fail(err, format!("{path}: {why}")),
     };
+    if let Err(why) = check_visibility(&path, a.sample_dir.as_deref(), s.root()) {
+        return fail(err, why);
+    }
     let mut failed: Vec<Failed> = Vec::new();
     // The search index, for the HTML report's appendix and --search-index;
     // a text report alone does not read the step 23 and 31 tables.
@@ -360,4 +369,28 @@ fn render(
     }
     let _ = writeln!(out, "{}", state_counts(&s));
     0
+}
+
+/// A saved summary associated with a sample must agree with its opt-out
+/// before a report or one of its sidecars can be generated from it.
+pub(crate) fn check_visibility(
+    path: &str,
+    sample_dir: Option<&str>,
+    data: &Value,
+) -> Result<(), String> {
+    use og_summary::secondary_findings::{enabled, filtered};
+    use std::path::Path;
+
+    for dir in [sample_dir.map(Path::new), Path::new(path).parent()]
+        .into_iter()
+        .flatten()
+    {
+        if !enabled(dir)
+            .map_err(|e| format!("cannot read the secondary-findings preference: {e}"))?
+            && !filtered(data)
+        {
+            return Err("secondary findings are off. Generate a filtered summary first.".into());
+        }
+    }
+    Ok(())
 }

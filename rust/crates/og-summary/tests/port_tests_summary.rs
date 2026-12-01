@@ -2161,3 +2161,57 @@ fn prs_format_copies_the_legacy_score_evaluations_and_applies_to() {
         }
     }
 }
+
+#[test]
+fn secondary_findings_opt_out_keeps_primary_cpsr_and_other_clinvar_results() {
+    let d = Sample::new("sf-opt-out", "S");
+    d.put(
+        CLINVAR,
+        format!(
+            "{VCF}chr1\t101\t.\tA\tT\t.\tPASS\tGENEINFO=MYH7:1;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n\
+             chr1\t102\t.\tA\tC\t.\tPASS\tGENEINFO=BRCA1:2;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n\
+             chr1\t103\t.\tA\tG\t.\tPASS\tGENEINFO=CFTR:3;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n"
+        ),
+    );
+    d.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        "SYMBOL\tCLASSIFICATION\tVAR_ID\nMYH7\tPathogenic\t1_101_A_T\nBRCA1\tPathogenic\t1_102_A_C\n",
+    );
+    d.put(
+        "clinical/S_clinical_summary.tsv",
+        "GENE\tIMPACT\nMYH7\tHIGH\nBRCA1\tHIGH\n",
+    );
+    let before = d.collect();
+    expect(data(&before, "clinvar"), "count", "3");
+    expect(data(&before, "cpsr"), "classification.Pathogenic", "2");
+
+    d.put(RUN, "meta\tcpsr_secondary_findings\tfalse\n");
+    let after = d.collect();
+    let clinvar = data(&after, "clinvar");
+    let cpsr = data(&after, "cpsr");
+    let clinical = data(&after, "clinical");
+    let Value::Object(sections) = at(&after, "sections") else {
+        panic!("no sections")
+    };
+    let Value::Object(clinical_fields) = clinical else {
+        panic!("no clinical data")
+    };
+    let golden = loads(include_str!("acmg_opt_out.json")).unwrap();
+    let Value::Array(hits) = at(clinvar, "hits") else {
+        panic!("no ClinVar hits")
+    };
+    let snapshot = pycompat::json::Value::Array(vec![
+        at(clinvar, "count").clone(),
+        Value::Array(hits.iter().map(|row| at(row, "gene").clone()).collect()),
+        at(cpsr, "classification.Pathogenic").clone(),
+        at(cpsr, "plp.0.gene").clone(),
+        at(clinical, "variants").clone(),
+        Value::Bool(sections.contains_key("acmg_sf") || clinical_fields.contains_key("acmg_sf")),
+    ]);
+    assert_eq!(snapshot, golden);
+    assert!(
+        fs::read_to_string(d.path(CLINVAR))
+            .unwrap()
+            .contains("MYH7")
+    );
+}

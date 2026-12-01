@@ -52,6 +52,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     .join(" / "),
             );
             out.fact("Genes", cell(val(d, "genes")));
+            if og_summary::secondary_findings::filtered(summary.root()) {
+                return Ok(out);
+            }
             let record = D::new(sf, "clinical.acmg_sf");
             if truthy(val(sf, "unavailable")) {
                 out.lines = acmg_sf::apart_lines(&record)?;

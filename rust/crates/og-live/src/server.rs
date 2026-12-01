@@ -640,10 +640,20 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     }
     let root = req.live.root.clone();
     let d = run.dir.as_deref();
-    if rest == "report.html" {
+    let rel = sf::normpath(&unquote(rest));
+    let hide = d.is_some_and(|d| !state::secondary_findings_enabled(d));
+    if rest == "report.html"
+        || hide && (rel == "report.html" || rel == format!("{name}_report.html"))
+    {
         let p = d.map(|d| d.join(format!("{name}_report.html")));
         let ok = matches!((&p, d), (Some(p), Some(d)) if p.is_file() && inside(p, &realpath(d)));
         let page = p.filter(|_| ok).and_then(|p| fs::read(p).ok());
+        if hide && !page.as_deref().is_some_and(runs::filtered_report) {
+            req.log("report", name, "-", 409);
+            return req.send_body(409, "text/html; charset=utf-8",
+                format!("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Report pending</title><p>{}</p></html>",
+                    og_summary::secondary_findings::REPORT_PENDING));
+        }
         let Some(page) = page else {
             req.log("report", name, "-", 404);
             return req.deny(404, None);
@@ -659,10 +669,10 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
             RUN_HTML_CSP,
         );
     }
-    let rel = sf::normpath(&unquote(rest));
-    let Some(d) = d.filter(|_| {
-        !rel.starts_with("..") && !rel.starts_with('/') && runs::file_allowed(run, &root, &rel)
-    }) else {
+    let withheld = rel.starts_with("..")
+        || rel.starts_with('/')
+        || (hide && og_summary::secondary_findings::raw_result(&rel));
+    let Some(d) = d.filter(|_| !withheld && runs::file_allowed(run, &root, &rel)) else {
         req.log("file", name, &rel, 404);
         return req.deny(404, None);
     };
@@ -685,6 +695,13 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         req.log("file", name, &rel, 404);
         return req.deny(404, None);
     };
+    if hide
+        && (rel.ends_with("_search_index.json") || rel.ends_with("_charts.json"))
+        && !crate::search::filtered_json(&body)
+    {
+        req.log("file", name, &rel, 404);
+        return req.deny(404, None);
+    }
     let ext = sf::ext(&rel).to_lowercase();
     req.log("file", name, &rel, 200);
     let csp = if [".html", ".htm", ".svg"].contains(&ext.as_str()) {

@@ -436,6 +436,7 @@ pub fn build(
     let Value::Object(top) = summary else {
         return Err("summary.json is not an object".to_owned());
     };
+    let hide = og_summary::secondary_findings::filtered(summary);
     let sections = match top.get("sections") {
         Some(Value::Object(m)) => Some(m),
         Some(v) if truthy(v) => return Err("summary.sections is not an object".to_owned()),
@@ -540,6 +541,13 @@ pub fn build(
             }
         };
         for (txt, locus, genes, rsids) in records {
+            if hide
+                && genes
+                    .iter()
+                    .any(|gene| og_summary::secondary_findings::hides(gene))
+            {
+                continue;
+            }
             for n in genes.union(&rsids) {
                 add(n, &txt, Some(&locus));
             }
@@ -598,6 +606,12 @@ pub fn build(
         top.get("generated_utc").cloned().unwrap_or(Value::Null),
     );
     idx.insert("terms".to_owned(), Value::Object(out));
+    if hide {
+        idx.insert(
+            og_summary::secondary_findings::FIELD.into(),
+            Value::Bool(false),
+        );
+    }
     Ok(Value::Object(idx))
 }
 
@@ -866,6 +880,13 @@ pub fn cli_using(
                 Ok(s) => s,
                 Err(why) => return fail(err, why),
             };
+            if let Err(why) = crate::render::check_visibility(
+                summary,
+                o.get("--sample-dir").map(String::as_str),
+                &s,
+            ) {
+                return fail(err, why);
+            }
             let idx = match build(
                 &s,
                 o.get("--sample-dir").map(String::as_str),
@@ -1013,5 +1034,36 @@ mod tests {
         assert_eq!(veil_of(&spans, "TP53 chr7:300").as_deref(), Some("c"));
         assert_eq!(veil_of(&spans, "TP53 chr7:501"), None);
         assert_eq!(veil_of(&[], "BRCA2"), None);
+    }
+}
+
+#[cfg(test)]
+mod secondary_findings_tests {
+    use super::build;
+    use pycompat::json::{dumps, loads};
+    use std::fs;
+
+    #[test]
+    fn opted_out_index_filters_gene_and_rsid_from_a_raw_table() {
+        let dir = std::env::temp_dir().join(format!("og-index-sf-{}", std::process::id()));
+        fs::create_dir_all(dir.join("clinical")).unwrap();
+        fs::write(
+            dir.join("clinical/table.tsv"),
+            "CHROM\tPOS\tREF\tALT\tGENE\tRSID\nchr1\t101\tA\tT\tMYH7\trs99101\nchr1\t102\tA\tC\tBRCA1\trs99102\n",
+        )
+        .unwrap();
+        let index = build(
+            &loads(r#"{"secondary_findings":false,"sections":{"clinical":{"state":"ok","source":"clinical/table.tsv"}}}"#).unwrap(),
+            dir.to_str(),
+            &[],
+            &mut Vec::new(),
+        ).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        let index = dumps(&index, &Default::default()).unwrap();
+        assert!(index.contains("BRCA1"), "{index}");
+        assert!(
+            !index.contains("MYH7") && !index.contains("rs99101"),
+            "{index}"
+        );
     }
 }

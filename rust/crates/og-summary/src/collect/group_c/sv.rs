@@ -217,7 +217,7 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
         return Ok(None);
     };
     let size = std::fs::metadata(&p.path).map_or(0, |m| m.len());
-    let t = if size > 0 {
+    let mut t = if size > 0 {
         table(&p.path, false)?
     } else {
         super::util::Table {
@@ -248,6 +248,13 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
+    }
+    if !crate::secondary_findings::enabled(std::path::Path::new(c.dir))
+        .map_err(|e| e.to_string())?
+    {
+        t.rows.retain(|row| {
+            !crate::secondary_findings::hides(&super::util::or(row, "Gene_name", ""))
+        });
     }
     let mut cons = c.find1(format!("sv_merged/{}_sv_consensus.vcf.gz", c.s()));
     let mut cons_note = Value::Null;

@@ -200,6 +200,52 @@ pub fn read_manifest(path: Option<&Path>) -> io::Result<IndexMap<(String, String
     Ok(rows)
 }
 
+pub const PREFERENCE: &str = ".owngenome-secondary-findings";
+pub const FIELD: &str = "secondary_findings";
+
+/// The preference saved separately from any recorded launch command.
+pub fn saved_secondary_findings(dir: &Path) -> io::Result<Option<bool>> {
+    match std::fs::read_to_string(dir.join(PREFERENCE)) {
+        Ok(value) => match value.trim() {
+            "true" => Ok(Some(true)),
+            "false" => Ok(Some(false)),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, PREFERENCE)),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Read the current preference. On older runs the recorded launcher command
+/// can still be the only record of the opt-out.
+pub fn secondary_findings_enabled(dir: &Path) -> io::Result<bool> {
+    if let Some(value) = saved_secondary_findings(dir)? {
+        return Ok(value);
+    }
+    let status = read_run_status(&dir.join("logs/run_status.tsv"))?;
+    Ok(status.is_none_or(|status| {
+        if let Some(value) = status.meta.get("cpsr_secondary_findings") {
+            return value != "false";
+        }
+        !status
+            .meta
+            .get("command")
+            .and_then(|command| shlex::split(command))
+            .is_some_and(|words| {
+                words
+                    .iter()
+                    .skip(3) // cd, working directory, &&
+                    .take_while(|word| !word.ends_with("/run-all.sh"))
+                    .any(|word| word == "CPSR_SECONDARY_FINDINGS=false")
+            })
+    }))
+}
+
+/// This artifact was generated with filtering enabled.
+pub fn filtered(value: &Value) -> bool {
+    matches!(value, Value::Object(fields) if fields.get(FIELD) == Some(&Value::Bool(false)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

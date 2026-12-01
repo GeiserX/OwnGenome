@@ -42,6 +42,7 @@ OwnGenome 1.0.0 is the first stable release. It is one Nextflow pipeline that ta
 
 #### Clinical findings
 
+- The secondary-findings opt-out now applies to reports, the live site and exports, so an opted-out result cannot reappear in ClinVar review or OwnHealth. Primary cancer findings still appear.
 - ClinVar hits need a depth and genotype-quality floor and a population frequency. Lab-construct contamination (cDNA reads clipped at exon edges) is flagged, and known deep intronic sites are always reported.
 - A delins the caller split into adjacent records matches the combined ClinVar record.
 - Heterozygous MUTYH or HFE carriers no longer show as secondary findings; deletions in secondary-finding genes do.

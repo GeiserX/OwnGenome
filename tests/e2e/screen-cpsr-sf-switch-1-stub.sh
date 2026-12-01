@@ -7,7 +7,8 @@
 # shows them:
 #   1. the default: --secondary_findings is there;
 #   2. --cpsr_secondary_findings false: it is not, and --panel_id 0 still is;
-#   3. --cpsr_secondary_findings no: the run stops and names the parameter.
+#   3. A rerun into the same output folder keeps the opt-out.
+#   4. --cpsr_secondary_findings no: the run stops and names the parameter.
 # The stubs only touch files; nothing here needs a database or an image.
 . "$(dirname "$0")/lib.sh"
 
@@ -25,13 +26,19 @@ stub_run() {
     "${ST}/sample.bam" "${ST}/sample.bam.bai" "${ST}/sample.vcf.gz" "${ST}/sample.vcf.gz.tbi" > "${DIR}/samplesheet.csv"
   echo "+ nextflow run main.nf -profile test_all -stub --tools cpsr,hla_typing (${name}) $*"
   ( cd "$DIR" && nextflow run "${REPO}/main.nf" -profile test_all -stub -ansi-log false \
-      -work-dir "${DIR}/work" --input "${DIR}/samplesheet.csv" --outdir "${DIR}/out" --tools cpsr,hla_typing "$@" ) > "${DIR}/run.log" 2>&1
+      -work-dir "${DIR}/work" --input "${DIR}/samplesheet.csv" --outdir "${OUT_OVERRIDE:-${DIR}/out}" --tools cpsr,hla_typing "$@" ) > "${DIR}/run.log" 2>&1
   RC=$?
   LOG=$(cat "${DIR}/run.log")
   echo "$LOG"
   cp "${DIR}/.nextflow.log" "${E2E_WORK}/logs/${CASE_NAME}.${name}.nextflow.log" 2>/dev/null
   # CPSR's task: the one whose script names CPSR's output files
-  CPSR_SH=$(find "${DIR}/work" -name .command.sh -exec grep -l 'cpsr.grch38.html' {} + 2>/dev/null | head -n 1)
+  CPSR_SH=""
+  for script in "${DIR}/work"/*/*/.command.sh; do
+    if [ -f "$script" ] && grep -qF 'cpsr options: --panel_id 0' "$script"; then
+      CPSR_SH=$script
+      break
+    fi
+  done
 }
 
 # --- 1. the default ---------------------------------------------------------------------
@@ -47,7 +54,13 @@ check "off: CPSR's task ran" test -n "$CPSR_SH"
 check "off: CPSR still gets --panel_id 0 and --force_overwrite" grep -q -- '--panel_id 0 .*--force_overwrite' "${CPSR_SH:-/dev/null}"
 check "off: CPSR does not get --secondary_findings" test -n "$CPSR_SH" -a -z "$(grep -- '--secondary_findings' "${CPSR_SH:-/dev/null}")"
 
-# --- 3. a value that is neither true nor false -------------------------------------------
+# --- 3. rerun into the same output folder with the switch omitted ------------------------
+saved="${DIR}/out"
+OUT_OVERRIDE="$saved" stub_run partial
+check_eq "partial: the run exits 0" "$RC" 0
+check "partial: CPSR keeps the saved opt-out" test -n "$CPSR_SH" -a -z "$(grep -- '--secondary_findings' "${CPSR_SH:-/dev/null}")"
+
+# --- 4. a value that is neither true nor false -------------------------------------------
 stub_run bad --cpsr_secondary_findings no
 check "bad: the run stops (exit ${RC})" test "$RC" -ne 0
 check "bad: the message names the parameter" has "--cpsr_secondary_findings must be true or false, got 'no'" "$LOG"

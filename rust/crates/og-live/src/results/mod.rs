@@ -1093,6 +1093,18 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         .map_err(|e| e.to_string())?;
         let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
+        if args.summary != "-" && !args.tag_search {
+            let dir = std::path::Path::new(&args.summary)
+                .parent()
+                .unwrap_or(std::path::Path::new("."));
+            if !og_summary::secondary_findings::enabled(dir).map_err(|e| e.to_string())?
+                && !og_summary::secondary_findings::filtered(&root)
+            {
+                return Err(
+                    "secondary findings are off. Generate a filtered summary first.".into(),
+                );
+            }
+        }
         let result = if args.tag_search {
             let summary = parsed(val(&root, "summary"))?;
             let mut terms = val(&root, "terms").clone();

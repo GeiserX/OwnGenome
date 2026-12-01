@@ -859,3 +859,65 @@ fn cli_configuration_serves_the_journal_and_finding_pages() {
         1
     );
 }
+
+#[test]
+fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
+    let w = Work::new("sf-opt-out");
+    make_root(&w);
+    store(&w, RUN, &[CLINVAR_DONE, STEP06_OK]);
+    let mut cfg = config(&w);
+    cfg.results = Some(og_live::plugins::ResultsFns {
+        build: og_live::results::build,
+        overview: og_live::results::overview,
+    });
+    let srv = start(cfg);
+    let d = w.root().join(RUN);
+    let path = |part: &str| format!("/runs/{RUN}/{part}");
+    let html = d.join(format!("{RUN}_report.html"));
+    let search_name = format!("{RUN}_search_index.json");
+    fs::write(
+        &html,
+        "<p>Secondary finding in MYH7</p><a href=\"clinvar/hits.tsv\">Hits</a>",
+    )
+    .unwrap();
+    fs::write(d.join(&search_name), r#"{"terms":{"MYH7":[]}}"#).unwrap();
+    fs::write(d.join("summary.json"), r#"{"sample":"DEMO-001","sections":{"clinvar":{"state":"ok","data":{"hits":[
+        {"gene":"MYH7","chrom":"chr1","pos":100,"ref":"A","alt":"G","significance":"Pathogenic","stars":2}
+    ]}}}}"#).unwrap();
+    assert_eq!(get(srv.port(), &path("report.html")).status, 200);
+    assert!(
+        get(srv.port(), &path("results.json"))
+            .text()
+            .contains("MYH7")
+    );
+
+    fs::write(d.join(".owngenome-secondary-findings"), "false\n").unwrap();
+    let pending = get(srv.port(), &path("report.html"));
+    assert!(!pending.text().contains("MYH7"));
+    assert!(
+        pending
+            .text()
+            .contains("The saved report is hidden until a filtered report is ready.")
+    );
+    assert_eq!(get(srv.port(), &path(&search_name)).status, 404);
+    assert_eq!(get(srv.port(), &path("clinvar/hits.tsv")).status, 404);
+    assert!(
+        !get(srv.port(), &path("results.json"))
+            .text()
+            .contains("MYH7")
+    );
+    assert!(!get(srv.port(), "/runs.json").text().contains("MYH7"));
+
+    fs::write(&html, "<meta name=\"owngenome-secondary-findings\" content=\"false\">\n<p>Cancer predisposition (BRCA1)</p>").unwrap();
+    assert!(
+        get(srv.port(), &path("report.html"))
+            .text()
+            .contains("BRCA1")
+    );
+    fs::write(
+        d.join(&search_name),
+        r#"{"secondary_findings":false,"terms":{"BRCA1":[]}}"#,
+    )
+    .unwrap();
+    assert_eq!(get(srv.port(), &path(&search_name)).status, 200);
+}

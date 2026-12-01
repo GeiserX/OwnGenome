@@ -553,7 +553,9 @@ pub fn summary_file(d: &Path, st: &Value) -> Option<Value> {
         }
     }
     let v = json::loads(&String::from_utf8_lossy(&fs::read(&p).ok()?)).ok()?;
-    matches!(get(&v, "sections"), Some(Value::Object(_))).then_some(v)
+    (matches!(get(&v, "sections"), Some(Value::Object(_)))
+        && (secondary_findings_enabled(d) || og_summary::secondary_findings::filtered(&v)))
+    .then_some(v)
 }
 
 /// The cache key of a run's summary: the done steps, the message count and
@@ -563,6 +565,7 @@ pub struct SummaryKey {
     pub done: Vec<String>,
     pub events: Option<Value>,
     pub stamp: Option<(i128, u64)>,
+    pub secondary_findings: bool,
 }
 
 struct SummaryEntry {
@@ -772,13 +775,24 @@ impl Live {
             }
         }
         let headlines = self.headlines(&run.name, d, &v);
-        let stamp = file_stamp(&d.join("summary.json"))
-            .map_or(Value::Null, |(m, n)| Value::Str(format!("{m}-{n}")));
+        let show_secondary = secondary_findings_enabled(d);
+        let stamp = match (file_stamp(&d.join("summary.json")), show_secondary) {
+            (Some((m, n)), true) => s(&format!("{m}-{n}")),
+            (Some((m, n)), false) => s(&format!("{m}-{n}-filtered")),
+            (None, true) => Value::Null,
+            (None, false) => s("filtered"),
+        };
         if let Value::Object(o) = &mut v {
             o.insert("anchors".into(), Value::Object(anchors));
             o.insert("headlines".into(), headlines);
             o.insert("results_stamp".into(), stamp);
             o.insert("plugins".into(), plugins);
+            if !show_secondary && !runs::filtered_report_exists(&run.name, d) {
+                o.insert(
+                    "report_pending".into(),
+                    s(og_summary::secondary_findings::REPORT_PENDING),
+                );
+            }
         }
         v
     }
@@ -791,6 +805,7 @@ impl Live {
                 .collect(),
             events: get(st, "events").cloned(),
             stamp: d.and_then(|d| file_stamp(&d.join("summary.json"))),
+            secondary_findings: d.is_none_or(secondary_findings_enabled),
         }
     }
 
@@ -908,7 +923,9 @@ impl Live {
             return (None, Some(mtime));
         };
         let stamp = file_stamp(&p);
-        if let Some(st) = stamp
+        let show_secondary = secondary_findings_enabled(d);
+        if show_secondary
+            && let Some(st) = stamp
             && let Some((h, v)) = lock(&self.attention_cache).get(&p)
             && *h == st
         {
@@ -917,8 +934,15 @@ impl Live {
         let n = fs::read(&p)
             .ok()
             .and_then(|b| json::loads(&String::from_utf8_lossy(&b)).ok())
-            .ok_or_else(|| "not JSON".to_owned())
-            .and_then(|v| (fns.overview)(&v));
+            .ok_or_else(|| "not JSON".to_owned());
+        if !show_secondary
+            && !n
+                .as_ref()
+                .is_ok_and(og_summary::secondary_findings::filtered)
+        {
+            return (None, Some(mtime));
+        }
+        let n = n.and_then(|v| (fns.overview)(&v));
         match n {
             Ok(v) => {
                 if let Some(st) = stamp {
@@ -1052,7 +1076,11 @@ impl Live {
                 let key = self.summary_key(Some(&d), &v);
                 let hit = lock(&self.summaries)
                     .get(name)
-                    .filter(|e| e.key.done == key.done && e.key.stamp == key.stamp)
+                    .filter(|e| {
+                        e.key.done == key.done
+                            && e.key.stamp == key.stamp
+                            && e.key.secondary_findings == key.secondary_findings
+                    })
                     .map(|e| (e.key.clone(), e.summary.clone()));
                 if let Some((hk, Some(sm))) = hit {
                     let cached = lock(&self.live_overview)
@@ -1131,6 +1159,10 @@ fn bin_tables(default: String, repo_assets: &Path) -> String {
         Some(b) if b.join("hla_alleles.tsv").is_file() => b.to_string_lossy().into_owned(),
         _ => default,
     }
+}
+
+pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
+    og_summary::secondary_findings::enabled(dir).unwrap_or(false)
 }
 
 #[cfg(test)]

@@ -1409,3 +1409,53 @@ fn a_wes_manifest_is_an_exome_without_coverage() {
     let b = build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds");
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
 }
+
+#[test]
+fn secondary_findings_opt_out_refuses_a_previous_summary() {
+    let panels = panels();
+    let (myh7, _) = panels
+        .sensitive
+        .iter()
+        .find(|(span, _)| span.gene == "MYH7")
+        .unwrap();
+    let cardiac = hit(
+        &myh7.chrom,
+        myh7.start + 1,
+        "MYH7",
+        "het",
+        "Pathogenic",
+        2,
+        None,
+    );
+    let sections = format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{cardiac}]}}}}"#);
+    let cardiac_dir = folder("sf-opt-out-cardiac", &sections);
+    let result = build(SAMPLE, &cardiac_dir, &panels, &mut genome()).unwrap();
+    assert_eq!(fact(&result, "carrier", "MYH7").len(), 1);
+
+    let (r, a) = snv(32_320_000);
+    let sections = format!(
+        "{},\"cpsr\":{{\"state\":\"ok\",\"data\":{{\"plp\":[{{\"gene\":\"BRCA2\",\"variant\":\"chr13:32320000 {r}>{a}\"}}]}}}}",
+        full_sections(),
+    );
+    let d = folder("sf-opt-out", &sections);
+    let result = build(SAMPLE, &d, &panels, &mut genome()).unwrap();
+    assert_eq!(fact(&result, "acmg_sf", "BRCA2").len(), 1);
+    std::fs::write(d.join(".owngenome-secondary-findings"), "false\n").unwrap();
+    let result = build(SAMPLE, &d, &panels, &mut genome());
+    assert!(matches!(result, Err(e) if e.contains("filtered summary")));
+
+    for dir in [&d, &cardiac_dir] {
+        let path = dir.join("summary.json");
+        let mut body = std::fs::read_to_string(&path).unwrap();
+        body.insert_str(1, "\"secondary_findings\":false,");
+        std::fs::write(path, body).unwrap();
+    }
+    let cancer = build(SAMPLE, &d, &panels, &mut genome()).unwrap();
+    assert!(fact(&cancer, "acmg_sf", "BRCA2").is_empty());
+    assert_eq!(fact(&cancer, "monogenic_pathogenic", "BRCA2").len(), 1);
+    assert!(arr(&cancer.doc, "files").is_empty());
+    let cardiac = build(SAMPLE, &cardiac_dir, &panels, &mut genome()).unwrap();
+    assert!(facts(&cardiac).iter().all(|f| st(f, &["gene"]) != "MYH7"));
+    std::fs::remove_dir_all(d).unwrap();
+    std::fs::remove_dir_all(cardiac_dir).unwrap();
+}

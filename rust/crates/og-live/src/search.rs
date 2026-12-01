@@ -23,12 +23,20 @@ pub fn file_state(run_dir: &Path, suffix: &str) -> Value {
     let p = run_dir.join(&name);
     let mut o = indexmap::IndexMap::new();
     if p.is_file()
+        && (crate::state::secondary_findings_enabled(run_dir)
+            || std::fs::read(&p).is_ok_and(|body| filtered_json(&body)))
         && let Ok(ns) = pycompat::mtime::mtime_ns(&p)
     {
         o.insert("file".to_owned(), Value::Str(name));
         o.insert("mtime".to_owned(), Value::Int(ns));
     }
     Value::Object(o)
+}
+
+pub(crate) fn filtered_json(body: &[u8]) -> bool {
+    pycompat::json::loads(&String::from_utf8_lossy(body))
+        .as_ref()
+        .is_ok_and(og_summary::secondary_findings::filtered)
 }
 
 /// `plugins.search` of `state.json`: `{file, mtime}` of the run's

@@ -202,6 +202,7 @@ pub struct Folder {
     pub index: FolderIndex,
     pub run: Option<RunStatus>,
     pub manifest: Option<Manifest>,
+    pub secondary_findings: bool,
 }
 
 impl Folder {
@@ -215,10 +216,13 @@ impl Folder {
         let run =
             read_optional(&dir.join("logs").join("run_status.tsv"))?.map(|t| RunStatus::parse(&t));
         let manifest = read_optional(&dir.join("run_manifest.tsv"))?.map(|t| Manifest::parse(&t));
+        let secondary_findings = crate::secondary_findings::enabled(dir)
+            .map_err(|e| format!("cannot read the secondary-findings preference: {e}"))?;
         Ok(Folder {
             index,
             run,
             manifest,
+            secondary_findings,
         })
     }
 }
@@ -261,6 +265,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         generated_utc: time::utc_minute(now()).unwrap_or_default(),
         run: folder.run,
         manifest: folder.manifest,
+        secondary_findings: folder.secondary_findings,
         declared_sex,
         sections,
         cyp2d6: None,

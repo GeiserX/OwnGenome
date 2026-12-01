@@ -85,10 +85,12 @@ process HTML_REPORT {
     // single-quoted below like gvcf
     def tools = (meta.tools ?: []).join(' ').replace("'", "'\\''")
     def model_type = meta.model_type == 'WES' ? 'WES' : ''
+    def sf_setting = meta.secondary_findings == false ? 'false' : ''
     """
     # Where og summary collect looks for each output (rust/crates/og-summary)
     S=layout/${id}
     mkdir -p "\$S"
+    if [ -n "${sf_setting}" ]; then printf 'false\\n' > "\$S/.owngenome-secondary-findings"; fi
     place() { mkdir -p "\$S/\$1" && ln -s "\$(readlink -f "\$2")" "\$S/\$1/\$(basename "\$2")"; }
     place vcf input/sample.vcf.gz && mv "\$S/vcf/sample.vcf.gz" "\$S/vcf/${id}.vcf.gz"
     gvcf='${gvcf}'; gvcf_index='${gvcf_index}'

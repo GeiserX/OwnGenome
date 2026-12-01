@@ -107,6 +107,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         generated_utc: super::time::utc_minute(now).unwrap_or_default(),
         run: folder.run,
         manifest: folder.manifest,
+        secondary_findings: folder.secondary_findings,
         declared_sex,
         sections,
         cyp2d6,
@@ -124,7 +125,23 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let one = |p: String| find(&[p]);
 
     // The shared inputs, each read once.
-    let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| HitsVcf::read(p, rel));
+    let mut hits =
+        one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| HitsVcf::read(p, rel));
+    let hide = !folder.secondary_findings;
+    if hide
+        && let Some(HitsVcf {
+            read: Ok((_, records)),
+            ..
+        }) = &mut hits
+    {
+        records.retain(|row| {
+            !row.get(7).is_some_and(|info| {
+                super::text::info_map(info)
+                    .get("GENEINFO")
+                    .is_some_and(|gene| crate::secondary_findings::hides(gene))
+            })
+        });
+    }
     let clinical_table = one(format!("clinical/{s}_clinical_summary.tsv"));
     let clinical_vcf_at = one(format!("clinical/{s}_clinical.vcf.gz"));
     let deletions = DeletionInputs {
@@ -139,10 +156,12 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // One section at a time, so the peak memory is the biggest section's.
     let clinvar: Read = match &hits {
         None => Ok(None),
-        Some(h) => ClinVar::read(h, d, &side, &s)
+        Some(h) => ClinVar::read_with_visibility(h, d, &side, &s, hide)
             .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
     };
-    let clinical_vcf = clinical_vcf_at.as_ref().map(|(v, _)| ClinicalVcf::read(v));
+    let clinical_vcf = clinical_vcf_at
+        .as_ref()
+        .map(|(v, _)| ClinicalVcf::read_with_visibility(v, hide));
     // The card follows step 06: it needs the hits, not step 23.
     let step23 = folder
         .run
@@ -159,9 +178,8 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             .and_then(|(_, m)| super::time::utc_minute(m)),
         _ => None,
     };
-    let acmg_sf: Read = match &hits {
-        None => Ok(None),
-        Some(h) => AcmgCard::read(&acmg_card::Inputs {
+    let acmg_sf: Read = match (hide, &hits) {
+        (false, Some(h)) => AcmgCard::read(&acmg_card::Inputs {
             assets: &input.assets,
             hits: h,
             clinical: clinical_vcf.as_ref(),
@@ -170,6 +188,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             earlier_vcf,
         })
         .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::AcmgSf(c))),
+        _ => Ok(None),
     };
     let clinical: Read = match clinical_table.clone().or_else(|| clinical_vcf_at.clone()) {
         None => Ok(None),
@@ -184,12 +203,12 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             Clinical::read(
                 clinical_table.as_ref().map(|(p, _)| p.as_str()),
                 vcf.as_ref(),
-                &tier,
+                (!hide).then_some(&tier),
             )
             .and_then(|data| with_mtime(&p, rel, Data::Clinical(data)))
         }
     };
-    let rest = read_rest(input, &s, index, &find, &hits, &deletions);
+    let rest = read_rest(input, &s, index, &find, &hits, &deletions, hide);
     let [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar] = rest;
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
@@ -227,6 +246,7 @@ fn read_rest(
     find: &Find,
     hits: &Option<HitsVcf>,
     deletions: &DeletionInputs,
+    hide: bool,
 ) -> [Read; 7] {
     let one = |p: String| find(&[p]);
     let carrier = match hits {
@@ -263,6 +283,7 @@ fn read_rest(
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
         };
         Cpsr::read(&cpsr::Inputs {
+            hide_secondary: hide,
             html: html.as_ref().map(|(p, _)| p.clone()),
             tsv: tsv.as_ref().map(|(p, _)| p.clone()),
             floor,
@@ -281,6 +302,7 @@ fn read_rest(
             slivar_table.as_ref().map(|(p, _)| p.as_str()),
             slivar_vcf.as_ref().map(|(p, _)| p.as_str()),
             &input.sample,
+            hide,
         )
         .map(Data::Slivar)
     });

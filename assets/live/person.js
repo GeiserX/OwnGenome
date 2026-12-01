@@ -685,7 +685,11 @@
       var rc = state && state.plugins && state.plugins.recheck;
       if (rc && rc.banner) { add(body, el('p', { 'class': 'note-stale' }, rc.banner)); }
       var fb = el('div', { 'class': 'filebtns' });
-      add(fb, el('a', { 'class': 'btn', href: 'report.html' }, 'The full report (HTML)'));
+      if (state && state.report_pending) {
+        add(body, el('p', { 'class': 'note-stale' }, state.report_pending));
+      } else {
+        add(fb, el('a', { 'class': 'btn', href: 'report.html' }, 'The full report (HTML)'));
+      }
       add(fb, el('a', { 'class': 'btn ghost', href: 'viewer/' }, 'Genome viewer'));
       add(body, fb);
     }

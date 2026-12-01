@@ -516,13 +516,16 @@ fn cdna_scan(path: &str) -> Result<Value, String> {
 }
 
 /// `clinvar_deep_intronic`: one row per always-report site.
-fn deep_intronic(path: &str) -> Result<Value, String> {
+fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
     let rows = text::rows(path).map_err(|e| match e {
         ReadError::Os(_) => e.unreadable(path),
         ReadError::Other(n) => n,
     })?;
     let mut out = Vec::new();
     for r in &rows {
+        if hide && text::cell(r, "gene").is_some_and(crate::secondary_findings::hides) {
+            continue;
+        }
         let Some(pos) = digits(text::cell(r, "pos")) else {
             continue;
         };
@@ -553,7 +556,7 @@ fn deep_intronic(path: &str) -> Result<Value, String> {
 /// that some labs call pathogenic. A first line `# not checked: ...` (no
 /// subset was installed) gives `checked` false with that note and a null
 /// count, so it never reads as zero records.
-fn conflicting(path: &str) -> Result<Value, String> {
+fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
     let lines = text::lines(path).map_err(|e| e.unreadable(path))?;
     let note = lines
         .first()
@@ -567,6 +570,9 @@ fn conflicting(path: &str) -> Result<Value, String> {
     let mut rows = Vec::new();
     for r in pycompat::csv::DictReader::new(body, '\t', pycompat::csv::Quoting::Minimal) {
         let r = r.map_err(|e| format!("{}: {e}", e.exception()))?;
+        if hide && text::cell(&r, "gene").is_some_and(crate::secondary_findings::hides) {
+            continue;
+        }
         let Some(pos) = digits(text::cell(&r, "pos")) else {
             continue;
         };
@@ -637,7 +643,7 @@ mod conflicting_tests {
                 "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
             ),
         );
-        let Value::Object(v) = conflicting(&p).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["checked"], Value::Bool(true));
@@ -665,7 +671,7 @@ mod conflicting_tests {
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
         let p = write("empty.tsv", HEAD);
-        let Value::Object(v) = conflicting(&p).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
@@ -677,7 +683,7 @@ mod conflicting_tests {
             "skip.tsv",
             &format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
         );
-        let Value::Object(v) = conflicting(&p).unwrap() else {
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["checked"], Value::Bool(false));
@@ -860,6 +866,16 @@ impl ClinVar {
         side: &dyn Fn(&str) -> Option<(String, String)>,
         s: &str,
     ) -> Result<ClinVar, String> {
+        Self::read_with_visibility(hits, dir, side, s, false)
+    }
+
+    pub(super) fn read_with_visibility(
+        hits: &HitsVcf,
+        dir: &str,
+        side: &dyn Fn(&str) -> Option<(String, String)>,
+        s: &str,
+        hide: bool,
+    ) -> Result<ClinVar, String> {
         let (floor, recs) = match &hits.read {
             Ok((f, r)) => (*f, r),
             Err(e) => return Err(e.clone()),
@@ -893,11 +909,11 @@ impl ClinVar {
             None => None,
         };
         let deep_intronic = match side(&format!("clinvar/{s}_clinvar_deep_intronic.tsv")) {
-            Some((p, _)) => Some(deep_intronic(&p)?),
+            Some((p, _)) => Some(deep_intronic(&p, hide)?),
             None => None,
         };
         let conflicting = match side(&format!("clinvar/{s}_clinvar_conflicting.tsv")) {
-            Some((p, _)) => Some(conflicting(&p)?),
+            Some((p, _)) => Some(conflicting(&p, hide)?),
             None => None,
         };
         Ok(ClinVar {
