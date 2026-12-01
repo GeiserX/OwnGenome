@@ -50,8 +50,8 @@ done
 CV="${T}/clinvar"
 mkdir -p "$CV"
 fetch_clinvar() {
-  curl -fsSL -o "${CV}/clinvar.vcf.gz" https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz &&
-  curl -fsSL -o "${CV}/clinvar.vcf.gz.tbi" https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz.tbi
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${CV}/clinvar.vcf.gz" https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz &&
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${CV}/clinvar.vcf.gz.tbi" https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz.tbi
 }
 check "NCBI's ClinVar downloads" retry fetch_clinvar
 "${REPO}/scripts/ci/build-mito-confirmed.sh" --clinvar "${CV}/clinvar.vcf.gz" --check > "${T}/build.log" 2>&1

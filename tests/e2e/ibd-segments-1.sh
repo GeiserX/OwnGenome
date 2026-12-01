@@ -62,7 +62,7 @@ check_ge "panel SNVs on chr20" "$(wc -l < "${PANEL}/panel/sites.tsv" | tr -d ' '
 for s in HG002 HG003 HG004 HG005; do
   bed=${TRUTH[$s]}.bed
   [ "$s" = HG005 ] || bed=${TRUTH[$s]}_noinconsistent.bed
-  curl -fsSL --retry 5 "$bed" | awk '$1 == "chr20"' > "${CASE_TMP}/${s}.bed"
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "$bed" | awk '$1 == "chr20"' > "${CASE_TMP}/${s}.bed"
   check_ge "${s}: confident regions on chr20" "$(wc -l < "${CASE_TMP}/${s}.bed" | tr -d ' ')" 1000
   docker run --rm -u "$(id -u):$(id -g)" -v "${CASE_TMP}:/w" -w /w "$BCFTOOLS_HTTPS_IMAGE" \
     bcftools view -H -r chr20 -v snps -m2 -M2 "${TRUTH[$s]}.vcf.gz" > "${CASE_TMP}/${s}.vcf" 2> "${CASE_TMP}/${s}.log"

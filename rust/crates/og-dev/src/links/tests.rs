@@ -1150,3 +1150,48 @@ fn batch_deadline_dispatches_ten_groups_in_hostname_order() {
                 == Err("batch budget exhausted"))
     );
 }
+
+#[test]
+fn local_smoke_self_test_passes_through_curl_without_github() {
+    let mut out = Vec::new();
+    let status = smoke::run_local(&mut out, &test_config()).unwrap();
+    let rendered = String::from_utf8(out).unwrap();
+    assert_eq!(status, 0, "local smoke self-test failed:\n{rendered}");
+    assert!(rendered.contains("SELF-TEST OK"), "{rendered}");
+}
+
+#[test]
+fn stub_returning_503_reproduces_outage_and_since_failure() {
+    let stub = smoke::LocalStub::start(|_| Some(503)).unwrap();
+    let dead = smoke::LocalStub::start(|_| None).unwrap();
+    let port = stub.port();
+    let dead_port = dead.port();
+    let request = move |url: &str, method: Method, timeout: Duration| {
+        if let Some(rest) = url.strip_prefix("https://github.com/") {
+            probe::curl(&format!("http://127.0.0.1:{port}/{rest}"), method, timeout)
+        } else if let Some(rest) = url.strip_prefix("https://192.0.2.1/") {
+            probe::curl(
+                &format!("http://127.0.0.1:{dead_port}/{rest}"),
+                method,
+                timeout,
+            )
+        } else {
+            probe::curl(url, method, timeout)
+        }
+    };
+    let mut out = Vec::new();
+    let status = smoke::run(&mut out, &test_config(), &request).unwrap();
+    let rendered = String::from_utf8(out).unwrap();
+    assert_eq!(
+        status, 1,
+        "expected 503 stub to fail smoke::run:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("SELF-TEST FAIL: github.com answered 503 "),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("SELF-TEST FAIL: --since did not request exactly the added URL"),
+        "{rendered}"
+    );
+}
