@@ -451,7 +451,7 @@ install_cyrius() {
   mkdir -p "${dest}.part"
   local target
   target=$(cpath "${dest}.part") || true
-  # net: the package installer reads the locked wheels from PyPI, each checked by its hash
+  # net: package install, the locked wheels from PyPI, each checked by its hash
   # (a package install, not a data source).
   if ! run_in --net --rw "${GENOME_DIR}/tools" -v "${lock}:/lock.txt:ro" "${PYTHON_IMAGE}" pip install --no-cache-dir --disable-pip-version-check -q --require-hashes --no-deps --only-binary :all: --target "$target" -r /lock.txt
   then
