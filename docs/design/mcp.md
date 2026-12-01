@@ -18,7 +18,7 @@ Post-1.0 work. Nothing here blocks or changes the 1.0.0 release. The user's page
 12. There are no tools that act in v1: no run start, no install, no recheck against the network. There are no resources and no prompts.
 13. v0 has two tools: `og_status` and `og_findings`. Later PRs add `og_explain`, `og_run`, `og_changes`, a drug filter and `og_lookup`, one PR each.
 14. Tests use public fixtures only: a subprocess protocol test on both protocol versions, a schema and annotation check, paired privacy fixtures, and red controls.
-15. The server ships in the four release binaries as experimental. A registry entry and `.mcpb` bundles come later.
+15. The server ships in the four release binaries as experimental, from the first minor release after 1.0.0. A registry entry and `.mcpb` bundles come later.
 
 ---
 
@@ -356,7 +356,7 @@ Later, when a client supports form elicitation well, `og_explain` could ask the 
 
 ### 7.5 The Step 23 gap
 
-Today `CPSR_SECONDARY_FINDINGS=false` only changes Step 17. `summary.json` still carries the ACMG SF card, and the live site still shows its rows. Rule 1 filters those rows in the MCP server whatever the report later does. Once `summary.json` records the opt-out itself, the server should read it from there, and the `TOOLS` rule can go.
+Today `CPSR_SECONDARY_FINDINGS=false` only changes Step 17. `summary.json` still carries the ACMG SF card, and the live site still shows its rows. Rule 1 filters those rows in the MCP server whatever the report does. The pipeline's own opt-out for these rows lands before 1.0.0 in a separate change, and this server does not change it. Once `summary.json` records the opt-out itself, the server should read it from there, and the `TOOLS` rule can go.
 
 ## 8. Errors
 
@@ -439,7 +439,7 @@ All tests use tracked public fixtures or synthetic files: the summary is `tests/
 
 ## 12. Distribution
 
-- **Release binaries.** `og mcp` is in all four release binaries from the first PR. Hashes, attestations and the installer stay as they are.
+- **Release binaries.** `og mcp` is in all four release binaries from the first minor release after 1.0.0. PR 1 merges after the v1.0.0 tag, so its CHANGELOG bullet lands in the entry after 1.0.0. Hashes, attestations and the installer stay as they are.
 - **Version.** Until the release workflow passes the release number in, the server reports `0.0.0+tree.<first 12 of the tree hash>`. Wiring the tag's version is a follow-up, because it changes the release workflow.
 - **`.mcpb` bundles and the MCP Registry (PR 6).** PR 6 builds one bundle per platform from the release binaries. The GitHub OIDC flow publishes `io.github.geiserx/owngenome` to the registry after the assets are checked. A registry failure never fails the release.
 - **No OCI image.** A container gains nothing over a static binary for a stdio server.
