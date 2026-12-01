@@ -77,6 +77,22 @@ out=$(bash "$OG" check); rc=$?
 expect "binaries of this rust/: OK" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64*${h0}*"
 out=$(bash "$OG" built); [ "$out" = "$h0" ] && ok "built prints the one hash" || bad "built printed '${out}'"
 
+# OG_ARCHES selects the Linux check set without building anything. Empty keeps
+# the default pair; an unsupported name stops before any check or build.
+out=$(OG_ARCHES='x86_64 aarch64' OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
+expect "OG_ARCHES names the dual-arch check set" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64 from*${h0}*"
+rm -f "${C}/bin/.og/og-linux-aarch64"
+out=$(OG_ARCHES=x86_64 OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
+expect "OG_ARCHES=x86_64 does not require aarch64" "$rc" 0 "$out" "OK: og is built for x86_64 from*${h0}*"
+if out=$(OG_ARCHES=x86_64 OG_DARWIN_ARCHES='' bash "$OG" built) && [ "$out" = "$h0" ]; then
+  ok "built reads only the selected x86_64 binary and exits 0"
+else bad "built with one arch failed or printed '${out}'"; fi
+plant "$h0"
+out=$(OG_ARCHES='' OG_DARWIN_ARCHES='' bash "$OG" check --required); rc=$?
+expect "an empty OG_ARCHES keeps the default pair" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64 from*${h0}*"
+out=$(OG_ARCHES=arm64 OG_DARWIN_ARCHES='' bash "$OG" check 2>&1); rc=$?
+expect "an invalid OG_ARCHES entry is refused" "$rc" 2 "$out" "ERROR: OG_ARCHES may name x86_64 and aarch64, not 'arm64'"
+
 # The macOS pair: fresh, it is named; stale, it is refused like a Linux one,
 # even though no pipeline step runs it (the live site's map does).
 plant_mac "$h0"
@@ -134,9 +150,16 @@ mkdir -p "${T}/fake" "${T}/genome"
 printf '#!/bin/sh\necho "openjdk version \\"17.0.1\\"" >&2\n' > "${T}/fake/java"
 printf '#!/bin/sh\necho "fake nextflow: must not be reached" >&2\nexit 99\n' > "${T}/fake/nextflow"
 chmod 755 "${T}/fake/java" "${T}/fake/nextflow"
-out=$(PATH="${T}/fake:${PATH}" GENOME_DIR="${T}/genome" SKIP_VALIDATION=true bash "${C}/scripts/run-all.sh" s1 male 2>&1); rc=$?
-expect "run-all.sh with SKIP_VALIDATION=true stops on a stale og" "$rc" 2 "$out" "*ERROR: og is stale:*run scripts/setup.sh --og*"
-[[ "$out" != *"must not be reached"* ]] && ok "run-all.sh stopped before nextflow" || bad "run-all.sh reached nextflow"
+# run-all.sh needs Bash 4.4. Find a supported interpreter even when the suite
+# itself runs under the system Bash 3.2; without one, skip only these two checks.
+launcher_bash=$(PATH="/opt/homebrew/bin:/usr/local/bin:${PATH}" command -v bash)
+if [ -n "$launcher_bash" ] && "$launcher_bash" -c '((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404))'; then
+  out=$(PATH="${T}/fake:${PATH}" GENOME_DIR="${T}/genome" SKIP_VALIDATION=true "$launcher_bash" "${C}/scripts/run-all.sh" s1 male 2>&1); rc=$?
+  expect "run-all.sh with SKIP_VALIDATION=true stops on a stale og" "$rc" 2 "$out" "*ERROR: og is stale:*run scripts/setup.sh --og*"
+  [[ "$out" != *"must not be reached"* ]] && ok "run-all.sh stopped before nextflow" || bad "run-all.sh reached nextflow"
+else
+  echo "SKIP: launcher assertions need bash >= 4.4"
+fi
 out=$(GENOME_DIR="${T}/genome" bash "${C}/scripts/validate-setup.sh" 2>&1); rc=$?
 expect "validate-setup.sh fails a stale og" "$rc" 1 "$out" "*[[]FAIL[]]*og is stale:*run scripts/setup.sh --og*"
 plant "$h1"

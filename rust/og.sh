@@ -321,9 +321,21 @@ install() {
   build
 }
 
+# These references are read at runtime. Keep the binary build independent
+# of the files' contents, while requiring a complete release checkout.
+require_runtime_assets() {
+  local asset
+  for asset in assets/par_grch38.bed bin/cn_loci.tsv; do
+    if [ ! -r "${ROOT}/${asset}" ] || [ ! -s "${ROOT}/${asset}" ]; then
+      echo "ERROR: required runtime asset ${asset} is missing, empty or unreadable. Restore it from this release's checkout before building or installing og." >&2
+      return 1
+    fi
+  done
+}
+
 case "${1:-}" in
-  install) install ;;
-  build) build ;;
+  install) require_runtime_assets && install ;;
+  build) require_runtime_assets && build ;;
   check) shift; check "$@" ;;
   tree-hash) tree_hash ;;
   built) built ;;

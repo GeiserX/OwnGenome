@@ -22,7 +22,10 @@ mod tables;
 mod traits;
 pub mod util;
 
+pub use tables::normalize_mei_site_status;
+
 use super::model::{Spec, State};
+
 use super::scan::FolderIndex;
 use super::sections::Data;
 use pycompat::json::Value;
