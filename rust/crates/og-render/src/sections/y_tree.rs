@@ -24,10 +24,19 @@ const ANCESTRAL: [(&str, &str); 2] = [
     ),
 ];
 
+/// `shown`, but an explicit JSON `null` in one of the newer optional columns
+/// counts as absent too, so it never prints as `None`.
+fn column<'a>(
+    d: &'a pycompat::json::Value,
+    key: &str,
+) -> Result<Option<&'a pycompat::json::Value>, Malformed> {
+    Ok(shown(d, key, PATH)?.filter(|v| !matches!(v, pycompat::json::Value::Null)))
+}
+
 /// Path breadth line when the newer `og y tree-place` columns are present.
 pub fn breadth_text(d: &pycompat::json::Value) -> Result<Option<String>, Malformed> {
-    let breadth = shown(d, "path_breadth", PATH)?;
-    let info = shown(d, "informative_callable", PATH)?;
+    let breadth = column(d, "path_breadth")?;
+    let info = column(d, "informative_callable")?;
     match (breadth, info) {
         (Some(b), Some(i)) => Ok(Some(format!(
             "{} ({} informative SNPs callable)",
@@ -45,14 +54,14 @@ pub fn breadth_text(d: &pycompat::json::Value) -> Result<Option<String>, Malform
 
 /// Other-lineage conflict line when `og y tree-place` reported a conflict.
 pub fn conflict_text(d: &pycompat::json::Value) -> Result<Option<String>, Malformed> {
-    let Some(branch) = shown(d, "conflict", PATH)? else {
+    let Some(branch) = column(d, "conflict")? else {
         return Ok(None);
     };
     let branch = py_or(Some(branch), "")?;
-    let c_sup = shown(d, "conflict_support", PATH)?
+    let c_sup = column(d, "conflict_support")?
         .map(|v| py_or(Some(v), ""))
         .transpose()?;
-    let t_sup = shown(d, "terminal_support", PATH)?
+    let t_sup = column(d, "terminal_support")?
         .map(|v| py_or(Some(v), ""))
         .transpose()?;
     match (c_sup, t_sup) {

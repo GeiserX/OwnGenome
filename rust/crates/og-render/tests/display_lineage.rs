@@ -315,3 +315,26 @@ fn ancestry_fine_uses_own_method_headings_not_admixture_or_rfmix() {
         assert!(!out.to_lowercase().contains("rfmix"), "{out}");
     }
 }
+
+#[test]
+fn y_tree_null_breadth_and_conflict_columns_invent_nothing() {
+    let s = summary(
+        r#""y_tree": {"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {
+            "haplogroup": "N150-115", "level": "9", "tree": "YFull YTree v14.06.0",
+            "path_derived": "18", "path_ancestral": "0", "path_no_call": "5",
+            "ancestral_in_terminal": ".", "outvoted_ancestral": ".",
+            "snps_called": "6108", "min_depth": "10",
+            "informative_callable": null, "path_breadth": null,
+            "conflict": null, "conflict_support": null, "terminal_support": null,
+            "explore": [],
+            "path": [{"Level": "9", "Branch": "N150-115", "Derived": "18", "Ancestral": "0", "No_call": "5", "Ancestral_SNPs": "."}]
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(!out.contains("informative SNPs callable"), "{out}");
+        assert!(!out.contains("terminal support"), "{out}");
+        assert!(!out.contains("None"), "{out}");
+    }
+}

@@ -143,3 +143,47 @@ fn live_roh_and_mito_cards_show_scope_upd_and_flags() {
     assert!(mito.contains("origin edge"), "{mito}");
     assert!(mito.contains("low AF"), "{mito}");
 }
+
+fn mito_without_annotation(sites: &str) -> String {
+    card_json(
+        &format!(
+            r#""mito": {{"state": "ok", "source": "mito/TEST_chrM_filtered.vcf.gz", "data": {{
+            "pass": 30, "heteroplasmic": 3, "heteroplasmy_floor": 0.05,
+            "heteroplasmic_origin_edge": 1, "heteroplasmic_low_af": 1,
+            "origin_edge_regions": ["m.1-500", "m.16000-16569"],
+            "low_af_ceiling": 0.1,
+            "polyc_heteroplasmic": [], "polyc_tracts": ["m.303-315", "m.16184-16193"],
+            "heteroplasmic_sites": [{sites}]
+        }}}}"#
+        ),
+        "mito",
+    )
+}
+
+#[test]
+fn live_mito_table_names_the_flagged_sites() {
+    let mito = mito_without_annotation(
+        r#"{"pos": 150, "ref": "C", "alt": "T", "af": 0.25, "origin_edge": true, "low_af": false},
+           {"pos": 3243, "ref": "A", "alt": "G", "af": 0.07, "origin_edge": false, "low_af": true},
+           {"pos": 11778, "ref": "G", "alt": "A", "af": 0.42, "origin_edge": false, "low_af": false}"#,
+    );
+    assert!(mito.contains(r#""Flags""#), "{mito}");
+    assert!(
+        mito.contains(r#"["m.150C>T", "25.0%", "origin edge"]"#),
+        "{mito}"
+    );
+    assert!(
+        mito.contains(r#"["m.3243A>G", "7.0%", "low AF (<10%)"]"#),
+        "{mito}"
+    );
+    assert!(mito.contains(r#"["m.11778G>A", "42.0%", ""]"#), "{mito}");
+}
+
+#[test]
+fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
+    let mito = mito_without_annotation(
+        r#"{"pos": 11778, "ref": "G", "alt": "A", "af": 0.42, "origin_edge": false, "low_af": false}"#,
+    );
+    assert!(!mito.contains(r#""Flags""#), "{mito}");
+    assert!(mito.contains(r#"["m.11778G>A", "42.0%"]"#), "{mito}");
+}
