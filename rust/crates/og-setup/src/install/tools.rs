@@ -407,10 +407,22 @@ fn hold(path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::L
     }
 }
 
+struct ToolStage {
+    path: PathBuf,
+    _owner: std::fs::File,
+}
+
+impl Drop for ToolStage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+        lock::unregister_cleanup(&self.path);
+    }
+}
+
 /// `mktemp -d DIR/PREFIX.XXXXXX`, held: a new folder removed when the
 /// guard drops and when a signal ends og (an EXIT trap's `rm -rf`).
 /// `None` after mktemp's message on ERR.
-fn stage(dir: &Path, prefix: &str, err: &mut dyn Write) -> Option<(lock::Lock, PathBuf)> {
+fn stage(dir: &Path, prefix: &str, err: &mut dyn Write) -> Option<(ToolStage, PathBuf)> {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     let mut seed = u64::from(std::process::id())
         ^ std::time::SystemTime::now()
@@ -425,11 +437,17 @@ fn stage(dir: &Path, prefix: &str, err: &mut dyn Write) -> Option<(lock::Lock, P
             name.push(CHARS[(seed >> 33) as usize % CHARS.len()] as char);
         }
         let path = dir.join(&name);
-        if std::fs::symlink_metadata(&path).is_ok() {
-            continue;
-        }
-        match lock::acquire(&path, &mut std::io::sink()) {
-            Ok(l) => return Some((l, path)),
+        match lock::create_cleanup_dir(&path) {
+            Ok(owner) => {
+                return Some((
+                    ToolStage {
+                        path: path.clone(),
+                        _owner: owner,
+                    },
+                    path,
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
                 let _ = writeln!(
                     err,
