@@ -34,12 +34,21 @@ set -uo pipefail
 
 LOG=${FAKE_DOCKER_LOG:-/dev/null}
 ARGV=$(printf '%q ' "$@")
-record() { printf '%s :: %s\n' "$1" "$ARGV" >> "$LOG"; }
+record_to() {
+  # Scatter workers share log files. Keep each complete call on its own line.
+  local target=$1 msg=$2 lock=0
+  if { [ ! -e "$target" ] || [ -f "$target" ]; } && command -v flock >/dev/null; then lock=1; fi
+  {
+    if [ "$lock" -eq 1 ]; then flock 9 || return; fi
+    printf "%s\n" "$msg :: $ARGV" >&9
+  } 9>>"$target"
+}
+record() { record_to "$LOG" "$1"; }
 # jvm_bad LINE: a JVM_HEAP call, also kept in ${LOG}.jvm, which a case that
 # empties the log between its runs does not touch.
 jvm_bad() {
   record "$1"
-  [ "$LOG" = /dev/null ] || printf '%s :: %s\n' "$1" "$ARGV" >> "${LOG}.jvm"
+  [ "$LOG" = /dev/null ] || record_to "${LOG}.jvm" "$1"
 }
 # The rule, from beside this script, or from the checkout when a case runs a
 # copy of it from another folder.
@@ -108,7 +117,7 @@ case "${1:-}" in
   info)
     record info
     case " $* " in
-      *" --format "*|*" -f "*|*" --format="*) echo 17179869184 ;;   # MemTotal: 16 GiB
+      *" --format "*|*" -f "*|*" --format="*) printf '%s\n' "${FAKE_DOCKER_MEM_BYTES:-17179869184}" ;;   # MemTotal: 16 GiB by default
       *) echo "Server Version: 0.0.0-fake" ;;
     esac
     ;;

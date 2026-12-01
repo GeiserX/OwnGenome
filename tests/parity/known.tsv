@@ -162,3 +162,28 @@ summary-collect	c-float-nan	float-nan.json	#681: CNVpytor NaN e-values no longer
 summary-collect	all	all.json	#681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
 summary-collect	all-history	all-history.json	#681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
 report-render	c-full,c-float-nan,all,all-history,a-*,s-*	*.html,*.txt	#681: rendered reports reflect CNVpytor NaN e-value fix from summary-collect (significant 7->6 / 1->0, significant_filtered 4->3 / 1->0)
+
+# Output headers from the commands that write them.
+pgx-refblock-fill	bad-pos	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	bgzip-min-gq-50	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	block-then-kept	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	crlf	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	fixture	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	inconsistent	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	kept-then-block	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	no-final-newline	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	same-start	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+str-catalog	mix	str_ranges.tsv	the ranges header names og str catalog
+str-catalog	release-extra	str_ranges.tsv	the ranges header names og str catalog
+str-catalog	release	str_ranges.tsv	the ranges header names og str catalog
+sv-svlen-fix	bad-pos	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	crlf	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	declared	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	dup-key	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	edge	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	gz	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	header-no-newline	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	no-final-newline	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	stdin	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+sv-svlen-fix	test	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix

@@ -94,6 +94,8 @@ check_ge "the planted trio's joint call: panel SNVs on chr20" "$(vcf_count ibd_s
 # --- 3. Step 38, shared segments only -------------------------------------------------------
 export FAMILY_IBD_ONLY=true ANCESTRY_FINE_DIR="$PANEL" THREADS=4
 T0=$(date +%s)
+# The sliced gVCFs fit in the same 8 GiB used by the family joint-call fixture.
+export GLNEXUS_MEM=8
 run_step 38-family.sh ibd_trio "${G}/ibd_trio/pedigree.tsv"
 check_step_exit 38-family.sh
 echo "ibd-segments: step 38 shared segments on chr20 of the trio $(( $(date +%s) - T0 )) s" >> "$E2E_NOTES"

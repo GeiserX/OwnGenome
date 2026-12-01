@@ -557,7 +557,7 @@ fn differential_json_controls() {
         ] {
             let json = template.replace("VALUE", value);
             let p = t.file(file, &json);
-            let python = python_passed(&format!("json:{var}:{index}:{value}"));
+            let oracle = python_passed(&format!("json:{var}:{index}:{value}"));
             let rust = Command::new("bash")
                 .args(["-c", &helper, "_", &p, filter])
                 .output()
@@ -569,10 +569,10 @@ fn differential_json_controls() {
             if deliberate {
                 assert!(!rust.status.success(), "typed policy: {var} {value}");
             } else {
-                assert_eq!(python, rust.status.success(), "{var} {index} {value}");
+                assert_eq!(oracle, rust.status.success(), "{var} {index} {value}");
             }
             println!(
-                "{var}/{index} {value}: Python={python} jq={} deliberate={deliberate}",
+                "{var}/{index} {value}: Python={oracle} jq={} deliberate={deliberate}",
                 rust.status.success()
             );
         }
