@@ -30,12 +30,12 @@ The server itself makes no network call, opens no port and never writes in your 
 - **Two kinds of result stay closed, even at the `findings` level, until you open them for one sample:**
     - `act`: results to take to a doctor.
     - `sensitive`: results in sensitive genes, which are APOE, the ACMG cancer and heart genes, prion and repeat genes, and the APOE polygenic score.
-- **Some results never open.** When a run switched secondary findings off (`CPSR_SECONDARY_FINDINGS=false`), or when the server cannot tell the setting, no finding in an ACMG SF gene is shared. A run limited with `TOOLS=` counts as "cannot tell" unless it also set `CPSR_SECONDARY_FINDINGS=true`.
+- **Some results never open.** When a run switched secondary findings off, or when the server cannot tell the setting, no finding in an ACMG SF gene is shared. The server reads the setting the way the pipeline does: the sample folder's saved choice first, then what the run recorded, then its command (`CPSR_SECONDARY_FINDINGS=` or `--cpsr_secondary_findings`). Where the pipeline would assume "on" because nothing is recorded, the server counts it as "cannot tell". A run limited with `TOOLS=` also counts as "cannot tell", unless it explicitly turned secondary findings on.
 - **A child's results never open.** For a person a family lists with a parent, `open` is ignored. The same happens for every sample while a family folder cannot be read.
 
 A closed result leaves no trace. It is not listed, not counted, and it changes no other answer. Instead, each answer lists which kinds are closed, so the agent can say "results to act on are closed by your settings" rather than "nothing to act on". These settings change only what this server shares. They do not change your report or the live site.
 
-Only the samples you name are served, under names you pick (aliases). A folder you did not name is answered as if it did not exist. A result that names another sample, such as a match of two runs of the same person, is not shared.
+Only the samples you name are served, under names you pick (aliases). A folder you did not name is answered as if it did not exist. A result that names another sample, such as a match of two runs of the same person or the couple screen, is not shared. Neither is a row the report could not read.
 
 ## Install
 

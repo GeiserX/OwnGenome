@@ -323,13 +323,14 @@ A row's text is its gene field, title, text, detail, viewer locus, id (with `-` 
 3. **Sensitive closed.** The row's text names a sensitive gene, a locus in its padded span, or `PGS000334`, and `sensitive` is not open. `og_live::results` has no `gate` field and emits no traits or polygenic-score rows. A later card view that adds them must check `gene == "APOE"`, the spans and the score id itself, never only a slug.
 4. **Names a hidden row.** The row's text names a gene of a row hidden by rules 1 to 3. Or it names a locus of such a row: its viewer locus or the locus in its detail. The genes of a row are its gene field and its `genes` list. A structural variant names only its first gene in the gene field, so `genes` carries the rest. The check is `og_render::index::veil_of`, as on the live site's home page.
 5. **Child or unknown family.** `open` is ignored when a family lists the sample with a parent, or when the family state cannot be read. Rules 2 and 3 then always apply. A scan of the confined root descriptor finds the family folders. The sample is a child after any error while listing the root, a link at the top, or a folder or marker the scan cannot open or stat. The folder names `og_live::family::families` finds must equal the scan's, or the sample is a child too. Only then is `og_live::runs::child_of` asked.
-6. **Names another sample.** The sample-identity rows (`same-person`, `possible-same-person`) carry the other sample's folder name in their title and evidence. This version serves one sample at a time under its alias, so these rows never leave.
+6. **Names another sample.** The sample-identity rows (`same-person`, `possible-same-person`) and the couple screen carry the other sample's folder name in their text and evidence. This version serves one sample at a time under its alias, so these rows never leave.
+7. **Unreadable.** A placeholder for a row the report could not read never leaves. What that row held, and so whether rules 1 to 4 would hide it, cannot be told.
 
 The secondary-findings setting is read in the pipeline's order. The pipeline takes a missing record as `shown`. The server takes it as `unknown`, because a run must say what it did.
 
-1. The sample folder's saved preference, `.owngenome-secondary-findings`: `false` is `off`, `true` is `shown`, anything else or a read error is `unknown`.
+1. The sample folder's saved preference, `.owngenome-secondary-findings`: `false` is `off`, `true` is `shown`, anything else or a read error is `unknown`. A link or a folder at that place is `unknown` too. When the preference is there, the server reads nothing else.
 2. The `meta cpsr_secondary_findings` line of `logs/run_status.tsv`, with the same values.
-3. The `meta command` line, read with `og_recheck::rerun::parse_call`, which never runs it. It counts only when the `meta switches` line names both `CPSR_SECONDARY_FINDINGS` and `TOOLS`. Without that, an unset switch cannot be told from one the run did not record.
+3. The `meta command` line, read with `og_recheck::rerun::parse_call`, which never runs it. It counts only when the `meta switches` line names both `CPSR_SECONDARY_FINDINGS` and `TOOLS`. Without that, an unset switch cannot be told from one the run did not record. A switch given twice, or a launcher without its sample and sex, is `unknown`.
     - `CPSR_SECONDARY_FINDINGS=false` is `off`, and `=true` is `shown`.
     - `run-all.sh` passes its own arguments on to Nextflow, so a `--cpsr_secondary_findings` argument counts too. The last one wins. When it and the switch disagree, the setting is `unknown`.
     - No assignment, or an empty one, is `shown`, as `run-all.sh` reads it.
@@ -421,7 +422,7 @@ Library changes. All are additive, and every existing output stays byte for byte
 
 | Where | Change |
 |---|---|
-| `og-live/src/results/mod.rs` | A public `findings(&Value) -> Result<Vec<FindingView>, String>`: id, level, level words, section, title, text, gene, detail, evidence, caveat, plan, viewer locus. It has no `related` (built in `og-mcp` after the rule) and no card rows, and it returns every ClinVar hit, leaving de-duplication to the caller. `finding_rows` is unchanged. |
+| `og-live/src/results/mod.rs` | A public `findings(&Value) -> Result<Vec<FindingView>, String>`: id, level, level words, section, title, text, gene, every gene of a multi-gene row (`genes`), detail, evidence, caveat, plan, viewer locus. It has no `related` (built in `og-mcp` after the rule) and no card rows. It returns every ClinVar hit and every Exomiser gene past the page's cut, and leaves de-duplication to the caller. An Exomiser title gives no rank, so a hidden gene leaves no gap. `finding_rows` is unchanged. |
 | `og-runlog/src/files.rs` | `parse_run_status(&[u8])` beside `read_run_status`, so `og-mcp` reads through its confined reader. |
 
 Later PRs add:
