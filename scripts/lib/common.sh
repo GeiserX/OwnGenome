@@ -34,7 +34,7 @@ PGP_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=../versions.env
 _hla_release=${HLA_DB_RELEASE:-}
 . "${PGP_ROOT}/versions.env"
-HLA_DB_RELEASE=${_hla_release:-$HLA_DB_RELEASE}
+HLA_DB_RELEASE=${_hla_release:-${HLA_DB_RELEASE:-}}
 unset _hla_release
 
 umask 077

@@ -39,7 +39,7 @@ below() { [ -n "$1" ] && awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 < b + 0) 
 above() { [ -n "$1" ] && awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
 
 # --- 1. setup.sh installs the data -----------------------------------------------------
-"${REPO}/scripts/setup.sh" --sample-qc-data "$G" > "${CASE_TMP}/setup.log" 2>&1
+"${REPO}/bin/og" setup install --sample-qc-data "$G" > "${CASE_TMP}/setup.log" 2>&1
 check_eq "setup.sh --sample-qc-data exits 0" "$?" 0
 cat "${CASE_TMP}/setup.log"
 SITES="${G}/reference/somalier/sites.hg38.vcf.gz"

@@ -51,7 +51,7 @@ printf 'chr20\t0\t%s\n' "$(awk '$1 == "chr20" {print $2}' "$REF_FAI")" > "${CASE
 echo "+ ANCESTRY_FINE_DIR=${PANEL#"${G}"/} ANCESTRY_FINE_REGIONS=chr20 scripts/setup.sh --ancestry-fine-panel"
 T0=$(date +%s)
 ANCESTRY_FINE_DIR="$PANEL" ANCESTRY_FINE_REGIONS="${CASE_TMP}/chr20.bed" \
-  "${REPO}/scripts/setup.sh" --ancestry-fine-panel "$G" > "${CASE_TMP}/setup.log" 2>&1
+  "${REPO}/bin/og" setup install --ancestry-fine-panel "$G" > "${CASE_TMP}/setup.log" 2>&1
 check_eq "setup.sh --ancestry-fine-panel (chr20) exits 0" "$?" 0
 tail -n 5 "${CASE_TMP}/setup.log"
 echo "ibd-segments: chr20 panel install $(( $(date +%s) - T0 )) s" >> "$E2E_NOTES"

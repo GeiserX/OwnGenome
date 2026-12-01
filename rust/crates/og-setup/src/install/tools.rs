@@ -791,7 +791,7 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     // A mask that matches its pin is kept: a new tree pin does not download
-    // it again. The two position tables are fetched again with the tree.
+    // it again. Reuse the two position tables independently by checksum.
     if mask_ok
         && !cp(
             &mask,
@@ -801,23 +801,31 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     {
         return 1;
     }
+    let position_table = |name: &str, url: &str, pin: &str, err: &mut dyn Write| {
+        let prior = p(&format!("{yt}/{name}"));
+        let stage = p(&format!("{ytp}/{name}"));
+        let sha = r.version(pin);
+        if nonempty(&prior) && sha256(&prior) == sha {
+            cp(&prior, &stage, err)
+        } else {
+            r.fetch(url, &stage, "sha256", &sha, err)
+        }
+    };
     let got = r.fetch(
         tree_url,
         &p(&format!("{ytp}/current_tree.json")),
         "sha256",
         &r.version("YTREE_SHA256"),
         err,
-    ) && r.fetch(
+    ) && position_table(
+        "positions_ftdna_hg38.txt",
         ftdna_url,
-        &p(&format!("{ytp}/positions_ftdna_hg38.txt")),
-        "sha256",
-        &r.version("YTREE_FTDNA_SHA256"),
+        "YTREE_FTDNA_SHA256",
         err,
-    ) && r.fetch(
+    ) && position_table(
+        "positions_yfull_hg38.txt",
         yfull_url,
-        &p(&format!("{ytp}/positions_yfull_hg38.txt")),
-        "sha256",
-        &r.version("YTREE_YFULL_SHA256"),
+        "YTREE_YFULL_SHA256",
         err,
     ) && (mask_ok
         || r.fetch(

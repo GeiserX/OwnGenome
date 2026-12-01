@@ -16,7 +16,7 @@
 
 YDATA="${GENOME_DIR}/reference/yleaf-${YLEAF_DATA_VERSION}/data"
 YT="${YDATA}/ytree"
-check "Yleaf's tables and the current tree install" "${REPO}/scripts/setup.sh" --yleaf-data "$GENOME_DIR"
+check "Yleaf's tables and the current tree install" "${REPO}/bin/og" setup install --yleaf-data "$GENOME_DIR"
 check "the tree folder names YFull YTree ${YTREE_VERSION}" \
   grep -qxF "$(printf 'tree\tYFull YTree %s (CC BY 4.0)' "$YTREE_VERSION")" "${YT}/version.txt"
 # A re-pin of the tree alone (here: version.txt no longer matches) downloads
@@ -26,7 +26,7 @@ inodes() { stat -c %i "${YT}/callable_mask_chrY.fasta.gz" "${YT}/positions_ftdna
 before=$(inodes)
 check_eq "the mask and the two position tables are installed" "$(wc -w <<< "$before" | tr -d ' ')" 3
 echo stale > "${YT}/version.txt"
-check "a tree re-pin installs the tree again" "${REPO}/scripts/setup.sh" --yleaf-data "$GENOME_DIR"
+check "a tree re-pin installs the tree again" "${REPO}/bin/og" setup install --yleaf-data "$GENOME_DIR"
 check "the reinstalled tree names YFull YTree ${YTREE_VERSION}" \
   grep -qxF "$(printf 'tree\tYFull YTree %s (CC BY 4.0)' "$YTREE_VERSION")" "${YT}/version.txt"
 check_eq "a tree re-pin keeps the mask and position tables that match their pins" "$(inodes)" "$before"

@@ -64,7 +64,7 @@ mkdir -p "$SRC" "$(dirname "$CHAIN")"
 check_ge "synthetic panel: sites in the fixture's slices" "$(wc -l < "${SRC}/aadr.snp" | tr -d ' ')" 1000
 echo "+ ANCIENT_SOURCE_DIR=... ANCIENT_CHAIN=... scripts/setup.sh --ancient-panel"
 T0=$(date +%s)
-ANCIENT_SOURCE_DIR="$SRC" ANCIENT_CHAIN="$CHAIN" "${REPO}/scripts/setup.sh" --ancient-panel "$G" 2>&1 | tee "$STEP_LOG"
+ANCIENT_SOURCE_DIR="$SRC" ANCIENT_CHAIN="$CHAIN" "${REPO}/bin/og" setup install --ancient-panel "$G" 2>&1 | tee "$STEP_LOG"
 check_eq "setup.sh --ancient-panel exits 0" "${PIPESTATUS[0]}" 0
 echo "setup.sh --ancient-panel (synthetic): $(( $(date +%s) - T0 )) s" >> "$E2E_NOTES"
 check "the panel is finished (DONE)" test -s "${PANEL}/DONE"

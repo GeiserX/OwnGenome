@@ -1,5 +1,10 @@
 # Getting started
 
+`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
+commands supported throughout 1.x. After installing `og`, use
+`bin/og setup install` and `bin/og setup check` for new commands.
+
+
 ## Who Is This For?
 
 - You got WGS from **Nebula/DNA Complete, Dante Labs, Sequencing.com, Novogene**, or any other vendor and want to analyze it yourself

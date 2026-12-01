@@ -1,5 +1,10 @@
 # Troubleshooting Guide
 
+`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
+commands supported throughout 1.x. After installing `og`, use
+`bin/og setup install` and `bin/og setup check` for new commands.
+
+
 Definitive reference for diagnosing and fixing problems with OwnGenome. Organized by symptom so you can Ctrl+F your error message and find the fix.
 
 **Before troubleshooting:** Run `docker info` to confirm Docker is running, and check `docker stats` for resource usage. Most failures are either Docker resource limits or wrong file paths inside containers.

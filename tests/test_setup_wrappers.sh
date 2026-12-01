@@ -13,8 +13,10 @@ done
 
 # Keep the matching code here so a new source reader is visible in CI.
 # Lines that invoke the wrapper or replace it in a test fixture are allowed.
-reader='(^|[^[:alnum:]_-])(sed|awk|grep|rg|cat|source|head|tail|cut|perl|read_to_string)([^[:alnum:]_-]|$).*(/|")((validate-)?setup)\.sh([^[:alnum:]_.-]|$)|<[[:space:]]*"*[^[:space:]]*/(validate-)?setup\.sh([^[:alnum:]_.-]|$)'
-if matches=$(git grep -nIE "$reader" -- '*.sh' '*.rs' '*.yml' '*.yaml' ':!tests/test_setup_wrappers.sh'); then
+reader='(^|[^[:alnum:]_-])(sed|awk|grep|rg|cat|source|head|tail|cut|perl|read_to_string)([^[:alnum:]_-]|$).*(/|")((validate-)?setup)\.sh(["\)]|[[:space:]]*($|[|;><]))|<[[:space:]]*"*[^[:space:]]*/(validate-)?setup\.sh(["\)]|[[:space:]]|$)'
+matches=$(git grep -nIE "$reader" -- '*.sh' '*.rs' '*.yml' '*.yaml' ':!tests/test_setup_wrappers.sh' || [ "$?" -eq 1 ])
+matches=$(printf '%s\n' "$matches" | grep -Ev ':[0-9]+:[[:space:]]*cat[[:space:]]+>' || true)
+if [ -n "$matches" ]; then
   echo 'FAIL: read setup data from assets/data-sources.tsv or versions.env' >&2
   printf '%s\n' "$matches" >&2
   failed=1

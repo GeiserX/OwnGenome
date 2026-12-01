@@ -114,7 +114,7 @@ BASE_DISK=$(awk -F'\t' 'NR == 1 {print $3}' "$SAMPLES")
 
 # --- the site list ----------------------------------------------------------------------
 t0=$(date +%s)
-"${REPO}/scripts/setup.sh" --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
+"${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
 check_eq "setup.sh --ancestry-panel exits 0" "${PIPESTATUS[0]}" 0
 T_SITES=$(( $(date +%s) - t0 ))
 N_SITES=$(wc -l < "${PANEL%.tar.zst}_GRCh38_sites.tsv" 2>/dev/null | tr -d ' ')

@@ -93,7 +93,7 @@ awk '$1 == "chr20"' "${FIXTURE_DIR}/regions.bed" > "${T}/regions.bed"
 check_eq "the fixture has one chr20 slice" "$(grep -c . "${T}/regions.bed")" 1
 echo "+ MOCHA_REGIONS=${T}/regions.bed scripts/setup.sh --mocha-data"
 T0=$(date +%s)
-MOCHA_REGIONS="${T}/regions.bed" "${REPO}/scripts/setup.sh" --mocha-data "$G" 2>&1 | tee "$STEP_LOG"
+MOCHA_REGIONS="${T}/regions.bed" "${REPO}/bin/og" setup install --mocha-data "$G" 2>&1 | tee "$STEP_LOG"
 check_eq "setup.sh --mocha-data exits 0" "${PIPESTATUS[0]}" 0
 T_SETUP=$(( $(date +%s) - T0 ))
 check "the panel is finished (DONE)" test -s "${MD}/DONE"

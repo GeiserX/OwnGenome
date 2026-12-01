@@ -135,14 +135,17 @@ fn academic_scores_are_the_prs_academic_row() {
 }
 
 #[test]
-fn data_files_are_common_sh_s() {
-    let common = std::fs::read_to_string(root().join("scripts/lib/common.sh")).unwrap();
-    let line = common
-        .lines()
-        .find_map(|l| l.strip_prefix("DATA_FILES=\""))
-        .and_then(|l| l.strip_suffix('"'))
-        .expect("DATA_FILES in common.sh");
-    assert_eq!(line.split(' ').collect::<Vec<_>>(), DATA_FILES);
+fn checks_cover_the_installed_data_files() {
+    assert_eq!(
+        og_setup::check::DATA_FILES,
+        [
+            "delly_exclude",
+            "cytoband",
+            "hla_dat",
+            "gencode_genes",
+            "gencode_exons"
+        ]
+    );
 }
 
 /// Runs bash SCRIPT with common.sh sourced; its stdout and status.

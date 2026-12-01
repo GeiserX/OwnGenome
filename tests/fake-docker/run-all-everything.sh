@@ -27,7 +27,7 @@ rm -f "${G}/sample1/vcf/sample1.vcf.gz" "${G}/sample1/vcf/sample1.vcf.gz.tbi"   
 # shellcheck source=../../versions.env
 . "${REPO_ROOT}/versions.env"
 HLA=$(grep -E '^HLA_DB_RELEASE=' "${SCRIPTS}/lib/common.sh" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
-GC=$(sed -n 's/^GENCODE_RELEASE=\([0-9]*\)$/\1/p' "${SCRIPTS}/lib/common.sh")
+GC=$(sed -n 's/^GENCODE_RELEASE="\(.*\)"$/\1/p' "${REPO_ROOT}/versions.env")
 [ -n "$HLA" ] && [ -n "$GC" ] || fail "cannot read HLA_DB_RELEASE and GENCODE_RELEASE from scripts/lib/common.sh"
 
 # Every data folder run-all.sh looks for, as setup.sh leaves it.

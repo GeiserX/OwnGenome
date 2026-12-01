@@ -4,6 +4,8 @@ Each release's changes, one `## X.Y.Z` entry per release (a date may follow the 
 
 ## Unreleased
 
+- Run reference installation and setup checks in `og`. The setup scripts remain available throughout 1.x as compatibility wrappers.
+
 ### Summary
 
 OwnGenome 1.0.0 is the first stable release. It is one Nextflow pipeline that takes your FASTQ, BAM or VCF and runs every step on your own machine. This summary groups the changes since 0.8.2 by what you get. [Every change](#every-change) lists each one.

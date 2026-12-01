@@ -67,6 +67,11 @@ export GENOME_DIR=/path/to/your/data SAMPLE=your_name
 ./scripts/run-all.sh $SAMPLE male       # or female
 ```
 
+`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
+commands supported throughout 1.x. After installing `og`, use
+`bin/og setup install` and `bin/og setup check` for new commands.
+
+
 On a release tag, `setup.sh` downloads that release's `og` binaries. On `main` it builds `og` in a container instead, which takes longer. A rerun of `run-all.sh` reuses every finished step. [Full run](https://geiserx.github.io/OwnGenome/getting-started/#full-run) has the switches, and each step also runs on its own as a script. Optional databases are in [reference setup](https://geiserx.github.io/OwnGenome/00-reference-setup/). Try a small public dataset with the [quick test](https://geiserx.github.io/OwnGenome/quick-test/).
 
 ## Documentation

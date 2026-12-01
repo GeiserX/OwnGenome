@@ -27,12 +27,11 @@ DOCKER
 chmod +x "${CASE_WORK}/engine-bin/"*
 export PATH="${CASE_WORK}/engine-bin:${PATH}" CONTAINER_ENGINE=podman
 
-for mode in og bash; do
-  DOCKER_BYTES=17179869184 PODMAN_BYTES=4294967296 OG_SETUP=$mode \
+mode=og
+  DOCKER_BYTES=17179869184 PODMAN_BYTES=4294967296 \
     run_expect 0 "$mode-docker-16" "${SCRIPTS}/validate-setup.sh"
   output_has "$mode-docker-16" '\[OK\].*Docker memory: 16\.0 GB'
 
-  DOCKER_BYTES=4294967296 PODMAN_BYTES=17179869184 OG_SETUP=$mode \
+  DOCKER_BYTES=4294967296 PODMAN_BYTES=17179869184 \
     run_expect 1 "$mode-docker-4" "${SCRIPTS}/validate-setup.sh"
   output_has "$mode-docker-4" '\[FAIL\].*Docker memory: 4\.0 GB'
-done

@@ -6,15 +6,13 @@
 # non-zero and leave neither the files AnnotSV reads nor their stamps. Without
 # the bundle it downloads the bundle first; the fake one holds no
 # Annotations_Human/Genes/GRCh38, so setup removes it and stops there.
-# Each happens under og, which runs --annotsv-data, and under OG_SETUP=bash.
 # (tests/test_annotsv_benign_mane.sh runs the same function on real files.)
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # shellcheck source=../../versions.env
 . "${REPO_ROOT}/versions.env"
 
-for side in og bash; do
-export OG_SETUP=$side
+side=og
 G="${CASE_WORK}/${side}/genome"
 A="${G}/annotsv_annotations"
 B="${A}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38"
@@ -49,5 +47,4 @@ output_has "annotsv-data-no-bundle-${side}" 'holds no Annotations_Human/Genes/GR
 if grep -qE 'gnomad\.v|MANE\.GRCh38' "$FAKE_DOCKER_LOG"; then
   fail "setup.sh fetched gnomAD-SV or MANE without a bundle to add them to"
 fi
-echo "[OK] --annotsv-data under OG_SETUP=${side}"
-done
+echo "[OK] --annotsv-data"

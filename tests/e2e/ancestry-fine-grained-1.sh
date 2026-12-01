@@ -75,7 +75,7 @@ REGIONS="${CASE_TMP}/regions.bed"
 echo "+ ANCESTRY_FINE_REGIONS=... ANCESTRY_FINE_EXCLUDE=${A},${B},${C} scripts/setup.sh --ancestry-fine-panel"
 T0=$(date +%s)
 ANCESTRY_FINE_REGIONS="$REGIONS" ANCESTRY_FINE_EXCLUDE="${A},${B},${C}" \
-  "${REPO}/scripts/setup.sh" --ancestry-fine-panel "$G" 2>&1 | tee "$STEP_LOG"
+  "${REPO}/bin/og" setup install --ancestry-fine-panel "$G" 2>&1 | tee "$STEP_LOG"
 check_eq "setup.sh --ancestry-fine-panel exits 0" "${PIPESTATUS[0]}" 0
 T_SETUP=$(( $(date +%s) - T0 ))
 check "the panel is finished (model/DONE)" test -s "${PANEL}/model/DONE"
@@ -390,7 +390,7 @@ awk -F'\t' -v OFS='\t' '
   { if ($3 in nc) $3 = nc[$3]; if ($4 in nr) $4 = nr[$4]; print }' "${PANEL}/samples.tsv" > "${CASE_TMP}/rotated.tsv"
 rm -f "${RED}/samples.tsv"
 ANCESTRY_FINE_DIR="$RED" ANCESTRY_FINE_REGIONS="$REGIONS" ANCESTRY_FINE_SAMPLE_MAP="${CASE_TMP}/rotated.tsv" \
-  "${REPO}/scripts/setup.sh" --ancestry-fine-panel "$G" > "${CASE_TMP}/red_setup.log" 2>&1
+  "${REPO}/bin/og" setup install --ancestry-fine-panel "$G" > "${CASE_TMP}/red_setup.log" 2>&1
 RED_RC=$?
 # SIMAE against the rotated labels, while the red copy still has the map of
 # the long chromosome: its painting and fractions must fail SIMAE's floors.

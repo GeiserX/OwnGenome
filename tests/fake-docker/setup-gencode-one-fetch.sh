@@ -20,7 +20,7 @@ seed_sample "$GENOME_DIR" sample1
 use_output_hook
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-outputs"
 
-REL=$(sed -n 's/^GENCODE_RELEASE=//p' "${REPO_ROOT}/scripts/lib/common.sh")
+REL=$(sed -n 's/^GENCODE_RELEASE="\(.*\)"$/\1/p' "${REPO_ROOT}/versions.env")
 GTF="gencode.v${REL}.basic.annotation.gtf.gz"
 GENES="${GENOME_DIR}/reference/gencode.v${REL}.basic.genes.gtf"
 EXONS="${GENOME_DIR}/reference/gencode.v${REL}.basic.exons.bed"

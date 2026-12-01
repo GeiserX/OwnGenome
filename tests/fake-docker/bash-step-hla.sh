@@ -60,7 +60,7 @@ PIN=$(sed -n 's/^HLA_DB_RELEASE=\${HLA_DB_RELEASE:-\([0-9.]*\)}$/\1/p' "${REPO_R
 case "$PIN" in 3.63.0|3.64.0) fail "the pin ${PIN} is a release this case uses as 'another release'; pick others" ;; esac
 PIN_RE=${PIN//./\\.}
 GENES="${GENOME_DIR}/reference/gencode.v50.basic.genes.gtf"
-grep -q '^GENCODE_RELEASE=50$' "${REPO_ROOT}/scripts/lib/common.sh" \
+grep -q '^GENCODE_RELEASE="50"$' "${REPO_ROOT}/versions.env" \
   || fail "common.sh no longer pins GENCODE 50; update this case"
 
 # --- not installed: skipped, not failed -------------------------------------------------

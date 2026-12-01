@@ -280,8 +280,7 @@ fn og_setup_install_help_is_the_installer_s() {
         for want in [
             "usage: og setup install [FLAG] <genome_dir>",
             "--no-keep-downloads",
-            "og setup ported FLAG",
-            "OG_SETUP=bash",
+            "og setup flags",
         ] {
             assert!(o.stdout.contains(want), "{want} not in:\n{}", o.stdout);
         }

@@ -53,7 +53,7 @@ dk "$SAMTOOLS_IMAGE" sh -c 'samtools faidx "$1" chr20 > "$2" && samtools faidx "
 check_eq "chr20 alone, all of it" "$(cut -f1,2 "${R}/chr20.fa.fai" 2>/dev/null)" $'chr20\t64444167'
 export REF_FASTA="${R}/chr20.fa"
 echo "+ scripts/setup.sh --megane-kmers"
-"${REPO}/scripts/setup.sh" --megane-kmers "$G" 2>&1 | tee "$STEP_LOG"
+"${REPO}/bin/og" setup install --megane-kmers "$G" 2>&1 | tee "$STEP_LOG"
 check_eq "setup.sh --megane-kmers exits 0" "${PIPESTATUS[0]}" 0
 MK="${G}/reference/megane/chr20.mk"
 check "the k-mer set is where step 50 looks for it" test -s "$MK"

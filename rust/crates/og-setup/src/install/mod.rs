@@ -883,6 +883,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return s.code;
         }
     };
+    if p.mode == Mode::Og {
+        let _ = writeln!(err, "Use scripts/setup.sh --og to install og.");
+        return 2;
+    }
     let run = match Run::new(&root, vars, script, &p.genome_dir, p.keep_downloads, err) {
         Ok(r) => r,
         Err(code) => return code,

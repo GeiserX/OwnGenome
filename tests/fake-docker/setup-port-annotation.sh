@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
-# setup.sh --annotsv-data and --exomiser-data where they succeed, og against
-# setup.sh's bash (OG_SETUP=bash). The downloads are real archives: an AnnotSV
-# bundle, two Exomiser zips, and gzip copies of the public gnomAD-SV and MANE
-# slices in tests/fixtures/setup-annotation. A fake AnnotSV merges the
-# adapter's records into the benign set and deletes the adapter, as AnnotSV
-# 3.5 does. Both sides give the same exit code, messages, docker and download
-# calls and files, with and without --no-keep-downloads, on a second run, and
-# when the merge run fails. The one difference is on purpose: og unpacks
-# Exomiser's zips itself, under setup's umask 077, so the files are the
-# owner's alone where the container (umask 022) left them readable by all.
-# og on a tree setup.sh's bash installed downloads nothing and runs nothing.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
-# Each run below says which side it is on (OG_SETUP), whatever the suite was given.
-unset OG_SETUP
 # shellcheck source=../../versions.env
 . "${REPO_ROOT}/versions.env"
 FIX="${REPO_ROOT}/tests/fixtures/setup-annotation"
@@ -107,44 +94,20 @@ side_tree() {
   done)
 }
 
-# compare NAME RC ARGS...: setup.sh ARGS (@G@ is the install folder) under
-# OG_SETUP=bash and under og, each in the install folder NAME-SIDE/genome,
-# seeded by the function seed_NAME (dashes as _) when there is one. Exomiser's unpacked
-# files are compared with og's modes: 600 for bash's 644, 700 for its 755;
-# bash's container runs of og setup unzip, which og does in process, are
-# left out of its calls.
-compare() {
-  local name=$1 rc=$2 side g start what
+# Run one installer on a prepared tree and keep its output and Docker calls.
+install_case() {
+  local name=$1 rc=$2 g start
   shift 2
-  for side in bash og; do
-    g="${CASE_WORK}/${name}-${side}/genome"
-    mkdir -p "$g"
-    if declare -F "seed_${name//-/_}" > /dev/null; then "seed_${name//-/_}" "$g"; fi
-    start=$(wc -l < "$FAKE_DOCKER_LOG")
-    OG_SETUP=$side run_expect "$rc" "${name}-${side}" "$SETUP" "${@//@G@/$g}"
-    sed "s|${g}|G|g" "${CASE_WORK}/${name}-${side}.out" > "${CASE_WORK}/${name}-${side}.said"
-    tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" | sed "s|${g}|G|g" > "${CASE_WORK}/${name}-${side}.calls"
-    side_tree "$g" > "${CASE_WORK}/${name}-${side}.tree"
-  done
-  cp "${CASE_WORK}/${name}-bash.tree" "${CASE_WORK}/${name}-bash.tree.raw"
-  awk -v ex="^[.]/reference/exomiser-${v}/" '
-    $1 ~ ex && $2 == "644" { $2 = "600" } $1 ~ ex && $2 == "755" { $2 = "700" } { print }
-  ' "${CASE_WORK}/${name}-bash.tree" > "${CASE_WORK}/${name}-bash.tree.og-modes"
-  mv "${CASE_WORK}/${name}-bash.tree.og-modes" "${CASE_WORK}/${name}-bash.tree"
-  # og unzips Exomiser's zips in process: bash's container runs of og setup
-  # unzip are the one call og does not make. NAME.unzips counts them.
-  grep -c ' /pgp-bin/og setup unzip ' "${CASE_WORK}/${name}-bash.calls" > "${CASE_WORK}/${name}.unzips" || :
-  grep -v ' /pgp-bin/og setup unzip ' "${CASE_WORK}/${name}-bash.calls" > "${CASE_WORK}/${name}-bash.calls.og" || :
-  mv "${CASE_WORK}/${name}-bash.calls.og" "${CASE_WORK}/${name}-bash.calls"
-  for what in said calls tree; do
-    diff -u "${CASE_WORK}/${name}-bash.${what}" "${CASE_WORK}/${name}-og.${what}" \
-      || fail "${name}: og and setup.sh's bash differ in ${what} (the diff above, bash first)"
-  done
-  echo "[OK] ${name}: og and setup.sh's bash give exit ${rc}, the same messages, $(wc -l < "${CASE_WORK}/${name}-og.calls" | tr -d ' ') calls and $(wc -l < "${CASE_WORK}/${name}-og.tree" | tr -d ' ') files"
+  g="${CASE_WORK}/${name}-og/genome"
+  mkdir -p "$g"
+  if declare -F "seed_${name//-/_}" > /dev/null; then "seed_${name//-/_}" "$g"; fi
+  start=$(wc -l < "$FAKE_DOCKER_LOG")
+  run_expect "$rc" "${name}-og" "$SETUP" "${@//@G@/$g}"
+  tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" > "${CASE_WORK}/${name}-og.calls"
 }
 
 # --- AnnotSV's data ------------------------------------------------------------------
-compare annotsv 0 --annotsv-data @G@
+install_case annotsv 0 --annotsv-data @G@
 A="${CASE_WORK}/annotsv-og/genome/annotsv_annotations"
 benign="${A}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38"
 [ "$(cat "${benign}/gnomad-sv.installed")" = "gnomAD-SV ${GNOMAD_SV_VERSION} sha256 ${GNOMAD_SV_SHA256}" ] \
@@ -157,13 +120,13 @@ kept=$(grep -vc '^chr1	1	2	bundle_' "${benign}"/benign_*_SV_GRCh38.sorted.bed | 
 output_has annotsv-og "^\\[OK\\] gnomAD-SV ${GNOMAD_SV_VERSION//./[.]}: ${kept} common SVs merged into AnnotSV's benign set"
 for f in "${A}"/.setup-merge*; do [ ! -e "$f" ] || fail "the merge run left ${f}"; done
 [ -z "$(find "${A}" -name 'gnomad.v4.0.sv.chr*')" ] || fail "the adapter outlived the merge run"
-compare annotsv-no-keep 0 --no-keep-downloads --annotsv-data @G@
+install_case annotsv-no-keep 0 --no-keep-downloads --annotsv-data @G@
 [ -z "$(find "${CASE_WORK}/annotsv-no-keep-og/genome/downloads" -type f ! -name '.*' 2>/dev/null)" ] \
   || fail "--no-keep-downloads kept: $(find "${CASE_WORK}/annotsv-no-keep-og/genome/downloads" -type f)"
 
 # A second run finds everything installed.
 seed_annotsv_again() { cp -a "${CASE_WORK}/annotsv-og/genome/." "$1/"; }
-compare annotsv-again 0 --annotsv-data @G@
+install_case annotsv-again 0 --annotsv-data @G@
 output_has annotsv-again-og 'AnnotSV annotation data already present'
 output_has annotsv-again-og "gnomAD-SV ${GNOMAD_SV_VERSION//./[.]} frequencies for AnnotSV already present"
 output_has annotsv-again-og "MANE ${MANE_RELEASE//./[.]} Select transcripts for AnnotSV already present"
@@ -171,41 +134,37 @@ output_has annotsv-again-og "MANE ${MANE_RELEASE//./[.]} Select transcripts for 
 
 # The merge run fails: setup says so with the tail of AnnotSV's log, keeps the
 # sites download and records nothing.
-FAKE_ANNOTSV_FAIL='planted failure' compare annotsv-merge-fails 1 --annotsv-data @G@
+FAKE_ANNOTSV_FAIL='planted failure' install_case annotsv-merge-fails 1 --annotsv-data @G@
 output_has annotsv-merge-fails-og "AnnotSV's merge run: exit 3, gnomad[.]v4[.]0[.]sv[.]chrAll[.]from-v${GNOMAD_SV_VERSION//./[.]}-sites[.]vcf[.]gz still there"
 output_has annotsv-merge-fails-og '^fake AnnotSV: planted failure$'
 [ ! -e "${CASE_WORK}/annotsv-merge-fails-og/genome/annotsv_annotations/Annotations_Human/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.installed" ] \
   || fail "a failed merge run recorded gnomad-sv.installed"
 
 # --- Exomiser's data -----------------------------------------------------------------
-compare exomiser 0 --exomiser-data @G@
-[ "$(cat "${CASE_WORK}/exomiser.unzips")" -eq 2 ] || fail "setup.sh's bash ran og setup unzip $(cat "${CASE_WORK}/exomiser.unzips") times, expected once per zip"
+install_case exomiser 0 --exomiser-data @G@
 for part in hg38 phenotype; do
   f="${CASE_WORK}/exomiser-og/genome/reference/exomiser-${v}/${v}_${part}/${v}_${part}.mv.db"
   cmp "$f" "${CASE_WORK}/exomiser-${part}.txt" || fail "og unpacked ${f} wrong"
   [ "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" = 600 ] || fail "og left ${f} readable by others"
 done
-# The difference is real: the container left the data readable by all.
-grep -q "^[.]/reference/exomiser-${v}/${v}_hg38/${v}_hg38[.]mv[.]db 644 " "${CASE_WORK}/exomiser-bash.tree.raw" \
-  || fail "setup.sh's bash did not leave Exomiser's data at 644: $(grep exomiser "${CASE_WORK}/exomiser-bash.tree.raw")"
-compare exomiser-no-keep 0 --no-keep-downloads --exomiser-data @G@
+install_case exomiser-no-keep 0 --no-keep-downloads --exomiser-data @G@
 [ -z "$(find "${CASE_WORK}/exomiser-no-keep-og/genome/downloads" -type f ! -name '.*' 2>/dev/null)" ] \
   || fail "--no-keep-downloads kept an Exomiser zip"
 
-# --- og on a tree setup.sh's bash installed ---------------------------------------
+# --- reuse an existing installation ---------------------------------------
 for flag in --annotsv-data --exomiser-data; do
   g="${CASE_WORK}/${flag#--}-migrate"
   rm -rf "$g"
   case $flag in
-    --annotsv-data) cp -a "${CASE_WORK}/annotsv-bash/genome" "$g" ;;
-    --exomiser-data) cp -a "${CASE_WORK}/exomiser-bash/genome" "$g" ;;
+    --annotsv-data) cp -a "${CASE_WORK}/annotsv-og/genome" "$g" ;;
+    --exomiser-data) cp -a "${CASE_WORK}/exomiser-og/genome" "$g" ;;
   esac
   before=$(side_tree "$g")
   start=$(wc -l < "$FAKE_DOCKER_LOG")
-  OG_SETUP=og run_expect 0 "${flag#--}-migrate" "$SETUP" "$flag" "$g"
+  run_expect 0 "${flag#--}-migrate" "$SETUP" "$flag" "$g"
   if tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" | grep -E '^(curl|wget) |^run '; then
-    fail "og downloaded or ran a container on the tree bash installed (${flag})"
+    fail "og downloaded or ran a container on the existing tree (${flag})"
   fi
-  [ "$(side_tree "$g")" = "$before" ] || fail "og changed the tree bash installed (${flag})"
-  echo "[OK] og on bash's ${flag} tree: nothing downloaded, nothing run, nothing changed"
+  [ "$(side_tree "$g")" = "$before" ] || fail "og changed the existing tree (${flag})"
+  echo "[OK] og on existing ${flag} tree: nothing downloaded, nothing run, nothing changed"
 done
