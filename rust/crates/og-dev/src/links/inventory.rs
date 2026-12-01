@@ -50,6 +50,12 @@ fn scan_with_pins(root: &Path, supplemental: &str) -> Result<Inventory> {
             let relative = file
                 .strip_prefix(root)
                 .map_err(|e| format!("could not name {}: {e}", file.display()))?;
+            if matches!(
+                relative.to_str(),
+                Some("scripts/setup.sh" | "scripts/validate-setup.sh")
+            ) {
+                continue;
+            }
             gather(
                 &read(&file)?,
                 relative,

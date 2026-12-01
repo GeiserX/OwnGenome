@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -69,6 +69,14 @@ fn panel_stamps_keep_the_published_format() {
         p::fine_panel_stamp("sum", "all", "100", "sample", "image"),
         "pins=sum regions=all thin=100 keep=sample bcftools=image"
     );
+    assert_eq!(
+        p::fine_model_stamp("a", "b"),
+        "panel=a samples=b freqs=og-1"
+    );
+    assert_eq!(
+        p::mocha_stamp("digest", "chr20", "image"),
+        "manifest=digest regions=chr20 bcftools=image cnp=1"
+    );
     let stamp = p::archaic_stamp("v1", "all", "bcf", "picard", "masks", "code");
     assert_eq!(
         stamp,
@@ -97,11 +105,11 @@ const MADE: [(&str, &[(&str, &str)]); 5] = [
         &[
             (
                 "reference/ancestry_fine/${ANCESTRY_FINE_PANEL}/panel/DONE",
-                "fine_panel_stamp_is_setup_sh_s",
+                "panel_stamps_keep_the_published_format",
             ),
             (
                 "reference/ancestry_fine/${ANCESTRY_FINE_PANEL}/model/DONE",
-                "fine_model_stamp_is_setup_sh_s",
+                "panel_stamps_keep_the_published_format",
             ),
         ],
     ),
@@ -109,21 +117,21 @@ const MADE: [(&str, &[(&str, &str)]); 5] = [
         "mocha-data",
         &[(
             "reference/mocha-${MOCHA_PANEL_VERSION}/DONE",
-            "mocha_stamp_is_setup_sh_s",
+            "panel_stamps_keep_the_published_format",
         )],
     ),
     (
         "ancient-panel",
         &[(
             "reference/ancient/aadr_${AADR_VERSION}/DONE",
-            "ancient_done_and_parameter_files_are_setup_sh_s",
+            "consumer_and_ancient_og_calls_preserve_container_caps",
         )],
     ),
     (
         "archaic",
         &[(
             "reference/archaic/${ARCHAIC_DATA_VERSION}/DONE",
-            "archaic_stamps_are_setup_sh_s",
+            "panel_stamps_keep_the_published_format",
         )],
     ),
     // The table's rows are og consumer build-sites' own; the installer
@@ -132,7 +140,7 @@ const MADE: [(&str, &[(&str, &str)]); 5] = [
         "consumer-sites",
         &[(
             "reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz",
-            "consumer_table_digest_is_common_sh_s",
+            "consumer_and_ancient_og_calls_preserve_container_caps",
         )],
     ),
 ];
@@ -1037,21 +1045,4 @@ exit 0
         "ancient align did not run in container with --cpus 1 --memory 2g:
 {logged}"
     );
-    let cs = func("install_consumer_sites");
-    assert!(cs.contains(&format!(
-        "--cpus {} --memory {} \"$OG_IMAGE\"",
-        p::CONSUMER_BUILD_CPUS,
-        p::CONSUMER_BUILD_MEMORY
-    )));
-    let ap = func("install_ancient_panel");
-    assert!(ap.contains(&format!(
-        "--cpus {} --memory {} \"$OG_IMAGE\"",
-        p::ANCIENT_SELECT_LIFT_CPUS,
-        p::ANCIENT_SELECT_LIFT_MEMORY
-    )));
-    assert!(ap.contains(&format!(
-        "--cpus {} --memory {} \"$OG_IMAGE\"",
-        p::ANCIENT_ALIGN_CPUS,
-        p::ANCIENT_ALIGN_MEMORY
-    )));
 }

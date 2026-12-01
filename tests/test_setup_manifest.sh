@@ -28,7 +28,7 @@ if TEST_CONTENT=changed "$root/tests/setup/ab.sh" "$work/reference.tsv" "$work/d
   echo 'FAIL: the manifest comparison accepted different bytes' >&2
   exit 1
 fi
-grep -q $'^DIFF\tprobe\t' "$work/diff/compare.log"
+grep -q $'^DIFF\tcontent\tprobe\t' "$work/diff/compare.log"
 if TEST_CHECK_FAIL=1 "$root/tests/setup/ab.sh" "$work/reference.tsv" "$work/check" --everything; then
   echo 'FAIL: an unsuccessful setup check passed' >&2
   exit 1

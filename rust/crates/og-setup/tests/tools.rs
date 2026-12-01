@@ -185,7 +185,7 @@ fn the_panel_regions_are_the_shell_pipelines() {
     let pipeline = format!(
         "awk -F'\\t' -v OFS='\\t' '{AWK_PAD}' \"$1\" | sort -k1,1 -k2,2n | awk -F'\\t' '{AWK_MERGE}' | tr '\\n' ' '"
     );
-    let o = Command::new("first")
+    let o = Command::new("bash")
         .args(["-c", &pipeline, "_"])
         .arg(&loci)
         .output()
@@ -300,12 +300,15 @@ fn og_side_in(
 fn tiny_reference(g: &Path) {
     let r = g.join("reference");
     fs::create_dir_all(&r).unwrap();
-    fs::write(r.join("GRCh38_no_alt_analysis_set.fasta"), ">chr1\nACGT\n").unwrap();
-    fs::write(
-        r.join("GRCh38_no_alt_analysis_set.fasta.fai"),
-        "chr1\t4\t6\t4\t5\n",
-    )
-    .unwrap();
+    fs::set_permissions(&r, fs::Permissions::from_mode(0o700)).unwrap();
+    for (name, body) in [
+        ("GRCh38_no_alt_analysis_set.fasta", ">chr1\nACGT\n"),
+        ("GRCh38_no_alt_analysis_set.fasta.fai", "chr1\t4\t6\t4\t5\n"),
+    ] {
+        let file = r.join(name);
+        fs::write(&file, body).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
 }
 
 #[test]

@@ -823,11 +823,11 @@ fn usage_expands_only_its_template() {
 #[test]
 fn a_variable_that_is_not_utf8_is_left_out() {
     use std::os::unix::ffi::OsStrExt;
-    const CHILD: &str = "OG_SETUP_TEST_VARS";
+    const CHILD: &str = "OG_INSTALL_TEST_VARS";
     if std::env::var_os(CHILD).is_some() {
         let v = install::Vars::from_process();
         assert_eq!(v.get(CHILD), Some("1"));
-        assert_eq!(v.get("OG_SETUP_TEST_BAD"), None);
+        assert_eq!(v.get("OG_INSTALL_TEST_BAD"), None);
         return;
     }
     let o = Command::new(std::env::current_exe().unwrap())
@@ -838,7 +838,7 @@ fn a_variable_that_is_not_utf8_is_left_out() {
         ])
         .env(CHILD, "1")
         .env(
-            "OG_SETUP_TEST_BAD",
+            "OG_INSTALL_TEST_BAD",
             std::ffi::OsStr::from_bytes(b"\xff\xfe"),
         )
         .env(std::ffi::OsStr::from_bytes(b"OG_\xff"), "x")
@@ -856,7 +856,7 @@ fn a_variable_that_is_not_utf8_is_left_out() {
 /// A flag og hands back runs setup.sh in og's place (exec): setup.sh's
 #[test]
 fn an_installer_refuses_a_symlink_in_place_of_its_lock_file() {
-    const CHILD: &str = "OG_SETUP_TEST_DANGLING_LOCK";
+    const CHILD: &str = "OG_INSTALL_TEST_DANGLING_LOCK";
     if let Some(g) = std::env::var_os(CHILD) {
         let args = [
             "--cnvpytor-data".to_owned(),
@@ -951,7 +951,7 @@ fn check_child_stdin(test: &str, configure_neighbor: bool) {
     use std::io::Write;
     use std::process::Stdio;
 
-    const PROBE: &str = "OG_SETUP_STDIN_PROBE";
+    const PROBE: &str = "OG_INSTALL_STDIN_PROBE";
     if std::env::var_os(PROBE).is_some() {
         let mut child = Command::new("/bin/sh");
         child.args(["-c", "if IFS= read -r line; then exit 7; fi"]);

@@ -129,109 +129,49 @@ fn run_for(genome: &Path, downloads: &Path, keep_downloads: bool) -> Run {
     .unwrap_or_else(|c| panic!("Run::new exited {c}: {}", String::from_utf8_lossy(&err)))
 }
 
-#[derive(Clone, Copy, Debug)]
-enum F {
-    No,
-    Good,
-    Bad,
-    Dir,
-    Part(usize),
-}
-
-fn plant(p: &Path, f: F) {
-    match f {
-        F::No => {}
-        F::Good => fs::write(p, "good").unwrap(),
-        F::Bad => fs::write(p, "bad").unwrap(),
-        F::Dir => fs::create_dir_all(p).unwrap(),
-        F::Part(n) => fs::write(p, vec![b'p'; n]).unwrap(),
-    }
-}
-
-/// adopt against common.sh's, over every mix of what OLD, OLD.part, NEW and
-/// NEW.part can be, with and without a checksum, and with a downloads
-/// folder that cannot be written: the same messages, the same errors and
-/// the same files afterwards. fetch's check is "the file holds good".
 #[test]
-fn adopt_is_common_sh_s() {
+fn adopt_validates_copies_and_preserves_resumable_partials() {
     let d = scratch("adopt");
-    let fake_fetch = "fetch() { [ -f \"$2\" ] && [ \"$(cat \"$2\")\" = good ]; }\n";
-    let script_base = format!("{fake_fetch}{}\n", common_fn("adopt"));
-    let olds = [F::No, F::Good, F::Bad, F::Dir];
-    let parts = [F::No, F::Part(3), F::Part(9)];
-    let news = [F::No, F::Good, F::Bad];
-    let locked = if is_root(&d) {
-        vec![false]
-    } else {
-        vec![false, true]
+    let old = d.join("old.tar");
+    let new = d.join("new.tar");
+    let old_part = d.join("old.tar.part");
+    let new_part = d.join("new.tar.part");
+    let adopt = |checksum| {
+        let verify = |file: &str| fs::read_to_string(file).is_ok_and(|body| body == "good");
+        let mut err = Vec::new();
+        keep::adopt_with(
+            &old.to_string_lossy(),
+            &new.to_string_lossy(),
+            true,
+            checksum,
+            &verify,
+            &mut Vec::new(),
+            &mut err,
+        );
+        assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
     };
-    let mut n = 0;
-    let mut errors = 0;
-    for &lock in &locked {
-        for sum in [true, false] {
-            for &o in &olds {
-                for &op in &parts {
-                    for &nw in &news {
-                        for &np in &parts {
-                            let mut seen = Vec::new();
-                            for side in ["bash", "og"] {
-                                clear(&d);
-                                fs::create_dir_all(d.join("old")).unwrap();
-                                let old = d.join("old/x.tgz");
-                                let new = d.join("dl/x.tgz");
-                                plant(&old, o);
-                                plant(&d.join("old/x.tgz.part"), op);
-                                if lock || !matches!(nw, F::No) || !matches!(np, F::No) {
-                                    fs::create_dir_all(d.join("dl")).unwrap();
-                                }
-                                plant(&new, nw);
-                                plant(&d.join("dl/x.tgz.part"), np);
-                                if lock {
-                                    fs::set_permissions(
-                                        d.join("dl"),
-                                        fs::Permissions::from_mode(0o555),
-                                    )
-                                    .unwrap();
-                                }
-                                let (o_s, n_s) = (old.to_string_lossy(), new.to_string_lossy());
-                                let (said, errs) = if side == "bash" {
-                                    let mut args = vec![&*o_s, &*n_s, "https://x/x.tgz"];
-                                    if sum {
-                                        args.extend(["sha256", "v"]);
-                                    }
-                                    let s = format!("{script_base}adopt \"$@\"");
-                                    let (code, said, e) = bash(&s, &args, &d, &[]);
-                                    assert_eq!(code, 0, "bash adopt failed: {e}");
-                                    (said, e)
-                                } else {
-                                    let (mut out, mut err) = (Vec::new(), Vec::new());
-                                    let verify =
-                                        |f: &str| fs::read_to_string(f).is_ok_and(|t| t == "good");
-                                    keep::adopt_with(
-                                        &o_s, &n_s, true, sum, &verify, &mut out, &mut err,
-                                    );
-                                    (
-                                        String::from_utf8(out).unwrap(),
-                                        String::from_utf8(err).unwrap(),
-                                    )
-                                };
-                                seen.push((said, errs, tree(&d)));
-                            }
-                            assert_eq!(
-                                seen[1], seen[0],
-                                "adopt with old {o:?} old.part {op:?} new {nw:?} new.part {np:?} sum {sum} locked {lock}: og (left), bash (right)"
-                            );
-                            errors += usize::from(!seen[0].1.is_empty());
-                            n += 1;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    assert_eq!(n, 216 * locked.len());
-    // The locked folder makes mv fail, so stderr is compared, not only empty.
-    assert!(locked.len() == 1 || errors > 0, "no case printed an error");
+
+    fs::write(&old, "good").unwrap();
+    fs::write(&new, "bad").unwrap();
+    adopt(false);
+    assert_eq!(fs::read_to_string(&old).unwrap(), "good");
+    assert_eq!(fs::read_to_string(&new).unwrap(), "bad");
+    adopt(true);
+    assert!(!old.exists());
+    assert_eq!(fs::read_to_string(&new).unwrap(), "good");
+
+    fs::write(&old, "good").unwrap();
+    fs::write(&old_part, "old-part").unwrap();
+    adopt(true);
+    assert!(!old.exists());
+    assert!(!old_part.exists());
+    fs::remove_file(&new).unwrap();
+
+    fs::write(&old_part, "long download").unwrap();
+    fs::write(&new_part, "short").unwrap();
+    adopt(true);
+    assert_eq!(fs::read_to_string(&new_part).unwrap(), "long download");
+    assert_eq!(fs::read_to_string(&old_part).unwrap(), "short");
     clear(&d);
 }
 

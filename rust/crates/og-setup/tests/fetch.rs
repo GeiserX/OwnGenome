@@ -2433,7 +2433,10 @@ fn unsaved_streams(name: &str, text: &str) -> Vec<String> {
             let head = after.iter().any(|x| {
                 x == "--head" || (x.starts_with('-') && !x.starts_with("--") && x.contains('I'))
             });
-            !diagnostic && !lookup && !head
+            // live_post sends JSON, discarding the response.
+            let upload = after.windows(2).any(|w| w == ["-d", "@-"])
+                && after.windows(2).any(|w| w == ["-o", "/dev/null"]);
+            !diagnostic && !lookup && !head && !upload
         });
         if untracked {
             out.push(format!("{name}:{}: {}", i + 1, t));

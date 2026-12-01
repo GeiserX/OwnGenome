@@ -801,15 +801,21 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     {
         return 1;
     }
-    let position_table = |name: &str, url: &str, pin: &str, err: &mut dyn Write| {
+    let positions = [
+        (
+            "positions_ftdna_hg38.txt",
+            ftdna_url,
+            r.version("YTREE_FTDNA_SHA256"),
+        ),
+        (
+            "positions_yfull_hg38.txt",
+            yfull_url,
+            r.version("YTREE_YFULL_SHA256"),
+        ),
+    ];
+    let checked_position = |name: &str, sha: &str| {
         let prior = p(&format!("{yt}/{name}"));
-        let stage = p(&format!("{ytp}/{name}"));
-        let sha = r.version(pin);
-        if nonempty(&prior) && sha256(&prior) == sha {
-            cp(&prior, &stage, err)
-        } else {
-            r.fetch(url, &stage, "sha256", &sha, err)
-        }
+        nonempty(&prior) && sha256(&prior) == sha
     };
     let got = r.fetch(
         tree_url,
@@ -817,17 +823,14 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         "sha256",
         &r.version("YTREE_SHA256"),
         err,
-    ) && position_table(
-        "positions_ftdna_hg38.txt",
-        ftdna_url,
-        "YTREE_FTDNA_SHA256",
-        err,
-    ) && position_table(
-        "positions_yfull_hg38.txt",
-        yfull_url,
-        "YTREE_YFULL_SHA256",
-        err,
-    ) && (mask_ok
+    ) && positions.iter().all(|(name, url, sha)| {
+        let stage = p(&format!("{ytp}/{name}"));
+        if checked_position(name, sha) {
+            cp(&p(&format!("{yt}/{name}")), &stage, err)
+        } else {
+            r.fetch(url, &stage, "sha256", sha, err)
+        }
+    }) && (mask_ok
         || r.fetch(
             mask_url,
             &p(&format!("{ytp}/callable_mask_chrY.fasta.gz")),
@@ -837,22 +840,23 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         ));
     if !got {
         // Yleaf's own data is in place, so step 37 still runs on Yleaf's
-        // tree. An older tree goes too; a mask that matches its pin stays.
+        // tree. Clear the stale tree and keep files that still match their pins.
         let _ = writeln!(
             out,
             "[WARN] Could not download the current Y tree ({label}); step 37 will place the sample on Yleaf's tree only. Run this again to retry."
         );
         rm_rf(&p(&ytp), err);
-        if mask_ok {
-            if let Ok(rd) = std::fs::read_dir(&yt) {
-                for e in rd.filter_map(Result::ok) {
-                    if e.file_name() != "callable_mask_chrY.fasta.gz" {
-                        rm_rf(&e.path(), err);
-                    }
+        if let Ok(entries) = std::fs::read_dir(&yt) {
+            for entry in entries.filter_map(Result::ok) {
+                let name = entry.file_name();
+                let keep_mask = name == "callable_mask_chrY.fasta.gz" && mask_ok;
+                let keep_position = positions
+                    .iter()
+                    .any(|(file, _, sha)| name == *file && checked_position(file, sha));
+                if !keep_mask && !keep_position {
+                    rm_rf(&entry.path(), err);
                 }
             }
-        } else {
-            rm_rf(&p(&yt), err);
         }
         return 0;
     }
@@ -2019,6 +2023,42 @@ mod tests {
             return;
         }
         let d = std::env::temp_dir().join(format!("og-tools-yleaf-fail-{}", std::process::id()));
+        // The position files remain valid across a tree-only repin. The
+        // sources no longer serve them, so a second fetch cannot pass.
+        let g3 = d.join("g3");
+        let (_, yt3, _) = setup_yleaf_base(&g3, &yleaf_v);
+        for (name, bytes) in [
+            ("positions_ftdna_hg38.txt", ftdna_bytes.as_slice()),
+            ("positions_yfull_hg38.txt", yfull_bytes.as_slice()),
+        ] {
+            std::fs::write(yt3.join(name), bytes).unwrap();
+            std::fs::remove_file(fixture.join(name)).unwrap();
+        }
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let run = Run::new(
+            &sr,
+            crate::install::Vars::from_map(Default::default()),
+            "setup.sh",
+            &show(&g3),
+            true,
+            &mut err,
+        )
+        .unwrap();
+        assert_eq!(yleaf_data(&run, &mut out, &mut err), 0);
+        assert_eq!(
+            std::fs::read(yt3.join("current_tree.json")).unwrap(),
+            tree_bytes
+        );
+        assert_eq!(
+            std::fs::read(yt3.join("positions_ftdna_hg38.txt")).unwrap(),
+            ftdna_bytes
+        );
+        assert_eq!(
+            std::fs::read(yt3.join("positions_yfull_hg38.txt")).unwrap(),
+            yfull_bytes
+        );
+
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
 

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 
 failed=0
 for script in scripts/setup.sh scripts/validate-setup.sh; do
-  if [ "$(grep -Evc '^[[:space:]]*(#|$)' "$script")" -gt 18 ]; then
+  if [ "$(grep -Evc '^[[:space:]]*(#|$)' "$script")" -gt 12 ]; then
     echo "FAIL: $script contains more than wrapper logic" >&2
     failed=1
   fi

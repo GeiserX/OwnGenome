@@ -54,9 +54,8 @@ install_hla() {
 # The release step 08 uses by default: the pin in common.sh, never a literal
 # here, so a pin bump runs this case on the new release.
 unset HLA_DB_RELEASE
-# shellcheck disable=SC2016  # the pattern matches a literal ${...}
-PIN=$(sed -n 's/^HLA_DB_RELEASE=\${HLA_DB_RELEASE:-\([0-9.]*\)}$/\1/p' "${REPO_ROOT}/scripts/lib/common.sh")
-[ -n "$PIN" ] || fail "no HLA_DB_RELEASE default in scripts/lib/common.sh"
+PIN=$(sed -n 's/^HLA_DB_RELEASE="\([0-9.]*\)"$/\1/p' "${REPO_ROOT}/versions.env")
+[ -n "$PIN" ] || fail "no HLA_DB_RELEASE in versions.env"
 case "$PIN" in 3.63.0|3.64.0) fail "the pin ${PIN} is a release this case uses as 'another release'; pick others" ;; esac
 PIN_RE=${PIN//./\\.}
 GENES="${GENOME_DIR}/reference/gencode.v50.basic.genes.gtf"
