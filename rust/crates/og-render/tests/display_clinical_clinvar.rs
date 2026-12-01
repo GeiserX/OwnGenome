@@ -93,10 +93,15 @@ fn an_owned_gene_whose_step_did_not_run_says_so() {
     }
     assert!(html.contains("Not read, their own step gave no result"));
     assert!(html.contains(r#"class="badge badge-red">2<"#));
-    // A summary from before owner_status lists every owned gene as called.
+    // A summary from before owner_status leaves the run status unknown.
     let old = r#"{"gene": "SMN1", "owner": "parascopy", "share": 0.3712, "status": "not read"}"#;
     let [text, html] = reports(&callability(NEAR, old, ""));
-    assert!(text.contains("called by a step of their own (1): SMN1 (37.1%) by parascopy"));
+    for report in [&text, &html] {
+        assert!(report.contains(
+            "dedicated caller status unknown (1): SMN1 (37.1%) by parascopy, owner status unknown"
+        ));
+        assert!(!report.contains("called by a step of their own"));
+    }
     assert!(!text.contains("gave no result"));
     assert!(!html.contains("their own step gave no result"));
 }
@@ -191,22 +196,22 @@ fn a_list_that_was_not_checked_never_reads_as_zero() {
 
 #[test]
 fn a_share_under_any_bar_never_prints_the_bar() {
-    use og_render::sections::callability::percent;
+    use og_summary::callability::format_percent;
     use pycompat::fmt::fixed;
     // 100 * 0.55 is 55.00000000000001 in binary, so a check against the
     // unrounded bar let 0.5499999 print as 55.0.
-    assert_eq!(percent(0.5499999, 0.55), "54.9");
+    assert_eq!(format_percent(0.5499999, 0.55), "54.9");
     for b in 50..100 {
         let min = f64::from(b) / 100.0;
         let bar = fixed(100.0 * min, 1);
         for share in [min - 1e-7, min - 1e-9, f64::from_bits(min.to_bits() - 1)] {
             assert_ne!(
-                percent(share, min),
+                format_percent(share, min),
                 bar,
                 "share {share} under the bar {min}"
             );
         }
-        assert_eq!(percent(min, min), bar);
+        assert_eq!(format_percent(min, min), bar);
     }
 }
 
@@ -227,4 +232,96 @@ fn an_exon_table_with_no_catalog_exon_says_no_exon_was_checked() {
         text.contains("the 812 coding exons checked must pass too"),
         "{text}"
     );
+}
+
+#[test]
+fn text_and_html_show_callability_edges_for_bodies_and_exons() {
+    // Saved summaries can contain a measured share on either side of the
+    // threshold. Rendering reads the saved verdict and formats both shares.
+    let cases = [
+        (0.8999, "89.9"),
+        (0.89995, "89.9"),
+        (0.9, "90.0"),
+        (0.90004, "90.0"),
+        (0.0, "0.0"),
+        (5e-20, "<0.1"),
+        (0.0009, "<0.1"),
+        (0.001, "0.1"),
+        (1.0, "100.0"),
+        (0.4286, "42.9"),
+    ];
+    for (share, display) in cases {
+        let gene = format!(
+            r#"{{"gene":"GENE","reasons":[],"share":{share},"status":"exon not read",
+              "worst_exon":{{"exon":"GENE:exon1","share":{share}}}}}"#
+        );
+        let expected = format!("GENE ({display}%; exon GENE:exon1 not read, {display}%)");
+        let [text, html] = reports(&callability(&gene, "", ""));
+        assert!(text.contains(&expected), "{share}: {text}");
+        assert!(
+            html.contains(&expected.replace('<', "&lt;")),
+            "{share}: {html}"
+        );
+    }
+}
+
+#[test]
+fn reports_show_the_saved_fractional_callability_cutoff() {
+    let mut failures = Vec::new();
+    for (cutoff, body, exon, heading, body_pct, exon_pct) in [
+        (0.904, 0.901, 0.90396, "90.4", "90.1", "90.3"),
+        (0.876, 0.87596, 0.876, "87.6", "87.5", "87.6"),
+    ] {
+        // The second is a saved-row formatting control at equality.
+        let gene = format!(
+            r#"{{"gene":"GENE","reasons":[],"share":{body},"status":"not read",
+               "worst_exon":{{"exon":"GENE:exon1","share":{exon}}}}}"#
+        );
+        let sections = callability(&gene, "", "")
+            .replace(r#""min_share": 0.9"#, &format!(r#""min_share": {cutoff}"#));
+        let reading = format!("GENE ({body_pct}%; exon GENE:exon1 not read, {exon_pct}%)");
+        for report in reports(&sections) {
+            if !report.contains(&format!("{heading}% or more")) || !report.contains(&reading) {
+                failures.push(format!(
+                    "cutoff {cutoff}: expected {heading}% or more and {reading}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits() {
+    let gene = r#"{"gene":"GENE","reasons":[],"share":0.9,"status":"not read"}"#;
+    let with_cutoff = |cutoff: &str| {
+        callability(gene, "", "")
+            .replace(r#""min_share": 0.9"#, &format!(r#""min_share": {cutoff}"#))
+    };
+    for cutoff in [
+        "0.904123456000001",
+        "904123456000001e-15",
+        "0.9041234560000010",
+    ] {
+        for report in reports(&with_cutoff(cutoff)) {
+            assert!(report.contains("90.4123456000001% or more"));
+        }
+    }
+    for cutoff in ["1e-15", "10.0e-16", "0.0000000000000010"] {
+        for report in reports(&with_cutoff(cutoff)) {
+            assert!(report.contains("0.0000000000001% or more"));
+        }
+    }
+    for cutoff in [
+        "0.90000000000000001",
+        "0.9041234560000011",
+        "90000000000000001e-17",
+    ] {
+        let raw = format!(r#"{{"sections":{{{}}}}}"#, with_cutoff(cutoff));
+        let error = Summary::parse(&raw).unwrap_err().to_string();
+        assert!(
+            error.contains("callability.min_share") && error.contains("15 decimal places"),
+            "{error}"
+        );
+    }
 }

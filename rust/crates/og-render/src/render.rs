@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! og report render (--summary IN.json | --sample S --sample-dir DIR [--json OUT.json]
-//!                   [--declared-sex SEX] [--assets DIR])
+//!                   [--declared-sex SEX] [--assets DIR] [--run-id ID])
 //!                  [-o REPORT.txt] [-o REPORT.html]
 //!                  [--search-index INDEX.json] [--charts-json CHARTS.json]
 //! ```
@@ -35,7 +35,7 @@ use crate::model::{Summary, py};
 use crate::{charts, html, index, text};
 
 const USAGE: &str = "usage: og report render (--summary IN.json | --sample SAMPLE --sample-dir SAMPLE_DIR \
-[--json OUT.json] [--declared-sex SEX] [--assets ASSETS]) [-o REPORT.txt] [-o REPORT.html] \
+[--json OUT.json] [--declared-sex SEX] [--assets ASSETS] [--run-id ID]) [-o REPORT.txt] [-o REPORT.html] \
 [--search-index INDEX.json] [--charts-json CHARTS.json]";
 
 #[derive(Debug, Default)]
@@ -45,6 +45,7 @@ struct Args {
     sample_dir: Option<String>,
     json: Option<String>,
     declared_sex: Option<String>,
+    run_id: Option<String>,
     assets: Option<String>,
     out: Vec<String>,
     search_index: Option<String>,
@@ -75,6 +76,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--sample-dir" => a.sample_dir = Some(value()?),
             "--json" => a.json = Some(value()?),
             "--declared-sex" => a.declared_sex = Some(value()?),
+            "--run-id" => a.run_id = Some(value()?),
             "--assets" => a.assets = Some(value()?),
             "-o" | "--out" => a.out.push(value()?),
             "--search-index" => a.search_index = Some(value()?),
@@ -152,6 +154,9 @@ fn collect(a: &Args, dest: &str, err: &mut dyn Write) -> Result<String, String> 
     // An empty sex (a samplesheet row without one) is no sex.
     if let Some(sex) = a.declared_sex.as_ref().filter(|s| !s.is_empty()) {
         argv.extend(["--declared-sex".to_owned(), sex.clone()]);
+    }
+    if let Some(run_id) = &a.run_id {
+        argv.extend(["--run-id".to_owned(), run_id.clone()]);
     }
     let rc = og_summary::collect::cli(&argv, &mut std::io::sink(), &mut &mut *err);
     if rc != 0 {
