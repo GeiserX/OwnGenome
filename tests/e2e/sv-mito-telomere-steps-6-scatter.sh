@@ -65,6 +65,7 @@ strelka_input() {
 }
 STRELKA_REGIONS="${T}/strelka-regions.bed.gz"
 STRELKA_CASE_DOCKER=$(command -v docker)
+STRELKA_CASE_PATH=$PATH
 mkdir -p "${CASE_TMP}/strelka-bin"
 cat > "${CASE_TMP}/strelka-bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
@@ -74,7 +75,7 @@ for arg; do
     break
   fi
 done
-exec "$STRELKA_CASE_DOCKER" "$@"
+PATH="$STRELKA_CASE_PATH" exec "$STRELKA_CASE_DOCKER" "$@"
 DOCKER
 chmod +x "${CASE_TMP}/strelka-bin/docker"
 
@@ -87,6 +88,7 @@ for step in 03a-gatk-haplotypecaller.sh:vcf_gatk 03b-freebayes.sh:vcf_freebayes 
       continue
     fi
     PATH="${CASE_TMP}/strelka-bin:$PATH" STRELKA_CASE_DOCKER="$STRELKA_CASE_DOCKER" \
+      STRELKA_CASE_PATH="$STRELKA_CASE_PATH" \
       STRELKA_CASE_REGIONS="/genome/$STRELKA_REGIONS" run_step "$s" "$T" male
   else
     INTERVALS="$X $Y $PAR $AUTO" run_step "$s" "$T" male
