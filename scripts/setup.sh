@@ -434,7 +434,7 @@ fi
 # default run leaves out, and each is asked for by its own flag.
 
 # install_cyrius: Cyrius (step 21) into GENOME_DIR/tools/cyrius-<version>,
-# installed by pip in PYTHON_IMAGE, the image step 21 runs it in, from
+# installed by the package installer in PYTHON_IMAGE, the image step 21 runs it in, from
 # scripts/cyrius-constraints.txt: every package pinned with the sha256 of its
 # wheels (--require-hashes), nothing resolved (--no-deps) and nothing built
 # (--only-binary). The network is used here, never when step 21 runs. Cyrius
@@ -449,11 +449,12 @@ install_cyrius() {
   echo "Installing Cyrius ${CYRIUS_VERSION} from ${lock} (hash-locked) into ${dest}"
   rm -rf "${dest}.part"
   mkdir -p "${dest}.part"
-  # net: pip installs the locked wheels from PyPI, each checked by its hash
+  local target
+  target=$(cpath "${dest}.part") || true
+  # net: package install, the locked wheels from PyPI, each checked by its hash
   # (a package install, not a data source).
-  if ! run_in --net --rw "${GENOME_DIR}/tools" -v "${lock}:/lock.txt:ro" "${PYTHON_IMAGE}" \
-      pip install --no-cache-dir --disable-pip-version-check -q --require-hashes --no-deps \
-        --only-binary :all: --target "$(cpath "${dest}.part")" -r /lock.txt; then
+  if ! run_in --net --rw "${GENOME_DIR}/tools" -v "${lock}:/lock.txt:ro" "${PYTHON_IMAGE}" pip install --no-cache-dir --disable-pip-version-check -q --require-hashes --no-deps --only-binary :all: --target "$target" -r /lock.txt
+  then
     rm -rf "${dest}.part"
     echo "[WARN] Could not install Cyrius. Step 21 needs it; run: $0 --cyrius ${GENOME_DIR}"
     return 1
@@ -2318,10 +2319,10 @@ install_archaic() {
       echo "[WARN] Could not merge chr${c}"; return 1
     fi
     echo "  chr${c}: lifting to GRCh38 (Picard LiftoverVcf, UCSC's chain)..."
-    if ! run_in --rw "$dir" --cpus 2 --memory 10g "$PICARD_IMAGE" java -Xmx8g -jar /usr/picard/picard.jar LiftoverVcf \
+    if ! run_in --rw "$dir" --cpus 2 --memory 10g "$PICARD_IMAGE" java -Xmx5g -jar /usr/picard/picard.jar LiftoverVcf \
           I="$(cpath "${wk}/hg19.vcf")" O="$(cpath "${wk}/hg38.vcf")" CHAIN="$(cpath "${dir}/hg19ToHg38.over.chain.gz")" \
           R="$REF_FASTA_C" REJECT="$(cpath "${wk}/rejected.vcf")" WARN_ON_MISSING_CONTIG=true \
-          TMP_DIR="$(cpath "$wk")" > "${wk}/liftover.log" 2>&1; then
+          MAX_RECORDS_IN_RAM=50000 TMP_DIR="$(cpath "$wk")" > "${wk}/liftover.log" 2>&1; then
       tail -n 20 "${wk}/liftover.log"
       echo "[WARN] Picard could not lift chr${c}"; return 1
     fi

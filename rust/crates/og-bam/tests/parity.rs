@@ -132,19 +132,19 @@ fn compare(set: &str, min: usize) {
         fs::write(got_dir.join("stdout"), &stdout).unwrap();
         fs::rename(&out, got_dir.join("files")).unwrap();
         let got = answer(&got_dir);
-        let python = answer(&parity.join("want").join(name));
+        let oracle = answer(&parity.join("want").join(name));
         let fix = parity.join("og").join(name);
         let want = if fix.is_dir() {
             fixes += 1;
             let w = answer(&fix);
-            if w == python {
+            if w == oracle {
                 bad.push(format!(
                     "{name}: og/ equals the Python's answer, so it fixes nothing"
                 ));
             }
             w
         } else {
-            python
+            oracle
         };
         n += 1;
         for key in want

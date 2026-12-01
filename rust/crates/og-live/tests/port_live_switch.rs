@@ -517,6 +517,31 @@ fn a_child_with_no_result_to_act_on_keeps_the_numbers_of_its_summary_json() {
 }
 
 #[test]
+fn a_running_childs_home_count_uses_the_summary_cached_by_the_child_gate() {
+    // father_a is a child with no result to act on in either summary.
+    // The first request reads summary.json and the child's gate collects
+    // the newer overview. The next request can use the cached summary.
+    let f = Fam::new("switch-running-noact");
+    f.run("father_a", r#"{"sections": {}, "planted_attention": 3}"#);
+    f.stale("father_a");
+    let srv = start(f.config());
+    for (round, attention) in [("first", 3), ("second", 7)] {
+        let e = index_entry(srv.port(), "father_a");
+        assert_eq!(
+            field(&e, "state"),
+            Some(&Value::Str("running".into())),
+            "{round} /runs.json: {e:?}"
+        );
+        assert_eq!(acts(&e), Some(Value::Int(0)), "{round} /runs.json: {e:?}");
+        assert_eq!(
+            field(&e, "attention"),
+            Some(&Value::Int(attention)),
+            "{round} /runs.json: {e:?}"
+        );
+    }
+}
+
+#[test]
 fn a_childs_family_entry_is_the_same_whichever_card_holds_its_results_to_act_on() {
     // Two results to act on in one card (0 more cards worth a look) or in two
     // (one more): the counts differ, father_a's family.json entry must not.
