@@ -3,9 +3,9 @@
 # skip five Guard jobs, and ci-ok trusts it. So a wrong answer would let a
 # change merge with checks that never ran. This test plants each way it
 # could go wrong:
-#   - a Rust, script or workflow change, a non-Markdown file under docs/, a
-#     Markdown file outside docs/ and the top, or no change at all must run
-#     every job (code=true); only docs pages give code=false;
+#   - a Rust, script or workflow change, a Markdown file outside docs/ and
+#     the top, or no change at all must run every job (code=true); only
+#     files under docs/ and .md files at the top give code=false;
 #   - a page a skipped job's test file names, and every page once such a
 #     file names the docs directory itself, must run every job;
 #   - jobs must list exactly the jobs whose if: reads the scope output, each
@@ -50,6 +50,9 @@ echo '# nested' > "${T}/docs/results/b.md"
 echo '# top' > "${T}/README.md"
 # shellcheck disable=SC2016  # planted text, never expanded here
 echo 'grep -q x "${REPO_ROOT}/docs/read.md"' > "${T}/tests/fake-docker/case.sh"
+# shellcheck disable=SC2016  # planted text, never expanded here
+echo 'cmp "$REPO/docs/pic.png" out.png' > "${T}/tests/fake-docker/pic.sh"
+echo x > "${T}/docs/pic.png"
 git -C "$T" init -q && git -C "$T" add -A
 
 expect_code false 'a docs page' "$T" docs/a.md
@@ -59,10 +62,11 @@ expect_code true  'control: a Rust change' "$T" rust/og/src/main.rs
 expect_code true  'control: a docs page with a Rust change' "$T" docs/a.md rust/og/src/main.rs
 expect_code true  'a script' "$T" scripts/ci/oracle-diff.sh
 expect_code true  'a workflow' "$T" .github/workflows/guard.yml
-expect_code true  'a file under docs/ that is not Markdown' "$T" docs/requirements-docs.txt
+expect_code false 'a file under docs/ that is not Markdown' "$T" docs/requirements-docs.txt
 expect_code true  'Markdown outside docs/ and the top' "$T" tests/parity/README.md
 expect_code true  'no changed path' "$T"
 expect_code true  'a page a skipped job reads' "$T" docs/a.md docs/read.md
+expect_code true  'a non-Markdown docs file a skipped job reads' "$T" docs/pic.png
 
 # Every page counts as read once a test file names the docs directory.
 # shellcheck disable=SC2016  # planted text, never expanded here
