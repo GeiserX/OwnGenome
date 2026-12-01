@@ -661,6 +661,17 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
     ] {
         out.put(k, s(&or_dot(r, col)));
     }
+    for (k, col) in [
+        ("informative_callable", "Informative_callable"),
+        ("path_breadth", "Path_breadth"),
+        ("conflict", "Conflict"),
+        ("conflict_support", "Conflict_support"),
+        ("terminal_support", "Terminal_support"),
+    ] {
+        if t.has(col) {
+            out.put(k, s(&or_dot(r, col)));
+        }
+    }
     out.put("explore", explore("y", &hg));
     if let Some(lvl) = c.find1(format!("y_haplogroup/{s_}_y_tree_path.tsv")) {
         let pt = table(&lvl.path, false)?;
@@ -1731,6 +1742,45 @@ mod tests {
             hhv6_line(&row("HHV-6B", "not found")),
             Value::Str("no integrated HHV-6".into())
         );
+    }
+
+    #[test]
+    fn y_tree_collects_breadth_and_conflict_columns_when_present() {
+        let d = crate::testutil::Dir::new("ytree-cols");
+        d.put(
+            "y_haplogroup/S_y_tree.txt",
+            "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\tInformative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\n\
+S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\t6376\t0.783\tN668-51\t1\t10\n",
+        );
+        let index = crate::collect::scan::FolderIndex::walk(&d.0);
+        let dir = d.0.display().to_string();
+        let c = Ctx {
+            sample: "S",
+            dir: &dir,
+            assets: "",
+            tables: "",
+            index: &index,
+        };
+        let (_, v) = y_tree(&c).unwrap().unwrap();
+        let Value::Object(m) = v else { panic!() };
+        assert_eq!(
+            m.get("informative_callable"),
+            Some(&Value::Str("6376".into()))
+        );
+        assert_eq!(m.get("path_breadth"), Some(&Value::Str("0.783".into())));
+        assert_eq!(m.get("conflict"), Some(&Value::Str("N668-51".into())));
+        assert_eq!(m.get("conflict_support"), Some(&Value::Str("1".into())));
+        assert_eq!(m.get("terminal_support"), Some(&Value::Str("10".into())));
+        // Legacy file without the 5 columns omits those keys for compatibility.
+        d.put(
+            "y_haplogroup/S_y_tree.txt",
+            "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\n\
+S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\n",
+        );
+        let (_, v2) = y_tree(&c).unwrap().unwrap();
+        let Value::Object(m2) = v2 else { panic!() };
+        assert!(!m2.contains_key("path_breadth"));
+        assert!(!m2.contains_key("conflict"));
     }
 
     #[test]
