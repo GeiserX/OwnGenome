@@ -218,25 +218,24 @@ catalog_files() {
   done <<< "$CATALOGS"
 }
 # hla_releases: the IPD-IMGT/HLA releases bash-step-08-hla installs (the
-# release before the pin, then the pin), from the case and scripts/lib/common.sh.
+# release before the pin, then the pin), from the case and versions.env.
 hla_releases() {
   local other pin
   other=$(sed -n 's/^OTHER=//p' "$HLA_CASE")
-  pin=$(sed -n 's/^HLA_DB_RELEASE=\${HLA_DB_RELEASE:-\(.*\)}$/\1/p' "${REPO}/scripts/lib/common.sh")
-  [ -n "$other" ] && [ -n "$pin" ] || { echo "ERROR: no OTHER= line in ${HLA_CASE} or no HLA_DB_RELEASE default in scripts/lib/common.sh" >&2; return 1; }
+  pin=$(sed -n 's/^HLA_DB_RELEASE="\(.*\)"$/\1/p' "${REPO}/versions.env")
+  [ -n "$other" ] && [ -n "$pin" ] || { echo "ERROR: no OTHER= line in ${HLA_CASE} or no HLA_DB_RELEASE in versions.env" >&2; return 1; }
   echo "$other $pin"
 }
 # data_key NAME: the Actions cache key of entry NAME. hla: the two releases,
-# GENCODE's release and a hash of the code that installs them (the "Pinned
-# data files" part of scripts/lib/common.sh), since the entry holds what that
+# GENCODE's release and a hash of the code that installs them (the Rust installer and source table), since the entry holds what that
 # code writes. pgs: a hash of the score ids and the server they come from.
 data_key() {
   local r g h
   case "$1" in
     hla)
       r=$(hla_releases) || return 1
-      g=$(sed -n 's/^GENCODE_RELEASE=//p' "${REPO}/scripts/lib/common.sh")
-      h=$(awk '/^# --- Pinned data files/,/^_keep_lines\(\)/' "${REPO}/scripts/lib/common.sh" | sha256sum | cut -c1-16)
+      g=$(sed -n 's/^GENCODE_RELEASE="\(.*\)"$/\1/p' "${REPO}/versions.env")
+      h=$(cat "${REPO}/assets/data-sources.tsv" "${REPO}/rust/crates/og-setup/src/install/base/data.rs" | sha256sum | cut -c1-16)
       echo "e2e-data-hla-${r// /-}-gencode${g}-${h}" ;;
     pgs)
       h=$(grep -E '^(NEW_IDS|PGS_BASE)=' "$PGS_CASE" | sha256sum | cut -c1-16)
@@ -372,8 +371,8 @@ data_fetch() (
         mfetch "${MOCHA_PANEL_URL}/${f}${e}" "${d}/${f}${e}" md5 "$md5" || exit 1
       done ;;
     archaic)
-      url=$(sed -n 's/^ARCHAIC_1KG_SITES_URL=//p' "${REPO}/scripts/setup.sh")
-      [ -n "$url" ] || { echo "ERROR: no ARCHAIC_1KG_SITES_URL line in scripts/setup.sh" >&2; exit 1; }
+      url=$(awk -F '\t' '$1 == "archaic_1kg_sites" {print $6}' "${REPO}/assets/data-sources.tsv")
+      [ -n "$url" ] || { echo "ERROR: no archaic_1kg_sites URL in assets/data-sources.tsv" >&2; exit 1; }
       s="${d}/1kg_sites.vcf.gz"
       [ -s "$s" ] && [ "$(_digest md5 "$s")" = "$ARCHAIC_1KG_SITES_MD5" ] && exit 0
       mfetch "$url" "$s" md5 "$ARCHAIC_1KG_SITES_MD5" || exit 1 ;;

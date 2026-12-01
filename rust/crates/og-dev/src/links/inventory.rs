@@ -1,6 +1,6 @@
 use super::*;
 use crate::{versions, versions_env};
-use og_setup::fetch::{Ctx, SETTING_FILES, Sources, TABLE};
+use og_setup::fetch::{Ctx, Sources, TABLE};
 use std::collections::{BTreeMap, HashSet};
 
 type Inventory = IndexMap<String, Vec<String>>;
@@ -51,18 +51,7 @@ pub(super) fn scan(root: &Path) -> Result<Inventory> {
         }
     }
     if let Some(table) = optional_text(&root.join(TABLE))? {
-        let mut settings = Vec::new();
-        for relative in SETTING_FILES {
-            if let Some(text) = optional_text(&root.join(relative))? {
-                settings.push(text);
-            }
-        }
-        let ctx = Ctx::from_inputs(
-            root,
-            Box::new(|key| std::env::var(key).ok()),
-            &pins_text,
-            settings.iter().map(String::as_str),
-        );
+        let ctx = Ctx::from_inputs(root, Box::new(|key| std::env::var(key).ok()), &pins_text);
         table_urls(&table, &ctx, &mut links)?;
     }
     Ok(links)

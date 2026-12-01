@@ -111,7 +111,6 @@ const DATA_FILES: [DataFile; 5] = [
     DataFile::Genes,
     DataFile::Exons,
 ];
-const GENCODE_RELEASE: &str = "50";
 
 impl DataFile {
     fn name(self) -> &'static str {
@@ -129,8 +128,14 @@ impl DataFile {
             Self::Delly => "Delly exclude map (step 19)".into(),
             Self::Cytoband => "GRCh38 chromosome bands (step 10)".into(),
             Self::Hla => format!("IPD-IMGT/HLA {} (step 08)", hla_release(r)),
-            Self::Genes => format!("GENCODE {GENCODE_RELEASE} gene coordinates (step 08)"),
-            Self::Exons => format!("GENCODE {GENCODE_RELEASE} exons (steps 06 and 17)"),
+            Self::Genes => format!(
+                "GENCODE {} gene coordinates (step 08)",
+                r.version("GENCODE_RELEASE")
+            ),
+            Self::Exons => format!(
+                "GENCODE {} exons (steps 06 and 17)",
+                r.version("GENCODE_RELEASE")
+            ),
         }
     }
 
@@ -141,10 +146,12 @@ impl DataFile {
             Self::Cytoband => genome.join("reference/cytoBand.hg38.txt"),
             Self::Hla => genome.join(format!("hla/IPD-IMGT-HLA_{}/hla.dat", hla_release(r))),
             Self::Genes => genome.join(format!(
-                "reference/gencode.v{GENCODE_RELEASE}.basic.genes.gtf"
+                "reference/gencode.v{}.basic.genes.gtf",
+                r.version("GENCODE_RELEASE")
             )),
             Self::Exons => genome.join(format!(
-                "reference/gencode.v{GENCODE_RELEASE}.basic.exons.bed"
+                "reference/gencode.v{}.basic.exons.bed",
+                r.version("GENCODE_RELEASE")
             )),
         }
     }
@@ -225,7 +232,10 @@ pub(in crate::install) fn part_cli(
 }
 
 fn hla_release(r: &Run) -> &str {
-    r.vars.nonempty("HLA_DB_RELEASE").unwrap_or("3.66.0")
+    r.vars
+        .nonempty("HLA_DB_RELEASE")
+        .or_else(|| r.pins.get("HLA_DB_RELEASE").map(String::as_str))
+        .unwrap_or_default()
 }
 
 fn copy_cytoband(r: &Run, dest: &Path, err: &mut dyn Write) -> bool {

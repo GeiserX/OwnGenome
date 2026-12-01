@@ -10,10 +10,7 @@
 //! downloads are the rows of `assets/data-sources.tsv` whose installer column
 //! names its key ([`Component::sources`]).
 //!
-//! Whether og runs a flag yet is not a column: the install module that runs
-//! it lists it in its `PORTED` ([`crate::install::ported`]), so a later
-//! slice of the port edits only its own module. A flag no module lists is
-//! run by `scripts/setup.sh` with `OG_SETUP=bash`.
+//! The install module responsible for a flag lists its key in its registry.
 
 use crate::fetch::{Ctx, Source, Sources};
 use std::path::{Path, PathBuf};

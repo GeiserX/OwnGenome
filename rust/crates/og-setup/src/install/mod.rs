@@ -1,12 +1,6 @@
 //! `og setup install [FLAG] <genome_dir>`: setup.sh's installers, run by og.
-//!
-//! It takes exactly setup.sh's arguments and parses them the same way
-//! ([`parse`]), with one difference: a second flag after the first is
-//! refused instead of being read as the install folder. A flag og has
-//! ported ([`ported`]) runs here; any other is handed to
-//! `scripts/setup.sh` with `OG_SETUP=bash`, so `og setup install` takes
-//! every flag. setup.sh hands a ported flag to og the same way
-//! (`OG_SETUP=bash` keeps it in bash: tests/setup/ab.sh compares the two).
+//! The installers share the component table and accept the compatibility
+//! wrapper's setup arguments.
 //!
 //! Before an installer runs, og sets up what scripts/lib/common.sh sets up
 //! for setup.sh ([`Run::new`]): umask 077, the install folder without its
@@ -46,7 +40,6 @@ use crate::fetch::{
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 /// The flags of setup.sh's opt-in case, in its order.
 pub const OPT_IN: [&str; 25] = [
@@ -839,9 +832,7 @@ const HELP: &str = "usage: og setup install [FLAG] <genome_dir>
 
   setup.sh's installers, run by og: the same arguments as scripts/setup.sh
   (one flag, then the install folder; --no-keep-downloads anywhere). A
-  flag og has ported runs here (og setup ported FLAG says which; og setup
-  flags lists them all); any other is run by scripts/setup.sh with
-  OG_SETUP=bash. OG_SETUP=bash runs every flag with setup.sh's bash.
+  list of available flags is printed by og setup flags.
 ";
 
 /// `og setup install ARGS`.
@@ -850,7 +841,15 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{HELP}");
         return 0;
     }
-    // common.sh's clinical and data-file helpers, which steps and bash call.
+    // Refuse the former opt-out even for the helpers called by pipeline steps.
+    if std::env::var_os("OG_SETUP").is_some_and(|value| value == "bash") {
+        let _ = writeln!(
+            err,
+            "ERROR: The Bash installer has been removed. Unset OG_SETUP and run og setup install again."
+        );
+        return 2;
+    }
+    // The data-file and clinical helpers are also used by pipeline steps.
     if let Some(code) = base::part_cli(args, out, err) {
         return code;
     }
@@ -865,24 +864,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return 2;
         }
     };
-    let script = vars
-        .nonempty("OG_SETUP_SCRIPT")
-        .map(str::to_owned)
-        .unwrap_or_else(|| "./scripts/setup.sh".to_owned());
-    let bash = match vars.get("OG_SETUP").unwrap_or("") {
-        "" | "og" => false,
-        "bash" => true,
-        other => {
-            let _ = writeln!(
-                err,
-                "ERROR: OG_SETUP must be og or bash, got '{other}' (bash runs setup.sh's own installers)"
-            );
-            return 2;
-        }
-    };
-    if bash {
-        return hand_to_bash(&root, args, err);
-    }
+    let script = "./scripts/setup.sh";
     let pins = std::fs::read_to_string(root.join("versions.env"))
         .map(|t| versions_pins(&t))
         .unwrap_or_default();
@@ -893,7 +875,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             .unwrap_or_default()
     };
     let env = vars.lookup();
-    let p = match parse(args, &env, &versions, &script) {
+    let p = match parse(args, &env, &versions, script) {
         Ok(p) => p,
         Err(s) => {
             let _ = write!(out, "{}", s.stdout);
@@ -901,10 +883,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             return s.code;
         }
     };
-    if !ported(p.mode.key()) {
-        return hand_to_bash(&root, args, err);
-    }
-    let run = match Run::new(&root, vars, &script, &p.genome_dir, p.keep_downloads, err) {
+    let run = match Run::new(&root, vars, script, &p.genome_dir, p.keep_downloads, err) {
         Ok(r) => r,
         Err(code) => return code,
     };
@@ -963,28 +942,6 @@ fn disk_check(run: &Run, p: &Parsed, err: &mut dyn Write) -> Option<u8> {
     (code != 0).then_some(1)
 }
 
-/// Runs scripts/setup.sh with OG_SETUP=bash and ARGS in og's place (exec),
-/// so a signal sent to og reaches setup.sh's bash, as it did before og
-/// dispatched: no bash keeps installing after og is gone. Returns only when
-/// setup.sh cannot be run (exit 1). OG names this og unless it is set
-/// already, so setup.sh uses the og that runs it (a dev build too) instead
-/// of checking or rebuilding bin/og.
-fn hand_to_bash(root: &Path, args: &[String], err: &mut dyn Write) -> u8 {
-    use std::os::unix::process::CommandExt;
-    let _ = std::io::stdout().flush();
-    let script = root.join("scripts/setup.sh");
-    let mut c = Command::new(&script);
-    c.args(args).env("OG_SETUP", "bash");
-    if std::env::var_os("OG").is_none_or(|o| o.is_empty())
-        && let Ok(me) = std::env::current_exe()
-    {
-        c.env("OG", me);
-    }
-    let e = c.exec();
-    let _ = writeln!(err, "ERROR: cannot run {}: {e}", script.display());
-    1
-}
-
 /// `[ -x PATH ]` for a file.
 pub fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
@@ -1001,7 +958,7 @@ pub fn command_v(name: &str) -> bool {
 }
 
 /// `og setup ported FLAG`: exit 0 when og runs FLAG itself, 1 when
-/// setup.sh's bash does, 2 when FLAG is not a flag of setup.
+/// the compatibility wrapper handles it, and 2 for an unknown flag.
 pub fn ported_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let [flag] = args else {
         let _ = writeln!(err, "usage: og setup ported FLAG");
@@ -1012,7 +969,7 @@ pub fn ported_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> 
             let _ = writeln!(out, "{flag}: og");
             0
         } else {
-            let _ = writeln!(out, "{flag}: bash (scripts/setup.sh)");
+            let _ = writeln!(out, "{flag}: wrapper (scripts/setup.sh)");
             1
         };
     }
@@ -1022,7 +979,7 @@ pub fn ported_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> 
             0
         }
         Some(_) => {
-            let _ = writeln!(out, "{flag}: bash (scripts/setup.sh)");
+            let _ = writeln!(out, "{flag}: wrapper (scripts/setup.sh)");
             1
         }
         None => {
@@ -1033,7 +990,7 @@ pub fn ported_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> 
 }
 
 /// `og setup flags [--long]`: every flag of setup, one per line; with
-/// --long, a tab-separated row each: flag, who runs it (og or bash), steps,
+/// --long, a tab-separated row each: flag, who runs it (og or wrapper), steps,
 /// images, sources, and the installed paths (relative to the install folder).
 pub fn flags_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let long = match args {
@@ -1065,7 +1022,7 @@ pub fn flags_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u
             out,
             "{}\t{}\t{}\t{}\t{}\t{}",
             c.flag,
-            if c.ported() { "og" } else { "bash" },
+            if c.ported() { "og" } else { "wrapper" },
             c.steps,
             c.images.join(","),
             sources.join(","),

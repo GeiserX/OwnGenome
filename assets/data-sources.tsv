@@ -42,15 +42,15 @@
 id	installers	steps	path	parts	url	check	value	bytes	licence	installed
 reference_fasta	setup	02	downloads/GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.gz		-	md5	-	872949833	NCBI (public domain)	reference/GRCh38_no_alt_analysis_set.fasta
 reference_fai	setup	02	reference/GRCh38_no_alt_analysis_set.fasta.fai		-	md5	-	7804	NCBI (public domain)	-
-clinvar	setup	06	clinvar/clinvar.vcf.gz		-	md5	-	201647329	NCBI ClinVar (public domain)	-
-clinvar_index	setup	06	clinvar/clinvar.vcf.gz.tbi		-			611981	NCBI ClinVar (public domain)	-
+clinvar	setup	06	clinvar/clinvar.vcf.gz		https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz	md5	https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz.md5	201647329	NCBI ClinVar (public domain)	-
+clinvar_index	setup	06	clinvar/clinvar.vcf.gz.tbi		https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz.tbi			611981	NCBI ClinVar (public domain)	-
 delly_exclude	setup	17,18	reference/delly_human.hg38.excl.tsv		-	sha256	-	84394	Delly (BSD-3-Clause)	-
 hla_dat	setup	08	downloads/IPD-IMGT-HLA_${HLA_DB_RELEASE}_hla.dat.zip		-	md5	-	45493793	IPD-IMGT/HLA (CC BY-ND 4.0)	hla/IPD-IMGT-HLA_${HLA_DB_RELEASE}/hla.dat
 gencode	setup	19,24	downloads/gencode.v${GENCODE_RELEASE}.basic.annotation.gtf.gz		https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_${GENCODE_RELEASE}/gencode.v${GENCODE_RELEASE}.basic.annotation.gtf.gz	md5	https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_${GENCODE_RELEASE}/MD5SUMS	79970394	GENCODE (open access)	reference/gencode.v${GENCODE_RELEASE}.basic.genes.gtf reference/gencode.v${GENCODE_RELEASE}.basic.exons.bed
 gnomad_mito	setup	20	gnomad_mito/gnomad.genomes.v3.1.sites.chrM.vcf.bgz		${GNOMAD_MITO_URL}	sha256	${GNOMAD_MITO_SHA256}	5150029	gnomAD (CC0 1.0)	-
 roh_af_panel	setup	11	roh_af/roh_af_gnomad_v4.1.tsv.gz		${ROH_AF_PANEL_URL}	sha256	${ROH_AF_PANEL_SHA256}	207888195	gnomAD (CC0 1.0)	-
 somalier_sites	setup,sample-qc-data	33	reference/somalier/sites.hg38.vcf.gz		-	sha256	-	265818	somalier (MIT)	-
-verifybamid2_panel	setup,sample-qc-data	33	reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat.{part}	UD mu bed	-	sha256	-	9998849	VerifyBamID (MIT)	-
+verifybamid2_panel	setup,sample-qc-data	33	reference/verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat.{part}	UD mu bed	https://raw.githubusercontent.com/Griffan/VerifyBamID/${VB2_PANEL_TAG}/resource/1000g.phase3.100k.b38.vcf.gz.dat.{part}	sha256	-	9998849	VerifyBamID (MIT)	-
 strchive_eh	setup,strchive-data	09	reference/strchive-${STRCHIVE_VERSION}/STRchive-disease-loci-${STRCHIVE_VERSION}.hg38.expansionhunter.json		https://github.com/dashnowlab/STRchive/releases/download/${STRCHIVE_VERSION}/STRchive-disease-loci-${STRCHIVE_VERSION}.hg38.expansionhunter.json	sha256	${STRCHIVE_EH_SHA256}	12534	STRchive (CC BY 4.0)	-
 strchive_loci	setup,strchive-data	09	reference/strchive-${STRCHIVE_VERSION}/STRchive-loci-${STRCHIVE_VERSION}.json		https://github.com/dashnowlab/STRchive/releases/download/${STRCHIVE_VERSION}/STRchive-loci-${STRCHIVE_VERSION}.json	sha256	${STRCHIVE_LOCI_SHA256}	526435	STRchive (CC BY 4.0)	-
 tandem_repeats	setup	04c	reference/GRCh38_AllTandemRepeats.bed.gz		${TANDEM_REPEATS_URL}	sha256	${TANDEM_REPEATS_SHA256}	9228465	GIAB (public domain)	-
@@ -88,7 +88,7 @@ locityper_panel_index	locityper-data	53	reference/locityper-${LOCITYPER_PANEL_VE
 locityper_region	locityper-data	53	downloads/locityper-${LOCITYPER_PANEL_VERSION}/		-	sha256	-		HPRC (CC0 1.0)	reference/locityper-${LOCITYPER_PANEL_VERSION}/DONE#image=${LOCITYPER_IMAGE}#panel=${LOCITYPER_PANEL_TBI_SHA256}
 archaic_md5sums	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/md5/{part}.txt	Altai Vindija33.19 Denisova	-	sha256	-		MPI-EVA (open access)	-
 archaic_vcf	archaic	43	downloads/archaic-${ARCHAIC_DATA_VERSION}/		-	md5	-	150470457136	MPI-EVA (open access)	reference/archaic/${ARCHAIC_DATA_VERSION}/DONE#data=${ARCHAIC_DATA_VERSION}#bcftools=${BCFTOOLS_IMAGE}#picard=${PICARD_IMAGE}
-archaic_1kg_sites	archaic	43	downloads/archaic-${ARCHAIC_DATA_VERSION}/1kg_sites.vcf.gz		-	md5	${ARCHAIC_1KG_SITES_MD5}	1458224240	1000 Genomes (open access)	reference/archaic/${ARCHAIC_DATA_VERSION}/DONE#data=${ARCHAIC_DATA_VERSION}#bcftools=${BCFTOOLS_IMAGE}#picard=${PICARD_IMAGE}
+archaic_1kg_sites	archaic	43	downloads/archaic-${ARCHAIC_DATA_VERSION}/1kg_sites.vcf.gz		https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.wgs.phase3_shapeit2_mvncall_integrated_v5c.20130502.sites.vcf.gz	md5	${ARCHAIC_1KG_SITES_MD5}	1458224240	1000 Genomes (open access)	reference/archaic/${ARCHAIC_DATA_VERSION}/DONE#data=${ARCHAIC_DATA_VERSION}#bcftools=${BCFTOOLS_IMAGE}#picard=${PICARD_IMAGE}
 archaic_chain	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/hg19ToHg38.over.chain.gz		-	sha256	${ARCHAIC_CHAIN_SHA256}	227698	UCSC (non-commercial)	-
 archaic_strict_mask	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/strict_GRCh38.bed		-	sha256	${ARCHAIC_STRICT_MASK_SHA256}	128218530	1000 Genomes (open access)	-
 archaic_segdups	archaic	43	reference/archaic/${ARCHAIC_DATA_VERSION}/segdups_hg19.txt.gz		-	sha256	${ARCHAIC_SEGDUPS_SHA256}	3002024	UCSC (non-commercial)	-

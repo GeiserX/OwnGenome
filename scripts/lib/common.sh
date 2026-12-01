@@ -22,8 +22,7 @@
 #   CONTAINER_ENGINE  docker by default.
 # and the helpers validate_sample, require_image, cpath, run_in, have_output,
 # wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
-# lock_acquire / lock_release, pipeline_images, pinned_tag / tag_pinned_image /
-# pinned_tag_present, image_is_dangling,
+# lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
 # ploidy_line / ploidy_units, FASTQ_RECORDS_AWK / fastp_total_reads /
 # read_count_mode / read_count_check, input_stamp / trimmed_reads_current /
@@ -33,7 +32,10 @@
 
 PGP_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=../versions.env
+_hla_release=${HLA_DB_RELEASE:-}
 . "${PGP_ROOT}/versions.env"
+HLA_DB_RELEASE=${_hla_release:-$HLA_DB_RELEASE}
+unset _hla_release
 
 umask 077
 CONTAINER_ENGINE=${CONTAINER_ENGINE:-docker}
@@ -434,14 +436,6 @@ _digest() {
   esac
 }
 
-# consumer_sites_digest TABLE: the sha256 of the step-40 site table's content,
-# read through gzip. The gzip wrapper holds the time it was written, so two
-# builds of the same table differ as files and agree here. setup.sh and
-# validate-setup.sh compare it with CONSUMER_SITES_TABLE_SHA256.
-consumer_sites_digest() {
-  _digest sha256 <(gzip -dc "$1")
-}
-
 # consumer_sites_current TABLE: true when the step-40 site table has the format
 # og consumer export reads, a "## table_format: 2" line. og consumer
 # build-sites writes it since each site's strand comes from the liftover chain;
@@ -495,11 +489,6 @@ source_of() {
   og_setup source "$@"
 }
 
-# dl NAME: where setup keeps the raw download NAME, in the downloads folder.
-dl() {
-  printf '%s/%s' "${OG_DOWNLOADS:?GENOME_DIR or OG_DOWNLOADS must be set}" "$1"
-}
-
 # done_with FILE...: each FILE, a raw download, is installed. It stays in the
 # downloads folder, so a rerun, another install sharing OG_DOWNLOADS or
 # another use of the same data does not download it again; og setup prune
@@ -515,73 +504,6 @@ done_with() {
   done
 }
 
-# adopt OLD NEW [URL [CHECK VALUE]]: a raw download an older setup left at
-# OLD (before the downloads folder; an install stopped before it deleted it)
-# moves to NEW in the downloads folder, with its OLD.part, so fetch checks it
-# there by its checksum instead of downloading it again. When NEW is already
-# there, one of the two goes only once a check says which: URL, CHECK and
-# VALUE are the fetch that follows (a file there is checked, never
-# downloaded). NEW that matches: OLD is a second copy and goes. NEW that
-# does not, and OLD that does: OLD replaces it. Otherwise (no check given,
-# neither matches, the checksum list cannot be read) both stay, and fetch
-# then refuses NEW and says so. OLD.part beside a whole NEW goes once NEW
-# passes that check; with no check, or one that fails, it stays where it is
-# and setup says it is safe to delete. Of two partial downloads neither is
-# deleted: the larger resumes at NEW.part and the other is kept at OLD.part.
-adopt() {
-  local old=$1 new=$2 x
-  shift 2
-  if [ -e "$old" ] && [ -e "$new" ]; then
-    # Only files are checked: fetch downloads into a NEW that is no file.
-    if [ ! -f "$old" ] || [ ! -f "$new" ]; then set --; fi
-    if [ $# -gt 0 ] && fetch "$1" "$new" "${@:2}" > /dev/null 2>&1; then
-      rm -rf -- "$old" "${old}.part"  # not kept: a second copy of a checked file in the downloads folder
-      echo "  Deleted ${old}, left by an older setup: ${new} is the same download, checked."
-      return 0
-    fi
-    if [ $# -gt 0 ] && mv -- "$new" "${new}.adopt" \
-        && { mv -- "$old" "$new" || { mv -- "${new}.adopt" "$new"; false; }; }; then
-      if fetch "$1" "$new" "${@:2}" > /dev/null 2>&1; then
-        rm -rf -- "${new}.adopt"  # not kept: the copy that failed its check, replaced by the one that passed
-        echo "  ${new} failed its check; replaced it with ${old}, left by an older setup, which passes."
-        return 0
-      fi
-      mv -- "$new" "$old" && mv -- "${new}.adopt" "$new"
-    fi
-    echo "  [WARN] ${old}, left by an older setup, and ${new} are both here; neither is deleted, as no check says which is the download."
-    return 0
-  fi
-  for x in "" .part; do
-    [ -e "${old}${x}" ] || continue
-    if [ "$x" = .part ] && [ -e "$new" ]; then
-      # A whole NEW is there, which fetch checks. A partial copy beside it
-      # would be an orphan: it goes once NEW passes the check given here, and
-      # with no check, or one that fails, it stays where it is.
-      if [ $# -ge 3 ] && [ -f "$new" ] && fetch "$1" "$new" "${@:2}" > /dev/null 2>&1; then
-        rm -rf -- "${old}.part"  # not kept: a partial copy of a checked file in the downloads folder
-        echo "  Deleted ${old}.part, a partial download left by an older setup: ${new} is the whole download, checked."
-      else
-        echo "  [WARN] ${old}.part, a partial download left by an older setup, stays: ${new} is already there and fetch checks it. Once setup has finished, ${old}.part is safe to delete."
-      fi
-    elif [ -e "${new}${x}" ]; then
-      # Two partial downloads: neither is deleted unchecked. The larger one
-      # moves to NEW.part, so fetch resumes the most progress.
-      if [ "$x" = .part ] && [ -f "${old}.part" ] && [ -f "${new}.part" ] \
-          && [ -r "${old}.part" ] && [ -r "${new}.part" ] \
-          && [ "$(wc -c < "${old}.part")" -gt "$(wc -c < "${new}.part")" ] \
-          && mv -- "${new}.part" "${new}.part.adopt" \
-          && { mv -- "${old}.part" "${new}.part" || { mv -- "${new}.part.adopt" "${new}.part"; false; }; } \
-          && mv -- "${new}.part.adopt" "${old}.part"; then
-        echo "  [WARN] ${old}.part, left by an older setup, was the larger partial download: it resumes at ${new}.part, and the smaller one is kept at ${old}.part."
-      else
-        echo "  [WARN] ${old}${x}, left by an older setup, and ${new}${x} are both here; neither is deleted, and ${new}${x} is the one fetch uses."
-      fi
-    elif mkdir -p "$(dirname "$new")" && mv -- "${old}${x}" "${new}${x}"; then
-      echo "  Moved ${old}${x}, left by an older setup, to ${new}${x}."
-    fi
-  done
-}
-
 # --- Pinned data files ----------------------------------------------------------
 # Small reference files from a fixed commit or release, each checked before it
 # is stored, or copied from the repository (cytoband). setup.sh installs them
@@ -589,16 +511,6 @@ adopt() {
 # of its own. HLA_DB_RELEASE can be
 # overridden from the environment; step 08 keys its T1K index on it, so a new
 # release builds a new index.
-HLA_DB_RELEASE=${HLA_DB_RELEASE:-3.66.0}
-GENCODE_RELEASE=50
-# shellcheck disable=SC2034  # read by setup.sh and validate-setup.sh
-DATA_FILES="delly_exclude cytoband hla_dat gencode_genes gencode_exons"
-# The chromosome bands ship with the repository; setup copies them, so step 10,
-# --cytoband and the genome map read the same bytes (assets/reference/README.md
-# says how the file was made).
-# shellcheck disable=SC2034  # validate-setup.sh compares the installed copy
-CYTOBAND_ASSET="${PGP_ROOT}/assets/reference/cytoBand.hg38.txt"
-
 # data_file NAME: print the host path of data file NAME and return 0 when it
 # is installed, 1 when it is not (the path is printed either way).
 #   delly_exclude  Delly's GRCh38 exclude map: telomeres, centromeres and the
@@ -631,20 +543,6 @@ install_data_file() {
     og_setup install --part data-file "$1"
 }
 
-# _keep_lines GZ OUT AWK_CONDITION: write the tab-separated lines of GZ that
-# match AWK_CONDITION to OUT (through OUT.tmp) and remove GZ. Fails, keeping
-# no OUT, when no line matches.
-_keep_lines() {
-  if gzip -cd "$1" | awk -F'\t' "$3" > "${2}.tmp" && [ -s "${2}.tmp" ]; then
-    mv -f "${2}.tmp" "$2"
-    rm -f "$1"
-  else
-    rm -f "${2}.tmp" "$1"
-    echo "ERROR: no usable lines in $(basename "$1")" >&2
-    return 1
-  fi
-}
-
 # vep_cache_row RELEASE: the row of assets/data-sources.tsv of the VEP cache
 # of RELEASE, VEP_CACHE_RELEASE's (vep_cache) or PCGR_VEP_CACHE_RELEASE's
 # (pcgr_vep_cache).
@@ -663,126 +561,10 @@ vep_cache_url() {
   row=$(vep_cache_row "$1") && source_of "$row" url
 }
 
-# install_vep_cache DIR RELEASE: download the cache (checked against Ensembl's
-# CHECKSUMS file), unpack it in a temporary directory and move it to
-# DIR/homo_sapiens/RELEASE_GRCh38 only when complete. The tarball is kept in
-# the downloads folder (done_with).
-# og runs it (og setup install --part vep-cache, rust/crates/og-setup/src/
-# install/clinical.rs); OG_SETUP=bash keeps the bash below, the reference
-# tests/setup/ab.sh compares og with.
+# Install the cache through og. The path and release are the ones step 13 uses.
 install_vep_cache() {
-  [ "${OG_SETUP:-og}" = bash ] || { og_setup install --part vep-cache "$@"; return; }
-  local dir=$1 rel=$2 row url tarball sums tmp final
-  row=$(vep_cache_row "$rel") || return 1
-  url=$(source_of "$row" url) && tarball=$(source_of "$row" path) && sums=$(source_of "$row" value) || return 1
-  final="${dir}/homo_sapiens/${rel}_GRCh38"
-  if [ -f "${final}/info.txt" ]; then
-    echo "[OK] VEP ${rel} cache already present."
-    return 0
-  fi
-  if [ -e "$final" ]; then
-    echo "ERROR: ${final} exists but has no info.txt (an interrupted extraction?)." >&2
-    echo "  Remove it and run again." >&2
-    return 1
-  fi
-  mkdir -p "${dir}/homo_sapiens" || return 1
-  adopt "${dir}/${tarball##*/}" "$tarball" "$url" sum "$sums"
-  # fetch uses a kept tarball that matches its CHECKSUMS line with no
-  # download (it reads that small list first), so an install stopped during
-  # extraction unpacks it again.
-  fetch "$url" "$tarball" sum "$sums" || return 1
-  echo "  Extracting $(basename "$tarball")..."
-  rm -rf "${dir}"/.extract.*
-  tmp=$(mktemp -d "${dir}/.extract.XXXXXX") || return 1
-  if ! tar xzf "$tarball" -C "$tmp" || [ ! -f "${tmp}/homo_sapiens/${rel}_GRCh38/info.txt" ]; then
-    rm -rf "$tmp"
-    echo "ERROR: could not unpack ${tarball} into a ${rel}_GRCh38 cache." >&2
-    return 1
-  fi
-  if ! mv "${tmp}/homo_sapiens/${rel}_GRCh38" "$final"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  rm -rf "$tmp"
-  done_with "$tarball"
-}
-
-# clinical_disk_ok DIR PEAK_GB LABEL [ARCHIVE]: GB as du counts them
-# (2^30 bytes), plus a 5 GB margin.
-# Use the destination's filesystem, creating the directory when it is new.
-# Allocated blocks of ARCHIVE, or of its interrupted ARCHIVE.part, are already
-# part of the peak, so a resumed download needs only the rest.
-# An unreadable df is a failed preflight, never permission to fill the disk.
-# og runs it (og setup install --part disk-ok); OG_SETUP=bash keeps the bash.
-clinical_disk_ok() {
-  [ "${OG_SETUP:-og}" = bash ] || { og_setup install --part disk-ok "$@"; return; }
-  local dir=$1 peak=$2 label=$3 archive=${4:-} free have=0 f
-  mkdir -p "$dir" || return 1
-  # A stopped extraction is disposable. Reclaim it before measuring space,
-  # otherwise its staging tree can prevent every retry from reaching cleanup.
-  rm -rf "${dir}"/.extract.* || return 1
-  free=$(df -Pk "$dir" 2>/dev/null | awk 'NR == 2 {print $4}') || free=""
-  case "$free" in
-    ''|*[!0-9]*) echo "[WARN] Cannot read free space for ${label}; run: ./scripts/setup.sh --clinical-data \"${GENOME_DIR}\""; return 1 ;;
-  esac
-  if [ -n "$archive" ]; then
-    for f in "$archive" "${archive}.part"; do
-      if [ -f "$f" ]; then
-        have=$(du -k "$f" 2>/dev/null | awk 'NR == 1 {print $1}') || have=""
-        case "$have" in
-          ''|*[!0-9]*) echo "[WARN] Cannot read allocated space for ${label}; retry the clinical install."; return 1 ;;
-        esac
-        break
-      fi
-    done
-  fi
-  if [ "$(( free + have ))" -lt "$(( (peak + 5) * 1048576 ))" ]; then
-    echo "[WARN] Skipping ${label}: needs ${peak} GB peak plus a 5 GB margin; $(awk -v k="$free" 'BEGIN {printf "%.1f", k / 1048576}') GB free."
-    echo "  Install later: ./scripts/setup.sh --clinical-data \"${GENOME_DIR}\""
-    return 1
-  fi
-}
-
-# install_pcgr_bundle DIR: check the pinned archive before extracting into a
-# staging tree. Upstream ships data/ at the root; CPSR reads BUNDLE/data/.
-# fetch resumes an interrupted transfer, deletes a bad one, uses a kept
-# archive that matches the pin and refuses one that does not.
-# og runs it (og setup install --part pcgr-bundle); OG_SETUP=bash keeps the
-# bash.
-# shellcheck disable=SC2154  # PCGR_DATA_BUNDLE and PCGR_DATA_SHA256 are pins in versions.env
-install_pcgr_bundle() {
-  [ "${OG_SETUP:-og}" = bash ] || { og_setup install --part pcgr-bundle "$@"; return; }
-  local dir=$1 url tarball tmp
-  if [ -d "${dir}/${PCGR_DATA_BUNDLE}/data/grch38" ]; then
-    echo "[OK] PCGR/CPSR ${PCGR_DATA_BUNDLE} bundle already present."
-    return 0
-  fi
-  echo "PCGR/CPSR reference data includes third-party databases with their own terms:"
-  echo "  https://sigven.github.io/pcgr/articles/annotation_resources.html"
-  echo "  Review those terms before use; --no-clinical-data skips this download."
-  url=$(source_of pcgr_bundle url) && tarball=$(source_of pcgr_bundle path) || return 1
-  mkdir -p "$dir" || return 1
-  adopt "${dir}/${tarball##*/}" "$tarball" "$url" sha256 "$PCGR_DATA_SHA256"
-  fetch "$url" "$tarball" sha256 "$PCGR_DATA_SHA256" || return 1
-  rm -rf "${dir}"/.extract.*
-  tmp=$(mktemp -d "${dir}/.extract.XXXXXX") || return 1
-  if ! tar xzf "$tarball" -C "$tmp" || [ ! -d "${tmp}/data/grch38" ]; then
-    rm -rf "$tmp"
-    echo "ERROR: could not unpack ${tarball} into PCGR data/grch38." >&2
-    return 1
-  fi
-  # An incomplete destination is never mistaken for a completed bundle.
-  if [ -e "${dir}/${PCGR_DATA_BUNDLE}" ]; then
-    rm -rf "$tmp"
-    echo "ERROR: ${dir}/${PCGR_DATA_BUNDLE} exists without data/grch38; remove it and retry." >&2
-    return 1
-  fi
-  if ! mv "$tmp" "${dir}/${PCGR_DATA_BUNDLE}"; then
-    rm -rf "$tmp"
-    return 1
-  fi
-  done_with "$tarball"
-  echo "[OK] PCGR/CPSR ${PCGR_DATA_BUNDLE} bundle installed."
+  GENOME_DIR="${GENOME_DIR:?}" CONTAINER_ENGINE="$CONTAINER_ENGINE" \
+    og_setup install --part vep-cache "$@"
 }
 
 # lock_acquire DIR / lock_release DIR: a lock shared by concurrent runs. The
@@ -833,56 +615,6 @@ pipeline_images() {
       printf '%s\n' "${!name}"
     fi
   done < "${PGP_ROOT}/versions.env"
-}
-
-# pinned_tag IMAGE: the local tag setup.sh gives an image versions.env pins by
-# digest (name[:tag]@sha256:HEX), printed as localhost/pgp-pinned/NAME:sha256-HEX;
-# nothing for an image pinned by tag alone. An image pulled by digest gets no
-# tag, so Docker's classic image store lists it as dangling, and
-# `docker image prune` or `docker rmi $(docker images -qf dangling=true)`
-# deletes it. This second name keeps it out of that list. (The containerd
-# image store keeps the digest reference as the image's name, so it never lists
-# such an image as dangling.) The tag does not stop `docker system prune -a` or
-# an explicit `docker rmi`. Every task still runs the digest reference: the tag
-# only names the same image id. `localhost` is a registry host no one else can
-# own, so the name can never be pulled from, or pushed to, a public registry.
-pinned_tag() {
-  local name hex last
-  [[ "$1" =~ ^([a-z0-9][^@]*)@sha256:([0-9a-f]{64})$ ]] || return 0
-  name=${BASH_REMATCH[1]} hex=${BASH_REMATCH[2]}
-  last=${name##*/}
-  [[ "$last" == *:* ]] && name=${name%:*}   # drop the tag, keep a registry port
-  printf 'localhost/pgp-pinned/%s:sha256-%s\n' "${name//:/-}" "$hex"
-}
-
-# tag_pinned_image IMAGE: give a pulled digest-pinned image its pinned_tag.
-# Safe to repeat: tagging an image with the name it already has changes nothing.
-tag_pinned_image() {
-  local tag
-  tag=$(pinned_tag "$1")
-  [ -z "$tag" ] || "$CONTAINER_ENGINE" tag "$1" "$tag"
-}
-
-# pinned_tag_present IMAGE: true when IMAGE needs no pinned_tag (it is pinned
-# by tag alone) or its pinned_tag already names the same image id.
-pinned_tag_present() {
-  local tag
-  tag=$(pinned_tag "$1")
-  [ -z "$tag" ] ||
-    [ "$("$CONTAINER_ENGINE" image inspect --format '{{.Id}}' "$tag" 2>/dev/null)" = \
-      "$("$CONTAINER_ENGINE" image inspect --format '{{.Id}}' "$1" 2>/dev/null)" ]
-}
-
-# image_is_dangling IMAGE: 0 when Docker lists IMAGE's id as dangling (no tag
-# of any name), the images `docker image prune` deletes; 1 when it does not
-# (another local tag on the same id, the pinned_tag or not, or the containerd
-# image store, where the digest reference is the image's name); 2 when
-# Docker gives no id or no dangling list, so the answer is unknown.
-image_is_dangling() {
-  local id dangling
-  id=$("$CONTAINER_ENGINE" image inspect --format '{{.Id}}' "$1" 2>/dev/null) && [ -n "$id" ] || return 2
-  dangling=$("$CONTAINER_ENGINE" images --no-trunc --quiet --filter dangling=true 2>/dev/null) || return 2
-  grep -qxF "$id" <<< "$dangling"
 }
 
 # scatter_beds DIR [INTERVALS]: split the calling of a single-process caller

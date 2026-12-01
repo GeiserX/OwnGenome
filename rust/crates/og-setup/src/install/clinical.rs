@@ -591,13 +591,9 @@ pub fn part_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Op
     }
     let root = fetch::root_of(None);
     let vars = Vars::from_process();
-    let script = vars
-        .nonempty("OG_SETUP_SCRIPT")
-        .map(str::to_owned)
-        .unwrap_or_else(|| root.join("scripts/setup.sh").to_string_lossy().into_owned());
     let genome = vars.nonempty("GENOME_DIR").unwrap_or("").to_owned();
     let keep = vars.get("SETUP_KEEP_DOWNLOADS") != Some("false");
-    let r = match Run::new(&root, vars, &script, &genome, keep, err) {
+    let r = match Run::new(&root, vars, "./scripts/setup.sh", &genome, keep, err) {
         Ok(r) => r,
         Err(code) => return Some(code),
     };
