@@ -842,6 +842,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{HELP}");
         return 0;
     }
+    // common.sh's clinical helpers, which step 13 and a full setup's bash call.
+    if let Some(code) = clinical::part_cli(args, out, err) {
+        return code;
+    }
     let root = fetch::root_of(None);
     let vars = Vars::from_process();
     let script = vars

@@ -8,6 +8,7 @@
 //! fill the disk. [`Probe`] reads the disk; the shell's `df` and `du` are
 //! the default, so a fake `df` of the tests answers both the same way.
 
+use crate::install::keep;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -40,7 +41,7 @@ impl Probe for Shell {
                 .stderr(Stdio::null()),
         )
         .ok()?;
-        field(&o.stdout, 1, 3)
+        o.status.success().then(|| field(&o.stdout, 1, 3)).flatten()
     }
 
     fn used_kib(&self, file: &Path) -> Option<String> {
@@ -52,7 +53,7 @@ impl Probe for Shell {
                 .stderr(Stdio::null()),
         )
         .ok()?;
-        field(&o.stdout, 0, 0)
+        o.status.success().then(|| field(&o.stdout, 0, 0)).flatten()
     }
 }
 
@@ -77,25 +78,37 @@ pub fn clinical_disk_ok(
     genome: &str,
     out: &mut dyn Write,
 ) -> bool {
-    if std::fs::create_dir_all(dir).is_err() {
+    // mkdir -p and rm -rf as the shell runs them: a failure prints their message.
+    if !keep::mkdir_p(&dir.to_string_lossy(), &mut std::io::stderr()) {
         return false;
     }
-    if let Ok(rd) = std::fs::read_dir(dir) {
-        for e in rd.flatten() {
-            if e.file_name().to_string_lossy().starts_with(".extract.") {
-                let p = e.path();
-                let gone = if p.is_dir() && !p.is_symlink() {
-                    std::fs::remove_dir_all(&p)
-                } else {
-                    std::fs::remove_file(&p)
-                };
-                if gone.is_err() {
+    // Serialize staging cleanup against any live install in this cache dir.
+    let _held = match crate::lock::acquire(&dir.join(".setup.lock"), out) {
+        Ok(l) => l,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr(), "ERROR: {e}");
+            return false;
+        }
+    };
+    let hs = dir.join("homo_sapiens");
+    let hs_exists = hs.is_dir();
+    let mut clean_dirs = vec![dir];
+    if hs_exists {
+        clean_dirs.push(hs.as_path());
+    }
+    for d in clean_dirs {
+        if let Ok(rd) = std::fs::read_dir(d) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with(".extract.")
+                    && !keep::rm_rf(&[&e.path().to_string_lossy()], &mut std::io::stderr())
+                {
                     return false;
                 }
             }
         }
     }
-    let Some(free) = number(probe.free_kib(dir)) else {
+    let probe_dir = if hs_exists { hs.as_path() } else { dir };
+    let Some(free) = number(probe.free_kib(probe_dir)) else {
         let _ = writeln!(
             out,
             "[WARN] Cannot read free space for {label}; run: ./scripts/setup.sh --clinical-data \"{genome}\""

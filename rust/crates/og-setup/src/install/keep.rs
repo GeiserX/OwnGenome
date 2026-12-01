@@ -59,6 +59,29 @@ pub fn mv(from: &str, to: &str, err: &mut dyn Write) -> bool {
     host(err, "mv", &["--", from, to])
 }
 
+/// Atomic `rename(2)` for publishing a staged tree into its final location.
+/// Never falls back to a copying `mv`, so an interrupted publish cannot leave
+/// a partial directory that a later run would trust.
+pub fn rename_atomic(from: &str, to: &str, err: &mut dyn Write) -> bool {
+    match std::fs::rename(from, to) {
+        Ok(()) => true,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::CrossesDevices
+                || rustix::io::Errno::from_io_error(&e) == Some(rustix::io::Errno::XDEV) =>
+        {
+            let _ = writeln!(
+                err,
+                "ERROR: cannot publish {from} to {to} atomically across filesystems ({e}); keep the staging folder on the same filesystem as the destination."
+            );
+            false
+        }
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: cannot publish {from} to {to}: {e}");
+            false
+        }
+    }
+}
+
 /// Where `mv FROM TO` puts FROM, when a rename does what mv does; `None`
 /// leaves the move to the host's mv.
 fn plain_move(from: &str, to: &str) -> Option<PathBuf> {
