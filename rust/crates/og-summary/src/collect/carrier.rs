@@ -277,6 +277,9 @@ impl Carrier {
                 item.insert("low_confidence".into(), Value::Bool(row.low_confidence));
                 item.insert("inheritance".into(), Value::Str(x.inheritance.clone()));
                 item.insert("condition".into(), Value::Str(x.condition.clone()));
+                if let Some(dom) = &x.dominant {
+                    item.insert("dominant".into(), Value::Str(dom.clone()));
+                }
                 // The list's condition is the gene's; ClinVar's is the
                 // allele's, which can be another disease of the same gene.
                 if let Some(c) = &row.conditions {

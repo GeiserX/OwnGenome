@@ -15,7 +15,7 @@ use og_render::chapters::{CHAPTERS, FrameState, Sec, step_of};
 use og_render::model::{Malformed, State, Summary, num, py, truthy};
 use og_render::notes;
 use pycompat::json::{Dump, Value, dumps};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 
 const EMPTY_CLINVAR: &str = "No P/LP match in this ClinVar file at the call floor. ClinVar lists only part of what can cause disease, so this is information, and the caveats below still apply.";
@@ -461,6 +461,70 @@ impl Level {
     }
 }
 
+/// Normalized `(chrom_no_chr, pos, ref, alt)` key for variant-level findings.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct VariantKey {
+    chrom: String,
+    pos: u64,
+    ref_allele: String,
+    alt_allele: String,
+}
+
+impl VariantKey {
+    pub(crate) fn from_parts(
+        chrom: &str,
+        pos: &str,
+        ref_allele: &str,
+        alt_allele: &str,
+    ) -> Option<Self> {
+        let chrom = chrom.trim();
+        let chrom = chrom
+            .strip_prefix("chr")
+            .or_else(|| chrom.strip_prefix("CHR"))
+            .or_else(|| chrom.strip_prefix("Chr"))
+            .unwrap_or(chrom);
+        let chrom = chrom.to_ascii_uppercase();
+        let chrom = if chrom == "MT" { "M".to_owned() } else { chrom };
+        if chrom.is_empty() || chrom == "." {
+            return None;
+        }
+        let pos: u64 = pos.trim().parse().ok()?;
+        let ref_allele = ref_allele.trim().to_ascii_uppercase();
+        let alt_allele = alt_allele.trim().to_ascii_uppercase();
+        if ref_allele.is_empty() || ref_allele == "." || alt_allele.is_empty() || alt_allele == "."
+        {
+            return None;
+        }
+        Some(Self {
+            chrom,
+            pos,
+            ref_allele,
+            alt_allele,
+        })
+    }
+
+    pub(crate) fn parse(variant: &str) -> Option<Self> {
+        let trimmed = variant.trim();
+        if trimmed.is_empty() || trimmed == "." {
+            return None;
+        }
+        let mut parts = trimmed.split_whitespace();
+        if let (Some(loc), Some(change), None) = (parts.next(), parts.next(), parts.next())
+            && let Some((chrom, pos)) = loc.split_once(':')
+            && let Some((ref_a, alt_a)) = change.split_once('>')
+        {
+            return Self::from_parts(chrom, pos, ref_a, alt_a);
+        }
+        let mut colons = trimmed.splitn(4, ':');
+        if let (Some(chrom), Some(pos), Some(ref_a), Some(alt_a)) =
+            (colons.next(), colons.next(), colons.next(), colons.next())
+        {
+            return Self::from_parts(chrom, pos, ref_a, alt_a);
+        }
+        None
+    }
+}
+
 pub(crate) struct Finding {
     pub(crate) id: String,
     pub(crate) level: Level,
@@ -472,6 +536,9 @@ pub(crate) struct Finding {
     evidence: Vec<Value>,
     pub(crate) viewer: Option<String>,
     af: Value,
+    variant: Option<VariantKey>,
+    merge_only: bool,
+    carrier_context: Option<String>,
 }
 
 impl Finding {
@@ -493,7 +560,26 @@ impl Finding {
             evidence: Vec::new(),
             viewer: None,
             af: Value::Null,
+            variant: None,
+            merge_only: false,
+            carrier_context: None,
         }
+    }
+
+    fn variant(mut self, key: Option<VariantKey>) -> Self {
+        self.variant = key;
+        self
+    }
+
+    fn merge_only(mut self, merge_only: bool) -> Self {
+        self.merge_only = merge_only;
+        self
+    }
+
+    fn carrier_context(mut self, context: String) -> Self {
+        let context = plain(&context);
+        self.carrier_context = (!context.is_empty()).then_some(context);
+        self
     }
 
     fn gene(mut self, gene: &Value) -> Self {
@@ -689,17 +775,141 @@ fn object_row(v: &Value) -> Read<()> {
     }
 }
 
+fn evidence_label_value(item: &Value) -> Option<(&str, &str)> {
+    let pair = list(item);
+    Some((str_val(pair.first()?), str_val(pair.get(1)?)))
+}
+
+fn push_evidence_unique(target: &mut Vec<Value>, label: &str, value: &str) {
+    if label.is_empty() || value.is_empty() || value == "." {
+        return;
+    }
+    let entry = strings([plain(label), plain(value)]);
+    if !target.contains(&entry) {
+        target.push(entry);
+    }
+}
+
+fn has_evidence_label(target: &[Value], label: &str) -> bool {
+    target
+        .iter()
+        .any(|item| evidence_label_value(item).is_some_and(|(k, _)| k == label))
+}
+
+/// Fold a secondary source's evidence, viewer locus and allele frequency into
+/// the winning finding for the same variant.
+fn merge_secondary(winner: &mut Finding, other: Finding) {
+    if winner.viewer.is_none() && other.viewer.is_some() {
+        winner.viewer = other.viewer;
+    }
+    if matches!(winner.af, Value::Null) && !matches!(other.af, Value::Null) {
+        winner.af = other.af;
+    }
+    match other.card {
+        "carrier-list" => {
+            if let Some(ctx) = &other.carrier_context {
+                push_evidence_unique(&mut winner.evidence, "Carrier list", ctx);
+            }
+            for item in &other.evidence {
+                if let Some((k, v)) = evidence_label_value(item)
+                    && k == "Second hit in the gene"
+                {
+                    push_evidence_unique(&mut winner.evidence, k, v);
+                }
+            }
+        }
+        "cpsr" => {
+            for item in &other.evidence {
+                if let Some((k, v)) = evidence_label_value(item) {
+                    let mapped = match k {
+                        "Class" => "CPSR class".to_owned(),
+                        "ClinVar" => "CPSR ClinVar".to_owned(),
+                        "Call" => "CPSR call".to_owned(),
+                        _ if k.starts_with("CPSR") => k.to_owned(),
+                        _ => format!("CPSR {k}"),
+                    };
+                    push_evidence_unique(&mut winner.evidence, &mapped, v);
+                }
+            }
+        }
+        "clinvar" => {
+            for item in &other.evidence {
+                if let Some((k, v)) = evidence_label_value(item) {
+                    if k == "Genotype" && has_evidence_label(&winner.evidence, "Genotype") {
+                        continue;
+                    }
+                    let mapped = match k {
+                        "Significance" => "ClinVar significance".to_owned(),
+                        "Frequency" => "ClinVar frequency".to_owned(),
+                        "Call" => "ClinVar call".to_owned(),
+                        _ => k.to_owned(),
+                    };
+                    push_evidence_unique(&mut winner.evidence, &mapped, v);
+                }
+            }
+        }
+        _ => {
+            for item in &other.evidence {
+                if let Some((k, v)) = evidence_label_value(item) {
+                    push_evidence_unique(&mut winner.evidence, k, v);
+                }
+            }
+        }
+    }
+}
+
 fn finding_rows(summary: &Summary) -> Vec<Finding> {
-    let mut found = Vec::new();
-    let excluded = clinical::clinical_findings(summary, &mut found);
-    clinvar::findings(summary, &excluded, &mut found);
-    sv::findings(summary, &mut found);
-    clinical::family_findings(summary, &mut found);
-    pgx::findings(summary, &mut found);
-    qc::findings(summary, &mut found);
-    let mut seen = HashSet::new();
-    found.retain(|f| seen.insert(f.id.clone()));
-    found
+    finding_rows_with_cards(summary).0
+}
+
+fn finding_rows_with_cards(summary: &Summary) -> (Vec<Finding>, HashSet<&'static str>) {
+    let mut raw = Vec::new();
+    let excluded = clinical::clinical_findings(summary, &mut raw);
+    clinvar::findings(summary, &excluded, &mut raw);
+    sv::findings(summary, &mut raw);
+    clinical::family_findings(summary, &mut raw);
+    pgx::findings(summary, &mut raw);
+    qc::findings(summary, &mut raw);
+
+    let mut merged: Vec<Finding> = Vec::new();
+    let mut by_variant: HashMap<VariantKey, usize> = HashMap::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+    let mut covered_cards: HashSet<&'static str> = HashSet::new();
+    let mut deferred: Vec<Finding> = Vec::new();
+
+    for f in raw {
+        covered_cards.insert(f.card);
+        if f.merge_only {
+            deferred.push(f);
+            continue;
+        }
+        if let Some(key) = f.variant.clone() {
+            if let Some(&idx) = by_variant.get(&key) {
+                if f.level < merged[idx].level {
+                    let prev = std::mem::replace(&mut merged[idx], f);
+                    merge_secondary(&mut merged[idx], prev);
+                } else {
+                    merge_secondary(&mut merged[idx], f);
+                }
+            } else {
+                seen_ids.insert(f.id.clone());
+                by_variant.insert(key, merged.len());
+                merged.push(f);
+            }
+        } else if seen_ids.insert(f.id.clone()) {
+            merged.push(f);
+        }
+    }
+
+    for f in deferred {
+        if let Some(key) = f.variant.as_ref()
+            && let Some(&idx) = by_variant.get(key)
+        {
+            merge_secondary(&mut merged[idx], f);
+        }
+    }
+
+    (merged, covered_cards)
 }
 
 const JOURNAL: [(&str, &str, &str); 10] = [
@@ -747,8 +957,13 @@ const JOURNAL: [(&str, &str, &str); 10] = [
     ),
 ];
 
-fn journal(cards: &mut [Obj], found: &mut Vec<Finding>) -> (Value, Value) {
-    let have: HashSet<_> = found.iter().map(|f| f.card).collect();
+fn journal(
+    cards: &mut [Obj],
+    found: &mut Vec<Finding>,
+    covered_cards: &HashSet<&'static str>,
+) -> (Value, Value) {
+    let mut have: HashSet<_> = found.iter().map(|f| f.card).collect();
+    have.extend(covered_cards.iter().copied());
     let defs = CHAPTERS.iter().flat_map(|chapter| chapter.sections);
     for (card, sec) in cards.iter().zip(defs) {
         if truthy(&card["flagged"])
@@ -899,8 +1114,8 @@ fn build_summary(sample: &str, summary: &Summary, files: Option<&BTreeSet<String
                 .map(|sec| card(sec, chapter.id, summary, files))
         })
         .collect();
-    let mut found = finding_rows(summary);
-    let (levels, journal) = journal(&mut cards, &mut found);
+    let (mut found, covered_cards) = finding_rows_with_cards(summary);
+    let (levels, journal) = journal(&mut cards, &mut found, &covered_cards);
     let lead = headlines::lead(summary, &found);
     let veil = veil::build(summary, &found, &cards, &lead);
     let findings = found.iter().map(|f| f.json(&cards, &found)).collect();

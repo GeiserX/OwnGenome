@@ -150,9 +150,10 @@ pub(super) fn findings(summary: &Summary, excluded: &[&Value], found: &mut Vec<F
         add_row(found, "clinvar", Level::Review, || {
             object_row(h)?;
             let gene = val(h, "gene");
-            if excluded.contains(&gene) {
-                return Ok(None);
-            }
+            let gene_excluded = str_val(gene)
+                .split(',')
+                .map(str::trim)
+                .any(|part| !part.is_empty() && excluded.iter().any(|e| str_val(e) == part));
             let d = D::new(h, "ClinVar hit");
             let significance = val(h, "significance");
             let genotype = val(h, "genotype");
@@ -167,7 +168,10 @@ pub(super) fn findings(summary: &Summary, excluded: &[&Value], found: &mut Vec<F
                 format!("{} change in {}", text_or(significance, "Pathogenic"), text(gene)),
                 format!("ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
                     text(gene), text_or(significance, "").to_lowercase()))
-                .gene(gene).detail(format!("{} {} {}", text(gene), variant(h), text_or(genotype, "")))
+                .gene(gene)
+                .variant(VariantKey::from_parts(&key[1], &key[2], &key[3], &key[4]))
+                .merge_only(gene_excluded)
+                .detail(format!("{} {} {}", text(gene), variant(h), text_or(genotype, "")))
                 .evidence("Significance", significance).evidence("ClinVar review", &s(&stars(h, "0 stars")?))
                 .evidence("Genotype", genotype).evidence("Frequency", &s(&frequency(&d)?))
                 .evidence("Call", &s(&call(&d)?)).viewer(locus(h));

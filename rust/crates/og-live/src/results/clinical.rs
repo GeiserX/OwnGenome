@@ -324,7 +324,7 @@ pub(super) fn clinical_findings<'a>(
         .filter(|x| matches!(x, Value::Object(_)))
         .map(|x| val(x, "gene"));
     let carrier_excluded = carrier_rows(car)
-        .filter(|x| matches!(x, Value::Object(_)))
+        .filter(|x| matches!(x, Value::Object(_)) && !is_dominant_carrier_only(x))
         .map(|x| val(x, "gene"));
     let two_hit: BTreeSet<_> = two_hit_genes(car)
         .map(str_val)
@@ -366,6 +366,7 @@ pub(super) fn clinical_findings<'a>(
                         "{gene} {variant} {}",
                         if genotype == "." { "" } else { &genotype }
                     ))
+                    .variant(VariantKey::parse(&variant))
                     .evidence("Variant", &s(&variant))
                     .evidence("Genotype", &s(&genotype))
                     .evidence("Reporting list", &s(&sf_list))
@@ -389,6 +390,7 @@ pub(super) fn clinical_findings<'a>(
                 format!("Cancer predisposition ({})", text(gene)),
                 format!("CPSR grades this change in {} as {}: it can raise the risk of some cancers. It is not a diagnosis of cancer.",
                     text(gene), text(val(x, "final")))).gene(gene)
+                .variant(VariantKey::parse(&text_or_null(variant)))
                 .detail(format!("{} {}", text(gene), text(variant)))
                 .evidence_fields(x, &[("Class", "final"), ("ClinVar", "clinvar")])
                 .evidence("Call", &if truthy(val(x, "low_confidence")) { s("low confidence") } else { Value::Null })))
@@ -403,6 +405,18 @@ pub(super) fn clinical_findings<'a>(
         .chain(carrier_excluded)
         .chain(two_hit_genes(car))
         .collect()
+}
+
+fn is_dominant_carrier_only(c: &Value) -> bool {
+    let gt = text_or(val(c, "genotype"), "");
+    if matches!(gt.as_str(), "hom" | "hemizygous") {
+        return false;
+    }
+    let pair = text_or(val(c, "pair"), "");
+    if pair == "two hits" || pair.starts_with("possible two hits") {
+        return false;
+    }
+    matches!(str_val(val(c, "dominant")), "AD" | "SD")
 }
 
 pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
@@ -504,9 +518,23 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 (p, ph) if ph.is_empty() => p,
                 (p, ph) => format!("{p}: {ph}"),
             };
+            let dom = str_val(val(c, "dominant"));
+            let dom_carrier_only = is_dominant_carrier_only(c);
+            let ctx = {
+                let cond = text_or(condition, &g);
+                let inh = text_or(val(c, "inheritance"), "inheritance not given");
+                if matches!(dom, "AD" | "SD") {
+                    format!("{cond} ({inh}; dominant {dom})")
+                } else {
+                    format!("{cond} ({inh})")
+                }
+            };
             Ok(Some(
                 finding
                     .gene(gene)
+                    .variant(VariantKey::parse(&text_or_null(variant)))
+                    .merge_only(dom_carrier_only)
+                    .carrier_context(ctx)
                     .evidence_fields(c, &evidence)
                     .evidence("Call", &call)
                     .evidence("Second hit in the gene", &s(&pair)),
