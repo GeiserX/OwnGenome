@@ -1658,7 +1658,8 @@ pub fn bwa_index(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = writeln!(err, "ERROR: install the reference first: {reference}");
         return 1;
     }
-    let Some(_held) = hold(&p(&format!("{reference}.bwa-index.lock")), out, err) else {
+    let lock_path = p(&dir).join(format!(".{}.bwa-index.lock", basename(&reference)));
+    let Some(_held) = hold(&lock_path, out, err) else {
         return 1;
     };
     if has_bwa_index(&reference) {
@@ -1745,7 +1746,7 @@ pub fn pypgx_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if !mkdir(&p(&dir), err) {
         return 1;
     }
-    let Some(_held) = hold(&p(&format!("{dest}.setup.lock")), out, err) else {
+    let Some(_held) = hold(&p(&dir).join(".pypgx-bundle.setup.lock"), out, err) else {
         return 1;
     };
     if p(&dest).is_dir() {

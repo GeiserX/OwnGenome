@@ -674,7 +674,8 @@ exit 0
 }
 
 /// Every entry under DIR, sorted, as `path kind mode bytes-sha256`, with
-/// G (and the folders in MASK) written as their names.
+/// G (and the folders in MASK) written as their names. Idle kernel lock
+/// files are ignored, as they are by og dev install-manifest.
 fn tree(dir: &Path, mask: &[(&Path, &str)]) -> Vec<String> {
     fn walk(d: &Path, base: &Path, rows: &mut Vec<String>) {
         let mut entries: Vec<_> = fs::read_dir(d)
@@ -685,6 +686,11 @@ fn tree(dir: &Path, mask: &[(&Path, &str)]) -> Vec<String> {
         for p in entries {
             let rel = p.strip_prefix(base).unwrap().to_string_lossy().into_owned();
             let m = fs::symlink_metadata(&p).unwrap();
+            let name = p.file_name().unwrap().to_string_lossy();
+            if m.is_file() && m.len() == 0 && name.starts_with('.') && name.ends_with(".lock.flock")
+            {
+                continue;
+            }
             let mode = m.permissions().mode() & 0o7777;
             if m.file_type().is_symlink() {
                 rows.push(format!("{rel} -> {}", fs::read_link(&p).unwrap().display()));
