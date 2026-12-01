@@ -7,7 +7,9 @@
 #          CI, tests or the changelog passes; a commit trailer
 #          "Changelog: none" passes; bot-only commits pass, also under
 #          GitHub's merge commit, but a human commit among them fails; no base
-#          only lints.
+#          only lints, but a manual run with no base fails; every base counts;
+#          a new CHANGELOG.md bullet fails even with a fragment, a correction
+#          of an old one passes, and the release join may add bullets.
 #   join:  fragments land under "### Every change" of "## Unreleased", newest
 #          first, before the older bullets, and are removed; the heading is
 #          opened when missing; an uncommitted fragment is refused.
@@ -99,6 +101,9 @@ cause "add a fragment"
 cause "scripts/step.sh"
 expect 0 "check: with no base it only lints" check
 cause "no base commit"
+EVENT=workflow_dispatch expect 1 "check: a manual run with no base fails" check
+cause "dispatch with -f pr_base="
+expect 1 "check: every base is checked, not only the first" check "$BASE $(g rev-parse HEAD)"
 
 start b
 put scripts/step.sh 'echo step 2'
@@ -112,7 +117,31 @@ perl -0pi -e 's/^- Older change one\.$/- New change in the file.\n- Older change
 g add CHANGELOG.md
 g commit -q -m 'fix: edits CHANGELOG.md instead'
 expect 1 "check: editing CHANGELOG.md instead of adding a fragment fails" check "$BASE"
-cause "add a fragment"
+cause "adds 1 bullet(s) to CHANGELOG.md"
+
+start c2
+put scripts/step.sh 'echo step 2'
+put changelog.d/pr-c2.md '- The step says 2.'
+perl -0pi -e 's/^- Older change one\.$/- New change in the file.\n- Older change one./m' "${T}/CHANGELOG.md"
+g add CHANGELOG.md
+g commit -q -m 'fix: a fragment and a CHANGELOG.md bullet'
+expect 1 "check: a new CHANGELOG.md bullet fails even with a fragment" check "$BASE"
+cause "adds 1 bullet(s) to CHANGELOG.md"
+
+start c3
+put changelog.d/pr-c3.md '- A correction.'
+perl -0pi -e 's/^- Older change one\.$/- Older change one, corrected./m' "${T}/CHANGELOG.md"
+g add CHANGELOG.md
+g commit -q -m 'docs: correct an existing bullet'
+expect 0 "check: correcting an existing CHANGELOG.md bullet passes" check "$BASE"
+
+start c4
+put changelog.d/joined.md '- Joined at release.'
+g commit -q -m 'a fragment on main'
+JBASE=$(g rev-parse HEAD)
+bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not plant the release join"
+g commit -q -m 'chore: join the changelog fragments'
+expect 0 "check: the release pull request that joins fragments may add bullets" check "$JBASE"
 
 start d
 put tests/test_x.sh 'true'
@@ -139,7 +168,7 @@ start h
 put versions.env 'TOOL_IMAGE="tool:2"'
 bot commit -q -m 'deps: update tool to v2'
 expect 0 "check: bot-only commits pass" check "$BASE"
-cause "every commit is from a bot"
+cause "is from a bot"
 # GitHub checks out a merge commit of the branch into the base: the merge
 # commit is not the PR's own work and does not count.
 g checkout -q --detach "$BASE"
