@@ -64,7 +64,7 @@ compare() {
     mkdir -p "$g"
     "$prep" "$g"
     start=$(wc -l < "$FAKE_DOCKER_LOG")
-    calls=$(grep -c '^setup install --clinical-data\|^setup install --vep-cache' "${CASE_WORK}/og.calls" || true)
+    calls=$(wc -l < "${CASE_WORK}/og.calls")
     path=$PATH
     [ "${LOW:-}" != 1 ] || path="${CASE_WORK}/low-bin:${PATH}"
     if [ "$side" = direct ]; then
@@ -78,7 +78,7 @@ compare() {
     side_tree "$g" > "${CASE_WORK}/${name}-${side}.tree"
     want_calls=$calls
     [ "$side" = og ] && want_calls=$((calls + 1))
-    [ "$(grep -c '^setup install --clinical-data\|^setup install --vep-cache' "${CASE_WORK}/og.calls" || true)" -eq "$want_calls" ] \
+    [ "$(wc -l < "${CASE_WORK}/og.calls")" -eq "$want_calls" ] \
       || fail "${name}: ${side} setup.sh $* was$([ "$side" = og ] || echo ' not') to be handed to og"
   done
   for what in rc said calls tree; do

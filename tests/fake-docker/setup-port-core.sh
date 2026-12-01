@@ -2,7 +2,7 @@
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 # Fake Docker runs og on the host. Guard builds only that Linux binary, so
-# use its architecture for the Bash installer's required-build check.
+# use its architecture for the installer's required-build check.
 case "$(uname -s) $(uname -m)" in
   'Linux x86_64'|'Linux amd64') export OG_ARCHES=x86_64 ;;
   'Linux aarch64'|'Linux arm64') export OG_ARCHES=aarch64 ;;
@@ -35,8 +35,6 @@ run_expect 2 unknown-og "$OG" setup install --nope "$G"
 output_has unknown-og '^ERROR: unknown setup flag: --nope$'
 run_expect 2 two-flags "$OG" setup install --kir-data "$G" --viral-data
 output_has two-flags 'one flag at a time: --viral-data comes after --kir-data'
-env OG_SETUP=bash "$OG" setup install --kir-data "$G" > "${CASE_WORK}/removed.out" 2>&1 && fail 'the removed installer was accepted'
-grep -q 'Bash installer has been removed' "${CASE_WORK}/removed.out"
 run_expect 0 install-help "$OG" setup install --help
 output_has install-help 'og setup install'
 

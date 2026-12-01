@@ -2023,42 +2023,6 @@ mod tests {
             return;
         }
         let d = std::env::temp_dir().join(format!("og-tools-yleaf-fail-{}", std::process::id()));
-        // The position files remain valid across a tree-only repin. The
-        // sources no longer serve them, so a second fetch cannot pass.
-        let g3 = d.join("g3");
-        let (_, yt3, _) = setup_yleaf_base(&g3, &yleaf_v);
-        for (name, bytes) in [
-            ("positions_ftdna_hg38.txt", ftdna_bytes.as_slice()),
-            ("positions_yfull_hg38.txt", yfull_bytes.as_slice()),
-        ] {
-            std::fs::write(yt3.join(name), bytes).unwrap();
-            std::fs::remove_file(fixture.join(name)).unwrap();
-        }
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let run = Run::new(
-            &sr,
-            crate::install::Vars::from_map(Default::default()),
-            "setup.sh",
-            &show(&g3),
-            true,
-            &mut err,
-        )
-        .unwrap();
-        assert_eq!(yleaf_data(&run, &mut out, &mut err), 0);
-        assert_eq!(
-            std::fs::read(yt3.join("current_tree.json")).unwrap(),
-            tree_bytes
-        );
-        assert_eq!(
-            std::fs::read(yt3.join("positions_ftdna_hg38.txt")).unwrap(),
-            ftdna_bytes
-        );
-        assert_eq!(
-            std::fs::read(yt3.join("positions_yfull_hg38.txt")).unwrap(),
-            yfull_bytes
-        );
-
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
 

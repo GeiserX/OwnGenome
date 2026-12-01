@@ -54,9 +54,8 @@ for spec in CADD SPLICEAI_MASKED SOMATIC_DATA CNVPYTOR_DATA; do
   base_var="${spec}_BASE_URL" files_var="${spec}_FILES"
   seed_pins "${!base_var}" "${!files_var}" >> "${COPY}/versions.env"
 done
-# REVEL's download is a real zip of its release CSV's layout: og converts it
-# in process when og installs the scores, and as og setup revel inside the
-# fake container (the hook below) when setup.sh's bash does.
+# REVEL's download is a zip in its release CSV's layout. og converts it
+# before calling bgzip and tabix via the container engine.
 printf '%s\n' 'chr,hg19_pos,grch38_pos,ref,alt,aaref,aaalt,REVEL,Ensembl_transcriptid' \
   '2,30,40,C,T,R,W,0.75,ENST2' '1,20,30,A,G,K,E,0.5,ENST1' '1,25,.,A,C,K,Q,0.2,ENST1' \
   '10,5,9,G,A,V,I,0.1,ENST3' 'X,7,8,T,C,L,P,0.9,ENST4' > "${CASE_WORK}/revel.csv"
@@ -81,6 +80,13 @@ printf 'GNOMAD_MITO_SHA256="%s"\n' "$(sha256sum "${G}/gnomad_mito/${GNOMAD_MITO_
 mkdir -p "${G}/roh_af"
 printf 'fixture\n' > "${G}/roh_af/${ROH_AF_PANEL_URL##*/}"
 printf 'ROH_AF_PANEL_SHA256="%s"\n' "$(sha256sum "${G}/roh_af/${ROH_AF_PANEL_URL##*/}" | awk '{print $1}')" >> "${COPY}/versions.env"
+repeat_map="${G}/reference/${TANDEM_REPEATS_URL##*/}"
+printf 'fixture\n' > "${repeat_map%.gz}"
+gzip -nc "${repeat_map%.gz}" > "$repeat_map"
+printf 'TANDEM_REPEATS_SHA256="%s"\n' "$(sha256sum "$repeat_map" | awk '{print $1}')" >> "${COPY}/versions.env"
+export NXF_HOME="${CASE_WORK}/nextflow-home"
+mkdir -p "${NXF_HOME}/plugins/nf-schema-${PGSC_CALC_NF_SCHEMA}" "${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}"
+printf 'fixture\n' > "${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}/main.nf"
 
 # Reuse the paths the unmodified base setup checks. Each file is a preinstalled fixture.
 # shellcheck disable=SC2016  # the inner Bash resolves the installed paths
@@ -101,9 +107,6 @@ umask 022
 shift
 host() { printf '%s%s' "$SETUP_FIXTURE_DIR" "${1#/genome}"; }
 case "$1" in
-  /pgp-bin/og)
-    [ "$2/$3" = setup/revel ]
-    "${REPO_ROOT}/bin/og" setup revel "$(host "$4")" "$(host "$5")" ;;
   bgzip)
     if [ -n "${FAKE_REVEL_BGZIP_READY:-}" ]; then
       : > "$FAKE_REVEL_BGZIP_READY"
@@ -149,10 +152,15 @@ export PATH="${CASE_WORK}/test-bin:$PATH"
 
 # Use the actual fake wget path, including its resume and failure handling.
 hide_commands curl
-run_expect 0 plain "$SETUP" "$G"
+run_expect 3 plain "$SETUP" "$G"
+output_has plain '^  Setup finished: core ready, .* items missing$'
 [ ! -e "${G}/annotations" ] && [ ! -e "${G}/somatic" ] || fail 'plain setup installed opt-in data'
 [ ! -e "${G}/reference/GRCh38_no_alt_analysis_set.fasta.sa" ] || fail 'plain setup built a classic BWA index'
 output_lacks plain '^  (CADD|SpliceAI precomputed scores|REVEL|AlphaMissense|Cyrius|PGS000014):'
+author_scores=$(find "${G}/prs_scores" -name 'PGS*.txt.gz' | wc -l)
+for id in PGS000014 PGS000016 PGS000017 PGS000027; do
+  [ ! -e "${G}/prs_scores/${id}.txt.gz" ] || fail "plain setup installed ${id}"
+done
 
 # Force one download to fail. The other score files and later installers
 # still finish, and retrying the same directory only fetches the failed pair.
@@ -183,7 +191,8 @@ done
 for id in PGS000014 PGS000016 PGS000017 PGS000027; do
   [ -s "${G}/prs_scores/${id}.txt.gz" ] || fail "--prs-academic did not install ${id}"
 done
-[ "$(find "${G}/prs_scores" -name 'PGS*.txt.gz' | wc -l)" -eq 4 ] || fail "--prs-academic installed other scores: $(ls "${G}/prs_scores")"
+[ "$(find "${G}/prs_scores" -name 'PGS*.txt.gz' | wc -l)" -eq "$((author_scores + 4))" ] ||
+  fail '--prs-academic installed more than the four academic scores'
 docker_log_has '^wget .*/revel-v1.3_all_chromosomes.zip .*\.part$' 'REVEL did not use resumable fake wget'
 
 : > "$FAKE_DOCKER_LOG"

@@ -132,7 +132,6 @@ copy="${CASE_WORK}/checkout"
 mkdir -p "$copy/scripts" "$copy/assets" "$copy/rust"
 cp -R "${SCRIPTS}/lib" "$copy/scripts/"
 cp "${SCRIPTS}/validate-setup.sh" "$copy/scripts/"
-[ ! -f "${SCRIPTS}/validate-setup.real.sh" ] || cp "${SCRIPTS}/validate-setup.real.sh" "$copy/scripts/"
 cp "$REPO_ROOT/assets/pgs_scores.tsv" "$copy/assets/"
 cp "$REPO_ROOT/rust/og.sh" "$copy/rust/"
 ln -s "$REPO_ROOT/bin" "$copy/bin"
@@ -149,8 +148,7 @@ printf '# bad config comment: \377\n' >> "$copy/versions.env"
 run_expect 1 raw-settings-file "${check_copy[@]}"
 output_has raw-settings-file 'setup check configuration: cannot read .*versions.env'
 output_lacks raw-settings-file 'System Requirements|\[OK\]'
-rm "$copy/scripts/setup.sh"
-
+cp "$REPO_ROOT/versions.env" "$copy/"
 
 run_expect 2 raw-sample "${check[@]}" "sample-$raw"
 LC_ALL=C grep -aqF "invalid sample name 'sample-$raw'" "$CASE_WORK/raw-sample.out" ||
@@ -168,12 +166,11 @@ run_expect 0 "missing-pgs-og" env "$copy/scripts/validate-setup.sh"
 output_has "missing-pgs-og" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
 output_lacks "missing-pgs-og" 'all 0 of assets/pgs_scores.tsv'
 
-# --help works identically in both bash and og modes.
+# The compatibility wrapper passes --help to og.
 run_expect 0 "help-og" env "$validator" --help
 output_has "help-og" 'usage: og setup check \[SAMPLE\]'
 
-# Trailing-newline REF_FASTA with no trimmed-name alias: both Bash and Rust
-# preserve REF_FASTA_C and catch the REF mismatch.
+# Preserve the trailing newline in REF_FASTA and catch the REF mismatch.
 nl_fasta="$GENOME_DIR/reference/GRCh38_nl.fasta"$'\n'
 ln -s "$fasta" "$nl_fasta"
 ln -s "$fasta.fai" "${nl_fasta}.fai"
@@ -193,7 +190,7 @@ chmod +x "${CASE_WORK}/vcf-nl-hook"
 run_expect 1 "trailing-nl-ref-og" env     REF_FASTA="$nl_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-nl-hook" "$validator" sample1
 output_has "trailing-nl-ref-og" 'VCF REF bases differ from the reference in 4 of the first 5 records'
 
-# Non-UTF-8 resolved work dir is refused up front in both Bash and Rust.
+# Reject a non-UTF-8 resolved work directory before probing the engine.
 raw_fe=$(printf '\376')
 mkdir -p "${CASE_WORK}/wdir-${raw}" "${CASE_WORK}/wdir-${raw_fe}"
 touch "${CASE_WORK}/wdir-${raw_fe}/task1"
@@ -214,7 +211,7 @@ output_lacks raw-settings-before-ref 'outside GENOME_DIR'
 [ "$n_calls" -eq "$(wc -l < "$FAKE_DOCKER_LOG")" ] || fail "raw-settings-before-ref called engine before refusal"
 cp "${REPO_ROOT}/versions.env" "$copy/versions.env"
 
-# Stale index with a non-UTF-8 filename warns in both Bash and Rust.
+# A stale index with a non-UTF-8 filename still produces a warning.
 mkdir -p "$GENOME_DIR/sample1/aligned"
 touch -d '2020-01-01 00:00:00 UTC' "$GENOME_DIR/sample1/aligned/bad-${raw}.bam.bai"
 printf 'bam\n' > "$GENOME_DIR/sample1/aligned/bad-${raw}.bam"
