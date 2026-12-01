@@ -826,6 +826,8 @@ impl Live {
         }
         let summary = self.summary_for_snapshot(&run.name, &d, &st, publication.as_ref());
         self.state_json(
+            run,
+            &d,
             &st,
             events.len(),
             plugins,
@@ -854,6 +856,8 @@ impl Live {
         });
         let summary = self.summary_with_error(&run.name, &d, &st);
         self.state_json(
+            run,
+            &d,
             &st,
             events.len(),
             plugins,
@@ -863,6 +867,8 @@ impl Live {
 
     pub(crate) fn state_json(
         &self,
+        run: &Run,
+        d: &Path,
         st: &State<'_>,
         events: usize,
         plugins: Value,
