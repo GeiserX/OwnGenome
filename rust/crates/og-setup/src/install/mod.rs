@@ -193,8 +193,9 @@ const USAGE: &[&str] = &[
     "                Install pgsc_calc's ancestry reference panel ${PGSC_PANEL:-} (~7 GB download): step 26, and",
     "                percentiles instead of raw scores in step 25; then exit.",
     "  --ancestry-fine-panel",
-    "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB is read, a few GB",
-    "                stored, hours on a home connection), and its images; then exit.",
+    "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB download, kept in",
+    "                the downloads folder; the installed panel takes 1.7 GB; hours on a home connection), and its",
+    "                images; then exit.",
     "  --yleaf-data  Install Yleaf ${YLEAF_DATA_VERSION:-}'s Y marker tables and trees and the current YFull tree (step 37, about 210 MB to download, 220 MB on disk), pull its image and exit.",
     "  --consumer-sites",
     "                Build the site table of the raw-data export (step 40): the 23andMe v5 site list joined with",
@@ -556,6 +557,21 @@ impl Vars {
                 .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
                 .collect(),
         }
+    }
+
+    /// Validate the environment inherited by setup check and its child tools.
+    pub(crate) fn checked_from_process() -> Result<Vars, String> {
+        let mut map = BTreeMap::new();
+        for (key, value) in std::env::vars_os() {
+            let key = key
+                .into_string()
+                .map_err(|key| format!("environment variable name {key:?} is not valid UTF-8"))?;
+            let value = value
+                .into_string()
+                .map_err(|_| format!("{key} is not valid UTF-8"))?;
+            map.insert(key, value);
+        }
+        Ok(Vars { map })
     }
 
     pub fn from_map(map: BTreeMap<String, String>) -> Vars {

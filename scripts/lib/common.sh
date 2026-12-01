@@ -104,7 +104,8 @@ if [ -n "${GENOME_DIR:-}" ]; then
   # ref.fasta and ref.fa.gz both give ref.dict.
   REF_DICT="${REF_FASTA%.gz}"
   REF_DICT="${REF_DICT%.*}.dict"
-  REF_FASTA_C=$(cpath "$REF_FASTA") || exit 2
+  REF_FASTA_C=$(cpath "$REF_FASTA" && printf x) || exit 2
+  REF_FASTA_C=${REF_FASTA_C%x}
 fi
 
 # run_in [--net] [--root] [--rw DIR]... [docker run options] IMAGE [COMMAND...]
@@ -134,7 +135,8 @@ run_in() {
       --root) root=true; shift ;;
       --rw)
         d=${2:?run_in --rw needs a directory}
-        c=$(cpath "$d") || exit 2
+        c=$(cpath "$d" && printf x) || exit 2
+        c=${c%x}
         mkdir -p "$d"
         extra+=(-v "${d}:${c}")
         shift 2 ;;

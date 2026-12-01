@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # run-all.sh: the whole pipeline for one sample: validate-setup.sh, then main.nf with -resume (a rerun redoes only what changed).
 # Usage: GENOME_DIR=/data ./scripts/run-all.sh <sample> <male|female> [nextflow options]
-#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg. --max_cpus (THREADS) and --max_memory
+#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg, and -w or -work-dir, which become
+#   one absolute -w: the work directory validate-setup.sh checks (below). --max_cpus (THREADS) and --max_memory
 #   cap each task (default: the host's); they do not limit how much runs at once: Nextflow fills the machine's CPUs and RAM.
 #   When the container engine has less (Docker Desktop and colima run the containers in a VM), the defaults are the
 #   engine's, and <sample>/nextflow/executor.config makes Nextflow fill only that.
@@ -168,12 +169,26 @@ if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]
   printf '%s\n' "ERROR: run-all.sh starts the Nextflow pipeline and needs Java 17 or later (found: ${java_major:-none}) and Nextflow ($(command -v nextflow || echo 'not on PATH'))." \
     "  Install the release CI validates:  curl -s https://get.nextflow.io | NXF_VER=${NEXTFLOW_VERSION} bash && sudo mv nextflow /usr/local/bin/" \
     "  Or run the steps one by one: ./scripts/<step>.sh ${SAMPLE} (docs/getting-started.md)." >&2; exit 2; fi
-# The work directory this run gives Nextflow: -w or -work-dir, else NXF_WORK, else <sample>/nextflow/work; a relative one
-# is under <sample>/nextflow, where Nextflow starts. validate-setup.sh gets it as NXF_WORK, so it sees a resume whose
-# work/ is on another disk and checks that disk's free space too. A workDir set in a -c config is not seen here.
-WD=${NXF_WORK:-work} prev=""
-for a in "$@"; do case "$prev" in -w|-work-dir) WD=$a ;; esac; prev=$a; done
-case "$WD" in /*) ;; *) WD="${S}/nextflow/${WD}" ;; esac
+# The work directory of this run, resolved once: the last nonempty -w or -work-dir, else NXF_WORK, else work. A relative
+# one is under <sample>/nextflow (and a relative GENOME_DIR under the current folder); then . and .. are dropped as
+# text, as Nextflow does. That absolute path goes to validate-setup.sh as NXF_WORK and to Nextflow as its only -w (the
+# -w and -work-dir given are left out of NFO, the options passed on), so Nextflow resolves nothing itself:
+# NXF_FILE_ROOT, a user.dir in NXF_OPTS or a workDir in a -c config cannot move the tasks from the folder checked.
+WD=${NXF_WORK:-} NFO=() prev=""
+for a in "$@"; do
+  case "$prev" in -w|-work-dir) [ -z "$a" ] || WD=$a; prev=""; continue ;; esac
+  case "$a" in -w|-work-dir) ;; *) NFO+=("$a") ;; esac
+  prev=$a
+done
+case "${WD:=work}" in
+  *://*|file:*) echo "ERROR: run-all.sh runs Nextflow's tasks on this computer: give -w or NXF_WORK a local folder, not ${WD}" >&2; exit 2 ;;
+  /*) ;;
+  *) WD="${S}/nextflow/${WD}" ;;
+esac
+[[ "$WD" = /* ]] || { a=$(pwd -P && printf x); WD="${a%$'\n'x}/${WD}"; }
+a=""
+while IFS= read -r -d / p; do case "$p" in ''|.) ;; ..) a=${a%/*} ;; *) a+="/$p" ;; esac; done < <(printf '%s/' "$WD")
+WD=${a:-/}
 on SKIP_VALIDATION || INPUT="$input_mode" NXF_WORK="$WD" "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" \
   || { echo "ERROR: setup validation failed; fix the items above. To bypass: SKIP_VALIDATION=true $0 ${SAMPLE} ${SEX}" >&2; exit 1; }
 # og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the family plan, which runs og.
@@ -545,8 +560,8 @@ FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f
 for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || printf 'step\t%s\tplanned\n' "$n" >> "$STATUS"; done
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
-rc=0; (cd "${S}/nextflow" && nextflow run "${PGP_ROOT}/main.nf" -profile docker -resume --input "$SHEET" --reference "$REF_FASTA" \
-  --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" "$@") || rc=$?
+rc=0; (cd "${S}/nextflow" && nextflow run "${PGP_ROOT}/main.nf" -profile docker -resume -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
+  --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"}) || rc=$?
 # A step's result is what Nextflow says of its tool's processes in this run. 'failed': a task failed (a report-only
 # tool's failure is ignored by the pipeline, which goes on; any other stops it). 'ok': the pipeline ended well, or it
 # stopped and process_status.tsv shows every process of the tool with a task that completed or came from the cache
