@@ -474,6 +474,15 @@ fn normal_chrom(chrom: &str) -> Option<String> {
     (!chrom.is_empty() && chrom != ".").then_some(chrom)
 }
 
+/// True when one of the conditions ClinVar names for an allele
+/// (`clinvar_condition`, names joined by " / ") says "dominant" as a word, such as
+/// "Autosomal dominant nonsyndromic hearing loss 3A".
+pub(crate) fn names_dominant_condition(condition: &Value) -> bool {
+    str_val(condition)
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| word.eq_ignore_ascii_case("dominant"))
+}
+
 /// Normalized `(chrom_no_chr, pos, ref, alt)` key for variant-level findings.
 /// Alleles are trimmed of the bases they share, last bases first, so a padded
 /// spelling (`200 AGT>AT`) and the minimal one (`200 AG>A`) are one key. A
@@ -501,7 +510,13 @@ impl VariantKey {
         {
             return None;
         }
-        let ascii = ref_allele.is_ascii() && alt_allele.is_ascii();
+        // Only one literal allele on each side: a comma list, a symbolic
+        // allele or `*` stays as written.
+        let literal = |a: &str| {
+            a.bytes()
+                .all(|b| matches!(b, b'A' | b'C' | b'G' | b'T' | b'N'))
+        };
+        let ascii = literal(&ref_allele) && literal(&alt_allele);
         while ascii
             && ref_allele.len() > 1
             && alt_allele.len() > 1
@@ -608,6 +623,8 @@ pub(crate) struct Finding {
     absorbs: Vec<VariantKey>,
     merge_only: bool,
     carrier_context: Option<String>,
+    /// ClinVar names a dominant condition for this allele.
+    dominant_condition: bool,
 }
 
 impl Finding {
@@ -633,6 +650,7 @@ impl Finding {
             absorbs: Vec::new(),
             merge_only: false,
             carrier_context: None,
+            dominant_condition: false,
         }
     }
 
@@ -655,6 +673,11 @@ impl Finding {
 
     fn absorbs(mut self, keys: Vec<VariantKey>) -> Self {
         self.absorbs = keys;
+        self
+    }
+
+    fn dominant_condition(mut self, condition: &Value) -> Self {
+        self.dominant_condition = names_dominant_condition(condition);
         self
     }
 
@@ -898,6 +921,7 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
                             push_evidence_unique(&mut winner.evidence, k, v)
                         }
                         "Call" => push_evidence_unique(&mut winner.evidence, "Carrier call", v),
+                        "ClinVar condition" => push_evidence_unique(&mut winner.evidence, k, v),
                         _ => {}
                     }
                 }
@@ -957,12 +981,19 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
     }
 }
 
-/// True when no section of card `id` ran, so the page never shows the card
-/// or a finding filed under it.
-fn card_missing(summary: &Summary, id: &str) -> bool {
-    og_render::chapters::section(id).is_some_and(|sec| {
+/// How well the page can show card `id` and a finding filed under it: 0 for
+/// a card whose sections ran, 1 for one partly there, 2 for a failed or stale
+/// card (its step failed or must run again, so the page holds it back), 3 for
+/// a card none of whose sections ran.
+fn card_rank(summary: &Summary, id: &str) -> u8 {
+    og_render::chapters::section(id).map_or(0, |sec| {
         let states: Vec<_> = sec.keys.iter().map(|k| summary.section(k).state).collect();
-        matches!(FrameState::of(&states), FrameState::Missing)
+        match FrameState::of(&states) {
+            FrameState::Ok => 0,
+            FrameState::Part | FrameState::Incomplete => 1,
+            FrameState::Failed | FrameState::Stale => 2,
+            FrameState::Missing => 3,
+        }
     })
 }
 
@@ -1010,9 +1041,12 @@ fn resolve_group(
     mut members: Vec<Finding>,
     covered: &mut HashSet<&'static str>,
 ) -> Option<Finding> {
+    // A ClinVar condition of the allele that is dominant is not the
+    // carrier list's recessive reading, so ClinVar keeps its level then.
     let inheritance_read = members
         .iter()
-        .any(|f| f.card == "carrier-list" && !f.merge_only);
+        .any(|f| f.card == "carrier-list" && !f.merge_only)
+        && !members.iter().any(|f| f.dominant_condition);
     let sets_level = |f: &Finding| !(f.merge_only || (inheritance_read && f.card == "clinvar"));
     let Some(level) = members
         .iter()
@@ -1028,8 +1062,10 @@ fn resolve_group(
     let at_level = |f: &Finding| sets_level(f) && f.level == level;
     let pick = members
         .iter()
-        .position(|f| at_level(f) && !card_missing(summary, f.card))
-        .or_else(|| members.iter().position(at_level))?;
+        .enumerate()
+        .filter(|(_, f)| at_level(f))
+        .min_by_key(|(i, f)| (card_rank(summary, f.card), *i))
+        .map(|(i, _)| i)?;
     let viewer = canonical_viewer(&members);
     let af = merged_af(&members, &members[pick]);
     let mut shown = members.remove(pick);
@@ -1601,5 +1637,25 @@ mod key_tests {
             Key::Event(sf),
             Key::Allele(VariantKey::parse("chr17:43057100 C>T").unwrap())
         );
+    }
+}
+
+#[cfg(test)]
+mod literal_tests {
+    use super::*;
+
+    #[test]
+    fn only_single_literal_alleles_are_trimmed() {
+        let k = |c, p, r, a| VariantKey::from_parts(c, p, r, a).unwrap();
+        assert_ne!(k("13", "200", "AC", "T,GC"), k("13", "200", "A", "T,G"));
+        assert_eq!(k("13", "200", "AC", "T,GC").alt_allele, "T,GC");
+        assert_eq!(k("13", "200", "AT", "<DEL>").ref_allele, "AT");
+        assert_eq!(k("13", "200", "AT", "*").ref_allele, "AT");
+        assert!(names_dominant_condition(&Value::Str(
+            "Hearing loss, autosomal dominant".into()
+        )));
+        assert!(!names_dominant_condition(&Value::Str(
+            "Codominant trait / recessive".into()
+        )));
     }
 }

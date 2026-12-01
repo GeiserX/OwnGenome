@@ -166,9 +166,11 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                     text(gene), text_or(significance, "").to_lowercase()))
                 .gene(gene)
                 .variant(VariantKey::from_parts(&key[1], &key[2], &key[3], &key[4]))
+                .dominant_condition(val(h, "clinvar_condition"))
                 .detail(format!("{} {} {}", text(gene), variant(h), text_or(genotype, "")))
                 .evidence("Significance", significance).evidence("ClinVar review", &s(&stars(h, "0 stars")?))
-                .evidence("Genotype", genotype).evidence("Frequency", &s(&frequency(&d)?))
+                .evidence("Genotype", genotype).evidence("ClinVar condition", val(h, "clinvar_condition"))
+                .evidence("Frequency", &s(&frequency(&d)?))
                 .evidence("Call", &s(&call(&d)?)).viewer(locus(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))

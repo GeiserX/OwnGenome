@@ -696,3 +696,92 @@ fn duplicate_clinvar_order_does_not_change_displayed_af() {
     // The highest known frequency, and the viewer spelling with chr.
     assert_eq!(forward, (Value::Float(0.002), "chr13:200".to_owned()));
 }
+
+fn gjb2(hit_condition: &str, row_condition: &str) -> Value {
+    build_from(&format!(
+        r#"{{"sections": {{
+          "clinvar": {{"state": "ok", "data": {{"count": 1, "hits": [
+            {{"chrom": "chr13", "pos": 20189359, "ref": "G", "alt": "A", "genotype": "het",
+             "gene": "GJB2", "significance": "Pathogenic", "stars": 2, "low_confidence": false{hit_condition}}}]}}}},
+          "carrier": {{"state": "ok", "data": {{"genes_on_list": 1, "carriers": [
+            {{"gene": "GJB2", "variant": "chr13:20189359 G>A", "genotype": "het", "zygosity": "het",
+              "significance": "Pathogenic", "stars": 2, "gq": 60, "dp": 35, "low_confidence": false,
+              "inheritance": "AR", "condition": "Nonsyndromic hearing loss, recessive (DFNB1A)"{row_condition}}}],
+            "hom_or_hemizygous": [], "set_aside": []}}}}
+        }}}}"#
+    ))
+}
+
+#[test]
+fn allele_with_a_dominant_clinvar_condition_is_not_a_carrier_result() {
+    // Public ClinVar 17011 (GJB2 13:20189359 G>A, two stars) names autosomal
+    // dominant hearing loss beside the recessive one.
+    let cond = r#", "clinvar_condition": "Autosomal recessive nonsyndromic hearing loss 1A / Autosomal dominant nonsyndromic hearing loss 3A""#;
+    for (hit, row) in [(cond, cond), (cond, "")] {
+        let doc = gjb2(hit, row);
+        let findings = list(field(&doc, "findings"));
+        assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
+        let f = &findings[0];
+        assert_eq!(text(field(f, "level")), "review", "{f:?}");
+        assert!(!text(field(f, "text")).contains("not affected"), "{f:?}");
+        assert!(
+            evidence_pairs(f)
+                .iter()
+                .any(|(k, v)| k == "ClinVar condition" && v.contains("dominant")),
+            "{f:?}"
+        );
+        assert_eq!(level(&doc, "carrier"), 0);
+    }
+    // A recessive condition only: one carrier finding, as before.
+    let rec = r#", "clinvar_condition": "Autosomal recessive nonsyndromic hearing loss 1A""#;
+    let doc = gjb2(rec, rec);
+    assert_eq!(
+        ids(&doc),
+        [(
+            "carrier-gjb2-chr13-20189359-g-a".to_owned(),
+            "carrier".to_owned(),
+            "carrier-list".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn failed_or_stale_step_23_card_does_not_hide_the_cpsr_result() {
+    let sf = r#"{"acmg_sf": {"version": "ACMG SF v3.3", "genes_on_list": 84,
+        "high_impact_checked": false, "high_impact": [], "clinvar_hits": [
+          {"gene": "BRCA1", "variant": "chr17:43057100 C>T", "genotype": "het",
+           "significance": "Pathogenic", "stars": 3, "low_confidence": false,
+           "rule": "All P and LP"}]}}"#;
+    let step6 = format!(
+        r#""acmg_sf": {{"state": "ok", "data": {}}}"#,
+        &sf[11..sf.len() - 1]
+    );
+    for clinical in [
+        r#""clinical": {"state": "failed"}"#.to_owned(),
+        format!(r#""clinical": {{"state": "stale", "data": {sf}}}"#),
+    ] {
+        let doc = build_from(&format!(
+            r#"{{"sections": {{ {clinical}, {step6}, {CPSR_BRCA1} }}}}"#
+        ));
+        assert_eq!(
+            ids(&doc),
+            [(
+                "cpsr-brca1-17-43057100-c-t".to_owned(),
+                "act".to_owned(),
+                "cpsr".to_owned()
+            )],
+            "{clinical}"
+        );
+        let f = &list(field(&doc, "findings"))[0];
+        assert!(
+            evidence_pairs(f).iter().any(|(k, _)| k == "Reporting list"),
+            "{f:?}"
+        );
+    }
+}
+
+#[test]
+fn unsplit_alt_lists_are_not_trimmed_into_another_variant() {
+    let doc = cpsr_and_clinvar("13:200 AC>T,GC", &hit13("chr13", "A", "T,G", "null"));
+    assert_eq!(ids(&doc).len(), 2, "{:?}", ids(&doc));
+}

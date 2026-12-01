@@ -496,6 +496,14 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             }
                         ),
                     ),
+                    _ if names_dominant_condition(val(c, "clinvar_condition")) => (
+                        Level::Review,
+                        format!("{name}: one changed copy"),
+                        format!(
+                            "This genome has one changed copy of {g}, {}. ClinVar also names a dominant condition for this change, where one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            of()
+                        ),
+                    ),
                     _ if is_x_dominant(c) => (
                         Level::Review,
                         format!("{name}: one changed copy"),
@@ -548,7 +556,9 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     .variant(VariantKey::parse(&text_or_null(variant)))
                     .merge_only(dom_carrier_only)
                     .carrier_context(ctx)
+                    .dominant_condition(val(c, "clinvar_condition"))
                     .evidence_fields(c, &evidence)
+                    .evidence("ClinVar condition", val(c, "clinvar_condition"))
                     .evidence("Call", &call)
                     .evidence("Second hit in the gene", &s(&pair)),
             ))
