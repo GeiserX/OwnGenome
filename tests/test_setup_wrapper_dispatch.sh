@@ -4,6 +4,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/setup-wrapper.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT
+scratch=$(cd "$scratch" && pwd)
 repo="$scratch/a checkout"
 mkdir -p "$repo/scripts" "$repo/rust" "$repo/bin"
 cp "$root/scripts/setup.sh" "$root/scripts/validate-setup.sh" "$repo/scripts/"

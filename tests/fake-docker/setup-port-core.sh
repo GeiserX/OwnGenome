@@ -73,7 +73,8 @@ compare() {
     fi
     echo "$RC" > "${CASE_WORK}/${name}-${side}.rc"
     sed "s|${g}|G|g" "${CASE_WORK}/${name}-${side}.out" > "${CASE_WORK}/${name}-${side}.said"
-    tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" | sed "s|${g}|G|g" > "${CASE_WORK}/${name}-${side}.calls"
+    tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" |
+      sed -E "s|${g}|G|g; s/\.bwa-index\.[A-Za-z0-9]{6}/.bwa-index.STAGE/g" > "${CASE_WORK}/${name}-${side}.calls"
     if [ -d "$g" ]; then side_tree "$g" > "${CASE_WORK}/${name}-${side}.tree"; else : > "${CASE_WORK}/${name}-${side}.tree"; fi
     want_calls=$calls
     [ "$side" = og ] && want_calls=$((calls + 1))
@@ -117,10 +118,10 @@ for flag in "${ported[@]}"; do
     --pull-only)
       compare pull-only --pull-only
       FAKE_DOCKER_MISSING_IMAGES=deepvariant compare pull-missing --pull-only ;;
-    --pypgx-data)
-      FAKE_GIT_COMMIT=$pypgx_commit PATH="${CASE_WORK}/git-bin:${PATH}" compare pypgx-data "$flag" @G@
-      FAKE_GIT_COMMIT=$pypgx_commit PATH="${CASE_WORK}/git-bin:${PATH}" compare pypgx-data-no-keep --no-keep-downloads "$flag" @G@
-      grep -q '^git :: clone --depth 1 --branch ' "${CASE_WORK}/pypgx-data-og.calls" || fail 'pypgx-data: the fake git was not called' ;;
+    --pypgx-data|--everything)
+      FAKE_GIT_COMMIT=$pypgx_commit PATH="${CASE_WORK}/git-bin:${PATH}" compare "${flag#--}" "$flag" @G@
+      FAKE_GIT_COMMIT=$pypgx_commit PATH="${CASE_WORK}/git-bin:${PATH}" compare "${flag#--}-no-keep" --no-keep-downloads "$flag" @G@
+      grep -q '^git :: clone --depth 1 --branch ' "${CASE_WORK}/${flag#--}-og.calls" || fail "$flag: the fake git was not called" ;;
     *)
       compare "${flag#--}" "$flag" @G@
       compare "${flag#--}-no-keep" --no-keep-downloads "$flag" @G@ ;;
