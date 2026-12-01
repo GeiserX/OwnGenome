@@ -449,7 +449,7 @@ pub fn imgt(c: &Ctx<'_>) -> Lookup<Found> {
             "IPD-IMGT/HLA (step 8)",
             format!("HLA_DB_RELEASE={pinned} (versions.env)"),
             dated(&latest, &date),
-            ver(&latest) > ver(&pinned),
+            ver(&latest) > ver(pinned),
             || {
                 "Renovate opens this bump (ANHIG/IMGTHLA). After it merges, rerun `setup.sh` and step 8, \
                  which builds a new T1K index for the release."
