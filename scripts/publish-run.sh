@@ -7,6 +7,9 @@ sample_dir=$2
 shift 2
 if [ "$command" = id ] && [ ! -e "$sample_dir/logs/run_snapshot.json" ]; then exit 0; fi
 GENOME_DIR=$(dirname "$sample_dir")
+# The publisher reads no reference. A REF_FASTA from the caller's
+# environment may lie outside this GENOME_DIR, and common.sh would stop on it.
+unset REF_FASTA
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 og="$PGP_ROOT/bin/og"
