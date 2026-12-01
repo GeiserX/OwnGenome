@@ -297,11 +297,14 @@ check_eq "with both parents homozygous reference" "$(cut -f7,8 <<< "$DN" | cut -
 # the md5 of its text without the lines that hold a date or a command line.
 # An index (.tbi, .csi) is listed by name only: it holds byte offsets into the
 # compressed file, and those move when the dated header compresses to another
-# size, so two runs with the same records give different indexes.
+# size, so two runs with the same records give different indexes. The run's
+# publication files (logs/run_snapshot.json, logs/run_status.tsv) are listed
+# by name only: they hold the run's own id and times.
 norm() {
   ( cd "$1" && find . -type f ! -path './pipeline_info/*' | LC_ALL=C sort | while read -r f; do
       case "$f" in
         *.tbi|*.csi) printf '%s index\n' "$f" ;;
+        */logs/run_snapshot.json|*/logs/run_status.tsv) printf '%s run\n' "$f" ;;
         *) printf '%s %s\n' "$f" "$(gzip -cdf "$f" | grep -avE 'Date=|^##[A-Za-z_]*[Cc]ommand(line)?=|^# The command line' | md5sum | cut -d' ' -f1)" ;;
       esac
     done )
@@ -328,7 +331,7 @@ check "the trio run publishes every file the single-sample run does for HG002, w
 check "no family/ folder without --pedigree" test ! -e "${SINGLE}/out/family"
 # Not a .gz file: norm() reads through gzip -cdf, which drops trailing
 # garbage after a gzip stream, so a line added to one would not show.
-F1=$(awk '$2 != "index" && $1 !~ /\.gz$/ {print $1; exit}' "${SINGLE}/files.txt")
+F1=$(awk '$2 != "index" && $2 != "run" && $1 !~ /\.gz$/ {print $1; exit}' "${SINGLE}/files.txt")
 rm -rf "${CASE_TMP}/single-planted"
 cp -r "${SINGLE}/out" "${CASE_TMP}/single-planted"
 echo "planted" >> "${CASE_TMP}/single-planted/${F1#./}"

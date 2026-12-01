@@ -459,3 +459,4 @@ switch	NXF_VER	-	-	-	-	stable	-	-
 switch	NXF_WORK	-	-	-	-	stable	-	-
 switch	NXF_HOME	-	-	-	-	stable	-	-
 switch	NXF_OFFLINE	-	-	-	-	stable	-	-
+switch	OWNGENOME_STALL_GRACE_SECONDS	-	-	-	-	stable	-	-
