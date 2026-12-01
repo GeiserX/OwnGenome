@@ -35,7 +35,7 @@ The server itself makes no network call, opens no port and never writes in your 
 
 A closed result leaves no trace. It is not listed, not counted, and it changes no other answer. Instead, each answer lists which kinds are closed, so the agent can say "results to act on are closed by your settings" rather than "nothing to act on". These settings change only what this server shares. They do not change your report or the live site.
 
-Only the samples you name are served, under names you pick (aliases). A folder you did not name is answered as if it did not exist.
+Only the samples you name are served, under names you pick (aliases). A folder you did not name is answered as if it did not exist. A result that names another sample, such as a match of two runs of the same person, is not shared.
 
 ## Install
 
@@ -55,7 +55,7 @@ Write a config file, for example `~/.config/owngenome/mcp.json`:
 }
 ```
 
-- `samples` maps an alias to a sample folder under `genome_dir`. An alias is lower-case letters, digits, `_` or `-`, up to 32 characters. Clients only ever see the alias.
+- `samples` maps an alias to a sample folder under `genome_dir`. An alias starts with a lower-case letter or a digit, then lower-case letters, digits, `_` or `-`, up to 32 characters in all. Clients only ever see the alias.
 - `open` lists, per alias, the kinds you open: `"act"`, `"sensitive"`, both, or none.
 - The server refuses a config file that others can write to (`chmod go-w` it).
 
@@ -67,7 +67,7 @@ og mcp --print-config claude-code --config ~/.config/owngenome/mcp.json
 
 For Claude Code and Codex it prints the command that adds the server. For Claude Desktop, Cursor, Gemini CLI and VS Code it prints the JSON block for the client's MCP settings. Run in a terminal, it also lists the sample folders it finds, so you can pick aliases. That list goes to the terminal only, never to a client.
 
-The same settings work as flags: `--genome-dir DIR`, `--share status|findings`, `--acknowledge-disclosure` and `--sample ALIAS=FOLDER`. Flags win over the config file. Prefer the config file: flags show in the process list.
+The same settings work as flags: `--genome-dir DIR`, `--share status|findings`, `--acknowledge-disclosure` and `--sample ALIAS=FOLDER`. These flags win over the config file, except `--sample`. It adds a sample to the config file's `samples`, and it refuses an alias that the config file gives to another folder. Prefer the config file: flags show in the process list.
 
 ## Open or close a kind of result
 

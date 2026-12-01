@@ -1,6 +1,6 @@
 # `og mcp`: design
 
-Post-1.0 work. Nothing here blocks or changes the 1.0.0 release. The user's page is [docs/mcp.md](../mcp.md).
+This work never blocks a release. Nothing here changes a pipeline step, a summary output or a report byte. The user's page is [docs/mcp.md](../mcp.md).
 
 ## Summary
 
@@ -18,7 +18,7 @@ Post-1.0 work. Nothing here blocks or changes the 1.0.0 release. The user's page
 12. There are no tools that act in v1: no run start, no install, no recheck against the network. There are no resources and no prompts.
 13. v0 has two tools: `og_status` and `og_findings`. Later PRs add `og_explain`, `og_run`, `og_changes`, a drug filter and `og_lookup`, one PR each.
 14. Tests use public fixtures only: a subprocess protocol test on both protocol versions, a schema and annotation check, paired privacy fixtures, and red controls.
-15. The server ships in the four release binaries as experimental, from the first minor release after 1.0.0. A registry entry and `.mcpb` bundles come later.
+15. The server ships in the four release binaries as experimental. A registry entry and `.mcpb` bundles come later.
 
 ---
 
@@ -321,15 +321,20 @@ A row's text is its gene field, title, text, detail, viewer locus, id (with `-` 
 1. **Secondary findings off or unknown.** The row's text names any of the 84 ACMG SF genes as a word. Or it names a locus in the span of an ACMG SF gene of the sensitive list. Every gene of a multi-gene row counts. Nothing reopens it.
 2. **Act closed.** The row's level is `act` and `act` is not open.
 3. **Sensitive closed.** The row's text names a sensitive gene, a locus in its padded span, or `PGS000334`, and `sensitive` is not open. `og_live::results` has no `gate` field and emits no traits or polygenic-score rows. A later card view that adds them must check `gene == "APOE"`, the spans and the score id itself, never only a slug.
-4. **Names a hidden row.** The row's text names a gene of a row hidden by rules 1 to 3. Or it names a locus of such a row: its viewer locus or the locus in its detail. The check is `og_render::index::veil_of`, as on the live site's home page.
+4. **Names a hidden row.** The row's text names a gene of a row hidden by rules 1 to 3. Or it names a locus of such a row: its viewer locus or the locus in its detail. The genes of a row are its gene field and its `genes` list. A structural variant names only its first gene in the gene field, so `genes` carries the rest. The check is `og_render::index::veil_of`, as on the live site's home page.
 5. **Child or unknown family.** `open` is ignored when a family lists the sample with a parent, or when the family state cannot be read. Rules 2 and 3 then always apply. A scan of the confined root descriptor finds the family folders. The sample is a child after any error while listing the root, a link at the top, or a folder or marker the scan cannot open or stat. The folder names `og_live::family::families` finds must equal the scan's, or the sample is a child too. Only then is `og_live::runs::child_of` asked.
+6. **Names another sample.** The sample-identity rows (`same-person`, `possible-same-person`) carry the other sample's folder name in their title and evidence. This version serves one sample at a time under its alias, so these rows never leave.
 
-The secondary-findings setting comes from `meta command` of `logs/run_status.tsv`, read with `og_recheck::rerun::parse_call`, which never runs it:
+The secondary-findings setting is read in the pipeline's order. The pipeline takes a missing record as `shown`. The server takes it as `unknown`, because a run must say what it did.
 
-- `CPSR_SECONDARY_FINDINGS=false` is `off`, and `=true` is `shown`.
-- No assignment, or an empty one, is `shown`, as `run-all.sh` reads it.
-- A command that also sets `TOOLS` is `unknown` unless it sets `=true`. A run limited to some steps may sit on an earlier opted-out run.
-- No status file, no command, a command of another shape, or any other value is `unknown`.
+1. The sample folder's saved preference, `.owngenome-secondary-findings`: `false` is `off`, `true` is `shown`, anything else or a read error is `unknown`.
+2. The `meta cpsr_secondary_findings` line of `logs/run_status.tsv`, with the same values.
+3. The `meta command` line, read with `og_recheck::rerun::parse_call`, which never runs it. It counts only when the `meta switches` line names both `CPSR_SECONDARY_FINDINGS` and `TOOLS`. Without that, an unset switch cannot be told from one the run did not record.
+    - `CPSR_SECONDARY_FINDINGS=false` is `off`, and `=true` is `shown`.
+    - `run-all.sh` passes its own arguments on to Nextflow, so a `--cpsr_secondary_findings` argument counts too. The last one wins. When it and the switch disagree, the setting is `unknown`.
+    - No assignment, or an empty one, is `shown`, as `run-all.sh` reads it.
+    - A command that also sets `TOOLS` is `unknown` unless it sets `=true`. A run limited to some steps may sit on an earlier opted-out run.
+4. No status file, no command, a command of another shape, or any other value is `unknown`.
 
 The 15 ACMG SF genes outside the sensitive list have no span table yet, so rule 1 catches them by name only. Every v0 finding row names its gene. PR 5 adds their spans before any tool takes a position (section 4.3).
 
@@ -356,7 +361,7 @@ Later, when a client supports form elicitation well, `og_explain` could ask the 
 
 ### 7.5 The Step 23 gap
 
-Today `CPSR_SECONDARY_FINDINGS=false` only changes Step 17. `summary.json` still carries the ACMG SF card, and the live site still shows its rows. Rule 1 filters those rows in the MCP server whatever the report does. The pipeline's own opt-out for these rows lands before 1.0.0 in a separate change, and this server does not change it. Once `summary.json` records the opt-out itself, the server should read it from there, and the `TOOLS` rule can go.
+Today `CPSR_SECONDARY_FINDINGS=false` only changes Step 17. `summary.json` still carries the ACMG SF card, and the live site still shows its rows. Rule 1 filters those rows in the MCP server whatever the report does. The pipeline's own opt-out for these rows lands in a separate change, and this server does not change it. That change saves the preference in the sample folder and reads it in the order above. Once its reader is in `og-runlog` on `main`, the server should call it, keep `unknown` for a missing record, and drop the `TOOLS` rule.
 
 ## 8. Errors
 
@@ -439,7 +444,7 @@ All tests use tracked public fixtures or synthetic files: the summary is `tests/
 
 ## 12. Distribution
 
-- **Release binaries.** `og mcp` is in all four release binaries from the first minor release after 1.0.0. PR 1 merges after the v1.0.0 tag, so its CHANGELOG bullet lands in the entry after 1.0.0. Hashes, attestations and the installer stay as they are.
+- **Release binaries.** `og mcp` is in all four release binaries from the first PR. It ships in whichever release follows its merge, and it never holds a release back. Hashes, attestations and the installer stay as they are.
 - **Version.** Until the release workflow passes the release number in, the server reports `0.0.0+tree.<first 12 of the tree hash>`. Wiring the tag's version is a follow-up, because it changes the release workflow.
 - **`.mcpb` bundles and the MCP Registry (PR 6).** PR 6 builds one bundle per platform from the release binaries. The GitHub OIDC flow publishes `io.github.geiserx/owngenome` to the registry after the assets are checked. A registry failure never fails the release.
 - **No OCI image.** A container gains nothing over a static binary for a stdio server.
