@@ -631,6 +631,9 @@ pub(crate) struct Finding {
     carrier_context: Option<String>,
     /// ClinVar names a dominant condition for this allele.
     dominant_condition: bool,
+    /// The ids its sources gave it before it took the id of its variant or
+    /// event: a link to one of them opens this finding.
+    aliases: Vec<String>,
 }
 
 impl Finding {
@@ -657,6 +660,7 @@ impl Finding {
             merge_only: false,
             carrier_context: None,
             dominant_condition: false,
+            aliases: Vec::new(),
         }
     }
 
@@ -738,7 +742,7 @@ impl Finding {
                 .cloned()
                 .unwrap_or_else(|| Value::Array(Vec::new()))
         };
-        obj([
+        let mut out = obj([
             ("id", s(&self.id)),
             ("level", s(self.level.name())),
             ("card", s(self.card)),
@@ -769,8 +773,51 @@ impl Finding {
                         .map(|other| &other.id),
                 ),
             ),
-        ])
+        ]);
+        if !self.aliases.is_empty()
+            && let Value::Object(o) = &mut out
+        {
+            o.insert("aliases".into(), strings(&self.aliases));
+        }
+        out
     }
+}
+
+/// The id of the finding that reads one variant or event, the same whichever
+/// source presents it, so a link to it holds while the run's steps finish.
+/// A key with a character an id cannot hold (a comma list, a symbolic allele)
+/// adds a digest of the key, so two keys never share an id.
+fn key_id(key: &Key) -> String {
+    let (head, parts) = match key {
+        Key::Allele(k) => (
+            "variant",
+            [
+                k.chrom.clone(),
+                k.pos.to_string(),
+                k.ref_allele.clone(),
+                k.alt_allele.clone(),
+            ],
+        ),
+        Key::Event(k) => (
+            "event",
+            [
+                k.chrom.clone(),
+                k.start.to_string(),
+                k.end.to_string(),
+                k.kind.clone(),
+            ],
+        ),
+    };
+    let plain = parts
+        .iter()
+        .all(|p| p.bytes().all(|b| b.is_ascii_alphanumeric()));
+    let digest = format!("{:08x}", sha1_prefix(parts.join(":").as_bytes()));
+    let mut all: Vec<&str> = vec![head];
+    all.extend(parts.iter().map(String::as_str));
+    if !plain {
+        all.push(&digest);
+    }
+    slug(&all)
 }
 
 fn slug(parts: &[&str]) -> String {
@@ -1085,14 +1132,20 @@ fn merged_af(members: &[Finding], shown: &Finding) -> Value {
         .map_or_else(|| shown.af.clone(), |(_, v)| v.clone())
 }
 
-/// One finding for the sources that read one variant or event. The level is
-/// the highest a source gives. A ClinVar row does not set it when the carrier
-/// list reads the same allele: the list is that record read with the gene's
-/// inheritance, and ClinVar's own level stands for "inheritance not known". A
-/// row that may only merge (a dominant gene's single carrier row) never sets
-/// it, and alone it shows nothing. Of the sources at that level the first
-/// whose card the page can show presents the finding; the rest fold into its
-/// evidence, and their cards count as covered.
+/// One finding for the sources that read one variant or event, under the id
+/// of that variant or event. A ClinVar row does not set the level when the
+/// carrier list reads the same allele: the list is that record read with the
+/// gene's inheritance, and ClinVar's own level stands for "inheritance not
+/// known". A row that may only merge (a dominant gene's single carrier row)
+/// never sets it, and alone it shows nothing.
+///
+/// One rule picks the source that presents it: the highest level among the
+/// sources whose card the page shows now (by the run's step states), then
+/// the card that ran best, then source order. With no step states, or when
+/// no such card shows, every source that sets the level takes part. A source
+/// whose card the page holds back and whose level is above the one shown is
+/// not a current call: it adds no evidence until its step is done. The rest
+/// fold into the evidence, and their cards count as covered.
 fn resolve_group(
     summary: &Summary,
     steps: Option<&LiveSteps>,
@@ -1106,33 +1159,52 @@ fn resolve_group(
         .any(|f| f.card == "carrier-list" && !f.merge_only)
         && !members.iter().any(|f| f.dominant_condition);
     let sets_level = |f: &Finding| !(f.merge_only || (inheritance_read && f.card == "clinvar"));
-    let Some(level) = members
-        .iter()
-        .filter(|f| sets_level(f))
-        .map(|f| f.level)
-        .min()
-    else {
+    let shows = |f: &Finding| steps.is_none_or(|st| card_shows(summary, f.card, st));
+    let eligible: Vec<usize> = (0..members.len())
+        .filter(|&i| sets_level(&members[i]))
+        .collect();
+    if eligible.is_empty() {
         // Only rows that may merge, held back on purpose: their card is
         // read, so it adds no "the report flags this section" finding.
         covered.extend(members.iter().map(|f| f.card));
         return None;
-    };
-    let at_level = |f: &Finding| sets_level(f) && f.level == level;
-    let pick = members
+    }
+    let showing: Vec<usize> = eligible
         .iter()
-        .enumerate()
-        .filter(|(_, f)| at_level(f))
-        .min_by_key(|(i, f)| {
-            let held = steps.is_some_and(|st| !card_shows(summary, f.card, st));
-            (held, card_rank(summary, f.card), *i)
-        })
-        .map(|(i, _)| i)?;
+        .copied()
+        .filter(|&i| shows(&members[i]))
+        .collect();
+    let pool = if showing.is_empty() {
+        eligible
+    } else {
+        showing
+    };
+    let level = pool.iter().map(|&i| members[i].level).min()?;
+    let pick = pool
+        .into_iter()
+        .filter(|&i| members[i].level == level)
+        .min_by_key(|&i| (card_rank(summary, members[i].card), i))?;
+    let id = members[pick].key.as_ref().map(key_id);
     let viewer = canonical_viewer(&members);
     let af = merged_af(&members, &members[pick]);
+    let mut aliases: Vec<String> = Vec::new();
+    for f in &members {
+        if !aliases.contains(&f.id) {
+            aliases.push(f.id.clone());
+        }
+    }
     let mut shown = members.remove(pick);
     for other in members {
         covered.insert(other.card);
+        if other.level < shown.level && !shows(&other) {
+            continue;
+        }
         merge_secondary(&mut shown, other);
+    }
+    if let Some(id) = id {
+        aliases.retain(|a| *a != id);
+        shown.id = id;
+        shown.aliases = aliases;
     }
     shown.viewer = viewer;
     shown.af = af;
@@ -1205,6 +1277,9 @@ fn finding_rows_with_cards(
         if let (Some(members), Slot::Plain(target)) = (groups[g].take(), &mut slots[i]) {
             for other in members {
                 covered_cards.insert(other.card);
+                if !target.aliases.contains(&other.id) {
+                    target.aliases.push(other.id.clone());
+                }
                 merge_secondary(target, other);
             }
         }
@@ -1695,6 +1770,24 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod key_tests {
     use super::*;
+
+    #[test]
+    fn a_key_gives_one_id_whatever_its_spelling_and_two_keys_never_share_one() {
+        let id = |v: &str| key_id(&Key::Allele(VariantKey::parse(v).unwrap()));
+        assert_eq!(id("chr17:43057100 C>T"), "variant-17-43057100-c-t");
+        assert_eq!(id("17:43057100 C>T"), id("CHR17:43057100 c>t"));
+        assert_eq!(id("13:200 AGT>AT"), id("chr13:200 AG>A"));
+        // Characters an id cannot hold add a digest: no collision.
+        assert_ne!(id("13:200 A,C>G"), id("13:200 A>C,G"));
+        assert!(id("13:200 A>C,G").starts_with("variant-13-200-a-c-g-"));
+        let ev = key_id(&Key::Event(EventKey::parse("DEL chr17:100-200").unwrap()));
+        assert_eq!(ev, "event-17-100-200-del");
+        assert!(plugins_valid(&ev) && plugins_valid(&id("13:200 A>C,G")));
+    }
+
+    fn plugins_valid(id: &str) -> bool {
+        crate::plugins::valid_finding_id(id)
+    }
 
     #[test]
     fn allele_keys_trim_shared_bases_and_any_chr_case() {

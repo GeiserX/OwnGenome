@@ -167,12 +167,17 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
     // On all.json: 6 SF (MUTYH x2, BRCA1, GLA, MYBPC3, MSH2) + 1 CPSR-only (BRCA2)
     // + 1 two-hits (SMN1) + any non-variant act findings (SV/STR/MUC1), with zero
     // duplicates between SF, CPSR and carrier.
-    let act_cpsr_brca1 = act_findings
+    let act_brca1 = act_findings
         .iter()
-        .filter(|f| text(field(f, "id")).starts_with("cpsr-brca1"))
+        .filter(|f| {
+            text(field(f, "id")) == "variant-17-43057100-c-t"
+                || list(field(f, "aliases"))
+                    .iter()
+                    .any(|a| text(a).starts_with("cpsr-brca1"))
+        })
         .count();
     assert_eq!(
-        act_cpsr_brca1, 0,
+        act_brca1, 1,
         "duplicate CPSR BRCA1 act finding must not exist"
     );
 }
@@ -388,7 +393,7 @@ fn public_clinvar_record_survives_unrelated_sf_allele() {
     assert_eq!(got.len(), 2, "{got:?}");
     assert!(
         got.iter()
-            .any(|(id, lv, _)| id.starts_with("sf-brca1-chr17-43070927") && lv == "act"),
+            .any(|(id, lv, _)| id.starts_with("variant-17-43070927") && lv == "act"),
         "{got:?}"
     );
     assert!(
@@ -522,7 +527,7 @@ fn completed_cpsr_has_a_visible_card_for_merged_result() {
     assert_eq!(
         ids(&doc),
         [(
-            "sf-brca1-chr17-43057100-c-t".to_owned(),
+            "variant-17-43057100-c-t".to_owned(),
             "act".to_owned(),
             "clinical-filter".to_owned()
         )]
@@ -662,12 +667,12 @@ fn same_structural_event_counts_once_and_small_variant_at_start_survives() {
         "{got:?}"
     );
     assert!(
-        got.iter().any(|(id, _, _)| id.starts_with("cpsr-brca1")),
+        got.iter().any(|(id, _, _)| id.starts_with("variant-17-")),
         "{got:?}"
     );
     let sv = list(field(&doc, "findings"))
         .iter()
-        .find(|f| text(field(f, "id")).starts_with("sf-brca1-del"))
+        .find(|f| text(field(f, "id")).starts_with("event-17-"))
         .unwrap_or_else(|| panic!("{got:?}"));
     assert!(
         evidence_pairs(sv)
@@ -738,7 +743,7 @@ fn allele_with_a_dominant_clinvar_condition_is_not_a_carrier_result() {
     assert_eq!(
         ids(&doc),
         [(
-            "carrier-gjb2-chr13-20189359-g-a".to_owned(),
+            "variant-13-20189359-g-a".to_owned(),
             "carrier".to_owned(),
             "carrier-list".to_owned()
         )]
@@ -766,7 +771,7 @@ fn failed_or_stale_step_23_card_does_not_hide_the_cpsr_result() {
         assert_eq!(
             ids(&doc),
             [(
-                "cpsr-brca1-17-43057100-c-t".to_owned(),
+                "variant-17-43057100-c-t".to_owned(),
                 "act".to_owned(),
                 "cpsr".to_owned()
             )],
@@ -911,32 +916,20 @@ fn findings_now(state: &Value, results: &Value) -> Vec<(String, String, String)>
         .collect()
 }
 
-#[test]
-fn a_finished_cpsr_finding_shows_while_step_23_waits_in_a_live_rerun() {
-    // An older clinical summary still reads ok while the run's step 23 is
-    // submitted but not done; steps 06 and 17 are done.
-    let summary = r#"{"databases": {}, "sections": {
-      "clinical": {"state": "ok", "step": "23", "data": {"variants": 1, "acmg_sf": {
-        "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
-        "high_impact": [], "clinvar_hits": [{"gene": "BRCA1", "variant": "chr17:43057100 C>T",
-          "genotype": "het", "significance": "Pathogenic", "stars": 3, "low_confidence": false,
-          "rule": "All P and LP"}]}}},
-      "cpsr": {"state": "ok", "step": "17", "data": {"plp": [{"gene": "BRCA1",
-        "variant": "17:43057100 C>T", "final": "Pathogenic", "clinvar": "Pathogenic",
-        "low_confidence": false}]}}}}"#;
-    for (extra, want, card) in [
-        (
-            vec![CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED],
-            "cpsr-brca1-17-43057100-c-t",
-            "cpsr",
-        ),
-        (
-            vec![CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED, FILTER_DONE],
-            "sf-brca1-chr17-43057100-c-t",
-            "clinical-filter",
-        ),
-    ] {
-        let w = util::Work::new(&format!("rv-steps-{card}"));
+const CPSR_SUBMITTED: &str = r#"{"event": "process_submitted", "utcTime": "2026-01-02T10:16:00Z", "trace": {"task_id": 31, "name": "CLINICAL:CPSR (DEMO-001)", "process": "CLINICAL:CPSR", "tag": "DEMO-001", "status": "SUBMITTED"}}"#;
+
+/// One live server on a run with `summary` and the fixture events plus
+/// `extra`: its state.json and results.json, and the server.
+struct LiveRun {
+    srv: og_live::server::Server,
+    state: Value,
+    results: Value,
+    _w: util::Work,
+}
+
+impl LiveRun {
+    fn new(name: &str, summary: &str, extra: &[&str]) -> Self {
+        let w = util::Work::new(name);
         util::make_root(&w);
         util::write(&w.root().join(util::RUN).join("summary.json"), summary);
         let ev = util::fixture_events();
@@ -945,51 +938,191 @@ fn a_finished_cpsr_finding_shows_while_step_23_waits_in_a_live_rerun() {
             util::RUN,
             &ev.iter().map(String::as_str).collect::<Vec<_>>(),
         );
-        util::store(&w, util::RUN, &extra);
+        util::store(&w, util::RUN, extra);
         let mut c = util::config(&w);
         c.results = Some(og_live::results::FNS);
         let srv = util::start(c);
         let p = srv.port();
         let state = util::get(p, &format!("/runs/{}/state.json", util::RUN)).json();
-        let step = |n: &str| {
-            list(field(&state, "steps"))
-                .iter()
-                .find(|s| text(field(s, "step")) == n)
-                .map(|s| text(field(s, "state")).to_owned())
-                .unwrap_or_default()
-        };
+        let results = util::get(p, &format!("/runs/{}/results.json", util::RUN)).json();
+        LiveRun {
+            srv,
+            state,
+            results,
+            _w: w,
+        }
+    }
+
+    fn step(&self, n: &str) -> String {
+        list(field(&self.state, "steps"))
+            .iter()
+            .find(|s| text(field(s, "step")) == n)
+            .map(|s| text(field(s, "state")).to_owned())
+            .unwrap_or_default()
+    }
+
+    fn finding(&self, id: &str) -> &Value {
+        list(field(&self.results, "findings"))
+            .iter()
+            .find(|f| text(field(f, "id")) == id)
+            .unwrap_or_else(|| panic!("no {id}: {:?}", ids(&self.results)))
+    }
+
+    fn page(&self, id: &str) -> u16 {
+        util::get(
+            self.srv.port(),
+            &format!("/runs/{}/finding/{id}/", util::RUN),
+        )
+        .status
+    }
+}
+
+// An older clinical summary still reads ok while the run's step 23 is
+// submitted but not done; steps 06 and 17 are done.
+const BRCA1_RERUN: &str = r#"{"databases": {}, "sections": {
+  "clinical": {"state": "ok", "step": "23", "data": {"variants": 1, "acmg_sf": {
+    "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
+    "high_impact": [], "clinvar_hits": [{"gene": "BRCA1", "variant": "chr17:43057100 C>T",
+      "genotype": "het", "significance": "Pathogenic", "stars": 3, "low_confidence": false,
+      "rule": "All P and LP"}]}}},
+  "cpsr": {"state": "ok", "step": "17", "data": {"plp": [{"gene": "BRCA1",
+    "variant": "17:43057100 C>T", "final": "Pathogenic", "clinvar": "Pathogenic",
+    "low_confidence": false}]}}}}"#;
+
+const BRCA1_ID: &str = "variant-17-43057100-c-t";
+
+#[test]
+fn a_finished_cpsr_finding_shows_while_step_23_waits_in_a_live_rerun() {
+    for (extra, card) in [
+        (vec![CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED], "cpsr"),
+        (
+            vec![CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED, FILTER_DONE],
+            "clinical-filter",
+        ),
+    ] {
+        let run = LiveRun::new(&format!("rv-steps-{card}"), BRCA1_RERUN, &extra);
         assert_eq!(
-            (step("06"), step("17")),
+            (run.step("06"), run.step("17")),
             ("done".to_owned(), "done".to_owned())
         );
         assert_eq!(
-            step("23") == "done",
+            run.step("23") == "done",
             card == "clinical-filter",
             "step 23: {}",
-            step("23")
+            run.step("23")
         );
-        let results = util::get(p, &format!("/runs/{}/results.json", util::RUN)).json();
-        let shown: Vec<_> = findings_now(&state, &results)
+        let shown: Vec<_> = findings_now(&run.state, &run.results)
             .into_iter()
             .filter(|(_, lv, _)| lv == "act")
             .collect();
         assert_eq!(
             shown,
-            [(want.to_owned(), "act".to_owned(), card.to_owned())],
+            [(BRCA1_ID.to_owned(), "act".to_owned(), card.to_owned())],
             "{card}"
         );
-        let f = list(field(&results, "findings"))
-            .iter()
-            .find(|f| text(field(f, "id")) == want)
-            .unwrap();
-        let ev = evidence_pairs(f);
+        let ev = evidence_pairs(run.finding(BRCA1_ID));
         assert!(ev.iter().any(|(k, _)| k == "Reporting list"), "{ev:?}");
         assert!(
             ev.iter().any(|(k, _)| k.contains("CPSR") || k == "Class"),
             "{ev:?}"
         );
-        // The finding page answers for the same id.
-        let page = util::get(p, &format!("/runs/{}/finding/{want}/", util::RUN));
-        assert_eq!(page.status, 200, "{want}");
     }
+}
+
+#[test]
+fn a_finding_link_holds_while_the_run_finishes_step_23() {
+    // The link the page gives while step 23 waits, the one it gives once
+    // step 23 is done, and the per-source ids of before all open the one
+    // finding in both states; a guessed id does not.
+    let waiting = LiveRun::new(
+        "rv-link-waiting",
+        BRCA1_RERUN,
+        &[CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED],
+    );
+    let done = LiveRun::new(
+        "rv-link-done",
+        BRCA1_RERUN,
+        &[CLINVAR_DONE, CPSR_DONE, FILTER_SUBMITTED, FILTER_DONE],
+    );
+    let act = |run: &LiveRun| {
+        findings_now(&run.state, &run.results)
+            .into_iter()
+            .filter(|(_, lv, _)| lv == "act")
+            .map(|(id, _, card)| (id, card))
+            .collect::<Vec<_>>()
+    };
+    let (before, after) = (act(&waiting), act(&done));
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_ne!(before[0].1, after[0].1, "the presenting card changes");
+    assert_eq!(before[0].0, after[0].0, "the link stays");
+    for run in [&waiting, &done] {
+        let f = run.finding(&before[0].0);
+        let aliases: Vec<&str> = list(field(f, "aliases")).iter().map(text).collect();
+        for old in ["cpsr-brca1-17-43057100-c-t", "sf-brca1-chr17-43057100-c-t"] {
+            assert!(aliases.contains(&old), "{aliases:?}");
+        }
+        for id in [
+            before[0].0.as_str(),
+            "cpsr-brca1-17-43057100-c-t",
+            "sf-brca1-chr17-43057100-c-t",
+        ] {
+            assert_eq!(run.page(id), 200, "{id}");
+        }
+        // Control: an id no finding has or had stays 404 for an adult.
+        assert_eq!(run.page("variant-17-43057101-c-t"), 404);
+        assert_eq!(run.page("cpsr-brca1-17-1-c-t"), 404);
+    }
+}
+
+#[test]
+fn a_held_act_never_hides_the_finished_review_of_the_same_allele() {
+    // Step 06 is done and step 17 is submitted; CPSR's older result names
+    // the same CHEK2 allele as the current ClinVar screen. No SF or carrier
+    // result reads it.
+    let summary = r#"{"databases": {}, "sections": {
+      "clinvar": {"state": "ok", "step": "06", "data": {"count": 1, "hits": [
+        {"chrom": "chr22", "pos": 28695869, "ref": "AG", "alt": "A", "genotype": "het",
+         "gene": "CHEK2", "significance": "Pathogenic", "stars": 3, "low_confidence": false}]}},
+      "cpsr": {"state": "ok", "step": "17", "data": {"plp": [{"gene": "CHEK2",
+        "variant": "22:28695869 AG>A", "final": "Pathogenic", "clinvar": "Pathogenic",
+        "low_confidence": false}]}}}}"#;
+    let id = "variant-22-28695869-ag-a";
+    let held = LiveRun::new("rv-held-act", summary, &[CLINVAR_DONE, CPSR_SUBMITTED]);
+    assert_eq!(
+        (held.step("06"), held.step("17")),
+        ("done".to_owned(), "waiting".to_owned())
+    );
+    assert_eq!(
+        findings_now(&held.state, &held.results),
+        [(id.to_owned(), "review".to_owned(), "clinvar".to_owned())]
+    );
+    // The held CPSR call is not shown as a current call.
+    let ev = evidence_pairs(held.finding(id));
+    assert!(!ev.iter().any(|(k, _)| k.starts_with("CPSR")), "{ev:?}");
+    assert_eq!(held.page("cpsr-chek2-22-28695869-ag-a"), 200);
+    // Once step 17 is done, CPSR's act presents it, under the same id.
+    let done = LiveRun::new(
+        "rv-held-act-done",
+        summary,
+        &[CLINVAR_DONE, CPSR_SUBMITTED, CPSR_DONE],
+    );
+    assert_eq!(done.step("17"), "done");
+    assert_eq!(
+        findings_now(&done.state, &done.results),
+        [(id.to_owned(), "act".to_owned(), "cpsr".to_owned())]
+    );
+    assert!(
+        evidence_pairs(done.finding(id))
+            .iter()
+            .any(|(k, _)| k == "ClinVar review"),
+        "{:?}",
+        done.finding(id)
+    );
+    // Without step states (og live results), the act presents, as before.
+    let doc = build_from(summary);
+    assert_eq!(
+        ids(&doc),
+        [(id.to_owned(), "act".to_owned(), "cpsr".to_owned())]
+    );
 }

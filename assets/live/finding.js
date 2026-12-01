@@ -70,7 +70,8 @@
     return box;
   }
   function draw(r, family) {
-    var f = (r.findings || []).filter(function (x) { return x.id === fid; })[0];
+    // An id one of its sources gave the finding before (aliases) opens the same finding.
+    var f = (r.findings || []).filter(function (x) { return x.id === fid || (Array.isArray(x.aliases) && x.aliases.indexOf(fid) >= 0); })[0];
     main.textContent = '';
     if (!f) {
       add(main, el('p', { 'class': 'empty' }, 'This finding is not in the results of this run now. The report lists every finding there is.'));

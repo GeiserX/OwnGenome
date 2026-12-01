@@ -586,7 +586,7 @@ fn results(req: &mut Req<'_>, name: &str) -> io::Result<()> {
 }
 
 /// `GET /runs/<run>/finding/<id>/`: one finding's page, 404 unless `id` is
-/// a finding of the run's results now; for a child with a result to act on,
+/// a finding of the run's results now, or one of its `aliases`; for a child with a result to act on,
 /// the page for any well-formed id (a 404 would tell a guessed id apart
 /// from a result the child has).
 fn finding(req: &mut Req<'_>, name: &str, id: &str) -> io::Result<()> {
@@ -611,7 +611,10 @@ fn finding(req: &mut Req<'_>, name: &str, id: &str) -> io::Result<()> {
         match found {
             Ok(found) => {
                 let is = |f: &Value, k: &str, want: &str| matches!(get(f, k), Some(Value::Str(x)) if x == want);
-                ok = found.iter().any(|f| is(f, "id", id))
+                // An id one of its sources gave the finding before (`aliases`)
+                // opens the same page, so a link holds while the run goes on.
+                let alias = |f: &Value| matches!(get(f, "aliases"), Some(Value::Array(a)) if a.iter().any(|x| matches!(x, Value::Str(x) if x == id)));
+                ok = found.iter().any(|f| is(f, "id", id) || alias(f))
                     || (found.iter().any(|f| is(f, "level", "act")) && live.child(&run.name, None));
             }
             Err(e) => eprintln!("og live serve: finding of {} not checked: {e}", run.name),
