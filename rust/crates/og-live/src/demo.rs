@@ -660,12 +660,11 @@ impl Demo<'_> {
         let src = run.folder(&self.live.root);
         let dst = out.join("runs").join(name);
         let files = runs::run_files(name, Some(&src));
-        let (base, events) = self.live.base_state(run);
-        let state = self.live.base_json(&base, events.len());
+        let (base, _) = self.live.base_state(run);
         let mut results = plugins::results_body(&self.live, run, &results::FNS)?;
         let result = fields(&mut results)?;
         result.insert("generated_utc".into(), s(&checked.to_string()));
-        if self.live.gated(name, &src, &state, None) {
+        if self.live.gated(name, &src, &base, None) {
             result.insert(
                 "saved_attention".into(),
                 self.live.attention(&src).0.unwrap_or(Value::Null),

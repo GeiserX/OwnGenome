@@ -227,9 +227,7 @@ fn a_recessive_pair_shows_its_word_phase_and_note() {
         "[]",
     );
     let (t, h) = reports(&s);
-    let shown = "ClinVar Pathogenic; possibly biallelic: phase unknown: no read-backed phase links \
-                 the variants, so they may sit on the same copy (cis); the pair needs a HIGH-impact \
-                 call of unknown frequency";
+    let shown = og_summary::collect::phase::UNPHASED;
     assert_eq!(t.matches(shown).count(), 2, "{t}");
     assert_eq!(h.matches(shown).count(), 2, "{h}");
 }
@@ -358,14 +356,12 @@ fn a_carrier_row_shows_its_low_confidence_mark_and_its_pair() {
             ),
             "{page}"
         );
-        assert!(
-            page.contains("ClinVar Pathogenic; two hits: in trans: read-backed phase puts them on different copies (phase set 77)"),
+        assert_eq!(
+            page.matches(og_summary::collect::phase::UNPHASED).count(),
+            2,
             "{page}"
         );
-        assert!(
-            page.contains("two changed copies, not the pattern of a carrier; low-confidence call: check the reads"),
-            "{page}"
-        );
+        assert!(!page.contains("two changed copies"));
     }
 }
 
@@ -389,7 +385,7 @@ fn a_carrier_row_without_marks_prints_as_before() {
 // --- the two-hit line ----------------------------------------------------------------------
 
 #[test]
-fn a_proven_two_hit_line_says_both_copies_are_hit() {
+fn a_legacy_deletion_pair_is_provisional_in_both_reports() {
     let two = |verdict: &str| {
         format!(
             r#", "two_hits": {{"genes": [{{"gene": "GENED", "verdict": "{verdict}", "why": "a reason",
@@ -410,16 +406,20 @@ fn a_proven_two_hit_line_says_both_copies_are_hit() {
             ),
         ))
     };
-    let (t, _) = reports(&with("biallelic"));
-    assert!(
-        t.contains("Biallelic: GENED (Invented condition; AR), both copies are hit: a deletion"),
-        "{t}"
-    );
-    let (t, _) = reports(&with("possibly biallelic"));
-    assert!(
-        t.contains(
-            "Possibly biallelic: GENED (Invented condition; AR), both copies may be hit: a deletion"
-        ),
-        "{t}"
-    );
+    for verdict in ["biallelic", "possibly biallelic"] {
+        let (text, html) = reports(&with(verdict));
+        println!(
+            "ROUND4LEGACY	legacy_cached_{verdict}	text_definitive={}	html_definitive={}",
+            text.contains("both copies are hit"),
+            html.contains("both copies are hit")
+        );
+        for report in [text, html] {
+            assert!(
+                report.contains(og_summary::collect::phase::UNPHASED),
+                "{report}"
+            );
+            assert!(!report.contains("both copies are hit"));
+            assert!(!report.contains("a deletion and chr1"));
+        }
+    }
 }

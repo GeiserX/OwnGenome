@@ -38,6 +38,7 @@ Run a genome (docs/getting-started.md):
   og lookup query|resolve|report [args]
                        your genotype at an rsID, a position or in a gene, from a finished run
   og report render [args]
+  og report publish [args]
                        the text and HTML report from a run's summary.json
   og live serve [args]
                        the live site of a run
@@ -196,6 +197,7 @@ const OWN_HELP: &[&str] = &[
     "str catalog",
     "qc sex-loss",
     "report render",
+    "report publish",
     "couple screen|genes",
     "ancestry-fine panel-map|check-map|freqs|project|chroms|report|simulate",
     "archaic table|strict|genotypes|report",
@@ -589,6 +591,7 @@ fn main() -> ExitCode {
                 &rest[1..],
             ),
             Some("charts") => io(og_render::charts::cli, &rest[1..]),
+            Some("publish") => io(og_summary::publication::cli, &rest[1..]),
             Some(other) => usage_error(&format!("unknown report tool '{other}'")),
             None => usage_error("the following arguments are required: report tool"),
         },

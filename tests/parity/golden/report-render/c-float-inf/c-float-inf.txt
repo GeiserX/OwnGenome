@@ -73,8 +73,8 @@
 ---
   Insertions called: 3 (ALU 2, L1 1)
   FKTN SVA (Fukuyama; AR): callable (depth 30, not seen)
-  TAF1 SVA (XDP; XL): not callable (depth 2)
-  Alu, L1 and SVA copies the genome carries and the reference does not, found and genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. Most are common and harmless; the catalog rows are insertions known to cause disease. Not callable: too few reads in that window to tell. Not seen is not proof of absence: short reads find an SVA's edges, not its body. Call filtered out: MEGAnE called an insertion there but flagged it (LC is low confidence), so it is not a finding, and not proof of absence either. Every call: mei/<sample>_mei.tsv.
+  TAF1 SVA (XDP; XL): not assessed (depth 2)
+  Alu, L1 and SVA copies the genome carries and the reference does not, found and genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. Most are common and harmless; the catalog rows are insertions known to cause disease. Not assessed: too few reads in that window to tell. Not seen is not proof of absence: short reads find an SVA's edges, not its body. Call filtered out: MEGAnE called an insertion there but flagged it (LC is low confidence), so it is not a finding, and not proof of absence either. Every call: mei/<sample>_mei.tsv.
 
 ## Repeat Expansions (ExpansionHunter)
 ---
@@ -202,9 +202,9 @@
   LCE3B/LCE3C copies (from depth): 1 (estimate 1.0). Reading: one deleted
   CCL3L1/CCL3L3 copies (from depth): not assessed (low depth)
   GBA1, GBAP1 (agCN): 4 (2 region(s), quality 35.25 or more, filter PASS). Reading: agCN of GBA1 and its pseudogene GBAP1 together, usually 4; under 4 means a copy is missing, as a recombinant GBA1-GBAP1 allele (Gaucher disease) can leave; over 4, an extra copy
+  PMS2, PMS2CL (agCN): chr7:5970001-5980000 4 (quality inf, filter PASS); chr7:5980001-5990000 3 (quality inf, filter LowQual)
   STRC, STRCP1 (agCN): unreadable: S_strc_copy_number.tsv lacks the copy-number columns
   mytable (agCN): not assessed: no read over the locus
-  pms2 (agCN): chr7:5970001-5980000 4 (quality inf, filter PASS); chr7:5980001-5990000 3 (quality inf, filter LowQual)
   Copy-number intervals (ClinGen recurrent regions, carrier deletions, AZF; from depth): 4 rows (3 called, 1 not assessed); 2 with a deletion or a duplication
     Deletion: AZFc (AZFc, chrY:23000001-26000000), 0 of 1 copies
     Duplication: dup (X1, chr1:2-2), 3 of 2 copies

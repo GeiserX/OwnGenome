@@ -1,15 +1,11 @@
 //! The live run page served by `og live serve`, in a headless Chrome
-//! (og-browser; skipped without Chrome, except in CI): the step map, a box
-//! that repaints after a stored message, a stream refused with 503 and
-//! opened again, a box's detail with its tasks and its report anchors, and
-//! no policy violation.
+//! (og-browser; skipped without Chrome, except in CI): the step map, a
+//! snapshot reload after a stored message, report anchors and the site's policy.
 
 #[path = "port_live_server_util.rs"]
 mod util;
 
 use og_browser::{Browser, Value, chrome_or_skip};
-use std::sync::atomic::Ordering;
-use std::thread;
 use std::time::Duration;
 use util::*;
 
@@ -27,7 +23,7 @@ fn box_state(b: &mut Browser, step: &str) -> String {
 }
 
 #[test]
-fn the_run_page_draws_the_steps_and_follows_the_stream() {
+fn the_run_page_draws_steps_from_a_fresh_document() {
     let Some(chrome) = chrome_or_skip("load the live run page") else {
         return;
     };
@@ -69,7 +65,8 @@ fn the_run_page_draws_the_steps_and_follows_the_stream() {
     assert!(n.parse::<usize>().is_ok_and(|n| n >= 4), "boxes: {n}");
     assert_eq!(box_state(&mut b, "06"), "done");
 
-    // A stored message repaints its box.
+    // A stored message produces a new document.
+    b.eval("window.previousDocument = true").unwrap();
     assert_eq!(box_state(&mut b, "07"), "waiting");
     store(
         &w,
@@ -85,42 +82,9 @@ fn the_run_page_draws_the_steps_and_follows_the_stream() {
     );
     assert_eq!(text(after), "running", "07 did not repaint");
 
-    // Every stream slot taken: the stream answers 503, and the page opens it
-    // again once a slot is free.
-    let live = srv.live();
-    let keep = live.max_streams.swap(0, Ordering::SeqCst);
-    b.go(&format!("{base}/runs/{RUN}/")).unwrap();
-    let refused = wait(
-        &mut b,
-        "document.documentElement.dataset.pgpStatus === 'offline' || \
-         (document.documentElement.dataset.pgpStreams === '1' && \
-          document.documentElement.dataset.pgpStatus === 'ready' && window.PGP.state && 'loaded')",
-        10,
-    );
-    thread::sleep(Duration::from_secs(1));
-    live.max_streams.store(keep, Ordering::SeqCst);
-    let reopened = wait(
-        &mut b,
-        "Number(document.documentElement.dataset.pgpStreams) >= 2 && 'reopened'",
-        15,
-    );
-    let n0 = text(b.eval("window.PGP.state.events").ok());
-    thread::sleep(Duration::from_secs(1));
-    store(
-        &w,
-        RUN,
-        &[
-            r#"{"event": "pgp_step", "step": "07", "state": "ok", "utcTime": "2026-01-02T10:07:30Z"}"#,
-        ],
-    );
-    let n1 = wait(
-        &mut b,
-        &format!("window.PGP.state && window.PGP.state.events > {n0} && window.PGP.state.events"),
-        10,
-    );
-    assert!(
-        refused.is_some() && text(reopened.clone()) == "reopened" && n1.is_some(),
-        "{refused:?} {reopened:?} {n0} {n1:?}"
+    assert_eq!(
+        b.eval("typeof window.previousDocument").unwrap(),
+        Value::Str("undefined".into())
     );
 
     // A box's detail: its tasks, and a link to each section's report anchor.
@@ -230,7 +194,7 @@ fn the_report_reads_a_state_without_a_step_list_and_an_older_finding_link() {
         .ok(),
     );
     assert_eq!(got, "drawn");
-    thread::sleep(Duration::from_secs(1));
+    std::thread::sleep(Duration::from_secs(1));
     let errors = b.page_errors();
     assert!(errors.is_empty(), "{errors:?}");
 

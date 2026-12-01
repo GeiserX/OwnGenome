@@ -93,11 +93,22 @@ seed_sample() {
   printf 'placeholder\n' > "${g}/${s}/vcf/${s}.vcf.gz.tbi"
 }
 
-# host_cpus, host_mem_gb: the --max_cpus and --max_memory (in GB) run-all.sh
-# passes when neither THREADS nor the option is given.
+# Host resources before the fake engine's memory cap.
 host_cpus() { getconf _NPROCESSORS_ONLN; }
 host_mem_gb() {
   awk '/^MemTotal:/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null || echo $(( $(sysctl -n hw.memsize) / 1073741824 ))
+}
+
+# The fake Docker engine reports 16 GiB. run-all.sh uses that value when
+# the host has more RAM or cannot report its RAM.
+default_nextflow_mem_gb() {
+  local host_memory
+  host_memory=$(host_mem_gb)
+  if [ "$host_memory" -ge 1 ] && [ "$host_memory" -le 16 ]; then
+    echo "$host_memory"
+  else
+    echo 16
+  fi
 }
 
 # run_expect CODE NAME COMMAND [ARGS...]: run COMMAND, keep its output in
@@ -229,6 +240,28 @@ mk() {
     *) mkdir -p "$(dirname "$h")"; : > "$h" ;;
   esac
 }
+# A tracked report is promoted by the real publisher, which reads its JSON.
+if [ "$#" -ge 3 ] && [ "$1 $2 $3" = '/pgp-bin/og report render' ]; then
+  run_id= summary= search= charts=
+  while [ "$#" -ge 2 ]; do
+    case "$1" in
+      --run-id) run_id=$2 ;;
+      --json) summary=$2 ;;
+      --search-index) search=$2 ;;
+      --charts-json) charts=$2 ;;
+    esac
+    shift
+  done
+  if [ -n "$run_id" ] && [ -n "$summary" ]; then
+    mk "$summary"
+    printf '{"run_id":"%s","sections":{}}\n' "$run_id" > "$(host_path "$summary")"
+    for output in "$search" "$charts"; do
+      [ -n "$output" ] || continue
+      mk "$output"
+      printf '{}\n' > "$(host_path "$output")"
+    done
+  fi
+fi
 q="['\"]?"
 path='/[^[:space:];&|"'\'']+'
 while read -r p; do

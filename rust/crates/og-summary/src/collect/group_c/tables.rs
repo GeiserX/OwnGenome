@@ -1409,6 +1409,16 @@ pub fn chip(c: &Ctx<'_>) -> Out {
 
 // --- step 50 --------------------------------------------------------------------
 
+/// Normalize the status used by step 50 before "not assessed".
+pub fn normalize_mei_site_status(site: &mut Value) {
+    if let Value::Object(fields) = site
+        && let Some(Value::Str(status)) = fields.get_mut("status")
+        && status == "not callable"
+    {
+        *status = "not assessed".into();
+    }
+}
+
 pub fn mei(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("mei/{}_mei_sites.tsv", c.s())) else {
         return Ok(None);
@@ -1458,7 +1468,17 @@ pub fn mei(c: &Ctx<'_>) -> Out {
         )
         .set(
             "sites",
-            Value::Array(sites.rows.iter().map(|r| dots(r, &need)).collect()),
+            Value::Array(
+                sites
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        let mut site = dots(r, &need);
+                        normalize_mei_site_status(&mut site);
+                        site
+                    })
+                    .collect(),
+            ),
         )
         .val();
     Ok(Some((p, v)))

@@ -70,6 +70,15 @@
     "type": "string"
    }
   },
+  "clinical_assessment": {
+   "type": "object",
+   "required": ["version", "outcome", "witness"],
+   "properties": {
+    "version": {"enum": [1, 2, 3, 4]},
+    "outcome": {"enum": ["hom", "trans", "unphased", "unclear"]},
+    "witness": {"type": "array", "items": {"type": "string"}, "maxItems": 2}
+   }
+  },
   "carrier_row": {
    "type": "object",
    "required": [
@@ -162,6 +171,12 @@
      "type": "string"
     },
     "hemizygous": {
+     "type": "string"
+    },
+    "clinical_assessment": {
+     "$ref": "#/definitions/clinical_assessment"
+    },
+    "interpretation": {
      "type": "string"
     },
     "pair": {
@@ -1706,6 +1721,12 @@
             "$ref": "#/definitions/carrier_row"
            }
           },
+          "uncertain": {
+           "type": "array",
+           "items": {
+            "$ref": "#/definitions/carrier_row"
+           }
+          },
           "hom_or_hemizygous": {
            "type": "array",
            "items": {
@@ -1738,7 +1759,8 @@
                 "enum": [
                  "biallelic",
                  "possibly biallelic",
-                 "possibly biallelic (low-confidence call)"
+                 "possibly biallelic (low-confidence call)",
+                 "unclear"
                 ]
                }
               }

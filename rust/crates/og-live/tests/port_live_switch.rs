@@ -23,6 +23,7 @@
 mod util;
 
 use og_live::plugins::ResultsFns;
+use og_summary::publication;
 use pycompat::json::{Value, loads};
 use std::collections::BTreeSet;
 use std::fs;
@@ -179,8 +180,7 @@ impl Fam {
             .unwrap();
     }
 
-    /// `name`'s summary.json made older than the end of its step 06, so
-    /// results.json reads the summary the site collects from the folder.
+    /// Mark the saved summary as older than the end of step 06.
     fn stale(&self, name: &str) {
         let p = self.w.root().join(name).join("summary.json");
         fs::File::options()
@@ -450,17 +450,17 @@ fn family_entry(port: u16, name: &str) -> Value {
 
 #[test]
 fn home_counts_a_childs_results_to_act_on_from_the_summary_results_json_reads() {
-    // child_a's summary.json has no result to act on and is older than its
-    // step 06; the summary the site collects (results.json's) has two.
+    // Without a publication, the site collects two results to act on.
+    // The saved control below publishes an empty result.
     let f = Fam::new("switch-stale-child");
     f.run("child_a", r#"{"sections": {}, "planted_attention": 5}"#);
-    f.stale("child_a");
+    fs::remove_file(f.w.root().join("child_a/summary.json")).unwrap();
     let srv = start(f.config());
     let e = index_entry(srv.port(), "child_a");
     assert_eq!(
         acts(&e),
         Some(Value::Int(2)),
-        "home counts the stale summary.json: {e:?}"
+        "home failed to count the collected summary: {e:?}"
     );
     assert_eq!(
         field(&family_entry(srv.port(), "child_a"), "attention"),
@@ -482,17 +482,15 @@ fn home_counts_a_childs_results_to_act_on_from_the_summary_results_json_reads() 
 
 #[test]
 fn a_child_with_no_result_to_act_on_keeps_the_numbers_of_its_summary_json() {
-    // father_a is a child (of gf_a and gm_a). Its summary.json is older than
-    // step 06 and has no result to act on, nor has the collected summary,
-    // whose numbers differ: the home keeps summary.json's, as no gate applies.
+    // father_a is a child (of gf_a and gm_a). Its saved summary predates
+    // step 06 and has no result to act on. The home keeps its counts.
     let f = Fam::new("switch-stale-noact");
     f.run(
         "father_a",
         r#"{"sections": {}, "planted_attention": 3, "planted_top": ["stale top"], "planted_lead": "stale lead"}"#,
     );
     f.stale("father_a");
-    // A finished run: while a run goes, the home counts from the summary its
-    // page last read (a rule of its own, not the gate's).
+    // Mark the run finished without publishing another summary.
     let status = f.w.root().join("father_a/logs/run_status.tsv");
     let mut text = fs::read_to_string(&status).unwrap();
     text.push_str("meta\tfinished_utc\t2026-01-02 11:00:00 UTC\n");
@@ -506,7 +504,6 @@ fn a_child_with_no_result_to_act_on_keeps_the_numbers_of_its_summary_json() {
         Some(Value::Str("stale lead".into())),
     ];
     for round in ["first", "second"] {
-        // The second request finds the collected summary cached by the first.
         let e = index_entry(srv.port(), "father_a");
         assert_eq!(want(&e), stale, "{round} /runs.json: {e:?}");
     }
@@ -517,15 +514,15 @@ fn a_child_with_no_result_to_act_on_keeps_the_numbers_of_its_summary_json() {
 }
 
 #[test]
-fn a_running_childs_home_count_uses_the_summary_cached_by_the_child_gate() {
-    // father_a is a child with no result to act on in either summary.
-    // The first request reads summary.json and the child's gate collects
-    // the newer overview. The next request can use the cached summary.
+fn a_running_childs_home_count_changes_when_the_report_is_published() {
+    // Repeated requests keep the saved count for a child with no result to
+    // act on. The new count becomes visible when the report is published.
     let f = Fam::new("switch-running-noact");
-    f.run("father_a", r#"{"sections": {}, "planted_attention": 3}"#);
+    let saved = r#"{"sections": {}, "planted_attention": 3}"#;
+    f.run("father_a", saved);
     f.stale("father_a");
     let srv = start(f.config());
-    for (round, attention) in [("first", 3), ("second", 7)] {
+    let check = |round, attention| {
         let e = index_entry(srv.port(), "father_a");
         assert_eq!(
             field(&e, "state"),
@@ -538,7 +535,22 @@ fn a_running_childs_home_count_uses_the_summary_cached_by_the_child_gate() {
             Some(&Value::Int(attention)),
             "{round} /runs.json: {e:?}"
         );
-    }
+    };
+    check("first", 3);
+    check("second", 3);
+
+    let sample = f.w.root().join("father_a");
+    let progress = fs::read_to_string(sample.join("logs/run_status.tsv")).unwrap();
+    let stage = f.w.dir.join("staged-report");
+    write(
+        &stage.join("summary.json"),
+        r#"{"run_id": "running-child", "sections": {}, "planted_attention": 7}"#,
+    );
+    publication::start(&sample, "running-child").unwrap();
+    assert!(publication::progress(&sample, "running-child", progress).unwrap());
+    assert!(publication::report(&sample, "running-child", &stage).unwrap());
+    write(&sample.join("summary.json"), saved);
+    check("published", 7);
 }
 
 #[test]

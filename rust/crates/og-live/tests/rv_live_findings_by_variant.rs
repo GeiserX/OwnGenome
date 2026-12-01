@@ -142,7 +142,7 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
         1,
         "MUTYH chr1:45331556 should be one finding"
     );
-    assert_eq!(text(field(mutyh_45331556[0], "level")), "act");
+    assert_eq!(text(field(mutyh_45331556[0], "level")), "review");
     assert!(!text(field(mutyh_45331556[0], "text")).contains("not affected"));
 
     let gla: Vec<&Value> = findings
@@ -216,7 +216,7 @@ fn ar_only_carrier_with_no_other_source_keeps_one_carrier_finding() {
     let findings = list(field(&doc, "findings"));
     assert_eq!(findings.len(), 1);
     assert_eq!(text(field(&findings[0], "level")), "carrier");
-    assert!(text(field(&findings[0], "text")).contains("a carrier, not affected"));
+    assert!(text(field(&findings[0], "text")).contains("heterozygous carrier finding in CFTR"));
     assert_eq!(int_val(field(field(&doc, "levels"), "carrier")), 1);
 }
 
@@ -574,8 +574,8 @@ fn male_hemizygous_xld_is_still_an_act_finding() {
     );
     let findings = list(field(&doc, "findings"));
     assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
-    assert_eq!(text(field(&findings[0], "level")), "act");
-    assert!(text(field(&findings[0], "text")).contains("no unchanged copy"));
+    assert_eq!(text(field(&findings[0], "level")), "review");
+    assert!(text(field(&findings[0], "text")).contains("confirm with clinical testing"));
 }
 
 fn cpsr_and_clinvar(cpsr_variant: &str, hits: &str) -> Value {

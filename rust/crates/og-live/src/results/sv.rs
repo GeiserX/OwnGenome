@@ -868,7 +868,7 @@ mod tests {
     }
 
     /// The MEI table names the call MEGAnE flagged, beside its status, and
-    /// shows a site with too few reads as not callable.
+    /// shows a site with too few reads as not assessed, including older summaries.
     #[test]
     fn live_mei_names_the_filtered_call_and_the_site_not_assessed() {
         let summary = parse(
@@ -894,7 +894,7 @@ mod tests {
                 "chr9:105639660 SVA_F 1 copy LC"
             ]
         );
-        assert_eq!(row(1)[4], "not callable");
+        assert_eq!(row(1)[4], "not assessed");
         assert!(shown.attention);
     }
 
