@@ -25,8 +25,10 @@ LOG=${FAKE_DOCKER_LOG:-/dev/null}
 ARGV=$(printf '%q ' "$@")
 record() {
   # Scatter workers share this file. Keep each complete call on its own line.
+  local lock=0
+  if { [ ! -e "$LOG" ] || [ -f "$LOG" ]; } && command -v flock >/dev/null; then lock=1; fi
   {
-    if [ -f "$LOG" ] && command -v flock >/dev/null; then flock 9 || return; fi
+    if [ "$lock" -eq 1 ]; then flock 9 || return; fi
     printf "%s\n" "$1 :: $ARGV" >&9
   } 9>>"$LOG"
 }
