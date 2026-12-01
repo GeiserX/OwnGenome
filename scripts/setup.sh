@@ -295,12 +295,8 @@ if [ -n "$GNOMAD_SV_SHA_OVERRIDE" ]; then GNOMAD_SV_SHA256=$GNOMAD_SV_SHA_OVERRI
 if [ -n "$MANE_SHA_OVERRIDE" ]; then MANE_SUMMARY_SHA256=$MANE_SHA_OVERRIDE; fi
 
 # Every download goes through og (og setup fetch), so og is built before the
-# first one. Then, when the raw downloads are kept, the sources this run
-# downloads must fit in the downloads folder: og setup plan --check refuses
-# up front instead of filling the disk halfway (--no-keep-downloads, or
-# OG_DOWNLOADS on a larger disk, are the ways out it names). SETUP_DISK_CHECK=false
-# skips that check: the test harnesses set it, as their sources are small
-# fixtures, not the sizes the table records.
+# first one. The chosen installer checks the kept downloads fit before it
+# starts. Test harnesses use SETUP_DISK_CHECK=false for their small fixtures.
 if ! $PULL_ONLY; then
   # OG names another og (the tests set it); otherwise bin/og is built when it
   # is stale or does not run here. The downloads need only this machine's og,
@@ -312,14 +308,6 @@ if ! $PULL_ONLY; then
       && ! "${PGP_ROOT}/rust/og.sh" install; then
     echo "ERROR: could not build og, which does every download of setup: run ${0} --og and look at its error." >&2
     exit 1
-  fi
-  if [ "$SETUP_KEEP_DOWNLOADS" = true ] && [ "${SETUP_DISK_CHECK:-true}" != false ] && [ -z "$REFRESH" ] && [ "${SETUP_EVERYTHING_SCOPE:-}" != row ]; then
-    if $EVERYTHING_SETUP; then PLAN_FOR=(--all)
-    elif [ -n "$OPT_IN" ]; then PLAN_FOR=(--for "$OPT_IN")
-    elif $SAMPLE_QC_ONLY; then PLAN_FOR=(--for sample-qc-data)
-    elif $CLINICAL_DATA; then PLAN_FOR=(--for setup)
-    else PLAN_FOR=(--for setup --skip clinical-data); fi
-    og_setup plan "${PLAN_FOR[@]}" --check > /dev/null || exit 1
   fi
 fi
 
@@ -333,7 +321,11 @@ case "${OG_SETUP:-og}" in
   og)
     if $PULL_ONLY; then SETUP_FLAG=--pull-only
     elif $SAMPLE_QC_ONLY; then SETUP_FLAG=--sample-qc-data
-    else SETUP_FLAG=${OPT_IN:+--${OPT_IN}}; fi
+    elif $EVERYTHING_SETUP; then SETUP_FLAG=--everything
+    elif [ -n "$REFRESH" ]; then SETUP_FLAG=--refresh
+    elif [ -n "$OPT_IN" ]; then SETUP_FLAG=--${OPT_IN}
+    elif ! $CLINICAL_DATA; then SETUP_FLAG=--no-clinical-data
+    else SETUP_FLAG=setup; fi
     if $PULL_ONLY; then
       if [ -n "${OG:-}" ]; then
         [ -x "$OG" ] || { echo "ERROR: OG=${OG} is not an executable og" >&2; exit 1; }
@@ -343,11 +335,22 @@ case "${OG_SETUP:-og}" in
         exit 1
       fi
     fi
-    if [ -n "$SETUP_FLAG" ] && og_setup ported "$SETUP_FLAG" > /dev/null; then
-      OG_SETUP_SCRIPT=$0 PGP_ROOT=$PGP_ROOT exec "$(og_bin)" setup install "$SETUP_FLAG" "$@"
+    if og_setup ported "$SETUP_FLAG" > /dev/null; then
+      OG_SETUP_SCRIPT=$0 PGP_ROOT=$PGP_ROOT exec "$(og_bin)" setup install "${ARGS[@]}"
     fi ;;
   *) echo "ERROR: OG_SETUP must be og or bash, got '${OG_SETUP}' (bash runs this script's own installers)" >&2; exit 2 ;;
 esac
+
+if ! $PULL_ONLY; then
+  if [ "$SETUP_KEEP_DOWNLOADS" = true ] && [ "${SETUP_DISK_CHECK:-true}" != false ] && [ -z "$REFRESH" ] && [ "${SETUP_EVERYTHING_SCOPE:-}" != row ]; then
+    if $EVERYTHING_SETUP; then PLAN_FOR=(--all)
+    elif [ -n "$OPT_IN" ]; then PLAN_FOR=(--for "$OPT_IN")
+    elif $SAMPLE_QC_ONLY; then PLAN_FOR=(--for sample-qc-data)
+    elif $CLINICAL_DATA; then PLAN_FOR=(--for setup)
+    else PLAN_FOR=(--for setup --skip clinical-data); fi
+    og_setup plan "${PLAN_FOR[@]}" --check > /dev/null || exit 1
+  fi
+fi
 
 # What a full setup could not install, one "what|retry command" entry each.
 # The summary lists them, and a run with any left exits SETUP_PARTIAL_EXIT.
@@ -2445,13 +2448,13 @@ install_clinical_data() {
   for rel in "$VEP_CACHE_RELEASE" bundle "$PCGR_VEP_CACHE_RELEASE"; do
     if [ "${SETUP_EVERYTHING_SCOPE:-}" = row ] && [ "$rel" = "$VEP_CACHE_RELEASE" ]; then continue; fi
     if [ "$rel" = bundle ]; then
-      [ ! -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data" ] || { echo "[OK] PCGR/CPSR bundle already present."; continue; }
+      [ ! -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38" ] || { echo "[OK] PCGR/CPSR bundle already present."; continue; }
       if clinical_disk_ok "${GENOME_DIR}/pcgr_data" 15 'PCGR/CPSR bundle' "$(source_of pcgr_bundle path)"; then
         install_pcgr_bundle "${GENOME_DIR}/pcgr_data" || { missing=1; echo "[WARN] Could not install PCGR/CPSR. Step 17 needs it; run: ./scripts/setup.sh --clinical-data \"${GENOME_DIR}\""; }
       else
         missing=1
       fi
-      [ -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data" ] \
+      [ -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38" ] \
         || note_missing "PCGR/CPSR bundle ${PCGR_DATA_BUNDLE} (step 17)" "${SETUP_CMD} --clinical-data \"${GENOME_DIR}\""
     else
       [ ! -f "${dir}/homo_sapiens/${rel}_GRCh38/info.txt" ] || { echo "[OK] VEP ${rel} cache already present."; continue; }

@@ -177,7 +177,7 @@ pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let pin_key = name
             .rsplit('.')
             .next()
-            .map(|ext| format!("VB2_PANEL_{ext}_SHA256"));
+            .map(|ext| format!("VB2_PANEL_{}_SHA256", ext.to_ascii_uppercase()));
         let sha = pin_key
             .as_deref()
             .and_then(|k| r.pins.get(k))

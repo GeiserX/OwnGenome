@@ -174,20 +174,25 @@ fn ignored_at_start() -> Vec<i32> {
 /// its PID lock. Waiters cannot rename a replacement PID lock, and the stable
 /// directory inode needs no lock file to create or unlink.
 pub(crate) fn scores_guard(dir: &Path, out: &mut dyn Write) -> io::Result<File> {
+    directory_guard(dir, &dir.join(".setup-scores.lock"), out)
+}
+
+/// Serialize installers on an existing directory inode without creating a lock file.
+pub(crate) fn directory_guard(dir: &Path, label: &Path, out: &mut dyn Write) -> io::Result<File> {
     on_signals()?;
     let file = File::open(dir)?;
-    lock_scores(&file, dir, out)?;
+    lock_directory(&file, label, out)?;
     Ok(file)
 }
 
-fn lock_scores(fd: impl AsFd, dir: &Path, out: &mut dyn Write) -> io::Result<()> {
+fn lock_directory(fd: impl AsFd, label: &Path, out: &mut dyn Write) -> io::Result<()> {
     match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => return Ok(()),
         Err(Errno::WOULDBLOCK) => {
             let _ = writeln!(
                 out,
                 "  Waiting for {} (held by another installer)...",
-                dir.join(".setup-scores.lock").display()
+                label.display()
             );
             let _ = out.flush();
         }
@@ -208,7 +213,7 @@ pub fn scores_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write
         let _ = writeln!(err, "Usage: og setup lock-scores DIR <&FD");
         return 2;
     };
-    match lock_scores(io::stdin(), Path::new(dir), out) {
+    match lock_directory(io::stdin(), &Path::new(dir).join(".setup-scores.lock"), out) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(err, "ERROR: cannot lock annotation scores in {dir}: {e}");

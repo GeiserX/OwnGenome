@@ -618,6 +618,7 @@ impl Vars {
 
 /// Everything an installer reads: the checkout, the environment and
 /// versions.env.
+#[derive(Clone)]
 pub struct Run {
     pub root: PathBuf,
     pub vars: Vars,
@@ -721,6 +722,7 @@ impl Run {
             match field {
                 "path" => Ok(ctx.path(row, None)?.to_string_lossy().into_owned()),
                 "url" => ctx.url(row, None),
+                "value" => ctx.value(&s, row, None),
                 f => Err(format!("ERROR: unknown field {f}")),
             }
         })();
@@ -783,15 +785,9 @@ impl Run {
     /// `_get URL -` of common.sh with its errors discarded: the body, or
     /// `None` when the transfer failed.
     pub fn get_quiet(&self, url: &str) -> Option<Vec<u8>> {
-        let o = crate::child::output(
-            Command::new(&self.og)
-                .args(["setup", "fetch", "--get", url, "-"])
-                .env("PGP_ROOT", &self.root)
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null()),
-        )
-        .ok()?;
-        o.status.success().then_some(o.stdout)
+        let knobs = Knobs::from(&self.vars.lookup()).ok()?;
+        let (ok, stdout) = fetch::get(url, fetch::Out::Stdout, &knobs).ok()?;
+        ok.then_some(stdout)
     }
 }
 
@@ -863,11 +859,17 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return code;
     }
     let root = fetch::root_of(None);
-    let vars = Vars::from_process();
+    let vars = match Vars::checked_from_process() {
+        Ok(vars) => vars,
+        Err(e) => {
+            let _ = writeln!(err, "{e}");
+            return 2;
+        }
+    };
     let script = vars
         .nonempty("OG_SETUP_SCRIPT")
         .map(str::to_owned)
-        .unwrap_or_else(|| root.join("scripts/setup.sh").to_string_lossy().into_owned());
+        .unwrap_or_else(|| "./scripts/setup.sh".to_owned());
     let bash = match vars.get("OG_SETUP").unwrap_or("") {
         "" | "og" => false,
         "bash" => true,
