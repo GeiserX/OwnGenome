@@ -474,7 +474,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    const FILES: [&str; 8] = [
+    const FILES: [&str; 7] = [
         LIST,
         "main.nf",
         "nextflow.config",
