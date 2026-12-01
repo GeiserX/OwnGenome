@@ -13,13 +13,19 @@ cp "$REPO"/scripts/lib/* "$checkout/scripts/lib/"
 cp "$REPO"/versions.env "$checkout/"
 ln -s "$REPO/assets" "$checkout/assets"
 printf 'echo "report called"\n' > "$checkout/scripts/24-html-report.sh"
+# run-all.sh may publish the report run through scripts/publish-run.sh; like
+# the report steps, publication is stubbed here.
+printf 'exit 0\n' > "$checkout/scripts/publish-run.sh"
 touch "$checkout/bin/write_manifest.sh" "$checkout/scripts/generate-report.sh" "$checkout/scripts/ownhealth-facts.sh"
 
-cat > "$checkout/nextflow.config" <<'CONFIG'
+# The task image is the runtime image from versions.env.
+og_image=$(sed -n 's/^OG_IMAGE="\(.*\)".*/\1/p' "$REPO/versions.env")
+[ -n "$og_image" ] || { echo 'versions.env has no OG_IMAGE.' >&2; exit 1; }
+cat > "$checkout/nextflow.config" <<CONFIG
 profiles {
     docker {
         docker.enabled = true
-        process.container = 'ubuntu:24.04'
+        process.container = '$og_image'
     }
 }
 process {
@@ -218,18 +224,14 @@ for mode in "$@"; do
             printf 'sample,fastq_1,fastq_2,bam,bam_index,vcf,vcf_index,sex\n%s,,,,,%s,%s,female\n' \
                 "$sample" "$GENOME_DIR/$sample/vcf/$sample.vcf.gz" "$GENOME_DIR/$sample/vcf/$sample.vcf.gz.tbi" > "$launch/samplesheet.csv"
             printf 'process\tsucceeded\tcached\tfailed\tignored\tunfinished\n' > "$launch/process_status.tsv"
-            (
-                # shellcheck source=scripts/lib/common.sh
-                . "$checkout/scripts/lib/common.sh"
-                mark_incomplete_pipeline_outputs "$GENOME_DIR" "$sample" interrupted
-            ) ;;
+            # A child shell keeps the library's top-level settings out of this test.
+            bash -euo pipefail -c '. "$1/scripts/lib/common.sh"; mark_incomplete_pipeline_outputs "$2" "$3" interrupted' \
+                _ "$checkout" "$GENOME_DIR" "$sample" ;;
         sibling-sample)
             pipeline_mode=publish
-            (
-                # shellcheck source=scripts/lib/common.sh
-                . "$checkout/scripts/lib/common.sh"
-                mark_incomplete_pipeline_outputs "$GENOME_DIR" s1 interrupted
-            ) ;;
+            # A child shell keeps the library's top-level settings out of this test.
+            bash -euo pipefail -c '. "$1/scripts/lib/common.sh"; mark_incomplete_pipeline_outputs "$2" "$3" interrupted' \
+                _ "$checkout" "$GENOME_DIR" s1 ;;
     esac
     case "$mode" in
         held|queued|healthy) args+=(--max_time '9 sec');;
@@ -331,7 +333,7 @@ for mode in "$@"; do
                 "$checkout/scripts/run-all.sh" "$sample" female --mode publish "${args[@]}" --max_time '1 hour' > "$work/recovery.log" 2>&1
                 test "$(cat "$published")" = $'first\nsecond'
                 test ! -e "$GENOME_DIR/$sample/.owngenome-incomplete"
-                ! grep -E 'nextflow run .* -resume([[:space:]]|$)' "$launch/.nextflow.log"
+                if grep -E 'nextflow run .* -resume([[:space:]]|$)' "$launch/.nextflow.log"; then echo "$mode regression: the recovery run used -resume" >&2; exit 1; fi
                 grep -Fxq 'report called' "$GENOME_DIR/$sample/logs/24-html-report.log"
             fi
             echo "$mode fallback control passed (launcher exit $rc)." ;;
@@ -345,7 +347,7 @@ for mode in "$@"; do
             assert_blocked "$sample"
             "$checkout/scripts/run-all.sh" "$sample" female --mode publish "${args[@]}" > "$work/recovery.log" 2>&1
             test ! -e "$GENOME_DIR/$sample/.owngenome-incomplete"
-            ! grep -E 'nextflow run .* -resume([[:space:]]|$)' "$launch/.nextflow.log"
+            if grep -E 'nextflow run .* -resume([[:space:]]|$)' "$launch/.nextflow.log"; then echo "$mode regression: the recovery run used -resume" >&2; exit 1; fi
             test "$(stat -c %s "$published")" -eq 3221225472
             test "$(sha_file "$published")" = "$(sha_file "$original")"
             grep -Fxq 'report called' "$GENOME_DIR/$sample/logs/24-html-report.log"
@@ -353,7 +355,7 @@ for mode in "$@"; do
         extended-limit)
             test "$rc" -eq 0
             test -n "$(find "$taskwork" -name long-finished -print -quit)"
-            ! grep -Fq 'ERROR: Nextflow made no task progress' "$work/$mode.log"
+            if grep -Fq 'ERROR: Nextflow made no task progress' "$work/$mode.log"; then echo "$mode regression: the watchdog reported a stall" >&2; exit 1; fi
             echo 'The resolved 35-second task limit protected a healthy 22-second task.' ;;
         sibling-sample)
             test "$rc" -eq 0
@@ -371,7 +373,7 @@ for mode in "$@"; do
             echo 'Fresh recovery kept the original input and ignored a newly published candidate.' ;;
         healthy)
             test "$rc" -eq 0
-            ! grep -Fq 'ERROR: Nextflow made no task progress' "$work/$mode.log"
+            if grep -Fq 'ERROR: Nextflow made no task progress' "$work/$mode.log"; then echo "$mode regression: the watchdog reported a stall" >&2; exit 1; fi
             test "$(grep -F 'Task completed > TaskHandler' "$launch/.nextflow.log" | grep -c 'name: ADVANCE')" -eq 3
             echo 'Healthy control passed at the 12-second limit.' ;;
     esac

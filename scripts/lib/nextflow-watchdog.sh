@@ -219,16 +219,16 @@ remove_nextflow_daemon_workers() {
 }
 
 remove_nextflow_containers() (
-  local run_id=$1 runtime=$2 receipt key rc=0
+  local run=$1 run_dir=$2 receipt key rc=0
   local -a options
   local -A seen=()
   shopt -s nullglob
-  for receipt in "$runtime"/daemon.*; do
+  for receipt in "$run_dir"/daemon.*; do
     mapfile -d '' -t options < "$receipt"
     printf -v key '%q ' "${options[@]}"
     [ -z "${seen[$key]:-}" ] || continue
     seen[$key]=1
-    if ! remove_nextflow_daemon_workers "$run_id" "${options[@]}"; then
+    if ! remove_nextflow_daemon_workers "$run" "${options[@]}"; then
       printf 'ERROR: Could not confirm Docker worker shutdown for selector %s.\n' "$key" >&2
       rc=1
     fi

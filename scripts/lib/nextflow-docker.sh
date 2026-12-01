@@ -3,6 +3,14 @@
 # from the Docker argv, after the task shell has expanded them.
 set -euo pipefail
 engine=${OWNGENOME_DOCKER_BIN:?}
+# The engine can be another wrapper that looks up docker on PATH. Drop this
+# wrapper's directory first, or that lookup would call this script again.
+rest="$PATH:" search=""
+while [ -n "$rest" ]; do
+  entry=${rest%%:*} rest=${rest#*:}
+  [ "$entry" = "${OWNGENOME_DOCKER_RUN_DIR:?}" ] || search+="$entry:"
+done
+PATH=${search%:}
 declare -a prefix=() args=("$@")
 while [ "$#" -gt 0 ]; do
   case "$1" in

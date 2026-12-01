@@ -94,6 +94,28 @@ if ! grep -Fq -- '--debug --context guarded run --label=org.owngenome.run=contro
   echo "Docker global context bypassed the launch label" >&2
   failed=1
 fi
+# The e2e engine is itself a wrapper that looks up docker on PATH. Started
+# from a task with the guarded wrapper first on PATH, the task must reach the
+# real engine once, with one launch label.
+guarded="$work/guarded" task_dir="$work/task/work/ab/${INNER:2:30}"
+mkdir -p "$guarded" "$task_dir"
+cp "$REPO/scripts/lib/nextflow-docker.sh" "$guarded/docker"
+touch "$task_dir/.command.run"
+: > "$work/commands"
+rc=0
+(
+  cd "$task_dir"
+  PATH="$guarded:$REPO/tests/e2e/bin:$PATH" E2E_LAZY_IMAGES='' OWNGENOME_NEXTFLOW_RUN=control OWNGENOME_DOCKER_RUN_DIR="$guarded" \
+    OWNGENOME_DOCKER_BIN="$REPO/tests/e2e/bin/docker" NXF_TASK_WORKDIR="$task_dir" NXF_BOXID=nxf-shim \
+    timeout -k 1 5 docker run --name nxf-shim example/tool:1.0
+) || rc=$?
+if [ "$rc" -ne 0 ] || [ "$(wc -l < "$work/commands")" -ne 1 ] ||
+  ! grep -Fxq -- "run --label=org.owngenome.run=control --label=org.owngenome.task=ab/bbbbbb --label=org.owngenome.task-attempt=nxf-shim --name nxf-shim example/tool:1.0" "$work/commands"; then
+  echo "A PATH-searching engine wrapper did not reach the engine once (exit $rc)." >&2
+  failed=1
+else
+  echo 'A PATH-searching engine wrapper reached the engine once with the task labels.'
+fi
 remove_nextflow_containers control "$work"
 grep -Fq -- "--debug --context guarded ps --all --quiet --no-trunc --filter label=org.owngenome.run=control" "$work/commands" || failed=1
 if [ "$failed" -eq 0 ]; then echo "Cleanup selected only the exact label, caught the late worker and reused the launch context."; fi
@@ -138,6 +160,7 @@ chmod +x "$work/nextflow"
 for mode in cleanup-failure hang-ps hang-inspect hang-kill; do
   mkdir "$work/$mode"
   rc=0
+  # shellcheck disable=SC2016 # bash -c expands its own $1 and $2
   WATCHDOG_FAKE_CASE="$mode" timeout --preserve-status -k 16 14 bash -c '
     export GENOME_DIR=$2
     . "$1/scripts/lib/common.sh"

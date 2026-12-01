@@ -13,6 +13,11 @@ cp "$REPO"/main.nf "$REPO"/nextflow.config "$REPO"/nextflow_schema.json "$REPO"/
 cp "$REPO"/scripts/run-all.sh "$REPO"/scripts/cyrius-constraints.txt "$checkout/scripts/"
 cp -R "$REPO/scripts/lib" "$checkout/scripts/"
 printf 'echo "report called"\n' > "$checkout/scripts/24-html-report.sh"
+# run-all.sh may publish the report run through scripts/publish-run.sh; like
+# the report steps, publication is stubbed here.
+printf 'exit 0\n' > "$checkout/scripts/publish-run.sh"
+# main.nf may check that the copy-number table is in bin/.
+cp "$REPO/bin/cn_loci.tsv" "$checkout/bin/"
 touch "$checkout/bin/write_manifest.sh" "$checkout/scripts/generate-report.sh" "$checkout/scripts/ownhealth-facts.sh"
 export GENOME_DIR="$work/genome" INPUT=vcf SKIP_VALIDATION=true TOOLS=roh
 export EH_CATALOG="$work/no-catalog" NXF_ANSI_LOG=false
@@ -59,11 +64,9 @@ case "$mode" in
 esac
 case "$mode" in
     ignored-recovery|missing-gvcf|missing-gvcf-index)
-        (
-            # shellcheck source=scripts/lib/common.sh
-            . "$checkout/scripts/lib/common.sh"
-            mark_incomplete_pipeline_outputs "$GENOME_DIR" "$sample" interrupted
-        ) ;;
+        # A child shell keeps the library's top-level settings out of this test.
+        bash -euo pipefail -c '. "$1/scripts/lib/common.sh"; mark_incomplete_pipeline_outputs "$2" "$3" interrupted' \
+            _ "$checkout" "$GENOME_DIR" "$sample" ;;
 esac
 rc=0
 "$checkout/scripts/run-all.sh" "$sample" female -stub -c "$work/local.config" \
