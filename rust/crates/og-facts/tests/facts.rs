@@ -1490,3 +1490,36 @@ fn secondary_findings_opt_out_refuses_a_previous_summary() {
     std::fs::remove_dir_all(d).unwrap();
     std::fs::remove_dir_all(cardiac_dir).unwrap();
 }
+
+#[test]
+fn secondary_findings_opt_out_preserves_cpic_coverage() {
+    let dir = folder(
+        "sf-opt-out-pgx",
+        r#""cpic":{"state":"ok","data":{"genes":[
+            {"gene":"RYR1","diplotype":"*1/*2","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"},
+            {"gene":"CACNA1S","diplotype":"Reference/Reference","phenotype":"Uncertain Susceptibility","status":"normal"}
+        ]}}"#,
+    );
+    std::fs::write(
+        dir.join(og_summary::secondary_findings::PREFERENCE),
+        "false\n",
+    )
+    .unwrap();
+    let path = dir.join("summary.json");
+    let mut summary = std::fs::read_to_string(&path).unwrap();
+    summary.insert_str(1, "\"secondary_findings\":false,");
+    std::fs::write(path, summary).unwrap();
+
+    let built = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    for (gene, state) in [("RYR1", "alt"), ("CACNA1S", "ref")] {
+        let rows = fact(&built, "pgx", gene);
+        assert_eq!(rows.len(), 1, "{gene} PGx fact");
+        assert_eq!(st(rows[0], &["value", "call_state"]), state, "{gene}");
+        let covered = coverage(&built, gene);
+        assert_eq!(covered.len(), 1, "{gene} coverage");
+        assert_eq!(st(covered[0], &["panel"]), "cpic", "{gene}");
+        assert_eq!(st(covered[0], &["state"]), "assessed", "{gene}");
+    }
+    assert!(coverage(&built, "MYH7").is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}

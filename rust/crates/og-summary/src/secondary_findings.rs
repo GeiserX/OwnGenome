@@ -120,3 +120,25 @@ impl VcfGenes {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pycompat::json::loads;
+
+    #[test]
+    fn pruning_hides_secondary_gene_names_regardless_of_case() {
+        assert!(hides("BRCA1|myh7:1"));
+        assert!(!hides("brca1"));
+
+        let mut value = loads(
+            r#"{"by_gene":{"mYh7":{"count":1},"brca1":{"count":2}},
+                "rows":[{"genes":["CFTR","myh7"]},{"gene":"brca1"}]}"#,
+        )
+        .unwrap();
+        prune_rows(&mut value);
+        let expected =
+            loads(r#"{"by_gene":{"brca1":{"count":2}},"rows":[{"gene":"brca1"}]}"#).unwrap();
+        assert_eq!(value, expected);
+    }
+}

@@ -1457,7 +1457,10 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
     let hide = secondary_findings::filtered(summary);
     for (gene, _) in &ctx.panels.acmg {
         if hide && secondary_findings::hides(gene) {
-            seen.insert(gene.clone());
+            // Only CPIC can report coverage for an opted-out gene.
+            if !ctx.panels.cpic.contains(gene) {
+                seen.insert(gene.clone());
+            }
         } else if seen.insert(gene.clone()) {
             rows.push(screen(gene, if hide { "other" } else { ACMG_SF }));
         }
@@ -1539,7 +1542,7 @@ fn coverage(ctx: &Ctx<'_>, summary: &Value) -> Vec<Value> {
         // A call stands on the sites that define it. The rest of a carrier
         // gene is the ClinVar screen's, and a gene step 16b could not read
         // keeps that verdict: neither reads "assessed" on the call alone.
-        let rest = if gene.starts_with("HLA-") {
+        let rest = if gene.starts_with("HLA-") || (hide && secondary_findings::hides(gene)) {
             None
         } else if ctx.panels.carrier_gene(gene).is_some() {
             Some(screen(gene, "carrier"))
