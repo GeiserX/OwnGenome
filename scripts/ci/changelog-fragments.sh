@@ -14,16 +14,20 @@
 #       line would end the release entry). Nothing else may sit in
 #       changelog.d/.
 #
-#   changelog-fragments.sh check [BASE]
-#       The pull-request check (Lint's markdown-links job). Lints, then, when
-#       BASE is set, looks at what HEAD changes since BASE. A change to a
-#       user-facing file must add or change a fragment. Not user-facing: CI
-#       and its scripts (.github/, scripts/ci/), tests (tests/,
-#       rust/crates/*/tests/), the changelog itself, and the agent and tool
-#       files listed in NOT_USER_FACING below. Two ways out, both visible in
-#       the history: every commit is from a bot (Renovate, Dependabot), or a
-#       commit carries the trailer "Changelog: none". Without BASE (a push to
-#       main, a manual run) it only lints.
+#   changelog-fragments.sh check [BASES]
+#       The pull-request check (Lint's markdown-links job). Lints, then looks
+#       at what HEAD changes since each base commit in BASES (full shas,
+#       separated by spaces). A change to a user-facing file must add or
+#       change a fragment. Not user-facing: CI and its scripts (.github/,
+#       scripts/ci/), tests (tests/, rust/crates/*/tests/), the changelog
+#       itself, and the agent and tool files listed in NOT_USER_FACING below.
+#       Two ways out, both visible in the history: every commit is from a bot
+#       (Renovate, Dependabot), or a commit carries the trailer
+#       "Changelog: none". New bullets in CHANGELOG.md fail too, unless the
+#       change also removes fragments (the release pull request that joins
+#       them). With no BASES it only lints (a push to main); a manual run
+#       (EVENT=workflow_dispatch) with no BASES fails, so a dispatched run
+#       cannot pass without looking for the fragment.
 #
 #   changelog-fragments.sh join
 #       At release, before the version bump: puts every fragment under
@@ -83,6 +87,46 @@ lint() {
   echo "OK: ${n} fragment(s) in ${DIR}/ read as changelog bullets"
 }
 
+# check_base BASE: what HEAD changes since BASE needs a fragment, or a way out.
+check_base() {
+  local BASE=$1 changed user added emails bullets
+  [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || die "the base must be a full commit sha (the value is not echoed)"
+  g merge-base --is-ancestor "$BASE" HEAD || die "${BASE} is not an ancestor of HEAD"
+  changed=$(g diff --name-only "$BASE" HEAD) || die "could not list the files changed since ${BASE}"
+  # New bullets in CHANGELOG.md belong in a fragment. Only the release pull
+  # request, which removes the fragments it joins, adds bullets there; a
+  # correction of an existing bullet adds none.
+  if grep -qxF CHANGELOG.md <<< "$changed" \
+    && ! g diff --name-only --diff-filter=D "$BASE" HEAD -- "${DIR}/" | grep -vxF "${DIR}/README.md" | grep -q .; then
+    bullets=$(g diff -U0 "$BASE" HEAD -- CHANGELOG.md | awk '/^\+- /{n++} /^-- /{n--} END{print n+0}')
+    [ "$bullets" -le 0 ] \
+      || die "this change adds ${bullets} bullet(s) to CHANGELOG.md: move them to a fragment, ${DIR}/<branch-name>.md, and leave CHANGELOG.md as main has it (${DIR}/README.md)"
+  fi
+  user=$(grep -vE "$NOT_USER_FACING" <<< "$changed" || true)
+  if [ -z "$user" ]; then
+    echo "OK: no user-facing file changed since ${BASE}, so no fragment is needed"
+    return 0
+  fi
+  added=$(g diff --name-only --diff-filter=AM "$BASE" HEAD -- "${DIR}/" | grep -vxF "${DIR}/README.md" || true)
+  if [ -n "$added" ]; then
+    echo "OK: the user-facing change since ${BASE} comes with its fragment:"
+    indent <<< "$added"
+    return 0
+  fi
+  emails=$(g log --no-merges --format=%ae "${BASE}..HEAD")
+  if [ -n "$emails" ] && ! grep -vqE '\[bot\]@users\.noreply\.github\.com$' <<< "$emails"; then
+    echo "OK: every commit since ${BASE} is from a bot (dependency update), so no fragment is needed"
+    return 0
+  fi
+  if g log --no-merges --format='%(trailers:key=Changelog,valueonly)' "${BASE}..HEAD" | grep -qix '[[:space:]]*none[[:space:]]*'; then
+    echo "OK: a commit since ${BASE} says 'Changelog: none'"
+    return 0
+  fi
+  echo "These user-facing files changed since ${BASE}:"
+  indent <<< "$user"
+  die "add a fragment: a new file ${DIR}/<branch-name>.md holding this change's bullet, as it will read under '### Every change' in CHANGELOG.md (see ${DIR}/README.md). Do not edit CHANGELOG.md for it. A change no user would notice may instead carry the commit trailer 'Changelog: none'."
+}
+
 case "$MODE" in
   lint)
     [ $# -eq 0 ] || die "lint takes no argument"
@@ -90,38 +134,18 @@ case "$MODE" in
     ;;
 
   check)
-    BASE=${1:-}
+    BASES=${1:-}
+    [ $# -le 1 ] || die "check takes one argument: the base commit(s), separated by spaces"
     lint
-    if [ -z "$BASE" ]; then
-      echo "OK: no base commit (not a pull request), so only the fragments were checked"
+    if [ -z "$BASES" ]; then
+      # A pull request always has a base. A manual run must name one, or a
+      # dispatched run would pass without looking for the fragment.
+      [ "${EVENT:-}" != workflow_dispatch ] \
+        || die "a manual run checks a branch against a base: dispatch with -f pr_base=<full sha of upstream main>"
+      echo "OK: no base commit (a push to main), so only the fragments were checked"
       exit 0
     fi
-    [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || die "the base must be a full commit sha (the value is not echoed)"
-    g merge-base --is-ancestor "$BASE" HEAD || die "${BASE} is not an ancestor of HEAD"
-    changed=$(g diff --name-only "$BASE" HEAD) || die "could not list the files changed since ${BASE}"
-    user=$(grep -vE "$NOT_USER_FACING" <<< "$changed" || true)
-    if [ -z "$user" ]; then
-      echo "OK: no user-facing file changed, so no fragment is needed"
-      exit 0
-    fi
-    added=$(g diff --name-only --diff-filter=AM "$BASE" HEAD -- "${DIR}/" | grep -vxF "${DIR}/README.md" || true)
-    if [ -n "$added" ]; then
-      echo "OK: the user-facing change comes with its fragment:"
-      indent <<< "$added"
-      exit 0
-    fi
-    emails=$(g log --no-merges --format=%ae "${BASE}..HEAD")
-    if [ -n "$emails" ] && ! grep -vqE '\[bot\]@users\.noreply\.github\.com$' <<< "$emails"; then
-      echo "OK: every commit is from a bot (dependency update), so no fragment is needed"
-      exit 0
-    fi
-    if g log --no-merges --format='%(trailers:key=Changelog,valueonly)' "${BASE}..HEAD" | grep -qix '[[:space:]]*none[[:space:]]*'; then
-      echo "OK: a commit says 'Changelog: none'"
-      exit 0
-    fi
-    echo "These user-facing files changed:"
-    indent <<< "$user"
-    die "add a fragment: a new file ${DIR}/<branch-name>.md holding this change's bullet, as it will read under '### Every change' in CHANGELOG.md (see ${DIR}/README.md). Do not edit CHANGELOG.md for it. A change no user would notice may instead carry the commit trailer 'Changelog: none'."
+    for BASE in $BASES; do check_base "$BASE"; done
     ;;
 
   join)
