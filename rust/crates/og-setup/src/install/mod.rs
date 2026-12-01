@@ -491,6 +491,19 @@ pub fn ported(key: &str) -> bool {
     registry().any(|p| p.key == key)
 }
 
+/// Dispatches KEY to the module that lists it in `PORTED`.
+pub(crate) fn run_module(
+    key: &str,
+    r: &Run,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Option<u8> {
+    MODULES
+        .iter()
+        .find(|(listed, _)| listed.iter().any(|x| x.key == key))
+        .and_then(|(_, run_fn)| run_fn(key, r, out, err))
+}
+
 /// A word as bash's `printf %q` writes it (bash 5.2, in a UTF-8 locale).
 pub fn shell_quote(s: &str) -> String {
     if s.is_empty() {
@@ -842,7 +855,10 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{HELP}");
         return 0;
     }
-    // common.sh's clinical helpers, which step 13 and a full setup's bash call.
+    // common.sh's clinical and data-file helpers, which steps and bash call.
+    if let Some(code) = base::part_cli(args, out, err) {
+        return code;
+    }
     if let Some(code) = clinical::part_cli(args, out, err) {
         return code;
     }
@@ -905,11 +921,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     }
     let key = p.mode.key().to_owned();
-    MODULES
-        .iter()
-        .find(|(listed, _)| listed.iter().any(|x| x.key == key))
-        .and_then(|(_, run_fn)| run_fn(&key, &run, out, err))
-        .unwrap_or_else(|| {
+    run_module(&key, &run, out, err).unwrap_or_else(|| {
             let _ = writeln!(
                 err,
                 "ERROR: og lists {key} as ported but runs no installer for it"
@@ -992,6 +1004,15 @@ pub fn ported_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> 
         let _ = writeln!(err, "usage: og setup ported FLAG");
         return 2;
     };
+    if flag == DEFAULT_RUN {
+        return if ported(DEFAULT_RUN) {
+            let _ = writeln!(out, "{flag}: og");
+            0
+        } else {
+            let _ = writeln!(out, "{flag}: bash (scripts/setup.sh)");
+            1
+        };
+    }
     match components::by_flag(flag) {
         Some(c) if c.ported() => {
             let _ = writeln!(out, "{flag}: og");

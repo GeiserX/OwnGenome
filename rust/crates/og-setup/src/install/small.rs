@@ -142,8 +142,14 @@ pub fn pull_only(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let dest = format!("{}/reference", r.genome);
     let mut rc = 0;
+    let somalier_sha = r
+        .pins
+        .get("SOMALIER_SITES_SHA256")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(SOMALIER_SITES_SHA256);
     let f = p(&format!("{dest}/somalier/sites.hg38.vcf.gz"));
-    if nonempty(&f) && sha256(&f) == SOMALIER_SITES_SHA256 {
+    if nonempty(&f) && sha256(&f) == somalier_sha {
         let _ = writeln!(
             out,
             "[OK] somalier sites (step 33) already present (sha256 matches)."
@@ -156,7 +162,7 @@ pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 show(&f)
             );
         }
-        if r.fetch(SOMALIER_SITES_URL, &f, "sha256", SOMALIER_SITES_SHA256, err) {
+        if r.fetch(SOMALIER_SITES_URL, &f, "sha256", somalier_sha, err) {
             let _ = writeln!(out, "[OK] somalier sites (step 33): {}", show(&f));
         } else {
             let _ = writeln!(
@@ -166,8 +172,18 @@ pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             rc = 1;
         }
     }
-    for (url, sha) in VB2_PANEL_FILES {
+    for (url, default_sha) in VB2_PANEL_FILES {
         let name = url.rsplit('/').next().unwrap_or(url);
+        let pin_key = name
+            .rsplit('.')
+            .next()
+            .map(|ext| format!("VB2_PANEL_{ext}_SHA256"));
+        let sha = pin_key
+            .as_deref()
+            .and_then(|k| r.pins.get(k))
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_sha);
         let f = p(&format!("{dest}/verifybamid2/{name}"));
         if nonempty(&f) && sha256(&f) == sha {
             continue;
