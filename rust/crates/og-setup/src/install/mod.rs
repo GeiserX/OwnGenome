@@ -903,7 +903,9 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 }
 
 /// setup.sh's check that the kept downloads fit (`og setup plan --check`),
-/// under the same conditions; `Some` exit code when it refuses.
+/// under the same conditions. Clinical installers also check each
+/// archive's temporary disk use, including under `--no-keep-downloads`.
+/// Returns an exit code when the kept-download plan refuses.
 fn disk_check(run: &Run, p: &Parsed, err: &mut dyn Write) -> Option<u8> {
     let v = &run.vars;
     if !p.keep_downloads

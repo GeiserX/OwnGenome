@@ -46,9 +46,13 @@ DU
 chmod +x "${CASE_WORK}/low-bin/df" "${CASE_WORK}/low-bin/du"
 
 # SIDE_TREE DIR: every folder, file and link under DIR with its mode, and
-# each file's checksum.
+# each file's checksum. The empty persistent Rust lock files are
+# installer metadata, so compare the installed data without them.
 side_tree() {
   (cd "$1" && find . -mindepth 1 -print | LC_ALL=C sort | while IFS= read -r f; do
+    case "$f" in
+      ./.setup.lock.flock|./vep_cache/.setup.lock.flock|./pcgr_data/.setup.lock.flock) continue ;;
+    esac
     m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")
     case "$f" in */.extract.*) f="${f%%/.extract.*}/.extract.X" ;; esac
     if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"
