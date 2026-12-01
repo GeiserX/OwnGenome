@@ -1654,7 +1654,14 @@ static MASKS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
             r"^(\[OK\] |WARNING: Only )\d+( GB free in )",
             "${1}<space>${2}",
         ),
-        (r"\b\d{1,2}:\d{2}:\d{2}\b", "<time>"),
+        (r"\b\d{1,2}:\d{2}:\d{2}(?:\.\d{3,})?\b", "<time>"),
+        // GATK uses a fresh hostname and reports the JVM's current heap.
+        // Keep the diagnostics, masking only those per-container values.
+        (
+            r"^(.*\bjava\.net\.UnknownHostException: )[0-9a-f]{12}(?:: [0-9a-f]{12})?(: )",
+            "${1}<container-id>${2}",
+        ),
+        (r"^(Runtime\.totalMemory\(\)=)\d+$", "${1}<bytes>"),
         (r"\b\d+(\.\d+)?\s?[kMGT]i?B/s\b", "<speed>"),
         (
             r"\b\d+(\.\d+)?\s?(ms|s|sec|secs|seconds|min|mins|minutes|h|hours)\b",
@@ -2131,6 +2138,25 @@ mod tests {
             ]
         );
         assert_eq!(w.skipped, 2);
+    }
+
+    #[test]
+    fn gatk_log_masks_container_hostname_clock_and_heap() {
+        let first = "01:23:45.111 main ERROR Could not determine local host name java.net.UnknownHostException: 0123456789ab: 0123456789ab: Temporary failure in name resolution\n\
+Caused by: java.net.UnknownHostException: 0123456789ab: Temporary failure in name resolution\n\
+01:23:45.222 INFO  NativeLibraryLoader - Loading libgkl_compression.so\n\
+Runtime.totalMemory()=100\n";
+        let second = first
+            .replace("0123456789ab", "ba9876543210")
+            .replace(".111", ".333")
+            .replace(".222", ".444")
+            .replace("=100", "=200");
+        assert_eq!(masked_log(first), masked_log(&second));
+        let changed = second.replace(
+            "Temporary failure in name resolution",
+            "Name or service not known",
+        );
+        assert_ne!(masked_log(first), masked_log(&changed));
     }
 
     #[test]
