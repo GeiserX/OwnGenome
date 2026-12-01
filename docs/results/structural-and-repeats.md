@@ -25,7 +25,7 @@ If you run Manta or Delly, you will see many **BND** calls — often hundreds or
 
 ### How Many Is Normal?
 
-A typical human genome has:
+These are rough guides for a short-read genome, not ranges OwnGenome measured. The counts depend on the callers you ran, read depth and your ancestry. A typical human genome has:
 - ~5,000-10,000 structural variants total
 - Most are in non-coding regions and harmless
 - ~5-20 may affect genes
