@@ -9,7 +9,7 @@
 #
 #   code   reads the paths a pull request changed, one per line, and prints
 #          true or false. It prints false only when every path is a page of
-#          the docs: a .md file under docs/ or at the top of the repository,
+#          the docs: any file under docs/, or a .md file at the top,
 #          and none of them is a page the jobs below read (`reads`). Any other
 #          path, or no path at all, prints true. The reason goes to stderr.
 #   jobs   prints the Guard jobs that skip when `code` says false: every job
@@ -46,8 +46,9 @@ YML=${GUARD_YML:-${REPO}/.github/workflows/guard.yml}
 
 die() { echo "ERROR: $*" >&2; exit 2; }
 
-# A page of the docs: Markdown under docs/ or at the top of the repository.
-is_doc() { [[ $1 == docs/*.md || ( $1 == *.md && $1 != */* ) ]]; }
+# A page of the docs: any file under docs/, or Markdown at the top of the
+# repository.
+is_doc() { [[ $1 == docs/* || ( $1 == *.md && $1 != */* ) ]]; }
 
 tracked() { git -C "$REPO" ls-files "$@"; }
 
@@ -105,8 +106,8 @@ reads() {
     printf '%s\n' "$pages"
     return 0
   fi
-  grep_files -ohIE '[A-Za-z0-9._/{}$-]*\.md' -- "${files[@]}" \
-    | sed -E 's#^.*[}]/##; s#^[$][A-Za-z_][A-Za-z0-9_]*/##; s#^\./##' \
+  grep_files -ohIE '[A-Za-z0-9._/{}$-]*(docs/[A-Za-z0-9._/-]+|\.md)' -- "${files[@]}" \
+    | sed -E 's#[.]$##; s#^.*[}]/##; s#^[$][A-Za-z_][A-Za-z0-9_]*/##; s#^\./##' \
     | sort -u | comm -12 - <(printf '%s\n' "$pages")
 }
 

@@ -21,7 +21,7 @@ concurrency:
 jobs:
   # Says whether a pull request changes anything besides docs pages
   # (scripts/ci/guard-scope.sh). code=false only when every changed file is
-  # a .md page under docs/ or at the top of the repository and no test of
+  # under docs/ or a .md file at the top of the repository, and no test of
   # a skipped job reads it; then the jobs whose `if:` reads this output
   # skip (fake-docker, helper-binaries, chrome, og-musl, parity: about 50 of
   # a run's 80 job-minutes). The rest read the pages and always run.
