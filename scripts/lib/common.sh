@@ -118,7 +118,7 @@ fi
 #   GENOME_DIR/SAMPLE         (when SAMPLE is set) is writable, at /genome/SAMPLE.
 #   --user UID:GID, HOME=/tmp outputs belong to the caller, not to root.
 # Opt-outs, each named at the call site with the reason:
-#   --net      the step downloads something (a database, a pip package).
+#   --net      the step downloads something (a database, a package wheel).
 #   --root     the image cannot run as an unprivileged user: the container runs
 #              as root (--user 0:0), also when the image names another user.
 #   --rw DIR   DIR (inside GENOME_DIR) is writable too, e.g. a shared index.
@@ -163,6 +163,10 @@ run_in() {
     args+=(-v "${GENOME_DIR}/${SAMPLE}:/genome/${SAMPLE}")
   fi
   "$CONTAINER_ENGINE" "${args[@]}" ${extra[@]+"${extra[@]}"} "$@" || rc=$?
+  # Exit 137 is a SIGKILL, under a --memory limit nearly always the kernel's
+  # out-of-memory killer. Most steps run under set -e and end right after
+  # this call, so without this line the step's log just stopped.
+  if [ "$rc" -eq 137 ]; then run_in_killed "$@" >&2 || true; fi
   if [ "$rc" -ne 0 ] && ! $root && [ -n "${SAMPLE:-}" ]; then
     # A root-owned *.lock (left by a Nextflow CRAM_ARCHIVE task under
     # --user root) is opened read-only and blocks nothing: not worth the hint.
@@ -175,6 +179,27 @@ run_in() {
     fi
   fi
   return "$rc"
+}
+
+# run_in_killed DOCKER-RUN-ARGS...: the one ERROR line run_in prints when its
+# container exits 137: the step, the image and the --memory limit the call
+# gave it. The image is the first argument that is the value of a *_IMAGE
+# variable (versions.env); the limit is read only before it, since the
+# tool's own arguments follow the image.
+run_in_killed() {
+  local a v img="" mem="" prev=""
+  for a in "$@"; do
+    [ -n "$a" ] || { prev=$a; continue; }
+    for v in $(compgen -A variable -X '!*_IMAGE'); do
+      if [ "$a" = "${!v}" ]; then img=$a; break; fi
+    done
+    [ -z "$img" ] || break
+    case "$prev" in --memory|-m) mem=$a ;; esac
+    case "$a" in --memory=*) mem=${a#*=} ;; esac
+    prev=$a
+  done
+  if [ -n "$img" ]; then img="the container of ${img}"; else img="a container"; mem=""; fi
+  echo "ERROR: ${0##*/}: ${img} was killed (exit 137), most likely out of memory (its --memory limit${mem:+ of ${mem}}, the memory Docker may use, or the host's). Give it more memory and run the step again; docs/troubleshooting.md, \"Container exits immediately with no output\", says how to confirm it."
 }
 
 # --- The alignment read count (steps 02 and 02a, validate-setup.sh) ----------
@@ -995,27 +1020,40 @@ scatter_beds() {
   ls "$dir"/*.bed
 }
 
-# scatter_jobs GB: how many units of a scattered caller run at once, when
-# each unit's container may use GB gigabytes. SCATTER_JOBS when it is set.
-# Else THREADS/2 (at least 1), lowered to the number of units whose GB fit
-# in the memory the container engine has (`info`'s MemTotal, to the nearest
-# GB; at least 1), with a NOTE on stderr that says so. Four 8 GB units do
-# not fit a 16 GB engine, and the kernel kills a container that runs out.
-# The rounding is on purpose: a VM given 16 GB reports a little less, and
-# two units should still run there. So the units' limits may exceed the
-# reported memory by up to half a GB; a limit is a ceiling, not what a unit
-# uses.
-# When the engine does not say, THREADS alone counts.
+# container_memory_bytes ENGINE: report the memory Docker or Podman exposes.
+container_memory_bytes() {
+  local engine=$1 bytes
+  bytes=$("$engine" info --format '{{.MemTotal}}' 2>/dev/null) || bytes=
+  if [[ ! "$bytes" =~ ^[1-9][0-9]*$ ]]; then
+    # Podman reports MemTotal under Host.
+    bytes=$("$engine" info --format '{{.Host.MemTotal}}' 2>/dev/null) || bytes=
+  fi
+  [[ "$bytes" =~ ^[1-9][0-9]*$ ]] || return 1
+  printf '%s\n' "$bytes"
+}
+
+# scatter_jobs GIB: how many units fit both the thread budget and the engine's
+# reported memory. Docker reads a limit of Ng as N GiB. SCATTER_JOBS can
+# lower the count. Without a memory reading, use the thread budget.
 scatter_jobs() {
-  local gb=$1 jobs mem have fit
-  if [ -n "${SCATTER_JOBS:-}" ]; then echo "$SCATTER_JOBS"; return 0; fi
+  local gib=$1 jobs bytes fit cap_bytes
   jobs=$(( THREADS / 2 > 1 ? THREADS / 2 : 1 ))
-  mem=$("$CONTAINER_ENGINE" info --format '{{.MemTotal}}' 2>/dev/null || true)
-  if [[ "$mem" =~ ^[0-9]+$ ]] && [ "$mem" -gt 0 ]; then
-    have=$(( (mem + 536870912) / 1073741824 ))
-    fit=$(( have / gb > 1 ? have / gb : 1 ))
+  if [ -n "${SCATTER_JOBS:-}" ]; then
+    if [[ ! "$SCATTER_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+      echo "ERROR: SCATTER_JOBS must be a positive whole number." >&2
+      return 2
+    fi
+    jobs=$(awk -v requested="$SCATTER_JOBS" -v limit="$jobs" 'BEGIN {printf "%d", (requested < limit ? requested : limit)}')
+  fi
+  if bytes=$(container_memory_bytes "$CONTAINER_ENGINE"); then
+    cap_bytes=$((gib * 1073741824))
+    fit=$((bytes / cap_bytes))
+    if [ "$fit" -eq 0 ]; then
+      echo "ERROR: ${CONTAINER_ENGINE} reports ${bytes} bytes. A scatter worker needs ${gib} GiB (${cap_bytes} bytes)." >&2
+      return 2
+    fi
     if [ "$fit" -lt "$jobs" ]; then
-      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} has ${have} GB and each unit may use ${gb} GB. SCATTER_JOBS sets the number." >&2
+      echo "NOTE: ${fit} unit(s) at a time, not ${jobs}: ${CONTAINER_ENGINE} reports ${bytes} bytes and each unit may use ${gib} GiB." >&2
       jobs=$fit
     fi
   fi

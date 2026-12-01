@@ -249,7 +249,8 @@ printf '%s\t%s\n' "/genome/${SAMPLE}/mito/${SAMPLE}_chrM.bam" "$SAMPLE" > "${EK_
 # shellcheck disable=SC2016  # expanded inside the container
 run_in --cpus 2 --memory 4g "$EKLIPSE_IMAGE" bash -c '
   EK=$(command -v eKLIPse.py)
-  python3 "$EK" -in "$1/input.tsv" -ref "$(dirname "$EK")/data/NC_012920.1.gb" -out "$1/out" -tmp "$1/tmp" -thread 2
+  ref="$(dirname "$EK")/data/NC_012920.1.gb"
+  python3 "$EK" -in "$1/input.tsv" -ref "$ref" -out "$1/out" -tmp "$1/tmp" -thread 2
 ' _ "/genome/${SAMPLE}/mito/eklipse"
 # eKLIPse stops with exit 1 on an error (set -e stops here then). Should it
 # still leave no table, there is none (the old one went at the start) and the

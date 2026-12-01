@@ -819,6 +819,7 @@ dependencies = [
  "regex-syntax",
  "rustix",
  "sha2",
+ "url",
 ]
 
 [[package]]

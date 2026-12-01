@@ -41,8 +41,8 @@
 # Env: SOMALIER_SITES  sites VCF (default reference/somalier/sites.hg38.vcf.gz),
 #                      inside GENOME_DIR
 #      THREADS         CPUs of GLnexus, Beagle and hap-ibd (default 8)
-#      GLNEXUS_MEM     memory of GLnexus's container in GB (default 16; GLnexus's
-#                      own --mem-gbytes budget is half of it)
+#      GLNEXUS_MEM     memory of GLnexus's container in GiB (default 32)
+#                      Its --mem-gbytes budget is a quarter of this, rounded down (at least 1).
 #      ANCESTRY_FINE_DIR  the phased reference panel and genetic maps the shared
 #                      segments need: step 26b's panel folder (setup.sh
 #                      --ancestry-fine-panel; default
@@ -68,7 +68,12 @@ if [ "$IBD_ONLY" = true ]; then
 else
   require_image GLNEXUS_IMAGE BCFTOOLS_IMAGE SOMALIER_IMAGE WHATSHAP_IMAGE OG_IMAGE
 fi
-GLNEXUS_MEM=${GLNEXUS_MEM:-16}
+GLNEXUS_MEM=${GLNEXUS_MEM:-32}
+if [ "$IBD_ONLY" != true ]; then
+  # shellcheck source=lib/resource-preflight.sh
+  . "$(dirname "$0")/lib/resource-preflight.sh"
+  check_step_memory "$CONTAINER_ENGINE" GLnexus GLNEXUS_MEM "$GLNEXUS_MEM"
+fi
 OUT="${GENOME_DIR}/${FAMILY}"
 OUT_C="/genome/${FAMILY}"
 PEDIGREE=${PEDIGREE:-${OUT}/pedigree.tsv}
@@ -251,12 +256,11 @@ echo ""
 echo "--- joint call (GLnexus, DeepVariantWGS)"
 rm -rf "${OUT}/glnexus_db"
 # --mem-gbytes sizes only GLnexus's RocksDB (block cache and bulk-load write
-# buffers); the alleles it discovers and the unifier's sites are held outside
-# it, so a budget near the limit leaves no room for them. GLnexus gets half
-# of GLNEXUS_MEM (the Nextflow GLNEXUS rule too).
+# buffers). Leave the rest for the allele and site tables. The quarter rule
+# keeps the database budget at 8 GiB as the default container grows to 32 GiB.
 run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" "$GLNEXUS_IMAGE" \
   glnexus_cli --config DeepVariantWGS --dir "${OUT_C}/glnexus_db" --threads "$THREADS" \
-    --mem-gbytes "$((GLNEXUS_MEM / 2 > 1 ? GLNEXUS_MEM / 2 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
+    --mem-gbytes "$((GLNEXUS_MEM / 4 > 1 ? GLNEXUS_MEM / 4 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
 rm -rf "${OUT}/glnexus_db"
 mv -f "${OUT}/family.bcf.tmp" "${OUT}/family.bcf"
 run_in --rw "$OUT" --cpus 2 --memory 4g "$BCFTOOLS_IMAGE" bcftools view -Oz -o "${OUT_C}/family.vcf.gz" "${OUT_C}/family.bcf"

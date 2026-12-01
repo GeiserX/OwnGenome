@@ -327,8 +327,9 @@ process MITO_DELETIONS {
     # report then says the deletions were not looked for.
     # A failed run can leave a partial CSV, so it is not read.
     CSV=
-    if python3 "\$EK" -in eklipse_input.tsv -ref "\$(dirname "\$EK")/data/NC_012920.1.gb" \\
-        -out eklipse_out -tmp eklipse_tmp -thread ${task.cpus}; then
+    ref="\$(dirname "\$EK")/data/NC_012920.1.gb"
+    if python3 "\$EK" -in eklipse_input.tsv -ref "\$ref" -out eklipse_out -tmp eklipse_tmp -thread ${task.cpus}
+    then
         CSV=\$(find eklipse_out -name eKLIPse_deletions.csv | head -n 1)
     else
         echo "WARNING: eKLIPse failed: no deletion table" >&2

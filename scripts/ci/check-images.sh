@@ -54,6 +54,7 @@ docs/research/                        dated research notes, kept as written
 scripts/ci/check-images.sh            this file: the exemptions and the faults its self-test plants
 scripts/ci/changed-images.sh          reads image references; its self-test plants made-up ones
 tests/fixtures/                       provenance notes name the image that wrote each fixture
+tests/rust/vectors/                   frozen oracle test vectors for Rust scanners
 '
 
 # Single literals that stay on purpose: file, image, reason. Each line allows
