@@ -41,7 +41,7 @@ fn dictionary(r: &Run, fasta: &str, refdir: &str, dict: &str, out: &mut dyn Writ
         return true;
     }
     let _ = writeln!(out, "Creating the sequence dictionary {dict}...");
-    let part = format!("{}.part.dict", dict.trim_end_matches(".dict"));
+    let part = format!("{}.part.dict", dict.strip_suffix(".dict").unwrap_or(dict));
     keep::rm_rf(&[&part], err);
     if let (Some(reference), Some(dest)) = (container_path(r, fasta, err), container_path(r, &part, err))
         && container(r, refdir, &[&r.version("GATK_IMAGE"), "gatk", "CreateSequenceDictionary", "-R", &reference, "-O", &dest], out, err)

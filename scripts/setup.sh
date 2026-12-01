@@ -335,7 +335,7 @@ case "${OG_SETUP:-og}" in
         exit 1
       fi
     fi
-    if og_setup ported "$SETUP_FLAG" > /dev/null; then
+    if og_setup ported "$SETUP_FLAG" > /dev/null 2>&1; then
       OG_SETUP_SCRIPT=$0 PGP_ROOT=$PGP_ROOT exec "$(og_bin)" setup install "${ARGS[@]}"
     fi ;;
   *) echo "ERROR: OG_SETUP must be og or bash, got '${OG_SETUP}' (bash runs this script's own installers)" >&2; exit 2 ;;

@@ -627,7 +627,7 @@ pub struct Run {
     /// The install folder, without its trailing slash ("" for none).
     pub genome: String,
     pub pins: indexmap::IndexMap<String, String>,
-    /// The og binary, for the transfers setup ran as `og setup fetch --get`.
+    /// The og binary, for installer commands that use a separate og entry point.
     pub og: PathBuf,
 }
 
@@ -786,8 +786,7 @@ impl Run {
     /// `None` when the transfer failed.
     pub fn get_quiet(&self, url: &str) -> Option<Vec<u8>> {
         let knobs = Knobs::from(&self.vars.lookup()).ok()?;
-        let (ok, stdout) = fetch::get(url, fetch::Out::Stdout, &knobs).ok()?;
-        ok.then_some(stdout)
+        fetch::get_quiet(url, &knobs)
     }
 }
 

@@ -1648,6 +1648,9 @@ fn mask_dates(line: &str) -> String {
 
 static MASKS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     [
+        // Side A's install occupies disk before side B runs. Keep the
+        // status, any warning, and the measured path in the log comparison.
+        (r"^(\[OK\] |WARNING: Only )\d+( GB free in )", "${1}<space>${2}"),
         (r"\b\d{1,2}:\d{2}:\d{2}\b", "<time>"),
         (r"\b\d+(\.\d+)?\s?[kMGT]i?B/s\b", "<speed>"),
         (
@@ -2139,6 +2142,13 @@ mod tests {
             "100 192.3M 100 192.3M   0      0  9.51M      0   00:20   00:20          6.83M\n100 597.6k 100 597.6k   0      0 689.5k      0                              0\nUnable to find image 'staphb/bcftools:1.24' locally\nkept\n",
         );
         assert_eq!(l, ["kept"]);
+        assert_eq!(
+            masked_log("[OK] 159 GB free in /data.\nWARNING: Only 32 GB free in /data. Need at least 50 GB for references.\n"),
+            [
+                "[OK] <space> GB free in /data.",
+                "WARNING: Only <space> GB free in /data. Need at least 50 GB for references.",
+            ]
+        );
         let l = masked_log("100 apples\n");
         assert_eq!(l, ["100 apples"]);
         // git clone's progress rows come at other points in two runs, and

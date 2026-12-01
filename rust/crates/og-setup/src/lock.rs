@@ -361,7 +361,7 @@ impl FileLock {
 /// Wait for the installer lock and report contention on OUT. The suffix
 /// keeps the persistent file separate from the old Bash lock directory,
 /// which some existing installations may still have.
-pub(crate) fn acquire_file(lock: &Path, out: &mut dyn Write) -> io::Result<FileLock> {
+pub fn acquire_file(lock: &Path, out: &mut dyn Write) -> io::Result<FileLock> {
     on_signals()?;
     let mut path = lock.as_os_str().to_os_string();
     path.push(".flock");

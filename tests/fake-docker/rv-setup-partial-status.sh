@@ -39,21 +39,17 @@ for a in x86_64 aarch64; do
 done
 SETUP="${COPY}/scripts/setup.sh"
 
-# A fake sha256sum: the pinned digest for the tandem-repeat map, gnomAD's chrM
-# sites, step 11's allele-frequency panel and step 33's files (somalier's
-# sites and VerifyBamID2's panel, which setup.sh pins itself and checks again
-# when they are already there), the real one for every other file.
+# Supply Bash's hardcoded SHA-256 pins for the four step 33 fixture files.
+# The other fixtures use their real digests from the copied versions.env.
 real_sha=$(command -v sha256sum || true)
 mkdir -p "${CASE_WORK}/sha-bin"
 {
-  printf '%s %s\n' "${TANDEM_REPEATS_URL##*/}" "$TANDEM_REPEATS_SHA256" "${GNOMAD_MITO_URL##*/}" "$GNOMAD_MITO_SHA256" \
-    "${ROH_AF_PANEL_URL##*/}" "$ROH_AF_PANEL_SHA256"
   # shellcheck disable=SC2016  # expanded by the inner bash
   bash -c 'eval "$(sed -n "/^SOMALIER_SITES_SHA256=/p; /^VB2_PANEL_FILES=\"/,/\"\$/p" "$1")"
     printf "sites.hg38.vcf.gz %s\n" "$SOMALIER_SITES_SHA256"
     while read -r u s; do printf "%s %s\n" "${u##*/}" "$s"; done <<<"$VB2_PANEL_FILES"' _ "${REPO_ROOT}/scripts/setup.sh"
 } > "${CASE_WORK}/sha-bin/pins"
-[ "$(wc -l < "${CASE_WORK}/sha-bin/pins")" -eq 7 ] || { echo "FAIL: expected 7 pinned digests, got:"; cat "${CASE_WORK}/sha-bin/pins"; exit 1; }
+[ "$(wc -l < "${CASE_WORK}/sha-bin/pins")" -eq 4 ] || { echo "FAIL: expected 4 pinned digests, got:"; cat "${CASE_WORK}/sha-bin/pins"; exit 1; }
 cat > "${CASE_WORK}/sha-bin/sha256sum" <<SHA
 #!/usr/bin/env bash
 pin=\$(awk -v n="\${1##*/}" '\$1 == n {print \$2}' "${CASE_WORK}/sha-bin/pins")
@@ -65,10 +61,10 @@ export PATH="${CASE_WORK}/sha-bin:${PATH}"
 
 # The Rust installer checks SHA-256 itself. Pin the fixture's real bytes in
 # this checkout's settings, while the shim supplies Bash's hardcoded pins.
-fixture_sha=$(printf 'x\\n' | sha256sum | awk '{print $1}')
-for key in TANDEM_REPEATS_SHA256 GNOMAD_MITO_SHA256 ROH_AF_PANEL_SHA256 \\
+fixture_sha=$(printf 'x\n' | sha256sum | awk '{print $1}')
+for key in TANDEM_REPEATS_SHA256 GNOMAD_MITO_SHA256 ROH_AF_PANEL_SHA256 \
            SOMALIER_SITES_SHA256 VB2_PANEL_UD_SHA256 VB2_PANEL_MU_SHA256 VB2_PANEL_BED_SHA256; do
-  printf '%s="%s"\\n' "$key" "$fixture_sha" >> "${COPY}/versions.env"
+  printf '%s="%s"\n' "$key" "$fixture_sha" >> "${COPY}/versions.env"
 done
 
 # seed_installed G: what phases 4 and 5 install, as setup.sh finds it when

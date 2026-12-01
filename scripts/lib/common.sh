@@ -596,6 +596,7 @@ DATA_FILES="delly_exclude cytoband hla_dat gencode_genes gencode_exons"
 # The chromosome bands ship with the repository; setup copies them, so step 10,
 # --cytoband and the genome map read the same bytes (assets/reference/README.md
 # says how the file was made).
+# shellcheck disable=SC2034  # validate-setup.sh compares the installed copy
 CYTOBAND_ASSET="${PGP_ROOT}/assets/reference/cytoBand.hg38.txt"
 
 # data_file NAME: print the host path of data file NAME and return 0 when it

@@ -223,7 +223,9 @@ side_tree() {
   local d
   for d in annotations downloads; do
     [ -d "${G}/${d}" ] || continue
-    (cd "$G" && find "$d" \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
+    # The persistent kernel lock has no data, as install-manifest also checks.
+    (cd "$G" && find "$d" \( -type f -o -type l \) ! \( -type f -name '.*.lock.flock' -size 0c \) -print |
+      LC_ALL=C sort | while IFS= read -r f; do
       printf '%s %s %s\n' "$f" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" "$(cksum < "$f")"
     done)
   done
