@@ -77,6 +77,26 @@ rm "${T}/tests/fake-docker/walk.sh"
 git -C "$T" add -A
 expect_code false 'the same page once the walker is gone' "$T" docs/a.md
 
+# A page a skipped job reads still counts when the pull request deletes or
+# renames it, so the checkout no longer lists it.
+git -C "$T" rm -q -f docs/read.md
+expect_code true  'a deleted page a skipped job reads' "$T" docs/read.md
+expect_code true  'a renamed page a skipped job reads' "$T" docs/read.md docs/renamed.md
+echo "# read" > "${T}/docs/read.md"; git -C "$T" add docs/read.md
+# A path written with ../ in front still names the page.
+# shellcheck disable=SC2016  # planted text, never expanded here
+echo 'grep -q x ../docs/up.md' > "${T}/tests/fake-docker/up.sh"
+echo '# up' > "${T}/docs/up.md"
+git -C "$T" add -A
+expect_code true  'a page a skipped job reads as ../docs/' "$T" docs/up.md
+# With a walker of docs/, a deleted page counts as read too.
+# shellcheck disable=SC2016  # planted text, never expanded here
+echo 'for f in "$REPO/docs"/*.md; do grep -q x "$f"; done' > "${T}/tests/fake-docker/walk.sh"
+git -C "$T" add -A
+expect_code true  'a deleted page, when a skipped job walks docs/' "$T" docs/gone.md
+rm "${T}/tests/fake-docker/walk.sh" "${T}/tests/fake-docker/up.sh"
+git -C "$T" add -A
+
 # A test file guard-scope expects that is gone must fail, not pass.
 git -C "$T" rm -q --cached scripts/ci/oracle-diff.sh && rm "${T}/scripts/ci/oracle-diff.sh"
 if out=$(code "$T" docs/a.md); then bad "a missing test file of a skipped job gave code=${out}"; else ok "a missing test file of a skipped job fails"; fi

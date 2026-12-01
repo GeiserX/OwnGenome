@@ -16,8 +16,9 @@
 #          whose `if:` in guard.yml reads needs.guard-scope.outputs.code.
 #          ci-ok accepts a skip of these jobs, and of no other job.
 #   reads  prints the docs pages those jobs read, sorted: every page that one
-#          of their test files names. When one of those files names the docs
-#          directory itself, it prints every page.
+#          of their test files names, whether or not it is still tracked. When
+#          one of those files names the docs directory itself, it prints "*"
+#          (any page, including a deleted one) and then every tracked page.
 #   sources  prints those test files: the files the skipped jobs run
 #          besides og and the pipeline scripts.
 #
@@ -103,12 +104,16 @@ reads() {
   if [ -n "$dir" ]; then
     echo "these test files name the docs directory, so every page counts as read:" >&2
     echo "$dir" >&2
-    printf '%s\n' "$pages"
+    # "*" stands for every page, also one this pull request deletes or
+    # renames, which the checkout no longer lists.
+    { echo '*'; printf '%s\n' "$pages"; } | sed '/^$/d'
     return 0
   fi
+  # Every page a test file names counts, tracked or not: a page the pull
+  # request deletes or renames is gone from the checkout but still read.
   grep_files -ohIE '[A-Za-z0-9._/{}$-]*(docs/[A-Za-z0-9._/-]+|\.md)' -- "${files[@]}" \
-    | sed -E 's#[.]$##; s#^.*[}]/##; s#^[$][A-Za-z_][A-Za-z0-9_]*/##; s#^\./##' \
-    | sort -u | comm -12 - <(printf '%s\n' "$pages")
+    | sed -E 's#[.]$##; s#^.*[}]/##; s#^[$][A-Za-z_][A-Za-z0-9_]*/##; s#^(\.\.?/)+##' \
+    | while IFS= read -r f; do if is_doc "$f"; then echo "$f"; fi; done | sort -u
 }
 
 jobs() {
@@ -131,7 +136,7 @@ code() {
       echo "${path} is not a docs page: every Guard job runs" >&2
       echo true; return 0
     fi
-    if grep -qxF -- "$path" <<< "$pages"; then
+    if grep -qxF -- '*' <<< "$pages" || grep -qxF -- "$path" <<< "$pages"; then
       echo "${path} is read by a test of a job that would skip: every Guard job runs" >&2
       echo true; return 0
     fi

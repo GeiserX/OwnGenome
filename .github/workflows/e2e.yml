@@ -527,9 +527,10 @@ jobs:
       # stops when a job of Guard, Lint, Docs, Nextflow or Personal data has
       # failed on the same commit (scripts/ci/fast-gate.sh). Checks that still
       # run, or pass, never stop it, and neither does a failed read. After a
-      # re-run turns the check green, re-run the failed jobs of this run.
+      # re-run turns the check green, re-run the failed jobs of this run. Pushes
+      # to main and the monthly run never stop: no input could override them.
       - name: Stop when a fast check already failed on this commit
-        if: ${{ matrix.job != 'base' && (github.event_name != 'workflow_dispatch' || inputs.fast_gate) }}
+        if: ${{ matrix.job != 'base' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.fast_gate)) }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
