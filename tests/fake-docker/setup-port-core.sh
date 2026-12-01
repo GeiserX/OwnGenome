@@ -81,6 +81,8 @@ echo "[OK] a flag og hands back runs setup.sh with OG_SETUP=bash and OG naming t
 side_tree() {
   (cd "$1" && find . \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
     case "$f" in
+      ./annotations/.setup-indexed.lock.flock|\
+      ./annotations/.setup-scores.lock.flock|\
       ./reference/cnvpytor/.setup.lock.flock|\
       ./somatic/.setup-indexed.lock.flock|\
       ./vep_cache/.setup.lock.flock|\

@@ -392,8 +392,8 @@ fn mkdir(dir: &Path, err: &mut dyn Write) -> bool {
 
 /// The lock of an installer, or `None` after `ERROR: cannot create the lock
 /// ...` or `cannot lock ...` on ERR. The installer then exits 1.
-fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::FileLock> {
-    match lock::acquire_file(lock_path, out) {
+fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::Lock> {
+    match lock::acquire(lock_path, out) {
         Ok(l) => Some(l),
         Err(e) => {
             let _ = writeln!(err, "ERROR: {e}");

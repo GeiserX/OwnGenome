@@ -110,7 +110,7 @@ pub fn clinical_disk_ok(
         return false;
     }
     // Serialize staging cleanup against any live install in this cache dir.
-    let _held = match crate::lock::acquire_file(&dir.join(".setup.lock"), out) {
+    let _held = match crate::lock::acquire(&dir.join(".setup.lock"), out) {
         Ok(l) => l,
         Err(e) => {
             let _ = writeln!(std::io::stderr(), "ERROR: {e}");

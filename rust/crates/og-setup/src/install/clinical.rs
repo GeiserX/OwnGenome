@@ -50,8 +50,8 @@ fn pcgr_bundle_ready(root: &str) -> bool {
 }
 
 /// Acquire the setup lock for staging cleanup and publication.
-fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::FileLock> {
-    match lock::acquire_file(lock_path, out) {
+fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::Lock> {
+    match lock::acquire(lock_path, out) {
         Ok(l) => Some(l),
         Err(e) => {
             let _ = writeln!(err, "ERROR: {e}");
@@ -181,7 +181,7 @@ pub fn staging(dir: &str, err: &mut dyn Write) -> Option<String> {
 fn untar(
     archive: &str,
     dir: &str,
-    held: &lock::FileLock,
+    held: &lock::Lock,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> bool {

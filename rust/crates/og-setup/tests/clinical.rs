@@ -691,7 +691,7 @@ fn clinical_lock_serializes_cleanup_against_live_stage() {
     fs::write(live_outer.join("keep"), b"1").unwrap();
     fs::write(live_inner.join("keep"), b"2").unwrap();
 
-    let held = og_setup::lock::acquire_file(&vep.join(".setup.lock"), &mut Vec::new()).unwrap();
+    let held = og_setup::lock::acquire(&vep.join(".setup.lock"), &mut Vec::new()).unwrap();
     let vep_clone = vep.clone();
     let t = std::thread::spawn(move || {
         let mut out = Vec::new();
