@@ -13,9 +13,9 @@
 //! ignored when og started (nohup's SIGHUP) stays ignored, as bash keeps
 //! it. A lock left by a run killed with SIGKILL is taken over as stale.
 
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::{FlockOperation, Mode, OFlags, flock};
 use rustix::io::Errno;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
@@ -339,6 +339,63 @@ pub fn acquire(lock: &Path, out: &mut dyn Write) -> std::io::Result<Lock> {
         )
     })?;
     Ok(guard)
+}
+
+/// Owns the open file description that holds the lock.
+#[derive(Debug)]
+pub struct FileLock(File);
+
+impl FileLock {
+    /// A descriptor to give to a child whose writes must stay locked if
+    /// the installer dies while waiting for it.
+    pub(crate) fn duplicate(&self) -> io::Result<File> {
+        self.0.try_clone()
+    }
+}
+
+/// Wait for the installer lock and report contention on OUT. The suffix
+/// keeps the persistent file separate from the old Bash lock directory,
+/// which some existing installations may still have.
+pub(crate) fn acquire_file(lock: &Path, out: &mut dyn Write) -> io::Result<FileLock> {
+    on_signals()?;
+    let mut path = lock.as_os_str().to_os_string();
+    path.push(".flock");
+    let path = Path::new(&path);
+    let file = rustix::fs::open(
+        path,
+        OFlags::RDWR | OFlags::CREATE | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::RUSR | Mode::WUSR,
+    )
+    .map(File::from)
+    .map_err(io::Error::from)
+    .map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!("cannot create the lock {}: {e}", path.display()),
+        )
+    })?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(format!(
+            "lock {} must be a regular file",
+            path.display()
+        )));
+    }
+    let result = match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(TryLockError::WouldBlock) => {
+            let _ = writeln!(
+                out,
+                "  Waiting for {} (held by another process)...",
+                path.display()
+            );
+            let _ = out.flush();
+            file.lock()
+        }
+        Err(TryLockError::Error(e)) => Err(e),
+    };
+    result
+        .map(|()| FileLock(file))
+        .map_err(|e| io::Error::new(e.kind(), format!("cannot lock {}: {e}", path.display())))
 }
 
 #[cfg(test)]
@@ -847,4 +904,60 @@ mod tests {
         assert!(!alive("-3"));
         assert!(alive(&std::process::id().to_string()));
     }
+
+    #[test]
+    fn a_kernel_lock_excludes_other_processes_and_survives_on_disk() {
+        use std::io::BufRead;
+        use std::process::{Command, Stdio};
+
+        const NAME: &str =
+            "lock::tests::a_kernel_lock_excludes_other_processes_and_survives_on_disk";
+        const OWNER: &str = "OG_LOCK_TEST_KERNEL_OWNER";
+        if let Some(path) = std::env::var_os(OWNER) {
+            let _held = acquire_file(Path::new(&path), &mut std::io::sink()).unwrap();
+            println!("kernel-test-lock-held");
+            let _ = std::io::stdout().flush();
+            std::thread::sleep(Duration::from_secs(20));
+            std::process::exit(9);
+        }
+
+        let d = tmp("kernel");
+        let lock = d.join("x.lock");
+        let mut owner = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .env(OWNER, &lock)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let ready = std::io::BufReader::new(owner.stdout.take().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("kernel-test-lock-held"));
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .open(d.join("x.lock.flock"));
+        let blocked = file
+            .as_ref()
+            .is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)));
+        owner.kill().unwrap();
+        owner.wait().unwrap();
+        assert!(ready, "owner never reached its critical section");
+        assert!(
+            blocked,
+            "a second process could not observe the owner's kernel lock"
+        );
+        let file = file.unwrap();
+        file.try_lock()
+            .expect("SIGKILL must release the kernel lock");
+        file.unlock().unwrap();
+        let guard = acquire_file(&lock, &mut std::io::sink()).unwrap();
+        assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
+        drop(guard);
+        file.try_lock()
+            .expect("dropping the guard must release the same inode");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
 }

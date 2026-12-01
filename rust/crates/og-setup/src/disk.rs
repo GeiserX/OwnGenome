@@ -10,6 +10,7 @@
 
 use crate::install::keep;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -64,17 +65,43 @@ fn number(s: Option<String>) -> Option<u64> {
         .flatten()
 }
 
-/// clinical_disk_ok DIR PEAK LABEL [ARCHIVE]: whether DIR's filesystem has
-/// PEAK GB plus a 5 GB margin free, counting what ARCHIVE (or ARCHIVE.part)
-/// already holds. DIR is made, and a stopped extraction in it
-/// (`.extract.*`) removed first. GENOME names the install folder in the
-/// retry line. Messages go to OUT.
+/// A clinical download and its full size from the source register.
+pub struct ClinicalArchive<'a> {
+    pub path: &'a Path,
+    pub bytes: Option<u64>,
+}
+
+const GIB_KIB: u64 = 1_048_576;
+const MARGIN_KIB: u64 = 5 * GIB_KIB;
+
+/// Find the directory that currently determines where a new archive will
+/// be written. A new downloads directory inherits its parent's filesystem.
+fn download_dir(path: &Path) -> std::io::Result<(&Path, u64)> {
+    for parent in path.ancestors().skip(1) {
+        let parent = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        match parent.metadata() {
+            Ok(meta) if meta.is_dir() => return Ok((parent, meta.dev())),
+            Ok(_) => return Err(std::io::ErrorKind::NotADirectory.into()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::ErrorKind::NotFound.into())
+}
+
+/// Check the combined peak plus margin on one filesystem, or check the
+/// archive and unpacked tree separately when the downloads are elsewhere.
+/// Reclaim stopped staging trees under the setup lock before measuring.
 pub fn clinical_disk_ok(
     probe: &dyn Probe,
     dir: &Path,
     peak: u64,
     label: &str,
-    archive: Option<&Path>,
+    archive: Option<ClinicalArchive<'_>>,
     genome: &str,
     out: &mut dyn Write,
 ) -> bool {
@@ -83,7 +110,7 @@ pub fn clinical_disk_ok(
         return false;
     }
     // Serialize staging cleanup against any live install in this cache dir.
-    let _held = match crate::lock::acquire(&dir.join(".setup.lock"), out) {
+    let _held = match crate::lock::acquire_file(&dir.join(".setup.lock"), out) {
         Ok(l) => l,
         Err(e) => {
             let _ = writeln!(std::io::stderr(), "ERROR: {e}");
@@ -116,7 +143,8 @@ pub fn clinical_disk_ok(
         return false;
     };
     let mut have = 0;
-    if let Some(a) = archive {
+    if let Some(archive) = archive {
+        let a = archive.path;
         let part = std::path::PathBuf::from(format!("{}.part", a.display()));
         for f in [a, part.as_path()] {
             if f.is_file() {
@@ -131,8 +159,36 @@ pub fn clinical_disk_ok(
                 break;
             }
         }
+        let volumes = download_dir(a)
+            .and_then(|(download_dir, dev)| Ok((download_dir, dev != probe_dir.metadata()?.dev())));
+        match volumes {
+            Ok((downloads, true)) => {
+                return split_clinical_disk_ok(
+                    probe,
+                    downloads,
+                    probe_dir,
+                    archive.bytes,
+                    peak,
+                    have,
+                    free,
+                    label,
+                    genome,
+                    out,
+                );
+            }
+            Ok((_, false)) => {}
+            Err(e) => {
+                let _ = writeln!(
+                    out,
+                    "[WARN] Cannot locate the filesystems for {label} ({} and {}): {e}",
+                    a.display(),
+                    probe_dir.display()
+                );
+                return false;
+            }
+        }
     }
-    if free + have < (peak + 5) * 1_048_576 {
+    if free.saturating_add(have) < peak.saturating_mul(GIB_KIB).saturating_add(MARGIN_KIB) {
         let _ = writeln!(
             out,
             "[WARN] Skipping {label}: needs {peak} GB peak plus a 5 GB margin; {:.1} GB free.",
@@ -145,6 +201,63 @@ pub fn clinical_disk_ok(
         return false;
     }
     true
+}
+
+/// Each volume needs its own margin while it is being written to. A caller
+/// supplying an unregistered archive gets the full peak on each volume.
+#[allow(clippy::too_many_arguments)]
+fn split_clinical_disk_ok(
+    probe: &dyn Probe,
+    downloads: &Path,
+    extract: &Path,
+    bytes: Option<u64>,
+    peak: u64,
+    have: u64,
+    extract_free: u64,
+    label: &str,
+    genome: &str,
+    out: &mut dyn Write,
+) -> bool {
+    let peak = peak.saturating_mul(GIB_KIB);
+    let archive = bytes.map(|bytes| bytes.div_ceil(1024));
+    let remaining = archive.unwrap_or(peak).saturating_sub(have);
+    let unpacked = archive.map_or(peak, |archive| peak.saturating_sub(archive));
+    let download_free = (remaining > 0).then(|| number(probe.free_kib(downloads)));
+    let mut ok = true;
+    for (role, path, need, free) in [
+        ("download", downloads, remaining, download_free.flatten()),
+        ("extraction", extract, unpacked, Some(extract_free)),
+    ] {
+        if role == "download" && remaining == 0 {
+            continue;
+        }
+        let Some(free) = free else {
+            let _ = writeln!(
+                out,
+                "[WARN] Cannot read free space for {label} on the {role} filesystem at {}.",
+                path.display()
+            );
+            ok = false;
+            continue;
+        };
+        if free < need.saturating_add(MARGIN_KIB) {
+            let _ = writeln!(
+                out,
+                "[WARN] Skipping {label}: the {role} filesystem at {} needs {:.1} GB plus a 5 GB margin; {:.1} GB free.",
+                path.display(),
+                need as f64 / GIB_KIB as f64,
+                free as f64 / GIB_KIB as f64,
+            );
+            ok = false;
+        }
+    }
+    if !ok {
+        let _ = writeln!(
+            out,
+            "  Install later: ./scripts/setup.sh --clinical-data \"{genome}\""
+        );
+    }
+    ok
 }
 
 /// One data file of the annotation scores: the bytes it still needs.
@@ -259,7 +372,10 @@ mod tests {
             &d,
             15,
             "PCGR",
-            Some(&a),
+            Some(ClinicalArchive {
+                path: &a,
+                bytes: None
+            }),
             "/g",
             &mut out
         ));
@@ -268,7 +384,10 @@ mod tests {
             &d,
             15,
             "PCGR",
-            Some(&a),
+            Some(ClinicalArchive {
+                path: &a,
+                bytes: None
+            }),
             "/g",
             &mut out
         ));

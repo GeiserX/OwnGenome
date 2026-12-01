@@ -49,9 +49,9 @@ fn pcgr_bundle_ready(root: &str) -> bool {
     is_dir(&format!("{root}/data/grch38"))
 }
 
-/// Acquire a directory lock for staging cleanup and publication.
-fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::Lock> {
-    match lock::acquire(lock_path, out) {
+/// Acquire the setup lock for staging cleanup and publication.
+fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::FileLock> {
+    match lock::acquire_file(lock_path, out) {
         Ok(l) => Some(l),
         Err(e) => {
             let _ = writeln!(err, "ERROR: {e}");
@@ -111,7 +111,19 @@ pub fn disk_ok(
     archive: &str,
     out: &mut dyn Write,
 ) -> bool {
-    let a = (!archive.is_empty()).then(|| Path::new(archive));
+    let a = (!archive.is_empty()).then(|| {
+        let path = Path::new(archive);
+        let bytes = (|| {
+            let ctx = r.ctx().ok()?;
+            let sources = Sources::read(&ctx.root).ok()?;
+            ["vep_cache", "pcgr_vep_cache", "pcgr_bundle"]
+                .iter()
+                .filter_map(|id| sources.get(id).ok())
+                .find(|row| ctx.path(row, None).is_ok_and(|p| p == path))
+                .and_then(|row| row.bytes)
+        })();
+        disk::ClinicalArchive { path, bytes }
+    });
     disk::clinical_disk_ok(&disk::Shell, Path::new(dir), peak, label, a, &r.genome, out)
 }
 
@@ -166,13 +178,31 @@ pub fn staging(dir: &str, err: &mut dyn Write) -> Option<String> {
 }
 
 /// `tar xzf ARCHIVE -C DIR`, the host's tar with its own messages.
-pub fn untar(archive: &str, dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+fn untar(
+    archive: &str,
+    dir: &str,
+    held: &lock::FileLock,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
     let _ = out.flush();
-    match crate::child::status(
-        Command::new("tar")
-            .args(["xzf", archive, "-C", dir])
-            .stdin(Stdio::null()),
-    ) {
+    // Give tar the lock on fd 3 while keeping its stdin closed off. The
+    // lock survives SIGKILL of og until tar and its readers close this fd.
+    let status = held.duplicate().and_then(|file| {
+        crate::child::status_with_stdin(
+            Command::new("sh").args([
+                "-c",
+                "exec 3<&0; exec tar \"$@\" </dev/null",
+                "tar",
+                "xzf",
+                archive,
+                "-C",
+                dir,
+            ]),
+            Stdio::from(file),
+        )
+    });
+    match status {
         Ok(s) => s.success(),
         Err(e) => {
             let _ = writeln!(err, "ERROR: cannot run tar: {e}");
@@ -257,7 +287,7 @@ pub fn install_cache_from(
     }
     // Serialize staging cleanup and atomic publication so a concurrent setup
     // or step 13 cannot delete a live stage or race on the final directory.
-    let Some(_held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
+    let Some(held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
         return false;
     };
     if is_file(&format!("{fin}/info.txt")) {
@@ -279,7 +309,7 @@ pub fn install_cache_from(
         return false;
     };
     let unpacked = format!("{tmp}/homo_sapiens/{rel}_GRCh38");
-    if !untar(tarball, &tmp, out, err) || !is_file(&format!("{unpacked}/info.txt")) {
+    if !untar(tarball, &tmp, &held, out, err) || !is_file(&format!("{unpacked}/info.txt")) {
         keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
@@ -292,7 +322,7 @@ pub fn install_cache_from(
         return false;
     }
     keep::rm_rf(&[&tmp], err);
-    drop(_held);
+    drop(held);
     keep::done_with(r, &[tarball], out, err)
 }
 
@@ -377,7 +407,7 @@ pub fn install_bundle_from(
     if !r.fetch(url, Path::new(tarball), "sha256", sha256, err) {
         return false;
     }
-    let Some(_held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
+    let Some(held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
         return false;
     };
     if pcgr_bundle_ready(&dest) {
@@ -395,7 +425,7 @@ pub fn install_bundle_from(
     let Some(tmp) = staging(dir, err) else {
         return false;
     };
-    if !untar(tarball, &tmp, out, err) || !pcgr_bundle_ready(&tmp) {
+    if !untar(tarball, &tmp, &held, out, err) || !pcgr_bundle_ready(&tmp) {
         keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
@@ -407,7 +437,7 @@ pub fn install_bundle_from(
         keep::rm_rf(&[&tmp], err);
         return false;
     }
-    drop(_held);
+    drop(held);
     keep::done_with(r, &[tarball], out, err);
     let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle installed.");
     true

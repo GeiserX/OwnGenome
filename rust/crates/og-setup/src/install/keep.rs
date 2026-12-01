@@ -69,9 +69,11 @@ pub fn rename_atomic(from: &str, to: &str, err: &mut dyn Write) -> bool {
             if e.kind() == std::io::ErrorKind::CrossesDevices
                 || rustix::io::Errno::from_io_error(&e) == Some(rustix::io::Errno::XDEV) =>
         {
+            let parent = Path::new(to).parent().unwrap_or_else(|| Path::new("."));
             let _ = writeln!(
                 err,
-                "ERROR: cannot publish {from} to {to} atomically across filesystems ({e}); keep the staging folder on the same filesystem as the destination."
+                "ERROR: cannot publish {to} atomically across filesystems ({e}). Check for a mount boundary between the cache folder {to} and its parent {}. Mount the cache storage at the parent or put both folders on the same mount, then retry.",
+                parent.display()
             );
             false
         }
