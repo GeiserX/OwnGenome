@@ -15,6 +15,9 @@
 //! 4. The row names the gene or locus of a row hidden by 1 to 3.
 //! 5. For a child, or while any family folder cannot be read, `open` is
 //!    ignored: 2 and 3 always apply.
+//! 6. It names another sample: the sample-identity matches, whose title
+//!    and evidence carry the other sample's folder name. This version
+//!    serves one sample at a time under its alias, so they never leave.
 
 use crate::config::Kind;
 use og_facts::panels::{Panels, SPAN_PAD_BP};
@@ -103,21 +106,53 @@ impl Sf {
     }
 }
 
-/// The setting from `meta command` of `logs/run_status.tsv`, read with the
-/// parser `og recheck --rerun` uses (it never runs it). No file, no command
-/// or one of another shape is unknown. An unset switch is shown, as
-/// run-all.sh reads it, except on a run limited with TOOLS: such a run may
-/// have rerun a few steps of an earlier opted-out run, so only an explicit
-/// `true` shows the findings then.
-pub fn secondary_findings(status: Option<&RunStatus>) -> Sf {
+/// The name of the sample folder's saved secondary-findings preference,
+/// which the pipeline's own opt-out writes and reads first.
+pub const SAVED: &str = ".owngenome-secondary-findings";
+
+/// The setting, read in the pipeline's order: the saved preference
+/// (`saved`: its bytes, `Ok(None)` when there is none), then the
+/// `cpsr_secondary_findings` line of `logs/run_status.tsv`, then the
+/// recorded command (read with the parser `og recheck --rerun` uses, which
+/// never runs it). Where the pipeline takes a missing record as shown, this
+/// takes it as unknown: a run must say what it did.
+///
+/// The command counts only when its `switches` line names both
+/// `CPSR_SECONDARY_FINDINGS` and `TOOLS`, so an unset switch is told from
+/// one the run did not record. Its `--cpsr_secondary_findings` arguments
+/// pass on to Nextflow; when they and the switch disagree, it is unknown.
+/// A run limited with `TOOLS` may have rerun a few steps of an earlier
+/// opted-out run, so only an explicit `true` shows the findings then.
+pub fn secondary_findings(saved: Result<Option<&[u8]>, ()>, status: Option<&RunStatus>) -> Sf {
+    let explicit = |v: &str| match v {
+        "true" => Sf::Shown,
+        "false" => Sf::Off,
+        _ => Sf::Unknown,
+    };
+    match saved {
+        Err(()) => return Sf::Unknown,
+        Ok(Some(bytes)) => {
+            return std::str::from_utf8(bytes).map_or(Sf::Unknown, |v| explicit(v.trim()));
+        }
+        Ok(None) => {}
+    }
     let Some(status) = status else {
         return Sf::Unknown;
     };
+    if let Some(v) = status.meta.get("cpsr_secondary_findings") {
+        return explicit(v);
+    }
     let Some(cmd) = status.meta.get("command").filter(|c| !c.is_empty()) else {
         return Sf::Unknown;
     };
-    let switches = status.meta.get("switches").cloned().unwrap_or_default();
-    let Some(call) = og_recheck::rerun::parse_call(cmd, &switches) else {
+    let Some(switches) = status.meta.get("switches") else {
+        return Sf::Unknown;
+    };
+    let named: Vec<&str> = switches.split_whitespace().collect();
+    if !named.contains(&"CPSR_SECONDARY_FINDINGS") || !named.contains(&"TOOLS") {
+        return Sf::Unknown;
+    }
+    let Some(call) = og_recheck::rerun::parse_call(cmd, switches) else {
         return Sf::Unknown;
     };
     let get = |k: &str| {
@@ -127,13 +162,29 @@ pub fn secondary_findings(status: Option<&RunStatus>) -> Sf {
             .find(|(n, _)| n == k)
             .map(|(_, v)| v.as_str())
     };
-    match get("CPSR_SECONDARY_FINDINGS") {
+    // The sample and the sex come first; the last argument wins.
+    let mut arg = None;
+    let mut args = call.args.iter().skip(2);
+    while let Some(a) = args.next() {
+        if a == "--cpsr_secondary_findings" {
+            arg = Some(args.next().map_or("", String::as_str));
+        } else if let Some(v) = a.strip_prefix("--cpsr_secondary_findings=") {
+            arg = Some(v);
+        }
+    }
+    let switch = match get("CPSR_SECONDARY_FINDINGS") {
         Some("false") => Sf::Off,
         Some("true") => Sf::Shown,
         Some("") if get("TOOLS").is_none() => Sf::Shown,
         Some(_) => Sf::Unknown,
         None if get("TOOLS").is_some() => Sf::Unknown,
         None => Sf::Shown,
+    };
+    match (arg.map(explicit), get("CPSR_SECONDARY_FINDINGS")) {
+        (None, _) => switch,
+        (Some(a), None) => a,
+        (Some(a), Some(_)) if a == switch => a,
+        (Some(_), Some(_)) => Sf::Unknown,
     }
 }
 
@@ -204,12 +255,15 @@ fn locus(text: &str) -> Option<(String, i128, i128)> {
     None
 }
 
-/// The genes a row's gene field names ("BRCA1,NBR2" is two).
-fn genes(row: &FindingView) -> Vec<String> {
+/// The genes a row names: its gene field ("BRCA1,NBR2" is two) and every
+/// gene it lists (a structural variant names only its first gene there).
+pub(crate) fn genes(row: &FindingView) -> Vec<String> {
     row.gene
-        .as_deref()
-        .unwrap_or("")
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '_'))
+        .iter()
+        .chain(&row.genes)
+        .flat_map(|g| {
+            g.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '_'))
+        })
         .filter(|g| !g.is_empty())
         .map(str::to_uppercase)
         .collect()
@@ -308,8 +362,14 @@ impl Ctx {
     }
 }
 
+/// The ids of the rows that name another sample (rule 6).
+const OTHER_SAMPLE: [&str; 2] = ["same-person", "possible-same-person"];
+
 /// Whether `row` may leave the server.
 pub fn visible(row: &FindingView, ctx: &Ctx) -> bool {
+    if OTHER_SAMPLE.contains(&row.id.as_str()) {
+        return false;
+    }
     !(ctx.act_closed && row.level == "act") && veil_of(&ctx.spans, &row_text(row)).is_none()
 }
 
@@ -331,6 +391,7 @@ pub(crate) mod tests {
             title: title.into(),
             text: String::new(),
             gene: gene.map(str::to_owned),
+            genes: Vec::new(),
             detail: None,
             evidence: Vec::new(),
             caveat: Vec::new(),
@@ -360,7 +421,8 @@ pub(crate) mod tests {
     #[test]
     fn secondary_findings_setting() {
         let base = "cd /d && {}/x/scripts/run-all.sh S male";
-        let run = |pre: &str| secondary_findings(Some(&status(&base.replace("{}", pre))));
+        let sf = |st: &RunStatus| secondary_findings(Ok(None), Some(st));
+        let run = |pre: &str| sf(&status(&base.replace("{}", pre)));
         assert_eq!(run(""), Sf::Shown);
         assert_eq!(run("CPSR_SECONDARY_FINDINGS=false "), Sf::Off);
         assert_eq!(run("CPSR_SECONDARY_FINDINGS=true "), Sf::Shown);
@@ -368,12 +430,54 @@ pub(crate) mod tests {
         // A run limited to some steps may sit on an earlier opted-out run.
         assert_eq!(run("TOOLS=prs "), Sf::Unknown);
         assert_eq!(run("TOOLS=prs CPSR_SECONDARY_FINDINGS=true "), Sf::Shown);
-        assert_eq!(secondary_findings(None), Sf::Unknown);
+        // The arguments pass on to Nextflow; the last one wins.
+        let args = |a: &str| {
+            sf(&status(&format!(
+                "cd /d && /x/scripts/run-all.sh S male {a}"
+            )))
+        };
+        assert_eq!(args("--cpsr_secondary_findings false"), Sf::Off);
+        assert_eq!(args("--cpsr_secondary_findings=false"), Sf::Off);
         assert_eq!(
-            secondary_findings(Some(&status("nextflow run main.nf"))),
+            args("--cpsr_secondary_findings false --cpsr_secondary_findings true"),
+            Sf::Shown
+        );
+        assert_eq!(args("--cpsr_secondary_findings"), Sf::Unknown);
+        // A switch and an argument that disagree.
+        assert_eq!(
+            sf(&status(
+                "cd /d && CPSR_SECONDARY_FINDINGS=false /x/scripts/run-all.sh S male --cpsr_secondary_findings true"
+            )),
             Sf::Unknown
         );
-        assert_eq!(secondary_findings(Some(&RunStatus::default())), Sf::Unknown);
+        // Without a switches line naming both switches, unset is unknown.
+        let mut st = status(&base.replace("{}", ""));
+        st.meta.shift_remove("switches");
+        assert_eq!(sf(&st), Sf::Unknown);
+        st.meta.insert("switches".into(), "TOOLS THREADS".into());
+        assert_eq!(sf(&st), Sf::Unknown);
+        st.meta
+            .insert("switches".into(), "CPSR_SECONDARY_FINDINGS THREADS".into());
+        assert_eq!(sf(&st), Sf::Unknown);
+        // The recorded setting and the saved preference come first.
+        let mut st = status(&base.replace("{}", ""));
+        st.meta
+            .insert("cpsr_secondary_findings".into(), "false".into());
+        assert_eq!(sf(&st), Sf::Off);
+        let shown = status(&base.replace("{}", ""));
+        let saved = |b: &[u8]| secondary_findings(Ok(Some(b)), Some(&shown));
+        assert_eq!(saved(b"false\n"), Sf::Off);
+        assert_eq!(saved(b"maybe\n"), Sf::Unknown);
+        assert_eq!(saved(b"\xff"), Sf::Unknown);
+        let off = status(&base.replace("{}", "CPSR_SECONDARY_FINDINGS=false "));
+        assert_eq!(
+            secondary_findings(Ok(Some(b"true\n")), Some(&off)),
+            Sf::Shown
+        );
+        assert_eq!(secondary_findings(Err(()), Some(&shown)), Sf::Unknown);
+        assert_eq!(secondary_findings(Ok(None), None), Sf::Unknown);
+        assert_eq!(sf(&status("nextflow run main.nf")), Sf::Unknown);
+        assert_eq!(sf(&RunStatus::default()), Sf::Unknown);
     }
 
     #[test]

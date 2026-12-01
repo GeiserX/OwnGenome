@@ -2,10 +2,8 @@
 //! visibility rule. Rows are hidden first; counts, totals, pages and
 //! related lists are built only from the rows that pass.
 
-use super::{
-    Env, RESPONSE_CAP, ToolError, clean, is_child, opened, run_status, sample_of, summary,
-};
-use crate::policy::{Ctx, secondary_findings, visible};
+use super::{Env, RESPONSE_CAP, ToolError, clean, is_child, opened, sample_of, sf_of, summary};
+use crate::policy::{Ctx, visible};
 use crate::root::ReadError;
 use og_live::results::FindingView;
 use pycompat::json::Value;
@@ -184,10 +182,9 @@ fn level_of(name: &str) -> Option<Level> {
 
 /// Whether the row's gene field names `gene`.
 fn has_gene(row: &FindingView, gene: &str) -> bool {
-    row.gene.as_deref().is_some_and(|g| {
-        g.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.' || c == '_'))
-            .any(|w| w.eq_ignore_ascii_case(gene))
-    })
+    crate::policy::genes(row)
+        .iter()
+        .any(|g| g.eq_ignore_ascii_case(gene))
 }
 
 /// The page's rule that a ClinVar hit in a gene the clinical card or the
@@ -310,10 +307,7 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         .ok_or_else(|| ToolError::new("not_ready", "The gene lists are not loaded.", &[]))?;
     let value = summary(env, &folder).map_err(read_error)?;
     let rows = og_live::results::findings(&value).map_err(|_| read_error(ReadError::Unreadable))?;
-    let sf = match run_status(env, &folder) {
-        Ok(st) => secondary_findings(st.as_ref()),
-        Err(_) => crate::policy::Sf::Unknown,
-    };
+    let sf = sf_of(env, &folder);
     let ctx = Ctx::new(
         lists,
         &opened(env, &alias),

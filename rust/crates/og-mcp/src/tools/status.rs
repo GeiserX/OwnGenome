@@ -2,9 +2,9 @@
 //! the next step. No finding and no count of findings: those are findings
 //! data, and this tool is on at every level.
 
-use super::{Env, ToolError, clean, is_child, opened, run_status, sample_of, summary};
+use super::{Env, ToolError, clean, is_child, opened, run_status, sample_of, sf_of, summary};
 use crate::config::Share;
-use crate::policy::{Ctx, Sf, secondary_findings};
+use crate::policy::{Ctx, Sf};
 use crate::root::ReadError;
 use og_render::model::{State, Summary};
 use pycompat::json::Value;
@@ -124,10 +124,7 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 fn run_of(env: &Env, alias: &str, folder: &str, next: &mut Vec<String>) -> (Run, Sf) {
     let st = run_status(env, folder);
-    let sf = match &st {
-        Ok(s) => secondary_findings(s.as_ref()),
-        Err(_) => Sf::Unknown,
-    };
+    let sf = sf_of(env, folder);
     let Ok(Some(st)) = st else {
         next.push(format!(
             "{alias}: no run found. A run starts from the person's own terminal (docs/getting-started.md)."

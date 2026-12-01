@@ -468,6 +468,9 @@ pub(crate) struct Finding {
     pub(crate) title: String,
     text: String,
     pub(crate) gene: Value,
+    /// Every gene the row covers, when `gene` holds only the first; the
+    /// page does not show it.
+    genes: Vec<String>,
     pub(crate) detail: Option<String>,
     evidence: Vec<Value>,
     pub(crate) viewer: Option<String>,
@@ -489,6 +492,7 @@ impl Finding {
             title: plain(title.as_ref()),
             text: plain(text.as_ref()),
             gene: Value::Null,
+            genes: Vec::new(),
             detail: None,
             evidence: Vec::new(),
             viewer: None,
@@ -498,6 +502,11 @@ impl Finding {
 
     fn gene(mut self, gene: &Value) -> Self {
         self.gene = gene.clone();
+        self
+    }
+
+    fn genes(mut self, genes: &[&str]) -> Self {
+        self.genes = genes.iter().map(|g| (*g).to_owned()).collect();
         self
     }
 
@@ -1045,8 +1054,11 @@ pub struct FindingView {
     pub text: String,
     /// The gene as the row gives it; a row over several genes may name
     /// them all here ("BRCA1,NBR2") or only the first, so a reader that
-    /// gates by gene must also read the title and the text.
+    /// gates by gene must read `genes`, the title and the text too.
     pub gene: Option<String>,
+    /// Every gene the row covers, for a row that lists them (a structural
+    /// variant over several genes); else empty.
+    pub genes: Vec<String>,
     pub detail: Option<String>,
     /// `(label, value)` pairs.
     pub evidence: Vec<(String, String)>,
@@ -1108,6 +1120,7 @@ pub fn findings(summary: &Value) -> Result<Vec<FindingView>, String> {
                 title: f.title,
                 text: f.text,
                 gene,
+                genes: f.genes,
                 detail: f.detail,
                 evidence,
                 caveat,

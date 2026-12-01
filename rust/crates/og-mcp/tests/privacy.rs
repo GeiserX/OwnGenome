@@ -89,22 +89,44 @@ impl Drop for Genome {
     }
 }
 
+/// The `logs/run_status.tsv` of a run started with `command`, with every
+/// switch named on its `switches` line (`None`: no such line) and `extra`
+/// meta lines.
+fn status(command: &str, switches: Option<&str>, extra: &str) -> String {
+    let switches = switches.map_or_else(String::new, |s| format!("meta\tswitches\t{s}\n"));
+    format!(
+        "meta\tstarted_utc\t2020-01-01 00:00 UTC\nmeta\tcommand\t{command}\n{switches}{extra}meta\tfinished_utc\t2020-01-02 00:00 UTC\nstep\t06\tok\n"
+    )
+}
+
+fn all_switches() -> String {
+    og_recheck::rerun::SWITCHES.join(" ")
+}
+
 /// A genome folder with folder `S1` holding `summary` and a run started
 /// with `command`.
 fn genome(name: &str, summary: &Value, command: &str) -> Genome {
+    genome_status(
+        name,
+        summary,
+        &status(command, Some(&all_switches()), ""),
+        None,
+    )
+}
+
+/// A genome folder with folder `S1` holding `summary`, `run_status` as its
+/// `logs/run_status.tsv`, and `saved` as its saved secondary-findings
+/// preference.
+fn genome_status(name: &str, summary: &Value, run_status: &str, saved: Option<&str>) -> Genome {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("og-mcp-privacy-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     let s1 = dir.join("genomes/S1");
     std::fs::create_dir_all(s1.join("logs")).unwrap();
     std::fs::write(s1.join("summary.json"), summary.to_string()).unwrap();
-    std::fs::write(
-        s1.join("logs/run_status.tsv"),
-        format!(
-            "meta\tstarted_utc\t2020-01-01 00:00 UTC\nmeta\tcommand\t{command}\nmeta\tswitches\t{}\nmeta\tfinished_utc\t2020-01-02 00:00 UTC\nstep\t06\tok\n",
-            og_recheck::rerun::SWITCHES.join(" ")
-        ),
-    )
-    .unwrap();
+    std::fs::write(s1.join("logs/run_status.tsv"), run_status).unwrap();
+    if let Some(saved) = saved {
+        std::fs::write(s1.join(".owngenome-secondary-findings"), saved).unwrap();
+    }
     std::fs::create_dir_all(dir.join("state")).unwrap();
     Genome { dir }
 }
@@ -385,4 +407,182 @@ fn a_child_or_an_unreadable_family_keeps_everything_closed() {
     let c = closed(&server(&g, &both));
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(c, json!(["act", "sensitive"]));
+}
+
+#[test]
+fn a_match_with_another_sample_leaves_no_trace() {
+    // sample_qc names the other sample by its folder, which is outside the
+    // one-sample alias boundary of this version.
+    let both = [Kind::Act, Kind::Sensitive];
+    let with_qc = |data: Value| {
+        let mut v = summary(&["CFTR", "GJB2"], &[]);
+        let mut q = fixture()["sections"]["sample_qc"].clone();
+        for (k, x) in data.as_object().unwrap() {
+            q["data"][k] = x.clone();
+        }
+        v["sections"]["sample_qc"] = q;
+        v
+    };
+    let a = genome("qc-a", &with_qc(json!({})), SHOWN);
+    for (name, data) in [
+        ("qc-firm", json!({"same_person_as": "S2 (0.99)"})),
+        (
+            "qc-thin",
+            json!({"same_person_as": "S2 (0.99)", "possible_same_person_as": "S2 (0.99)"}),
+        ),
+    ] {
+        let s = with_qc(data);
+        // Control: the report lists the match, under the other folder's name.
+        let rows =
+            og_live::results::findings(&pycompat::json::loads(&s.to_string()).unwrap()).unwrap();
+        assert!(
+            rows.iter().any(|r| r.title.contains("S2")),
+            "control {name}: no row names S2"
+        );
+        let b = genome(name, &s, SHOWN);
+        assert_eq!(
+            answers(&server(&a, &both)),
+            answers(&server(&b, &both)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_run_that_does_not_record_its_secondary_findings_setting_counts_as_unknown() {
+    // BTD is an ACMG SF gene outside the sensitive list. The answers of a
+    // run that opted out are the reference; og_status is left out, because
+    // it names the setting (off or unknown).
+    let both = [Kind::Act, Kind::Sensitive];
+    let off = genome("sfr-off", &summary(&["CFTR", "GJB2"], &[]), OPTED_OUT);
+    let expect = answers(&server(&off, &both))[1..].to_vec();
+    let s = summary(&["CFTR", "GJB2", "BTD"], &[]);
+    let all = all_switches();
+    let without = |drop: &str| {
+        all.split(' ')
+            .filter(|n| *n != drop)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let shown = status(SHOWN, Some(&all), "");
+    let cases = [
+        // An unset switch cannot be told from one the run did not record.
+        ("sfr-no-switches", status(SHOWN, None, ""), None),
+        (
+            "sfr-no-sf-switch",
+            status(SHOWN, Some(&without("CPSR_SECONDARY_FINDINGS")), ""),
+            None,
+        ),
+        (
+            "sfr-no-tools-switch",
+            status(SHOWN, Some(&without("TOOLS")), ""),
+            None,
+        ),
+        // run-all.sh passes its own arguments on to Nextflow.
+        (
+            "sfr-arg",
+            status(
+                &format!("{SHOWN} --cpsr_secondary_findings false"),
+                Some(&all),
+                "",
+            ),
+            None,
+        ),
+        (
+            "sfr-arg-eq",
+            status(
+                &format!("{SHOWN} --cpsr_secondary_findings=false"),
+                Some(&all),
+                "",
+            ),
+            None,
+        ),
+        // The pipeline's saved preference, and its recorded setting.
+        ("sfr-saved", shown.clone(), Some("false\n")),
+        ("sfr-saved-bad", shown.clone(), Some("maybe\n")),
+        (
+            "sfr-meta",
+            status(SHOWN, Some(&all), "meta\tcpsr_secondary_findings\tfalse\n"),
+            None,
+        ),
+    ];
+    for (name, run_status, saved) in cases {
+        let g = genome_status(name, &s, &run_status, saved);
+        assert_eq!(answers(&server(&g, &both))[1..], expect[..], "{name}");
+    }
+    // Controls: an explicit choice to show them shows BTD.
+    for (name, run_status, saved) in [
+        (
+            "sfr-saved-true",
+            status(OPTED_OUT, Some(&all), ""),
+            Some("true\n"),
+        ),
+        (
+            "sfr-meta-true",
+            status(
+                OPTED_OUT,
+                Some(&all),
+                "meta\tcpsr_secondary_findings\ttrue\n",
+            ),
+            None,
+        ),
+        ("sfr-recorded", shown, None),
+    ] {
+        let g = genome_status(name, &s, &run_status, saved);
+        let v = structured(&server(&g, &both), "og_findings", json!({"limit": 50}));
+        assert!(
+            ids(&v).iter().any(|i| i.contains("btd")),
+            "control {name}: {v}"
+        );
+    }
+}
+
+#[test]
+fn every_gene_of_a_closed_structural_variant_is_veiled() {
+    // A class 5 deletion (a result to act on) over GENE1 and GJB2. The
+    // AnnotSV row names its first gene only, so a ClinVar row in GJB2 must
+    // be hidden through the deletion's full gene list.
+    let sensitive = [Kind::Sensitive];
+    let with_sv = |genes: &[&str]| {
+        let mut v = summary(&["CFTR", "GJB2"], &[]);
+        let mut a = fixture()["sections"]["annotsv"].clone();
+        let mut row = a["data"]["rows"][0].clone();
+        row["genes"] = json!(genes);
+        a["data"]["rows"] = json!([row]);
+        a["data"]["count"] = json!(1);
+        a["data"]["downgraded"] = json!([]);
+        v["sections"]["annotsv"] = a;
+        v
+    };
+    let b = genome("sv-b", &with_sv(&["GENE1", "GJB2"]), SHOWN);
+    let c = genome("sv-c", &summary(&["CFTR"], &[]), SHOWN);
+    assert_eq!(
+        answers(&server(&b, &sensitive)),
+        answers(&server(&c, &sensitive))
+    );
+    // Control: with act open, both the deletion and the GJB2 row show.
+    let v = structured(
+        &server(&b, &[Kind::Act, Kind::Sensitive]),
+        "og_findings",
+        json!({"limit": 50}),
+    );
+    let got = ids(&v);
+    assert!(got.iter().any(|i| i.starts_with("sv-")), "control: {v}");
+    assert!(got.iter().any(|i| i.contains("gjb2")), "control: {v}");
+}
+
+#[test]
+fn the_audit_names_the_sample_a_call_defaults_to() {
+    let g = genome("audit-default", &summary(&["CFTR"], &[]), SHOWN);
+    let s = server(&g, &[]);
+    let alias = |args: Value| {
+        let Value::Object(a) = args else {
+            panic!("arguments are an object")
+        };
+        s.call("og_findings", Some(a)).expect("a listed tool").2
+    };
+    assert_eq!(alias(json!({})).as_deref(), Some("me"));
+    assert_eq!(alias(json!({"sample": "me"})).as_deref(), Some("me"));
+    // A name the config does not list is never written down.
+    assert_eq!(alias(json!({"sample": "S1"})), None);
 }

@@ -120,12 +120,21 @@ impl Server {
         name: &str,
         args: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Option<(CallToolResult, &'static str, Option<String>)> {
-        let asked = args
+        let samples = &self.env.settings.samples;
+        let given = args
             .as_ref()
             .and_then(|a| a.get("sample"))
-            .and_then(|s| s.as_str())
-            .filter(|s| self.env.settings.samples.contains_key(*s))
-            .map(str::to_owned);
+            .filter(|s| !s.is_null());
+        // The alias the call reads, only when it is configured. og_findings
+        // without a sample reads the only configured one (as sample_of does).
+        let asked = match given {
+            Some(s) => s
+                .as_str()
+                .filter(|s| samples.contains_key(*s))
+                .map(str::to_owned),
+            None if name == "og_findings" && samples.len() == 1 => samples.keys().next().cloned(),
+            None => None,
+        };
         let (result, outcome) = match name {
             "og_status" => {
                 answer(parse::<StatusInput>(args).and_then(|i| status::run(&self.env, i)))

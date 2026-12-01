@@ -18,6 +18,8 @@ use std::collections::BTreeSet;
 pub const SUMMARY_CAP: u64 = 32 * 1024 * 1024;
 /// The largest logs/run_status.tsv read.
 pub const STATUS_CAP: u64 = 4 * 1024 * 1024;
+/// The largest saved secondary-findings preference read (it holds one word).
+pub const SAVED_CAP: u64 = 64;
 /// The longest string sent, in characters.
 pub const STRING_CAP: usize = 512;
 /// The whole encoded answer, the structured object and its text copy.
@@ -152,10 +154,20 @@ pub fn opened(env: &Env, alias: &str) -> BTreeSet<Kind> {
     env.settings.open.get(alias).cloned().unwrap_or_default()
 }
 
-/// The secondary-findings setting of a folder's run.
+/// The secondary-findings setting of a folder: its saved preference, then
+/// its run (see [`crate::policy::secondary_findings`]). Any read error is
+/// unknown.
 pub fn sf_of(env: &Env, folder: &str) -> Sf {
+    let saved = match env.root.read(&[folder, crate::policy::SAVED], SAVED_CAP) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(ReadError::Missing) => Ok(None),
+        Err(_) => Err(()),
+    };
     match run_status(env, folder) {
-        Ok(st) => crate::policy::secondary_findings(st.as_ref()),
+        Ok(st) => crate::policy::secondary_findings(
+            saved.as_ref().map(|b| b.as_deref()).map_err(|_| ()),
+            st.as_ref(),
+        ),
         Err(_) => Sf::Unknown,
     }
 }

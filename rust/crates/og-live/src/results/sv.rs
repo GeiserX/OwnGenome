@@ -436,14 +436,14 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             object_row(x)?;
             let genes = array(x, "genes")?;
             let gene = genes.first().unwrap_or(&Value::Null);
-            let genes = genes
+            let all = genes
                 .iter()
                 .map(|g| match g {
                     Value::Str(t) => Ok(t.as_str()),
                     _ => Err(Malformed("gene is not a string".into())),
                 })
-                .collect::<Read<Vec<_>>>()?
-                .join(", ");
+                .collect::<Read<Vec<_>>>()?;
+            let genes = all.join(", ");
             let kind = text_or(val(x, "type"), "structural change");
             let class = val(x, "acmg_class");
             let sv = val(x, "sv");
@@ -457,7 +457,7 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             Ok(Some(Finding::new(if text(class) == "5" { Level::Act } else { Level::Review },
                 "structural-variants", &["sv", &text_or_null(sv)], format!("Large {kind} over {summary_genes}"),
                 format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short reads can misplace large changes: confirm it.", text(class)))
-                .gene(gene).detail(text_or(sv, ""))
+                .gene(gene).genes(&all).detail(text_or(sv, ""))
                 .evidence("Class", class).evidence("Callers", &s(&annotsv_support(summary, &D::new(x, "AnnotSV row"))?))
                 .evidence("Genotype", val(x, "gt"))
                 .evidence("Benign records", &benign_records(x)?)

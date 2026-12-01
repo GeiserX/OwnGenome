@@ -112,9 +112,14 @@ fn genome(name: &str) -> PathBuf {
         s1.join("summary.json"),
     )
     .unwrap();
+    // The switches line names every switch, so the unset secondary-findings
+    // switch reads as shown, not unknown.
     std::fs::write(
         s1.join("logs/run_status.tsv"),
-        "meta\tstarted_utc\t2020-01-01 00:00 UTC\nmeta\tcommand\tcd /d && /x/scripts/run-all.sh S1 male\nmeta\tfinished_utc\t2020-01-02 00:00 UTC\nstep\t06\tok\nstep\t23\tfailed (exit 1)\n",
+        format!(
+            "meta\tstarted_utc\t2020-01-01 00:00 UTC\nmeta\tcommand\tcd /d && /x/scripts/run-all.sh S1 male\nmeta\tswitches\t{}\nmeta\tfinished_utc\t2020-01-02 00:00 UTC\nstep\t06\tok\nstep\t23\tfailed (exit 1)\n",
+            og_recheck::rerun::SWITCHES.join(" ")
+        ),
     )
     .unwrap();
     dir
@@ -306,6 +311,10 @@ fn a_session_on_the_2025_11_25_protocol() {
     assert_eq!(status["samples"][0]["sample"], "me");
     assert_eq!(status["samples"][0]["run"]["state"], "failed");
     assert_eq!(status["samples"][0]["report"]["state"], "ready");
+    assert_eq!(
+        status["samples"][0]["settings"]["secondary_findings"],
+        "shown"
+    );
 
     let findings = ok(
         &s.request(
