@@ -100,8 +100,11 @@ ONE=false
 SPLIT=$(ploidy_units "$SEX" "${UNITS[@]}") || { echo "ERROR: could not cut the calling units at ${PAR_BED}." >&2; exit 1; }
 [ -n "$SPLIT" ] || { echo "ERROR: no calling units after the ploidy split" >&2; exit 1; }
 mapfile -t UNITS <<< "$SPLIT"
-SCATTER_JOBS=$(scatter_jobs 8)
-[ "$ONE" = false ] || SCATTER_JOBS=1
+if [ "$ONE" = false ]; then
+  SCATTER_JOBS=$(scatter_jobs 8)
+else
+  SCATTER_JOBS=1
+fi
 
 # call_unit BED: HaplotypeCaller over one unit, into scatter/<unit>.vcf.gz;
 # a haploid unit (*.hap.bed, see ploidy_units) with --sample-ploidy 1.
