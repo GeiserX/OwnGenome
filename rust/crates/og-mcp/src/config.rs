@@ -143,6 +143,22 @@ fn absolute(p: &Path) -> Result<PathBuf, Refusal> {
     std::path::absolute(p).map_err(|e| refuse(format!("og mcp: {}: {e}", p.display())))
 }
 
+/// Where `p` will resolve once it is made: its deepest existing folder,
+/// resolved, with the rest of `p` added. `None` when the rest holds `..`,
+/// which cannot be resolved before the folder exists.
+fn resolved_ahead(p: &Path) -> Option<PathBuf> {
+    let mut base = p;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(mut out) = std::fs::canonicalize(base) {
+            out.extend(rest.iter().rev());
+            return Some(out);
+        }
+        rest.push(base.file_name()?);
+        base = base.parent()?;
+    }
+}
+
 /// The config file, refused when anyone but its owner may write it: whoever
 /// can edit it can change what the server shares.
 fn read_file(path: &Path) -> Result<File, Refusal> {
@@ -358,6 +374,24 @@ pub fn parse(args: &[String]) -> Result<Mode, Refusal> {
         .or_else(default_state_dir)
         .ok_or_else(|| refuse("og mcp: no state folder: pass --state-dir DIR"))?;
     let state_dir = absolute(&state_dir)?;
+    // Checked before anything is made, so a refused folder is never left
+    // in the genome folder, and again once it exists.
+    let inside = |p: &Path| {
+        refuse(format!(
+            "og mcp: the state folder {} is inside the genome folder; the server never writes there, so put it elsewhere",
+            p.display()
+        ))
+    };
+    match resolved_ahead(&state_dir) {
+        Some(p) if !p.starts_with(&genome_dir) => {}
+        Some(_) => return Err(inside(&state_dir)),
+        None => {
+            return Err(refuse(format!(
+                "og mcp: the state folder {} has '..' after a folder that does not exist yet; give it without '..'",
+                state_dir.display()
+            )));
+        }
+    }
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -375,10 +409,7 @@ pub fn parse(args: &[String]) -> Result<Mode, Refusal> {
         ))
     })?;
     if state_dir.starts_with(&genome_dir) {
-        return Err(refuse(format!(
-            "og mcp: the state folder {} is inside the genome folder; the server never writes there, so put it elsewhere",
-            state_dir.display()
-        )));
+        return Err(inside(&state_dir));
     }
     let assets = flags
         .assets
@@ -538,6 +569,18 @@ mod tests {
             g.join("S1/mcp").to_str().unwrap(),
         ])));
         assert!(m.contains("is inside the genome folder"), "{m}");
+        // Refused before it is made: the server never writes there.
+        assert!(!g.join("S1/mcp").exists());
+        // The same through a link outside that points into the genome folder.
+        std::os::unix::fs::symlink(g.join("S1"), d.join("link")).unwrap();
+        let m = refusal(parse(&args(&[
+            "--genome-dir",
+            g.to_str().unwrap(),
+            "--state-dir",
+            d.join("link/a/b").to_str().unwrap(),
+        ])));
+        assert!(m.contains("is inside the genome folder"), "{m}");
+        assert!(!g.join("S1/a").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 
