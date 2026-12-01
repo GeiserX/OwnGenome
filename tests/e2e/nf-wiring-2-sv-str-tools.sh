@@ -107,7 +107,7 @@ BROKEN="${CASE_TMP}/broken"
 rm -rf "$BROKEN"
 mkdir -p "$BROKEN"
 cp -R "${REPO}/main.nf" "${REPO}/nextflow.config" "${REPO}/nextflow_schema.json" "${REPO}/versions.env" \
-  "${REPO}/conf" "${REPO}/modules" "${REPO}/workflows" "${REPO}/bin" "${REPO}/assets" "$BROKEN/"
+  "${REPO}/conf" "${REPO}/modules" "${REPO}/workflows" "${REPO}/bin" "${REPO}/assets" "${REPO}/scripts" "$BROKEN/"
 sed -i 's/--reads \${bam}/--readz ${bam}/' "${BROKEN}/modules/local/expansion_hunter/main.nf"
 check_eq "control copy: EXPANSION_HUNTER passes --readz" \
   "$(grep -c -- '--readz \${bam}' "${BROKEN}/modules/local/expansion_hunter/main.nf")" 1
