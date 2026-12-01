@@ -141,9 +141,10 @@ process HTML_REPORT {
     label 'process_low'
 
     // main.nf gives meta.run_id and publishes the report through
-    // scripts/publish-run.sh. Run alone, without a run id, the module
-    // publishes its report files here.
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, saveAs: { name -> name == "versions.yml" || !meta.run_id ? name : null }
+    // scripts/publish-run.sh. Run alone (without a run id) or under -stub
+    // (where main.nf skips host publication), the module publishes its report
+    // files here.
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, saveAs: { name -> name == "versions.yml" || !meta.run_id || workflow.stubRun ? name : null }
 
     input:
     tuple val(meta), path(vcf, stageAs: 'input/sample.vcf.gz'), path(outputs, stageAs: 'input/*')
