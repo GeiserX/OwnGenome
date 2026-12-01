@@ -267,6 +267,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The changelog check compares the pull request with its base.
+          fetch-depth: 0
+
+      # A user-facing change brings its changelog entry as a file in
+      # changelog.d/, never as an edit to CHANGELOG.md, so open pull requests
+      # do not conflict with each other (changelog.d/README.md). On a push to
+      # main there is no base and only the fragments' form is checked.
+      # tests/test_changelog_fragments.sh (Guard) proves each refusal fires.
+      - name: A user-facing change adds a changelog fragment
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: scripts/ci/changelog-fragments.sh check "$BASE"
 
       # The project is OwnGenome; a branch from before the rename must not
       # bring the old name or the old command names back.
