@@ -188,7 +188,17 @@ check_ge "genotypes of ${A} and ${B} at the panel's SNVs" "$(grep -vc '^#' "${CA
 # The first half of each region (of chr22:20-35 Mb, below 27.5 Mb) from A,
 # the rest from B; the columns are found by name in bcftools' -H header.
 { printf '##fileformat=VCFv4.2\n##FILTER=<ID=PASS,Description="All filters passed">\n'
-  cut -f1 "${PANEL}/panel/sites.tsv" | uniq | awk -F'\t' 'NR == FNR {u[$1] = 1; next} ($1 in u) {printf "##contig=<ID=%s,length=%s>\n", $1, $2}' - "${G}/reference/GRCh38_no_alt_analysis_set.fasta.fai"
+  # Fixture .fai omits chromosomes outside its slices (e.g. FLAT_CHR=chr9), so
+  # read ##contig lines in panel order from the held-out GRCh38 VCFs that ab.tsv came from.
+  # shellcheck disable=SC2016  # $1 and $c belong to the inner bash
+  in_genome "$BCFTOOLS_IMAGE" bash -c 'for c in $(cut -f1 "$1" | uniq); do bcftools view -h "MIX/tmp/held/${c}.vcf.gz"; done' _ "/genome/reference/ancestry_fine/${ANCESTRY_FINE_PANEL}/panel/sites.tsv" </dev/null \
+    | awk -v sites="${PANEL}/panel/sites.tsv" '
+        BEGIN { while ((getline l < sites) > 0) { split(l, f, "\t"); if (!(f[1] in u)) { u[f[1]] = 1; ord[++no] = f[1] } } }
+        /^##contig=<ID=/ {
+          s = $0; sub(/^##contig=<ID=/, "", s); sub(/[,>].*$/, "", s)
+          if ((s in u) && !(s in line)) line[s] = $0
+        }
+        END { for (i = 1; i <= no; i++) if (ord[i] in line) print line[ord[i]] }'
   printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tMIX\n'
   awk -F'\t' -v OFS='\t' -v regions="$REGIONS" -v a="$A" -v b="$B" '
     BEGIN { while ((getline l < regions) > 0) { split(l, f, "\t"); n++; rc[n] = f[1]; rs[n] = f[2]; re[n] = f[3] } }
