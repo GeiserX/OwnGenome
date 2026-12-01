@@ -2818,7 +2818,7 @@ mod tests {
             let rule = Rule::compile(pattern, false).unwrap();
             for text in ["aZz", "ÀàÖö", "abc", "😀𠀀Z"] {
                 // CPython's re.finditer spans, as `start,end;...`.
-                let python =
+                let oracle =
                     crate::lookaround::vectors::text("spans", &format!("r6:{pattern}\u{0}{text}"));
                 let spans = rule
                     .find_iter(text)
@@ -2832,7 +2832,7 @@ mod tests {
                     })
                     .collect::<Vec<_>>()
                     .join(";");
-                assert_eq!(spans, python, "{pattern:?} on {text:?}");
+                assert_eq!(spans, oracle, "{pattern:?} on {text:?}");
             }
         }
         let f = Fixture::new("r6-uncased");
@@ -3036,7 +3036,7 @@ mod tests {
 
     /// The CPython versions an answer file was made with, in the order the
     /// interpreters ran (3.9, 3.12 and 3.15, as CI installed them, then the
-    /// recording image's own python3, 3.13.5).
+    /// recording image's Python 3.13.5 interpreter).
     fn oracle_versions(name: &str) -> Vec<String> {
         use pycompat::json::Value;
         let Value::Array(v) = crate::lookaround::vectors::get(name, "versions") else {
