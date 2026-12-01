@@ -830,6 +830,465 @@ fn csi_meta(end: u64, mapped: u64, no_coor: Option<u64>) -> Vec<u8> {
     bgzf(&v)
 }
 
+/// The index EXT beside the BGZF file DATA, GOOD in tree A and OTHER in
+/// tree B, compared under an index row: EXPECTED is the exit code.
+fn index_lookup_case(ext: &str, data: &[u8], good: Vec<u8>, other: Vec<u8>, expected: u8) {
+    if let Some(e) = index_lookup_miss(ext, data, good, other, expected) {
+        panic!("{e}");
+    }
+}
+
+/// [`index_lookup_case`], with what went wrong returned, not raised.
+fn index_lookup_miss(
+    ext: &str,
+    data: &[u8],
+    good: Vec<u8>,
+    other: Vec<u8>,
+    expected: u8,
+) -> Option<String> {
+    let (t, a, b) = pair("index-lookup");
+    let name = format!("x/data.bgz.{ext}");
+    for (dir, raw) in [(&a, good), (&b, other)] {
+        write(&dir.join("x/data.bgz"), data, 0o644);
+        write(&dir.join(&name), &bgzf(&raw), 0o644);
+    }
+    let allow = allow_file(
+        &t,
+        &format!("x/*.{ext}\tindex\ttest\tlookup offsets can move\t-\n"),
+    );
+    let (code, out, err) = compare(&manifest(&a, &[]), &manifest(&b, &[]), Some(&allow));
+    if code != expected {
+        return Some(format!(
+            "{ext}: exit {code}, expected {expected}:\n{out}{err}"
+        ));
+    }
+    let prefix = format!("DIFF\tcontent\t{name}\tindex");
+    if expected == 1 && !out.contains(&format!("{prefix} ")) && !out.contains(&format!("{prefix}:"))
+    {
+        return Some(format!("{ext}: no index difference for {name}:\n{out}"));
+    }
+    None
+}
+
+/// The decompressed bytes of a CSI with one chunk ending at `end` and the
+/// bin's lower offset `lower`.
+fn csi_with_lower(end: u64, lower: u64) -> Vec<u8> {
+    let mut raw = csi_plain(end, b"");
+    // Magic, shift, depth, l_aux, n_ref, n_bin and bin precede loffset.
+    raw[28..36].copy_from_slice(&lower.to_le_bytes());
+    raw
+}
+
+/// The decompressed bytes of a TBI with one chunk ending at `end` and one
+/// linear window at `linear`.
+fn tbi_with_linear(end: u64, linear: u64) -> Vec<u8> {
+    let mut raw = b"TBI\x01".to_vec();
+    // One reference and the six tabix format fields, followed by its name.
+    for field in [1i32, 2, 1, 2, 0, i32::from(b'#'), 0, 5] {
+        raw.extend(field.to_le_bytes());
+    }
+    raw.extend(b"chr1\0");
+    // One bin with one chunk.
+    for field in [1i32, 4681, 1] {
+        raw.extend(field.to_le_bytes());
+    }
+    raw.extend(0u64.to_le_bytes());
+    raw.extend(end.to_le_bytes());
+    raw.extend(1i32.to_le_bytes()); // one linear window
+    raw.extend(linear.to_le_bytes());
+    raw
+}
+
+#[test]
+fn csi_lower_offsets_must_fit_the_data() {
+    let data = bgzf(&[7u8; 300]);
+    for offset in [1 << 40, 301] {
+        let (good, bad) = (csi_with_lower(300, 1), csi_with_lower(300, offset));
+        index_lookup_case("csi", &data, good, bad, 1);
+    }
+    index_lookup_case(
+        "csi",
+        &data,
+        csi_with_lower(300, 1),
+        csi_with_lower(300, 2),
+        0,
+    );
+}
+
+#[test]
+fn tbi_linear_offsets_must_fit_the_data() {
+    let data = bgzf(&[7u8; 300]);
+    for offset in [1 << 40, 301] {
+        let (good, bad) = (tbi_with_linear(300, 1), tbi_with_linear(300, offset));
+        index_lookup_case("tbi", &data, good, bad, 1);
+    }
+    index_lookup_case(
+        "tbi",
+        &data,
+        tbi_with_linear(300, 1),
+        tbi_with_linear(300, 2),
+        0,
+    );
+}
+
+/// A lookup offset is where a reader starts to look for a region's
+/// records. One at the end of the file, on the empty EOF block, or at the
+/// end of the last data block finds no record, so tabix returns nothing
+/// for a region that has one.
+#[test]
+fn lookup_offsets_must_point_at_a_record() {
+    let vcf = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchr1\t1\t.\tA\tC\t.\t.\t.\n";
+    let end = vcf.len() as u64;
+    let record = vcf.windows(5).position(|w| w == b"chr1\t").unwrap() as u64;
+    let data = bgzf(vcf);
+    let size = data.len() as u64;
+    let eof_block = size - 28;
+    let mut misses = Vec::new();
+    for (what, lookup, expected) in [
+        ("the record", record, 0),
+        ("the zero sentinel", 0, 0),
+        ("the end of the file", size << 16, 1),
+        ("the empty EOF block", eof_block << 16, 1),
+        ("the end of the last data block", end, 1),
+    ] {
+        let csi = |v| csi_with_lower(end, v);
+        let tbi = |v| tbi_with_linear(end, v);
+        for miss in [
+            index_lookup_miss("csi", &data, csi(record), csi(lookup), expected),
+            index_lookup_miss("tbi", &data, tbi(record), tbi(lookup), expected),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            misses.push(format!("lookup offset at {what}: {miss}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// bgzip members joined with cat, one of them empty: the header's member,
+/// an empty one, then the record's. That leaves two empty blocks between
+/// the header and the record, and htslib points the record's lookup and
+/// chunk start at the first of them. A reader walks over empty blocks, so
+/// a lookup there, or anywhere before the record, finds it. A lookup with
+/// only empty blocks after it finds nothing.
+#[test]
+fn lookup_offsets_may_point_at_empty_blocks_before_a_record() {
+    let header = b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let record = b"chr1\t1\t.\tA\tC\t.\t.\t.\n";
+    let member = |body: &[u8]| {
+        let z = bgzf(body);
+        z[..z.len() - 28].to_vec()
+    };
+    let empty = bgzf(b"");
+    assert_eq!(empty.len(), 28, "an empty member is the EOF block alone");
+    let h = member(header);
+    let r = member(record);
+    let (e1, e2) = (h.len() as u64, (h.len() + 28) as u64);
+    let r_at = (h.len() + 56) as u64;
+    let data = [h.as_slice(), &empty, &empty, &r, &empty, &empty].concat();
+    let size = data.len() as u64;
+    let record_end = (r_at << 16) | record.len() as u64;
+    // A chunk can end at physical EOF even when the last blocks are empty.
+    let end = size << 16;
+    let csi = |v| {
+        let mut raw = csi_with_lower(end, v);
+        // The chunk starts where htslib puts the record: the first empty block.
+        raw[40..48].copy_from_slice(&(e1 << 16).to_le_bytes());
+        raw
+    };
+    let tbi = |v| tbi_with_linear(end, v);
+    let mut misses = Vec::new();
+    for (what, lookup, expected) in [
+        ("the first empty block", e1 << 16, 0),
+        ("the second empty block", e2 << 16, 0),
+        ("the end of the header block", header.len() as u64, 0),
+        ("the record", r_at << 16, 0),
+        ("the end of the record's block", record_end, 1),
+        ("the first trailing empty block", (size - 56) << 16, 1),
+        ("the second trailing empty block", (size - 28) << 16, 1),
+        ("the end of the file", size << 16, 1),
+    ] {
+        for miss in [
+            index_lookup_miss("csi", &data, csi(e1 << 16), csi(lookup), expected),
+            index_lookup_miss("tbi", &data, tbi(e1 << 16), tbi(lookup), expected),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            misses.push(format!("lookup offset at {what}: {miss}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// `bcftools index -c -m 3` on a 2^31-base sequence writes a CSI of depth
+/// 10 with htslib 1.16 and 1.19, and its pseudo-bin is bin 1: htslib
+/// computes the bin count in a 32-bit int, and the shift for depth 10
+/// passes 31. tabix reads it and returns the records. Depth 9 keeps the
+/// usual pseudo-bin. A depth whose positions pass 2^62 is not an index.
+#[test]
+fn csi_depth_10_has_htslib_s_pseudo_bin() {
+    let data = bgzf(&[7u8; 300]);
+    let csi_of = |shift: i32, depth: i32, meta: u32, leaf: u32| {
+        let mut v = b"CSI\x01".to_vec();
+        for f in [shift, depth, 0, 1, 2] {
+            v.extend(f.to_le_bytes()); // shift, depth, l_aux, n_ref, n_bin
+        }
+        // A leaf bin with one chunk, then the pseudo-bin with its offsets
+        // and its mapped and unmapped counts.
+        v.extend(leaf.to_le_bytes());
+        v.extend(0u64.to_le_bytes());
+        v.extend(1i32.to_le_bytes());
+        v.extend(0u64.to_le_bytes());
+        v.extend(300u64.to_le_bytes());
+        v.extend(meta.to_le_bytes());
+        v.extend(0u64.to_le_bytes());
+        v.extend(2i32.to_le_bytes());
+        for x in [0u64, 300, 2, 0] {
+            v.extend(x.to_le_bytes());
+        }
+        v
+    };
+    let mut misses = Vec::new();
+    for (what, csi, expected) in [
+        ("depth 10, -m 3", csi_of(3, 10, 1, 153391713), 0),
+        ("depth 10, -m 1", csi_of(1, 10, 1, 153391788), 0),
+        ("depth 9", csi_of(4, 9, 153391690, 19173973), 0),
+        (
+            "depth 10 with a 64-bit pseudo-bin",
+            csi_of(3, 10, 1227133514, 153391713),
+            1,
+        ),
+        ("depth 11", csi_of(0, 11, 3, 100), 1),
+        ("depth 15", csi_of(0, 15, 9363, 100), 1),
+        ("depth 20", csi_of(0, 20, 306783379, 100), 1),
+        ("depth 21", csi_of(0, 21, 153391690, 0), 1),
+        ("a negative shift", csi_of(-1, 5, 37450, 4681), 1),
+    ] {
+        // Same bytes on both sides: equal unless the index is invalid.
+        if let Some(m) = index_lookup_miss("csi", &data, csi.clone(), csi, expected) {
+            misses.push(format!("{what}: {m}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// htslib requires META_BIN to carry two chunks (offsets then record counts)
+/// and refuses duplicate bin numbers within a reference. Volatile offsets in
+/// chunk 0 of META_BIN must fit the data file without changing the digest;
+/// separate references may share bin numbers, and empty or unplaced
+/// references stay valid.
+#[test]
+fn index_rejects_bad_meta_bin_and_duplicate_bins() {
+    type BinSpec<'a> = (u32, &'a [(u64, u64)]);
+    let data = bgzf(&[7u8; 300]);
+    let csi_refs = |shift: i32, depth: i32, refs: &[&[BinSpec<'_>]], no_coor: Option<u64>| {
+        let mut v = b"CSI\x01".to_vec();
+        for f in [shift, depth, 0, refs.len() as i32] {
+            v.extend(f.to_le_bytes());
+        }
+        for bins in refs {
+            v.extend((bins.len() as i32).to_le_bytes());
+            for (bin, chunks) in *bins {
+                v.extend(bin.to_le_bytes());
+                v.extend(0u64.to_le_bytes());
+                v.extend((chunks.len() as i32).to_le_bytes());
+                for (b, e) in *chunks {
+                    v.extend(b.to_le_bytes());
+                    v.extend(e.to_le_bytes());
+                }
+            }
+        }
+        if let Some(n) = no_coor {
+            v.extend(n.to_le_bytes());
+        }
+        v
+    };
+    let tbi_bins = |bins: &[BinSpec<'_>]| {
+        let mut v = b"TBI\x01".to_vec();
+        for field in [1i32, 2, 1, 2, 0, i32::from(b'#'), 0, 5] {
+            v.extend(field.to_le_bytes());
+        }
+        v.extend(b"chr1\0");
+        v.extend((bins.len() as i32).to_le_bytes());
+        for (bin, chunks) in bins {
+            v.extend(bin.to_le_bytes());
+            v.extend((chunks.len() as i32).to_le_bytes());
+            for (b, e) in *chunks {
+                v.extend(b.to_le_bytes());
+                v.extend(e.to_le_bytes());
+            }
+        }
+        v.extend(1i32.to_le_bytes());
+        v.extend(1u64.to_le_bytes());
+        v
+    };
+
+    let mut misses = Vec::new();
+    for (what, ext, a, b, expected) in [
+        (
+            "meta n_chunk 0",
+            "csi",
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[])]], None),
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[])]], None),
+            1,
+        ),
+        (
+            "meta n_chunk 1",
+            "csi",
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[(0, 300)])]], None),
+            csi_refs(14, 5, &[&[(4681, &[(0, 300)]), (37450, &[(0, 300)])]], None),
+            1,
+        ),
+        (
+            "meta n_chunk 3 (depth-10 bin-1 collision)",
+            "csi",
+            csi_refs(3, 10, &[&[(1, &[(0, 300), (0, 300), (1, 0)])]], None),
+            csi_refs(3, 10, &[&[(1, &[(0, 300), (0, 300), (1, 0)])]], None),
+            1,
+        ),
+        (
+            "meta chunk 0 past EOF",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(0, 1 << 40), (2, 0)])]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(0, 1 << 40), (2, 0)])]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "meta chunk 0 reversed",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(300, 100), (2, 0)])]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(300, 100), (2, 0)])]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "meta volatile offsets keep one digest",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(0, 100), (2, 0)])]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[(4681, &[(0, 300)]), (37450, &[(50, 300), (2, 0)])]],
+                None,
+            ),
+            0,
+        ),
+        (
+            "duplicate bin in CSI ref",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 100)]),
+                    (4681, &[(100, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 100)]),
+                    (4681, &[(100, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "duplicate meta bin in CSI ref",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            csi_refs(
+                14,
+                5,
+                &[&[
+                    (4681, &[(0, 300)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                    (37450, &[(0, 300), (2, 0)]),
+                ]],
+                None,
+            ),
+            1,
+        ),
+        (
+            "duplicate bin in TBI ref",
+            "tbi",
+            tbi_bins(&[(4681, &[(0, 100)]), (4681, &[(100, 300)])]),
+            tbi_bins(&[(4681, &[(0, 100)]), (4681, &[(100, 300)])]),
+            1,
+        ),
+        (
+            "shared bin across refs plus empty/unplaced ref",
+            "csi",
+            csi_refs(
+                14,
+                5,
+                &[
+                    &[(4681, &[(0, 100)]), (37450, &[(0, 100), (1, 0)])],
+                    &[],
+                    &[(4681, &[(100, 300)]), (37450, &[(100, 300), (1, 0)])],
+                ],
+                Some(3),
+            ),
+            csi_refs(
+                14,
+                5,
+                &[
+                    &[(4681, &[(0, 100)]), (37450, &[(0, 100), (1, 0)])],
+                    &[],
+                    &[(4681, &[(100, 300)]), (37450, &[(100, 300), (1, 0)])],
+                ],
+                Some(3),
+            ),
+            0,
+        ),
+    ] {
+        if let Some(m) = index_lookup_miss(ext, &data, a, b, expected) {
+            misses.push(format!("{what}: {m}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
 #[test]
 fn an_index_beside_a_fifo_or_a_block_with_another_extra_field_is_invalid() {
     let digest = |d: &Path| {
@@ -1006,6 +1465,96 @@ fn jellyfish_mode_skips_the_header_and_compares_the_counts() {
 }
 
 #[test]
+fn jellyfish_mode_rejects_invalid_header_escapes() {
+    let row = "locityper/*.jf\tjellyfish\ttest\tthe header holds the host, folder and time of the count\t-\n";
+    let (code, out) = modes_case(
+        "jf-malformed",
+        "locityper/c.jf",
+        &jf("host", &[1, 2, 3, 4]),
+        &jf(r"bad\q", &[1, 2, 3, 4]),
+        row,
+    );
+    assert_eq!(code, 1, "a malformed Jellyfish header is green:\n{out}");
+}
+
+/// Equal bytes are not enough under a jellyfish row: the file must be
+/// one. An empty header or a header that is not JSON is red even when
+/// both trees hold the same bytes.
+#[test]
+fn jellyfish_mode_rejects_identical_malformed_files() {
+    let row = "locityper/*.jf\tjellyfish\ttest\tthe header holds the host, folder and time of the count\t-\n";
+    let good = jf("host", &[1, 2, 3, 4]);
+    let (code, out) = modes_case("jf-same", "locityper/c.jf", &good, &good, row);
+    assert_eq!(
+        code, 0,
+        "two identical good Jellyfish files are red:\n{out}"
+    );
+    for (tag, body) in [
+        ("jf-empty-same", b"000000000{}\x01\x02\x03\x04".to_vec()),
+        ("jf-escape-same", jf(r"bad\q", &[1, 2, 3, 4])),
+    ] {
+        let (code, out) = modes_case(tag, "locityper/c.jf", &body, &body, row);
+        assert_eq!(
+            code, 1,
+            "{tag}: two identical malformed files are green:\n{out}"
+        );
+        assert!(
+            out.contains("DIFF\tcontent\tlocityper/c.jf\tjellyfish"),
+            "{tag}: {out}"
+        );
+    }
+}
+
+/// A Jellyfish header over 16 MiB is still validated as JSON and compared
+/// byte for byte (unmasked): identical valid files pass, differing hostnames
+/// fail, and identical malformed or truncated files fail.
+#[test]
+fn jellyfish_mode_compares_large_headers_byte_for_byte() {
+    let row = "locityper/*.jf\tjellyfish\ttest\tthe header holds the host, folder and time of the count\t-\n";
+    let make_large = |host: &str, bad_tail: Option<&[u8]>| {
+        let mut hdr = format!("{{\"hostname\":\"{host}\",\"pad\":\"").into_bytes();
+        hdr.resize(hdr.len() + (16 << 20), b'a');
+        hdr.extend_from_slice(b"\"}");
+        if let Some(t) = bad_tail {
+            hdr.extend_from_slice(t);
+        }
+        while (9 + hdr.len()) % 8 != 0 {
+            hdr.push(0);
+        }
+        let mut v = format!("{:09}", hdr.len()).into_bytes();
+        v.extend_from_slice(&hdr);
+        v.extend_from_slice(&[1, 2, 3, 4]);
+        v
+    };
+    let good_a = make_large("host-a", None);
+    let (code, out) = modes_case("jf-large-same", "locityper/c.jf", &good_a, &good_a, row);
+    assert_eq!(
+        code, 0,
+        "two identical valid >16 MiB Jellyfish files are red:\n{out}"
+    );
+    let good_b = make_large("host-b", None);
+    let (code, out) = modes_case("jf-large-diff", "locityper/c.jf", &good_a, &good_b, row);
+    assert_eq!(
+        code, 1,
+        "two >16 MiB Jellyfish files differing in hostname are green:\n{out}"
+    );
+    let bad_escape = make_large(r"bad\q", None);
+    let bad_pad = make_large("host-a", Some(b"\0x"));
+    let truncated = b"016777224{}\x00\x00\x00\x00".to_vec();
+    for (tag, body) in [
+        ("jf-large-escape", bad_escape),
+        ("jf-large-badpad", bad_pad),
+        ("jf-large-trunc", truncated),
+    ] {
+        let (code, out) = modes_case(tag, "locityper/c.jf", &body, &body, row);
+        assert_eq!(
+            code, 1,
+            "{tag}: identical malformed >16 MiB Jellyfish files are green:\n{out}"
+        );
+    }
+}
+
+#[test]
 fn numeric_mode_tolerates_float_noise_only() {
     let row = "ancient/*.evec\tnumeric\ttest\tsmartpca sums floats on several threads\t-\n";
     let a = b"#eigvals: 3.123456 2.5\nI1 0.0123456 -0.0456789 Pop\n";
@@ -1018,6 +1567,33 @@ fn numeric_mode_tolerates_float_noise_only() {
     let relabelled = b"#eigvals: 3.123456 2.5\nI1 0.0123456 -0.0456789 Other\n";
     let (code, out) = modes_case("num-word", "ancient/p.evec", a, relabelled, row);
     assert_eq!(code, 1, "a changed word is green:\n{out}");
+}
+
+#[test]
+fn overlapping_allowlist_wildcards_finish_on_a_nonmatch() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let rows = format!(
+            "x/{}b.bin\tskip\ttest\tvolatile\tnothing stable in it\n",
+            "*a".repeat(18)
+        );
+        let name = format!("x/{}.bin", "a".repeat(80));
+        let result = modes_case("wildcard-bounds", &name, b"old", b"new", &rows);
+        let _ = tx.send(result);
+    });
+    let (code, out) = rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("overlapping wildcards did not finish matching a path");
+    assert_eq!(code, 1, "{out}");
+}
+
+#[test]
+fn allowlist_wildcards_respect_path_segments() {
+    for (pattern, expected) in [("x/*.bin", 1), ("x/a?b.bin", 1), ("x/**.bin", 0)] {
+        let rows = format!("{pattern}\tskip\ttest\tvolatile\tnothing stable in it\n");
+        let (code, out) = modes_case("wildcard-slash", "x/a/b.bin", b"old", b"new", &rows);
+        assert_eq!(code, expected, "{pattern}:\n{out}");
+    }
 }
 
 #[test]
@@ -1321,8 +1897,15 @@ fn the_control_leaves_out_what_the_seed_put_there() {
         (0, "kir/kir.dat\n"),
         "the control picks a seed file: {err}"
     );
+    fs::set_permissions(b.join("ref.fa"), fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, picked, err) = run(&["--control", &s(&manifest(&b, &[])), "--not-in", &s(&ms)]);
+    assert_eq!(
+        (code, picked.as_str()),
+        (0, "kir/kir.dat\n"),
+        "the control picks a seed file with only its mode changed: {err}"
+    );
     // A seed file the component wrote again with other bytes is its own.
-    write(&b.join("ref.fa"), b"ACGTT\n", 0o644);
+    write(&b.join("ref.fa"), b"TGCA\n", 0o644);
     fs::remove_file(b.join("kir/kir.dat")).unwrap();
     let (code, picked, _) = run(&["--control", &s(&manifest(&b, &[])), "--not-in", &s(&ms)]);
     assert_eq!((code, picked.as_str()), (0, "ref.fa\n"));
@@ -1592,6 +2175,13 @@ case "$AB_STUB" in
     mkdir -p "$dir/kir"
     printf 'the KIR data, longer than the seed file\n' >"$dir/kir/kir.dat"
     echo "[OK] KIR data" ;;
+  rewrite-seed)
+    grep -qx ACGT "$dir/ref.fa" || { echo "wrong seed baseline"; exit 1; }
+    printf 'TGCA\n' >"$dir/ref.fa" ;;
+  write-through-link)
+    printf 'TGCA\n' >"$dir/ref.link"
+    mkdir -p "$dir/kir"
+    printf 'the KIR data, longer than the seed file\n' >"$dir/kir/kir.dat" ;;
   fail)
     mkdir -p "$dir/kir"
     printf 'half of it\n' >"$dir/kir/kir.part"
@@ -1805,6 +2395,55 @@ fn ab_sh_is_red_when_side_a_fails_unless_that_exit_is_expected() {
     assert_eq!(code, 0, "an expected exit 1 is red:\n{out}");
     let (code, out) = ab("ab-ok-expected", "ok", &[("AB_EXPECT_EXIT", "1")]);
     assert_eq!(code, 1, "exit 0 where 1 was expected is green:\n{out}");
+}
+
+#[test]
+fn ab_sh_gives_both_installers_an_independent_seed() {
+    let t = Tmp::new("ab-seed-rewrite");
+    write(&t.0.join("ref.fa"), b"ACGT\n", 0o644);
+    let (code, out) = ab("ab-rewrite", "rewrite-seed", &[("AB_SEED", &s(&t.0))]);
+    assert_eq!(fs::read(t.0.join("ref.fa")).unwrap(), b"ACGT\n", "{out}");
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("[OK]   seed-unchanged"), "{out}");
+}
+
+/// A seed link whose target is outside the side's own copy (here an
+/// absolute link into the source seed) would carry an installer's write
+/// back to the seed: ab.sh stops before side A runs. A relative link
+/// inside the seed stays inside each copy and is fine.
+#[test]
+fn ab_sh_refuses_a_seed_link_that_leaves_the_copy() {
+    let t = Tmp::new("ab-seed-link");
+    write(&t.0.join("ref.fa"), b"ACGT\n", 0o644);
+    symlink(t.0.join("ref.fa"), t.0.join("ref.link")).unwrap();
+    let (code, out) = ab(
+        "ab-link-out",
+        "write-through-link",
+        &[("AB_SEED", &s(&t.0))],
+    );
+    assert_eq!(fs::read(t.0.join("ref.fa")).unwrap(), b"ACGT\n", "{out}");
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("seed link ref.link"), "{out}");
+    assert!(!out.contains("== side a"), "side A ran:\n{out}");
+
+    let t = Tmp::new("ab-seed-link-in");
+    write(&t.0.join("ref.fa"), b"ACGT\n", 0o644);
+    symlink("ref.fa", t.0.join("ref.link")).unwrap();
+    let (code, out) = ab("ab-link-in", "ok", &[("AB_SEED", &s(&t.0))]);
+    assert_eq!(code, 0, "a relative link inside the seed is red:\n{out}");
+}
+
+/// The link check keeps a trailing newline of the resolved target: a link
+/// to `../install<NL>` names a folder beside the copy, not the copy.
+#[test]
+fn ab_sh_refuses_a_seed_link_to_a_name_ending_in_a_newline() {
+    let (code, out) = ab_with("ab-link-nl", "ok", &[], &|t| {
+        fs::create_dir_all(t.join("work/install\n")).unwrap();
+        symlink("../install\n", t.join("seed/out")).unwrap();
+    });
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("seed link out"), "{out}");
+    assert!(!out.contains("== side a"), "side A ran:\n{out}");
 }
 
 #[test]
@@ -2184,6 +2823,14 @@ fn ab_sh_is_red_on_a_file_another_user_owns() {
         eprintln!("skipped: making a file another user owns needs root or sudo -n");
         return;
     }
+    let (code, out) = ab("ab-foreign-preflight", "ok", &[]);
+    assert_eq!(code, 0, "{out}");
+    if out.contains("[SKIP] foreign-files:") {
+        eprintln!("skipped: the A/B harness could not check foreign owners\n{out}");
+        return;
+    }
+    assert!(out.contains("[OK]   foreign-files\n"), "{out}");
+
     // A volume mounted with owners ignored takes the chown and keeps the
     // owner: nothing to test there.
     let probe = Tmp::new("ab-owner-probe");
@@ -2407,6 +3054,21 @@ fn ab_sh_skips_the_owner_check_where_a_changed_owner_does_not_stay() {
     for c in ["chgrp", "chown"] {
         write(&fake.0.join(c), b"#!/bin/sh\nexit 0\n", 0o755);
     }
+    // Give non-root runs a second group so they reach the chgrp probe.
+    write(
+        &fake.0.join("id"),
+        br#"#!/bin/sh
+if [ "$1" = -G ]; then
+  group=$(/usr/bin/id -g)
+  other=65534
+  [ "$group" != "$other" ] || other=65533
+  printf '%s %s\n' "$group" "$other"
+else
+  exec /usr/bin/id "$@"
+fi
+"#,
+        0o755,
+    );
     let path = format!("{}:{}", s(&fake.0), std::env::var("PATH").unwrap());
     let (code, out) = ab("ab-noowners", "ok", &[("PATH", &path)]);
     assert_eq!(code, 0, "{out}");

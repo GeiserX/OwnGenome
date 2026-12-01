@@ -127,12 +127,13 @@
   function onState(state) {
     var c = state && state.plugins && state.plugins.charts;
     if (!list || !c) { return; }
+    if ('data' in c) { draw(c.data); return; }
     if (!c.file) {
       // The file went away (step 24 deletes it before it writes the report again).
       if (shownKey !== null) { clear(); }
       return;
     }
-    var key = c.file + '@' + c.mtime;
+    var key = c.file;
     if (key === shownKey) { return; }
     shownKey = key;
     fetch(encodeURIComponent(c.file), { credentials: 'same-origin', cache: 'no-store' })
