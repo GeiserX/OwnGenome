@@ -1,4 +1,4 @@
-/* Pause the real installer immediately before rename or after mkdir. */
+/* Pause the real installer right after it makes its REVEL stage. */
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -30,13 +30,6 @@ static void gate(const char *action) {
 static const char *basename_of(const char *path) {
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;
-}
-
-int rename(const char *old, const char *new) {
-    int (*real)(const char *, const char *) = dlsym(RTLD_NEXT, "rename");
-    if (strcmp(basename_of(old), ".setup-scores.lock") == 0)
-        gate("rename");
-    return real(old, new);
 }
 
 int mkdir(const char *path, mode_t mode) {

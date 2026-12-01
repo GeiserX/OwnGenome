@@ -375,7 +375,7 @@ fn mkdir(dir: &Path, err: &mut dyn Write) -> bool {
 }
 
 /// The lock of an installer, or `None` after `ERROR: cannot create the lock
-/// ...` (or `cannot write .../pid`) on ERR; the installer then exits 1.
+/// ...` or `cannot lock ...` on ERR. The installer then exits 1.
 fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::Lock> {
     match lock::acquire(lock_path, out) {
         Ok(l) => Some(l),

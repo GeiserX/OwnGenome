@@ -143,15 +143,16 @@ impl Drop for Installer {
 }
 
 #[test]
-fn a_second_stale_scores_waiter_cannot_replace_a_live_lock_or_stage() {
-    let fixture = Fixture::new("score-stale-waiters");
+fn a_second_scores_waiter_cannot_replace_a_live_lock_or_stage() {
+    let fixture = Fixture::new("score-waiters");
     let ann = fixture.genome.join("annotations");
-    let scores = ann.join(".setup-scores.lock");
-    fs::create_dir(&scores).unwrap();
-    fs::write(scores.join("pid"), b"2147483646\n").unwrap();
+    let scores = ann.join(".setup-scores.lock.flock");
 
-    let mut first = fixture.spawn("first", "rename");
+    // The first installer holds the scores locks and stops right after it
+    // made its REVEL stage.
+    let mut first = fixture.spawn("first", "mkdir");
     fixture.wait("first.gate");
+    let live = stage_dirs(&ann, "revel").pop().unwrap();
     let mut second = fixture.spawn("second", "");
     let second_writer = fixture.base.join("second.writer");
     wait_until(
@@ -162,23 +163,17 @@ fn a_second_stale_scores_waiter_cannot_replace_a_live_lock_or_stage() {
                 || text(&fixture.base.join("second.out")).contains("Waiting for ")
         },
     );
-
-    if second_writer.exists() {
-        let live = stage_dirs(&ann, "revel").pop().unwrap();
-        fixture.resume("first");
-        fixture.wait("first.writer");
-        assert!(
-            ann.join(&live).is_dir(),
-            "stale waiter removed live REVEL stage {live}"
-        );
-        assert_eq!(text(&scores.join("pid")).trim(), second.0.id().to_string());
-        panic!("both installers reached their writers");
-    }
+    assert!(
+        !second_writer.exists(),
+        "both installers reached their writers"
+    );
+    assert!(
+        ann.join(&live).is_dir(),
+        "the waiter removed live REVEL stage {live}"
+    );
 
     fixture.resume("first");
     fixture.wait("first.writer");
-    assert_eq!(text(&scores.join("pid")).trim(), first.0.id().to_string());
-    let live = stage_dirs(&ann, "revel").pop().unwrap();
     assert!(ann.join(&live).is_dir());
     assert!(
         !second_writer.exists(),
@@ -195,7 +190,10 @@ fn a_second_stale_scores_waiter_cannot_replace_a_live_lock_or_stage() {
     );
     second.signal(Signal::TERM);
     assert_eq!(second.wait().code(), Some(143));
-    assert!(!scores.exists());
+    // The kernel lock file stays, empty, for the next installer; the old
+    // PID folder is never made.
+    assert_eq!(fs::metadata(&scores).unwrap().len(), 0);
+    assert!(!ann.join(".setup-scores.lock").exists());
 }
 
 #[test]

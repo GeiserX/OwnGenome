@@ -218,12 +218,17 @@ output_has retry 'Classic BWA index already present'
 # under og, to which setup.sh hands the flag: each exits RC, and both give the
 # same messages, the same docker and download calls and the same files, with
 # their modes, under G/annotations and G/downloads. og's run stays, as NAME,
-# for the checks that follow.
+# for the checks that follow. og's empty persistent lock files are
+# installer metadata, not installed data.
 side_tree() {
   local d
   for d in annotations downloads; do
     [ -d "${G}/${d}" ] || continue
     (cd "$G" && find "$d" \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
+      case "$f" in
+        annotations/.setup-indexed.lock.flock|annotations/.setup-scores.lock.flock)
+          if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -s "$f" ]; then continue; fi ;;
+      esac
       printf '%s %s %s\n' "$f" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" "$(cksum < "$f")"
     done)
   done
