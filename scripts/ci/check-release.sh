@@ -6,6 +6,9 @@
 #       nextflow.config declares at TAG, so `nextflow run -r TAG` reports the
 #       version the release is named after. The release notes are the tag's
 #       CHANGELOG.md entry; scripts/ci/release-notes.sh checks and writes them.
+#       The tagged tree must hold no changelog fragment (changelog.d/*.md
+#       other than README.md): scripts/ci/changelog-fragments.sh join puts them
+#       in the entry before the tag, so none is left out of the notes.
 #
 #   check-release.sh checks RUNS.TSV [--ignore NAME]...
 #       RUNS.TSV is the tagged commit's check runs, one per line:
@@ -66,6 +69,10 @@ case "$MODE" in
     [ "v${declared}" = "$TAG" ] \
       || die "tag ${TAG} does not match the version nextflow.config declares at that commit (${declared}): bump manifest.version in a pull request, then tag the merged commit"
     echo "OK: ${TAG} matches manifest.version"
+    left=$(git -C "$ROOT" ls-tree --name-only "${TAG}" changelog.d/ | grep -vxF changelog.d/README.md || true)
+    [ -z "$left" ] \
+      || die "${TAG} still holds changelog fragments, so its notes would leave them out: run scripts/ci/changelog-fragments.sh join in the release pull request, then tag the merged commit (${left//$'\n'/ })"
+    echo "OK: no changelog fragment is left out of the ${TAG} entry"
     ;;
   checks)
     RUNS=${1:?Usage: $0 checks RUNS.TSV [--ignore NAME]...}

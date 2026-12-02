@@ -28,7 +28,8 @@ Before implementing a new step, open an issue to discuss it. Include:
 3. Test your changes on at least one sample
 4. Ensure `shellcheck` reports nothing new on the shell scripts you add or change. CI checks every tracked shell script, under `scripts/`, `tests/` and elsewhere. Only the findings listed in `tests/shellcheck-baseline.txt`, which were there before, still pass. Never add a line to it
 5. Ensure no personal data leaks: `grep -r '/mnt/user\|internal-host\|/home/' scripts/ docs/`
-6. Open a PR with a clear description of what changed and why
+6. Add your changelog entry as a new file, `changelog.d/<branch-name>.md`, holding its bullet as it will read in `CHANGELOG.md`. Do not edit `CHANGELOG.md` itself: a file per change never conflicts with other open pull requests, and the release joins them. [changelog.d/README.md](changelog.d/README.md) says what needs one
+7. Open a PR with a clear description of what changed and why
 
 ## Conventions
 

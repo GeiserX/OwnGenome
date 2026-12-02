@@ -142,10 +142,11 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
-pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
+    let shown = if page { HITS_SHOWN } else { usize::MAX };
     for h in rows(val(data(summary, "clinvar"), "hits"))
         .iter()
-        .take(HITS_SHOWN)
+        .take(shown)
     {
         add_row(found, "clinvar", Level::Review, || {
             object_row(h)?;
@@ -244,8 +245,8 @@ mod tests {
         assert!(with.lines.contains(&clinvar::CONFLICTING_NOTE.to_owned()));
         assert_eq!(with.table, plain.table);
         let (mut a, mut b) = (Vec::new(), Vec::new());
-        findings(&summary(LIST), &mut a);
-        findings(&summary(""), &mut b);
+        findings(&summary(LIST), true, &mut a);
+        findings(&summary(""), true, &mut b);
         assert_eq!(a.len(), 1);
         assert_eq!(
             a.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),

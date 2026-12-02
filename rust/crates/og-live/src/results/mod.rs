@@ -633,6 +633,9 @@ pub(crate) struct Finding {
     pub(crate) title: String,
     text: String,
     pub(crate) gene: Value,
+    /// Every gene the row covers, when `gene` holds only the first; the
+    /// page does not show it.
+    genes: Vec<String>,
     pub(crate) detail: Option<String>,
     evidence: Vec<Value>,
     pub(crate) viewer: Option<String>,
@@ -665,6 +668,7 @@ impl Finding {
             title: plain(title.as_ref()),
             text: plain(text.as_ref()),
             gene: Value::Null,
+            genes: Vec::new(),
             detail: None,
             evidence: Vec::new(),
             viewer: None,
@@ -718,6 +722,11 @@ impl Finding {
 
     fn gene(mut self, gene: &Value) -> Self {
         self.gene = gene.clone();
+        self
+    }
+
+    fn genes(mut self, genes: &[&str]) -> Self {
+        self.genes = genes.iter().map(|g| (*g).to_owned()).collect();
         self
     }
 
@@ -1247,17 +1256,22 @@ fn resolve_group(
 }
 
 fn finding_rows(summary: &Summary) -> Vec<Finding> {
-    finding_rows_with_cards(summary, None).0
+    rows_of(summary, true)
+}
+
+fn rows_of(summary: &Summary, page: bool) -> Vec<Finding> {
+    finding_rows_with_cards(summary, None, page).0
 }
 
 fn finding_rows_with_cards(
     summary: &Summary,
     steps: Option<&LiveSteps>,
+    page: bool,
 ) -> (Vec<Finding>, HashSet<&'static str>) {
     let mut raw = Vec::new();
     clinical::clinical_findings(summary, &mut raw);
-    clinvar::findings(summary, &mut raw);
-    sv::findings(summary, &mut raw);
+    clinvar::findings(summary, page, &mut raw);
+    sv::findings(summary, page, &mut raw);
     clinical::family_findings(summary, &mut raw);
     pgx::findings(summary, &mut raw);
     qc::findings(summary, &mut raw);
@@ -1589,7 +1603,7 @@ fn build_summary(
                 .map(|sec| card(sec, chapter.id, summary, files))
         })
         .collect();
-    let (mut found, covered_cards) = finding_rows_with_cards(summary, steps);
+    let (mut found, covered_cards) = finding_rows_with_cards(summary, steps, true);
     let (levels, journal) = journal(&mut cards, &mut found, &covered_cards);
     let lead = headlines::lead(summary, &found);
     let veil = veil::build(summary, &found, &cards, &lead);
@@ -1707,6 +1721,99 @@ pub fn closable_of(root: &Value) -> Vec<og_render::index::Closable> {
         |_| Vec::new(),
         |summary| veil::spans(&finding_rows(&summary)),
     )
+}
+
+/// One finding of the results page, typed for a reader outside the site
+/// (`og mcp`), from the page's own builders.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FindingView {
+    pub id: String,
+    /// `act`, `medicine`, `review`, `carrier` or `trust`.
+    pub level: &'static str,
+    /// The level as the page words it ("Tell your prescriber").
+    pub level_words: &'static str,
+    /// The report section (card) the finding comes from.
+    pub section: &'static str,
+    pub title: String,
+    pub text: String,
+    /// The gene as the row gives it; a row over several genes may name
+    /// them all here ("BRCA1,NBR2") or only the first, so a reader that
+    /// gates by gene must read `genes`, the title and the text too.
+    pub gene: Option<String>,
+    /// Every gene the row covers, for a row that lists them (a structural
+    /// variant over several genes); else empty.
+    pub genes: Vec<String>,
+    pub detail: Option<String>,
+    /// `(label, value)` pairs.
+    pub evidence: Vec<(String, String)>,
+    pub caveat: Vec<String>,
+    pub plan: &'static [&'static str],
+    /// The locus the reads viewer opens.
+    pub viewer: Option<String>,
+}
+
+/// Every finding row of `summary`, in the page's order; an error, never an
+/// empty list, when the summary cannot be read. Unlike the page, it adds no
+/// row for a flagged card that has none of its own (that row is built from
+/// the card's counts, which may count rows a reader hides), and it keeps
+/// every ClinVar hit: the page leaves out a hit in a gene that the clinical
+/// card or the carrier list reports, and a reader that hides rows must
+/// apply that rule after it hides them, or a hidden row would remove a
+/// shown one. For the same reason it keeps every ClinVar hit and Exomiser
+/// gene past the page's cut, and an Exomiser title gives no rank. Related
+/// findings are left to the reader.
+pub fn findings(summary: &Value) -> Result<Vec<FindingView>, String> {
+    let summary = parsed(summary)?;
+    let cards: Vec<_> = CHAPTERS
+        .iter()
+        .flat_map(|chapter| {
+            chapter
+                .sections
+                .iter()
+                .map(|sec| card(sec, chapter.id, &summary, None))
+        })
+        .collect();
+    Ok(rows_of(&summary, false)
+        .into_iter()
+        .map(|f| {
+            let caveat = cards
+                .iter()
+                .find(|c| c.get("id").is_some_and(|v| str_val(v) == f.card))
+                .and_then(|c| c.get("caveat"))
+                .map(|v| list(v).iter().map(text).collect())
+                .unwrap_or_default();
+            let gene = match &f.gene {
+                Value::Null => None,
+                v => Some(text(v)).filter(|g| !g.is_empty()),
+            };
+            let evidence = f
+                .evidence
+                .iter()
+                .map(|pair| {
+                    let pair = list(pair);
+                    (
+                        pair.first().map(text).unwrap_or_default(),
+                        pair.get(1).map(text).unwrap_or_default(),
+                    )
+                })
+                .collect();
+            FindingView {
+                level: f.level.name(),
+                level_words: f.level.words(),
+                section: f.card,
+                plan: f.level.plan(),
+                id: f.id,
+                title: f.title,
+                text: f.text,
+                gene,
+                genes: f.genes,
+                detail: f.detail,
+                evidence,
+                caveat,
+                viewer: f.viewer,
+            }
+        })
+        .collect())
 }
 
 #[derive(Default)]
