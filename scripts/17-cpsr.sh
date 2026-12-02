@@ -9,6 +9,8 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/secondary-findings.sh
+. "$(dirname "$0")/lib/secondary-findings.sh"
 validate_sample "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 VCF_DIR=${VCF_DIR:-vcf}
@@ -80,32 +82,40 @@ CPSR_ID=$(sh "${PGP_ROOT}/bin/cpsr_sample_id" "$SAMPLE")
 # people do not want to learn about them. run-all.sh reads the same switch and
 # passes --cpsr_secondary_findings false to the Nextflow module.
 CPSR_EXTRA=()
-case "${CPSR_SECONDARY_FINDINGS:-true}" in
+SF=$(secondary_findings_setting "$SAMPLE_DIR" "${CPSR_SECONDARY_FINDINGS:-}")
+case "$SF" in
   true) CPSR_EXTRA+=(--secondary_findings) ;;
   false) echo "Secondary findings: off (CPSR_SECONDARY_FINDINGS=false)" ;;
-  *) echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${CPSR_SECONDARY_FINDINGS}'" >&2; exit 1 ;;
+  *) echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${SF}'" >&2; exit 1 ;;
 esac
+save_secondary_findings_setting "$SAMPLE_DIR" "$SF" "${CPSR_SECONDARY_FINDINGS:-}"
 
-# --root: the PCGR image has not been shown to run as an unprivileged user.
-# The VEP cache and the PCGR bundle stay writable as before: no CI run shows
-# that PCGR and its VEP never write into them.
-run_in --root --cpus 4 --memory 16g \
+# CPSR gives bcftools sort its output path as a temporary-directory prefix.
+# Put the output below the mount so the sorter can create a sibling as the caller.
+CPSR_STAGE=$(mktemp -d "$OUTPUT_DIR/.cpsr.XXXXXX")
+trap 'rm -rf -- "$CPSR_STAGE"' EXIT
+mkdir "$CPSR_STAGE/report"
+run_in --cpus 4 --memory 16g \
   -v "${VEP_DIR}:/mnt/.vep" \
   -v "${REFDATA_DIR}:/mnt/bundle" \
   -v "${SAMPLE_DIR}/${VCF_DIR}:/mnt/inputs" \
-  -v "${SAMPLE_DIR}/cpsr:/mnt/outputs" \
+  -v "$CPSR_STAGE:/mnt/outputs" \
   "${PCGR_IMAGE}" \
   cpsr \
     --input_vcf "/mnt/inputs/${SAMPLE}.vcf.gz" \
     --vep_dir /mnt/.vep \
     --refdata_dir /mnt/bundle \
-    --output_dir /mnt/outputs \
+    --output_dir /mnt/outputs/report \
     --genome_assembly grch38 \
     --sample_id "${CPSR_ID}" \
     --panel_id 0 \
     ${CPSR_EXTRA[@]+"${CPSR_EXTRA[@]}"} \
     --force_overwrite
-sh "${PGP_ROOT}/bin/cpsr_sample_id" --rename "$OUTPUT_DIR" "$SAMPLE"
+sh "${PGP_ROOT}/bin/cpsr_sample_id" --rename "$CPSR_STAGE/report" "$SAMPLE"
+for result in "$CPSR_STAGE/report/"*; do
+  [ -e "$result" ] || break
+  mv -f -- "$result" "$OUTPUT_DIR/"
+done
 
 # The cDNA read check of step 06 on CPSR's P/LP rows (final class or CPSR's
 # own): spliced cDNA or expression-vector DNA in the sample gives alt reads

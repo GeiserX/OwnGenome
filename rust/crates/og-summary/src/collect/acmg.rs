@@ -413,9 +413,17 @@ impl ClinicalVcf {
     /// One pass over the file, line by line: a whole-genome clinical VCF
     /// is never held in memory.
     pub fn read(path: &str) -> Result<ClinicalVcf, String> {
+        Self::read_with_visibility(path, false)
+    }
+
+    pub(super) fn read_with_visibility(path: &str, hide: bool) -> Result<ClinicalVcf, String> {
+        let mut genes = crate::secondary_findings::VcfGenes::default();
         let mut records = 0;
         let mut scan = HighScan::default();
         text::each_line(path, |l| {
+            if hide && genes.hides(l) {
+                return;
+            }
             if !l.starts_with('#') {
                 records += 1;
             }

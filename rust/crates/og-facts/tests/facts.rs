@@ -1487,6 +1487,120 @@ fn a_wes_manifest_is_an_exome_without_coverage() {
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
 }
 
+#[test]
+fn secondary_findings_opt_out_refuses_a_previous_summary() {
+    let panels = panels();
+    let (myh7, _) = panels
+        .sensitive
+        .iter()
+        .find(|(span, _)| span.gene == "MYH7")
+        .unwrap();
+    let cardiac = hit(
+        &myh7.chrom,
+        myh7.start + 1,
+        "MYH7",
+        "het",
+        "Pathogenic",
+        2,
+        None,
+    );
+    let sections = format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{cardiac}]}}}}"#);
+    let cardiac_dir = folder("sf-opt-out-cardiac", &sections);
+    let result = build(SAMPLE, &cardiac_dir, &panels, &mut genome()).unwrap();
+    assert_eq!(fact(&result, "carrier", "MYH7").len(), 1);
+
+    let (r, a) = snv(32_320_000);
+    let sections = format!(
+        "{},\"cpsr\":{{\"state\":\"ok\",\"data\":{{\"plp\":[{{\"gene\":\"BRCA2\",\"variant\":\"chr13:32320000 {r}>{a}\"}}]}}}}",
+        full_sections(),
+    );
+    let d = folder("sf-opt-out", &sections);
+    let result = build(SAMPLE, &d, &panels, &mut genome()).unwrap();
+    assert_eq!(fact(&result, "acmg_sf", "BRCA2").len(), 1);
+    std::fs::write(d.join(".owngenome-secondary-findings"), "false\n").unwrap();
+    let result = build(SAMPLE, &d, &panels, &mut genome());
+    assert!(matches!(result, Err(e) if e.contains("filtered summary")));
+
+    for dir in [&d, &cardiac_dir] {
+        let path = dir.join("summary.json");
+        let mut body = std::fs::read_to_string(&path).unwrap();
+        body.insert_str(1, "\"secondary_findings\":false,");
+        std::fs::write(path, body).unwrap();
+    }
+    let tgf = panels
+        .sensitive
+        .iter()
+        .find(|(span, group)| span.gene == "TGFBR1" && group == "acmg_sf_cardiovascular")
+        .unwrap()
+        .0
+        .clone();
+    let pos = tgf.start + 1;
+    let hit = hit(&tgf.chrom, pos, "TGFBR1", "het", "Pathogenic", 2, None);
+    let (r, a) = snv(pos);
+    let vascular_dir = folder(
+        "sf-opt-out-tgfbr1",
+        &format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{hit}]}}}},
+            "cpsr":{{"state":"ok","data":{{"plp":[{{"gene":"TGFBR1","variant":"{}:{pos} {r}>{a}"}}]}}}}"#,
+            tgf.chrom
+        ),
+    );
+    let path = vascular_dir.join("summary.json");
+    let mut body = std::fs::read_to_string(&path).unwrap();
+    body.insert_str(1, "\"secondary_findings\":false,");
+    std::fs::write(path, body).unwrap();
+    let vascular = build(SAMPLE, &vascular_dir, &panels, &mut genome()).unwrap();
+    let primary = fact(&vascular, "monogenic_pathogenic", "TGFBR1");
+    assert_eq!(primary.len(), 1);
+    assert_eq!(
+        st(primary[0], &["sensitivity", "reason"]),
+        "cancer_predisposition"
+    );
+    std::fs::remove_dir_all(vascular_dir).unwrap();
+
+    let cancer = build(SAMPLE, &d, &panels, &mut genome()).unwrap();
+    assert!(fact(&cancer, "acmg_sf", "BRCA2").is_empty());
+    assert_eq!(fact(&cancer, "monogenic_pathogenic", "BRCA2").len(), 1);
+    assert!(arr(&cancer.doc, "files").is_empty());
+    let cardiac = build(SAMPLE, &cardiac_dir, &panels, &mut genome()).unwrap();
+    assert!(facts(&cardiac).iter().all(|f| st(f, &["gene"]) != "MYH7"));
+    std::fs::remove_dir_all(d).unwrap();
+    std::fs::remove_dir_all(cardiac_dir).unwrap();
+}
+
+#[test]
+fn secondary_findings_opt_out_preserves_cpic_coverage() {
+    let dir = folder(
+        "sf-opt-out-pgx",
+        r#""cpic":{"state":"ok","data":{"genes":[
+            {"gene":"RYR1","diplotype":"*1/*2","phenotype":"Malignant Hyperthermia Susceptibility","status":"non-normal"},
+            {"gene":"CACNA1S","diplotype":"Reference/Reference","phenotype":"Uncertain Susceptibility","status":"normal"}
+        ]}}"#,
+    );
+    std::fs::write(
+        dir.join(og_summary::secondary_findings::PREFERENCE),
+        "false\n",
+    )
+    .unwrap();
+    let path = dir.join("summary.json");
+    let mut summary = std::fs::read_to_string(&path).unwrap();
+    summary.insert_str(1, "\"secondary_findings\":false,");
+    std::fs::write(path, summary).unwrap();
+
+    let built = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    for (gene, state) in [("RYR1", "alt"), ("CACNA1S", "ref")] {
+        let rows = fact(&built, "pgx", gene);
+        assert_eq!(rows.len(), 1, "{gene} PGx fact");
+        assert_eq!(st(rows[0], &["value", "call_state"]), state, "{gene}");
+        let covered = coverage(&built, gene);
+        assert_eq!(covered.len(), 1, "{gene} coverage");
+        assert_eq!(st(covered[0], &["panel"]), "cpic", "{gene}");
+        assert_eq!(st(covered[0], &["state"]), "assessed", "{gene}");
+    }
+    assert!(coverage(&built, "MYH7").is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 const CALLABILITY_PERCENT_CASES: [(&str, f64, &str); 11] = [
     ("below", 0.8999, "89.9"),
     ("rounds-up", 0.89995, "89.9"),

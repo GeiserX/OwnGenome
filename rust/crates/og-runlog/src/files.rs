@@ -224,6 +224,73 @@ pub fn read_manifest(path: Option<&Path>) -> io::Result<IndexMap<(String, String
     Ok(rows)
 }
 
+pub const PREFERENCE: &str = ".owngenome-secondary-findings";
+pub const FIELD: &str = "secondary_findings";
+
+/// The preference saved separately from any recorded launch command.
+pub fn saved_secondary_findings(dir: &Path) -> io::Result<Option<bool>> {
+    match std::fs::read_to_string(dir.join(PREFERENCE)) {
+        Ok(value) => match value.trim() {
+            "true" => Ok(Some(true)),
+            "false" => Ok(Some(false)),
+            _ => Err(io::Error::new(io::ErrorKind::InvalidData, PREFERENCE)),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Read the current preference. On older runs the recorded launcher command
+/// can still be the only record of the opt-out.
+pub fn secondary_findings_enabled(dir: &Path) -> io::Result<bool> {
+    if let Some(value) = saved_secondary_findings(dir)? {
+        return Ok(value);
+    }
+    let status = read_run_status(&dir.join("logs/run_status.tsv"))?;
+    Ok(status.is_none_or(|status| {
+        if let Some(value) = status.meta.get("cpsr_secondary_findings") {
+            return value != "false";
+        }
+        !status
+            .meta
+            .get("command")
+            .and_then(|command| shlex::split(command))
+            .is_some_and(|words| recorded_opt_out(&words))
+    }))
+}
+
+fn recorded_opt_out(words: &[String]) -> bool {
+    // cd, working directory, &&, assignments, run-all.sh, sample, sex, switches
+    let Some(launcher) = words
+        .iter()
+        .skip(3)
+        .position(|word| word == "run-all.sh" || word.ends_with("/run-all.sh"))
+        .map(|index| index + 3)
+    else {
+        return false;
+    };
+    let mut off = words[3..launcher]
+        .iter()
+        .any(|word| word == "CPSR_SECONDARY_FINDINGS=false");
+    let mut args = words.iter().skip(launcher + 3);
+    while let Some(arg) = args.next() {
+        let setting = if arg == "--cpsr_secondary_findings" {
+            args.next().map(String::as_str)
+        } else {
+            arg.strip_prefix("--cpsr_secondary_findings=")
+        };
+        if let Some(setting) = setting {
+            off = setting == "false";
+        }
+    }
+    off
+}
+
+/// This artifact was generated with filtering enabled.
+pub fn filtered(value: &Value) -> bool {
+    matches!(value, Value::Object(fields) if fields.get(FIELD) == Some(&Value::Bool(false)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +318,25 @@ mod tests {
         let bytes = std::fs::read(&p).unwrap();
         assert_eq!(parse_run_status(&bytes).unwrap(), st);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn secondary_findings_follow_the_recorded_launcher_command() {
+        let d = tmp("sf-recorded");
+        let logs = d.join("logs");
+        std::fs::create_dir(&logs).unwrap();
+        let status = logs.join("run_status.tsv");
+        for command in [
+            "cd '/run folder' && CPSR_SECONDARY_FINDINGS=false ./scripts/run-all.sh S male",
+            "cd /run && ./scripts/run-all.sh S male --cpsr_secondary_findings false",
+            "cd /run && ./scripts/run-all.sh S male --cpsr_secondary_findings=false",
+        ] {
+            std::fs::write(&status, format!("meta\tcommand\t{command}\n")).unwrap();
+            assert!(!secondary_findings_enabled(&d).unwrap(), "{command}");
+        }
+        std::fs::write(d.join(PREFERENCE), "true\n").unwrap();
+        assert!(secondary_findings_enabled(&d).unwrap());
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

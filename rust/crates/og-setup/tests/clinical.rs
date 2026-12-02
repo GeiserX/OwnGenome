@@ -802,7 +802,7 @@ const PORTED_FROM: [(&str, &str, &str); 5] = [
     (
         "scripts/lib/common.sh",
         "install_pcgr_bundle",
-        "76334418a2bb4116ba07405ccb45885a54bad634043c039b5b8dcdc41e61f794",
+        "c0964e26b1a0edd61f93b279b6f60915a7785707b7ca4c2a28ef02d953a596c9",
     ),
     (
         "scripts/setup.sh",
@@ -812,7 +812,7 @@ const PORTED_FROM: [(&str, &str, &str); 5] = [
     (
         "scripts/setup.sh",
         "install_clinical_data",
-        "64a9f9bad1e5db4311e6bff34be063da4833ebe03cdeda7808088d95c9fc60e5",
+        "98e4e2cd40f0fc241e4e3d1aa39c5a05ce4f3bdbf59d3db6e99603f9ada92d04",
     ),
 ];
 
