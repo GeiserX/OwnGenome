@@ -24,14 +24,14 @@ Licences: bcftools is MIT/Expat (GPL when it is built with the GNU Scientific Li
 
 ## The Reference Panel
 
-gnomAD's HGDP + 1000 Genomes callset (Koenig et al., Genome Research 2024), phased with SHAPEIT5: 4,091 people of 80 populations sequenced to about 30x on GRCh38. It is part of gnomAD's genome data, which gnomAD releases under the [Creative Commons Zero dedication](https://gnomad.broadinstitute.org/policies): open, no access agreement. `setup.sh --ancestry-fine-panel` reads it from gnomAD's public bucket (`resources/hgdp_1kg/phased_haplotypes_v2`), a region at a time, and keeps:
+gnomAD's HGDP + 1000 Genomes callset (Koenig et al., Genome Research 2024), phased with SHAPEIT5: 4,091 people of 80 populations sequenced to about 30x on GRCh38. It is part of gnomAD's genome data, which gnomAD releases under the [Creative Commons Zero dedication](https://gnomad.broadinstitute.org/policies): open, no access agreement. By default, `setup.sh --ancestry-fine-panel` downloads all 22 autosome BCFs from gnomAD's public bucket (`resources/hgdp_1kg/phased_haplotypes_v2`, about 19 GB total), verifies each file's `crc32c` checksum, keeps the raw downloads in the downloads folder (`OG_DOWNLOADS`; pass `--no-keep-downloads` to remove each chromosome BCF after processing it), and builds the installed panel (about 1.7 GB on disk) from those local files. When `ANCESTRY_FINE_REGIONS` is set, it streams only the requested regions over HTTPS instead of downloading the full BCFs. The installed panel keeps:
 
 - the biallelic SNVs with a minor allele frequency of 5% or more, one per 2 kb (`ANCESTRY_FINE_THIN`), for everyone in the panel: phasing reference and painting reference;
 - the people's groups (`samples.tsv`), from gnomAD's metadata of the release;
 - after LD pruning (r2 above 0.1 within 500 kb removed, among the unrelated reference people), the SNVs the projection uses, and each group's allele frequencies at both levels;
 - Beagle's GRCh38 genetic map (HapMap, lifted from GRCh37). Beagle's server is its only host; when it does not answer, the install takes the Internet Archive's copy of the same file, which has the same pinned sha256.
 
-The bucket reports a crc32c checksum per file. `versions.env` pins the sha256 of those checksums and sizes (`ANCESTRY_FINE_PANEL_SHA256`), and of the metadata and the map, so a file gnomAD replaces stops the install rather than changing the panel silently.
+The bucket reports a crc32c checksum per file. `versions.env` pins the sha256 of those checksums and sizes (`ANCESTRY_FINE_PANEL_SHA256`), and of the metadata and the map, so a file gnomAD replaces stops the install rather than changing the panel silently. A regional install (`ANCESTRY_FINE_REGIONS`) verifies that bucket listing plus the metadata and genetic map sha256 pins, while streaming only the requested slices rather than hashing the full remote BCFs.
 
 ### The groups
 
@@ -64,7 +64,7 @@ The Allen Ancient DNA Resource (AADR, release v66.p1, CC0 1.0 on the [Harvard Da
 
 ## Docker Images
 
-`BEAGLE_IMAGE`, with `BCFTOOLS_IMAGE`, `OG_IMAGE` and, for the install, `BCFTOOLS_HTTPS_IMAGE` (the panel is read over https; `BCFTOOLS_IMAGE` has no CA certificates). All are pinned in `versions.env`; [Image versions](versions.md) lists the tags. `BEAGLE_IMAGE` and `BCFTOOLS_HTTPS_IMAGE` are `# optional`: `setup.sh --ancestry-fine-panel` pulls them, a plain `setup.sh` does not.
+`BEAGLE_IMAGE`, with `BCFTOOLS_IMAGE`, `OG_IMAGE` and, for the install, `BCFTOOLS_HTTPS_IMAGE` (reads the sample list and, when `ANCESTRY_FINE_REGIONS` is set, streams regions over https; `BCFTOOLS_IMAGE` has no CA certificates). All are pinned in `versions.env`; [Image versions](versions.md) lists the tags. `BEAGLE_IMAGE` and `BCFTOOLS_HTTPS_IMAGE` are `# optional`: `setup.sh --ancestry-fine-panel` pulls them, a plain `setup.sh` does not.
 
 ## Input
 
