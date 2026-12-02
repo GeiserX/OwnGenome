@@ -116,6 +116,16 @@ jobs:
           fi
           echo "OK: nextflow lint found no error"
 
+      # Renders every Java process at 1 to 64 GB and checks its -Xmx is the
+      # heap scripts/lib/jvm-heap.sh allows, and that 512 MB is refused. The
+      # Guard unit-test job has no nextflow and runs only the static parts.
+      - name: Every Java process gets the heap its task memory allows
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 15
+        env:
+          JVM_HEAP_REQUIRE: '1'
+        run: bash tests/test_jvm_heap.sh
+
       - name: Validate nextflow_schema.json and the samplesheet schema
         if: steps.scope.outputs.run == 'true'
         run: |

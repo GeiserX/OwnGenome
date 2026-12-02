@@ -302,8 +302,12 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 - **Note:** GRIDSS outputs ALL SVs as BND (breakend) notation. Standard DEL/DUP/INV types require post-processing conversion for SURVIVOR merge compatibility.
 
 ### GRIDSS: 32 GB memory requirement
-- **Observed:** GRIDSS assembly-based SV calling needs ~28 GB JVM heap for 30X WGS
-- **Fix:** Container runs with `--memory 32g` and `-Xmx28g` JVM argument. Will fail silently on machines with < 32 GB RAM.
+- **Observed:** A 28 GiB GRIDSS heap inside a 32 GiB container left 4 GiB for everything outside the heap, including BWA and samtools.
+- **Fix:** Run GRIDSS with `--memory 32g` and a 24,320 MiB heap, given as `--jvmheap` and as `JAVA_TOOL_OPTIONS`. The synthetic deletion test returned the same breakend records with a 28 GiB and a 24 GiB heap.
+
+### Java tools: the heap must leave room inside the container limit
+- **Observed:** A Java heap close to its container limit gets the container killed (exit 137): Java uses memory outside its heap (metaspace, thread stacks, buffers), and the file cache of the files it writes counts against the same limit. Picard's liftover failed at 8 GiB in a 10 GiB container and passed at 5 GiB. Without `-Xmx` the heap is whatever Java or the tool's wrapper picks, and several wrappers hard-code one (HaploGrep 3's asks for 10 GiB in a 2 GiB container).
+- **Fix:** Every Java launch gets an explicit heap of at most 75% of its limit less 256 MiB, from one helper per side: `jvm_xmx` in `scripts/lib/jvm-heap.sh` and `jvmXmx` in `modules/local/jvm_heap.nf`. A limit under 1 GiB is refused. A wrapper that hard-codes `-Xmx` gets `_JAVA_OPTIONS`, which Java reads after the command line. The fake docker refuses any JVM launch without a heap within the rule, and `tests/test_jvm_heap.sh` renders every Java process at 1 to 64 GB.
 
 ### GRIDSS: ENCODE blacklist download
 - **Observed:** GRIDSS benefits from an ENCODE blacklist to suppress known artifact regions

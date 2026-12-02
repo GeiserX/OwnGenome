@@ -30,6 +30,8 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 */
 
+include { jvmXmx } from '../jvm_heap'
+
 process MITO_VARIANTS {
     tag "$meta.id"
     label 'process_medium'
@@ -78,12 +80,15 @@ process MITO_VARIANTS {
         error "MITO_VARIANTS got no mosdepth output for '${meta.id}' although mosdepth is in --tools: the NuMT filter would run at depth 0"
     }
     def depth_files = mosdepth_summary ? "${mosdepth_summary} ${mosdepth_dist}" : ''
+    // Every GATK JVM of the task gets the heap jvm_heap.nf allows in its memory.
+    def xmx = jvmXmx(task.memory)
     """
     # Root under Docker (above): give every file back on any exit, also when
     # the task fails, to the owner of the work directory, who made it (you),
     # whatever docker.fixOwnership says.
     OWNER=\$(stat -c %u:%g .)
     trap 'chown -R "\$OWNER" . 2>/dev/null || true' EXIT
+    export JAVA_TOOL_OPTIONS="${xmx}"
 
     # Step 1: Extract chrM reads
     gatk PrintReads \\
@@ -142,7 +147,7 @@ process MITO_VARIANTS {
             echo "the chrM reads are not paired (under 90% kept): the rotated pass needs read pairs" >&2
             return 1
         fi
-        gatk --java-options -Xmx4g BwaSpark -I "\$T/paired.sam" -R shifted/chrM_shifted.fasta \\
+        gatk BwaSpark -I "\$T/paired.sam" -R shifted/chrM_shifted.fasta \\
             --bwa-mem-index-image shifted/chrM_shifted.img --spark-master "local[${task.cpus}]" \\
             -O "\$T/aligned.bam" || return 1
         gatk SortSam -I "\$T/aligned.bam" -O "\$T/sorted.bam" --SORT_ORDER coordinate \\

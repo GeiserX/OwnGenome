@@ -199,8 +199,8 @@
 ---
   [New since 2021-01-01 00:00 UTC]
   Total CNVs: 8 (5 deletions, 3 duplications)
-  Significant (e-val < 0.01): 7
-  Significant after filters: 4 (left out: 1 q0 0.5 or more, 1 over N gaps (pN 0.5 or more), 1 over a centromere or heterochromatin band)
+  Significant (e-val < 0.01): 6
+  Significant after filters: 3 (left out: 1 q0 0.5 or more, 1 over N gaps (pN 0.5 or more), 1 over a centromere or heterochromatin band)
   Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female.
 
 ## SV Consensus Merge

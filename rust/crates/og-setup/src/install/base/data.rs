@@ -70,6 +70,12 @@ fn dictionary(
             r,
             refdir,
             &[
+                "--cpus",
+                "2",
+                "--memory",
+                "4g",
+                "-e",
+                "JAVA_TOOL_OPTIONS=-Xmx2816m -XX:+ExitOnOutOfMemoryError",
                 &r.version("GATK_IMAGE"),
                 "gatk",
                 "CreateSequenceDictionary",

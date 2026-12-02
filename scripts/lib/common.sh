@@ -36,6 +36,8 @@ _hla_release=${HLA_DB_RELEASE:-}
 . "${PGP_ROOT}/versions.env"
 HLA_DB_RELEASE=${_hla_release:-${HLA_DB_RELEASE:-}}
 unset _hla_release
+# shellcheck source=jvm-heap.sh
+. "${PGP_ROOT}/scripts/lib/jvm-heap.sh"
 
 umask 077
 CONTAINER_ENGINE=${CONTAINER_ENGINE:-docker}
