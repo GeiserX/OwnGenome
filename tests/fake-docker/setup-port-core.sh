@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # og setup install (rust/crates/og-setup/src/install): setup.sh hands each
 # flag og has ported to og and keeps every other flag; OG_SETUP=bash keeps
-# them all in setup.sh. For every ported flag, og and setup.sh's bash do the
+# them all in setup.sh. For each ported installer, og and setup.sh's bash do the
 # same thing against the fake downloads and the fake docker: the same exit
 # code, the same messages, the same files with the same modes, and the same
 # docker and download calls in the same order.
@@ -10,11 +10,20 @@
 # Each run below says which side it is on (OG_SETUP), whatever the suite was given.
 unset OG_SETUP
 
-# An og that notes each `setup install` it is handed, then runs the real one.
+# Fake Docker runs og on the host. Guard builds only that Linux binary, so
+# use its architecture for the Bash installer's required-build check.
+case "$(uname -s) $(uname -m)" in
+  'Linux x86_64'|'Linux amd64') export OG_ARCHES=x86_64 ;;
+  'Linux aarch64'|'Linux arm64') export OG_ARCHES=aarch64 ;;
+esac
+
+# Record top-level `setup install` calls. Both modes can invoke its shared parts.
 mkdir -p "${CASE_WORK}/og-bin"
 cat > "${CASE_WORK}/og-bin/og" <<'SHIM'
 #!/usr/bin/env bash
-if [ "${1:-} ${2:-}" = "setup install" ]; then printf '%s\n' "$*" >> "${CASE_WORK}/og.calls"; fi
+if [ "${1:-} ${2:-}" = "setup install" ] && [ "${3:-}" != "--part" ]; then
+  printf '%s\n' "$*" >> "${CASE_WORK}/og.calls"
+fi
 exec "${REPO_ROOT}/bin/og" "$@"
 SHIM
 chmod +x "${CASE_WORK}/og-bin/og"
@@ -69,9 +78,20 @@ printf '%s\n' "$said" | grep -qx 'OG=/elsewhere/og' || fail "the hand-back repla
 echo "[OK] a flag og hands back runs setup.sh with OG_SETUP=bash and OG naming that og"
 
 # --- og against setup.sh's bash, flag by flag ---------------------------------------
-# SIDE_TREE DIR: every file and link under DIR with its mode and checksum.
+# SIDE_TREE DIR: compare installed files and links with their modes and
+# checksums. Empty persistent Rust lock files are installer metadata.
 side_tree() {
   (cd "$1" && find . \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
+    case "$f" in
+      ./annotations/.setup-indexed.lock.flock|\
+      ./annotations/.setup-scores.lock.flock|\
+      ./reference/.pypgx-bundle.setup.lock.flock|\
+      ./reference/cnvpytor/.setup.lock.flock|\
+      ./somatic/.setup-indexed.lock.flock|\
+      ./vep_cache/.setup.lock.flock|\
+      ./pcgr_data/.setup.lock.flock)
+        if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -s "$f" ]; then continue; fi ;;
+    esac
     if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"
     else printf '%s %s %s\n' "$f" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" "$(cksum < "$f")"; fi
   done)
@@ -104,8 +124,31 @@ compare() {
   echo "[OK] ${name}: og and setup.sh's bash give exit $(cat "${CASE_WORK}/${name}-og.rc"), the same messages, $(wc -l < "${CASE_WORK}/${name}-og.calls" | tr -d ' ') calls and $(wc -l < "${CASE_WORK}/${name}-og.tree" | tr -d ' ') files"
 }
 
+# --pypgx-data clones a tag with the host's git. Its compare gets a fake git
+# that clones the pinned commit with no network and notes each call in the
+# fake docker's log, with mktemp's stage name masked, so the two sides' git
+# calls are compared as well.
+mkdir -p "${CASE_WORK}/git-bin"
+cat > "${CASE_WORK}/git-bin/git" <<'GIT'
+#!/usr/bin/env bash
+printf 'git :: %s\n' "$*" | sed -E 's/\.pypgx\.[A-Za-z0-9]{6}/.pypgx.STAGE/g' >> "${FAKE_DOCKER_LOG:?}"
+case "$1" in
+  clone) mkdir -p "${@: -1}" && printf '%s\n' "${FAKE_GIT_COMMIT:?}" > "${@: -1}/commit" ;;
+  -C) [ "$3 $4" = 'rev-parse HEAD' ] && cat "$2/commit" ;;
+  -c) [ "$2" = "safe.directory=$4" ] && [ "$3 $5 $6" = '-C rev-parse HEAD' ] && cat "$4/commit" ;;
+  *) exit 1 ;;
+esac
+GIT
+chmod +x "${CASE_WORK}/git-bin/git"
+pypgx_commit=$(sed -n 's/^PYPGX_BUNDLE_COMMIT="\(.*\)"$/\1/p' "${REPO_ROOT}/versions.env")
+[ -n "$pypgx_commit" ] || fail 'versions.env has no PYPGX_BUNDLE_COMMIT'
+
 ported=()
 while IFS= read -r flag; do
+  # The full setup modes and ClinVar refresh use their own seeded fixtures.
+  case $flag in
+    --everything|--no-clinical-data|--refresh) continue ;;
+  esac
   if "$OG" setup ported "$flag" > /dev/null 2>&1; then ported+=("$flag"); fi
 done < <("$OG" setup flags)
 [ "${#ported[@]}" -ge 8 ] || fail "og runs ${#ported[@]} flags, expected at least the eight small installers: ${ported[*]}"
@@ -115,6 +158,10 @@ for flag in "${ported[@]}"; do
     --pull-only)
       compare pull-only --pull-only
       FAKE_DOCKER_MISSING_IMAGES=deepvariant compare pull-missing --pull-only ;;
+    --pypgx-data)
+      FAKE_GIT_COMMIT=$pypgx_commit PATH="${CASE_WORK}/git-bin:${PATH}" compare pypgx-data "$flag" @G@
+      FAKE_GIT_COMMIT=$pypgx_commit PATH="${CASE_WORK}/git-bin:${PATH}" compare pypgx-data-no-keep --no-keep-downloads "$flag" @G@
+      grep -q '^git :: clone --depth 1 --branch ' "${CASE_WORK}/pypgx-data-og.calls" || fail 'pypgx-data: the fake git was not called' ;;
     *)
       compare "${flag#--}" "$flag" @G@
       compare "${flag#--}-no-keep" --no-keep-downloads "$flag" @G@ ;;

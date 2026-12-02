@@ -9,8 +9,8 @@
 #
 # Usage: tests/setup/ab.sh [--bash-vs-bash] COMPONENT [WORK_DIR]
 #
-# COMPONENT is a setup.sh flag without its dashes (kir-data, viral-data,
-# sample-qc-data, archaic, ...), or refresh-clinvar for --refresh clinvar.
+# COMPONENT is a setup.sh flag without its dashes (no-clinical-data,
+# kir-data, viral-data, etc.), or refresh-clinvar for --refresh clinvar.
 #   side A: OG_SETUP=bash scripts/setup.sh --COMPONENT <install folder>
 #   side B: OG_SETUP=og og setup install --COMPONENT <install folder>
 # Side B calls og directly and never setup.sh, so it cannot fall back to
@@ -122,7 +122,7 @@ side_a=(env OG_SETUP=bash "${ROOT}/scripts/setup.sh" "${words[@]}")
 if $bvb; then
   side_b=("${side_a[@]}")
 else
-  side_b=(env OG_SETUP=og "$OG" setup install "${words[@]}")
+  side_b=(env OG_SETUP=og OG_SETUP_SCRIPT="${ROOT}/scripts/setup.sh" "$OG" setup install "${words[@]}")
   # og setup prints its usage for any --help; only a real install verb names itself.
   help=$("$OG" setup install --help 2>&1) || help=""
   if [[ "$help" != *"og setup install"* ]]; then
@@ -224,9 +224,10 @@ digest_refs() {
 }
 
 # own_images: the versions.env variables of the images the component pulls
-# (og setup flags --long); for pull-only, skip optional images as setup does.
+# (og setup flags --long); the image and base runs include all images in
+# versions.env except those marked optional.
 own_images() {
-  if [ "$comp" = pull-only ]; then
+  if [ "$comp" = pull-only ] || [ "$comp" = no-clinical-data ]; then
     awk -F= '/^[A-Z0-9_]+_IMAGE=/ && !/# optional/ { print $1 }' "${ROOT}/versions.env" 2>/dev/null || true
   else
     "$OG" setup flags --long 2>/dev/null | awk -F'\t' -v f="${words[0]}" '$1 == f { n = split($4, v, /[, ]+/); for (i = 1; i <= n; i++) if (v[i] != "") print v[i] }' || true

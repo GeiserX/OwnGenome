@@ -443,6 +443,20 @@ pub enum Out<'a> {
 /// no transfer could start, `Ok(false)` when it failed. To stdout, the body
 /// is returned.
 pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String> {
+    transfer(url, out, knobs, Stdio::inherit)
+}
+
+pub(crate) fn get_quiet(url: &str, knobs: &Knobs) -> Option<Vec<u8>> {
+    let (ok, bytes) = transfer(url, Out::Stdout, knobs, Stdio::null).ok()?;
+    ok.then_some(bytes)
+}
+
+fn transfer(
+    url: &str,
+    out: Out<'_>,
+    knobs: &Knobs,
+    stdout_mode_stderr: fn() -> Stdio,
+) -> Result<(bool, Vec<u8>), String> {
     let stall = knobs.stall.to_string();
     if on_path("curl").is_some() {
         let bound = [
@@ -461,7 +475,7 @@ pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String
                         .args(bound)
                         .arg(url)
                         .stdin(Stdio::null())
-                        .stderr(Stdio::inherit()),
+                        .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run curl: {e}"))?;
                 Ok((o.status.success(), o.stdout))
@@ -503,7 +517,7 @@ pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String
                         .args(["-O", "-"])
                         .arg(url)
                         .stdin(Stdio::null())
-                        .stderr(Stdio::inherit()),
+                        .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run wget: {e}"))?;
                 Ok((o.status.success(), o.stdout))
@@ -1305,6 +1319,100 @@ pub fn versions_pins(text: &str) -> IndexMap<String, String> {
     m
 }
 
+/// Single validated configuration snapshot of versions.env and the shell
+/// setting files, read once up front and reused across context expansion and
+/// image listing.
+pub struct ConfigSnapshot {
+    root: PathBuf,
+    versions_text: String,
+    pins: IndexMap<String, String>,
+    shell: IndexMap<String, Setting>,
+}
+
+impl ConfigSnapshot {
+    pub fn load(root: &Path) -> Result<ConfigSnapshot, String> {
+        let p = root.join("versions.env");
+        let versions_text = fs::read_to_string(&p)
+            .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
+        let mut shell = IndexMap::new();
+        for f in SETTING_FILES {
+            let path = root.join(f);
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound && f == "scripts/lib/common.sh" =>
+                {
+                    return Err(format!(
+                        "{} is not an OwnGenome checkout (missing scripts/lib/common.sh)",
+                        root.display()
+                    ));
+                }
+                // A copied checkout without setup.sh (a test's) has no setup.sh settings.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(format!("ERROR: cannot read {}: {error}", path.display()));
+                }
+            };
+            for (key, setting) in shell_settings(&text) {
+                shell.entry(key).or_insert(setting);
+            }
+        }
+        let pins = versions_pins(&versions_text);
+        Ok(ConfigSnapshot {
+            root: root.to_path_buf(),
+            versions_text,
+            pins,
+            shell,
+        })
+    }
+
+    pub fn versions_text(&self) -> &str {
+        &self.versions_text
+    }
+
+    /// Discover the checkout root and load its validated configuration snapshot
+    /// without probing any separate checkout marker file.
+    pub fn discover(
+        arg: Option<&str>,
+        exe: Option<&Path>,
+    ) -> Result<(PathBuf, ConfigSnapshot), String> {
+        if let Some(r) = arg {
+            let root = PathBuf::from(r);
+            return Self::load(&root).map(|s| (root, s));
+        }
+        if let Some(r) = std::env::var_os("PGP_ROOT").filter(|v| !v.is_empty()) {
+            if r.to_str().is_none() {
+                return Err("PGP_ROOT is not valid UTF-8".to_owned());
+            }
+            let root = PathBuf::from(r);
+            return Self::load(&root).map(|s| (root, s));
+        }
+        if let Some(exe) = exe
+            && let Some(r) = exe.parent().and_then(Path::parent).and_then(Path::parent)
+        {
+            if r.to_str().is_none() {
+                return Err(format!("checkout path {r:?} is not valid UTF-8"));
+            }
+            match Self::load(r) {
+                Ok(snapshot) => return Ok((r.to_path_buf(), snapshot)),
+                Err(err) if r.join("versions.env").exists() => return Err(err),
+                Err(_) => {}
+            }
+        }
+        let root = PathBuf::from(".");
+        Self::load(&root).map(|s| (root, s))
+    }
+
+    pub fn into_ctx(self, env: Env) -> Ctx {
+        Ctx {
+            root: self.root,
+            pins: self.pins,
+            shell: self.shell,
+            env,
+        }
+    }
+}
+
 impl Ctx {
     pub fn new(root: &Path, env: Env) -> Result<Ctx, String> {
         let p = root.join("versions.env");
@@ -1584,6 +1692,42 @@ pub fn root_of(arg: Option<&str>) -> PathBuf {
         }
     }
     PathBuf::from(".")
+}
+
+/// Checkout discovery that enforces the UTF-8 rule before probing any
+/// checkout marker on disk.
+pub fn checked_root_of(arg: Option<&str>) -> Result<PathBuf, String> {
+    let exe = std::env::current_exe().ok();
+    checked_root_with(arg, exe.as_deref(), |r| r.join(TABLE).is_file())
+}
+
+/// Testable core of [`checked_root_of`]: validates candidate paths before
+/// invoking `has_marker`.
+pub fn checked_root_with(
+    arg: Option<&str>,
+    exe: Option<&Path>,
+    mut has_marker: impl FnMut(&Path) -> bool,
+) -> Result<PathBuf, String> {
+    if let Some(r) = arg {
+        return Ok(PathBuf::from(r));
+    }
+    if let Some(r) = std::env::var_os("PGP_ROOT").filter(|v| !v.is_empty()) {
+        if r.to_str().is_none() {
+            return Err("PGP_ROOT is not valid UTF-8".to_owned());
+        }
+        return Ok(PathBuf::from(r));
+    }
+    if let Some(exe) = exe
+        && let Some(r) = exe.parent().and_then(Path::parent).and_then(Path::parent)
+    {
+        if r.to_str().is_none() {
+            return Err(format!("checkout path {r:?} is not valid UTF-8"));
+        }
+        if has_marker(r) {
+            return Ok(r.to_path_buf());
+        }
+    }
+    Ok(PathBuf::from("."))
 }
 
 /// Takes `--name VALUE` out of ARGS.

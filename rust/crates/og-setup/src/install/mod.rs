@@ -193,8 +193,9 @@ const USAGE: &[&str] = &[
     "                Install pgsc_calc's ancestry reference panel ${PGSC_PANEL:-} (~7 GB download): step 26, and",
     "                percentiles instead of raw scores in step 25; then exit.",
     "  --ancestry-fine-panel",
-    "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB is read, a few GB",
-    "                stored, hours on a home connection), and its images; then exit.",
+    "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB download, kept in",
+    "                the downloads folder; the installed panel takes 1.7 GB; hours on a home connection), and its",
+    "                images; then exit.",
     "  --yleaf-data  Install Yleaf ${YLEAF_DATA_VERSION:-}'s Y marker tables and trees and the current YFull tree (step 37, about 210 MB to download, 220 MB on disk), pull its image and exit.",
     "  --consumer-sites",
     "                Build the site table of the raw-data export (step 40): the 23andMe v5 site list joined with",
@@ -490,6 +491,19 @@ pub fn ported(key: &str) -> bool {
     registry().any(|p| p.key == key)
 }
 
+/// Dispatches KEY to the module that lists it in `PORTED`.
+pub(crate) fn run_module(
+    key: &str,
+    r: &Run,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Option<u8> {
+    MODULES
+        .iter()
+        .find(|(listed, _)| listed.iter().any(|x| x.key == key))
+        .and_then(|(_, run_fn)| run_fn(key, r, out, err))
+}
+
 /// A word as bash's `printf %q` writes it (bash 5.2, in a UTF-8 locale).
 pub fn shell_quote(s: &str) -> String {
     if s.is_empty() {
@@ -558,6 +572,21 @@ impl Vars {
         }
     }
 
+    /// Validate the environment inherited by setup check and its child tools.
+    pub(crate) fn checked_from_process() -> Result<Vars, String> {
+        let mut map = BTreeMap::new();
+        for (key, value) in std::env::vars_os() {
+            let key = key
+                .into_string()
+                .map_err(|key| format!("environment variable name {key:?} is not valid UTF-8"))?;
+            let value = value
+                .into_string()
+                .map_err(|_| format!("{key} is not valid UTF-8"))?;
+            map.insert(key, value);
+        }
+        Ok(Vars { map })
+    }
+
     pub fn from_map(map: BTreeMap<String, String>) -> Vars {
         Vars { map }
     }
@@ -589,6 +618,7 @@ impl Vars {
 
 /// Everything an installer reads: the checkout, the environment and
 /// versions.env.
+#[derive(Clone)]
 pub struct Run {
     pub root: PathBuf,
     pub vars: Vars,
@@ -597,7 +627,7 @@ pub struct Run {
     /// The install folder, without its trailing slash ("" for none).
     pub genome: String,
     pub pins: indexmap::IndexMap<String, String>,
-    /// The og binary, for the transfers setup ran as `og setup fetch --get`.
+    /// The og binary, for installer commands that use a separate og entry point.
     pub og: PathBuf,
 }
 
@@ -692,6 +722,7 @@ impl Run {
             match field {
                 "path" => Ok(ctx.path(row, None)?.to_string_lossy().into_owned()),
                 "url" => ctx.url(row, None),
+                "value" => ctx.value(&s, row, None),
                 f => Err(format!("ERROR: unknown field {f}")),
             }
         })();
@@ -754,15 +785,8 @@ impl Run {
     /// `_get URL -` of common.sh with its errors discarded: the body, or
     /// `None` when the transfer failed.
     pub fn get_quiet(&self, url: &str) -> Option<Vec<u8>> {
-        let o = crate::child::output(
-            Command::new(&self.og)
-                .args(["setup", "fetch", "--get", url, "-"])
-                .env("PGP_ROOT", &self.root)
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null()),
-        )
-        .ok()?;
-        o.status.success().then_some(o.stdout)
+        let knobs = Knobs::from(&self.vars.lookup()).ok()?;
+        fetch::get_quiet(url, &knobs)
     }
 }
 
@@ -826,12 +850,25 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = write!(out, "{HELP}");
         return 0;
     }
+    // common.sh's clinical and data-file helpers, which steps and bash call.
+    if let Some(code) = base::part_cli(args, out, err) {
+        return code;
+    }
+    if let Some(code) = clinical::part_cli(args, out, err) {
+        return code;
+    }
     let root = fetch::root_of(None);
-    let vars = Vars::from_process();
+    let vars = match Vars::checked_from_process() {
+        Ok(vars) => vars,
+        Err(e) => {
+            let _ = writeln!(err, "{e}");
+            return 2;
+        }
+    };
     let script = vars
         .nonempty("OG_SETUP_SCRIPT")
         .map(str::to_owned)
-        .unwrap_or_else(|| root.join("scripts/setup.sh").to_string_lossy().into_owned());
+        .unwrap_or_else(|| "./scripts/setup.sh".to_owned());
     let bash = match vars.get("OG_SETUP").unwrap_or("") {
         "" | "og" => false,
         "bash" => true,
@@ -885,21 +922,19 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
     }
     let key = p.mode.key().to_owned();
-    MODULES
-        .iter()
-        .find(|(listed, _)| listed.iter().any(|x| x.key == key))
-        .and_then(|(_, run_fn)| run_fn(&key, &run, out, err))
-        .unwrap_or_else(|| {
-            let _ = writeln!(
-                err,
-                "ERROR: og lists {key} as ported but runs no installer for it"
-            );
-            2
-        })
+    run_module(&key, &run, out, err).unwrap_or_else(|| {
+        let _ = writeln!(
+            err,
+            "ERROR: og lists {key} as ported but runs no installer for it"
+        );
+        2
+    })
 }
 
 /// setup.sh's check that the kept downloads fit (`og setup plan --check`),
-/// under the same conditions; `Some` exit code when it refuses.
+/// under the same conditions. Clinical installers also check each
+/// archive's temporary disk use, including under `--no-keep-downloads`.
+/// Returns an exit code when the kept-download plan refuses.
 fn disk_check(run: &Run, p: &Parsed, err: &mut dyn Write) -> Option<u8> {
     let v = &run.vars;
     if !p.keep_downloads
@@ -972,6 +1007,15 @@ pub fn ported_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> 
         let _ = writeln!(err, "usage: og setup ported FLAG");
         return 2;
     };
+    if flag == DEFAULT_RUN {
+        return if ported(DEFAULT_RUN) {
+            let _ = writeln!(out, "{flag}: og");
+            0
+        } else {
+            let _ = writeln!(out, "{flag}: bash (scripts/setup.sh)");
+            1
+        };
+    }
     match components::by_flag(flag) {
         Some(c) if c.ported() => {
             let _ = writeln!(out, "{flag}: og");

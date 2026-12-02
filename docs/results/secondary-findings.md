@@ -16,7 +16,7 @@ The most common "pathogenic" finding in any genome is **heterozygous carrier sta
 
 The carrier list shows supported heterozygous calls under `carriers` and supported homozygous calls under `hom_or_hemizygous`. Findings that need genotype or copy-number confirmation appear under `uncertain`. Each row preserves its genotype, genotype quality, depth and the step 6 call-floor mark. Both cards use the same assessment for recessive genes, with each card's own set of input variants.
 
-**Secondary findings follow each gene's ACMG rule.** The secondary-findings card (`sections.acmg_sf` in `summary.json`, computed whenever step 6 (ClinVar, `clinvar`) runs, VEP cache or not) applies the reporting rule of each of the 84 ACMG SF v3.3 genes (Lee et al., Genet Med 2025;27(8):101454, Table 1), written gene by gene in `assets/acmg_sf.tsv`:
+**Secondary findings follow each gene's ACMG rule.** The secondary-findings card (`sections.acmg_sf` in `summary.json`, computed when secondary findings are on and step 6 (ClinVar, `clinvar`) runs, with or without the VEP cache) applies the reporting rule of each of the 84 ACMG SF v3.3 genes (Lee et al., Genet Med 2025;27(8):101454, Table 1), written gene by gene in `assets/acmg_sf.tsv`:
 
 - a dominant gene (BRCA1, LDLR, MYH7 and most others): one pathogenic or likely pathogenic variant is reported;
 - A recessive gene follows the shared assessment below. A single supported heterozygous variant usually indicates carrier status.
@@ -61,7 +61,20 @@ For cardiomyopathy genes, the card matches the condition ID or the phrases for t
 
 **What it tells you:** Cancer predisposition screening using CPSR's curated cancer gene panels (panel 0 covers 500+ genes). Step 17 also turns on CPSR's secondary findings: the ACMG SF list, which includes cardiac and metabolic genes outside cancer (see [Before you look](../interpreting-results.md#before-you-look-what-the-pipeline-can-tell-you)).
 
-**Turning CPSR's secondary findings off.** Set `CPSR_SECONDARY_FINDINGS=false` before the run: `CPSR_SECONDARY_FINDINGS=false ./scripts/run-all.sh <sample> <male|female>`, or the same before `./scripts/17-cpsr.sh <sample>`. A direct `nextflow run` takes `--cpsr_secondary_findings false`. CPSR then reports the cancer genes only, with no secondary-findings section. `run-all.sh` keeps the switch in `logs/run_status.tsv`, so `og recheck --rerun` keeps it off. The switch does not touch the report's secondary-findings card above: OwnGenome computes that card whenever step 6 (ClinVar, `clinvar`) runs, from that step's hits plus step 23's rare HIGH-impact records and step 5's class 4 and 5 SVs when those steps ran, so it can still list a variant in an ACMG SF gene. Do not open that card if you do not want to see such findings.
+### Turn off secondary findings
+
+Set the preference when you start a run or run step 17 on its own.
+
+```bash
+CPSR_SECONDARY_FINDINGS=false ./scripts/run-all.sh <sample> <male|female>
+CPSR_SECONDARY_FINDINGS=false ./scripts/17-cpsr.sh <sample>
+```
+
+With a direct Nextflow run, pass `--cpsr_secondary_findings false`. A new sample shows secondary findings by default. The sample keeps your choice for partial runs and `og recheck --rerun`. Set the same option to `true` to include secondary findings the next time you generate the report. Changing the setting when you resume a Nextflow run reuses the cached results of unrelated steps.
+
+With the preference off, OwnGenome hides results for genes on the ACMG list that are outside the CPSR cancer panel. This applies to the report, live highlights and counts, ClinVar review rows, the search index, JSON exports and the OwnHealth handoff. Genotype lookup keeps the genotype and omits the ClinVar classification for a hidden gene. Rebuild the summary before using it with genotype lookup. CPSR still reports and counts its primary cancer findings, including genes on both lists such as BRCA1. Pharmacogenomic results also stay visible in the drug-safety sections, including results for RYR1 and CACNA1S associated with malignant hyperthermia. The reports label and count these results as pharmacogenomic findings. PharmCAT and CPIC results and links still work.
+
+The live site hides an older report until a filtered report is ready. Run step 24 to rebuild the HTML report and its exports. The live site also withholds links to unfiltered clinical analysis files. Those files stay on disk. You still have any copies you previously downloaded. The filtered OwnHealth export omits links to the unfiltered VCFs.
 
 **Where to look:** `${SAMPLE}/cpsr/` — open the HTML report in a browser.
 

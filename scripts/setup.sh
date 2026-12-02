@@ -229,8 +229,9 @@ if [ -z "$GENOME_DIR" ] && ! $PULL_ONLY; then
   echo "                Install pgsc_calc's ancestry reference panel ${PGSC_PANEL:-} (~7 GB download): step 26, and"
   echo "                percentiles instead of raw scores in step 25; then exit."
   echo "  --ancestry-fine-panel"
-  echo "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB is read, a few GB"
-  echo "                stored, hours on a home connection), and its images; then exit."
+  echo "                Install the reference of step 26b, gnomAD's HGDP + 1000 Genomes panel (~19 GB download, kept in"
+  echo "                the downloads folder; the installed panel takes 1.7 GB; hours on a home connection), and its"
+  echo "                images; then exit."
   echo "  --yleaf-data  Install Yleaf ${YLEAF_DATA_VERSION:-}'s Y marker tables and trees and the current YFull tree (step 37, about 210 MB to download, 220 MB on disk), pull its image and exit."
   echo "  --consumer-sites"
   echo "                Build the site table of the raw-data export (step 40): the 23andMe v5 site list joined with"
@@ -294,12 +295,8 @@ if [ -n "$GNOMAD_SV_SHA_OVERRIDE" ]; then GNOMAD_SV_SHA256=$GNOMAD_SV_SHA_OVERRI
 if [ -n "$MANE_SHA_OVERRIDE" ]; then MANE_SUMMARY_SHA256=$MANE_SHA_OVERRIDE; fi
 
 # Every download goes through og (og setup fetch), so og is built before the
-# first one. Then, when the raw downloads are kept, the sources this run
-# downloads must fit in the downloads folder: og setup plan --check refuses
-# up front instead of filling the disk halfway (--no-keep-downloads, or
-# OG_DOWNLOADS on a larger disk, are the ways out it names). SETUP_DISK_CHECK=false
-# skips that check: the test harnesses set it, as their sources are small
-# fixtures, not the sizes the table records.
+# first one. The chosen installer checks the kept downloads fit before it
+# starts. Test harnesses use SETUP_DISK_CHECK=false for their small fixtures.
 if ! $PULL_ONLY; then
   # OG names another og (the tests set it); otherwise bin/og is built when it
   # is stale or does not run here. The downloads need only this machine's og,
@@ -311,14 +308,6 @@ if ! $PULL_ONLY; then
       && ! "${PGP_ROOT}/rust/og.sh" install; then
     echo "ERROR: could not build og, which does every download of setup: run ${0} --og and look at its error." >&2
     exit 1
-  fi
-  if [ "$SETUP_KEEP_DOWNLOADS" = true ] && [ "${SETUP_DISK_CHECK:-true}" != false ] && [ -z "$REFRESH" ] && [ "${SETUP_EVERYTHING_SCOPE:-}" != row ]; then
-    if $EVERYTHING_SETUP; then PLAN_FOR=(--all)
-    elif [ -n "$OPT_IN" ]; then PLAN_FOR=(--for "$OPT_IN")
-    elif $SAMPLE_QC_ONLY; then PLAN_FOR=(--for sample-qc-data)
-    elif $CLINICAL_DATA; then PLAN_FOR=(--for setup)
-    else PLAN_FOR=(--for setup --skip clinical-data); fi
-    og_setup plan "${PLAN_FOR[@]}" --check > /dev/null || exit 1
   fi
 fi
 
@@ -332,7 +321,11 @@ case "${OG_SETUP:-og}" in
   og)
     if $PULL_ONLY; then SETUP_FLAG=--pull-only
     elif $SAMPLE_QC_ONLY; then SETUP_FLAG=--sample-qc-data
-    else SETUP_FLAG=${OPT_IN:+--${OPT_IN}}; fi
+    elif $EVERYTHING_SETUP; then SETUP_FLAG=--everything
+    elif [ -n "$REFRESH" ]; then SETUP_FLAG=--refresh
+    elif [ -n "$OPT_IN" ]; then SETUP_FLAG=--${OPT_IN}
+    elif ! $CLINICAL_DATA; then SETUP_FLAG=--no-clinical-data
+    else SETUP_FLAG=setup; fi
     if $PULL_ONLY; then
       if [ -n "${OG:-}" ]; then
         [ -x "$OG" ] || { echo "ERROR: OG=${OG} is not an executable og" >&2; exit 1; }
@@ -342,11 +335,22 @@ case "${OG_SETUP:-og}" in
         exit 1
       fi
     fi
-    if [ -n "$SETUP_FLAG" ] && og_setup ported "$SETUP_FLAG" > /dev/null; then
-      OG_SETUP_SCRIPT=$0 PGP_ROOT=$PGP_ROOT exec "$(og_bin)" setup install "$SETUP_FLAG" "$@"
+    if og_setup ported "$SETUP_FLAG" > /dev/null 2>&1; then
+      OG_SETUP_SCRIPT=$0 PGP_ROOT=$PGP_ROOT exec "$(og_bin)" setup install "${ARGS[@]}"
     fi ;;
   *) echo "ERROR: OG_SETUP must be og or bash, got '${OG_SETUP}' (bash runs this script's own installers)" >&2; exit 2 ;;
 esac
+
+if ! $PULL_ONLY; then
+  if [ "$SETUP_KEEP_DOWNLOADS" = true ] && [ "${SETUP_DISK_CHECK:-true}" != false ] && [ -z "$REFRESH" ] && [ "${SETUP_EVERYTHING_SCOPE:-}" != row ]; then
+    if $EVERYTHING_SETUP; then PLAN_FOR=(--all)
+    elif [ -n "$OPT_IN" ]; then PLAN_FOR=(--for "$OPT_IN")
+    elif $SAMPLE_QC_ONLY; then PLAN_FOR=(--for sample-qc-data)
+    elif $CLINICAL_DATA; then PLAN_FOR=(--for setup)
+    else PLAN_FOR=(--for setup --skip clinical-data); fi
+    og_setup plan "${PLAN_FOR[@]}" --check > /dev/null || exit 1
+  fi
+fi
 
 # What a full setup could not install, one "what|retry command" entry each.
 # The summary lists them, and a run with any left exits SETUP_PARTIAL_EXIT.
@@ -1327,9 +1331,10 @@ install_ancestry_panel() {
 
 # --- Step 26b: the fine-grained ancestry panel (opt-in) -----------------------------
 # gnomAD's HGDP + 1000 Genomes callset, phased with SHAPEIT5 (Koenig et al.
-# 2024): 4,091 people of 80 populations, open access. setup.sh streams the
+# 2024): 4,091 people of 80 populations, open access. setup.sh reads the
 # common biallelic SNVs of chr1 to chr22 from gnomAD's public bucket (about
-# 19 GB is read; only the kept SNVs are stored) and keeps one per 2 kb.
+# 19 GB, kept in the downloads folder; the panel takes 1.7 GB) and keeps one
+# per 2 kb.
 # The 22 files are row ancestry_fine_bcf of assets/data-sources.tsv
 # (scripts/ci/check-links.sh asks each one).
 ANCESTRY_FINE_META_URL=https://storage.googleapis.com/gcp-public-data--gnomad/release/3.1/secondary_analyses/hgdp_1kg_v2/metadata_and_qc/gnomad_meta_updated.tsv
@@ -1346,15 +1351,23 @@ ANCESTRY_FINE_MAP_MIRROR_URL=https://web.archive.org/web/20260306143720id_/https
 # it. bcftools reads the panel a region at a time, so the bytes cannot be
 # checked as they stream; the bucket's own checksum of each file can.
 ancestry_fine_pins() {
-  local c u
+  local c u n line
   command -v curl >/dev/null 2>&1 || { echo "ERROR: --ancestry-fine-panel needs curl to check the panel's files" >&2; return 1; }
   for c in $(seq 1 22); do
     u=$(source_of ancestry_fine_bcf --part "$c" url) || return 1
-    curl -fsI --connect-timeout 20 --max-time 60 --retry 3 --retry-delay 5 "$u" | tr -d '\r' \
-      | awk -v c="chr${c}" 'tolower($1) == "x-goog-hash:" && $2 ~ /^crc32c=/ {h = substr($2, 8)}
-                            tolower($1) == "content-length:" {n = $2}
-                            END {if (h == "" || n == "") exit 1; print c "\t" h "\t" n}' \
-      || { echo "ERROR: no crc32c or size for the panel's chr${c} file (${u})" >&2; return 1; }
+    # Retry transport and HTTP errors as well as replies missing metadata.
+    # Each file gets at most three HEAD requests, five seconds apart.
+    for n in 1 2 3; do
+      line=$(curl -fsI --connect-timeout 20 --max-time 60 "$u" | tr -d '\r' \
+        | awk -v c="chr${c}" '$1 ~ /^HTTP\// {h = ""; n = ""}
+                              tolower($1) == "x-goog-hash:" && $2 ~ /^crc32c=/ {h = substr($2, 8)}
+                              tolower($1) == "content-length:" {n = $2}
+                              END {if (h == "" || n == "") exit 1; print c "\t" h "\t" n}') && break
+      line=
+      [ "$n" = 3 ] || sleep 5
+    done
+    [ -n "$line" ] || { echo "ERROR: no crc32c or size for the panel's chr${c} file (${u})" >&2; return 1; }
+    printf '%s\n' "$line"
   done
 }
 
@@ -1384,6 +1397,10 @@ install_fine_maps() {
     return 1
   fi
   echo "$gstamp" > "${dir}/maps/DONE"
+}
+
+panel_vcf_complete() {
+  [ -f "$1.vcf.gz" ] && [ -s "$1.vcf.gz" ] && [ -f "$1.vcf.gz.tbi" ] && [ -s "$1.vcf.gz.tbi" ]
 }
 
 # install_ancestry_fine_panel: the reference of step 26b, in
@@ -1498,10 +1515,15 @@ install_ancestry_fine_panel() {
   # panel/: redone when the pins, the regions or the people kept change; a
   # chromosome done by an interrupted run with the same inputs is kept.
   pstamp="pins=${ANCESTRY_FINE_PANEL_SHA256} regions=${rstamp:-all} thin=${thin} keep=$(_digest sha256 "${dir}/panel/keep.txt") bcftools=${BCFTOOLS_HTTPS_IMAGE}"
-  if [ "$(cat "${dir}/panel/DONE" 2>/dev/null)" != "$pstamp" ]; then
-    rm -f "${dir}/panel/DONE" "${dir}/model/DONE"
+  local panel_ready=yes
+  for c in $chroms; do
+    panel_vcf_complete "${dir}/panel/$c" || { panel_ready=no; break; }
+  done
+  if [ "$panel_ready" != yes ] || [ "$(cat "${dir}/panel/DONE" 2>/dev/null)" != "$pstamp" ]; then
+    rm -f "${dir}/panel/DONE" "${dir}/model/DONE" || return 1
     for c in $chroms; do
-      [ ! -s "${dir}/panel/${c}.vcf.gz.tbi" ] || [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" != "$pstamp" ] || continue
+      panel_vcf_complete "${dir}/panel/$c" && [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" = "$pstamp" ] && continue
+      rm -f "${dir}/panel/${c}.stamp" || return 1
       # A whole panel: each chromosome's file is downloaded to the downloads
       # folder, checked by the crc32c pins.tsv holds, and read there (kept,
       # done_with). With ANCESTRY_FINE_REGIONS only those regions are read
@@ -1529,6 +1551,7 @@ install_ancestry_fine_panel() {
                 | bcftools view -q 0.05:minor -Ou \
                 | bcftools annotate -x ID,INFO,^FORMAT/GT -Ou \
                 | bcftools +prune -n 1 -w "$5" -N maxAF -Oz -o "$3.part"; } 2> >(grep -v bcf_hdr_check_sanity >&2)
+            rm -f "$3.part.tbi"
             bcftools index -t "$3.part"
             mv "$3.part.tbi" "$3.tbi"; mv "$3.part" "$3"' \
             _ "$src" \
@@ -1537,7 +1560,7 @@ install_ancestry_fine_panel() {
         echo "[WARN] Could not read ${c} of the panel; run: $0 --ancestry-fine-panel ${GENOME_DIR}"
         return 1
       fi
-      echo "$pstamp" > "${dir}/panel/${c}.stamp"
+      echo "$pstamp" > "${dir}/panel/${c}.stamp" || return 1
       [ -z "$bcf" ] || done_with "$bcf"
     done
     # sites.tsv: chrN, position, REF and ALT of every SNV; positions.tsv: the
@@ -1549,9 +1572,9 @@ install_ancestry_fine_panel() {
       echo "[WARN] Could not list the panel's sites"
       return 1
     fi
-    cut -f1,2 "${dir}/panel/sites.tsv.part" > "${dir}/panel/positions.tsv"
-    mv "${dir}/panel/sites.tsv.part" "${dir}/panel/sites.tsv"
-    echo "$pstamp" > "${dir}/panel/DONE"
+    cut -f1,2 "${dir}/panel/sites.tsv.part" > "${dir}/panel/positions.tsv" || return 1
+    mv "${dir}/panel/sites.tsv.part" "${dir}/panel/sites.tsv" || return 1
+    echo "$pstamp" > "${dir}/panel/DONE" || return 1
   fi
   echo "  panel: $(wc -l < "${dir}/panel/sites.tsv" | tr -d ' ') SNVs of $(wc -l < "${dir}/panel/keep.txt" | tr -d ' ') people"
 
@@ -1562,7 +1585,8 @@ install_ancestry_fine_panel() {
   mstamp="panel=$(_digest sha256 "${dir}/panel/sites.tsv") samples=$(_digest sha256 "${dir}/samples.tsv") freqs=og-1"
   if [ "$(cat "${dir}/model/DONE" 2>/dev/null)" != "$mstamp" ]; then
     tmp="${dir}/model/tmp"
-    rm -rf "$tmp" "${dir}/model/DONE"
+    rm -f "${dir}/model/DONE" || return 1
+    rm -rf "$tmp"
     mkdir -p "$tmp"
     awk -F'\t' 'NR > 1 && $5 == 1 {print $1}' "${dir}/samples.tsv" > "${tmp}/ref.txt"
     echo "  model: LD pruning on $(wc -l < "${tmp}/ref.txt" | tr -d ' ') reference individuals, then each group's allele frequencies..."
@@ -1629,11 +1653,24 @@ install_mocha_data() {
     for c in $(seq 1 22); do chroms+="chr${c} "; done
   fi
   stamp="manifest=${MOCHA_PANEL_MANIFEST_SHA256} regions=${rstamp} bcftools=${MOCHA_IMAGE} cnp=1"
-  [ "$(cat "${dir}/DONE" 2>/dev/null)" = "$stamp" ] && { echo "[OK] MoChA's phasing panel (step 51) already installed: ${dir}"; return 0; }
-  rm -f "${dir}/DONE"
+  # Older runs could stamp DONE after publishing an incomplete CNV BED.
+  if [ "$(cat "${dir}/DONE" 2>/dev/null)" = "$stamp" ] && [ -f "${dir}/cnps.bed" ]; then
+    local total=0 size member
+    for c in $chroms; do
+      member="${dir}/panel/${c}.cnp.bed"
+      if ! { panel_vcf_complete "${dir}/panel/$c" && [ -f "$member" ] && size=$(wc -c < "$member"); }; then total=-1; break; fi
+      total=$((total + size))
+    done
+    if size=$(wc -c < "${dir}/cnps.bed") && [ "$total" -eq "$size" ]; then
+      echo "[OK] MoChA's phasing panel (step 51) already installed: ${dir}"
+      return 0
+    fi
+  fi
+  rm -f "${dir}/DONE" || return 1
   for c in $chroms; do
-    [ -s "${dir}/panel/${c}.vcf.gz.tbi" ] && [ -e "${dir}/panel/${c}.cnp.bed" ] \
+    panel_vcf_complete "${dir}/panel/$c" && [ -f "${dir}/panel/${c}.cnp.bed" ] \
       && [ "$(cat "${dir}/panel/${c}.stamp" 2>/dev/null)" = "$stamp" ] && continue
+    rm -f "${dir}/panel/${c}.stamp" || return 1
     f=$(source_of mocha_panel --part "${c#chr}" path) || return 1
     f=${f##*/}
     for e in "" .tbi; do
@@ -1660,7 +1697,7 @@ install_mocha_data() {
       echo "[WARN] Could not cut ${c} of the panel"
       return 1
     fi
-    echo "$stamp" > "${dir}/panel/${c}.stamp"
+    echo "$stamp" > "${dir}/panel/${c}.stamp" || return 1
     done_with "${raw}/${f}" "${raw}/${f}.tbi"
   done
   # The genetic map: the PLINK GRCh38 map of step 26b, from its host or the mirror.
@@ -1679,8 +1716,15 @@ install_mocha_data() {
     echo "[WARN] Could not unpack the genetic map"
     return 1
   fi
-  for c in $chroms; do cat "${dir}/panel/${c}.cnp.bed"; done > "${dir}/cnps.bed.part" && mv "${dir}/cnps.bed.part" "${dir}/cnps.bed"
-  echo "$stamp" > "${dir}/DONE"
+  for c in $chroms; do
+    cat "${dir}/panel/${c}.cnp.bed" || return 1
+  done > "${dir}/cnps.bed.part" || return 1
+  if [ -d "${dir}/cnps.bed" ]; then
+    printf "mv: cannot replace '%s': is a directory\n" "${dir}/cnps.bed" >&2
+    return 1
+  fi
+  mv "${dir}/cnps.bed.part" "${dir}/cnps.bed" || return 1
+  echo "$stamp" > "${dir}/DONE" || return 1
   echo "[OK] MoChA's phasing panel (step 51, ${chroms% }): ${dir} ($(du -sh "$dir" | cut -f1), $(wc -l < "${dir}/cnps.bed" | tr -d ' ') common CNVs)"
 }
 
@@ -2233,17 +2277,22 @@ install_archaic() {
     echo "[OK] archaic data ${ARCHAIC_DATA_VERSION} (step 43): ${dir}"
     return 0
   fi
-  rm -f "${dir}/DONE"
-  local sites="${adl}/1kg_sites.vcf.gz"
+  rm -f "${dir}/DONE" || return 1
+  local sites="${adl}/1kg_sites.vcf.gz" sites_ready=0
   for c in $chroms; do
     [ -s "${dir}/chr${c}.tsv.gz" ] && [ "$(cat "${dir}/chr${c}.stamp" 2>/dev/null)" = "$stamp" ] && continue
-    if [ ! -s "${sites}.tbi" ]; then
-      # A whole copy already there (an earlier run that stopped at the index) is kept.
-      { [ -s "$sites" ] && [ "$(_digest md5 "$sites")" = "$ARCHAIC_1KG_SITES_MD5" ]; } \
-        || fetch "$ARCHAIC_1KG_SITES_URL" "$sites" md5 "$ARCHAIC_1KG_SITES_MD5" \
-        || { echo "[WARN] Could not download the 1000 Genomes sites file; run: $0 --archaic ${GENOME_DIR}"; return 1; }
-      run_in --rw "$adl" "$BCFTOOLS_IMAGE" bcftools index -t -f "$(cpath "$sites")" \
-        || { echo "[WARN] Could not index ${sites}"; return 1; }
+    rm -f "${dir}/chr${c}.stamp" || return 1
+    if [ "$sites_ready" = 0 ]; then
+      if [ ! -s "${sites}.tbi" ] || ! run_in "$BCFTOOLS_IMAGE" bcftools index -s "$(cpath "$sites")" > /dev/null 2>&1; then
+        # A whole copy already there (an earlier run that stopped at the index) is kept.
+        { [ -s "$sites" ] && [ "$(_digest md5 "$sites")" = "$ARCHAIC_1KG_SITES_MD5" ]; } \
+          || fetch "$ARCHAIC_1KG_SITES_URL" "$sites" md5 "$ARCHAIC_1KG_SITES_MD5" \
+          || { echo "[WARN] Could not download the 1000 Genomes sites file; run: $0 --archaic ${GENOME_DIR}"; return 1; }
+        # shellcheck disable=SC2016  # $1 belongs to the inner bash
+        run_in --rw "$adl" "$BCFTOOLS_IMAGE" bash -euo pipefail -c 'rm -f "$1.tbi.part"; bcftools index -t -f -o "$1.tbi.part" "$1"; mv "$1.tbi.part" "$1.tbi"' _ "$(cpath "$sites")" \
+          || { echo "[WARN] Could not index ${sites}"; return 1; }
+      fi
+      sites_ready=1
     fi
     wk="${dir}/work/${c}"
     rm -rf "$wk"; mkdir -p "$wk"
@@ -2353,8 +2402,8 @@ install_archaic() {
     fi
     n=$(gzip -dc "${dir}/chr${c}.tsv.gz.part" | awk 'END {print NR - 1}')
     if [ "$n" -lt 1 ]; then echo "[WARN] chr${c} of the table has no row"; rm -f "${dir}/chr${c}.tsv.gz.part"; return 1; fi
-    mv "${dir}/chr${c}.tsv.gz.part" "${dir}/chr${c}.tsv.gz"
-    echo "$stamp" > "${dir}/chr${c}.stamp"
+    mv "${dir}/chr${c}.tsv.gz.part" "${dir}/chr${c}.tsv.gz" || return 1
+    echo "$stamp" > "${dir}/chr${c}.stamp" || return 1
     echo "  chr${c}: ${n} sites ($(awk '!/^#/ {n++} END {print n+0}' "${wk}/rejected.vcf" 2>/dev/null || echo 0) not lifted)"
     for v in $genomes; do done_with "${adl}/${v%%:*}.chr${c}.vcf.gz"; done
     rm -rf "$wk"
@@ -2399,13 +2448,13 @@ install_clinical_data() {
   for rel in "$VEP_CACHE_RELEASE" bundle "$PCGR_VEP_CACHE_RELEASE"; do
     if [ "${SETUP_EVERYTHING_SCOPE:-}" = row ] && [ "$rel" = "$VEP_CACHE_RELEASE" ]; then continue; fi
     if [ "$rel" = bundle ]; then
-      [ ! -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data" ] || { echo "[OK] PCGR/CPSR bundle already present."; continue; }
+      [ ! -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38" ] || { echo "[OK] PCGR/CPSR bundle already present."; continue; }
       if clinical_disk_ok "${GENOME_DIR}/pcgr_data" 15 'PCGR/CPSR bundle' "$(source_of pcgr_bundle path)"; then
         install_pcgr_bundle "${GENOME_DIR}/pcgr_data" || { missing=1; echo "[WARN] Could not install PCGR/CPSR. Step 17 needs it; run: ./scripts/setup.sh --clinical-data \"${GENOME_DIR}\""; }
       else
         missing=1
       fi
-      [ -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data" ] \
+      [ -d "${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38" ] \
         || note_missing "PCGR/CPSR bundle ${PCGR_DATA_BUNDLE} (step 17)" "${SETUP_CMD} --clinical-data \"${GENOME_DIR}\""
     else
       [ ! -f "${dir}/homo_sapiens/${rel}_GRCh38/info.txt" ] || { echo "[OK] VEP ${rel} cache already present."; continue; }
@@ -2474,6 +2523,20 @@ annotation_score_terms() {
     'AlphaMissense: CC BY-NC-SA 4.0 (non-commercial, share-alike).'
 }
 
+# Install the traps before creating the stage. The command substitution
+# ignores watched signals so it can return the path even if the whole
+# process group is signalled while mktemp is running. Clean up and re-raise
+# the signal so Ctrl-C stops the enclosing installer instead of looking like
+# a handled exit 130.
+annotation_stage() {
+  stage=""
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"' EXIT
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"; stage=""; trap - HUP; kill -s HUP "$BASHPID"' HUP
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"; stage=""; trap - INT; kill -s INT "$BASHPID"' INT
+  trap '[ -z "$stage" ] || rm -rf -- "$stage"; stage=""; trap - TERM; kill -s TERM "$BASHPID"' TERM
+  stage=$(trap '' HUP INT TERM; mktemp -d "$1")
+}
+
 install_revel() (
   local dir=$1 dest="${1}/revel_grch38.tsv.gz" zip stage tsv bgz
   [ -s "$dest" ] && [ -s "${dest}.tbi" ] && exit 0
@@ -2482,8 +2545,7 @@ install_revel() (
   # The zip and its pin are row revel of assets/data-sources.tsv.
   zip=$(source_of revel path) || exit 1
   og_setup fetch --source revel > /dev/null || exit 1
-  stage=$(mktemp -d "${dir}/.revel.XXXXXX") || exit 1
-  trap 'rm -rf "$stage"' EXIT
+  annotation_stage "${dir}/.revel.XXXXXX" || exit 1
   tsv=$(cpath "${stage}/revel_grch38.tsv") || exit 1
   bgz="${tsv}.gz"
   run_in --rw "$stage" -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
@@ -2506,8 +2568,7 @@ install_alphamissense() (
     rm -f "${dest}.tbi" || exit 1
     fetch "$url" "$dest" sha256 "$sha" || exit 1
   fi
-  stage=$(mktemp -d "${dir}/.alphamissense.XXXXXX") || exit 1
-  trap 'rm -rf "$stage"' EXIT
+  annotation_stage "${dir}/.alphamissense.XXXXXX" || exit 1
   # The published file is BGZF. A hard link lets tabix write its index in
   # staging without another copy of the scores.
   ln "$dest" "${stage}/${dest##*/}" || cp -f "$dest" "${stage}/${dest##*/}" || exit 1
@@ -2555,9 +2616,13 @@ annotation_score_disk_ok() {
 }
 
 install_annotation_scores() (
-  local dir="${GENOME_DIR}/annotations" rc=0 i key file raw masked_files=""
+  local dir="${GENOME_DIR}/annotations" rc=0 i key file raw scores_fd masked_files=""
   local pin_keys=()
   mkdir -p "$dir" || exit 1
+  # Hold the same directory lock as og through PID-lock takeover, staging
+  # and cleanup. The descriptor is closed when this subshell exits.
+  exec {scores_fd}<"$dir" || exit 1
+  og_setup lock-scores "$dir" <&"$scores_fd" || exit 1
   lock_acquire "${dir}/.setup-scores.lock" || exit 1
   trap 'lock_release "${dir}/.setup-scores.lock"' EXIT
   read -r -a pin_keys <<< "$SPLICEAI_MASKED_FILES"

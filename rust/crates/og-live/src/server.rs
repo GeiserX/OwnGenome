@@ -623,7 +623,11 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     let name = run.name.as_str();
     match rest {
         "" => {
-            let page = sf::run_page(&req.live.cfg.assets, name, run.is_family());
+            let pending = run.dir.as_deref().is_some_and(|dir| {
+                !state::secondary_findings_enabled(dir) && !runs::filtered_report_exists(name, dir)
+            });
+            let page =
+                sf::run_page_with_report(&req.live.cfg.assets, name, run.is_family(), pending);
             req.log("run", name, "-", 200);
             return match page {
                 Ok(p) => req.send_body(200, "text/html; charset=utf-8", p),
@@ -657,13 +661,17 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     }
     let root = req.live.root.clone();
     let d = run.dir.as_deref();
-    if rest == "report.html" {
+    let rel = sf::normpath(&unquote(rest));
+    let hide = d.is_some_and(|d| !state::secondary_findings_enabled(d));
+    if rest == "report.html"
+        || hide && (rel == "report.html" || rel == format!("{name}_report.html"))
+    {
         let page = d.and_then(|d| match req.live.publication(d) {
             Ok(Some(p)) => p.text("html").map(str::to_owned),
             Err(_) => None,
             Ok(None) => {
                 let path = d.join(format!("{name}_report.html"));
-                if path.is_file() && inside(&path, d) {
+                if path.is_file() && inside(&path, &realpath(d)) {
                     fs::read(path)
                         .ok()
                         .map(|data| String::from_utf8_lossy(&data).into_owned())
@@ -672,6 +680,21 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
                 }
             }
         });
+        if hide
+            && !page
+                .as_deref()
+                .is_some_and(|p| runs::filtered_report(p.as_bytes()))
+        {
+            req.log("report", name, "-", 409);
+            return req.send_body(
+                409,
+                "text/html; charset=utf-8",
+                format!(
+                    "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>Report pending</title><p>{}</p></html>",
+                    og_summary::secondary_findings::REPORT_PENDING
+                ),
+            );
+        }
         let Some(page) = page else {
             req.log("report", name, "-", 404);
             return req.deny(404, None);
@@ -686,7 +709,6 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
             RUN_HTML_CSP,
         );
     }
-    let rel = sf::normpath(&unquote(rest));
     if let Some(d) = d {
         for (suffix, field) in [("_search_index.json", "search"), ("_charts.json", "charts")] {
             if rel != format!("{name}{suffix}") {
@@ -695,6 +717,12 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
             match req.live.publication(d) {
                 Ok(Some(publication)) => {
                     if let Some(data) = publication.value(field) {
+                        if hide
+                            && field == "search"
+                            && !og_summary::secondary_findings::filtered(data)
+                        {
+                            return req.deny(404, None);
+                        }
                         return req.send_json(data);
                     }
                     return req.deny(404, None);
@@ -704,9 +732,10 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
             }
         }
     }
-    let Some(d) = d.filter(|_| {
-        !rel.starts_with("..") && !rel.starts_with('/') && runs::file_allowed(run, &root, &rel)
-    }) else {
+    let withheld = rel.starts_with("..")
+        || rel.starts_with('/')
+        || (hide && og_summary::secondary_findings::raw_result(&rel));
+    let Some(d) = d.filter(|_| !withheld && runs::file_allowed(run, &root, &rel)) else {
         req.log("file", name, &rel, 404);
         return req.deny(404, None);
     };
@@ -729,6 +758,13 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
         req.log("file", name, &rel, 404);
         return req.deny(404, None);
     };
+    if hide
+        && (rel.ends_with("_search_index.json") || rel.ends_with("_charts.json"))
+        && !crate::search::filtered_json(&body)
+    {
+        req.log("file", name, &rel, 404);
+        return req.deny(404, None);
+    }
     let ext = sf::ext(&rel).to_lowercase();
     req.log("file", name, &rel, 200);
     let csp = if [".html", ".htm", ".svg"].contains(&ext.as_str()) {

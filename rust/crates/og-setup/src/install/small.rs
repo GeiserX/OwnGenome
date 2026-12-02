@@ -16,12 +16,36 @@ use std::path::{Path, PathBuf};
 pub const PORTED: &[Ported] = &[
     Ported::mode("pull-only"),
     Ported::downloaded("sample-qc-data"),
-    Ported::downloaded("viral-data"),
+    Ported::downloaded("viral-data").unchecked(&[
+        ("reference/viral-${VIRAL_REF_VERSION}/viral_genomes.fa", "opt-in data validate-setup.sh has no line for"),
+    ]),
     Ported::downloaded("kir-data"),
-    Ported::downloaded("chip-data"),
-    Ported::downloaded("cnvpytor-data"),
-    Ported::downloaded("somatic-data"),
-    Ported::downloaded("prs-academic"),
+    Ported::downloaded("chip-data").unchecked(&[
+        ("reference/ensembl/Homo_sapiens.GRCh38.${ENSEMBL_GFF_RELEASE}.chr.gff3.gz", "opt-in data validate-setup.sh has no line for"),
+    ]),
+    Ported::downloaded("cnvpytor-data").unchecked(&[
+        ("reference/cnvpytor/gc_hg38.pytor", "opt-in data validate-setup.sh has no line for"),
+        ("reference/cnvpytor/mask_hg38.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_hg19.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/mask_hg19.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_chm13v2.0.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_chm13v1.1.pytor", "as gc_hg38.pytor"),
+        ("reference/cnvpytor/gc_kn99.pytor", "as gc_hg38.pytor"),
+    ]),
+    Ported::downloaded("somatic-data").unchecked(&[
+        ("somatic/af-only-gnomad.hg38.vcf.gz", "opt-in data validate-setup.sh has no line for"),
+        ("somatic/af-only-gnomad.hg38.vcf.gz.tbi", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/1000g_pon.hg38.vcf.gz", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/1000g_pon.hg38.vcf.gz.tbi", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/small_exac_common_3.hg38.vcf.gz", "as af-only-gnomad.hg38.vcf.gz"),
+        ("somatic/small_exac_common_3.hg38.vcf.gz.tbi", "as af-only-gnomad.hg38.vcf.gz"),
+    ]),
+    Ported::downloaded("prs-academic").unchecked(&[
+        ("prs_scores/PGS000014.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv, the list step 25 reads (a test ties the two)"),
+        ("prs_scores/PGS000016.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)"),
+        ("prs_scores/PGS000017.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)"),
+        ("prs_scores/PGS000027.txt.gz", "checked from the academic-research rows of assets/pgs_scores.tsv (as PGS000014)"),
+    ]),
 ];
 
 /// somalier's sites for step 33; setup.sh holds the same pin while it has
@@ -118,8 +142,14 @@ pub fn pull_only(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let dest = format!("{}/reference", r.genome);
     let mut rc = 0;
+    let somalier_sha = r
+        .pins
+        .get("SOMALIER_SITES_SHA256")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(SOMALIER_SITES_SHA256);
     let f = p(&format!("{dest}/somalier/sites.hg38.vcf.gz"));
-    if nonempty(&f) && sha256(&f) == SOMALIER_SITES_SHA256 {
+    if nonempty(&f) && sha256(&f) == somalier_sha {
         let _ = writeln!(
             out,
             "[OK] somalier sites (step 33) already present (sha256 matches)."
@@ -132,7 +162,7 @@ pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 show(&f)
             );
         }
-        if r.fetch(SOMALIER_SITES_URL, &f, "sha256", SOMALIER_SITES_SHA256, err) {
+        if r.fetch(SOMALIER_SITES_URL, &f, "sha256", somalier_sha, err) {
             let _ = writeln!(out, "[OK] somalier sites (step 33): {}", show(&f));
         } else {
             let _ = writeln!(
@@ -142,8 +172,18 @@ pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             rc = 1;
         }
     }
-    for (url, sha) in VB2_PANEL_FILES {
+    for (url, default_sha) in VB2_PANEL_FILES {
         let name = url.rsplit('/').next().unwrap_or(url);
+        let pin_key = name
+            .rsplit('.')
+            .next()
+            .map(|ext| format!("VB2_PANEL_{}_SHA256", ext.to_ascii_uppercase()));
+        let sha = pin_key
+            .as_deref()
+            .and_then(|k| r.pins.get(k))
+            .map(String::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(default_sha);
         let f = p(&format!("{dest}/verifybamid2/{name}"));
         if nonempty(&f) && sha256(&f) == sha {
             continue;
@@ -351,7 +391,7 @@ fn mkdir(dir: &Path, err: &mut dyn Write) -> bool {
 }
 
 /// The lock of an installer, or `None` after `ERROR: cannot create the lock
-/// ...` (or `cannot write .../pid`) on ERR; the installer then exits 1.
+/// ...` or `cannot lock ...` on ERR. The installer then exits 1.
 fn hold(lock_path: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Option<lock::Lock> {
     match lock::acquire(lock_path, out) {
         Ok(l) => Some(l),

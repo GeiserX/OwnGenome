@@ -1174,12 +1174,10 @@ fn a_flag_handed_back_runs_in_og_s_place() {
     );
 }
 
-/// A dangling symlink where an installer's lock goes is a lock whose owner
-/// is still starting, as bash's lock_acquire reads it: og says it waits and
-/// waits (it spun with no word, the link's target read as gone).
+/// An installer rejects a dangling symlink at its persistent lock file
+/// without following it or treating it as a lock holder.
 #[test]
-fn an_installer_waits_at_a_dangling_symlink_lock() {
-    use std::io::BufRead;
+fn an_installer_refuses_a_symlink_in_place_of_its_lock_file() {
     const CHILD: &str = "OG_SETUP_TEST_DANGLING_LOCK";
     if let Some(g) = std::env::var_os(CHILD) {
         let args = [
@@ -1187,76 +1185,39 @@ fn an_installer_waits_at_a_dangling_symlink_lock() {
             g.to_string_lossy().into_owned(),
         ];
         let code = install::cli(&args, &mut std::io::stdout(), &mut std::io::stderr());
-        println!("og went past the lock (exit {code})");
-        std::process::exit(9);
+        std::process::exit(i32::from(code));
     }
-    assert!(
-        install::ported("cnvpytor-data"),
-        "pick another installer og runs"
-    );
     let d = scratch("dangling-lock");
     let dir = d.join("reference/cnvpytor");
     fs::create_dir_all(&dir).unwrap();
-    let lock = dir.join(".setup.lock");
-    std::os::unix::fs::symlink(d.join("nowhere"), &lock).unwrap();
-    let mut og = Command::new(std::env::current_exe().unwrap())
+    let lock = dir.join(".setup.lock.flock");
+    let target = d.join("nowhere");
+    std::os::unix::fs::symlink(&target, &lock).unwrap();
+    let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "an_installer_waits_at_a_dangling_symlink_lock",
+            "an_installer_refuses_a_symlink_in_place_of_its_lock_file",
             "--test-threads=1",
             "--nocapture",
         ])
         .env(CHILD, &d)
         .env("PGP_ROOT", root())
         .env("OG_DOWNLOADS", d.join("dl"))
+        .env("SETUP_DISK_CHECK", "false")
         .env_remove("OG_SETUP")
         .env_remove("OG_SETUP_SCRIPT")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
+        .output()
         .unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    let stderr = std::io::BufReader::new(og.stderr.take().unwrap());
-    let stdout = std::io::BufReader::new(og.stdout.take().unwrap());
-    for lines in [
-        Box::new(stdout) as Box<dyn BufRead + Send>,
-        Box::new(stderr),
-    ] {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for l in lines.lines().map_while(Result::ok) {
-                if tx.send(l).is_err() {
-                    break;
-                }
-            }
-        });
-    }
-    drop(tx);
-    let want = format!(
-        "  Waiting for {} (held by process starting)...",
-        lock.display()
-    );
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    let mut said = Vec::new();
-    while let Ok(l) = rx.recv_timeout(end.saturating_duration_since(std::time::Instant::now())) {
-        // libtest's `test NAME ... ` may lead the first line.
-        let done = l.ends_with(&want);
-        said.push(l);
-        if done {
-            break;
-        }
-    }
-    let _ = og.kill();
-    let _ = og.wait();
-    let link_left = fs::symlink_metadata(&lock).is_ok_and(|m| m.file_type().is_symlink());
-    let target_made = d.join("nowhere").exists();
-    let _ = fs::remove_dir_all(&d);
+    let link_left = fs::read_link(&lock).unwrap();
+    let target_made = target.exists();
+    fs::remove_dir_all(&d).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(
-        said.iter().any(|l| l.ends_with(&want)),
-        "no {want:?} in 20 s: {said:#?}"
+        stderr.contains(&format!("cannot create the lock {}", lock.display())),
+        "{stderr}"
     );
-    assert!(link_left, "the young dangling lock was taken over");
+    assert_eq!(link_left, target);
     assert!(!target_made, "og made the link's target");
 }
 

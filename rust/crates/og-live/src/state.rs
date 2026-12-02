@@ -91,6 +91,11 @@ pub fn now() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64())
 }
 
+pub fn file_stamp(p: &Path) -> Option<(i128, u64)> {
+    let m = fs::metadata(p).ok()?;
+    Some((pycompat::mtime::mtime_ns(p).ok()?, m.len()))
+}
+
 // --- the stored messages ------------------------------------------------------------------
 
 struct Cached {
@@ -618,6 +623,7 @@ pub struct Live {
     pub streams: AtomicUsize,
     pub max_streams: AtomicUsize,
     pub stopping: AtomicBool,
+    pub(crate) sidecars: crate::search::Sidecars,
     /// Cached overview of a saved summary, keyed by its bytes.
     attention_cache: Mutex<HashMap<PathBuf, Stamped>>,
 }
@@ -671,6 +677,7 @@ impl Live {
             allowed,
             streams: AtomicUsize::new(0),
             stopping: AtomicBool::new(false),
+            sidecars: crate::search::Sidecars::default(),
             attention_cache: Mutex::new(HashMap::new()),
             cfg,
         }
@@ -819,6 +826,8 @@ impl Live {
         }
         let summary = self.summary_for_snapshot(&run.name, &d, &st, publication.as_ref());
         self.state_json(
+            run,
+            &d,
             &st,
             events.len(),
             plugins,
@@ -847,6 +856,8 @@ impl Live {
         });
         let summary = self.summary_with_error(&run.name, &d, &st);
         self.state_json(
+            run,
+            &d,
             &st,
             events.len(),
             plugins,
@@ -856,6 +867,8 @@ impl Live {
 
     pub(crate) fn state_json(
         &self,
+        run: &Run,
+        d: &Path,
         st: &State<'_>,
         events: usize,
         plugins: Value,
@@ -869,10 +882,24 @@ impl Live {
             }
         }
         let headlines = headlines(st, summary);
+        let show_secondary = secondary_findings_enabled(d);
+        let stamp = match (file_stamp(&d.join("summary.json")), show_secondary) {
+            (Some((m, n)), true) => s(&format!("{m}-{n}")),
+            (Some((m, n)), false) => s(&format!("{m}-{n}-filtered")),
+            (None, true) => Value::Null,
+            (None, false) => s("filtered"),
+        };
         if let Value::Object(o) = &mut v {
             o.insert("anchors".into(), Value::Object(anchors));
             o.insert("headlines".into(), headlines);
             o.insert("plugins".into(), plugins);
+            o.insert("results_stamp".into(), stamp);
+            if !show_secondary && !runs::filtered_report_exists(&run.name, d) {
+                o.insert(
+                    "report_pending".into(),
+                    s(og_summary::secondary_findings::REPORT_PENDING),
+                );
+            }
         }
         v
     }
@@ -902,12 +929,18 @@ impl Live {
         st: &State<'_>,
         publication: Option<&Publication>,
     ) -> SummaryRead {
+        let show_secondary = secondary_findings_enabled(d);
         if let Some(p) = publication {
-            return p
-                .value("summary")
-                .cloned()
-                .map(|summary| Some(Arc::new(summary)))
-                .ok_or(SummaryError::Unpublished);
+            let Some(summary) = p.value("summary") else {
+                return Err(SummaryError::Unpublished);
+            };
+            if show_secondary || og_summary::secondary_findings::filtered(summary) {
+                return Ok(Some(Arc::new(summary.clone())));
+            }
+            if done_steps(st).next().is_none() || !d.is_dir() {
+                return Ok(None);
+            }
+            return Ok(self.collect(sample, d).map(Arc::new));
         }
         if done_steps(st).next().is_none() || !d.is_dir() {
             return Ok(None);
@@ -915,7 +948,12 @@ impl Live {
         SavedSummary::read(d, &self.root)
             .as_ref()
             .map_or(Ok(None), SavedSummary::parse)
-            .map(|saved| saved.or_else(|| self.collect(sample, d)).map(Arc::new))
+            .map(|saved| {
+                saved
+                    .filter(|v| show_secondary || og_summary::secondary_findings::filtered(v))
+                    .or_else(|| self.collect(sample, d))
+                    .map(Arc::new)
+            })
             .map_err(|_| SummaryError::Cutoff)
     }
 
@@ -943,9 +981,12 @@ impl Live {
 
     /// The saved summary's overview and its time. The content hash keys the cache.
     pub fn overview(&self, d: &Path) -> (Overview, Option<f64>) {
+        let show_secondary = secondary_findings_enabled(d);
         match self.publication(d) {
             Ok(Some(publication)) => {
-                let summary = publication.value("summary");
+                let summary = publication
+                    .value("summary")
+                    .filter(|v| show_secondary || og_summary::secondary_findings::filtered(v));
                 let value = self
                     .cfg
                     .results
@@ -972,15 +1013,20 @@ impl Live {
         let Some(fns) = &self.cfg.results else {
             return (None, saved.modified);
         };
-        if let Some((digest, value)) = lock(&self.attention_cache).get(&p)
+        let show_secondary = secondary_findings_enabled(d);
+        if show_secondary
+            && let Some((digest, value)) = lock(&self.attention_cache).get(&p)
             && *digest == saved.digest
         {
             return (Some(value.clone()), saved.modified);
         }
         if let Ok(Some(summary)) = saved.parse()
+            && (show_secondary || og_summary::secondary_findings::filtered(&summary))
             && let Ok(value) = (fns.overview)(&summary)
         {
-            lock(&self.attention_cache).insert(p, (saved.digest, value.clone()));
+            if show_secondary {
+                lock(&self.attention_cache).insert(p, (saved.digest, value.clone()));
+            }
             return (Some(value), saved.modified);
         }
         (None, saved.modified)
@@ -1077,6 +1123,7 @@ impl Live {
             item.insert("running".into(), Value::Int(count("running")));
             item.insert("failed".into(), Value::Int(count("failed")));
             let (mut o, mtime) = self.overview(&d);
+
             // A child's results to act on decide whether its own page is
             // closed: when the summary its results.json reads, or the
             // overview above, has one, that summary's overview replaces it,
@@ -1132,6 +1179,10 @@ fn bin_tables(default: String, repo_assets: &Path) -> String {
         Some(b) if b.join("hla_alleles.tsv").is_file() => b.to_string_lossy().into_owned(),
         _ => default,
     }
+}
+
+pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
+    og_summary::secondary_findings::enabled(dir).unwrap_or(false)
 }
 
 #[cfg(test)]

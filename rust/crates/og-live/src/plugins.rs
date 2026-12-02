@@ -92,12 +92,15 @@ pub fn state_hooks(
 pub const STATE_HOOK_NAMES: [&str; 5] = ["charts", "family", "ops", "recheck", "search"];
 
 pub(crate) fn state_hooks_with(live: &Live, d: &Path, ops: impl FnOnce() -> Value) -> Value {
+    let show_secondary = crate::state::secondary_findings_enabled(d);
+    let sidecar =
+        |suffix| crate::search::cached_file_state(d, suffix, &live.sidecars, show_secondary);
     let values: [_; STATE_HOOK_NAMES.len()] = [
-        crate::charts::state(d),
+        sidecar("_charts.json"),
         family_hook(live, d),
         ops(),
         crate::recheck::state(d),
-        crate::search::state(d),
+        sidecar("_search_index.json"),
     ];
     Value::Object(
         STATE_HOOK_NAMES

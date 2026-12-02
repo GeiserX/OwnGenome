@@ -56,6 +56,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 );
                 out.fact("Genes", cell(val(d, "genes")));
             }
+            if og_summary::secondary_findings::filtered(summary.root()) {
+                return Ok(out);
+            }
             let Some(record) = acmg_sf::selected(summary)? else {
                 return Ok(out);
             };

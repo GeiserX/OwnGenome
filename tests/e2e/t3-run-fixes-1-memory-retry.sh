@@ -89,7 +89,7 @@ workflow {
     def cps = params.cpsr_samples.toString().tokenize(',')
     LOCITYPER(channel.fromList(loc).map { s -> [[id: s], file("${T}/\${s}.bam"), file("${T}/\${s}.bam.bai")] },
               file('${T}/ref.fa'), file('${T}/ref.fa.fai'), file('${T}/db'))
-    CPSR(channel.fromList(cps).map { s -> [[id: s], file("${T}/\${s}.vcf.gz"), file("${T}/\${s}.vcf.gz.tbi")] },
+    CPSR(channel.fromList(cps).map { s -> [[id: s], file("${T}/\${s}.vcf.gz"), file("${T}/\${s}.vcf.gz.tbi"), true] },
          file('${T}/pcgr'), file('${T}/vep115'))
 }
 NF

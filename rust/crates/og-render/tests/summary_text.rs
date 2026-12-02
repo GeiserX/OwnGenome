@@ -1624,3 +1624,52 @@ fn both_reports_name_each_academic_score_left_out() {
         }
     });
 }
+
+#[test]
+fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_output() {
+    let d = Sample::new("report-filtered", "S");
+    put_acmg_secondary_findings(&d);
+    d.put(
+        CPIC,
+        "Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\tMalignant Hyperthermia Susceptibility\tnon-normal\n",
+    );
+    let summary_path = d.path("summary.json").display().to_string();
+    let report_path = d.path("S_report.html").display().to_string();
+    let write_summary = || {
+        let value = d.collect();
+        d.put("summary.json", dumps(&value, &Dump::default()).unwrap());
+    };
+    let args = ["--summary".into(), summary_path, "-o".into(), report_path];
+    write_summary();
+    d.put(".owngenome-secondary-findings", "false\n");
+    let mut err = Vec::new();
+    assert_eq!(
+        og_render::render::cli(&args, &mut std::io::sink(), &mut err),
+        1
+    );
+    assert!(
+        String::from_utf8(err)
+            .unwrap()
+            .contains("Generate a filtered summary first.")
+    );
+    assert!(!d.path("S_report.html").exists());
+    write_summary();
+
+    let mut err = Vec::new();
+    assert_eq!(
+        og_render::render::cli(&args, &mut std::io::sink(), &mut err),
+        0,
+        "{}",
+        String::from_utf8_lossy(&err)
+    );
+    let report = std::fs::read_to_string(d.path("S_report.html")).unwrap();
+    assert!(report.contains(og_summary::secondary_findings::REPORT_MARKER));
+    assert!(report.contains("Malignant Hyperthermia Susceptibility"));
+    for hidden in [
+        "Secondary-Findings Genes (ACMG SF v3.3)",
+        "<td>TTN</td>",
+        "<td>MYH7</td>",
+    ] {
+        assert!(!report.contains(hidden), "{hidden}");
+    }
+}

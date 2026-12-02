@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # run-all.sh: the whole pipeline for one sample: validate-setup.sh, then main.nf with -resume (a rerun redoes only what changed).
 # Usage: GENOME_DIR=/data ./scripts/run-all.sh <sample> <male|female> [nextflow options]
-#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg. --max_cpus (THREADS) and --max_memory
+#   Options after the sex go to `nextflow run` as given (--sex_check warn), except -bg, and -w or -work-dir, which become
+#   one absolute -w: the work directory validate-setup.sh checks (below). --max_cpus (THREADS) and --max_memory
 #   cap each task (default: the host's); they do not limit how much runs at once: Nextflow fills the machine's CPUs and RAM.
 #   When the container engine has less (Docker Desktop and colima run the containers in a VM), the defaults are the
 #   engine's, and <sample>/nextflow/executor.config makes Nextflow fill only that.
@@ -24,8 +25,7 @@
 #   HLA_QC=true (OptiType beside T1K: HLA-A and HLA-B reach PharmCAT only when both agree);
 #   PRS_ACADEMIC=true (--pgs_academic true: step 25 also scores the four PGS Catalog scores free for academic research
 #   use only, after setup.sh --prs-academic; without it summary.json lists them as skipped);
-#   CPSR_SECONDARY_FINDINGS=false (--cpsr_secondary_findings false: step 17's CPSR reports the cancer genes only, not
-#   the ACMG SF genes; the report's own secondary-findings card from step 23 stays);
+#   CPSR_SECONDARY_FINDINGS=false hides secondary findings and keeps primary cancer findings;
 #   HPO=HP:0001250,HP:0001263 (the symptoms as HPO ids: step 48 ranks the variants that could explain them with Exomiser,
 #   after setup.sh --exomiser-data);
 #   EVERYTHING=true (every optional step of assets/everything.tsv: every --tools name, KIR, HLA_QC, PRS_ACADEMIC, GRIDSS,
@@ -53,7 +53,7 @@
 #   A step without its data or BAM is skipped. A report-only tool whose task fails is skipped, and its step is marked
 #   failed (logs/run_status.tsv). Results are published by hard link when work/ and GENOME_DIR share a filesystem,
 #   you passed no -w, -c or --publish_dir_mode, and you run as root or Linux's fs.protected_hardlinks is 0. Every
-#   published file is yours (tasks run as you; CPSR and CNVPYTOR, which run as root, give their work files back), but this
+#   published file is yours (tasks run as you; CNVPYTOR and MITO_VARIANTS, which run as root, give their work files back), but this
 #   condition is kept as it was.
 # logs/run_status.tsv keeps this command with its switches: bin/og recheck --rerun replays it when a newer
 #   ClinVar or catalog changes a result (docs/recheck.md).
@@ -110,6 +110,8 @@ if [ -n "${OWNGENOME_LIVE_URL:-}" ] && [ -z "${OWNGENOME_LIVE_TOKEN:-}" ]; then
 fi
 # shellcheck source=lib/common.sh
 . "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/secondary-findings.sh
+. "${SCRIPT_DIR}/lib/secondary-findings.sh"
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
 # shellcheck source=scripts/lib/nextflow-launch.sh
@@ -117,9 +119,26 @@ fi
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
-EXOME="" EXOME_TOOLS="" prev=""
-for a in "$@"; do case "${prev}:${a}" in --model_type:WES|*:--model_type=WES) EXOME=1 ;; esac; prev=$a; done
-if [ -n "$EXOME" ]; then
+RUN_MODEL=WGS
+expect_model=false
+for a in "$@"; do
+  if $expect_model; then
+    RUN_MODEL=$a
+    expect_model=false
+    continue
+  fi
+  case "$a" in
+    --model_type) expect_model=true ;;
+    --model_type=*) RUN_MODEL=${a#*=} ;;
+  esac
+done
+if $expect_model || [[ "$RUN_MODEL" != WGS && "$RUN_MODEL" != WES ]]; then
+  echo "ERROR: --model_type must be WGS or WES." >&2
+  exit 2
+fi
+EXOME="" EXOME_TOOLS=""
+if [ "$RUN_MODEL" = WES ]; then
+  EXOME=1
   EXOME_TOOLS=$(sed -n '/^def exome_skipped_tools()/,/^}/p' "${PGP_ROOT}/workflows/exome.nf" | { grep -o "'[a-z0-9_]*'" || true; } | tr -d "'" | tr '\n' ' ')
   [ -n "$EXOME_TOOLS" ] || { echo "ERROR: --model_type WES: no step list in exome_skipped_tools() of ${PGP_ROOT}/workflows/exome.nf" >&2; exit 2; }
 fi
@@ -204,8 +223,18 @@ for f in "${input_files[@]}"; do
   [ -f "$f" ] || { echo "ERROR: INPUT=${input_mode} requires ${f}." >&2; exit 2; }
 done
 on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
-SF=${CPSR_SECONDARY_FINDINGS:-true}  # as scripts/17-cpsr.sh reads it: unset or empty is true, else true or false only
+SF_EXPLICIT=${CPSR_SECONDARY_FINDINGS:-}
+prev=""
+for a in "$@"; do
+  case "$prev:$a" in
+    --cpsr_secondary_findings:*) SF_EXPLICIT=$a ;;
+    *:--cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
+  esac
+  prev=$a
+done
+SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
 [[ "$SF" =~ ^(true|false)$ ]] || { echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${SF}'" >&2; exit 2; }
+save_secondary_findings_setting "$S" "$SF" "$SF_EXPLICIT"
 # The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
 # lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
 # and a refresh refuses while a run goes on. Without flock (macOS: brew install flock) nothing waits here.
@@ -222,12 +251,26 @@ if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]
   printf '%s\n' "ERROR: run-all.sh starts the Nextflow pipeline and needs Java 17 or later (found: ${java_major:-none}) and Nextflow ($(command -v nextflow || echo 'not on PATH'))." \
     "  Install the release CI validates:  curl -s https://get.nextflow.io | NXF_VER=${NEXTFLOW_VERSION} bash && sudo mv nextflow /usr/local/bin/" \
     "  Or run the steps one by one: ./scripts/<step>.sh ${SAMPLE} (docs/getting-started.md)." >&2; exit 2; fi
-# The work directory this run gives Nextflow: -w or -work-dir, else NXF_WORK, else <sample>/nextflow/work; a relative one
-# is under <sample>/nextflow, where Nextflow starts. validate-setup.sh gets it as NXF_WORK, so it sees a resume whose
-# work/ is on another disk and checks that disk's free space too. A workDir set in a -c config is not seen here.
-WD=${NXF_WORK:-work} prev=""
-for a in "$@"; do case "$prev" in -w|-work-dir) WD=$a ;; esac; prev=$a; done
-case "$WD" in /*) ;; *) WD="${S}/nextflow/${WD}" ;; esac
+# The work directory of this run, resolved once: the last nonempty -w or -work-dir, else NXF_WORK, else work. A relative
+# one is under <sample>/nextflow (and a relative GENOME_DIR under the current folder); then . and .. are dropped as
+# text, as Nextflow does. That absolute path goes to validate-setup.sh as NXF_WORK and to Nextflow as its only -w (the
+# -w and -work-dir given are left out of NFO, the options passed on), so Nextflow resolves nothing itself:
+# NXF_FILE_ROOT, a user.dir in NXF_OPTS or a workDir in a -c config cannot move the tasks from the folder checked.
+WD=${NXF_WORK:-} NFO=() prev=""
+for a in "$@"; do
+  case "$prev" in -w|-work-dir) [ -z "$a" ] || WD=$a; prev=""; continue ;; esac
+  case "$a" in -w|-work-dir) ;; *) NFO+=("$a") ;; esac
+  prev=$a
+done
+case "${WD:=work}" in
+  *://*|file:*) echo "ERROR: run-all.sh runs Nextflow's tasks on this computer: give -w or NXF_WORK a local folder, not ${WD}" >&2; exit 2 ;;
+  /*) ;;
+  *) WD="${S}/nextflow/${WD}" ;;
+esac
+[[ "$WD" = /* ]] || { a=$(pwd -P && printf x); WD="${a%$'\n'x}/${WD}"; }
+a=""
+while IFS= read -r -d / p; do case "$p" in ''|.) ;; ..) a=${a%/*} ;; *) a+="/$p" ;; esac; done < <(printf '%s/' "$WD")
+WD=${a:-/}
 on SKIP_VALIDATION || INPUT="$input_mode" NXF_WORK="$WD" "${SCRIPT_DIR}/validate-setup.sh" "$SAMPLE" \
   || { echo "ERROR: setup validation failed; fix the items above. To bypass: SKIP_VALIDATION=true $0 ${SAMPLE} ${SEX}" >&2; exit 1; }
 # og (bin/.og) built from another rust/ than this checkout's stops the run, SKIP_VALIDATION or not (rust/og.sh); before the family plan, which runs og.
@@ -248,7 +291,10 @@ if [ -n "${FAMILIES:-}" ]; then
   else echo "[Family] ${SAMPLE} is in no family of ${FAMILIES}"; fi
 fi
 mkdir -p "${S}/nextflow" "$LOG_DIR"
-GENOME_DIR="$G" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX" || echo "WARNING: could not write ${S}/run_manifest.tsv"
+write_run_manifest() {
+  GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
+}
+write_run_manifest || echo "WARNING: could not write ${S}/run_manifest.tsv"
 STATUS_STAGE=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
 STATUS="$STATUS_STAGE/run_status.tsv"
 started=false
@@ -257,6 +303,7 @@ publish_progress() {
 }
 printf '# run-all.sh: when this run started and how each step ended\nmeta\tstarted_epoch\t%s\nmeta\tstarted_utc\t%s\nmeta\tdeclared_sex\t%s\nmeta\tcommand\t%s\nmeta\tswitches\t%s\n' \
   "$(date +%s)" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$SEX" "$RERUN_CMD" "${SWITCHES[*]}" > "$STATUS"
+[ "$SF" != false ] || printf 'meta\tcpsr_secondary_findings\tfalse\n' >> "$STATUS"
 # As run-all.sh ends, however it ends: a step still 'planned' did not finish, and the time is recorded
 # (og run state reads both). A planned row gives way to the step's result, so each step keeps one row.
 finish_status() {
@@ -405,7 +452,7 @@ plan "23 Clinical filter" clinical_filter "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "31 slivar" slivar "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "17 CPSR" cpsr "$(need "${G}/vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt" "${G}/pcgr_data/${PCGR_DATA_BUNDLE}/data")" \
   && NF+=(--pcgr_data "${G}/pcgr_data/${PCGR_DATA_BUNDLE}" --vep_cache_cpsr "${G}/vep_cache")
-[[ " ${SEL[*]} " != *" cpsr "* ]] || [ "$SF" = true ] \
+[ "$SF" = true ] \
   || { NF+=(--cpsr_secondary_findings false); echo "    (CPSR_SECONDARY_FINDINGS=false: CPSR reports the cancer genes only)"; }
 plan "18 CNVpytor" cnvpytor "$(need "${G}/reference/cnvpytor/gc_hg38.pytor")" && NF+=(--cnvpytor_resources "${G}/reference/cnvpytor")
 plan "05 AnnotSV" annotsv "$(need "${G}/annotsv_annotations/Annotations_Human/Genes/GRCh38")" && NF+=(--annotsv_annotations "${G}/annotsv_annotations")
@@ -575,7 +622,7 @@ if [ -n "$EX" ]; then
 else rm -f "$EXC"; fi
 # Publish by hard link when it is sure to work: the BAM and every other output are then stored once, not twice.
 # Nextflow does not fall back to a copy when a link fails; the run stops. The docker profile runs tasks as you, and
-# CPSR and CNVPYTOR (which run as root) give their work files back to you when their scripts end, so every
+# CNVPYTOR and MITO_VARIANTS (which run as root) give their work files back to you when their scripts end, so every
 # published file is yours. Linux lets another user link a file it does not own only when fs.protected_hardlinks is 0;
 # the condition from when tasks ran as root is kept as it was: root or protected_hardlinks 0, and a probe link from
 # work/ to GENOME_DIR that works.
@@ -625,8 +672,8 @@ publish_progress
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.
-rc=0; run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" --input "$SHEET" --reference "$REF_FASTA" \
-  --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" "$@" || rc=$?
+rc=0; run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
+  --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
   if ! pipeline_finished_without_failures "${S}/nextflow"; then
@@ -718,7 +765,7 @@ report=failed facts=skipped
 for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh; do
   [ "$sc" != ownhealth-facts.sh ] || [ "$report" = ok ] || { echo "[ownhealth-facts] skipped: 24-html-report.sh failed, so summary.json may be an earlier run's; an earlier run's OwnHealth file was removed"; continue; }
   [ "$sc" != 24-html-report.sh ] || family_steps
-  [ "$sc" != 24-html-report.sh ] || GENOME_DIR="$G" HLA_DAT="${H:-}" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX" || true
+  [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
   r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
