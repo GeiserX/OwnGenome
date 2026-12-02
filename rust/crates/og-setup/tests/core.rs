@@ -595,10 +595,20 @@ fn cpath_matches_bash_common_sh_table() {
             Err(_) => (1, String::new()),
         };
         assert_eq!(
-            (rust_code, rust_out.as_str()),
-            (bash_code, bash_out.as_str()),
-            "cpath mismatch for genome={genome:?} downloads={downloads:?} host={host:?}"
+            rust_code, bash_code,
+            "cpath exit mismatch for genome={genome:?} downloads={downloads:?} host={host:?}"
         );
+        if bash_code == 0 {
+            assert_eq!(
+                rust_out, bash_out,
+                "cpath stdout mismatch for genome={genome:?} downloads={downloads:?} host={host:?}"
+            );
+        } else {
+            assert_eq!(
+                bash_out, "\x1fowngenome:cpath-error\x1f",
+                "unexpected bash cpath error sentinel for genome={genome:?} downloads={downloads:?} host={host:?}"
+            );
+        }
     }
 }
 
