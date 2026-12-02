@@ -146,7 +146,12 @@ nf_log "${G}/sample1/nextflow/rel"
 with_free 150 600 run_expect 0 relative env NXF_WORK=rel "${SCRIPTS}/validate-setup.sh" sample1
 output_has relative "but ${G}/sample1/nextflow/rel exists"
 
-# 3. run-all.sh passes -w on: the resume of case 1 reaches Nextflow.
+# 3. run-all.sh resolves the work directory once (the last nonempty -w or
+# -work-dir, else NXF_WORK, else work; a relative one under <sample>/nextflow,
+# . and .. dropped as text) and gives that one absolute path to validate-setup.sh
+# as NXF_WORK and to Nextflow as its only -w. Nextflow then resolves nothing, so
+# NXF_FILE_ROOT, -Duser.dir in NXF_OPTS, a symlinked launch folder or link/..
+# cannot send its tasks anywhere but the folder validation checked.
 use_output_hook
 cat > "${CASE_WORK}/tools-hook" <<'HOOK'
 #!/usr/bin/env bash
@@ -157,25 +162,104 @@ exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK
 chmod +x "${CASE_WORK}/tools-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
-nf_log "$WD"
-: > "$FAKE_DOCKER_LOG"
-with_free 150 600 run_expect 0 run-all-w "${SCRIPTS}/run-all.sh" sample1 male -w "$WD"
-output_has run-all-w "\[WARN\].*Free disk space: 150 GB, under the 200 GB minimum, but ${WD} exists"
-output_lacks run-all-w 'setup validation failed'
-grep -qF -- "-w ${WD}" <(grep '^nextflow :: ' "$FAKE_DOCKER_LOG") || fail "nextflow did not get -w ${WD}"
-mkdir -p "${G}/sample1/nextflow/w2/ab"
-nf_log "${G}/sample1/nextflow/w2"
-: > "$FAKE_DOCKER_LOG"
-with_free 150 600 run_expect 0 run-all-w-relative "${SCRIPTS}/run-all.sh" sample1 male -work-dir w2
-output_has run-all-w-relative "but ${G}/sample1/nextflow/w2 exists"
-# NXF_WORK in run-all.sh's environment names the work directory as -w does.
-nf_log "$WD"
-: > "$FAKE_DOCKER_LOG"
-with_free 150 600 run_expect 0 run-all-env env NXF_WORK="$WD" "${SCRIPTS}/run-all.sh" sample1 male
-output_has run-all-env "\[WARN\].*Free disk space: 150 GB, under the 200 GB minimum, but ${WD} exists"
-output_lacks run-all-env 'setup validation failed'
+# nf_run NAME: the `nextflow run` line the fake nextflow logged; it must hold
+# exactly one -w or -work-dir.
+nf_run() {
+  local line
+  line=$(grep '^nextflow :: .* :: run ' "$FAKE_DOCKER_LOG") || fail "$1: nextflow did not run"
+  [ "$(grep -o -E ' -(w|work-dir) ' <<< "$line" | wc -l)" -eq 1 ] || fail "$1: not exactly one -w: ${line}"
+  printf '%s\n' "$line"
+}
+# launch_case NAME WORK COMMAND...: with a resume at WORK and GENOME_DIR's disk
+# under the minimum, validation must call WORK a resume (the folder it checked),
+# and Nextflow must get -w WORK (the folder it writes to).
+launch_case() {
+  local name=$1 work=$2 line
+  shift 2
+  mkdir -p "${work}/ab"
+  nf_log "$work"
+  : > "$FAKE_DOCKER_LOG"
+  with_free 150 600 run_expect 0 "$name" "$@"
+  output_has "$name" "\[WARN\].*Free disk space: 150 GB, under the 200 GB minimum, but ${work} exists: a resume"
+  line=$(nf_run "$name") || exit 1
+  [[ "$line" == *" -w $(printf '%q' "$work") "* ]] || fail "${name}: validation checked ${work}, nextflow got: ${line}"
+}
+# Each case runs in a subshell, so on an old run-all.sh every failing case
+# reports, not only the first.
+launch_rc=0
+case_() { ( "$@" ) || launch_rc=1; }
+run_all="${SCRIPTS}/run-all.sh"
+N="${G}/sample1/nextflow"
+
+case_ launch_case run-all-w "$WD" "$run_all" sample1 male -w "$WD"
+case_ launch_case run-all-w-relative "${N}/w2" "$run_all" sample1 male -work-dir w2
+case_ launch_case run-all-env "$WD" env NXF_WORK="$WD" "$run_all" sample1 male
+# The last nonempty -w wins; an empty -w does not hide NXF_WORK (Nextflow
+# skips an empty one too). Nextflow refuses an option given twice, so the
+# ones given are replaced, not added to.
+case_ launch_case run-all-w-twice "$WD" "$run_all" sample1 male -w "${N}/first" -work-dir "$WD"
+case_ launch_case run-all-empty-w-env "$WD" env NXF_WORK="$WD" "$run_all" sample1 male -w ''
+# link/.. is dropped as text, as Nextflow does, before any link is followed.
+mkdir -p "${WDISK}/other/child"
+ln -s "${WDISK}/other/child" "${N}/link"
+case_ launch_case run-all-link-parent "${N}/rel" "$run_all" sample1 male -w link/../rel
+# What Nextflow alone would resolve against something else gets the folder
+# validation checked: a relative -w with NXF_FILE_ROOT, the default work with
+# the JVM's user.dir moved by NXF_OPTS.
+mkdir -p "${WDISK}/file-root" "${WDISK}/user-dir"
+case_ launch_case run-all-file-root "${N}/tasks" env NXF_FILE_ROOT="${WDISK}/file-root" "$run_all" sample1 male -w ./tasks
+case_ launch_case run-all-user-dir "${N}/work" env NXF_OPTS="-Duser.dir=${WDISK}/user-dir" "$run_all" sample1 male
+rm -rf "${N}/work"
+
+# The work disk decides: a fresh run there under the minimum stops before
+# Nextflow; a resume there is a WARN and runs.
+check_disk() {
+  : > "$FAKE_DOCKER_LOG"
+  with_free 600 150 run_expect 1 run-all-work-low "$run_all" sample1 male -w "${WDISK}/fresh-run"
+  output_has run-all-work-low "\[FAIL\].*Free disk space for Nextflow's work directory ${WDISK}/fresh-run: 150 GB, under the 200 GB minimum"
+  output_has run-all-work-low 'setup validation failed'
+  ! grep -q '^nextflow :: .* :: run ' "$FAKE_DOCKER_LOG" || fail 'run-all-work-low started nextflow'
+  [ ! -e "${WDISK}/fresh-run" ] || fail 'run-all-work-low made the work directory before validation'
+  nf_log "$WD"
+  : > "$FAKE_DOCKER_LOG"
+  with_free 600 150 run_expect 0 run-all-work-low-resume "$run_all" sample1 male -w "$WD"
+  output_has run-all-work-low-resume "\[WARN\].*Free disk space for Nextflow's work directory ${WD}: 150 GB, under the 200 GB minimum, but ${WD} exists"
+  [[ "$(nf_run run-all-work-low-resume)" == *" -w $(printf '%q' "$WD") "* ]] || fail "run-all-work-low-resume: nextflow did not get -w ${WD}"
+}
+case_ check_disk
+# A work directory that is not on this computer is refused before validation.
+check_uri() {
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 2 run-all-uri "$run_all" sample1 male -w s3://bucket/work
+  output_has run-all-uri 'give -w or NXF_WORK a local folder'
+  [ ! -s "$FAKE_DOCKER_LOG" ] || fail 'run-all-uri reached the engine or nextflow'
+}
+case_ check_uri
+# The folder a retained link leads to is still checked: one that is not UTF-8
+# stops the run in validation.
+check_raw_target() {
+  raw=$(printf '\377')
+  mkdir -p "${WDISK}/raw-${raw}"
+  ln -s "${WDISK}/raw-${raw}" "${N}/raw-target"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 run-all-raw-target "$run_all" sample1 male -w raw-target
+  output_has run-all-raw-target 'work directory is not valid UTF-8'
+  ! grep -q '^nextflow :: .* :: run ' "$FAKE_DOCKER_LOG" || fail 'run-all-raw-target started nextflow'
+  rm -f "${N}/raw-target"
+}
+case_ check_raw_target
 # Control: the same run without -w is no resume (no <sample>/nextflow/work), so validation stops it.
-rm -rf "${G}/sample1/nextflow/rel" "${G}/sample1/nextflow/w2"
-with_free 150 600 run_expect 1 run-all-no-w "${SCRIPTS}/run-all.sh" sample1 male
-output_has run-all-no-w 'setup validation failed'
-echo "PASS validate-setup.sh sees a -w work directory: a resume there is a WARN, its disk is checked, run-all.sh passes it on"
+rm -rf "${N}/rel" "${N}/w2" "${N}/tasks"
+case_ with_free 150 600 run_expect 1 run-all-no-w "$run_all" sample1 male
+case_ output_has run-all-no-w 'setup validation failed'
+# A symlinked launch folder: ../work is <sample>/work, as text, and the
+# default work is <sample>/nextflow/work through the link, for both sides.
+launch="${WDISK}/physical/deep/launch"
+mkdir -p "${launch%/*}"
+mv "$N" "$launch"
+ln -s "$launch" "$N"
+case_ launch_case run-all-symlink-launch-parent "${G}/sample1/work" "$run_all" sample1 male -w ../work
+case_ launch_case run-all-symlink-launch "${N}/work" "$run_all" sample1 male
+[ "$launch_rc" -eq 0 ] || fail 'run-all.sh gives validation and Nextflow one work directory'
+
+echo "PASS validate-setup.sh sees a -w work directory: a resume there is a WARN, its disk is checked, run-all.sh passes the same absolute -w to Nextflow"

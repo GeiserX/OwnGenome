@@ -79,6 +79,8 @@ if [ "${1:-}" = bcftools ] && [ "${2:-}" = view ] && [ "${3:-}" = -h ]; then
   cat "${CASE_WORK}/header.txt"
 elif [ "${1:-}" = sh ] && [[ "${3:-}" == *"bcftools norm -c x -f "* ]]; then
   echo "$3" > "${CASE_WORK}/spot.cmd"
+  printf '%s\n' "$5" "$6" > "${CASE_WORK}/spot.args"
+  sh -n -c "$3" || exit
   [ -f "${CASE_WORK}/spot.txt" ] || exit 1
   cat "${CASE_WORK}/spot.txt"
 fi
@@ -117,8 +119,12 @@ echo "1000 1000" > "${CASE_WORK}/spot.txt"
 run_expect 0 build-unknown "${SCRIPTS}/validate-setup.sh" sample1
 output_has build-unknown "\[WARN\].*VCF chr1 length \(12345\) is neither GRCh38's"
 output_has build-unknown '\[OK\].*VCF REF bases match the reference in all of the first 1000 records'
-grep -q "bcftools norm -c x -f '/genome/reference/GRCh38_no_alt_analysis_set\.fasta'" "${CASE_WORK}/spot.cmd" \
-  || fail "build-unknown: the spot-check does not compare with the reference: $(cat "${CASE_WORK}/spot.cmd")"
+[ "$(cat "${CASE_WORK}/spot.args")" = "/genome/sample1/vcf/sample1.vcf.gz
+/genome/reference/GRCh38_no_alt_analysis_set.fasta" ] \
+  || fail "build-unknown: wrong spot-check paths: $(cat "${CASE_WORK}/spot.args")"
+# shellcheck disable=SC2016 # literal "$2" inside the generated sh -c script
+grep -qF 'bcftools norm -c x -f "$2"' "${CASE_WORK}/spot.cmd" \
+  || fail "build-unknown: the spot-check does not pass the reference to bcftools"
 grep -q "head -n 1000" "${CASE_WORK}/spot.cmd" || fail "build-unknown: the spot-check does not read the first 1000 records"
 
 # No ##contig lines and most REF bases differ: FAIL, the VCF is not on GRCh38.

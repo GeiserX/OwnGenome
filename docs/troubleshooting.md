@@ -292,6 +292,8 @@ rm -f ${GENOME_DIR}/${SAMPLE}/delly/*.bcf            # After VCF conversion
 rm -rf ${GENOME_DIR}/${SAMPLE}/nextflow/work         # After a good run-all.sh run; the next run starts from scratch
 ```
 
+If a Bash `setup.sh --annotation-scores` run was killed with `SIGKILL`, check for leftover staging directories (several GB each) with `ls -ld "${GENOME_DIR}/annotations"/.revel.* "${GENOME_DIR}/annotations"/.alphamissense.*` and remove them with `rm -rf` once no installer is running.
+
 **Space requirements per sample:**
 
 | Phase | Space Needed | Cumulative |
