@@ -619,7 +619,7 @@ maps=()
 while [ $# -gt 0 ]; do
   case $1 in
     --rm) shift ;;
-    --network | --user | -e) shift 2 ;;
+    --network | --hostname | --user | -e) shift 2 ;;
     -v) maps+=("$2"); shift 2 ;;
     -*) echo "fake engine: unknown option $1" >&2; exit 125 ;;
     *) break ;;
