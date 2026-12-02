@@ -266,6 +266,67 @@ pub fn ensure_image(
     keep_image(e, img, err)
 }
 
+/// Counts from [`pull_images_counts`], for setup's summary block.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PullCounts {
+    pub pulled: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub tagged: usize,
+}
+
+/// pull_images: pull every image of [`pipeline_images`] that is not there,
+/// tag the digest-pinned ones (those already there included), and print the
+/// counts.
+pub fn pull_images_counts(
+    e: &Engine,
+    images: &[String],
+    v: &Vars,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> PullCounts {
+    let mut c = PullCounts::default();
+    for img in images {
+        if e.has(img) {
+            c.skipped += 1;
+        } else {
+            let _ = writeln!(out, "  Pulling: {img}...");
+            if pull_image(e, img, v, err) {
+                c.pulled += 1;
+            } else {
+                let _ = writeln!(
+                    out,
+                    "  WARNING: Failed to pull {img}; Docker's message is above."
+                );
+                c.failed += 1;
+                continue;
+            }
+        }
+        if pinned_tag_present(e, img) {
+            continue;
+        }
+        if keep_image(e, img, err) {
+            c.tagged += 1;
+        } else {
+            c.failed += 1;
+        }
+    }
+    let _ = writeln!(
+        out,
+        "[OK] Docker images: {} pulled, {} already present, {} failed, {} pgp-pinned tag(s) added.",
+        c.pulled, c.skipped, c.failed, c.tagged
+    );
+    if c.failed > 0 {
+        let _ = writeln!(out);
+        let _ = writeln!(
+            out,
+            "ERROR: {} Docker image(s) failed to pull or tag. Fix the issues above and re-run setup.",
+            c.failed
+        );
+    }
+    c
+}
+
 /// pull_images: pull every image of [`pipeline_images`] that is not there,
 /// tag the digest-pinned ones (those already there included), and print the
 /// counts; false when one failed to pull or tag.
@@ -276,45 +337,7 @@ pub fn pull_images(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> bool {
-    let (mut pulled, mut skipped, mut failed, mut tagged) = (0, 0, 0, 0);
-    for img in images {
-        if e.has(img) {
-            skipped += 1;
-        } else {
-            let _ = writeln!(out, "  Pulling: {img}...");
-            if pull_image(e, img, v, err) {
-                pulled += 1;
-            } else {
-                let _ = writeln!(
-                    out,
-                    "  WARNING: Failed to pull {img}; Docker's message is above."
-                );
-                failed += 1;
-                continue;
-            }
-        }
-        if pinned_tag_present(e, img) {
-            continue;
-        }
-        if keep_image(e, img, err) {
-            tagged += 1;
-        } else {
-            failed += 1;
-        }
-    }
-    let _ = writeln!(
-        out,
-        "[OK] Docker images: {pulled} pulled, {skipped} already present, {failed} failed, {tagged} pgp-pinned tag(s) added."
-    );
-    if failed > 0 {
-        let _ = writeln!(out);
-        let _ = writeln!(
-            out,
-            "ERROR: {failed} Docker image(s) failed to pull or tag. Fix the issues above and re-run setup."
-        );
-        return false;
-    }
-    true
+    pull_images_counts(e, images, v, out, err).failed == 0
 }
 
 #[cfg(test)]

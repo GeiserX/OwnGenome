@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # og setup install (rust/crates/og-setup/src/install): setup.sh hands each
 # flag og has ported to og and keeps every other flag; OG_SETUP=bash keeps
-# them all in setup.sh. For every ported flag, og and setup.sh's bash do the
+# them all in setup.sh. For each ported installer, og and setup.sh's bash do the
 # same thing against the fake downloads and the fake docker: the same exit
 # code, the same messages, the same files with the same modes, and the same
 # docker and download calls in the same order.
@@ -17,11 +17,13 @@ case "$(uname -s) $(uname -m)" in
   'Linux aarch64'|'Linux arm64') export OG_ARCHES=aarch64 ;;
 esac
 
-# An og that notes each `setup install` it is handed, then runs the real one.
+# Record top-level `setup install` calls. Both modes can invoke its shared parts.
 mkdir -p "${CASE_WORK}/og-bin"
 cat > "${CASE_WORK}/og-bin/og" <<'SHIM'
 #!/usr/bin/env bash
-if [ "${1:-} ${2:-}" = "setup install" ]; then printf '%s\n' "$*" >> "${CASE_WORK}/og.calls"; fi
+if [ "${1:-} ${2:-}" = "setup install" ] && [ "${3:-}" != "--part" ]; then
+  printf '%s\n' "$*" >> "${CASE_WORK}/og.calls"
+fi
 exec "${REPO_ROOT}/bin/og" "$@"
 SHIM
 chmod +x "${CASE_WORK}/og-bin/og"
@@ -83,6 +85,7 @@ side_tree() {
     case "$f" in
       ./annotations/.setup-indexed.lock.flock|\
       ./annotations/.setup-scores.lock.flock|\
+      ./reference/.pypgx-bundle.setup.lock.flock|\
       ./reference/cnvpytor/.setup.lock.flock|\
       ./somatic/.setup-indexed.lock.flock|\
       ./vep_cache/.setup.lock.flock|\
@@ -142,6 +145,10 @@ pypgx_commit=$(sed -n 's/^PYPGX_BUNDLE_COMMIT="\(.*\)"$/\1/p' "${REPO_ROOT}/vers
 
 ported=()
 while IFS= read -r flag; do
+  # The full setup modes and ClinVar refresh use their own seeded fixtures.
+  case $flag in
+    --everything|--no-clinical-data|--refresh) continue ;;
+  esac
   if "$OG" setup ported "$flag" > /dev/null 2>&1; then ported+=("$flag"); fi
 done < <("$OG" setup flags)
 [ "${#ported[@]}" -ge 8 ] || fail "og runs ${#ported[@]} flags, expected at least the eight small installers: ${ported[*]}"

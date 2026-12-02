@@ -443,6 +443,20 @@ pub enum Out<'a> {
 /// no transfer could start, `Ok(false)` when it failed. To stdout, the body
 /// is returned.
 pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String> {
+    transfer(url, out, knobs, Stdio::inherit)
+}
+
+pub(crate) fn get_quiet(url: &str, knobs: &Knobs) -> Option<Vec<u8>> {
+    let (ok, bytes) = transfer(url, Out::Stdout, knobs, Stdio::null).ok()?;
+    ok.then_some(bytes)
+}
+
+fn transfer(
+    url: &str,
+    out: Out<'_>,
+    knobs: &Knobs,
+    stdout_mode_stderr: fn() -> Stdio,
+) -> Result<(bool, Vec<u8>), String> {
     let stall = knobs.stall.to_string();
     if on_path("curl").is_some() {
         let bound = [
@@ -461,7 +475,7 @@ pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String
                         .args(bound)
                         .arg(url)
                         .stdin(Stdio::null())
-                        .stderr(Stdio::inherit()),
+                        .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run curl: {e}"))?;
                 Ok((o.status.success(), o.stdout))
@@ -503,7 +517,7 @@ pub fn get(url: &str, out: Out, knobs: &Knobs) -> Result<(bool, Vec<u8>), String
                         .args(["-O", "-"])
                         .arg(url)
                         .stdin(Stdio::null())
-                        .stderr(Stdio::inherit()),
+                        .stderr(stdout_mode_stderr()),
                 )
                 .map_err(|e| format!("ERROR: cannot run wget: {e}"))?;
                 Ok((o.status.success(), o.stdout))
