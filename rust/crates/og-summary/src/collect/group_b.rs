@@ -561,7 +561,18 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             .and_then(|data| with_mtime(&p, rel, Data::Clinical(data)))
         }
     };
-    let rest = read_rest(input, &s, index, &find, &hits, &deletions, hide, &context);
+    let rest = read_rest(
+        RestCtx {
+            input,
+            s: &s,
+            index,
+            find: &find,
+        },
+        &hits,
+        &deletions,
+        hide,
+        &context,
+    );
     let [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar] = rest;
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
@@ -591,17 +602,27 @@ pub fn cyp2d6(input: &Input, index: &FolderIndex, sections: &[Section]) -> Optio
 /// Finds a section's file: the full path and the path in the folder.
 type Find<'a> = dyn Fn(&[String]) -> Option<(String, String)> + 'a;
 
+struct RestCtx<'a> {
+    input: &'a Input,
+    s: &'a str,
+    index: &'a FolderIndex,
+    find: &'a Find<'a>,
+}
+
 /// The seven sections read on the calling thread, in order.
 fn read_rest(
-    input: &Input,
-    s: &str,
-    index: &FolderIndex,
-    find: &Find,
+    ctx: RestCtx<'_>,
     hits: &Option<HitsVcf>,
     deletions: &DeletionInputs,
     hide: bool,
     context: &super::phase::Context,
 ) -> [Read; 7] {
+    let RestCtx {
+        input,
+        s,
+        index,
+        find,
+    } = ctx;
     let one = |p: String| find(&[p]);
     let carrier = match hits {
         None => Ok(None),
