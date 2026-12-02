@@ -113,6 +113,7 @@ nav = [
           { "Where a Run Stands" = "run-state.md" },
           { "Run Alerts" = "alerts.md" },
           { "Look Up a Variant, an rsID or a Gene" = "lookup.md" },
+          { "Use Your Results from an AI Client" = "mcp.md" },
           { "Bring Your Results into OwnHealth" = "ownhealth.md" },
           { "Step 28: MultiQC Aggregated QC Report" = "28-multiqc.md" },
           { "Step 33: Sample Identity and Contamination" = "33-sample-qc.md" },

@@ -4,7 +4,8 @@
 #             was in before the release check: 0.8.2 declared, v1.0.0 pushed);
 #             a matching tag passes, lightweight or annotated, major, minor or
 #             patch, with no notes page (the notes are the CHANGELOG.md entry,
-#             tests/test_release_notes.sh); a missing tag fails.
+#             tests/test_release_notes.sh); a missing tag fails; a tag whose
+#             tree still holds a changelog.d/ fragment fails.
 #   checks:   only the latest main push and attempt for each required
 #             workflow can satisfy the release's required jobs.
 #   declared: a declared X.Y.0 needs no notes page; a manifest with no
@@ -118,6 +119,22 @@ expect 1 "a binary artifact from another commit is refused" source "$previous" "
 cause "release artifact source revision does not match"
 expect 1 "a binary artifact without a source revision is refused" source "$source" "$T/no-build-sha.txt"
 cause "release artifact source revision does not match"
+
+# The tag's tree must hold no changelog fragment: join puts them in the entry first.
+mkdir -p "${T}/changelog.d"
+printf '# Changelog fragments\n' > "${T}/changelog.d/README.md"
+g add -A && g commit -qm "docs: the fragments README alone"
+g tag -f v1.0.1 >/dev/null
+expect 0 "a tag whose changelog.d/ holds only README.md passes" --repo "$T" tag v1.0.1
+printf -- '- A change nobody joined.\n' > "${T}/changelog.d/left-over.md"
+g add -A && g commit -qm "fix: a fragment not joined yet"
+g tag -f v1.0.1 >/dev/null
+expect 1 "a tag whose tree still holds a fragment is refused" --repo "$T" tag v1.0.1
+cause "still holds changelog fragments"
+cause "changelog.d/left-over.md"
+g rm -q changelog.d/left-over.md && g commit -qm "chore: join the fragments"
+g tag -f v1.0.1 >/dev/null
+expect 0 "the same tag passes once the fragment is joined" --repo "$T" tag v1.0.1
 
 # --- required release jobs ---
 # The GitHub Actions run and attempt-job pages were recorded from a main push
