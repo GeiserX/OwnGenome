@@ -161,24 +161,43 @@ jobs:
         if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
         timeout-minutes: 20
         run: |
-          # Many bioinformatics images run as non-root, which cannot write the
-          # Nextflow work directory on a GitHub-hosted runner.
+          # The runner owns this work directory. Use the Docker profile's
+          # caller UID and GID, including its per-process overrides.
+          mkdir -p "${RUNNER_TEMP}/test-work"
           cat > "${RUNNER_TEMP}/ci.config" <<'CICONF'
           timeline.enabled = false
           report.enabled = false
-          docker.runOptions = '-u 0:0'
           process.resourceLimits = [ cpus: 2, memory: '6.GB', time: '1.h' ]
           CICONF
           nextflow run main.nf -profile test,docker -stub -ansi-log false -c "${RUNNER_TEMP}/ci.config" \
-            --outdir "${RUNNER_TEMP}/test-out"
+            -work-dir "${RUNNER_TEMP}/test-work" --outdir "${RUNNER_TEMP}/test-out"
 
       # The docker profile runs every container with --network none, with no
       # exception: Cyrius is opt-in and runs from the install setup.sh
       # --cyrius made. A default run has no CYRIUS task at all. Each task's
       # .command.run holds its docker run line.
-      - name: Every container ran without network, and a default run has no CYRIUS task
+      - name: Check the stub containers' user and network options
         if: steps.scope.outputs.run == 'true' && matrix.line == 'pinned'
         run: |
+          docker_user() (
+            [[ "$1" =~ ^[[:blank:]]*docker[[:blank:]]+run[[:blank:]] ]] || exit 1
+            cd "$2" || exit
+            export NXF_TASK_WORKDIR="$PWD"
+            export NXF_BOXID="og-stub-user-$BASHPID"
+            cid=
+            trap '[ -z "$cid" ] || command docker rm -v "$cid" >/dev/null || exit 1' EXIT
+            # shellcheck disable=SC2329 # invoked indirectly via eval "$1"
+            nxf_container_env() { :; }
+            # shellcheck disable=SC2329 # invoked indirectly via eval "$1"
+            docker() {
+              [ "$1" = run ] && [ -z "$cid" ] || return 1
+              shift
+              cid=$(command docker create --pull=never "$@") || return
+              command docker inspect -f '{{.Config.User}}' "$cid"
+            }
+            # Nextflow generated this command from the CI stub configuration.
+            eval "$1"
+          )
           total=0 cyrius=0 bad=0
           while IFS= read -r run; do
             name=$(sed -n "s/^### name: [\"']\(.*\)[\"']\$/\1/p" "$run")
@@ -189,8 +208,22 @@ jobs:
             if ! grep -q -- '--network none' <<<"$line"; then
               echo "FAIL ${name}: no --network none"; bad=$((bad + 1))
             fi
-          done < <(find work -name .command.run)
-          echo "tasks: ${total}, CYRIUS tasks: ${cyrius}, with network: ${bad}"
+            if ! bin/docker_run_options guard "$line"; then
+              echo "FAIL ${name}: Docker command could swallow the caller option"
+              bad=$((bad + 1))
+              continue
+            fi
+            process_name=${name%% *}
+            expected_user="$UID:${GROUPS[0]}"
+            case "${process_name##*:}" in
+              CNVPYTOR|MITO_VARIANTS) expected_user=0:0 ;;
+            esac
+            if ! user=$(docker_user "$line" "${run%/*}") || [ "$user" != "$expected_user" ]; then
+              echo "FAIL ${name}: effective user '${user:-unset}', expected '$expected_user'"
+              bad=$((bad + 1))
+            fi
+          done < <(find "${RUNNER_TEMP}/test-work" -name .command.run)
+          echo "tasks: ${total}, CYRIUS tasks: ${cyrius}, option errors: ${bad}"
           [ "$total" -gt 1 ] && [ "$cyrius" -eq 0 ] && [ "$bad" -eq 0 ]
 
       # Every tool with no container engine: the stubs only touch files. Each

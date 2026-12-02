@@ -11,7 +11,8 @@
 # INTERVALS value (a region such as chr22, or a BED under /genome) is passed
 # to Mutect2 as it is. The read orientation model (LearnReadOrientationModel)
 # always runs; the contamination estimate (GetPileupSummaries,
-# CalculateContamination) runs when the common-sites VCF is in somatic/.
+# CalculateContamination) uses common sites across the BAM when the
+# common-sites VCF is in somatic/.
 # INTERVALS=genome is scattered: Mutect2 runs once per unit (chr1-22, X, Y
 # and M one each, the other contigs together), SCATTER_JOBS at a time
 # (default THREADS/2, fewer when their 8 GB each do not fit in the container
@@ -82,8 +83,14 @@ done
 FINAL_OUTPUT="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.vcf.gz"
 RUN_FILE="${OUTPUT_DIR}/${SAMPLE}_somatic_filtered.run"
 RUN_DESC="INTERVALS=${INTERVALS} germline_resource=${HAVE_GNOMAD} panel_of_normals=${HAVE_PON} common_sites=${HAVE_COMMON}"
+# Invalidate older restricted calls with contamination estimates made at
+# the intersection of their call intervals and the common sites.
+PILEUP_SCOPE=""
+if [ "$HAVE_COMMON" = yes ] && [ "$INTERVALS" != genome ]; then
+  PILEUP_SCOPE=" pileup_scope=common-sites"
+fi
 BAM_STAMP=$(input_stamp "$BAM")
-RUN_KEY="${RUN_DESC}
+RUN_KEY="${RUN_DESC}${PILEUP_SCOPE}
 bam=${BAM} reference=${REF_FASTA} image=${GATK_IMAGE}
 ${BAM_STAMP}"
 if have_output "$FINAL_OUTPUT" && [ -f "$RUN_FILE" ] && [ "$(cat "$RUN_FILE")" = "$RUN_KEY" ]; then
@@ -214,17 +221,14 @@ FILTER_CMD=(
 echo ""
 echo "=== [3/4] Contamination (GetPileupSummaries, CalculateContamination) ==="
 if [ "$HAVE_COMMON" = yes ]; then
-  # Pileups at common sites only, inside the same intervals as the calls.
-  PILEUP_L=(-L "$(cpath "$COMMON_VCF")")
-  if [ "${#INTERVAL_ARGS[@]}" -gt 0 ]; then
-    PILEUP_L+=(-L "${INTERVAL_ARGS[1]}" --interval-set-rule INTERSECTION)
-  fi
+  # Estimate contamination from common sites across the BAM, even when
+  # Mutect2 was confined to the CHIP genes or a single small interval.
+  COMMON_VCF_C=$(cpath "$COMMON_VCF")
   run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
     "$GATK_IMAGE" \
     gatk GetPileupSummaries \
       -I "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
-      -V "$(cpath "$COMMON_VCF")" \
-      "${PILEUP_L[@]}" \
+      -V "$COMMON_VCF_C" -L "$COMMON_VCF_C" \
       -O "${S}_pileups.table"
   run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
     "$GATK_IMAGE" \

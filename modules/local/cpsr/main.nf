@@ -59,26 +59,21 @@ process CPSR {
     script:
     def sf_args = cpsrSecondaryArgs(params.cpsr_secondary_findings)
     """
-    # Root under Docker (nextflow.config): give every file of the work directory back on any exit,
-    # also when the task fails or one of its programs is killed for memory (a kill of the whole container
-    # skips the trap). docker.fixOwnership gives them back only after
-    # a task that succeeds, and only in an image whose chown knows GNU's --from (BusyBox's does not).
-    # They go to the owner of the work directory, who made it (you), whatever docker.fixOwnership says;
-    # -h leaves the files the staged links point to alone.
-    OWNER=\$(stat -c %u:%g .)
-    trap 'chown -Rh "\$OWNER" . 2>/dev/null || true' EXIT
+    # Keep the sorter's temporary sibling inside the task's writable mount.
+    cpsr_out=\$(mktemp -d "\$PWD/cpsr-output.XXXXXX")
     cpsr_id=\$(cpsr_sample_id '${meta.id}')
     cpsr \\
         --input_vcf ${vcf} \\
         --vep_dir ${vep_cache_cpsr} \\
         --refdata_dir ${pcgr_data} \\
-        --output_dir ./ \\
+        --output_dir "\$cpsr_out" \\
         --genome_assembly grch38 \\
         --sample_id "\$cpsr_id" \\
         --panel_id 0 \\
         ${sf_args} \\
         --force_overwrite
-    cpsr_sample_id --rename . '${meta.id}'
+    cpsr_sample_id --rename "\$cpsr_out" '${meta.id}'
+    mv -- "\$cpsr_out/"* .
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

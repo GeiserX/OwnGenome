@@ -54,7 +54,7 @@
 #   A step without its data or BAM is skipped. A report-only tool whose task fails is skipped, and its step is marked
 #   failed (logs/run_status.tsv). Results are published by hard link when work/ and GENOME_DIR share a filesystem,
 #   you passed no -w, -c or --publish_dir_mode, and you run as root or Linux's fs.protected_hardlinks is 0. Every
-#   published file is yours (tasks run as you; CPSR and CNVPYTOR, which run as root, give their work files back), but this
+#   published file is yours (tasks run as you; CNVPYTOR and MITO_VARIANTS, which run as root, give their work files back), but this
 #   condition is kept as it was.
 # logs/run_status.tsv keeps this command with its switches: bin/og recheck --rerun replays it when a newer
 #   ClinVar or catalog changes a result (docs/recheck.md).
@@ -118,9 +118,26 @@ fi
 validate_sample "$SAMPLE"
 # An exome (--model_type WES, as main.nf reads it): EXOME_TOOLS are the --tools names workflows/exome.nf leaves out,
 # read from its exome_skipped_tools(), the one list both paths use.
-EXOME="" EXOME_TOOLS="" prev=""
-for a in "$@"; do case "${prev}:${a}" in --model_type:WES|*:--model_type=WES) EXOME=1 ;; esac; prev=$a; done
-if [ -n "$EXOME" ]; then
+RUN_MODEL=WGS
+expect_model=false
+for a in "$@"; do
+  if $expect_model; then
+    RUN_MODEL=$a
+    expect_model=false
+    continue
+  fi
+  case "$a" in
+    --model_type) expect_model=true ;;
+    --model_type=*) RUN_MODEL=${a#*=} ;;
+  esac
+done
+if $expect_model || [[ "$RUN_MODEL" != WGS && "$RUN_MODEL" != WES ]]; then
+  echo "ERROR: --model_type must be WGS or WES." >&2
+  exit 2
+fi
+EXOME="" EXOME_TOOLS=""
+if [ "$RUN_MODEL" = WES ]; then
+  EXOME=1
   EXOME_TOOLS=$(sed -n '/^def exome_skipped_tools()/,/^}/p' "${PGP_ROOT}/workflows/exome.nf" | { grep -o "'[a-z0-9_]*'" || true; } | tr -d "'" | tr '\n' ' ')
   [ -n "$EXOME_TOOLS" ] || { echo "ERROR: --model_type WES: no step list in exome_skipped_tools() of ${PGP_ROOT}/workflows/exome.nf" >&2; exit 2; }
 fi
@@ -263,7 +280,10 @@ if [ -n "${FAMILIES:-}" ]; then
   else echo "[Family] ${SAMPLE} is in no family of ${FAMILIES}"; fi
 fi
 mkdir -p "${S}/nextflow" "$LOG_DIR"
-GENOME_DIR="$G" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX" || echo "WARNING: could not write ${S}/run_manifest.tsv"
+write_run_manifest() {
+  GENOME_DIR="$G" MODEL_TYPE="$RUN_MODEL" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX"
+}
+write_run_manifest || echo "WARNING: could not write ${S}/run_manifest.tsv"
 STATUS_STAGE=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
 STATUS="$STATUS_STAGE/run_status.tsv"
 started=false
@@ -590,7 +610,7 @@ if [ -n "$EX" ]; then
 else rm -f "$EXC"; fi
 # Publish by hard link when it is sure to work: the BAM and every other output are then stored once, not twice.
 # Nextflow does not fall back to a copy when a link fails; the run stops. The docker profile runs tasks as you, and
-# CPSR and CNVPYTOR (which run as root) give their work files back to you when their scripts end, so every
+# CNVPYTOR and MITO_VARIANTS (which run as root) give their work files back to you when their scripts end, so every
 # published file is yours. Linux lets another user link a file it does not own only when fs.protected_hardlinks is 0;
 # the condition from when tasks ran as root is kept as it was: root or protected_hardlinks 0, and a probe link from
 # work/ to GENOME_DIR that works.
@@ -733,7 +753,7 @@ report=failed facts=skipped
 for sc in "${OPTIN[@]}" 24-html-report.sh generate-report.sh ownhealth-facts.sh; do
   [ "$sc" != ownhealth-facts.sh ] || [ "$report" = ok ] || { echo "[ownhealth-facts] skipped: 24-html-report.sh failed, so summary.json may be an earlier run's; an earlier run's OwnHealth file was removed"; continue; }
   [ "$sc" != 24-html-report.sh ] || family_steps
-  [ "$sc" != 24-html-report.sh ] || GENOME_DIR="$G" HLA_DAT="${H:-}" bash "${PGP_ROOT}/bin/write_manifest.sh" "$SAMPLE" run-all.sh "$SEX" || true
+  [ "$sc" != 24-html-report.sh ] || HLA_DAT="${H:-}" write_run_manifest || true
   if [[ "$sc" == [0-9]*-*.sh && "$sc" != 24-* ]]; then live_step "${sc%%-*}" started; fi
   r=ok; echo "[${sc%.sh}] log: ${LOG_DIR}/${sc%.sh}.log"; bash "${SCRIPT_DIR}/${sc}" "$SAMPLE" > "${LOG_DIR}/${sc%.sh}.log" 2>&1 || { r=failed failed=1; echo "  FAILED"; }
   case $sc in 24-html-report.sh) report=$r ;; ownhealth-facts.sh) facts=$r ;; esac
