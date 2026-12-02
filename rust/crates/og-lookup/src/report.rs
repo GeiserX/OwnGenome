@@ -714,6 +714,7 @@ mod tests {
                     gvcf: &g,
                     ann: None,
                     summary: summary.as_ref(),
+                    hide_secondary: false,
                 },
                 &mut out,
             )
