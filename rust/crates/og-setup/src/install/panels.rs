@@ -429,10 +429,8 @@ fn adopt(
     keep::adopt(r, &show(old), &show(new), check, out, err);
 }
 
-/// `need_og WHAT` (and the two installers that spell it out): og for the
-/// containers of a run, built when `rust/og.sh check --required` fails;
-/// false after setup.sh's warning.
-fn need_og(r: &Run, what: &str, out: &mut dyn Write) -> bool {
+/// Check the required builds, then install if needed. The value says whether it built.
+pub(super) fn prepare_og(r: &Run, out: &mut dyn Write) -> Option<bool> {
     let _ = out.flush();
     let og_sh = r.root.join("rust/og.sh");
     let checked = crate::child::status(
@@ -443,10 +441,19 @@ fn need_og(r: &Run, what: &str, out: &mut dyn Write) -> bool {
             .stderr(Stdio::null()),
     )
     .is_ok_and(|s| s.success());
-    if checked
-        || crate::child::status(Command::new(&og_sh).arg("install").stdin(Stdio::null()))
-            .is_ok_and(|s| s.success())
-    {
+    if checked {
+        return Some(false);
+    }
+    crate::child::status(Command::new(&og_sh).arg("install").stdin(Stdio::null()))
+        .is_ok_and(|s| s.success())
+        .then_some(true)
+}
+
+/// `need_og WHAT` (and the two installers that spell it out): og for the
+/// containers of a run, built when `rust/og.sh check --required` fails;
+/// false after setup.sh's warning.
+pub(super) fn need_og(r: &Run, what: &str, out: &mut dyn Write) -> bool {
+    if prepare_og(r, out).is_some() {
         return true;
     }
     let _ = writeln!(

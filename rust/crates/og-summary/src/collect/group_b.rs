@@ -108,6 +108,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         generated_utc: super::time::utc_minute(now).unwrap_or_default(),
         run: folder.run,
         manifest: folder.manifest,
+        secondary_findings: folder.secondary_findings,
         declared_sex,
         sections,
         cyp2d6,
@@ -384,13 +385,28 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     {
         context.copies = (cn.cn_chrx.parse().ok(), cn.cn_chry.parse().ok());
     }
-    let hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| {
+    let mut hits = one(format!("clinvar/{s}_clinvar_hits.vcf")).map(|(p, rel)| {
         context
             .evidence
             .read_rows(Scope::All, "ClinVar hits", &rel, |rows| {
                 HitsVcf::read_with_rows(p, rel.clone(), rows)
             })
     });
+    let hide = !folder.secondary_findings;
+    if hide
+        && let Some(HitsVcf {
+            read: Ok((_, records)),
+            ..
+        }) = &mut hits
+    {
+        records.retain(|row| {
+            !row.get(7).is_some_and(|info| {
+                super::text::info_map(info)
+                    .get("GENEINFO")
+                    .is_some_and(|gene| crate::secondary_findings::hides(gene))
+            })
+        });
+    }
     if hits.is_some() {
         let sample_vcf = format!("clinvar/{s}_pass.vcf.gz");
         let indexed = format!("{sample_vcf}.tbi");
@@ -489,10 +505,12 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // One section at a time, so the peak memory is the biggest section's.
     let clinvar: Read = match &hits {
         None => Ok(None),
-        Some(h) => ClinVar::read(h, d, &side, &s)
+        Some(h) => ClinVar::read_with_visibility(h, d, &side, &s, hide)
             .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
     };
-    let clinical_vcf = clinical_vcf_at.as_ref().map(|(v, _)| ClinicalVcf::read(v));
+    let clinical_vcf = clinical_vcf_at
+        .as_ref()
+        .map(|(v, _)| ClinicalVcf::read_with_visibility(v, hide));
     // The card follows step 06: it needs the hits, not step 23.
     let step23 = folder
         .run
@@ -509,9 +527,8 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             .and_then(|(_, m)| super::time::utc_minute(m)),
         _ => None,
     };
-    let acmg_sf: Read = match &hits {
-        None => Ok(None),
-        Some(h) => AcmgCard::read_with_context(
+    let acmg_sf: Read = match (hide, &hits) {
+        (false, Some(h)) => AcmgCard::read_with_context(
             &acmg_card::Inputs {
                 assets: &input.assets,
                 hits: h,
@@ -523,6 +540,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             &context,
         )
         .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::AcmgSf(c))),
+        _ => Ok(None),
     };
     let clinical: Read = match clinical_table.clone().or_else(|| clinical_vcf_at.clone()) {
         None => Ok(None),
@@ -537,13 +555,24 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             Clinical::read_with_context(
                 clinical_table.as_ref().map(|(p, _)| p.as_str()),
                 vcf.as_ref(),
-                &tier,
+                (!hide).then_some(&tier),
                 &context,
             )
             .and_then(|data| with_mtime(&p, rel, Data::Clinical(data)))
         }
     };
-    let rest = read_rest(input, &s, index, &find, &hits, &deletions, &context);
+    let rest = read_rest(
+        RestCtx {
+            input,
+            s: &s,
+            index,
+            find: &find,
+        },
+        &hits,
+        &deletions,
+        hide,
+        &context,
+    );
     let [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar] = rest;
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
@@ -573,16 +602,27 @@ pub fn cyp2d6(input: &Input, index: &FolderIndex, sections: &[Section]) -> Optio
 /// Finds a section's file: the full path and the path in the folder.
 type Find<'a> = dyn Fn(&[String]) -> Option<(String, String)> + 'a;
 
+struct RestCtx<'a> {
+    input: &'a Input,
+    s: &'a str,
+    index: &'a FolderIndex,
+    find: &'a Find<'a>,
+}
+
 /// The seven sections read on the calling thread, in order.
 fn read_rest(
-    input: &Input,
-    s: &str,
-    index: &FolderIndex,
-    find: &Find,
+    ctx: RestCtx<'_>,
     hits: &Option<HitsVcf>,
     deletions: &DeletionInputs,
+    hide: bool,
     context: &super::phase::Context,
 ) -> [Read; 7] {
+    let RestCtx {
+        input,
+        s,
+        index,
+        find,
+    } = ctx;
     let one = |p: String| find(&[p]);
     let carrier = match hits {
         None => Ok(None),
@@ -618,6 +658,7 @@ fn read_rest(
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
         };
         Cpsr::read(&cpsr::Inputs {
+            hide_secondary: hide,
             html: html.as_ref().map(|(p, _)| p.clone()),
             tsv: tsv.as_ref().map(|(p, _)| p.clone()),
             floor,
@@ -636,6 +677,7 @@ fn read_rest(
             slivar_table.as_ref().map(|(p, _)| p.as_str()),
             slivar_vcf.as_ref().map(|(p, _)| p.as_str()),
             &input.sample,
+            hide,
         )
         .map(Data::Slivar)
     });
