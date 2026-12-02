@@ -680,7 +680,11 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
                 }
             }
         });
-        if hide && !page.as_deref().is_some_and(|p| runs::filtered_report(p.as_bytes())) {
+        if hide
+            && !page
+                .as_deref()
+                .is_some_and(|p| runs::filtered_report(p.as_bytes()))
+        {
             req.log("report", name, "-", 409);
             return req.send_body(
                 409,
