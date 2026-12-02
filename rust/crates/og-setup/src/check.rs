@@ -1984,7 +1984,7 @@ impl Check {
             "vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt",
         )?;
         debug_assert_eq!(vep_info, clinical_vep);
-        let pcgr_dir = self.table("clinical-data", "pcgr_data/${PCGR_DATA_BUNDLE}/data")?;
+        let pcgr_dir = self.table("clinical-data", "pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38")?;
         let annotsv_genes = self.table(
             "annotsv-data",
             "annotsv_annotations/Annotations_Human/Genes/GRCh38",
