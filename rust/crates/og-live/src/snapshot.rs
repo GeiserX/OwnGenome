@@ -58,6 +58,8 @@ impl Snapshot {
         });
         visible_addons(&mut addons, &d, &live.root, publication);
         let mut state = live.state_json(
+            run,
+            &d,
             &st,
             events.len(),
             addons,
@@ -65,6 +67,11 @@ impl Snapshot {
         );
         if let Value::Object(fields) = &mut state {
             fields.shift_remove("events");
+            if crate::state::secondary_findings_enabled(&d) {
+                fields.shift_remove("results_stamp");
+            } else {
+                fields.insert("results_stamp".into(), s("filtered"));
+            }
             fields.insert(
                 "generated_utc".into(),
                 at.and_then(og_nf::time::iso)

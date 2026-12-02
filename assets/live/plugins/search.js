@@ -66,8 +66,10 @@
   function item(it) {
     var li = el('li', { 'data-section': it.section });
     var head = el('p', {});
-    var card = document.getElementById('results') ? '#s/' + (it.anchor || it.section) : 'report.html#' + (it.anchor || '');
-    head.appendChild(el('a', { href: card, 'class': 'report' }, it.title));
+    var live = document.getElementById('results');
+    var card = live ? '#s/' + (it.anchor || it.section) : 'report.html#' + (it.anchor || '');
+    head.appendChild(root.PGPUI.reportLink({ href: card, 'class': 'report' }, it.title,
+      !live && root.PGP.state.report_pending));
     head.appendChild(document.createTextNode(' (step ' + it.step + ')' + (it.state === 'stale' ? ', stale: from an earlier run' : '')
       + ': ' + it.count + (it.count === 1 ? ' mention' : ' mentions')));
     li.appendChild(head);
@@ -142,6 +144,15 @@
     if (note) { out.appendChild(note); }
   }
 
+  function clear() {
+    shownKey = null;
+    index = null;
+    input.disabled = true;
+    input.placeholder = 'Search arrives with the report';
+    status.textContent = 'The search opens when the report step has written its index.';
+    show();
+  }
+
   function useIndex(data) {
     if (!data || !data.terms) { return; }
     index = data;
@@ -151,18 +162,25 @@
     show();
   }
 
+  var reportPending, filtered = false;
   function onState(state) {
     var c = state && state.plugins && state.plugins.search;
     if (!out || !c) { return; }
-    if ('data' in c) { useIndex(c.data); return; }
-    if (!c.file) {
-      // The file went away (step 24 deletes it before it writes the report again).
-      if (shownKey !== null) {
-        shownKey = null; index = null; input.disabled = true; input.placeholder = 'Search arrives with the report'; show();
-      }
+    var nextFiltered = root.PGPUI.filteredResults(state);
+    if (reportPending !== state.report_pending) {
+      reportPending = state.report_pending;
+      if (index) { show(); }
+    }
+    if ('data' in c) {
+      if (nextFiltered && !filtered) { clear(); }
+      filtered = nextFiltered;
+      useIndex(c.data);
       return;
     }
-    var key = c.file;
+    if (shownKey !== null && (!c.file || (nextFiltered && !filtered))) { clear(); }
+    filtered = nextFiltered;
+    if (!c.file) { return; }
+    var key = c.file + '@' + (c.mtime || '');
     if (key === shownKey) { return; }
     shownKey = key;
     fetch(encodeURIComponent(c.file), { credentials: 'same-origin', cache: 'no-store' })

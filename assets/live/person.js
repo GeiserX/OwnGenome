@@ -415,7 +415,8 @@
     }
     add(margin, U.caveat(c.caveat));
     var foot = el('p', { 'class': 'card-links' });
-    add(foot, el('a', { href: 'report.html#' + encodeURIComponent(c.anchor), 'class': 'report' }, 'Open in the report'));
+    add(foot, U.reportLink({ href: 'report.html#' + encodeURIComponent(c.anchor), 'class': 'report' },
+      'Open in the report', state && state.report_pending));
     var reads = c.viewer || [];
     if (g === 'show' && reads.length) {
       // The demo has no reads: say so here, not on the page the link would open.
@@ -680,7 +681,11 @@
       var rc = state && state.plugins && state.plugins.recheck;
       if (rc && rc.banner) { add(body, el('p', { 'class': 'note-stale' }, rc.banner)); }
       var fb = el('div', { 'class': 'filebtns' });
-      add(fb, el('a', { 'class': 'btn', href: 'report.html' }, 'The full report (HTML)'));
+      if (state && state.report_pending) {
+        add(body, el('p', { 'class': 'note-stale' }, state.report_pending));
+      } else {
+        add(fb, el('a', { 'class': 'btn', href: 'report.html' }, 'The full report (HTML)'));
+      }
       add(fb, el('a', { 'class': 'btn ghost', href: 'viewer/' }, 'Genome viewer'));
       add(body, fb);
     }
@@ -1135,6 +1140,7 @@
     name: 'person',
     onState: function (s, recorded) {
       if (!openingSeeded) { shown = U.openedActs(); openingSeeded = true; }
+      if (U.filteredResults(s) && !U.filteredResults(state)) { results = null; }
       state = s;
       return Promise.all([loadFamily(), replay ? replayResults() : recorded]).then(function (parts) {
         results = parts[1];

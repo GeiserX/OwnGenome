@@ -33,6 +33,7 @@ pub struct Ask<'a> {
     pub gvcf: &'a Region,
     pub ann: Option<&'a Region>,
     pub summary: Option<&'a Summary>,
+    pub hide_secondary: bool,
 }
 
 /// Appends the answer to `out`. On an error, `out` holds what was written
@@ -279,8 +280,23 @@ fn clinvar_text(v: &str) -> String {
     text::strip(&parts.join(", "), None).to_owned()
 }
 
-fn annotation_lines(r: &Rec, fields: &Csq, gene: Option<&str>, indent: &str) -> Vec<String> {
-    let e = pick(r.csq(fields), gene);
+fn annotation_lines(
+    r: &Rec,
+    fields: &Csq,
+    gene: Option<&str>,
+    indent: &str,
+    hide_secondary: bool,
+) -> Vec<String> {
+    use og_summary::secondary_findings::hides;
+
+    let entries = r.csq(fields);
+    let hide_clinvar = hide_secondary
+        && (gene.is_some_and(hides)
+            || ["PGP_GENE", "GENEINFO"]
+                .iter()
+                .any(|key| r.info_str(key).is_some_and(hides))
+            || entries.iter().any(|e| hides(e.get("SYMBOL"))));
+    let e = pick(entries, gene);
     let mut out = Vec::new();
     let get = |k: &str| e.as_ref().map_or("", |e| e.get(k));
     let sym = get("SYMBOL");
@@ -290,6 +306,9 @@ fn annotation_lines(r: &Rec, fields: &Csq, gene: Option<&str>, indent: &str) -> 
     for (k, label) in CSQ_SHOW {
         let v = get(k);
         let v = if k.starts_with("ClinVar_") || k == "CLIN_SIG" {
+            if hide_clinvar {
+                continue;
+            }
             clinvar_text(v)
         } else {
             v.replace('&', ", ")
@@ -299,7 +318,8 @@ fn annotation_lines(r: &Rec, fields: &Csq, gene: Option<&str>, indent: &str) -> 
         }
     }
     for k in ["CLNSIG", "CLNREVSTAT", "CLNDN"] {
-        if let Some(v) = r.info_str(k).filter(|v| !v.is_empty())
+        if !hide_clinvar
+            && let Some(v) = r.info_str(k).filter(|v| !v.is_empty())
             && get(&format!("ClinVar_{k}")).is_empty()
         {
             out.push(format!("{indent}ClinVar {k}: {}", v.replace('_', " ")));
@@ -364,7 +384,7 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
                         zygosity(&bases)
                     ),
                 );
-                for line in annotation_lines(r, &ann.csq, None, "    ") {
+                for line in annotation_lines(r, &ann.csq, None, "    ", a.hide_secondary) {
                     push(out, line);
                 }
                 genes.extend(r.symbols(&ann.csq));
@@ -475,7 +495,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
                     depth_text(r)
                 ),
             );
-            for line in annotation_lines(r, &ann.csq, Some(gene), "      ") {
+            for line in annotation_lines(r, &ann.csq, Some(gene), "      ", a.hide_secondary) {
                 push(out, line);
             }
             listed += 1;
