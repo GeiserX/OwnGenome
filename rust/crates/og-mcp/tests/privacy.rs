@@ -72,7 +72,9 @@ fn summary_with(genes: &[&str], cpsr: &[&str], clinical: bool) -> Value {
         kept.insert("cpsr".into(), c);
     }
     if clinical {
-        kept.insert("clinical".into(), all["clinical"].clone());
+        let mut cl = all["clinical"].clone();
+        cl["data"]["acmg_sf"]["not_reported"] = json!([]);
+        kept.insert("clinical".into(), cl);
     }
     v["sections"] = Value::Object(kept);
     v
@@ -330,8 +332,10 @@ fn counts_pages_and_related_come_from_shown_rows_only() {
         // beside a shown clinical or carrier row of its gene.
         assert!(shown.iter().all(|i| !i.starts_with("card-")));
         if open.contains(&Kind::Sensitive) {
-            assert!(shown.contains("sf-mutyh-chr1-45331556-c-t"));
+            assert!(shown.contains("sf-apart-mutyh-chr1-45331556-c-t"));
             assert!(!shown.contains("clinvar-mutyh-chr1-45331556-c-t"));
+            assert!(shown.contains("sf-brca1-chr17-43057100-c-t"));
+            assert!(!shown.contains("clinvar-brca1-chr17-43057100-c-t"));
             assert!(shown.contains("carrier-cftr-chr7-117559590-atct-a"));
             assert!(!shown.contains("clinvar-cftr-chr7-117559590-atct-a"));
         } else {
