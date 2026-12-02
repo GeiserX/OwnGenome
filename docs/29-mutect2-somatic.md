@@ -88,7 +88,7 @@ export GENOME_DIR=/path/to/your/data
 
 1. Mutect2 in tumor-only mode on the intervals, with `--f1r2-tar-gz` (read orientation counts), the gnomAD germline resource and the Panel of Normals when present.
 2. LearnReadOrientationModel, which turns the orientation counts into priors (`--ob-priors`) for FilterMutectCalls.
-3. GetPileupSummaries and CalculateContamination, when the common-sites VCF is present, limited to the same intervals.
+3. GetPileupSummaries and CalculateContamination estimate contamination from common sites across the BAM when the common-sites VCF is present.
 4. FilterMutectCalls with all of the above.
 
 ### The whole genome

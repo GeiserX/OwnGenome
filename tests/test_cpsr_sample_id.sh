@@ -161,7 +161,7 @@ printf '%s\n' "$*" >> "$CPSR_ARGV"
 out="" sid="" prev=""
 for a in "$@"; do
   case "$prev" in
-    -v) case "$a" in *:/mnt/outputs) out=${a%:/mnt/outputs} ;; esac ;;
+    -v) case "$a" in *:/mnt/outputs) out=${a%:/mnt/outputs}/report ;; esac ;;
     --sample_id) sid=$a ;;
   esac
   prev=$a

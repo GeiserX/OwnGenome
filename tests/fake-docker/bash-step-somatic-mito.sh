@@ -52,12 +52,22 @@ docker_log_has '^run image=[^ ]*gatk.* CalculateContamination ' "step 29 did not
 docker_log_has '^run image=[^ ]*gatk.* FilterMutectCalls .*--contamination-table /genome/sample1/somatic/sample1_contamination\.table ' \
   "FilterMutectCalls did not get the contamination table"
 
-# CHIP genes with the common sites: pileups only inside the genes.
+# A narrow call still estimates contamination from common sites across the BAM.
+rm -rf "${GENOME_DIR}/sample1/somatic"
+: > "$FAKE_DOCKER_LOG"
+INTERVALS=chr1:100-110 run_expect 0 somatic-narrow "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+docker_log_has '^run image=[^ ]*gatk.* Mutect2 .*--intervals chr1:100-110' \
+  "Mutect2 did not get the narrow call interval"
+PILEUPS=$(grep ' GetPileupSummaries ' "$FAKE_DOCKER_LOG")
+[[ "$PILEUPS" == *' -L /genome/somatic/small_exac_common_3.hg38.vcf.gz -O '* && "$PILEUPS" != *'chr1:100-110'* ]] \
+  || fail "GetPileupSummaries did not use common sites independently of the narrow call interval"
+
+# The default CHIP call also uses the full set of common sites for pileups.
 rm -rf "${GENOME_DIR}/sample1/somatic"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 somatic-chip-contamination "${SCRIPTS}/29-mutect2-somatic.sh" sample1
-docker_log_has '^run image=[^ ]*gatk.* GetPileupSummaries .*-L /genome/sample1/somatic/chip_genes_grch38\.bed --interval-set-rule INTERSECTION ' \
-  "GetPileupSummaries was not limited to the CHIP genes"
+docker_log_has '^run image=[^ ]*gatk.* GetPileupSummaries .*-L /genome/somatic/small_exac_common_3\.hg38\.vcf\.gz -O ' \
+  "GetPileupSummaries intersected the common sites with the CHIP genes"
 
 # A finished result is reused only for the intervals it was called on.
 # bgzf_vcf PATH: a finished VCF, ending with the BGZF end-of-file block.
@@ -66,8 +76,17 @@ bgzf_vcf() {
     printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "$1"
 }
 SO="${GENOME_DIR}/sample1/somatic"
-grep -q '^INTERVALS=chip .* common_sites=yes$' "${SO}/sample1_somatic_filtered.run" 2>/dev/null \
+grep -q '^INTERVALS=chip .* common_sites=yes pileup_scope=common-sites$' "${SO}/sample1_somatic_filtered.run" 2>/dev/null \
   || fail "step 29 did not record INTERVALS=chip and the common sites beside its result"
+RUN_KEY="${SO}/sample1_somatic_filtered.run"
+cp "$RUN_KEY" "${CASE_WORK}/chip-current.run"
+sed 's/ pileup_scope=common-sites$//' "$RUN_KEY" > "${CASE_WORK}/chip-old.run"
+cp "${CASE_WORK}/chip-old.run" "$RUN_KEY"
+bgzf_vcf "${SO}/sample1_somatic_filtered.vcf.gz"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 somatic-chip-old "${SCRIPTS}/29-mutect2-somatic.sh" sample1
+output_lacks somatic-chip-old 'Output already exists'
+cmp -s "${CASE_WORK}/chip-current.run" "$RUN_KEY" || fail "step 29 did not refresh the old CHIP run key"
 bgzf_vcf "${SO}/sample1_somatic_filtered.vcf.gz"   # the CHIP run, finished
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 somatic-chip-again "${SCRIPTS}/29-mutect2-somatic.sh" sample1
