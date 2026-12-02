@@ -121,6 +121,10 @@ fi
 # `docker run --rm` with these defaults:
 #   --network none            the analysis steps need no network; a tool that
 #                             reaches out at run time fails loudly instead.
+#   --hostname localhost      with no network the container name does not resolve, and
+#                             a JVM that logs through log4j2 (GRIDSS) then prints an
+#                             UnknownHostException to stdout, into a stream such as
+#                             GRIDSS's SV reads; localhost resolves from /etc/hosts.
 #   GENOME_DIR at /genome:ro  references, ClinVar, caches and bundles are
 #                             read-only, and only
 #   GENOME_DIR/SAMPLE         (when SAMPLE is set) is writable, at /genome/SAMPLE.
@@ -155,7 +159,7 @@ run_in() {
     esac
   done
   local -a args=(run --rm)
-  if $isolate; then args+=(--network none); fi
+  if $isolate; then args+=(--network none --hostname localhost); fi
   # --root is explicit: the container runs as root (--user 0:0) even when
   # the image names another user. It is for an image that has not been shown
   # to run unprivileged, such as the shifted-reference GATK pass in scripts/20-mtoolbox.sh.
