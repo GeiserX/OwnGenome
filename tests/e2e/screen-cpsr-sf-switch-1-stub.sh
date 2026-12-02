@@ -21,7 +21,7 @@ stub_run() {
   shift
   TRACE="$DIR/$name.trace"
   echo "+ nextflow stub ($name) $*"
-  ( cd "$DIR" && nextflow run "$REPO/main.nf" -profile test_all -stub -ansi-log false \
+  ( cd "$DIR" && OWNGENOME_RUN_ID=0123456789abcdef0123456789abcdef nextflow run "$REPO/main.nf" -profile test_all -stub -ansi-log false \
       -with-trace "$TRACE" -work-dir "$DIR/work" --input "$DIR/samplesheet.csv" \
       --outdir "$DIR/out" --tools cpsr,hla_typing,clinvar,vep,vcfanno,clinical_filter,slivar,html_report "$@" ) > "$DIR/run.log" 2>&1
   RC=$?

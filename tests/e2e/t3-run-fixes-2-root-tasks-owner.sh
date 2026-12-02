@@ -101,7 +101,7 @@ process ROOT_CONTROL {
 }
 
 workflow {
-    CPSR(channel.of([[id: 'once'], file('${T}/once.vcf.gz'), file('${T}/once.vcf.gz.tbi')]), file('${T}/pcgr'), file('${T}/vep115'))
+    CPSR(channel.of([[id: 'once'], file('${T}/once.vcf.gz'), file('${T}/once.vcf.gz.tbi'), true]), file('${T}/pcgr'), file('${T}/vep115'))
     CNVPYTOR(channel.of([[id: 's1'], file('${T}/s1.bam'), file('${T}/s1.bam.bai')]), file('${T}/res'))
     MITO_VARIANTS(channel.of([[id: 'm1'], file('${T}/m1.bam'), file('${T}/m1.bam.bai'),
                                 file('${T}/m1.summary.txt'), file('${T}/m1.dist.txt')]),
