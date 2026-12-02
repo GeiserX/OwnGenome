@@ -158,7 +158,7 @@ echo "HG002 depth on the chr20 slice: ${HG002_DP:-?}x"
 # GIAB's HG001 BAM is about 300x; a ninth of HG002's depth from it:
 FRACTION=$(awk -v d="${HG002_DP:-30}" 'BEGIN { printf "%.4f", d / 9 / 300 }')
 echo "streaming HG001 at a fraction of ${FRACTION}"
-curl -fsSL --retry 5 -o "${G}/contam/hg001.bai" "${HG001_BAM}.bai"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${G}/contam/hg001.bai" "${HG001_BAM}.bai"
 # Three attempts: one network hiccup on the NCBI stream must not fail the job.
 for attempt in 1 2 3; do
   # shellcheck disable=SC2086  # the regions split on purpose

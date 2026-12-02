@@ -35,7 +35,7 @@ check "validate-setup.sh fails on a file that is not the pinned one ($(validate_
 
 # --- 3. the pinned file ---------------------------------------------------------
 rm -f "$G"
-curl -fsSL --retry 3 -o "${G}.part" "$GNOMAD_MITO_URL"
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${G}.part" "$GNOMAD_MITO_URL"
 check_eq "the download has the pinned sha256" "$(sha256sum "${G}.part" 2>/dev/null | awk '{print $1}')" "$GNOMAD_MITO_SHA256"
 mv -f "${G}.part" "$G"
 run_step validate-setup.sh "$SAMPLE"

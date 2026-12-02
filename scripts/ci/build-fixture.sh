@@ -170,7 +170,7 @@ retry() {
   done
   return 1
 }
-fetch() { curl -fsSL --retry 5 --retry-delay 10 -o "$2" "$1"; }
+fetch() { curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "$2" "$1"; }
 
 echo "=== Fixture ${VERSION}: ${OUT} ==="
 sam --version | head -3
@@ -178,7 +178,7 @@ sam --version | head -3
 # --- Reference: whole contigs from the no-alt analysis set ------------------
 echo "[1/8] Reference contigs: ${CONTIGS[*]}"
 fetch "${REF_BASE}/${REF_NAME}" "${WORK}/${REF_NAME}"
-REF_MD5=$(curl -fsSL "${REF_BASE}/md5checksums.txt" | awk -v f="./${REF_NAME}" '$2 == f {print $1}')
+REF_MD5=$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "${REF_BASE}/md5checksums.txt" | awk -v f="./${REF_NAME}" '$2 == f {print $1}')
 GOT_MD5=$(md5sum "${WORK}/${REF_NAME}" | awk '{print $1}')
 if [ -z "$REF_MD5" ] || [ "$REF_MD5" != "$GOT_MD5" ]; then
   echo "ERROR: reference md5 ${GOT_MD5} does not match NCBI's '${REF_MD5}'" >&2

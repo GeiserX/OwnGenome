@@ -77,7 +77,32 @@ in_genome() {
 bcf() { in_genome "$BCFTOOLS_IMAGE" bcftools "$@"; }
 sam() { in_genome "$SAMTOOLS_IMAGE" samtools "$@"; }
 vcf_ok()    { bcf view -h "$1" >/dev/null 2>&1; }
-vcf_count() { bcf view -H "$@" 2>/dev/null | wc -l | tr -d ' '; }
+vcf_count() {
+  local n rc=0
+  n=$(bcf view -H "$@" 2>/dev/null | wc -l | tr -d ' '; exit "${PIPESTATUS[0]}") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'ERR\n'
+    return "$rc"
+  fi
+  printf '%s\n' "$n"
+}
+# awk_count <file> <awk-args...>: count lines awk prints for <file>.
+# Prints ERR and returns non-zero when <file> is missing/empty or awk fails,
+# so check_eq ... "$(awk_count ...)" 0 cannot pass on a missing output.
+awk_count() {
+  local file=$1 n rc=0
+  shift
+  if [ ! -f "$file" ] || [ ! -s "$file" ]; then
+    printf 'ERR\n'
+    return 1
+  fi
+  n=$(awk "$@" "$file" 2>/dev/null | wc -l | tr -d ' '; exit "${PIPESTATUS[0]}") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf 'ERR\n'
+    return "$rc"
+  fi
+  printf '%s\n' "$n"
+}
 nonempty()  { [ -s "${GENOME_DIR}/$1" ]; }
 
 # planted <column>: a field of the planted ClinVar record (chrom pos ref alt gene clinvar_id).

@@ -41,7 +41,7 @@ fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             return Ok(0);
         }
         [arg] if arg == "--self-test" => {
-            return smoke::run(out, &probe::Config::from_env()?, &probe::curl);
+            return smoke::run_local(out, &probe::Config::from_env()?);
         }
         [arg] if arg == "--list" => (checkout.clone(), None, true),
         [arg, dir] if arg == "--list" => (PathBuf::from(dir), None, true),
