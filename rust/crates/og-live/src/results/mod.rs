@@ -1256,26 +1256,24 @@ fn resolve_group(
 }
 
 fn finding_rows(summary: &Summary) -> Vec<Finding> {
-    rows_of(summary, true)
+    finding_rows_with_cards(summary, None).0
 }
 
-fn rows_of(summary: &Summary, page: bool) -> Vec<Finding> {
-    finding_rows_with_cards(summary, None, page).0
+fn source_findings(summary: &Summary, page: bool) -> Vec<Finding> {
+    let mut rows = Vec::new();
+    clinical::clinical_findings(summary, &mut rows);
+    clinvar::findings(summary, page, &mut rows);
+    sv::findings(summary, page, &mut rows);
+    clinical::family_findings(summary, &mut rows);
+    pgx::findings(summary, &mut rows);
+    qc::findings(summary, &mut rows);
+    rows
 }
 
 fn finding_rows_with_cards(
     summary: &Summary,
     steps: Option<&LiveSteps>,
-    page: bool,
 ) -> (Vec<Finding>, HashSet<&'static str>) {
-    let mut raw = Vec::new();
-    clinical::clinical_findings(summary, &mut raw);
-    clinvar::findings(summary, page, &mut raw);
-    sv::findings(summary, page, &mut raw);
-    clinical::family_findings(summary, &mut raw);
-    pgx::findings(summary, &mut raw);
-    qc::findings(summary, &mut raw);
-
     // Group the findings that read one variant or event, in the order the
     // first of each was found.
     enum Slot {
@@ -1285,7 +1283,7 @@ fn finding_rows_with_cards(
     let mut slots = Vec::new();
     let mut groups: Vec<Vec<Finding>> = Vec::new();
     let mut group_of: HashMap<Key, usize> = HashMap::new();
-    for f in raw {
+    for f in source_findings(summary, true) {
         match f.key.clone() {
             Some(key) => {
                 if let Some(&g) = group_of.get(&key) {
@@ -1603,7 +1601,7 @@ fn build_summary(
                 .map(|sec| card(sec, chapter.id, summary, files))
         })
         .collect();
-    let (mut found, covered_cards) = finding_rows_with_cards(summary, steps, true);
+    let (mut found, covered_cards) = finding_rows_with_cards(summary, steps);
     let (levels, journal) = journal(&mut cards, &mut found, &covered_cards);
     let lead = headlines::lead(summary, &found);
     let veil = veil::build(summary, &found, &cards, &lead);
@@ -1752,16 +1750,11 @@ pub struct FindingView {
     pub viewer: Option<String>,
 }
 
-/// Every finding row of `summary`, in the page's order; an error, never an
-/// empty list, when the summary cannot be read. Unlike the page, it adds no
-/// row for a flagged card that has none of its own (that row is built from
-/// the card's counts, which may count rows a reader hides), and it keeps
-/// every ClinVar hit: the page leaves out a hit in a gene that the clinical
-/// card or the carrier list reports, and a reader that hides rows must
-/// apply that rule after it hides them, or a hidden row would remove a
-/// shown one. For the same reason it keeps every ClinVar hit and Exomiser
-/// gene past the page's cut, and an Exomiser title gives no rank. Related
-/// findings are left to the reader.
+/// Read source findings with their original IDs so a reader can filter each
+/// row before deduplicating or relating results. ClinVar and Exomiser rows
+/// include entries beyond the page's limits. Exomiser titles omit rank. The
+/// live page builds its own findings for flagged cards without source rows.
+/// An unreadable summary returns an error.
 pub fn findings(summary: &Value) -> Result<Vec<FindingView>, String> {
     let summary = parsed(summary)?;
     let cards: Vec<_> = CHAPTERS
@@ -1773,7 +1766,7 @@ pub fn findings(summary: &Value) -> Result<Vec<FindingView>, String> {
                 .map(|sec| card(sec, chapter.id, &summary, None))
         })
         .collect();
-    Ok(rows_of(&summary, false)
+    Ok(source_findings(&summary, false)
         .into_iter()
         .map(|f| {
             let caveat = cards

@@ -9,7 +9,7 @@ use og_live::results::FindingView;
 use pycompat::json::Value;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 /// The same line on every answer at this level.
 pub const NOTICE: &str = "Research readings of this person's own files, not a diagnosis. Confirm any finding with a clinical test before acting on it. Results closed by this server's settings are not listed and not counted.";
@@ -315,7 +315,13 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         sf,
         &rows,
     );
-    let shown = deduplicate(rows.iter().filter(|r| visible(r, &ctx)).collect());
+    let mut seen_ids = HashSet::new();
+    let shown = deduplicate(
+        rows.iter()
+            .filter(|r| visible(r, &ctx))
+            .filter(|r| seen_ids.insert(r.id.as_str()))
+            .collect(),
+    );
     let closed = ctx.closed();
     let mut counts: BTreeMap<String, u32> = Level::ALL
         .into_iter()
