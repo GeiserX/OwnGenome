@@ -1,7 +1,9 @@
 //! setup's container runs, as scripts/lib/common.sh's run_in builds them:
 //! `ENGINE run --rm` with
 //!
-//! - `--network none`, unless the run asks for the network (`net`);
+//! - `--network none --hostname localhost`, unless the run asks for the
+//!   network (`net`): with no network the container name does not resolve,
+//!   and a JVM that logs through log4j2 then prints the error to stdout;
 //! - `--user UID:GID -e HOME=/tmp`, or `--user 0:0` for an image that
 //!   cannot run unprivileged (`root`);
 //! - the install folder read-only at `/genome`, the downloads folder
@@ -102,7 +104,12 @@ impl RunIn {
         }
         let mut a: Vec<String> = vec!["run".into(), "--rm".into()];
         if !self.net {
-            a.extend(["--network".into(), "none".into()]);
+            a.extend([
+                "--network".into(),
+                "none".into(),
+                "--hostname".into(),
+                "localhost".into(),
+            ]);
         }
         if self.root {
             a.extend(["--user".into(), "0:0".into()]);
