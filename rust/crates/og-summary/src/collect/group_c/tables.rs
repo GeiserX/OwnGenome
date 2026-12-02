@@ -155,28 +155,20 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             cell(r, "partner_a")
         }
     });
-    let of = |kind: &str| {
-        Value::Array(
-            t.rows
-                .iter()
-                .filter(|r| cell(r, "result") == kind)
-                .map(side)
-                .collect(),
-        )
+    let show_secondary = crate::secondary_findings::enabled(std::path::Path::new(c.dir))
+        .map_err(|e| e.to_string())?;
+    let visible = |kind| {
+        t.rows.iter().filter(move |r| {
+            cell(r, "result") == kind
+                && (show_secondary || !crate::secondary_findings::hides(&cell(r, "gene")))
+        })
     };
+    let of = |kind| Value::Array(visible(kind).map(side).collect());
     let v = Obj::new()
         .set("partner", opt_s(partner.as_deref()))
         .set("shared", of("shared"))
         .set("x_linked", of("x_linked"))
-        .set(
-            "one_partner",
-            count(
-                t.rows
-                    .iter()
-                    .filter(|r| cell(r, "result") == "one_partner")
-                    .count(),
-            ),
-        )
+        .set("one_partner", count(visible("one_partner").count()))
         .val();
     Ok(Some((p, v)))
 }

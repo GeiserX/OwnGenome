@@ -384,7 +384,7 @@ workflow {
             error "Samplesheet row without a 'sample' value. Columns found: ${row.keySet()}"
         }
         // Sanitize sample ID — used in shell commands, file paths, and HTML output
-        if (!(row.sample ==~ /^[a-zA-Z0-9._-]+$/)) {
+        if (!(row.sample ==~ /^[a-zA-Z0-9._-]+$/) || row.sample in ['.', '..']) {
             error "Sample name '${row.sample}' contains invalid characters. Use only a-z, A-Z, 0-9, '.', '_', '-'"
         }
         // CPSR and og take the id as an argument value, where '-x' would
@@ -522,6 +522,41 @@ workflow {
         }
     }
 
+    def sf_choice = params.cpsr_secondary_findings?.toString()
+    if (sf_choice != null && !(sf_choice in ["true", "false"])) {
+        error "--cpsr_secondary_findings must be true or false, got '${sf_choice}'"
+    }
+    def sf_by_sample = samplesheet_rows.collectEntries { row ->
+        def dir = file("${params.outdir}/${row.sample}")
+        def preference = dir.resolve(".owngenome-secondary-findings")
+        def saved = preference.exists() ? preference.text.trim() : null
+        if (saved != null && !(saved in ["true", "false"])) {
+            error "Invalid secondary-findings preference for ${row.sample}"
+        }
+        def recorded = null
+        if (saved == null && dir.resolve("logs/run_status.tsv").exists()) {
+            // Match run-all.sh's fallback for a run without a preference file.
+            def setting = ['bash', '-c', '. "$0" && secondary_findings_setting "$1" ""',
+                "${projectDir}/scripts/lib/secondary-findings.sh", dir.toString()].execute()
+            recorded = setting.text.trim()
+            if (setting.waitFor() != 0) {
+                error "Cannot read the secondary-findings preference for ${row.sample}"
+            }
+        }
+        def previous = (saved ?: recorded) == "false" ? "false" : "true"
+        def choice = sf_choice ?: previous
+        if (choice != saved && (choice == "false" || choice != previous)) {
+            java.nio.file.Files.createDirectories(dir)
+            def tmp = java.nio.file.Files.createTempFile(dir, ".owngenome-secondary-findings.", ".tmp")
+            java.nio.file.Files.writeString(tmp, choice + "\n")
+            // The live site can run as a different account from Nextflow.
+            tmp.toFile().setReadable(true, false)
+            java.nio.file.Files.move(tmp, preference, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+        [(row.sample): choice != "false"]
+    }
+
     // run-all.sh already recorded its attempt. Standalone Nextflow gets a
     // fresh id even with -resume, before tasks can publish anything.
     def publisher = file("${projectDir}/scripts/publish-run.sh")
@@ -544,7 +579,10 @@ workflow {
 
     ch_rows = Channel
         .fromList(samplesheet_rows)
-        .map { row -> [[id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null], row] }
+        .map { row ->
+            def meta = [id: row.sample, sex: row.sex ? row.sex.toLowerCase() : null]
+            [meta, row]
+        }
 
     // The PRS score sets the run needs, from the samplesheet alone: with_x for
     // a row that gives the sex, autosomes for one that does not (the rule
@@ -940,7 +978,8 @@ workflow {
         ch_bam,
         ch_gencode_exons,
         ch_prs_score_sets,
-        ch_roh_af_panel
+        ch_roh_af_panel,
+        sf_by_sample
     )
 
     // ─── Traits panel (traits, step 42) ─────────────────────────────────
@@ -1447,6 +1486,7 @@ workflow {
         .filter { items -> items[1] != null }
         .map { id, meta, vcf, files, gvcf ->
             def report_meta = meta + [tools: tools_list, model_type: params.model_type, run_id: report_run_id]
+            if (!sf_by_sample[id]) report_meta.secondary_findings = false
             gvcf ? [report_meta + [gvcf: gvcf.collect { f -> f.name }], vcf, files + gvcf] : [report_meta, vcf, files]
         }
 

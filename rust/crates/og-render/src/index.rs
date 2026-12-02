@@ -196,9 +196,20 @@ fn one_gene(g: &str) -> BTreeSet<String> {
 
 /// The variants of step 23 or 31's summary table: the gene column (`GENE`
 /// or `SYMBOL`), and for step 31 the rsIDs of `Existing_variation`.
-fn table_records(path: &str, gene_col: &str, with_rsids: bool) -> Result<Vec<Record>, ReadError> {
+fn table_records(
+    path: &str,
+    gene_col: &str,
+    with_rsids: bool,
+    hide: bool,
+) -> Result<Vec<Record>, ReadError> {
     Ok(rows(path)?
         .iter()
+        .filter(|r| {
+            !hide
+                || !["GENE", "SYMBOL"]
+                    .iter()
+                    .any(|key| og_summary::secondary_findings::hides(cell_or(r, key)))
+        })
         .map(|r| {
             let c = |k: &str| cell(r, k).unwrap_or("None").to_owned();
             let (chrom, pos) = (c("CHROM"), c("POS"));
@@ -224,10 +235,15 @@ fn vcf_records(
     path: &str,
     gene_tag: Option<&str>,
     with_rsids: bool,
+    hide: bool,
 ) -> Result<Vec<Record>, ReadError> {
     let mut fmt: Option<Vec<String>> = None;
     let mut out = Vec::new();
+    let mut visibility = og_summary::secondary_findings::VcfGenes::default();
     each_line(path, |line| {
+        if hide && visibility.hides(line) {
+            return;
+        }
         if line.starts_with("##INFO=<ID=CSQ") {
             fmt = line.split_once("Format: ").and_then(|(_, f)| {
                 let f: String = f.chars().take_while(|&c| c != '"').collect();
@@ -282,13 +298,13 @@ fn vcf_records(
 /// The variants of a section whose genes are in its step's table, not in
 /// summary.json: step 23 (`clinical`) and step 31 (`slivar`). `None` for
 /// any other section.
-fn table_of(key: &str, path: &str) -> Option<Result<Vec<Record>, ReadError>> {
+fn table_of(key: &str, path: &str, hide: bool) -> Option<Result<Vec<Record>, ReadError>> {
     let tsv = path.ends_with(".tsv");
     Some(match (key, tsv) {
-        ("clinical", true) => table_records(path, "GENE", false),
-        ("clinical", false) => vcf_records(path, Some("PGP_GENE"), false),
-        ("slivar", true) => table_records(path, "SYMBOL", true),
-        ("slivar", false) => vcf_records(path, None, true),
+        ("clinical", true) => table_records(path, "GENE", false, hide),
+        ("clinical", false) => vcf_records(path, Some("PGP_GENE"), false, hide),
+        ("slivar", true) => table_records(path, "SYMBOL", true, hide),
+        ("slivar", false) => vcf_records(path, None, true, hide),
         _ => return None,
     })
 }
@@ -436,6 +452,7 @@ pub fn build(
     let Value::Object(top) = summary else {
         return Err("summary.json is not an object".to_owned());
     };
+    let hide = og_summary::secondary_findings::filtered(summary);
     let sections = match top.get("sections") {
         Some(Value::Object(m)) => Some(m),
         Some(v) if truthy(v) => return Err("summary.sections is not an object".to_owned()),
@@ -527,7 +544,7 @@ pub fn build(
         if !std::path::Path::new(&path).is_file() {
             continue;
         }
-        let records = match table_of(key, &path) {
+        let records = match table_of(key, &path, hide) {
             None => continue,
             Some(Ok(r)) => r,
             Some(Err(e)) => {
@@ -598,6 +615,12 @@ pub fn build(
         top.get("generated_utc").cloned().unwrap_or(Value::Null),
     );
     idx.insert("terms".to_owned(), Value::Object(out));
+    if hide {
+        idx.insert(
+            og_summary::secondary_findings::FIELD.into(),
+            Value::Bool(false),
+        );
+    }
     Ok(Value::Object(idx))
 }
 
@@ -866,6 +889,13 @@ pub fn cli_using(
                 Ok(s) => s,
                 Err(why) => return fail(err, why),
             };
+            if let Err(why) = crate::render::check_visibility(
+                summary,
+                o.get("--sample-dir").map(String::as_str),
+                &s,
+            ) {
+                return fail(err, why);
+            }
             let idx = match build(
                 &s,
                 o.get("--sample-dir").map(String::as_str),
@@ -1013,5 +1043,36 @@ mod tests {
         assert_eq!(veil_of(&spans, "TP53 chr7:300").as_deref(), Some("c"));
         assert_eq!(veil_of(&spans, "TP53 chr7:501"), None);
         assert_eq!(veil_of(&[], "BRCA2"), None);
+    }
+}
+
+#[cfg(test)]
+mod secondary_findings_tests {
+    use super::build;
+    use pycompat::json::{dumps, loads};
+    use std::fs;
+
+    #[test]
+    fn opted_out_index_filters_gene_and_rsid_from_a_raw_table() {
+        let dir = std::env::temp_dir().join(format!("og-index-sf-{}", std::process::id()));
+        fs::create_dir_all(dir.join("clinical")).unwrap();
+        fs::write(
+            dir.join("clinical/table.tsv"),
+            "CHROM\tPOS\tREF\tALT\tGENE\tRSID\nchr1\t101\tA\tT\tMYH7\trs99101\nchr1\t102\tA\tC\tBRCA1\trs99102\n",
+        )
+        .unwrap();
+        let index = build(
+            &loads(r#"{"secondary_findings":false,"sections":{"clinical":{"state":"ok","source":"clinical/table.tsv"}}}"#).unwrap(),
+            dir.to_str(),
+            &[],
+            &mut Vec::new(),
+        ).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        let index = dumps(&index, &Default::default()).unwrap();
+        assert!(index.contains("BRCA1"), "{index}");
+        assert!(
+            !index.contains("MYH7") && !index.contains("rs99101"),
+            "{index}"
+        );
     }
 }
