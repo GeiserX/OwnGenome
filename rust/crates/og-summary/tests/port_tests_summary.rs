@@ -2288,7 +2288,7 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
         "annotsv/S_sv_class4_5_checked.tsv",
         "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tCommon\n\
          1\t14\t23412800\t23412900\tDEL\t4\tmanta\tMYH7;CFTR\tno\t\tno\n\
-         2\t7\t117530000\t117530100\tDEL\t4\tmanta\tCFTR\tno\t\tno\n",
+         2\t13\t20189500\t20189600\tDEL\t4\tmanta\tGJB2\tno\t\tno\n",
     );
     d.put(
         "exomiser/S_exomiser_top.tsv",
