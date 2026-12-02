@@ -867,7 +867,7 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
     store(&w, RUN, &[CLINVAR_DONE, STEP06_OK]);
     let mut cfg = config(&w);
     cfg.results = Some(og_live::plugins::ResultsFns {
-        build: og_live::results::build,
+        build: og_live::results::build_with_steps,
         overview: og_live::results::overview,
     });
     let srv = start(cfg);
