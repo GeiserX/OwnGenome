@@ -46,8 +46,6 @@ scripts/ci/oracle-diff.sh	SC2016	printf '#!/bin/sh\ncp "$1" "$2"\necho copied\n'
 scripts/ci/oracle-diff.sh	SC2016	printf '#!/bin/sh\nexec %s "$(dirname "$0")/prog" "$@"\n' "$interp" > "${dir}/${tool}/run"
 scripts/ci/settle-doubts.sh	SC2012	IDX_FILES=$(cd "${G}/reference" && ls GRCh38_no_alt_analysis_set.fasta.* | tr '\n' ' ')
 scripts/lib/common.sh	SC1091	. "${PGP_ROOT}/versions.env"
-scripts/lib/common.sh	SC2016	'use IO::Uncompress::Unzip qw(unzip $UnzipError); unzip($ARGV[0] => $ARGV[1]) or die "unzip failed: $UnzipError\n";' \
-scripts/lib/common.sh	SC2016	_gz_to "$gz" "$genes" awk -F'\t' '$3 == "gene"' || rc=1
 scripts/run-all.sh	SC2329	finish_status() {
 scripts/validate-setup.sh	SC2001	sed 's/^ */ /' <<< "$msg"
 tests/e2e/alignment-markdup-gvcf-sex-1-align.sh	SC2016	A_MAPPED='grep -q "worker_pipeline.*mapped" "${CASE_TMP}/kill-HG002A.log" 2>/dev/null && sleep 3'

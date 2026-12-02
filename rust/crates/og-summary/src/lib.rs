@@ -20,6 +20,7 @@ pub mod mito;
 pub mod prs;
 pub mod publication;
 pub mod qc;
+pub mod secondary_findings;
 
 mod args;
 

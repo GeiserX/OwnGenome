@@ -158,12 +158,12 @@ grep -q 'sha256 checksum.*expected' "${CASE_WORK}/clinical-data-corrupt-og.said"
 cp "${CASE_WORK}/pcgr.good" "${FAKE_DOWNLOAD_DIR}/pcgr_ref_data.20260620.grch38.tgz"
 
 # --- a full setup with too little disk: the same skip lines and missing list ---
-# The clinical part of a full setup is setup.sh's bash calling common.sh's
-# helpers, which hand the work to og unless OG_SETUP=bash.
+# The native installer runs the full setup, including the clinical phase.
+# Bash runs its clinical helpers and can still call og for shared data files.
 for side in bash og; do
   g="${CASE_WORK}/full-${side}/genome"
   mkdir -p "$g"
-  n=$(grep -c -- '--part' "${CASE_WORK}/og.calls" || true)
+  : > "${CASE_WORK}/og.calls"
   PATH="${CASE_WORK}/low-bin:${PATH}" OG_SETUP=$side run_rc "full-${side}" "${SCRIPTS}/setup.sh" "$g"
   echo "$RC" > "${CASE_WORK}/full-${side}.rc"
   # From the clinical header to the end: the skip lines, the bundle, the summary.
@@ -171,11 +171,12 @@ for side in bash og; do
   [ -s "${CASE_WORK}/full-${side}.said" ] || fail "full setup (${side}) printed no clinical part"
   side_tree "$g/vep_cache" > "${CASE_WORK}/full-${side}.tree"
   side_tree "$g/pcgr_data" >> "${CASE_WORK}/full-${side}.tree"
-  m=$(grep -c -- '--part' "${CASE_WORK}/og.calls" || true)
-  if [ "$side" = og ]; then
-    [ "$m" -gt "$n" ] || fail "a full setup's clinical part did not call og (og setup install --part)"
-  else
-    [ "$m" -eq "$n" ] || fail "a full setup under OG_SETUP=bash called og for its clinical part"
+  want_calls=0
+  [ "$side" != og ] || want_calls=1
+  [ "$(grep -Fxc -- "setup install $g" "${CASE_WORK}/og.calls" || true)" -eq "$want_calls" ] \
+    || fail "full setup under OG_SETUP=${side} expected ${want_calls} top-level og setup install calls"
+  if [ "$side" = bash ] && grep -Eq '^setup install --part (disk-ok|pcgr-bundle|vep-cache)( |$)' "${CASE_WORK}/og.calls"; then
+    fail "a full setup under OG_SETUP=bash called og for its clinical part"
   fi
 done
 for what in rc said tree; do

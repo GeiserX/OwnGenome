@@ -286,6 +286,9 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         .iter()
         .filter_map(|name| {
             let name = match *name {
+                "ACMG_NOTE" if og_summary::secondary_findings::filtered(summary.root()) => {
+                    return None;
+                }
                 "MEI_NOTE" => return Some(og_render::sections::mei::note()),
                 "ROH_NOTE" => notes::roh_note_key(get(summary.section("roh").data, "af_used")),
                 name => name,
@@ -1103,7 +1106,19 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             std::fs::read_to_string(&args.summary)
         }
         .map_err(|e| e.to_string())?;
-
+        let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
+        if args.summary != "-" && !args.tag_search {
+            let dir = std::path::Path::new(&args.summary)
+                .parent()
+                .unwrap_or(std::path::Path::new("."));
+            if !og_summary::secondary_findings::enabled(dir).map_err(|e| e.to_string())?
+                && !og_summary::secondary_findings::filtered(&root)
+            {
+                return Err(
+                    "secondary findings are off. Generate a filtered summary first.".into(),
+                );
+            }
+        }
         let result = if args.tag_search {
             let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
             let summary = parsed(val(&root, "summary"))?;

@@ -1917,7 +1917,25 @@ fn mask_dates(line: &str) -> String {
 
 static MASKS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     [
-        (r"\b\d{1,2}:\d{2}:\d{2}\b", "<time>"),
+        // Side A's install occupies disk before side B runs. Keep the
+        // status, any warning, and the measured path in the log comparison.
+        (
+            r"^(\[OK\] |WARNING: Only )\d+( GB free in )",
+            "${1}<space>${2}",
+        ),
+        (r"\b\d{1,2}:\d{2}:\d{2}(?:\.\d{3,})?\b", "<time>"),
+        // GATK uses a fresh hostname and reports the JVM's current heap.
+        // Keep the diagnostics, masking only those per-container values.
+        (
+            r"^(.*\bjava\.net\.UnknownHostException: )[0-9a-f]{12}(?:: [0-9a-f]{12})?(: )",
+            "${1}<container-id>${2}",
+        ),
+        (r"^(Runtime\.totalMemory\(\)=)\d+$", "${1}<bytes>"),
+        // du reports allocated space, which can differ for identical files.
+        (
+            r"^(\[OK\] AnnotSV annotation data: .*/ \()\d+(?:[.,]\d+)?[KMGTPEZY]?(\))$",
+            "${1}<space>${2}",
+        ),
         (r"\b\d+(\.\d+)?\s?[kMGT]i?B/s\b", "<speed>"),
         (
             r"\b\d+(\.\d+)?\s?(ms|s|sec|secs|seconds|min|mins|minutes|h|hours)\b",
@@ -2429,6 +2447,36 @@ mod tests {
     }
 
     #[test]
+    fn gatk_log_masks_container_hostname_clock_and_heap() {
+        let first = "01:23:45.111 main ERROR Could not determine local host name java.net.UnknownHostException: 0123456789ab: 0123456789ab: Temporary failure in name resolution\n\
+Caused by: java.net.UnknownHostException: 0123456789ab: Temporary failure in name resolution\n\
+01:23:45.222 INFO  NativeLibraryLoader - Loading libgkl_compression.so\n\
+Runtime.totalMemory()=100\n";
+        let second = first
+            .replace("0123456789ab", "ba9876543210")
+            .replace(".111", ".333")
+            .replace(".222", ".444")
+            .replace("=100", "=200");
+        assert_eq!(masked_log(first), masked_log(&second));
+        let changed = second.replace(
+            "Temporary failure in name resolution",
+            "Name or service not known",
+        );
+        assert_ne!(masked_log(first), masked_log(&changed));
+    }
+
+    #[test]
+    fn annotsv_log_masks_allocated_space_and_keeps_the_path() {
+        let first = "[OK] AnnotSV annotation data: /data/annotsv_annotations/ (18G)";
+        let second = first.replace("18G", "20G");
+        assert_eq!(masked_log(first), masked_log(&second));
+        assert_ne!(
+            masked_log(first),
+            masked_log(&second.replace("/data/", "/elsewhere/"))
+        );
+    }
+
+    #[test]
     fn log_masks() {
         let l = masked_log(
             "2026-11-26T10:00:01Z start\r  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current\n                                 Dload  Upload   Total   Spent    Left  Speed\n100  1234  100  1234    0     0   5000      0 --:--:-- --:--:-- --:--:--  5012\ndone in 12 s at 3.4 MB/s\n",
@@ -2440,6 +2488,15 @@ mod tests {
             "100 192.3M 100 192.3M   0      0  9.51M      0   00:20   00:20          6.83M\n100 597.6k 100 597.6k   0      0 689.5k      0                              0\nUnable to find image 'staphb/bcftools:1.24' locally\nkept\n",
         );
         assert_eq!(l, ["kept"]);
+        assert_eq!(
+            masked_log(
+                "[OK] 159 GB free in /data.\nWARNING: Only 32 GB free in /data. Need at least 50 GB for references.\n"
+            ),
+            [
+                "[OK] <space> GB free in /data.",
+                "WARNING: Only <space> GB free in /data. Need at least 50 GB for references.",
+            ]
+        );
         let l = masked_log("100 apples\n");
         assert_eq!(l, ["100 apples"]);
         // git clone's progress rows come at other points in two runs, and

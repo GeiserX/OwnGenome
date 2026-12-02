@@ -41,7 +41,7 @@ Paths to reference files required by the pipeline.
 
 ## Tool selection
 
-Control which analysis tools to run. `-profile everything` (`conf/everything.config`) sets `--tools` to every tool of [`assets/everything.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/everything.tsv), and `--kir`, `--hla_qc` and `--cpsr_secondary_findings` to `true`: every optional step, as `EVERYTHING=true` does on `run-all.sh` ([Every optional step](getting-started.md#every-optional-step)). It leaves out `exomiser`, which runs when `--hpo` is set, and `cram_archive`.
+Control which analysis tools to run. `-profile everything` (`conf/everything.config`) sets `--tools` to every tool of [`assets/everything.tsv`](https://github.com/GeiserX/OwnGenome/blob/main/assets/everything.tsv), and `--kir` and `--hla_qc` to `true`: every optional step, as `EVERYTHING=true` does on `run-all.sh` ([Every optional step](getting-started.md#every-optional-step)). It leaves out `exomiser`, which runs when `--hpo` is set, and `cram_archive`.
 
 | Parameter | Default | What it does |
 |---|---|---|
@@ -94,7 +94,7 @@ Paths to clinical and population genetics reference data.
 | `--kir` | `false` | With hla_typing: also type the KIR genes, in a second T1K pass with its kir-wgs preset. Needs --kir_dat. |
 | `--kir_dat` | none | IPD-KIR's kir.dat of release KIR_DB_RELEASE (versions.env), which `scripts/setup.sh --kir-data` installs as kir/IPD-KIR_&lt;release&gt;/kir.dat. Required with --kir. |
 | `--hla_qc` | `false` | With hla_typing: also type HLA-A, HLA-B and HLA-C with OptiType (OPTITYPE_IMAGE), a second caller, and write its two-field concordance with T1K. HLA-A and HLA-B then reach PharmCAT only when the two callers agree. |
-| `--cpsr_secondary_findings` | `true` | cpsr: also report pathogenic and likely pathogenic variants in the genes of the ACMG SF list of secondary findings (CPSR --secondary_findings), beside the cancer genes. false: CPSR reports the cancer genes only. run-all.sh passes false with CPSR_SECONDARY_FINDINGS=false, as scripts/17-cpsr.sh reads it. The ACMG card of step 23 is not CPSR's and does not follow this switch. |
+| `--cpsr_secondary_findings` | Sample preference (on for a new sample) | Set to `false` to hide secondary findings. CPSR still reports primary cancer findings. [Turn off secondary findings](results/secondary-findings.md#turn-off-secondary-findings). |
 | `--cyrius_install` | none | The Cyrius install `scripts/setup.sh --cyrius` makes (tools/cyrius-&lt;version&gt;), hash-locked by scripts/cyrius-constraints.txt. Required with cyrius. Cyrius is under the PolyForm Strict licence 1.0.0: non-commercial use only. |
 | `--parascopy_data` | none | Parascopy's GRCh38 homology table and 1000 Genomes models, which `scripts/setup.sh --parascopy-data` installs as reference/parascopy-&lt;version&gt;. Required with parascopy. |
 | `--yleaf_data` | none | Yleaf's data folder (GRCh38 marker positions and haplogroup tree), which `scripts/setup.sh --yleaf-data` installs as reference/yleaf-&lt;version&gt;/data: the Yleaf image ships the code only. Its ytree/ subfolder, from the same command, holds the current YFull YTree the step also places the sample on. Required with y_haplogroup. |

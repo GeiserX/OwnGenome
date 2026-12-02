@@ -954,7 +954,7 @@ else
   fi
 
   # --- PCGR data bundle (optional) ---
-  PCGR_DIR="${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data"
+  PCGR_DIR="${GENOME_DIR}/pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38"
   if [ -d "$PCGR_DIR" ]; then
     pass "PCGR/CPSR ref data bundle: present"
   else

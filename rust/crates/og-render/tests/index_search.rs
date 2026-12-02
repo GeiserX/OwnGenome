@@ -834,3 +834,47 @@ fn a_step_6_card_alone_is_indexed_and_a_clinical_card_once() {
         assert_eq!(keys, ["acmg_sf"], "clinical.data.acmg_sf = {empty:?}");
     }
 }
+
+#[test]
+fn filtered_index_checks_all_vcf_and_tsv_gene_annotations() {
+    let dir = Dir::new("sf-index");
+    let clinical = "clinical.vcf";
+    let slivar = "slivar.tsv";
+    std::fs::write(
+        dir.path(clinical),
+        "##INFO=<ID=CSQ,Description=\"Format: Allele|Consequence|IMPACT|SYMBOL\">\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+         chr1\t101\t.\tA\tT\t.\tPASS\tPGP_GENE=CFTR;CSQ=T|stop_gained|HIGH|CFTR,T|intron_variant|LOW|MYH7\n\
+         chr1\t102\t.\tA\tC\t.\tPASS\tGENEINFO=MYH7:1;CSQ=C|stop_gained|HIGH|CFTR\n\
+         chr1\t103\t.\tA\tG\t.\tPASS\tPGP_GENE=CFTR;CSQ=G|stop_gained|HIGH|CFTR\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path(slivar),
+        "CHROM\tPOS\tREF\tALT\tSYMBOL\tGENE\tExisting_variation\n\
+         chr1\t104\tA\tT\tCFTR\tMYH7\trs2104\nchr1\t105\tA\tC\tCFTR\tCFTR\trs2105\n",
+    )
+    .unwrap();
+    let summary = |setting: &str| {
+        loads(&format!(
+            r#"{{{setting}"sections":{{
+            "clinical":{{"source":"{clinical}","state":"ok"}},
+            "slivar":{{"source":"{slivar}","state":"ok"}}
+        }}}}"#
+        ))
+        .unwrap()
+    };
+    let index =
+        |setting| build(&summary(setting), dir.0.to_str(), &[], &mut std::io::sink()).unwrap();
+    let plain = dumps(&index(""), &Dump::default()).unwrap();
+    for hidden in ["chr1:101", "chr1:102", "rs2104"] {
+        assert!(plain.contains(hidden), "{hidden}");
+    }
+    let filtered = dumps(&index(r#""secondary_findings":false,"#), &Dump::default()).unwrap();
+    for hidden in ["chr1:101", "chr1:102", "rs2104"] {
+        assert!(!filtered.contains(hidden), "{hidden}");
+    }
+    for kept in ["chr1:103", "chr1:105", "rs2105"] {
+        assert!(filtered.contains(kept), "{kept}");
+    }
+}
