@@ -191,10 +191,11 @@
       });
       box.appendChild(t);
     }
+    if (last.report_pending) { box.appendChild(el('p', { 'class': 'note-stale' }, last.report_pending)); }
     (st.sections || []).forEach(function (k) {
       var hl = (last.headlines || {})[k];
       if (hl) { box.appendChild(el('p', { 'class': 'headline tone-' + hl.tone }, hl.text)); }
-      if (root.getAttribute('data-mode') === 'live') {
+      if (!last.report_pending && root.getAttribute('data-mode') === 'live') {
         var anchor = (last.anchors || {})[k] || k;
         box.appendChild(el('a', { href: 'report.html#' + encodeURIComponent(anchor) }, 'Open in the report: ' + k));
       }
@@ -263,8 +264,29 @@
     }
   }
 
+  function showReportLinks(state) {
+    ['report-link', 'report-btn'].forEach(function (id) {
+      var link = document.getElementById(id);
+      if (!link) { return; }
+      var replayHeader = id === 'report-link' && root.getAttribute('data-mode') === 'replay';
+      link.hidden = replayHeader || !!state.report_pending;
+      var pending = link.nextElementSibling;
+      if (pending && !pending.hasAttribute('data-report-pending')) { pending = null; }
+      if (state.report_pending && !replayHeader) {
+        if (!pending) {
+          pending = el('span', { 'class': 'note-stale', role: 'status', 'data-report-pending': '' });
+          link.after(pending);
+        }
+        if (pending.textContent !== state.report_pending) { pending.textContent = state.report_pending; }
+      } else if (pending) {
+        pending.remove();
+      }
+    });
+  }
+
   function show(state, results) {
     last = state;
+    showReportLinks(state);
     window.PGP.state = state;
     legend();
     var badge = document.getElementById('run-state');
@@ -371,8 +393,6 @@
   function replay() {
     var bar = document.getElementById('replay');
     bar.hidden = false;
-    var report = document.getElementById('report-link');
-    if (report) { report.hidden = true; }
     fetch('frames.json').then(function (r) { return r.json(); }).then(function (data) {
       var frames = data.frames || [];
       var slider = document.getElementById('replay-slider'), play = document.getElementById('replay-play');

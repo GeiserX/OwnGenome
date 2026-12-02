@@ -62,10 +62,12 @@ def report_layout(meta) {
     def gvcf = meta.gvcf ? meta.gvcf[0].toString().replace("'", "'\\''") : ''
     def gvcf_index = meta.gvcf ? meta.gvcf[1].toString().replace("'", "'\\''") : ''
     def gvcf_suffix = gvcf_index.endsWith('.csi') ? 'csi' : 'tbi'
+    def sf_setting = meta.secondary_findings == false ? 'false' : ''
     """
     # Where og summary collect looks for each output (rust/crates/og-summary)
     S=layout/${id}
     mkdir -p "\$S"
+    if [ -n "${sf_setting}" ]; then printf 'false\\n' > "\$S/.owngenome-secondary-findings"; fi
     place() { mkdir -p "\$S/\$1" && ln -s "\$(readlink -f "\$2")" "\$S/\$1/\$(basename "\$2")"; }
     place vcf input/sample.vcf.gz && mv "\$S/vcf/sample.vcf.gz" "\$S/vcf/${id}.vcf.gz"
     gvcf='${gvcf}'; gvcf_index='${gvcf_index}'
@@ -144,7 +146,7 @@ process HTML_REPORT {
     // scripts/publish-run.sh. Run alone (without a run id) or under -stub
     // (where main.nf skips host publication), the module publishes its report
     // files here.
-    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, saveAs: { name -> name == "versions.yml" || !meta.run_id || workflow.stubRun ? name : null }
+    publishDir { "${params.outdir}/${meta.id}" }, mode: params.publish_dir_mode, overwrite: true, saveAs: { name -> name == "versions.yml" || !meta.run_id || workflow.stubRun ? name : null }
 
     input:
     tuple val(meta), path(vcf, stageAs: 'input/sample.vcf.gz'), path(outputs, stageAs: 'input/*')
@@ -206,9 +208,10 @@ process HTML_REPORT {
     """
 
     stub:
+    def sf_setting = meta.secondary_findings == false ? 'false' : 'true'
     """
     ${report_layout(meta)}
-    touch ${meta.id}_report.html
+    printf 'secondary_findings=%s\\n' '${sf_setting}' > ${meta.id}_report.html
     printf '{"run_id":"%s","sections":{}}\\n' '${meta.run_id}' > summary.json
     printf '{}\\n' > ${meta.id}_search_index.json
     printf '{}\\n' > ${meta.id}_charts.json

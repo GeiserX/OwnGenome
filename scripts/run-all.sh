@@ -25,8 +25,7 @@
 #   HLA_QC=true (OptiType beside T1K: HLA-A and HLA-B reach PharmCAT only when both agree);
 #   PRS_ACADEMIC=true (--pgs_academic true: step 25 also scores the four PGS Catalog scores free for academic research
 #   use only, after setup.sh --prs-academic; without it summary.json lists them as skipped);
-#   CPSR_SECONDARY_FINDINGS=false (--cpsr_secondary_findings false: step 17's CPSR reports the cancer genes only, not
-#   the ACMG SF genes; the report's own secondary-findings card from step 23 stays);
+#   CPSR_SECONDARY_FINDINGS=false hides secondary findings and keeps primary cancer findings;
 #   HPO=HP:0001250,HP:0001263 (the symptoms as HPO ids: step 48 ranks the variants that could explain them with Exomiser,
 #   after setup.sh --exomiser-data);
 #   EVERYTHING=true (every optional step of assets/everything.tsv: every --tools name, KIR, HLA_QC, PRS_ACADEMIC, GRIDSS,
@@ -111,6 +110,8 @@ if [ -n "${OWNGENOME_LIVE_URL:-}" ] && [ -z "${OWNGENOME_LIVE_TOKEN:-}" ]; then
 fi
 # shellcheck source=lib/common.sh
 . "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/secondary-findings.sh
+. "${SCRIPT_DIR}/lib/secondary-findings.sh"
 # shellcheck source=scripts/lib/nextflow-watchdog.sh
 . "${SCRIPT_DIR}/lib/nextflow-watchdog.sh"
 # shellcheck source=scripts/lib/nextflow-launch.sh
@@ -222,8 +223,18 @@ for f in "${input_files[@]}"; do
   [ -f "$f" ] || { echo "ERROR: INPUT=${input_mode} requires ${f}." >&2; exit 2; }
 done
 on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
-SF=${CPSR_SECONDARY_FINDINGS:-true}  # as scripts/17-cpsr.sh reads it: unset or empty is true, else true or false only
+SF_EXPLICIT=${CPSR_SECONDARY_FINDINGS:-}
+prev=""
+for a in "$@"; do
+  case "$prev:$a" in
+    --cpsr_secondary_findings:*) SF_EXPLICIT=$a ;;
+    *:--cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
+  esac
+  prev=$a
+done
+SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
 [[ "$SF" =~ ^(true|false)$ ]] || { echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${SF}'" >&2; exit 2; }
+save_secondary_findings_setting "$S" "$SF" "$SF_EXPLICIT"
 # The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
 # lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
 # and a refresh refuses while a run goes on. Without flock (macOS: brew install flock) nothing waits here.
@@ -292,6 +303,7 @@ publish_progress() {
 }
 printf '# run-all.sh: when this run started and how each step ended\nmeta\tstarted_epoch\t%s\nmeta\tstarted_utc\t%s\nmeta\tdeclared_sex\t%s\nmeta\tcommand\t%s\nmeta\tswitches\t%s\n' \
   "$(date +%s)" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$SEX" "$RERUN_CMD" "${SWITCHES[*]}" > "$STATUS"
+[ "$SF" != false ] || printf 'meta\tcpsr_secondary_findings\tfalse\n' >> "$STATUS"
 # As run-all.sh ends, however it ends: a step still 'planned' did not finish, and the time is recorded
 # (og run state reads both). A planned row gives way to the step's result, so each step keeps one row.
 finish_status() {
@@ -440,7 +452,7 @@ plan "23 Clinical filter" clinical_filter "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "31 slivar" slivar "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "17 CPSR" cpsr "$(need "${G}/vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt" "${G}/pcgr_data/${PCGR_DATA_BUNDLE}/data")" \
   && NF+=(--pcgr_data "${G}/pcgr_data/${PCGR_DATA_BUNDLE}" --vep_cache_cpsr "${G}/vep_cache")
-[[ " ${SEL[*]} " != *" cpsr "* ]] || [ "$SF" = true ] \
+[ "$SF" = true ] \
   || { NF+=(--cpsr_secondary_findings false); echo "    (CPSR_SECONDARY_FINDINGS=false: CPSR reports the cancer genes only)"; }
 plan "18 CNVpytor" cnvpytor "$(need "${G}/reference/cnvpytor/gc_hg38.pytor")" && NF+=(--cnvpytor_resources "${G}/reference/cnvpytor")
 plan "05 AnnotSV" annotsv "$(need "${G}/annotsv_annotations/Annotations_Human/Genes/GRCh38")" && NF+=(--annotsv_annotations "${G}/annotsv_annotations")
