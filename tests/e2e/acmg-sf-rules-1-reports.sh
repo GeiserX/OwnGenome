@@ -27,7 +27,7 @@ SD="${GENOME_DIR}/${SAMPLE}"
 TXT="${SD}/${SAMPLE}_report.txt"
 HTML="${SD}/${SAMPLE}_report.html"
 SUM="${SD}/summary.json"
-for f in "$TXT" "$HTML" "$SUM" "${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf" "${SD}/clinical/${SAMPLE}_clinical.vcf.gz"; do
+for f in "$TXT" "$HTML" "$SUM" "${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf" "${SD}/clinvar/${SAMPLE}_pass.vcf.gz" "${SD}/clinvar/${SAMPLE}_pass.vcf.gz.tbi" "${SD}/clinical/${SAMPLE}_clinical.vcf.gz"; do
   check "an earlier case left ${f#"$GENOME_DIR"/}" test -s "$f"
 done
 
@@ -131,7 +131,8 @@ include { HTML_REPORT } from '${REPO}/modules/local/html_report/main'
 
 workflow {
     HTML_REPORT(channel.of([[id: '${SAMPLE}', sex: 'male'], file('${SD}/vcf/${SAMPLE}.vcf.gz'), [
-        file('${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf'), file('${SD}/clinical/${SAMPLE}_clinical.vcf.gz')${extra}]]))
+        file('${SD}/clinvar/${SAMPLE}_clinvar_hits.vcf'), file('${SD}/clinvar/${SAMPLE}_pass.vcf.gz'),
+        file('${SD}/clinvar/${SAMPLE}_pass.vcf.gz.tbi'), file('${SD}/clinical/${SAMPLE}_clinical.vcf.gz')${extra}]]))
 }
 NF
   {

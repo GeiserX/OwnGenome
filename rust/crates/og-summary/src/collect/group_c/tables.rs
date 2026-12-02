@@ -155,28 +155,20 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             cell(r, "partner_a")
         }
     });
-    let of = |kind: &str| {
-        Value::Array(
-            t.rows
-                .iter()
-                .filter(|r| cell(r, "result") == kind)
-                .map(side)
-                .collect(),
-        )
+    let show_secondary = crate::secondary_findings::enabled(std::path::Path::new(c.dir))
+        .map_err(|e| e.to_string())?;
+    let visible = |kind| {
+        t.rows.iter().filter(move |r| {
+            cell(r, "result") == kind
+                && (show_secondary || !crate::secondary_findings::hides(&cell(r, "gene")))
+        })
     };
+    let of = |kind| Value::Array(visible(kind).map(side).collect());
     let v = Obj::new()
         .set("partner", opt_s(partner.as_deref()))
         .set("shared", of("shared"))
         .set("x_linked", of("x_linked"))
-        .set(
-            "one_partner",
-            count(
-                t.rows
-                    .iter()
-                    .filter(|r| cell(r, "result") == "one_partner")
-                    .count(),
-            ),
-        )
+        .set("one_partner", count(visible("one_partner").count()))
         .val();
     Ok(Some((p, v)))
 }
@@ -1398,6 +1390,16 @@ pub fn chip(c: &Ctx<'_>) -> Out {
 
 // --- step 50 --------------------------------------------------------------------
 
+/// Normalize the status used by step 50 before "not assessed".
+pub fn normalize_mei_site_status(site: &mut Value) {
+    if let Value::Object(fields) = site
+        && let Some(Value::Str(status)) = fields.get_mut("status")
+        && status == "not callable"
+    {
+        *status = "not assessed".into();
+    }
+}
+
 pub fn mei(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("mei/{}_mei_sites.tsv", c.s())) else {
         return Ok(None);
@@ -1447,7 +1449,17 @@ pub fn mei(c: &Ctx<'_>) -> Out {
         )
         .set(
             "sites",
-            Value::Array(sites.rows.iter().map(|r| dots(r, &need)).collect()),
+            Value::Array(
+                sites
+                    .rows
+                    .iter()
+                    .map(|r| {
+                        let mut site = dots(r, &need);
+                        normalize_mei_site_status(&mut site);
+                        site
+                    })
+                    .collect(),
+            ),
         )
         .val();
     Ok(Some((p, v)))

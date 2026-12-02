@@ -38,11 +38,14 @@ Run a genome (docs/getting-started.md):
   og lookup query|resolve|report [args]
                        your genotype at an rsID, a position or in a gene, from a finished run
   og report render [args]
+  og report publish [args]
                        the text and HTML report from a run's summary.json
   og live serve [args]
                        the live site of a run
   og view serve [args]
                        igv.js over one sample's reads and calls
+  og mcp [--genome-dir DIR] [--config FILE] [--share status|findings] [--sample [ALIAS=]FOLDER]... [args]
+                       experimental: a local, read-only MCP server over a run and its report, for an AI client (docs/mcp.md)
 
 Pipeline helpers (the steps run these):
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
@@ -196,6 +199,7 @@ const OWN_HELP: &[&str] = &[
     "str catalog",
     "qc sex-loss",
     "report render",
+    "report publish",
     "couple screen|genes",
     "ancestry-fine panel-map|check-map|freqs|project|chroms|report|simulate",
     "archaic table|strict|genotypes|report",
@@ -619,6 +623,7 @@ fn main() -> ExitCode {
                 &rest[1..],
             ),
             Some("charts") => io(og_render::charts::cli, &rest[1..]),
+            Some("publish") => io(og_summary::publication::cli, &rest[1..]),
             Some(other) => usage_error(&format!("unknown report tool '{other}'")),
             None => usage_error("the following arguments are required: report tool"),
         },
@@ -636,6 +641,7 @@ fn main() -> ExitCode {
             None => usage_error("the following arguments are required: view tool"),
         },
         "facts" => io(og_facts::cli, rest),
+        "mcp" => og_mcp::run(rest, tree_hash()),
         "couple" => match rest.first().map(String::as_str) {
             Some("screen") => io(og_couple::screen::cli, &rest[1..]),
             Some("genes") => io(og_couple::genes::cli, &rest[1..]),

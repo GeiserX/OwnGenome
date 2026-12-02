@@ -147,17 +147,21 @@ fn strings(items: impl IntoIterator<Item = impl AsRef<str>>) -> Value {
     Value::Array(items.into_iter().map(|item| s(item.as_ref())).collect())
 }
 
-fn table(columns: &[&str], rows: Vec<Vec<String>>) -> Value {
+fn table<const N: usize>(columns: &[&str], groups: [Vec<Vec<String>>; N]) -> Value {
+    let more = groups
+        .iter()
+        .map(|rows| rows.len().saturating_sub(TABLE_LIMIT))
+        .sum::<usize>();
+    let rows: Vec<_> = groups
+        .into_iter()
+        .flat_map(|rows| rows.into_iter().take(TABLE_LIMIT).map(strings))
+        .collect();
     if rows.is_empty() {
         return Value::Null;
     }
-    let more = rows.len().saturating_sub(TABLE_LIMIT);
     let mut table = Obj::from([
         ("columns".into(), strings(columns)),
-        (
-            "rows".into(),
-            Value::Array(rows.into_iter().take(TABLE_LIMIT).map(strings).collect()),
-        ),
+        ("rows".into(), Value::Array(rows)),
     ]);
     if more > 0 {
         table.insert("more".into(), int(more));
@@ -188,7 +192,7 @@ impl Adapter {
     }
 
     fn table(&mut self, columns: &[&str], rows: Vec<Vec<String>>) {
-        self.table = Some(table(columns, rows));
+        self.table = Some(table(columns, [rows]));
     }
 
     fn fields_table(&mut self, columns: &[&str], items: &[Value], keys: &[&str]) {
@@ -258,11 +262,17 @@ fn report_links(kinds: &[&str], paths: Option<&BTreeSet<String>>) -> Value {
 
 fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet<String>>) -> Obj {
     let raw_sections = summary.get("sections").unwrap_or(&Value::Null);
-    let sections: Vec<_> = section
+    let mut sections: Vec<_> = section
         .keys
         .iter()
         .map(|key| summary.section(key))
         .collect();
+    if section.id == "clinical-filter"
+        && let Ok(Some(standalone)) = og_render::sections::acmg_sf::standalone(summary)
+    {
+        sections.push(standalone);
+    }
+    let keys: Vec<_> = sections.iter().map(|sec| sec.key).collect();
     let states: Vec<_> = sections.iter().map(|sec| sec.state).collect();
     let state = match FrameState::of(&states) {
         FrameState::Ok => "ran",
@@ -276,6 +286,10 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
         .iter()
         .filter_map(|name| {
             let name = match *name {
+                "ACMG_NOTE" if og_summary::secondary_findings::filtered(summary.root()) => {
+                    return None;
+                }
+                "MEI_NOTE" => return Some(og_render::sections::mei::note()),
                 "ROH_NOTE" => notes::roh_note_key(get(summary.section("roh").data, "af_used")),
                 name => name,
             };
@@ -347,7 +361,7 @@ fn card(section: &Sec, chapter: &str, summary: &Summary, files: Option<&BTreeSet
     let mut card = Obj::from([
         ("id".into(), s(section.id)),
         ("title".into(), s(section.title)),
-        ("keys".into(), strings(section.keys)),
+        ("keys".into(), strings(keys)),
         ("steps".into(), Value::Array(steps)),
         ("state".into(), s(state)),
         ("anchor".into(), s(section.id)),
@@ -468,6 +482,9 @@ pub(crate) struct Finding {
     pub(crate) title: String,
     text: String,
     pub(crate) gene: Value,
+    /// Every gene the row covers, when `gene` holds only the first; the
+    /// page does not show it.
+    genes: Vec<String>,
     pub(crate) detail: Option<String>,
     evidence: Vec<Value>,
     pub(crate) viewer: Option<String>,
@@ -489,6 +506,7 @@ impl Finding {
             title: plain(title.as_ref()),
             text: plain(text.as_ref()),
             gene: Value::Null,
+            genes: Vec::new(),
             detail: None,
             evidence: Vec::new(),
             viewer: None,
@@ -498,6 +516,11 @@ impl Finding {
 
     fn gene(mut self, gene: &Value) -> Self {
         self.gene = gene.clone();
+        self
+    }
+
+    fn genes(mut self, genes: &[&str]) -> Self {
+        self.genes = genes.iter().map(|g| (*g).to_owned()).collect();
         self
     }
 
@@ -690,10 +713,24 @@ fn object_row(v: &Value) -> Read<()> {
 }
 
 fn finding_rows(summary: &Summary) -> Vec<Finding> {
+    rows_of(summary, true)
+}
+
+/// The findings of `summary`. For the `page`, a ClinVar hit in a gene the
+/// clinical card or the carrier list already reports is left out, the
+/// ClinVar hits and the Exomiser genes are cut to what the page lists, and
+/// an Exomiser title gives the gene's rank. Otherwise every row stays and
+/// no title gives a rank, for a reader that hides rows first: it leaves a
+/// hit out only while that other row is shown, a hidden row takes no place
+/// from a shown one, and no rank shows a gap where a hidden gene sat.
+fn rows_of(summary: &Summary, page: bool) -> Vec<Finding> {
     let mut found = Vec::new();
-    let excluded = clinical::clinical_findings(summary, &mut found);
-    clinvar::findings(summary, &excluded, &mut found);
-    sv::findings(summary, &mut found);
+    let mut excluded = clinical::clinical_findings(summary, &mut found);
+    if !page {
+        excluded.clear();
+    }
+    clinvar::findings(summary, &excluded, page, &mut found);
+    sv::findings(summary, page, &mut found);
     clinical::family_findings(summary, &mut found);
     pgx::findings(summary, &mut found);
     qc::findings(summary, &mut found);
@@ -1019,6 +1056,99 @@ pub fn closable_of(root: &Value) -> Vec<og_render::index::Closable> {
     )
 }
 
+/// One finding of the results page, typed for a reader outside the site
+/// (`og mcp`), from the page's own builders.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FindingView {
+    pub id: String,
+    /// `act`, `medicine`, `review`, `carrier` or `trust`.
+    pub level: &'static str,
+    /// The level as the page words it ("Tell your prescriber").
+    pub level_words: &'static str,
+    /// The report section (card) the finding comes from.
+    pub section: &'static str,
+    pub title: String,
+    pub text: String,
+    /// The gene as the row gives it; a row over several genes may name
+    /// them all here ("BRCA1,NBR2") or only the first, so a reader that
+    /// gates by gene must read `genes`, the title and the text too.
+    pub gene: Option<String>,
+    /// Every gene the row covers, for a row that lists them (a structural
+    /// variant over several genes); else empty.
+    pub genes: Vec<String>,
+    pub detail: Option<String>,
+    /// `(label, value)` pairs.
+    pub evidence: Vec<(String, String)>,
+    pub caveat: Vec<String>,
+    pub plan: &'static [&'static str],
+    /// The locus the reads viewer opens.
+    pub viewer: Option<String>,
+}
+
+/// Every finding row of `summary`, in the page's order; an error, never an
+/// empty list, when the summary cannot be read. Unlike the page, it adds no
+/// row for a flagged card that has none of its own (that row is built from
+/// the card's counts, which may count rows a reader hides), and it keeps
+/// every ClinVar hit: the page leaves out a hit in a gene that the clinical
+/// card or the carrier list reports, and a reader that hides rows must
+/// apply that rule after it hides them, or a hidden row would remove a
+/// shown one. For the same reason it keeps every ClinVar hit and Exomiser
+/// gene past the page's cut, and an Exomiser title gives no rank. Related
+/// findings are left to the reader.
+pub fn findings(summary: &Value) -> Result<Vec<FindingView>, String> {
+    let summary = parsed(summary)?;
+    let cards: Vec<_> = CHAPTERS
+        .iter()
+        .flat_map(|chapter| {
+            chapter
+                .sections
+                .iter()
+                .map(|sec| card(sec, chapter.id, &summary, None))
+        })
+        .collect();
+    Ok(rows_of(&summary, false)
+        .into_iter()
+        .map(|f| {
+            let caveat = cards
+                .iter()
+                .find(|c| c.get("id").is_some_and(|v| str_val(v) == f.card))
+                .and_then(|c| c.get("caveat"))
+                .map(|v| list(v).iter().map(text).collect())
+                .unwrap_or_default();
+            let gene = match &f.gene {
+                Value::Null => None,
+                v => Some(text(v)).filter(|g| !g.is_empty()),
+            };
+            let evidence = f
+                .evidence
+                .iter()
+                .map(|pair| {
+                    let pair = list(pair);
+                    (
+                        pair.first().map(text).unwrap_or_default(),
+                        pair.get(1).map(text).unwrap_or_default(),
+                    )
+                })
+                .collect();
+            FindingView {
+                level: f.level.name(),
+                level_words: f.level.words(),
+                section: f.card,
+                plan: f.level.plan(),
+                id: f.id,
+                title: f.title,
+                text: f.text,
+                gene,
+                genes: f.genes,
+                detail: f.detail,
+                evidence,
+                caveat,
+                viewer: f.viewer,
+            }
+        })
+        .collect())
+}
+
 #[derive(Default)]
 struct Args {
     summary: String,
@@ -1093,12 +1223,26 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         .map_err(|e| e.to_string())?;
         let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
+        if args.summary != "-" && !args.tag_search {
+            let dir = std::path::Path::new(&args.summary)
+                .parent()
+                .unwrap_or(std::path::Path::new("."));
+            if !og_summary::secondary_findings::enabled(dir).map_err(|e| e.to_string())?
+                && !og_summary::secondary_findings::filtered(&root)
+            {
+                return Err(
+                    "secondary findings are off. Generate a filtered summary first.".into(),
+                );
+            }
+        }
         let result = if args.tag_search {
+            let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
             let summary = parsed(val(&root, "summary"))?;
             let mut terms = val(&root, "terms").clone();
             veil::tag_search(&mut terms, &veil::spans(&finding_rows(&summary)))?;
             terms
         } else {
+            let root = og_summary::callability::load_summary(&text).map_err(|e| e.to_string())?;
             let summary = parsed(&root)?;
             if args.spans {
                 veil::spans_json(&finding_rows(&summary))

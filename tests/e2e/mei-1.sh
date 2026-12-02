@@ -18,7 +18,7 @@
 #     precision, the Alu calls inside the benchmark regions within 100 bp of
 #     any GIAB insertion, at least 0.80;
 #   - the catalog: the BAM has none of chr9, chrX and chr11, so all three
-#     known disease insertions are not callable;
+#     known disease insertions are not assessed;
 #   - AnnotSV on the calls, with the made-up AnnotSV data of
 #     tests/fixtures/annotsv/class45.sh plus one made-up gene, FIXCHR20, over
 #     all of chr20 (two exons at its ends): every call comes back in
@@ -136,9 +136,9 @@ M="${G}/${H}/mei/${H}"
 check "the step says MEGAnE used its fixed thresholds on one chromosome" grep -q "used fixed ones" "$STEP_LOG"
 check "MEGAnE's VCF is kept" grep -q '^#CHROM' "${M}_megane.vcf"
 check_ge "the calls table has insertions" "$(awk 'NR > 1' "${M}_mei.tsv" 2>/dev/null | wc -l | tr -d ' ')" 10
-check_eq "the catalog: chr9, chrX and chr11 are not in the BAM, so every row is not callable" \
+check_eq "the catalog: chr9, chrX and chr11 are not in the BAM, so every row is not assessed" \
   "$(awk -F'\t' 'NR > 1 {print $1 ":" $(NF - 2)}' "${M}_mei_sites.tsv" 2>/dev/null | paste -sd, -)" \
-  "FKTN:not callable,TAF1:not callable,BBS1:not callable"
+  "FKTN:not assessed,TAF1:not assessed,BBS1:not assessed"
 
 # AnnotSV's columns: every call inside FIXCHR20, with a location there, class NA.
 annotsv_cols() {  # annotsv_cols TABLE: "<calls>/<in FIXCHR20>/<with a FIXCHR20 location>/<class NA>"

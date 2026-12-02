@@ -102,6 +102,10 @@ on:
         description: 'e2e: one serial shard that measures each case and what it reads, and prints a new scripts/ci/e2e-case-times.tsv'
         type: boolean
         default: false
+      fast_gate:
+        description: 'e2e: stop each shard before its cases when Guard, Lint, Docs, Nextflow or Personal data already failed on this commit (scripts/ci/fast-gate.sh)'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -516,6 +520,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # A shard holds a runner for one to two hours, and a commit whose fast
+      # check already failed cannot land as it is. So a shard asks first and
+      # stops when a job of Guard, Lint, Docs, Nextflow or Personal data has
+      # failed on the same commit (scripts/ci/fast-gate.sh). Checks that still
+      # run, or pass, never stop it, and neither does a failed read. After a
+      # re-run turns the check green, re-run the failed jobs of this run. Pushes
+      # to main and the monthly run never stop: no input could override them.
+      - name: Stop when a fast check already failed on this commit
+        if: ${{ matrix.job != 'base' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.fast_gate)) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: scripts/ci/fast-gate.sh
 
       # The same cases take about a third longer on some runners than on
       # others; the CPU line lets a timing claim name the hardware.

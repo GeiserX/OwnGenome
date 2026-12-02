@@ -645,9 +645,9 @@ fn parascopy_data_with(
 /// yleaf/data in Yleaf YLEAF_DATA_VERSION's tag archive (step 37), then the
 /// current Y tree beside them in data/ytree: YFull's tree, Yleaf's two SNP
 /// tables and the chrY strict mask, each at its pin. A failed download of
-/// the current tree is a warning, not a failure; version.txt names every
-/// pin, so a re-pin installs the tables again; a mask that matches its pin
-/// is kept with no download.
+/// the current tree is a warning, not a failure. version.txt names every
+/// pin, and re-pinning the tree keeps the mask and position tables that
+/// still match their own pins.
 pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let v = r.version("YLEAF_DATA_VERSION");
     let dest = format!("{}/reference/yleaf-{v}", r.genome);
@@ -742,7 +742,6 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     };
     let mask_sha = r.version("YCALLABLE_MASK_SHA256");
     let mask = p(&format!("{yt}/callable_mask_chrY.fasta.gz"));
-    let mask_ok = nonempty(&mask) && sha256(&mask) == mask_sha;
     let want = format!(
         "tree\t{label}\npositions\tYleaf {} GRCh38 SNP tables (GPL-3.0)\npins\t{} {} {} {} {} {} {}",
         r.version("YTREE_POSITIONS_VERSION"),
@@ -756,7 +755,7 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     );
     let version_txt = p(&format!("{yt}/version.txt"));
     if nonempty(&version_txt) && cat(&version_txt) == want {
-        if mask_ok {
+        if nonempty(&mask) && sha256(&mask) == mask_sha {
             let _ = writeln!(
                 out,
                 "[OK] Current Y tree ({label}, step 37) already present."
@@ -787,21 +786,12 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         return 0;
     }
-    if !rm_rf(&p(&ytp), err) || !mkdir(&p(&ytp), err) {
+    let tree_dir = p(&yt);
+    let staging_dir = p(&ytp);
+    if !rm_rf(&staging_dir, err) || !mkdir(&staging_dir, err) {
         return 1;
     }
-    // A mask that matches its pin is kept: a new tree pin does not download
-    // it again. Reuse the two position tables independently by checksum.
-    if mask_ok
-        && !cp(
-            &mask,
-            &p(&format!("{ytp}/callable_mask_chrY.fasta.gz")),
-            err,
-        )
-    {
-        return 1;
-    }
-    let positions = [
+    let auxiliary = [
         (
             "positions_ftdna_hg38.txt",
             ftdna_url,
@@ -812,57 +802,59 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             yfull_url,
             r.version("YTREE_YFULL_SHA256"),
         ),
+        ("callable_mask_chrY.fasta.gz", mask_url, mask_sha),
     ];
-    let checked_position = |name: &str, sha: &str| {
-        let prior = p(&format!("{yt}/{name}"));
-        nonempty(&prior) && sha256(&prior) == sha
-    };
+    // Hard-link files that still match their own pins, so replacing the
+    // tree directory keeps them even if the download cannot be repeated.
+    let mut retained = Vec::new();
+    for (file, _, pin) in &auxiliary {
+        let from = tree_dir.join(file);
+        if !from.is_file() || sha256(&from) != *pin {
+            continue;
+        }
+        let to = staging_dir.join(file);
+        if let Err(e) = std::fs::hard_link(&from, &to) {
+            let _ = writeln!(
+                err,
+                "ln: cannot link '{}' to '{}': {}",
+                show(&from),
+                show(&to),
+                os(&e)
+            );
+            return 1;
+        }
+        retained.push(*file);
+    }
     let got = r.fetch(
         tree_url,
-        &p(&format!("{ytp}/current_tree.json")),
+        &staging_dir.join("current_tree.json"),
         "sha256",
         &r.version("YTREE_SHA256"),
         err,
-    ) && positions.iter().all(|(name, url, sha)| {
-        let stage = p(&format!("{ytp}/{name}"));
-        if checked_position(name, sha) {
-            cp(&p(&format!("{yt}/{name}")), &stage, err)
-        } else {
-            r.fetch(url, &stage, "sha256", sha, err)
-        }
-    }) && (mask_ok
-        || r.fetch(
-            mask_url,
-            &p(&format!("{ytp}/callable_mask_chrY.fasta.gz")),
-            "sha256",
-            &mask_sha,
-            err,
-        ));
+    ) && auxiliary.iter().all(|(file, url, pin)| {
+        retained.contains(file) || r.fetch(url, &staging_dir.join(file), "sha256", pin, err)
+    });
     if !got {
-        // Yleaf's own data is in place, so step 37 still runs on Yleaf's
-        // tree. Clear the stale tree and keep files that still match their pins.
+        // Yleaf's own data still works. Remove the stale tree and version
+        // marker, but leave the valid files for the next download attempt.
         let _ = writeln!(
             out,
             "[WARN] Could not download the current Y tree ({label}); step 37 will place the sample on Yleaf's tree only. Run this again to retry."
         );
-        rm_rf(&p(&ytp), err);
-        if let Ok(entries) = std::fs::read_dir(&yt) {
+        rm_rf(&staging_dir, err);
+        if let Ok(entries) = std::fs::read_dir(&tree_dir) {
             for entry in entries.filter_map(Result::ok) {
                 let name = entry.file_name();
-                let keep_mask = name == "callable_mask_chrY.fasta.gz" && mask_ok;
-                let keep_position = positions
-                    .iter()
-                    .any(|(file, _, sha)| name == *file && checked_position(file, sha));
-                if !keep_mask && !keep_position {
+                if !retained.iter().any(|file| name == *file) {
                     rm_rf(&entry.path(), err);
                 }
             }
         }
         return 0;
     }
-    if !write_line(&p(&format!("{ytp}/version.txt")), &want, err)
-        || !rm_rf(&p(&yt), err)
-        || !mv(&p(&ytp), &p(&yt), err)
+    if !write_line(&staging_dir.join("version.txt"), &want, err)
+        || !rm_rf(&tree_dir, err)
+        || !mv(&staging_dir, &tree_dir, err)
     {
         return 1;
     }
@@ -2016,12 +2008,8 @@ mod tests {
     }
 
     #[test]
-    fn yleaf_data_fails_without_deleting_good_mask_when_staging_or_publish_fails() {
-        use std::os::unix::fs::PermissionsExt;
-        if is_root() {
-            eprintln!("skipped: root bypasses mode 500 directory permissions");
-            return;
-        }
+    fn yleaf_data_keeps_pinned_files_on_tree_repin_and_filesystem_error() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let d = std::env::temp_dir().join(format!("og-tools-yleaf-fail-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -2095,9 +2083,62 @@ mod tests {
             .unwrap()
             .trim_matches('"')
             .to_owned();
-        let env = std::collections::BTreeMap::new();
+        let env = std::collections::BTreeMap::from([("FETCH_TRIES".to_owned(), "1".to_owned())]);
 
-        // Case 1: ytree.part has an unremovable directory at the mask copy target.
+        let genome = d.join("repin");
+        let (_dest, yt, mask) = setup_yleaf_base(&genome, &yleaf_v);
+        let ftdna = yt.join("positions_ftdna_hg38.txt");
+        let yfull = yt.join("positions_yfull_hg38.txt");
+        std::fs::write(&ftdna, ftdna_bytes).unwrap();
+        std::fs::write(&yfull, yfull_bytes).unwrap();
+        let version = yt.join("version.txt");
+        std::fs::write(&version, "stale\n").unwrap();
+        let pinned = [&mask, &ftdna, &yfull];
+        let inodes = pinned.map(|file| std::fs::metadata(file).unwrap().ino());
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let run = Run::new(
+            &sr,
+            crate::install::Vars::from_map(env.clone()),
+            "setup.sh",
+            &show(&genome),
+            true,
+            &mut err,
+        )
+        .unwrap();
+
+        assert_eq!(yleaf_data(&run, &mut out, &mut err), 0);
+        assert_eq!(
+            std::fs::read(yt.join("current_tree.json")).unwrap(),
+            tree_bytes
+        );
+        assert!(cat(&version).starts_with("tree\tYFull YTree "));
+        assert_eq!(
+            pinned.map(|file| std::fs::metadata(file).unwrap().ino()),
+            inodes,
+            "a tree re-pin must retain the installed files that match their pins"
+        );
+
+        // An unavailable new tree leaves usable pinned files for the next
+        // attempt. With no version marker, the stale tree stays inactive.
+        let tree_source = fixture.join("current_tree.json");
+        std::fs::remove_file(&tree_source).unwrap();
+        std::fs::write(&version, "stale\n").unwrap();
+        std::fs::write(&yfull, "wrong pin\n").unwrap();
+        assert_eq!(yleaf_data(&run, &mut out, &mut err), 0);
+        assert!(!version.exists());
+        assert!(!yt.join("current_tree.json").exists());
+        assert!(!yfull.exists());
+        assert_eq!(std::fs::metadata(&mask).unwrap().ino(), inodes[0]);
+        assert_eq!(std::fs::metadata(&ftdna).unwrap().ino(), inodes[1]);
+        std::fs::write(&tree_source, tree_bytes).unwrap();
+
+        if is_root() {
+            eprintln!("skipped permission cases: root bypasses mode 500 directory permissions");
+            std::fs::remove_dir_all(&d).unwrap();
+            return;
+        }
+
+        // Case 1: ytree.part has an unremovable directory at the staged mask path.
         let g1 = d.join("g1");
         let (_dest1, yt1, mask1) = setup_yleaf_base(&g1, &yleaf_v);
         let ytp_mask_dir = yt1
@@ -2131,7 +2172,7 @@ mod tests {
             "must not print [OK] Current Y tree on staging failure: {out1_s}"
         );
         assert!(
-            err1_s.contains("rm:") || err1_s.contains("cp:") || err1_s.contains("mkdir:"),
+            err1_s.contains("rm:") || err1_s.contains("ln:") || err1_s.contains("mkdir:"),
             "expected fs error on stderr, got: {err1_s}"
         );
         assert!(

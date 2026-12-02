@@ -2,6 +2,10 @@
 
 Every failure encountered during pipeline development (Mar 2026), documented so they don't happen again.
 
+## Setup A/B seed copies
+
+When an installer rewrote a seeded file in place, a hard link carried the write back to the source seed. The second installer then started with the first installer's changes. `tests/setup/ab.sh` now gives each installer its own copy and uses copy-on-write clones when supported.
+
 ## Docker Image Issues
 
 ### AnnotSV: Official image doesn't exist
@@ -113,7 +117,7 @@ macOS is arm64; most Linux servers are amd64. Images built on Mac without `--pla
 Always use `--rm` for analysis containers to avoid accumulating stopped containers. Use `-d` (detached) for long-running jobs.
 
 ### Run containers as the caller, not as root
-Most bioinformatics containers name a non-root user of their own, which may not be able to write to a bind-mounted host folder. The early scripts ran every container with `--user root`, which left root-owned files in the sample folder. The step scripts now start each container through `run_in` (`scripts/lib/common.sh`) as the caller (`--user` with the caller's UID and GID, `HOME=/tmp`), with only the sample folder writable, plus any folder the call names with `--rw` (a shared index, for example). A step whose image cannot run unprivileged passes `--root` at its call, with the reason in a comment. The Nextflow `docker` profile runs each task as the caller too (`-u ${UID}:${GROUPS}`, `HOME=/tmp`). `CPSR`, `CNVPYTOR` and `MITO_VARIANTS` (step 20's shifted-reference pass) run as root, and each gives its work files back to the caller when its script ends, also when it fails; Nextflow's `docker.fixOwnership` does it only after a task that succeeds, and only in an image whose `chown` knows GNU's `--from` (BusyBox's does not). A file they write outside their work directory stays root's.
+Most bioinformatics containers name a non-root user of their own, which may not be able to write to a bind-mounted host folder. The early scripts ran every container with `--user root`, which left root-owned files in the sample folder. The step scripts now start each container through `run_in` (`scripts/lib/common.sh`) as the caller (`--user` with the caller's UID and GID, `HOME=/tmp`), with only the sample folder writable, plus any folder the call names with `--rw` (a shared index, for example). A step whose image cannot run unprivileged passes `--root` at its call, with the reason in a comment. The Nextflow `docker` profile runs each task as the caller too (`-u ${UID}:${GROUPS}`, `HOME=/tmp`). `CNVPYTOR` and `MITO_VARIANTS` (step 20's shifted-reference pass) run as root, and each gives its work files back to the caller when its script ends, also when it fails; Nextflow's `docker.fixOwnership` does it only after a task that succeeds, and only in an image whose `chown` knows GNU's `--from` (BusyBox's does not). A file they write outside their work directory stays root's.
 
 ## CI / Workflow Issues
 
