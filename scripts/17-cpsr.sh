@@ -86,26 +86,32 @@ case "${CPSR_SECONDARY_FINDINGS:-true}" in
   *) echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${CPSR_SECONDARY_FINDINGS}'" >&2; exit 1 ;;
 esac
 
-# --root: the PCGR image has not been shown to run as an unprivileged user.
-# The VEP cache and the PCGR bundle stay writable as before: no CI run shows
-# that PCGR and its VEP never write into them.
-run_in --root --cpus 4 --memory 16g \
+# CPSR gives bcftools sort its output path as a temporary-directory prefix.
+# Put the output below the mount so the sorter can create a sibling as the caller.
+CPSR_STAGE=$(mktemp -d "$OUTPUT_DIR/.cpsr.XXXXXX")
+trap 'rm -rf -- "$CPSR_STAGE"' EXIT
+mkdir "$CPSR_STAGE/report"
+run_in --cpus 4 --memory 16g \
   -v "${VEP_DIR}:/mnt/.vep" \
   -v "${REFDATA_DIR}:/mnt/bundle" \
   -v "${SAMPLE_DIR}/${VCF_DIR}:/mnt/inputs" \
-  -v "${SAMPLE_DIR}/cpsr:/mnt/outputs" \
+  -v "$CPSR_STAGE:/mnt/outputs" \
   "${PCGR_IMAGE}" \
   cpsr \
     --input_vcf "/mnt/inputs/${SAMPLE}.vcf.gz" \
     --vep_dir /mnt/.vep \
     --refdata_dir /mnt/bundle \
-    --output_dir /mnt/outputs \
+    --output_dir /mnt/outputs/report \
     --genome_assembly grch38 \
     --sample_id "${CPSR_ID}" \
     --panel_id 0 \
     ${CPSR_EXTRA[@]+"${CPSR_EXTRA[@]}"} \
     --force_overwrite
-sh "${PGP_ROOT}/bin/cpsr_sample_id" --rename "$OUTPUT_DIR" "$SAMPLE"
+sh "${PGP_ROOT}/bin/cpsr_sample_id" --rename "$CPSR_STAGE/report" "$SAMPLE"
+for result in "$CPSR_STAGE/report/"*; do
+  [ -e "$result" ] || break
+  mv -f -- "$result" "$OUTPUT_DIR/"
+done
 
 # The cDNA read check of step 06 on CPSR's P/LP rows (final class or CPSR's
 # own): spliced cDNA or expression-vector DNA in the sample gives alt reads

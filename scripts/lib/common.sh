@@ -158,7 +158,7 @@ run_in() {
   if $isolate; then args+=(--network none); fi
   # --root is explicit: the container runs as root (--user 0:0) even when
   # the image names another user. It is for an image that has not been shown
-  # to run unprivileged, for example PCGR in scripts/17-cpsr.sh.
+  # to run unprivileged, such as the shifted-reference GATK pass in scripts/20-mtoolbox.sh.
   if $root; then
     args+=(--user 0:0)
   else
@@ -602,12 +602,12 @@ adopt() {
 # release builds a new index.
 HLA_DB_RELEASE=${HLA_DB_RELEASE:-3.66.0}
 GENCODE_RELEASE=50
-DELLY_EXCL_COMMIT=72a05f3cd23bf55f1edd723b9504a0faf1fba230
 # shellcheck disable=SC2034  # read by setup.sh and validate-setup.sh
 DATA_FILES="delly_exclude cytoband hla_dat gencode_genes gencode_exons"
 # The chromosome bands ship with the repository; setup copies them, so step 10,
 # --cytoband and the genome map read the same bytes (assets/reference/README.md
 # says how the file was made).
+# shellcheck disable=SC2034  # validate-setup.sh compares the installed copy
 CYTOBAND_ASSET="${PGP_ROOT}/assets/reference/cytoBand.hg38.txt"
 
 # data_file NAME: print the host path of data file NAME and return 0 when it
@@ -638,94 +638,8 @@ data_file() {
 # assets/reference) and store data file NAME unless it is installed. Progress
 # goes to stderr. Returns 1 when it cannot.
 install_data_file() {
-  local out url gz md5 zip
-  out=$(data_file "$1") && return 0
-  [ -n "$out" ] || return 2
-  case "$1" in
-    delly_exclude)
-      fetch "https://raw.githubusercontent.com/dellytools/delly/${DELLY_EXCL_COMMIT}/excludeTemplates/human.hg38.excl.tsv" \
-        "$out" sha256 caef8593f82f513694ae41b429680eab8abe39c057a119dae7760715aef006ee >&2 || return 1 ;;
-    cytoband)
-      # No download: the asset holds the chr1-22, X and Y rows of UCSC's
-      # cytoBand.txt.gz, sha256
-      # e514e48b0a12a516fd5231b44241a20a282f290bdd6131cadcddc6276ee26082.
-      # TelomereHunter reports every other row (ALT, random, chrM) as invalid.
-      mkdir -p "$(dirname "$out")" || return 1
-      if ! { cp "$CYTOBAND_ASSET" "${out}.tmp" && mv -f "${out}.tmp" "$out"; }; then
-        rm -f "${out}.tmp"
-        echo "ERROR: could not copy ${CYTOBAND_ASSET} to ${out}" >&2
-        return 1
-      fi ;;
-    hla_dat)
-      url="https://raw.githubusercontent.com/ANHIG/IMGTHLA/v${HLA_DB_RELEASE}-alpha"
-      zip=$(source_of hla_dat path) || return 1
-      adopt "${out}.zip" "$zip"
-      # md5checksum.txt lines read "MD5 (hla.dat.zip) = <md5>".
-      # net: checksum, the md5 of hla.dat.zip that the release lists
-      md5=$(_get "${url}/md5checksum.txt" - 2>/dev/null | awk '$2 == "(hla.dat.zip)" {print $NF}') || md5=""
-      if [ -z "$md5" ]; then
-        echo "ERROR: no md5 for hla.dat.zip in ${url}/md5checksum.txt (is ${HLA_DB_RELEASE} an IPD-IMGT/HLA release?)" >&2
-        return 1
-      fi
-      fetch "${url}/hla.dat.zip" "$zip" md5 "$md5" >&2 || return 1
-      # The T1K image has Perl's unzip module; the host may have no unzip.
-      # shellcheck disable=SC2154  # T1K_IMAGE comes from versions.env
-      run_in --rw "$(dirname "$out")" "$T1K_IMAGE" perl -e \
-        'use IO::Uncompress::Unzip qw(unzip $UnzipError); unzip($ARGV[0] => $ARGV[1]) or die "unzip failed: $UnzipError\n";' \
-        "$(cpath "$zip")" "$(cpath "${out}.tmp")" >&2 || { rm -f "${out}.tmp"; return 1; }
-      if ! grep -q 'IPD-IMGT/HLA' "${out}.tmp" 2>/dev/null; then
-        rm -f "${out}.tmp"
-        echo "ERROR: ${zip} held no IPD-IMGT/HLA hla.dat" >&2
-        return 1
-      fi
-      mv -f "${out}.tmp" "$out"
-      done_with "$zip" >&2 ;;
-    gencode_genes|gencode_exons)
-      _install_gencode || return 1 ;;
-  esac
-  [ -s "$out" ]
-}
-
-# _install_gencode: download GENCODE's basic annotation once and write from it
-# each of gencode_genes and gencode_exons that is missing; the download is
-# kept (done_with). Fails when one of them cannot be written.
-_install_gencode() {
-  local genes exons url gz md5s rc=0
-  genes=$(data_file gencode_genes) || true
-  exons=$(data_file gencode_exons) || true
-  url=$(source_of gencode url) && gz=$(source_of gencode path) && md5s=$(source_of gencode value) || return 1
-  adopt "${genes}.download.gz" "$gz" "$url" md5 "$md5s"
-  fetch "$url" "$gz" md5 "$md5s" >&2 || return 1
-  # The download is in the downloads folder: the tables' own folder may not
-  # be there yet.
-  mkdir -p "$(dirname "$genes")" "$(dirname "$exons")"
-  if [ ! -s "$genes" ]; then
-    _gz_to "$gz" "$genes" awk -F'\t' '$3 == "gene"' || rc=1
-  fi
-  if [ ! -s "$exons" ]; then
-    _gz_to "$gz" "$exons" _gtf_exons || rc=1
-  fi
-  [ "$rc" -ne 0 ] || done_with "$gz" >&2
-  return "$rc"
-}
-
-# _gtf_exons: the exon lines of a GTF on stdin as a sorted BED, once each.
-_gtf_exons() {
-  awk -F'\t' -v OFS='\t' '$3 == "exon" {print $1, $4 - 1, $5}' | LC_ALL=C sort -k1,1 -k2,2n -k3,3n -u
-}
-
-# _gz_to GZ OUT COMMAND...: write GZ, uncompressed and piped through COMMAND,
-# to OUT (through OUT.tmp). Fails, keeping no OUT, when COMMAND writes nothing.
-_gz_to() {
-  local gz=$1 out=$2
-  shift 2
-  if gzip -cd "$gz" | "$@" > "${out}.tmp" && [ -s "${out}.tmp" ]; then
-    mv -f "${out}.tmp" "$out"
-  else
-    rm -f "${out}.tmp"
-    echo "ERROR: no usable lines for $(basename "$out") in $(basename "$gz")" >&2
-    return 1
-  fi
+  GENOME_DIR="${GENOME_DIR:?}" HLA_DB_RELEASE="$HLA_DB_RELEASE" CONTAINER_ENGINE="$CONTAINER_ENGINE" \
+    og_setup install --part data-file "$1"
 }
 
 # _keep_lines GZ OUT AWK_CONDITION: write the tab-separated lines of GZ that
@@ -850,7 +764,7 @@ clinical_disk_ok() {
 install_pcgr_bundle() {
   [ "${OG_SETUP:-og}" = bash ] || { og_setup install --part pcgr-bundle "$@"; return; }
   local dir=$1 url tarball tmp
-  if [ -d "${dir}/${PCGR_DATA_BUNDLE}/data" ]; then
+  if [ -d "${dir}/${PCGR_DATA_BUNDLE}/data/grch38" ]; then
     echo "[OK] PCGR/CPSR ${PCGR_DATA_BUNDLE} bundle already present."
     return 0
   fi
@@ -871,7 +785,7 @@ install_pcgr_bundle() {
   # An incomplete destination is never mistaken for a completed bundle.
   if [ -e "${dir}/${PCGR_DATA_BUNDLE}" ]; then
     rm -rf "$tmp"
-    echo "ERROR: ${dir}/${PCGR_DATA_BUNDLE} exists without data; remove it and retry." >&2
+    echo "ERROR: ${dir}/${PCGR_DATA_BUNDLE} exists without data/grch38; remove it and retry." >&2
     return 1
   fi
   if ! mv "$tmp" "${dir}/${PCGR_DATA_BUNDLE}"; then

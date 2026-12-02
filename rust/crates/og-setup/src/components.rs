@@ -420,7 +420,7 @@ pub const TABLE: &[Component] = &[
             "VEP 116, the PCGR/CPSR bundle and VEP 115",
             &[
                 "vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt",
-                "pcgr_data/${PCGR_DATA_BUNDLE}/data",
+                "pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38",
                 "vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt",
             ],
             &[],

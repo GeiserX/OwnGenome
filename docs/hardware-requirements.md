@@ -186,9 +186,15 @@ To let the other services on the machine win, give the pipeline fewer shares and
 // This value replaces the docker profile's container options, so it repeats --network none.
 // A process with container options of its own keeps them instead and does not
 // get the lower share: EXOMISER and MITO_VARIANTS (in their modules), and
-// VNTYPER, CPSR and CNVPYTOR (the docker profile in nextflow.config). Give
+// VNTYPER and CNVPYTOR (the docker profile in nextflow.config). Give
 // those a withName block of their own with their options plus --cpu-shares.
 process.containerOptions = '--network none --cpu-shares 256'
+// PRS runs on the host. Its nested pgsc_calc sets its own network policy.
+process {
+    withName: 'PRS' {
+        containerOptions = '--cpu-shares 256'
+    }
+}
 // Everything running at once stays within this. Keep it at least --max_cpus and
 // --max_memory, or Nextflow refuses the tasks that ask for more.
 executor {

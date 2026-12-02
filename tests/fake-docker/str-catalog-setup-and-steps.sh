@@ -201,3 +201,15 @@ rm -f "${EH_DIR}/sample1_eh_stranger.vcf"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 stranger-after-bundled "${SCRIPTS}/09b-stranger.sh" sample1
 docker_log_has 'variant_catalog_grch38\.json' "after EH_CATALOG=bundled step 9b did not grade with Stranger's GRCh38 catalog"
+
+# The setup stamp is a handoff between the two installers. Both choices
+# must write identical bytes on independent installs from the pinned inputs.
+for extra in no yes; do
+  for side in bash og; do
+    rm -f "${DIR}/catalog.json" "${DIR}/str_ranges.tsv" "${DIR}/catalog.stamp"
+    OG_SETUP="$side" STR_EXTRA_LOCI="$extra" FAKE_DOWNLOAD_DIR="$SERVED" \
+      run_expect 0 "stamp-$side-$extra" "${SCRIPTS}/setup.sh" --strchive-data "$GENOME_DIR"
+    cp "${DIR}/catalog.stamp" "${CASE_WORK}/stamp-$side-$extra"
+  done
+  cmp "${CASE_WORK}/stamp-bash-$extra" "${CASE_WORK}/stamp-og-$extra"
+done
