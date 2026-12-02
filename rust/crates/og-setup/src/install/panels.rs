@@ -2775,6 +2775,7 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
             val(r, "PICARD_IMAGE"),
             s("java"),
             s(ARCHAIC_LIFTOVER_XMX),
+            s("-XX:+ExitOnOutOfMemoryError"),
             s("-jar"),
             s("/usr/picard/picard.jar"),
             s("LiftoverVcf"),
