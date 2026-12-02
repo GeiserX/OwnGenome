@@ -2280,8 +2280,8 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     d.put(
         CLINVAR,
         format!(
-            "{VCF}chr14\t23412800\t.\tA\tT\t.\tPASS\tGENEINFO=MYH7:1;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n\
-             chr7\t117530000\t.\tA\tG\t.\tPASS\tGENEINFO=CFTR:2;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:40\n"
+            "{VCF}chr14\t23412800\t.\tA\tT\t.\tPASS\tGENEINFO=MYH7:1;CLNSIG=Pathogenic\tGT:AD:GQ:DP\t0/1:20,20:60:40\n\
+             chr7\t117530000\t.\tA\tG\t.\tPASS\tGENEINFO=CFTR:2;CLNSIG=Pathogenic\tGT:AD:GQ:DP\t0/1:20,20:60:40\n"
         ),
     );
     d.put(
