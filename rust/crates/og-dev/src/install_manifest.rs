@@ -16,9 +16,10 @@
 //! manifests. Left out: the folder `downloads` at the top (raw downloads,
 //! kept or not by choice) and each `--exclude` path with all under it. A
 //! file whose name ends in `.log` (a tool log, with times and hosts in it)
-//! is listed for its presence only: `f`, then `-` for its size, sha256,
-//! mode and digests. In a name, a tab, a newline, a carriage return, a
-//! backslash, any other control byte and any byte that is not UTF-8 are
+//! is listed for its presence only unless it is Locityper's `build.log`.
+//! Presence-only rows are `f`, then `-` for size, sha256, mode and digests.
+//! In a name, a tab, a newline, a carriage return, a backslash, any other
+//! control byte and any byte that is not UTF-8 are
 //! written as `\t`, `\n`, `\r`, `\\` and `\xHH`.
 //! A file that changes while it is read (its size, modification time or
 //! identity) stops the manifest with an error: its row would describe
@@ -74,6 +75,10 @@
 //!   read. A header over 16 MiB is still checked as JSON (streaming, with only
 //!   trailing NUL padding) and compared unmasked (byte for byte). Invalid JSON
 //!   of any size yields no digest.
+//! - `locityper-log`: Locityper's `reference/locityper-*/build.log` with
+//!   the logger's clock prefixes, its startup date and the elapsed times in
+//!   the build summaries masked. The rest of the log is compared, including warnings,
+//!   commands and locus counts. Logs over 16 MiB are compared byte for byte.
 //! - `numeric`: a text file of at most 16 MiB with a decimal number in it:
 //!   its lines and whitespace-separated words, each word with a decimal
 //!   point or an exponent rounded to 4 significant digits, every other word
@@ -96,8 +101,8 @@
 //! `path mode component reason cannot_compare`. `path` is a pattern over the
 //! whole relative path: `*` and `?` match within one segment, `**` across
 //! segments; the first matching row counts. `mode` is one of `gzip`, `vcf`,
-//! `index`, `jellyfish`, `numeric` or `skip` (content not compared), and may
-//! add `perm` (`gzip,perm`, or `perm` alone): the permission bits may
+//! `index`, `jellyfish`, `locityper-log`, `numeric` or `skip` (content not
+//! compared), and may add `perm` (`gzip,perm`, or `perm` alone): the permission bits may
 //! differ. `component` and `reason` must not be empty; `cannot_compare` says
 //! why no other mode can compare the file: required for `skip`, and exactly
 //! `-` for any other mode. A manifest row that names one digest kind twice
@@ -111,15 +116,16 @@
 //!
 //! `--control B.tsv [--allow ALLOW.tsv] [--not-in SEED.tsv]` prints the
 //! smallest non-empty file compared byte for byte, leaving out files with
-//! the same raw size and SHA-256 in SEED.tsv. `--flip DIR PATH` flips one
+//! the same raw size and SHA-256 in SEED.tsv. --flip DIR PATH flips one
 //! bit in the middle of DIR/PATH. A second flip restores it. PATH must name
-//! a regular file inside DIR, reached through folders only. `--compare-logs A B` compares
-//! two setup logs with times, durations, speeds and download progress
-//! masked and download retries left out (fetch's `Download attempt i/n
-//! failed: URL` and `Checksum download attempt i/n failed: URL`, and the
-//! `curl: (N) ...` message right before one; nothing else: a curl message
-//! no retry notice follows stays), and the missing list (`Missing (...)`,
-//! `  - item`, `retry:`) line by line, unmasked.
+//! a regular file inside DIR, reached through folders only. --compare-logs
+//! A B compares two setup logs with times, durations, speeds, download and
+//! git clone progress and mktemp's random stage names masked. Download
+//! retries are left out (fetch's Download attempt i/n failed: URL and
+//! Checksum download attempt i/n failed: URL, and the curl: (N) ... message
+//! right before one; a curl message no retry notice follows stays). The
+//! missing list (Missing (...), item and retry lines) is compared line by
+//! line, unmasked.
 //!
 //! Exit 0 when nothing differs outside the allowlist, 1 when something
 //! does, 2 when an argument, a manifest or the allowlist is wrong or a file
@@ -147,6 +153,7 @@ pub(crate) const USAGE: &str = "usage: og dev install-manifest DIR [--exclude PA
 const MAGIC: &str = "#og-install-manifest 1";
 const COLUMNS: &str = "path\ttype\tsize\tsha256\tmode\tdigests";
 const ALLOW_COLUMNS: &str = "path\tmode\tcomponent\treason\tcannot_compare";
+const LOCITYPER_BUILD_LOG: &[u8] = b"reference/locityper-*/build.log";
 /// Files up to this size are read once into memory; larger ones are
 /// streamed. Decompressed content is always streamed.
 const SMALL: u64 = 16 << 20;
@@ -270,7 +277,8 @@ impl Walk {
                 continue;
             }
             let mode = format!("{:04o}", meta.permissions().mode() & 0o7777);
-            let row = if ft.is_file() && name.as_bytes().ends_with(b".log") {
+            let locityper_log = glob(LOCITYPER_BUILD_LOG, &path);
+            let row = if ft.is_file() && name.as_bytes().ends_with(b".log") && !locityper_log {
                 // A log's bytes hold times and hosts: its presence only.
                 "f\t-\t-\t-\t-".to_owned()
             } else if ft.is_symlink() {
@@ -279,7 +287,7 @@ impl Walk {
             } else if ft.is_dir() {
                 format!("d\t-\t-\t{mode}\t-")
             } else if ft.is_file() {
-                let (sha, digests) = digest_file(&full, &meta)?;
+                let (sha, digests) = digest_file(&full, &meta, locityper_log)?;
                 self.bytes += meta.len();
                 format!("f\t{}\t{sha}\t{mode}\t{digests}", meta.len())
             } else {
@@ -333,7 +341,11 @@ fn same_file(a: &fs::Metadata, b: &fs::Metadata) -> bool {
 /// The sha256 of a file and its `digests` column. `meta` is what the walk
 /// saw: a file that is not that file, or changes while it is read, is an
 /// error, as its row would describe neither version.
-fn digest_file(path: &Path, meta: &fs::Metadata) -> Result<(String, String), String> {
+fn digest_file(
+    path: &Path,
+    meta: &fs::Metadata,
+    locityper_log: bool,
+) -> Result<(String, String), String> {
     let e = io_err(path);
     let len = meta.len();
     let mut f = fs::File::open(path).map_err(&e)?;
@@ -354,7 +366,11 @@ fn digest_file(path: &Path, meta: &fs::Metadata) -> Result<(String, String), Str
         let buf = read_capped(&f, len).map_err(&e)?;
         read = buf.len() as u64;
         sha = sha_of(&buf);
-        if gz {
+        if locityper_log {
+            if let Ok(log) = std::str::from_utf8(&buf) {
+                digests.push(("locityper-log", locityper_log_digest(log)));
+            }
+        } else if gz {
             let mut hr = Hashing {
                 inner: &buf[..],
                 h: Sha256::new(),
@@ -1355,7 +1371,7 @@ fn digest_ok(k: &str, v: &str) -> bool {
         "gzip" => v == "bad" || with(&["bgzf", "gzip"]),
         "vcf" => with(&["bgzf", "gzip", "plain"]),
         "index" => v == "invalid" || sha(v),
-        "jellyfish" | "numeric" => sha(v),
+        "jellyfish" | "locityper-log" | "numeric" => sha(v),
         _ => false,
     }
 }
@@ -1414,7 +1430,15 @@ fn read_manifest(path: &str) -> Result<BTreeMap<String, Entry>, String> {
     Ok(map)
 }
 
-const MODES: [&str; 6] = ["gzip", "vcf", "index", "jellyfish", "numeric", "skip"];
+const MODES: [&str; 7] = [
+    "gzip",
+    "vcf",
+    "index",
+    "jellyfish",
+    "locityper-log",
+    "numeric",
+    "skip",
+];
 
 struct Allow {
     pattern: String,
@@ -1817,6 +1841,36 @@ static PULL: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("a valid pattern")
 });
+static GIT_PROGRESS: LazyLock<Regex> = LazyLock::new(|| {
+    // A progress row of git clone and checkout (`Receiving objects:  40%
+    // (3/7)`, `Updating files:  96% (357/369)`, `remote: Total 391 ...`):
+    // how far it got when the terminal was drawn, which two runs of the
+    // same clone print at other points.
+    Regex::new(
+        r"^(remote: )?((Enumerating|Counting|Compressing|Receiving|Unpacking) objects|Resolving deltas|Updating files):\s+\d{1,3}% |^remote: Total \d+ ",
+    )
+    .expect("a valid pattern")
+});
+static STAGE: LazyLock<Regex> = LazyLock::new(|| {
+    // The folder `mktemp -d <dir>/.<name>.XXXXXX` made: setup stages a
+    // download or a clone there, under a new random name each run.
+    Regex::new(r"/\.([A-Za-z0-9_-]+)\.[A-Za-z0-9]{6}/").expect("a valid pattern")
+});
+/// Mask the timing fields of Locityper's logger and its target/augment summaries.
+/// Keep log levels, command paths, line order and every other message byte.
+fn locityper_log_digest(log: &str) -> String {
+    static PREFIX: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\[[0-9]{2}:[0-9]{2}:[0-9]{2}( *(?:\x1b\[[0-9;]+m)? *(?:DEBUG|INFO|WARN|ERROR|TRACE)(?:\x1b\[[0-9;]+m)?\] )")
+            .expect("a valid Locityper logger prefix")
+    });
+    static MESSAGE_TIME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^(\[<time>[^\n]*?\] (?:locityper v[^ \n]+ @ |Total time: |    Found ILP solution in ))(?:[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}|[0-9]+:[0-9]{2}:[0-9]{2}\.[0-9]{3})$")
+            .expect("a valid Locityper startup or duration line")
+    });
+    let log = PREFIX.replace_all(log, "[<time>$1");
+    sha_of(MESSAGE_TIME.replace_all(&log, "${1}<time>").as_bytes())
+}
+
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?")
         .expect("a valid pattern")
@@ -1880,6 +1934,7 @@ fn masked_log(text: &str) -> Vec<String> {
                 && !l.trim_start().starts_with("% Total")
                 && !l.trim_start().starts_with("Dload")
                 && !PULL.is_match(l)
+                && !GIT_PROGRESS.is_match(l.trim_start())
         })
         .collect();
     // From the end: whether the next line that is no curl message is a
@@ -1901,7 +1956,8 @@ fn masked_log(text: &str) -> Vec<String> {
         .zip(keep)
         .filter(|(_, k)| *k)
         .map(|(l, _)| {
-            MASKS.iter().fold(mask_dates(l), |s, (re, to)| {
+            let l = STAGE.replace_all(l, "/.$1.XXXXXX/");
+            MASKS.iter().fold(mask_dates(&l), |s, (re, to)| {
                 re.replace_all(&s, *to).into_owned()
             })
         })
@@ -2341,5 +2397,21 @@ mod tests {
         assert_eq!(l, ["kept"]);
         let l = masked_log("100 apples\n");
         assert_eq!(l, ["100 apples"]);
+        // git clone's progress rows come at other points in two runs, and
+        // the stage mktemp made has a new name each run.
+        let l = masked_log(
+            "Cloning into '/g/reference/.pypgx.oR0S9n/bundle'...\nremote: Total 391 (delta 18), reused 5 (delta 0)\nReceiving objects:  40% (3/7)\rUpdating files:  96% (357/369)\rUpdating files: 100% (369/369), done.\nNote: switching to 'abc'.\n",
+        );
+        assert_eq!(
+            l,
+            [
+                "Cloning into '/g/reference/.pypgx.XXXXXX/bundle'...",
+                "Note: switching to 'abc'."
+            ]
+        );
+        // A stage name is six characters after a hidden folder's name; a
+        // longer one, or one under a visible name, is kept.
+        let l = masked_log("kept /g/.cache.abcdefg/x and /g/pypgx.oR0S9n/x\n");
+        assert_eq!(l, ["kept /g/.cache.abcdefg/x and /g/pypgx.oR0S9n/x"]);
     }
 }

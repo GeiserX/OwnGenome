@@ -1465,6 +1465,52 @@ fn jellyfish_mode_skips_the_header_and_compares_the_counts() {
 }
 
 #[test]
+fn locityper_log_mode_masks_timing_and_compares_build_messages() {
+    let path = "reference/locityper-panel/build.log";
+    let row = "reference/locityper-*/build.log\tlocityper-log\tlocityper-data\tthe time of the build\t-\n";
+    let a = "[01:02:03 DEBUG] locityper v1.7.15 @ 2026-11-29 01:02:03\n[01:02:04  INFO] Completed 5 loci, skipped 0, errors in 0 loci\n[01:02:04  INFO] Total time: 0:00:01.123\n[01:02:04 DEBUG]     Found ILP solution in 0:00:00.030\n";
+    let b = "[12:23:34 DEBUG] locityper v1.7.15 @ 2026-11-30 12:23:34\n[12:23:36  INFO] Completed 5 loci, skipped 0, errors in 0 loci\n[12:23:36  INFO] Total time: 0:00:02.321\n[12:23:36 DEBUG]     Found ILP solution in 0:00:00.080\n";
+    let (code, out) = modes_case("locityper-log-green", path, a.as_bytes(), b.as_bytes(), row);
+    assert_eq!(code, 0, "the build times differ:\n{out}");
+    assert!(out.contains("ALLOWED\tcontent\t"), "{out}");
+
+    let changed = b.replace("errors in 0 loci", "errors in 1 loci");
+    let (code, out) = modes_case(
+        "locityper-log-red",
+        path,
+        a.as_bytes(),
+        changed.as_bytes(),
+        row,
+    );
+    assert_eq!(code, 1, "a changed error count is green:\n{out}");
+    assert!(out.contains("DIFF\tcontent\t"), "{out}");
+
+    // Locityper 1.8.2 wraps the padding space before INFO inside the ANSI color sequence.
+    let ansi_a = "[12:16:16 \x1b[36mDEBUG\x1b[0m] locityper v1.8.2 @ 2026-12-01 12:16:16\n[12:16:29 \x1b[32m INFO\x1b[0m] Completed 2 loci, skipped 0, errors in 0 loci\n[12:16:29 \x1b[32m INFO\x1b[0m] Total time: 0:00:13.147\n[12:18:16 \x1b[36mDEBUG\x1b[0m]     Found ILP solution in 0:00:00.223\n";
+    let ansi_b = "[12:23:31 \x1b[36mDEBUG\x1b[0m] locityper v1.8.2 @ 2026-12-01 12:23:31\n[12:23:45 \x1b[32m INFO\x1b[0m] Completed 2 loci, skipped 0, errors in 0 loci\n[12:23:45 \x1b[32m INFO\x1b[0m] Total time: 0:00:13.821\n[12:25:30 \x1b[36mDEBUG\x1b[0m]     Found ILP solution in 0:00:00.211\n";
+    let (code, out) = modes_case(
+        "locityper-log-ansi-green",
+        path,
+        ansi_a.as_bytes(),
+        ansi_b.as_bytes(),
+        row,
+    );
+    assert_eq!(code, 0, "ANSI-colored INFO build times differ:\n{out}");
+    assert!(out.contains("ALLOWED\tcontent\t"), "{out}");
+
+    let ansi_changed = ansi_b.replace("errors in 0 loci", "errors in 1 loci");
+    let (code, out) = modes_case(
+        "locityper-log-ansi-red",
+        path,
+        ansi_a.as_bytes(),
+        ansi_changed.as_bytes(),
+        row,
+    );
+    assert_eq!(code, 1, "changed ANSI error count is green:\n{out}");
+    assert!(out.contains("DIFF\tcontent\t"), "{out}");
+}
+
+#[test]
 fn jellyfish_mode_rejects_invalid_header_escapes() {
     let row = "locityper/*.jf\tjellyfish\ttest\tthe header holds the host, folder and time of the count\t-\n";
     let (code, out) = modes_case(
