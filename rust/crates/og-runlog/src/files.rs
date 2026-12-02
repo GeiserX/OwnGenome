@@ -49,6 +49,13 @@ pub fn read_run_status(path: &Path) -> io::Result<Option<RunStatus>> {
     )))
 }
 
+/// `logs/run_status.tsv` from bytes already read (`og mcp` reads the file
+/// through its own confined reader), as [`read_run_status`] parses it.
+pub fn parse_run_status(bytes: &[u8]) -> io::Result<RunStatus> {
+    let lines = Lines::new(bytes, Utf8::Replace).collect::<io::Result<Vec<_>>>()?;
+    Ok(RunStatus::from_lines(lines.iter().map(String::as_str)))
+}
+
 impl RunStatus {
     pub fn from_text(text: &str) -> Self {
         Self::from_lines(text.lines())
@@ -308,6 +315,8 @@ mod tests {
         assert_eq!(st.steps["11"], "ok");
         assert_eq!(st.steps["14"], "skipped (no BAM)");
         assert!(read_run_status(&d.join("none")).unwrap().is_none());
+        let bytes = std::fs::read(&p).unwrap();
+        assert_eq!(parse_run_status(&bytes).unwrap(), st);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

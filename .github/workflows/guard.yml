@@ -484,6 +484,20 @@ jobs:
           failed=$(grep -cE '^test planted::planted_[a-z0-9_]+ \.\.\. FAILED$' "$log" || true)
           [ "$failed" -eq "$want" ] || { cat "$log"; echo "ERROR: ${want} planted tests, ${failed} failed"; exit 1; }
           echo "Control: all ${failed} planted mistakes of the live ops card failed their checks."
+      # og mcp's privacy pairs (og-mcp/tests/privacy.rs): built with
+      # planted-count-closed, og_findings counts one closed result, so the
+      # pair that hides a result to act on must fail on that check.
+      - name: Control (og mcp counting a closed result must fail its privacy pair)
+        run: |
+          log="${RUNNER_TEMP}/mcp-planted.log"
+          if cargo test --locked --no-fail-fast -p og-mcp --features planted-count-closed --test privacy \
+              a_closed_act_result_leaves_no_trace > "$log" 2>&1; then
+            cat "$log"
+            echo "ERROR: og mcp counted a closed result and its privacy pair passed"
+            exit 1
+          fi
+          grep -E '^test a_closed_act_result_leaves_no_trace .*FAILED' "$log" || { cat "$log"; echo "ERROR: the run failed, but not on the privacy pair"; exit 1; }
+          echo "Control: counting a closed result failed its privacy pair, as it must."
       - name: Report frame controls (each planted fault of og-render must fail its test)
         run: |
           for pair in fault-new-since-text-qc:the_text_quality_block_carries_the_badge_when_coverage_changed \
