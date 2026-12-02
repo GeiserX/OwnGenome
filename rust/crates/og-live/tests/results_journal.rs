@@ -424,9 +424,15 @@ fn journal_rules_assign_levels_and_use_safe_finding_ids() {
     ];
     assert_eq!(findings.len(), want.len());
     for (prefix, level, section) in want {
+        // A finding of one variant takes the variant's id; the id its source
+        // gave it stays among its aliases.
         let found: Vec<_> = findings
             .iter()
-            .filter(|f| text(field(f, "id")).starts_with(prefix))
+            .filter(|f| {
+                text(field(f, "id")).starts_with(prefix)
+                    || matches!(f, Value::Object(o) if matches!(o.get("aliases"),
+                        Some(Value::Array(a)) if a.iter().any(|a| text(a).starts_with(prefix))))
+            })
             .collect();
         assert_eq!(found.len(), 1, "{prefix}");
         let id = text(field(found[0], "id"));

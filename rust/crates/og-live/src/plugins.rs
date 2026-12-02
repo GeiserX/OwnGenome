@@ -39,8 +39,10 @@ use std::path::{Path, PathBuf};
 pub const RUN_GLOBS: [&str; 3] = ["*_charts.json", "recheck/state.json", "*_search_index.json"];
 
 /// `results.json` of run `name` from its summary, given the files the
-/// run's report links (`None`: any).
-pub type BuildFn = fn(&str, &Value, Option<&BTreeSet<String>>) -> Result<Value, String>;
+/// run's report links (`None`: any) and the run's step states now
+/// (`state.json` `steps`; `None` when not known).
+pub type BuildFn =
+    fn(&str, &Value, Option<&BTreeSet<String>>, Option<&Value>) -> Result<Value, String>;
 
 /// Each person's results: what `og live results` gives the site.
 #[derive(Clone, Copy)]
@@ -517,14 +519,21 @@ fn metrics(req: &mut Req<'_>) -> io::Result<()> {
 /// map: the run summary results, a saved cutoff error, or a note while no step is done.
 pub fn results_body(live: &Live, run: &Run, fns: &ResultsFns) -> Result<Value, String> {
     let d = run.folder(&live.root);
-    let (st, _) = live.base_state(run);
-    results_from(run, fns, live.summary_with_error(&run.name, &d, &st))
+    let (st, events) = live.base_state(run);
+    let v = live.base_json(&st, events.len());
+    results_from(
+        run,
+        fns,
+        live.summary_with_error(&run.name, &d, &st),
+        get(&v, "steps"),
+    )
 }
 
 fn results_from(
     run: &Run,
     fns: &ResultsFns,
     summary: crate::state::SummaryRead,
+    steps: Option<&Value>,
 ) -> Result<Value, String> {
     match summary {
         Ok(Some(sm)) => {
@@ -533,7 +542,7 @@ fn results_from(
             } else {
                 BTreeSet::new()
             };
-            (fns.build)(&run.name, &sm, Some(&files))
+            (fns.build)(&run.name, &sm, Some(&files), steps)
         }
         Ok(None) => Ok(note(&run.name, NO_STEP_NOTE)),
         Err(crate::state::SummaryError::Unpublished) => {
@@ -566,6 +575,7 @@ pub(crate) fn run_results(
     live: &Live,
     run: &Run,
     summary: crate::state::SummaryRead,
+    steps: Option<&Value>,
 ) -> Result<Value, String> {
     let Some(fns) = live.cfg.results.as_ref() else {
         return Ok(note(&run.name, NO_RESULTS_NOTE));
@@ -574,7 +584,7 @@ pub(crate) fn run_results(
         Ok(Some(sm)) if live.child(&run.name, None) => (fns.overview)(sm).ok(),
         _ => None,
     };
-    let mut out = results_from(run, fns, summary)?;
+    let mut out = results_from(run, fns, summary, steps)?;
     if has_act(gated_overview.as_ref())
         && let Value::Object(o) = &mut out
     {
@@ -596,9 +606,10 @@ fn results(req: &mut Req<'_>, name: &str) -> io::Result<()> {
         return req.send_body(404, TEXT, "not found\n");
     };
     let d = run.folder(&live.root);
-    let (st, _) = live.base_state(&run);
+    let (st, events) = live.base_state(&run);
+    let v = live.base_json(&st, events.len());
     let summary = live.summary_with_error(name, &d, &st);
-    let out = run_results(live, &run, summary).unwrap_or_else(|_| {
+    let out = run_results(live, &run, summary, get(&v, "steps")).unwrap_or_else(|_| {
         eprintln!("og live serve: results of {} not built", run.name);
         note(
             &run.name,
@@ -610,7 +621,7 @@ fn results(req: &mut Req<'_>, name: &str) -> io::Result<()> {
 }
 
 /// `GET /runs/<run>/finding/<id>/`: one finding's page, 404 unless `id` is
-/// a finding of the run's results now; for a child with a result to act on,
+/// a finding of the run's results now, or one of its `aliases`; for a child with a result to act on,
 /// the page for any well-formed id (a 404 would tell a guessed id apart
 /// from a result the child has).
 fn finding(req: &mut Req<'_>, name: &str, id: &str) -> io::Result<()> {
@@ -621,18 +632,24 @@ fn finding(req: &mut Req<'_>, name: &str, id: &str) -> io::Result<()> {
         && valid_finding_id(id)
     {
         let d = run.folder(&live.root);
-        let (st, _) = live.base_state(run);
+        let (st, events) = live.base_state(run);
+        let v = live.base_json(&st, events.len());
         let found = match live.summary(&run.name, &d, &st) {
-            Some(sm) => (fns.build)(&run.name, &sm, None).map(|b| match get(&b, "findings") {
-                Some(Value::Array(f)) => f.clone(),
-                _ => Vec::new(),
+            Some(sm) => (fns.build)(&run.name, &sm, None, get(&v, "steps")).map(|b| {
+                match get(&b, "findings") {
+                    Some(Value::Array(f)) => f.clone(),
+                    _ => Vec::new(),
+                }
             }),
             None => Ok(Vec::new()),
         };
         match found {
             Ok(found) => {
                 let is = |f: &Value, k: &str, want: &str| matches!(get(f, k), Some(Value::Str(x)) if x == want);
-                ok = found.iter().any(|f| is(f, "id", id))
+                // An id one of its sources gave the finding before (`aliases`)
+                // opens the same page, so a link holds while the run goes on.
+                let alias = |f: &Value| matches!(get(f, "aliases"), Some(Value::Array(a)) if a.iter().any(|x| matches!(x, Value::Str(x) if x == id)));
+                ok = found.iter().any(|f| is(f, "id", id) || alias(f))
                     || (found.iter().any(|f| is(f, "level", "act")) && live.child(&run.name, None));
             }
             Err(e) => eprintln!("og live serve: finding of {} not checked: {e}", run.name),

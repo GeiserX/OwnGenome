@@ -145,6 +145,13 @@
     "condition": {
      "type": "string"
     },
+    "dominant": {
+     "enum": [
+      "AD",
+      "SD",
+      "XLD"
+     ]
+    },
     "clinvar_condition": {
      "$ref": "#/definitions/clinvar_condition"
     },

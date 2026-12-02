@@ -142,12 +142,7 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
-pub(super) fn findings(
-    summary: &Summary,
-    excluded: &[&Value],
-    page: bool,
-    found: &mut Vec<Finding>,
-) {
+pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
     let shown = if page { HITS_SHOWN } else { usize::MAX };
     for h in rows(val(data(summary, "clinvar"), "hits"))
         .iter()
@@ -156,9 +151,6 @@ pub(super) fn findings(
         add_row(found, "clinvar", Level::Review, || {
             object_row(h)?;
             let gene = val(h, "gene");
-            if excluded.contains(&gene) {
-                return Ok(None);
-            }
             let d = D::new(h, "ClinVar hit");
             let significance = val(h, "significance");
             let genotype = val(h, "genotype");
@@ -173,9 +165,13 @@ pub(super) fn findings(
                 format!("{} change in {}", text_or(significance, "Pathogenic"), text(gene)),
                 format!("ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
                     text(gene), text_or(significance, "").to_lowercase()))
-                .gene(gene).detail(format!("{} {} {}", text(gene), variant(h), text_or(genotype, "")))
+                .gene(gene)
+                .variant(VariantKey::from_parts(&key[1], &key[2], &key[3], &key[4]))
+                .dominant_condition(val(h, "clinvar_condition"))
+                .detail(format!("{} {} {}", text(gene), variant(h), text_or(genotype, "")))
                 .evidence("Significance", significance).evidence("ClinVar review", &s(&stars(h, "0 stars")?))
-                .evidence("Genotype", genotype).evidence("Frequency", &s(&frequency(&d)?))
+                .evidence("Genotype", genotype).evidence("ClinVar condition", val(h, "clinvar_condition"))
+                .evidence("Frequency", &s(&frequency(&d)?))
                 .evidence("Call", &s(&call(&d)?)).viewer(locus(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
@@ -249,8 +245,8 @@ mod tests {
         assert!(with.lines.contains(&clinvar::CONFLICTING_NOTE.to_owned()));
         assert_eq!(with.table, plain.table);
         let (mut a, mut b) = (Vec::new(), Vec::new());
-        findings(&summary(LIST), &[], true, &mut a);
-        findings(&summary(""), &[], true, &mut b);
+        findings(&summary(LIST), true, &mut a);
+        findings(&summary(""), true, &mut b);
         assert_eq!(a.len(), 1);
         assert_eq!(
             a.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),

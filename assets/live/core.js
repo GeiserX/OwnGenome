@@ -257,7 +257,9 @@
   }
   function makeRecord(url, child, r, old) {
     var acts = actsOf(r), rec = { url: url, child: child, acts: acts, opened: {}, order: [], perm: [],
-      ids: r && Array.isArray(r.findings) ? r.findings.map(function (f) { return f && f.id; }) : [],
+      ids: r && Array.isArray(r.findings) ? r.findings.reduce(function (out, f) {
+        return out.concat([f && f.id], f && Array.isArray(f.aliases) ? f.aliases : []);
+      }, []) : [],
       attention: r && typeof r.attention === 'number' ? r.attention : null,
       saved: r && typeof r.saved_attention === 'number' ? r.saved_attention : null };
     if (!acts) { return rec; }
