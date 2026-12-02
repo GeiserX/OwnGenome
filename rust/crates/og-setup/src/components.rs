@@ -317,7 +317,7 @@ pub const TABLE: &[Component] = &[
                 "annotsv_annotations/mane_select_refseq.txt",
                 "annotsv_annotations/mane_select_refseq.release",
             ],
-            &[],
+            &["ANNOTSV_IMAGE"],
         ),
         &[ANNOTSV_TERMS],
     ),
@@ -325,11 +325,11 @@ pub const TABLE: &[Component] = &[
         installer(
             "annotation-scores",
             "--annotation-scores",
-            "13",
+            "30",
             "CADD, masked SpliceAI, REVEL and AlphaMissense",
             // The masked SpliceAI files are what this flag downloads; a
             // user's own raw SpliceAI files beside them take their place in
-            // step 13, which this list cannot say.
+            // step 30, which this list cannot say.
             &[
                 "annotations/whole_genome_SNVs.tsv.gz",
                 "annotations/whole_genome_SNVs.tsv.gz.tbi",
@@ -344,7 +344,7 @@ pub const TABLE: &[Component] = &[
                 "annotations/AlphaMissense_hg38.tsv.gz",
                 "annotations/AlphaMissense_hg38.tsv.gz.tbi",
             ],
-            &[],
+            &["GATK_IMAGE"],
         ),
         &ANNOTATION_SCORE_TERMS,
     ),
@@ -421,6 +421,7 @@ pub const TABLE: &[Component] = &[
             &[
                 "vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt",
                 "pcgr_data/${PCGR_DATA_BUNDLE}/data",
+                "vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt",
             ],
             &[],
         ),

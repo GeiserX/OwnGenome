@@ -29,8 +29,8 @@ const USAGE: &str = "usage: og <tool> [verb] [args]
 Run a genome (docs/getting-started.md):
   GENOME_DIR=/data ./scripts/run-all.sh SAMPLE male|female [nextflow options]
                        start a run; run it again to resume, it reuses every finished step
-  ./scripts/validate-setup.sh [SAMPLE]
-                       check the setup before a run
+  og setup check [SAMPLE]
+                       check the setup before a run (./scripts/validate-setup.sh runs it)
   og run state|tasks|eta|headroom|delta [args]
                        inspect a run's progress and time left; og run never starts a run
   og recheck --sample S [--genome-dir DIR] [--offline FILE] [--rerun [--refresh-clinvar]] | --affected KEYS | --launch-dir DIR
@@ -208,7 +208,7 @@ const OWN_HELP: &[&str] = &[
     "viral report",
     "y str-bed|str-report|tree-positions|tree-place|private-snps|yleaf-positions",
     "exomiser prepare|report",
-    "setup install",
+    "setup check|install",
     "dev freshness|contract|report-only|renovate-check|helpers|params-doc|traits-sources|links",
 ];
 
@@ -330,7 +330,28 @@ fn main() -> ExitCode {
         eprintln!("ERROR: path is not valid UTF-8");
         return ExitCode::from(2);
     }
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let setup_check = raw
+        .get(..2)
+        .is_some_and(|prefix| prefix == ["setup", "check"]);
+    if setup_check
+        && let Some(sample) = raw.get(2)
+        && sample.to_str().is_none()
+    {
+        let mut err = std::io::stderr().lock();
+        let _ = err.write_all(b"ERROR: invalid sample name '");
+        let _ = err.write_all(sample.as_encoded_bytes());
+        let _ = err
+            .write_all(b"'. Use only letters, digits, '.', '_' and '-' (and not '.' or '..').\n");
+        return ExitCode::from(2);
+    }
+    let mut args: Vec<String> = if setup_check {
+        // Only the sample argument is used. Leave later help flags visible.
+        raw.iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    } else {
+        std::env::args().skip(1).collect()
+    };
     if let Some(code) = help(&mut args) {
         return code;
     }
@@ -366,6 +387,7 @@ fn main() -> ExitCode {
         "map" if rest.first().is_some_and(|v| v == "svg") => io(og_map::svg::cli, &rest[1..]),
         "map" => map::run(rest, tree_hash()),
         "setup" => match rest.first().map(String::as_str) {
+            Some("check") => io(og_setup::check::cli, &rest[1..]),
             // Not io(): an installer runs containers and downloads whose
             // output goes to the terminal between its own lines.
             Some("install") => ExitCode::from(og_setup::install::cli(
@@ -373,6 +395,7 @@ fn main() -> ExitCode {
                 &mut std::io::stdout(),
                 &mut std::io::stderr(),
             )),
+            Some("lock-scores") => io(og_setup::lock::scores_lock_cli, &rest[1..]),
             Some("ported") => io(og_setup::install::ported_cli, &rest[1..]),
             Some("flags") => io(og_setup::install::flags_cli, &rest[1..]),
             Some("fetch") => io(og_setup::fetch::cli, &rest[1..]),

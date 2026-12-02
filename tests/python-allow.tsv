@@ -21,6 +21,7 @@ rust/crates/og-qc/src/sex_loss/tests.rs	1
 rust/crates/og-render/tests/port_report_core.rs	2
 rust/crates/og-render/tests/rv_report_frame_reading.rs	2
 rust/crates/og-runlog/tests/delta_runs.rs	3
+rust/crates/og-setup/src/check.rs	3
 rust/crates/og-setup/src/components.rs	1
 rust/crates/og-setup/src/install/tools.rs	8
 rust/crates/og-setup/tests/fetch.rs	1

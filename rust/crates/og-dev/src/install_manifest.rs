@@ -272,6 +272,7 @@ impl Walk {
             let ft = meta.file_type();
             if self.exclude.contains(&path)
                 || (rel.is_empty() && ft.is_dir() && name.as_bytes() == b"downloads")
+                || is_idle_lock(name.as_bytes(), ft.is_file(), meta.len())
             {
                 self.skipped += 1;
                 continue;
@@ -300,6 +301,13 @@ impl Walk {
         }
         Ok(())
     }
+}
+
+/// og keeps an empty `.<name>.lock.flock` file beside each installer lock
+/// (flock needs a file that outlives the run); bash removes its lock
+/// folder. An empty regular one is not install content.
+fn is_idle_lock(name: &[u8], is_file: bool, len: u64) -> bool {
+    is_file && len == 0 && name.starts_with(b".") && name.ends_with(b".lock.flock")
 }
 
 fn hex(h: Sha256) -> String {
@@ -2381,6 +2389,43 @@ mod tests {
         assert_eq!(sha, sha_of(&bad));
         assert_eq!(n, bad.len() as u64);
         assert_eq!(r.1, bad.len());
+    }
+
+    #[test]
+    fn idle_setup_locks_are_left_out() {
+        let d = std::env::temp_dir().join(format!("og-idle-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("vep_cache")).unwrap();
+        fs::write(d.join("vep_cache/info.txt"), "x").unwrap();
+        fs::write(d.join("vep_cache/.setup.lock.flock"), "").unwrap();
+        fs::write(d.join("vep_cache/.setup-indexed.lock.flock"), "").unwrap();
+        // Not an idle lock: content, or a symlink, stays in the manifest.
+        fs::write(d.join("vep_cache/.full.lock.flock"), "pid").unwrap();
+        std::os::unix::fs::symlink("info.txt", d.join("vep_cache/.link.lock.flock")).unwrap();
+        let mut w = Walk {
+            exclude: Vec::new(),
+            rows: Vec::new(),
+            skipped: 0,
+            bytes: 0,
+        };
+        w.walk(&d, b"").unwrap();
+        let _ = fs::remove_dir_all(&d);
+        let mut paths: Vec<String> = w
+            .rows
+            .iter()
+            .map(|r| String::from_utf8_lossy(&r.0).into_owned())
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "vep_cache",
+                "vep_cache/.full.lock.flock",
+                "vep_cache/.link.lock.flock",
+                "vep_cache/info.txt"
+            ]
+        );
+        assert_eq!(w.skipped, 2);
     }
 
     #[test]

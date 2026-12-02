@@ -10,6 +10,13 @@
 # Each run below says which side it is on (OG_SETUP), whatever the suite was given.
 unset OG_SETUP
 
+# Fake Docker runs og on the host. Guard builds only that Linux binary, so
+# use its architecture for the Bash installer's required-build check.
+case "$(uname -s) $(uname -m)" in
+  'Linux x86_64'|'Linux amd64') export OG_ARCHES=x86_64 ;;
+  'Linux aarch64'|'Linux arm64') export OG_ARCHES=aarch64 ;;
+esac
+
 # An og that notes each `setup install` it is handed, then runs the real one.
 mkdir -p "${CASE_WORK}/og-bin"
 cat > "${CASE_WORK}/og-bin/og" <<'SHIM'
@@ -69,9 +76,19 @@ printf '%s\n' "$said" | grep -qx 'OG=/elsewhere/og' || fail "the hand-back repla
 echo "[OK] a flag og hands back runs setup.sh with OG_SETUP=bash and OG naming that og"
 
 # --- og against setup.sh's bash, flag by flag ---------------------------------------
-# SIDE_TREE DIR: every file and link under DIR with its mode and checksum.
+# SIDE_TREE DIR: compare installed files and links with their modes and
+# checksums. Empty persistent Rust lock files are installer metadata.
 side_tree() {
   (cd "$1" && find . \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
+    case "$f" in
+      ./annotations/.setup-indexed.lock.flock|\
+      ./annotations/.setup-scores.lock.flock|\
+      ./reference/cnvpytor/.setup.lock.flock|\
+      ./somatic/.setup-indexed.lock.flock|\
+      ./vep_cache/.setup.lock.flock|\
+      ./pcgr_data/.setup.lock.flock)
+        if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -s "$f" ]; then continue; fi ;;
+    esac
     if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"
     else printf '%s %s %s\n' "$f" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" "$(cksum < "$f")"; fi
   done)
