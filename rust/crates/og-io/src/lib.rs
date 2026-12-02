@@ -225,6 +225,13 @@ static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 /// How many temporary names are tried before giving up.
 const TMP_TRIES: usize = 64;
 
+/// Writes `body` atomically to `path` through [`AtomicFile`].
+pub fn write_atomic(path: impl AsRef<Path>, body: &[u8]) -> io::Result<()> {
+    let mut f = AtomicFile::create(path)?;
+    f.write_all(body)?;
+    f.commit()
+}
+
 impl AtomicFile {
     pub fn create(target: impl AsRef<Path>) -> io::Result<Self> {
         let target = target.as_ref().to_path_buf();
