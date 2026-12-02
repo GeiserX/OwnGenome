@@ -121,3 +121,30 @@ fn par_is_bed() {
     assert!(Par::read(p.to_str()).is_err());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn distantly_related_partners_do_not_say_unrelated() {
+    let mut members = Members::new();
+    members.insert(
+        "A".into(),
+        Member {
+            partner: Some("B".into()),
+            ..Member::default()
+        },
+    );
+    members.insert(
+        "B".into(),
+        Member {
+            partner: Some("A".into()),
+            ..Member::default()
+        },
+    );
+    assert_eq!(
+        declared_relationship("A", "B", &members, 0.03125),
+        "partners"
+    );
+    assert_eq!(
+        declared_relationship("A", "B", &members, 0.125),
+        "partners, third degree"
+    );
+}
