@@ -148,7 +148,12 @@ fn start(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
 /// Wait for a child with null stdin. Stdout and stderr retain the caller's
 /// settings and otherwise inherit og's.
 pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
-    let (mut child, ticket) = spawn(cmd)?;
+    status_with_stdin(cmd, Stdio::null())
+}
+
+/// Start a command with caller-supplied stdin and wait for it.
+pub(crate) fn status_with_stdin(cmd: &mut Command, stdin: Stdio) -> io::Result<ExitStatus> {
+    let (mut child, ticket) = start(cmd.stdin(stdin))?;
     let status = child.wait();
     ticket.done();
     status
