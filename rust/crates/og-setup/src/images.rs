@@ -84,9 +84,13 @@ pub fn pipeline_images(root: &Path) -> Result<Vec<String>, String> {
     let p = root.join("versions.env");
     let text = std::fs::read_to_string(&p)
         .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
-    let pins = crate::fetch::versions_pins(&text);
-    Ok(text
-        .lines()
+    Ok(pipeline_images_from_str(&text))
+}
+
+/// Parse pipeline_images from already-loaded versions.env text.
+pub fn pipeline_images_from_str(text: &str) -> Vec<String> {
+    let pins = crate::fetch::versions_pins(text);
+    text.lines()
         .filter(|l| !l.contains("# optional"))
         .filter_map(|l| {
             let (name, _) = l.split_once('=')?;
@@ -97,7 +101,7 @@ pub fn pipeline_images(root: &Path) -> Result<Vec<String>, String> {
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
             ok.then(|| pins.get(name).cloned().unwrap_or_default())
         })
-        .collect())
+        .collect()
 }
 
 /// pinned_tag: the local tag of an image pinned by digest
