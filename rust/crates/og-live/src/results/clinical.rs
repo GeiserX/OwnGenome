@@ -505,7 +505,10 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let result = og_summary::collect::phase::interpretation(c);
             let name = text_or(condition, &g);
             let (level, title, lede) = if let Some((meaning, _)) = &result {
-                let level = if *meaning == og_summary::collect::phase::TWO {
+                let level = if matches!(
+                    *meaning,
+                    og_summary::collect::phase::TWO | og_summary::collect::phase::HEMI
+                ) {
                     Level::Act
                 } else {
                     Level::Review
