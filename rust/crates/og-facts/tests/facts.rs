@@ -1058,6 +1058,45 @@ fn a_hit_naming_several_genes_is_filed_under_the_one_on_the_carrier_list() {
 }
 
 #[test]
+fn array_and_untyped_clinvar_matches_do_not_become_health_facts() {
+    let source = hit("chr17", 43_000_101, "BRCA1", "hom", "Pathogenic", 3, None);
+    let array = source.replace(
+        "\"low_confidence\":false",
+        "\"low_confidence\":true,\"call_evidence\":\"Genotyping array call. Confirm with clinical testing\"",
+    );
+    let missing = hit("chr17", 43_000_102, "BRCA1", "hom", "Pathogenic", 3, None)
+        .replace("\"dp\":35,\"gq\":60,", "");
+    let sections = |hits: &str| {
+        format!(
+            r#""coverage":{{"state":"ok","data":{{"mean_depth":31.5}}}},
+            "callability":{{"state":"ok","data":{{"not_read":[]}}}},
+            "clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}}"#
+        )
+    };
+    let (control, _) = run("unverified-clinvar-control", &sections(""));
+    assert_eq!(st(coverage(&control, "BRCA1")[0], &["state"]), "assessed");
+
+    let (bundle, _) = run(
+        "unverified-clinvar",
+        &sections(&format!("{array},{missing}")),
+    );
+    let row = coverage(&bundle, "BRCA1")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    for reason in ["Genotyping array call", "No genotype quality or read depth"] {
+        assert!(st(row, &["note"]).contains(reason), "{row:?}");
+    }
+
+    for position in [43_000_101, 43_000_102] {
+        let rsid = format!("rs999{position}");
+        assert!(
+            facts(&bundle)
+                .iter()
+                .all(|f| !format!("{f:?}").contains(&rsid))
+        );
+    }
+}
+
+#[test]
 fn a_hypomorph_on_the_carrier_list_is_never_a_carrier_finding_on_its_own() {
     // carrier_genes.tsv: RBM8A chr1:145927447:C:T is a hypomorph (TAR syndrome).
     let hypomorph = r#"{"stars":2,"chrom":"chr1","pos":145927447,"ref":"C","alt":"T","genotype":"het","gene":"RBM8A",

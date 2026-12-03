@@ -105,6 +105,75 @@ chr1\t45332400\t3\tG\tA\t.\tPASS\tGENEINFO=MUTYH:4595;CLNSIG=Likely_pathogenic;{
 }
 
 #[test]
+fn array_and_untyped_calls_need_confirmation_before_counting_as_secondary_findings() {
+    let assets = repo().join("assets");
+    for (name, metadata, call, count, reason) in [
+        (
+            "chip",
+            "##source=OwnGenome-chip-to-vcf\n",
+            "GT\t0/1",
+            0,
+            "Genotyping array call",
+        ),
+        (
+            "legacy-chip",
+            "##bcftools_convertCommand=convert --tsv2vcf /genome/S/raw/S_tsv2vcf.tsv\n",
+            "GT\t0/1",
+            0,
+            "Genotyping array call",
+        ),
+        (
+            "tagged-with-metrics",
+            "##PGP_SOURCE=genotyping_array\n",
+            "GT:GQ:DP:AD\t0/1:60:35:17,18",
+            0,
+            "Genotyping array call",
+        ),
+        (
+            "missing-metrics",
+            "##source=DeepVariant\n",
+            "GT:GQ:DP:AD\t0/1:.:.:17,18",
+            0,
+            "No genotype quality or read depth",
+        ),
+        (
+            "sequenced",
+            "##source=DeepVariant\n",
+            "GT:GQ:DP:AD\t0/1:60:35:17,18",
+            1,
+            "",
+        ),
+    ] {
+        let d = scratch(name);
+        let sd = d.join("S");
+        let head = HITS_HEAD.replace("#CHROM", &format!("{metadata}#CHROM"));
+        put(
+            &sd.join("clinvar/S_clinvar_hits.vcf"),
+            &format!(
+                "{head}chr17\t43000001\t1\tG\tA\t.\tPASS\tGENEINFO=BRCA1:672;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\t{call}\n"
+            ),
+        );
+        let sections = sections_b(&sd, &assets);
+        let cv = at(&sections, &["clinvar", "data"]);
+        assert_eq!(at(cv, &["count"]), &Value::Int(count), "{name}");
+        assert_eq!(
+            at(cv, &["low_confidence"]),
+            &Value::Int(1 - count),
+            "{name}"
+        );
+        let sf = at(&sections, &["acmg_sf", "data"]);
+        assert_eq!(rows(sf, "clinvar_hits").len() as i128, count, "{name}");
+        assert_eq!(rows(cv, "hits").len(), 1, "{name}");
+        if count == 0 {
+            let review = rows(sf, "not_reported");
+            assert_eq!(review.len(), 1, "{name}");
+            assert!(s(at(&review[0], &["reason"])).contains(reason), "{name}");
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
 fn a_run_without_step_23_gets_the_card_from_the_clinvar_hits() {
     let d = scratch("red");
     let sd = d.join("S");
