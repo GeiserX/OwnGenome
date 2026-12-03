@@ -165,7 +165,7 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
         act_findings.len()
     );
     // On all.json: 6 SF (MUTYH x2, BRCA1, GLA, MYBPC3, MSH2) + 1 CPSR-only (BRCA2)
-    // + 1 two-hits (SMN1) + any non-variant act findings (SV/STR/MUC1), with zero
+    // plus any non-variant act findings (SV/STR/MUC1), with zero
     // duplicates between SF, CPSR and carrier.
     let act_brca1 = act_findings
         .iter()
@@ -479,6 +479,7 @@ fn two_hit_gene_clinvar_row_folds_into_the_two_hits() {
     let findings = list(field(&doc, "findings"));
     assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
     assert_eq!(text(field(&findings[0], "id")), "two-hits-smn1");
+    assert_eq!(text(field(&findings[0], "level")), "review");
     assert!(
         evidence_pairs(&findings[0])
             .iter()

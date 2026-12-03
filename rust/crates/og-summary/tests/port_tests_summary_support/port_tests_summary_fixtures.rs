@@ -934,12 +934,12 @@ pub fn put_somalier_ratios(d: &Sample, sites: &str, x: f64, y: f64) {
 }
 
 pub fn put_acmg_secondary_findings(d: &Sample) {
-    d.put(CLINVAR, format!("{VCF}chr13\t32340300\t1\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT\t0/1\n\
+    d.put(CLINVAR, format!("{VCF}chr13\t32340300\t1\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:50:30:15,15\n\
         chr1\t10\t2\tC\tT\t50\tPASS\tGENEINFO=GENEA:11;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_single_submitter\tGT\t0/1\n"));
-    let header = VCF.replacen("#CHROM", "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL\">\n#CHROM", 1);
-    d.gzip(CLINICAL_VCF, &format!("{header}chr2\t178600000\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|TTN,T|intron_variant|MODIFIER|TTN-AS1\tGT:GQ:DP:AD\t0/1:50:30:15,15\n\
-        chr3\t100\t.\tA\tG\t50\tPASS\tCSQ=G|frameshift_variant|HIGH|GENEX\tGT\t1/1\n\
-        chr14\t23400000\t.\tG\tA\t50\tPASS\tCSQ=A|missense_variant|MODERATE|MYH7\tGT\t0/1\n"));
+    let header = VCF.replacen("#CHROM", "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. Format: Allele|Consequence|IMPACT|SYMBOL|MAX_AF\">\n#CHROM", 1);
+    d.gzip(CLINICAL_VCF, &format!("{header}chr2\t178600000\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|TTN|0.0001,T|intron_variant|MODIFIER|TTN-AS1|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15\n\
+        chr3\t100\t.\tA\tG\t50\tPASS\tCSQ=G|frameshift_variant|HIGH|GENEX|.\tGT\t1/1\n\
+        chr14\t23400000\t.\tG\tA\t50\tPASS\tCSQ=A|missense_variant|MODERATE|MYH7|.\tGT\t0/1\n"));
 }
 
 pub const BLOODTYPE: &str = "bloodtype/S_bloodtype.tsv";

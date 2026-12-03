@@ -123,10 +123,8 @@ if [ -z "${SV_VCF:-}" ]; then
   fi
 fi
 
-# The input AnnotSV reads. og sv svlen-fix first: AnnotSV measures a
-# sequence-resolved SV over POS-1..END, so a deletion that also inserts bases
-# (REF 137 bp, ALT 2 bp) reads as 137 deleted coding bases, a frameshift
-# (criterion 2E-1), although the net change, -135, keeps the frame.
+# Keep the sequence alleles and true reference endpoints in the VCF.
+# The AnnotSV adapter projects precise deletions onto their changed bases.
 INPUT_VCF="${OUTPUT_DIR}/${SAMPLE}_annotsv_input.vcf"
 SV_VCF_C=$(cpath "$MANTA_VCF")
 # shellcheck disable=SC2016  # the $ expressions expand inside the container
@@ -145,8 +143,8 @@ mv "${INPUT_VCF}.part" "$INPUT_VCF"
 # more); it annotates them as breakends.
 TSV="${OUTPUT_DIR}/${SAMPLE}_sv_annotated.tsv"
 run_in --rw "$ANNOTATIONS_DIR" --cpus 4 --memory 8g \
-  "${ANNOTSV_IMAGE}" \
-  AnnotSV \
+  -v "${PGP_ROOT}/bin/annotsv-deletions.tcl:/pgp/annotsv-deletions.tcl:ro" "${ANNOTSV_IMAGE}" \
+  tclsh /pgp/annotsv-deletions.tcl \
     -SVinputFile "$(cpath "$INPUT_VCF")" \
     -outputFile "$(cpath "$TSV")" \
     -genomeBuild GRCh38 \

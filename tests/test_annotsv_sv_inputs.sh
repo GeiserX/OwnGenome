@@ -75,6 +75,7 @@ mkdir -p "${H}/Genes/GRCh38" "${H}/Gene-based/Fixture" "${H}/Gene-based/NCBIandH
     s=$((2000000 + i * 10000))
     printf '20\t%d\t%d\t+\tG%02d\tNM_91%04d\t%d\t%d\t%d,\t%d,\n' "$s" $((s + 2000)) "$i" "$i" $((s + 100)) $((s + 1900)) "$s" $((s + 2000))
   done
+  printf '20\t39999900\t40020000\t+\tFIXLONG\tNM_930001\t39999900\t40020000\t39999900,\t40020000,\n'
   printf '20\t50000000\t50020000\t+\tFARG1\tNM_920001\t50000100\t50019900\t50000000,\t50020000,\n'
 } > "${H}/Genes/GRCh38/genes.RefSeq.sorted.bed"
 sed 's/\tNM_9/\tENST9/' "${H}/Genes/GRCh38/genes.RefSeq.sorted.bed" > "${H}/Genes/GRCh38/genes.ENSEMBL.sorted.bed"
@@ -103,18 +104,34 @@ printf 'gnomAD-SV fixture\n' > "${H}/SVincludedInFt/BenignSV/GRCh38/gnomad-sv.in
 # --- The calls ---------------------------------------------------------------------------
 S="${G}/s1"
 mkdir -p "${S}/manta/results/variants" "${S}/delly" "${S}/cnvpytor"
+REF51="A$(printf 'C%.0s' $(seq 1 51))"
+REF52="${REF51}C"
 REF137=$(printf 'A%.0s' $(seq 1 137))
+REF10003=$(printf 'A%010002d' 0 | tr 0 C)
 {
   printf '##fileformat=VCFv4.1\n##contig=<ID=chr20,length=64444167>\n'
   printf '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Type">\n'
   printf '##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="Length">\n##INFO=<ID=MATEID,Number=.,Type=String,Description="Mate">\n'
   printf '##INFO=<ID=INV_JUNCTIONS,Number=1,Type=Integer,Description="Junctions">\n'
+  printf '##INFO=<ID=CIPOS,Number=2,Type=Integer,Description="Breakpoint positions relative to POS">\n'
+  printf '##INFO=<ID=CIEND,Number=2,Type=Integer,Description="Breakpoint positions relative to END">\n'
+  printf '##INFO=<ID=HOMLEN,Number=.,Type=Integer,Description="Breakpoint homology length">\n'
+  printf '##INFO=<ID=HOMSEQ,Number=.,Type=String,Description="Breakpoint homology sequence">\n'
   printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
   printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n'
   printf 'chr20\t1005400\tPLANT\t%s\tAC\t500\tPASS\tEND=1005536;SVTYPE=DEL;SVLEN=-136\tGT\t0/1\n' "$REF137"
+  # The second coding exon starts at 1005001 and the first anchor is intronic.
+  printf 'chr20\t1005000\tEDGE51\t%s\tA\t500\tPASS\tEND=1005051;SVTYPE=DEL;SVLEN=-51\tGT\t0/1\n' "$REF51"
+  printf 'chr20\t1005200\tCDS51\t%s\tA\t500\tPASS\tEND=1005251;SVTYPE=DEL;SVLEN=-51\tGT\t0/1\n' "$REF51"
+  printf 'chr20\t1005300\tCDS52\t%s\tA\t500\tPASS\tEND=1005352;SVTYPE=DEL;SVLEN=-52\tGT\t0/1\n' "$REF52"
+  # Manta reports the equivalent right shift at POS for its exact alleles.
+  printf 'chr20\t1005600\tHOM51\t%s\tA\t500\tPASS\tEND=1005651;SVTYPE=DEL;SVLEN=-51;CIPOS=0,2;HOMLEN=2;HOMSEQ=CC\tGT\t0/1\n' "$REF51"
+  # An exact allele can also describe the equivalent shift at END.
+  printf 'chr20\t1005800\tCI51\t%s\tA\t500\tPASS\tEND=1005851;SVTYPE=DEL;SVLEN=-51;CIPOS=0,2;CIEND=0,2;HOMLEN=2;HOMSEQ=CC\tGT\t0/1\n' "$REF51"
   printf 'chr20\t2000001\tDEL2\tN\t<DEL>\t500\tPASS\tEND=2450000;SVTYPE=DEL;SVLEN=-450000\tGT\t0/1\n'
   printf 'chr20\t20000000\tMantaBND:7:0:1:0:0:0:0\tN\tN]chr20:25000000]\t500\tPASS\tSVTYPE=BND;MATEID=MantaBND:7:0:1:0:0:0:1;INV_JUNCTIONS=1\tGT\t0/1\n'
   printf 'chr20\t25000000\tMantaBND:7:0:1:0:0:0:1\tN\tN]chr20:20000000]\t500\tPASS\tSVTYPE=BND;MATEID=MantaBND:7:0:1:0:0:0:0;INV_JUNCTIONS=1\tGT\t0/1\n'
+  printf 'chr20\t40000000\tLONG10002\t%s\tA\t500\tPASS\tEND=40010002;SVTYPE=DEL;SVLEN=-10002\tGT\t0/1\n' "$REF10003"
 } | gzip -c > "${S}/manta/results/variants/diploidSV.vcf.gz"
 {
   printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n'
@@ -144,6 +161,24 @@ GENOME_DIR="$G" "${REPO}/scripts/05-annotsv.sh" s1 > "${WORK}/step05.log" 2>&1 |
 expect "step 05 exits 0" "$rc" '^0$'
 OUT="${S}/annotsv/s1_sv_annotated.tsv"
 if [ -s "$OUT" ]; then
+  expect "EDGE51: entire deletion in CDS, with no frameshift" \
+    "$(field "$OUT" EDGE51 Overlapped_CDS_length FIXG1) $(field "$OUT" EDGE51 Frameshift FIXG1)" '^51 no$'
+  expect "EDGE51: annotation excludes the unchanged intronic anchor" \
+    "$(field "$OUT" EDGE51 SV_start) $(field "$OUT" EDGE51 SV_end)" '^1005001 1005051$'
+  expect "EDGE51 and DEL2: projection marker distinguishes sequence and symbolic deletions" \
+    "$(field "$OUT" EDGE51 OG_Projected_deletion) $(field "$OUT" DEL2 OG_Projected_deletion)" '^yes no$'
+  expect "LONG10002: symbolic shortening preserves the exact in-frame deletion span" \
+    "$(field "$OUT" LONG10002 SV_start) $(field "$OUT" LONG10002 Overlapped_CDS_length FIXLONG) $(field "$OUT" LONG10002 Frameshift FIXLONG)" '^40000001 10002 no$'
+  expect "CDS51: annotation also excludes a coding anchor" \
+    "$(field "$OUT" CDS51 Overlapped_CDS_length FIXG1) $(field "$OUT" CDS51 Frameshift FIXG1)" '^51 no$'
+  expect "CDS52: genuine frame disruption is retained" \
+    "$(field "$OUT" CDS52 Overlapped_CDS_length FIXG1) $(field "$OUT" CDS52 Frameshift FIXG1)" '^52 yes$'
+  expect "HOM51: the exact Manta deletion excludes the coding anchor" \
+    "$(field "$OUT" HOM51 Overlapped_CDS_length FIXG1) $(field "$OUT" HOM51 Frameshift FIXG1)" '^51 no$'
+  expect "CI51: the equivalent end shift does not widen the coding deletion" \
+    "$(field "$OUT" CI51 Overlapped_CDS_length FIXG1) $(field "$OUT" CI51 Frameshift FIXG1)" '^51 no$'
+  expect "CI51: the annotation retains the caller's homology metadata" \
+    "$(field "$OUT" CI51 INFO | grep -o 'CIPOS=0,2;CIEND=0,2;HOMLEN=2;HOMSEQ=CC')" '^CIPOS=0,2;CIEND=0,2;HOMLEN=2;HOMSEQ=CC$'
   expect "PLANT: SV_length is the net change" "$(field "$OUT" PLANT SV_length)" '^-135$'
   expect "PLANT: reported on NM_900001" "$(field "$OUT" PLANT Tx FIXG1)" '^NM_900001$'
   expect "PLANT: no frameshift (135 bp keep the frame)" "$(field "$OUT" PLANT Frameshift FIXG1)" '^no$'
@@ -157,7 +192,7 @@ if [ -s "$OUT" ]; then
   expect "the breakend pair is annotated as breakends" "$(field "$OUT" MantaBND:7:0:1:0:0:0:0 SV_type)" '^BND$'
   expect "no INV row" "$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next } $h["SV_type"] == "INV" { n++ } END { print n + 0 }' "$OUT")" '^0$'
   C45="${S}/annotsv/s1_sv_class4_5.tsv"
-  expect "the class 4-5 table: DEL2 only" "$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next } { print $h["ID"] ":" $h["ACMG_class"] }' "$C45" 2>/dev/null | tr '\n' ' ')" '^DEL2:4 $'
+  expect "the class 4-5 table: DEL2 and the true frameshift" "$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next } { print $h["ID"] ":" $h["ACMG_class"] }' "$C45" 2>/dev/null | sort | tr '\n' ' ')" '^CDS52:4 DEL2:4 $'
   if [ "$(head -n 1 "$C45" 2>/dev/null)" = "$(head -n 1 "$OUT")" ]; then pass "the class 4-5 table has AnnotSV's header"
   else fail "the class 4-5 table does not start with AnnotSV's header"; fi
   expect "the log names what was added" "$(grep -o 'cnvpytor: 1 DEL/DUP calls with e-val < 0.01 and q0 < 0.5, 1 added' "${WORK}/step05.log")" 'added$'

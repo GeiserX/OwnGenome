@@ -956,3 +956,36 @@ fn the_rule_table() {
         "the rule table: at least 2,000 coding tandem repeats"
     );
 }
+
+#[test]
+fn checked_rows_preserve_source_filter_and_gene_disruption() {
+    let scratch = Scratch::new("secondary-findings");
+    let input = scratch.put(
+        "calls.tsv",
+        concat!(
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tGene_name\tFILTER\tFORMAT\tX\tOG_Projected_deletion\n",
+            "exonic\t17\t145\t155\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tno\n",
+            "intronic\t17\t185\t195\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tno\n",
+            "failed\t17\t145\t155\tDEL\t5\tBRCA1\tLowQual\tGT\t0/1\tno\n",
+            "intact\t17\t90\t320\tDUP\t5\tBRCA1\tPASS\tGT\t0/1\tno\n",
+            "breakpoint\t17\t250\t320\tDUP\t5\tBRCA1\tPASS\tGT\t0/1\tno\n",
+            "projected\t17\t180\t230\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tyes\n",
+            "anchor\t17\t180\t230\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tno\n"
+        ),
+    );
+    let mut options = opts(&input, &scratch.path("checked.tsv"));
+    options.genes = Some(scratch.put(
+        "genes.bed",
+        "17\t100\t300\t+\tBRCA1\tNM_000000\t140\t280\t100,230,\t180,300,\n",
+    ));
+    let (rows, summary) = run(&options, "ID");
+    assert_eq!(rows.len(), 7, "{summary}");
+    assert_eq!(rows["exonic"]["Source_filter"], "PASS");
+    assert_eq!(rows["failed"]["Source_filter"], "LowQual");
+    assert_eq!(rows["exonic"]["Disrupted_genes"], "BRCA1");
+    assert_eq!(rows["intronic"]["Disrupted_genes"], "");
+    assert_eq!(rows["intact"]["Disrupted_genes"], "");
+    assert_eq!(rows["breakpoint"]["Disrupted_genes"], "BRCA1");
+    assert_eq!(rows["projected"]["Disrupted_genes"], "BRCA1");
+    assert_eq!(rows["anchor"]["Disrupted_genes"], "");
+}

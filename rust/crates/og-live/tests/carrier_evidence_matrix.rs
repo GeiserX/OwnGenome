@@ -10,6 +10,7 @@ use std::{
 const HEADER: &str =
     "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
 const TWO: &str = "two pathogenic alleles";
+const HEMI: &str = "one changed copy on the only X chromosome";
 const PHASE: &str = "two variants found, phase not determined; confirm with clinical testing";
 const UNCLEAR: &str = "result unclear; confirm with clinical testing";
 
@@ -101,17 +102,20 @@ fn live_card(v: &Value) -> Option<&Value> {
     }
 }
 
+fn secondary_findings(v: &Value, embedded: bool) -> &Value {
+    if embedded {
+        get(v, &["sections", "clinical", "data", "acmg_sf"])
+    } else {
+        get(v, &["sections", "acmg_sf", "data"])
+    }
+}
+
 fn observe(v: &Value, embedded: bool) -> [String; 6] {
     let json = dumps(v, &Dump::default()).unwrap();
     let summary = og_render::model::Summary::parse(&json).unwrap();
-    let sf_path: &[&str] = if embedded {
-        &["sections", "clinical", "data", "acmg_sf"]
-    } else {
-        &["sections", "acmg_sf", "data"]
-    };
     let live = og_live::results::build("S", v, None).unwrap();
     [
-        dumps(get(v, sf_path), &Dump::default()).unwrap(),
+        dumps(secondary_findings(v, embedded), &Dump::default()).unwrap(),
         dumps(get(v, &["sections", "carrier", "data"]), &Dump::default()).unwrap(),
         og_render::text::report(&summary).unwrap(),
         og_render::html::report(&summary).unwrap(),
@@ -126,6 +130,7 @@ fn mark(s: &str) -> &str {
         (_, true, true) => "unclear+phase",
         (_, true, _) => "unclear",
         (_, _, true) => "phase",
+        _ if s.contains(HEMI) => "hemi",
         _ => "absent",
     }
 }
@@ -184,6 +189,7 @@ fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
                 &named
             },
         ),
+        "PhasedHomSnv" => row(pos, "T", "1|1", 60, "0,40", &named),
         _ => row(pos, "T", "1/1", 60, "0,40", &named),
     };
     let mut hits = primary.clone();
@@ -397,6 +403,7 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         && matches!(
             shape,
             "HomSnv"
+                | "PhasedHomSnv"
                 | "HomIndel"
                 | "CleanHomWithCleanExtra"
                 | "OwnTrans"
@@ -405,6 +412,11 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
                 | "OwnOtherAnnotationOrder"
                 | "OwnUnrelated"
         );
+    let measured_hemi = locus == "X1" && matches!(shape, "HomSnv" | "HomIndel" | "Haploid");
+    // These loci have no independent reason to retain a phase warning on
+    // the one matching allele once the other condition has been excluded.
+    let mismatch_only = shape == "OwnDiseaseMismatch"
+        && matches!(locus, "Auto" | "NonOverlap" | "X2" | "XWithMissingY");
     for embedded in [true, false] {
         if !embedded
             && let Value::Object(summary) = &mut result
@@ -417,15 +429,94 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         println!(
             "R5\t{locus}/{shape}/{}\t{}\t{}",
             if embedded { "embedded" } else { "standalone" },
-            if expected { "two" } else { "provisional" },
+            if expected {
+                "two"
+            } else if measured_hemi {
+                "hemi"
+            } else if mismatch_only {
+                "condition mismatch"
+            } else {
+                "provisional"
+            },
             marks.join(",")
         );
         let contradiction = matches!(shape, "CleanHomWithReferenceConflict" | "MultiAltHom")
             || (shape == "OwnDiscordantThird"
                 && matches!(locus, "Auto" | "NonOverlap" | "X2" | "XWithMissingY"));
+        if shape == "OwnDiseaseMismatch" {
+            let (chrom, pos) = match locus {
+                "Par" => ("chrX", 600_000),
+                x if x.starts_with('X') => ("chrX", 153_730_010),
+                _ => ("chr1", 45_331_560),
+            };
+            let sf = secondary_findings(&result, embedded);
+            let discordant = Value::Str(format!("{chrom}:{} A>G", pos + 40));
+            let compatible = Value::Str(format!("{chrom}:{pos} A>T"));
+            let held = get(sf, &["not_reported"]);
+            let mismatch_held = matches!(held, Value::Array(rows) if rows.iter().any(|row| {
+                get(row, &["variant"]) == &discordant
+                    && get(row, &["condition_not_acmg"]) == &Value::Bool(true)
+                    && matches!(
+                        get(row, &["reason"]),
+                        Value::Str(reason) if reason.starts_with("ClinVar lists ")
+                    )
+            }));
+            let mismatch_reported = matches!(
+                get(sf, &["clinvar_hits"]),
+                Value::Array(rows) if rows.iter().any(|row| get(row, &["variant"]) == &discordant)
+            );
+            let separate_unclear = matches!(held, Value::Array(rows) if rows.iter().any(|row| {
+                get(row, &["variant"]) == &compatible
+                    && get(row, &["clinical_assessment", "outcome"]) == &Value::Str("unclear".into())
+            }));
+            if !mismatch_held
+                || mismatch_reported
+                || (matches!(locus, "Cn0" | "Cn3") && !separate_unclear)
+            {
+                failures.push(format!(
+                    "{locus}/{shape}/{embedded}: failed condition or copy-number hold: {held:?}"
+                ));
+            }
+            if locus == "Auto" {
+                let carrier = get(&result, &["sections", "carrier", "data"]);
+                let mismatched = |row: &Value| get(row, &["variant"]) == &discordant;
+                let carrier_held = matches!(get(carrier, &["uncertain"]), Value::Array(rows) if rows.iter().any(|row| {
+                    mismatched(row) && get(row, &["carrier_condition_mismatch"]) == &Value::Bool(true)
+                }));
+                let carrier_reported = matches!(get(carrier, &["carriers"]), Value::Array(rows) if rows.iter().any(mismatched));
+                let findings = og_live::results::findings(&result).unwrap();
+                let expected = format!("{chrom}:{} A>G", pos + 40);
+                for section in ["carrier-list", "clinical-filter"] {
+                    if !findings.iter().any(|f| {
+                        f.section == section
+                            && f.level == "review"
+                            && (f
+                                .detail
+                                .as_ref()
+                                .is_some_and(|detail| detail.contains(&expected))
+                                || f.evidence
+                                    .iter()
+                                    .any(|(_, detail)| detail.contains(&expected)))
+                    }) {
+                        failures.push(format!(
+                            "{locus}/{shape}/{embedded}: missing {section} condition review"
+                        ));
+                    }
+                }
+                if !carrier_held || carrier_reported {
+                    failures.push(format!(
+                        "{locus}/{shape}/{embedded}: mismatched carrier reported as positive"
+                    ));
+                }
+            }
+        }
         if marks[1..].iter().any(|&seen| seen != marks[0])
             || if expected {
                 marks[0] != "two"
+            } else if measured_hemi {
+                marks[0] != "hemi"
+            } else if mismatch_only {
+                marks[0] != "absent"
             } else if contradiction {
                 !matches!(marks[0], "unclear" | "unclear+phase")
             } else {
@@ -453,6 +544,14 @@ fn all_432_shape_and_locus_cases_on_both_layouts() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn phased_homozygote_reaches_all_production_views() {
+    let dir = Scratch(std::env::temp_dir().join(format!("og-phased-hom-{}", std::process::id())));
+    let mut failures = Vec::new();
+    probe(&dir.0, "Auto", "PhasedHomSnv", &mut failures);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
@@ -732,14 +831,18 @@ fn rollbacks_keep_their_named_controls() {
             _ => (),
         }
     }
-    let original = post::collect(&fixture(&scratch.0.join("legacy"), "Auto", "OwnTrans")).unwrap();
-    assert_eq!(mark(&observe(&original, true)[2]), "two");
-    for version in [0, 2, 3] {
-        let mut legacy = original.clone();
-        set_cached_version(&mut legacy, version);
-        let views = observe(&legacy, true);
-        if views[2..].iter().any(|v| mark(v) == "two") {
-            failures.push(format!("legacy-{version}: an old witness was accepted"));
+    for (locus, shape, definitive) in [("Auto", "OwnTrans", "two"), ("X1", "HomSnv", "hemi")] {
+        let original = post::collect(&fixture(&scratch.0.join(locus), locus, shape)).unwrap();
+        assert_eq!(mark(&observe(&original, true)[2]), definitive);
+        for version in [0, 2, 3] {
+            let mut legacy = original.clone();
+            set_cached_version(&mut legacy, version);
+            let views = observe(&legacy, true);
+            if views[2..].iter().any(|v| mark(v) == definitive) {
+                failures.push(format!(
+                    "legacy-{locus}-{version}: an old witness was accepted"
+                ));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
