@@ -13,7 +13,7 @@
 //!    no depth check at all);
 //! 5. no call: Cyrius ran but made no call, one caller only;
 //! 6. HLA: T1K's HLA-A and HLA-B, truncated to two fields;
-//! 7. HLA edges: one allele (read as homozygous); an allele of quality 0.
+//! 7. HLA edges: one allele (no corroboration); an allele of quality 0.
 //!
 //! What step 27 (`og pgx cpic-report --consensus`) makes of these tables
 //! (cases 8 to 10) is tested in `og-pgx`
@@ -222,9 +222,9 @@ fn case6_hla_from_t1k() {
 fn case7_hla_one_allele_and_an_allele_of_quality_0() {
     case(
         "7 HLA one allele, and an allele of quality 0",
-        "HLA-A\t*02:01/*02:01\n",
+        "",
         &format!(
-            "{HEADER}HLA-A\t*02:01/*02:01\tyes\tT1K (step 08): one allele, read as homozygous\tHLA-A*02:01:01 (quality 60)\n\
+            "{HEADER}HLA-A\tindeterminate\tno\tT1K reports one allele: homozygous or a missing second copy\tHLA-A*02:01:01 (quality 60)\n\
              HLA-B\tindeterminate\tno\tT1K gives an allele quality 0 or below (T1K says to ignore it)\
              \tHLA-B*07:02:01 (quality 60); HLA-B*44:02:01 (quality 0)\n\
              {NO_CYP2D6}"
