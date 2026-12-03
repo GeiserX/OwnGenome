@@ -232,9 +232,17 @@ for a in "$@"; do
   esac
   prev=$a
 done
-SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
+SF_DIR="$NF_OUTDIR/$SAMPLE"
+mkdir -p "$SF_DIR"
+SF_FROM="$SF_DIR"
+# Preserve a preference written by an older launcher to the primary sample
+# folder until a run has recorded its own preference in the chosen outdir.
+if [ ! -e "$SF_DIR/.owngenome-secondary-findings" ] && [ ! -f "$SF_DIR/logs/run_status.tsv" ]; then
+  SF_FROM="$S"
+fi
+SF=$(secondary_findings_setting "$SF_FROM" "$SF_EXPLICIT")
 [[ "$SF" =~ ^(true|false)$ ]] || { echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${SF}'" >&2; exit 2; }
-save_secondary_findings_setting "$S" "$SF" "$SF_EXPLICIT"
+save_secondary_findings_setting "$SF_DIR" "$SF" "$SF_EXPLICIT"
 # The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
 # lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
 # and a refresh refuses while a run goes on. Without flock (macOS: brew install flock) nothing waits here.
@@ -452,8 +460,12 @@ plan "23 Clinical filter" clinical_filter "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "31 slivar" slivar "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "17 CPSR" cpsr "$(need "${G}/vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt" "${G}/pcgr_data/${PCGR_DATA_BUNDLE}/data")" \
   && NF+=(--pcgr_data "${G}/pcgr_data/${PCGR_DATA_BUNDLE}" --vep_cache_cpsr "${G}/vep_cache")
-[ "$SF" = true ] \
-  || { NF+=(--cpsr_secondary_findings false); echo "    (CPSR_SECONDARY_FINDINGS=false: CPSR reports the cancer genes only)"; }
+if [ "$SF" = false ] || [ -n "$SF_EXPLICIT" ]; then
+  NF+=(--cpsr_secondary_findings "$SF")
+fi
+if [ "$SF" = false ]; then
+  echo "    (CPSR_SECONDARY_FINDINGS=false: CPSR reports the cancer genes only)"
+fi
 plan "18 CNVpytor" cnvpytor "$(need "${G}/reference/cnvpytor/gc_hg38.pytor")" && NF+=(--cnvpytor_resources "${G}/reference/cnvpytor")
 plan "05 AnnotSV" annotsv "$(need "${G}/annotsv_annotations/Annotations_Human/Genes/GRCh38")" && NF+=(--annotsv_annotations "${G}/annotsv_annotations")
 plan "32 pypgx" pypgx "$(need "${G}/reference/pypgx-bundle")" && NF+=(--pypgx_bundle "${G}/reference/pypgx-bundle")

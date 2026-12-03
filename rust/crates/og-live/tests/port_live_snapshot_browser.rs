@@ -658,6 +658,54 @@ fn a_current_summary_cannot_expose_an_older_search_sidecar() {
 }
 
 #[test]
+fn opting_out_withholds_unfiltered_published_chart_data_on_every_route() {
+    let w = Work::new("filtered-publication-charts");
+    let server = fixture(&w, true);
+    current_run(&w, "current-run");
+    let d = w.root().join(RUN);
+    let stage = w.dir.join("stage-charts");
+    write(
+        &stage.join("summary.json"),
+        &format!(r#"{{"run_id":"current-run","sample":"{RUN}","sections":{{}}}}"#),
+    );
+    write(
+        &stage.join(format!("{RUN}_charts.json")),
+        r#"{"charts":[],"unfiltered_tag":"OLD_SECONDARY_CHART"}"#,
+    );
+    assert!(og_summary::publication::report(&d, "current-run", &stage).unwrap());
+    let chart_url = format!("/runs/{RUN}/{RUN}_charts.json");
+    let initial = get(server.port(), &chart_url);
+    assert_eq!(initial.status, 200);
+    assert!(initial.text().contains("OLD_SECONDARY_CHART"));
+    let snapshot_url = format!("/runs/{RUN}/snapshot.json");
+    let before = get(server.port(), &snapshot_url);
+    assert_eq!(before.status, 200);
+    assert!(before.text().contains("OLD_SECONDARY_CHART"));
+
+    write(&d.join(".owngenome-secondary-findings"), "false");
+    let direct = get(server.port(), &chart_url);
+    let state = get(server.port(), &format!("/runs/{RUN}/state.json"));
+    let snapshot = get(server.port(), &snapshot_url);
+    assert_eq!(state.status, 200);
+    assert_eq!(snapshot.status, 200);
+    let state_leaks = state.text().contains("OLD_SECONDARY_CHART");
+    let snapshot_leaks = snapshot.text().contains("OLD_SECONDARY_CHART");
+    assert!(
+        direct.status == 404 && !state_leaks && !snapshot_leaks,
+        "old chart after opt-out: file status {}, state contains old data {state_leaks}, snapshot contains old data {snapshot_leaks}",
+        direct.status
+    );
+    assert_ne!(before.header("etag"), snapshot.header("etag"));
+    assert!(
+        og_summary::publication::Publication::read(&d)
+            .unwrap()
+            .unwrap()
+            .value("charts")
+            .is_some()
+    );
+}
+
+#[test]
 fn an_older_publication_cannot_make_current_results_disappear() {
     let w = Work::new("publication-order");
     let Some(mut b) = browser(&w, COUNT) else {
