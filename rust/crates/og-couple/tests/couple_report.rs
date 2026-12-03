@@ -78,8 +78,13 @@ impl Fixture {
 }
 
 fn hit_at(gene: &str, gt: &str, off: i64, c: &str, p: i64) -> String {
+    let disease = match gene {
+        "NAGA" => ";CLNDN=Schindler_disease",
+        "DMD" => ";CLNDN=Duchenne_and_Becker_muscular_dystrophy",
+        _ => "",
+    };
     format!(
-        "{c}\t{p}\t9000{}\tA\tG\t.\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED}\tGT\t{gt}\n",
+        "{c}\t{p}\t9000{}\tA\tG\t.\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED}{disease}\tGT:GQ:DP\t{gt}:60:30\n",
         off % 97
     )
 }
@@ -99,9 +104,11 @@ fn deldepth(c: &str, s: i64, e: i64, rdcn: &str, gt: &str, precise: &str) -> Str
 fn eh(locus: &str, alleles: &[u32]) -> String {
     let gt = vec!["1"; alleles.len()].join("/");
     let sizes: Vec<String> = alleles.iter().map(u32::to_string).collect();
+    let ci: Vec<String> = alleles.iter().map(|x| format!("{x}-{x}")).collect();
     format!(
-        "chrX\t1\t.\tC\t<STR>\t.\tPASS\tVARID={locus};REPID={locus}\tGT:REPCN\t{gt}:{}\n",
-        sizes.join("/")
+        "chrX\t1\t.\tC\t<STR>\t.\tPASS\tVARID={locus};REPID={locus}\tGT:REPCN:REPCI\t{gt}:{}:{}\n",
+        sizes.join("/"),
+        ci.join("/")
     )
 }
 
@@ -175,7 +182,7 @@ fn a_shared_gene_deletions_over_exons_and_the_report() {
     let exons = t.put(
         "exons.bed",
         &format!(
-            "{cx}\t{}\t{}\n{cx}\t{}\t{}\n",
+            "{cx}\t{}\t{}\tCYP21A2\n{cx}\t{}\t{}\tCYP21A2\n",
             cy - 200,
             cy + 200,
             cy + 5000,
@@ -237,14 +244,17 @@ fn a_shared_gene_deletions_over_exons_and_the_report() {
     let res = by_gene(&format!("{out}/couple_A_B.tsv"));
     // 2.
     assert_eq!(cell(&res, "NAGA", "result"), "shared");
-    assert_eq!(cell(&res, "NAGA", "offspring_risk"), "1 in 4 per pregnancy");
+    assert_eq!(
+        cell(&res, "NAGA", "offspring_risk"),
+        "1 in 4 inherit both changes (conditional)"
+    );
     assert_eq!(cell(&res, "UGT1A1", "result"), "one_partner");
     assert!(!res.contains_key("APOE") && !f.list.contains_key("APOE"));
     // 3.
     let fa = cell(&res, "CYP21A2", "findings_a");
     assert_eq!(cell(&res, "CYP21A2", "result"), "shared", "{fa}");
     assert!(
-        fa.contains("deletion") && fa.contains("1 exon of the gene (Delly)"),
+        fa.contains("deletion") && fa.contains("1 exon of the gene (Delly candidate)"),
         "{fa}"
     );
     assert_eq!(
@@ -328,9 +338,9 @@ fn homozygous_and_two_hets() {
         ],
     );
     let r4 = &rows(&format!("{out}/couple_A_B.tsv"))[0];
-    assert_eq!(r4["offspring_risk"], "1 in 2 per pregnancy");
+    assert_eq!(r4["offspring_risk"], "condition-specific review");
     assert!(
-        r4["explanation"].contains("B has two changes in the gene"),
+        r4["explanation"].contains("Multiple findings in one partner may require phasing"),
         "{r4:?}"
     );
 }
@@ -381,15 +391,21 @@ fn x_linked_genes_and_repeats() {
     og("screen", &args);
     let r5 = by_gene(&format!("{out}/couple_A_B.tsv"));
     assert_eq!(cell(&r5, "FMR1", "result"), "x_linked");
-    assert_eq!(cell(&r5, "FMR1", "offspring_risk"), "A: sons 1 in 2");
-    assert!(cell(&r5, "FMR1", "findings_a").contains("premutation (55 to 200)"));
-    assert!(cell(&r5, "FMR1", "explanation").contains("grow into a full mutation"));
+    assert_eq!(
+        cell(&r5, "FMR1", "offspring_risk"),
+        "A: expanded allele transmission, conditional"
+    );
+    assert!(cell(&r5, "FMR1", "findings_a").contains("premutation range"));
+    assert!(cell(&r5, "FMR1", "explanation").contains("can expand"));
     assert_eq!(
         cell(&r5, "FMR1", "findings_b"),
         ".",
         "the male's FMR1 allele of 29 is no finding"
     );
-    assert_eq!(cell(&r5, "DMD", "offspring_risk"), "B: daughters carriers");
+    assert_eq!(
+        cell(&r5, "DMD", "offspring_risk"),
+        "B: every daughter inherits"
+    );
     assert!(cell(&r5, "DMD", "findings_b").contains("hemizygous"));
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
@@ -427,6 +443,47 @@ fn empty_screen(
         by_gene(&format!("{out}/couple_A_B.tsv")),
         read(&format!("{out}/couple_A_B.md")),
     )
+}
+
+#[test]
+fn q318x_with_extra_rccx_modules_is_unresolved() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-duplication");
+    let q318x = |modules, copies, site_evidence| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{copies}\nmodule_total\t{modules}\n\
+             expected_total\t4\nfinding\tconversion\nconversion_sites\tPSV_Q318X\n\
+             psv_PSV_Q318X\t{site_evidence}\n"
+        )
+    };
+    let site = "20 gene, 30 pseudogene, 0 other reads; copies 2 (2.00); ratio 0.67";
+    let duplicated = t.put("duplicated.tsv", &q318x(5, 2, site));
+    let ordinary = t.put(
+        "ordinary.tsv",
+        &q318x(
+            4,
+            1,
+            "15 gene, 45 pseudogene, 0 other reads; copies 1 (1.00); ratio 0.50",
+        ),
+    );
+    let a = format!("A={duplicated}");
+    let b = format!("B={ordinary}");
+    let (rc, log, rows, report) =
+        empty_screen(&f, &t, "duplication", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
+    assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".");
+    assert!(cell(&rows, "CYP21A2", "findings_b").contains("Q318X"));
+    assert!(report.contains("CYP21A2 carrier status unresolved"));
+    assert!(report.contains("5 RCCX modules (4 expected)"));
+    assert!(report.contains(site));
+
+    let a = format!("A={ordinary}");
+    let (rc, log, rows, report) =
+        empty_screen(&f, &t, "usual-modules", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
+    assert!(!report.contains("CYP21A2 carrier status unresolved"));
 }
 
 #[test]
@@ -528,13 +585,13 @@ fn read_depth_decides_long_deletions() {
         .iter()
         .map(|g| (*g, f.mid(g, 0)))
         .collect();
-    let mut spots: Vec<&(String, i64)> = m.values().collect();
+    let mut spots: Vec<_> = m.iter().collect();
     spots.sort();
     let dexons = t.put(
         "depth_exons.bed",
         &spots
             .iter()
-            .map(|(c, p)| format!("{c}\t{}\t{}\n", p - 50, p + 50))
+            .map(|(g, (c, p))| format!("{c}\t{}\t{}\t{g}\n", p - 50, p + 50))
             .collect::<String>(),
     );
     let mb = 25_000_000;
@@ -578,7 +635,8 @@ fn read_depth_decides_long_deletions() {
     );
     assert_eq!(cell(&rd, "PAH", "result"), "one_partner");
     assert!(
-        cell(&rd, "PAH", "findings_a").contains("(50000.0 kb) het, 1 exon of the gene (Delly)")
+        cell(&rd, "PAH", "findings_a")
+            .contains("(50000.0 kb) het, 1 exon of the gene (Delly candidate)")
     );
     assert_eq!(cell(&rd, "CFTR", "result"), "one_partner");
     assert!(cell(&rd, "CFTR", "findings_a").contains("(600 bp) het"));
@@ -608,13 +666,13 @@ fn length_and_common_deletions() {
         "ASPA", "HEXA", "SMPD1", "MCOLN1", "GJB2", "TPP1", "GALC", "NPC1", "CLN3",
     ];
     let m: HashMap<&str, (String, i64)> = names.iter().map(|g| (*g, f.mid(g, 0))).collect();
-    let mut spots: Vec<&(String, i64)> = m.values().collect();
+    let mut spots: Vec<_> = m.iter().collect();
     spots.sort();
     let cexons = t.put(
         "common_exons.bed",
         &spots
             .iter()
-            .map(|(c, p)| format!("{c}\t{}\t{}\n", p - 50, p + 50))
+            .map(|(g, (c, p))| format!("{c}\t{}\t{}\t{g}\n", p - 50, p + 50))
             .collect::<String>(),
     );
     let d = |g: &str, l: i64, r: i64, rdcn: &str, precise: &str| {
@@ -1011,7 +1069,9 @@ fn carrier_deletion_alleles_and_azf() {
 
 /// The shared-risk section of a couple report.
 fn shared_head(md: &str) -> String {
-    let after = md.split_once("## Shared risk").map_or(md, |(_, b)| b);
+    let after = md
+        .split_once("## Findings in the same gene in both partners")
+        .map_or(md, |(_, b)| b);
     after.split("## X-linked").next().unwrap().to_owned()
 }
 
@@ -1079,8 +1139,7 @@ fn read_depth_alleles_add_a_shared_risk() {
     assert_eq!(rc, 0, "{log}");
     assert!(!tab.iter().any(|r| r["result"] == "shared"));
     assert!(head.contains(
-        "No gene of the list where both partners carry a change in the gene table; read depth (step 35) adds a possible \
-         shared risk, below."
+        "No listed gene with findings in both partners in the gene table. See the read-depth candidates below."
     ), "{head}");
     assert!(head.contains(
         "- **CFTR**: C: CFTRdele2,3 present (read depth, step 35: 1 of 2 copies); D: CFTRdele2,3 present (read depth, \
@@ -1105,7 +1164,7 @@ fn read_depth_alleles_add_a_shared_risk() {
     let head = shared_head(&md);
     assert_eq!(rc, 0);
     assert!(
-        head.contains("No gene of the list where both partners carry a change.\n"),
+        head.contains("No listed gene with findings in both partners.\n"),
         "red: {head}"
     );
     assert!(!head.contains("Possible shared risk") && !log.contains("possibly shared"));
@@ -1175,7 +1234,7 @@ fn a_half_call_is_one_copy() {
         fa.contains(" one copy, other copy not called ref (./1), "),
         "{fa}"
     );
-    // both partners with the half call: one copy each, so 1 in 4, never 1 in 2
+    // Both findings remain visible, with unresolved genotype evidence.
     let both = format!("B={v}");
     let out2 = t.path("out2");
     og(
@@ -1194,7 +1253,10 @@ fn a_half_call_is_one_copy() {
         ],
     );
     let r = by_gene(&format!("{out2}/couple_A_B.tsv"));
-    assert_eq!(cell(&r, "CFTR", "offspring_risk"), "1 in 4 per pregnancy");
+    assert_eq!(
+        cell(&r, "CFTR", "offspring_risk"),
+        "condition-specific review"
+    );
 }
 
 #[test]
