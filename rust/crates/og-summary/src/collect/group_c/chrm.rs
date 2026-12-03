@@ -435,7 +435,11 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             .partition(|(i, _)| allele_filter(&r[6], &r[7], *i, n_alt) == "PASS");
         if !failed_alts.is_empty() {
             let pos = py_int(Some(&r[1]))?;
-            rejected.extend(failed_alts.iter().map(|(_, alt)| min_allele(pos, &r[3], alt)));
+            rejected.extend(
+                failed_alts
+                    .iter()
+                    .map(|(_, alt)| min_allele(pos, &r[3], alt)),
+            );
         }
         if passing_alts.is_empty() || r.len() < 10 {
             continue;
@@ -464,14 +468,15 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             continue;
         }
         let pos = py_int(Some(&r[1]))?;
-        let alt = passing_alts.iter().map(|(_, a)| *a).collect::<Vec<_>>().join(",");
+        let alt = passing_alts
+            .iter()
+            .map(|(_, a)| *a)
+            .collect::<Vec<_>>()
+            .join(",");
         if passing_alts.iter().any(|(_, a)| in_polyc(pos, &r[3], a)) {
             polyc.push(
                 Obj::new()
-                    .set(
-                        "variant",
-                        s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])),
-                    )
+                    .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
                     .set("af", round(af, 3))
                     .val(),
             );
@@ -620,7 +625,12 @@ mod tests {
         section_with_check(head, vcf_body, annot_body, None)
     }
 
-    fn section_with_check(head: &str, vcf_body: &str, annot_body: &str, check: Option<&str>) -> Value {
+    fn section_with_check(
+        head: &str,
+        vcf_body: &str,
+        annot_body: &str,
+        check: Option<&str>,
+    ) -> Value {
         let d = crate::testutil::Dir::new("chrm-flags");
         d.put_gz("mito/S_chrM_filtered.vcf.gz", &format!("{head}{vcf_body}"));
         if let Some(check) = check {
