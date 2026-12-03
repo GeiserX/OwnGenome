@@ -792,6 +792,25 @@ fn the_mito_list_has_its_columns_an_id_on_every_row_and_its_first_rows() {
 }
 
 #[test]
+fn contaminated_mitochondrial_disease_hit_keeps_evidence_without_attribution() {
+    let work = scratch("mito-contaminated");
+    let d = mito_dir(&work, "SMIX", &[(3243, "A", "G", "0.10")], None, None);
+    fs::write(
+        d.join("mito/SMIX_haplocheck.txt"),
+        "\"Sample\"\t\"Contamination Status\"\t\"Contamination Level\"\n\"SMIX\"\t\"YES\"\t\"0.10\"\n",
+    )
+    .unwrap();
+    let json = collect("SMIX", &d);
+    let (txt, page) = reports(&json);
+    for report in [&txt, &page] {
+        assert!(report.contains("origin unresolved (possible contamination)"), "{report}");
+        assert!(report.contains("AF 0.10"), "{report}");
+    }
+    assert!(txt.contains("Confirmed disease variants (assets/mito_confirmed.tsv): 0"), "{txt}");
+    assert!(page.contains("Confirmed disease variants</span><span class=\"value\"><span class=\"badge badge-gray\">0<"), "{page}");
+}
+
+#[test]
 fn a_confirmed_variant_shows_with_its_level_in_the_summary_and_both_reports() {
     let work = scratch("confirmed");
     let d = mito_dir(
