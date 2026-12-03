@@ -15,7 +15,7 @@
 //! `clinical.acmg_sf`; its card is then `sections.acmg_sf`, built from
 //! step 6 alone, and says the HIGH-impact source was not checked.
 
-use og_summary::collect::acmg::saved_pair_needs_review;
+use og_summary::collect::acmg::saved_assessment_needs_review;
 use pycompat::fmt::ljust;
 
 use crate::model::{
@@ -190,7 +190,7 @@ pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
                 && !x.flag("condition_not_acmg")?
                 && !x.get("genotype")?.is_some_and(|gt| gt.is("unknown"))
                 && x.opt("rule_condition")?.is_none()
-                && !saved_pair_needs_review(x.v),
+                && !saved_assessment_needs_review(x.v),
         );
     }
     out.extend(std::iter::repeat_n(false, sf.at("high_impact")?.len()?));
@@ -358,15 +358,15 @@ pub fn selected(s: &Summary) -> Result<Option<D<'_>>, Malformed> {
     Ok(standalone(s)?.as_ref().map(D::of))
 }
 
-/// The ClinVar P/LP count and the suffix for older pairs that need review.
+/// The ClinVar P/LP count and the suffix for saved findings that need review.
 pub fn clinvar_count(sf: &D<'_>) -> Result<(usize, String), Malformed> {
     let hits = sf.at("clinvar_hits")?.items()?;
     let review = hits
         .iter()
-        .filter(|row| saved_pair_needs_review(row.v))
+        .filter(|row| saved_assessment_needs_review(row.v))
         .count();
     let suffix = if review > 0 {
-        format!(", {review} saved pair rows need reassessment")
+        format!(", {review} saved findings need reassessment")
     } else {
         String::new()
     };
@@ -596,7 +596,7 @@ mod tests {
     use pycompat::json::loads;
 
     #[test]
-    fn old_pair_assessments_are_visible_without_counting_as_secondary_findings() {
+    fn rejected_saved_witnesses_stay_visible_for_review() {
         let sf = loads(
             r#"{"high_impact":[],"clinvar_hits":[
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:105 T>TGGG"]}},
@@ -606,23 +606,33 @@ mod tests {
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"hom","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"hom","witness":["chr1:101 GCCAT>ACCATGGG"]}},
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":7,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:200 C>T"]}},
                 {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":6,"outcome":"unphased","witness":["chr1:101 GCCAT>ACCATGGG","chr1:200 C>T"]}},
-                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic","rule":"All P and LP","clinical_assessment":{"version":4,"outcome":"unphased","witness":["chr17:43057100 C>T","chr17:43057120 A>G"]}}
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic","rule":"All P and LP","clinical_assessment":{"version":4,"outcome":"unphased","witness":["chr17:43057100 C>T","chr17:43057120 A>G"]}},
+                {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","rule":"All hemi, homozygous or two het. P and/or LP","clinical_assessment":{"version":3,"outcome":"hemi","witness":["chrX:153750000 C>T"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"hom","significance":"Pathogenic","rule":"P and LP (2 variants)","clinical_assessment":{"version":3,"outcome":"hom","witness":["chr1:101 GCCAT>ACCATGGG"]}},
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"hom","significance":"Pathogenic","rule":"All P and LP","clinical_assessment":{"version":4,"outcome":"hom","witness":["chr17:43057120 A>G"]}},
+                {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","rule":"All hemi, homozygous or two het. P and/or LP","clinical_assessment":{"version":4,"outcome":"hemi","witness":[]}}
             ]}"#,
         ).unwrap();
         let sf = D::new(&sf, "test");
         assert_eq!(
             counted(&sf).unwrap(),
-            [false, false, false, true, true, true, true, true]
+            [
+                false, false, false, true, true, true, true, true, false, false, false, false
+            ]
         );
         let rows = rows(&sf, false).unwrap();
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 12);
         assert_eq!(
             clinvar_count(&sf).unwrap(),
-            (5, ", 3 saved pair rows need reassessment".to_owned())
+            (5, ", 7 saved findings need reassessment".to_owned())
         );
-        for row in &rows[..3] {
+        for row in rows[..3].iter().chain(&rows[8..]) {
             assert!(row.3.contains("result unclear"), "{row:?}");
             assert!(!row.3.contains("two pathogenic alleles"), "{row:?}");
+            assert!(
+                !row.3.contains("one changed copy on the only X chromosome"),
+                "{row:?}"
+            );
         }
         assert!(
             rows[3]

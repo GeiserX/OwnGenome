@@ -47,10 +47,9 @@ use pycompat::json::Value;
 use pycompat::text::isdigit;
 use std::collections::{HashMap, HashSet};
 
-/// An older pair needs reassessment only when the saved reporting rule
-/// relies on that evidence or the rule is unknown. A single-allele rule
-/// can still count its own P/LP variant independently of the stale pair.
-pub fn saved_pair_needs_review(row: &Value) -> bool {
+/// Hold a rejected dosage witness for review. A single-allele rule can
+/// still count a P/LP call independently of a stale pair.
+pub fn saved_assessment_needs_review(row: &Value) -> bool {
     let single_allele_rule = matches!(
         row,
         Value::Object(fields)
@@ -65,7 +64,8 @@ pub fn saved_pair_needs_review(row: &Value) -> bool {
                     )
             )
     );
-    !single_allele_rule && phase::saved_pair_needs_review(row)
+    phase::saved_dosage_needs_review(row)
+        || (!single_allele_rule && phase::saved_pair_needs_review(row))
 }
 
 /// The genotype check's floors: step 06's GQ and DP, the alt read share a
