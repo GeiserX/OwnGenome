@@ -1308,7 +1308,7 @@ fn two_long_alleles_that_share_a_32_bit_digest_stay_two_findings() {
 }
 
 #[test]
-fn a_held_cpsr_match_does_not_turn_a_sound_carrier_call_into_a_two_hit_review() {
+fn a_held_cpsr_match_keeps_a_sound_recessive_call_at_review() {
     // Synthetic recessive gene: one sound het call and one held array call.
     let doc = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
@@ -1319,15 +1319,31 @@ fn a_held_cpsr_match_does_not_turn_a_sound_carrier_call_into_a_two_hit_review() 
            "call_evidence": "Genotyping array call"}]}}}}"#,
     );
     let findings = list(field(&doc, "findings"));
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings.iter().all(|f| text(field(f, "level")) == "review"));
     let titles: Vec<&str> = findings.iter().map(|f| text(field(f, "title"))).collect();
     assert!(
-        titles.contains(&"Possible carrier finding (DEMO)"),
+        titles.contains(&"CPSR recessive finding (DEMO)"),
         "{titles:?}"
     );
     assert!(
         titles.contains(&"Unconfirmed CPSR match in DEMO"),
         "{titles:?}"
     );
+
+    let single = build_from(
+        r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
+          {"gene": "DEMO", "variant": "13:200 A>G", "final": "Pathogenic", "clinvar": "Pathogenic",
+           "genotype": "het", "inheritance": "AR", "low_confidence": false}]}}}}"#,
+    );
+    let findings = list(field(&single, "findings"));
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    assert_eq!(text(field(&findings[0], "level")), "carrier");
+    assert_eq!(
+        text(field(&findings[0], "title")),
+        "Possible carrier finding (DEMO)"
+    );
+
     // Two sound calls still need phase review.
     let doc = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [

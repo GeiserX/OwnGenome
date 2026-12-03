@@ -590,7 +590,6 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         let other_pathogenic_call = rows.iter().any(|other| {
             val(other, "gene") == gene
                 && val(other, "variant") != variant
-                && get(other, "call_evidence").is_none()
                 && is_pathogenic_class(str_val(val(other, "final")))
         });
         if heterozygous && !other_pathogenic_call {
