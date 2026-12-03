@@ -1009,6 +1009,23 @@ fn every_blood_group_system_in_step_41s_order() {
     );
 }
 
+#[test]
+fn the_family_abo_cell_shows_the_h_deficiency_phenotype() {
+    let mut summary = stale_summary("ok");
+    set(
+        &mut summary,
+        &["sections", "bloodtype", "data", "abo"],
+        j(r#""Oh (Bombay)""#),
+    );
+    set(
+        &mut summary,
+        &["sections", "bloodtype", "data", "systems"],
+        j(r#"[{"system":"ABO","phenotype":"Oh (Bombay)","genotype":"A1/B"}]"#),
+    );
+    let table = side_by_side(&names(&["A"]), &sums(&[("A", Some(summary))]));
+    assert_eq!(values(&table, "Blood groups", "ABO"), ["Oh (Bombay)"]);
+}
+
 type Summaries = HashMap<String, Option<Value>>;
 
 fn malformed_problems(read: &dyn Fn(&[String], &Summaries) -> Value) -> Vec<String> {
