@@ -76,7 +76,7 @@ fn golden_all() -> Value {
 }
 
 #[test]
-fn brca1_variant_is_one_act_finding_with_all_four_sources() {
+fn brca1_variant_is_one_review_finding_with_all_four_sources() {
     let summary = golden_all();
     let doc = build("S", &summary, None).expect("build results");
     let findings = list(field(&doc, "findings"));
@@ -106,10 +106,12 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
     );
 
     let f = brca1[0];
-    assert_eq!(text(field(f, "level")), "act");
+    // The combined allele is unphased, and CPSR reports disagreement and
+    // flagged reads. The merged finding keeps those reasons for review.
+    assert_eq!(text(field(f, "level")), "review");
     assert!(
         !text(field(f, "text")).contains("not affected"),
-        "dominant/act finding must not say 'not affected': {}",
+        "the BRCA1 review must not say 'not affected': {}",
         text(field(f, "text"))
     );
 
@@ -153,7 +155,8 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
         })
         .collect();
     assert_eq!(gla.len(), 1, "GLA chrX:101398000 should be one finding");
-    assert_eq!(text(field(gla[0], "level")), "act");
+    // This saved row has unknown genotype and an unclear phase assessment.
+    assert_eq!(text(field(gla[0], "level")), "review");
 
     // The act count equals the number of distinct act findings (no duplicate variants).
     let act_findings: Vec<&Value> = findings
@@ -164,9 +167,6 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
         int_val(field(field(&doc, "levels"), "act")) as usize,
         act_findings.len()
     );
-    // On all.json: 6 SF (MUTYH x2, BRCA1, GLA, MYBPC3, MSH2) + 1 CPSR-only (BRCA2)
-    // plus any non-variant act findings (SV/STR/MUC1), with zero
-    // duplicates between SF, CPSR and carrier.
     let act_brca1 = act_findings
         .iter()
         .filter(|f| {
@@ -177,8 +177,8 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
         })
         .count();
     assert_eq!(
-        act_brca1, 1,
-        "duplicate CPSR BRCA1 act finding must not exist"
+        act_brca1, 0,
+        "the unresolved BRCA1 variant must have no separate Act finding"
     );
 }
 
