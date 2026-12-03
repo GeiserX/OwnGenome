@@ -586,8 +586,10 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 0
             };
             let needs_second = recessive && expansion_count < 2;
-            let act =
-                (clinical == "action" || clinical.is_empty() && full.is_some()) && !needs_second;
+            let note = repeats::clinical_text(l)?;
+            let act = (clinical == "action"
+                || clinical.is_empty() && note.is_none() && full.is_some())
+                && !needs_second;
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -600,16 +602,16 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // above the range (or one not sized) keeps Stranger's reading,
             // and the sentence names the allele of reduced penetrance.
             let alleles = repeats::penetrance_alleles(l)?;
-            // The sentence leaves the source out, as the penetrance findings do:
-            // the expansions card gives the note with its citation.
-            let (title, said) = if repeats::clinical_text(l)?.is_some() {
-                (
-                    format!("{name} repeat result"),
-                    format!(
-                        "{name} has {count} repeats. {}",
-                        text(val(l, "clinical_note"))
-                    ),
-                )
+            let (title, said) = if let Some(note) = note {
+                // The card retains the source. Keep the compact finding's stored
+                // note and the recollection message for older summaries.
+                let stored = val(l, "clinical_note");
+                let said = if truthy(stored) {
+                    format!("{name} has {count} repeats. {}", text(stored))
+                } else {
+                    format!("The {name} repeat estimate is {count}. {note}")
+                };
+                (format!("{name} repeat result"), said)
             } else if needs_second {
                 let result = if expansion_count == 1 {
                     "This screen supports one expansion-sized allele"
