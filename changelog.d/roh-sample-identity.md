@@ -1,0 +1,1 @@
+- Standalone step 11 stops before changing ROH results if the VCF has no sample or contains more than one. A single sample can still have a VCF ID that differs from the run folder name.
