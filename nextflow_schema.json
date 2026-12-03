@@ -392,6 +392,12 @@
                     "description": "With --pedigree: the family to run when the file is a families file (a pedigree with a leading family column, assets/families.example.tsv) that holds more than one family, and the family's folder under --outdir. Without it the folder is family/.",
                     "fa_icon": "fas fa-users"
                 },
+                "glnexus_preset": {
+                    "type": "string",
+                    "enum": ["DeepVariantWGS", "DeepVariantWES"],
+                    "description": "GLnexus preset for the family joint call. Required when any family member has a supplied gVCF or the run uses --intervals. Use DeepVariantWES for exome or targeted capture inputs and DeepVariantWGS for WGS inputs. Otherwise the preset follows --model_type.",
+                    "fa_icon": "fas fa-sliders-h"
+                },
                 "exomiser_proband": {
                     "type": "string",
                     "description": "The sample the --hpo terms describe. Needed when the samplesheet has more than one sample.",

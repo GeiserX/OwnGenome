@@ -14,6 +14,8 @@
 # the earlier summary and folder, so the checks above can fail.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+# shellcheck source=variant-pair-fixture.bash
+. "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
 # shellcheck source=../../versions.env
 . "${REPO_ROOT}/versions.env"
 
@@ -28,8 +30,7 @@ mkdir -p "${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}" "${NXF_HOME}/plugins/nf-sch
 for id in $(awk -F'\t' '$1 ~ /^PGS[0-9]+$/ {print $1}' "${REPO_ROOT}/assets/pgs_scores.tsv"); do
   printf '#HmPOS_build=GRCh38\nhm_chr\thm_pos\teffect_allele\teffect_weight\n20\t100\tA\t1\n' | gzip -c > "${G}/prs_scores/${id}.txt.gz"
 done
-printf 'placeholder\n' > "${G}/sample1/vcf/sample1.g.vcf.gz"
-printf 'placeholder\n' > "${G}/sample1/vcf/sample1.g.vcf.gz.tbi"
+seed_fixture_pair "$G" sample1
 
 # The tools' outputs: og prs format's score folder and allele list, one genotyped
 # position from bcftools (on stdout, as step 25 reads it), and og prs table's
@@ -39,6 +40,13 @@ cat > "${CASE_WORK}/hook-prs" <<'HOOK'
 #!/usr/bin/env bash
 set -euo pipefail
 . "${CASE_WORK:?}/host-path.sh"
+# shellcheck source=variant-pair-fixture.bash
+. "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
+if [ "${2:-}" = bash ] && [ "${3:-}" = /pgp-input-validation.sh ]; then
+  shift 3
+  fake_input_check "$@"
+  exit
+fi
 shift   # the image
 args=("$@")
 val() { local i; for ((i = 0; i < ${#args[@]} - 1; i++)); do [ "${args[i]}" = "$1" ] && { host_path "${args[i + 1]}"; return; }; done; return 1; }
@@ -46,12 +54,12 @@ case " $* " in
   *" prs format "*)
     out=$(val --out); alleles=$(val --alleles)
     mkdir -p "$out"; : > "${out}/PGS000018.txt.gz"
-    printf 'chr20\t100\tA\nchr20\t100\tG\n' > "$alleles" ;;
+    printf 'chr20\t100\tA\tG\n' > "$alleles" ;;
   *" prs table "*)
     out=$(val --out)
     printf 'Condition\tPGS_ID\tScore_SUM\tVariants_Matched\tVariants_Total\tMatched_Pct\tPercentile\tAncestry_Group\tChrX\tAmbiguous\tApplies_To\tSex_Check\tInput\n' > "$out"
     printf 'Coronary artery disease\tPGS000018\t%s\t1\t1\t100.0\tNA\tNA\t0\t0\t\t\tgvcf\n' "${RUN_TAG:?}" >> "$out" ;;
-  *" bcftools "*)
+  *" bcftools "*|*" bash /gvcf-panel-sites.sh "*)
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\nchr20\t100\t.\tA\tG\t.\t.\t.\tGT\t0/1\n' ;;
 esac
 exit 0
@@ -114,7 +122,7 @@ THIRD=$(for f in "$D"/sample1_prs_summary.*.tsv; do if [ "$(summary "$f")" = thi
 mv "${G}/sample1/vcf/sample1.g.vcf.gz" "${CASE_WORK}/gvcf.hidden"
 : > "$FAKE_DOCKER_LOG"
 RUN_TAG=x PRS_KEEP_AMBIGUOUS=true run_expect 1 no-gvcf "${SCRIPTS}/25-prs.sh" sample1
-output_has no-gvcf 'PRS_KEEP_AMBIGUOUS=true needs step 3.s gVCF'
+output_has no-gvcf 'a validated companion gVCF and index are required'
 if grep -qE '^run ' "$FAKE_DOCKER_LOG"; then fail "the refused run started a container"; fi
 mv "${CASE_WORK}/gvcf.hidden" "${G}/sample1/vcf/sample1.g.vcf.gz"
 RUN_TAG=x PRS_KEEP_AMBIGUOUS=yes run_expect 1 bad-value "${SCRIPTS}/25-prs.sh" sample1

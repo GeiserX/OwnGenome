@@ -2,6 +2,11 @@
 
 Every failure encountered during pipeline development (Mar 2026), documented so they don't happen again.
 
+## Caller settings for joint calls and bounded regions
+
+- GLnexus uses an assay-specific preset. Nextflow can choose from its own family calls. For preexisting family gVCFs, choose the preset from the input assay.
+- Octopus reads zero-based half-open regions. Convert the 1-based inclusive `INTERVALS` through the same parser regardless of sex.
+
 ## MCP findings and the live journal
 
 Grouping source rows for the live journal before MCP applies its privacy rules
