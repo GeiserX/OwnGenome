@@ -2573,7 +2573,22 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         }
         if !sites_ready {
             let sites_c = cpath(r, &sites, err)?;
-            let valid = nonempty(&sites_tbi)
+            let md5k = val(r, "ARCHAIC_1KG_SITES_MD5");
+            let cached = has_md5(&sites, &md5k);
+            if !cached
+                && !r
+                    .source_of("archaic_1kg_sites", "url", err)
+                    .is_some_and(|url| r.fetch(&url, &sites, "md5", &md5k, err))
+            {
+                return Err(warn(
+                    out,
+                    &format!("[WARN] Could not download the 1000 Genomes sites file; {retry}"),
+                ));
+            }
+            // A matching index probe cannot authenticate the VCF. A fetched
+            // VCF also needs a new index, even when the old one is readable.
+            let valid = cached
+                && nonempty(&sites_tbi)
                 && run_in(
                     r,
                     false,
@@ -2591,17 +2606,6 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
                 )?
                 .0;
             if !valid {
-                let md5k = val(r, "ARCHAIC_1KG_SITES_MD5");
-                if !has_md5(&sites, &md5k)
-                    && !r
-                        .source_of("archaic_1kg_sites", "url", err)
-                        .is_some_and(|url| r.fetch(&url, &sites, "md5", &md5k, err))
-                {
-                    return Err(warn(
-                        out,
-                        &format!("[WARN] Could not download the 1000 Genomes sites file; {retry}"),
-                    ));
-                }
                 let a = [
                     bcftools.clone(),
                     s("bash"),

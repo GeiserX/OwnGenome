@@ -1177,11 +1177,10 @@ fn merged_af(members: &[Finding], shown: &Finding) -> Value {
 }
 
 /// One finding for the sources that read one variant or event, under the id
-/// of that variant or event. A ClinVar row does not set the level when the
-/// carrier list reads the same allele: the list is that record read with the
-/// gene's inheritance, and ClinVar's own level stands for "inheritance not
-/// known". A row that may only merge (a dominant gene's single carrier row)
-/// never sets it, and alone it shows nothing.
+/// of that variant or event. The carrier list can set the level for a
+/// ClinVar row only when it reads the same allele in every gene the row
+/// names. A row that may only merge (a dominant gene's single carrier row)
+/// never sets the level, and alone it shows nothing.
 ///
 /// One rule picks the source that presents it: the highest level among the
 /// sources whose card the page shows now (by the run's step states), then
@@ -1198,11 +1197,21 @@ fn resolve_group(
 ) -> Option<Finding> {
     // A ClinVar condition of the allele that is dominant is not the
     // carrier list's recessive reading, so ClinVar keeps its level then.
-    let inheritance_read = members
+    let carrier_genes: HashSet<_> = members
         .iter()
-        .any(|f| f.card == "carrier-list" && !f.merge_only)
-        && !members.iter().any(|f| f.dominant_condition);
-    let sets_level = |f: &Finding| !(f.merge_only || (inheritance_read && f.card == "clinvar"));
+        .filter(|f| f.card == "carrier-list" && !f.merge_only)
+        .map(|f| str_val(&f.gene))
+        .filter(|gene| !gene.is_empty())
+        .collect();
+    let has_dominant_condition = members.iter().any(|f| f.dominant_condition);
+    let sets_level = |f: &Finding| {
+        !f.merge_only
+            && (f.card != "clinvar"
+                || has_dominant_condition
+                || !str_val(&f.gene)
+                    .split(',')
+                    .all(|gene| carrier_genes.contains(gene.trim())))
+    };
     let shows = |f: &Finding| steps.is_none_or(|st| card_shows(summary, f.card, st));
     let eligible: Vec<usize> = (0..members.len())
         .filter(|&i| sets_level(&members[i]))
