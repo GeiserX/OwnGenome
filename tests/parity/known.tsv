@@ -564,3 +564,10 @@ bloodtype	vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency a
 bloodtype	vcf-quirks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 cn-engine	full	evidence.rhd.tsv	Read depth over the marker does not supply a genotype.
 cn-engine	full	bloodtype.rhd.tsv	Missing pseudogene genotypes leave RhD undetermined while preserving the observed 1.92-copy depth estimate.
+# Clinical MEI catalog windows report nearby calls without assigning a disease allele.
+mei-report	annotsv	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	annotsv-empty	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	classes	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	filtered	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	filtered-pass	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	fktn-seen	s.tsv	MEI catalog window evidence and allele confirmation wording
