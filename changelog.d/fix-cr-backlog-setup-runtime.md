@@ -1,5 +1,0 @@
-- Keep setup locks held until managed processes exit. Reap and remove child PIDs under the same lock so shutdown cannot signal a PID already returned to the kernel.
-- Name installer containers and remove them from the container engine when setup receives a shutdown signal.
-- Clean up test processes and workspaces when a setup signal or input check fails.
-- Keep shared clinical archives available during extraction and leave them alone when the cache is already installed. Show an incomplete PCGR bundle before checking free disk space.
-- Stream ancestry site filtering to an external sort with bounded memory.

@@ -1,2 +1,0 @@
-- Leave alternate calls that fail PharmCAT input quality checks as missing. Preserve the population and indication on each CPIC recommendation. Use versioned CPIC CYP2D6 activity values and require genotype evidence for a probable PyPGx phenotype.
-- Withhold conflicting drug recommendations when older PharmCAT reports omit the population or indication. The report links to the full guidance and OwnHealth records the missing scope.

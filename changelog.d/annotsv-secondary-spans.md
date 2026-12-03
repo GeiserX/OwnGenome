@@ -1,1 +1,0 @@
-- With secondary findings turned off, hide AnnotSV calls that have no assigned gene and overlap an ACMG secondary-only gene. Live withholds older legacy reports, charts, and search indexes until they are regenerated with the span filter.

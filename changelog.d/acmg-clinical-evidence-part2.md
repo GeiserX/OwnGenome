@@ -1,3 +1,0 @@
-- Keep computational predictions and unresolved TTN or LMNA evidence outside positive secondary findings. Recognize phased homozygous calls and describe the number of alleles the report can support. Use CPSR's final classification for risk wording, preserve sequence deletion endpoints, and require comparable structural events before a common variant suppresses a finding.
-- Place expert-reviewed RYR1 hits in review when a competing myopathy label or unspecified condition leaves the malignant-hyperthermia classification unresolved.
-- Honor VCF 4.4 genotype phase prefixes when checking clinical allele balance and alternate-copy counts. Keep observed alternate alleles in VEP when another copy is unread and flag these genotypes as partial in clinical summaries.

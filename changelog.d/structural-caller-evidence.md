@@ -1,1 +1,0 @@
-- Apply source and sample quality filters before promoting structural variants to clinical candidates. Use both Delly breakpoints to check pseudoautosomal copy number, and apply the report's CNVpytor reference-gap, masking, and declared-sex checks at candidate selection. The original caller outputs remain available for review.

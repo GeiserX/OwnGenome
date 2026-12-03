@@ -1,2 +1,0 @@
-- Document ploidy-aware long-read calling. Use the saved sex declaration in Clair3 when the argument is omitted, and let indexcov measure X and Y copy number from the long-read BAM.
-- Send a verified diploid heterozygous call on one measured non-PAR X to carrier review.

@@ -1,1 +1,0 @@
-- The Rust setup command removes temporary REVEL and AlphaMissense staging directories when it is interrupted, including while it is preparing files in those directories.

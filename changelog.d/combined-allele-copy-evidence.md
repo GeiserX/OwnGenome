@@ -1,1 +1,0 @@
-- Require independent variant evidence for two-allele clinical and carrier results. A combined ClinVar match cannot pair with a record that reuses one of its components. Independently classified components remain eligible for phase review. Older saved pairs require reassessment when the reporting rule depends on the pair.

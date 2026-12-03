@@ -1,4 +1,0 @@
-- Keep ClinVar findings at review when the carrier list covers only some of the genes in a hit.
-- Require a retry after interrupted ClinVar refreshes so setup and the pipeline cannot use mixed releases.
-- Preserve directories at MEGAnE and BWA output paths, wait for the AnnotSV container to stop on interruption, and verify the archaic ancestry sites VCF before using its index.
-- Explain when run summaries use different secondary findings settings and cannot be compared.
