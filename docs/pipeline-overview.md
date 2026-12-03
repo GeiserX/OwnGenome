@@ -23,7 +23,7 @@
 | **Clonal Haematopoiesis** | Acquired low-VAF mutations of the blood in DNMT3A, TET2, ASXL1, JAK2 and 9 other CHIP genes, with the detection limit at the sample's depth (opt-in) | 49 |
 | **Traits** | Lactase persistence, caffeine, alcohol flush, bitter taste, earwax, pigmentation, APOE and other replicated variants, each row citing its primary paper | 42 |
 | **Archaic Ancestry** | The Neanderthal and Denisovan shares and the segments carried, with IBDmix against the Altai and Vindija Neanderthals and the Altai Denisovan (opt-in) | 43 |
-| **Viral DNA** | Inherited integrated HHV-6 and the DNA of 23 human viruses (herpesviruses, HPV, HBV, HIV-1, polyomaviruses and others) in the reads that do not map to the human genome, with phiX as the lab control (opt-in) | 47 |
+| **Viral DNA** | Possible HHV-6 integration and the DNA of other human viruses (herpesviruses, HPV, HBV, HIV-1, polyomaviruses and others) in the reads that do not map to the human genome, with phiX as the lab control (opt-in) | 47 |
 | **Mobile Elements** | Alu, L1 and SVA insertions the reference lacks, each genotyped as one or two copies, and three SVA insertions known to cause disease (FKTN, TAF1, BBS1) read as seen, call filtered out (a call MEGAnE flagged), not seen or not assessed (opt-in; needs the BAM) | 50 |
 | **Mosaic Alterations** | Large gains, losses and copy-neutral loss of heterozygosity on chr1 to chr22 in a share of the blood cells, with the cell fraction (opt-in; mosaic loss of Y and X are step 33's) | 51 |
 

@@ -9,10 +9,10 @@ Benchmarking lets you:
 1. **Quantify accuracy** against a known truth set (GIAB) -- precision, recall, and F1 for your data and hardware
 2. **Measure concordance** between callers -- understand how much they agree and where they diverge
 3. **Choose the right caller** for your use case -- highest accuracy for a clinical question, broadest sensitivity for research exploration, or fastest runtime for iterative analyses
-4. **Build confidence** in your results -- variants called by two or more independent tools are far more likely to be real
+4. **Flag sites for review** by finding where callers disagree. They can share errors when they use the same reads and reference.
 
 For background on caller performance differences, see:
-- [PLOS ONE variant caller comparison (2024)](https://doi.org/10.1371/journal.pone.0339891) -- systematic comparison of DeepVariant, GATK, and FreeBayes on WGS data
+- Pinto et al. benchmarked SNV calls from seven callers on one approximately 50× NA12878 sample. DeepVariant led for precision and F1 on chr20 and did not complete the whole-genome run. Among the callers that completed the whole-genome run, Strelka2 led for precision and F1 and Octopus led for recall. [Pinto et al. 2026](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0339891).
 - [UMCCR BWA vs minimap2 (2021)](https://umccr.org/blog/bwa-mem-vs-minimap2/) -- alignment-level differences and their downstream effects on variant calling
 
 ---
@@ -25,9 +25,9 @@ The image each script runs is on [Image versions](versions.md).
 
 | Script | Caller | Output Directory | Description |
 |---|---|---|---|
-| `scripts/03-deepvariant.sh` | DeepVariant (`DEEPVARIANT_IMAGE`) | `vcf/` | Default caller. Deep learning model, highest precision and F1. |
-| `scripts/03a-gatk-haplotypecaller.sh` | GATK HaplotypeCaller (`GATK_IMAGE`) | `vcf_gatk/` | Widely used in clinical labs, but this script is not their full GATK Best Practices workflow: it calls the duplicate-marked step-02 BAM without base quality score recalibration (BQSR) and writes variants only (`-ERC NONE`), not a GVCF; the pipeline's gVCF is DeepVariant's, from step 03. Good precision/recall balance. |
-| `scripts/03b-freebayes.sh` | FreeBayes (image set in the script) | `vcf_freebayes/` | Bayesian caller. Highest sensitivity, most false positives, single-threaded. |
+| `scripts/03-deepvariant.sh` | DeepVariant (`DEEPVARIANT_IMAGE`) | `vcf/` | Default caller. Deep learning model with a gVCF output. |
+| `scripts/03a-gatk-haplotypecaller.sh` | GATK HaplotypeCaller (`GATK_IMAGE`) | `vcf_gatk/` | Widely used in clinical labs, but this script is not their full GATK Best Practices workflow: it calls the duplicate-marked step-02 BAM without base quality score recalibration (BQSR) and writes variants only (`-ERC NONE`), not a GVCF; the pipeline's gVCF is DeepVariant's, from step 03. |
+| `scripts/03b-freebayes.sh` | FreeBayes (image set in the script) | `vcf_freebayes/` | Single-threaded Bayesian caller. |
 | `scripts/03c-strelka2-germline.sh` | Strelka2 (image set in the script) | `vcf_strelka2/` | Fast heuristic caller (SNVs + indels). Best with BWA-MEM2 alignments. |
 | `scripts/03d-octopus.sh` | Octopus (`OCTOPUS_IMAGE`) | `vcf_octopus/` | Haplotype-based caller. |
 | `scripts/03e-clair3.sh` | Clair3 (`CLAIR3_IMAGE`) | `vcf_clair3/` | Long-read caller (ONT, PacBio HiFi) for a BAM from `scripts/02b-alignment-longread.sh`. |
@@ -276,39 +276,9 @@ Where:
 - **FP** (False Positive) = variant called but does not exist in truth
 - **FN** (False Negative) = variant exists in truth but was not called
 
-### What the Numbers Mean
+### Compare benchmarks on the same inputs
 
-- **F1 > 0.99**: Excellent. State-of-the-art for SNPs on 30X WGS.
-- **F1 0.95-0.99**: Good. Typical for indels, or SNPs with a less optimal caller.
-- **F1 < 0.95**: Investigate. May indicate alignment issues, low coverage, or caller misconfiguration.
-- **Jaccard > 0.95**: Two callers agree on the vast majority of calls.
-- **Jaccard 0.85-0.95**: Moderate agreement. Differences are mostly in low-confidence regions or indels.
-- **Jaccard < 0.85**: Significant disagreement. Worth investigating the unique calls from each caller.
-- **GT concordance well below 1 with a high Jaccard**: the callers find the same variants but disagree on zygosity. Look at the depth and allele balance at those sites.
-
-### Typical Results (30X WGS, GRCh38)
-
-These are representative numbers from published benchmarks and real pipeline runs. Your results will vary depending on coverage, sample quality, and alignment.
-
-| Caller | SNP Precision | SNP Recall | SNP F1 | Indel Precision | Indel Recall | Indel F1 |
-|---|---|---|---|---|---|---|
-| DeepVariant 1.6 | 0.999+ | 0.998+ | 0.999 | 0.995+ | 0.993+ | 0.994 |
-| GATK HC 4.6 | 0.998 | 0.997 | 0.998 | 0.985 | 0.980 | 0.983 |
-| FreeBayes 1.3 | 0.990 | 0.998 | 0.994 | 0.950 | 0.970 | 0.960 |
-
-Pairwise concordance (Jaccard similarity, PASS SNPs only):
-
-| Pair | Typical Jaccard |
-|---|---|
-| DeepVariant vs GATK | 0.95 -- 0.98 |
-| DeepVariant vs FreeBayes | 0.88 -- 0.93 |
-| GATK vs FreeBayes | 0.87 -- 0.92 |
-
-Key observations:
-- DeepVariant and GATK agree on ~95-98% of SNPs. Most disagreements are in low-complexity regions and around indels.
-- FreeBayes calls more variants than either (higher sensitivity), but many of the extra calls are false positives, pulling its precision down.
-- Indel calling is harder than SNP calling for all tools. The gap between callers is wider for indels.
-- FreeBayes is the most useful as a "second opinion" caller -- its unique calls include both real variants the other callers missed and a larger set of false positives.
+Compare F1, precision and recall by variant type and region on the same sample and truth set. A high Jaccard with low genotype concordance means that callers find many of the same alleles but disagree on their genotypes. Check the read depth and allele balance at those sites. A caller’s number of unique calls gives no estimate of how many are true. Check unique calls against the benchmark before drawing conclusions about accuracy.
 
 ---
 

@@ -127,12 +127,19 @@ fn the_viral_lines() {
        "relative_depth": "0.500", "copies_per_cell": "1.0000"}]}"#;
     let s = parse(&viral_summary(data));
     let lines = viral::lines(&s.section("viral")).unwrap();
-    assert_eq!(lines[0], "HHV-6: inherited integrated HHV-6B likely");
+    assert_eq!(
+        lines[0],
+        "HHV-6: possible HHV-6B integration (inheritance undetermined)"
+    );
+    assert!(lines[1].contains("possible HHV-6 integration (inheritance undetermined)"));
+    assert!(lines[1].contains("doubled depth ratio 1.0000"));
     assert_eq!(lines.last().unwrap(), VIRAL_NOTE);
     let (_, page) = both(&viral_summary(data));
-    assert!(frame_of(&page, "viral").contains("HHV-6B"));
+    let card = frame_of(&page, "viral");
+    assert!(card.contains("possible HHV-6B integration (inheritance undetermined)"));
+    assert!(card.contains("Depth ratio (×2)"));
 
-    // No human depth: the line leaves out copies per cell.
+    // Without human depth, leave out the depth ratio.
     let nohuman = r#"{"hhv6": "not assessed (no human depth)", "human_depth": ".", "genomes": 5, "found": [
       {"virus": "Human gammaherpesvirus 4", "call": "viral DNA found", "reads": "30", "breadth": "1.0000",
        "relative_depth": ".", "copies_per_cell": "."}]}"#;

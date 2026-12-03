@@ -225,7 +225,10 @@ fn hhv6_at_half_the_autosomal_depth_reads_integrated() {
             ..Case::default()
         },
     );
-    assert_eq!(cell(&o, B, "call"), "inherited integrated HHV-6 likely");
+    assert_eq!(
+        cell(&o, B, "call"),
+        "possible HHV-6 integration (inheritance undetermined)"
+    );
     assert_eq!(cell(&o, B, "relative_depth"), "0.500");
     assert_eq!(cell(&o, B, "copies_per_cell"), "1.0000");
     assert_eq!(cell(&o, A, "call"), "not found");
@@ -262,7 +265,10 @@ fn both_hhv6_species_pass_and_both_are_called() {
         },
     );
     for acc in [A, B] {
-        assert_eq!(cell(&o, acc, "call"), "inherited integrated HHV-6 likely");
+        assert_eq!(
+            cell(&o, acc, "call"),
+            "possible HHV-6 integration (inheritance undetermined)"
+        );
         assert!(cell(&o, acc, "note").contains("both pass"));
         assert!(!cell(&o, acc, "note").contains("higher depth"));
     }

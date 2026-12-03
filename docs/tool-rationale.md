@@ -52,8 +52,6 @@ The alignment is the second longest step from FASTQ, after DeepVariant. How much
 | **Output directory** | `vcf/` | `vcf_gatk/` | `vcf_freebayes/` |
 | **Docker image** | `DEEPVARIANT_IMAGE` | `GATK_IMAGE` | set in the script |
 | **Algorithm** | Deep learning (CNN) | Local haplotype assembly + PairHMM | Bayesian haplotype-based |
-| **SNP F1 (30X)** | ~0.999 | ~0.998 | ~0.994 |
-| **Indel F1 (30X)** | ~0.994 | ~0.983 | ~0.960 |
 | **Runtime (30X)** | 8 h 50 min - 13 h 30 min with 8 shards (1.10, three measured runs) | 8.6 h on 8 threads (4.6.1, one historical run) | 9.3 h single-threaded (1.3.6, one historical run) |
 | **GPU support** | `call_variants` only, in DeepVariant's `-gpu` image; neither entry point here uses it | No | No |
 | **Multi-threading** | Yes (`--num_shards`) | Yes (`--native-pair-hmm-threads`) | No (single-threaded) |
@@ -67,7 +65,6 @@ Strelka2 (`scripts/03c-strelka2-germline.sh`, output to `vcf_strelka2/`) is a fo
 
 Key characteristics:
 - **Fast:** 72 min on 30X WGS with 8 threads in one historical run, the fastest of the four callers
-- **Good accuracy:** Comparable to GATK for SNPs and indels
 - **BWA-MEM2 recommended:** Strelka2's scoring model relies on XS (suboptimal alignment score) tags. minimap2 does not produce these, causing reduced SNP precision. Use BWA-MEM2 alignments for best results.
 - **Complements Manta:** In Illumina's intended workflow, Manta detects SVs and Strelka2 detects small variants — they are complementary, not alternatives to each other
 
@@ -75,8 +72,8 @@ Key characteristics:
 
 DeepVariant is the default because:
 
-1. **Highest accuracy.** It leads all callers in precision, recall, and F1 for both SNPs and indels on 30X Illumina WGS, consistently winning the PrecisionFDA Truth Challenges and GIAB benchmarks.
-2. **Low false positive rate.** Its deep learning model was trained on real sequencing data and recognizes systematic artifacts (strand bias, mapping artifacts) that rule-based callers miss.
+1. **Performance on short reads.** The original DeepVariant study evaluated its short-read performance against Genome in a Bottle truth sets. Caller rankings depend on the sample, analysis regions and evaluation method. [Poplin et al. 2018](https://doi.org/10.1038/nbt.4235).
+2. **Reference-confidence output.** Its gVCF provides reference calls for downstream steps that need to distinguish reference genotypes from missing data.
 3. **No extra reference files.** Only needs the FASTA and FAI -- no sequence dictionary (.dict) required.
 
 The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min in three measured 30-40x runs, most of a default run ([runtime](hardware-requirements.md#runtime-per-step)). The GATK and FreeBayes figures in the table come from one historical run on other versions and hardware, so they do not compare directly.
@@ -85,33 +82,29 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 
 - **Closer to a clinical lab's calls.** Many clinical genetics labs and CLIA-certified pipelines call with GATK HaplotypeCaller. If you need to compare your calls with a clinical lab report, running GATK alongside DeepVariant helps identify discrepancies. `scripts/03a-gatk-haplotypecaller.sh` is not the full GATK Best Practices germline workflow, though: it calls the duplicate-marked step-02 BAM directly, without base quality score recalibration (BQSR), and writes a plain VCF (`-ERC NONE`). Its calls can differ from a lab's GATK calls for that reason alone.
 - **Cohort calling.** GATK's GVCF mode (`-ERC GVCF`) produces per-sample genomic VCFs that can be joint-genotyped across a cohort with `GenomicsDBImport` + `GenotypeGVCFs`. This is the standard workflow for family studies and population-scale projects. Step 03a writes a plain VCF (`-ERC NONE`), so change that argument to `-ERC GVCF` before you use it this way.
-- **Balanced performance.** GATK sits between DeepVariant (highest precision) and FreeBayes (highest sensitivity), offering a different precision/recall tradeoff that can complement either tool.
 
 ### FreeBayes: when to use it
 
-- **Maximum sensitivity.** FreeBayes calls more variants than either DeepVariant or GATK. Some of these extra calls are real variants in difficult regions that the other callers missed. Many are false positives.
-- **Second-opinion caller.** Running FreeBayes as a complement to DeepVariant is useful for research exploration. Variants called by both tools are very likely real. Variants unique to FreeBayes deserve manual inspection.
+- **Second-opinion caller.** FreeBayes uses a different calling model. Use disagreements to select variants for inspection and a truth set to estimate each caller’s accuracy.
 - **No GATK dependency.** FreeBayes does not require a sequence dictionary (.dict) file or Java.
 
 ### FreeBayes: caveats
 
 - **Single-threaded.** FreeBayes does not support multi-threading. Full-genome calling on 30X data takes 8-20+ hours. Use the `INTERVALS` variable to restrict to a chromosome or region for faster results.
 - **Requires post-filtering.** Raw FreeBayes output includes many low-quality calls. Always filter to PASS variants or apply quality thresholds (`QUAL > 20`, `DP > 10`) before downstream analysis.
-- **Highest false positive rate.** Among the three callers, FreeBayes has the lowest precision. Its extra sensitivity comes at the cost of more false positives, particularly for indels.
 
 ### Key tradeoffs
 
 | Priority | Recommended Caller |
 |---|---|
-| Highest accuracy (single sample) | DeepVariant |
+| Default for a single short-read genome | DeepVariant |
 | Closest to a clinical lab's calls | GATK HaplotypeCaller (without BQSR here, so not identical to a lab's GATK Best Practices calls) |
-| Maximum sensitivity (research) | FreeBayes (with quality filtering) |
 | Fastest runtime | Strelka2 (72 min on 8 threads in one historical run; align with BWA-MEM2 for it) |
 | Cohort / family joint calling | GATK HaplotypeCaller (GVCF mode; step 03a needs `-ERC GVCF` for it) |
 | Consensus approach (2+ callers agree) | DeepVariant + GATK (or all three) |
 
 **References:**
-- [PLOS ONE variant caller comparison (2024)](https://doi.org/10.1371/journal.pone.0339891)
+- Pinto et al. evaluated SNV calls on one NA12878 genome. DeepVariant completed the chr20 benchmark. The whole-genome benchmark reports results from five other callers. [Pinto et al. 2026](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0339891).
 - [Poplin et al. A universal SNP and small-indel variant caller using deep neural networks. Nature Biotechnology (2018)](https://doi.org/10.1038/nbt.4235)
 - [Van der Auwera & O'Connor. Genomics in the Cloud: Using Docker, GATK, and WDL in Terra. O'Reilly (2020)](https://www.oreilly.com/library/view/genomics-in-the/9781491975183/)
 

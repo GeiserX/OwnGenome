@@ -9,8 +9,8 @@
 #     chr22, over the bases with reads), and plants reads drawn from the HHV-6B
 #     genome at half that depth (one integrated copy per cell), 300 reads of
 #     CMV (a low level) and 200 reads of phiX (the lab control), with 0.3%
-#     substitutions; then the step must call inherited integrated HHV-6B, CMV
-#     viral DNA found but no integration, phiX the lab control, and HHV-6A,
+#     substitutions. The step must flag possible HHV-6B integration, report
+#     CMV DNA and the phiX control, and report no finding for HHV-6A,
 #     whose only reads are the segments it shares with HHV-6B, not found;
 #   - plants decoys that must not count as viral evidence: three HBV molecules
 #     read four times each (3 counted reads: below threshold, not found), and
@@ -107,13 +107,13 @@ check "HHV-6B: most of the genome covered by counted reads ($(cell "$V" NC_00089
   between "$(cell "$V" NC_000898.1 breadth)" 0.80 1
 check "HHV-6B: depth at about half the human depth ($(cell "$V" NC_000898.1 relative_depth))" \
   between "$(cell "$V" NC_000898.1 relative_depth)" 0.40 0.60
-check_eq "HHV-6B: inherited integrated HHV-6 likely" "$(cell "$V" NC_000898.1 call)" "inherited integrated HHV-6 likely"
-check "HHV-6B: one copy per cell, from the mode ($(cell "$V" NC_000898.1 copies_per_cell))" \
+check_eq "HHV-6B: possible HHV-6 integration (inheritance undetermined)" "$(cell "$V" NC_000898.1 call)" "possible HHV-6 integration (inheritance undetermined)"
+check "HHV-6B: doubled depth ratio, from the mode ($(cell "$V" NC_000898.1 copies_per_cell))" \
   between "$(cell "$V" NC_000898.1 copies_per_cell)" 0.80 1.20
 check_eq "HHV-6A, with only the reads it shares with HHV-6B: not found" "$(cell "$V" NC_001664.4 call)" "not found"
 check_ge "CMV: the 300 planted reads" "$(cell "$V" NC_006273.2 reads)" 280
 check_eq "CMV: viral DNA found" "$(cell "$V" NC_006273.2 call)" "viral DNA found"
-check "CMV: far below the human depth ($(cell "$V" NC_006273.2 copies_per_cell) copies per cell)" \
+check "CMV: far below the human depth ($(cell "$V" NC_006273.2 copies_per_cell) doubled depth ratio)" \
   between "$(cell "$V" NC_006273.2 copies_per_cell)" 0 0.05
 check_eq "phiX: the lab control" "$(cell "$V" NC_001422.1 call)" "lab control (phiX)"
 check_eq "HBV: 12 reads of 3 molecules are 3 counted reads" "$(cell "$V" NC_003977.2 reads)" 3
@@ -152,7 +152,7 @@ check_eq "and HHV-6B is not called not found" "$(cell "$NU" NC_000898.1 call)" "
 # --- the text report -------------------------------------------------------------------
 run_step generate-report.sh "$V"
 check_step_exit generate-report.sh
-check "the text report states the HHV-6 call" grep -q 'HHV-6: inherited integrated HHV-6B likely' "${G}/${V}/${V}_report.txt"
+check "the text report states the HHV-6 call" grep -q 'HHV-6: possible HHV-6B integration (inheritance undetermined)' "${G}/${V}/${V}_report.txt"
 
 # --- Nextflow against the bash step --------------------------------------------------------
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }

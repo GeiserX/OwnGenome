@@ -257,7 +257,7 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 
 ### FreeBayes chr22 variant count (3x more than DeepVariant)
 - **Observed:** on chr22 FreeBayes calls about 3x as many variants as DeepVariant, and more than that against GATK
-- **Interpretation:** The FreeBayes-only variants are mostly false positives. FreeBayes maximizes sensitivity at the cost of precision.
+- **Interpretation:** The difference is a count from a comparison of callsets. Use a matched truth set to assess which calls are correct.
 - **Recommendation:** Always quality-filter FreeBayes output with `bcftools filter` or `vcffilter` before use.
 
 ## Chip Data Conversion (Genotyping Arrays → VCF)

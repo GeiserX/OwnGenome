@@ -156,10 +156,17 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let hhv6 = cell(val(d, "hhv6"));
             out.fact("HHV-6", viral::hhv6_reading(&hhv6, found));
             out.fact("Genomes searched", cell(val(d, "genomes")));
-            out.fields_table(
-                &["Virus", "Reads", "Breadth", "Copies per cell", "Call"],
-                found,
-                &["virus", "reads", "breadth", "copies_per_cell", "call"],
+            let rows = found
+                .iter()
+                .map(|x| {
+                    let mut values = row(x, &["virus", "reads", "breadth", "copies_per_cell"]);
+                    values.push(viral::call_reading(&cell(val(x, "call"))));
+                    values
+                })
+                .collect();
+            out.table(
+                &["Virus", "Reads", "Breadth", "Depth ratio (×2)", "Call"],
+                rows,
             );
             out.lines = viral::threshold_notes(found);
         }

@@ -1251,12 +1251,21 @@ pub fn viral(c: &Ctx<'_>) -> Out {
     // Every species called: og viral report calls both when both pass.
     let ici: Vec<String> = keep
         .iter()
-        .filter(|r| get(r, "call") == "inherited integrated HHV-6 likely")
+        .filter(|r| {
+            matches!(
+                get(r, "call").as_str(),
+                "possible HHV-6 integration (inheritance undetermined)"
+                    | "inherited integrated HHV-6 likely"
+            )
+        })
         .map(|r| get(r, "virus"))
         .collect();
     let human = get(&keep[0], "human_depth");
     let hhv6 = if !ici.is_empty() {
-        format!("inherited integrated {} likely", ici.join(" and "))
+        format!(
+            "possible {} integration (inheritance undetermined)",
+            ici.join(" and ")
+        )
     } else if keep.iter().any(|r| get(r, "call") == "not assessed") {
         "not assessed (the BAM has no unplaced unmapped reads)".to_owned()
     } else if human == "." {
@@ -1740,11 +1749,14 @@ mod tests {
         let ici = "inherited integrated HHV-6 likely";
         assert_eq!(
             hhv6_line(&(row("HHV-6A", ici) + &row("HHV-6B", ici))),
-            Value::Str("inherited integrated HHV-6A and HHV-6B likely".into())
+            Value::Str("possible HHV-6A and HHV-6B integration (inheritance undetermined)".into())
         );
         assert_eq!(
-            hhv6_line(&row("HHV-6B", ici)),
-            Value::Str("inherited integrated HHV-6B likely".into())
+            hhv6_line(&row(
+                "HHV-6B",
+                "possible HHV-6 integration (inheritance undetermined)"
+            )),
+            Value::Str("possible HHV-6B integration (inheritance undetermined)".into())
         );
         assert_eq!(
             hhv6_line(&row("HHV-6B", "not assessed")),
