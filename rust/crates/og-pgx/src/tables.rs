@@ -75,22 +75,39 @@ pub struct PypgxCall {
 
 /// `{gene: call}` from step 32's / PYPGX's summary TSV.
 pub fn read_pypgx(path: &str) -> Result<HashMap<String, PypgxCall>, PyErr> {
+    read_pypgx_with_marker(path).map(|(calls, _)| calls)
+}
+
+/// The same table, with the verified rs4244285-A dosage if step 32
+/// recorded it in the evidence column for a diplotype held for review.
+pub(crate) fn read_pypgx_with_marker(
+    path: &str,
+) -> Result<(HashMap<String, PypgxCall>, Option<usize>), PyErr> {
     let (_, rows) = dict_rows(&read_text(path)?)?;
     let mut out = HashMap::new();
+    let mut core_dosage = None;
     for r in &rows {
         let gene = strip(cell(r, "Gene").unwrap_or(""), None);
         if !gene.is_empty() {
-            let get = |k| strip(cell(r, k).unwrap_or(""), None).to_owned();
+            let get = |k| strip(cell(r, k).unwrap_or(""), None);
+            let phenotype = get("Phenotype");
+            if gene == "CYP2C19" && phenotype == crate::report::CYP2C19_REVIEW {
+                core_dosage = match get("Defining_variants") {
+                    "rs4244285-A observed (1 copy)" => Some(1),
+                    "rs4244285-A observed (2 copies)" => Some(2),
+                    _ => None,
+                };
+            }
             out.insert(
                 gene.to_owned(),
                 PypgxCall {
-                    diplotype: get("Diplotype"),
-                    phenotype: get("Phenotype"),
+                    diplotype: get("Diplotype").to_owned(),
+                    phenotype: phenotype.to_owned(),
                 },
             );
         }
     }
-    Ok(out)
+    Ok((out, core_dosage))
 }
 
 /// A diplotype pypgx actually called. `Indeterminate` is no call, in any
