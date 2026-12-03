@@ -7,6 +7,7 @@ use pycompat::json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub const TWO: &str = "two pathogenic alleles";
+pub const HEMI: &str = "one changed copy on the only X chromosome";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
@@ -109,6 +110,7 @@ impl Genotype {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Witness {
     Hom(String),
+    Hemi(String),
     Trans([String; 2]),
 }
 
@@ -124,6 +126,7 @@ impl Decision {
         match self {
             Self::Unphased => UNPHASED,
             Self::Unclear => UNCLEAR,
+            Self::Definitive(Witness::Hemi(_)) => HEMI,
             Self::Definitive(_) => TWO,
         }
     }
@@ -133,6 +136,7 @@ impl Decision {
             Self::Unphased => ("unphased", &[][..]),
             Self::Unclear => ("unclear", &[][..]),
             Self::Definitive(Witness::Hom(key)) => ("hom", std::slice::from_ref(key)),
+            Self::Definitive(Witness::Hemi(key)) => ("hemi", std::slice::from_ref(key)),
             Self::Definitive(Witness::Trans(keys)) => ("trans", keys.as_slice()),
         };
         fields.insert("interpretation".into(), Value::Str(self.message().into()));
@@ -873,8 +877,10 @@ pub(super) fn evaluate(
                 && !c.excluded
                 && !c.predicted
                 && !c.disease.mismatch;
-            let decision = if reference || hemi || c.disease.mismatch {
+            let decision = if reference || c.disease.mismatch {
                 None
+            } else if hemi {
+                Some(Decision::Definitive(Witness::Hemi(label(c.key))))
             } else if conflicts[i] || disputed[i] {
                 Some(Decision::Unclear)
             } else {
@@ -959,6 +965,14 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             {
                 return Some((TWO, witness));
             }
+            "hemi"
+                if witness.len() == 1
+                    && get("gene") == Some("ABCD1")
+                    && get("variant") == Some(witness[0])
+                    && get("genotype") == Some("hemi") =>
+            {
+                return Some((HEMI, witness));
+            }
             "trans"
                 if witness.len() == 2
                     && witness[0] != witness[1]
@@ -972,7 +986,7 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             _ => {}
         }
     }
-    if get("interpretation") == Some(UNCLEAR) {
+    if get("interpretation") == Some(UNCLEAR) || get("genotype") == Some("hemi") {
         return Some((UNCLEAR, Vec::new()));
     }
     ([
@@ -1036,7 +1050,10 @@ mod tests {
             let result = evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous);
             assert!(result.rows[0].report, "{gt}");
             assert_eq!(result.rows[0].genotype.word(), "hemi");
-            assert!(result.rows[0].decision.is_none());
+            assert_eq!(
+                result.rows[0].decision,
+                Some(Decision::Definitive(Witness::Hemi(label(&key)))),
+            );
             ctx.copies.0 = None;
             assert!(!evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous).rows[0].report);
 
