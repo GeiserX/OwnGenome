@@ -138,13 +138,14 @@ fn state(b: &mut Browser) -> String {
 }
 
 fn require(b: &mut Browser, expr: &str) -> Value {
-    b.wait(&format!("Boolean({expr})"), WAIT).unwrap_or_else(|| {
-        panic!(
-            "browser condition never became true: {expr}\n{}\npage errors: {:?}",
-            state(b),
-            b.page_errors()
-        )
-    })
+    b.wait(&format!("Boolean({expr})"), WAIT)
+        .unwrap_or_else(|| {
+            panic!(
+                "browser condition never became true: {expr}\n{}\npage errors: {:?}",
+                state(b),
+                b.page_errors()
+            )
+        })
 }
 
 fn text(b: &mut Browser, expr: &str) -> String {
@@ -260,7 +261,11 @@ fn place(hash: &str) -> Option<(String, f64, f64)> {
     let (a, z) = rest.split_once('-')?;
     let a: f64 = a.replace(',', "").parse().ok()?;
     let z: f64 = z.replace(',', "").parse().ok()?;
-    let (a, z) = if unit == 1.0 { (a - 1.0, z) } else { (a * unit, z * unit) };
+    let (a, z) = if unit == 1.0 {
+        (a - 1.0, z)
+    } else {
+        (a * unit, z * unit)
+    };
     Some((chrom.to_owned(), (a + z) / 2.0, z - a))
 }
 
@@ -272,7 +277,9 @@ fn hash(b: &mut Browser) -> String {
 /// span (each view writes its own words for its own width).
 fn same_place(a: &str, b: &str) -> bool {
     match (place(a), place(b)) {
-        (Some((ca, xa, wa)), Some((cb, xb, wb))) => ca == cb && (xa - xb).abs() <= wa.max(wb) / 10.0,
+        (Some((ca, xa, wa)), Some((cb, xb, wb))) => {
+            ca == cb && (xa - xb).abs() <= wa.max(wb) / 10.0
+        }
         _ => false,
     }
 }
@@ -296,7 +303,10 @@ fn canvas_drawn(b: &mut Browser, page: &str) {
         "(() => { const r = document.getElementById('xp-gl').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()",
     );
     let r: Vec<f64> = list(&rect).iter().filter_map(number).collect();
-    assert!(r.len() == 4 && r[2] > 200.0 && r[3] > 200.0, "{page}: the canvas is {rect:?}");
+    assert!(
+        r.len() == 4 && r[2] > 200.0 && r[3] > 200.0,
+        "{page}: the canvas is {rect:?}"
+    );
     let params = format!(
         r#"{{"format":"png","clip":{{"x":{},"y":{},"width":{},"height":{},"scale":1}}}}"#,
         r[0], r[1], r[2], r[3]
@@ -306,7 +316,9 @@ fn canvas_drawn(b: &mut Browser, page: &str) {
         .call("Page.captureScreenshot", loads(&params).unwrap())
         .or_else(|_| b.call("Page.captureScreenshot", loads(&params).unwrap()))
         .unwrap_or_else(|e| panic!("{page}: no screenshot: {e}"));
-    let data = string(field(&shot, "data")).expect("Chrome returned no screenshot").to_owned();
+    let data = string(field(&shot, "data"))
+        .expect("Chrome returned no screenshot")
+        .to_owned();
     eval(
         b,
         &format!(
@@ -341,7 +353,10 @@ const ALL_WORDS: &str = "(() => { const out = [location.href, document.documentE
 fn none_named(b: &mut Browser, words: &[String], page: &str) {
     let all = text(b, ALL_WORDS);
     for w in words {
-        assert!(!all.contains(w.as_str()), "{page}: the page names the closed result {w:?}");
+        assert!(
+            !all.contains(w.as_str()),
+            "{page}: the page names the closed result {w:?}"
+        );
     }
 }
 
@@ -405,12 +420,17 @@ fn nucleus(b: &mut Browser, base: &str, site: &Path) {
     );
     let answers = search(b, "APOE", Some("APOE"));
     assert!(
-        answers.iter().all(|a| a.starts_with("gene ") || a.starts_with("band ")),
+        answers
+            .iter()
+            .all(|a| a.starts_with("gene ") || a.starts_with("band ")),
         "a search for APOE answers only the gene, never the gated result: {answers:?}"
     );
     close_search(b);
     let marks = text(b, "document.getElementById('xp-marks').textContent");
-    assert!(!marks.contains("APOE"), "the gated APOE is no mark: {marks:?}");
+    assert!(
+        !marks.contains("APOE"),
+        "the gated APOE is no mark: {marks:?}"
+    );
 }
 
 /// The UGT1A1 promoter's address reaches the bases, with the reference's bases and the repeat's words.
@@ -418,7 +438,10 @@ fn promoter(b: &mut Browser, misses: &mut Vec<String>) {
     let at = format!("#chr2:{}-{}", TA.0 - 14, TA.1 + 14);
     eval(b, &format!("location.hash = {}; true", js_str(&at)));
     level(b, "bases");
-    require(b, &format!("/Bases from the reference genome/.test({LINE})"));
+    require(
+        b,
+        &format!("/Bases from the reference genome/.test({LINE})"),
+    );
     require(b, &format!("/UGT1A1/.test({LINE})"));
     // The repeat's words: on the canvas they sit in the allele panel; a screen reader and this check read
     // them from the page.
@@ -434,7 +457,10 @@ fn promoter(b: &mut Browser, misses: &mut Vec<String>) {
     std::thread::sleep(Duration::from_millis(400));
     canvas_drawn(b, "the bases");
     let now = hash(b);
-    assert!(same_place(&now, &at), "the address stays at the promoter: {now} vs {at}");
+    assert!(
+        same_place(&now, &at),
+        "the address stays at the promoter: {now} vs {at}"
+    );
     clean(b, "the bases");
 }
 
@@ -451,12 +477,21 @@ fn search_flies(b: &mut Browser, base: &str, site: &Path) {
          for (let i = 0; i < o; i++) { f.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); } \
          f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()",
     );
-    require(b, &format!("location.hash.indexOf({}) === 0", js_str(&format!("#{chrom}:"))));
+    require(
+        b,
+        &format!(
+            "location.hash.indexOf({}) === 0",
+            js_str(&format!("#{chrom}:"))
+        ),
+    );
     // The flight ends at UGT1A1: the path names the chromosome, and the address (written from the
     // flight's target) is inside the gene.
     require(
         b,
-        &format!("document.getElementById('xp-crumbs').textContent.indexOf({}) >= 0", js_str(&chrom)),
+        &format!(
+            "document.getElementById('xp-crumbs').textContent.indexOf({}) >= 0",
+            js_str(&chrom)
+        ),
     );
     let last = hash(b);
     let (c, centre, _) = place(&last).unwrap_or_else(|| panic!("no place in {last}"));
@@ -476,7 +511,10 @@ fn child(b: &mut Browser, base: &str, site: &Path) {
         "DEMO-003 has results to act on that the page keeps closed: {closed:?}"
     );
     // The closed results sit on chr7 around KCNH2: open the explorer right there.
-    go(b, &format!("{base}runs/{CHILD}/explore.html#chr7:150.940-150.980M"));
+    go(
+        b,
+        &format!("{base}runs/{CHILD}/explore.html#chr7:150.940-150.980M"),
+    );
     require(b, &format!("({READY}) || ({STOPPED})"));
     std::thread::sleep(Duration::from_millis(1500));
     clean(b, "the child's page");
@@ -485,9 +523,15 @@ fn child(b: &mut Browser, base: &str, site: &Path) {
     if held {
         // The page holds the whole view, as the person page's gate holds the report, and points there.
         let msg = text(b, "document.getElementById('xp-msg').textContent");
-        assert!(msg.contains("stays closed"), "the held page says why: {msg:?}");
+        assert!(
+            msg.contains("stays closed"),
+            "the held page says why: {msg:?}"
+        );
         assert_eq!(
-            eval(b, "document.querySelector('#xp-msg a').getAttribute('href')"),
+            eval(
+                b,
+                "document.querySelector('#xp-msg a').getAttribute('href')"
+            ),
             Value::Str("./".into())
         );
         assert_eq!(
@@ -495,12 +539,22 @@ fn child(b: &mut Browser, base: &str, site: &Path) {
             Value::Bool(true),
             "a held page offers no search"
         );
-        assert_eq!(eval(b, "document.getElementById('xp-card').hidden"), Value::Bool(true));
+        assert_eq!(
+            eval(b, "document.getElementById('xp-card').hidden"),
+            Value::Bool(true)
+        );
         return;
     }
     let chip = text(b, "document.getElementById('xp-chips').textContent");
-    let n: usize = chip.split(' ').next().and_then(|n| n.parse().ok()).unwrap_or(0);
-    assert!(n >= 2, "the chip counts the child's closed results: {chip:?}");
+    let n: usize = chip
+        .split(' ')
+        .next()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    assert!(
+        n >= 2,
+        "the chip counts the child's closed results: {chip:?}"
+    );
     for q in ["KCNH2", "Secondary", "Large DEL", "variant-7"] {
         let answers = search(b, q, None);
         for a in &answers {
@@ -509,16 +563,26 @@ fn child(b: &mut Browser, base: &str, site: &Path) {
                 "a search for {q} answers a closed result: {a}"
             );
             assert!(
-                a.starts_with("gene ") || a.starts_with("band ") || a.starts_with("place ") || !a.contains("KCNH2"),
+                a.starts_with("gene ")
+                    || a.starts_with("band ")
+                    || a.starts_with("place ")
+                    || !a.contains("KCNH2"),
                 "a search for {q} answers a finding on KCNH2: {a}"
             );
         }
         close_search(b);
     }
     // Every mark's card, one by one.
-    let count = number(&eval(b, "document.querySelectorAll('#xp-marks button').length")).unwrap_or(0.0) as usize;
+    let count = number(&eval(
+        b,
+        "document.querySelectorAll('#xp-marks button').length",
+    ))
+    .unwrap_or(0.0) as usize;
     for i in 0..count {
-        eval(b, &format!("document.querySelectorAll('#xp-marks button')[{i}].focus(); true"));
+        eval(
+            b,
+            &format!("document.querySelectorAll('#xp-marks button')[{i}].focus(); true"),
+        );
         none_named(b, &closed, &format!("the child's card {i}"));
     }
     none_named(b, &closed, "the child's page");
@@ -533,10 +597,19 @@ fn both_ways(b: &mut Browser, base: &str) {
         b,
         "document.getElementById('genome-map') && document.getElementById('genome-map').dataset.pgpMap === 'drawn' && document.getElementById('gm-3d')",
     );
-    require(b, "/^(region|gene)$/.test(document.getElementById('genome-map').dataset.level)");
-    eval(b, "document.getElementById('gm-3d').dispatchEvent(new Event('focus')); true");
+    require(
+        b,
+        "/^(region|gene)$/.test(document.getElementById('genome-map').dataset.level)",
+    );
+    eval(
+        b,
+        "document.getElementById('gm-3d').dispatchEvent(new Event('focus')); true",
+    );
     let from = hash(b);
-    assert!(same_place(&from, at), "the 2D map opened at {from}, not {at}");
+    assert!(
+        same_place(&from, at),
+        "the 2D map opened at {from}, not {at}"
+    );
     assert_eq!(
         text(b, "document.getElementById('gm-3d').getAttribute('href')"),
         format!("explore.html{from}"),
@@ -544,50 +617,86 @@ fn both_ways(b: &mut Browser, base: &str) {
     );
     // A place the map moves to later: the link follows it.
     eval(b, "location.hash = '#chr11:5.150-5.350M'; true");
-    require(b, "document.getElementById('genome-map').dataset.level === 'gene' || document.getElementById('genome-map').dataset.level === 'region'");
+    require(
+        b,
+        "document.getElementById('genome-map').dataset.level === 'gene' || document.getElementById('genome-map').dataset.level === 'region'",
+    );
     std::thread::sleep(Duration::from_millis(600));
-    eval(b, "document.getElementById('gm-3d').dispatchEvent(new Event('pointerdown')); true");
+    eval(
+        b,
+        "document.getElementById('gm-3d').dispatchEvent(new Event('pointerdown')); true",
+    );
     let moved = hash(b);
-    assert!(same_place(&moved, "#chr11:5.150-5.350M"), "the map moved to {moved}");
+    assert!(
+        same_place(&moved, "#chr11:5.150-5.350M"),
+        "the map moved to {moved}"
+    );
     assert_eq!(
         text(b, "document.getElementById('gm-3d').getAttribute('href')"),
         format!("explore.html{moved}")
     );
     // A page address that is no map place (a section) opens the 3D view on the whole genome.
-    eval(b, "history.replaceState(null, '', '#s2'); document.getElementById('gm-3d').dispatchEvent(new Event('focus')); true");
+    eval(
+        b,
+        "history.replaceState(null, '', '#s2'); document.getElementById('gm-3d').dispatchEvent(new Event('focus')); true",
+    );
     assert_eq!(
         text(b, "document.getElementById('gm-3d').getAttribute('href')"),
         "explore.html#genome"
     );
-    eval(b, &format!("history.replaceState(null, '', {}); true", js_str(&moved)));
+    eval(
+        b,
+        &format!("history.replaceState(null, '', {}); true", js_str(&moved)),
+    );
     clean(b, "the person page");
 
     // 2D to 3D: the click opens the explorer at the map's place.
     eval(b, "document.getElementById('gm-3d').click(); true");
     require(b, "/explore\\.html$/.test(location.pathname)");
     require(b, READY);
-    require(b, "document.querySelector('#xp-gauge [aria-pressed=true]') && document.querySelector('#xp-gauge [aria-pressed=true]').dataset.level !== 'nucleus'");
+    require(
+        b,
+        "document.querySelector('#xp-gauge [aria-pressed=true]') && document.querySelector('#xp-gauge [aria-pressed=true]').dataset.level !== 'nucleus'",
+    );
     std::thread::sleep(Duration::from_millis(600));
     let in3d = hash(b);
-    assert!(same_place(&in3d, &moved), "the 3D view opened at {in3d}, not {moved}");
+    assert!(
+        same_place(&in3d, &moved),
+        "the 3D view opened at {in3d}, not {moved}"
+    );
     let crumbs = text(b, "document.getElementById('xp-crumbs').textContent");
-    assert!(crumbs.contains("chr11"), "the 3D path names chr11: {crumbs:?}");
+    assert!(
+        crumbs.contains("chr11"),
+        "the 3D path names chr11: {crumbs:?}"
+    );
     clean(b, "the explorer from the 2D map");
 
     // 3D to 2D: the explorer's link back carries its place, and the map opens there.
-    require(b, "document.getElementById('xp-2d').getAttribute('href').indexOf('./#chr11:') === 0");
+    require(
+        b,
+        "document.getElementById('xp-2d').getAttribute('href').indexOf('./#chr11:') === 0",
+    );
     let back = text(b, "document.getElementById('xp-2d').getAttribute('href')");
-    assert!(same_place(back.trim_start_matches("./"), &in3d), "the 2D link {back} is not {in3d}");
+    assert!(
+        same_place(back.trim_start_matches("./"), &in3d),
+        "the 2D link {back} is not {in3d}"
+    );
     eval(b, "document.getElementById('xp-2d').click(); true");
     require(b, "!/explore\\.html$/.test(location.pathname)");
     require(
         b,
         "document.getElementById('genome-map') && document.getElementById('genome-map').dataset.pgpMap === 'drawn'",
     );
-    require(b, "/^(region|gene)$/.test(document.getElementById('genome-map').dataset.level)");
+    require(
+        b,
+        "/^(region|gene)$/.test(document.getElementById('genome-map').dataset.level)",
+    );
     std::thread::sleep(Duration::from_millis(600));
     let in2d = hash(b);
-    assert!(same_place(&in2d, &in3d), "the 2D map opened at {in2d}, not {in3d}");
+    assert!(
+        same_place(&in2d, &in3d),
+        "the 2D map opened at {in2d}, not {in3d}"
+    );
     clean(b, "the person page from the explorer");
 }
 
@@ -603,7 +712,10 @@ fn the_explorer_draws_the_demo_and_keeps_its_veil() {
     build(&og, &demo, &work);
     for person in ["DEMO-001", "DEMO-002", "DEMO-003"] {
         for file in ["explore.html", "explore.json"] {
-            assert!(demo.join("runs").join(person).join(file).is_file(), "{person} has no {file}");
+            assert!(
+                demo.join("runs").join(person).join(file).is_file(),
+                "{person} has no {file}"
+            );
         }
     }
     let server = StaticServer::start(scratch.path(), &[("Cache-Control", "no-store")]).unwrap();
@@ -641,8 +753,12 @@ fn capture_the_explorer_picture() {
     dark(&mut b);
     viewport(&mut b, 1280, 800);
     call(&mut b, "Page.enable", "{}");
-    let at = std::env::var("OG_EXPLORE_AT").unwrap_or_else(|_| format!("#chr2:{}-{}", TA.0 - 14, TA.1 + 14));
-    go(&mut b, &server.url(&format!("runs/{MAIN}/explore.html{at}")));
+    let at = std::env::var("OG_EXPLORE_AT")
+        .unwrap_or_else(|_| format!("#chr2:{}-{}", TA.0 - 14, TA.1 + 14));
+    go(
+        &mut b,
+        &server.url(&format!("runs/{MAIN}/explore.html{at}")),
+    );
     require(&mut b, READY);
     std::thread::sleep(Duration::from_secs(3));
     let shot = call(&mut b, "Page.captureScreenshot", r#"{"format":"png"}"#);

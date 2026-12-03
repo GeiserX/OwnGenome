@@ -377,7 +377,7 @@ fn explore_contract(site: &Path) {
     }
     let doc = gunzip(&site.join("runs").join(PEOPLE[0]).join("explore.json"));
     let repeats = field(&doc, "str");
-    let at = list(field(repeats, "gene"))
+    let at = list(field(repeats, "locus"))
         .iter()
         .position(|g| text(g) == Some("UGT1A1"))
         .expect("DEMO-001's explore.json has the UGT1A1 repeat");
@@ -420,7 +420,11 @@ fn explore_contract(site: &Path) {
     // The promoter: the base before the repeat at 0-based 233,760,233, in the tile from 233,758,720.
     let tile = fs::read_to_string(tiles.join("233758720-233762816.txt")).unwrap();
     let at = 233_760_233 - 233_758_720;
-    assert_eq!(&tile[at..at + 16], "ATATATATATATATAA", "the reference's A(TA)6TAA");
+    assert_eq!(
+        &tile[at..at + 16],
+        "ATATATATATATATAA",
+        "the reference's A(TA)6TAA"
+    );
 }
 
 #[test]

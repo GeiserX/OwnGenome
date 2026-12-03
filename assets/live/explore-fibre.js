@@ -310,9 +310,12 @@ export function createFibre(ctx, shapes) {
           rows.push({ label: cp.label, core, mark, short: Math.max(0, refCore.length - core.length) });
         });
       }
-      const ts = clamp(ppb * 0.8, 13, 21), gap = 2, cell = ts + gap;
+      // The tiles shrink to fit a narrow screen (a phone), never under 8 px.
       const maxCore = rows.reduce((m, r) => Math.max(m, r.core.length + (r.short || 0)), 0);
-      const labelW = 86, padX = 14, headH = 40, rowH = ts + 9;
+      const labelW = view.W < 560 ? 70 : 86, padX = view.W < 560 ? 10 : 14, gap = 2;
+      const fit = (view.W - 20 - labelW - padX * 2) / (fl * 2 + maxCore) - gap;
+      const ts = Math.max(8, Math.min(clamp(ppb * 0.8, 13, 21), fit)), cell = ts + gap;
+      const headH = 40, rowH = ts + 9;
       const w = labelW + padX * 2 + (fl * 2 + maxCore) * cell, h = headH + rows.length * rowH + 10;
       const px = clamp((x0 + x1) / 2 - w / 2, 10, view.W - w - 10), py = stackTop - h;
       stackTop = py - 14;

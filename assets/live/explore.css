@@ -2,7 +2,7 @@
    controls float over it, quiet until used. Palette and type from live.css: brass marks where you are and what
    you picked, never a level; a level is always its glyph and a word. */
 html, body { height: 100%; }
-body.page-explore { display: grid; grid-template-rows: auto 1fr; overflow: hidden; background: var(--page); }
+body.page-explore { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); overflow: hidden; background: var(--page); }
 
 .xp-top { display: flex; align-items: center; gap: 22px; padding: 0 22px; height: 56px; border-bottom: 1px solid var(--hair); background: var(--page); position: relative; z-index: 5; }
 .xp-back { color: var(--ink-2); text-decoration: none; white-space: nowrap; font-size: 13px; }
@@ -89,14 +89,130 @@ body.page-explore { display: grid; grid-template-rows: auto 1fr; overflow: hidde
 .xp-layers dd { margin: 0; color: var(--ink-3); }
 .xp-layers dd[data-state="ok"] { color: var(--ink-2); }
 /* The marks in view as buttons: the keyboard and screen-reader path; shown while one has the focus. */
-.xp-marks { position: absolute; left: 22px; bottom: calc(100% + 12px); margin: 0; padding: 0; list-style: none; max-width: 420px;
+.xp-marks { position: absolute; left: 22px; bottom: 64px; z-index: 6; margin: 0; padding: 0; list-style: none; max-width: 420px; max-height: 50%; overflow: auto;
   clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .xp-marks:focus-within { clip-path: none; width: auto; height: auto; padding: 8px; background: var(--paper); border: 1px solid var(--hair-2); border-radius: 9px; }
 .xp-mark { display: block; width: 100%; text-align: left; margin: 2px 0; font-size: 12.5px; }
 
+/* The tools: four quiet pills at the top left of the stage. */
+.xp-tools { position: absolute; left: 18px; top: 16px; display: flex; gap: 6px; z-index: 4; }
+.xp-tool { display: inline-flex; align-items: center; gap: 7px; padding: 7px 12px; border-radius: 999px; font: 500 12.5px/1 var(--sans);
+  color: var(--ink-2); background: rgba(21, 22, 26, .82); border: 1px solid var(--hair-2); cursor: pointer; }
+.xp-tool:hover { color: var(--ink); }
+.xp-tool.xp-on, .xp-tool[aria-expanded="true"] { color: var(--ink); border-color: var(--brass-dim); box-shadow: inset 0 0 0 1px rgba(200, 171, 120, .18); }
+.xp-ico { display: inline-flex; color: var(--brass); line-height: 1; }
+.xp-ico svg { display: block; }
+body.xp-touring #xp-tour-btn { color: var(--ink); border-color: var(--brass-dim); }
+body.xp-touring .xp-hint { display: none; }
+
+.xp-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.xp-panel-head h2 { font: 400 20px/1.2 var(--serif); margin: 0; }
+.xp-x { width: 28px; height: 28px; padding: 0; border-radius: 50%; font-size: 17px; line-height: 1; color: var(--ink-2); background: none; border: 1px solid transparent; }
+.xp-x:hover { border-color: var(--hair-2); color: var(--ink); }
+.xp-note { font-size: 13px; color: var(--ink-2); line-height: 1.5; }
+
+/* Compare two genomes. */
+.xp-cmp { position: absolute; left: 18px; top: 60px; width: min(360px, calc(100% - 36px)); max-height: calc(100% - 150px); overflow: auto; z-index: 4;
+  padding: 16px 18px 14px; background: rgba(21, 22, 26, .95); border: 1px solid var(--hair-2); border-radius: 12px; box-shadow: 0 20px 50px rgba(0, 0, 0, .45); }
+.xp-cmp-pick { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.xp-cmp-who { display: grid; grid-template-columns: auto 1fr auto; align-items: baseline; gap: 10px; padding: 9px 12px; text-align: left;
+  border-radius: 8px; background: var(--paper-2); border: 1px solid var(--hair-2); color: var(--ink-2); cursor: pointer; }
+.xp-cmp-who[aria-checked="true"] { border-color: var(--brass); color: var(--ink); box-shadow: inset 3px 0 0 var(--brass); }
+.xp-cmp-id { font-size: 12.5px; color: var(--ink); }
+.xp-cmp-rel { font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xp-cmp-pct { font: 12.5px var(--mono); color: var(--brass); }
+.xp-cmp-big { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 6px; }
+.xp-cmp-num { font: 400 46px/1 var(--serif); color: var(--brass); letter-spacing: -.01em; }
+.xp-cmp-cap { font-size: 13px; color: var(--ink-2); }
+.xp-cmp-facts { font-size: 12.5px; color: var(--ink-3); line-height: 1.5; margin: 0 0 14px; }
+.xp-bars { display: flex; gap: 2px; align-items: flex-end; }
+.xp-bar { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; background: none; border: 0; cursor: pointer; border-radius: 3px; }
+.xp-bar-well { position: relative; display: block; width: 100%; height: 64px; border-radius: 3px; background: rgba(255, 255, 255, .045); overflow: hidden; }
+.xp-bar-1, .xp-bar-2 { position: absolute; left: 0; right: 0; bottom: 0; display: block; }
+.xp-bar-1 { background: linear-gradient(180deg, rgba(200, 171, 120, .78), rgba(200, 171, 120, .5)); }
+.xp-bar-2 { background: #f1d9a6; box-shadow: 0 0 8px rgba(241, 217, 166, .55); }
+.xp-bar-n { font: 9.5px/1 var(--mono); color: var(--ink-3); }
+.xp-bar:hover .xp-bar-well, .xp-bar:focus-visible .xp-bar-well { box-shadow: inset 0 0 0 1px var(--brass); }
+.xp-bar:hover .xp-bar-n, .xp-bar-here .xp-bar-n { color: var(--ink); }
+.xp-bar-here .xp-bar-well { box-shadow: inset 0 0 0 1px var(--brass-dim); }
+.xp-bars-key { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 12px; font-size: 12px; color: var(--ink-3); }
+.xp-sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -2px; }
+.xp-sw-1 { background: rgba(200, 171, 120, .65); }
+.xp-sw-2 { background: #f1d9a6; margin-left: 8px; }
+.xp-sw-brass { background: var(--brass); }
+.xp-cmp-ibd { font-size: 13px; color: var(--ink-2); margin-bottom: 10px; }
+.xp-cmp-ibd summary { cursor: pointer; color: var(--ink-2); }
+.xp-cmp-ibd p { line-height: 1.5; margin: 8px 0 0; }
+.xp-cmp-src { font-size: 12px; color: var(--ink-3); line-height: 1.5; margin: 0; }
+
+/* On a wide screen the open compare panel takes a column of its own: the canvas steps aside, nothing hides. */
+@media (min-width: 721px) {
+  body.xp-side .xp-gl, body.xp-side .xp-ov { left: 392px; width: calc(100% - 392px); }
+  body.xp-side .xp-gauge, body.xp-side .xp-hint { left: calc(50% + 196px); }
+  body.xp-side .xp-scale { left: 412px; }
+  body.xp-side .xp-cmp { max-height: calc(100% - 76px); }
+}
+.xp-bar-1 { min-height: 0; }
+.xp-bar-1.xp-some { min-height: 2px; }
+
+/* The guided tour's caption: in the side column on a wide screen, at the bottom on a narrow one. */
+.xp-tour { position: absolute; left: 18px; top: 60px; width: 360px; max-height: calc(100% - 76px); overflow: auto; z-index: 5;
+  padding: 16px 20px 14px; background: rgba(21, 22, 26, .95); border: 1px solid var(--hair-2); border-radius: 12px; box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
+.xp-tour-k { margin: 0 0 6px; font: 500 10.5px/1.3 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--brass); }
+.xp-tour h2 { font: 400 24px/1.2 var(--serif); margin: 0 0 10px; }
+.xp-tour-t { font-size: 14px; line-height: 1.55; color: var(--ink-2); margin: 0 0 12px; }
+.xp-tour-prog { display: flex; gap: 4px; margin-bottom: 12px; }
+.xp-tour-prog span { flex: 1; height: 2px; border-radius: 1px; background: var(--hair-2); }
+.xp-tour-prog .done { background: var(--brass-dim); }
+.xp-tour-prog .now { background: var(--brass); }
+.xp-tour-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.xp-tour-ctl button { padding: 7px 12px; border-radius: 7px; font-size: 12.5px; }
+.xp-tour-ctl button:disabled { opacity: .4; cursor: default; }
+.xp-tour-next { border-color: var(--brass-dim); }
+.xp-tour-end { margin-left: auto; color: var(--ink-3); background: none; }
+
+/* About this view: a sheet from the right. */
+.xp-sheet-back { position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, .5); }
+.xp-sheet { position: fixed; right: 0; top: 0; bottom: 0; width: min(470px, 100%); overflow: auto; z-index: 30; padding: 22px 26px 30px;
+  background: var(--paper); border-left: 1px solid var(--hair-2); box-shadow: -30px 0 60px rgba(0, 0, 0, .5); }
+.xp-sheet:focus { outline: none; }
+.xp-sheet h3 { font: 500 10.5px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--brass); margin: 22px 0 10px; }
+.xp-lede { font-size: 14px; line-height: 1.55; color: var(--ink-2); margin: 0; }
+.xp-about-levels, .xp-about-layers { display: grid; grid-template-columns: auto 1fr; gap: 7px 14px; margin: 0; font-size: 13px; line-height: 1.45; }
+.xp-about-levels dt, .xp-about-layers dt { color: var(--ink); }
+.xp-about-levels dd, .xp-about-layers dd { margin: 0; color: var(--ink-2); }
+.xp-about-layers dd[data-state="missing"], .xp-about-layers dd[data-state="unreadable"] { color: var(--ink-3); }
+.xp-key-cap { font-size: 12.5px; color: var(--ink-3); margin: 12px 0 6px; }
+.xp-key-row { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 13px; color: var(--ink-2); }
+.xp-key { display: inline-flex; align-items: center; gap: 7px; }
+.xp-base { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; font: 700 12px var(--mono); color: #0e0f10; }
+.xp-ramp { display: inline-block; width: 56px; height: 10px; border-radius: 5px; background: linear-gradient(90deg, #ebe8e0, #8a8780 45%, #3d3c39); }
+.xp-privacy { font-size: 14px; line-height: 1.55; color: var(--ink); margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--paper-2); box-shadow: inset 3px 0 0 var(--brass); }
+
+.xp-toast { display: flex; align-items: center; gap: 12px; }
+.xp-toast-act { padding: 5px 10px; font-size: 12px; border-radius: 6px; border-color: var(--brass-dim); }
+
 @media (max-width: 720px) {
+  .xp-tools { left: 10px; top: 10px; }
+  .xp-tool { width: 36px; height: 36px; padding: 0; justify-content: center; }
+  .xp-tool-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .xp-cmp { left: 8px; right: 8px; top: 54px; width: auto; max-height: calc(100% - 66px); padding: 14px 14px 12px; }
+  .xp-cmp-num { font-size: 38px; }
+  .xp-tour { left: 8px; right: 8px; top: auto; bottom: 10px; width: auto; max-height: 46%; padding: 13px 14px 12px; }
+  .xp-tour h2 { font-size: 19px; }
+  .xp-tour-t { font-size: 13px; }
+  .xp-esc { display: none; }
+  body.xp-touring .xp-zoom, body.xp-touring .xp-scale { display: none; }
+  .xp-card { top: 54px; right: 8px; width: calc(100% - 16px); }
+  .xp-toast { top: 54px; max-width: calc(100% - 20px); flex-wrap: wrap; }
+  .xp-sheet { padding: 18px 18px 26px; }
+  .xp-foot { gap: 10px; padding: 8px 12px; }
+  .xp-chips { display: none; }
   .xp-top { gap: 12px; padding: 0 12px; }
   .xp-kicker, .xp-to2d { display: none; }
+  /* The path drops its first step (Nucleus) on a phone; the gauge is gone, so the path is the level. */
+  .xp-crumbs > button:first-child, .xp-crumbs > button:first-child + .sep { display: none; }
+  .xp-back { font-size: 12px; }
   .xp-find { width: 44vw; }
   .xp-gauge { display: none; }
   .xp-hint { display: none; }

@@ -26,8 +26,17 @@
 </header>
 <main class="xp-main">
   <div class="xp-stage" id="xp-stage">
+    <div class="xp-tools" id="xp-tools" role="toolbar" aria-label="Explorer tools" hidden>
+      <button type="button" id="xp-tour-btn" class="xp-tool" aria-haspopup="dialog"><span class="xp-ico" aria-hidden="true">&#9656;</span><span class="xp-tool-w">Tour</span></button>
+      <button type="button" id="xp-cmp-btn" class="xp-tool" aria-haspopup="dialog" aria-expanded="false" aria-controls="xp-cmp"><span class="xp-ico" aria-hidden="true">&#8644;</span><span class="xp-tool-w">Compare</span></button>
+      <button type="button" id="xp-shot-btn" class="xp-tool"><span class="xp-ico" aria-hidden="true">&#8615;</span><span class="xp-tool-w">Save image</span></button>
+      <button type="button" id="xp-about-btn" class="xp-tool" aria-haspopup="dialog" aria-expanded="false" aria-controls="xp-about"><span class="xp-ico" aria-hidden="true">?</span><span class="xp-tool-w">About this view</span></button>
+    </div>
     <canvas id="xp-gl" class="xp-gl" tabindex="0" role="img" aria-label="The genome in 3D" aria-describedby="xp-line"></canvas>
+    <ul class="xp-marks" id="xp-marks" aria-label="Marks in view"></ul>
     <canvas id="xp-ov" class="xp-ov" aria-hidden="true"></canvas>
+    <section class="xp-cmp" id="xp-cmp" aria-labelledby="xp-cmp-h" hidden></section>
+    <section class="xp-tour" id="xp-tour" aria-labelledby="xp-tour-h" aria-live="polite" hidden></section>
     <nav class="xp-gauge" id="xp-gauge" aria-label="Zoom level"></nav>
     <div class="xp-zoom" role="group" aria-label="Zoom">
       <button type="button" id="xp-zin" aria-label="Zoom in">+</button>
@@ -47,8 +56,9 @@
       <summary>Layers</summary>
       <dl id="xp-layer-list"></dl>
     </details>
-    <ul class="xp-marks" id="xp-marks" aria-label="Marks in view"></ul>
   </footer>
 </main>
+<div class="xp-sheet-back" id="xp-about-back" hidden></div>
+<section class="xp-sheet" id="xp-about" role="dialog" aria-modal="true" aria-labelledby="xp-about-h" tabindex="-1" hidden></section>
 </body>
 </html>

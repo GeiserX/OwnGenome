@@ -59,6 +59,13 @@
 //     ctx.describe(view)        {crumbs: [{label, place}], words}: what is in view, in words
 //     ctx.levels, ctx.levelOf(view), ctx.parsePlace(text), ctx.address(): the 2D map's address words
 //     ctx.say(words)            a short message (the UI shows it); ctx.redraw()
+//     ctx.moving                true while the camera flies or eases; ctx.on('arrive') once a flight or jump ends
+//     ctx.param(key[, value])   an extra word of the address after the place (#chr2:1-2&with=DEMO-002): read it,
+//                               or set it (null removes it); ctx.on('params', {with, ...}) when the address
+//                               brings new ones. The place part stays the 2D map's, so the 2D link drops them.
+//     ctx.capture()             a Promise of a canvas: the next frame, the 3D and the words over it, composited
+//     ctx.focusGene(view)       the gene the view is about: one a mark in view names, else the one whose body
+//                               holds the centre, else the nearest in view: {name, s, e} or null
 //     ctx.LV, ctx.PRI, ctx.LEVEL_WORDS, ctx.fonts, ctx.reduced
 // ---------------------------------------------------------------------------------------------------------
 'use strict';
@@ -202,7 +209,6 @@ function angleTo(a, b) { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) { d -
 // --- boot ------------------------------------------------------------------------------------------------
 const canvas = document.getElementById('xp-gl');
 const overlayCanvas = document.getElementById('xp-ov');
-const stage = document.getElementById('xp-stage');
 const g2d = overlayCanvas.getContext('2d');
 const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: 'high-performance' });
 
@@ -216,6 +222,8 @@ let selected = null, hover = null, hoverChrom = -1, lastLevel = '', settleT = 0,
 const cam = { ci: 0, c: 0, z: 7.5, yaw: 0.6, pitch: 0.18 }, tgt = { ci: 0, c: 0, z: 7.5, yaw: 0.6, pitch: 0.18 };
 let flight = null;
 const layers = [];
+const params = {};
+let captures = [];
 const genesCache = {}, seqCache = new Map();
 let namesPromise = null, seqInflight = 0;
 const seqQueue = [];
@@ -386,7 +394,9 @@ function jumpTo(p) {
   clampTgt();
   cam.c = tgt.c;
   changed(true);
+  arriveSoon();
 }
+function arriveSoon() { window.setTimeout(() => emit('arrive', view), 0); }
 function flyTo(p, push = true) {
   const t = targetOf(p);
   if (!t) { return; }
@@ -470,9 +480,9 @@ function writeHash(push) {
   if (!M) { return; }
   window.clearTimeout(hashT);
   const go = () => {
-    const h = '#' + address();
-    if (window.location.hash !== h) {
-      if (push) { window.history.pushState(null, '', h); } else { window.history.replaceState(null, '', h); }
+    const h = '#' + address(), full = h + paramWords();
+    if (window.location.hash !== full) {
+      if (push) { window.history.pushState(null, '', full); } else { window.history.replaceState(null, '', full); }
     }
     emit('place', h);
   };
@@ -505,10 +515,35 @@ function parsePlace(h) {
   }
   return false;
 }
+// The address's extra words after the place: '&with=DEMO-002'. Only keys this page knows are kept.
+const PARAM_KEYS = ['with'];
+function paramWords() {
+  return PARAM_KEYS.filter((k) => params[k]).map((k) => '&' + k + '=' + encodeURIComponent(params[k])).join('');
+}
+function splitParams(h) {
+  const got = {};
+  const place = h.replace(/&([a-z]+)=([^&]*)/g, (all, k, v) => {
+    if (PARAM_KEYS.indexOf(k) < 0) { return all; }
+    try { got[k] = decodeURIComponent(v); } catch (e) { got[k] = v; }
+    return '';
+  });
+  return { place, got };
+}
+function param(key, value) {
+  if (arguments.length < 2) { return params[key] || null; }
+  if (value) { params[key] = String(value); } else { delete params[key]; }
+  writeHash(false);
+  return params[key] || null;
+}
 function readHash(first) {
   if (!M) { return; }
   let h;
-  try { h = decodeURIComponent((window.location.hash || '').slice(1)); } catch (e) { return; }
+  try { h = (window.location.hash || '').slice(1); } catch (e) { return; }
+  const sp = splitParams(h);
+  const before = JSON.stringify(params);
+  PARAM_KEYS.forEach((k) => { if (sp.got[k]) { params[k] = sp.got[k]; } else { delete params[k]; } });
+  if (JSON.stringify(params) !== before || first) { emit('params', Object.assign({}, params)); }
+  try { h = decodeURIComponent(sp.place); } catch (e) { return; }
   if (!h) { if (!first) { flyTo({ nucleus: true }, false); } return; }
   const p = parsePlace(h);
   if (p === null) { return; }
@@ -531,6 +566,55 @@ function spanWords(a, b) {
   if (n > 6e4) { return mb(a, 3) + '–' + mb(b, 3) + ' Mb'; }
   return comma(a + 1) + '–' + comma(b) + ' (' + comma(n) + ' bases)';
 }
+// The gene the view is about, for the path: a gene a mark in view names (a finding's gene, a repeat locus's
+// gene), the nearest of those to the centre, so the promoter of UGT1A1 reads UGT1A1 and not the longer UGT1A3
+// whose intron holds it; else the gene whose body holds the centre (fibre's rule); else the nearest gene in view.
+function geneIndex(gs) {
+  if (!gs.byName) {
+    gs.byName = {};
+    const G = gs.g;
+    for (let i = 0; i < G.n; i++) {
+      const k = String(G.o.name[i]).toUpperCase(), j = gs.byName[k];
+      if (j === undefined || (G.o.type[i] === 'protein_coding' && G.o.type[j] !== 'protein_coding')) { gs.byName[k] = i; }
+    }
+  }
+  return gs.byName;
+}
+function namesOf(it) {
+  const h = it.hit || {}, out = [it.gene, h.gene, h.card && h.card.gene, h.row && h.row.gene];
+  const w = String(it.words || '').split(/[\s·:,(]+/)[0];
+  if (w) { out.push(w); }
+  return out.filter(Boolean);
+}
+function focusGene(v) {
+  if (!v || !M) { return null; }
+  const gs = v.genes;
+  if (!gs || gs.state !== 'ready') { return v.gene || null; }
+  const G = gs.g, idx = geneIndex(gs), span = v.b - v.a;
+  const dist = (j) => (v.c < G.s[j] ? G.s[j] - v.c : v.c >= G.e[j] ? v.c - G.e[j] + 1 : 0);
+  let best = -1, bd = Infinity;
+  layers.forEach((L) => {
+    if (!L.items) { return; }
+    let it = [];
+    try { it = L.items(v) || []; } catch (e) { it = []; }
+    it.forEach((x) => namesOf(x).forEach((n) => {
+      const j = idx[String(n).toUpperCase()];
+      if (j === undefined) { return; }
+      const d = dist(j);
+      if (d <= Math.max(span / 2, 2000) && d < bd) { bd = d; best = j; }
+    }));
+  });
+  if (best >= 0) { return { name: G.o.name[best], s: G.s[best], e: G.e[best], near: false }; }
+  if (v.gene) { return v.gene; }
+  {
+    for (let i = first(G, v.a); i < G.n && G.s[i] < v.b; i++) {
+      // A named gene before an ENSG number anywhere in view.
+      const d = dist(i) + (/^ENSG\d/.test(G.o.name[i]) ? span : 0);
+      if (d < bd) { bd = d; best = i; }
+    }
+  }
+  return best >= 0 ? { name: G.o.name[best], s: G.s[best], e: G.e[best], near: dist(best) > 0 } : null;
+}
 function describe(v) {
   if (!M || !v) { return { crumbs: [], words: 'Reading the genome map…' }; }
   const lv = levelOf(v), crumbs = [{ label: 'Nucleus', place: { nucleus: true } }];
@@ -543,9 +627,8 @@ function describe(v) {
     crumbs.push({ label: ch.n, place: { chrom: ch.n } });
     const band = lv !== 'chromosome' ? bandAt(ch, v.c) : null;
     if (band) { crumbs.push({ label: band.name, place: { chrom: ch.n, s: band.s, e: band.e, pad: 1.1 } }); }
-    if (v.gene && ['genes', 'chromatin', 'helix', 'bases'].indexOf(lv) >= 0) {
-      crumbs.push({ label: v.gene.name, place: { chrom: ch.n, s: v.gene.s, e: v.gene.e } });
-    }
+    const fg = ['genes', 'chromatin', 'helix', 'bases'].indexOf(lv) >= 0 ? focusGene(v) : null;
+    if (fg) { crumbs.push({ label: (fg.near ? 'near ' : '') + fg.name, place: { chrom: ch.n, s: fg.s, e: fg.e } }); }
     if (lv !== 'chromosome') { crumbs.push({ label: spanWords(a, b), place: null }); }
     parts.push(ch.n + (band ? ', band ' + band.name : '') + ', ' + (lv === 'chromosome' ? 'the whole chromosome' : spanWords(a, b)) + '.');
     if (v.promoter && lv !== 'chromosome' && lv !== 'bands') {
@@ -560,6 +643,10 @@ function describe(v) {
     }
     const fw = fibre.describe(v);
     if (fw) { parts.push(fw); }
+    // The allele panels are drawn on the canvas; say them in words too, for screen readers and the page text.
+    if (lv === 'helix' || lv === 'bases') {
+      alleles(ch.n, a, b).forEach((al) => { if (al.summary) { parts.push((al.label ? al.label + ': ' : '') + al.summary + '.'); } });
+    }
   }
   let count = 0;
   const kinds = {};
@@ -600,7 +687,7 @@ canvas.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, [x, y]);
   if (pointers.size === 2) {
     const [p, q] = [...pointers.values()];
-    pinch = { d: Math.hypot(p[0] - q[0], p[1] - q[1]), z: tgt.z, mid: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] };
+    pinch = { d: Math.max(8, Math.hypot(p[0] - q[0], p[1] - q[1])), z: tgt.z, last: [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] };
     drag = null;
   } else {
     drag = { x, y, x0: x, y0: y, moved: 0, t: performance.now() };
@@ -610,9 +697,22 @@ canvas.addEventListener('pointermove', (e) => {
   if (!M) { return; }
   const [x, y] = local(e);
   if (pointers.has(e.pointerId)) { pointers.set(e.pointerId, [x, y]); }
+  // Two fingers: the spread zooms about their midpoint and the midpoint's move pans (turns the nucleus).
   if (pinch && pointers.size === 2) {
-    const [p, q] = [...pointers.values()], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
-    zoomBy(Math.pow(10, pinch.z - Math.log10(d / pinch.d) - tgt.z), pinch.mid[0]);
+    touch();
+    const [p, q] = [...pointers.values()], d = Math.max(8, Math.hypot(p[0] - q[0], p[1] - q[1]));
+    const mid = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], dx = mid[0] - pinch.last[0], dy = mid[1] - pinch.last[1];
+    pinch.last = mid;
+    zoomBy(Math.pow(10, pinch.z - Math.log10(d / pinch.d) - tgt.z), mid[0]);
+    if (view && view.u < 0.5) {
+      tgt.yaw -= dx * 0.006; tgt.pitch = clamp(tgt.pitch + dy * 0.006, -1.25, 1.25);
+      cam.yaw = tgt.yaw; cam.pitch = tgt.pitch;
+    } else if (view) {
+      tgt.c = clampC(tgt.c, tgt.ci, tgt.z) - dx * bppOf(tgt.z, tgt.ci);
+      clampTgt();
+      cam.c = tgt.c;
+    }
+    changed(false);
     return;
   }
   if (drag) {
@@ -649,7 +749,8 @@ canvas.addEventListener('pointermove', (e) => {
 });
 function endPointer(e) {
   pointers.delete(e.pointerId);
-  if (pinch) { if (pointers.size < 2) { pinch = null; } return; }
+  // After two fingers, the one left does nothing until it lifts: no tap, no drag.
+  if (pinch) { if (pointers.size < 2) { pinch = null; drag = null; writeHash(true); } return; }
   if (!drag) { return; }
   const d = drag;
   drag = null;
@@ -712,7 +813,7 @@ function advance(dt, now) {
   if (flight) {
     const k = clamp((now - flight.start) / flight.dur, 0, 1), p = flight.path(k);
     cam.ci = p.ci; cam.c = p.c; cam.z = p.z; cam.yaw = p.yaw; cam.pitch = p.pitch;
-    if (k >= 1) { Object.assign(cam, flight.end); flight = null; }
+    if (k >= 1) { Object.assign(cam, flight.end); flight = null; arriveSoon(); }
     return;
   }
   // The nucleus turns slowly while nobody touches it (never with reduced motion).
@@ -725,9 +826,11 @@ function advance(dt, now) {
   cam.pitch += (tgt.pitch - cam.pitch) * (reduced ? 1 : 1 - Math.exp(-dt * 6));
 }
 function size() {
-  const r = stage.getBoundingClientRect();
+  // The canvas's own box: a side panel may narrow it (explore.css). The same stretch of genome stays in view.
+  const r = canvas.getBoundingClientRect(), W0 = W;
   DPR = Math.min(2, window.devicePixelRatio || 1);
   W = Math.max(320, Math.round(r.width)); H = Math.max(240, Math.round(r.height));
+  if (M && W0 && W0 !== W && view && view.u > 0.5) { const k = Math.log10(W0 / W); tgt.z += k; cam.z += k; }
   canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
   overlayCanvas.width = canvas.width; overlayCanvas.height = canvas.height;
   if (targets) { targets.resize(canvas.width, canvas.height); picker.resize(canvas.width, canvas.height); }
@@ -773,6 +876,11 @@ function tick(now) {
   fibre.drawTop(view);
   shapes.flush([W, H], false);
   targets.end(1);
+  // The band names under the rod keep clear of the words of the person's own marks there (a repeat's label).
+  view.keepClear = view.ribbonAlpha > 0.05 ? alleles(view.ch.n, view.a, view.b).map((al) => {
+    const x = view.x((al.s + al.e) / 2);
+    return [x - 78, x + 78];
+  }) : [];
   scene.overlay(view, g2d);
   fibre.overlay(view, g2d);
   const opass = { kind: 'overlay', shapes, view, g: g2d };
@@ -780,6 +888,16 @@ function tick(now) {
   view.level = levelOf(view);
   if (view.level !== lastLevel) { lastLevel = view.level; emit('level', view.level); }
   emit('frame', view);
+  if (captures.length) {
+    // Read while this frame's drawing buffer is still current (no preserveDrawingBuffer needed).
+    const list = captures, out = document.createElement('canvas');
+    captures = [];
+    out.width = canvas.width; out.height = canvas.height;
+    const o = out.getContext('2d');
+    o.drawImage(canvas, 0, 0);
+    o.drawImage(overlayCanvas, 0, 0);
+    list.forEach((fn) => fn({ canvas: out, dpr: DPR, W, H, view }));
+  }
   const pulsing = !reduced && view.wHelix > 0.02 && alleles(view.ch.n, view.a, view.b).length > 0;
   const fading = view.baseFade > 0 && view.baseFade < 1;
   if (moving() || grow < 1 || fading || pulsing || (!reduced && view.f < 0.05) || seqInflight) { redraw(); }
@@ -793,7 +911,9 @@ const ctx = {
   place(chrom, bp) { if (!view || !M || !(chrom in M.by)) { return null; } return scene.place(view, M.by[chrom], bp); },
   flyTo, jumpTo, zoomBy, pan, chromStep, stepOut, home, select, on, emit, genes, names, seq, alleles, fetchGz,
   url: pageUrl, describe, levels: LEVELS, levelOf, levelZ: (key) => (M ? levelZ(key, tgt.ci) : 0), parsePlace: (t) => (M ? parsePlace(t) : null),
-  address, say, redraw, columns, first,
+  address, say, redraw, columns, first, param, focusGene,
+  get moving() { return moving(true); },
+  capture() { return new Promise((res) => { captures.push(res); redraw(); }); },
   register(layer) { layers.push(layer); redraw(); },
 };
 
@@ -801,7 +921,7 @@ async function boot() {
   emit('boot', null);
   if (failure) { emit('fail', failure); return; }
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); failure = 'The drawing was lost (the graphics card was reset). Reload the page to draw it again.'; emit('fail', failure); });
-  new window.ResizeObserver(size).observe(stage);
+  new window.ResizeObserver(size).observe(canvas);
   size();
   if (!window.DecompressionStream) { failure = 'This browser cannot read the map files (no DecompressionStream). The 2D map on the person page has a table instead.'; emit('fail', failure); return; }
   gateInfo = await readGate();

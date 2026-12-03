@@ -300,7 +300,9 @@ export function createScene(gl, shapes) {
     if (!N) { return; }
     const t = N.terr[view.ci], f = view.f;
     const target = [t.c[0] * f, t.c[1] * f, t.c[2] * f];
-    const dist = lerp(4.1, 0.62 + t.r * 2.3, f);
+    // Standing far enough back that the whole nucleus fits the narrower side (a phone held upright).
+    const fitW = Math.max(1, 0.92 * view.H / Math.max(view.W, 1));
+    const dist = lerp(4.1 * fitW, 0.62 + t.r * 2.3, f);
     const cp = Math.cos(view.pitch);
     const eye = [target[0] + dist * Math.sin(view.yaw) * cp, target[1] + dist * Math.sin(view.pitch), target[2] + dist * Math.cos(view.yaw) * cp];
     const proj = mat4.perspective(FOV, view.W / view.H, 0.04, 20);
@@ -485,8 +487,9 @@ export function createScene(gl, shapes) {
       g.font = '600 11px ' + view.fonts.sans;
       g.textAlign = 'center';
       g.textBaseline = 'middle';
+      const gr = view.grow;
       N.terr.forEach((t) => {
-        const c = project(view, t.c);
+        const c = project(view, [t.c[0] * gr, t.c[1] * gr, t.c[2] * gr]);
         if (!c) { return; }
         const hot = t.ci === view.hoverChrom;
         const name = t.n.replace(/^chr/, '');
@@ -511,7 +514,15 @@ export function createScene(gl, shapes) {
     let lastEnd = -1e9;
     for (let i = 0; B && i < B.n; i++) {
       if (B.e[i] <= view.a || B.s[i] >= view.b) { continue; }
-      const x0 = Math.max(view.x(B.s[i]), 0), x1 = Math.min(view.x(B.e[i]), view.W), w = x1 - x0;
+      // The widest part of the band in view that is clear of the person's own labels (view.keepClear).
+      let x0 = Math.max(view.x(B.s[i]), 0), x1 = Math.min(view.x(B.e[i]), view.W);
+      let parts = [[x0, x1]];
+      (view.keepClear || []).forEach(([k0, k1]) => {
+        parts = parts.flatMap(([p0, p1]) => (k1 <= p0 || k0 >= p1 ? [[p0, p1]] : [[p0, k0], [k1, p1]].filter(([q0, q1]) => q1 - q0 > 0)));
+      });
+      if (!parts.length) { continue; }
+      [x0, x1] = parts.reduce((m, q) => (q[1] - q[0] > m[1] - m[0] ? q : m));
+      const w = x1 - x0;
       const full = short + B.o.name[i], tw = g.measureText(full).width;
       const txt = tw + 10 < w ? full : g.measureText(B.o.name[i]).width + 8 < w ? B.o.name[i] : '';
       if (!txt) { continue; }
