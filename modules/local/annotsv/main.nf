@@ -10,10 +10,10 @@
     gnomAD-SV's common SVs to its benign set and mane_select_refseq.txt, the
     MANE Select transcripts passed as -txFile; the task stops without them.
 
-    Before AnnotSV, og sv svlen-fix gives sequence-resolved records their
-    net length change (SVLEN, and for a net deletion END = POS-1+len(REF)-
-    len(ALT), one base less than AnnotSV's own default END, so its POS-1..END
-    interval, which counts the anchor base, is as long as the change) and og sv add-callers adds the Delly (PASS) and
+    Before AnnotSV, og sv svlen-fix records the net change in SVLEN and
+    preserves the full reference span in END. An adapter projects exact
+    sequence deletions onto the changed bases for overlap and frame.
+    og sv add-callers adds the Delly (PASS) and
     CNVpytor (e-val < 0.01, q0 < 0.5) deletions and duplications no Manta
     call covers, each record with its caller in INFO SVCALLER; either input
     may be [] when that caller did not run. A Delly call longer than 1,000 bp
@@ -51,6 +51,7 @@ process ANNOTSV {
     path(annotations_dir)
     path(par_bed)        // assets/par_grch38.bed
     path(sv_rules)       // assets/sv_rule_regions.tsv
+    path(annotsv_adapter) // bin/annotsv-deletions.tcl
 
     output:
     tuple val(meta), path("${meta.id}_sv_annotated.tsv"), emit: annotated_tsv
@@ -79,7 +80,7 @@ process ANNOTSV {
         | og sv add-callers --base - --base-name manta ${delly_arg} ${cnvpytor_arg} \\
         > ${meta.id}_annotsv_input.vcf
 
-    AnnotSV \\
+    tclsh ${annotsv_adapter} \\
         -SVinputFile ${meta.id}_annotsv_input.vcf \\
         -outputFile ${meta.id}_sv_annotated.tsv \\
         -outputDir . \\

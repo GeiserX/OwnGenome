@@ -25,6 +25,8 @@
 //! - `Clinical_common`: `yes` when a single benign BED record has AF at
 //!   least 1% and at least 50% reciprocal overlap with the call. A check
 //!   with insufficient evidence reads `unknown`;
+//! - `Clinical_common_exact`: a common same-type copy loss or gain with
+//!   identical interval boundaries, used for secondary findings;
 //! - `AnnotSV_class`: AnnotSV's own class; `ACMG_class` is the class after
 //!   these checks;
 //! - `Depth_support`: duphold's DHFFC (< 0.7 for a deletion) or DHBFC
@@ -119,8 +121,10 @@ pub const SOURCE_FILTER: &str = "Source_filter";
 pub const DISRUPTED_GENES: &str = "Disrupted_genes";
 /// The column the benign records' coordinates add, after `Common`.
 pub const BENIGN_MATCH: &str = "Benign_match";
-/// Per-record common evidence used by the clinical rules.
+/// Per-record common overlap evidence.
 pub const CLINICAL_COMMON: &str = "Clinical_common";
+/// Per-record common evidence at identical copy loss or gain boundaries.
+pub const CLINICAL_COMMON_EXACT: &str = "Clinical_common_exact";
 /// `Population_source` of a call AnnotSV gives no benign-set frequency.
 pub const NO_FREQUENCY: &str = "no frequency data";
 
@@ -480,7 +484,7 @@ fn population(row: &Row) -> (Option<f64>, String) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct BedSpan {
     start: u64,
     end: u64,
@@ -617,11 +621,17 @@ impl BenignBed {
         })
     }
 
-    fn common(&self, chrom: &str, call: BedSpan) -> &'static str {
+    fn common(&self, chrom: &str, call: BedSpan, exact: bool) -> &'static str {
         let mut unknown = self.incomplete;
         if let Some(index) = self.by_chrom.get(chrom) {
             for &(start, end, common) in index.overlapping(call.start, call.end) {
-                if call.matches(BedSpan { start, end }) {
+                let record = BedSpan { start, end };
+                let matches = if exact {
+                    call == record
+                } else {
+                    call.matches(record)
+                };
+                if matches {
                     if common == Some(true) {
                         return "yes";
                     }
@@ -633,11 +643,14 @@ impl BenignBed {
     }
 }
 
-fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>) -> &'static str {
+fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>, exact: bool) -> &'static str {
+    if exact && row.sv_kind() == SvKind::Other {
+        return "unknown";
+    }
     let bed = benign_columns(row).and_then(|kind| beds.get(kind));
     let chrom = chrom_key(row.get("SV_chrom"));
     match (bed, call_span(row)) {
-        (Some(bed), Some(call)) if !chrom.is_empty() => bed.common(chrom, call),
+        (Some(bed), Some(call)) if !chrom.is_empty() => bed.common(chrom, call, exact),
         _ => "unknown",
     }
 }
@@ -1105,6 +1118,9 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
             .extend([SOURCE_FILTER.to_owned(), DISRUPTED_GENES.to_owned()]);
     }
     if let Some(i) = checked.cols.iter().position(|c| c == "Common") {
+        if benign_dir.is_some() {
+            checked.cols.insert(i + 1, CLINICAL_COMMON_EXACT.to_owned());
+        }
         if clinical {
             checked.cols.insert(i + 1, CLINICAL_COMMON.to_owned());
         }
@@ -1191,7 +1207,14 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
             set(
                 &mut o_row,
                 CLINICAL_COMMON,
-                clinical_common(r, &beds).to_owned(),
+                clinical_common(r, &beds, false).to_owned(),
+            );
+        }
+        if benign_dir.is_some() {
+            set(
+                &mut o_row,
+                CLINICAL_COMMON_EXACT,
+                clinical_common(r, &beds, true).to_owned(),
             );
         }
         set(
