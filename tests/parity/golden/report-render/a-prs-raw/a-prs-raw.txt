@@ -239,8 +239,8 @@
     HFE      HFE*001 (quality 20) [T1K sequence allele, not the HFE C282Y/H63D genotype: that genotype comes from the variant calls (ClinVar section)]
   Coeliac DQ: DQ2.5 present, likely cis (DRB1*03 present); DQ2.2 present; DQ8 absent
   DQB1*02 copies: 2
+  C*06:02 uncertain: psoriasis (Nair 2006, Am J Hum Genet)
   A*31:01 absent: carbamazepine hypersensitivity reactions in Europeans (McCormack 2011, N Engl J Med)
-  C*06:02 absent: psoriasis (Nair 2006, Am J Hum Genet)
   DQB1*06:02 absent: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
   DRB1*15:01 absent: multiple sclerosis (Barcellos 2003, Am J Hum Genet)
   DRB1*01:01 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
