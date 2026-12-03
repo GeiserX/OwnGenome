@@ -84,18 +84,20 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         "ClinVar file date",
         text_or(val(dbs, "clinvar_release"), "unknown"),
     );
-    if let Some(n) = get(d, "low_confidence") {
+    let (held, below) = clinvar::call_quality_counts(&D::of(&sec))?;
+    if held > 0 {
+        out.fact(clinvar::CONFIRMATION_COUNT_LABEL, held.to_string());
+    }
+    if let Some(below) = below {
         let f = val(d, "call_floor");
-        let label = if clinvar::has_unverified_calls(&D::of(&sec))? {
-            "Calls needing confirmation, omitted from the confident count".into()
-        } else {
+        out.fact(
             format!(
                 "Low-confidence calls (GQ below {} or DP below {}), not counted",
                 text(val(f, "GQ")),
                 text(val(f, "DP"))
-            )
-        };
-        out.fact(label, cell(n));
+            ),
+            cell(&below),
+        );
     }
     let hits = array(d, "hits")?;
     let mut table = Vec::new();
@@ -287,6 +289,28 @@ mod tests {
             a.iter().map(|f| f.id.clone()).collect::<Vec<_>>(),
             b.iter().map(|f| f.id.clone()).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn mixed_call_quality_counts_are_separate_in_live_facts() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":0, "by_stars":{}, "low_confidence":2, "call_floor":{"GQ":30,"DP":10},
+              "hits":[
+                {"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"het","gene":"GENEA",
+                 "significance":"Pathogenic","stars":1,"gq":12,"dp":6,"low_confidence":true},
+                {"chrom":"chr3","pos":10,"ref":"A","alt":"G","genotype":"hom","gene":"GENED",
+                 "significance":"Pathogenic","stars":1,"low_confidence":true,
+                 "call_evidence":"No genotype quality or read depth. Confirm with clinical testing"}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let facts = card(&summary).unwrap().facts;
+        let held = "Calls needing confirmation, omitted from the confident count";
+        let numeric = "Low-confidence calls (GQ below 30 or DP below 10), not counted";
+        assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
+        assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
+        assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
     }
 
     #[test]

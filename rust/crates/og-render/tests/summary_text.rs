@@ -849,13 +849,30 @@ fn clinvar_reports_show_call_quality_and_allele_frequency() {
     let d = Sample::new("report-clinvar-quality", "S");
     put_clinvar_quality(&d);
     with_reports(&d, |txt, html| {
+        let held = "Calls needing confirmation, omitted from the confident count";
+        let numeric = "Low-confidence calls (GQ below 30 or DP below 10), not counted";
+        let badge = |label, count| {
+            format!(
+                "{label}</span><span class=\"value\"><span class=\"badge badge-yellow\">{count}</span>"
+            )
+        };
+        assert_eq!(
+            [
+                txt.contains("Calls needing confirmation, listed separately: 2"),
+                html.contains(&badge(held, 2)),
+            ],
+            [false, false],
+            "the confirmation count must exclude the numeric-only failure"
+        );
+        has(html, &[&badge(held, 1), &badge(numeric, 1)]);
         has(
             txt,
             &[
                 "frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding",
                 "frequency: gnomAD AF unknown",
                 "call: low-confidence call (GQ 12, DP 6): check the reads",
-                "Calls needing confirmation, listed separately: 2",
+                "Calls needing confirmation, listed separately: 1",
+                "Low-confidence calls (GQ below 30 or DP below 10), listed but not counted above: 1",
                 "No genotype quality or read depth. Confirm with clinical testing",
             ],
         );
