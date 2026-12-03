@@ -529,12 +529,12 @@ workflow {
     def sf_by_sample = samplesheet_rows.collectEntries { row ->
         def dir = file("${params.outdir}/${row.sample}")
         def preference = dir.resolve(".owngenome-secondary-findings")
-        def saved = preference.exists() ? preference.text.trim() : null
+        def saved = sf_choice == null && preference.exists() ? preference.text.trim() : null
         if (saved != null && !(saved in ["true", "false"])) {
-            error "Invalid secondary-findings preference for ${row.sample}"
+            error "Invalid secondary-findings preference in ${preference}. Expected true or false."
         }
         def recorded = null
-        if (saved == null && dir.resolve("logs/run_status.tsv").exists()) {
+        if (sf_choice == null && saved == null && dir.resolve("logs/run_status.tsv").exists()) {
             // Match run-all.sh's fallback for a run without a preference file.
             def setting = ['bash', '-c', '. "$0" && secondary_findings_setting "$1" ""',
                 "${projectDir}/scripts/lib/secondary-findings.sh", dir.toString()].execute()
@@ -545,7 +545,7 @@ workflow {
         }
         def previous = (saved ?: recorded) == "false" ? "false" : "true"
         def choice = sf_choice ?: previous
-        if (choice != saved && (choice == "false" || choice != previous)) {
+        if (sf_choice != null || (choice == "false" && choice != saved)) {
             java.nio.file.Files.createDirectories(dir)
             def tmp = java.nio.file.Files.createTempFile(dir, ".owngenome-secondary-findings.", ".tmp")
             java.nio.file.Files.writeString(tmp, choice + "\n")

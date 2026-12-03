@@ -424,17 +424,19 @@ fn a_carrier_row_keeps_its_level_over_the_same_clinvar_record() {
     };
     let doc = build_from(&format!(
         r#"{{"sections": {{
-          "clinvar": {{"state": "ok", "data": {{"count": 2, "hits": [{}, {}]}}}},
-          "carrier": {{"state": "ok", "data": {{"genes_on_list": 2, "carriers": [{}, {}],
+          "clinvar": {{"state": "ok", "data": {{"count": 3, "hits": [{}, {}, {}]}}}},
+          "carrier": {{"state": "ok", "data": {{"genes_on_list": 3, "carriers": [{}, {}, {}],
             "hom_or_hemizygous": [], "set_aside": []}}}}
         }}}}"#,
         hit("CFTR", 117559590, "ATCT", "A"),
         hit("DOMG", 100, "C", "T"),
+        hit("DEMOA, DEMOB", 200, "C", "T"),
         row("CFTR", "chr7:117559590 ATCT>A", ""),
         row("DOMG", "chr7:100 C>T", r#", "dominant": "AD""#),
+        row("DEMOA", "chr7:200 C>T", ""),
     ));
     let findings = list(field(&doc, "findings"));
-    assert_eq!(findings.len(), 2, "{:?}", ids(&doc));
+    assert_eq!(findings.len(), 3, "{:?}", ids(&doc));
     let cftr = findings
         .iter()
         .find(|f| text(field(f, "gene")) == "CFTR")
@@ -458,6 +460,12 @@ fn a_carrier_row_keeps_its_level_over_the_same_clinvar_record() {
             .any(|(k, v)| k == "Carrier list" && v.contains("dominant AD")),
         "{dom:?}"
     );
+    let multi_gene = findings
+        .iter()
+        .find(|f| text(field(f, "gene")) == "DEMOA, DEMOB")
+        .unwrap();
+    assert_eq!(text(field(multi_gene, "level")), "review");
+    assert_eq!(text(field(multi_gene, "card")), "clinvar");
 }
 
 #[test]

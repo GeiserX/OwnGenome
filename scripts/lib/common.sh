@@ -72,6 +72,15 @@ require_image() {
   done
 }
 
+# The refresh writes this marker before replacing any shared ClinVar files.
+require_clinvar_ready() {
+  local genome=$1 marker="$1/clinvar/.refresh-incomplete"
+  if [ -e "$marker" ] || [ -L "$marker" ]; then
+    printf 'ERROR: ClinVar refresh is incomplete. Run ./scripts/setup.sh --refresh clinvar %q\n' "$genome" >&2
+    return 1
+  fi
+}
+
 # The marker survives argument expansion, even when the caller masks the
 # status of $(cpath ...). run_in rejects it before starting an engine.
 CPATH_ERROR=$'\x1fowngenome:cpath-error\x1f'

@@ -3,6 +3,10 @@
 
 secondary_findings_setting() {
   local dir=$1 explicit=$2 file=$1/.owngenome-secondary-findings value
+  if [ -n "$explicit" ]; then
+    printf '%s\n' "$explicit"
+    return
+  fi
   if [ -e "$file" ]; then
     value=$(cat "$file") || return
   elif [ -f "$dir/logs/run_status.tsv" ]; then
@@ -11,7 +15,7 @@ secondary_findings_setting() {
       $1 == "meta" && $2 == "command" {
         n = split($3, words, /[[:space:]]+/)
         legacy = ""
-        for (i = 4; i <= n && words[i] !~ /(^|\/)run-all\.sh$/; i++)
+        for (i = 4; i <= n && words[i] !~ /(^|\/)run-all\.sh\047?$/; i++)
           if (words[i] == "CPSR_SECONDARY_FINDINGS=false") legacy = "false"
         if (i > n) legacy = ""
         for (i += 3; i <= n; i++) {
@@ -25,7 +29,7 @@ secondary_findings_setting() {
       END { print setting != "" ? setting : legacy }
     ' "$dir/logs/run_status.tsv") || return
   fi
-  printf '%s\n' "${explicit:-${value:-true}}"
+  printf '%s\n' "${value:-true}"
 }
 
 save_secondary_findings_setting() {

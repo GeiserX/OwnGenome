@@ -12,6 +12,8 @@
 //! SIGKILL to groups still present. It reaps orphaned descendants it has
 //! adopted, for example as PID 1 in a container, and waits at most 10
 //! seconds more before reporting a timeout and releasing the locks.
+//! A registered container can keep writing after its engine CLI exits.
+//! When stopping, og keeps the locks until the engine confirms its removal.
 //! A process that leaves its group (setsid) is outside this supervision,
 //! and so is a background job a command leaves when it exits before the
 //! signal. Plain shell background (`&`) jobs and SIGTERM have the same
@@ -24,6 +26,7 @@
 //! explicit pipe so it cannot read the terminal. When og is stopping, the
 //! thread that waited for a child parks until og exits with the signal status.
 
+use std::ffi::OsString;
 use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
@@ -40,12 +43,20 @@ struct Running {
     /// (each one's id is its first child's pid), until that child is
     /// reaped. Once og is stopping, until the group is empty.
     groups: Vec<u32>,
+    /// Containers that can write to installer data outside the CLI group.
+    containers: Vec<(u32, Container)>,
+}
+
+struct Container {
+    engine: OsString,
+    name: String,
 }
 
 static RUNNING: Mutex<Running> = Mutex::new(Running {
     stopping: false,
     pids: Vec::new(),
     groups: Vec::new(),
+    containers: Vec::new(),
 });
 /// og forwards the signals that end it: children start in groups of their
 /// own ([`own_groups`]).
@@ -110,6 +121,9 @@ impl Drop for Ticket {
         if !r.stopping || !group_alive(self.0) {
             r.groups.retain(|&g| g != self.0);
         }
+        if !r.stopping {
+            r.containers.retain(|(pid, _)| *pid != self.0);
+        }
         LEFT.notify_all();
     }
 }
@@ -117,16 +131,16 @@ impl Drop for Ticket {
 /// Start a child with stdin closed off from og's terminal. The child stays
 /// listed until its [`Ticket`] is done.
 pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
-    start(cmd.stdin(Stdio::null()))
+    start(cmd.stdin(Stdio::null()), None)
 }
 
 /// Start a child with a pipe for its stdin. The caller writes to and closes
 /// the pipe before waiting for the child.
 pub fn spawn_piped(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
-    start(cmd.stdin(Stdio::piped()))
+    start(cmd.stdin(Stdio::piped()), None)
 }
 
-fn start(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
+fn start(cmd: &mut Command, container: Option<Container>) -> io::Result<(Child, Ticket)> {
     let mut r = running();
     if r.stopping {
         drop(r);
@@ -142,6 +156,9 @@ fn start(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
     if grouped {
         r.groups.push(pid);
     }
+    if let Some(container) = container {
+        r.containers.push((pid, container));
+    }
     Ok((child, Ticket(pid)))
 }
 
@@ -153,7 +170,20 @@ pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
 
 /// Start a command with caller-supplied stdin and wait for it.
 pub(crate) fn status_with_stdin(cmd: &mut Command, stdin: Stdio) -> io::Result<ExitStatus> {
-    let (mut child, ticket) = start(cmd.stdin(stdin))?;
+    let (mut child, ticket) = start(cmd.stdin(stdin), None)?;
+    let status = child.wait();
+    ticket.done();
+    status
+}
+
+/// Run an attached, named container whose daemon-side process must stop
+/// before the installer releases its locks on a signal.
+pub(crate) fn container_status(cmd: &mut Command, name: String) -> io::Result<ExitStatus> {
+    let container = Container {
+        engine: cmd.get_program().to_owned(),
+        name,
+    };
+    let (mut child, ticket) = start(cmd.stdin(Stdio::null()), Some(container))?;
     let status = child.wait();
     ticket.done();
     status
@@ -181,11 +211,85 @@ pub(crate) fn stop_all(sig: i32) {
         send(&r, signal_hook::consts::SIGKILL);
         r = wait_for_none(r, Duration::from_secs(10));
         if busy(&mut r) {
-            eprintln!(
-                "og: timed out waiting for its processes after SIGKILL. Releasing setup locks."
-            );
+            if r.containers.is_empty() {
+                eprintln!(
+                    "og: timed out waiting for its processes after SIGKILL. Releasing setup locks."
+                );
+            } else {
+                eprintln!(
+                    "og: still reaping the engine CLI. Holding setup locks until container cleanup."
+                );
+                // The CLI must have stopped issuing start requests before
+                // an absent container is proof that no writer remains.
+                while r.containers.iter().any(|(pid, _)| {
+                    r.pids.contains(pid) || (r.groups.contains(pid) && group_alive(*pid))
+                }) {
+                    r = LEFT
+                        .wait_timeout(r, Duration::from_millis(100))
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0;
+                    busy(&mut r);
+                }
+            }
         }
     }
+    let containers = std::mem::take(&mut r.containers);
+    drop(r);
+    for (_, container) in containers {
+        stop_container(&container);
+    }
+}
+
+fn stop_container(container: &Container) {
+    let name = &container.name;
+    let filter = format!("name={name}");
+    let mut reported = false;
+    loop {
+        // Podman can wait out its normal stop timeout even under rm --force.
+        // Send SIGKILL directly before asking either engine to remove it.
+        let _ = container_command(container, &["kill", "--signal", "KILL", name]);
+        // Force removal stops and waits for a live container. An attached
+        // run with --rm may already be gone, which a successful list can confirm.
+        if container_command(container, &["rm", "--force", "--volumes", name])
+            .is_ok_and(|o| o.status.success())
+            || container_command(container, &["ps", "--all", "--quiet", "--filter", &filter])
+                .is_ok_and(|o| o.status.success() && o.stdout.is_empty())
+        {
+            return;
+        }
+        if !reported {
+            let engine = crate::install::shell_quote(&container.engine.to_string_lossy());
+            eprintln!(
+                "og: cannot confirm that container {name} stopped. Setup locks remain held. Restore access to {engine}, or run `{engine} rm --force --volumes {name}` in another terminal. Setup exits once the engine confirms removal."
+            );
+            reported = true;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+// The signal watcher cannot use spawn/status once the managed children are
+// stopping. Bound each cleanup call in case the engine stops responding.
+fn container_command(container: &Container, args: &[&str]) -> io::Result<Output> {
+    let mut child = Command::new(&container.engine)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let end = Instant::now() + Duration::from_secs(10);
+    while child.try_wait()?.is_none() {
+        if Instant::now() >= end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "container engine did not respond",
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    child.wait_with_output()
 }
 
 fn busy(r: &mut Running) -> bool {
@@ -268,6 +372,59 @@ mod tests {
             .trim()
             .parse()
             .unwrap()
+    }
+
+    #[test]
+    fn shutdown_waits_for_daemon_side_container_removal() {
+        use std::os::unix::fs::PermissionsExt;
+
+        const ROLE: &str = "OG_CHILD_TEST_CONTAINER";
+        const TEST: &str = "child::tests::shutdown_waits_for_daemon_side_container_removal";
+        if let Some(dir) = std::env::var_os(ROLE) {
+            let dir = PathBuf::from(dir);
+            let engine = dir.join("engine");
+            own_groups();
+            std::thread::spawn(move || {
+                container_status(Command::new(engine).arg("run"), "og-test".into()).unwrap();
+            });
+            wait_for("fake container to start", Duration::from_secs(5), || {
+                dir.join("running").exists()
+            });
+            stop_all(signal_hook::consts::SIGTERM);
+            assert!(dir.join("removed").is_file());
+            assert!(!dir.join("running").exists());
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("og-child-container-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let engine = dir.join("engine");
+        std::fs::write(
+            &engine,
+            r#"#!/bin/sh
+set -eu
+cd "$OG_CHILD_TEST_CONTAINER"
+case "$1" in
+  run) touch running; exec sleep 60 ;;
+  kill) test "$4" = og-test; touch killed ;;
+  rm)
+    test "$4" = og-test && test -e killed
+    if [ ! -e first_attempt ]; then touch first_attempt; exit 1; fi
+    rm running; touch removed
+    ;;
+  ps) if [ -e running ]; then echo og-test; fi ;;
+  *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+            .env(ROLE, &dir)
+            .status()
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(status.success(), "{status}");
     }
 
     /// The unrelated process: it writes `hit` if a SIGTERM reaches it,

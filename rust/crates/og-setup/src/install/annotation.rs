@@ -869,7 +869,14 @@ pub fn annotsv_merge_benign(
         keep::rm_rf(&[&show(&probe)], err);
         return false;
     };
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let name = format!("og-annotsv-merge-{}-{nonce}", std::process::id());
     let rest: Vec<String> = [
+        "--name",
+        &name,
         "--cpus",
         "2",
         "--memory",
@@ -907,7 +914,7 @@ pub fn annotsv_merge_benign(
             if let Ok(f2) = f2 {
                 cmd.stderr(f2);
             }
-            match crate::child::status(&mut cmd) {
+            match crate::child::container_status(&mut cmd, name) {
                 Ok(s) => exit_code(s),
                 Err(_) => 127,
             }

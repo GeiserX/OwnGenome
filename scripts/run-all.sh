@@ -224,17 +224,35 @@ for f in "${input_files[@]}"; do
 done
 on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
 SF_EXPLICIT=${CPSR_SECONDARY_FINDINGS:-}
+invalid_secondary_findings() {
+  echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '$1'" >&2
+  exit 2
+}
 prev=""
 for a in "$@"; do
   case "$prev:$a" in
     --cpsr_secondary_findings:*) SF_EXPLICIT=$a ;;
     *:--cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
+    *) prev=$a; continue ;;
   esac
-  prev=$a
+  [[ "$SF_EXPLICIT" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF_EXPLICIT"
+  prev=""
 done
+[ "$prev" != --cpsr_secondary_findings ] || invalid_secondary_findings ""
+SF_DIR="$NF_OUTDIR/$SAMPLE"
+mkdir -p "$SF_DIR"
 SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
-[[ "$SF" =~ ^(true|false)$ ]] || { echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${SF}'" >&2; exit 2; }
+# Nextflow reads its output folder. Reports and live publication read the
+# primary sample folder. When old choices differ, keep the opt-out unless
+# this launch explicitly chooses a different setting.
+if [ "$SF_DIR" != "$S" ] && [ -z "$SF_EXPLICIT" ] && [ "$SF" = true ]; then
+  SF=$(secondary_findings_setting "$SF_DIR" "")
+fi
+[[ "$SF" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF"
 save_secondary_findings_setting "$S" "$SF" "$SF_EXPLICIT"
+if [ "$SF_DIR" != "$S" ]; then
+  save_secondary_findings_setting "$SF_DIR" "$SF" "$SF_EXPLICIT"
+fi
 # The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
 # lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
 # and a refresh refuses while a run goes on. Without flock (macOS: brew install flock) nothing waits here.
@@ -246,6 +264,7 @@ if [ -d "${G}/clinvar" ] && command -v flock >/dev/null 2>&1; then
     flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${CVLOCK} to end ..."; flock -s 7; }
   fi
 fi
+require_clinvar_ready "$G" || exit 1
 java_major=$(java -version 2>&1 | awk -F'"' '/version "/ {split($2, v, "."); print (v[1] == 1 ? v[2] : v[1]); exit}') || true
 if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]] || [ "$java_major" -lt 17 ]; then
   printf '%s\n' "ERROR: run-all.sh starts the Nextflow pipeline and needs Java 17 or later (found: ${java_major:-none}) and Nextflow ($(command -v nextflow || echo 'not on PATH'))." \
@@ -452,8 +471,12 @@ plan "23 Clinical filter" clinical_filter "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "31 slivar" slivar "${VEPW:+needs VEP, ${VEPW}}" || true
 plan "17 CPSR" cpsr "$(need "${G}/vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt" "${G}/pcgr_data/${PCGR_DATA_BUNDLE}/data")" \
   && NF+=(--pcgr_data "${G}/pcgr_data/${PCGR_DATA_BUNDLE}" --vep_cache_cpsr "${G}/vep_cache")
-[ "$SF" = true ] \
-  || { NF+=(--cpsr_secondary_findings false); echo "    (CPSR_SECONDARY_FINDINGS=false: CPSR reports the cancer genes only)"; }
+if [ "$SF" = false ] || [ -n "$SF_EXPLICIT" ]; then
+  NF+=(--cpsr_secondary_findings "$SF")
+fi
+if [ "$SF" = false ]; then
+  echo "    (CPSR_SECONDARY_FINDINGS=false: CPSR reports the cancer genes only)"
+fi
 plan "18 CNVpytor" cnvpytor "$(need "${G}/reference/cnvpytor/gc_hg38.pytor")" && NF+=(--cnvpytor_resources "${G}/reference/cnvpytor")
 plan "05 AnnotSV" annotsv "$(need "${G}/annotsv_annotations/Annotations_Human/Genes/GRCh38")" && NF+=(--annotsv_annotations "${G}/annotsv_annotations")
 plan "32 pypgx" pypgx "$(need "${G}/reference/pypgx-bundle")" && NF+=(--pypgx_bundle "${G}/reference/pypgx-bundle")
