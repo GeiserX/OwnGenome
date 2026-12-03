@@ -262,7 +262,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     "Carrier deletion alleles of {s}: no interval table (step 35)."
                 ));
             }
-            let cv = findings::clinvar(of("clinvar", s).unwrap_or_default(), &list, sex, &par)?;
+            let cv = findings::clinvar(of("clinvar", s).unwrap_or_default(), s, &list, sex, &par)?;
             let mut f = cv.findings;
             let low = f.iter().filter(|x| x.hypomorph.is_none() && x.low).count();
             let mut info = Assessed {
@@ -295,8 +295,13 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                          placed on exons."
                     ));
                 }
+                (Some(_), Some(exons)) if !exons.has_gene_names() => {
+                    info.delly = "not assessed (exon BED lacks gene names)".to_owned();
+                    gaps.push(format!("Deletions of {s}: supply a BED with coding-transcript exon gene names in column four."));
+                }
                 (Some(p), Some(exons)) => {
-                    let (d, skip) = findings::delly(p, &index, exons, sex, &par, benign.as_ref())?;
+                    let (d, skip) =
+                        findings::delly(p, s, &index, exons, sex, &par, benign.as_ref())?;
                     info.delly = format!("{} over exons of listed genes", d.len());
                     if skip.short > 0 {
                         info.delly +=
@@ -345,8 +350,14 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 ));
             }
             if let Some(p) = of("eh", s) {
-                let r = findings::repeats(p, &list)?;
-                info.eh = format!("{} expanded", r.len());
+                let r = findings::repeats(p, s, &list)?;
+                let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
+                let unresolved = r.iter().filter(|f| f.low).count();
+                info.eh = if unresolved == 0 {
+                    format!("{expanded} expanded")
+                } else {
+                    format!("{expanded} expanded, {unresolved} unresolved")
+                };
                 f.extend(r);
             } else {
                 info.eh = "not assessed (no ExpansionHunter, step 09)".to_owned();
