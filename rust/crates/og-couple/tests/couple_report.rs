@@ -495,6 +495,32 @@ fn smn1_and_cyp21a2() {
 }
 
 #[test]
+fn delly_uses_the_same_called_allele_and_sample_filter_as_annotsv() {
+    let f = Fixture::new();
+    let t = Dir::new("delly-shared-gt");
+    let (pc, pp) = f.mid("PAH", 0);
+    let (fc, fp) = f.mid("CFTR", 0);
+    let exons = t.put(
+        "shared_exons.bed",
+        &format!(
+            "{pc}\t{}\t{}\n{fc}\t{}\t{}\n",
+            pp - 50,
+            pp + 50,
+            fp - 50,
+            fp + 50
+        ),
+    );
+    let pass = deldepth(&pc, pp - 2000, pp + 2000, "1", "0/1", "IMPRECISE")
+        .replace("GT:FT:RDCN\t0/1:PASS:1", "RDCN:FT:GT\t1::0/1");
+    let invalid = deldepth(&fc, fp - 2000, fp + 2000, "1", "0/X", "IMPRECISE");
+    let path = t.put("A_shared.vcf", &format!("{HEAD}{pass}{invalid}"));
+    let a = format!("A={path}");
+    let (_, _, rows, _) = empty_screen(&f, &t, "shared", &["--delly", &a, "--exons", &exons]);
+    assert_eq!(cell(&rows, "PAH", "result"), "one_partner");
+    assert!(!rows.contains_key("CFTR"), "{rows:?}");
+}
+
+#[test]
 fn read_depth_decides_long_deletions() {
     let f = Fixture::new();
     let t = Dir::new("depth");

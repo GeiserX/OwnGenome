@@ -48,9 +48,12 @@ fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
         ps: (ps != ".").then(|| ps.into()),
         acmg_class: Some("5".into()),
         genes: vec![gene.into()],
+        filter_passed: Some(true),
+        disrupted_genes: vec![gene.into()],
         caller: Some("manta".into()),
         support: None,
         common: false,
+        clinical_common: None,
     }
 }
 
@@ -76,8 +79,23 @@ fn words(values: &Value, gene: &str, keys: &[&str]) -> Vec<String> {
                     {
                         continue;
                     }
+                    let condition_status = match text("variant") {
+                        "chr1:45331560 A>T"
+                            if row.get("condition_not_acmg") == Some(&Value::Bool(true))
+                                && text("reason").starts_with("ClinVar lists ") =>
+                        {
+                            "condition mismatch held"
+                        }
+                        "chr1:45334000 G>A"
+                            if text("interpretation")
+                                == "result unclear; confirm with clinical testing" =>
+                        {
+                            "compatible allele unclear"
+                        }
+                        _ => "",
+                    };
                     fields.push(format!(
-                        "{key}:{}:{}:{}:{}",
+                        "{key}:{}:{}:{}:{condition_status}:{}",
                         text("genotype"),
                         text("pair"),
                         text("verdict"),
@@ -141,7 +159,7 @@ fn hits(shape: Shape, support: Support) -> Vec<Row> {
         ],
         Shape::DiseaseMismatch => vec![
             (A, "0|1", "17", ";CLNDN=Example_other_disease"),
-            (C, "1|0", "17", ";CLNDN=MUTYH-related_polyposis"),
+            (C, "1|0", "17", ";CLNDN=MUTYH-associated_polyposis"),
         ],
     };
     case.into_iter()
@@ -292,12 +310,22 @@ fn matrix_of_210_small_variant_shapes() {
                         || row.ends_with("result unclear; confirm with clinical testing")
                 })
                 };
+                let review_preserved = if matches!(shape, Shape::DiseaseMismatch) {
+                    sf.iter().any(|row| {
+                        row.starts_with("not_reported:")
+                            && row.contains(":condition mismatch held:")
+                    }) && !carrier.is_empty()
+                        && (support != Support::Good
+                            || !matches!(locus, Locus::Gain | Locus::Loss | Locus::Zero)
+                            || sf
+                                .iter()
+                                .any(|row| row.contains(":compatible allele unclear:")))
+                } else {
+                    has_outcome(&sf) && has_outcome(&carrier)
+                };
                 if (expected && !definite)
                     || (!expected
-                        && (unsafe_word(&sf)
-                            || unsafe_word(&carrier)
-                            || !has_outcome(&sf)
-                            || !has_outcome(&carrier)))
+                        && (unsafe_word(&sf) || unsafe_word(&carrier) || !review_preserved))
                 {
                     failures.push(format!(
                         "{name}: expected definitive={expected}, SF={sf:?}, carrier={carrier:?}"
@@ -357,7 +385,7 @@ fn named_review_probes() {
         &evidence(Locus::Ordinary),
         "MUTYH",
     );
-    let provisional = "two variants found, phase not determined; confirm with clinical testing";
+    let provisional = "result unclear; confirm with clinical testing";
     if [&sf, &carrier]
         .into_iter()
         .any(|rows| !rows.iter().any(|r| r.ends_with(provisional)))
@@ -490,7 +518,7 @@ fn named_production_and_locus_probes() {
         "MUTYH\tchr1\t{}\tA\tT\t{}\tG\tA\t2400\ttrans\t0\t3\tread support",
         A.1, C.1
     );
-    let proven = format!("{phase_header}\tPGP_READ_PHASE_V1\n{phase_row}\tS\n");
+    let proven = format!("{phase_header}\tPGP_READ_PHASE_V2\n{phase_row}\tS\n");
     let candidates = [a, c];
     save(
         "owned_read_phase_positive",
@@ -507,10 +535,17 @@ fn named_production_and_locus_probes() {
         false,
     );
     save(
+        "legacy_read_phase_without_base_quality_checks",
+        &candidates,
+        &candidates,
+        &format!("{phase_header}\tPGP_READ_PHASE_V1\n{phase_row}\tS\n"),
+        false,
+    );
+    save(
         "foreign_sample_read_phase",
         &candidates,
         &candidates,
-        &format!("{phase_header}\tPGP_READ_PHASE_V1\n{phase_row}\tOTHER\n"),
+        &format!("{phase_header}\tPGP_READ_PHASE_V2\n{phase_row}\tOTHER\n"),
         false,
     );
     let opposite = phase_row.replace("\ttrans\t0\t3", "\tcis\t3\t0");

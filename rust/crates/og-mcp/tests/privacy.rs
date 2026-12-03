@@ -3,9 +3,9 @@
 //! pair also has its control, the same pair with the result opened, which
 //! must differ, so a pair that cannot tell the two apart fails.
 //!
-//! Every summary here is cut from the public synthetic fixture
-//! `tests/parity/golden/summary-collect/all/all.json`; no real genome is
-//! read. The gene lists are the checkout's `assets/`.
+//! The summaries use the public synthetic fixture
+//! `tests/parity/golden/summary-collect/all/all.json` and case-specific
+//! synthetic rows. The gene lists come from the checkout's `assets/`.
 //!
 //! The red control (Guard's rust job): built with `planted-count-closed`,
 //! og_findings counts one closed result, and `a_closed_act_result_leaves_no_trace`
@@ -34,12 +34,6 @@ fn fixture() -> Value {
 /// The fixture with only `sections` kept, its ClinVar hits limited to
 /// `genes`, and its CPSR rows (results to act on) limited to `cpsr`.
 fn summary(genes: &[&str], cpsr: &[&str]) -> Value {
-    summary_with(genes, cpsr, false)
-}
-
-/// [`summary`], with the clinical card (its secondary findings are results
-/// to act on) when `clinical`.
-fn summary_with(genes: &[&str], cpsr: &[&str], clinical: bool) -> Value {
     let mut v = fixture();
     let all = v["sections"].as_object().unwrap().clone();
     let mut kept = serde_json::Map::new();
@@ -70,11 +64,6 @@ fn summary_with(genes: &[&str], cpsr: &[&str], clinical: bool) -> Value {
             .collect();
         c["data"]["plp"] = Value::Array(plp);
         kept.insert("cpsr".into(), c);
-    }
-    if clinical {
-        let mut cl = all["clinical"].clone();
-        cl["data"]["acmg_sf"]["not_reported"] = json!([]);
-        kept.insert("clinical".into(), cl);
     }
     v["sections"] = Value::Object(kept);
     v
@@ -214,7 +203,11 @@ fn a_closed_act_result_leaves_no_trace() {
     // APC: a result to act on (CPSR), in a gene no other row names.
     let sensitive = [Kind::Sensitive];
     let a = genome("act-a", &summary(&["CFTR", "GJB2"], &[]), SHOWN);
-    let b = genome("act-b", &summary(&["CFTR", "GJB2"], &["APC"]), SHOWN);
+    let mut with_cpsr = summary(&["CFTR", "GJB2"], &["APC"]);
+    let apc = &mut with_cpsr["sections"]["cpsr"]["data"]["plp"][0];
+    apc["final"] = json!("Pathogenic");
+    apc["clinvar"] = json!("Pathogenic");
+    let b = genome("act-b", &with_cpsr, SHOWN);
     assert_eq!(
         answers(&server(&a, &sensitive)),
         answers(&server(&b, &sensitive))
@@ -225,25 +218,51 @@ fn a_closed_act_result_leaves_no_trace() {
         json!({}),
     );
     assert!(
-        ids(&v).iter().any(|i| i.starts_with("cpsr-apc")),
+        v["items"].as_array().unwrap().iter().any(|item| {
+            item["level"] == "act"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("cpsr-apc"))
+        }),
         "control: {v}"
     );
     // A ClinVar hit in the gene of a closed result to act on is closed
-    // with it (rule 4): MUTYH, reported on the clinical card.
-    let c = genome(
-        "act-c",
-        &summary_with(&["CFTR", "GJB2", "MUTYH"], &[], true),
-        SHOWN,
-    );
+    // with it (rule 4). Give MUTYH a confirmed synthetic secondary
+    // finding so the fixture tests the act gate independently.
+    let mut with_sf = summary(&["CFTR", "GJB2", "MUTYH"], &[]);
+    let variant = "chr1:45332000 G>A";
+    with_sf["sections"]["clinical"] = json!({
+        "state": "ok",
+        "data": { "acmg_sf": {
+            "clinvar_hits": [{
+                "gene": "MUTYH",
+                "variant": variant,
+                "genotype": "hom",
+                "significance": "Pathogenic",
+                "low_confidence": false,
+                "clinical_assessment": {
+                    "version": 4,
+                    "outcome": "hom",
+                    "witness": [variant]
+                }
+            }],
+            "high_impact": []
+        }}
+    });
+    let c = genome("act-c", &with_sf, SHOWN);
     let v = structured(
         &server(&c, &[Kind::Act, Kind::Sensitive]),
         "og_findings",
         json!({"limit": 50}),
     );
     assert!(
-        ids(&v).iter().any(|i| i.starts_with("sf-mutyh")),
-        "control: {}",
-        ids(&v).join(" ")
+        v["items"].as_array().unwrap().iter().any(|item| {
+            item["level"] == "act"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("sf-mutyh"))
+        }),
+        "control: {v}"
     );
     assert_eq!(
         answers(&server(&a, &sensitive)),
