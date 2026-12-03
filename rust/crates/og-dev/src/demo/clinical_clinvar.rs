@@ -141,7 +141,7 @@ pub fn couple(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         put(
             &vcf,
             &format!(
-                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n{}\t{pos}\t.\t{r}\t{a}\t.\tPASS\tGENEINFO={}:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT\t0/1\n",
+                "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{who}\n{}\t{pos}\t.\t{r}\t{a}\t.\tPASS\tGENEINFO={}:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts\tGT\t0/1\n",
                 cell(g, "chrom"),
                 cell(g, "gene")
             ),
