@@ -1003,7 +1003,7 @@ fn an_installer_refuses_a_symlink_in_place_of_its_lock_file() {
             "--test-threads=1",
             "--nocapture",
         ])
-        .env(CHILD, &d)
+        .env(CHILD, d.as_os_str())
         .env("PGP_ROOT", root())
         .env("OG_DOWNLOADS", d.join("dl"))
         .env("SETUP_DISK_CHECK", "false")
