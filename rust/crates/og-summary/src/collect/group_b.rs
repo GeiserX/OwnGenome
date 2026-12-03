@@ -15,7 +15,7 @@ use super::acmg::{self, ClinicalVcf};
 use super::acmg_card::{self, AcmgCard};
 use super::carrier::Carrier;
 use super::clinical::{Clinical, Slivar};
-use super::clinvar::{ClinVar, Floor, HitsVcf};
+use super::clinvar::{ClinVar, Floor, HitsVcf, has_array_header};
 use super::cpsr::{self, Cpsr};
 use super::model::{Section, Spec, Summary};
 use super::pgx::{Cpic, Cyp2d6, Cyrius, PharmCat, Pypgx};
@@ -557,16 +557,16 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let clinical: Read = match clinical_table.clone().or_else(|| clinical_vcf_at.clone()) {
         None => Ok(None),
         Some((p, rel)) => {
-            let vcf = clinical_vcf;
+            let vcf = clinical_vcf.as_ref();
             let tier = acmg::Inputs {
                 assets: &input.assets,
                 hits: hits.as_ref().map(|h| &h.read),
-                clinical: vcf.as_ref(),
+                clinical: vcf,
                 deletions: &deletions,
             };
             Clinical::read_with_context(
                 clinical_table.as_ref().map(|(p, _)| p.as_str()),
-                vcf.as_ref(),
+                vcf,
                 (!hide).then_some(&tier),
                 &context,
             )
@@ -581,6 +581,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             find: &find,
         },
         &hits,
+        clinical_vcf.as_ref().and_then(|vcf| vcf.as_ref().ok()),
         &deletions,
         hide,
         &context,
@@ -625,6 +626,7 @@ struct RestCtx<'a> {
 fn read_rest(
     ctx: RestCtx<'_>,
     hits: &Option<HitsVcf>,
+    clinical: Option<&ClinicalVcf>,
     deletions: &DeletionInputs,
     hide: bool,
     context: &super::phase::Context,
@@ -695,13 +697,23 @@ fn read_rest(
             None => Ok(Floor::default()),
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
         };
-        Cpsr::read(&cpsr::Inputs {
-            hide_secondary: hide,
-            html: html.as_ref().map(|(p, _)| p.clone()),
-            tsv: tsv.as_ref().map(|(p, _)| p.clone()),
-            floor,
-            cdna: one(format!("cpsr/{s}_cpsr_cdna_check.tsv")).map(|(p, _)| p),
-        })
+        let primary_vcf = find(&[format!("vcf/{s}.vcf.gz"), format!("vcf/{s}.vcf")]);
+        let array = match primary_vcf {
+            Some((path, _)) => has_array_header(&path),
+            None => hits.as_ref().is_some_and(|h| has_array_header(&h.path)),
+        };
+        Cpsr::read_with_call_evidence(
+            &cpsr::Inputs {
+                hide_secondary: hide,
+                html: html.as_ref().map(|(p, _)| p.clone()),
+                tsv: tsv.as_ref().map(|(p, _)| p.clone()),
+                floor,
+                cdna: one(format!("cpsr/{s}_cpsr_cdna_check.tsv")).map(|(p, _)| p),
+            },
+            hits.as_ref(),
+            clinical,
+            array,
+        )
         .map(Data::Cpsr)
     });
     let slivar_table = one(format!("slivar/{s}_slivar_summary.tsv"));

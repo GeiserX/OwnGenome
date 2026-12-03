@@ -23,6 +23,7 @@ struct Raw {
     dp: Option<i128>,
     disease: Disease,
     aside: bool,
+    unverified: bool,
     item: IndexMap<String, Value>,
 }
 
@@ -111,6 +112,9 @@ impl Carrier {
                 item.insert("gq".into(), opt_int(row.gq));
                 item.insert("dp".into(), opt_int(row.dp));
                 item.insert("low_confidence".into(), Value::Bool(row.low_confidence));
+                if let Some(reason) = row.call_evidence {
+                    item.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                }
                 item.insert("inheritance".into(), Value::Str(x.inheritance.clone()));
                 item.insert("condition".into(), Value::Str(x.condition.clone()));
                 if let Some(dom) = &x.dominant {
@@ -159,6 +163,7 @@ impl Carrier {
                                 || phenotypes.get(g).is_some_and(|p| p.matches(condition)))
                     }),
                     aside: sev.is_some(),
+                    unverified: row.call_evidence.is_some(),
                     item,
                 });
             }
@@ -182,7 +187,7 @@ impl Carrier {
                             flagged: false,
                         },
                         disease: &raw.disease,
-                        excluded: raw.aside,
+                        excluded: raw.aside || raw.unverified,
                         specific: false,
                         predicted: false,
                     }
@@ -212,7 +217,9 @@ impl Carrier {
             let mut item = raw.item;
             item.insert("genotype".into(), Value::Str(row.genotype.word().into()));
             item.insert("zygosity".into(), Value::Str(row.genotype.word().into()));
-            row.record(&mut item);
+            if !raw.unverified {
+                row.record(&mut item);
+            }
             let mismatch = raw.disease.mismatch && row.genotype != Genotype::Reference;
             if mismatch {
                 item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
@@ -221,6 +228,7 @@ impl Carrier {
             if raw.aside {
                 set_aside.push(item);
             } else if mismatch
+                || raw.unverified
                 || row.decision == Some(Decision::Unclear)
                 || row.genotype == Genotype::Unknown
             {

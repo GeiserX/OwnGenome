@@ -102,7 +102,8 @@ fn words(values: &Value, gene: &str, keys: &[&str]) -> Vec<String> {
                         _ => "",
                     };
                     fields.push(format!(
-                        "{key}:{}:{}:{}:{condition_status}:{}",
+                        "{key}:{}:{}:{}:{}:{condition_status}:{}",
+                        text("call_evidence"),
                         text("genotype"),
                         text("pair"),
                         text("verdict"),
@@ -313,6 +314,11 @@ fn matrix_of_210_small_variant_shapes() {
                 };
                 let has_outcome = |rows: &[String]| {
                     rows.iter().any(|row| {
+                    if support == Support::Missing {
+                        let key = row.split(':').next().unwrap_or_default();
+                        return matches!(key, "not_reported" | "uncertain")
+                            && row.contains(og_clinvar::MISSING_READ_QUALITY);
+                    }
                     row.ends_with("two variants found, phase not determined; confirm with clinical testing")
                         || row.ends_with("result unclear; confirm with clinical testing")
                 })
@@ -689,6 +695,37 @@ fn named_production_and_locus_probes() {
             assert!(matching[0].ends_with("result unclear; confirm with clinical testing"));
         }
     }
+}
+
+#[test]
+fn a_btd_hypomorph_without_quality_stays_in_set_aside() {
+    let variant = row(("chr3", 15_645_186, "G", "C"), "BTD", "GT", "0/1", "");
+    let hits: Result<HitRecords, String> = Ok((Floor::default(), vec![variant]));
+    let evidence = DeletionInputs {
+        annotsv: Ok(None),
+        step35: Ok(None),
+    };
+    let card = Carrier::read(ASSETS, &hits, &evidence).unwrap().to_json();
+    let Some(Value::Array(aside)) = object(&card).get("set_aside") else {
+        panic!("{card:?}");
+    };
+    assert_eq!(aside.len(), 1, "{card:?}");
+    let btd = object(&aside[0]);
+    assert_eq!(btd.get("kind"), Some(&Value::Str("hypomorph".into())));
+    assert_eq!(
+        btd.get("call_evidence"),
+        Some(&Value::Str(
+            "No genotype quality or read depth. Confirm with clinical testing".into(),
+        ))
+    );
+    assert!(
+        words(
+            &card,
+            "BTD",
+            &["uncertain", "carriers", "hom_or_hemizygous"]
+        )
+        .is_empty()
+    );
 }
 
 #[test]
