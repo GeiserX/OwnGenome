@@ -217,8 +217,10 @@ pub fn clinvar(
     };
     let mut floor = Floor::default();
     let mut header = true;
+    let mut array = false;
     each_line(path, Utf8::Replace, |line| {
         header &= line.starts_with("##");
+        array |= header && og_summary::collect::clinvar::array_source(line);
         if header && line.starts_with("##PGP_CALL_FLOOR=") {
             floor_values(line, false, &mut floor);
         }
@@ -231,7 +233,8 @@ pub fn clinvar(
         }
         out.total += 1;
         let owned: Vec<String> = r.iter().map(|s| (*s).to_owned()).collect();
-        let h = Hit::parse(&owned, floor).map_err(|e| Die::one(format!("{path}: {e}")))?;
+        let h = Hit::parse_with_source(&owned, floor, array)
+            .map_err(|e| Die::one(format!("{path}: {e}")))?;
         let gt = r.get(9).map_or("", |s| s.split(':').next().unwrap_or(""));
         let pos = i64::try_from(h.pos)
             .map_err(|_| Die::one(format!("{path}: POS {} is out of range", h.pos)))?;
@@ -246,6 +249,11 @@ pub fn clinvar(
         };
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
+            if let Some(reason) = h.call_evidence {
+                out.aside
+                    .push(format!("{variant} {} in {g}: {reason}", z.word()));
+                continue;
+            }
             if let Some(sev) = gene.alleles.get(&h.key()) {
                 let kind = sev.kind.as_deref().unwrap_or("");
                 out.aside.push(format!(

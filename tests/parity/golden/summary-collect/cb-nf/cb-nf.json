@@ -22,13 +22,13 @@
    "file_date": "2021-03-04 05:06 UTC",
    "note": null,
    "data": {
-    "count": 8,
+    "count": 5,
     "by_stars": {
      "4": 0,
      "3": 2,
      "2": 3,
-     "1": 1,
-     "0": 2
+     "1": 0,
+     "0": 0
     },
     "hits": [
      {
@@ -184,7 +184,8 @@
       "combined_allele": ".",
       "dp": null,
       "gq": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],
@@ -204,7 +205,8 @@
       "combined_allele": ".",
       "dp": null,
       "gq": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],
@@ -224,7 +226,8 @@
       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
       "dp": null,
       "gq": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],
@@ -232,7 +235,7 @@
       "common": false
      }
     ],
-    "low_confidence": 2,
+    "low_confidence": 5,
     "call_floor": {
      "GQ": 20,
      "DP": 8
@@ -264,19 +267,14 @@
       "stars": 1,
       "gq": null,
       "dp": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "inheritance": "AR",
       "condition": "Biotinidase deficiency",
       "kind": "hypomorph",
       "name": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency",
       "genotype": "unknown",
-      "zygosity": "unknown",
-      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unphased",
-       "witness": []
-      }
+      "zygosity": "unknown"
      }
     ],
     "two_hits": {
@@ -396,19 +394,14 @@
       "stars": 0,
       "gq": null,
       "dp": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "inheritance": "XL",
       "condition": "Fabry disease",
       "dominant": "XLD",
       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
       "genotype": "unknown",
-      "zygosity": "unknown",
-      "interpretation": "two variants found, phase not determined; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unphased",
-       "witness": []
-      }
+      "zygosity": "unknown"
      },
      {
       "gene": "HBA1",
@@ -605,24 +598,6 @@
        "rule": "All P and LP",
        "rule_note": null,
        "severity": null
-      },
-      {
-       "gene": "GLA",
-       "variant": "chrX:101398000 C>T",
-       "significance": "Pathogenic",
-       "stars": 0,
-       "low_confidence": false,
-       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
-       "genotype": "unknown",
-       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unphased",
-        "witness": []
-       },
-       "rule": "All hemi, het, homozygous P and LP",
-       "rule_note": null,
-       "severity": null
       }
      ],
      "clinvar_checked": true,
@@ -647,30 +622,6 @@
         "witness": []
        },
        "rule": "P and LP (2 variants)",
-       "rule_note": null,
-       "severity": null
-      },
-      {
-       "gene": "MYBPC3",
-       "variant": "chr11:47332000 G>A",
-       "consequence": "splice_donor_variant,intron_variant",
-       "transcript": "ANY",
-       "frequency": "rare",
-       "frequency_unknown": false,
-       "weak_call": false,
-       "call_unverified": true,
-       "call_note": null,
-       "gq": null,
-       "dp": null,
-       "ad": null,
-       "genotype": "unknown",
-       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unphased",
-        "witness": []
-       },
-       "rule": "All P and LP",
        "rule_note": null,
        "severity": null
       },
@@ -744,16 +695,42 @@
        "variant": "chr3:15645186 G>C",
        "significance": "Pathogenic/Likely pathogenic",
        "stars": 1,
-       "low_confidence": false,
+       "low_confidence": true,
+       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+       "severity": "hypomorph",
        "genotype": "unknown",
-       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unphased",
-        "witness": []
-       },
        "source": "ClinVar",
-       "reason": "two variants found, phase not determined; confirm with clinical testing"
+       "reason": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele"
+      },
+      {
+       "gene": "GLA",
+       "variant": "chrX:101398000 C>T",
+       "significance": "Pathogenic",
+       "stars": 0,
+       "low_confidence": true,
+       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
+       "genotype": "unknown",
+       "source": "ClinVar",
+       "reason": "No genotype quality or read depth. Confirm with clinical testing"
+      },
+      {
+       "gene": "MYBPC3",
+       "variant": "chr11:47332000 G>A",
+       "consequence": "splice_donor_variant,intron_variant",
+       "transcript": "ANY",
+       "frequency": "rare",
+       "frequency_unknown": false,
+       "weak_call": false,
+       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+       "call_unverified": true,
+       "call_note": null,
+       "gq": null,
+       "dp": null,
+       "ad": null,
+       "genotype": "unknown",
+       "source": "HIGH impact",
+       "reason": "No genotype quality or read depth. Confirm with clinical testing"
       },
       {
        "gene": "HFE",

@@ -13,6 +13,9 @@ use crate::{html, text};
 const TITLE: &str = "Carrier List (this sample)";
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    if let Some(reason) = x.opt("call_evidence")? {
+        return Ok(format!(" ({})", reason.text()?));
+    }
     let mut out = String::new();
     if x.flag("low_confidence")? {
         out += "; low-confidence call: check the reads";

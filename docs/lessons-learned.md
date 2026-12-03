@@ -8,6 +8,13 @@ Grouping source rows for the live journal before MCP applies its privacy rules
 can change which evidence and IDs a client receives. MCP reads each source row
 with its original ID, applies its privacy rules, then deduplicates the visible rows.
 
+## ClinVar call evidence
+
+A multi-sample hits VCF can list an alternate allele carried by only one sample.
+PGx reads the named sample's genotype and quality fields together. When facts
+export holds back a hit, its reason belongs on the gene's assessment. Saved
+carrier rows with a confirmation reason still appear in the live review list.
+
 ## Setup A/B seed copies
 
 When an installer rewrote a seeded file in place, a hard link carried the write back to the source seed. The second installer then started with the first installer's changes. `tests/setup/ab.sh` now gives each installer its own copy and uses copy-on-write clones when supported.

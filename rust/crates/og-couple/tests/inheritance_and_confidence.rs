@@ -81,13 +81,18 @@ fn plain(rows: &[String]) -> String {
 fn a_gene_with_a_dominant_condition_reads_that_a_child_can_be_affected() {
     let t = Dir::new("dominant");
     let a = plain(&[
-        hit("MLH1", "GT", "0/1", "Lynch_syndrome_1|not_provided"),
-        hit("CFTR", "GT", "0/1", ""),
+        hit(
+            "MLH1",
+            "GT:GQ:DP",
+            "0/1:60:35",
+            "Lynch_syndrome_1|not_provided",
+        ),
+        hit("CFTR", "GT:GQ:DP", "0/1:60:35", ""),
     ]);
     let b = plain(&[hit(
         "BRCA1",
-        "GT",
-        "0/1",
+        "GT:GQ:DP",
+        "0/1:60:35",
         "Hereditary_breast_ovarian_cancer_syndrome",
     )]);
     let (rows, md) = screen(&t, "d", &a, &b, true);
@@ -129,7 +134,7 @@ fn a_gene_with_a_dominant_condition_reads_that_a_child_can_be_affected() {
 #[test]
 fn a_partner_with_both_copies_of_a_dominant_gene_passes_it_to_every_child() {
     let t = Dir::new("dominant-hom");
-    let a = plain(&[hit("LDLR", "GT", "1/1", "")]);
+    let a = plain(&[hit("LDLR", "GT:GQ:DP", "1/1:60:35", "")]);
     let b = plain(&[]);
     let (rows, md) = screen(&t, "h", &a, &b, true);
     let why = cell(&rows, "LDLR", "explanation");
@@ -150,8 +155,8 @@ fn a_partner_with_both_copies_of_a_dominant_gene_passes_it_to_every_child() {
 #[test]
 fn two_changes_in_a_dominant_gene_say_the_chance_can_be_higher() {
     let t = Dir::new("dominant-two");
-    let second = hit("LDLR", "GT", "0/1", "").replacen("\tA\tG\t", "\tC\tT\t", 1);
-    let a = plain(&[hit("LDLR", "GT", "0/1", ""), second]);
+    let second = hit("LDLR", "GT:GQ:DP", "0/1:60:35", "").replacen("\tA\tG\t", "\tC\tT\t", 1);
+    let a = plain(&[hit("LDLR", "GT:GQ:DP", "0/1:60:35", ""), second]);
     let (rows, _) = screen(&t, "t", &a, &plain(&[]), true);
     let why = cell(&rows, "LDLR", "explanation");
     assert_eq!(
@@ -168,7 +173,7 @@ fn two_changes_in_a_dominant_gene_say_the_chance_can_be_higher() {
     let (rows, _) = screen(
         &t,
         "o",
-        &plain(&[hit("LDLR", "GT", "0/1", "")]),
+        &plain(&[hit("LDLR", "GT:GQ:DP", "0/1:60:35", "")]),
         &plain(&[]),
         true,
     );
@@ -179,8 +184,14 @@ fn two_changes_in_a_dominant_gene_say_the_chance_can_be_higher() {
 fn both_partners_in_one_x_linked_recessive_gene_give_the_daughters_risk() {
     let t = Dir::new("xl-both");
     // A is female, B male: OTC is X-linked recessive.
-    let b = plain(&[hit("OTC", "GT", "1", "")]);
-    let (rows, md) = screen(&t, "het", &plain(&[hit("OTC", "GT", "0/1", "")]), &b, true);
+    let b = plain(&[hit("OTC", "GT:GQ:DP", "1:60:35", "")]);
+    let (rows, md) = screen(
+        &t,
+        "het",
+        &plain(&[hit("OTC", "GT:GQ:DP", "0/1:60:35", "")]),
+        &b,
+        true,
+    );
     assert_eq!(
         cell(&rows, "OTC", "offspring_risk"),
         "A: sons 1 in 2; B: daughters carriers; daughters 1 in 2, can be affected"
@@ -193,7 +204,13 @@ fn both_partners_in_one_x_linked_recessive_gene_give_the_daughters_risk() {
         "{why}"
     );
     assert!(md.contains(why), "the report says it too");
-    let (rows, _) = screen(&t, "hom", &plain(&[hit("OTC", "GT", "1/1", "")]), &b, true);
+    let (rows, _) = screen(
+        &t,
+        "hom",
+        &plain(&[hit("OTC", "GT:GQ:DP", "1/1:60:35", "")]),
+        &b,
+        true,
+    );
     assert!(
         cell(&rows, "OTC", "offspring_risk").ends_with("; every daughter can be affected"),
         "{}",
@@ -215,7 +232,10 @@ fn two_couples_with_one_file_name_are_refused() {
         "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\t.\tB_C\nB_C\tmale\t.\t.\tA\n\
          A_B\tfemale\t.\t.\tC\nC\tmale\t.\t.\tA_B\n",
     );
-    let v = t.put("hits.vcf", &plain(&[hit("CFTR", "GT", "0/1", "")]));
+    let v = t.put(
+        "hits.vcf",
+        &plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:35", "")]),
+    );
     let out = t.path("out");
     let genes = repo("assets/carrier_genes.tsv");
     let mut args = vec!["--pedigree", &ped, "--genes", &genes, "--out-dir", &out];
@@ -289,10 +309,13 @@ fn x_linked_dominant_genes_read_that_a_daughter_can_be_affected() {
     assert_eq!(list["OTC"].dominant, ".");
     let t = Dir::new("xld");
     let a = plain(&[
-        hit("MECP2", "GT", "0/1", "Rett_syndrome"),
-        hit("GLA", "GT", "0/1", ""),
+        hit("MECP2", "GT:GQ:DP", "0/1:60:35", "Rett_syndrome"),
+        hit("GLA", "GT:GQ:DP", "0/1:60:35", ""),
     ]);
-    let b = plain(&[hit("PCDH19", "GT", "1", ""), hit("OTC", "GT", "1", "")]);
+    let b = plain(&[
+        hit("PCDH19", "GT:GQ:DP", "1:60:35", ""),
+        hit("OTC", "GT:GQ:DP", "1:60:35", ""),
+    ]);
     let (rows, _) = screen(&t, "x", &a, &b, true);
     let mecp2 = cell(&rows, "MECP2", "explanation");
     assert!(
@@ -333,8 +356,11 @@ fn without_a_par_file_a_male_call_in_par1_is_one_copy_and_outside_hemizygous() {
     let in_par = |g: &str| par.contains(&list[g].chrom, (list[g].start + list[g].end) / 2);
     assert!(in_par("CSF2RA") && !in_par("DMD"));
     let t = Dir::new("par");
-    let a = plain(&[hit("CSF2RA", "GT", "0/1", "")]);
-    let b = plain(&[hit("CSF2RA", "GT", "0/1", ""), hit("DMD", "GT", "0/1", "")]);
+    let a = plain(&[hit("CSF2RA", "GT:GQ:DP", "0/1:60:35", "")]);
+    let b = plain(&[
+        hit("CSF2RA", "GT:GQ:DP", "0/1:60:35", ""),
+        hit("DMD", "GT:GQ:DP", "0/1:60:35", ""),
+    ]);
     for with_file in [false, true] {
         let (rows, _) = screen(
             &t,
@@ -360,8 +386,14 @@ fn without_a_par_file_a_male_call_in_par1_is_one_copy_and_outside_hemizygous() {
 #[test]
 fn a_haploid_call_on_an_autosome_is_one_copy() {
     let t = Dir::new("haploid");
-    let a = plain(&[hit("CFTR", "GT", "0/1", "")]);
-    let (rows, _) = screen(&t, "one", &a, &plain(&[hit("CFTR", "GT", "1", "")]), true);
+    let a = plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:35", "")]);
+    let (rows, _) = screen(
+        &t,
+        "one",
+        &a,
+        &plain(&[hit("CFTR", "GT:GQ:DP", "1:60:35", "")]),
+        true,
+    );
     assert_eq!(
         cell(&rows, "CFTR", "offspring_risk"),
         "1 in 4 per pregnancy"
@@ -372,20 +404,48 @@ fn a_haploid_call_on_an_autosome_is_one_copy() {
         "{fb}"
     );
     // Control: two copies are still two.
-    let (rows, _) = screen(&t, "two", &a, &plain(&[hit("CFTR", "GT", "1/1", "")]), true);
+    let (rows, _) = screen(
+        &t,
+        "two",
+        &a,
+        &plain(&[hit("CFTR", "GT:GQ:DP", "1/1:60:35", "")]),
+        true,
+    );
     assert_eq!(
         cell(&rows, "CFTR", "offspring_risk"),
         "1 in 2 per pregnancy"
     );
     // A male's haploid call in PAR1 is one copy too, not hemizygous.
-    let a = plain(&[hit("CSF2RA", "GT", "0/1", "")]);
-    let (rows, _) = screen(&t, "par", &a, &plain(&[hit("CSF2RA", "GT", "1", "")]), true);
+    let a = plain(&[hit("CSF2RA", "GT:GQ:DP", "0/1:60:35", "")]);
+    let (rows, _) = screen(
+        &t,
+        "par",
+        &a,
+        &plain(&[hit("CSF2RA", "GT:GQ:DP", "1:60:35", "")]),
+        true,
+    );
     assert_eq!(
         cell(&rows, "CSF2RA", "offspring_risk"),
         "1 in 4 per pregnancy"
     );
     let fb = cell(&rows, "CSF2RA", "findings_b");
     assert!(fb.contains("one copy, a haploid call (1)"), "{fb}");
+}
+
+#[test]
+fn an_array_match_alone_does_not_supply_a_partner_carrier_call() {
+    let t = Dir::new("array-review");
+    let confirmed = plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:35", "")]);
+    let array = plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:35", "")]).replacen(
+        "#CHROM",
+        "##source=OwnGenome-chip-to-vcf\n#CHROM",
+        1,
+    );
+    let (rows, report) = screen(&t, "array", &confirmed, &array, true);
+    assert!(report.contains("Genotyping array call"), "{report}");
+    assert_eq!(cell(&rows, "CFTR", "result"), "one_partner");
+    assert!(cell(&rows, "CFTR", "findings_a").contains("ClinVar 9001"));
+    assert!(!cell(&rows, "CFTR", "findings_b").contains("ClinVar 9001"));
 }
 
 #[test]

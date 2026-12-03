@@ -94,30 +94,6 @@
      "clinvar_checked": false,
      "high_impact": [
       {
-       "gene": "MYBPC3",
-       "variant": "chr11:47332000 G>A",
-       "consequence": "splice_donor_variant,intron_variant",
-       "transcript": "ANY",
-       "frequency": "rare",
-       "frequency_unknown": false,
-       "weak_call": false,
-       "call_unverified": true,
-       "call_note": null,
-       "gq": null,
-       "dp": null,
-       "ad": null,
-       "genotype": "unknown",
-       "interpretation": "two variants found, phase not determined; confirm with clinical testing",
-       "clinical_assessment": {
-        "version": 4,
-        "outcome": "unphased",
-        "witness": []
-       },
-       "rule": "All P and LP",
-       "rule_note": null,
-       "severity": null
-      },
-      {
        "gene": "MSH2",
        "variant": "chr2:47414000 A>AT",
        "consequence": "frameshift_variant",
@@ -150,6 +126,24 @@
      "structural_checked": false,
      "structural_note": null,
      "not_reported": [
+      {
+       "gene": "MYBPC3",
+       "variant": "chr11:47332000 G>A",
+       "consequence": "splice_donor_variant,intron_variant",
+       "transcript": "ANY",
+       "frequency": "rare",
+       "frequency_unknown": false,
+       "weak_call": false,
+       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+       "call_unverified": true,
+       "call_note": null,
+       "gq": null,
+       "dp": null,
+       "ad": null,
+       "genotype": "unknown",
+       "source": "HIGH impact",
+       "reason": "No genotype quality or read depth. Confirm with clinical testing"
+      },
       {
        "gene": "MUTYH",
        "variant": "chr1:45332000 G>A",

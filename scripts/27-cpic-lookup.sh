@@ -21,7 +21,7 @@
 # their sources are in assets/pgx_inhibitors.tsv.
 #
 # Disease-variant contraindications: with step 06's ClinVar hits
-# (clinvar/<sample>_clinvar_hits.tsv), a pathogenic or likely pathogenic hit
+# (clinvar/<sample>_clinvar_hits.vcf), a pathogenic or likely pathogenic hit
 # in a gene of assets/pgx_contraindications.tsv (POLG and the urea-cycle
 # genes with valproate, HPRT1 with mycophenolate) adds a WARNING naming the
 # drug; one heterozygous hit in a recessive urea-cycle gene gives a NOTE (a
@@ -91,7 +91,10 @@ if [ ! -f "${PGP_ROOT}/assets/pgx_contraindications.tsv" ]; then
   exit 1
 fi
 CONTRA_ARGS=(--contraindications /pgp-assets/pgx_contraindications.tsv)
-CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.tsv"
+CLINVAR_HITS="${GENOME_DIR}/${SAMPLE}/clinvar/${SAMPLE}_clinvar_hits.vcf"
+if [ ! -f "$CLINVAR_HITS" ] && [ -f "${CLINVAR_HITS%.vcf}.tsv" ]; then
+  CLINVAR_HITS="${CLINVAR_HITS%.vcf}.tsv"
+fi
 if [ -f "$CLINVAR_HITS" ]; then
   echo "ClinVar hits (step 06): ${CLINVAR_HITS} (drug contraindications of disease genes)"
   CONTRA_ARGS+=(--clinvar-hits "$(cpath "$CLINVAR_HITS")")

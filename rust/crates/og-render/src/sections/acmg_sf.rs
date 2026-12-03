@@ -49,10 +49,17 @@ pub fn high_apart(sf: &D<'_>) -> Result<String, Malformed> {
         parts.push(format!("{} of unknown frequency", n.text()?));
     }
     if let Some(n) = sf.opt("high_impact_unverified")? {
-        parts.push(format!(
-            "{} with no GQ, DP or AD to judge the call",
-            n.text()?
-        ));
+        let label = if let Some(apart) = sf.opt("not_reported")?
+            && apart
+                .items()?
+                .iter()
+                .any(|row| row.has("call_evidence") && row.has("call_unverified"))
+        {
+            "with neither genotype quality nor read depth"
+        } else {
+            "with no GQ, DP or AD to judge the call"
+        };
+        parts.push(format!("{} {label}", n.text()?));
     }
     Ok(if parts.is_empty() {
         String::new()
@@ -174,7 +181,7 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
 /// Whether the gene's rule counts each row of [`rows`] as it stands, in the
 /// same order: false for a row whose call or frequency needs checking first
 /// (a ClinVar hit with a low-confidence call, or a HIGH-impact record the
-/// card lists apart: a weak call, a call with no GQ, DP or AD, or unknown
+/// card lists apart: a weak call, a call with neither GQ nor DP, or unknown
 /// frequency), true for every other row.
 pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
     let mut out = Vec::new();
@@ -366,7 +373,12 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
         line += &format!(", {} class 4/5 SV(s)", sf.at("structural")?.len()?);
     }
     if let Some(nr) = sf.opt("not_reported")? {
-        line += &format!(", {} not reported by the gene's rule", nr.len()?);
+        let label = if nr.items()?.iter().any(|row| row.has("call_evidence")) {
+            "listed separately for review"
+        } else {
+            "not reported by the gene's rule"
+        };
+        line += &format!(", {} {label}", nr.len()?);
     }
     let mut w = vec![line];
     for (g, v, z, ev) in rows(sf, consensus_ran(s)?)? {
