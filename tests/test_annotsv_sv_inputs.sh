@@ -15,12 +15,13 @@
 #   PLANT   chr20:1005400, REF 137 bp, ALT 2 bp, END=1005536, SVLEN=-136:
 #           inside FIXG1's second exon, a net in-frame loss of 135 bp
 #           (6.75% of the coding sequence);
+#   MANTA_FAILED a filtered 52 bp coding deletion in FIXG1;
 #   DEL2    chr20:2000001-2450000 over the forty genes (3C, class 4);
 #   BND     a lone inversion junction, its two breakends 5 Mb apart
 #           (chr20:20,000,000 and 25,000,000), as step 04 leaves one of
 #           1 Mb or more.
 # Delly: a PASS deletion matching DEL2 (Manta has it: not added).
-# CNVpytor: a deletion chr20:30,000,001-30,200,000 with e-val 1e-8, q0 0,
+# CNVpytor: a deletion chr20:31,000,001-31,200,000 with e-val 1e-8, q0 0,
 #   that no Manta call covers.
 #
 # Checks:
@@ -28,8 +29,8 @@
 #      2E-1, class 3; the CNVpytor deletion is in AnnotSV's table with
 #      SVCALLER=cnvpytor and a negative SV_length (CNVpytor's own SVLEN is
 #      positive); Delly's DEL2 is not there twice; the breakend pair
-#      is annotated as breakends, no INV row; the class 4-5 table holds DEL2
-#      and nothing else, found by column name;
+#      is annotated as breakends, no INV row. The class 4-5 table holds DEL2
+#      and CDS52. MANTA_FAILED is class 4 in the full annotation only;
 #   2. red controls with the same image and data, AnnotSV on Manta's calls
 #      as step 05 gave them before (no length fix, no other callers, AnnotSV's
 #      default -bracketedAltMode): PLANT is a frameshift with 2E-1 in class
@@ -115,6 +116,7 @@ REF137=$(printf 'A%.0s' $(seq 1 137))
   printf '##INFO=<ID=CIEND,Number=2,Type=Integer,Description="Breakpoint positions relative to END">\n'
   printf '##INFO=<ID=HOMLEN,Number=.,Type=Integer,Description="Breakpoint homology length">\n'
   printf '##INFO=<ID=HOMSEQ,Number=.,Type=String,Description="Breakpoint homology sequence">\n'
+  printf '##FILTER=<ID=MinQUAL,Description="Low Manta quality">\n'
   printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
   printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n'
   printf 'chr20\t1005400\tPLANT\t%s\tAC\t500\tPASS\tEND=1005536;SVTYPE=DEL;SVLEN=-136\tGT\t0/1\n' "$REF137"
@@ -124,6 +126,7 @@ REF137=$(printf 'A%.0s' $(seq 1 137))
   printf 'chr20\t1005300\tCDS52\t%s\tA\t500\tPASS\tEND=1005352;SVTYPE=DEL;SVLEN=-52\tGT\t0/1\n' "$REF52"
   # Manta reports the equivalent right shift at POS for its exact alleles.
   printf 'chr20\t1005600\tHOM51\t%s\tA\t500\tPASS\tEND=1005651;SVTYPE=DEL;SVLEN=-51;CIPOS=0,2;HOMLEN=2;HOMSEQ=CC\tGT\t0/1\n' "$REF51"
+  printf 'chr20\t1005700\tMANTA_FAILED\t%s\tA\t500\tMinQUAL\tEND=1005752;SVTYPE=DEL;SVLEN=-52\tGT\t0/1\n' "$REF52"
   # An exact allele can also describe the equivalent shift at END.
   printf 'chr20\t1005800\tCI51\t%s\tA\t500\tPASS\tEND=1005851;SVTYPE=DEL;SVLEN=-51;CIPOS=0,2;CIEND=0,2;HOMLEN=2;HOMSEQ=CC\tGT\t0/1\n' "$REF51"
   printf 'chr20\t2000001\tDEL2\tN\t<DEL>\t500\tPASS\tEND=2450000;SVTYPE=DEL;SVLEN=-450000\tGT\t0/1\n'
@@ -136,8 +139,11 @@ REF137=$(printf 'A%.0s' $(seq 1 137))
 } | gzip -c > "${S}/delly/s1_sv.vcf.gz"
 {
   printf '##fileformat=VCFv4.2\n##source=CNVpytor\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n'
-  printf 'chr20\t30000001\tCNVpytor_del0\tN\t<DEL>\t.\tPASS\tEND=30200000;IMPRECISE;SVLEN=200000;SVTYPE=DEL;pytorRD=0.5;pytorP1=1e-08;pytorQ0=0.0\tGT:CN\t0/1:1\n'
+  printf 'chr20\t31000001\tCNVpytor_del0\tN\t<DEL>\t.\tPASS\tEND=31200000;IMPRECISE;SVLEN=200000;SVTYPE=DEL;pytorRD=0.5;pytorP1=1e-08;pytorQ0=0.0\tGT:CN\t0/1:1\n'
 } | gzip -c > "${S}/cnvpytor/s1_cnvs.vcf.gz"
+
+printf 'deletion\tchr20:31000001-31200000\t200000\t0.5\t1e-8\t1e-8\t1e-8\t1e-8\t0\t0.0\t1000000\n' \
+  > "${S}/cnvpytor/s1_cnvs.txt"
 
 # field TSV ID COLUMN [GENE]: COLUMN of the "full" row of the record named ID,
 # or of its "split" row on GENE.
@@ -185,6 +191,9 @@ if [ -s "$OUT" ]; then
   expect "the breakend pair is annotated as breakends" "$(field "$OUT" MantaBND:7:0:1:0:0:0:0 SV_type)" '^BND$'
   expect "no INV row" "$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next } $h["SV_type"] == "INV" { n++ } END { print n + 0 }' "$OUT")" '^0$'
   C45="${S}/annotsv/s1_sv_class4_5.tsv"
+  expect "the raw annotation retains the filtered Manta call" "$(rows "$OUT" MANTA_FAILED)" '^1$'
+  expect "the filtered Manta call was annotated as class 4" "$(field "$OUT" MANTA_FAILED ACMG_class)" '^4$'
+  expect "the filtered Manta call remains outside clinical candidates" "$(rows "$C45" MANTA_FAILED)" '^0$'
   expect "the class 4-5 table: DEL2 and the true frameshift" "$(awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) h[$i] = i; next } { print $h["ID"] ":" $h["ACMG_class"] }' "$C45" 2>/dev/null | sort | tr '\n' ' ')" '^CDS52:4 DEL2:4 $'
   if [ "$(head -n 1 "$C45" 2>/dev/null)" = "$(head -n 1 "$OUT")" ]; then pass "the class 4-5 table has AnnotSV's header"
   else fail "the class 4-5 table does not start with AnnotSV's header"; fi
