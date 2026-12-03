@@ -329,3 +329,31 @@ fn smn1_marker_card_keeps_the_report_facts_and_caveat() {
     let caveat = og_render::sections::smn1::SMN1_MARKER_CAVEAT;
     assert!(lines.contains(&Value::Str(format!("SMN1 marker caveat: {caveat}"))));
 }
+
+#[test]
+fn the_veil_keeps_cpsr_review_content_closed_with_act() {
+    let summary = r#"{"sample":"TEST","sections":{"cpsr":{"state":"ok","data":{"plp":[
+        {"gene":"TESTCPSR","variant":"chr2:110 A>G","final":"Pathogenic",
+         "clinvar":"Uncertain significance","inheritance":"AD","genotype":"het"}
+    ]}}}}"#;
+    let doc = results(summary, &[]);
+    let Value::Array(found) = field(&doc, &["findings"]) else {
+        panic!("missing findings");
+    };
+    let row = found
+        .iter()
+        .find(|row| field(row, &["gene"]) == &Value::Str("TESTCPSR".into()))
+        .unwrap();
+    assert_eq!(field(row, &["level"]), &Value::Str("review".into()));
+    assert_eq!(field(row, &["close_with_act"]), &Value::Bool(true));
+    let Value::Str(id) = field(row, &["id"]) else {
+        panic!("missing id");
+    };
+    assert_eq!(
+        field(&doc, &["veil", "findings", id]),
+        &Value::Str(id.clone())
+    );
+    let overview = results(summary, &["--overview"]);
+    assert_eq!(field(&overview, &["act_gate_count"]), &Value::Int(1));
+    assert!(!matches!(field(&overview, &["lead_closed"]), Value::Str(t) if t.contains("TESTCPSR")));
+}

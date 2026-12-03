@@ -502,7 +502,7 @@
     if (!closedPage()) { return 'open'; }
     var f = findingById(id);
     if (!f) { return 'closed'; }
-    return f.level === 'act' ? 'opened' : 'open';
+    return f.level === 'act' || f.close_with_act === true ? 'opened' : 'open';
   }
   // One switch for a result, from the map's chip or the APOE fold: opening it in one place opens it in both.
   // Closing a child's result to act on hands the page back to the gate (core.js closeAct), which closes it again.

@@ -582,10 +582,15 @@ fn benign_match(row: &Row) -> &'static str {
     }
 }
 
+struct BenignEvidence {
+    common: Option<bool>,
+    vcf_anchor: bool,
+}
+
 /// One benign-type BED. A BED row names one record and carries its own
 /// AF in column six. Keep unknown AFs so a matching row can report uncertainty.
 struct BenignBed {
-    by_chrom: HashMap<String, Index<Option<bool>>>,
+    by_chrom: HashMap<String, Index<BenignEvidence>>,
     incomplete: bool,
 }
 
@@ -620,16 +625,24 @@ impl BenignBed {
                 incomplete = true;
                 return Ok(());
             }
+            let source = cells.next().unwrap_or_default();
             let common = cells
-                .nth(2)
+                .nth(1)
                 .and_then(|af| pycompat::num::parse_float(af).ok())
                 .filter(|af| af.is_finite())
                 .map(|af| af >= COMMON_AF);
             if common != Some(false) {
-                by_chrom
-                    .entry(chrom.to_owned())
-                    .or_default()
-                    .push((start, end, common));
+                by_chrom.entry(chrom.to_owned()).or_default().push((
+                    start,
+                    end,
+                    BenignEvidence {
+                        common,
+                        // AnnotSV 3.5 keeps POS-1 in these VCF-derived BED
+                        // rows. That base is the anchor for a symbolic DEL.
+                        vcf_anchor: source.starts_with("gnomAD-SV_v4.")
+                            || source.starts_with("HPRC:"),
+                    },
+                ));
             }
             Ok(())
         })?;
@@ -643,18 +656,19 @@ impl BenignBed {
         })
     }
 
-    fn common(&self, chrom: &str, call: BedSpan, exact: bool) -> &'static str {
+    fn common(&self, chrom: &str, call: BedSpan, exact: bool, deletion: bool) -> &'static str {
         let mut unknown = self.incomplete;
         if let Some(index) = self.by_chrom.get(chrom) {
-            for &(start, end, common) in index.overlapping(call.start, call.end) {
-                let record = BedSpan { start, end };
+            for (start, end, evidence) in index.overlapping(call.start, call.end) {
+                let start = *start + u64::from(exact && deletion && evidence.vcf_anchor);
+                let record = BedSpan { start, end: *end };
                 let matches = if exact {
                     call == record
                 } else {
                     call.matches(record)
                 };
                 if matches {
-                    if common == Some(true) {
+                    if evidence.common == Some(true) {
                         return "yes";
                     }
                     unknown = true;
@@ -666,13 +680,24 @@ impl BenignBed {
 }
 
 fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>, exact: bool) -> &'static str {
-    if exact && row.sv_kind() == SvKind::Other {
+    let kind = row.sv_kind();
+    if exact && kind == SvKind::Other {
         return "unknown";
     }
     let bed = benign_columns(row).and_then(|kind| beds.get(kind));
     let chrom = chrom_key(row.get("SV_chrom"));
-    match (bed, call_span(row)) {
-        (Some(bed), Some(call)) if !chrom.is_empty() => bed.common(chrom, call, exact),
+    let call = if exact && kind == SvKind::Del {
+        row.deletion_span().and_then(|(start, end)| {
+            let (start, end) = (u64::try_from(start).ok()?, u64::try_from(end).ok()?);
+            (start < end).then_some(BedSpan { start, end })
+        })
+    } else {
+        call_span(row)
+    };
+    match (bed, call) {
+        (Some(bed), Some(call)) if !chrom.is_empty() => {
+            bed.common(chrom, call, exact, kind == SvKind::Del)
+        }
         _ => "unknown",
     }
 }

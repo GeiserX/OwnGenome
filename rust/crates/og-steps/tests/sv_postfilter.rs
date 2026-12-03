@@ -1031,3 +1031,44 @@ fn checked_rows_preserve_source_filter_and_gene_disruption() {
     assert_eq!(rows["projected"]["Disrupted_genes"], "BRCA1");
     assert_eq!(rows["anchor"]["Disrupted_genes"], "");
 }
+
+#[test]
+fn exact_common_deletion_matches_use_the_affected_bases() {
+    let w = Scratch::new("exact-deletions");
+    let input = w.put(
+        "calls.tsv",
+        concat!(
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tGene_name\tFILTER\tFORMAT\tX\tOG_Projected_deletion\n",
+            "prefix_projected\t17\t101\t152\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tyes\n",
+            "suffix_projected\t17\t201\t252\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tyes\n",
+            "symbolic\t17\t300\t352\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tno\n",
+            "nearby\t17\t400\t452\tDEL\t5\tBRCA1\tPASS\tGT\t0/1\tno\n",
+        ),
+    );
+    w.put(
+        "benign_Loss_SV_GRCh38.sorted.bed",
+        concat!(
+            "17\t99\t152\tgnomAD-SV_v4.1_DEL_test\t17:99-152\t0.05\n",
+            "17\t199\t252\tgnomAD-SV_v4.1_DEL_test\t17:199-252\t0.05\n",
+            "17\t300\t352\tgenomic_bed\t17:300-352\t0.05\n",
+            "17\t399\t452\tgenomic_bed\t17:399-452\t0.05\n",
+        ),
+    );
+    let out = w.path("checked.tsv");
+    assert_eq!(
+        postfilter::cli(&[
+            "--class45".into(),
+            input,
+            "--out".into(),
+            out.clone(),
+            "--benign-dir".into(),
+            w.path("."),
+        ]),
+        0
+    );
+    let (_, rows) = table(&out);
+    for row in rows {
+        let wanted = if row["ID"] == "nearby" { "no" } else { "yes" };
+        assert_eq!(row["Clinical_common_exact"], wanted, "{}", row["ID"]);
+    }
+}

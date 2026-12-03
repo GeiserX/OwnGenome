@@ -567,6 +567,17 @@ fn add_callers_adds_what_manta_lacks() {
     let base = w.put("base.vcf", BASE);
     let delly = w.put_gz("delly.vcf.gz", DELLY);
     let cnvp = w.put_gz("cnv.vcf.gz", &cnvpytor());
+    w.put(
+        "cnv.txt",
+        concat!(
+            "deletion chr20:2001000-2049000 0 0 0 0 0 0 0 0.1
+",
+            "deletion chr20:3200000-3700000 0 0 0 0 0 0 0 0.1
+",
+            "duplication chr1:500000-600000 0 0 0 0 0 0 0 0.1
+",
+        ),
+    );
     assert!(
         !BASE.contains("CNVpytor_del1"),
         "control: Manta's file alone lacks the CNVpytor deletion"
@@ -845,5 +856,50 @@ fn add_callers_checks_delly_read_depth() {
     assert!(
         has(&ids, "DEL_x1"),
         "female: the chrX deletion with RDCN 1 is added: {ids:?}"
+    );
+}
+
+#[test]
+fn cnvpytor_requires_native_gap_evidence() {
+    let w = Scratch::new("cnvpytor-gaps");
+    let base = w.put("base.vcf", BASE);
+    let cnvp = w.put("cnv.vcf", &cnvpytor());
+    let options = Opts {
+        cnvpytor: Some(cnvp),
+        ..opts(&base)
+    };
+    let (missing, note) = add(&options);
+    assert_eq!(ids(&missing), ids(BASE));
+    assert!(
+        note.contains("3 without matching native gap evidence"),
+        "{note}"
+    );
+    w.put(
+        "cnv.txt",
+        concat!(
+            "deletion chr20:3200000-3700000 0 0 0 0 0 0 0 0.1
+",
+            "duplication chr1:500000-600000 0 0 0 0 0 0 0 0.6
+",
+        ),
+    );
+    let (checked, note) = add(&options);
+    let added = ids(&checked);
+    assert!(added.iter().any(|id| id == "CNVpytor_del1"), "{added:?}");
+    assert!(!added.iter().any(|id| id == "CNVpytor_dup5"), "{added:?}");
+    assert!(
+        note.contains("1 without matching native gap evidence and 1 on gaps"),
+        "{note}"
+    );
+    let bad = w.put("unsupported.vcf.bgz", &cnvpytor());
+    assert!(
+        add_callers::run(
+            &Opts {
+                cnvpytor: Some(bad),
+                ..opts(&base)
+            },
+            &mut Vec::new()
+        )
+        .is_err()
     );
 }
