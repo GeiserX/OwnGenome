@@ -1,0 +1,1 @@
+- Reject duplicate benchmark caller names, including names that differ only by capitalization, before comparing callsets.
