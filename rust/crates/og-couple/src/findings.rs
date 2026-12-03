@@ -6,7 +6,9 @@ use crate::files::{each_line, each_record, info_get, int, is_digits};
 use crate::list::{CarrierList, GeneIndex};
 use og_io::Utf8;
 use og_pedigree::{Die, Par};
-use og_steps::sv::{DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts};
+use og_steps::sv::{
+    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, call_holds, delly_par, depth_contradicts, first_gt,
+};
 use og_summary::collect::clinvar::{Floor, Hit, floor_values};
 use std::collections::HashMap;
 
@@ -462,7 +464,7 @@ pub fn delly(
             .any(|&(gs, ge, _)| exons.hit(chrom, pos.max(gs - 1), end.min(ge)) > 0)
     };
     each_record(path, |r| {
-        if r.len() < 10 || r[6] != "PASS" {
+        if r.len() < 10 || r[6] != "PASS" || !call_holds(r, 1) {
             return Ok(());
         }
         let svtype = info_first(r[7], "SVTYPE", whole);
@@ -472,13 +474,7 @@ pub fn delly(
         };
         let fmt: Vec<&str> = r[8].split(':').collect();
         let vals: Vec<&str> = r[9].split(':').collect();
-        if let Some(i) = fmt.iter().position(|k| *k == "FT")
-            && i < vals.len()
-            && !matches!(vals[i], "PASS" | ".")
-        {
-            return Ok(());
-        }
-        let gt = if fmt[0] == "GT" { vals[0] } else { "" };
+        let gt = first_gt(r);
         let chrom = r[0];
         let pos = int(r[1], path)?;
         let end = int(end, path)?;

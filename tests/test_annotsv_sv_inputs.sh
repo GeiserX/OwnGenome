@@ -56,6 +56,21 @@ expect() {
   if [[ "$2" =~ $3 ]]; then pass "$1 ($2)"; else fail "$1: got '$2', want /$3/"; fi
 }
 
+# A depth-only CNVpytor candidate may be written with a missing GT.
+{
+  printf 'ID\tFILTER\tINFO\tFORMAT\ts1\tAnnotation_mode\tACMG_class\n'
+  printf 'cnv_missing\tPASS\tSVCALLER=cnvpytor\tGT\t./.\tfull\t5\n'
+  printf 'cnv_dot\tPASS\tSVCALLER=cnvpytor\tGT\t.\tfull\t5\n'
+  printf 'cnv_without_gt\tPASS\tSVCALLER=cnvpytor\tCN\t1\tfull\t5\n'
+  printf 'cnv_called\tPASS\tSVCALLER=cnvpytor\tGT\t0/1\tfull\t5\n'
+  printf 'cnv_failed_ft\tPASS\tSVCALLER=cnvpytor\tGT:FT\t./.:LowQual\tfull\t5\n'
+  printf 'cnv_ref\tPASS\tSVCALLER=cnvpytor\tGT\t0/0\tfull\t5\n'
+  printf 'manta_missing\tPASS\tSVCALLER=manta\tGT\t./.\tfull\t5\n'
+} > "${WORK}/class45.tsv"
+awk -f "${REPO}/bin/annotsv-class45" "${WORK}/class45.tsv" > "${WORK}/candidates.tsv"
+selected=$(tail -n +2 "${WORK}/candidates.tsv" | cut -f1 | tr '\n' ' ')
+expect "read-depth CNVs can proceed with unknown GT" "$selected" '^cnv_missing cnv_dot cnv_without_gt cnv_called $'
+
 command -v docker >/dev/null 2>&1 || { echo "FAIL: docker is needed to run this test"; exit 1; }
 if ! "${REPO}/bin/og" version > /dev/null 2>&1; then
   if [ -n "${OG_REQUIRED:-}" ]; then echo "FAIL: og is not built (scripts/setup.sh --og)"; exit 1; fi

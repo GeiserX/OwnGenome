@@ -1178,9 +1178,13 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
             region_rules(r, rules.as_ref().unwrap_or(&no_rules), tx.as_ref());
         let filter = r.get("FILTER");
         let ft = fmt.get("FT").copied().unwrap_or_default();
+        let genotype_failed = fmt.get("GT").is_some_and(|&gt| {
+            let depth_only = caller == "cnvpytor" && matches!(gt, "" | "." | "./." | ".|.");
+            !depth_only && !sample_call_holds(gt, ft)
+        });
         if !matches!(filter, "" | "." | "PASS")
             || !matches!(ft, "" | "." | "PASS")
-            || fmt.get("GT").is_some_and(|gt| !sample_call_holds(gt, ft))
+            || genotype_failed
         {
             hits.push((
                 "source_call_not_supported",
