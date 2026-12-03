@@ -169,8 +169,8 @@
 ## Couple Carrier Screen (step 39)
 ---
   Partner: P2. Genes where both carry a change: 1; X-linked findings: 1; genes where only one partner carries a change: 2
-  Shared: CFTR (Cystic fibrosis): 1 in 4. This sample: c.1521_1523del (P). P2: c.350G>A (LP)
-  X-linked: DMD (Duchenne): 1 in 4 sons. This sample: c.10G>T (P). P2: .
+  Shared: CFTR (Cystic fibrosis): assessment needs update. This sample: c.1521_1523del (P). P2: c.350G>A (LP). Rerun step 39 for a condition-specific assessment.
+  X-linked: DMD (Duchenne): assessment needs update. This sample: c.10G>T (P). P2: .. Rerun step 39 for a condition-specific assessment.
   A screen, not a diagnosis: the couple report (couple_<a>_<b>.md in the family folder) lists the genes, variant types and repeats it does not see. These counts are of its gene table: a carrier deletion allele from read depth (step 35), and a possible shared risk it adds, is in that report only. See a genetic counsellor before acting on a result, or on its absence (docs/39-couple.md).
 
 ## Paralog Genes (Paraphase, PacBio HiFi)

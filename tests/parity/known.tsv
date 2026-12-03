@@ -277,3 +277,163 @@ sv-svlen-fix	header-no-newline	stdout	the ORIG_SVLEN and ORIG_END declarations n
 sv-svlen-fix	no-final-newline	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	stdin	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	test	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+report-render	a-escape	a-escape.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-escape	a-escape.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-failed	a-failed.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-failed	a-failed.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-full	a-full.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-full	a-full.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-missing	a-missing.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-missing	a-missing.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-no-painting	a-no-painting.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-no-painting	a-no-painting.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-numbers	a-numbers.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-painting	a-painting.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-painting	a-painting.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-partial	a-partial.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-partial	a-partial.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-prs-raw	a-prs-raw.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-prs-raw	a-prs-raw.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-prs-sex	a-prs-sex.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-prs-sex	a-prs-sex.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-since	a-since.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-since	a-since.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-stale	a-stale.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-stale	a-stale.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-unreadable	a-unreadable.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-unreadable	a-unreadable.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-y-calls	a-y-calls.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	a-y-calls	a-y-calls.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	all	all.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	all-history	all-history.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	c-float--inf	c-float--inf.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	c-float-inf	c-float-inf.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	c-float-nan	c-float-nan.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	c-full	c-full.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	m-clinical-stale	m-clinical-stale.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	m-clinical-stale	m-clinical-stale.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	m-couple	m-couple.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	m-couple	m-couple.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-consumer-reasons	s-consumer-reasons.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-consumer-reasons	s-consumer-reasons.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-consumer-stale	s-consumer-stale.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-consumer-stale	s-consumer-stale.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-detected	s-sexloss-detected.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-detected	s-sexloss-detected.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-failed	s-sexloss-failed.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-failed	s-sexloss-failed.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-odd	s-sexloss-odd.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sexloss-odd	s-sexloss-odd.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sv-mixed	s-sv-mixed.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sv-mixed	s-sv-mixed.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sv-stale	s-sv-stale.html	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+report-render	s-sv-stale	s-sv-stale.txt	legacy couple findings omit numeric risk and advise rerunning step 39 for a condition-specific assessment
+couple-screen	benign-common	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-common	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-common	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-common	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-none	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-none	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-none	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-none	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-rare-only	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-rare-only	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-rare-only	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	benign-rare-only	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	cn-intervals-one-side	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals-one-side	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals-one-side	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals-one-side	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-intervals-one-side	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	cn-shared	out/C_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-shared	out/D_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-shared	out/couple_C_D.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-shared	out/couple_C_D.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-shared-dfnb1	out/C_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-shared-dfnb1	out/D_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-shared-dfnb1	out/couple_C_D.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cn-shared-dfnb1	out/couple_C_D.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-called	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-called	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-called	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-called	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-called	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	cyp21a2-not-assessed	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-not-assessed	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-not-assessed	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	cyp21a2-not-assessed	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	declared-sex-two-couples	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	declared-sex-two-couples	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	declared-sex-two-couples	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	declared-sex-two-couples	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	delly-depth	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	delly-depth	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	delly-depth	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	delly-depth	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	half-call	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	half-call	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	half-call	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	half-call	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	half-call	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	hom-two	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hom-two	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hom-two	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hom-two	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hom-two	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	hypomorph-beside-null	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hypomorph-beside-null	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hypomorph-beside-null	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hypomorph-beside-null	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	hypomorph-beside-null	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	no-exons	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	no-exons	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	no-exons	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	no-exons	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	no-exons	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	par-and-haploid	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	par-and-haploid	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	par-and-haploid	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	par-and-haploid	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	par-and-haploid	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	severity-alleles	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	severity-alleles	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	severity-alleles	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	severity-alleles	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	shared-delly	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	shared-delly	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	shared-delly	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	shared-delly	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	shared-delly	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	smn-not-assessed	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-not-assessed	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-not-assessed	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-not-assessed	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-shared	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-shared	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-shared	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-shared	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-shared	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
+couple-screen	smn-unresolved	out/A_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-unresolved	out/B_couple_carrier.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-unresolved	out/couple_A_B.tsv	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	smn-unresolved	out/couple_A_B.md	the couple report uses condition-specific review and records the genotype model when supported
+couple-screen	x-linked-female-hom	out/A_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-female-hom	out/B_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-female-hom	out/couple_A_B.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-female-hom	out/couple_A_B.md	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-repeats	out/A_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-repeats	out/B_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-repeats	out/couple_A_B.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-repeats	out/couple_A_B.md	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-repeats	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
