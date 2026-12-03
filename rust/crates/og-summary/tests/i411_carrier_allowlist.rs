@@ -53,6 +53,7 @@ fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
         caller: Some("manta".into()),
         support: None,
         common: false,
+        clinical_common: None,
     }
 }
 
@@ -78,13 +79,20 @@ fn words(values: &Value, gene: &str, keys: &[&str]) -> Vec<String> {
                     {
                         continue;
                     }
-                    let condition_status = if row.get("condition_not_acmg")
-                        == Some(&Value::Bool(true))
-                        && text("reason").starts_with("ClinVar lists ")
-                    {
-                        "condition mismatch held"
-                    } else {
-                        ""
+                    let condition_status = match text("variant") {
+                        "chr1:45331560 A>T"
+                            if row.get("condition_not_acmg") == Some(&Value::Bool(true))
+                                && text("reason").starts_with("ClinVar lists ") =>
+                        {
+                            "condition mismatch held"
+                        }
+                        "chr1:45334000 G>A"
+                            if text("interpretation")
+                                == "result unclear; confirm with clinical testing" =>
+                        {
+                            "compatible allele unclear"
+                        }
+                        _ => "",
                     };
                     fields.push(format!(
                         "{key}:{}:{}:{}:{condition_status}:{}",
@@ -307,6 +315,11 @@ fn matrix_of_210_small_variant_shapes() {
                         row.starts_with("not_reported:")
                             && row.contains(":condition mismatch held:")
                     }) && !carrier.is_empty()
+                        && (support != Support::Good
+                            || !matches!(locus, Locus::Gain | Locus::Loss | Locus::Zero)
+                            || sf
+                                .iter()
+                                .any(|row| row.contains(":compatible allele unclear:")))
                 } else {
                     has_outcome(&sf) && has_outcome(&carrier)
                 };
@@ -372,7 +385,7 @@ fn named_review_probes() {
         &evidence(Locus::Ordinary),
         "MUTYH",
     );
-    let provisional = "two variants found, phase not determined; confirm with clinical testing";
+    let provisional = "result unclear; confirm with clinical testing";
     if [&sf, &carrier]
         .into_iter()
         .any(|rows| !rows.iter().any(|r| r.ends_with(provisional)))

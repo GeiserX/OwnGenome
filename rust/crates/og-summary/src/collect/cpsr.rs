@@ -17,6 +17,11 @@ const CLASS_COLUMNS: [&str; 3] = [
     "CPSR_CLASSIFICATION",
 ];
 
+/// Is this CPSR label pathogenic or likely pathogenic?
+pub fn is_pathogenic_class(class: &str) -> bool {
+    PLP.contains(&norm_class(Some(class)).as_str())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cpsr {
     pub html_report: bool,
@@ -209,6 +214,12 @@ fn compare(i: &Inputs, rows: &[DictRow], cols: &[&str], col: &str) -> Result<Com
             },
         );
         x.insert("gene".into(), or_dot(cell(r, "SYMBOL")));
+        for (field, column) in [("genotype", "GENOTYPE"), ("inheritance", "CPG_MOI")] {
+            let value = stripped(r, column);
+            if !matches!(value, "" | "." | "NA") {
+                x.insert(field.into(), Value::Str(value.to_owned()));
+            }
+        }
         x.insert("final".into(), or_dot(cell(r, col)));
         x.insert(
             "cpsr".into(),
