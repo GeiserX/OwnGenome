@@ -92,6 +92,9 @@ pub fn count(l: &Value) -> Result<String, Malformed> {
 /// Stranger's status, never `normal` for a locus that was not sized.
 pub fn status(l: &Value) -> Result<String, Malformed> {
     let st = at(l, "status")?.filter(|v| truthy(v));
+    if st.is_some() && is_str(at(l, "sizing")?, "no_call") {
+        return Ok("no call".to_owned());
+    }
     if st.is_none() && at(l, "not_graded")?.is_some_and(truthy) {
         return Ok("not graded".to_owned());
     }
@@ -102,6 +105,86 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
         return Ok("not sized".to_owned());
     }
     st.map_or(Ok(String::new()), py)
+}
+
+/// These research associations and the isolated SCA8 CTA tract do not
+/// support a clinical grade.
+pub fn withheld_in_saved_summary(l: &Value) -> Result<bool, Malformed> {
+    Ok(matches!(
+        text_or_empty(l, "locus")?.as_str(),
+        "DMD" | "DIP2B" | "NIPA1" | "GOLGA8A" | "ATXN8OS_CTA"
+    ))
+}
+
+/// Saved summaries can contain a catalog flag without the locus-specific
+/// reading or the original VCF evidence needed to reconstruct it.
+fn recollection_note(l: &Value) -> Result<Option<&'static str>, Malformed> {
+    if is_str(at(l, "sizing")?, "no_call")
+        || !text_or_empty(l, "clinical_status")?.is_empty()
+        || !text_or_empty(l, "status")?
+            .split(',')
+            .any(|status| matches!(status, "pre_mutation" | "full_mutation"))
+    {
+        return Ok(None);
+    }
+    Ok(match text_or_empty(l, "locus")?.as_str() {
+        "LRP12" => Some(
+            "LRP12 CGG expansions from 50 repeats have been reported in people with neuromuscular disease (Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121). Refresh this summary from the original repeat calls to assess the evidence. A clinical laboratory can confirm a suspected expansion.",
+        ),
+        "ATXN8OS" => Some(
+            "SCA8 interpretation needs the combined CTA and CTG size on each allele. Refresh the repeat section to apply the current interpretation.",
+        ),
+        "C9ORF72" => Some(
+            "Smaller C9ORF72 expansions have uncertain clinical significance. There is no validated diagnostic cutoff. Refresh the repeat section to apply the current interpretation.",
+        ),
+        _ => None,
+    })
+}
+
+pub fn clinical_status(l: &Value) -> Result<String, Malformed> {
+    let stored = text_or_empty(l, "clinical_status")?;
+    if stored.is_empty() && recollection_note(l)?.is_some() {
+        Ok("uncertain".to_owned())
+    } else {
+        Ok(stored)
+    }
+}
+
+/// The interpretation of a locus, with raw Stranger flags shown separately.
+pub fn reading_status(l: &Value) -> Result<String, Malformed> {
+    if is_str(at(l, "sizing")?, "no_call") {
+        return status(l);
+    }
+    let stored = clinical_status(l)?;
+    let clinical = match stored.as_str() {
+        "" if withheld_in_saved_summary(l)? => "not clinically graded",
+        "normal" => "within the usual combined size range",
+        "review" => "clinical follow-up",
+        "uncertain" => "clinical significance uncertain",
+        "intermediate" => "intermediate range",
+        "not_graded" => "not clinically graded",
+        "action" => "expanded repeat for clinical confirmation",
+        _ => return status(l),
+    };
+    let raw = text_or_empty(l, "status")?;
+    if raw.is_empty() {
+        Ok(clinical.to_owned())
+    } else {
+        Ok(format!("{clinical} (Stranger: {raw})"))
+    }
+}
+
+pub fn clinical_text(l: &Value) -> Result<Option<String>, Malformed> {
+    let note = text_or_empty(l, "clinical_note")?;
+    if note.is_empty() {
+        return Ok(recollection_note(l)?.map(str::to_owned));
+    }
+    let citation = text_or_empty(l, "clinical_citation")?;
+    Ok(Some(if citation.is_empty() {
+        note
+    } else {
+        format!("{note} ({citation})")
+    }))
 }
 
 /// How a locus's alleles sit against its range of reduced penetrance: the
@@ -152,6 +235,17 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
     }))
 }
 
+fn flagged_label(flagged: &[Value]) -> &'static str {
+    if flagged
+        .iter()
+        .any(|l| clinical_status(l).is_ok_and(|status| !status.is_empty()))
+    {
+        "Repeat results to review"
+    } else {
+        "Outside the normal range (Stranger)"
+    }
+}
+
 /// What the report says beside a locus: sizing, the catalog's normal
 /// maximum, an intermediate range, a range of reduced penetrance, no
 /// thresholds, the motif count.
@@ -172,7 +266,12 @@ pub fn notes(l: &Value) -> Result<String, Malformed> {
         });
     }
     if let Some(m) = at(l, "normal_max")?.filter(|v| truthy(v)) {
-        out.push(format!("normal max {}", py(m)?));
+        let source = if !clinical_status(l)?.is_empty() {
+            "Stranger normal max"
+        } else {
+            "normal max"
+        };
+        out.push(format!("{source} {}", py(m)?));
     }
     if let Some(z) = at(l, "zone")?.filter(|v| truthy(v)) {
         let path = format!("{PATH}.loci[]");
@@ -190,7 +289,9 @@ pub fn notes(l: &Value) -> Result<String, Malformed> {
             py(need(l, "penetrance_citation", &path)?)?
         ));
     }
-    if let Some(n) = at(l, "not_graded")?.filter(|v| truthy(v)) {
+    if let Some(note) = clinical_text(l)? {
+        out.push(note);
+    } else if let Some(n) = at(l, "not_graded")?.filter(|v| truthy(v)) {
         out.push(format!("no thresholds in the catalog ({})", py(n)?));
     }
     if let Some(m) = at(l, "motif")?.filter(|v| truthy(v)) {
@@ -208,7 +309,7 @@ pub fn rows(d: &Value) -> Result<Vec<[String; 4]>, Malformed> {
         rows.push([
             py(need(l, "locus", &format!("{PATH}.loci[]"))?)?,
             count(l)?,
-            status(l)?,
+            reading_status(l)?,
             notes(l)?,
         ]);
     }
@@ -322,7 +423,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         );
     } else if !flagged.is_empty() {
         w.push(format!(
-            "  Outside the normal range (Stranger): {}",
+            "  {}: {}",
+            flagged_label(flagged),
             len(sec.need("flagged")?, "flagged")?
         ));
         let loci = list(d, "loci")?;
@@ -334,8 +436,15 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 "    {} {}  {}",
                 ljust(&py(locus)?, 8),
                 count(full)?,
-                py(need(l, "status", &path)?)?
+                if clinical_status(full)?.is_empty() {
+                    py(need(l, "status", &path)?)?
+                } else {
+                    reading_status(full)?
+                }
             ));
+            if let Some(note) = clinical_text(full)? {
+                w.push(format!("      {note}"));
+            }
             if let Some(p) = penetrance_text(full)? {
                 w.push(format!("      {p}"));
             }
@@ -433,8 +542,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if shows_body(&sec) {
         let d = sec.data;
         let g = |k: &str| get(d, k, PATH);
-        let label = "Outside the normal range (Stranger)".to_owned();
         let flagged = list(d, "flagged")?;
+        let label = flagged_label(flagged).to_owned();
         body.push(if g("stranger_outdated")?.is_some_and(truthy) {
             Line::Stat(
                 label,

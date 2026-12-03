@@ -542,7 +542,26 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
             .sub(Num::of(get(rec, "start_hg38")?, "start_hg38")?);
         let bmax = opt(rec, "benign_max");
         let pmin = opt(rec, "pathogenic_min");
-        if span.cmp(Num::I(SHORT_READ_LIMIT)) == Ordering::Greater {
+        let evidence = strings(rec.get("evidence"), "evidence")?;
+        let associations = strings(rec.get("association_type"), "association_type")?;
+        let contested = evidence
+            .iter()
+            .find(|e| matches!(e.as_str(), "Refuted" | "Disputed"));
+        let risk_only = associations.iter().any(|a| a == "Risk")
+            && !associations.iter().any(|a| a == "Mendelian");
+        let withheld = contested
+            .map(|e| format!("STRchive evidence is {e}"))
+            .or_else(|| {
+                risk_only.then(|| {
+                    "STRchive describes a risk association without a Mendelian classification"
+                        .into()
+                })
+            });
+        if let (Some(reason), Some(_)) = (withheld, pmin) {
+            entry.insert("NoThresholds".to_owned(), Value::Str(reason));
+            entry.insert("Evidence".to_owned(), strs(&evidence));
+            entry.insert("AssociationType".to_owned(), strs(&associations));
+        } else if span.cmp(Num::I(SHORT_READ_LIMIT)) == Ordering::Greater {
             entry.insert(
                 "NoThresholds".to_owned(),
                 Value::Str(format!(

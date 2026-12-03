@@ -1364,13 +1364,13 @@ workflow {
     // step 35b's regions) the report applies, the step catalogue, which
     // maps each --tools name to its sections, and the PGS score list, whose
     // licence column names the academic-only scores a run left out, and the
-    // PAR regions (par_grch38.bed) (bin/ is the only repository folder a
+    // PAR regions (par_grch38.bed) and STR penetrance ranges (bin/ is the only repository folder a
     // task sees). bin/cn_loci.tsv is not staged: og summary collect reads it
     // beside og, as it reads bin/hla_alleles.tsv. Add a file to this list as
     // [file(...)]: List + Path adds each folder name of the path as an
     // input of its own.
     def report_assets = ["acmg_sf.tsv", "carrier_genes.tsv", "callability_genes.tsv", "mito_confirmed.tsv",
-                         "paralog_loci.tsv", "paraphase_genes.tsv", "steps.tsv", "pgs_scores.tsv", "par_grch38.bed"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }
+                         "paralog_loci.tsv", "paraphase_genes.tsv", "steps.tsv", "pgs_scores.tsv", "par_grch38.bed", "str_penetrance_ranges.tsv"].collect { n -> file("${projectDir}/assets/${n}", checkIfExists: true) }
     ch_report_inputs = ch_vcf
         .map { meta, vcf, idx -> [meta.id, meta, vcf] }
         .join(PGX.out.clinvar_dir.map             { meta, f -> [meta.id, f] }, remainder: true)
