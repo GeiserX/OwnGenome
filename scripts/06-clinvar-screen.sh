@@ -49,6 +49,9 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
 VCF_DIR=${VCF_DIR:-vcf}
 VCF="${GENOME_DIR}/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz"
@@ -95,6 +98,9 @@ for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$S
   fi
 done
 
+prepare_variant_inputs "$VCF" "$GVCF"
+VCF=$CHECKED_VCF
+GVCF=$CHECKED_GVCF
 mkdir -p "$OUTPUT_DIR"
 
 # bcftools_run [--rw DIR] ARGS...: bcftools in its container.
@@ -170,7 +176,7 @@ if norm_stale; then
     flock -n 8 || { echo "Waiting for the run that builds ${CLINVAR_NORM} ..."; flock 8; }
   fi
   lock_acquire "${NORM_LOCK}.d"
-  trap 'lock_release "${NORM_LOCK}.d"' EXIT
+  trap 'lock_release "${NORM_LOCK}.d"; cleanup_input_validation' EXIT
   if norm_stale; then
     echo "Normalising ClinVar into ${CLINVAR_NORM} ..."
     rm -f "${CLINVAR_NORM}.part.vcf.gz" "${CLINVAR_NORM}.part.vcf.gz.tbi"
@@ -184,7 +190,7 @@ if norm_stale; then
     mv "${CLINVAR_NORM}.part.vcf.gz" "$CLINVAR_NORM"
   fi
   lock_release "${NORM_LOCK}.d"
-  trap - EXIT
+  trap cleanup_input_validation EXIT
   exec 8<&-
 fi
 
@@ -354,7 +360,7 @@ bcftools_run bcftools query -T "$(cpath "$SITES_POS")" -f "$(query_format "$PASS
   -o "$(cpath "${DEEP_TSV}.vcf")" "$(cpath "$PASS_VCF")"
 : > "${DEEP_TSV}.gvcf"
 HAS_GVCF=no
-if [ -f "$GVCF" ] && [ -f "${GVCF}.tbi" ]; then
+if [ -n "$GVCF" ]; then
   HAS_GVCF=yes
   bcftools_run bcftools query -R "$(cpath "$SITES_POS")" -f "$(query_format "$GVCF")" \
     -o "$(cpath "${DEEP_TSV}.gvcf")" "$(cpath "$GVCF")"
