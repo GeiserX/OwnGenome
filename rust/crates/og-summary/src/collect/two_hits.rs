@@ -4,7 +4,9 @@ use super::phase::{Evidence, Scope};
 use super::text::{self, EvidenceRows, cell, rows};
 use indexmap::IndexMap;
 use og_cn::catalog::{Catalog, Locus};
-use og_steps::sv::postfilter::{BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, Membership};
+use og_steps::sv::postfilter::{
+    BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, DISRUPTED_GENES, Membership, SOURCE_FILTER,
+};
 use pycompat::csv::DictRow;
 use pycompat::text::isdigit;
 use std::collections::HashMap;
@@ -35,6 +37,8 @@ pub struct SvRow {
     pub ps: Option<String>,
     pub acmg_class: Option<String>,
     pub genes: Vec<String>,
+    pub filter_passed: Option<bool>,
+    pub disrupted_genes: Vec<String>,
     pub caller: Option<String>,
     /// Callers supporting it in step 22's consensus; `None` without one.
     pub support: Option<i128>,
@@ -151,6 +155,16 @@ pub(super) fn read_annotsv_with_rows(
                 genes: text::cell_or(r, "Gene_name")
                     .split(';')
                     .filter(|g| !g.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+                filter_passed: evidence(SOURCE_FILTER)
+                    .zip(evidence(DISRUPTED_GENES))
+                    .map(|(filter, _)| filter == Some("PASS")),
+                disrupted_genes: evidence(DISRUPTED_GENES)
+                    .flatten()
+                    .unwrap_or_default()
+                    .split(';')
+                    .filter(|gene| !gene.is_empty())
                     .map(str::to_owned)
                     .collect(),
                 caller: cell(r, "Caller").map(str::to_owned),
