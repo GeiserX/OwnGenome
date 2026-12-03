@@ -104,10 +104,10 @@ pub const CSS: &str = r#"
 /// Rules after [`CSS`] in the same `<style>` element, for reading on a phone
 /// and from the keyboard: the skip link shows only with the focus; the
 /// research-only line under the title; everything in `main` (the header,
-/// the cards, the table cells, the manifest) wraps long words such as paths,
-/// coordinates, a commit or a sample name, and sections and cards shrink to
-/// the screen. On screen, table cells keep their normal minimum width and
-/// each table scrolls inside its region. The contents fold under 900 px and show
+/// the cards, the manifest, and the table cells in print) wraps long words
+/// such as paths, coordinates, a commit or a sample name, and sections and
+/// cards shrink to the screen. On screen, table cells keep words and numbers
+/// whole and each table scrolls inside its region. The contents fold under 900 px and show
 /// without their summary line above it where the browser can style
 /// `::details-content` (elsewhere the summary opens them); a printout keeps
 /// whole tables and leaves out the skip link and the contents.
@@ -121,9 +121,8 @@ pub const READING: &str = r#"  .skip { position: absolute; left: 8px; top: -60px
   .tscroll { overflow-x: auto; max-width: 100%; }
   .tscroll:focus-visible { outline: 2px solid var(--accent); }
   @media screen {
-    .layout { grid-template-columns: clamp(170px, 16vw, 220px) minmax(0, 1fr); max-width: 1680px; }
-    /* Keep words and numbers intact when sizing columns, while still
-       allowing unusually long tokens to wrap in a bounded cell. */
+    /* Keep words and numbers whole when sizing columns; a token longer
+       than about 24rem still wraps. */
     .tscroll th, .tscroll td { max-width: 24rem; overflow-wrap: break-word; }
   }
   @media screen and (max-width: 700px) { .layout { padding: 12px; } .card { padding: 16px; } }
