@@ -46,7 +46,7 @@
 #                   ";": database ids (OMIM:, MedGen:, MONDO:, Orphanet:), first Table 1's MIM disorder
 #                   numbers, then phrases that must start a word of ClinVar's condition name (case, commas
 #                   and dashes ignored). A hit whose every named condition matches no key is marked
-#                   condition_not_acmg in summary.json and still reported; "not provided", "not
+#                   condition_not_acmg in summary.json and set aside for review; "not provided", "not
 #                   specified", panel names such as "Hereditary cancer-predisposing syndrome" and a name
 #                   that only names the hit's own gene ("RYR1-related disorder" on a RYR1 hit) never
 #                   set the mark. Cardiomyopathy keys use the subtypes in Table 1 and its footnotes.
@@ -119,7 +119,7 @@ TMEM43	HGNC:28472	AD	any	.	no	.	.	1.0	All P and LP	.	arrhythmogenic right ventri
 DSG2	HGNC:3049	AD	any	.	no	.	.	1.0	All P and LP	.	arrhythmogenic right ventricular cardiomyopathy	OMIM:610193; arrhythmogenic right ventricular cardiomyopathy; cardiomyopathy arrhythmogenic right ventricular; arrhythmogenic right ventricular dysplasia	2	yes	.
 RYR2	HGNC:10484	AD	any	.	no	.	.	1.0	All P and LP	.	catecholaminergic polymorphic ventricular tachycardia	OMIM:604772; catecholaminergic polymorphic ventricular tachycardia; cpvt	0	no	.
 CASQ2	HGNC:1513	AR	biallelic	.	no	.	.	3.0	P and LP (2 variants)	.	catecholaminergic polymorphic ventricular tachycardia	OMIM:611938; catecholaminergic polymorphic ventricular tachycardia; cpvt	30	yes	.
-TRDN	HGNC:12261	AR	biallelic	.	no	.	.	3.0	P and LP (2 variants)	.	catecholaminergic polymorphic ventricular tachycardia	OMIM:615441; catecholaminergic polymorphic ventricular tachycardia; cpvt	30	yes	.
+TRDN	HGNC:12261	AR	biallelic	.	no	.	.	3.0	P and LP (2 variants)	.	catecholaminergic polymorphic ventricular tachycardia, long QT syndrome	OMIM:615441; catecholaminergic polymorphic ventricular tachycardia; cpvt; long qt; triadin knockout	30	yes	.
 TNNT2	HGNC:11949	AD	any	.	no	.	.	1.0	All P and LP (See text)	.	dilated cardiomyopathy	OMIM:601494; dilated cardiomyopathy; cardiomyopathy dilated; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic; OMIM:115195	0	no	.
 LMNA	HGNC:6636	AD	any	.	no	.	.	1.0	All P and LP (See text)	SF v3.3 footnote e: report a P/LP missense variant only with case evidence of cardiac disease, which OwnGenome cannot see; such a finding carries that condition.	dilated cardiomyopathy	OMIM:115200; dilated cardiomyopathy; cardiomyopathy dilated; arrhythmogenic right ventricular cardiomyopathy; cardiomyopathy arrhythmogenic right ventricular; arrhythmogenic right ventricular dysplasia; atrial fibrillation	3	yes	missense_needs_case_evidence
 FLNC	HGNC:3756	AD	any	.	no	.	.	3.0	All P and LP (See text)	.	dilated cardiomyopathy	OMIM:617047; dilated cardiomyopathy; cardiomyopathy dilated; hypertrophic cardiomyopathy; cardiomyopathy hypertrophic; cardiomyopathy familial hypertrophic	3	yes	.
@@ -144,9 +144,9 @@ MYL2	HGNC:7583	AD	any	.	no	.	.	1.0	All P and LP	.	hypertrophic cardiomyopathy	OM
 KCNQ1	HGNC:6294	AD	any	.	no	.	.	1.0	All P and LP	.	long QT syndrome type 1	OMIM:192500; long qt; romano ward	3	yes	.
 KCNH2	HGNC:6251	AD	any	.	no	.	.	1.0	All P and LP	.	long QT syndrome type 2	OMIM:613688; long qt; romano ward	3	yes	.
 SCN5A	HGNC:10593	AD	any	.	no	.	.	1.0	All P and LP	.	long QT syndrome type 3, Brugada syndrome	OMIM:603830; OMIM:601144; long qt; brugada; romano ward; OMIM:601154; MedGen:C1832680; MONDO:MONDO:0011003; dilated cardiomyopathy; cardiomyopathy dilated	3	yes	.
-CALM1	HGNC:1442	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 14	OMIM:616247; long qt	0	no	.
-CALM2	HGNC:1445	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 15	OMIM:616249; long qt	0	no	.
-CALM3	HGNC:1449	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 16	OMIM:618782; long qt	0	no	.
+CALM1	HGNC:1442	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 14, catecholaminergic polymorphic ventricular tachycardia	OMIM:616247; long qt; catecholaminergic polymorphic ventricular tachycardia; ventricular tachycardia catecholaminergic polymorphic; cpvt	0	no	.
+CALM2	HGNC:1445	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 15, catecholaminergic polymorphic ventricular tachycardia	OMIM:616249; long qt; catecholaminergic polymorphic ventricular tachycardia; ventricular tachycardia catecholaminergic polymorphic; cpvt	0	no	.
+CALM3	HGNC:1449	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 16, catecholaminergic polymorphic ventricular tachycardia	OMIM:618782; long qt; catecholaminergic polymorphic ventricular tachycardia; ventricular tachycardia catecholaminergic polymorphic; cpvt	0	no	.
 BTD	HGNC:1122	AR	biallelic	.	no	.	hypomorph chr3:15645186:G:C p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency	3.0	P and LP (2 variants)	.	biotinidase deficiency	OMIM:253260; biotinidase deficiency	.	yes	.
 CYP27A1	HGNC:2605	AR	biallelic	.	no	.	.	3.3	P and LP (2 variants)	.	cerebrotendinous xanthomatosis	OMIM:213700; cerebrotendinous xanthomatosis	30	yes	.
 GLA	HGNC:4296	XL	het_female_too	.	no	.	.	1.0	All hemi, het, homozygous P and LP	.	Fabry disease	OMIM:301500; fabry	3	yes	.
