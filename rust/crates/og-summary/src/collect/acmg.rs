@@ -16,7 +16,7 @@
 //! the disease ACMG lists the gene for (`phenotype`). When every condition
 //! named is another disease (a RET variant asserted for Hirschsprung
 //! disease only, not for MEN2), the row carries `condition_not_acmg: true`.
-//! It is still reported: the mark is for the reader, never a filter.
+//! The secondary-findings card sets it aside for review.
 //!
 //! A HIGH-impact record is a predicted loss of function, so it counts only
 //! in a gene where loss of function causes the disease ACMG lists it for:
@@ -607,9 +607,20 @@ fn sf_structural(
         Ok(None) => return (Vec::new(), false, None),
         Ok(Some(rows)) => rows,
     };
+    if rows.iter().any(|x| !x.common && x.filter_passed.is_none()) {
+        return (
+            Vec::new(),
+            false,
+            Some("Step 5's table lacks source filter or gene disruption evidence. Rerun step 5 to assess structural secondary findings.".into()),
+        );
+    }
     let mut out = Vec::new();
     for x in rows {
-        if x.common || !matches!(x.class(), "4" | "5") {
+        if x.common
+            || !matches!(x.class(), "4" | "5")
+            || x.filter_passed != Some(true)
+            || !x.gt.as_deref().is_some_and(phase::has_alt)
+        {
             continue;
         }
         let (chrom, span) = x.sv.split_once(':').unwrap_or((&x.sv, ""));
@@ -620,7 +631,7 @@ fn sf_structural(
             format!("chr{chrom}")
         };
         let mut hits: IndexMap<String, Option<String>> = IndexMap::new();
-        for g in &x.genes {
+        for g in x.disrupted_genes.iter().filter(|g| x.genes.contains(g)) {
             if rules.get(g).is_some_and(|r| r.sv_cn) {
                 hits.insert(g.clone(), None);
             }
@@ -634,6 +645,7 @@ fn sf_structural(
             for (c, rs, re, name) in &rule.sv_regions {
                 if let (Some(an), Some(bn)) = (an, bn)
                     && sv_type == "DEL"
+                    && x.disrupted_genes.iter().any(|gene| gene == "EPCAM")
                     && *c == chrom
                     && an <= *re
                     && bn >= *rs
@@ -881,8 +893,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 }
                 // The condition ClinVar names, and whether it is another
                 // disease than the one ACMG lists the gene for: GENEINFO
-                // alone puts a RET Hirschsprung hit in the MEN2 slot. The
-                // hit stays a finding either way; the mark only says so.
+                // alone would put a RET Hirschsprung hit in the MEN2 slot.
+                // The card keeps such evidence outside its reported hits.
                 if let Some(c) = &row.conditions {
                     for (k, v) in condition_fields(c) {
                         f.insert(k.into(), v);
@@ -906,8 +918,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     floor: *floor,
                     flagged: false,
                     gt: gt.clone(),
-                    disease: Disease::of(g, row.conditions.as_deref().unwrap_or_default(), |c| {
-                        pheno.get(g).is_some_and(|p| p.matches(c))
+                    disease: pheno.get(g).map_or_else(Disease::default, |p| {
+                        Disease::of(g, row.conditions.as_deref().unwrap_or_default(), |c| {
+                            p.matches(c)
+                        })
                     }),
                     apart: None,
                 });
@@ -1095,7 +1109,13 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             reported[usize::from(x.kind == Kind::High)].push(Value::Object(f));
         } else {
             let reason = x.apart.unwrap_or_else(|| {
-                if row.genotype == Genotype::Reference {
+                if f.get("condition_not_acmg") == Some(&Value::Bool(true)) {
+                    let condition = match f.get("clinvar_condition") {
+                        Some(Value::Str(name)) => name.as_str(),
+                        _ => "unspecified",
+                    };
+                    format!("ClinVar lists {condition}. Check whether the variant is P/LP for the ACMG-listed condition.")
+                } else if row.genotype == Genotype::Reference {
                     format!("no alt copy called (GT {})", x.gt)
                 } else {
                     row.decision.as_ref().map_or_else(
@@ -1166,6 +1186,209 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SF_CASE_ASSETS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+
+    /// A supported P/LP call with only the supplied ClinVar condition. The
+    /// collector receives a verified normalized allele and complete locus evidence.
+    fn qualifying_sf_row(gene: &str, condition: &str, id: Option<&str>) -> Value {
+        let rules = acmg_sf_rules(SF_CASE_ASSETS).unwrap();
+        let rule = &rules[gene];
+        let (gt, ad, copies) = match rule.report_if.as_str() {
+            "biallelic" | "hom_variant" | "hemizygous" => ("1/1", "0,35", 2),
+            _ => ("0/1", "17,18", 1),
+        };
+        let key = match gene {
+            "HFE" => rule
+                .variants
+                .first()
+                .expect("specific HFE allele")
+                .0
+                .clone(),
+            "TTN" => {
+                let Limit::TruncatingIn { regions, .. } = &rule.limit else {
+                    panic!("TTN truncating region missing");
+                };
+                let (chrom, start, _) = &regions[0];
+                (chrom.clone(), start + 10, "C".into(), "T".into())
+            }
+            "GLA" | "OTC" | "ABCD1" => ("chrX".into(), 20_000_000, "C".into(), "T".into()),
+            _ => ("chr1".into(), 1_000_000, "C".into(), "T".into()),
+        };
+        let (chrom, pos, reference, alt) = &key;
+        let name = condition.replace(' ', "_");
+        let mut info = format!(
+            "GENEINFO={gene}:1;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN={name}"
+        );
+        if let Some(id) = id {
+            info.push_str(";CLNDISDB=");
+            info.push_str(id);
+        }
+        let hits: Result<HitRecords, String> = Ok((
+            Floor::default(),
+            vec![vec![
+                chrom.clone(),
+                pos.to_string(),
+                ".".into(),
+                reference.clone(),
+                alt.clone(),
+                ".".into(),
+                "PASS".into(),
+                info,
+                "GT:GQ:DP:AD".into(),
+                format!("{gt}:60:35:{ad}"),
+            ]],
+        ));
+        let clinical = matches!(gene, "TTN" | "LMNA").then(|| {
+            let mut record = rec(gt, Some(60), Some(35), Some(ad));
+            record.genes.insert(gene.into(), "stop_gained".into());
+            Ok(ClinicalVcf {
+                records: 1,
+                high: Ok(IndexMap::from([(key.clone(), record)])),
+                held: HashSet::from([key.clone()]),
+            })
+        });
+        let mut context = Context::production(SF_CASE_ASSETS);
+        context.copies = (Some(2.0), Some(0.0));
+        let normalized = (
+            chrom.strip_prefix("chr").unwrap_or(chrom).to_owned(),
+            *pos,
+            reference.clone(),
+            alt.clone(),
+        );
+        context.source = phase::SourceSites::Verified([(normalized, copies)].into_iter().collect());
+        let summary = acmg_sf_with_context(
+            &Inputs {
+                assets: SF_CASE_ASSETS,
+                hits: Some(&hits),
+                clinical: clinical.as_ref(),
+                deletions: &DeletionInputs {
+                    annotsv: Ok(None),
+                    step35: Ok(None),
+                },
+            },
+            &context,
+        )
+        .unwrap();
+        let Value::Object(fields) = &summary else {
+            panic!("{gene}: {summary:?}");
+        };
+        let Some(Value::Array(reported)) = fields.get("clinvar_hits") else {
+            panic!("{gene}: {summary:?}");
+        };
+        assert_eq!(
+            reported.len(),
+            1,
+            "{gene}, {condition}, {id:?}: {summary:?}"
+        );
+        let Value::Object(row) = &reported[0] else {
+            panic!("{gene}: {reported:?}");
+        };
+        assert_eq!(row.get("gene"), Some(&Value::Str(gene.into())));
+        assert_ne!(row.get("condition_not_acmg"), Some(&Value::Bool(true)));
+        reported[0].clone()
+    }
+
+    #[test]
+    fn every_acmg_sf_v3_3_table_one_disorder_can_report() {
+        // MIM disorder identifiers from ACMG SF v3.3 Table 1 (PMID 40568962).
+        // Keep these expectations independent of the asset edited by the pipeline.
+        let table = "
+            APC:175100 RET:155240,171400,162300 BRCA1:604370 BRCA2:612555 PALB2:114480
+            SDHD:168000 SDHAF2:601650 SDHC:605373 SDHB:115310 MAX:171300 TMEM127:171300
+            BMPR1A:174900 SMAD4:175050 TP53:151623 MLH1:609310 MSH2:120435 MSH6:614350
+            PMS2:614337 MEN1:131100 MUTYH:608456 NF2:101000 STK11:175200 PTEN:158350
+            RB1:180200 TSC1:191100 TSC2:613254 VHL:193300 WT1:194070
+            FBN1:154700 TGFBR1:609192 TGFBR2:610168 SMAD3:613795 ACTA2:611788 MYH11:132900
+            PKP2:609040 DSP:607450 DSC2:610476 TMEM43:604400 DSG2:610193
+            RYR2:604772 CASQ2:611938 TRDN:615441
+            TNNT2:601494 LMNA:115200 FLNC:617047 TTN:604145 BAG3:613881 DES:604765
+            RBM20:613172 TNNC1:611879 PLN:609909 COL3A1:130050 LDLR:143890 APOB:144010
+            PCSK9:603776 MYH7:192600 MYBPC3:115197 TNNI3:613690 TPM1:115196 MYL3:608751
+            ACTC1:612098 PRKAG2:600858 MYL2:608758 KCNQ1:192500 KCNH2:613688
+            SCN5A:603830,601144 CALM1:616247 CALM2:616249 CALM3:618782
+            BTD:253260 CYP27A1:213700 GLA:301500 HFE:235200 OTC:311250 GAA:232300
+            ABCD1:300100 ACVRL1:600376 ENG:187300 TTR:105210 RYR1:145600 CACNA1S:601887
+            HNF1A:600496 RPE65:204100,613794 ATP7B:277900
+        ";
+        let phenotypes = phenotypes(SF_CASE_ASSETS).unwrap();
+        let rules = acmg_sf_rules(SF_CASE_ASSETS).unwrap();
+        let mut seen = HashSet::new();
+        for entry in table.split_whitespace() {
+            let (gene, ids) = entry.split_once(':').unwrap();
+            assert!(seen.insert(gene), "{gene} occurs twice in the test table");
+            let phenotype = &phenotypes[gene];
+            for disorder in ids.split(',') {
+                let id = format!("OMIM:{disorder}");
+                assert!(phenotype.ids.contains(&id), "{gene} must recognize {id}");
+                qualifying_sf_row(gene, &phenotype.name, Some(&id));
+            }
+        }
+        assert_eq!(seen.len(), 84);
+        assert_eq!(seen.len(), rules.len());
+        assert!(rules.keys().all(|gene| seen.contains(gene.as_str())));
+    }
+
+    #[test]
+    fn the_cardiac_footnote_phenotypes_can_report_by_name_alone() {
+        // Table 1 footnotes b, c, d, g and h, including ClinVar's two
+        // word orders for cardiomyopathy and CPVT.
+        for (genes, aliases) in [
+            (
+                &["DSP", "MYH7", "SCN5A"][..],
+                &["Dilated cardiomyopathy", "Cardiomyopathy, dilated"][..],
+            ),
+            (
+                &["TRDN"][..],
+                &["Long QT syndrome", "Triadin knockout syndrome"][..],
+            ),
+            (
+                &["TNNT2", "FLNC", "PLN"][..],
+                &[
+                    "Hypertrophic cardiomyopathy",
+                    "Cardiomyopathy, hypertrophic",
+                ][..],
+            ),
+            (
+                &["PLN"][..],
+                &[
+                    "Arrhythmogenic right ventricular cardiomyopathy",
+                    "Cardiomyopathy, arrhythmogenic right ventricular",
+                    "Arrhythmogenic right ventricular dysplasia",
+                ][..],
+            ),
+            (
+                &["CALM1", "CALM2", "CALM3"][..],
+                &[
+                    "Catecholaminergic polymorphic ventricular tachycardia",
+                    "Ventricular tachycardia, catecholaminergic polymorphic",
+                    "CPVT",
+                ][..],
+            ),
+        ] {
+            for gene in genes {
+                for alias in aliases {
+                    qualifying_sf_row(gene, alias, None);
+                }
+            }
+        }
+
+        qualifying_sf_row(
+            "CALM1",
+            "Catecholaminergic polymorphic ventricular tachycardia 4",
+            None,
+        );
+        qualifying_sf_row(
+            "CALM3",
+            "Ventricular tachycardia, catecholaminergic polymorphic 6",
+            None,
+        );
+
+        let row = qualifying_sf_row("TRDN", "Long QT syndrome", None);
+        let (meaning, witness) = phase::interpretation(&row).expect("homozygous TRDN witness");
+        assert_eq!(meaning, phase::TWO);
+        assert_eq!(witness, ["chr1:1000000 C>T"]);
+    }
 
     fn fmt(s: &str) -> Vec<String> {
         s.split('|').map(str::to_owned).collect()
