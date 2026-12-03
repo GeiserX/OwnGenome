@@ -266,7 +266,7 @@ VCF_DIR=vcf_clair3 ./scripts/06-clinvar-screen.sh "$SAMPLE"
 mkdir -p "${GENOME_DIR}/${SAMPLE}/vcf"
 ln -sf "../vcf_clair3/${SAMPLE}.vcf.gz" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 ln -sf "../vcf_clair3/${SAMPLE}.vcf.gz.tbi" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz.tbi"
-./scripts/07-pharmacogenomics.sh "$SAMPLE"
+COMPANION_GVCF=none ./scripts/07-pharmacogenomics.sh "$SAMPLE"
 
 # VEP annotation (uses VCF from Clair3)
 VCF_DIR=vcf_clair3 ./scripts/13-vep-annotation.sh "$SAMPLE"
