@@ -102,8 +102,8 @@ for i in $(seq 1 23); do PAIRS+="G${i}\tchr1\t${i}0\tA\tG\t${i}5\tC\tT\ttrans\t$
 PAIRS+='H\tchr2\t1\tA\tG\t2\tC\tT\tcis\t0\t4\tS\nK\tchr2\t3\tA\tG\t\t\t\t\t\t\tS\nL\tchr2\t4\tA\tG\t5\tC\tT\tunknown\tx\t\tS\n'
 
 # --- the deletions of the two-hit rule --------------------------------------------------
-# Model a checked table. The EPCAM deletion has disruption evidence. The
-# broad BRCA1/NBR2 duplication has gene overlaps but no disruption evidence.
+# The synthetic table records disruption for the EPCAM deletion. The
+# BRCA1/NBR2 row supplies only gene overlaps to test the evidence requirement.
 ANN='SV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\tExon_edge\tExon_edge_detail\tPopulation_AF\tPopulation_source\tCommon\tAnnotSV_class\tSource_filter\tDisrupted_genes\tFORMAT\tS\tAnnotation_mode\n'
 ANN+='1\t45338000\t45340000\t-2000\tDEL\tMUTYH\t5\tManta\tyes\t\t\t\tno\t5\tPASS\tMUTYH\tGT:PS\t1|0:45331000\tfull\n'
 ANN+='chr2\t47386000\t47388000\t-2000\tDEL\tEPCAM\t4\tDelly\tno\t\t\t\tno\t4\tPASS\tEPCAM\tGT\t0/1\tfull\n'
