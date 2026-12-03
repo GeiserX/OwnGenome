@@ -163,9 +163,9 @@ fn h(chrom: &str, pos: i64, r: &str, a: &str, gene: &str, gt: &str) -> String {
 const ANNOTSV_COLS: &str = "SV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\t\
                             Exon_edge\tExon_edge_detail\tPopulation_AF\tPopulation_source\tCommon";
 
-/// AnnotSV's class 4-5 table as the SF test wrote it: no genotype columns.
-fn tab13(rows: &str) -> String {
-    format!("{ANNOTSV_COLS}\n{rows}")
+/// AnnotSV's class 4–5 checked table with source and mechanism evidence.
+fn sf_sv_table(rows: &str) -> String {
+    format!("{ANNOTSV_COLS}\tSource_filter\tDisrupted_genes\tFORMAT\tS\n{rows}")
 }
 
 /// The same table with the genotype of each SV, as the two-hit test wrote it.
@@ -503,22 +503,68 @@ fn x_linked_genes_follow_their_table_1_rule() {
     );
 }
 
-/// AnnotSV's rows as the SF test wrote them: no genotype columns.
-fn sv13(chrom: &str, a: i64, b: i64, genes: &str) -> String {
+/// One record of the synthetic AnnotSV table consumed by the SF report.
+fn sf_sv(
+    (chrom, a, b): (&str, i64, i64),
+    genes: &str,
+    kind: &str,
+    filter: &str,
+    disruption: &str,
+    gt: &str,
+) -> String {
     format!(
-        "{chrom}\t{a}\t{b}\t-{}\tDEL\t{genes}\t5\tmanta\tno\t.\t\t\tno\n",
+        "{chrom}\t{a}\t{b}\t{}\t{kind}\t{genes}\t5\tmanta\tno\t.\t\t\tno\t{filter}\t{disruption}\tGT\t{gt}\n",
         b - a
     )
+}
+
+#[test]
+fn legacy_checked_sv_table_needs_a_refresh_before_assessment() {
+    let t = Dir::new("sv-without-disruption-evidence");
+    let table = format!(
+        "{ANNOTSV_COLS}\n17\t43070000\t43080000\t-10000\tDEL\tBRCA1\t5\tmanta\tno\t.\t\t\tno\n"
+    );
+    let sfv = sf(&t, &sample(&t, "sv", &[], Some(&table)));
+    assert!(!og_render::model::truthy(at(&sfv, &["structural_checked"])));
+    assert!(s(at(&sfv, &["structural_note"])).contains("Rerun step 5"));
+    assert!(list(at(&sfv, &["structural"])).is_empty());
 }
 
 /// test_acmg_sf_rules.py checks 5 and 6.
 #[test]
 fn sf_deletions_and_btd_severity() {
     let t = Dir::new("sf-sv");
-    let rows = sv13("17", 43070000, 43080000, "BRCA1")
-        + &sv13("2", 47380000, 47390000, "EPCAM")
-        + &sv13("1", 45330000, 45336000, "MUTYH");
-    let sfv = sf(&t, &sample(&t, "sv", &[], Some(&tab13(&rows))));
+    let brca1 = ("17", 43070000, 43080000);
+    let rows = sf_sv(brca1, "BRCA1", "DEL", "PASS", "BRCA1", "0/1")
+        + &sf_sv(brca1, "BRCA1", "DEL", "PASS", "BRCA1", "0/0")
+        + &sf_sv(brca1, "BRCA1", "DEL", "MinGQ", "BRCA1", "0/1")
+        + &sf_sv(brca1, "BRCA1", "DEL", ".", "BRCA1", "1")
+        + &sf_sv(brca1, "BRCA1", "DEL", "PASS", "", "0/1")
+        + &sf_sv(
+            ("17", 43000000, 43100000),
+            "BRCA1",
+            "DUP",
+            "PASS",
+            "",
+            "0/1",
+        )
+        + &sf_sv(
+            ("2", 47380000, 47390000),
+            "EPCAM",
+            "DEL",
+            "PASS",
+            "EPCAM",
+            "1",
+        )
+        + &sf_sv(
+            ("1", 45330000, 45336000),
+            "MUTYH",
+            "DEL",
+            "PASS",
+            "MUTYH",
+            "0/0/1",
+        );
+    let sfv = sf(&t, &sample(&t, "sv", &[], Some(&sf_sv_table(&rows))));
     let st: Vec<(String, String)> = list(at(&sfv, &["structural"]))
         .iter()
         .map(|x| {
@@ -528,6 +574,7 @@ fn sf_deletions_and_btd_severity() {
             )
         })
         .collect();
+    assert_eq!(st.len(), 2, "{st:?}");
     assert!(st.contains(&("BRCA1".into(), String::new())), "{st:?}");
     assert!(
         st.iter().any(|(g, v)| g == "MSH2" && v.contains("EPCAM")),
@@ -609,7 +656,14 @@ fn both_reports_print_the_sf_verdicts_and_the_carrier_list() {
             h("chr3", 15645186, "G", "C", "BTD", "1/1"),
             h("chr7", 117559590, "ATCT", "A", "CFTR", "0/1"),
         ],
-        Some(&tab13(&sv13("17", 43070000, 43080000, "BRCA1"))),
+        Some(&sf_sv_table(&sf_sv(
+            ("17", 43070000, 43080000),
+            "BRCA1",
+            "DEL",
+            "PASS",
+            "BRCA1",
+            "0/1",
+        ))),
     );
     t.put_gz("r/S/clinical/S_clinical.vcf.gz", VCF_HEAD);
     let mut summ = collect(&d);

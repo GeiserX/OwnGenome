@@ -359,16 +359,20 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             .zip(counted)
             .map(|(r, counted)| {
                 let condition = acmg_sf::listed_condition(sf_record, &r.0)?;
-                Ok((acmg_sf::lede(&r.0, condition.as_deref(), counted), r))
+                Ok((
+                    acmg_sf::lede(&r.0, condition.as_deref(), counted),
+                    counted,
+                    r,
+                ))
             })
             .collect::<Read<Vec<_>>>()
     };
     match selection_error.cloned().map_or_else(displayed, Err) {
         Ok(rows) => {
-            for (lede, (gene, variant, genotype, why)) in rows {
+            for (lede, counted, (gene, variant, genotype, why)) in rows {
                 found.push(
                     Finding::new(
-                        Level::Act,
+                        if counted { Level::Act } else { Level::Review },
                         "clinical-filter",
                         &["sf", &gene, &variant],
                         format!("Secondary finding in {gene}"),
