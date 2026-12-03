@@ -532,7 +532,10 @@ pub fn cyp2d6_weak_evidence(pd: &Section<'_>) -> Result<Option<String>, Malforme
     let quality = or_text(get(evidence, "quality", path)?, "")?;
     let reasons: Vec<&str> = [
         (filter.as_str(), &["", "PASS", "none", "N/A"][..]),
-        (quality.as_str(), &["", "ok", "N/A"][..]),
+        (
+            quality.as_str(),
+            &["", "ok", "N/A", "ok (defining ALT genotypes verified)"][..],
+        ),
     ]
     .into_iter()
     .filter_map(|(value, accepted)| (!accepted.contains(&value)).then_some(value))
