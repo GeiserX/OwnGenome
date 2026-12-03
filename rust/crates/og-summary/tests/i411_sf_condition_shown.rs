@@ -613,6 +613,28 @@ fn ids_without_a_name_are_kept_and_never_mark() {
 }
 
 #[test]
+fn a_nameless_men2_id_prevents_a_false_ret_disease_veto() {
+    let v = tier(
+        ASSETS,
+        vec![
+            hit("chr10", 43_100_000, "RET", HIRSCHSPRUNG),
+            hit(
+                "chr10",
+                43_114_500,
+                "RET",
+                ";CLNDN=Hirschsprung_disease_1|.;CLNDISDB=OMIM:142623|OMIM:171400",
+            ),
+        ],
+    );
+    let reported = rows(&v, "clinvar_hits");
+    let held = rows(&v, "not_reported");
+    assert_eq!(reported, [sf_row(&v, 43_114_500)]);
+    assert_eq!(mark(reported[0]), Some(&Value::Bool(false)));
+    assert_eq!(held, [sf_row(&v, 43_100_000)]);
+    assert_eq!(mark(held[0]), Some(&Value::Bool(true)));
+}
+
+#[test]
 fn cardiomyopathy_matches_the_listed_subtype_and_table_footnotes() {
     let mut wrong = Vec::new();
     for (gene, info, different) in [
