@@ -439,7 +439,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 );
             }
             out.lines = lpa::lines(&sec)?;
-            out.attention = string(d, "flag") == "high";
+            out.attention = og_summary::lpa::evidence(d).has_signal();
             let mut widget = widgets::lpa(d);
             // The whisker's label says what the interval covers (step 46's
             // message); person.js reads it, a widget without it keeps "95%
@@ -729,14 +729,15 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
         );
     }
     let lp = data(summary, "lpa");
-    if string(lp, "flag") == "high" {
+    let lpa_evidence = og_summary::lpa::evidence(lp);
+    if lpa_evidence.has_signal() {
         found.push(
             Finding::new(
                 Level::Review,
                 "lpa",
                 &["lpa"],
-                "Lp(a) likely high",
-                "The KIV-2 count suggests a high Lp(a); one blood measurement settles it.",
+                "Genetic finding associated with higher Lp(a)",
+                lpa_evidence.message(),
             )
             .gene(&s("LPA"))
             .evidence_fields(lp, &[("KIV-2 repeats", "kiv2_copies"), ("Class", "class")]),
