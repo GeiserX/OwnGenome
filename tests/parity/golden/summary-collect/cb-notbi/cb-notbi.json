@@ -22,13 +22,13 @@
    "file_date": "2021-03-04 05:06 UTC",
    "note": null,
    "data": {
-    "count": 8,
+    "count": 5,
     "by_stars": {
      "4": 0,
      "3": 2,
      "2": 3,
-     "1": 1,
-     "0": 2
+     "1": 0,
+     "0": 0
     },
     "hits": [
      {
@@ -184,7 +184,8 @@
       "combined_allele": ".",
       "dp": null,
       "gq": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],
@@ -204,7 +205,8 @@
       "combined_allele": ".",
       "dp": null,
       "gq": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],
@@ -224,7 +226,8 @@
       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
       "dp": null,
       "gq": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "gnomad_exome_af": null,
       "gnomad_genome_af": null,
       "rsids": [],
@@ -232,7 +235,7 @@
       "common": false
      }
     ],
-    "low_confidence": 2,
+    "low_confidence": 5,
     "call_floor": {
      "GQ": 20,
      "DP": 8
@@ -264,19 +267,14 @@
       "stars": 1,
       "gq": null,
       "dp": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "inheritance": "AR",
       "condition": "Biotinidase deficiency",
       "kind": "hypomorph",
       "name": "p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency",
       "genotype": "unknown",
-      "zygosity": "unknown",
-      "interpretation": "result unclear; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unclear",
-       "witness": []
-      }
+      "zygosity": "unknown"
      }
     ],
     "two_hits": {
@@ -396,19 +394,14 @@
       "stars": 0,
       "gq": null,
       "dp": null,
-      "low_confidence": false,
+      "low_confidence": true,
+      "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
       "inheritance": "XL",
       "condition": "Fabry disease",
       "dominant": "XLD",
       "combined_allele": "possibly one allele with chrX:101398004 G>A: check ClinVar for a combined record",
       "genotype": "unknown",
-      "zygosity": "unknown",
-      "interpretation": "result unclear; confirm with clinical testing",
-      "clinical_assessment": {
-       "version": 4,
-       "outcome": "unclear",
-       "witness": []
-      }
+      "zygosity": "unknown"
      },
      {
       "gene": "HBA1",

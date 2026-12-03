@@ -5,6 +5,8 @@
 //! exception Python would have raised, which the report quotes.
 
 use crate::pyio::{PyErr, csv_error, lines, read_text, repr};
+use og_clinvar::{array_source, unverified_call};
+use og_vcf::Gt;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::text::{lower, split, strip};
 use std::collections::{HashMap, HashSet};
@@ -449,7 +451,11 @@ pub struct ClinvarHit {
 
 /// The rows of step 06's hits table.
 pub fn read_clinvar_hits(path: &str) -> Result<Vec<ClinvarHit>, PyErr> {
-    let (header, rows) = dict_rows(&read_text(path)?)?;
+    clinvar_tsv(path, &read_text(path)?).map(|rows| rows.into_iter().map(|(hit, _)| hit).collect())
+}
+
+fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr> {
+    let (header, rows) = dict_rows(text)?;
     let names: HashSet<&str> = header.iter().flatten().map(String::as_str).collect();
     let mut missing: Vec<&str> = HIT_COLUMNS
         .iter()
@@ -465,16 +471,116 @@ pub fn read_clinvar_hits(path: &str) -> Result<Vec<ClinvarHit>, PyErr> {
     }
     Ok(rows
         .iter()
-        .map(|r| ClinvarHit {
-            chrom: cell_or(r, "chrom", ""),
-            pos: cell_or(r, "pos", ""),
-            ref_: cell_or(r, "ref", ""),
-            alt: cell_or(r, "alt", ""),
-            genotype: cell_or(r, "genotype", ""),
-            geneinfo: cell(r, "geneinfo").map(str::to_owned),
-            clnsig: cell(r, "clnsig").map(str::to_owned),
+        .map(|r| {
+            let numeric = |key| cell(r, key).is_some_and(|value| value.parse::<u64>().is_ok());
+            let hit = ClinvarHit {
+                chrom: cell_or(r, "chrom", ""),
+                pos: cell_or(r, "pos", ""),
+                ref_: cell_or(r, "ref", ""),
+                alt: cell_or(r, "alt", ""),
+                genotype: cell_or(r, "genotype", ""),
+                geneinfo: cell(r, "geneinfo").map(str::to_owned),
+                clnsig: cell(r, "clnsig").map(str::to_owned),
+            };
+            (hit, numeric("gq") || numeric("dp"))
         })
         .collect())
+}
+
+/// The VCF retains the source and sample quality lost in the legacy
+/// nine-column TSV. The TSV remains readable for confirmation review.
+pub(crate) fn clinical_clinvar_hits(
+    path: &str,
+    sample: &str,
+) -> Result<(Vec<ClinvarHit>, Vec<ClinvarHit>), PyErr> {
+    let text = read_text(path)?;
+    let (hits, held): (Vec<_>, Vec<_>) = if text.starts_with("##fileformat=VCF") {
+        let mut lines = text.lines();
+        let mut array = false;
+        let header = loop {
+            match lines.next() {
+                Some(line) if line.starts_with("##") => array |= array_source(line),
+                Some(line) if line.starts_with("#CHROM\t") => break line,
+                _ => return Err(PyErr::value(format!("{path}: no VCF column header"))),
+            }
+        };
+        let samples: Vec<_> = header.split('\t').skip(9).collect();
+        let column = match samples.as_slice() {
+            // Older step 06 outputs may use the caller's name for the sole sample.
+            [only] if !only.is_empty() => Some(9),
+            _ => {
+                let mut matches = samples
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, name)| **name == sample);
+                let column = matches.next().map(|(i, _)| 9 + i);
+                if matches.next().is_some() {
+                    return Err(PyErr::value(format!(
+                        "{path}: sample {sample:?} appears more than once in the VCF header"
+                    )));
+                }
+                column
+            }
+        }
+        .ok_or_else(|| {
+            PyErr::value(format!(
+                "{path}: sample {sample:?} is absent from the VCF header"
+            ))
+        })?;
+        lines
+            .filter_map(|line| {
+                let f: Vec<_> = line.split('\t').collect();
+                let [chrom, pos, _, ref_, alt, _, _, info, format, ..] = f.as_slice() else {
+                    return None;
+                };
+                let selected = f.get(column)?;
+                let field = |key| {
+                    format
+                        .split(':')
+                        .zip(selected.split(':'))
+                        .find_map(|(k, v)| (k == key).then_some(v))
+                };
+                // The hit file can contain an allele carried only by another sample.
+                let genotype = field("GT")?;
+                let gt = Gt::parse(genotype.as_bytes())?;
+                let highest = gt.alleles.iter().copied().flatten().max()?;
+                if highest == 0 || highest as usize > alt.split(',').count() {
+                    return None;
+                }
+                let info = |key| {
+                    info.split(';').find_map(|item| {
+                        let (k, v) = item.split_once('=')?;
+                        (k == key).then(|| v.to_owned())
+                    })
+                };
+                let numeric = |key| field(key).is_some_and(|value| value.parse::<u64>().is_ok());
+                // Step 06 emits biallelic hits. On unsplit records, the ClinVar
+                // significance cannot be assigned to the ALT the sample carries.
+                let usable = !alt.contains(',')
+                    && unverified_call(array, numeric("GQ"), numeric("DP")).is_none();
+                Some((
+                    ClinvarHit {
+                        chrom: (*chrom).to_owned(),
+                        pos: (*pos).to_owned(),
+                        ref_: (*ref_).to_owned(),
+                        alt: (*alt).to_owned(),
+                        genotype: genotype.to_owned(),
+                        geneinfo: info("GENEINFO"),
+                        clnsig: info("CLNSIG"),
+                    },
+                    usable,
+                ))
+            })
+            .partition(|(_, usable)| *usable)
+    } else {
+        clinvar_tsv(path, &text)?
+            .into_iter()
+            .partition(|(_, usable)| *usable)
+    };
+    Ok((
+        hits.into_iter().map(|(hit, _)| hit).collect(),
+        held.into_iter().map(|(hit, _)| hit).collect(),
+    ))
 }
 
 #[cfg(test)]
