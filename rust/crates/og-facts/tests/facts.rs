@@ -1933,22 +1933,57 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-
 #[test]
 fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
     for (name, alleles, state, optitype, step36, expect) in [
-        ("agree-negative", r#""HLA-B*07:02:01","HLA-B*08:01:01""#, "absent", "yes",
-         Some("*07:02/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields"), Some("ref")),
-        ("agree-positive", r#""HLA-B*57:01:01","HLA-B*08:01:01""#, "present", "yes",
-         Some("*57:01/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields"), Some("alt")),
-        ("disagree", r#""HLA-B*07:02:01","HLA-B*08:01:01""#, "absent", "no",
-         None, None),
-        ("withheld", r#""HLA-B*57:01:01","HLA-B*08:01:01""#, "present", "yes",
-         Some("indeterminate\tno\tT1K and OptiType disagree at two fields"), None),
-        ("legacy-single", r#""HLA-B*07:02:01""#, "absent", "",
-         Some("*07:02/*07:02\tyes\tT1K (step 08): one allele, read as homozygous"), None),
-        ("corroborated-single", r#""HLA-B*07:02:01""#, "uncertain", "yes",
-         Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"), Some("ref")),
+        (
+            "agree-negative",
+            r#""HLA-B*07:02:01","HLA-B*08:01:01""#,
+            "absent",
+            "yes",
+            Some("*07:02/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            Some("ref"),
+        ),
+        (
+            "agree-positive",
+            r#""HLA-B*57:01:01","HLA-B*08:01:01""#,
+            "present",
+            "yes",
+            Some("*57:01/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            Some("alt"),
+        ),
+        (
+            "disagree",
+            r#""HLA-B*07:02:01","HLA-B*08:01:01""#,
+            "absent",
+            "no",
+            None,
+            None,
+        ),
+        (
+            "withheld",
+            r#""HLA-B*57:01:01","HLA-B*08:01:01""#,
+            "present",
+            "yes",
+            Some("indeterminate\tno\tT1K and OptiType disagree at two fields"),
+            None,
+        ),
+        (
+            "legacy-single",
+            r#""HLA-B*07:02:01""#,
+            "absent",
+            "",
+            Some("*07:02/*07:02\tyes\tT1K (step 08): one allele, read as homozygous"),
+            None,
+        ),
+        (
+            "corroborated-single",
+            r#""HLA-B*07:02:01""#,
+            "uncertain",
+            "yes",
+            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            Some("ref"),
+        ),
     ] {
         let comparison = if optitype.is_empty() {
             String::new()
@@ -1979,14 +2014,19 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             "{name}"
         );
         if name == "withheld" {
-            assert!(b.warnings.iter().any(|w| w.contains("T1K observed this marker")));
+            assert!(
+                b.warnings
+                    .iter()
+                    .any(|w| w.contains("T1K observed this marker"))
+            );
         }
     }
 }
 
 #[test]
 fn hla_facts_keep_an_observed_lone_positive_without_inferring_absence() {
-    let unresolved = "indeterminate\tno\tT1K reports one allele: homozygous or a missing second copy";
+    let unresolved =
+        "indeterminate\tno\tT1K reports one allele: homozygous or a missing second copy";
     for (name, quality, comparison, step36, keep) in [
         ("lone-positive", "60", "", Some(unresolved), true),
         ("positive-without-consensus", "60", "", None, true),
@@ -2033,7 +2073,11 @@ fn hla_facts_keep_an_observed_lone_positive_without_inferring_absence() {
             assert_eq!(st(f, &["value", "call_state"]), "alt", "{name}");
             assert!(st(f, &["summary"]).contains("second allele is unresolved"));
             assert!(arr(f, "drug_guidance").is_empty(), "{name}");
-            assert!(coverage(&b, "HLA-B").iter().any(|c| st(c, &["state"]) == "partial"));
+            assert!(
+                coverage(&b, "HLA-B")
+                    .iter()
+                    .any(|c| st(c, &["state"]) == "partial")
+            );
         }
     }
 }
