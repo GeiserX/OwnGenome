@@ -1834,8 +1834,12 @@ mod tests {
 
     #[test]
     fn generated_output_cleanup_leaves_directories_intact() {
-        let dir = std::env::temp_dir().join(format!("og-tools-output-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let (_scratch, dir) = stage(
+            &std::env::temp_dir(),
+            "og-tools-output",
+            &mut std::io::sink(),
+        )
+        .unwrap();
         let output = dir.join("reference.sa");
         std::fs::create_dir(&output).unwrap();
         std::fs::write(output.join("keep"), "user data").unwrap();
@@ -1850,7 +1854,6 @@ mod tests {
         assert!(remove_file(&link, &mut err));
         assert!(remove_file(&link, &mut err));
         assert!(output.join("keep").is_file());
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

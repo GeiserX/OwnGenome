@@ -224,14 +224,21 @@ for f in "${input_files[@]}"; do
 done
 on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
 SF_EXPLICIT=${CPSR_SECONDARY_FINDINGS:-}
+invalid_secondary_findings() {
+  echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '$1'" >&2
+  exit 2
+}
 prev=""
 for a in "$@"; do
   case "$prev:$a" in
     --cpsr_secondary_findings:*) SF_EXPLICIT=$a ;;
     *:--cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
+    *) prev=$a; continue ;;
   esac
-  prev=$a
+  [[ "$SF_EXPLICIT" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF_EXPLICIT"
+  prev=""
 done
+[ "$prev" != --cpsr_secondary_findings ] || invalid_secondary_findings ""
 SF_DIR="$NF_OUTDIR/$SAMPLE"
 mkdir -p "$SF_DIR"
 SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
@@ -241,7 +248,7 @@ SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
 if [ "$SF_DIR" != "$S" ] && [ -z "$SF_EXPLICIT" ] && [ "$SF" = true ]; then
   SF=$(secondary_findings_setting "$SF_DIR" "")
 fi
-[[ "$SF" =~ ^(true|false)$ ]] || { echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${SF}'" >&2; exit 2; }
+[[ "$SF" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF"
 save_secondary_findings_setting "$S" "$SF" "$SF_EXPLICIT"
 if [ "$SF_DIR" != "$S" ]; then
   save_secondary_findings_setting "$SF_DIR" "$SF" "$SF_EXPLICIT"
