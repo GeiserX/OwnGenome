@@ -871,7 +871,7 @@ impl Live {
         d: &Path,
         st: &State<'_>,
         events: usize,
-        plugins: Value,
+        mut plugins: Value,
         summary: Option<&Value>,
     ) -> Value {
         let mut v = self.base_json(st, events);
@@ -883,6 +883,16 @@ impl Live {
         }
         let headlines = headlines(st, summary);
         let show_secondary = secondary_findings_enabled(d);
+        if !show_secondary && let Value::Object(addons) = &mut plugins {
+            for name in ["charts", "search"] {
+                if let Some(Value::Object(addon)) = addons.get_mut(name)
+                    && let Some(data) = addon.get_mut("data")
+                    && !og_summary::secondary_findings::filtered(data)
+                {
+                    *data = Value::Null;
+                }
+            }
+        }
         let stamp = match (file_stamp(&d.join("summary.json")), show_secondary) {
             (Some((m, n)), true) => s(&format!("{m}-{n}")),
             (Some((m, n)), false) => s(&format!("{m}-{n}-filtered")),

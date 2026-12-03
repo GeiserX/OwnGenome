@@ -264,12 +264,13 @@
     }
   }
 
-  function showReportLinks(state) {
+  function showReportLinks(state, results) {
+    var unavailable = results && (results.awaiting_publication || results.report_available === false);
     ['report-link', 'report-btn'].forEach(function (id) {
       var link = document.getElementById(id);
       if (!link) { return; }
       var replayHeader = id === 'report-link' && root.getAttribute('data-mode') === 'replay';
-      link.hidden = replayHeader || !!state.report_pending;
+      link.hidden = replayHeader || !!state.report_pending || !!unavailable;
       var pending = link.nextElementSibling;
       if (pending && !pending.hasAttribute('data-report-pending')) { pending = null; }
       if (state.report_pending && !replayHeader) {
@@ -286,7 +287,6 @@
 
   function show(state, results) {
     last = state;
-    showReportLinks(state);
     window.PGP.state = state;
     legend();
     var badge = document.getElementById('run-state');
@@ -294,6 +294,7 @@
     badge.setAttribute('class', 'badge run-' + state.run.state.replace(/\s+/g, '-'));
     drawMap(shown(state.steps));
     found(state);
+    showReportLinks(state, results);
     detail();
     return Promise.all(plugins.map(function (p) { return p.onState && p.onState(state, results); })).then(function () {
       root.setAttribute('data-pgp-status', 'ready');
@@ -308,7 +309,6 @@
       if (U.gateOwnsPage()) { return; }
       var doc = U.snapshot();
       if (!doc) { return; }
-      if (doc.results.awaiting_publication || doc.results.report_available === false) { document.getElementById('report-link').hidden = true; }
       return show(doc.state, doc.results).then(function () {
         if (doc.state.run.state === 'running') { watch(); }
       });
