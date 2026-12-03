@@ -36,6 +36,7 @@ assets/deep_intronic_sites.tsv	OwnGenome, curated from ClinVar (canonical SPDI, 
 assets/everything.tsv	OwnGenome	-	GPL-3.0-or-later	-
 assets/families.example.tsv	OwnGenome, an example with made-up names	-	GPL-3.0-or-later	-
 assets/genotype_rules.tsv	OwnGenome, curated from the primary papers in the pmids column	-	GPL-3.0-or-later	Hand-curated from the primary papers in the pmids column; no text is taken from SNPedia
+assets/hg002-accuracy-full-genome.tsv	OwnGenome, generated from the public HG002 whole-genome benchmark; see docs/accuracy.md	-	GPL-3.0-or-later	-
 assets/imprinted_regions.tsv	OwnGenome, curated from the papers it cites	-	GPL-3.0-or-later	Factual reference rows, curated by OwnGenome
 assets/licences/	the licensors each licence text names	as each text says	each text's own terms	-
 assets/live/	OwnGenome	-	GPL-3.0-or-later	-

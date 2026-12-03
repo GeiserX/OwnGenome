@@ -73,6 +73,13 @@ chrM is a circle, but GRCh38 writes it as a line from m.1 to m.16569. A read acr
 
 FilterMutectCalls and NuMTFilterTool then run on the merged calls, with the linear pass's stats. `mito/shifted/` keeps the rotated calls and the merged ones; the BAMs never leave the container. Should any part of the pass fail, the step prints a `WARNING` and filters the linear calls alone, as before; the Nextflow `MITO_VARIANTS` does the same.
 
+#### Follow-up for fallback before the pair count
+
+The public test fixture did not reproduce the intermittent fallback before the pair count in two native arm64 Nextflow runs.
+Both chrM cases run on every batch tip to detect a missing pair count or lost control-region calls.
+Investigate the first failed command in the shifted pass if the warning returns without a count.
+[Step 20 E2E case](https://github.com/GeiserX/OwnGenome/blob/main/tests/e2e/i411-chrm-shifted-ref-1-step20.sh), [Nextflow E2E case](https://github.com/GeiserX/OwnGenome/blob/main/tests/e2e/i411-chrm-shifted-ref-2-nextflow.sh).
+
 ### ClinVar and gnomAD beside each call
 
 The last stage (`og mito annotate`, in `OG_IMAGE`) writes `${SAMPLE}_chrM_annotated.tsv`: one row per allele of the filtered VCF, with
