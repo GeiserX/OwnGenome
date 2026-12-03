@@ -1,0 +1,107 @@
+/* explore.css: the 3D genome explorer (explore.html). The canvas fills the window under a thin masthead; the
+   controls float over it, quiet until used. Palette and type from live.css: brass marks where you are and what
+   you picked, never a level; a level is always its glyph and a word. */
+html, body { height: 100%; }
+body.page-explore { display: grid; grid-template-rows: auto 1fr; overflow: hidden; background: var(--page); }
+
+.xp-top { display: flex; align-items: center; gap: 22px; padding: 0 22px; height: 56px; border-bottom: 1px solid var(--hair); background: var(--page); position: relative; z-index: 5; }
+.xp-back { color: var(--ink-2); text-decoration: none; white-space: nowrap; font-size: 13px; }
+.xp-back:hover { color: var(--ink); }
+.xp-head { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.xp-kicker { font: 500 10.5px/1 var(--sans); letter-spacing: .14em; text-transform: uppercase; color: var(--brass); }
+.xp-crumbs { font: 12.5px/1.2 var(--mono); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.xp-crumbs button { font: inherit; color: var(--ink-2); background: none; border: 0; padding: 0; cursor: pointer;
+  text-decoration: underline; text-decoration-color: var(--brass-dim); text-underline-offset: 3px; }
+.xp-crumbs button:hover { color: var(--ink); text-decoration-color: var(--brass); }
+.xp-crumbs [aria-current] { color: var(--ink); }
+.xp-crumbs .sep { color: var(--ink-3); }
+
+.xp-find { position: relative; width: min(320px, 34vw); }
+.xp-find-box { width: 100%; font: 13px var(--sans); color: var(--ink); background: var(--paper-2); border: 1px solid var(--hair-2);
+  border-radius: 8px; padding: 8px 11px; }
+.xp-find-box::placeholder { color: var(--ink-3); }
+.xp-find-box:focus { outline: none; border-color: var(--brass-dim); box-shadow: 0 0 0 3px rgba(200, 171, 120, .12); }
+.xp-find-list { position: absolute; top: calc(100% + 6px); left: 0; right: 0; margin: 0; padding: 5px; list-style: none; z-index: 10;
+  background: var(--paper); border: 1px solid var(--hair-2); border-radius: 9px; box-shadow: 0 18px 40px rgba(0, 0, 0, .5); }
+.xp-find-list li { padding: 7px 9px; border-radius: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+.xp-find-list li[aria-selected="true"] { background: var(--paper-2); color: var(--ink); box-shadow: inset 2px 0 0 var(--brass); }
+.xp-find-list li.xp-none { cursor: default; color: var(--ink-3); }
+.xp-to2d { white-space: nowrap; }
+
+.xp-main { position: relative; min-height: 0; display: grid; grid-template-rows: 1fr auto; }
+.xp-stage { position: relative; min-height: 0; overflow: hidden; }
+.xp-gl, .xp-ov { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.xp-gl { cursor: grab; touch-action: none; }
+.xp-gl:active { cursor: grabbing; }
+.xp-gl.xp-pointer { cursor: pointer; }
+.xp-gl:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--brass-dim); }
+.xp-ov { pointer-events: none; }
+
+/* The gauge: the seven levels along the bottom, coarse to fine, the current one in brass. It sits under the
+   fibre and the gene rows, so it never covers what it names. */
+.xp-gauge { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 4px;
+  padding-top: 10px; }
+.xp-gauge::before { content: ""; position: absolute; left: 22px; right: 22px; top: 3px; height: 1px; background: var(--hair-2); }
+.xp-gauge button { position: relative; background: none; border: 0; padding: 7px 8px 4px; border-radius: 4px;
+  font: 500 10.5px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
+.xp-gauge button::before { content: ""; position: absolute; left: 50%; top: -10px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%;
+  background: var(--page); border: 1px solid var(--hair-2); }
+.xp-gauge button:hover { color: var(--ink); }
+.xp-gauge button[aria-pressed="true"] { color: var(--brass); }
+.xp-gauge button[aria-pressed="true"]::before { background: var(--brass); border-color: var(--brass); box-shadow: 0 0 10px rgba(200, 171, 120, .7); }
+
+.xp-zoom { position: absolute; right: 18px; bottom: 22px; display: flex; flex-direction: column; gap: 6px; }
+.xp-zoom button { width: 34px; height: 34px; padding: 0; font-size: 17px; border-radius: 50%; background: rgba(27, 28, 33, .8); }
+
+.xp-scale { position: absolute; left: 30px; bottom: 22px; display: flex; flex-direction: column; gap: 5px; font: 11px var(--mono); color: var(--ink-3); }
+.xp-scale-bar { display: block; height: 6px; border: 1px solid var(--ink-3); border-top: 0; }
+
+.xp-card { position: absolute; right: 18px; top: 18px; width: min(340px, calc(100% - 36px)); padding: 16px 18px; z-index: 4;
+  background: rgba(21, 22, 26, .94); border: 1px solid var(--hair-2); border-radius: 10px; box-shadow: 0 20px 50px rgba(0, 0, 0, .45); }
+.xp-card h2 { font: 400 20px/1.25 var(--serif); margin: 10px 0 10px; }
+.xp-card dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0 0 12px; font-size: 13px; }
+.xp-card dt { color: var(--ink-3); }
+.xp-card dd { margin: 0; color: var(--ink-2); overflow-wrap: anywhere; }
+.xp-card p { font-size: 13.5px; color: var(--ink-2); }
+.xp-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.xp-card-foot a { font-size: 13px; margin-right: auto; }
+
+.xp-tip { position: absolute; left: 0; top: 0; max-width: 360px; padding: 6px 9px; pointer-events: none; z-index: 6;
+  font: 12px/1.35 var(--sans); color: var(--ink); background: rgba(21, 22, 26, .95); border: 1px solid var(--hair-2); border-radius: 6px; }
+.xp-toast { position: absolute; top: 16px; left: 50%; transform: translateX(-50%); padding: 8px 14px; z-index: 6;
+  font-size: 13px; color: var(--ink); background: var(--paper-2); border: 1px solid var(--brass-dim); border-radius: 8px; }
+.xp-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 460px; text-align: center; z-index: 6;
+  font-size: 14px; color: var(--ink-2); }
+.xp-msg p { margin-bottom: 16px; }
+.xp-hint { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); margin: 0; white-space: nowrap;
+  font-size: 12px; color: var(--ink-3); pointer-events: none; }
+.xp-hint kbd { font: 11px var(--mono); padding: 1px 5px; border: 1px solid var(--hair-2); border-radius: 4px; color: var(--ink-2); }
+
+.xp-foot { display: flex; align-items: center; gap: 18px; padding: 9px 22px; border-top: 1px solid var(--hair); background: var(--page); min-height: 44px; }
+.xp-line { margin: 0; flex: 1; font-size: 13px; color: var(--ink-2); min-width: 0; }
+.xp-chips:empty { display: none; }
+.xp-chip { display: inline-block; font-size: 12px; color: var(--ink-3); padding: 4px 10px; border: 1px dashed var(--hair-2); border-radius: var(--r-chip); }
+.xp-layers { position: relative; font-size: 12.5px; color: var(--ink-2); }
+.xp-layers summary { cursor: pointer; color: var(--ink-2); }
+.xp-layers dl { position: absolute; right: 0; bottom: calc(100% + 10px); width: 340px; margin: 0; padding: 12px 14px; z-index: 6;
+  display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; background: var(--paper); border: 1px solid var(--hair-2); border-radius: 9px; }
+.xp-layers dt { color: var(--ink); }
+.xp-layers dd { margin: 0; color: var(--ink-3); }
+.xp-layers dd[data-state="ok"] { color: var(--ink-2); }
+/* The marks in view as buttons: the keyboard and screen-reader path; shown while one has the focus. */
+.xp-marks { position: absolute; left: 22px; bottom: calc(100% + 12px); margin: 0; padding: 0; list-style: none; max-width: 420px;
+  clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.xp-marks:focus-within { clip-path: none; width: auto; height: auto; padding: 8px; background: var(--paper); border: 1px solid var(--hair-2); border-radius: 9px; }
+.xp-mark { display: block; width: 100%; text-align: left; margin: 2px 0; font-size: 12.5px; }
+
+@media (max-width: 720px) {
+  .xp-top { gap: 12px; padding: 0 12px; }
+  .xp-kicker, .xp-to2d { display: none; }
+  .xp-find { width: 44vw; }
+  .xp-gauge { display: none; }
+  .xp-hint { display: none; }
+  .xp-layers dl { width: 280px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xp-gauge button[aria-pressed="true"]::before { box-shadow: none; }
+}

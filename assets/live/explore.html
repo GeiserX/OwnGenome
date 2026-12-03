@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-mode="{{mode}}" data-run="{{run}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{run}}: the genome in 3D · OwnGenome</title>
+<link rel="stylesheet" href="{{assets}}/live.css">
+<link rel="stylesheet" href="{{assets}}/explore.css">
+<script src="{{assets}}/core.js" defer></script>
+<script type="module" src="{{assets}}/explore-main.js"></script>
+</head>
+<body class="page-explore">
+<a class="skip" href="#xp-gl">Skip to the explorer</a>
+<header class="xp-top">
+  <a class="xp-back" id="xp-back" href="./" aria-label="Back to {{run}}’s page">&larr; <span class="mono">{{run}}</span></a>
+  <div class="xp-head">
+    <span class="xp-kicker">The genome in 3D</span>
+    <nav class="xp-crumbs" id="xp-crumbs" aria-label="Where the view is"><span>Nucleus</span></nav>
+  </div>
+  <div class="xp-find" role="search">
+    <input type="search" id="xp-find" class="xp-find-box" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false"
+      aria-controls="xp-find-list" aria-autocomplete="list" aria-label="Find a gene, a band, a finding or a place" placeholder="Find a gene, band, finding or place  /">
+    <ul id="xp-find-list" class="xp-find-list" role="listbox" aria-label="Places found" hidden></ul>
+  </div>
+  <a class="btn ghost xp-to2d" id="xp-2d" href="./#genome">The 2D map</a>
+</header>
+<main class="xp-main">
+  <div class="xp-stage" id="xp-stage">
+    <canvas id="xp-gl" class="xp-gl" tabindex="0" role="img" aria-label="The genome in 3D" aria-describedby="xp-line"></canvas>
+    <canvas id="xp-ov" class="xp-ov" aria-hidden="true"></canvas>
+    <nav class="xp-gauge" id="xp-gauge" aria-label="Zoom level"></nav>
+    <div class="xp-zoom" role="group" aria-label="Zoom">
+      <button type="button" id="xp-zin" aria-label="Zoom in">+</button>
+      <button type="button" id="xp-zout" aria-label="Zoom out">&minus;</button>
+    </div>
+    <div class="xp-scale" id="xp-scale" hidden></div>
+    <aside class="xp-card" id="xp-card" aria-label="The finding picked" aria-live="polite" hidden></aside>
+    <div class="xp-tip" id="xp-tip" role="tooltip" hidden></div>
+    <div class="xp-toast" id="xp-toast" role="status" hidden></div>
+    <div class="xp-msg" id="xp-msg" hidden></div>
+    <p class="xp-hint" id="xp-hint" hidden>Scroll to zoom into a chromosome and on down to its bases · drag to turn or move · <kbd>/</kbd> to find</p>
+  </div>
+  <footer class="xp-foot">
+    <p class="xp-line" id="xp-line" aria-live="polite">Reading the genome map…</p>
+    <div class="xp-chips" id="xp-chips"></div>
+    <details class="xp-layers">
+      <summary>Layers</summary>
+      <dl id="xp-layer-list"></dl>
+    </details>
+    <ul class="xp-marks" id="xp-marks" aria-label="Marks in view"></ul>
+  </footer>
+</main>
+</body>
+</html>
