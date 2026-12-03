@@ -3,9 +3,9 @@
 //! pair also has its control, the same pair with the result opened, which
 //! must differ, so a pair that cannot tell the two apart fails.
 //!
-//! Every summary here is cut from the public synthetic fixture
-//! `tests/parity/golden/summary-collect/all/all.json`; no real genome is
-//! read. The gene lists are the checkout's `assets/`.
+//! The summaries use the public synthetic fixture
+//! `tests/parity/golden/summary-collect/all/all.json` and case-specific
+//! synthetic rows. The gene lists come from the checkout's `assets/`.
 //!
 //! The red control (Guard's rust job): built with `planted-count-closed`,
 //! og_findings counts one closed result, and `a_closed_act_result_leaves_no_trace`
