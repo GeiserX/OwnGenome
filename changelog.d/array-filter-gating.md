@@ -1,0 +1,1 @@
+- Keep nuclear and mitochondrial probes unfiltered in converted chip VCFs so both reach the ClinVar screen. The VCF records its conversion source. Re-convert existing array VCFs to include mitochondrial probes in the ClinVar screen.
