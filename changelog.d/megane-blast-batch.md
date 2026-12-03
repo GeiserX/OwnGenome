@@ -1,0 +1,1 @@
+- Step 50 (MEGAnE) no longer runs out of memory on a whole genome. Its blastn of the unmapped reads grew past 16 GB, and past 28 GB, with BLAST's own query batch size. Both the bash step and the `MEI` process now set `BATCH_SIZE=10000`, and the search stays under 3 GB at the same speed. The 16 GB limit stays.

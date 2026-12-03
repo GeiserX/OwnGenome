@@ -113,6 +113,9 @@ process MEI {
     grep -qE '^(chr)?X\$' ${mainchr} || nosex="-no_sex_chr"
     ln -s \$(readlink -f ${fasta}) mei_ref.fa
     cp ${fai} mei_ref.fa.fai
+    # BLAST's query batch, capped as in scripts/50-mei.sh: with BLAST's own
+    # batch size the search of the unmapped reads outgrew 28 GB on a whole genome.
+    export BATCH_SIZE=10000
     call_genotype_38 -i ${bam} -fa mei_ref.fa -mk ${kmers} -mainchr ${mainchr} -sex ${sex} \$nosex \\
         -sample_name ${meta.id} -p ${task.cpus} -only_ins -outdir megane
     vcf=megane/MEI_final_percentile_genotyped.vcf
