@@ -18,7 +18,9 @@
 //! - The ClinVar Hits table on a phone scrolls within its own region, and
 //!   its heading words and position values stay on single lines.
 //! - On a phone the contents are folded: the page opens on the results. At
-//!   1600 px they show beside the results, with no summary line to open.
+//!   1440 px they show beside the results, with no summary line to open,
+//!   and the desktop layout is unchanged: a 250 px contents column in a
+//!   report at most 1400 px wide.
 //! - The first Tab reaches "Skip to results"; Enter on it moves the focus to
 //!   the results (`main#main`).
 //! - The page logs no error (its Content-Security-Policy blocks nothing it needs).
@@ -48,7 +50,7 @@ const MANIFEST: &str =
     "run\twritten_by\trun-all.sh\nrun\tgit_commit\t0123456789abcdef0123456789abcdef01234567\n";
 const WIDTHS: [u32; 4] = [320, 360, 390, 720];
 const HEIGHT: u32 = 844;
-const DESKTOP: u32 = 1600;
+const DESKTOP: u32 = 1440;
 
 /// The og binary, or `None` after a SKIP line (a panic in CI).
 fn og_or_skip() -> Option<PathBuf> {
@@ -224,6 +226,7 @@ const MEASURE: &str = "(function(){var vw=document.documentElement.clientWidth;\
      var sum=fold&&fold.querySelector('summary');\
      return JSON.stringify({scroll:document.scrollingElement.scrollWidth,vw:vw,wide:wide,\
        layout:document.querySelector('.layout').clientWidth,\
+       toc:getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ')[0],\
        cpic:!!document.getElementById('cpic'),consumer:!!document.getElementById('consumer-export'),\
        tables:document.querySelectorAll('table').length,bare:bare,dups:dups,fold:!!fold,open:!!(fold&&fold.open),\
        contents:!!(link&&link.checkVisibility()),summary:!!(sum&&sum.checkVisibility())});})()";
@@ -438,9 +441,12 @@ fn the_demo_reports_fit_a_phone_and_skip_to_the_results() {
                 "{sample} at {DESKTOP} px: the page is wider than the screen: {m:?}"
             ));
         }
-        if num(get(&m, "layout")) != num(get(&m, "vw")) {
+        // #698 is a phone fix: the desktop layout stays as it was.
+        if num(get(&m, "layout")) != 1400.0
+            || !matches!(get(&m, "toc"), Value::Str(t) if t == "250px")
+        {
             problems.push(format!(
-                "{sample} at {DESKTOP} px: the report does not use the available width: {m:?}"
+                "{sample} at {DESKTOP} px: the desktop layout changed: {m:?}"
             ));
         }
         if sample == "DEMO-001" {
