@@ -20,7 +20,7 @@
 //! - On a phone the contents are folded: the page opens on the results. At
 //!   1440 px they show beside the results, with no summary line to open,
 //!   and the desktop layout is unchanged: a 250 px contents column in a
-//!   report at most 1400 px wide.
+//!   report at most 1400 px wide, with every table inside its card.
 //! - The first Tab reaches "Skip to results"; Enter on it moves the focus to
 //!   the results (`main#main`).
 //! - The page logs no error (its Content-Security-Policy blocks nothing it needs).
@@ -227,6 +227,8 @@ const MEASURE: &str = "(function(){var vw=document.documentElement.clientWidth;\
      return JSON.stringify({scroll:document.scrollingElement.scrollWidth,vw:vw,wide:wide,\
        layout:document.querySelector('.layout').clientWidth,\
        toc:getComputedStyle(document.querySelector('.layout')).gridTemplateColumns.split(' ')[0],\
+       over:[].slice.call(document.querySelectorAll('.tscroll')).filter(function(r){\
+         return r.scrollWidth>r.clientWidth+1;}).map(function(r){return r.getAttribute('aria-label');}),\
        cpic:!!document.getElementById('cpic'),consumer:!!document.getElementById('consumer-export'),\
        tables:document.querySelectorAll('table').length,bare:bare,dups:dups,fold:!!fold,open:!!(fold&&fold.open),\
        contents:!!(link&&link.checkVisibility()),summary:!!(sum&&sum.checkVisibility())});})()";
@@ -441,9 +443,11 @@ fn the_demo_reports_fit_a_phone_and_skip_to_the_results() {
                 "{sample} at {DESKTOP} px: the page is wider than the screen: {m:?}"
             ));
         }
-        // #698 is a phone fix: the desktop layout stays as it was.
+        // #698 is a phone fix: the desktop layout stays as it was, and no
+        // desktop table hides a column behind a sideways scroll.
         if num(get(&m, "layout")) != 1400.0
             || !matches!(get(&m, "toc"), Value::Str(t) if t == "250px")
+            || !matches!(get(&m, "over"), Value::Array(a) if a.is_empty())
         {
             problems.push(format!(
                 "{sample} at {DESKTOP} px: the desktop layout changed: {m:?}"
