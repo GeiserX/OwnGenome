@@ -15,7 +15,8 @@
 //     label                     words for the layer list ('Runs of homozygosity')
 //     noun                      [one, many] for the text line ('finding', 'findings'); default the label
 //     init(ctx)                 once, after map.json and explore.json are read; may return a Promise
-//     state()                   {state: 'ready' | 'missing' | 'unreadable' | 'loading', note, count}: the layer list
+//     state()                   {state: 'ready' | 'missing' | 'unreadable' | 'loading', note, count, cut?}: the layer
+//                               list (cut: words it shows beside the count when the layer draws fewer than it has)
 //     frame(view)               each frame, before anything draws: compute what is in view
 //     draw(pass)                pass.kind 'gl': push shapes with pass.shapes (rect, seg, disc, glyph,
 //                               chevron; CSS px, see explore-gl.js) over the fibre; pass.kind 'overlay':
@@ -35,7 +36,6 @@
 //     ctx.doc.explore           explore.json as read (null when missing); ctx.doc.exploreState {state, note}
 //     ctx.veil.shows(row)       a findings row of map.json: drawn now? (map.js shownRow, the same rule)
 //     ctx.veil.tagOpen(id)      a row of another layer carrying a veil tag (a finding id, or null)
-//     ctx.veil.closedCount()    how many results this page keeps closed (for the chip; names none)
 //     ctx.view                  the last frame's view: W, H, ci, ch, c, z, bpp, bppS, a, b, x(bp), bpAt(px),
 //                               u (unfold), f (dive), dim, ribbonY, ribbonR, fibreTop, fibreHalf, level, the
 //                               stage weights (wGenes, wCoil, wNuc, wHelix, wLetters, wUntwist), gene, seq,
@@ -74,7 +74,7 @@ import { createScene } from './explore-scene.js';
 import { createFibre } from './explore-fibre.js';
 import { createLayers } from './explore-layers.js';
 import { createUI } from './explore-ui.js';
-import { holdRelatives } from './explore-share.js';
+import { watchRelatives } from './explore-share.js';
 
 const root = document.documentElement;
 const MODE = root.getAttribute('data-mode') || 'live';
@@ -159,15 +159,21 @@ async function fetchGz(url) {
 // built from those same results; in a replay, the last recorded state and results.json. A state or snapshot that
 // cannot be read holds the page at once, whatever results arrive. On a child's page with a result to act on it
 // holds everything, as the person page's gate does, and points to that page: this page opens nothing.
-// The family part of a state, as og live writes it (plugins.family): null for a person in no family, a member
-// entry otherwise. Anything else (no plugins, no family key, a value of another shape) is undefined, and holds the
-// page: a state that does not say whether this is a child is read as a possible child, never as an adult.
+// The family part of a state, as og live writes it (plugins.family, og-live member_state): null for a person in no
+// family, a member entry otherwise: {kind: 'member', families: [{name, url}], child: true | false}, or with
+// unknown: true in place of child. Anything else (no plugins, no family key, a value of another shape, a field the
+// family rule reads missing or of the wrong type) is undefined, and holds the page: a state that does not say
+// whether this is a child is read as a possible child, never as an adult.
 function familyOf(state) {
   const plugins = state && typeof state === 'object' ? state.plugins : null;
   if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins) || !Object.prototype.hasOwnProperty.call(plugins, 'family')) { return undefined; }
   const fam = plugins.family;
   if (fam === null) { return null; }
-  return fam && typeof fam === 'object' && !Array.isArray(fam) && fam.kind === 'member' ? fam : undefined;
+  if (!fam || typeof fam !== 'object' || Array.isArray(fam) || fam.kind !== 'member') { return undefined; }
+  const bool = (x) => x === undefined || typeof x === 'boolean';
+  if (!bool(fam.child) || !bool(fam.unknown) || (typeof fam.child !== 'boolean' && fam.unknown !== true)) { return undefined; }
+  const entry = (f) => !!f && typeof f === 'object' && !Array.isArray(f) && typeof f.name === 'string' && typeof f.url === 'string';
+  return Array.isArray(fam.families) && fam.families.every(entry) ? fam : undefined;
 }
 function isChild(fam) { return !!(fam && (fam.unknown || fam.child !== false)); }
 function decide(state, res, key) {
@@ -176,7 +182,7 @@ function decide(state, res, key) {
   const child = isChild(fam);
   const acts = res && Array.isArray(res.findings) ? res.findings.filter((x) => x && x.level === 'act') : null;
   if (child && (!acts || acts.length)) { return { held: true, words: CLOSED_TEXT }; }
-  return { closedPage: child, results: res && Array.isArray(res.findings) ? res : null, key, families: (fam && Array.isArray(fam.families)) ? fam.families : [] };
+  return { closedPage: child, results: res && Array.isArray(res.findings) ? res : null, key, families: fam ? fam.families : [] };
 }
 async function readGate() {
   const unread = { held: true, words: UNREAD_TEXT };
@@ -213,8 +219,6 @@ function makeVeil(M, E, gate) {
   M.findings.forEach((r) => { gated[r.id] = !!r.gate || !!gated[r.id]; });
   const xIds = (E && E.dict && E.dict.veil) || [], xGate = (E && E.dict && E.dict.gate) || [];
   xIds.forEach((id, k) => { gated[id] = xGate[k] !== false || !!gated[id]; });
-  const closable = M.closable.slice();
-  xIds.forEach((id) => { if (closable.indexOf(id) < 0) { closable.push(id); } });
   function state(id) {
     if (!(id in gated) || gated[id]) { return 'closed'; }
     if (!gate.closedPage) { return 'open'; }
@@ -229,7 +233,6 @@ function makeVeil(M, E, gate) {
       return own && tag;
     },
     tagOpen(id) { return !id || state(id) !== 'closed'; },
-    closedCount() { return closable.filter((id) => state(id) === 'closed').length; },
   };
 }
 
@@ -995,8 +998,11 @@ async function boot() {
     E = null; exploreState.state = e.status === 404 || e.status === undefined ? 'missing' : 'unreadable';
     exploreState.note = String(e.message || e).replace(/\.$/, '');
   }
-  // The relatives the family page keeps closed leave the compare list before any layer reads it.
-  if (E) { await holdRelatives(E, gateInfo, pageUrl('./')); }
+  // The stretches shared with relatives stay out of the document until the family check has held the relatives
+  // the family page keeps closed (explore-share.js watchRelatives, after the scene starts): no layer reads them
+  // before that, and Compare stays closed until then.
+  const relatives = E && E.share ? E.share : null;
+  if (E) { delete E.share; }
   ctx.doc.explore = E;
   // The veil from both documents, before any layer registers: no layer ever sees a tag the page has not resolved.
   veil = makeVeil(m, E, gateInfo);
@@ -1013,6 +1019,7 @@ async function boot() {
   emit('ready', ctx);
   redraw();
   settle();
+  watchRelatives(ctx, relatives, gateInfo, pageUrl('./'));
 }
 
 createUI(ctx, document);

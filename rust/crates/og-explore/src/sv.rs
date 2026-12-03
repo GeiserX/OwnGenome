@@ -25,7 +25,8 @@
 //!   and with no GENCODE release to tell, only AnnotSV's calls (already
 //!   filtered in the summary) are kept. An AnnotSV call is checked the same
 //!   way (its genes, and every GENCODE gene across its span), and one with
-//!   the key of a withheld consensus call is withheld with it.
+//!   the key and kind of a withheld consensus call (or a kind no kept call
+//!   at that key has) is withheld with it.
 //! - A row a gated result (APOE) tags keeps only its place and its tag,
 //!   one row per place; a breakend tagged by its mate alone is placed there.
 //! - Rows are tagged first; then at most [`CAP`] untagged rows are kept
@@ -35,7 +36,7 @@
 use crate::input::{self, get, list, text};
 use crate::{Ctx, Layer, State, vcf};
 use og_map::reference::chrom_index;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Step 22's consensus under GENOME_DIR. A row of the contract.
 pub const PATH: &str = "{sample}/sv_merged/{sample}_sv_consensus.vcf.gz";
@@ -104,6 +105,17 @@ pub struct Sv {
 
 /// A consensus call before it is placed: (chrom, POS, END) for AnnotSV's key.
 type Key = (usize, u64, u64);
+
+/// What a call is at its key besides its place: its kind (as [`same_kind`]
+/// compares it) and a breakend's mate.
+type Event = (String, Option<String>, Option<u64>);
+
+/// A kind as AnnotSV and the consensus both spell it: SURVIVOR's `TRA` is
+/// a breakend, and `DUP:TANDEM` a duplication.
+fn same_kind(kind: &str) -> String {
+    let k = kind.split(':').next().unwrap_or(kind).to_ascii_uppercase();
+    if k == "TRA" { "BND".to_owned() } else { k }
+}
 
 fn kind_of(info: &HashMap<&str, &str>, alt: &str) -> String {
     let k = info
@@ -388,9 +400,10 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
         (Vec::new(), 0)
     };
     // Genes, and the calls withheld with the secondary findings. A withheld
-    // call's key is kept: AnnotSV's row of the same call must not bring it
-    // back.
-    let mut rejected: HashSet<Key> = HashSet::new();
+    // call's key, kind and mate are kept: AnnotSV's row of the same call
+    // must not bring it back, and another call at the same place (an
+    // insertion beside a breakend) keeps its class.
+    let mut rejected: HashMap<Key, Vec<Event>> = HashMap::new();
     let mut kept: Vec<(Key, Row)> = Vec::with_capacity(rows.len());
     for (key, mut r) in rows.drain(..) {
         if let Some(g) = ctx.genes {
@@ -402,7 +415,11 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
             };
             if on.iter().chain(&other).any(|x| ctx.withheld(&x.name)) {
                 all -= 1;
-                rejected.insert(key);
+                rejected.entry(key).or_default().push((
+                    same_kind(&r.kind),
+                    r.chrom2.clone(),
+                    r.pos2,
+                ));
                 continue;
             }
             r.n_genes = on.len();
@@ -411,8 +428,10 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
         kept.push((key, r));
     }
     let mut by_key: HashMap<Key, usize> = HashMap::new();
-    for (i, (k, _)) in kept.iter().enumerate() {
+    let mut by_kind: HashMap<(Key, String), usize> = HashMap::new();
+    for (i, (k, r)) in kept.iter().enumerate() {
         by_key.entry(*k).or_insert(i);
+        by_kind.entry((*k, same_kind(&r.kind))).or_insert(i);
     }
     let mut rows: Vec<Row> = kept.into_iter().map(|(_, r)| r).collect();
     for (key, r, genes) in annot {
@@ -423,11 +442,22 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
                 .iter()
                 .any(|x| ctx.withheld(&x.name))
         });
-        if rejected.contains(&key) || on_withheld || genes.iter().any(|g| ctx.withheld(g)) {
+        // AnnotSV's row is a withheld call's when the kinds agree (and the
+        // mates, when the row names one); a row whose kind matches no kept
+        // call at a place where one was withheld may be that call too.
+        let kind = same_kind(&r.kind);
+        let same = by_kind.get(&(key, kind.clone())).copied();
+        let was_withheld = rejected.get(&key).is_some_and(|events| {
+            same.is_none()
+                || events.iter().any(|(k, c2, p2)| {
+                    *k == kind && (r.chrom2.is_none() || (&r.chrom2, r.pos2) == (c2, *p2))
+                })
+        });
+        if was_withheld || on_withheld || genes.iter().any(|g| ctx.withheld(g)) {
             continue;
         }
-        match by_key.get(&key) {
-            Some(&i) => {
+        match same.or_else(|| by_key.get(&key).copied()) {
+            Some(i) => {
                 rows[i].class = r.class;
                 if r.gene.is_some() {
                     rows[i].gene = r.gene;
@@ -479,7 +509,7 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
         let left = rows.len() - CAP;
         rows.truncate(CAP);
         notes.push(format!(
-            "the explorer draws at most {CAP} calls: the {left} shortest unclassified ones are left off"
+            "{left} calls not drawn (the explorer draws at most {CAP}; classified calls and the longest first)"
         ));
     }
     let tagged = tagged_rows.len();

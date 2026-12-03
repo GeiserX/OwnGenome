@@ -1,13 +1,15 @@
 // explore-ui.js: the words and controls around the 3D explorer's canvas: the path of where the view is, the
 // search box that flies to a gene, a band, a finding or a typed place, the finding card, the zoom gauge, the
 // scale bar, the tooltip, the line that says what is in view (read out to a screen reader once the view
-// settles), the keyboard, the closed-results chip and the layer list. It talks to the engine only through
+// settles), the keyboard and the layer list. No word anywhere counts the results the page keeps closed: the 2D map
+// (map.js drawChips) shows no such count either. It talks to the engine only through
 // ctx (explore-main.js documents it). Text only through textContent: no innerHTML, no style attribute.
 //
 // Around them: the tools bar (the guided tour, the compare panel, the saved image, the sheet about the view).
 // Each reads only what the page's veil shows: a closed result is never a tour stop, a search hit or a panel row.
 'use strict';
 import { BASE_COLOUR } from './explore-fibre.js';
+import { NO_PAIR } from './explore-share.js';
 
 function el(tag, attrs, text) {
   const e = document.createElement(tag);
@@ -27,7 +29,7 @@ export function createUI(ctx, doc) {
   const $ = (id) => doc.getElementById(id);
   const canvas = $('xp-gl'), crumbs = $('xp-crumbs'), line = $('xp-line'), tip = $('xp-tip'), toast = $('xp-toast'), msg = $('xp-msg');
   const card = $('xp-card'), findBox = $('xp-find'), findList = $('xp-find-list'), gauge = $('xp-gauge'), scale = $('xp-scale');
-  const to2d = $('xp-2d'), chips = $('xp-chips'), layerList = $('xp-layer-list'), marks = $('xp-marks'), back = $('xp-back');
+  const to2d = $('xp-2d'), layerList = $('xp-layer-list'), marks = $('xp-marks'), back = $('xp-back');
   const zin = $('xp-zin'), zout = $('xp-zout'), hint = $('xp-hint');
   const tools = $('xp-tools'), cmpBox = $('xp-cmp'), tourBox = $('xp-tour'), about = $('xp-about'), aboutBack = $('xp-about-back');
   const tourBtn = $('xp-tour-btn'), cmpBtn = $('xp-cmp-btn'), shotBtn = $('xp-shot-btn'), aboutBtn = $('xp-about-btn');
@@ -132,20 +134,13 @@ export function createUI(ctx, doc) {
       marks.append(li);
     });
   }
-  function drawChips() {
-    chips.textContent = '';
-    const n = ctx.veil ? ctx.veil.closedCount() : 0;
-    if (n) {
-      chips.append(el('span', { 'class': 'xp-chip' }, n + (n === 1 ? ' result closed' : ' results closed') + ' · not drawn until opened on purpose on the person page'));
-    }
-  }
   // A layer landed unless it says it is missing, unreadable or still loading (map.js's rule).
   function landed(s) { return !!s && s.state !== 'missing' && s.state !== 'unreadable' && s.state !== 'loading'; }
   function drawLayers() {
     layerList.textContent = '';
     ctx.layers.forEach((L) => {
       const s = L.state ? L.state() : { state: 'ready' };
-      const words = landed(s) ? (s.count === undefined ? 'on' : s.count + ' here') : s.state === 'loading' ? 'loading' : 'not on the map' + (s.note ? ': ' + s.note : '');
+      const words = landed(s) ? (s.count === undefined ? 'on' : s.count + ' here') + (s.cut ? ' · ' + s.cut : '') : s.state === 'loading' ? 'loading' : 'not on the map' + (s.note ? ': ' + s.note : '');
       layerList.append(el('dt', {}, L.label || L.name), el('dd', { 'data-state': s.state }, words));
     });
     const e = ctx.doc.exploreState;
@@ -176,7 +171,6 @@ export function createUI(ctx, doc) {
     ready = true;
     msg.hidden = true;
     tools.hidden = false;
-    drawChips();
     drawLayers();
     if (hint) { hint.hidden = false; window.setTimeout(() => { hint.hidden = true; }, 9000); }
     to2d.href = './' + ((window.location.hash || '').replace(/&with=[^&]*/g, '') || '#genome');
@@ -454,7 +448,13 @@ export function createUI(ctx, doc) {
     const c = api.current();
     return c ? String(typeof c === 'object' ? c.id || c.other || '' : c) : null;
   }
+  // A pair is painted only after the family check answered again: a relative held since is never painted.
   function setWith(id) {
+    const api = shareApi();
+    if (id && api && typeof api.check === 'function') { api.check().then(() => setWithNow(id)); return; }
+    setWithNow(id);
+  }
+  function setWithNow(id) {
     const api = shareApi();
     let ok = id || null;
     if (api && typeof api.set === 'function') {
@@ -489,8 +489,9 @@ export function createUI(ctx, doc) {
       return;
     }
     if (!list.length) {
-      const why = lay && (lay.state === 'missing' || lay.state === 'unreadable') ? (lay.note || 'step 38 has not run for this person') : (lay && lay.empty) || 'Step 38 measured no relative for this person.';
-      cmpBox.append(el('p', { 'class': 'xp-note' }, 'No family to compare with. ' + why));
+      // One text whether step 38 measured nobody or every relative it measured is held (explore-share.js NO_PAIR).
+      const bad = lay && (lay.state === 'missing' || lay.state === 'unreadable');
+      cmpBox.append(el('p', { 'class': 'xp-note' }, bad ? 'No family to compare with. ' + (lay.note || 'step 38 has not run for this person') : NO_PAIR));
       return;
     }
     const cur = current(), chosen = list.find((p) => p.id === cur) || null;
@@ -564,19 +565,41 @@ export function createUI(ctx, doc) {
     cmpBtn.classList.toggle('xp-on', on);
     if (on) { closeOthers('cmp'); drawCompare(); }
   }
-  cmpBtn.addEventListener('click', () => showCompare(cmpBox.hidden));
-  // An address with &with=DEMO-002 opens the comparison it names (when that relative is in step 38's list).
+  // Compare opens only once the family check answered again, and stays closed while it has not answered or failed.
+  function openCompare() {
+    const api = shareApi();
+    if (!api || typeof api.check !== 'function') { showCompare(true); return; }
+    api.check().then((good) => { if (good) { showCompare(true); } });
+  }
+  function canCompare() { const api = shareApi(); return !api || typeof api.available !== 'function' || api.available(); }
+  cmpBtn.addEventListener('click', () => { if (cmpBox.hidden) { openCompare(); } else { showCompare(false); } });
+  // An address with &with=DEMO-002 opens the comparison it names (when that relative is in step 38's list), once
+  // the family check answered.
   function applyWith(w) {
+    const api = shareApi();
+    if (w && api && typeof api.check === 'function') { api.check().then(() => applyWithNow(w)); return; }
+    applyWithNow(w);
+  }
+  function applyWithNow(w) {
     const list = pairs();
     if (!w) { if (current()) { const api = shareApi(); if (api && api.set) { api.set(null); } } drawCompare(); return; }
     if (!list) { showCompare(true); return; }
-    if (list.some((p) => p.id === w)) { const api = shareApi(); if (api && api.set) { api.set(w); } showCompare(true); ctx.redraw(); }
+    if (canCompare() && list.some((p) => p.id === w)) { const api = shareApi(); if (api && api.set) { api.set(w); } showCompare(true); ctx.redraw(); }
     else { ctx.param('with', null); say('No shared stretches with ' + w + ' on this page'); }
   }
   ctx.on('params', (ps) => { if (ready) { applyWith(ps.with || null); } else { applyWith.pending = ps.with || null; } });
   ctx.on('ready', () => { if (applyWith.pending) { applyWith(applyWith.pending); applyWith.pending = null; } });
   ctx.on('settle', () => { if (!cmpBox.hidden) { drawCompare(); } });
-  ctx.on('share', () => { if (!cmpBox.hidden) { drawCompare(); } });
+  // A check that held a relative or failed: the address no longer names one that is gone, Compare closes while
+  // the check is not answered, and the panel shows what is left.
+  function compareGate() {
+    const w = ctx.param('with'), list = pairs(), can = canCompare();
+    if (can && w && list && !list.some((p) => p.id === w)) { ctx.param('with', null); }
+    cmpBtn.disabled = !can;
+    if (!can && !cmpBox.hidden) { showCompare(false); }
+  }
+  ctx.on('ready', compareGate);
+  ctx.on('share', () => { compareGate(); if (!cmpBox.hidden) { drawCompare(); } });
 
   // --- the guided tour --------------------------------------------------------------------------------------
   const tour = { stops: [], i: -1, playing: false, timer: 0, poll: 0, building: false };
@@ -870,11 +893,9 @@ export function createUI(ctx, doc) {
     ctx.layers.forEach((L) => {
       const s = L.state ? L.state() : { state: 'ready' };
       const ok = s && s.state !== 'missing' && s.state !== 'unreadable' && s.state !== 'loading';
-      ll.append(el('dt', {}, L.label || L.name), el('dd', { 'data-state': s.state }, ok ? (s.count === undefined ? 'drawn' : s.count + ' drawn') : s.state === 'loading' ? 'loading' : 'not drawn' + (s.note ? ': ' + s.note : '')));
+      ll.append(el('dt', {}, L.label || L.name), el('dd', { 'data-state': s.state }, ok ? (s.count === undefined ? 'drawn' : s.count + ' drawn') + (s.cut ? ' · ' + s.cut : '') : s.state === 'loading' ? 'loading' : 'not drawn' + (s.note ? ': ' + s.note : '')));
     });
     about.append(ll);
-    const n = ctx.veil ? ctx.veil.closedCount() : 0;
-    if (n) { about.append(el('p', { 'class': 'xp-note' }, n + (n === 1 ? ' result stays' : ' results stay') + ' closed: no mark, no search hit and no tour stop until opened on purpose on the person page.')); }
     about.append(el('h3', {}, 'Privacy'));
     about.append(el('p', { 'class': 'xp-privacy' }, 'Everything here stays on this computer. The page draws from this site’s own files: no outside service, no fonts from the web, nothing uploaded. A saved image goes to your own downloads folder.'));
     about.append(el('p', { 'class': 'xp-note' }, 'OwnGenome is research software, not a medical device. Talk to a doctor or a genetic counsellor before acting on a result.'));

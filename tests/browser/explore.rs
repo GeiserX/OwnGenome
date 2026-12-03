@@ -11,8 +11,8 @@
 //!   words of the repeat say the reference's TA × 6 and the person's TA × 7 (DEMO-001 carries Gilbert's
 //!   UGT1A1*28/*28);
 //! - a search for UGT1A1 flies there;
-//! - an adult's gated result (APOE on DEMO-001) is counted by the closed-results chip and is no mark,
-//!   no search hit and no card, at the nucleus and at APOE's own locus, where no layer lists it, no
+//! - an adult's gated result (APOE on DEMO-001) is no mark, no search hit, no card and no count (the 2D map
+//!   counts no closed result either), at the nucleus and at APOE's own locus, where no layer lists it, no
 //!   allele panel carries it and no point of the canvas picks it;
 //! - DEMO-003, the child whose report stays closed: the page holds, says why and points to the person
 //!   page, reads no map and registers no layer; no closed result's id, title or change is anywhere in
@@ -24,10 +24,16 @@
 //! - reference tiles whose body breaks off after the headers never stall the queue of tiles;
 //! - DEMO-001's compare list leaves out DEMO-003, whose results the family page keeps closed: no button, no
 //!   count, no stretch painted; DEMO-002 stays;
+//! - Compare checks the family again (every 30 s, and before it opens): a child whose first result to act on
+//!   arrives after the page loaded is dropped from the list and unpainted, and the address no longer names it;
+//! - a child's results.json that never answers stalls only Compare: the scene and its layers start, and
+//!   Compare stays closed, also once the check gives up;
+//! - an empty compare list says the same words whether step 38 measured nobody or the only relative is held;
 //! - an explore.json answered 409 (a changed snapshot) stops the page, as map.json's 409 does;
-//! - the page draws at most 20,000 structural variants once it knows which tags are open;
-//! - a replay whose recorded state cannot be read holds the page, and so does one whose last frame is null or
-//!   whose plugins have no family entry.
+//! - the page draws at most 20,000 structural variants once it knows which tags are open, keeps the classified
+//!   ones first, and the layer list says how many were not drawn;
+//! - a replay whose recorded state cannot be read holds the page, and so does one whose last frame is null,
+//!   whose plugins have no family entry, or whose family entry is malformed.
 //!
 //! Red controls, run by hand on 2026-12-03 on the committed engine (each turned this test red, then was
 //! restored): a person.js whose link always says `explore.html#genome` fails the 2D to 3D check ("the
@@ -38,6 +44,7 @@
 use flate2::read::GzDecoder;
 use og_browser::{Browser, Scratch, StaticServer, chrome_or_skip, js_str, repo_root};
 use pycompat::json::{Value, loads};
+use regex::Regex;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
@@ -408,7 +415,7 @@ fn close_search(b: &mut Browser) {
 }
 
 /// The nucleus on DEMO-001: no error, no violation, a drawn canvas, the gauge and the line name it, and
-/// the adult's gated result is counted by the chip and never shown.
+/// the adult's gated result is never shown, nor counted (by the chip or the About sheet).
 fn nucleus(b: &mut Browser, base: &str, site: &Path) {
     go(b, &format!("{base}runs/{MAIN}/explore.html"));
     require(b, READY);
@@ -423,11 +430,7 @@ fn nucleus(b: &mut Browser, base: &str, site: &Path) {
         closed.iter().any(|w| w == "apoe"),
         "DEMO-001's APOE row is gated in map.json: {closed:?}"
     );
-    let chip = text(b, "document.getElementById('xp-chips').textContent");
-    assert!(
-        chip.starts_with("1 result closed"),
-        "the chip counts DEMO-001's one gated result: {chip:?}"
-    );
+    no_closed_count(b, "the nucleus");
     let answers = search(b, "APOE", Some("APOE"));
     assert!(
         answers
@@ -440,6 +443,24 @@ fn nucleus(b: &mut Browser, base: &str, site: &Path) {
     assert!(
         !marks.contains("APOE"),
         "the gated APOE is no mark: {marks:?}"
+    );
+}
+
+/// No word on the page counts the closed results: the chip under the view is empty and the About sheet says
+/// no number of them. The 2D map shows no such count either (map.js drawChips names an opened result or a
+/// gated one whose card the page shows, never a count).
+fn no_closed_count(b: &mut Browser, page: &str) {
+    let chip = text(b, "document.getElementById('xp-chips').textContent");
+    assert_eq!(chip, "", "{page}: the chip counts closed results");
+    eval(b, "document.getElementById('xp-about-btn').click(); true");
+    require(b, "!document.getElementById('xp-about').hidden");
+    let about = text(b, "document.getElementById('xp-about').textContent");
+    eval(b, "document.getElementById('xp-about-btn').click(); true");
+    require(b, "document.getElementById('xp-about').hidden");
+    let counted = Regex::new(r"\d+ results? (closed|stays? closed)").unwrap();
+    assert!(
+        !counted.is_match(&about),
+        "{page}: the About sheet counts closed results: {about:?}"
     );
 }
 
@@ -579,7 +600,7 @@ const IN_VIEW: &str = "(() => { const x = window.PGPExplore.ctx, v = x.view, out
     return Array.from(new Set(out)); })()";
 
 /// DEMO-001's gated APOE result at its own locus, not at the nucleus's scale: the view lies over APOE and
-/// nothing of the result is drawn, listed, searched or carded; the chip still counts it.
+/// nothing of the result is drawn, listed, searched, carded or counted.
 fn gated_at_its_locus(b: &mut Browser, base: &str, site: &Path) {
     let (chrom, s, e) = gene(site, "APOE");
     let closed = closed_words(site, MAIN);
@@ -598,11 +619,7 @@ fn gated_at_its_locus(b: &mut Browser, base: &str, site: &Path) {
     clean(b, "APOE's locus");
     canvas_drawn(b, "APOE's locus");
     none_named(b, &closed, "APOE's locus");
-    let chip = text(b, "document.getElementById('xp-chips').textContent");
-    assert!(
-        chip.starts_with("1 result closed"),
-        "the chip counts the gated result at its locus: {chip:?}"
-    );
+    no_closed_count(b, "APOE's locus");
     let seen: Vec<String> = list(&eval(b, IN_VIEW))
         .iter()
         .filter_map(string)
@@ -906,6 +923,167 @@ fn compare_keeps_a_closed_child_out(b: &mut Browser, base: &str) {
     clean(b, "the compare list");
 }
 
+/// DEMO-003's results.json without its results to act on until `window.__act` is set, so the child's first
+/// result to act on arrives after the page loaded; the explorer's 30 s timers are kept in `window.__ticks`, so
+/// the test runs them at once.
+const LATE_ACT: &str = "(() => { const f = window.fetch, si = window.setInterval; window.__act = false; window.__ticks = []; \
+    window.setInterval = function (fn, ms) { if (ms === 30000) { window.__ticks.push(fn); } return si.apply(this, arguments); }; \
+    window.fetch = async function (u) { const s = String(u && u.url || u); const r = await f.apply(this, arguments); \
+      if (window.__act || !/\\/runs\\/DEMO-003\\/results\\.json(\\?|$)/.test(s) || !r.ok) { return r; } \
+      const d = await r.json(); d.findings = (d.findings || []).filter((x) => !x || x.level !== 'act'); \
+      return new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } }); }; })();";
+const SHARE: &str = "window.PGPExplore.ctx.share";
+const PANEL: &str = "document.getElementById('xp-cmp').textContent";
+const PICK_CHILD: &str = "[...document.querySelectorAll('#xp-cmp .xp-cmp-who')].find((x) => x.textContent.includes('DEMO-003')).click(); true";
+
+/// Compare checks the family again: DEMO-003 is open while its report has no result to act on, then one arrives.
+/// The 30 s check drops the pair shown and unpaints it; on a fresh page, opening Compare checks first, and so does
+/// picking the child in a panel drawn before the result arrived.
+fn compare_drops_a_child_held_since(b: &mut Browser, base: &str) {
+    let page = format!("{base}runs/{MAIN}/explore.html");
+    let id = with_script(b, LATE_ACT, &page);
+    require(b, READY);
+    require(b, &format!("{SHARE}.state().state === 'ready'"));
+    let ids = text(b, &format!("{SHARE}.pairs().map((p) => p.id).join(' ')"));
+    assert_eq!(
+        ids, "DEMO-002 DEMO-003",
+        "a child with no result to act on is offered"
+    );
+    eval(b, "document.getElementById('xp-cmp-btn').click(); true");
+    require(b, "!document.getElementById('xp-cmp').hidden");
+    eval(b, PICK_CHILD);
+    require(
+        b,
+        &format!(
+            "{SHARE}.current() && {SHARE}.current().id === 'DEMO-003' && /with=DEMO-003/.test(location.hash)"
+        ),
+    );
+    eval(
+        b,
+        "window.__act = true; window.__ticks.forEach((fn) => fn()); true",
+    );
+    require(
+        b,
+        &format!("!{SHARE}.current() && {SHARE}.pairs().every((p) => p.id !== 'DEMO-003')"),
+    );
+    assert_eq!(
+        eval(
+            b,
+            &format!("{SHARE}.segments().length === 0 && !/DEMO-003/.test(location.hash)")
+        ),
+        Value::Bool(true),
+        "the 30 s check unpaints the child held since and the address forgets it"
+    );
+    require(b, &format!("!/DEMO-003/.test({PANEL})"));
+
+    go(b, &page);
+    require(b, READY);
+    require(b, &format!("{SHARE}.state().state === 'ready'"));
+    eval(
+        b,
+        "window.__act = true; document.getElementById('xp-cmp-btn').click(); true",
+    );
+    require(b, "!document.getElementById('xp-cmp').hidden");
+    let panel = text(b, PANEL);
+    assert!(
+        panel.contains("DEMO-002") && !panel.contains(CHILD),
+        "Compare checks before it opens: {panel:?}"
+    );
+
+    go(b, &page);
+    require(b, READY);
+    require(b, &format!("{SHARE}.state().state === 'ready'"));
+    eval(b, "document.getElementById('xp-cmp-btn').click(); true");
+    require(
+        b,
+        &format!("!document.getElementById('xp-cmp').hidden && /DEMO-003/.test({PANEL})"),
+    );
+    eval(b, &format!("window.__act = true; {PICK_CHILD}"));
+    require(b, &format!("!/DEMO-003/.test({PANEL})"));
+    assert_eq!(
+        eval(
+            b,
+            &format!("!{SHARE}.current() && !/DEMO-003/.test(location.hash)")
+        ),
+        Value::Bool(true),
+        "Compare checks before it paints a pair"
+    );
+    without_script(b, &id);
+    clean(b, "the compare recheck");
+}
+
+/// DEMO-003's results.json never answers: the scene and its layers start, and Compare stays closed while the
+/// family check waits and after it gives up.
+fn a_stalled_child_stalls_only_compare(b: &mut Browser, base: &str) {
+    let id = with_script(
+        b,
+        "(() => { const f = window.fetch; window.fetch = function (u) { const s = String(u && u.url || u); \
+           if (/\\/runs\\/DEMO-003\\/results\\.json(\\?|$)/.test(s)) { return new Promise(() => {}); } \
+           return f.apply(this, arguments); }; })();",
+        &format!("{base}runs/{MAIN}/explore.html"),
+    );
+    require(b, READY);
+    let closed = format!(
+        "window.PGPExplore.ctx.layers.length > 0 && {SHARE}.pairs().length === 0 && !{SHARE}.available() && \
+         {SHARE}.set('DEMO-002') === null && document.getElementById('xp-cmp-btn').disabled && \
+         (document.getElementById('xp-cmp-btn').click(), document.getElementById('xp-cmp').hidden)"
+    );
+    assert_eq!(
+        eval(
+            b,
+            &format!("{SHARE}.state().state === 'loading' && {closed}")
+        ),
+        Value::Bool(true),
+        "Compare is closed while the family check waits: {}",
+        text(b, &format!("JSON.stringify({SHARE}.state())"))
+    );
+    // The check gives up after 15 s: wait up to twice WAIT for it.
+    if b.wait(&format!("{SHARE}.state().state === 'unreadable'"), WAIT)
+        .is_none()
+    {
+        require(b, &format!("{SHARE}.state().state === 'unreadable'"));
+    }
+    assert_eq!(
+        eval(b, &closed),
+        Value::Bool(true),
+        "Compare stays closed once the family check gave up"
+    );
+    without_script(b, &id);
+    clean(b, "a stalled child");
+}
+
+/// An empty compare list says the same, word for word, whether the only relative step 38 measured is held (DEMO-003,
+/// whose results the family page keeps closed) or step 38 measured nobody.
+fn an_empty_compare_list_says_one_thing(b: &mut Browser, base: &str) {
+    let mut said = Vec::new();
+    for keep in [CHILD, ""] {
+        let id = with_script(
+            b,
+            &"(() => { const f = window.fetch; window.fetch = async function (u) { const s = String(u && u.url || u); \
+               const r = await f.apply(this, arguments); if (!/\\/explore\\.json(\\?|$)/.test(s) || !r.ok) { return r; } \
+               const E = JSON.parse(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text()); \
+               const P = E.share.pairs, keep = P.other.map((o) => o === KEEP); \
+               Object.keys(P).forEach((k) => { if (Array.isArray(P[k])) { P[k] = P[k].filter((_, i) => keep[i]); } }); \
+               E.layers.share.count = P.other.length; E.layers.share.totals = { all: P.other.length, kept: P.other.length }; \
+               return new Response(new Blob([JSON.stringify(E)]).stream().pipeThrough(new CompressionStream('gzip')), { status: 200 }); }; })();"
+                .replace("KEEP", &js_str(keep)),
+            &format!("{base}runs/{MAIN}/explore.html"),
+        );
+        require(b, READY);
+        require(b, &format!("{SHARE}.state().state === 'ready'"));
+        eval(b, "document.getElementById('xp-cmp-btn').click(); true");
+        require(b, "!document.getElementById('xp-cmp').hidden");
+        said.push((
+            text(b, "document.querySelector('#xp-cmp .xp-note').textContent"),
+            text(b, &format!("{SHARE}.state().note")),
+            text(b, &format!("String({SHARE}.state().count)")),
+        ));
+        without_script(b, &id);
+    }
+    assert_eq!(said[0], said[1], "a held relative is told apart from none");
+    clean(b, "an empty compare list");
+}
+
 /// The page with a script that runs before the page's own, then without it.
 fn with_script(b: &mut Browser, script: &str, page: &str) -> String {
     let added = call(
@@ -958,25 +1136,33 @@ fn a_changed_snapshot_stops_the_page(b: &mut Browser, base: &str) {
 }
 
 /// The page draws at most 20,000 structural variants once it knows which are open: explore.json with more than
-/// that (here 20,000 untagged calls and five tagged with a result to act on, open on this adult's page) is cut
-/// back to the cap, and the layer says so.
+/// that (here 20,000 unclassified calls tagged with a synthetic result open on this adult's page, and five classified
+/// untagged ones in gene ZZCAP) is cut back to the cap, the classified calls are kept, and the layer list says
+/// how many calls were not drawn, never which kind.
 fn the_sv_cap_holds_after_the_veil(b: &mut Browser, base: &str) {
     let id = with_script(
         b,
         "(() => { const f = window.fetch; window.fetch = async function (u) { const s = String(u && u.url || u); \
            const r = await f.apply(this, arguments); if (!/\\/explore\\.json(\\?|$)/.test(s) || !r.ok) { return r; } \
            const E = JSON.parse(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text()); \
-           const open = (E.dict.gate || []).findIndex((g) => g === false); \
+           E.dict.veil = E.dict.veil || []; E.dict.gate = E.dict.gate || []; E.dict.veil.push('zz-open-tag'); E.dict.gate.push(false); \
+           const open = E.dict.veil.length - 1; \
            const c = { chrom: [], s: [], e: [], type: [], len: [], chrom2: [], pos2: [], gene: [], n_genes: [], class: [], zyg: [], step: [], veil: [] }; \
            for (let i = 0; i < 20005; i++) { c.chrom.push('chr1'); c.s.push(1000000 + i * 100); c.e.push(1000050 + i * 100); c.type.push('DEL'); \
              c.len.push(50); c.chrom2.push(null); c.pos2.push(null); c.gene.push(null); c.n_genes.push(0); c.class.push(null); c.zyg.push('het'); \
-             c.step.push('22'); c.veil.push(i >= 20000 && open >= 0 ? open : -1); } \
+             const cls = i >= 20000; c.gene[i] = cls ? 'ZZCAP' : null; c.class[i] = cls ? '5' : null; \
+             c.step.push('22'); c.veil.push(!cls && open >= 0 ? open : -1); } \
            E.sv = c; window.__svOpen = open; \
            return new Response(new Blob([JSON.stringify(E)]).stream().pipeThrough(new CompressionStream('gzip')), { status: 200 }); }; })();",
         &format!("{base}runs/{MAIN}/explore.html"),
     );
     require(b, READY);
     without_script(b, &id);
+    assert_eq!(
+        eval(b, "window.__svOpen >= 0"),
+        Value::Bool(true),
+        "an open tag, so the tagged calls outnumber the cap"
+    );
     let st = eval(
         b,
         "(() => { const L = window.PGPExplore.ctx.layers.find((l) => l.name === 'sv'); return L.state(); })()",
@@ -984,36 +1170,72 @@ fn the_sv_cap_holds_after_the_veil(b: &mut Browser, base: &str) {
     assert_eq!(number(field(&st, "count")), Some(20_000.0), "{st:?}");
     let note = string(field(&st, "note")).unwrap_or("");
     assert!(
-        note.contains("at most 20,000"),
-        "the layer says it was cut: {note:?}"
+        note.contains("5 calls not drawn")
+            && note.contains("at most 20,000")
+            && !note.contains("unclassified"),
+        "the layer says how many were cut, and only that: {note:?}"
+    );
+    let kept = number(&eval(
+        b,
+        "window.PGPExplore.ctx.layers.find((l) => l.name === 'sv').search('ZZCAP').length",
+    ));
+    assert_eq!(
+        kept,
+        Some(2.0),
+        "the classified calls are kept over unclassified ones"
+    );
+    eval(b, "window.PGPExplore.ctx.flyTo({ chrom: 'chr2' }); true");
+    require(
+        b,
+        "/5 calls not drawn/.test(document.getElementById('xp-layer-list').textContent)",
     );
     clean(b, "the capped calls");
 }
 
 /// A replay state that does not say whether the person is a child holds the page: a last frame that is null,
-/// and one whose plugins have no family entry. DEMO-002 is an adult; its frames are put back after.
+/// one whose plugins have no family entry, and family entries of the wrong shape (the families not a list, a
+/// family without its address, child not a boolean), each of which an adult's page would read as an adult's.
+/// DEMO-002 is an adult; its frames are put back after.
 fn a_state_without_its_family_holds(b: &mut Browser, base: &str, site: &Path) {
     let path = site.join("runs/DEMO-002/frames.json");
     let saved = fs::read_to_string(&path).unwrap();
     let page = format!("{base}runs/DEMO-002/explore.html");
-    let mut v = loads(&saved).unwrap();
-    let Value::Object(top) = &mut v else {
-        panic!("frames.json is not an object")
+    let with_plugins = |plugins: &str| -> String {
+        let mut v = loads(&saved).unwrap();
+        let Value::Object(top) = &mut v else {
+            panic!("frames.json is not an object")
+        };
+        let Some(Value::Array(frames)) = top.get_mut("frames") else {
+            panic!("no frames")
+        };
+        let Some(Value::Object(last)) = frames.last_mut() else {
+            panic!("no frame")
+        };
+        let Some(Value::Object(st)) = last.get_mut("state") else {
+            panic!("no state")
+        };
+        st.insert("plugins".into(), loads(plugins).unwrap());
+        pycompat::json::dumps(&v, &pycompat::json::Dump::default()).unwrap()
     };
-    let Some(Value::Array(frames)) = top.get_mut("frames") else {
-        panic!("no frames")
-    };
-    let Some(Value::Object(last)) = frames.last_mut() else {
-        panic!("no frame")
-    };
-    let Some(Value::Object(st)) = last.get_mut("state") else {
-        panic!("no state")
-    };
-    st.insert("plugins".into(), Value::Object(Default::default()));
-    let no_family = pycompat::json::dumps(&v, &pycompat::json::Dump::default()).unwrap();
     for (what, body) in [
         ("a null frame", r#"{"frames": [null]}"#.to_owned()),
-        ("plugins with no family", no_family),
+        ("plugins with no family", with_plugins("{}")),
+        (
+            "families that are not a list",
+            with_plugins(r#"{"family": {"kind": "member", "child": false, "families": "bad"}}"#),
+        ),
+        (
+            "a family without its address",
+            with_plugins(
+                r#"{"family": {"kind": "member", "child": false, "families": [{"name": "DEMO-FAMILY"}]}}"#,
+            ),
+        ),
+        (
+            "child that is not a boolean",
+            with_plugins(
+                r#"{"family": {"kind": "member", "child": "false", "families": [{"name": "DEMO-FAMILY", "url": "../../runs/DEMO-FAMILY/"}]}}"#,
+            ),
+        ),
     ] {
         fs::write(&path, body).unwrap();
         go(b, &page);
@@ -1104,6 +1326,9 @@ fn the_explorer_draws_the_demo_and_keeps_its_veil() {
     bases_edges(&mut b, &base);
     broken_tiles(&mut b, &base);
     compare_keeps_a_closed_child_out(&mut b, &base);
+    compare_drops_a_child_held_since(&mut b, &base);
+    a_stalled_child_stalls_only_compare(&mut b, &base);
+    an_empty_compare_list_says_one_thing(&mut b, &base);
     a_changed_snapshot_stops_the_page(&mut b, &base);
     the_sv_cap_holds_after_the_veil(&mut b, &base);
     a_state_without_its_family_holds(&mut b, &base, &demo);

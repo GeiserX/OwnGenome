@@ -404,7 +404,10 @@ function svLayer() {
         zyg: r.zyg, step: String(r.step || '22'), veil: tagOf(E, r.veil) }));
       const open = rows.filter(shows);
       if (open.length > SV_CAP) {
-        open.sort((a, b) => (b.veil ? 1 : 0) - (a.veil ? 1 : 0) || (b.cls ? 1 : 0) - (a.cls ? 1 : 0) || ((b.len || b.e - b.s) - (a.len || a.e - a.s)));
+        // Classified calls first, the highest class first (5 before 4), then a tagged call, then the longest: the cap
+        // never drops a classified call while it keeps an unclassified one.
+        const rank = (r) => (r.cls ? (Number.isFinite(Number(r.cls)) ? Number(r.cls) : 0) + 1 : 0);
+        open.sort((a, b) => rank(b) - rank(a) || (b.veil ? 1 : 0) - (a.veil ? 1 : 0) || ((b.len || b.e - b.s) - (a.len || a.e - a.s)));
         open.slice(SV_CAP).forEach((r) => { r.capped = true; });
         capped = open.length - SV_CAP;
       }
@@ -417,7 +420,10 @@ function svLayer() {
     },
     state() {
       st = stateOf(ctx, 'sv', shownN || rows.filter(shows).length);
-      if (capped && st.state === 'ready') { st.note = (st.note ? st.note + '; ' : '') + 'the page draws at most ' + comma(SV_CAP) + ' calls: the ' + comma(capped) + ' shortest unclassified ones are left off'; }
+      if (capped && st.state === 'ready') {
+        st.cut = comma(capped) + (capped === 1 ? ' call' : ' calls') + ' not drawn (the page draws at most ' + comma(SV_CAP) + ')';
+        st.note = (st.note ? st.note + '; ' : '') + st.cut;
+      }
       return st;
     },
     frame(view) {

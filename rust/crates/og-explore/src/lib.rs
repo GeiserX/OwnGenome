@@ -99,14 +99,25 @@ impl Request<'_> {
 
     /// The person's secondary-findings choice, as the live site reads it:
     /// a choice that cannot be read counts as off, and so does one whose
-    /// file leads out of the run's folder ([`contained`]).
+    /// file leads out of the run's folder ([`contained`]). Each file is
+    /// checked only when the choice is read from it, in the reader's order:
+    /// the saved choice first, then `logs/run_status.tsv` only without one.
     pub fn secondary(&self) -> bool {
         let dir = self.root.join(self.run);
-        let escapes = [og_runlog::files::PREFERENCE, "logs/run_status.tsv"]
-            .iter()
-            .map(|f| dir.join(f))
-            .any(|p| std::fs::symlink_metadata(&p).is_ok() && !contained(self.root, self.run, &p));
-        !escapes && og_runlog::files::secondary_findings_enabled(&dir).unwrap_or(false)
+        let escapes = |f: &str| {
+            let p = dir.join(f);
+            std::fs::symlink_metadata(&p).is_ok() && !contained(self.root, self.run, &p)
+        };
+        if escapes(og_runlog::files::PREFERENCE) {
+            return false;
+        }
+        match og_runlog::files::saved_secondary_findings(&dir) {
+            Ok(Some(saved)) => return saved,
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        !escapes("logs/run_status.tsv")
+            && og_runlog::files::secondary_findings_enabled(&dir).unwrap_or(false)
     }
 
     /// The stamp of this request's inputs.

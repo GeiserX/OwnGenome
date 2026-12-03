@@ -14,6 +14,11 @@
 //                              or null) and redraws.
 //   ctx.share.current()        the pair shown, or null
 //   ctx.share.colours          {ibd1, ibd2}: the two paints, for the panel's key
+//   ctx.share.available()      whether the family check has answered: until it does, and after one that fails or
+//                              times out, there is no pair, state() is not ready and set() paints nothing
+//   ctx.share.check()          ask the family check again (the page does every 30 s, and the UI before it opens
+//                              Compare or paints a pair): a Promise of available(). A relative held since is
+//                              dropped, and unpainted if shown (ctx 'share' fires when that changes anything)
 //
 // What it paints: on the chromosome, one rail under the fibre where one copy is shared (IBD1) and a second rail
 // over it where both are (IBD2): the count of rails is the count of copies, the colour says it again. Step 38
@@ -26,6 +31,10 @@ import { rgba, smooth, clamp } from './explore-gl.js';
 import { rowsOf, stateOf, comma, label, sizeWords, centreOf, withA, PAL } from './explore-layers.js';
 
 const INK = '#f0efec', INK2 = '#c3c2b7', INK3 = '#8f8d86';
+// The one text for a compare list with nobody in it, whether step 38 measured nobody or the family check held every
+// relative it measured: a different text would tell a reader that a relative is held.
+export const NO_PAIR = 'No relative to compare with on this page.';
+const CHECK_EVERY_MS = 30000, CHECK_TIMEOUT_MS = 15000;
 
 // The relatives the family page keeps closed leave explore.json's share before anything reads it: the layer, the
 // compare panel and the counts. Who is closed is the family page's own rule, read by core.js (PGPUI.familyClosed:
@@ -56,16 +65,26 @@ export async function holdRelatives(E, gate, base) {
   if (lay) {
     lay.count = n;
     if (lay.totals) { lay.totals = { all: n, kept: n }; }
-    if (!n) { lay.empty = 'No relative to compare with on this page: the family page keeps their results closed.'; }
+    if (!n) { lay.empty = NO_PAIR; }
   }
+}
+
+// The family check, off the boot path: explore-main.js takes explore.json's `share` out of the document before any
+// layer reads it and hands it here once the scene has started. It returns to the document only through holdRelatives,
+// and is checked again every 30 s, as the family page rechecks its children (family-page.js), since a child's
+// first result to act on can arrive after the page loaded. Until the first check answers, and whenever one fails or
+// does not answer in 15 s, Compare stays closed.
+export function watchRelatives(ctx, raw, gate, base) {
+  if (ctx.share && typeof ctx.share.watch === 'function') { ctx.share.watch(raw, gate, base); }
 }
 
 export function createShare(ctx) {
   const E = ctx.doc.explore, M = ctx.doc.map;
-  let pairs = [], cur = null;
-  const per = {};
-  if (E && E.share && E.share.pairs) {
-    const S = E.share;
+  let pairs = [], cur = null, per = {}, status = 'pending', watched = null, inflight = null;
+  function build() {
+    pairs = []; per = {};
+    const S = status === 'open' && E ? E.share : null;
+    if (!S || !S.pairs) { return; }
     pairs = rowsOf(S.pairs).map((p) => {
       const P = (S.per || {})[p.other] || null, by = {};
       if (P && P.chroms) { rowsOf(P.chroms).forEach((c) => { by[c.chrom] = c; }); }
@@ -91,12 +110,48 @@ export function createShare(ctx) {
         sharedCm: p.shared_cm, ibd2Cm: p.ibd2_cm, longestCm: p.longest_cm, segments: p.segments, hasSegments: !!p.has_segments && segs.length > 0, words, chroms };
     });
   }
+  const keyOf = () => status + '|' + pairs.map((p) => p.id).join(',') + '|' + (cur ? cur.id : '');
+  // A check's answer: the held relatives are gone from the list, and the one shown is unpainted if it went.
+  function settle(good) {
+    const before = keyOf();
+    status = good ? 'open' : 'failed';
+    if (good && E && watched.raw) { E.share = watched.raw; }
+    build();
+    if (cur && !pairs.some((q) => q.id === cur.id && q.hasSegments)) { cur = null; }
+    if (keyOf() !== before) { ctx.emit('share', cur); ctx.redraw(); }
+    return good;
+  }
+  // A check asked before the page hands the relatives over (an address read at 'ready') waits for them.
+  let begin = null;
+  const begun = new Promise((res) => { begin = res; });
+  function check() {
+    if (!watched) { return begun.then(check); }
+    if (!watched.raw) { return Promise.resolve(settle(true)); }
+    if (inflight) { return inflight; }
+    let timer = 0;
+    const late = new Promise((res, rej) => { timer = window.setTimeout(() => rej(new Error('the family check did not answer')), CHECK_TIMEOUT_MS); });
+    inflight = Promise.race([holdRelatives({ share: watched.raw, layers: E && E.layers }, watched.gate, watched.base), late])
+      .then(() => true, () => false)
+      .then((good) => { window.clearTimeout(timer); inflight = null; return settle(good); });
+    return inflight;
+  }
   const api = {
     colours: { ibd1: PAL.ibd1, ibd2: PAL.ibd2 },
     state() {
+      if (status === 'pending') { return { state: 'loading', note: '', count: 0 }; }
+      if (status === 'failed') { return { state: 'unreadable', note: 'this page could not check which relatives it may show, so Compare stays closed', count: 0 }; }
       const s = stateOf(ctx, 'share', pairs.length);
-      if (s.state === 'ready' && pairs.length) { s.note = pairs.length + ' relative' + (pairs.length === 1 ? '' : 's') + ' measured' + (cur ? '; showing ' + cur.id : '; off until a relative is picked'); }
+      if (s.state === 'ready') { s.note = pairs.length ? pairs.length + ' relative' + (pairs.length === 1 ? '' : 's') + ' measured' + (cur ? '; showing ' + cur.id : '; off until a relative is picked') : NO_PAIR; }
       return s;
+    },
+    available() { return status === 'open'; },
+    check,
+    watch(raw, gate, base) {
+      if (watched) { return; }
+      watched = { raw, gate, base };
+      begin();
+      check();
+      if (raw) { window.setInterval(() => { if (!document.hidden) { check(); } }, CHECK_EVERY_MS); }
     },
     pairs() { return pairs.slice(); },
     current() { return cur; },

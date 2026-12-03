@@ -109,7 +109,19 @@ impl Snapshot {
             ("results", results.clone()),
             ("summary_run_id", producer),
         ]));
-        let hash = hex(&Sha256::digest(body.as_bytes()));
+        // The hash keys explore.json too, which reads the summary itself
+        // (exact fractions the results round away), so it covers both. An
+        // in-process summary stamps the current minute; leave it out, as
+        // for the results, or the hash moves every minute.
+        let mut stamped = served.clone().unwrap_or(Value::Null);
+        if let Value::Object(s) = &mut stamped {
+            s.shift_remove("generated_utc");
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(body.as_bytes());
+        hasher.update(b"\n");
+        hasher.update(dumps_compact(&stamped).as_bytes());
+        let hash = hex(&hasher.finalize());
         Ok(Self {
             body,
             hash,

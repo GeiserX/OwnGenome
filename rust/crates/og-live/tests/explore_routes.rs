@@ -405,3 +405,80 @@ fn the_explorer_only_uses_results_from_the_requested_snapshot() {
     assert!(built_from.is_some());
     assert_eq!(sent.get("summary").cloned(), built_from);
 }
+
+/// Results that round the summary away: they never change with it.
+fn build_ignoring_summary(
+    name: &str,
+    _: &Value,
+    a: Option<&BTreeSet<String>>,
+    b: Option<&Value>,
+) -> Result<Value, String> {
+    build(name, &Value::Null, a, b)
+}
+
+#[test]
+fn a_summary_change_the_results_round_away_changes_the_snapshot_hash() {
+    let s = Site::new("explore-summary-hash");
+    let mut cfg = s.config(true, true);
+    cfg.results = Some(ResultsFns {
+        build: build_ignoring_summary,
+        overview,
+    });
+    let srv = start(cfg);
+    let p = srv.port();
+    let route = format!("/runs/{RUN}/snapshot.json");
+    let summary = |share: &str| {
+        write(
+            &s.w.root().join(RUN).join("summary.json"),
+            &format!(r#"{{"sections": {{}}, "share": {share}}}"#),
+        );
+    };
+    summary("0.021");
+    let first = get(p, &route);
+    let before = first.header("etag").unwrap().trim_matches('"').to_owned();
+    summary("0.024");
+    let second = get(p, &route);
+    assert_eq!(
+        first.body, second.body,
+        "the results moved with the summary"
+    );
+    let after = second.header("etag").unwrap().trim_matches('"').to_owned();
+    assert_ne!(
+        before, after,
+        "explore.json's summary changed under one hash"
+    );
+    let explore = |h: &str| get(p, &format!("/runs/{RUN}/explore.json?snapshot={h}"));
+    assert_eq!(explore(&before).status, 409);
+    assert!(s.calls().is_empty());
+    assert_eq!(explore(&after).status, 200);
+    let calls = s.calls();
+    let Value::Object(sent) = loads(&calls[0].1).unwrap() else {
+        panic!("og's stdin is not an object");
+    };
+    let sent = og_live::state::dumps(sent.get("summary").unwrap());
+    assert!(sent.contains("0.024"), "{sent}");
+}
+
+#[test]
+fn the_summary_minute_stamp_leaves_the_snapshot_hash_alone() {
+    let s = Site::new("explore-summary-stamp");
+    let mut cfg = s.config(true, true);
+    cfg.results = Some(ResultsFns {
+        build: build_ignoring_summary,
+        overview,
+    });
+    let srv = start(cfg);
+    let p = srv.port();
+    let route = format!("/runs/{RUN}/snapshot.json");
+    let summary = |at: &str| {
+        write(
+            &s.w.root().join(RUN).join("summary.json"),
+            &format!(r#"{{"sections": {{}}, "share": 0.021, "generated_utc": "{at}"}}"#),
+        );
+    };
+    summary("2026-01-01T10:00Z");
+    let before = get(p, &route).header("etag").unwrap().to_owned();
+    summary("2026-01-01T10:01Z");
+    let after = get(p, &route).header("etag").unwrap().to_owned();
+    assert_eq!(before, after, "the summary's minute stamp moved the hash");
+}

@@ -1111,3 +1111,87 @@ fn a_haploid_genotype_is_a_callers_answer() {
     );
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_withheld_breakend_takes_no_class_from_an_insertion_at_its_place() {
+    let root = genome_dir("annotsv-bnd");
+    // LDLR, a secondary-only gene, in the slice; a breakend whose mate lies
+    // on it, and an insertion at the breakend's own POS.
+    let gtf = root.join("reference/gencode.v50.basic.genes.gtf");
+    let mut text = fs::read_to_string(&gtf).unwrap();
+    text.push_str(
+        "chr19\tHAVANA\tgene\t11089462\t11133820\t.\t+\t.\tgene_id \"ENSG00000130164.15\"; \
+         gene_type \"protein_coding\"; gene_name \"LDLR\";\n",
+    );
+    fs::write(&gtf, text).unwrap();
+    gz(
+        sv_path(&root),
+        &format!(
+            "{HEAD}chr4\t50000\tins1\tN\t<INS>\t.\tPASS\tSVTYPE=INS;SVLEN=300\tGT\t0/1\n\
+             chr4\t50000\tbnd1\tN\tN[chr19:11100100[\t.\tPASS\tSVTYPE=BND;CHR2=chr19;END=11100100\tGT\t0/1\n"
+        ),
+    );
+    fs::write(root.join(RUN).join(og_runlog::files::PREFERENCE), "false\n").unwrap();
+    let assets = repo().join("assets");
+    // AnnotSV's rows of both calls: the insertion's class is drawn, the
+    // withheld breakend's (TRA, SURVIVOR's word for it) never is.
+    let input = with_section(
+        &stdin_with(&["CFTR"], true),
+        "annotsv",
+        r#"{"title":"AnnotSV","step":"05","state":"ok","source":"annotsv/DEMO-005.tsv","data":{"rows":[
+            {"sv":"chr4:50000-50000","type":"INS","genes":[],"acmg_class":"4","gt":"0/1"},
+            {"sv":"chr4:50000-50000","type":"TRA","genes":[],"acmg_class":"5","gt":"0/1"},
+            {"sv":"chr4:50000-50000","type":"","genes":[],"acmg_class":"5","gt":"0/1"}]}}"#,
+    );
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    let rows: Vec<(&str, u64, &str, Option<&str>)> =
+        m.sv.rows
+            .iter()
+            .map(|r| (CHROMS[r.chrom], r.s, r.kind.as_str(), r.class.as_deref()))
+            .collect();
+    assert_eq!(rows, [("chr4", 50_000, "INS", Some("4"))]);
+    assert_eq!(m.sv.layer.totals, Some((1, 1)));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_saved_choice_is_read_whatever_the_run_status_it_never_needs() {
+    use std::os::unix::fs::symlink;
+    let root = genome_dir("choice-order");
+    let assets = repo().join("assets");
+    let run = root.join(RUN);
+    let other = root.join("OTHER-1");
+    fs::create_dir_all(other.join("logs")).unwrap();
+    fs::create_dir_all(run.join("logs")).unwrap();
+    let status = "meta\tstarted_epoch\t1\n";
+    fs::write(other.join("logs/run_status.tsv"), status).unwrap();
+    fs::write(other.join("choice"), "true\n").unwrap();
+    let pref = run.join(og_runlog::files::PREFERENCE);
+    let run_status = run.join("logs/run_status.tsv");
+    let secondary = || request(&root, &assets, b"").secondary();
+
+    // The run's own opt-in, and a run_status.tsv that leads out: the
+    // choice is the saved one, the link is never read.
+    symlink(other.join("logs/run_status.tsv"), &run_status).unwrap();
+    fs::write(&pref, "true\n").unwrap();
+    assert!(
+        secondary(),
+        "the saved opt-in was dropped for a file it never reads"
+    );
+    // Without a saved choice the link is what would be read: off.
+    fs::remove_file(&pref).unwrap();
+    assert!(!secondary());
+    // The run's own run_status.tsv: read (the positive control).
+    fs::remove_file(&run_status).unwrap();
+    fs::write(&run_status, status).unwrap();
+    assert!(secondary());
+    // A saved choice that leads out is never read: off.
+    symlink(other.join("choice"), &pref).unwrap();
+    assert!(!secondary());
+    // A saved choice that cannot be read is off, run_status.tsv or not.
+    fs::remove_file(&pref).unwrap();
+    fs::write(&pref, "maybe\n").unwrap();
+    assert!(!secondary());
+    fs::remove_dir_all(&root).unwrap();
+}
