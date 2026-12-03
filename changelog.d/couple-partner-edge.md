@@ -1,0 +1,1 @@
+- Step 39 rejects pedigrees that list a sample in two different couples before replacing any previous reports. Each sample has one couple carrier table, so the second pair could previously overwrite a shared carrier finding from the first.

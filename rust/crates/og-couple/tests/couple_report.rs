@@ -799,6 +799,68 @@ fn length_and_common_deletions() {
 }
 
 #[test]
+fn one_partner_table_cannot_be_overwritten_by_another_pair() {
+    let f = Fixture::new();
+    let t = Dir::new("partner-edges");
+    let hits = |id, records: String| format!("{id}={}", t.put(&format!("{id}.vcf"), &records));
+    let ca = hits("A", format!("{HEAD}{}", f.hit("NAGA", "0/1", 0)));
+    let cb = hits("B", format!("{HEAD}{}", f.hit("NAGA", "0/1", 7)));
+    let cc = hits("C", HEAD.to_owned());
+    let screen = |ped: &str, out: &str| {
+        og(
+            "screen",
+            &[
+                "--pedigree",
+                &t.put("pedigree.tsv", ped),
+                "--genes",
+                &f.genes,
+                "--clinvar",
+                &ca,
+                "--clinvar",
+                &cb,
+                "--clinvar",
+                &cc,
+                "--out-dir",
+                out,
+            ],
+        )
+    };
+
+    let reciprocal = format!("{PED}C\tfemale\t.\t.\t.\n");
+    let one_way = reciprocal.replace("B\tmale\t.\t.\tA", "B\tmale\t.\t.\t.");
+    let out = t.path("out");
+    for ped in [&reciprocal, &one_way] {
+        let (rc, log) = screen(ped, &out);
+        assert_eq!(rc, 0, "{log}");
+        let res = by_gene(&format!("{out}/B_couple_carrier.tsv"));
+        assert_eq!(cell(&res, "NAGA", "result"), "shared");
+    }
+
+    let files = [
+        "couple_A_B.tsv",
+        "couple_A_B.md",
+        "A_couple_carrier.tsv",
+        "B_couple_carrier.tsv",
+    ];
+    let saved = files.map(|name| std::fs::read(format!("{out}/{name}")).unwrap());
+    let conflict = one_way.replace("C\tfemale\t.\t.\t.", "C\tfemale\t.\t.\tB");
+    let (rc, log) = screen(&conflict, &out);
+    assert_eq!(rc, 2, "{log}");
+    assert!(
+        log.contains("'B' is named as partner by both 'A' and 'C'"),
+        "{log}"
+    );
+    for (name, before) in files.into_iter().zip(saved) {
+        assert_eq!(std::fs::read(format!("{out}/{name}")).unwrap(), before);
+    }
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), files.len());
+
+    let fresh = t.path("fresh");
+    assert_eq!(screen(&conflict, &fresh).0, 2);
+    assert!(!std::path::Path::new(&fresh).exists());
+}
+
+#[test]
 fn red_controls() {
     let f = Fixture::new();
     let t = Dir::new("red");
