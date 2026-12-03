@@ -29,7 +29,10 @@ pub(crate) fn allele_filter<'a>(site: &'a str, info: &'a str, alt: usize, n: usi
     if site != "PASS" {
         return site;
     }
-    let Some(raw) = info.split(';').find_map(|v| v.strip_prefix("AS_FilterStatus=")) else {
+    let Some(raw) = info
+        .split(';')
+        .find_map(|v| v.strip_prefix("AS_FilterStatus="))
+    else {
         return site;
     };
     let mut filters = raw.split('|');
