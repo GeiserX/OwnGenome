@@ -28,7 +28,7 @@ CASE_TIMEOUT=${CASE_TIMEOUT:-300}
 if [ "${1:-}" = "--self-test" ]; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm example/tool:1.0 true' > "${tmp}/planted-clean.sh"
+  printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm example/tool:1.0 true' 'docker run --rm example/tool:1.0' > "${tmp}/planted-clean.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'docker run --rm "" true || true' > "${tmp}/planted-empty-image.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'exit 3' > "${tmp}/planted-exit.sh"
   # shellcheck disable=SC2016  # the dollar signs are the test input

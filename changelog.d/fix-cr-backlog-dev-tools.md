@@ -1,0 +1,1 @@
+- Detect escaped Python interpreter mentions and keep the match visible in diagnostics. Check quoted Nextflow selectors correctly, keep installer log comparisons stable, and bypass proxies for loopback smoke tests.

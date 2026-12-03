@@ -16,13 +16,20 @@ static MENTIONS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?-u:\b(?:python|pypy|pip)[0-9]*(?:\.[0-9]+)*\b)",
         r"|(?-u:\b(?:pipx|uv|uvx|PYTHON_IMAGE|OG_PYTHON)\b)",
-        // Raw spellings that the earlier gate recognized when reading literals.
-        r"|(?-u:\B)\\(?:x70|u\{0*70\})(?:ython|ypy|ip)[0-9]*(?:\.[0-9]+)*(?-u:\b)",
         // Consume the full run before a heredoc can match its last two brackets.
         r"|<{3,}",
         r#"|<<-?[ \t]*['"\\]?(?i:py[a-z0-9_]*|[a-z0-9_]*python[a-z0-9_]*|eopy)(?-u:\b)"#,
     ))
     .expect("valid interpreter mention pattern")
+});
+
+static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\\\\|\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]+)\})")
+        .expect("valid source escape pattern")
+});
+static WORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:(?:[^\s"'\\]+)|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"#)
+        .expect("valid shebang word pattern")
 });
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,10 +40,16 @@ pub struct Finding {
     pub text: String,
 }
 
-fn finding(rel: &str, line: usize, kind: &'static str, text: &str) -> Finding {
+fn finding(rel: &str, line: usize, kind: &'static str, text: &str, matched_at: usize) -> Finding {
+    let offset = text[..matched_at].trim_start().chars().count();
     let text = text.trim();
-    let text = if text.chars().count() > 120 {
-        format!("{}...", text.chars().take(117).collect::<String>())
+    let length = text.chars().count();
+    let text = if length > 120 {
+        let start = offset.saturating_sub(45).min(length - 114);
+        let prefix = if start == 0 { "" } else { "..." };
+        let excerpt: String = text.chars().skip(start).take(114).collect();
+        let suffix = if start + 114 < length { "..." } else { "" };
+        format!("{prefix}{excerpt}{suffix}")
     } else {
         text.to_owned()
     };
@@ -56,7 +69,36 @@ fn owned_path(rel: &str) -> Option<Finding> {
     .iter()
     .any(|suffix| name.ends_with(suffix))
         || matches!(name, "Snakefile" | "snakefile"))
-    .then(|| finding(rel, 0, "file", "a Python file"))
+    .then(|| finding(rel, 0, "file", "a Python file", 0))
+}
+
+fn shebang_command(line: &str) -> Option<std::ops::Range<usize>> {
+    let body = line.strip_prefix("#!")?;
+    let mut words = WORD.find_iter(body);
+    let mut command = words.next()?;
+    if command.as_str().rsplit('/').next() == Some("env") {
+        let mut options = true;
+        loop {
+            command = words.next()?;
+            let word = command.as_str();
+            if word.starts_with('#') {
+                return None;
+            }
+            if options
+                && matches!(
+                    word,
+                    "-u" | "--unset" | "-C" | "--chdir" | "-P" | "-a" | "--argv0"
+                )
+            {
+                words.next()?;
+            } else if options && word == "--" {
+                options = false;
+            } else if !word.contains('=') && (!options || !word.starts_with('-')) {
+                break;
+            }
+        }
+    }
+    Some(command.start() + 2..command.end() + 2)
 }
 
 fn covered(rel: &str, text: &str) -> bool {
@@ -110,14 +152,25 @@ pub fn scan_text(rel: &str, text: &str) -> Vec<Finding> {
     }
     let mut findings = Vec::new();
     for (index, line) in text.lines().enumerate() {
-        let kind = if index == 0 && line.starts_with("#!") {
-            "shebang"
-        } else {
-            "mention"
-        };
-        for mention in MENTIONS.find_iter(line) {
+        let decoded = ESCAPES.replace_all(line, |m: &regex::Captures<'_>| {
+            m.get(1)
+                .or_else(|| m.get(2))
+                .and_then(|digits| u8::from_str_radix(digits.as_str(), 16).ok())
+                .filter(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .map_or_else(|| m[0].to_owned(), |b| char::from(b).to_string())
+        });
+        let command = (index == 0).then(|| shebang_command(&decoded)).flatten();
+        for mention in MENTIONS.find_iter(&decoded) {
             if !mention.as_str().starts_with("<<<") {
-                findings.push(finding(rel, index + 1, kind, line));
+                let kind = if command
+                    .as_ref()
+                    .is_some_and(|r| r.contains(&mention.start()))
+                {
+                    "shebang"
+                } else {
+                    "mention"
+                };
+                findings.push(finding(rel, index + 1, kind, &decoded, mention.start()));
             }
         }
     }
@@ -378,13 +431,26 @@ mod tests {
     fn continuations_and_compact_comments_are_scanned_at_their_source_lines() {
         assert_eq!(
             scan_text("script.sh", "printf ok\npython3\\\n    -V\n"),
-            [finding("script.sh", 2, "mention", "python3\\")]
+            [finding("script.sh", 2, "mention", "python3\\", 0)]
         );
         for path in ["source.rs", "source.js"] {
             assert_eq!(
                 scan_text(path, "/*python3*/\n"),
-                [finding(path, 1, "mention", "/*python3*/")]
+                [finding(path, 1, "mention", "/*python3*/", 2)]
             );
+        }
+    }
+
+    #[test]
+    fn env_split_shebang_skips_whole_assignments() {
+        for prefix in [
+            r#"#!/usr/bin/env -S NAME="a b" "#,
+            "#!/usr/bin/env -S -- NAME=value ",
+        ] {
+            let line = [prefix, "py", "thon3 -V"].concat();
+            let findings = scan_text("launcher", &line);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].kind, "shebang", "{line}");
         }
     }
 
@@ -530,6 +596,23 @@ mod tests {
         for path in ["Snakefile", "module.py.in", "app.pyz", "x.pyx"] {
             assert_eq!(scan_text(path, "").first().unwrap().kind, "file");
         }
+    }
+
+    #[test]
+    fn literal_escapes_and_late_mentions_are_visible() {
+        let name = ["py", r"\x74", "hon3"].concat();
+        let line = format!("{} \"{name}\"", "_".repeat(150));
+        let findings = scan_text("tool.rs", &line);
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].text.contains(&["py", "thon3"].concat()));
+    }
+
+    #[test]
+    fn a_shebang_comment_is_a_mention() {
+        let line = ["#!/usr/bin/env -S bash # py", "thon3"].concat();
+        let findings = scan_text("tool", &line);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].kind, "mention");
     }
 
     #[test]
