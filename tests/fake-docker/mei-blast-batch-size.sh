@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Step 50 must run MEGAnE with BLAST's query batch capped (BATCH_SIZE=10000),
-# in the bash step and in the MEI process alike. With BLAST's own batch size,
-# the search of a whole genome's unmapped reads against the genome took
-# MEGAnE's blastn past 16 GB, and past 28 GB, on a 30x genome.
+# in the bash step and in the MEI process alike. This reduces peak memory
+# during the search of unmapped reads.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
