@@ -2,13 +2,14 @@ use super::{container, container_path, keep, panels};
 use crate::install::{Missing, Run, shell_quote};
 use crate::lock;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 const RAW: &str = "clinvar.vcf.gz";
 const CHR: &str = "clinvar_chr.vcf.gz";
 const PATHOGENIC: &str = "clinvar_pathogenic_chr.vcf.gz";
 const CONFLICTING: &str = "clinvar_conflicting_plp_chr.vcf.gz";
+const REFRESH_INCOMPLETE: &str = ".refresh-incomplete";
 const SUBSET_PURPOSE: &str = "builds the conflicting ClinVar subset of step 06";
 
 pub(super) fn guard(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> Option<File> {
@@ -40,6 +41,22 @@ fn download(r: &Run, dir: &str, err: &mut dyn Write) -> bool {
 }
 
 pub(super) fn install(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    let marker = Path::new(dir).join(REFRESH_INCOMPLETE);
+    match fs::symlink_metadata(&marker) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: cannot check {}: {e}", marker.display());
+            return false;
+        }
+        Ok(_) => {
+            let _ = writeln!(
+                err,
+                "ERROR: ClinVar refresh is incomplete. Run ./scripts/setup.sh --refresh clinvar {}",
+                shell_quote(&r.genome),
+            );
+            return false;
+        }
+    }
     if keep::is_file(&format!("{dir}/{RAW}")) && keep::is_file(&format!("{dir}/{RAW}.tbi")) {
         let _ = writeln!(
             out,
@@ -329,7 +346,39 @@ pub(super) fn refresh(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
         );
         return false;
     }
-    if !panels::need_og(r, SUBSET_PURPOSE, out) || !build_conflicting(r, &stage, &stage, out, err) {
+    let has_conflicting =
+        panels::need_og(r, SUBSET_PURPOSE, out) && build_conflicting(r, &stage, &stage, out, err);
+    let dir_path = Path::new(dir);
+    let marker = dir_path.join(REFRESH_INCOMPLETE);
+    // Stage files can be rebuilt freely. Persist the marker before the first
+    // change to live files so the default installer cannot bless a mixed set.
+    let begin = (|| -> io::Result<()> {
+        for name in [RAW, CHR, PATHOGENIC, CONFLICTING] {
+            if name == CONFLICTING && !has_conflicting {
+                continue;
+            }
+            let file = Path::new(&stage).join(name);
+            File::open(file)?.sync_all()?;
+            File::open(Path::new(&stage).join(format!("{name}.tbi")))?.sync_all()?;
+        }
+        match File::options().write(true).create_new(true).open(&marker) {
+            Ok(file) => file.sync_all()?,
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&marker)?.is_file() => {}
+            Err(e) => return Err(e),
+        }
+        rustix::fs::fsync(File::open(dir_path)?)?;
+        Ok(())
+    })();
+    if let Err(e) = begin {
+        let _ = writeln!(
+            err,
+            "ERROR: cannot prepare ClinVar publication in {dir}: {e}"
+        );
+        return false;
+    }
+    if !has_conflicting {
         if !keep::rm_rf(
             &[
                 &format!("{stage}/{CONFLICTING}.tbi"),
@@ -361,5 +410,26 @@ pub(super) fn refresh(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
         );
         return false;
     }
-    record_release(dir, out, err)
+    if !record_release(dir, out, err) {
+        return false;
+    }
+    let finish = (|| -> io::Result<()> {
+        let release = dir_path.join("RELEASE");
+        if release.try_exists()? {
+            File::open(release)?.sync_all()?;
+        }
+        let directory = File::open(dir_path)?;
+        rustix::fs::fsync(&directory)?;
+        fs::remove_file(&marker)?;
+        rustix::fs::fsync(&directory)?;
+        Ok(())
+    })();
+    if let Err(e) = finish {
+        let _ = writeln!(
+            err,
+            "ERROR: cannot finish ClinVar publication in {dir}: {e}"
+        );
+        return false;
+    }
+    true
 }
