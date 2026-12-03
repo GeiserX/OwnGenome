@@ -6,8 +6,10 @@
 //! reads them (`og_map::facts`).
 //!
 //! The summary is what `og summary collect` makes of the run folder. The
-//! live site passes the one it serves; without one, `{run}/summary.json`
-//! is read. Either way it is used only when the run's secondary-findings
+//! live site passes the one it serves (the accepted snapshot's), and
+//! `"summary": null` when it serves none: then no summary is read at all.
+//! Without the key, `{run}/summary.json` is read, when it stays inside the
+//! run's folder. Either way it is used only when the run's secondary-findings
 //! choice allows it: with the choice off, a summary that is not the
 //! filtered one (`secondary_findings: false`) is not read at all, the way
 //! the live site refuses it, and a finding of `results` on a gene reported
@@ -47,20 +49,28 @@ impl Input {
             });
         }
         let text = std::str::from_utf8(stdin).map_err(|_| "stdin is not UTF-8".to_owned())?;
+        // The summary key: an object is the summary, an explicit null says
+        // the caller has none (the live site serves none for the run, so the
+        // folder's is not read either), and no key reads the folder's.
         let given = if text.trim().is_empty() {
             None
         } else {
             match json::loads(text).map_err(|e| format!("stdin is not JSON: {e}"))? {
                 Value::Object(mut top) => match top.shift_remove("summary") {
-                    Some(v @ Value::Object(_)) => Some(v),
-                    Some(Value::Null) | None => None,
+                    Some(v @ Value::Object(_)) => Some(Some(v)),
+                    Some(Value::Null) => Some(None),
+                    None => None,
                     Some(_) => return Err("stdin's summary is not a JSON object".to_owned()),
                 },
                 _ => return Err("stdin is not a JSON object".to_owned()),
             }
         };
         let (summary, mut note) = match given {
-            Some(v) => (Some(v), None),
+            Some(Some(v)) => (Some(v), None),
+            Some(None) => (
+                None,
+                Some("the site serves no summary for this run yet".to_owned()),
+            ),
             None => saved(root, run),
         };
         let summary = summary.filter(|v| {
@@ -86,6 +96,14 @@ impl Input {
 fn saved(root: &Path, run: &str) -> (Option<Value>, Option<String>) {
     let rel = SUMMARY_PATH.replace("{sample}", run);
     let path = root.join(&rel);
+    if std::fs::symlink_metadata(&path).is_ok() && !crate::contained(root, run, &path) {
+        return (
+            None,
+            Some(format!(
+                "{rel} leads out of the run's folder, so it is not read"
+            )),
+        );
+    }
     match std::fs::read_to_string(&path) {
         Ok(text) => match json::loads(&text) {
             Ok(v @ Value::Object(_)) => (Some(v), None),

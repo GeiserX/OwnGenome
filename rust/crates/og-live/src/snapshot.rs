@@ -18,6 +18,9 @@ pub(crate) struct Snapshot {
     pub hash: String,
     pub active: bool,
     pub results: Value,
+    /// The summary the snapshot's results were built from, `None` when it
+    /// had none: what the explorer reads with these results.
+    pub summary: Option<Value>,
 }
 
 impl Snapshot {
@@ -83,6 +86,7 @@ impl Snapshot {
                 run.shift_remove("last_heard_utc");
             }
         }
+        let served = summary.as_ref().ok().and_then(|s| s.as_deref().cloned());
         let mut results =
             plugins::run_results(live, run, summary, crate::state::get(&state, "steps"))?;
         if let Value::Object(results) = &mut results {
@@ -111,6 +115,7 @@ impl Snapshot {
             hash,
             active: st.run == RunState::Running,
             results,
+            summary: served,
         })
     }
 }

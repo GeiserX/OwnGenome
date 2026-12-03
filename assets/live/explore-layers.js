@@ -331,10 +331,14 @@ const SV_NAME = { DEL: 'deletion', DUP: 'duplication', INV: 'inversion', INS: 'i
 const ZYG = { het: 'on one of the two copies', hom: 'on both copies', hemi: 'on the single copy' };
 const ZYG_NONE = { disagree: '(the callers disagree on one copy or both)', unknown: '(the copy count was not read)' };
 function zygWords(r) { return ZYG[r.zyg] || ZYG_NONE[r.zyg] || ZYG_NONE.unknown; }
+// The most calls the page draws (og-explore's sv::CAP). explore.json keeps at most that many untagged calls, so a
+// closed result never pushes one out; once the page knows which tags are open, the open tagged calls come on top,
+// and the page cuts again to the cap: the open tagged ones first, then classified ones, then the longest.
+const SV_CAP = 20000;
 function svLayer() {
-  let ctx = null, rows = [], by = {}, mates = {}, marks = [], nuc = [], st = null, shownN = 0, order = {};
+  let ctx = null, rows = [], by = {}, mates = {}, marks = [], nuc = [], st = null, shownN = 0, order = {}, capped = 0;
   const colour = (t) => rgba(PAL[t] || PAL.SV);
-  function shows(r) { return ctx.veil.tagOpen(r.veil); }
+  function shows(r) { return !r.capped && ctx.veil.tagOpen(r.veil); }
   function nameOf(r) { return SV_NAME[r.type] || String(r.type || 'structural variant').toLowerCase(); }
   function titleOf(r) {
     if (r.type === 'BND') { return 'Breakend joining ' + r.chrom + ' and ' + r.chrom2; }
@@ -398,6 +402,12 @@ function svLayer() {
       rows = rowsOf(E.sv).map((r, i) => ({ i, chrom: r.chrom, s: r.s, e: Math.max(r.e, r.s), type: String(r.type || '').toUpperCase(), len: r.len,
         chrom2: r.chrom2, pos2: r.pos2, gene: r.gene, nGenes: r.n_genes || 0, cls: r.class === null || r.class === undefined ? null : String(r.class),
         zyg: r.zyg, step: String(r.step || '22'), veil: tagOf(E, r.veil) }));
+      const open = rows.filter(shows);
+      if (open.length > SV_CAP) {
+        open.sort((a, b) => (b.veil ? 1 : 0) - (a.veil ? 1 : 0) || (b.cls ? 1 : 0) - (a.cls ? 1 : 0) || ((b.len || b.e - b.s) - (a.len || a.e - a.s)));
+        open.slice(SV_CAP).forEach((r) => { r.capped = true; });
+        capped = open.length - SV_CAP;
+      }
       rows.forEach((r) => {
         (by[r.chrom] = by[r.chrom] || []).push(r);
         if (r.type === 'BND' && r.chrom2 && r.pos2) { (mates[r.chrom2] = mates[r.chrom2] || []).push(r); }
@@ -405,7 +415,11 @@ function svLayer() {
       // Long calls first, so a short one draws over a long one and is picked first.
       Object.keys(by).forEach((k) => by[k].sort((a, b) => (b.e - b.s) - (a.e - a.s)));
     },
-    state() { st = stateOf(ctx, 'sv', shownN || rows.filter(shows).length); return st; },
+    state() {
+      st = stateOf(ctx, 'sv', shownN || rows.filter(shows).length);
+      if (capped && st.state === 'ready') { st.note = (st.note ? st.note + '; ' : '') + 'the page draws at most ' + comma(SV_CAP) + ' calls: the ' + comma(capped) + ' shortest unclassified ones are left off'; }
+      return st;
+    },
     frame(view) {
       marks = []; nuc = [];
       const a = straightness(view);

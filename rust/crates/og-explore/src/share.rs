@@ -5,7 +5,8 @@
 //! followed, that stays inside the root and holds `members.tsv` or
 //! `pedigree.tsv`, read by og-pedigree, that lists the run. A table that is
 //! a link out of its family folder is read as not there, as the family
-//! page reads it (`og_live::family::read_tsv`). From each, in name order, every pair
+//! page reads it (`og_live::family::read_tsv`); a members file that is one
+//! leaves the family unread. From each, in name order, every pair
 //! of `ibd_pairs.tsv` with the run in it, and that pair's stretches from
 //! `ibd_segments.tsv`. A relative in two families is read from the first.
 //!
@@ -67,11 +68,18 @@ pub struct Share {
 }
 
 /// The family folders under `root` that list `run`: (name, folder), by name.
+/// The members file og-pedigree reads (the first of [`MEMBER_PATHS`] there)
+/// must stay inside its folder, links followed, or the family is not read.
 pub fn families_of(root: &Path, run: &str) -> Vec<(String, PathBuf)> {
     og_live::family::family_dirs(root)
         .into_iter()
         .filter(|(_, d)| {
-            og_live::family::members_of(d).is_ok_and(|people| people.contains_key(run))
+            let members = MEMBER_PATHS
+                .iter()
+                .map(|p| d.join(p.trim_start_matches("{family}/")))
+                .find(|p| p.is_file());
+            members.is_some_and(|p| og_live::family::inside(&p, d))
+                && og_live::family::members_of(d).is_ok_and(|people| people.contains_key(run))
         })
         .collect()
 }

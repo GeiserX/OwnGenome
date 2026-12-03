@@ -22,7 +22,12 @@
 //! - where the reference has no bases the helix is still drawn, without letters; a view inside the
 //!   reference whose padded neighbour tile is missing keeps its letters;
 //! - reference tiles whose body breaks off after the headers never stall the queue of tiles;
-//! - a replay whose recorded state cannot be read holds the page.
+//! - DEMO-001's compare list leaves out DEMO-003, whose results the family page keeps closed: no button, no
+//!   count, no stretch painted; DEMO-002 stays;
+//! - an explore.json answered 409 (a changed snapshot) stops the page, as map.json's 409 does;
+//! - the page draws at most 20,000 structural variants once it knows which tags are open;
+//! - a replay whose recorded state cannot be read holds the page, and so does one whose last frame is null or
+//!   whose plugins have no family entry.
 //!
 //! Red controls, run by hand on 2026-12-03 on the committed engine (each turned this test red, then was
 //! restored): a person.js whose link always says `explore.html#genome` fails the 2D to 3D check ("the
@@ -853,6 +858,192 @@ fn broken_tiles(b: &mut Browser, base: &str) {
     );
 }
 
+/// DEMO-001's compare list: the family page keeps DEMO-003's results closed, so the explorer never offers,
+/// counts or paints the stretches shared with DEMO-003. DEMO-002, an adult, stays (the positive control).
+fn compare_keeps_a_closed_child_out(b: &mut Browser, base: &str) {
+    go(b, &format!("{base}runs/{MAIN}/explore.html"));
+    require(b, READY);
+    require(
+        b,
+        "window.PGPExplore.ctx.share && window.PGPExplore.ctx.share.state().state === 'ready'",
+    );
+    let ids = text(
+        b,
+        "window.PGPExplore.ctx.share.pairs().map((p) => p.id).join(' ')",
+    );
+    assert_eq!(ids, "DEMO-002", "the compare list is the open relatives");
+    assert_eq!(
+        eval(
+            b,
+            "window.PGPExplore.ctx.share.set('DEMO-003') === null && window.PGPExplore.ctx.share.segments().length === 0"
+        ),
+        Value::Bool(true),
+        "the explorer paints nothing shared with a closed child"
+    );
+    let doc = text(
+        b,
+        "JSON.stringify(window.PGPExplore.ctx.doc.explore.share) + JSON.stringify(window.PGPExplore.ctx.doc.explore.layers.share)",
+    );
+    assert!(
+        !doc.contains(CHILD),
+        "the explorer keeps the closed child's pair: {doc}"
+    );
+    assert!(
+        doc.contains("\"count\":1"),
+        "the count is the open relatives: {doc}"
+    );
+    eval(b, "document.getElementById('xp-cmp-btn').click(); true");
+    require(b, "!document.getElementById('xp-cmp').hidden");
+    let panel = text(b, "document.getElementById('xp-cmp').textContent");
+    assert!(
+        panel.contains("DEMO-002"),
+        "the panel offers the open relative: {panel:?}"
+    );
+    assert!(
+        !panel.contains(CHILD),
+        "the panel offers the closed child: {panel:?}"
+    );
+    clean(b, "the compare list");
+}
+
+/// The page with a script that runs before the page's own, then without it.
+fn with_script(b: &mut Browser, script: &str, page: &str) -> String {
+    let added = call(
+        b,
+        "Page.addScriptToEvaluateOnNewDocument",
+        &format!("{{\"source\":{}}}", js_str(script)),
+    );
+    let id = string(field(&added, "identifier")).unwrap().to_owned();
+    go(b, page);
+    id
+}
+
+fn without_script(b: &mut Browser, id: &str) {
+    call(
+        b,
+        "Page.removeScriptToEvaluateOnNewDocument",
+        &format!("{{\"identifier\":{}}}", js_str(id)),
+    );
+}
+
+/// explore.json answered 409 (the snapshot changed after map.json): the page stops as it does for map.json, and
+/// registers no layer over the map it has.
+fn a_changed_snapshot_stops_the_page(b: &mut Browser, base: &str) {
+    let id = with_script(
+        b,
+        "(() => { const f = window.fetch; window.fetch = function (u) { const s = String(u && u.url || u); \
+           if (/\\/explore\\.json(\\?|$)/.test(s)) { return Promise.resolve(new Response('The report changed. Reload it for the new explorer.\\n', { status: 409 })); } \
+           return f.apply(this, arguments); }; })();",
+        &format!("{base}runs/{MAIN}/explore.html"),
+    );
+    require(b, &format!("({READY}) || ({STOPPED})"));
+    std::thread::sleep(Duration::from_millis(800));
+    without_script(b, &id);
+    assert_eq!(
+        eval(b, STOPPED),
+        Value::Bool(true),
+        "a 409 stops the page: {}",
+        state(b)
+    );
+    let msg = text(b, "document.getElementById('xp-msg').textContent");
+    assert!(
+        msg.contains("report changed"),
+        "the stopped page says why: {msg:?}"
+    );
+    assert_eq!(
+        eval(b, "window.PGPExplore.ctx.layers.length === 0"),
+        Value::Bool(true),
+        "no layer registers over a stale map"
+    );
+}
+
+/// The page draws at most 20,000 structural variants once it knows which are open: explore.json with more than
+/// that (here 20,000 untagged calls and five tagged with a result to act on, open on this adult's page) is cut
+/// back to the cap, and the layer says so.
+fn the_sv_cap_holds_after_the_veil(b: &mut Browser, base: &str) {
+    let id = with_script(
+        b,
+        "(() => { const f = window.fetch; window.fetch = async function (u) { const s = String(u && u.url || u); \
+           const r = await f.apply(this, arguments); if (!/\\/explore\\.json(\\?|$)/.test(s) || !r.ok) { return r; } \
+           const E = JSON.parse(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text()); \
+           const open = (E.dict.gate || []).findIndex((g) => g === false); \
+           const c = { chrom: [], s: [], e: [], type: [], len: [], chrom2: [], pos2: [], gene: [], n_genes: [], class: [], zyg: [], step: [], veil: [] }; \
+           for (let i = 0; i < 20005; i++) { c.chrom.push('chr1'); c.s.push(1000000 + i * 100); c.e.push(1000050 + i * 100); c.type.push('DEL'); \
+             c.len.push(50); c.chrom2.push(null); c.pos2.push(null); c.gene.push(null); c.n_genes.push(0); c.class.push(null); c.zyg.push('het'); \
+             c.step.push('22'); c.veil.push(i >= 20000 && open >= 0 ? open : -1); } \
+           E.sv = c; window.__svOpen = open; \
+           return new Response(new Blob([JSON.stringify(E)]).stream().pipeThrough(new CompressionStream('gzip')), { status: 200 }); }; })();",
+        &format!("{base}runs/{MAIN}/explore.html"),
+    );
+    require(b, READY);
+    without_script(b, &id);
+    let st = eval(
+        b,
+        "(() => { const L = window.PGPExplore.ctx.layers.find((l) => l.name === 'sv'); return L.state(); })()",
+    );
+    assert_eq!(number(field(&st, "count")), Some(20_000.0), "{st:?}");
+    let note = string(field(&st, "note")).unwrap_or("");
+    assert!(
+        note.contains("at most 20,000"),
+        "the layer says it was cut: {note:?}"
+    );
+    clean(b, "the capped calls");
+}
+
+/// A replay state that does not say whether the person is a child holds the page: a last frame that is null,
+/// and one whose plugins have no family entry. DEMO-002 is an adult; its frames are put back after.
+fn a_state_without_its_family_holds(b: &mut Browser, base: &str, site: &Path) {
+    let path = site.join("runs/DEMO-002/frames.json");
+    let saved = fs::read_to_string(&path).unwrap();
+    let page = format!("{base}runs/DEMO-002/explore.html");
+    let mut v = loads(&saved).unwrap();
+    let Value::Object(top) = &mut v else {
+        panic!("frames.json is not an object")
+    };
+    let Some(Value::Array(frames)) = top.get_mut("frames") else {
+        panic!("no frames")
+    };
+    let Some(Value::Object(last)) = frames.last_mut() else {
+        panic!("no frame")
+    };
+    let Some(Value::Object(st)) = last.get_mut("state") else {
+        panic!("no state")
+    };
+    st.insert("plugins".into(), Value::Object(Default::default()));
+    let no_family = pycompat::json::dumps(&v, &pycompat::json::Dump::default()).unwrap();
+    for (what, body) in [
+        ("a null frame", r#"{"frames": [null]}"#.to_owned()),
+        ("plugins with no family", no_family),
+    ] {
+        fs::write(&path, body).unwrap();
+        go(b, &page);
+        require(b, &format!("({READY}) || ({STOPPED})"));
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(
+            eval(b, STOPPED),
+            Value::Bool(true),
+            "{what} holds the page: {}",
+            state(b)
+        );
+        let msg = text(b, "document.getElementById('xp-msg').textContent");
+        assert!(
+            msg.contains("could not read this run's state"),
+            "{what}: {msg:?}"
+        );
+        assert_eq!(
+            eval(
+                b,
+                "window.PGPExplore.ctx.doc.map === null && window.PGPExplore.ctx.layers.length === 0"
+            ),
+            Value::Bool(true),
+            "{what}: a held page reads no map"
+        );
+    }
+    fs::write(&path, saved).unwrap();
+    go(b, &page);
+    require(b, READY);
+}
+
 /// A replay whose recorded state cannot be read holds the page at once, as the person page does with a
 /// snapshot it cannot read: nothing is read or drawn. DEMO-002 is an adult with no result to act on, so
 /// only the unreadable state can hold it. Run last: it breaks the demo's DEMO-002.
@@ -912,6 +1103,10 @@ fn the_explorer_draws_the_demo_and_keeps_its_veil() {
     both_ways(&mut b, &base);
     bases_edges(&mut b, &base);
     broken_tiles(&mut b, &base);
+    compare_keeps_a_closed_child_out(&mut b, &base);
+    a_changed_snapshot_stops_the_page(&mut b, &base);
+    the_sv_cap_holds_after_the_veil(&mut b, &base);
+    a_state_without_its_family_holds(&mut b, &base, &demo);
     unreadable_state(&mut b, &base, &demo);
     assert!(misses.is_empty(), "{misses:#?}");
 }

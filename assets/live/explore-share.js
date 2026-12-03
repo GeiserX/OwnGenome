@@ -27,6 +27,39 @@ import { rowsOf, stateOf, comma, label, sizeWords, centreOf, withA, PAL } from '
 
 const INK = '#f0efec', INK2 = '#c3c2b7', INK3 = '#8f8d86';
 
+// The relatives the family page keeps closed leave explore.json's share before anything reads it: the layer, the
+// compare panel and the counts. Who is closed is the family page's own rule, read by core.js (PGPUI.familyClosed:
+// a child of the family whose report holds a result to act on that is not opened, or whose results cannot be read).
+// A family whose family.json cannot be read, or that this person's state does not list, keeps all its relatives
+// out. `gate.families` is this person's plugins.family.families ({name, url}); `base` the run's own address.
+export async function holdRelatives(E, gate, base) {
+  const S = E && E.share, P = S && S.pairs;
+  if (!P || !Array.isArray(P.other)) { return; }
+  const fams = (gate && gate.families) || [];
+  const read = window.PGPUI && typeof window.PGPUI.familyClosed === 'function' ? window.PGPUI.familyClosed : null;
+  const closedBy = {};
+  const names = Array.from(new Set(Array.isArray(P.family) ? P.family : []));
+  await Promise.all(names.map(async (name) => {
+    const entry = fams.find((f) => f && f.name === name && typeof f.url === 'string');
+    let closed = null;
+    if (entry && read) { try { closed = await read(new URL(entry.url, base).href); } catch (e) { closed = null; } }
+    closedBy[name] = Array.isArray(closed) ? closed : null;
+  }));
+  const keep = P.other.map((o, i) => { const c = closedBy[(P.family || [])[i]]; return !!c && c.indexOf(o) < 0; });
+  const held = keep.filter((k) => !k).length;
+  if (!held) { return; }
+  Object.keys(P).forEach((k) => { if (Array.isArray(P[k])) { P[k] = P[k].filter((_, i) => keep[i]); } });
+  const per = {};
+  P.other.forEach((o) => { if (S.per && S.per[o]) { per[o] = S.per[o]; } });
+  S.per = per;
+  const lay = E.layers && E.layers.share, n = P.other.length;
+  if (lay) {
+    lay.count = n;
+    if (lay.totals) { lay.totals = { all: n, kept: n }; }
+    if (!n) { lay.empty = 'No relative to compare with on this page: the family page keeps their results closed.'; }
+  }
+}
+
 export function createShare(ctx) {
   const E = ctx.doc.explore, M = ctx.doc.map;
   let pairs = [], cur = null;

@@ -396,4 +396,12 @@ fn the_explorer_only_uses_results_from_the_requested_snapshot() {
         panic!("invalid snapshot");
     };
     assert_eq!(sent.get("results"), want.get("results"));
+    // The summary is the one those results were built from (the fake build
+    // keeps it in the results), never one read after the snapshot.
+    let built_from = match want.get("results") {
+        Some(Value::Object(r)) => r.get("summary").cloned(),
+        _ => None,
+    };
+    assert!(built_from.is_some());
+    assert_eq!(sent.get("summary").cloned(), built_from);
 }

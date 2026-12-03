@@ -98,9 +98,15 @@ impl Request<'_> {
     }
 
     /// The person's secondary-findings choice, as the live site reads it:
-    /// a choice that cannot be read counts as off.
+    /// a choice that cannot be read counts as off, and so does one whose
+    /// file leads out of the run's folder ([`contained`]).
     pub fn secondary(&self) -> bool {
-        og_runlog::files::secondary_findings_enabled(&self.root.join(self.run)).unwrap_or(false)
+        let dir = self.root.join(self.run);
+        let escapes = [og_runlog::files::PREFERENCE, "logs/run_status.tsv"]
+            .iter()
+            .map(|f| dir.join(f))
+            .any(|p| std::fs::symlink_metadata(&p).is_ok() && !contained(self.root, self.run, &p));
+        !escapes && og_runlog::files::secondary_findings_enabled(&dir).unwrap_or(false)
     }
 
     /// The stamp of this request's inputs.
@@ -166,6 +172,7 @@ fn build_with_stamp(
         summary_note: inp.summary_note.as_deref(),
         genes: genes.as_ref(),
         secondary: inp.secondary,
+        sex: inp.facts.sex,
         veil: &veil,
     };
     Ok(Model {
@@ -200,10 +207,38 @@ pub struct Ctx<'a> {
     /// The person's secondary-findings choice: false withholds every row
     /// that names, or lies on, a gene reported only as a secondary finding.
     pub secondary: bool,
+    /// The person's sex as the map reads it: a male has one copy of chrX
+    /// outside the pseudoautosomal regions.
+    pub sex: og_map::facts::Sex,
     pub veil: &'a veil::Veil,
 }
 
+/// True when `path`, links followed, stays inside the run's folder and the
+/// root: the check the live site makes before it sends a run's file
+/// (`og_live::server`, `inside` of both), so a link from one run's file to
+/// another run's is never read.
+pub fn contained(root: &Path, run: &str, path: &Path) -> bool {
+    og_live::family::inside(path, &root.join(run)) && og_live::family::inside(path, root)
+}
+
 impl Ctx<'_> {
+    /// A run file of the contract: `Ok(Some)` when it is a file inside the
+    /// run's folder ([`contained`]), `Ok(None)` when it is not there, and
+    /// `Err` with why when it is there but leads out of the folder.
+    pub fn file(&self, path: &str) -> Result<Option<PathBuf>, String> {
+        let abs = self.abs(path);
+        if std::fs::symlink_metadata(&abs).is_err() {
+            return Ok(None);
+        }
+        if !contained(self.root, self.run, &abs) {
+            return Err(format!(
+                "{} leads out of the run's folder, so it is not read",
+                self.rel(path)
+            ));
+        }
+        Ok(abs.is_file().then_some(abs))
+    }
+
     /// `{sample}` of a contract path made this run's, relative to the root.
     pub fn rel(&self, path: &str) -> String {
         path.replace("{sample}", self.run)

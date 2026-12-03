@@ -6,8 +6,10 @@
 //!                                     {"results": the body /runs/<run>/results.json sends,
 //!                                     "summary": the summary the site serves}, the answer is
 //!                                     og's stdout (gzip). With `?snapshot=<hash>` (the page's
-//!                                     snapshot.json ETag) the results are that snapshot's, as
-//!                                     for map.json, and a snapshot that changed is 409
+//!                                     snapshot.json ETag) the results and the summary are that
+//!                                     snapshot's, as for map.json, and a snapshot that changed
+//!                                     is 409. A summary the site does not serve is sent as
+//!                                     null, which og reads as none
 //! GET /map/seq/<chrom>/<start>-<end>.txt
 //!                                     `og explore seq` of the site's reference genome
 //!                                     (`viewer_fasta`): the uppercase bases of the window,
@@ -93,10 +95,12 @@ pub fn build(req: &mut Req<'_>, name: &str) -> io::Result<()> {
         req.log("explore", &run.name, "-", 503);
         return req.send_body(503, TEXT, NO_RESULTS);
     };
-    // The results the page gated on: its snapshot's, as map.json takes them.
+    // The results the page gated on: its snapshot's, as map.json takes them,
+    // with the summary that snapshot was built from, never one read again
+    // after it (a publication in between would mix the two).
     let body = if let Some(hash) = sf::query_value(&req.query, "snapshot") {
         match crate::snapshot::Snapshot::read(live, &run) {
-            Ok(snapshot) if snapshot.hash == hash => Ok(snapshot.results),
+            Ok(snapshot) if snapshot.hash == hash => Ok((snapshot.results, snapshot.summary)),
             Ok(_) => {
                 req.log("explore", &run.name, "-", 409);
                 return req.send_body(
@@ -108,9 +112,15 @@ pub fn build(req: &mut Req<'_>, name: &str) -> io::Result<()> {
             Err(e) => Err(e),
         }
     } else {
-        crate::plugins::results_body(live, &run, &fns)
+        // The summary the site serves: the published one, or what the folder
+        // holds, filtered by the person's secondary-findings choice.
+        crate::plugins::results_body(live, &run, &fns).map(|b| {
+            let d = run.folder(&live.root);
+            let (st, _) = live.base_state(&run);
+            (b, live.summary(&run.name, &d, &st).map(|s| (*s).clone()))
+        })
     };
-    let body = match body {
+    let (body, summary) = match body {
         Ok(b) => b,
         Err(e) => {
             eprintln!(
@@ -121,17 +131,10 @@ pub fn build(req: &mut Req<'_>, name: &str) -> io::Result<()> {
             return req.send_body(500, TEXT, FAILED);
         }
     };
-    // The summary the site serves: the published one, or what the folder
-    // holds, filtered by the person's secondary-findings choice.
-    let d = run.folder(&live.root);
-    let (st, _) = live.base_state(&run);
-    let summary = live.summary(&run.name, &d, &st);
+    // An explicit null summary: og reads none, not the folder's.
     let mut o = indexmap::IndexMap::new();
     o.insert("results".to_owned(), body);
-    o.insert(
-        "summary".to_owned(),
-        summary.map_or(Value::Null, |s| (*s).clone()),
-    );
+    o.insert("summary".to_owned(), summary.unwrap_or(Value::Null));
     let stdin = dumps(&Value::Object(o));
     let cache = live.cfg.state_dir.join("explore");
     let args: Vec<String> = [

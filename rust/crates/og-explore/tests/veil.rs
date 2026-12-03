@@ -721,3 +721,393 @@ fn a_family_folder_or_table_that_leads_out_of_the_root_is_not_read() {
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&outside).unwrap();
 }
+
+/// `input` with `section` (JSON) as `summary.sections[key]`.
+fn with_section(input: &[u8], key: &str, section: &str) -> Vec<u8> {
+    let mut v = json::loads(std::str::from_utf8(input).unwrap()).unwrap();
+    let Value::Object(top) = &mut v else {
+        panic!("not an object")
+    };
+    let Some(Value::Object(summary)) = top.get_mut("summary") else {
+        panic!("no summary")
+    };
+    let Some(Value::Object(sections)) = summary.get_mut("sections") else {
+        panic!("no sections")
+    };
+    sections.insert(key.to_owned(), json::loads(section).unwrap());
+    json::dumps(&v, &json::Dump::default())
+        .unwrap()
+        .into_bytes()
+}
+
+/// The document's JSON text.
+fn doc_text(m: &og_explore::Model) -> String {
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(&doc::write(m).unwrap()[..])
+        .read_to_string(&mut text)
+        .unwrap();
+    text
+}
+
+#[test]
+fn a_gated_result_keeps_only_its_place_and_its_tag_in_every_layer() {
+    let root = genome_dir("gated-calls");
+    let assets = repo().join("assets");
+    // Over APOE (chr19:44,903,787-44,909,396, the gated finding): two calls
+    // at one place, and a breakend on chr4 whose mate lies in APOE; one open
+    // call far from every finding.
+    gz(
+        sv_path(&root),
+        &format!(
+            "{HEAD}\
+             chr19\t44905000\tg1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=44906000\tGT\t1/1\n\
+             chr19\t44905000\tg2\tN\t<DUP>\t.\tPASS\tSVTYPE=DUP;END=44906000\tGT\t0/1\n\
+             chr4\t60000\tg3\tN\tN[chr19:44905500[\t.\tPASS\tSVTYPE=BND;CHR2=chr19;END=44905500\tGT\t0/1\n\
+             chr1\t5000000\to1\tN\t<INV>\t.\tPASS\tSVTYPE=INV;END=5001000\tGT\t0/1\n"
+        ),
+    );
+    // A repeat over APOE.
+    fs::write(
+        str_path(&root),
+        format!(
+            "{HEAD}chr19\t44905100\t.\tA\t<STR9>\t.\tPASS\tEND=44905120;REF=10;RL=20;RU=GC;REPID=APOETEST;STR_NORMAL_MAX=30;STR_STATUS=normal\tGT:SO:REPCN\t0/1:SPANNING:10/9\n"
+        ),
+    )
+    .unwrap();
+    // A gated result on chrM, at a site with two alternate alleles.
+    gz(
+        root.join(RUN).join("mito/DEMO-005_chrM_filtered.vcf.gz"),
+        &format!(
+            "{HEAD}\
+             chrM\t3243\t.\tA\tG\t.\tPASS\t.\tGT:AF:DP\t0/1:0.31:2000\n\
+             chrM\t16519\t.\tTAC\tCAC,G\t.\tPASS\t.\tGT:AF:DP\t1/2:0.6,0.4:1900\n"
+        ),
+    );
+    let input = with_findings(
+        &stdin_with(&["APOE", "CYP2D6"], false),
+        &[
+            r#"{"id":"gated-mt","level":"info","gate":"gated-mt","title":"A gated mitochondrial result","viewer":"chrM:16519"}"#,
+        ],
+    );
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    let gated = |t: Option<u32>| m.veil.is_gated(t);
+
+    // Structural variants: one row per gated place, the breakend moved to
+    // its mate, and nothing of any call.
+    let places: Vec<(&str, u64, u64)> =
+        m.sv.rows
+            .iter()
+            .filter(|r| gated(r.veil))
+            .map(|r| (CHROMS[r.chrom], r.s, r.e))
+            .collect();
+    assert_eq!(
+        places,
+        [
+            ("chr19", 44_905_000, 44_906_000),
+            ("chr19", 44_905_499, 44_905_500)
+        ]
+    );
+    for r in m.sv.rows.iter().filter(|r| gated(r.veil)) {
+        assert_eq!(
+            (
+                r.kind.as_str(),
+                r.len,
+                r.zyg,
+                r.chrom2.as_deref(),
+                r.pos2,
+                r.gene.as_deref(),
+                r.class.as_deref(),
+                r.n_genes,
+                r.step
+            ),
+            ("", None, "", None, None, None, None, 0, ""),
+            "{r:?}"
+        );
+    }
+    assert_eq!(m.sv.layer.count, 1);
+    assert_eq!(m.sv.layer.totals, Some((1, 1)));
+
+    // Repeats: the place only.
+    let rep = m.str_.rows.iter().find(|r| gated(r.veil)).unwrap();
+    assert_eq!(
+        (
+            rep.locus.as_str(),
+            rep.gene.as_deref(),
+            rep.unit.as_str(),
+            rep.ref_units,
+            rep.a1,
+            rep.a2,
+            rep.normal_max,
+            rep.path_min,
+            rep.status.as_deref()
+        ),
+        ("", None, "", None, None, None, None, None, None)
+    );
+
+    // Mitochondrial variants: one row at the gated place, no allele.
+    let mt: Vec<&og_explore::mito::Row> = m.mito.rows.iter().filter(|r| gated(r.veil)).collect();
+    assert_eq!(mt.len(), 1, "{mt:?}");
+    assert_eq!(
+        (
+            mt[0].pos,
+            mt[0].reference.as_str(),
+            mt[0].alt.as_str(),
+            mt[0].af,
+            mt[0].depth,
+            mt[0].gene.as_deref()
+        ),
+        (16_519, "", "", None, None, None)
+    );
+    // m.3243 is a result to act on and 16519 the gated one: no untagged row.
+    assert_eq!(m.mito.layer.totals, Some((0, 0)));
+
+    // The document carries none of it.
+    let text = doc_text(&m);
+    for word in ["DUP", "BND", "chr4", "\"hom\"", "APOETEST", "\"GC\"", "TAC"] {
+        assert!(!text.contains(word), "{word} in {text}");
+    }
+    assert!(text.contains("\"INV\""), "the open call is drawn: {text}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_gated_finding_on_a_gene_masks_an_open_one_whatever_its_index() {
+    let root = genome_dir("mask");
+    // No GENCODE release: the pharmacogene has no place, so the row is
+    // tagged by its gene's name. The finding to act on has a place of its
+    // own on CYP2D6 and comes first in dict.veil; the gated one has no place
+    // the map can draw, so it comes after it.
+    fs::remove_dir_all(root.join("reference")).unwrap();
+    let assets = repo().join("assets");
+    let input = with_findings(
+        &stdin_with(&["CYP2D6"], false),
+        &[
+            r#"{"id":"act-cyp2d6","level":"act","title":"A result to act on in CYP2D6","gene":"CYP2D6","viewer":"chr22:42126000"}"#,
+            r#"{"id":"gated-cyp2d6","level":"info","gate":"gated-cyp2d6","title":"A gated result in CYP2D6","gene":"CYP2D6"}"#,
+        ],
+    );
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    let ix = |id: &str| m.veil.ids.iter().position(|x| x == id).unwrap();
+    assert!(ix("act-cyp2d6") < ix("gated-cyp2d6"), "{:?}", m.veil.ids);
+    let cyp = m.pgx.rows.iter().find(|r| r.gene == "CYP2D6").unwrap();
+    assert_eq!(
+        cyp.veil.map(|k| m.veil.ids[k as usize].as_str()),
+        Some("gated-cyp2d6")
+    );
+    // On an adult's page the act result is open; the gated one never is, so
+    // the diplotype must not be there to show.
+    assert_eq!(
+        (
+            cyp.diplotype.as_str(),
+            cyp.phenotype.as_str(),
+            cyp.status.as_str()
+        ),
+        ("", "", "")
+    );
+    assert!(!doc_text(&m).contains("*1/*2"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn annotsv_never_brings_back_a_call_the_secondary_choice_withholds() {
+    let root = genome_dir("annotsv");
+    // LDLR, a secondary-only gene, in the slice; a consensus call on it.
+    let gtf = root.join("reference/gencode.v50.basic.genes.gtf");
+    let mut text = fs::read_to_string(&gtf).unwrap();
+    text.push_str(
+        "chr19\tHAVANA\tgene\t11089462\t11133820\t.\t+\t.\tgene_id \"ENSG00000130164.15\"; \
+         gene_type \"protein_coding\"; gene_name \"LDLR\";\n",
+    );
+    fs::write(&gtf, text).unwrap();
+    gz(
+        sv_path(&root),
+        &format!(
+            "{HEAD}chr19\t11100000\tsv7\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=11101000\tGT\t0/1\n\
+             chr1\t9000000\tsv9\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=9001000\tGT\t0/1\n"
+        ),
+    );
+    fs::write(root.join(RUN).join(og_runlog::files::PREFERENCE), "false\n").unwrap();
+    let assets = repo().join("assets");
+    // The filtered summary's AnnotSV rows: the same call as sv7 (its genes
+    // list does not name LDLR), a call of its own on LDLR, and one far away.
+    let input = with_section(
+        &stdin_with(&["CFTR"], true),
+        "annotsv",
+        r#"{"title":"AnnotSV","step":"05","state":"ok","source":"annotsv/DEMO-005.tsv","data":{"rows":[
+            {"sv":"chr19:11100000-11101000","type":"DEL","genes":[],"acmg_class":"4","gt":"0/1"},
+            {"sv":"chr19:11105000-11106000","type":"DUP","genes":[],"acmg_class":"5","gt":"0/1"},
+            {"sv":"chr2:5000000-5001000","type":"DEL","genes":[],"acmg_class":"4","gt":"0/1"}]}}"#,
+    );
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    let rows: Vec<(&str, u64)> = m.sv.rows.iter().map(|r| (CHROMS[r.chrom], r.s)).collect();
+    assert_eq!(rows, [("chr1", 9_000_000), ("chr2", 5_000_000)]);
+    assert_eq!(m.sv.layer.totals, Some((2, 2)));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn an_explicit_null_summary_is_none_and_the_folders_is_not_read() {
+    let root = genome_dir("null-summary");
+    let assets = repo().join("assets");
+    // The folder's summary calls a pharmacogene.
+    let given = stdin_with(&["CYP2D6"], false);
+    let Value::Object(top) = json::loads(std::str::from_utf8(&given).unwrap()).unwrap() else {
+        panic!("not an object")
+    };
+    fs::write(
+        root.join(RUN).join("summary.json"),
+        json::dumps(top.get("summary").unwrap(), &json::Dump::default()).unwrap(),
+    )
+    .unwrap();
+    let results = json::dumps(top.get("results").unwrap(), &json::Dump::default()).unwrap();
+    // No key: the folder's is read.
+    let absent = format!(r#"{{"results":{results}}}"#);
+    let m = og_explore::build(&request(&root, &assets, absent.as_bytes())).unwrap();
+    assert_eq!(m.pgx.layer.state, State::Ok, "{:?}", m.pgx.layer);
+    // An explicit null: the caller serves none, so none is read.
+    let null = format!(r#"{{"results":{results},"summary":null}}"#);
+    let m = og_explore::build(&request(&root, &assets, null.as_bytes())).unwrap();
+    assert_eq!(m.pgx.layer.state, State::Missing, "{:?}", m.pgx.layer);
+    assert!(m.pgx.rows.is_empty());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_run_file_that_links_to_another_runs_is_not_read() {
+    use std::os::unix::fs::symlink;
+    let root = genome_dir("links");
+    let assets = repo().join("assets");
+    let input = stdin();
+    // Another run under the same root, with its own calls and summary.
+    let other = root.join("OTHER-1");
+    for d in ["sv_merged", "mito"] {
+        fs::create_dir_all(other.join(d)).unwrap();
+    }
+    let run = root.join(RUN);
+    for (rel, to) in [
+        (
+            "sv_merged/DEMO-005_sv_consensus.vcf.gz",
+            "sv_merged/OTHER-1_sv_consensus.vcf.gz",
+        ),
+        (
+            "mito/DEMO-005_chrM_filtered.vcf.gz",
+            "mito/OTHER-1_chrM_filtered.vcf.gz",
+        ),
+    ] {
+        fs::rename(run.join(rel), other.join(to)).unwrap();
+        symlink(other.join(to), run.join(rel)).unwrap();
+    }
+    fs::write(other.join("expansion_hunter.vcf"), format!("{HEAD}{STR}")).unwrap();
+    fs::remove_file(str_path(&root)).unwrap();
+    symlink(other.join("expansion_hunter.vcf"), str_path(&root)).unwrap();
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    for (name, layer, rows) in [
+        ("sv", &m.sv.layer, m.sv.rows.len()),
+        ("str", &m.str_.layer, m.str_.rows.len()),
+        ("mito", &m.mito.layer, m.mito.rows.len()),
+    ] {
+        assert_eq!(layer.state, State::Unreadable, "{name}: {layer:?}");
+        assert_eq!(rows, 0, "{name}");
+        assert!(
+            layer.note.as_deref().unwrap_or("").contains("leads out"),
+            "{name}: {:?}",
+            layer.note
+        );
+    }
+    // The run's summary.json as a link to the other run's: not read.
+    let given = stdin_with(&["CYP2D6"], false);
+    let Value::Object(top) = json::loads(std::str::from_utf8(&given).unwrap()).unwrap() else {
+        panic!("not an object")
+    };
+    fs::write(
+        other.join("summary.json"),
+        json::dumps(top.get("summary").unwrap(), &json::Dump::default()).unwrap(),
+    )
+    .unwrap();
+    symlink(other.join("summary.json"), run.join("summary.json")).unwrap();
+    let results = json::dumps(top.get("results").unwrap(), &json::Dump::default()).unwrap();
+    let absent = format!(r#"{{"results":{results}}}"#);
+    let m = og_explore::build(&request(&root, &assets, absent.as_bytes())).unwrap();
+    assert_eq!(m.pgx.layer.state, State::Missing, "{:?}", m.pgx.layer);
+    // The same file, the run's own: read (the positive control).
+    fs::remove_file(run.join("summary.json")).unwrap();
+    fs::copy(other.join("summary.json"), run.join("summary.json")).unwrap();
+    let m = og_explore::build(&request(&root, &assets, absent.as_bytes())).unwrap();
+    assert_eq!(m.pgx.layer.state, State::Ok, "{:?}", m.pgx.layer);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_family_whose_members_file_leads_out_of_its_folder_is_not_read() {
+    use std::os::unix::fs::symlink;
+    let root = genome_dir("members");
+    let outside = std::env::temp_dir().join(format!("og-explore-elsewhere-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).unwrap();
+    let members = "sample\tsex\tfather\tmother\tpartner\tsequenced\n\
+                   DEMO-005\tmale\t\t\t\tyes\nREL-1\tfemale\t\t\t\tyes\n";
+    let pairs = "sample_a\tsample_b\trelatedness\tshared_fraction\nDEMO-005\tREL-1\t0.5\t0.99\n";
+    fs::write(outside.join("members.tsv"), members).unwrap();
+    let fam = root.join("fam");
+    fs::create_dir_all(&fam).unwrap();
+    fs::write(fam.join("ibd_pairs.tsv"), pairs).unwrap();
+    symlink(outside.join("members.tsv"), fam.join("members.tsv")).unwrap();
+    let assets = repo().join("assets");
+    let input = stdin();
+    let share = |root: &Path| {
+        og_explore::build(&request(root, &assets, &input))
+            .unwrap()
+            .share
+    };
+    let s = share(&root);
+    assert!(s.pairs.is_empty(), "{:?}", s.pairs);
+    assert_eq!(s.layer.state, State::Missing, "{:?}", s.layer);
+    // The family's own members file: read.
+    fs::remove_file(fam.join("members.tsv")).unwrap();
+    fs::write(fam.join("members.tsv"), members).unwrap();
+    let s = share(&root);
+    assert_eq!(s.pairs.len(), 1);
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&outside).unwrap();
+}
+
+#[test]
+fn a_haploid_genotype_is_a_callers_answer() {
+    let root = genome_dir("haploid");
+    // DEMO-005 is male: outside the pseudoautosomal regions chrX has one
+    // copy, where `1` and `1/1` both mean that copy. On an autosome a `1`
+    // beside a `1/1` is two answers; inside PAR1 too.
+    let head = "##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tmanta\tdelly\n";
+    gz(
+        sv_path(&root),
+        &format!(
+            "{head}\
+             chr1\t9000000\ta\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=9001000\tGT\t1\t1/1\n\
+             chrX\t100000\tp\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=101000\tGT\t1\t1/1\n\
+             chrX\t50000000\tx\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=50001000\tGT\t1\t1/1\n\
+             chrX\t60000000\ty\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=60001000\tGT\t1\t./.\n\
+             chrX\t70000000\tz\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=70001000\tGT\t1\t0/1\n"
+        ),
+    );
+    let assets = repo().join("assets");
+    let input = stdin();
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    let zyg: Vec<(&str, u64, &str)> =
+        m.sv.rows
+            .iter()
+            .map(|r| (CHROMS[r.chrom], r.s, r.zyg))
+            .collect();
+    assert_eq!(
+        zyg,
+        [
+            ("chr1", 9_000_000, "disagree"),
+            ("chrX", 100_000, "disagree"),
+            ("chrX", 50_000_000, "hemi"),
+            ("chrX", 60_000_000, "hemi"),
+            ("chrX", 70_000_000, "disagree"),
+        ]
+    );
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -227,11 +227,21 @@ pub fn parse_paint(input: impl BufRead, name: &str) -> Result<(Vec<Stretch>, usi
 pub fn paint(ctx: &Ctx<'_>) -> Paint {
     let (step, name) = ("26b", "Ancestry painting");
     let rel = ctx.rel(PAINT_PATH);
-    let abs = ctx.abs(PAINT_PATH);
     let caveat = "Each stretch is the continental group the model found likeliest for that \
          stretch of one copy; short stretches and the edges between groups are the least sure."
         .to_owned();
-    if !abs.is_file() {
+    let found = match ctx.file(PAINT_PATH) {
+        Ok(f) => f,
+        Err(note) => {
+            let mut l = crate::unreadable(step, name, rel, note);
+            l.caveat = caveat;
+            return Paint {
+                layer: l,
+                rows: Vec::new(),
+            };
+        }
+    };
+    let Some(abs) = found else {
         let mut l = crate::missing(
             step,
             name,
@@ -243,7 +253,7 @@ pub fn paint(ctx: &Ctx<'_>) -> Paint {
             layer: l,
             rows: Vec::new(),
         };
-    }
+    };
     let file = abs
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

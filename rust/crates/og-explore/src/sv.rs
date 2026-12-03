@@ -9,9 +9,11 @@
 //!   is SURVIVOR's validated INFO (`CHR2`, and `POS2` else `END`, as step
 //!   22's consensus check reads a record), else the ALT's `N[chr:pos[`.
 //! - The copies: step 22's sample columns are its callers. A call is on one
-//!   copy (`het`) or both (`hom`) only when every caller that gives a
-//!   genotype gives the same one; callers that differ give `disagree`, and
-//!   none at all `unknown`.
+//!   copy (`het`), both (`hom`) or the single copy (`hemi`: chrY, and a
+//!   male's chrX, outside the pseudoautosomal regions, where `1` and `1/1`
+//!   both mean that copy) only when every caller that gives a genotype gives
+//!   the same one; callers that differ give `disagree` (a haploid `1` beside
+//!   a `1/1` on two copies too), and none at all `unknown`.
 //! - AnnotSV's class 4 and 5 calls (step 05), as the summary keeps them
 //!   (`sections.annotsv.data.rows`): a consensus call with the same
 //!   chromosome, `POS` and `END` takes its class and AnnotSV's gene; a
@@ -21,16 +23,19 @@
 //! - With the secondary findings off, a call on any gene reported only as
 //!   a secondary finding is withheld (a breakend by either of its ends),
 //!   and with no GENCODE release to tell, only AnnotSV's calls (already
-//!   filtered in the summary) are kept.
+//!   filtered in the summary) are kept. An AnnotSV call is checked the same
+//!   way (its genes, and every GENCODE gene across its span), and one with
+//!   the key of a withheld consensus call is withheld with it.
+//! - A row a gated result (APOE) tags keeps only its place and its tag,
+//!   one row per place; a breakend tagged by its mate alone is placed there.
 //! - Rows are tagged first; then at most [`CAP`] untagged rows are kept
 //!   (every classified call, then the longest), so a tagged row never takes
 //!   a visible row's place and no count includes one.
 
 use crate::input::{self, get, list, text};
-use crate::veil::first;
 use crate::{Ctx, Layer, State, vcf};
 use og_map::reference::chrom_index;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Step 22's consensus under GENOME_DIR. A row of the contract.
 pub const PATH: &str = "{sample}/sv_merged/{sample}_sv_consensus.vcf.gz";
@@ -68,6 +73,27 @@ pub struct Row {
     /// The step the row comes from: 22, or 05 for an AnnotSV call alone.
     pub step: &'static str,
     pub veil: Option<u32>,
+}
+
+impl Row {
+    /// The row of a gated result: its place and its tag, nothing of the call.
+    fn gated(chrom: usize, s: u64, e: u64, veil: Option<u32>) -> Row {
+        Row {
+            chrom,
+            s,
+            e,
+            kind: String::new(),
+            len: None,
+            chrom2: None,
+            pos2: None,
+            gene: None,
+            n_genes: 0,
+            class: None,
+            zyg: "",
+            step: "",
+            veil,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,9 +142,42 @@ fn mate(info: &HashMap<&str, &str>, alt: &str) -> (Option<String>, Option<u64>) 
     (None, None)
 }
 
+/// GRCh38's pseudoautosomal regions, 0-based (`assets/par_grch38.bed`):
+/// two copies there, a male's too.
+const PAR: [(&str, u64, u64); 4] = [
+    ("chrX", 10_000, 2_781_479),
+    ("chrX", 155_701_382, 156_030_895),
+    ("chrY", 10_000, 2_781_479),
+    ("chrY", 56_887_902, 57_217_415),
+];
+
+/// True where the genome has one copy at 0-based `s`: chrY outside the
+/// pseudoautosomal regions, and a male's chrX outside them.
+fn one_copy(chrom: &str, s: u64, sex: og_map::facts::Sex) -> bool {
+    let par = PAR.iter().any(|&(c, a, b)| c == chrom && a <= s && s < b);
+    !par && (chrom == "chrY" || (chrom == "chrX" && sex == og_map::facts::Sex::Male))
+}
+
+/// One caller's genotype: `het`, `hom`, `hemi` (the one copy carries it),
+/// `one` (a one-copy `1` where the genome has two), or `None` for no call
+/// and the reference alone. Where there is one copy, `1/1` is that copy.
+fn genotype(gt: Option<&str>, single: bool) -> Option<&'static str> {
+    let g = gt.unwrap_or("").trim();
+    if !g.contains(['/', '|']) {
+        let alt = g.parse::<u32>().is_ok_and(|a| a >= 1);
+        return alt.then_some(if single { "hemi" } else { "one" });
+    }
+    match og_map::findings::zygosity(Some(g)) {
+        "unknown" => None,
+        "hom" if single => Some("hemi"),
+        z => Some(z),
+    }
+}
+
 /// The copies a call is on, from every sample column (step 22's are its
-/// callers): one answer when every caller with a genotype gives it.
-fn copies(f: &[&str]) -> &'static str {
+/// callers): one answer when every caller with a genotype gives it, each
+/// caller's GT read as it is (a haploid `1` too).
+fn copies(f: &[&str], single: bool) -> &'static str {
     let Some(keys) = f.get(8) else {
         return "unknown";
     };
@@ -127,22 +186,29 @@ fn copies(f: &[&str]) -> &'static str {
     };
     let mut seen: Option<&'static str> = None;
     for col in f.iter().skip(9) {
-        let z = og_map::findings::zygosity(col.split(':').nth(gt));
-        if z == "unknown" {
+        let Some(z) = genotype(col.split(':').nth(gt), single) else {
             continue;
-        }
+        };
         match seen {
             None => seen = Some(z),
             Some(x) if x == z => {}
             Some(_) => return "disagree",
         }
     }
-    seen.unwrap_or("unknown")
+    // A one-copy call where the genome has two says nothing of the copies.
+    match seen {
+        Some("one") | None => "unknown",
+        Some(z) => z,
+    }
 }
 
 /// Reads the consensus: its rows on the map's chromosomes keyed for
 /// AnnotSV, and the PASS calls read on any contig.
-fn consensus(path: &std::path::Path, name: &str) -> Result<(Vec<(Key, Row)>, usize), String> {
+fn consensus(
+    path: &std::path::Path,
+    name: &str,
+    sex: og_map::facts::Sex,
+) -> Result<(Vec<(Key, Row)>, usize), String> {
     let mut rows = Vec::new();
     let mut all = 0usize;
     vcf::records(path, name, |f| {
@@ -193,7 +259,7 @@ fn consensus(path: &std::path::Path, name: &str) -> Result<(Vec<(Key, Row)>, usi
                 gene: None,
                 n_genes: 0,
                 class: None,
-                zyg: copies(f),
+                zyg: copies(f, one_copy(og_map::reference::CHROMS[chrom], s, sex)),
                 step: STEP,
                 veil: None,
             },
@@ -261,7 +327,6 @@ fn classified(ctx: &Ctx<'_>) -> (Vec<Classified>, Option<String>) {
 /// Reads the layer.
 pub fn read(ctx: &Ctx<'_>) -> Sv {
     let rel = ctx.rel(PATH);
-    let abs = ctx.abs(PATH);
     let (annot, annot_source) = classified(ctx);
     let mut notes: Vec<String> = Vec::new();
     let mut layer = Layer::new(STEP, NAME);
@@ -276,12 +341,22 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
                 .to_owned(),
         );
         (Vec::new(), 0)
-    } else if abs.is_file() {
+    } else if let Some(abs) = match ctx.file(PATH) {
+        Ok(f) => f,
+        Err(note) => {
+            let mut l = crate::unreadable(STEP, NAME, rel, note);
+            l.caveat = CAVEAT.to_owned();
+            return Sv {
+                layer: l,
+                rows: Vec::new(),
+            };
+        }
+    } {
         let name = abs
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        match consensus(&abs, &name) {
+        match consensus(&abs, &name, ctx.sex) {
             Ok(x) => x,
             Err(note) => {
                 return Sv {
@@ -312,7 +387,10 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
             .map_or(rel, |s| format!("{}/{s}", ctx.run));
         (Vec::new(), 0)
     };
-    // Genes, and the calls withheld with the secondary findings.
+    // Genes, and the calls withheld with the secondary findings. A withheld
+    // call's key is kept: AnnotSV's row of the same call must not bring it
+    // back.
+    let mut rejected: HashSet<Key> = HashSet::new();
     let mut kept: Vec<(Key, Row)> = Vec::with_capacity(rows.len());
     for (key, mut r) in rows.drain(..) {
         if let Some(g) = ctx.genes {
@@ -324,6 +402,7 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
             };
             if on.iter().chain(&other).any(|x| ctx.withheld(&x.name)) {
                 all -= 1;
+                rejected.insert(key);
                 continue;
             }
             r.n_genes = on.len();
@@ -337,7 +416,14 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
     }
     let mut rows: Vec<Row> = kept.into_iter().map(|(_, r)| r).collect();
     for (key, r, genes) in annot {
-        if genes.iter().any(|g| ctx.withheld(g)) {
+        // The same check as a consensus call's: AnnotSV's genes, and every
+        // GENCODE gene across its span.
+        let on_withheld = ctx.genes.is_some_and(|g| {
+            g.overlapping(r.chrom, r.s, r.e)
+                .iter()
+                .any(|x| ctx.withheld(&x.name))
+        });
+        if rejected.contains(&key) || on_withheld || genes.iter().any(|g| ctx.withheld(g)) {
             continue;
         }
         match by_key.get(&key) {
@@ -355,16 +441,32 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
     }
     for r in &mut rows {
         let own = ctx.veil.tag(r.chrom, (r.s, r.e));
-        let mate = match (r.chrom2.as_deref().and_then(chrom_index), r.pos2) {
-            (Some(c), Some(p)) if p >= 1 => ctx.veil.tag(c, (p - 1, p)),
+        let mate_at = match (r.chrom2.as_deref().and_then(chrom_index), r.pos2) {
+            (Some(c), Some(p)) if p >= 1 => Some((c, p - 1, p)),
             _ => None,
         };
-        r.veil = first(own, mate);
+        let mate = mate_at.and_then(|(c, s, e)| ctx.veil.tag(c, (s, e)));
+        r.veil = ctx.veil.pick(own, mate);
+        // A row a gated result tags keeps only its place and its tag, as the
+        // map keeps the gated APOE finding. A breakend tagged by its mate
+        // alone is placed on the mate, so it names no other place either.
+        if ctx.veil.is_gated(r.veil) {
+            let (chrom, s, e) = match mate_at {
+                Some(m) if own != r.veil => m,
+                _ => (r.chrom, r.s, r.e),
+            };
+            *r = Row::gated(chrom, s, e, r.veil);
+        }
     }
     // The cap counts and drops untagged rows only: a tagged row is never
-    // drawn while closed, so it must not push a visible row out.
-    let (mut rows, tagged_rows): (Vec<Row>, Vec<Row>) =
+    // drawn while closed, so it must not push a visible row out. (The page
+    // caps what it draws again once it knows which tags are open.)
+    let (mut rows, mut tagged_rows): (Vec<Row>, Vec<Row>) =
         rows.into_iter().partition(|r| r.veil.is_none());
+    let all = all.saturating_sub(tagged_rows.len());
+    // One gated row per place: no count says how many calls lie there.
+    tagged_rows.sort_by(|a, b| (a.chrom, a.s, a.e, a.veil).cmp(&(b.chrom, b.s, b.e, b.veil)));
+    tagged_rows.dedup_by(|a, b| a == b && ctx.veil.is_gated(a.veil));
     if rows.len() > CAP {
         rows.sort_by(|a, b| {
             (a.class.is_none(), std::cmp::Reverse(a.len), a.chrom, a.s).cmp(&(
@@ -386,7 +488,7 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
     let count = rows.len() - tagged;
     layer.state = State::Ok;
     layer.count = count;
-    layer.totals = Some((all.saturating_sub(tagged), count));
+    layer.totals = Some((all, count));
     layer.empty = Some("No structural variant passed the consensus.".to_owned());
     if !notes.is_empty() {
         layer.note = Some(notes.join("; "));

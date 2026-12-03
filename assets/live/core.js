@@ -683,6 +683,16 @@
   window.PGPUI.familyStatus = function () {
     return familyKids.slice().sort().map(function (k) { return k + ':' + (familyGates[k] && familyGates[k].acts ? 'known' : 'failed'); }).join(' ');
   };
+  // The family page's gate over one family, for the 3D explorer's compare list: the members whose report that page
+  // keeps closed (projectFamily's closed list), read by the same rule (familyRecords, shut) from the family's
+  // family.json under url. null when family.json cannot be read.
+  window.PGPUI.familyClosed = function (url) {
+    var base = absolute(url);
+    return jsonAt(base + 'family.json').then(function (f) {
+      if (!f || !f.state) { return null; }
+      return familyRecords(f, base + 'family.json').then(function (recs) { return Object.keys(recs).filter(function (k) { return shut(recs[k]); }); });
+    });
+  };
   window.PGPUI.familyControls = function (child, redraw) {
     function build() {
       var box = controls(familyGates[child], function () { box.replaceWith(build()); redraw(); }, child + '-');

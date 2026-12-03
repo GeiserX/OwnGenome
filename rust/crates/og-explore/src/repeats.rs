@@ -56,10 +56,24 @@ fn int(v: Option<&&str>) -> Option<u64> {
 /// Reads the layer.
 pub fn read(ctx: &Ctx<'_>) -> Repeats {
     let (step, name) = ("09b", "Repeat loci");
+    // The first file there; one that leads out of the run's folder is not
+    // read, and the next is not tried in its place.
     let found = PATHS
         .iter()
-        .map(|p| (ctx.rel(p), ctx.abs(p)))
-        .find(|(_, abs)| abs.is_file());
+        .map(|p| (ctx.rel(p), ctx.file(p)))
+        .find(|(_, f)| !matches!(f, Ok(None)));
+    let found = match found {
+        Some((rel, Err(note))) => {
+            let mut l = crate::unreadable(step, name, rel, note);
+            l.caveat = CAVEAT.to_owned();
+            return Repeats {
+                layer: l,
+                rows: Vec::new(),
+            };
+        }
+        Some((rel, Ok(Some(abs)))) => Some((rel, abs)),
+        _ => None,
+    };
     let Some((rel, abs)) = found else {
         let mut l = crate::missing(
             step,
@@ -168,9 +182,25 @@ pub fn read(ctx: &Ctx<'_>) -> Repeats {
     rows.sort_by(|a, b| (a.chrom, a.s, a.e, &a.locus).cmp(&(b.chrom, b.s, b.e, &b.locus)));
     for r in &mut rows {
         r.veil = ctx.veil.tag(r.chrom, (r.s, r.e));
-        // A row a gated result tags carries no sizes and no status.
+        // A row a gated result tags keeps only its place and its tag, as the
+        // map keeps the gated APOE finding: no locus, gene, unit, sizes,
+        // thresholds or status.
         if ctx.veil.is_gated(r.veil) {
-            (r.a1, r.a2, r.status) = (None, None, None);
+            *r = Row {
+                chrom: r.chrom,
+                s: r.s,
+                e: r.e,
+                locus: String::new(),
+                gene: None,
+                unit: String::new(),
+                ref_units: None,
+                a1: None,
+                a2: None,
+                normal_max: None,
+                path_min: None,
+                status: None,
+                veil: r.veil,
+            };
         }
     }
     let tagged = rows.iter().filter(|r| r.veil.is_some()).count();

@@ -6,6 +6,12 @@
 //!   `explore.json`. The closable findings the map cannot place follow.
 //! - A row on chr1-22, X or Y is tagged by the map's rule: the first
 //!   closable finding (in `ids` order) whose span the row overlaps.
+//! - Wherever a row could carry two tags (its two ends, its place and its
+//!   gene, two chrM findings), it carries a gated one first, whatever its
+//!   index, then the first in `ids` order ([`Veil::pick`]): the map's own
+//!   key puts gated findings first, and the ids the map cannot place come
+//!   after all of its own, so the index alone would let an open result to
+//!   act on mask a gated one.
 //! - A row on chrM (the mitochondrial variants) is tagged by the closable
 //!   findings whose `viewer` is on chrM (`chrM:3243`, `chrM:3243-3245`,
 //!   `MT:` and `M:` too), by the same overlap rule. The map has no chrM.
@@ -125,8 +131,21 @@ impl Veil {
         let e = e.max(s + 1);
         self.chrm
             .iter()
-            .find(|&&(vs, ve, _)| s < ve.max(vs + 1) && vs < e)
-            .map(|x| x.2)
+            .filter(|&&(vs, ve, _)| s < ve.max(vs + 1) && vs < e)
+            .fold(None, |t, x| self.pick(t, Some(x.2)))
+    }
+
+    /// The tag of a row two findings could tag: the gated one first,
+    /// whatever its index, else the first in `dict.veil` order.
+    pub fn pick(&self, a: Option<u32>, b: Option<u32>) -> Option<u32> {
+        match (a, b) {
+            (Some(x), Some(y)) => Some(match (self.is_gated(a), self.is_gated(b)) {
+                (true, false) => x,
+                (false, true) => y,
+                _ => x.min(y),
+            }),
+            (x, y) => x.or(y),
+        }
     }
 
     /// True when `tag` names a gated finding: a row it tags carries no call
@@ -140,16 +159,8 @@ impl Veil {
     pub fn tag_gene(&self, gene: &str) -> Option<u32> {
         self.genes
             .iter()
-            .find(|(g, _)| g.eq_ignore_ascii_case(gene))
-            .map(|x| x.1)
-    }
-}
-
-/// The first of two tags in `dict.veil` order.
-pub fn first(a: Option<u32>, b: Option<u32>) -> Option<u32> {
-    match (a, b) {
-        (Some(x), Some(y)) => Some(x.min(y)),
-        (x, y) => x.or(y),
+            .filter(|(g, _)| g.eq_ignore_ascii_case(gene))
+            .fold(None, |t, x| self.pick(t, Some(x.1)))
     }
 }
 
@@ -173,10 +184,17 @@ mod tests {
     }
 
     #[test]
-    fn first_tag() {
-        assert_eq!(first(Some(3), Some(1)), Some(1));
-        assert_eq!(first(None, Some(2)), Some(2));
-        assert_eq!(first(None, None), None);
+    fn a_gated_tag_comes_first_whatever_its_index() {
+        let v = Veil {
+            ids: ["act-1", "act-2", "apoe"].map(str::to_owned).to_vec(),
+            gated: vec![false, false, true],
+            ..Veil::default()
+        };
+        assert_eq!(v.pick(Some(1), Some(0)), Some(0));
+        assert_eq!(v.pick(Some(0), Some(2)), Some(2));
+        assert_eq!(v.pick(Some(2), Some(1)), Some(2));
+        assert_eq!(v.pick(None, Some(1)), Some(1));
+        assert_eq!(v.pick(None, None), None);
         assert_eq!(cell(None), -1);
         assert_eq!(cell(Some(4)), 4);
     }

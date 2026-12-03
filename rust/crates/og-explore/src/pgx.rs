@@ -7,7 +7,6 @@
 
 use crate::input::{self, text};
 use crate::mito::RCRS;
-use crate::veil::first;
 use crate::{Ctx, Layer, State};
 use og_map::reference::CHROMS;
 use og_pgx::guidance::{self, Source};
@@ -49,13 +48,10 @@ pub struct Pgx {
 /// The CPIC drugs PharmCAT matched to each gene's call, or why there are none.
 fn cpic_drugs(ctx: &Ctx<'_>) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
     let rel = ctx.rel(REPORT_PATH);
-    let text = std::fs::read_to_string(ctx.abs(REPORT_PATH)).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::NotFound {
-            format!("{rel} is not there, so no drug is listed")
-        } else {
-            format!("{rel}: {e}")
-        }
-    })?;
+    let Some(path) = ctx.file(REPORT_PATH)? else {
+        return Err(format!("{rel} is not there, so no drug is listed"));
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{rel}: {e}"))?;
     let data = json::loads(&text).map_err(|e| format!("{rel}: {e}"))?;
     let Parsed::Ok(calls) = report::parse_genes(&data) else {
         return Err(format!("{rel}: no gene call PharmCAT's layouts hold"));
@@ -119,7 +115,8 @@ pub fn read(ctx: &Ctx<'_>) -> Pgx {
             ),
             (None, None) => (None, None, None, None),
         };
-        let veil = first(tag, ctx.veil.tag_gene(gene));
+        // A gated finding on the gene comes first, whatever its index.
+        let veil = ctx.veil.pick(tag, ctx.veil.tag_gene(gene));
         // A row a gated result tags carries no call: the map never carries
         // a gated result's text.
         let call = |k: &str| {

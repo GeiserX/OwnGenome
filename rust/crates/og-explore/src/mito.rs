@@ -71,6 +71,21 @@ pub struct Row {
     pub veil: Option<u32>,
 }
 
+impl Row {
+    /// The row of a gated result at `pos`: its place and its tag.
+    fn gated(pos: u64, veil: Option<u32>) -> Row {
+        Row {
+            pos,
+            reference: String::new(),
+            alt: String::new(),
+            af: None,
+            depth: None,
+            gene: None,
+            veil,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mito {
     pub layer: Layer,
@@ -85,8 +100,19 @@ pub fn read(ctx: &Ctx<'_>) -> Mito {
         .ok()
         .and_then(|(_, d)| input::text(d, "haplogroup").map(str::to_owned));
     let rel = ctx.rel(PATH);
-    let abs = ctx.abs(PATH);
-    if !abs.is_file() {
+    let found = match ctx.file(PATH) {
+        Ok(f) => f,
+        Err(note) => {
+            let mut l = crate::unreadable(STEP, NAME, rel, note);
+            l.caveat = CAVEAT.to_owned();
+            return Mito {
+                layer: l,
+                rows: Vec::new(),
+                haplogroup,
+            };
+        }
+    };
+    let Some(abs) = found else {
         let mut l = crate::missing(
             STEP,
             NAME,
@@ -99,7 +125,7 @@ pub fn read(ctx: &Ctx<'_>) -> Mito {
             rows: Vec::new(),
             haplogroup,
         };
-    }
+    };
     let file = abs
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -134,18 +160,25 @@ pub fn read(ctx: &Ctx<'_>) -> Mito {
             if alt == "*" || alt == "." {
                 continue;
             }
-            all += 1;
             let veil = ctx.veil.tag_chrm((pos - 1, span_end));
+            // Every number counts untagged rows only.
+            all += usize::from(veil.is_none());
+            // A row a gated result tags keeps only its place and its tag, as
+            // the map keeps the gated APOE finding: no allele, no share of
+            // copies, no depth, no gene (a long REF would say how far it
+            // reaches); and one row per place, so no count says how many.
+            if ctx.veil.is_gated(veil) {
+                let row = Row::gated(pos, veil);
+                if !rows.contains(&row) {
+                    rows.push(row);
+                }
+                continue;
+            }
             rows.push(Row {
                 pos,
                 reference: f[3].to_owned(),
                 alt: alt.to_owned(),
-                // A gated result's row carries no share of copies.
-                af: afs
-                    .get(i)
-                    .copied()
-                    .flatten()
-                    .filter(|_| !ctx.veil.is_gated(veil)),
+                af: afs.get(i).copied().flatten(),
                 depth,
                 gene: gene.clone(),
                 veil,
@@ -169,7 +202,7 @@ pub fn read(ctx: &Ctx<'_>) -> Mito {
     layer.source = rel;
     layer.caveat = CAVEAT.to_owned();
     layer.count = rows.len() - tagged;
-    layer.totals = Some((all - tagged, rows.len() - tagged));
+    layer.totals = Some((all, rows.len() - tagged));
     layer.empty = Some("Step 20 kept no mitochondrial variant.".to_owned());
     Mito {
         layer,

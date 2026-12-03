@@ -74,6 +74,7 @@ import { createScene } from './explore-scene.js';
 import { createFibre } from './explore-fibre.js';
 import { createLayers } from './explore-layers.js';
 import { createUI } from './explore-ui.js';
+import { holdRelatives } from './explore-share.js';
 
 const root = document.documentElement;
 const MODE = root.getAttribute('data-mode') || 'live';
@@ -158,22 +159,34 @@ async function fetchGz(url) {
 // built from those same results; in a replay, the last recorded state and results.json. A state or snapshot that
 // cannot be read holds the page at once, whatever results arrive. On a child's page with a result to act on it
 // holds everything, as the person page's gate does, and points to that page: this page opens nothing.
-function isChild(state) {
-  const fam = state.plugins.family;
-  return !!(fam && (fam.unknown || (fam.kind === 'member' && fam.child !== false)));
+// The family part of a state, as og live writes it (plugins.family): null for a person in no family, a member
+// entry otherwise. Anything else (no plugins, no family key, a value of another shape) is undefined, and holds the
+// page: a state that does not say whether this is a child is read as a possible child, never as an adult.
+function familyOf(state) {
+  const plugins = state && typeof state === 'object' ? state.plugins : null;
+  if (!plugins || typeof plugins !== 'object' || Array.isArray(plugins) || !Object.prototype.hasOwnProperty.call(plugins, 'family')) { return undefined; }
+  const fam = plugins.family;
+  if (fam === null) { return null; }
+  return fam && typeof fam === 'object' && !Array.isArray(fam) && fam.kind === 'member' ? fam : undefined;
 }
+function isChild(fam) { return !!(fam && (fam.unknown || fam.child !== false)); }
 function decide(state, res, key) {
-  const child = isChild(state);
+  const fam = familyOf(state);
+  if (fam === undefined) { return { held: true, words: UNREAD_TEXT }; }
+  const child = isChild(fam);
   const acts = res && Array.isArray(res.findings) ? res.findings.filter((x) => x && x.level === 'act') : null;
   if (child && (!acts || acts.length)) { return { held: true, words: CLOSED_TEXT }; }
-  return { closedPage: child, results: res && Array.isArray(res.findings) ? res : null, key };
+  return { closedPage: child, results: res && Array.isArray(res.findings) ? res : null, key, families: (fam && Array.isArray(fam.families)) ? fam.families : [] };
 }
 async function readGate() {
   const unread = { held: true, words: UNREAD_TEXT };
   if (MODE === 'replay') {
     const st = await getJSON('frames.json');
-    const state = st && st.frames && st.frames.length ? st.frames[st.frames.length - 1].state : null;
-    if (!state || !state.plugins) { return unread; }
+    // The last recorded frame, when it is one: a frame that is not an object (null too) holds the page.
+    const frames = st && typeof st === 'object' && Array.isArray(st.frames) ? st.frames : [];
+    const last = frames.length ? frames[frames.length - 1] : null;
+    const state = last && typeof last === 'object' ? last.state : null;
+    if (!state || typeof state !== 'object') { return unread; }
     return decide(state, await getJSON('results.json'), null);
   }
   try {
@@ -972,9 +985,18 @@ async function boot() {
   const m = prepare(mapDoc);
   ctx.doc.map = m;
   try { E = await fetchGz(pageUrl(docUrl('explore.json', gateInfo))); exploreState.state = 'ready'; } catch (e) {
+    // A 409: the snapshot changed between map.json and explore.json. The map in hand is the old snapshot's, so
+    // the page stops as it does when map.json answers 409, and draws nothing over a stale map.
+    if (e.status === 409) {
+      failure = 'The explorer could not be read: ' + String(e.message || e).replace(/\.$/, '') + '.';
+      emit('fail', failure);
+      return;
+    }
     E = null; exploreState.state = e.status === 404 || e.status === undefined ? 'missing' : 'unreadable';
     exploreState.note = String(e.message || e).replace(/\.$/, '');
   }
+  // The relatives the family page keeps closed leave the compare list before any layer reads it.
+  if (E) { await holdRelatives(E, gateInfo, pageUrl('./')); }
   ctx.doc.explore = E;
   // The veil from both documents, before any layer registers: no layer ever sees a tag the page has not resolved.
   veil = makeVeil(m, E, gateInfo);
