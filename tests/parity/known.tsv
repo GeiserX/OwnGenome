@@ -292,3 +292,19 @@ report-render	cb-nf	cb-nf.txt	Legacy PyPGx output does not verify the reference 
 summary-collect	cb-probable	cb-probable.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
 report-render	cb-probable	cb-probable.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
 report-render	cb-probable	cb-probable.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+
+# HLA outside-call and report expectations for an unresolved second allele.
+pgx-hla-concordance	agree	conc.tsv	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	agree	stdout	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	disagree	conc.tsv	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	disagree	stdout	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	homozygous	conc.tsv	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	homozygous	stdout	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	not-run	conc.tsv	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	not-run	stdout	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	quality-0	conc.tsv	a single T1K allele leaves the second allele unresolved
+pgx-hla-concordance	quality-0	stdout	a single T1K allele leaves the second allele unresolved
+pgx-outside-calls	hla-homozygous-q0	calls.tsv	a single T1K allele leaves the second allele unresolved
+pgx-outside-calls	hla-homozygous-q0	cons.tsv	a single T1K allele leaves the second allele unresolved
+pgx-outside-calls	hla-homozygous-q0	stdout	a single T1K allele leaves the second allele unresolved
+summary-collect	c-nf	nf.json	a single T1K allele leaves the second allele unresolved
