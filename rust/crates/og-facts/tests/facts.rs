@@ -1241,15 +1241,18 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
         format!("chr7:{pos} {r}>{a}")
     });
     let trans = format!(
-        r#","clinical_assessment":{{"version":4,"outcome":"trans","witness":["{}","{}"]}}"#,
+        r#","clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}"#,
         keys[0], keys[1]
     );
-    let unphased = r#","clinical_assessment":{"version":4,"outcome":"unphased","witness":[]}"#;
+    let unphased = format!(
+        r#","clinical_assessment":{{"version":6,"outcome":"unphased","witness":["{}","{}"]}}"#,
+        keys[0], keys[1]
+    );
     let unclear = r#","clinical_assessment":{"version":4,"outcome":"unclear","witness":[]}"#;
     for (case, hit_count, assessment, expected_carriers, expected_review) in [
         ("single", 1, "", 1, 0),
         ("trans", 2, trans.as_str(), 0, 1),
-        ("unphased", 2, unphased, 0, 2),
+        ("unphased", 2, unphased.as_str(), 0, 2),
         ("cis-unclear", 2, unclear, 0, 2),
         ("one-trans-hit", 1, trans.as_str(), 0, 1),
     ] {
