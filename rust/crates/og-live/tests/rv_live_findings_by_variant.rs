@@ -1398,13 +1398,15 @@ fn a_saved_mismatch_row_whose_reason_is_the_hold_says_it_once() {
     let findings = list(field(&doc, "findings"));
     let f = findings
         .iter()
-        .find(|f| text(field(f, "title")).starts_with("GENEA"))
+        .find(|f| text(field(f, "title")).contains("GENEA"))
         .unwrap_or_else(|| panic!("{findings:?}"));
-    let body = text(field(f, "text"));
+    // The list shows the title and the text: the hold appears once in all.
+    assert_eq!(text(field(f, "title")), "Unconfirmed variant in GENEA");
+    let shown = format!("{} {}", text(field(f, "title")), text(field(f, "text")));
     assert_eq!(
-        body.matches("Confirm with clinical testing").count(),
+        shown.matches("Confirm with clinical testing").count(),
         1,
-        "{body}"
+        "{shown}"
     );
     assert!(evidence_pairs(f).iter().any(|(k, _)| k == "Call"), "{f:?}");
 }
