@@ -69,7 +69,7 @@ The output VCF lists each tested locus with the number of repeats found. Key loc
 |---|---|---|---|---|---|
 | HTT | HTT | <=26 | 27-35 (mutable normal); 36-39 (reduced penetrance) | >=40 (full penetrance) | Huntington's disease |
 | FMR1 | FMR1 | <45 | 45-54 (intermediate); 55-200 (premutation) | >200 | Fragile X syndrome |
-| ATXN1 | ATXN1 | <33 | — | >39 | Spinocerebellar ataxia 1 |
+| ATXN1 | ATXN1 | Up to 35, or 36–44 with a benign CAT interruption pattern | 36–38 without CAT interruptions | From 39 without CAT interruptions | Spinocerebellar ataxia 1 |
 | C9orf72 | C9orf72 | <24 | 24-30 (gray zone, lab cutoffs vary) | Typically hundreds-thousands | ALS / Frontotemporal dementia |
 | DMPK | DMPK | <35 | 35-49 (premutation) | >=50 | Myotonic dystrophy type 1 |
 
@@ -83,7 +83,7 @@ The report prints no all-clear verdict for these loci. It lists every locus in t
 
 - **Not sized.** A locus whose call rests on flanking reads only prints "size not determined (flanking reads only)"; one with in-repeat reads only (longer than a read) prints its count as at least the lower end of ExpansionHunter's interval. An allele counts as in-repeat when its `SO` says `INREPEAT`, or when ExpansionHunter found no spanning and no flanking read for it but at least one in-repeat read (`ADSP` and `ADFL` 0, `ADIR` above 0), whatever its `SO` says; one with fewer than 2 spanning reads, or an interval that reaches the catalog's pathogenic minimum, is marked low confidence. Such a locus is listed apart and never shown as normal, because an unsized repeat can hide an expansion.
 - **Intermediate range.** A sized count inside the HTT, FMR1 or DMPK intermediate range of the table above prints the range, a note that it does not cause disease but may expand in offspring, and the GeneReviews chapter. The report reads these ranges from `bin/str_intermediate_ranges.tsv`, and `rust/crates/og-setup/tests/genome_str_ranges.rs` checks that the table above prints the same ones.
-- **Reduced penetrance.** Stranger grades HTT with one pathogenic minimum, 36 on the STRchive catalog, so a count of 36 to 39 reads as plain `full_mutation`. It is the reduced-penetrance range of the table above. `summary.json` marks a sized HTT allele of 36 to 39 with `penetrance` (`36-39`), `penetrance_label` and `penetrance_citation` (the GeneReviews chapter) on the locus, and on its entry in the flagged list. The range comes from `assets/str_penetrance_ranges.tsv`. An allele that was not sized gets no such mark: its point estimate is not a count. Stranger's status stays as Stranger wrote it. Each sized allele is read on its own. Both reports print the allele in the range, the range and its label beside the locus (`38 repeats in 36-39: reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)`), and under the locus in the list of flagged loci. The live person page puts it beside Stranger's status, under the locus's gauge (with or without Stranger thresholds), and in the finding. The finding's title follows the most severe allele: "HTT repeat in a reduced-penetrance range" when no allele is above the range, and Stranger's "full-mutation range" when the other allele is above it or was not sized, with the allele of reduced penetrance named in the text. The mark comes only from step 24 (`run-all.sh`): the Nextflow report does not stage the table yet, so a Nextflow run has no such mark.
+- **Reduced penetrance.** Stranger grades HTT with one pathogenic minimum, 36 on the STRchive catalog, so a count of 36 to 39 reads as plain `full_mutation`. It is the reduced-penetrance range of the table above. `summary.json` marks a sized HTT allele of 36 to 39 with `penetrance` (`36-39`), `penetrance_label` and `penetrance_citation` (the GeneReviews chapter) on the locus, and on its entry in the flagged list. The range comes from `assets/str_penetrance_ranges.tsv`. An allele that was not sized gets no such mark: its point estimate is not a count. Stranger's status stays as Stranger wrote it. Each sized allele is read on its own. Both reports print the allele in the range, the range and its label beside the locus (`38 repeats in 36-39: reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)`), and under the locus in the list of flagged loci. The live person page puts it beside Stranger's status, under the locus's gauge (with or without Stranger thresholds), and in the finding. The finding's title follows the most severe allele: "HTT repeat in a reduced-penetrance range" when no allele is above the range, and Stranger's "full-mutation range" when the other allele is above it or was not sized, with the allele of reduced penetrance named in the text.
 - **RFC1.** A `full_mutation` flag at RFC1 carries the motif verdict of step 9b ([RFC1 note](../09b-stranger.md#notes)).
 
 A count under every threshold is not a guarantee: repeat-expansion calls from short reads can be wrong at some loci, and a long expansion cannot be sized. Intermediate-range results should be discussed with a genetic counselor.
@@ -94,9 +94,9 @@ Step 9b adds a `STR_STATUS` field to each locus in the VCF so you do not need to
 
 | STR_STATUS | Meaning |
 |---|---|
-| `normal` | Repeat count is within the established normal range |
-| `pre_mutation` | Elevated repeat count; not currently disease-causing but carries risk of expansion in offspring or late-onset carrier effects (e.g. FXTAS, FXPOI for FMR1) |
-| `full_mutation` | Repeat count exceeds the pathogenic threshold for this locus |
+| `normal` | Stranger puts the record in the catalog’s normal size band |
+| `pre_mutation` | Stranger puts the record between the catalog’s two cutoffs. Clinical meaning varies by locus |
+| `full_mutation` | Stranger puts the record at or above the catalog’s upper cutoff |
 
 The `Disease`, `InheritanceMode`, `SourceDisplay`, `STR_NORMAL_MAX`, and `STR_PATHOLOGIC_MIN` INFO fields give the clinical context for each locus (a field the catalog has no value for prints as `.`). Use a VCF viewer or `bcftools query` to extract them:
 
