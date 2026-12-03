@@ -7,12 +7,12 @@ use crate::report::{
 };
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
-    contraindication_lines, fallback_lines, phenoconversion, pypgx_warnings, stale_lines,
-    unconfirm_outside,
+    contraindication_lines, fallback_lines, hit_genes, is_plp, phenoconversion, pypgx_warnings,
+    stale_lines, unconfirm_outside,
 };
 use crate::status::Status;
 use crate::tables::{
-    Medication, pypgx_called, read_clinvar_hits, read_consensus, read_contraindications,
+    Medication, clinical_clinvar_hits, pypgx_called, read_consensus, read_contraindications,
     read_inhibitors, read_medications, read_pypgx_with_marker,
 };
 use og_io::AtomicFile;
@@ -27,7 +27,7 @@ const USAGE: &str = "usage: og pgx cpic-report --sample S --report R.json --outd
                           [--consensus S_pgx_consensus.tsv]
                           [--medications LIST --inhibitors pgx_inhibitors.tsv]
                           [--contraindications pgx_contraindications.tsv
-                           [--clinvar-hits S_clinvar_hits.tsv]]
+                           [--clinvar-hits S_clinvar_hits.vcf|.tsv]]
        og pgx step36-outside --report R.json
 ";
 
@@ -336,6 +336,7 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
             genes.push(&r.gene);
         }
     }
+    let target_genes: HashSet<_> = genes.iter().copied().collect();
     let genes = genes.join(", ");
     let Some(hits_path) = &a.clinvar_hits else {
         out.extend([
@@ -346,7 +347,7 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
         ]);
         return out;
     };
-    let hits = match read_clinvar_hits(hits_path) {
+    let (hits, held) = match clinical_clinvar_hits(hits_path, &a.sample) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("WARNING: could not read the ClinVar hits table ({e})");
@@ -358,6 +359,20 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
             return out;
         }
     };
+    let held = held
+        .iter()
+        .filter(|hit| {
+            is_plp(hit.clnsig.as_deref())
+                && hit_genes(hit.geneinfo.as_deref())
+                    .iter()
+                    .any(|gene| target_genes.contains(gene.as_str()))
+        })
+        .count();
+    if held > 0 {
+        out.push(format!(
+            "  {held} ClinVar hit(s) need clinical confirmation before use in drug guidance. See step 06 for the calls."
+        ));
+    }
     // The phenoconversion section already says when the list is unreadable.
     let med_names: HashSet<String> = a
         .medications
@@ -367,10 +382,14 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
         .unwrap_or_default();
     let found = contraindication_lines(&hits, &table, &med_names);
     if found.is_empty() {
-        out.extend([
-            format!("  No pathogenic or likely pathogenic ClinVar hit in {genes}."),
-            String::new(),
-        ]);
+        let result = if held == 0 {
+            format!("  No pathogenic or likely pathogenic ClinVar hit in {genes}.")
+        } else {
+            format!(
+                "  No ClinVar hit with sufficient call evidence for the drug screen in {genes}."
+            )
+        };
+        out.extend([result, String::new()]);
         return out;
     }
     out.extend(found);
