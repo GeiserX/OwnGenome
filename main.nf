@@ -1173,8 +1173,9 @@ workflow {
     // ─── Blood groups (opt-in: bloodtype) ───────────────────────────────
     // The antigens of assets/bloodtype_markers.tsv from the VCF, its records
     // near the markers left-aligned against the reference first, and RhD from
-    // the BAM's read depth. A sample without a BAM gets [] for the depth: its
-    // RhD is not determined. Equivalent to scripts/41-bloodtype.sh.
+    // the BAM's read depth. Pass the checked companion gVCF, if available,
+    // for reference evidence. A primary VCF with phased marker calls takes
+    // priority. A sample without a BAM has no RhD depth estimate.
     ch_bloodtype          = Channel.empty()
     ch_bloodtype_versions = Channel.empty()
     if (tools_list.contains('bloodtype')) {
@@ -1184,9 +1185,14 @@ workflow {
         BLOODTYPE(
             ch_vcf
                 .map { meta, vcf, idx -> [meta.id, meta, vcf, idx ?: []] }
+                .join(ch_gvcf.map { meta, gvcf, idx -> [meta.id, [gvcf, idx]] }, remainder: true)
+                .filter { row -> row[1] != null }
                 .join(BLOODTYPE_DEPTH.out.depth.map { meta, f -> [meta.id, f] }, remainder: true)
                 .filter { row -> row[1] != null }
-                .map { row -> [row[1], row[2], row[3], row[4] ?: []] },
+                .map { row ->
+                    def pair = row[4] ?: [[], []]
+                    [row[1], row[2], row[3], pair[0], pair[1] ?: [], row[5] ?: []]
+                },
             ch_bloodtype_markers,
             ch_reference,
             ch_reference_fai
