@@ -218,10 +218,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let zone = val(l, "zone");
                 let clinical = string(l, "clinical_status");
                 out.attention |= !benign_rfc1(l)
-                    && !repeats::withheld_in_saved_summary(l)?
+                    && !repeats::withheld_in_saved_summary(d, l)?
                     && clinical != "not_graded"
                     && (flagged || truthy(zone) || !clinical.is_empty());
-                let status = repeats::reading_status(l)?;
+                let status = repeats::reading_status(d, l)?;
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
                     "not graded" | "not sized" => status.clone(),
@@ -524,13 +524,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .viewer(text_or(sv, "").replace(' ', ""))))
         });
     }
-    for l in rows(val(data(summary, "expansions"), "loci")) {
+    let expansions = data(summary, "expansions");
+    for l in rows(val(expansions, "loci")) {
         add_row(found, "expansions", Level::Act, || {
             object_row(l)?;
             let clinical = string(l, "clinical_status");
             if clinical == "not_graded"
                 || clinical == "normal"
-                || repeats::withheld_in_saved_summary(l)?
+                || repeats::withheld_in_saved_summary(expansions, l)?
                 || benign_rfc1(l)
             {
                 return Ok(None);
@@ -1053,15 +1054,16 @@ mod tests {
 
     #[test]
     fn live_repeat_results_require_clinical_evidence_before_action() {
-        let repeat = |locus: &str, extra: &str| {
+        let repeat_in = |locus: &str, extra: &str, section: &str| {
             parse(&format!(
                 r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
                     "loci": [{{"locus": "{locus}", "repeat_count": "9/400", "status": "full_mutation",
                     "normal_max": "33", "pathologic_min": "66", "ci": "9-9/400-400",
                     "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
-                    "unsized": [], "intermediate": []}}}}"#
+                    "unsized": [], "intermediate": []{section}}}}}"#
             ))
         };
+        let repeat = |locus: &str, extra: &str| repeat_in(locus, extra, "");
         let benign = repeat("RFC1", r#", "rfc1_motif": {"verdict": "benign_motif"}"#);
         assert!(findings_of(&benign).is_empty());
         let dmd = repeat(
@@ -1072,7 +1074,29 @@ mod tests {
         for locus in ["DMD", "DIP2B", "NIPA1", "GOLGA8A"] {
             let saved = repeat(locus, "");
             assert!(findings_of(&saved).is_empty(), "{locus}");
+            assert!(!card("expansions", &saved).unwrap().attention, "{locus}");
+            // A current collector withholds by STRchive source ID, so a row
+            // it left graded (another catalog) keeps its finding.
+            let current = repeat_in(locus, "", r#", "withheld_by_source": true"#);
+            assert_eq!(findings_of(&current).len(), 1, "{locus}");
+            assert!(card("expansions", &current).unwrap().attention, "{locus}");
+            // Only a boolean true marks a current summary.
+            for marker in [
+                r#", "withheld_by_source": false"#,
+                r#", "withheld_by_source": "false""#,
+            ] {
+                assert!(
+                    findings_of(&repeat_in(locus, "", marker)).is_empty(),
+                    "{locus} {marker}"
+                );
+            }
         }
+        let current_dmd = repeat_in(
+            "DMD",
+            r#", "clinical_status": "not_graded", "clinical_note": "Disease link refuted.""#,
+            r#", "withheld_by_source": true"#,
+        );
+        assert!(findings_of(&current_dmd).is_empty());
         let fxn = findings_of(&repeat("FXN", ""));
         assert_eq!(fxn.len(), 1);
         assert!(matches!(fxn[0].level, Level::Review));
