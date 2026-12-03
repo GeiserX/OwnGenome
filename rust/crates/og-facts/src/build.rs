@@ -1029,11 +1029,7 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             let diplotype = step36.and_then(|row| row.result.split_once('/'));
             match diplotype {
                 Some((first, second)) if first == second && first.starts_with('*') => {
-                    if first == risk {
-                        "present"
-                    } else {
-                        "absent"
-                    }
+                    if first == risk { "present" } else { "absent" }
                 }
                 _ => "uncertain",
             }
