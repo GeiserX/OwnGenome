@@ -218,9 +218,13 @@ process CLINVAR_SCREEN {
     bcftools annotate --no-version -a "\${CLINVAR_NORM}" --pair-logic exact \\
         -c "\${clinvar_cols}" -Ou shared.vcf.gz \\
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
-    # A floor other than the default, for og clinvar hits and the report.
-    og clinvar join-adjacent --mode tag hits_untagged.vcf \\
-        | awk -v l="${floor_line}" 'l != "" && /^#CHROM/ { print l } { print }' > ${meta.id}_clinvar_hits.vcf
+    # Keep the record count with the VCF so step 39 can detect a truncated copy.
+    og clinvar join-adjacent --mode tag hits_untagged.vcf > hits_tagged.vcf
+    awk -v l="${floor_line}" '
+        NR == FNR { if (\$0 !~ /^#/) n++; next }
+        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l }
+        { print }
+    ' hits_tagged.vcf hits_tagged.vcf > ${meta.id}_clinvar_hits.vcf
 
     # The same hits as a table, one row per hit
     printf 'chrom\\tpos\\tref\\talt\\tgenotype\\tclinvar_id\\tgeneinfo\\tclnsig\\tclnrevstat\\n' > ${meta.id}_clinvar_hits.tsv
