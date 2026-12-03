@@ -628,6 +628,11 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 - **Why:** with a trace, report or timeline on, Nextflow's task wrapper lists the task's processes with `ps -e -o pid= -o ppid=` to measure its memory, and checks for `ps` first. MEGAnE's image does not have it, and it is the only image there is.
 - **Fix:** `modules/local/mei/resources/usr/bin/ps` prints those two columns from `/proc`. It is a module binary (`nextflow.enable.moduleBinaries = true`), so it is on the PATH of the three tasks of `modules/local/mei` only.
 
+### MEGAnE's blastn outgrew 16 GB, then 28 GB, on a whole genome
+- **Failed:** on a 30x genome the kernel killed MEGAnE's blastn at the 16 GB container limit, and again at 28 GB. Both times it was in the search of the unmapped reads against the whole genome (`blastn -culling_limit 21 -word_size 11` against `GRCh38_full_analysis_set_plus_decoy_hla`). Its memory went from about 1.5 GB to the limit in minutes, on one query batch.
+- **Why:** the memory follows BLAST's query batch, not one read. The same reads searched alone, or in another grouping, stayed between 2 and 6 GB. Under a fixed 8 GB cap, the whole read set died at the same batch on every run.
+- **Fix:** both entry points set `BATCH_SIZE=10000` for MEGAnE (BLAST reads it from the environment): `scripts/50-mei.sh` passes it to `run_in`, and the `MEI` process exports it. Under the same 8 GB cap the read set then went past that batch at under 3 GB and at the same speed. The kept hits match apart from the order of ties: queries with more than 20 hits, which MEGAnE drops, can keep a different 21 under culling. `tests/fake-docker/mei-blast-batch-size.sh` checks both entry points.
+
 ### The staphb samtools image cannot read a BAM over https
 - **Failed:** streaming the GIAB BAM's chr20 with `SAMTOOLS_IMAGE` failed with libcurl error 60.
 - **Why:** the image has no CA certificate bundle.
