@@ -632,7 +632,7 @@ fn sf_structural(
         return (
             Vec::new(),
             false,
-            Some("Step 5's table lacks source filter or gene disruption evidence. Rerun step 5 to assess structural secondary findings.".into()),
+            Some("Step 5's table lacks source filter or gene disruption evidence. Rerun step 5 with source VCF FILTER values and a readable transcript BED, then verify the checked table contains Source_filter and Disrupted_genes.".into()),
         );
     }
     let mut out = Vec::new();

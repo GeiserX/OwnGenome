@@ -296,6 +296,8 @@ fn brca_expert_class_with_recessive_fanconi_label_remains_reportable() {
 fn a_ret_men2_variant_has_no_mark() {
     let v = tier(ASSETS, vec![hit("chr10", 43_114_500, "RET", MEN2)]);
     let m = sf_row(&v, 43_114_500);
+    assert_eq!(rows(&v, "clinvar_hits"), [m]);
+    assert!(rows(&v, "not_reported").is_empty());
     // "not provided" is left out of the name.
     assert_eq!(
         s(m, "clinvar_condition"),
@@ -313,8 +315,12 @@ fn the_two_ret_variants_side_by_side() {
             hit("chr10", 43_114_500, "RET", MEN2),
         ],
     );
-    assert_eq!(mark(sf_row(&v, 43_100_000)), Some(&Value::Bool(true)));
-    assert_eq!(mark(sf_row(&v, 43_114_500)), Some(&Value::Bool(false)));
+    let hirschsprung = sf_row(&v, 43_100_000);
+    let men2 = sf_row(&v, 43_114_500);
+    assert_eq!(rows(&v, "clinvar_hits"), [men2]);
+    assert_eq!(rows(&v, "not_reported"), [hirschsprung]);
+    assert_eq!(mark(hirschsprung), Some(&Value::Bool(true)));
+    assert_eq!(mark(men2), Some(&Value::Bool(false)));
 }
 
 #[test]

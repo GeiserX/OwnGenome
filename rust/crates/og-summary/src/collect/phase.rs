@@ -604,10 +604,10 @@ fn small(k: &VKey) -> bool {
 }
 
 fn indexed_dosage(gt: &Gt) -> Option<u8> {
-    if gt.alleles.as_slice() == [Some(1)] {
-        Some(HAPLOID_ALT)
-    } else {
-        gt.biallelic_diploid_alt_copies()
+    match gt.alleles.as_slice() {
+        [Some(0)] => Some(0),
+        [Some(1)] => Some(HAPLOID_ALT),
+        _ => gt.biallelic_diploid_alt_copies(),
     }
 }
 
