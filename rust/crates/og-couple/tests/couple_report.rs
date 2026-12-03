@@ -560,7 +560,7 @@ fn delly_uses_the_same_called_allele_and_sample_filter_as_annotsv() {
     let exons = t.put(
         "shared_exons.bed",
         &format!(
-            "{pc}\t{}\t{}\n{fc}\t{}\t{}\n",
+            "{pc}\t{}\t{}\tPAH\n{fc}\t{}\t{}\tCFTR\n",
             pp - 50,
             pp + 50,
             fp - 50,
