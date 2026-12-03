@@ -98,6 +98,7 @@ pub struct Ctx<'a> {
     /// The folder of `hla_alleles.tsv` and `str_intermediate_ranges.tsv`.
     pub tables: &'a str,
     pub index: &'a FolderIndex,
+    pub secondary_findings: bool,
 }
 
 impl Ctx<'_> {
@@ -128,7 +129,7 @@ impl Ctx<'_> {
     pub fn beside(&self, f: &Found, name: &str) -> Option<Found> {
         let dir = |p: &str| p.rsplit_once('/').map_or(String::new(), |x| x.0.to_owned());
         let path = crate::join(&dir(&f.path), name);
-        crate::is_file(&path).then(|| Found {
+        self.index.is_file(&path).then(|| Found {
             rel: crate::join(&dir(&f.rel), name),
             path,
         })

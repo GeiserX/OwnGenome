@@ -411,17 +411,22 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         let sample_vcf = format!("clinvar/{s}_pass.vcf.gz");
         let indexed = format!("{sample_vcf}.tbi");
         if let Some((path, rel)) = one(sample_vcf.clone()) {
-            if let Some(records) = hits.as_ref().and_then(|h| h.read.as_ref().ok())
-                && let Err(reason) = context.load_sites(&path, raw, &records.1, &rel)
-            {
-                let file = if one(indexed.clone()).is_none() {
-                    &indexed
+            if let Some(records) = hits.as_ref().and_then(|h| h.read.as_ref().ok()) {
+                let result = if index.allows(format!("{path}.tbi")) {
+                    context.load_sites(&path, raw, &records.1, &rel)
                 } else {
-                    &sample_vcf
+                    Err("no usable .tbi index in the sample folder".into())
                 };
-                context
-                    .evidence
-                    .gap(Scope::All, "Normalized sample sites", file, &reason);
+                if let Err(reason) = result {
+                    let file = if one(indexed.clone()).is_none() {
+                        &indexed
+                    } else {
+                        &sample_vcf
+                    };
+                    context
+                        .evidence
+                        .gap(Scope::All, "Normalized sample sites", file, &reason);
+                }
             }
             add_overlaps(&mut context, "Normalized sample SV/CN", &rel, |rows| {
                 two_hits::read_sv_overlaps(&path, true, rows)
@@ -487,7 +492,14 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         });
     let deletions = DeletionInputs {
         annotsv,
-        step35: two_hits::read_step35(d, raw, &input.assets, &input.tables, &mut context.evidence),
+        step35: two_hits::read_step35(
+            d,
+            raw,
+            &input.assets,
+            &input.tables,
+            index,
+            &mut context.evidence,
+        ),
     };
     if hits.is_some() {
         read_structural_evidence(
@@ -505,7 +517,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     // One section at a time, so the peak memory is the biggest section's.
     let clinvar: Read = match &hits {
         None => Ok(None),
-        Some(h) => ClinVar::read_with_visibility(h, d, &side, &s, hide)
+        Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index)
             .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
     };
     let clinical_vcf = clinical_vcf_at
@@ -632,10 +644,10 @@ fn read_rest(
     let pharmcat = pharmcat_at(index, input, s)
         .and_then(|at| read_at(at, |p| PharmCat::read(p).map(Data::PharmCat)));
     let cpic = read_at(one(format!("cpic/{s}_phenotypes.tsv")), |p| {
-        Cpic::read(p, &input.sample).map(Data::Cpic)
+        Cpic::read_with_index(p, &input.sample, index).map(Data::Cpic)
     });
     let pypgx = read_at(one(format!("pypgx/{s}_pypgx_summary.tsv")), |p| {
-        Pypgx::read(p, &input.sample).map(Data::Pypgx)
+        Pypgx::read_with_index(p, &input.sample, index).map(Data::Pypgx)
     });
     let cyrius = read_at(
         find(&[
@@ -673,11 +685,12 @@ fn read_rest(
         None
     };
     let slivar = read_at(slivar_table.clone().or(slivar_vcf.clone()), |_| {
-        Slivar::read(
+        Slivar::read_with_index(
             slivar_table.as_ref().map(|(p, _)| p.as_str()),
             slivar_vcf.as_ref().map(|(p, _)| p.as_str()),
             &input.sample,
             hide,
+            index,
         )
         .map(Data::Slivar)
     });
@@ -703,6 +716,7 @@ fn pharmcat_at(
     let paths: Vec<(String, &str)> = found
         .iter()
         .map(|rel| (crate::join(d, rel), *rel))
+        .filter(|(path, _)| index.allows(path))
         .collect();
     let newest = pycompat::mtime::newest(paths.iter().map(|(p, _)| p.as_str()))
         .map_err(|e| e.to_string())?;

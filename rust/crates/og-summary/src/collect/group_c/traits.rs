@@ -440,10 +440,13 @@ pub mod apol1 {
 
     /// The records over the G2 span, using tabix when a `.tbi` is there,
     /// otherwise streaming up to the end of the window.
-    fn window(path: &str) -> Result<Vec<Vec<String>>, String> {
+    fn window(
+        path: &str,
+        index: &crate::collect::scan::FolderIndex,
+    ) -> Result<Vec<Vec<String>>, String> {
         let tbi = format!("{path}.tbi");
         let mut out = Vec::new();
-        if std::path::Path::new(&tbi).exists() {
+        if index.allows(&tbi) && std::path::Path::new(&tbi).exists() {
             let mut rd = og_io::tabix::Reader::with_index(path, &tbi).map_err(|e| e.to_string())?;
             for line in rd.query(CHROM, (SPAN.0 - 1) as u64, SPAN.1 as u64) {
                 let line = line.map_err(|e| e.to_string())?;
@@ -473,10 +476,10 @@ pub mod apol1 {
             (format!("vcf/{}.vcf.gz", c.sample), false),
         ] {
             let p = c.path(&name);
-            if !crate::is_file(&p) {
+            if !c.index.is_file(&p) {
                 continue;
             }
-            return match window(&p) {
+            return match window(&p, c.index) {
                 Err(e) => G2 {
                     status: "not_read",
                     copies: None,
@@ -605,7 +608,7 @@ pub mod apol1 {
                 writeln!(f, "chr22\t{}\t.\tA\tT\t.\tPASS\t.", SPAN.1 + i).unwrap();
             }
             f.flush().unwrap();
-            let records = window(&path).unwrap();
+            let records = window(&path, &crate::collect::scan::FolderIndex::default()).unwrap();
             assert_eq!(records.len(), 2);
             assert_eq!(records, vec![block, call]);
         }
