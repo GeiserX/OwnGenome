@@ -1344,3 +1344,42 @@ fn a_held_cpsr_match_does_not_turn_a_sound_carrier_call_into_a_two_hit_review() 
         "{findings:?}"
     );
 }
+
+#[test]
+fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason() {
+    // Synthetic rows: a gene-rule review condition and a hard rule exclusion
+    // with a condition mismatch, both on calls held for confirmation.
+    let doc = build_from(
+        r#"{"sections": {"clinical": {"state": "ok", "data": {"acmg_sf": {
+          "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
+          "high_impact": [], "clinvar_hits": [], "not_reported": [
+            {"gene": "GENEA", "variant": "chr1:100 C>T", "genotype": "unknown",
+             "source": "ClinVar", "rule_condition": "Needs case evidence",
+             "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+             "reason": "Needs case evidence"},
+            {"gene": "GENEB", "variant": "chr2:200 G>A", "genotype": "unknown",
+             "source": "ClinVar", "condition_not_acmg": true,
+             "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+             "reason": "Outside the counted regions"}]}}}}}"#,
+    );
+    let findings = list(field(&doc, "findings"));
+    for (gene, lead) in [
+        ("GENEA", "Needs case evidence"),
+        ("GENEB", "Outside the counted regions"),
+    ] {
+        let f = findings
+            .iter()
+            .find(|f| text(field(f, "title")).starts_with(gene))
+            .unwrap_or_else(|| panic!("{gene}: {findings:?}"));
+        assert_eq!(text(field(f, "level")), "review", "{f:?}");
+        let body = text(field(f, "text"));
+        assert!(body.contains(lead), "{body}");
+        assert!(body.contains("Confirm with clinical testing"), "{body}");
+        assert!(
+            evidence_pairs(f)
+                .iter()
+                .any(|(k, v)| k == "Call" && v.contains("No genotype quality")),
+            "{f:?}"
+        );
+    }
+}
