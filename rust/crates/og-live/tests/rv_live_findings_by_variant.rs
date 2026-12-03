@@ -1383,3 +1383,28 @@ fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason() {
         );
     }
 }
+
+#[test]
+fn a_saved_mismatch_row_whose_reason_is_the_hold_says_it_once() {
+    let hold = "No genotype quality or read depth. Confirm with clinical testing";
+    let doc = build_from(&format!(
+        r#"{{"sections": {{"clinical": {{"state": "ok", "data": {{"acmg_sf": {{
+          "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
+          "high_impact": [], "clinvar_hits": [], "not_reported": [
+            {{"gene": "GENEA", "variant": "chr1:100 C>T", "genotype": "unknown",
+             "source": "ClinVar", "condition_not_acmg": true,
+             "call_evidence": "{hold}", "reason": "{hold}"}}]}}}}}}}}}}"#
+    ));
+    let findings = list(field(&doc, "findings"));
+    let f = findings
+        .iter()
+        .find(|f| text(field(f, "title")).starts_with("GENEA"))
+        .unwrap_or_else(|| panic!("{findings:?}"));
+    let body = text(field(f, "text"));
+    assert_eq!(
+        body.matches("Confirm with clinical testing").count(),
+        1,
+        "{body}"
+    );
+    assert!(evidence_pairs(f).iter().any(|(k, _)| k == "Call"), "{f:?}");
+}

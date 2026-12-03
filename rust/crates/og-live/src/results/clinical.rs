@@ -467,7 +467,10 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 Some(Value::Str(held)) => Some(held),
                 _ => None,
             };
-            if let Some(held) = held {
+            // A saved row whose reason already is the hold says it once.
+            if let Some(held) =
+                held.filter(|held| held.trim_end_matches('.') != meaning.trim_end_matches('.'))
+            {
                 text.push_str(&format!(" {}.", held.trim_end_matches('.')));
             }
             let mut finding = Finding::new(
