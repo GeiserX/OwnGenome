@@ -60,7 +60,7 @@ On genomes 1 to 30 we tried the settings that act on the flat chr9 stretch and o
 | Evidence weight 0.25 | 0.9927 | 0.9697 | 0.9169 | 0.7506 | 0.8168 |
 | Map floor 1.0 cM per Mb | 0.9960 | 0.9735 | 0.9081 | 0.7338 | 0.7973 |
 
-A lower evidence weight paints the flat chr9 stretch right in unadmixed genomes, but it loses about 0.03 in S3 and S4. A higher weight gains about 0.01 in S3 and S4. It loses S0 and S1, and it calls 102 false breakpoints in S0 instead of 64. A higher map floor costs S2 to S4. An effective population size of 5,000 or 20,000 did not change tuning genome 24 of S0. No setting improved both the flat stretch and S3, so the painter stayed as it is. The floors for this tuning round came from genomes 1 to 30. The judge run later established the current S1 floors.
+An evidence weight of 0.15 paints the flat chr9 stretch correctly in unadmixed genomes and loses about 0.03 in S3 and S4. The 0.1 setting was not tested on S3 or S4. A higher weight gains about 0.01 in S3 and S4. It loses S0 and S1, and it calls 102 false breakpoints in S0 instead of 64. A higher map floor costs S2 to S4. An effective population size of 5,000 or 20,000 did not change tuning genome 24 of S0. None of the settings measured on both the flat stretch and S3 improved both, so the painter stayed as it is. The floors for this tuning round came from genomes 1 to 30. The judge run later established the current S1 floors.
 
 ## Results on the tuning seeds
 

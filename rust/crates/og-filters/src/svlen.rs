@@ -156,7 +156,10 @@ pub fn run<R: BufRead>(mut lines: TextLines<R>, mut out: impl Write) -> Result<u
     let mut number = 0u64;
     while lines.read_line(&mut line)? {
         number += 1;
-        let body = line.strip_suffix('\n').unwrap_or(&line);
+        let body = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(&line);
         if line.starts_with('#') {
             if line.starts_with("#CHROM") {
                 let samples: Vec<String> = body.split('\t').skip(9).map(str::to_owned).collect();
@@ -266,6 +269,22 @@ mod tests {
         assert_eq!(net_change("A", "AC,AG"), None);
         assert_eq!(net_change("A", "N]chr1:5]"), None);
         assert_eq!(net_change("", "A"), None);
+    }
+
+    #[test]
+    fn crlf_input_does_not_duplicate_existing_info_definitions() {
+        let input = format!(
+            "{}\r\n{}\r\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\r\nc\t100\t.\tACGTA\tA\t.\tPASS\tSVLEN=-3;END=104\r\n",
+            LEGACY_INFO[0], NEW_INFO[1],
+        );
+        let (out, _) = fixed(&input);
+        assert_eq!(out.matches("##INFO=<ID=ORIG_SVLEN,").count(), 1);
+        assert_eq!(out.matches("##INFO=<ID=ORIG_END,").count(), 1);
+        assert!(out.contains(NEW_INFO[0]));
+        assert!(
+            out.ends_with("\tSVLEN=-4;END=103;ORIG_SVLEN=-3;ORIG_END=104\n"),
+            "{out}"
+        );
     }
 
     #[test]

@@ -41,6 +41,10 @@ case "$*" in
   *"view -H -f PASS "*) echo 1 ;;
   *"view -h "*clinvar_pathogenic_chr.norm.vcf.gz*) cat "${CASE_WORK}/clinvar-header.txt" ;;
   *"view -h "*) printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' ;;
+  "bcftools query -R "*)
+    . "${CASE_WORK}/host-path.sh"
+    cat "$(host_path "$4")" > "${CASE_WORK}/queried-gvcf-regions.tsv"
+    ;;
 esac
 exit 0
 HOOK
@@ -66,6 +70,18 @@ echo "annotate columns: ${COLS:-none}"
 grep -qF 'ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT,INFO/CLNDN,INFO/CLNDISDB' <<<"$COLS" \
   || fail "step 06 does not copy ClinVar's condition (INFO/CLNDN, INFO/CLNDISDB) onto the hits: ${COLS}"
 output_lacks step06-release 'does not define CLNDN'
+
+# A three-base REF needs adjacent reference blocks, not just the anchor.
+export CLINVAR_ALWAYS_REPORT="${CASE_WORK}/always-report.tsv"
+printf 'chr1\t100\tACG\tA\tSYNTHETIC\tfixture\t0\n' > "$CLINVAR_ALWAYS_REPORT"
+GVCF="${GENOME_DIR}/sample1/vcf/sample1.g.vcf.gz"
+: > "$GVCF"
+: > "${GVCF}.tbi"
+run_rc step06-span "${SCRIPTS}/06-clinvar-screen.sh" sample1
+[[ $(cat "${CASE_WORK}/queried-gvcf-regions.tsv") == $'chr1\t100\t102' ]] \
+  || fail "step 06 did not query the whole REF span for the synthetic deletion"
+rm -f "$GVCF" "${GVCF}.tbi"
+unset CLINVAR_ALWAYS_REPORT
 
 # --- scripts/06: a hand-built ClinVar file without them --------------------------
 printf '%s\n%s\n' "$BASE_HEADER" "$CHROM_LINE" > "${CASE_WORK}/clinvar-header.txt"

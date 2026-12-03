@@ -197,7 +197,7 @@ nextflow run main.nf --max_cpus 8 --max_memory 30.GB [other params]
 
 ## Output Structure
 
-```
+```text
 results/
 ├── sample1/
 │   ├── fastq_trimmed/      # fastp reports, JSON + HTML (FASTQ rows)

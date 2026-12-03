@@ -1,0 +1,3 @@
+- Read gVCF reference blocks over the full span of ClinVar alleles, check for the expected chr22 contig in the Nextflow Cyrius process, and preserve the exit status when Beagle fails.
+- Keep a single copy of SVLEN metadata when a VCF uses CRLF line endings. Remove unused reference inputs from the Nextflow PyPGx process.
+- Wait for the streamed checksum when rebuilding the ROH frequency panel. Correct ancestry benchmark notes and fail the eKLIPse smoke check when the command fails.

@@ -103,7 +103,7 @@ if [ "$PHASING" = beagle ]; then
           out="$2/phase/$c" impute=false seed=1 nthreads="$3" > "$2/phase/$c.out" 2>&1 \
           || { rc=$?; tail -n 20 "$2/phase/$c.out"; exit "$rc"; }
       done' _ "$D" "$WC" "$THREADS" "$PHASE" "$(jvm_xmx 16g)" \
-    || { echo "ERROR: Beagle failed (log above)" >&2; exit 1; }
+    || { rc=$?; echo "ERROR: Beagle failed (log above)" >&2; exit "$rc"; }
   tr ' ' '\n' <<< "${PHASE% }" > "${W}/phased_chroms.txt"
 else
   echo "[2/4] The VCF is already phased: no Beagle run."

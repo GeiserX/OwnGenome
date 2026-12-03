@@ -111,7 +111,7 @@ The next release, and the first stable one. From 1.0.0 on, options, config keys,
 
 Known limits deferred from v1.0.0 so they can be addressed without regressing existing benchmarks.
 
-- [ ] **Step 26b flat-map pericentromeric stretches (chr9)** — on the held-out S1 ancestry-painting benchmark (genomes 31 to 40), two genomes (33 and 34) lost the ~25 Mb flat-map block around chromosome 9's centromere (about 632 panel SNVs, 0.33 cM; ~7% of bases on the four benchmark chromosomes), pulling S1 held-out accuracy to 0.9567 (0.8929 and 0.9053 on those two genomes). Investigate handling low-recombination pericentromeric blocks without regressing S3/S4 accuracy, and judge any painter change on new seeds (genomes 41+) ([docs/research/ancestry-engine-benchmark.md](docs/research/ancestry-engine-benchmark.md))
+- [ ] **Step 26b flat-map pericentromeric stretches (chr9)** — on the held-out S1 ancestry-painting benchmark (genomes 31 to 40), two genomes (33 and 34) lost the ~25 Mb flat-map block around chromosome 9's centromere (about 632 panel SNVs, 0.33 cM; ~7% of bases on the four benchmark chromosomes), pulling S1 held-out accuracy to 0.9567 (0.9053 for genome 33 and 0.8929 for genome 34). Investigate handling low-recombination pericentromeric blocks without regressing S3/S4 accuracy, and judge any painter change on new seeds (genomes 41+) ([docs/research/ancestry-engine-benchmark.md](docs/research/ancestry-engine-benchmark.md))
 
 ## Planned — Multi-sample & joint analysis
 
