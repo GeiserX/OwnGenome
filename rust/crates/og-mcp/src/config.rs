@@ -262,6 +262,13 @@ fn add_sample(
 
 /// Parses the command line and, for a session, checks every setting.
 pub fn parse(args: &[String]) -> Result<Mode, Refusal> {
+    let genome = std::env::var_os("GENOME_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    parse_with_genome(args, genome)
+}
+
+fn parse_with_genome(args: &[String], env_genome: Option<PathBuf>) -> Result<Mode, Refusal> {
     let flags = parse_flags(args)?;
     let file = match &flags.config {
         Some(p) => read_file(p)?,
@@ -285,6 +292,10 @@ pub fn parse(args: &[String]) -> Result<Mode, Refusal> {
         }
         if let Some(p) = &flags.genome_dir {
             add("--genome-dir", p)?;
+        } else if file.genome_dir.is_none()
+            && let Some(p) = &env_genome
+        {
+            add("--genome-dir", p)?;
         }
         if let Some(p) = &flags.state_dir {
             add("--state-dir", p)?;
@@ -306,18 +317,14 @@ pub fn parse(args: &[String]) -> Result<Mode, Refusal> {
             .genome_dir
             .clone()
             .or(file.genome_dir.clone())
-            .or_else(|| std::env::var_os("GENOME_DIR").map(PathBuf::from));
+            .or(env_genome);
         return Ok(Mode::PrintConfig(client.clone(), out, genome));
     }
     let genome_dir = flags
         .genome_dir
         .clone()
         .or(file.genome_dir.clone())
-        .or_else(|| {
-            std::env::var_os("GENOME_DIR")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from)
-        })
+        .or(env_genome)
         .ok_or_else(|| {
             refuse("og mcp: no genome folder: pass --genome-dir DIR, set genome_dir in the config file, or set GENOME_DIR")
         })?;
@@ -644,5 +651,17 @@ mod tests {
         let code: serde_json::Value =
             serde_json::from_str(&client_block("vscode", "/abs/og", &a)).unwrap();
         assert_eq!(code["servers"]["owngenome"]["type"], "stdio");
+    }
+
+    #[test]
+    fn printed_config_keeps_the_genome_folder_from_the_environment() {
+        let genome = PathBuf::from("/data/genomes");
+        let Mode::PrintConfig(_, client_args, selected) =
+            parse_with_genome(&args(&["--print-config", "codex"]), Some(genome.clone())).unwrap()
+        else {
+            panic!("expected the client config");
+        };
+        assert_eq!(client_args, ["--genome-dir", "/data/genomes"]);
+        assert_eq!(selected, Some(genome));
     }
 }

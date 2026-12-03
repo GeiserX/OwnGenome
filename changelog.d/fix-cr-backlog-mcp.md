@@ -1,0 +1,2 @@
+- Include the selected genome folder in printed MCP client configurations, handle Unicode around loci, and distinguish missing runs from unreadable run records.
+- Limit MCP findings answers to the response budget and report when assessment notes were omitted. Document how related rows are held back when a result is closed.

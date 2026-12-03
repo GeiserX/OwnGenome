@@ -237,8 +237,10 @@ fn locus(text: &str) -> Option<(String, i128, i128)> {
     for (i, _) in text.match_indices(':') {
         let head = &text[..i];
         let start = head
-            .rfind(|c: char| !c.is_ascii_alphanumeric())
-            .map_or(0, |p| p + 1);
+            .char_indices()
+            .rev()
+            .find(|(_, c)| !c.is_ascii_alphanumeric())
+            .map_or(0, |(p, c)| p + c.len_utf8());
         let chrom = &head[start..];
         let name = chrom.strip_prefix("chr").unwrap_or(chrom);
         let named = matches!(name, "X" | "Y" | "M" | "MT")
@@ -433,6 +435,12 @@ pub(crate) mod tests {
         st.meta
             .insert("switches".into(), og_recheck::rerun::SWITCHES.join(" "));
         st
+    }
+
+    #[test]
+    fn locus_accepts_multibyte_separators() {
+        assert_eq!(locus("→chr1:100"), Some(("chr1".to_owned(), 100, 100)));
+        assert_eq!(locus("é:1"), None);
     }
 
     #[test]

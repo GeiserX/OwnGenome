@@ -13,7 +13,7 @@ This work never blocks a release. Nothing here changes a pipeline step, a summar
 7. One visibility rule decides what any tool may return. It runs before counts, totals, pages, related lists and de-duplication.
 8. Results to act on and results in sensitive genes (APOE, the ACMG cancer and heart genes, prion, repeats) are closed by default. Only the operator's config opens them, per sample.
 9. A run whose secondary findings are off, or whose setting is unknown, never shows a finding in any of the 84 ACMG SF genes. No setting overrides that.
-10. A closed result leaves no trace: no placeholder, no count, no changed answer, no different error. Each answer lists which kinds of result are closed instead.
+10. A closed result has no placeholder, count, or distinct error. The policy also closes other rows sharing its gene or locus. Each answer lists which kinds of result are closed.
 11. There is no elicitation in v1. The config file is the one way to open results.
 12. There are no tools that act in v1: no run start, no install, no recheck against the network. There are no resources and no prompts.
 13. v0 has two tools: `og_status` and `og_findings`. Later PRs add `og_explain`, `og_run`, `og_changes`, a drug filter and `og_lookup`, one PR each.
@@ -87,7 +87,7 @@ Annotations are hints for the client. The guarantees come from the code: no writ
 - **`sample`.** Optional when exactly one sample is configured. With several and none given, the tool returns `no_sample_selected` with the list of aliases. It never picks one.
 - **Paging.** `limit` defaults to 10 and is capped at 50. `offset` defaults to 0. The answer gives `next_offset` while more rows match.
 - **Size.** The whole encoded answer is at most 64 KiB, counting the structured object and its text copy. If a page would go over, the server returns fewer items, sets `truncated: true` and gives the `next_offset` of the first item left out.
-- **First page only.** `counts` and the `not_run` and `not_assessed` lists come with the first page (`offset` 0). Later pages carry only `assessment.status`.
+- **First page only.** `counts` and the `not_run` and `not_assessed` lists come with the first page (`offset` 0). Each list keeps up to 50 notes. When a list is shorter than the source, its companion `not_run_omitted` or `not_assessed_omitted` field gives the number omitted. Later pages carry only `assessment.status`.
 - **`basis`.** On every findings answer: `{generated_utc, clinvar_release, og_version}`.
 - **`notice`.** On every answer at the `findings` or `lookup` level, always the same text: "Research readings of this person's own files, not a diagnosis. Confirm any finding with a clinical test before acting on it. Results closed by this server's settings are not listed and not counted."
 - **`closed` and `withheld`.** On every findings answer. `closed` lists the closed kinds for this sample (`"act"`, `"sensitive"`). `withheld` lists the kinds no setting opens (`"secondary_findings"` while the run's setting is off or unknown). Both depend only on settings, never on the genome.
@@ -378,7 +378,7 @@ Protocol errors use JSON-RPC codes. An unknown or unlisted tool name is `-32602`
 | `unknown_sample` | The alias is not configured. A folder name, listed or not, gets the same bytes. |
 | `not_ready` | There is no summary yet, or it cannot be read. `next_steps` points to `og_status`. |
 | `updating` | The file changed during the read twice in a row. |
-| `too_large` | A file is over its size cap. |
+| `too_large` | A file exceeds its size limit or a findings page cannot fit within the response budget. |
 | `invalid_argument` | An argument fails its schema or grammar. |
 | `audit_unavailable` | The audit line could not be written. |
 | `not_found`, `index_missing`, `closed_region`, `budget_exhausted` | Later tools (section 4.3). |
