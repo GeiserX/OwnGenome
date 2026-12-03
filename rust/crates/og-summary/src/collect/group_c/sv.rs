@@ -3,10 +3,12 @@
 //! count, and step 05's class 4 and 5 calls with their support from the
 //! consensus.
 
-use super::roh::masked_overlap;
 use super::util::{Obj, at, base, cells, count, int, lines, number, s, strs, table, vcf_lines};
 use super::{Ctx, Found, Out};
-use og_steps::sv::postfilter::{BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, Membership};
+use og_steps::sv::postfilter::{
+    BENIGN_MATCH, CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, Membership,
+};
+use og_steps::sv::{CnvExclusion, Sex, cnvpytor_exclusion, is_y};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use std::collections::HashMap;
@@ -67,7 +69,6 @@ pub fn sv_consensus(c: &Ctx<'_>) -> Out {
 /// its reads have mapping quality 0 and fewer than half of its bases are N,
 /// and it touches no masked band.
 const CNV_MAX_Q0: f64 = 0.5;
-const CNV_MAX_PN: f64 = 0.5;
 
 /// `(\S+):(\d+)-(\d+)` over a whole cell.
 fn span(x: &str) -> Option<(&str, i128, i128)> {
@@ -109,15 +110,16 @@ pub fn cnvpytor(c: &Ctx<'_>) -> Out {
         };
         if q0.is_some_and(|q| q >= CNV_MAX_Q0) {
             q0s += 1;
-        } else if pn.is_some_and(|q| q >= CNV_MAX_PN) {
-            gaps += 1;
-        } else if let Some((ch, a, b)) = m
-            && masked_overlap(ch, a, b) > 0
-        {
-            bands += 1;
-        } else {
-            kept += 1;
-            kept_y += usize::from(m.is_some_and(|(ch, ..)| ch == "chrY" || ch == "Y"));
+            continue;
+        }
+        let (chrom, start, end) = m.unwrap_or(("", 0, 0));
+        match cnvpytor_exclusion(chrom, start, end, pn, Sex::Unknown) {
+            Some(CnvExclusion::Gap) => gaps += 1,
+            Some(CnvExclusion::MaskedBand) => bands += 1,
+            _ => {
+                kept += 1;
+                kept_y += usize::from(is_y(chrom));
+            }
         }
     }
     let data = Obj::new()
@@ -276,6 +278,7 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
     };
     let benign_match = evidence_column(BENIGN_MATCH);
     let clinical_common = evidence_column(CLINICAL_COMMON);
+    let clinical_common_exact = evidence_column(CLINICAL_COMMON_EXACT);
     let mut keep = Vec::new();
     let mut moved = Vec::new();
     for (r, (sp, callers)) in t.rows.iter().zip(support) {
@@ -341,6 +344,11 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
         };
         let row = if let Some(index) = clinical_common {
             row.set("clinical_common", evidence_value(index))
+        } else {
+            row
+        };
+        let row = if let Some(index) = clinical_common_exact {
+            row.set("clinical_common_exact", evidence_value(index))
         } else {
             row
         };
@@ -583,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_keeps_mixed_frequency_evidence_in_the_acmg_structural_list() {
+    fn summary_reviews_similar_structural_events_and_excludes_only_exact_common_events() {
         use crate::collect::{Group, Input, post};
         use crate::testutil::Dir;
 
@@ -591,9 +599,11 @@ mod tests {
         d.put(
             "S/annotsv/S_sv_class4_5_checked.tsv",
             concat!(
-                "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tPopulation_source\tCommon\tBenign_match\tClinical_common\tFORMAT\tS\n",
-                "MIXED\t20\t1000\t9000\tDEL\t4\tmanta\tLDLR\tno\t0.05\tfixture\tyes\tsame\tunknown\tGT\t0/1\n",
-                "SHIFTED\t20\t41000\t49000\tDEL\t4\tmanta\tLDLR\tno\t\tno frequency data\tno\tnone\tyes\tGT\t0/1\n",
+                "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tPopulation_source\tCommon\tBenign_match\tClinical_common\tClinical_common_exact\tSource_filter\tDisrupted_genes\tFORMAT\tS\n",
+                "MIXED\t20\t1000\t9000\tDEL\t4\tmanta\tLDLR\tno\t0.05\tfixture\tyes\tsame\tunknown\tunknown\tPASS\tLDLR\tGT\t0/1\n",
+                "SHIFTED\t20\t41000\t49000\tDEL\t4\tmanta\tLDLR\tno\t\tno frequency data\tno\tnone\tyes\tno\tPASS\tLDLR\tGT\t0/1\n",
+                "EXACT\t20\t51000\t59000\tDEL\t4\tmanta\tLDLR\tno\t\tfixture\tno\tsame\tyes\tyes\tPASS\tLDLR\tGT\t0/1\n",
+                "NO_MATCH\t20\t61000\t69000\tDEL\t4\tmanta\tLDLR\tno\t\tfixture\tno\tnone\tno\tno\tPASS\tLDLR\tGT\t0/1\n",
             ),
         );
         d.put(
@@ -619,7 +629,21 @@ mod tests {
             .iter()
             .map(|row| report_field(row, "variant"))
             .collect();
-        assert_eq!(variants, [&s("DEL chr20:1000-9000")]);
+        assert_eq!(variants, [&s("DEL chr20:61000-69000")]);
+        let review = report_rows(sf, "not_reported");
+        let review_variants: Vec<_> = review
+            .iter()
+            .map(|row| report_field(row, "variant"))
+            .collect();
+        assert_eq!(
+            review_variants,
+            [&s("DEL chr20:1000-9000"), &s("DEL chr20:41000-49000")]
+        );
+        assert!(format!("{:?}", report_field(&review[0], "reason")).contains("incomplete"));
+        assert!(
+            format!("{:?}", report_field(&review[1], "reason"))
+                .contains("similar common structural variant")
+        );
         let annotsv = report_field(report_field(sections, "annotsv"), "data");
         let rows = report_rows(annotsv, "rows");
         assert_eq!(report_field(annotsv, "common"), &int(1));
