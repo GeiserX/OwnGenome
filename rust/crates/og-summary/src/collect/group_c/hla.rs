@@ -178,12 +178,13 @@ fn matches(allele: &str, group: &str) -> Match {
     }
 }
 
-/// Over both alleles of a locus.
+/// An observed allele can establish presence. T1K's single-allele
+/// output can also mean a missing second copy, so it cannot establish absence.
 fn carries(l: &Locus, group: &str) -> Match {
     let m: Vec<Match> = l.alleles.iter().map(|a| matches(a, group)).collect();
     if m.contains(&Match::Yes) {
         Match::Yes
-    } else if m.contains(&Match::Mixed) {
+    } else if m.contains(&Match::Mixed) || l.alleles.len() < 2 {
         Match::Mixed
     } else {
         Match::No
@@ -234,14 +235,11 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         .set("dq2_2", Value::Null)
         .set("dq8", Value::Null)
         .set("dqb1_02_dose", Value::Null);
-    if let Some(dqb) = dqb {
+    if let Some(dqb) = dqb.filter(|l| l.alleles.len() == 2) {
         let m: Vec<Match> = dqb.alleles.iter().map(|a| matches(a, "DQB1*02")).collect();
         if !m.contains(&Match::Mixed) {
             let n = m.iter().filter(|x| **x == Match::Yes).count();
-            co.put(
-                "dqb1_02_dose",
-                count(if dqb.one_allele_type { 2 * n } else { n }),
-            );
+            co.put("dqb1_02_dose", count(n));
         }
     }
     if let (Some(dqa), Some(dqb)) = (dqa, dqb) {
