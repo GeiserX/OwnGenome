@@ -858,7 +858,11 @@ impl Phenotype {
     /// The VCF class is aggregated for the variant, with no class attached
     /// to individual conditions. Use the existing phenotype keys and shared
     /// condition IDs so known synonyms do not look like competing diseases.
-    fn ryr1_aggregate_review(&self, conditions: &[Condition]) -> Option<String> {
+    fn ryr1_aggregate_review(
+        &self,
+        conditions: &[Condition],
+        check_competing: bool,
+    ) -> Option<String> {
         const GENE: &str = "RYR1";
         let matched: Vec<_> = conditions.iter().filter(|c| self.matches(c)).collect();
         if matched.is_empty() {
@@ -869,6 +873,9 @@ impl Phenotype {
                     "ClinVar's aggregate classification lacks a specific condition for {}. Check the condition-specific classification.",
                     self.name
                 ));
+        }
+        if !check_competing {
+            return None;
         }
         let competing: Vec<_> = conditions
             .iter()
@@ -1002,8 +1009,8 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 // panels. An aggregate expert P/LP call can reflect myopathy
                 // even when the same allele is VUS for malignant hyperthermia.
                 let review = phenotype
-                    .filter(|_| g == "RYR1" && row.stars >= 3)
-                    .and_then(|p| p.ryr1_aggregate_review(conditions));
+                    .filter(|_| g == "RYR1")
+                    .and_then(|p| p.ryr1_aggregate_review(conditions, row.stars >= 3));
                 if let Some(reason) = &review {
                     f.insert("rule_condition".into(), Value::Str(reason.clone()));
                 }
