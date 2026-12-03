@@ -324,6 +324,41 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "More than 200 CGG repeats is in the full-mutation size range. This screen does not measure methylation or exclude mosaicism.",
             "https://doi.org/10.1038/s41436-021-01115-y",
         ),
+        "C9ORF72" if (20..=60).contains(&n) => (
+            "uncertain",
+            "Smaller C9ORF72 expansions have uncertain clinical significance. Available studies disagree on the meaning of intermediate sizes. Clinical testing can confirm the size.",
+            "https://doi.org/10.1002/acn3.51895",
+        ),
+        "C9ORF72" if n >= 61 => (
+            "review",
+            "The size estimate is in a range reported with C9ORF72-related ALS and frontotemporal dementia. A clinical assay can confirm the result. A repeat count cannot predict who will develop symptoms.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK268647/",
+        ),
+        "ATXN2" if (33..=34).contains(&n) => (
+            "review",
+            "33–34 repeats have reduced penetrance for spinocerebellar ataxia type 2. A clinical test can confirm the size and repeat sequence.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1275/",
+        ),
+        "ATXN7" if (34..=36).contains(&n) => (
+            "review",
+            "34–36 repeats have reduced penetrance for spinocerebellar ataxia type 7. Clinical testing can confirm the size.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
+        ),
+        "TBP" if (41..=48).contains(&n) => (
+            "review",
+            "41–48 repeats have reduced penetrance for spinocerebellar ataxia type 17. The repeat result needs clinical context.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
+        ),
+        "FGF14" if (250..=300).contains(&n) => (
+            "review",
+            "Pure GAA tracts of 250–300 repeats have reduced penetrance for SCA27B. This screen does not establish repeat purity or exact length. A clinical assay can confirm both.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK599589/",
+        ),
+        "FGF14" if n > 300 => (
+            "review",
+            "Pure GAA tracts above 300 repeats are associated with SCA27B. This screen does not establish repeat purity or exact length. A clinical assay can confirm both.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK599589/",
+        ),
         _ => return None,
     };
     Some(ClinicalBand {
@@ -361,6 +396,26 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             201,
             "This is in the FMR1 full-mutation size range. A clinical test can confirm repeat size, sequence interruptions, methylation and mosaicism.",
             "https://doi.org/10.1038/s41436-021-01115-y",
+        ),
+        "C9ORF72" => (
+            61,
+            "This falls in a size range associated with C9ORF72-related ALS and frontotemporal dementia. There is no validated diagnostic cutoff. Confirm the expansion with a clinical assay.",
+            "https://doi.org/10.1002/acn3.51895",
+        ),
+        "ATXN2" => (
+            35,
+            "This is above the range of reduced penetrance for spinocerebellar ataxia type 2. Confirm the size and repeat sequence clinically.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1275/",
+        ),
+        "ATXN7" => (
+            37,
+            "This is above the range of reduced penetrance for spinocerebellar ataxia type 7. Confirm the repeat size clinically.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1256/",
+        ),
+        "TBP" => (
+            49,
+            "This is above the range of reduced penetrance for spinocerebellar ataxia type 17. Confirm the repeat size clinically.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
         ),
         _ => return None,
     };
@@ -439,7 +494,15 @@ fn apply_clinical_policy(
             })
         {
             band.status = "uncertain";
-            band.note = only_uncertain;
+            band.note = match locus {
+                "FGF14" => {
+                    "The short-read estimate does not resolve a clinical size range. Confirm both repeat size and GAA purity with a clinical assay before interpreting this FGF14 result."
+                }
+                "C9ORF72" => {
+                    "The repeat estimate does not resolve a size range. Smaller C9ORF72 expansions have uncertain clinical significance, and there is no validated diagnostic cutoff. Confirm with a clinical assay."
+                }
+                _ => only_uncertain,
+            };
         }
         allele_status.push(band.status);
         if !notes.contains(&band.note) {
@@ -491,6 +554,91 @@ struct Locus {
     json: Obj,
     locus: String,
 }
+
+/// A missing or partial GT cannot supply a trustworthy REPCN.
+fn called_genotype(gt: &str, ploidy: usize) -> bool {
+    let mut alleles = gt.split(['/', '|']);
+    alleles.clone().count() == ploidy && alleles.all(|a| a.parse::<u32>().is_ok())
+}
+
+/// One repeat tract's two point estimates and their intervals.
+type RepeatPair = [(u64, u64, u64); 2];
+
+fn sized_pair(counts: &[&str], intervals: &[String], sizing: &[Sizing]) -> Option<RepeatPair> {
+    let ([a, b], [a_ci, b_ci], [Sizing::Sized, Sizing::Sized]) = (counts, intervals, sizing) else {
+        return None;
+    };
+    let estimate = |n: &str, interval: &str| {
+        let (lo, hi) = interval.split_once('-')?;
+        // Each measured tract is bounded by the input repeat count type.
+        let [n, lo, hi] = [n, lo, hi].map(|x| x.parse::<u32>().ok().map(u64::from));
+        let (n, lo, hi) = (n?, lo?, hi?);
+        (lo <= n && n <= hi).then_some((n, lo, hi))
+    };
+    Some([estimate(a, a_ci)?, estimate(b, b_ci)?])
+}
+
+/// SCA8 ranges use CTA + CTG on each allele. ExpansionHunter emits unphased
+/// genotypes, so pairing is only determined if one tract has equal counts.
+fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'static str, String) {
+    let unresolved = || {
+        (
+            "not_graded",
+            "SCA8 interpretation needs the combined CTA and CTG size on each allele. The component calls do not resolve both same-copy totals.".to_owned(),
+        )
+    };
+    let (Some(a), Some(b)) = (cta, ctg) else {
+        return unresolved();
+    };
+    let (equal, other) = if a[0].0 == a[1].0 {
+        (a, b)
+    } else if b[0].0 == b[1].0 {
+        (b, a)
+    } else {
+        return unresolved();
+    };
+    // The two interval estimates of the equal-count tract need not be the
+    // same. Use their outer bounds for each possible assignment.
+    let (lo, hi) = (equal[0].1.min(equal[1].1), equal[0].2.max(equal[1].2));
+    let n = equal[0].0;
+    let [a, b] = other.map(|e| n + e.0);
+    let (status, meaning) = if other.iter().any(|e| e.1 + lo >= 54) {
+        (
+            "review",
+            "A combined size is in a range reported in people with SCA8. Penetrance varies and clinical testing can confirm the result.",
+        )
+    } else if other.iter().all(|e| e.1 + lo >= 15 && e.2 + hi <= 50) {
+        (
+            "normal",
+            "Both estimated intervals lie within the usual 15–50 combined repeat range.",
+        )
+    } else {
+        (
+            "uncertain",
+            "The combined intervals do not establish a clear SCA8 size range.",
+        )
+    };
+    (
+        status,
+        format!("Estimated combined CTA + CTG lengths are {a}/{b} repeats. {meaning}"),
+    )
+}
+
+const FLAGGED_FIELDS: &[&str] = &[
+    "locus",
+    "repeat_count",
+    "status",
+    "sizing",
+    "penetrance",
+    "penetrance_label",
+    "penetrance_citation",
+    "clinical_status",
+    "clinical_allele_status",
+    "clinical_note",
+    "clinical_citation",
+    "rfc1_motif",
+    "motif",
+];
 
 /// Step 09's ExpansionHunter VCF, or Stranger's copy of it with a grade per
 /// locus when it is not older than the VCF.
@@ -548,6 +696,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         IndexMap::<String, String>::new(),
     );
     let mut tested = 0;
+    let (mut sca8_cta, mut sca8_ctg) = (Vec::new(), Vec::new());
     for r in &records {
         if r.len() < 10 {
             continue;
@@ -572,11 +721,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 .unwrap_or("")
         };
         let repcn = field("REPCN");
-        let counts: Vec<&str> = if repcn.is_empty() || repcn == "." {
-            Vec::new()
-        } else {
-            repcn.split('/').collect()
-        };
+        let counts: Vec<&str> = repcn.split('/').collect();
+        let called = called_genotype(field("GT"), counts.len())
+            && counts.iter().all(|n| str_int(n).is_some_and(|v| v >= 0));
+        let counts = if called { counts } else { Vec::new() };
         let n = counts.len().max(1);
         let path_min = info.get("STR_PATHOLOGIC_MIN").and_then(|v| str_int(v));
         let cn_list: Vec<&str> = if counts.is_empty() {
@@ -612,7 +760,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         } else {
             path_min
         });
-        let status: Vec<&str> = if st.is_some() {
+        let raw_status: Vec<&str> = if st.is_some() {
             info.get("STR_STATUS")
                 .copied()
                 .unwrap_or("")
@@ -622,6 +770,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         } else {
             Vec::new()
         };
+        let status = if called { raw_status.as_slice() } else { &[] };
         let worst = sizing.iter().copied().min().unwrap_or(Sizing::NoCall);
         let dots = |k: &str| {
             info.get(k)
@@ -632,10 +781,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         };
         let mut item = Obj::new()
             .set("locus", s(&rep))
-            .set(
-                "repeat_count",
-                s(if repcn.is_empty() { "." } else { repcn }),
-            )
+            .set("repeat_count", s(if called { repcn } else { "." }))
             .set("status", s(&status.join(",")))
             .set("normal_max", s(&dots("STR_NORMAL_MAX")))
             .set("pathologic_min", s(&dots("STR_PATHOLOGIC_MIN")))
@@ -694,6 +840,26 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             item.put("penetrance_citation", s(&p.citation));
         }
         let abnormal = status.iter().any(|x| *x != "normal");
+        if matches!(rep.as_str(), "ATXN8OS_CTA" | "ATXN8OS") {
+            let measured = if (lid == rep || lid == "ATXN8OS")
+                && matches!(r[0].as_str(), "chr13" | "13")
+                && r[6] == "PASS"
+                && called
+                && sources.iter().all(|so| so == "SPANNING")
+                && sp
+                    .iter()
+                    .all(|n| str_int(n).is_some_and(|n| n >= MIN_SPANNING))
+            {
+                sized_pair(&counts, &intervals, &sized_against(None))
+            } else {
+                None
+            };
+            if rep == "ATXN8OS_CTA" {
+                sca8_cta.push(measured);
+            } else {
+                sca8_ctg.push((loci.len(), called, abnormal, measured));
+            }
+        }
         let withheld = get("SourceId")
             .filter(|_| get("Source") == Some("STRchive"))
             .and_then(withheld_strchive_grade)
@@ -712,7 +878,16 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 clinical_status = Some("not_graded");
             } else if matches!(
                 rep.as_str(),
-                "ATXN1" | "PHOX2B" | "PABPN1" | "FMR1" | "LRP12"
+                "ATXN1"
+                    | "PHOX2B"
+                    | "PABPN1"
+                    | "FMR1"
+                    | "C9ORF72"
+                    | "ATXN2"
+                    | "ATXN7"
+                    | "TBP"
+                    | "FGF14"
+                    | "LRP12"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.
@@ -756,28 +931,11 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 graded_none
                     .entry(lid.clone())
                     .or_insert_with(|| why.to_owned());
-            } else if clinical_status.is_some() || abnormal {
-                let mut f = Obj::new();
-                for k in ["locus", "repeat_count", "status", "sizing"] {
-                    f.put(k, item.0[k].clone());
-                }
-                for k in [
-                    "penetrance",
-                    "penetrance_label",
-                    "penetrance_citation",
-                    "clinical_status",
-                    "clinical_allele_status",
-                    "clinical_note",
-                    "clinical_citation",
-                    "rfc1_motif",
-                    "motif",
-                ] {
-                    if let Some(v) = item.0.get(k) {
-                        f.put(k, v.clone());
-                    }
-                }
-                flagged.push(f.val());
-            } else if status.is_empty() {
+            } else if (clinical_status.is_some() || abnormal)
+                && !matches!(rep.as_str(), "ATXN8OS" | "ATXN8OS_CTA")
+            {
+                flagged.push(loci.len());
+            } else if raw_status.is_empty() {
                 no_status += 1;
             }
         }
@@ -786,6 +944,42 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             locus: rep,
         });
     }
+    let cta = match sca8_cta.as_slice() {
+        [measurement] if sca8_ctg.len() == 1 => *measurement,
+        _ => None,
+    };
+    for (i, called, abnormal, ctg) in sca8_ctg {
+        if !called {
+            continue;
+        }
+        let (mut status, note) = sca8_interpretation(cta, ctg);
+        if status == "not_graded" && abnormal {
+            status = "uncertain";
+        }
+        let item = &mut loci[i].json;
+        item.put("clinical_status", s(status));
+        item.put("clinical_note", s(&note));
+        item.put(
+            "clinical_citation",
+            s("https://www.ncbi.nlm.nih.gov/books/NBK1268/"),
+        );
+        if st.is_some() && matches!(status, "review" | "uncertain") {
+            flagged.push(i);
+        }
+    }
+    flagged.sort_unstable();
+    let flagged = flagged
+        .into_iter()
+        .map(|i| {
+            let mut item = Obj::new();
+            for &k in FLAGGED_FIELDS {
+                if let Some(v) = loci[i].json.0.get(k) {
+                    item.put(k, v.clone());
+                }
+            }
+            item.val()
+        })
+        .collect();
     let by_unsorted = by_locus(loci.iter().map(|l| (&l.locus, &l.json)));
     loci.sort_by(|a, b| {
         let rank = |l: &str| {

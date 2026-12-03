@@ -41,6 +41,9 @@ fn annotsv_support(summary: &Summary, x: &D<'_>) -> Read<String> {
 }
 
 fn repeat_status(locus: &Value) -> Read<&str> {
+    if string(locus, "sizing") == "no_call" {
+        return Ok("");
+    }
     let status = val(locus, "status");
     if !truthy(status) {
         return Ok("");
@@ -217,14 +220,20 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 outside += usize::from(flagged);
                 let zone = val(l, "zone");
                 let clinical = repeats::clinical_status(l)?;
-                out.attention |= !benign_rfc1(l)
+                let no_call = string(l, "sizing") == "no_call";
+                out.attention |= !no_call
+                    && !benign_rfc1(l)
                     && !repeats::withheld_in_saved_summary(d, l)?
-                    && clinical != "not_graded"
-                    && (flagged || truthy(zone) || !matches!(clinical.as_str(), "" | "normal"));
-                let status = repeats::reading_status(d, l)?;
+                    && !matches!(clinical.as_str(), "normal" | "not_graded")
+                    && (flagged || truthy(zone) || !clinical.is_empty());
+                let status = if no_call {
+                    "no call".to_owned()
+                } else {
+                    repeats::reading_status(d, l)?
+                };
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
-                    "not graded" | "not sized" => status,
+                    "not graded" | "not sized" | "no call" => status.clone(),
                     _ => format!("\"{status}\""),
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
@@ -249,7 +258,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     ".".into()
                 });
                 rows.push(r);
-                gauge.push((l.clone(), repeats::status(l)?));
+                gauge.push((l.clone(), status));
                 penetrance.push(val(l, "penetrance").clone());
             }
             out.fact("Loci tested", cell(val(d, "records")));
@@ -276,9 +285,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 &[
                     "Locus",
                     "Repeats",
-                    "Stranger status",
-                    "Normal up to",
-                    "Stranger upper cutoff",
+                    "Report interpretation",
+                    "Catalog normal max",
+                    "Catalog upper cutoff",
                     "95% interval",
                     "Sizing",
                     "Intermediate zone",
@@ -541,6 +550,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let clinical = repeats::clinical_status(l)?;
             if clinical == "not_graded"
                 || clinical == "normal"
+                || string(l, "sizing") == "no_call"
                 || repeats::withheld_in_saved_summary(expansions, l)?
                 || benign_rfc1(l)
             {
@@ -555,7 +565,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .filter(|s| s.contains("full"))
                 .or_else(|| flags.find(|s| s.contains("full")));
             let what = match full.or(first) {
-                Some("pre_mutation") => "premutation range".to_owned(),
+                Some("pre_mutation") => "catalog intermediate size band".to_owned(),
                 Some("full_mutation") => "full-mutation range".to_owned(),
                 Some(s) => s.replace('_', " "),
                 None => format!("{} range", text_or(val(l, "zone_label"), "intermediate")),
@@ -581,7 +591,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let next = if act {
                 "See a clinical geneticist."
             } else {
-                "It may grow when passed on; worth a word with a genetic counsellor."
+                "Clinical meaning depends on the locus and the quality of the repeat estimate. A genetic counsellor can help interpret the result."
             };
             let sizing = val(l, "allele_sizing");
             // A count Stranger reads as a full mutation can sit in a range of
@@ -1239,6 +1249,32 @@ mod tests {
             assert!(shown.contains("clinical significance uncertain"));
             assert!(shown.contains("Refresh this summary"));
         }
+    }
+
+    #[test]
+    fn live_uses_clinical_repeat_notes_and_does_not_reuse_unqualified_flags() {
+        for name in ["C9ORF72", "ATXN8OS"] {
+            let saved = parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"loci": [{{"locus": "{name}",
+                    "repeat_count": "12/40", "sizing": "sized", "status": "full_mutation"}}]}}}}"#
+            ));
+            let findings = findings_of(&saved);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].level, Level::Review);
+            assert!(findings[0].text.contains("Refresh the repeat section"));
+        }
+        let no_call = parse(
+            r#""expansions": {"state": "ok", "data": {"loci": [
+            {"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"}]}}"#,
+        );
+        assert!(findings_of(&no_call).is_empty());
+        let catalog_only = parse(
+            r#""expansions": {"state": "ok", "data": {"loci": [
+            {"locus": "TBP", "repeat_count": "20/44", "sizing": "sized", "status": "pre_mutation"}]}}"#,
+        );
+        let findings = findings_of(&catalog_only);
+        assert!(findings[0].text.contains("catalog intermediate size band"));
+        assert!(!findings[0].text.contains("passed on"));
     }
 
     /// Each sized HTT allele is read on its own: in a mixed pair the
