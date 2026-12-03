@@ -561,7 +561,7 @@ fn step_35s_cyp21a2_block_the_summary_the_report_and_the_couple_screen() {
     );
     let vcf = w.put(
         "none.vcf",
-        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tA\tB\n",
     );
     let carrier = repo("assets/carrier_genes.tsv");
     let couple = |name: &str,
@@ -608,9 +608,15 @@ fn step_35s_cyp21a2_block_the_summary_the_report_and_the_couple_screen() {
         &carrier,
     );
     let r = r.unwrap_or_else(|| panic!("{rc} {md}"));
+    // A deletion from step 35's table is not a confirmed allele for the
+    // two-heterozygote model: the row asks for review instead of a chance.
     assert_eq!(
-        (r["result"].as_str(), r["offspring_risk"].as_str()),
-        ("shared", "1 in 4 per pregnancy")
+        (
+            r["result"].as_str(),
+            r["offspring_risk"].as_str(),
+            r["genotype_model"].as_str()
+        ),
+        ("shared", "condition-specific review", ".")
     );
     assert!(r["findings_a"].contains("chimeric deletion"), "{r:?}");
     let (_, r, _) = couple("conversion", &arg("A", "conversion"), &carrier);
