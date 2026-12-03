@@ -105,18 +105,25 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
 }
 
 /// These published STRchive associations do not support a clinical grade.
-pub fn withheld_in_saved_summary(l: &Value) -> Result<bool, Malformed> {
-    Ok(matches!(
-        text_or_empty(l, "locus")?.as_str(),
-        "DMD" | "DIP2B" | "NIPA1" | "GOLGA8A"
-    ))
+/// A section `d` with `withheld_by_source: true` comes from a collector that
+/// decides this per record, so a row it left graded keeps its grade. Any
+/// other section (an older collector wrote it) is withheld by locus name.
+pub fn withheld_in_saved_summary(d: &Value, l: &Value) -> Result<bool, Malformed> {
+    Ok(
+        !matches!(get(d, "withheld_by_source", PATH)?, Some(Value::Bool(true)))
+            && matches!(
+                text_or_empty(l, "locus")?.as_str(),
+                "DMD" | "DIP2B" | "NIPA1" | "GOLGA8A"
+            ),
+    )
 }
 
-/// The interpretation of a locus, with raw Stranger flags shown separately.
-pub fn reading_status(l: &Value) -> Result<String, Malformed> {
+/// The interpretation of a locus of section `d`, with raw Stranger flags
+/// shown separately.
+pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
     let stored = text_or_empty(l, "clinical_status")?;
     let clinical = match stored.as_str() {
-        "" if withheld_in_saved_summary(l)? => "not clinically graded",
+        "" if withheld_in_saved_summary(d, l)? => "not clinically graded",
         "review" => "clinical follow-up",
         "uncertain" => "clinical significance uncertain",
         "intermediate" => "intermediate range",
@@ -267,7 +274,7 @@ pub fn rows(d: &Value) -> Result<Vec<[String; 4]>, Malformed> {
         rows.push([
             py(need(l, "locus", &format!("{PATH}.loci[]"))?)?,
             count(l)?,
-            reading_status(l)?,
+            reading_status(d, l)?,
             notes(l)?,
         ]);
     }
@@ -394,10 +401,12 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 "    {} {}  {}",
                 ljust(&py(locus)?, 8),
                 count(full)?,
-                if text_or_empty(full, "clinical_status")?.is_empty() {
+                if text_or_empty(full, "clinical_status")?.is_empty()
+                    && !withheld_in_saved_summary(d, full)?
+                {
                     py(need(l, "status", &path)?)?
                 } else {
-                    reading_status(full)?
+                    reading_status(d, full)?
                 }
             ));
             if let Some(note) = clinical_text(full)? {

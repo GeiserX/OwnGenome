@@ -1504,6 +1504,10 @@
            "type": "integer",
            "minimum": 0
           },
+          "withheld_by_source": {
+           "type": "boolean",
+           "description": "Always true from the current collector, which withholds the grades STRchive does not support (DMD, DIP2B, NIPA1, GOLGA8A) per record. In a summary without it, or with another value, the reports withhold those four loci by name."
+          },
           "loci": {
            "type": "array",
            "items": {
