@@ -1,0 +1,1 @@
+- Keep missing blood-group genotypes unknown, including when RHD pseudogene evidence is incomplete. Show H deficiency in the ABO phenotype and count phased null variants on the same chromosome as one null haplotype.
