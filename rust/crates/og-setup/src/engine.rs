@@ -259,7 +259,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let script = d.join("kill.sh");
-        std::fs::write(&script, "#!/bin/sh\nkill -9 $$\n").unwrap();
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+case "$1" in
+    run) kill -9 "$$" ;;
+    ps) exit 0 ;;
+    *) exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let place = Place {
             genome: d.to_string_lossy().into_owned(),
