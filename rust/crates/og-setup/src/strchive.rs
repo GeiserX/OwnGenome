@@ -557,7 +557,16 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
                         .into()
                 })
             });
-        if let (Some(reason), Some(_)) = (withheld, pmin) {
+        let external_insertion = sid == "XDP_TAF1";
+        if external_insertion {
+            entry.insert(
+                "NoThresholds".to_owned(),
+                Value::Str(
+                    "the reference repeat is outside the disease-associated TAF1 SVA insertion"
+                        .to_owned(),
+                ),
+            );
+        } else if let (Some(reason), Some(_)) = (withheld, pmin) {
             entry.insert("NoThresholds".to_owned(), Value::Str(reason));
             entry.insert("Evidence".to_owned(), strs(&evidence));
             entry.insert("AssociationType".to_owned(), strs(&associations));
@@ -607,14 +616,16 @@ pub fn convert(eh: &Value, loci: &Value, release: &str) -> R<Vec<IndexMap<String
         if regions.len() > 1 {
             entry.insert("PathologicRegion".to_owned(), pregion.clone());
         }
-        let disease = match rec.get("disease_id") {
-            d @ Some(v) if truthy(d) => v.clone(),
-            _ => Value::Str(sid.split('_').next().unwrap_or(sid).to_owned()),
-        };
-        entry.insert("Disease".to_owned(), disease);
-        if truthy(rec.get("inheritance")) {
-            let inh = strings(rec.get("inheritance"), "inheritance")?;
-            entry.insert("InheritanceMode".to_owned(), Value::Str(inh.join("/")));
+        if !external_insertion {
+            let disease = match rec.get("disease_id") {
+                d @ Some(v) if truthy(d) => v.clone(),
+                _ => Value::Str(sid.split('_').next().unwrap_or(sid).to_owned()),
+            };
+            entry.insert("Disease".to_owned(), disease);
+            if truthy(rec.get("inheritance")) {
+                let inh = strings(rec.get("inheritance"), "inheritance")?;
+                entry.insert("InheritanceMode".to_owned(), Value::Str(inh.join("/")));
+            }
         }
         entry.insert("Source".to_owned(), Value::Str("STRchive".to_owned()));
         entry.insert("SourceId".to_owned(), Value::Str(sid.to_owned()));
