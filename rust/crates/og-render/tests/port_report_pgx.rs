@@ -403,11 +403,7 @@ fn the_allele_table_reads_present_absent_uncertain_and_not_determined() {
     assert_eq!(state_of(&b7, "B*58:01"), "absent");
     let single = hla_summary(&work, "single", &[("HLA-B", "B*07:02:01", 40, None)]);
     assert_eq!(state_of(&single, "B*57:01"), "uncertain");
-    let single = hla_summary(
-        &work,
-        "single-risk",
-        &[("HLA-B", "B*57:01:01", 40, None)],
-    );
+    let single = hla_summary(&work, "single-risk", &[("HLA-B", "B*57:01:01", 40, None)]);
     assert_eq!(state_of(&single, "B*57:01"), "present");
     assert_eq!(state_of(&single, "B*58:01"), "uncertain");
     let grp = hla_summary(
