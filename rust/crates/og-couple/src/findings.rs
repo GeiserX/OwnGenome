@@ -6,7 +6,7 @@ use crate::files::{each_line, each_record, info_get, int, is_digits};
 use crate::list::{CarrierList, GeneIndex};
 use og_io::Utf8;
 use og_pedigree::{Die, Par};
-use og_steps::sv::{DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, depth_contradicts};
+use og_steps::sv::{DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts};
 use og_summary::collect::clinvar::{Floor, Hit, floor_values};
 use std::collections::HashMap;
 
@@ -482,7 +482,7 @@ pub fn delly(
         let chrom = r[0];
         let pos = int(r[1], path)?;
         let end = int(end, path)?;
-        let in_par = par.contains(chrom, pos);
+        let in_par = delly_par(chrom, pos, end, |chr, offset| par.contains(chr, offset));
         let Some(z) = zygosity(gt, chrom, sex, in_par) else {
             return Ok(());
         };
