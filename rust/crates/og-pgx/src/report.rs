@@ -11,6 +11,7 @@ use pycompat::json::Value;
 use pycompat::text::{lower, strip};
 use pycompat::value::{py_str, truthy};
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 
 /// The allele names that mean "no call".
 const NO_CALL_NAMES: [&str; 5] = ["", "unknown", "none", "?", "n/a"];
@@ -258,6 +259,56 @@ pub fn unread_positions(g: &Value) -> Vec<String> {
     out
 }
 
+pub(crate) const CYP2C19_REVIEW: &str =
+    "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
+
+/// PharmCAT lists the bases read at a variant even if its allele matcher
+/// could not name a diplotype. This is review evidence only. The JSON
+/// carries no GQ and cannot independently establish the full haplotypes.
+fn cyp2c19_core_dosage(gene: &Value) -> Option<RangeInclusive<usize>> {
+    let mut core = list(gene, "variants")
+        .iter()
+        .filter(|v| variant_has_rsid(v, "rs4244285"));
+    let v = core.next()?;
+    if core.next().is_some() {
+        return None;
+    }
+    let Some(Value::Str(call)) = field(v, "call") else {
+        return None;
+    };
+    match call.split_once(['/', '|']) {
+        Some(("A", "G") | ("G", "A")) => Some(1..=1),
+        Some(("A", "A")) => Some(2..=2),
+        Some(("A", ".") | (".", "A")) => Some(1..=2),
+        _ => None,
+    }
+}
+
+/// The pinned PharmCAT 3.4.0 translation lists `*2` as the only named
+/// CYP2C19 allele carrying rs4244285-A. Check the reported haplotypes,
+/// regardless of which phenotype PharmCAT assigned.
+fn explains_cyp2c19_core(dip: &Value, label: &str, dosage: &RangeInclusive<usize>) -> bool {
+    let names = ["allele1", "allele2"].map(|key| {
+        match field(dip, key).and_then(|allele| field(allele, "name")) {
+            Some(Value::Str(name)) => Some(name.as_str()),
+            _ => None,
+        }
+    });
+    let (first, second) = match names {
+        [Some(a), Some(b)] => (a, b),
+        [None, None] => match label.split_once('/') {
+            Some(names) => names,
+            None => return false,
+        },
+        _ => return false,
+    };
+    let names = [strip(first, None), strip(second, None)];
+    names
+        .iter()
+        .all(|name| !NO_CALL_NAMES.contains(&lower(name).as_str()))
+        && dosage.contains(&names.into_iter().filter(|name| *name == "*2").count())
+}
+
 /// The call of a gene object with a diplotype array, else `None`.
 fn diplotype_call(name: String, g: &Value) -> Option<GeneCall> {
     if !matches!(g, Value::Object(_)) {
@@ -270,6 +321,20 @@ fn diplotype_call(name: String, g: &Value) -> Option<GeneCall> {
         _ => Vec::new(),
     };
     let parsed: Vec<(String, String, bool)> = dips.iter().map(|d| one_diplotype(d)).collect();
+    if name == "CYP2C19"
+        && let Some(dosage) = cyp2c19_core_dosage(g)
+        && (parsed.is_empty()
+            || dips.iter().zip(&parsed).any(|(dip, (label, _, called))| {
+                !called || !explains_cyp2c19_core(dip, label, &dosage)
+            }))
+    {
+        return Some(GeneCall::single(
+            name,
+            "Indeterminate".to_owned(),
+            CYP2C19_REVIEW.to_owned(),
+            false,
+        ));
+    }
     let (first_label, first_phenotype, called) = parsed.first()?.clone();
     let mut phenotypes: Vec<String> = Vec::new();
     for (_, p, _) in &parsed {
@@ -335,7 +400,9 @@ pub fn parse_genes(data: &Value) -> Parsed {
         Some(Value::Object(genes)) => {
             for (key, val) in genes {
                 let Value::Object(o) = val else { continue };
-                if o.contains_key("sourceDiplotypes") || o.contains_key("recommendationDiplotypes")
+                if o.contains_key("sourceDiplotypes")
+                    || o.contains_key("recommendationDiplotypes")
+                    || (key == "CYP2C19" && o.contains_key("variants"))
                 {
                     // flat (3.x): the key is the gene
                     calls.extend(diplotype_call(key.clone(), val));
@@ -427,14 +494,16 @@ pub fn position_read<'a>(data: &'a Value, gene: &str, rsid: &str) -> Option<&'a 
         Some(Value::Array(a)) => a.as_slice(),
         _ => &[],
     };
-    variants.iter().find(|v| {
-        matches!(v, Value::Object(_))
-            && truthy_field(v, "dbSnpId")
-                .map(text)
-                .unwrap_or_default()
-                .split(|c: char| c == ';' || c == ',' || pycompat::text::is_space(c))
-                .any(|id| id == rsid)
-    })
+    variants.iter().find(|v| variant_has_rsid(v, rsid))
+}
+
+fn variant_has_rsid(variant: &Value, rsid: &str) -> bool {
+    matches!(variant, Value::Object(_))
+        && truthy_field(variant, "dbSnpId")
+            .map(text)
+            .unwrap_or_default()
+            .split(|c: char| c == ';' || c == ',' || pycompat::text::is_space(c))
+            .any(|id| id == rsid)
 }
 
 #[cfg(test)]
