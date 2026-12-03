@@ -1195,6 +1195,7 @@ fn resolve_group(
     steps: Option<&LiveSteps>,
     mut members: Vec<Finding>,
     covered: &mut HashSet<&'static str>,
+    canonical_ids: bool,
 ) -> Option<Finding> {
     // A ClinVar condition of the allele that is dominant is not the
     // carrier list's recessive reading, so ClinVar keeps its level then.
@@ -1238,7 +1239,11 @@ fn resolve_group(
         .into_iter()
         .filter(|&i| members[i].level == level)
         .min_by_key(|&i| (card_rank(summary, members[i].card), i))?;
-    let id = members[pick].key.as_ref().map(key_id);
+    let id = if canonical_ids {
+        members[pick].key.as_ref().map(key_id)
+    } else {
+        None
+    };
     let viewer = canonical_viewer(&members);
     let af = merged_af(&members, &members[pick]);
     let mut aliases: Vec<String> = Vec::new();
@@ -1284,6 +1289,15 @@ fn finding_rows_with_cards(
     summary: &Summary,
     steps: Option<&LiveSteps>,
 ) -> (Vec<Finding>, HashSet<&'static str>) {
+    group_findings(summary, steps, source_findings(summary, true), true)
+}
+
+fn group_findings(
+    summary: &Summary,
+    steps: Option<&LiveSteps>,
+    rows: impl IntoIterator<Item = Finding>,
+    canonical_ids: bool,
+) -> (Vec<Finding>, HashSet<&'static str>) {
     // Group the findings that read one variant or event, in the order the
     // first of each was found.
     enum Slot {
@@ -1293,7 +1307,8 @@ fn finding_rows_with_cards(
     let mut slots = Vec::new();
     let mut groups: Vec<Vec<Finding>> = Vec::new();
     let mut group_of: HashMap<Key, usize> = HashMap::new();
-    for f in source_findings(summary, true) {
+    let mut covered_cards = HashSet::new();
+    for f in rows {
         match f.key.clone() {
             Some(key) => {
                 if let Some(&g) = group_of.get(&key) {
@@ -1303,6 +1318,9 @@ fn finding_rows_with_cards(
                     slots.push(Slot::Group(groups.len()));
                     groups.push(vec![f]);
                 }
+            }
+            None if f.merge_only => {
+                covered_cards.insert(f.card);
             }
             None => slots.push(Slot::Plain(Box::new(f))),
         }
@@ -1328,7 +1346,6 @@ fn finding_rows_with_cards(
         }
     }
 
-    let mut covered_cards: HashSet<&'static str> = HashSet::new();
     let mut groups: Vec<Option<Vec<Finding>>> = groups.into_iter().map(Some).collect();
     for &(g, i) in &absorbed {
         if let (Some(members), Slot::Plain(target)) = (groups[g].take(), &mut slots[i]) {
@@ -1348,9 +1365,9 @@ fn finding_rows_with_cards(
         let (f, keyed) = match slot {
             Slot::Plain(f) => (Some(*f), false),
             Slot::Group(g) => (
-                groups[g]
-                    .take()
-                    .and_then(|members| resolve_group(summary, steps, members, &mut covered_cards)),
+                groups[g].take().and_then(|members| {
+                    resolve_group(summary, steps, members, &mut covered_cards, canonical_ids)
+                }),
                 true,
             ),
         };
@@ -1767,56 +1784,85 @@ pub struct FindingView {
 /// An unreadable summary returns an error.
 pub fn findings(summary: &Value) -> Result<Vec<FindingView>, String> {
     let summary = parsed(summary)?;
-    let cards: Vec<_> = CHAPTERS
+    let cards = finding_cards(&summary);
+    Ok(source_findings(&summary, false)
+        .iter()
+        .map(|f| finding_view(f, &cards))
+        .collect())
+}
+
+/// Apply a reader's visibility policy before grouping by exact allele or
+/// event. The policy can inspect all raw sources, but only rows it allows
+/// contribute to the displayed finding, its level and its evidence.
+/// Keep the winning source's ID for readers using the source IDs.
+pub fn grouped_findings<T>(
+    summary: &Value,
+    policy: impl FnOnce(&[FindingView]) -> T,
+    allows: impl Fn(&FindingView, &T) -> bool,
+) -> Result<(T, Vec<FindingView>), String> {
+    let summary = parsed(summary)?;
+    let cards = finding_cards(&summary);
+    let sources = source_findings(&summary, false);
+    let views: Vec<_> = sources.iter().map(|f| finding_view(f, &cards)).collect();
+    let policy = policy(&views);
+    let visible = sources
+        .into_iter()
+        .zip(views)
+        .filter_map(|(f, view)| allows(&view, &policy).then_some(f));
+    let grouped = group_findings(&summary, None, visible, false).0;
+    let findings = grouped.iter().map(|f| finding_view(f, &cards)).collect();
+    Ok((policy, findings))
+}
+
+fn finding_cards(summary: &Summary) -> Vec<Obj> {
+    CHAPTERS
         .iter()
         .flat_map(|chapter| {
             chapter
                 .sections
                 .iter()
-                .map(|sec| card(sec, chapter.id, &summary, None))
+                .map(|sec| card(sec, chapter.id, summary, None))
+        })
+        .collect()
+}
+
+fn finding_view(f: &Finding, cards: &[Obj]) -> FindingView {
+    let caveat = cards
+        .iter()
+        .find(|c| c.get("id").is_some_and(|v| str_val(v) == f.card))
+        .and_then(|c| c.get("caveat"))
+        .map(|v| list(v).iter().map(text).collect())
+        .unwrap_or_default();
+    let gene = match &f.gene {
+        Value::Null => None,
+        v => Some(text(v)).filter(|g| !g.is_empty()),
+    };
+    let evidence = f
+        .evidence
+        .iter()
+        .map(|pair| {
+            let pair = list(pair);
+            (
+                pair.first().map(text).unwrap_or_default(),
+                pair.get(1).map(text).unwrap_or_default(),
+            )
         })
         .collect();
-    Ok(source_findings(&summary, false)
-        .into_iter()
-        .map(|f| {
-            let caveat = cards
-                .iter()
-                .find(|c| c.get("id").is_some_and(|v| str_val(v) == f.card))
-                .and_then(|c| c.get("caveat"))
-                .map(|v| list(v).iter().map(text).collect())
-                .unwrap_or_default();
-            let gene = match &f.gene {
-                Value::Null => None,
-                v => Some(text(v)).filter(|g| !g.is_empty()),
-            };
-            let evidence = f
-                .evidence
-                .iter()
-                .map(|pair| {
-                    let pair = list(pair);
-                    (
-                        pair.first().map(text).unwrap_or_default(),
-                        pair.get(1).map(text).unwrap_or_default(),
-                    )
-                })
-                .collect();
-            FindingView {
-                level: f.level.name(),
-                level_words: f.level.words(),
-                section: f.card,
-                plan: f.level.plan(),
-                id: f.id,
-                title: f.title,
-                text: f.text,
-                gene,
-                genes: f.genes,
-                detail: f.detail,
-                evidence,
-                caveat,
-                viewer: f.viewer,
-            }
-        })
-        .collect())
+    FindingView {
+        level: f.level.name(),
+        level_words: f.level.words(),
+        section: f.card,
+        plan: f.level.plan(),
+        id: f.id.clone(),
+        title: f.title.clone(),
+        text: f.text.clone(),
+        gene,
+        genes: f.genes.clone(),
+        detail: f.detail.clone(),
+        evidence,
+        caveat,
+        viewer: f.viewer.clone(),
+    }
 }
 
 #[derive(Default)]
