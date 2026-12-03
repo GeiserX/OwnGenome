@@ -22,6 +22,12 @@ member has no sample folder. If an existing member's preference cannot be read
 within its sample folder, Live hides the family report. The offline collector
 follows staged links because Nextflow uses them to assemble the HTML report
 inputs.
+## ClinVar call evidence
+
+A multi-sample hits VCF can list an alternate allele carried by only one sample.
+PGx reads the named sample's genotype and quality fields together. When facts
+export holds back a hit, its reason belongs on the gene's assessment. Saved
+carrier rows with a confirmation reason still appear in the live review list.
 
 ## Setup A/B seed copies
 
