@@ -139,6 +139,7 @@ check_ge "HG002T: GIAB genotypes at panel SNVs" "$(vcf_count HG002T/vcf/HG002T.v
 T0=$(date +%s)
 run_step 26b-ancestry-fine.sh HG002T
 check_step_exit "26b-ancestry-fine.sh HG002T"
+check "HG002T: the all-sites VCF is sufficient without a companion" has 'No gVCF beside the VCF:' "$(cat "$STEP_LOG")"
 echo "step 26b on HG002T (painting ${LONG_CHR}): $(( $(date +%s) - T0 )) s" >> "$E2E_NOTES"
 cat "${G}/HG002T/ancestry_fine/HG002T_ancestry_fine.txt" 2>/dev/null
 WEA_T=$(frac HG002T continent WEA) PAINT_T=$(side HG002T "$LONG_CHR" "$LONG_START" "$LONG_END" WEA)
@@ -213,6 +214,7 @@ in_genome "$BCFTOOLS_IMAGE" bash -c 'bcftools sort -Oz -o MIX/vcf/MIX.vcf.gz MIX
 T0=$(date +%s)
 run_step 26b-ancestry-fine.sh MIX
 check_step_exit "26b-ancestry-fine.sh MIX"
+check "MIX: the all-sites VCF is sufficient without a companion" has 'No gVCF beside the VCF:' "$(cat "$STEP_LOG")"
 echo "step 26b on MIX: $(( $(date +%s) - T0 )) s" >> "$E2E_NOTES"
 cat "${G}/MIX/ancestry_fine/MIX_ancestry_fine.txt" 2>/dev/null
 check "MIX: Africa 25% to 75% ($(frac MIX continent AFR))" between "$(frac MIX continent AFR)" 0.25 0.75
@@ -437,9 +439,18 @@ in_genome "$BCFTOOLS_IMAGE" bash -c 'bcftools merge -Oz -o TWO/vcf/TWO.g.vcf.gz 
 cp "${G}/HG002T/vcf/HG002T.vcf.gz" "${G}/TWO/vcf/TWO.vcf.gz"
 cp "${G}/HG002T/vcf/HG002T.vcf.gz.tbi" "${G}/TWO/vcf/TWO.vcf.gz.tbi"
 check_eq "TWO: the gVCF holds MIX then HG002T" "$(bcf query -l TWO/vcf/TWO.g.vcf.gz | paste -sd, -)" "MIX,HG002T"
+# Record this deliberately invalid pair so the shared gate checks the gVCF
+# sample count rather than falling back to the one-sample VCF.
+docker run --rm -v "${G}:/genome:ro" -w /genome \
+  -v "${REPO}/scripts/lib/input-validation.sh:/input-validation.sh:ro" \
+  "$BCFTOOLS_IMAGE" bash /input-validation.sh record-pair synthetic "${CASE_NAME}/TWO" \
+  "Single-sample VCF and deliberately merged two-sample gVCF for the rejection check" \
+  TWO/vcf/TWO.vcf.gz TWO/vcf/TWO.vcf.gz.tbi TWO/vcf/TWO.g.vcf.gz TWO/vcf/TWO.g.vcf.gz.tbi \
+  > "${G}/TWO/vcf/TWO.g.vcf.gz.pair.tsv"
+check "TWO: the rejection fixture has a provenance record" test -s "${G}/TWO/vcf/TWO.g.vcf.gz.pair.tsv"
 ANCESTRY_FINE_BOOTSTRAP=0 run_step 26b-ancestry-fine.sh TWO
 check "TWO: step 26b stops on the two-sample gVCF (exit ${STEP_RC})" test "$STEP_RC" -ne 0
-check "TWO: and says why" has 'holds 2 samples; step 26b reads a one-sample file' "$(cat "$STEP_LOG")"
+check "TWO: and says why" has 'must hold exactly one sample to use a companion gVCF' "$(cat "$STEP_LOG")"
 check "TWO: and writes no fractions" test ! -e "${G}/TWO/ancestry_fine/TWO_ancestry_fine.tsv"
 
 # --- red control: the reference labels moved to the next group ------------------------
@@ -463,6 +474,7 @@ cp "${G}/SIMAE/vcf/SIMAE.vcf.gz" "${G}/SIMAR/vcf/SIMAR.vcf.gz"
 cp "${G}/SIMAE/vcf/SIMAE.vcf.gz.tbi" "${G}/SIMAR/vcf/SIMAR.vcf.gz.tbi"
 ANCESTRY_FINE_DIR="$RED" ANCESTRY_FINE_BOOTSTRAP=0 run_step 26b-ancestry-fine.sh SIMAR
 check_step_exit "26b-ancestry-fine.sh SIMAR (SIMAE against the rotated labels)"
+check "SIMAR: the all-sites VCF is sufficient without a companion" has 'No gVCF beside the VCF:' "$(cat "$STEP_LOG")"
 # A painting that failed or wrote nothing would also score 0: the low score
 # counts only for a finished painting of both haplotypes of LONG_CHR.
 check "red: SIMAR painted ${LONG_CHR} with no failure" test ! -e "${G}/SIMAR/ancestry_fine/work/paint/failed.txt"
@@ -486,6 +498,7 @@ cp "${G}/HG002T/vcf/HG002T.vcf.gz" "${G}/HG002R/vcf/HG002R.vcf.gz"
 cp "${G}/HG002T/vcf/HG002T.vcf.gz.tbi" "${G}/HG002R/vcf/HG002R.vcf.gz.tbi"
 ANCESTRY_FINE_DIR="$RED" ANCESTRY_FINE_BOOTSTRAP=0 run_step 26b-ancestry-fine.sh HG002R
 check_step_exit "26b-ancestry-fine.sh HG002R (HG002T against the rotated labels)"
+check "HG002R: the all-sites VCF is sufficient without a companion" has 'No gVCF beside the VCF:' "$(cat "$STEP_LOG")"
 check "red: without the maps of ${LONG_CHR} and ${FLAT_CHR} the red run paints nothing" has 'No chromosome has 100 genotyped SNVs' "$(cat "$STEP_LOG")"
 WEA_R=$(frac HG002R continent WEA)
 check "red: with rotated labels West Eurasia is no longer first" \
@@ -532,9 +545,8 @@ check "its painting is the bash step's" \
 check "the HTML report has the fine-grained ancestry card with its painting" \
   bash -c 'grep -qF "Fine-Grained Ancestry" "$1" && grep -qF "data:image/png;base64," "$1"' _ "${NF_OUT}/HG002T/HG002T_report.html"
 
-# The module on TWO's two-sample gVCF: ANCESTRY_FINE_GENOTYPE stops, the
-# pipeline ignores the failure of a report-only step and names it in
-# failed_tasks.tsv, and nothing is published for TWO.
+# Nextflow rejects the two-sample gVCF at the shared input gate, before
+# the ancestry module can publish any result.
 NF2="${CASE_TMP}/nf-two"
 mkdir -p "$NF2"
 printf 'sample,vcf,vcf_index,gvcf,gvcf_index\nTWO,%s,%s,%s,%s\n' "${G}/TWO/vcf/TWO.vcf.gz" "${G}/TWO/vcf/TWO.vcf.gz.tbi" \
@@ -549,10 +561,11 @@ printf 'sample,vcf,vcf_index,gvcf,gvcf_index\nTWO,%s,%s,%s,%s\n' "${G}/TWO/vcf/T
     --outdir "${NF2}/out" \
     --max_cpus 4 --max_memory 14.GB
 ) 2>&1 | tee "$STEP_LOG"
-echo "+ exit ${PIPESTATUS[0]}"
-check "TWO (Nextflow): failed_tasks.tsv names ANCESTRY_FINE_GENOTYPE" has 'ANCESTRY_FINE_GENOTYPE' "$(cat "${NF2}/failed_tasks.tsv" 2>/dev/null)"
+NF_RC=${PIPESTATUS[0]}
+check "TWO (Nextflow): the shared input gate stops the run (exit ${NF_RC})" test "$NF_RC" -ne 0
+check "TWO (Nextflow): Nextflow names the input gate" has 'GVCF_PRECHECK' "$(cat "$STEP_LOG")"
 check "TWO (Nextflow): the task says why" \
-  has 'holds 2 samples; step 26b reads a one-sample file' "$(cat "${E2E_WORK}"/nf-work-ancestry-fine-two/*/*/.command.err 2>/dev/null)"
+  has 'must hold exactly one sample to use a companion gVCF' "$(cat "${E2E_WORK}"/nf-work-ancestry-fine-two/*/*/.command.err 2>/dev/null)"
 check "TWO (Nextflow): no fractions published" test ! -e "${NF2}/out/TWO/ancestry_fine/TWO_ancestry_fine.tsv"
 
 finish
