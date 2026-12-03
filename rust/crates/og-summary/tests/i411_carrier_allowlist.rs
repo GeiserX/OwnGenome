@@ -159,7 +159,7 @@ fn hits(shape: Shape, support: Support) -> Vec<Row> {
         ],
         Shape::DiseaseMismatch => vec![
             (A, "0|1", "17", ";CLNDN=Example_other_disease"),
-            (C, "1|0", "17", ";CLNDN=MUTYH-related_polyposis"),
+            (C, "1|0", "17", ";CLNDN=MUTYH-associated_polyposis"),
         ],
     };
     case.into_iter()
