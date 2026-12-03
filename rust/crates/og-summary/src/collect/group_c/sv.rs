@@ -251,9 +251,7 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
                 .join(", ")
         ));
     }
-    if !crate::secondary_findings::enabled(std::path::Path::new(c.dir))
-        .map_err(|e| e.to_string())?
-    {
+    if !c.secondary_findings {
         t.rows.retain(|row| {
             !crate::secondary_findings::hides(&super::util::or(row, "Gene_name", ""))
         });
