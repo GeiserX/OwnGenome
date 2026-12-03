@@ -493,8 +493,20 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
     let path = format!("{dir}/{}", basename(&url));
     let dest = Path::new(&path);
     let index = format!("{path}.tbi");
-    if (!nonempty(dest) || sha256(dest) != digest)
-        && (!keep::rm_rf(&[&index], err) || !r.fetch(&url, dest, "sha256", &digest, err))
+    // Setup runs that share GENOME_DIR take turns here, so the temporary
+    // index of one run is never moved or removed by another.
+    let guard = keep::mkdir_p(&dir, err)
+        .then(|| {
+            crate::lock::directory_guard(Path::new(&dir), Path::new(&dir), err)
+                .inspect_err(|e| {
+                    let _ = writeln!(err, "ERROR: cannot lock {dir}: {e}");
+                })
+                .ok()
+        })
+        .flatten();
+    if guard.is_none()
+        || (!nonempty(dest) || sha256(dest) != digest)
+            && (!keep::rm_rf(&[&index], err) || !r.fetch(&url, dest, "sha256", &digest, err))
     {
         let _ = writeln!(
             out,
@@ -503,29 +515,21 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
         return false;
     }
     if nonempty(Path::new(&index)) {
+        if roh_index_ok(r, &dir, &path, out, err) {
+            let _ = writeln!(
+                out,
+                "[OK] ROH allele-frequency panel (step 11) already present (sha256 matches ROH_AF_PANEL_SHA256)."
+            );
+            return true;
+        }
         let _ = writeln!(
             out,
-            "[OK] ROH allele-frequency panel (step 11) already present (sha256 matches ROH_AF_PANEL_SHA256)."
+            "[WARN] {index} is not a usable index of the panel (cut short, or made for another file): indexing the panel again."
         );
-        return true;
     }
-    if let Some(cpath) = container_path(r, &path, err)
-        && container(
-            r,
-            &dir,
-            &[
-                &r.version("GATK_IMAGE"),
-                "tabix",
-                "-f",
-                "-s1",
-                "-b2",
-                "-e2",
-                &cpath,
-            ],
-            out,
-            err,
-        )
-    {
+    // Without an index step 11 says it runs on AF 0.4. With a broken one
+    // bcftools roh finds no sites and still exits 0.
+    if keep::rm_rf(&[&index], err) && roh_index(r, &dir, &path, &index, out, err) {
         let _ = writeln!(out, "[OK] ROH allele-frequency panel (step 11): {path}");
         return true;
     }
@@ -535,6 +539,77 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
         "[WARN] Could not index step 11's allele-frequency panel ({path}): step 11 gives every site AF 0.4 until it is. Re-run setup.sh to try again."
     );
     false
+}
+
+/// Indexes the panel at PATH into INDEX. GATK_IMAGE's tabix (htslib 1.13)
+/// has no -o and writes its index beside its input, so it indexes a hard
+/// link to the panel in the same folder. The index is checked, and then
+/// renamed to INDEX. A run that stops early leaves only the temporary files,
+/// and the next run removes them.
+fn roh_index(
+    r: &Run,
+    dir: &str,
+    path: &str,
+    index: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    let link = format!("{dir}/.indexing.{}", basename(path));
+    let link_index = format!("{link}.tbi");
+    if !keep::rm_rf(&[&link, &link_index], err) {
+        return false;
+    }
+    let linked = fs::hard_link(path, &link)
+        .or_else(|_| fs::copy(path, &link).map(drop))
+        .inspect_err(|e| {
+            let _ = writeln!(err, "ERROR: cannot link or copy {path} to {link}: {e}");
+        })
+        .is_ok();
+    let ok = linked
+        && container_path(r, &link, err).is_some_and(|cpath| {
+            container(
+                r,
+                dir,
+                &[
+                    &r.version("GATK_IMAGE"),
+                    "tabix",
+                    "-f",
+                    "-s1",
+                    "-b2",
+                    "-e2",
+                    &cpath,
+                ],
+                out,
+                err,
+            )
+        })
+        && nonempty(Path::new(&link_index))
+        && roh_index_ok(r, dir, &link, out, err)
+        && keep::rename_atomic(&link_index, index, err);
+    keep::rm_rf(&[&link, &link_index], err);
+    ok
+}
+
+/// Whether PANEL.tbi indexes PANEL. GATK_IMAGE's tabix loads the whole index
+/// (an index cut short fails with "Failed to read BGZF block"). The panel's
+/// records of the first chromosome the index lists must also come back
+/// through it. An index made for another file lists names that the panel's
+/// offsets do not hold.
+fn roh_index_ok(r: &Run, dir: &str, panel: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    const CHECK: &str = r#"set -o pipefail
+seqs=$(tabix -l "$1") || exit 1
+seq=${seqs%%$'\n'*}
+[ -n "$seq" ] || exit 1
+tabix "$1" "$seq" | awk -F '\t' -v s="$seq" '$1 != s { bad = 1; exit } { n++ } END { exit bad || n == 0 }'"#;
+    container_path(r, panel, err).is_some_and(|cpath| {
+        container(
+            r,
+            dir,
+            &[&r.version("GATK_IMAGE"), "bash", "-c", CHECK, "_", &cpath],
+            out,
+            err,
+        )
+    })
 }
 
 pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
@@ -796,4 +871,197 @@ fn pgsc_calc(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bo
     }
     keep::done_with(r, &[&tgz], out, err);
     keep::rm_rf(&[dir], err) && keep::mv(&part, dir, err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A container engine that runs the installer's command with a fake
+    /// tabix on PATH. The fake index of a panel is "TBI <cksum of the panel>",
+    /// and "OTHER <name>" plays an index made for another file: it loads,
+    /// lists NAME, and returns records that are not on NAME. MODE "fail"
+    /// makes the build write PARTIAL and exit 1, and "bad" writes PARTIAL and
+    /// exits 0.
+    fn engine(d: &Path, genome: &Path) -> PathBuf {
+        let bin = d.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let tabix = bin.join("tabix");
+        fs::write(
+            &tabix,
+            format!(
+                r#"#!/bin/bash
+set -u
+printf 'tabix %s\n' "$*" >> "{calls}"
+index() {{ cat "$1.tbi" 2>/dev/null; }}
+valid() {{ [ "$(index "$1")" = "TBI $(cksum < "$1")" ]; }}
+case "$1" in
+  -f)
+    p=${{@: -1}}
+    case "$(cat "{mode}" 2>/dev/null)" in
+      fail) printf PARTIAL > "$p.tbi"; exit 1 ;;
+      bad) printf PARTIAL > "$p.tbi"; exit 0 ;;
+    esac
+    printf 'TBI %s' "$(cksum < "$p")" > "$p.tbi" ;;
+  -l)
+    if valid "$2"; then cut -f1 "$2" | uniq
+    elif [[ "$(index "$2")" == OTHER\ * ]]; then i=$(index "$2"); echo "${{i#OTHER }}"
+    else echo "[E::bgzf_read_block] Failed to read BGZF block" >&2; exit 1
+    fi ;;
+  *)
+    if valid "$1"; then awk -F '\t' -v s="$2" '$1 == s' "$1"
+    elif [[ "$(index "$1")" == OTHER\ * ]]; then head -n 1 "$1"
+    else exit 1
+    fi ;;
+esac
+"#,
+                calls = d.join("calls").display(),
+                mode = d.join("mode").display(),
+            ),
+        )
+        .unwrap();
+        let engine = d.join("docker");
+        fs::write(
+            &engine,
+            format!(
+                r#"#!/bin/bash
+set -eu
+[ "${{1:-}}" = run ] || exit 0
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --rm) shift ;;
+    --network|--hostname|--user|--name|-e|-v|--cpus|--memory|-w) shift 2 ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+shift
+args=()
+for a in "$@"; do
+  case "$a" in /genome*) args+=("{g}${{a#/genome}}") ;; *) args+=("$a") ;; esac
+done
+export PATH="{bin}:$PATH"
+exec "${{args[@]}}"
+"#,
+                g = genome.display(),
+                bin = bin.display(),
+            ),
+        )
+        .unwrap();
+        for f in [&tabix, &engine] {
+            fs::set_permissions(f, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        engine
+    }
+
+    #[test]
+    fn an_roh_index_that_tabix_cannot_read_is_built_again_through_a_checked_temporary() {
+        let d = Scratch(std::env::temp_dir().join(format!("og-roh-index-{}", std::process::id())));
+        let _ = fs::remove_dir_all(&d.0);
+        let genome = d.0.join("genome");
+        fs::create_dir_all(genome.join("roh_af")).unwrap();
+        let panel = genome.join("roh_af/roh_af_test.tsv.gz");
+        fs::write(
+            &panel,
+            "chr1\t100\tA,G\t0.3\nchr1\t200\tA,G\t0.3\nchr2\t100\tA,G\t0.3\n",
+        )
+        .unwrap();
+        let index = genome.join("roh_af/roh_af_test.tsv.gz.tbi");
+        let engine = engine(&d.0, &genome);
+        let vars = Vars::from_map(BTreeMap::from([
+            ("CONTAINER_ENGINE".into(), engine.display().to_string()),
+            ("GATK_IMAGE".into(), "example/gatk:test".into()),
+            (
+                "ROH_AF_PANEL_URL".into(),
+                "https://example.invalid/roh_af_test.tsv.gz".into(),
+            ),
+            ("ROH_AF_PANEL_SHA256".into(), sha256(&panel)),
+        ]));
+        let r = Run::new(
+            &d.0,
+            vars,
+            "./scripts/setup.sh",
+            &genome.display().to_string(),
+            false,
+            &mut io::sink(),
+        )
+        .unwrap();
+        let good = || {
+            format!("TBI {}", {
+                let o = Command::new("cksum")
+                    .stdin(File::open(&panel).unwrap())
+                    .output()
+                    .unwrap();
+                String::from_utf8(o.stdout).unwrap().trim_end().to_owned()
+            })
+        };
+        let calls = || fs::read_to_string(d.0.join("calls")).unwrap_or_default();
+        let leftovers = || {
+            fs::read_dir(genome.join("roh_af"))
+                .unwrap()
+                .filter_map(|e| {
+                    let n = e.unwrap().file_name().to_string_lossy().into_owned();
+                    n.starts_with(".indexing.").then_some(n)
+                })
+                .collect::<Vec<_>>()
+        };
+        let run = |planted: Option<&str>, mode: &str| {
+            if let Some(p) = planted {
+                fs::write(&index, p).unwrap();
+            }
+            fs::write(d.0.join("mode"), mode).unwrap();
+            fs::write(d.0.join("calls"), "").unwrap();
+            let mut out = Vec::new();
+            let ok = roh_panel(&r, &mut out, &mut io::sink());
+            (ok, String::from_utf8(out).unwrap())
+        };
+
+        // A nonempty .tbi cut short is no index: it is checked, built again
+        // through the temporary link, and only a checked index is renamed.
+        let (ok, out) = run(Some("PARTIAL"), "");
+        assert!(ok, "{out}");
+        assert!(out.contains("is not a usable index of the panel"), "{out}");
+        assert_eq!(fs::read_to_string(&index).unwrap(), good());
+        assert!(calls().contains("tabix -f -s1 -b2 -e2 "), "{}", calls());
+        assert!(
+            calls().contains("/.indexing.roh_af_test.tsv.gz"),
+            "{}",
+            calls()
+        );
+        assert_eq!(leftovers(), Vec::<String>::new());
+
+        // A good index is kept, and tabix builds nothing.
+        let (ok, out) = run(None, "");
+        assert!(ok, "{out}");
+        assert!(out.contains("already present"), "{out}");
+        assert!(!calls().contains("tabix -f"), "{}", calls());
+
+        // An index made for another file loads, but the panel's records do
+        // not come back through it.
+        let (ok, out) = run(Some("OTHER chr9"), "");
+        assert!(ok, "{out}");
+        assert!(out.contains("is not a usable index of the panel"), "{out}");
+        assert_eq!(fs::read_to_string(&index).unwrap(), good());
+
+        // A build that fails, or that exits 0 with a bad index, leaves no
+        // index and no temporary files: step 11 then says it has no panel.
+        for mode in ["fail", "bad"] {
+            let (ok, out) = run(Some("PARTIAL"), mode);
+            assert!(!ok, "{mode}: {out}");
+            assert!(out.contains("Could not index step 11's"), "{mode}: {out}");
+            assert!(!index.exists(), "{mode}: the broken index is still there");
+            assert_eq!(leftovers(), Vec::<String>::new(), "{mode}");
+        }
+    }
 }
