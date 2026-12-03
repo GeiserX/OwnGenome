@@ -1,0 +1,1 @@
+- Withhold HLA drug guidance when T1K reports only one allele and OptiType cannot corroborate a homozygous call. OwnHealth retains a confidently observed risk allele when only the second copy is unresolved. It withholds discordant findings and leaves unobserved alleles uncertain.
