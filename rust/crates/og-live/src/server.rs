@@ -624,7 +624,10 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     match rest {
         "" => {
             let pending = run.dir.as_deref().is_some_and(|dir| {
-                !state::secondary_findings_enabled(dir) && !runs::filtered_report_exists(name, dir)
+                !state::secondary_findings_enabled(dir)
+                    && req.live.publication(dir).map_or(true, |publication| {
+                        !runs::filtered_report_exists(name, dir, publication.as_ref())
+                    })
             });
             let page =
                 sf::run_page_with_report(&req.live.cfg.assets, name, run.is_family(), pending);
@@ -668,13 +671,14 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
     {
         let page = d.and_then(|d| {
             let publication = req.live.publication(d).ok()?;
-            runs::report_page(name, d, publication.as_ref()).map(|page| page.into_owned())
+            let publication = publication.as_ref();
+            let page = runs::report_page(name, d, publication)?;
+            if hide && !runs::opted_out_report_allowed(page.as_bytes(), publication) {
+                return None;
+            }
+            Some(page.into_owned())
         });
-        if hide
-            && !page
-                .as_deref()
-                .is_some_and(|p| runs::filtered_report(p.as_bytes()))
-        {
+        if hide && page.is_none() {
             req.log("report", name, "-", 409);
             return req.send_body(
                 409,
@@ -699,14 +703,22 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
             RUN_HTML_CSP,
         );
     }
-    if let Some(d) = d {
-        for (suffix, field) in [("_search_index.json", "search"), ("_charts.json", "charts")] {
-            if rel != format!("{name}{suffix}") {
-                continue;
-            }
-            match req.live.publication(d) {
-                Ok(Some(publication)) => {
-                    if let Some(data) = publication.value(field) {
+    let sidecar = [("_search_index.json", "search"), ("_charts.json", "charts")]
+        .into_iter()
+        .find(|(suffix, _)| rel.ends_with(suffix));
+    if let (Some(d), Some((suffix, field))) = (d, sidecar) {
+        let canonical = rel == format!("{name}{suffix}");
+        match req.live.publication(d) {
+            Ok(publication) => {
+                if hide
+                    && publication
+                        .as_ref()
+                        .is_some_and(state::published_annotsv_artifacts_stale)
+                {
+                    return req.deny(404, None);
+                }
+                if canonical && let Some(saved) = publication {
+                    if let Some(data) = saved.value(field) {
                         if hide && !og_summary::secondary_findings::filtered(data) {
                             return req.deny(404, None);
                         }
@@ -714,9 +726,9 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
                     }
                     return req.deny(404, None);
                 }
-                Err(_) => return req.deny(404, None),
-                Ok(None) => break,
             }
+            Err(_) if canonical => return req.deny(404, None),
+            Err(_) => {}
         }
     }
     let withheld = rel.starts_with("..")

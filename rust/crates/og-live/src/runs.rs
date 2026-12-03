@@ -16,6 +16,7 @@ use crate::family::{inside, realpath};
 use crate::static_files::{normpath, unescape};
 use indexmap::IndexMap;
 use og_summary::publication::{Publication, SNAPSHOT};
+use og_summary::secondary_findings::{ANNOTSV_SPANS_MARKER, REPORT_MARKER};
 use pycompat::json::Value;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -269,7 +270,7 @@ pub(crate) fn publication_files(
 ) -> BTreeSet<String> {
     let hide = !crate::state::secondary_findings_enabled(dir);
     let Some(page) = report_page(name, dir, publication)
-        .filter(|page| !hide || filtered_report(page.as_bytes()))
+        .filter(|page| !hide || opted_out_report_allowed(page.as_bytes(), publication))
     else {
         return BTreeSet::new();
     };
@@ -327,23 +328,35 @@ pub fn sole_html(run: &Run, root: &Path, folder: &str, files: &BTreeSet<String>)
     }
 }
 
-pub(crate) fn filtered_report(page: &[u8]) -> bool {
-    let marker = og_summary::secondary_findings::REPORT_MARKER.as_bytes();
-    page.split(|&b| b == b'\n')
-        .take(12)
-        .any(|line| line == marker)
+pub(crate) fn opted_out_report_allowed(page: &[u8], publication: Option<&Publication>) -> bool {
+    let mut header = page.split(|&byte| byte == b'\n').take(12);
+    header.clone().any(|line| line == REPORT_MARKER.as_bytes())
+        && match publication {
+            Some(saved) => !crate::state::published_annotsv_artifacts_stale(saved),
+            None => header.any(|line| line == ANNOTSV_SPANS_MARKER.as_bytes()),
+        }
 }
 
-pub(crate) fn filtered_report_exists(name: &str, dir: &Path) -> bool {
+pub(crate) fn filtered_report_exists(
+    name: &str,
+    dir: &Path,
+    publication: Option<&Publication>,
+) -> bool {
     use std::io::Read;
+
+    if let Some(saved) = publication {
+        return saved
+            .text("html")
+            .is_some_and(|page| opted_out_report_allowed(page.as_bytes(), publication));
+    }
 
     let path = dir.join(format!("{name}_report.html"));
     let mut header = Vec::new();
-    inside(&path, &realpath(dir))
+    inside(&path, dir)
         && fs::File::open(path)
             .and_then(|file| file.take(1024).read_to_end(&mut header))
             .is_ok()
-        && filtered_report(&header)
+        && opted_out_report_allowed(&header, None)
 }
 
 #[cfg(test)]
