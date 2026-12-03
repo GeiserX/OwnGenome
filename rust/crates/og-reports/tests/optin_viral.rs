@@ -15,7 +15,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const HEADER: &str = "virus\taccession\tlength\treads\tbreadth\tmean_depth\tmode_depth\thuman_depth\trelative_depth\tcopies_per_cell\tcall\tnote";
-const ICI: &str = "inherited integrated HHV-6 likely";
+const ICI: &str = "possible HHV-6 integration (inheritance undetermined)";
 const CONTROL: &str = "lab control (phiX)";
 const FOUND: &str = "viral DNA found";
 const FEW: &str = "a few reads";
@@ -276,6 +276,19 @@ fn integration_at_half_the_human_depth_and_at_the_threshold() {
     );
     assert_eq!(ici[A]["call"], NONE);
     assert!(b["note"].contains("Liu et al. 2020"));
+    let mut partial = case(vec![(B, flat(14))], &[(B, 300)]);
+    partial.human = Some(vec![("chr1", 100, 100, 40.0)]);
+    let partial = run("partial", &partial);
+    assert_eq!(partial[B]["relative_depth"], "0.350");
+    assert_eq!(partial[B]["call"], ICI);
+    for result in [b, &partial[B]] {
+        assert!(result["note"].contains("This test cannot establish inheritance."));
+        assert!(
+            result["note"].contains(
+                "If a clinical laboratory confirms one inherited integrated copy, each child has about a one-in-two chance"
+            )
+        );
+    }
     let above = run("above", &case(vec![(B, flat(9))], &[(B, 300)]));
     assert_eq!(
         (

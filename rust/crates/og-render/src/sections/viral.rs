@@ -34,8 +34,21 @@ fn none_assessed(d: &Section<'_>) -> Result<bool, Malformed> {
 
 const BELOW_THRESHOLD: &str = "below threshold";
 
+/// The current display wording for an integration result from an older summary.
+pub fn call_reading(reading: &str) -> String {
+    if let Some(virus) = reading
+        .strip_prefix("inherited integrated ")
+        .and_then(|s| s.strip_suffix(" likely"))
+        .filter(|s| s.starts_with("HHV-6"))
+    {
+        format!("possible {virus} integration (inheritance undetermined)")
+    } else {
+        reading.to_owned()
+    }
+}
+
 /// The integration result, scoped to the reads when threshold data is available.
-pub fn hhv6_reading<'a>(reading: &'a str, found: &[Value]) -> &'a str {
+pub fn hhv6_reading(reading: &str, found: &[Value]) -> String {
     if reading == "no integrated HHV-6"
         && found.iter().any(|row| {
             matches!(row, Value::Object(fields)
@@ -43,15 +56,15 @@ pub fn hhv6_reading<'a>(reading: &'a str, found: &[Value]) -> &'a str {
                     && is_str(fields.get("call"), BELOW_THRESHOLD))
         })
     {
-        "no integration detected"
+        "no integration detected".to_owned()
     } else {
-        reading
+        call_reading(reading)
     }
 }
 
 fn hhv6(d: &Section<'_>, found: &[Value]) -> Result<String, Malformed> {
     let reading = d.get("hhv6")?.map_or(Ok(".".to_owned()), py)?;
-    Ok(hhv6_reading(&reading, found).to_owned())
+    Ok(hhv6_reading(&reading, found))
 }
 
 /// Explanations for rows with reads below the reporting threshold.
@@ -87,16 +100,16 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let found = found(d)?;
     let mut out = vec![format!("HHV-6: {}", hhv6(d, found)?)];
     for x in found {
-        let copies = need(x, "copies_per_cell", PATH)?;
-        let copies = if is_str(Some(copies), ".") {
+        let ratio = need(x, "copies_per_cell", PATH)?;
+        let ratio = if is_str(Some(ratio), ".") {
             String::new()
         } else {
-            format!(", {} copies per cell", py(copies)?)
+            format!(", doubled depth ratio {}", py(ratio)?)
         };
         out.push(format!(
-            "{}: {} ({} reads, {} of the genome{copies})",
+            "{}: {} ({} reads, {} of the genome{ratio})",
             py(need(x, "virus", PATH)?)?,
-            py(need(x, "call", PATH)?)?,
+            call_reading(&py(need(x, "call", PATH)?)?),
             py(need(x, "reads", PATH)?)?,
             percent(need(x, "breadth", PATH)?)?
         ));
@@ -167,7 +180,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "relative_depth",
                 "copies_per_cell",
             ] {
-                row.push(Cell::Text(py(need(x, k, PATH)?)?));
+                let value = py(need(x, k, PATH)?)?;
+                row.push(Cell::Text(if k == "call" {
+                    call_reading(&value)
+                } else {
+                    value
+                }));
             }
             rows.push(row);
         }
@@ -186,7 +204,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     "Reads",
                     "Breadth",
                     "Depth / human",
-                    "Copies per cell",
+                    "Depth ratio (×2)",
                 ]
                 .map(str::to_owned)
                 .to_vec(),

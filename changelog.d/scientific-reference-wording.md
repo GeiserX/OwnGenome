@@ -1,0 +1,2 @@
+- Corrected scientific citations and clarified guidance on variant caller benchmarks, population variant databases, and HTT intermediate repeats.
+- Viral reports describe an HHV-6 depth pattern compatible with integration and state that inheritance is undetermined. Displayed values are doubled depth ratios.

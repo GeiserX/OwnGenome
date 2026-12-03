@@ -103,7 +103,7 @@ Two other references were considered and are not the default:
 
 ### The masked reference (optional)
 
-GRCh38 holds some stretches twice where people have one copy: false duplications, errors of the assembly (Aganezov et al., Science 2022, PMID 35357935). The largest are five stretches of chr21's short arm, about 0.77 Mb, which repeat parts of the long arm: KCNE1, CBS, U2AF1 and CRYAA among them. A read from the real gene fits both copies equally well, gets mapping quality 0 and is skipped by the callers, so on the default reference those genes are not read at all. Behera et al. (FixItFelix, Genome Biol 2023, PMID 36810122) showed that masking the false copy brings their reads and calls back, without changing any coordinate.
+GRCh38 holds some stretches twice where people have one copy. These false duplications are described by Aganezov et al. (Science 2022, PMID 35357935). The largest are five stretches of chr21's short arm, about 0.77 Mb, which repeat parts of the long arm, including regions containing KCNE1, CBS, U2AF1 and CRYAA. Reads that fit both copies equally well can get mapping quality 0, reducing the number of variants that callers detect. In the HG002 chr21 test, the default reference recovered 17 of 104 benchmark variants in KCNE1 and 2 of 52 in CBS. Masking the false copies improves detection and preserves the reference coordinates. [Behera et al. 2023](https://doi.org/10.1186/s13059-023-02863-7), [OwnGenome chr21 test](realignment.md#the-masked-reference).
 
 ```bash
 ./scripts/setup.sh --masked-reference ${GENOME_DIR}

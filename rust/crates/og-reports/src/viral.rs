@@ -25,11 +25,13 @@
 //!
 //! The call: `not assessed` for every genome when the BAM has no unplaced
 //! unmapped read (cut to regions or filtered, so nothing could be found);
-//! inherited integrated HHV-6 when the mode of the per-base depth over
+//! possible HHV-6 integration when the mode of the per-base depth over
 //! HHV-6A or HHV-6B is at least 0.30 of the human depth (Liu et al. 2020,
 //! PLoS Genet, doi:10.1371/journal.pgen.1008915: one integrated copy per
 //! cell gives about 0.5, viraemia 10 to 1000 times less; when both species
-//! pass, both are called); `lab control (phiX)` for Illumina's spike-in;
+//! pass, both are called). This indicates a compatible depth pattern.
+//! Inheritance is undetermined. Other calls include `lab control (phiX)`
+//! for Illumina's spike-in;
 //! `viral DNA found` (10 counted reads or more over 10% of the genome or
 //! more); `a few reads` (10 or more over less); `below threshold` (1 to 9
 //! counted reads); `not found` (none). None of these is a diagnosis of
@@ -93,7 +95,7 @@ pub enum ViralCall {
 impl ViralCall {
     fn text(self) -> &'static str {
         match self {
-            ViralCall::Ici => "inherited integrated HHV-6 likely",
+            ViralCall::Ici => "possible HHV-6 integration (inheritance undetermined)",
             ViralCall::LabControl => "lab control (phiX)",
             ViralCall::Found => "viral DNA found",
             ViralCall::FewReads => "a few reads",
@@ -634,11 +636,8 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
     {
         return (
             ViralCall::Ici,
-            format!(
-                "Depth over the genome at {} of the human depth (Liu et al. 2020 call integration at {} or more; one copy per cell gives about 0.5). Inherited integrated HHV-6 is in every cell and is passed on to about half of the children; it can make a blood test read as an active HHV-6 infection.",
-                crate::fixed(rel, 2),
-                crate::fixed(ICI_RELATIVE_DEPTH, 2)
-            ),
+            "The depth pattern meets the screening threshold of Liu et al. 2020 and is compatible with HHV-6 integration. This test cannot establish inheritance. If a clinical laboratory confirms one inherited integrated copy, each child has about a one-in-two chance of carrying that copy. Integrated HHV-6 can make a blood test read as an active infection."
+                .into(),
         );
     }
     if reads == 0 {
@@ -663,7 +662,7 @@ fn call_row(acc: &str, e: &Evidence) -> (ViralCall, String) {
     }
     let note = if hhv6(b).is_some() {
         if e.relative.is_some() {
-            "Below the integration threshold of Liu et al. 2020: not the one-copy-per-cell pattern of inherited HHV-6."
+            "Below the integration threshold of Liu et al. 2020."
         } else {
             "No human depth (no read on chr1 to chr22): integration is not assessed."
         }
@@ -769,7 +768,7 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
     if ici.len() > 1 {
         for &i in &ici {
             rows[i].note.push_str(
-                " HHV-6A and HHV-6B both pass: one integrated genome does not bring the other species to this depth, so both are likely integrated; a laboratory test tells them apart.",
+                " HHV-6A and HHV-6B both pass the screening threshold. Both have a depth pattern compatible with integration.",
             );
         }
     }
@@ -777,17 +776,17 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
     let io = |e: std::io::Error| Error::io(&e, f.out);
     w.write_row(HEADER).map_err(io)?;
     for r in &rows {
-        // Copies per cell where the call stands on depth: the mode for an
-        // integration (two copies per cell for each human chromosome pair),
-        // the mean for DNA found and the phiX control; none otherwise.
-        let copies = match r.call {
+        // The legacy copies_per_cell column stores twice the viral-to-human
+        // depth ratio. Use the mode for possible integration and the mean
+        // for DNA found and the phiX control.
+        let viral_depth = match r.call {
             ViralCall::Ici => Some(r.mode as f64),
             ViralCall::Found | ViralCall::LabControl => Some(r.mean),
             _ => None,
         };
         let mut cells = r.cells.clone();
         cells.push(
-            copies
+            viral_depth
                 .zip(hdepth)
                 .map_or(".".into(), |(d, h)| crate::fixed(2.0 * d / h, 4)),
         );

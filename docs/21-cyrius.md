@@ -133,5 +133,5 @@ docker run --rm --user root \
 - [Aldy GitHub](https://github.com/0xTCG/aldy) — recommended alternative
 - [PharmGKB CYP2D6](https://www.pharmgkb.org/gene/PA128)
 - [CPIC CYP2D6 guidelines](https://cpicpgx.org/genes-drugs/)
-- [Chen et al. 2021 (Cyrius paper)](https://doi.org/10.1038/s41397-021-00244-y)
+- [Chen et al. 2021 (Cyrius paper)](https://doi.org/10.1038/s41397-020-00205-5)
 - [Twesigomwe et al. 2020 (CYP2D6 caller comparison)](https://doi.org/10.1038/s41525-020-0135-2)

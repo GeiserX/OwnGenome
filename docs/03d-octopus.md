@@ -10,7 +10,7 @@ Octopus jointly calls SNPs and indels using a haplotype-based model that conside
 
 ## Why
 
-- **Better than FreeBayes in benchmarks** — higher precision with comparable sensitivity, and significantly faster
+- **Benchmark results on NA12878** — Octopus had higher whole-genome recall than FreeBayes in this comparison. [Pinto et al. 2026](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0339891).
 - **Lower memory than FreeBayes** — typically < 8 GB vs FreeBayes' 13+ GB peaks
 - **Multithreaded** — unlike FreeBayes which is single-threaded
 - **Haplotype-aware** — considers multiple variant candidates in a window, reducing false calls from alignment artifacts

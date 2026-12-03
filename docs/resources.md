@@ -14,8 +14,8 @@ Free resources for understanding your genomic data, organized from most accessib
 
 ### Understanding Your Specific Results
 
-- **[ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/)** — Look up any variant ID (rsXXXXX) from your ClinVar screen to see its clinical significance, supporting evidence, and review status. Pay attention to the star rating and the number of submitters.
-- **[gnomAD Browser](https://gnomad.broadinstitute.org/)** — Look up any variant to see how common it is in the general population. If a "pathogenic" variant has a gnomAD AF > 1%, the classification may be wrong.
+- **[ClinVar](https://www.ncbi.nlm.nih.gov/clinvar/)** — Use the numeric ClinVar Variation ID in the screen’s `clinvar_id` column. Open `https://www.ncbi.nlm.nih.gov/clinvar/variation/<id>/` with that ID and check that the reference allele, alternate allele and condition match. Review the clinical significance, evidence, star rating and submitters. You can also search by a dbSNP rs number. [ClinVar identifiers](https://www.ncbi.nlm.nih.gov/clinvar/docs/identifiers/).
+- **[gnomAD Browser](https://gnomad.broadinstitute.org/)** — Check the allele frequency in the relevant ancestry group against what is plausible for the condition’s prevalence, inheritance and penetrance. ACMG/AMP criteria include disease-specific frequency thresholds and exceptions to the general benign frequency criterion. [ClinGen guidance on BA1](https://www.clinicalgenome.org/docs/updated-recommendation-for-the-benign-stand-alone-acmg-amp-criterion/), [ACMG/AMP standards](https://doi.org/10.1038/gim.2015.30).
 - **[PharmGKB](https://www.pharmgkb.org/)** — The pharmacogenomics knowledge base. Look up any gene from your PharmCAT report to understand which drugs are affected and what the clinical recommendations are.
 - **[CPIC Guidelines](https://cpicpgx.org/guidelines/)** — Clinical Pharmacogenetics Implementation Consortium. The clinical guidelines that PharmCAT's recommendations are based on. Organized by gene-drug pair.
 
@@ -33,7 +33,7 @@ Free resources for understanding your genomic data, organized from most accessib
 ### Structural Variants and CNVs
 
 - **[DECIPHER](https://www.deciphergenomics.org/)** — Database of genomic variation and associated phenotype. Useful for checking if a CNV or SV overlaps with known pathogenic regions.
-- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Catalog of structural variants found in healthy populations. If your SV is in DGV, it is likely benign.
+- **[DGV (Database of Genomic Variants)](http://dgv.tcag.ca/)** — Look for comparable structural variants in population datasets. Before using a match as evidence for a benign classification, check the event type, breakpoint limits, affected genes and reported frequency. [ACMG/ClinGen copy-number variant standards](https://doi.org/10.1038/s41436-019-0686-8).
 - **[ClinGen Dosage Sensitivity](https://dosage.clinicalgenome.org/)** — Which genes are sensitive to having too few copies (haploinsufficiency) or too many copies (triplosensitivity). Essential for interpreting CNV results.
 
 ---

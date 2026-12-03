@@ -254,7 +254,7 @@ fn viral_reads_the_table() {
                 "NC_000898.1",
                 "400",
                 "30.00",
-                "inherited integrated HHV-6 likely",
+                "possible HHV-6 integration (inheritance undetermined)",
             ),
             viral_row(
                 "Human gammaherpesvirus 4",
@@ -275,7 +275,10 @@ fn viral_reads_the_table() {
     let s = collect(&d.p("S"), "S");
     assert!(text(at(&s, &["sections", "viral", "source"])).ends_with("viral/S_viral.tsv"));
     let v = data(&s, "viral");
-    assert_eq!(text(at(v, &["hhv6"])), "inherited integrated HHV-6B likely");
+    assert_eq!(
+        text(at(v, &["hhv6"])),
+        "possible HHV-6B integration (inheritance undetermined)"
+    );
     assert_eq!(
         column(at(v, &["found"]), "virus"),
         [
