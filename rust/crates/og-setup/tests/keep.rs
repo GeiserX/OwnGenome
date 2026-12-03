@@ -130,6 +130,26 @@ fn run_for(genome: &Path, downloads: &Path, keep_downloads: bool) -> Run {
 }
 
 #[test]
+fn adoption_preserves_the_single_file_when_two_paths_alias_it() {
+    let d = scratch("adopt-alias");
+    let target = d.join("archive");
+    let alias = d.join("alias");
+    fs::write(&target, b"download").unwrap();
+    std::os::unix::fs::symlink(&target, &alias).unwrap();
+    keep::adopt_with(
+        target.to_str().unwrap(),
+        alias.to_str().unwrap(),
+        true,
+        true,
+        &|_| true,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"download");
+    assert_eq!(fs::read(&alias).unwrap(), b"download");
+}
+
+#[test]
 fn adopt_validates_copies_and_preserves_resumable_partials() {
     let d = scratch("adopt");
     let old = d.join("old.tar");

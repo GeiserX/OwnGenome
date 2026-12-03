@@ -6,7 +6,7 @@
 //! built here under several thread counts and pass sizes and must come out
 //! byte for byte the same. The FASTAs are what [`vector_fastas`] writes
 //! (checked below), so they can be made again: `OG_WRITE_MEGANE_VECTORS=1
-//! cargo test -p og-setup --test megane_kmers`.
+//! cargo test -p og-setup --test megane_kmers the_committed_fastas`.
 
 use og_setup::megane_kmers::{self, Error, Genome, Plan};
 use std::fs;
@@ -557,6 +557,11 @@ fn the_command_line_writes_both_files_and_keeps_old_ones_on_an_error() {
         fs::read(out.join("rules.fa.mk")).unwrap(),
         fs::read(v.join("rules.mk")).unwrap(),
         "a refused build leaves the old files"
+    );
+    assert_eq!(
+        fs::read(out.join("rules.fa.mi")).unwrap(),
+        fs::read(v.join("rules.mi")).unwrap(),
+        "a refused build leaves the old index"
     );
     assert_eq!(
         fs::read_dir(&out).unwrap().count(),

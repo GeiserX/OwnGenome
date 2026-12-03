@@ -958,17 +958,28 @@ fn lock(dest: &Path, label: &str, err: &mut dyn Write) -> Result<Option<File>, (
     })
 }
 
-/// Moves PART to DEST unless DEST is there (`AlreadyExists`): a hard link,
-/// which never replaces, or a rename where the filesystem has no links.
+/// Moves PART to DEST unless DEST is there (`AlreadyExists`). On a
+/// filesystem without hard links, use an exclusive rename if available.
 pub fn publish_new(part: &Path, dest: &Path) -> io::Result<()> {
     match fs::hard_link(part, dest) {
         Ok(()) => fs::remove_file(part),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) if fs::symlink_metadata(dest).is_ok() => {
-            Err(io::Error::from(io::ErrorKind::AlreadyExists))
-        }
-        Err(_) => fs::rename(part, dest),
+        Err(_) => rename_new(part, dest),
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_new(part: &Path, dest: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, part, CWD, dest, RenameFlags::NOREPLACE).map_err(io::Error::from)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn rename_new(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "filesystem requires an exclusive rename to publish this download",
+    ))
 }
 
 fn is_gz(p: &Path) -> bool {

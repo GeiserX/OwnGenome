@@ -474,16 +474,20 @@ pub fn write_kmers(g: &Genome, plan: Plan, mk: &mut impl Write) -> io::Result<Su
     let bufs: Vec<Mutex<Vec<u64>>> = (0..threads).map(|_| Mutex::new(Vec::new())).collect();
     let (go, done) = (Barrier::new(threads + 1), Barrier::new(threads + 1));
     let wrong = AtomicBool::new(false);
+    let write_failed = AtomicBool::new(false);
     let mut kept = 0u64;
     let mut res = Ok(());
     std::thread::scope(|s| {
         for t in 0..threads {
-            let (passes, bufs, go, done, wrong) = (&passes, &bufs, &go, &done, &wrong);
+            let (passes, bufs, go, done, wrong, write_failed) =
+                (&passes, &bufs, &go, &done, &wrong, &write_failed);
             s.spawn(move || {
                 let most = passes.iter().skip(t).step_by(threads).map(|p| p.2).max();
                 for r in 0..rounds {
                     go.wait();
-                    if let Some(&(lo, hi, count)) = passes.get(r * threads + t) {
+                    if !write_failed.load(Ordering::Relaxed)
+                        && let Some(&(lo, hi, count)) = passes.get(r * threads + t)
+                    {
                         let mut v = bufs[t].lock().unwrap_or_else(|e| e.into_inner());
                         if v.capacity() == 0 {
                             v.reserve_exact(usize::try_from(most.unwrap_or(0)).unwrap_or(0));
@@ -512,6 +516,7 @@ pub fn write_kmers(g: &Genome, plan: Plan, mk: &mut impl Write) -> io::Result<Su
                         bytes.extend_from_slice(&x.to_le_bytes());
                     }
                     if let Err(e) = mk.write_all(&bytes) {
+                        write_failed.store(true, Ordering::Relaxed);
                         res = Err(e);
                         break;
                     }

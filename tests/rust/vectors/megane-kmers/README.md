@@ -34,8 +34,7 @@ The rules `rules.fa` covers:
 The FASTAs are what the test's generator writes, and the test checks this. To write them again:
 
 ```bash
-cd rust
-OG_WRITE_MEGANE_VECTORS=1 cargo test -p og-setup --test megane_kmers the_committed_fastas
+(cd rust && OG_WRITE_MEGANE_VECTORS=1 cargo test -p og-setup --test megane_kmers the_committed_fastas)
 ```
 
 Then index them and run MEGAnE's builder. This needs Docker. MEGAnE's image is amd64 only, and emulation is fine for inputs this small:

@@ -37,6 +37,21 @@ fn sub_path<'a>(base: &str, host: &'a str) -> Option<&'a str> {
     }
 }
 
+fn download_alias<'a>(downloads: &str, host: &'a str) -> Option<&'a str> {
+    if !host.starts_with('/') {
+        return None;
+    }
+    let mounted = std::fs::canonicalize(downloads).ok()?;
+    for (offset, _) in host.rmatch_indices('/') {
+        if offset != 0
+            && std::fs::canonicalize(&host[..offset]).is_ok_and(|parent| parent == mounted)
+        {
+            return Some(&host[offset..]);
+        }
+    }
+    None
+}
+
 pub fn cpath(genome: &str, downloads: Option<&str>, host: &str) -> Result<String, String> {
     let g = trim_slash(genome);
     if host == g {
@@ -45,10 +60,19 @@ pub fn cpath(genome: &str, downloads: Option<&str>, host: &str) -> Result<String
     if let Some(rest) = sub_path(g, host) {
         return Ok(format!("/genome{rest}"));
     }
-    if let Some(dl) = downloads.map(trim_slash).filter(|d| !d.is_empty())
-        && let Some(rest) = sub_path(dl, host)
-    {
-        return Ok(format!("/downloads{rest}"));
+    if let Some(dl) = downloads.map(trim_slash).filter(|d| !d.is_empty()) {
+        if let Some(rest) = sub_path(dl, host) {
+            return Ok(format!("/downloads{rest}"));
+        }
+        if let Some(rest) = download_alias(dl, host) {
+            if dl == g {
+                return Ok(format!("/genome{rest}"));
+            }
+            if let Some(inside) = sub_path(g, dl) {
+                return Ok(format!("/genome{inside}{rest}"));
+            }
+            return Ok(format!("/downloads{rest}"));
+        }
     }
     Err(format!(
         "ERROR: {host} is outside GENOME_DIR ({g}); containers only see GENOME_DIR (and OG_DOWNLOADS)."
@@ -207,6 +231,24 @@ mod tests {
             !argv.iter().any(|a| a.ends_with(":/downloads:ro")),
             "redundant /downloads mount added: {argv:?}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cpath_accepts_a_download_mount_alias_for_a_future_reference() {
+        let dir = std::env::temp_dir().join(format!("og-engine-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let alias = dir.join("alias");
+        let genome = dir.join("genome");
+        let downloads = genome.join("downloads");
+        std::fs::create_dir_all(&downloads).unwrap();
+        std::os::unix::fs::symlink(&downloads, &alias).unwrap();
+        let host = format!("{}/reference/ref.fa", alias.display());
+        let outside = cpath("/genome", downloads.to_str(), &host);
+        let inside = cpath(genome.to_str().unwrap(), downloads.to_str(), &host);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(outside.as_deref(), Ok("/downloads/reference/ref.fa"));
+        assert_eq!(inside.as_deref(), Ok("/genome/downloads/reference/ref.fa"));
     }
 
     #[cfg(unix)]

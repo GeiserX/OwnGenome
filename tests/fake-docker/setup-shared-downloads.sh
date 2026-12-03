@@ -36,3 +36,13 @@ grep -qxF "arg /downloads/IPD-IMGT-HLA_${REL}_hla.dat.zip" "${CASE_WORK}/call" \
 [ ! -e "${G}/downloads" ] || fail "a downloads folder was made in GENOME_DIR too"
 grep -q 'IPD-IMGT/HLA' "${G}/hla/IPD-IMGT-HLA_${REL}/hla.dat" || fail "hla.dat is not installed"
 echo "PASS a relative OG_DOWNLOADS outside GENOME_DIR is mounted at /downloads and keeps the download"
+
+ln -s "$CASE_WORK" "${CASE_WORK}/via-link"
+(
+  cd -L "${CASE_WORK}/via-link"
+  export OG_DOWNLOADS=shared-dl REF_FASTA="${PWD}/shared-dl/future/reference.fa"
+  # shellcheck source=../../scripts/lib/common.sh
+  . "${REPO_ROOT}/scripts/lib/common.sh"
+  [ "$OG_DOWNLOADS" = "$(pwd -P)/shared-dl" ] || fail "relative OG_DOWNLOADS did not use the physical working directory"
+  [ "$(cpath "$REF_FASTA")" = /downloads/future/reference.fa ] || fail "reference through the cache alias cannot be mounted"
+)

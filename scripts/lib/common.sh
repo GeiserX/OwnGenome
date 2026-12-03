@@ -78,7 +78,7 @@ CPATH_ERROR=$'\x1fowngenome:cpath-error\x1f'
 
 # cpath HOST_PATH: the path a container sees for a mounted host path.
 cpath() {
-  local path=${1:-}
+  local path=${1:-} parent
   case "$path" in
     "${GENOME_DIR:-}") [ -z "$path" ] || { printf "/genome"; return; } ;;
     "${GENOME_DIR:-}"/*) [ -z "${GENOME_DIR:-}" ] || { printf "/genome%s" "${path#"$GENOME_DIR"}"; return; } ;;
@@ -86,6 +86,21 @@ cpath() {
   case "$path" in
     "${OG_DOWNLOADS:-}"/*) [ -z "${OG_DOWNLOADS:-}" ] || { printf "/downloads%s" "${path#"$OG_DOWNLOADS"}"; return; } ;;
   esac
+  # An absolute reference can use a symlink spelling of the downloads mount.
+  if [[ -n ${OG_DOWNLOADS:-} && $path == /* ]]; then
+    parent=$path
+    while [[ $parent == /*/* ]]; do
+      parent=${parent%/*}
+      if [[ $parent -ef $OG_DOWNLOADS ]]; then
+        if [[ -n ${GENOME_DIR:-} && ( $OG_DOWNLOADS == "$GENOME_DIR" || $OG_DOWNLOADS == "$GENOME_DIR"/* ) ]]; then
+          printf "/genome%s%s" "${OG_DOWNLOADS#"$GENOME_DIR"}" "${path#"$parent"}"
+        else
+          printf "/downloads%s" "${path#"$parent"}"
+        fi
+        return
+      fi
+    done
+  fi
   echo "ERROR: ${path} is outside GENOME_DIR (${GENOME_DIR:-}); containers only see GENOME_DIR (and OG_DOWNLOADS)." >&2
   printf "%s" "$CPATH_ERROR"
   return 1
@@ -101,7 +116,7 @@ if [ -n "${GENOME_DIR:-}" ]; then
   OG_DOWNLOADS=${OG_DOWNLOADS:-}
   case "$OG_DOWNLOADS" in
     ""|/*) ;;
-    *) OG_DOWNLOADS="${PWD}/${OG_DOWNLOADS}" ;;
+    *) OG_DOWNLOADS="$(pwd -P)/${OG_DOWNLOADS}" ;;
   esac
   export OG_DOWNLOADS="${OG_DOWNLOADS:-${GENOME_DIR}/downloads}"
   OG_DOWNLOADS=${OG_DOWNLOADS%/}

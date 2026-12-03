@@ -22,11 +22,33 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-fn scratch(name: &str) -> PathBuf {
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for Scratch {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
     let d = std::env::temp_dir().join(format!("og-setup-tools-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    d.canonicalize().unwrap()
+    Scratch(d.canonicalize().unwrap())
 }
 
 fn write_exe(path: &Path, body: &str) {
@@ -233,7 +255,6 @@ fn the_engine_memory_is_read_from_docker_and_from_podman() {
 /// docker (FIELD .MemTotal) or podman (.Host.MemTotal) with BYTES; every
 /// other call succeeds and prints nothing; each call is logged to LOG.
 fn stub_engine(dir: &Path, name: &str, field: &str, bytes: &str) -> PathBuf {
-    let log = dir.join(format!("{name}.log"));
     let other = if field == "{{.MemTotal}}" {
         "{{.Host.MemTotal}}"
     } else {
@@ -243,8 +264,7 @@ fn stub_engine(dir: &Path, name: &str, field: &str, bytes: &str) -> PathBuf {
     write_exe(
         &path,
         &format!(
-            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> '{}'\nif [ \"$1\" = info ]; then\n  case \"$*\" in\n    *'{field}'*) echo {bytes}; exit 0 ;;\n    *'{other}'*) echo 'Error: template: info:1:2: cannot evaluate field' >&2; exit 125 ;;\n  esac\nfi\nexit 0\n",
-            log.display()
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$0.log\"\nif [ \"$1\" = info ]; then\n  case \"$*\" in\n    *'{field}'*) echo {bytes}; exit 0 ;;\n    *'{other}'*) echo 'Error: template: info:1:2: cannot evaluate field' >&2; exit 125 ;;\n  esac\nfi\nexit 0\n"
         ),
     );
     path
@@ -495,7 +515,7 @@ fn fake_engine(dir: &Path, name: &str, jellyfish_empty: bool) -> (PathBuf, PathB
     let path = dir.join(name);
     let body = r#"#!/usr/bin/env bash
 set -u
-printf '%s\n' "$*" >> '@LOG@'
+printf '%s\n' "$*" >> "$0.log"
 [ "${1:-}" = run ] || exit 0
 shift
 maps=()
@@ -550,7 +570,6 @@ case $1 in
 esac
 exit 0
 "#
-    .replace("@LOG@", &log.to_string_lossy())
     .replace("@EMPTY@", if jellyfish_empty { "exit 0" } else { ":" });
     write_exe(&path, &body);
     (path, log)

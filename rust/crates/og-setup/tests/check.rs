@@ -53,6 +53,19 @@ fn rows() -> Vec<(&'static str, &'static [&'static str])> {
 }
 
 #[test]
+fn check_uses_the_process_directory_for_relative_downloads() {
+    let cwd = std::env::current_dir().unwrap();
+    let vars = Vars::from_map(BTreeMap::from([
+        ("GENOME_DIR".into(), "/test-genome".into()),
+        ("OG_DOWNLOADS".into(), "test-downloads".into()),
+        ("PWD".into(), "/stale-working-directory".into()),
+    ]));
+    let check = Check::new(&root(), vars, "").unwrap();
+    let expected = cwd.join("test-downloads");
+    assert_eq!(check.vars.nonempty("OG_DOWNLOADS"), expected.to_str());
+}
+
+#[test]
 fn every_installed_path_is_checked_or_listed() {
     let g = scratch("cover");
     let seen = seen_over(&g);

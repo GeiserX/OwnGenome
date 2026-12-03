@@ -1,0 +1,4 @@
+- Protect downloaded and generated files when paths alias, when an index build is interrupted, and when another process creates a download destination.
+- Validate annotation score checksums before crediting existing files. Make the AlphaMissense staging copy interruptible, serialize the Locityper build, and preserve Y-tree tables across refreshes.
+- Require fine ancestry and MoChA cache outputs before reuse, recognize combined cloud hash headers, and discard unpinned consumer tables.
+- Stop future MEGAnE passes after a write failure and match the full KIR release number.

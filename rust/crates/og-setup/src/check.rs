@@ -735,16 +735,7 @@ impl Check {
             (String::new(), String::new(), String::new())
         } else {
             vars.set("GENOME_DIR", &genome);
-            let pwd = vars
-                .nonempty("PWD")
-                .map(str::to_owned)
-                .unwrap_or_else(|| cwd.clone());
-            let dl = match vars.nonempty("OG_DOWNLOADS") {
-                Some(d) if d.starts_with('/') => d.to_owned(),
-                Some(d) => format!("{pwd}/{d}"),
-                None => format!("{genome}/downloads"),
-            };
-            let dl = dl.strip_suffix('/').unwrap_or(&dl).to_owned();
+            let dl = crate::install::downloads_dir(&vars, &genome);
             vars.set("OG_DOWNLOADS", &dl);
             let r = match vars.nonempty("REF_FASTA") {
                 Some(r) if r.starts_with('/') => r.to_owned(),
