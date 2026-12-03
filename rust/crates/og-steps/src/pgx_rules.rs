@@ -72,8 +72,7 @@ pub const CYP2D6_GT_OK: &str = "ok (defining ALT genotypes verified)";
 /// The reason a lone CYP2D6 caller is not passed on.
 pub const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
-const ONE_HLA_ALLELE: &str =
-    "T1K reports one allele: homozygous or a missing second copy";
+const ONE_HLA_ALLELE: &str = "T1K reports one allele: homozygous or a missing second copy";
 const NO_OPTITYPE: &str = "the second caller was asked for (HLA_QC), but there is no OptiType result: step 08 did not finish it";
 
 /// Why a tool stopped: the message after `ERROR: `.
