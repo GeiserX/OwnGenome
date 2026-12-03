@@ -435,7 +435,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             let has_flags = vs_items.iter().any(|v| {
                 get(v, "origin_edge", vp).ok().flatten().is_some_and(truthy)
                     || get(v, "low_af", vp).ok().flatten().is_some_and(truthy)
-                    || get(v, "origin_unresolved", vp).ok().flatten().is_some_and(truthy)
+                    || get(v, "origin_unresolved", vp)
+                        .ok()
+                        .flatten()
+                        .is_some_and(truthy)
             });
             let mut rows = Vec::new();
             for v in vs_items {
