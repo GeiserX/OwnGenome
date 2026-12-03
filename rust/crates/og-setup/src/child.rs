@@ -434,6 +434,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_detached_pipe_holder_does_not_block_setup_shutdown() {
+        if crate::lock::ignored_at_start().contains(&rustix::process::Signal::TERM.as_raw()) {
+            return;
+        }
         const THIS_TEST: &str =
             "child::tests::a_detached_pipe_holder_does_not_block_setup_shutdown";
         const ROLE: &str = "OG_CHILD_TEST_DETACHED_DIR";

@@ -126,7 +126,7 @@ fn on_signals() -> std::io::Result<()> {
 /// Elsewhere a child bash inherits them and `trap -p` prints each as
 /// `trap -- '' SIGHUP` (bash 4.2 or later, and setup needs 4.4; the 3.2 of
 /// macOS's /bin/bash, or no bash, lists none).
-fn ignored_at_start() -> Vec<i32> {
+pub(super) fn ignored_at_start() -> Vec<i32> {
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         return status
             .lines()
