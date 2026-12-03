@@ -1,5 +1,5 @@
 //! Step 50's mobile element insertions (MEGAnE): the calls per element,
-//! then each known disease insertion of the catalog, seen or not.
+//! then the status of the search near each known disease insertion.
 
 use pycompat::json::Value;
 use std::sync::LazyLock;
