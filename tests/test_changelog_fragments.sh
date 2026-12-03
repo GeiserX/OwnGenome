@@ -143,6 +143,23 @@ bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not plant the relea
 g commit -q -m 'chore: join the changelog fragments'
 expect 0 "check: the release pull request that joins fragments may add bullets" check "$JBASE"
 
+start c5
+put nextflow.config $'manifest {\n    version = "0.8.2"\n}'
+put changelog.d/joined.md '- Joined at release.'
+g commit -q -m 'main with a pending fragment'
+JBASE=$(g rev-parse HEAD)
+bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not plant the release join"
+perl -0pi -e 's/^## Unreleased\n/## Unreleased\n\n## 1.0.0\n/m' "${T}/CHANGELOG.md"
+g add CHANGELOG.md
+put nextflow.config $'manifest {\n    version = "1.0.0"\n}'
+put UPGRADING.md 'Upgrade to 1.0.'
+g commit -q -m 'chore: prepare the 1.0.0 release'
+expect 0 "check: release notes and version files can join existing fragments" check "$JBASE"
+put scripts/step.sh 'echo unrelated'
+g commit -q -m 'fix: another user-facing change'
+expect 1 "check: unrelated code still needs a fragment on a release branch" check "$JBASE"
+cause "add a fragment"
+
 start d
 put tests/test_x.sh 'true'
 put .github/workflows/x.yml 'name: x'
