@@ -2,7 +2,7 @@
 # Compatibility entry point for OwnGenome setup. Use bin/og setup install once installed.
 set -euo pipefail
 
-root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." >/dev/null && pwd)
 if [ "${1:-}" = --og ]; then
   exec "${root}/rust/og.sh" install
 fi

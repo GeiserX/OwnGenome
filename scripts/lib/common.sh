@@ -245,7 +245,10 @@ fastp_total_reads() {
   tr -d ' \t\r\n' < "$1" | awk '
     { k = "\"after_filtering\":{\"total_reads\":"
       i = index($0, k)
-      if (i) { v = substr($0, i + length(k)); sub(/[^0-9].*/, "", v); if (v != "") { print v; found = 1 } }
+      if (i) {
+        v = substr($0, i + length(k))
+        if (match(v, /^[0-9]+[,}]/)) { print substr(v, 1, RLENGTH - 1); found = 1 }
+      }
       exit }
     END { exit !found }'
 }
@@ -324,16 +327,23 @@ read_count_mode() {
 # read_count_check (ok or mismatch).
 read_count_check() {
   local primary=$1 src=$2 table=$3 mode c total=0 missing verdict=ok level pct
+  local LC_ALL=C max=9223372036854775807
   shift 3
   mode=$(read_count_mode) || return 2
   for c in "$primary" "$@"; do
-    if [[ ! "$c" =~ ^(0|[1-9][0-9]*)$ ]]; then
+    if [[ ! "$c" =~ ^(0|[1-9][0-9]*)$ || ${#c} -gt ${#max} || ( ${#c} -eq ${#max} && "$c" > "$max" ) ]]; then
       echo "ERROR: could not count the reads: '${primary}' primary records in the BAM, '$*' reads in (${src})" >&2
       return 2
     fi
   done
   [ "$#" -gt 0 ] || { echo "ERROR: read_count_check got no input count" >&2; return 2; }
-  for c in "$@"; do total=$((total + c)); done
+  for c in "$@"; do
+    if (( c > max - total )); then
+      echo "ERROR: could not count the reads: '${primary}' primary records in the BAM, '$*' reads in (${src})" >&2
+      return 2
+    fi
+    total=$((total + c))
+  done
   missing=$((total - primary))
   [ "$missing" -eq 0 ] || verdict=mismatch
   if [ -n "$table" ]; then

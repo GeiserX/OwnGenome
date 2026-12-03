@@ -1,0 +1,2 @@
+- Make setup checks reject missing inputs for the selected mode, empty FASTA indexes, and invalid read counts. Ignore directories named as ORA inputs and match chromosome 1 by its full BAM header field.
+- Recheck the reference when its files change during validation, skip REF-base comparisons when the FASTA is missing, and print a dictionary command that can read a FASTA under the downloads folder.

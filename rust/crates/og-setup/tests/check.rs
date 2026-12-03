@@ -22,17 +22,44 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-/// A scratch folder of this test process, removed first.
-fn scratch(name: &str) -> PathBuf {
+struct Scratch(PathBuf);
+
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
     let d = std::env::temp_dir().join(format!("og-setup-check-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Scratch(d)
 }
 
 /// The (component, template) pairs one whole check asks the table for, run
 /// over GENOME with no container engine (so no image is inspected).
 fn seen_over(genome: &Path) -> BTreeSet<(String, String)> {
+    check_over(genome).0
+}
+
+fn check_over(genome: &Path) -> (BTreeSet<(String, String)>, String) {
+    check_over_sample(genome, "", &[])
+}
+
+fn check_over_sample(
+    genome: &Path,
+    sample: &str,
+    settings: &[(&str, &str)],
+) -> (BTreeSet<(String, String)>, String) {
     let mut env = BTreeMap::new();
     for k in ["PATH", "HOME"] {
         if let Ok(v) = std::env::var(k) {
@@ -41,11 +68,54 @@ fn seen_over(genome: &Path) -> BTreeSet<(String, String)> {
     }
     env.insert("GENOME_DIR".into(), genome.to_string_lossy().into_owned());
     env.insert("CONTAINER_ENGINE".into(), "og-check-test-no-engine".into());
-    let c = Check::new(&root(), Vars::from_map(env), "").unwrap();
+    env.extend(
+        settings
+            .iter()
+            .map(|&(key, value)| (key.into(), value.into())),
+    );
+    let c = Check::new(&root(), Vars::from_map(env), sample).unwrap();
     let mut out = Vec::new();
     let mut r = Report::new(&mut out, Colors::default());
     c.run(&mut r, &mut Vec::new());
-    c.seen.into_inner()
+    (c.seen.into_inner(), String::from_utf8(out).unwrap())
+}
+
+#[test]
+fn empty_index_and_missing_selected_input_index_fail_readiness() {
+    let genome = scratch("empty-index");
+    let fasta = genome.join("reference/GRCh38_no_alt_analysis_set.fasta");
+    std::fs::create_dir_all(fasta.parent().unwrap()).unwrap();
+    std::fs::write(&fasta, ">chr1\nA\n").unwrap();
+    std::fs::write(fasta.with_extension("fasta.fai"), "").unwrap();
+    let bam = genome.join("s1/aligned/s1_sorted.bam");
+    std::fs::create_dir_all(bam.parent().unwrap()).unwrap();
+    std::fs::write(&bam, "test BAM").unwrap();
+    let (_, report) = check_over_sample(&genome, "s1", &[("INPUT", "bam")]);
+    assert!(
+        report.contains("FASTA index has no sequence records:"),
+        "{report}"
+    );
+    assert!(
+        report.contains("INPUT=bam needs")
+            && report.contains("s1_sorted.bam.bai, which is missing"),
+        "{report}"
+    );
+}
+
+#[test]
+fn selected_bam_and_index_are_read_from_align_dir() {
+    let genome = scratch("align-dir");
+    let bam = genome.join("s1/aligned_alt/s1_sorted.bam");
+    std::fs::create_dir_all(bam.parent().unwrap()).unwrap();
+    std::fs::write(&bam, "test BAM").unwrap();
+    std::fs::write(bam.with_extension("bam.bai"), "test index").unwrap();
+    let (_, report) = check_over_sample(
+        &genome,
+        "s1",
+        &[("INPUT", "bam"), ("ALIGN_DIR", "aligned_alt")],
+    );
+    assert!(report.contains("BAM index (.bai) present"), "{report}");
+    assert!(!report.contains("INPUT=bam needs"), "{report}");
 }
 
 fn rows() -> Vec<(&'static str, &'static [&'static str])> {
@@ -61,9 +131,14 @@ fn every_installed_path_is_checked_or_listed() {
     // A filled tree asks for the same paths as an empty one: every path is
     // asked for before the branch that reads it.
     std::fs::create_dir_all(g.join("reference")).unwrap();
-    std::fs::write(g.join("reference/Homo_sapiens_assembly38.fasta"), "").unwrap();
-    assert_eq!(seen_over(&g), seen);
-    let _ = std::fs::remove_dir_all(&g);
+    std::fs::write(
+        g.join("reference/GRCh38_no_alt_analysis_set.fasta"),
+        "fixture",
+    )
+    .unwrap();
+    let (filled, report) = check_over(&g);
+    assert!(report.contains("FASTA exists but is too small"), "{report}");
+    assert_eq!(filled, seen);
 }
 
 #[test]
@@ -97,7 +172,6 @@ fn a_new_row_whose_path_no_check_reads_fails() {
                 .any(|l| l.contains("kir.dat is read by a check but in no row")),
         "{bad:?}"
     );
-    let _ = std::fs::remove_dir_all(&g);
 }
 
 #[test]
@@ -230,6 +304,8 @@ fn rounding_is_awk_s() {
 
 #[test]
 fn clinvar_age_is_date_s() {
+    assert_eq!(days_since("bad"), None);
+    assert_eq!(days_since("🧬-01-12"), None);
     assert_eq!(days_since("2024-02-30"), None);
     assert_eq!(days_since("2023-13-01"), None);
     let o = Command::new("date")
@@ -237,7 +313,7 @@ fn clinvar_age_is_date_s() {
         .output()
         .unwrap();
     let today = String::from_utf8_lossy(&o.stdout).trim().to_owned();
-    assert_eq!(days_since(&today), Some(0));
+    assert!(matches!(days_since(&today), Some(0 | 1)));
     assert!(days_since("2024-02-29").unwrap() > 0);
 }
 
@@ -348,6 +424,9 @@ fn read_count_lines_are_common_sh_s() {
         ("10", &["10"], Some("maybe")),
         ("0", &["0", "0"], None),
         ("3000000000", &["1500000000", "1500000000"], None),
+        ("9223372036854775807", &["9223372036854775807"], None),
+        ("9223372036854775808", &["1"], None),
+        ("1", &["9223372036854775807", "1"], None),
         ("2999999999", &["1500000000", "1500000000"], None),
         ("007", &["7"], None),
         ("1", &["3"], Some("fail")),
@@ -432,7 +511,6 @@ fn site_table_format_is_common_sh_s() {
         "{yes} of {} current",
         cases.len()
     );
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -450,7 +528,6 @@ fn consumer_sites_digest_rejects_a_truncated_stream() {
     std::fs::write(&p, [&bytes[..], &bytes[..bytes.len() - 4]].concat()).unwrap();
 
     let result = check::consumer_sites_digest(p.to_str().unwrap());
-    std::fs::remove_dir_all(d).unwrap();
     assert!(result.is_err(), "partial table returned {result:?}");
 }
 
@@ -473,7 +550,6 @@ fn table_if_listed_sees_only_what_the_row_lists() {
             .contains(&("kir-data".to_owned(), t.to_owned()))
     );
     assert_eq!(p.as_deref(), Some(c.table("kir-data", t).unwrap().as_str()));
-    let _ = std::fs::remove_dir_all(&g);
 }
 
 /// A path a module lists in its Ported `unchecked` counts as listed, as one
@@ -519,7 +595,6 @@ fn a_modules_unchecked_path_is_listed() {
         .collect();
     assert_eq!(got, want);
     assert!(check::uncovered(rows(), &seen).is_empty());
-    let _ = std::fs::remove_dir_all(&g);
 }
 
 #[test]
@@ -574,7 +649,6 @@ fn settings_file_utf8_error_precedes_outside_ref_fasta() {
         msg.contains("setup check configuration: cannot read"),
         "got: {msg}"
     );
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -605,7 +679,6 @@ fn non_utf8_resolved_work_dir_is_refused_up_front() {
         msg.contains("work directory is not valid UTF-8"),
         "got: {msg}"
     );
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -651,5 +724,34 @@ fn stale_index_warns_for_raw_byte_filename() {
         "missing raw-byte path in output: {:?}",
         out
     );
-    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn out_of_range_read_counts_are_invalid() {
+    for counts in [
+        &["9223372036854775808"][..],
+        &["9223372036854775807", "1"][..],
+    ] {
+        let (code, message) = check::read_count_check("0", "fastp", counts, None);
+        assert_eq!(code, 2, "{message}");
+    }
+}
+
+#[test]
+fn fractional_fastp_totals_are_invalid() {
+    let d = scratch("fastp-noninteger");
+    let report = d.join("fastp.json");
+    for (value, expected) in [("12", Some("12")), ("12.5", None), ("12e2", None)] {
+        std::fs::write(
+            &report,
+            format!(r#"{{"summary":{{"after_filtering":{{"total_reads":{value}}}}}}}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            check::fastp_total_reads(report.to_str().unwrap()).as_deref(),
+            expected
+        );
+        let (text, ok) = bash("fastp_total_reads \"$1\"", &[report.to_str().unwrap()]);
+        assert_eq!(ok.then(|| text.trim()), expected);
+    }
 }

@@ -31,7 +31,7 @@ use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
 use crate::install::keep::{dirname, exists, is_file};
-use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
+use crate::install::{Vars, command_v, is_executable, nonempty, sha256, shell_quote};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -303,6 +303,32 @@ pub enum M5 {
 struct ReferenceIndex {
     fai: Vec<u8>,
     dictionary: Option<Vec<u8>>,
+    stamps: Option<(FileStamp, FileStamp)>,
+}
+
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: SystemTime,
+    changed: (i64, i64),
+}
+
+impl FileStamp {
+    fn of(metadata: std::fs::Metadata) -> Option<Self> {
+        Some(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            modified: metadata.modified().ok()?,
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
+
+    fn read(path: &str) -> Option<Self> {
+        std::fs::metadata(path).ok().and_then(Self::of)
+    }
 }
 
 enum CheckError {
@@ -493,11 +519,9 @@ pub fn fastp_total_reads(json: &str) -> Option<String> {
         .collect();
     let k = "\"after_filtering\":{\"total_reads\":";
     let i = t.find(k)?;
-    let v: String = t[i + k.len()..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect();
-    (!v.is_empty()).then_some(v)
+    let rest = &t[i + k.len()..];
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    (digits != 0 && rest[digits..].starts_with([',', '}'])).then(|| rest[..digits].to_owned())
 }
 
 /// read_count_check PRIMARY SOURCE "" COUNT of common.sh, its standard
@@ -521,25 +545,24 @@ pub fn read_count_check(
             return (2, msg.join("\n"));
         }
     };
-    let whole =
-        |c: &str| c == "0" || (c.starts_with(|x: char| ('1'..='9').contains(&x)) && digits(c));
-    if !std::iter::once(primary)
-        .chain(counts.iter().copied())
-        .all(whole)
-    {
+    let count = |c: &str| {
+        let whole = c == "0" || (c.starts_with(|x: char| ('1'..='9').contains(&x)) && digits(c));
+        whole.then(|| c.parse::<i64>().ok()).flatten()
+    };
+    let total = counts
+        .iter()
+        .try_fold(0i64, |sum, c| sum.checked_add(count(c)?));
+    let (Some(p), Some(total)) = (count(primary), total) else {
         msg.push(format!(
             "ERROR: could not count the reads: '{primary}' primary records in the BAM, '{}' reads in ({src})",
             counts.join(" ")
         ));
         return (2, msg.join("\n"));
-    }
+    };
     if counts.is_empty() {
         return (2, "ERROR: read_count_check got no input count".to_owned());
     }
-    let wrap = |s: &str| s.parse::<i64>().unwrap_or(0);
-    let total: i64 = counts.iter().map(|c| wrap(c)).fold(0i64, i64::wrapping_add);
-    let p = wrap(primary);
-    let missing = total.wrapping_sub(p);
+    let missing = total - p;
     if missing == 0 {
         return (
             0,
@@ -726,7 +749,6 @@ impl Check {
             ));
         }
 
-        rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
         vars.set("SETUP_KEEP_DOWNLOADS", "true");
         vars.set("PGP_ROOT", root_str);
         vars.set("SAMPLE", sample);
@@ -884,8 +906,17 @@ impl Check {
         }
     }
 
+    fn bam_relative(&self) -> String {
+        let align_dir = self.vars.nonempty("ALIGN_DIR").unwrap_or("aligned");
+        format!("{0}/{align_dir}/{0}_sorted.bam", self.sample)
+    }
+
+    fn bam(&self) -> String {
+        format!("{}/{}", self.genome, self.bam_relative())
+    }
+
     fn bam_c(&self) -> String {
-        format!("/genome/{0}/aligned/{0}_sorted.bam", self.sample)
+        format!("/genome/{}", self.bam_relative())
     }
 
     /// check_bam_reference HEADER: the BAM's @SQ names and lengths are the
@@ -900,7 +931,9 @@ impl Check {
         let mut bam_m5 = M5::Unknown;
         let header_text = String::from_utf8_lossy(header);
         let hl = lines(&header_text);
-        if let Some(ReferenceIndex { fai, dictionary }) = reference
+        if let Some(ReferenceIndex {
+            fai, dictionary, ..
+        }) = reference
             && hl.iter().any(|line| line.starts_with("@SQ"))
         {
             let bam: Vec<_> = sequence_lines(header)
@@ -975,10 +1008,7 @@ impl Check {
         match so.as_str() {
             "coordinate" => r.pass("BAM is coordinate-sorted (@HD SO:coordinate)"),
             "" => {
-                let bam = format!(
-                    "{}/{}/aligned/{}_sorted.bam",
-                    self.genome, self.sample, self.sample
-                );
+                let bam = self.bam();
                 let bai = format!("{bam}.bai");
                 if is_file(&bai) && !older(&bai, &bam) {
                     r.pass("BAM is coordinate-sorted (no @HD SO: tag, but samtools only indexes a sorted BAM and its .bai is not older than it)");
@@ -1032,7 +1062,8 @@ impl Check {
 
     /// check_bam_masked_reference HEADER: the BAM was aligned to the masked
     /// reference exactly when REF_FASTA is that reference, as its aligner's
-    /// @PG lines name it.
+    /// @PG lines name it. A matching M5 must already have been checked
+    /// against the current reference and dictionary.
     pub fn check_bam_masked_reference(&self, r: &mut Report, header: &str, bam_m5: M5) {
         let want = basename(&self.ref_fasta).contains("_maskedGRC.");
         let (mut default, mut masked) = (false, false);
@@ -1074,7 +1105,7 @@ impl Check {
             }
         }
         let both = default && masked;
-        if !both && bam_m5 == M5::Match && !older(&self.ref_dict, &self.ref_fasta) {
+        if !both && bam_m5 == M5::Match {
             return;
         }
         match (want, default, masked) {
@@ -1259,7 +1290,7 @@ impl Check {
         let sm = &self.sample;
         let json = format!("{sample_dir}/fastq_trimmed/{sm}_fastp.json");
         let table = format!("{sample_dir}/qc/{sm}_read_count.tsv");
-        let bam = format!("{sample_dir}/aligned/{sm}_sorted.bam");
+        let bam = self.bam();
         if !is_file(&json) {
             return;
         }
@@ -2043,8 +2074,16 @@ impl Check {
                 let _ = writeln!(err, "ERROR: cannot read FASTA index {fai_path}: {error}");
                 CheckError::Stop(2)
             })?;
-            r.pass("FASTA index (.fai) present");
-            Some(bytes)
+            if count_index_lines(&bytes) == 0 {
+                r.fail(&format!("FASTA index has no sequence records: {fai_path}"));
+                r.say(&format!(
+                    "       Move the empty index aside, then run ./scripts/setup.sh {g}"
+                ));
+                None
+            } else {
+                r.pass("FASTA index (.fai) present");
+                Some(bytes)
+            }
         } else {
             r.fail(&format!("FASTA index not found at: {fai_path}"));
             r.say(&format!("       Download it: ./scripts/setup.sh {g}"));
@@ -2413,21 +2452,39 @@ impl Check {
         } else {
             r.warn(&format!("GATK sequence dictionary not found at: {dict}"));
             r.say("       Some tools (GATK Mutect2/step 20) require it. Generate with:");
+            let quote = crate::install::shell_quote;
+            let downloads = if self.ref_fasta_c.starts_with("/downloads/") {
+                format!(
+                    " -v {}",
+                    quote(&format!("{}:/downloads", self.env("OG_DOWNLOADS")))
+                )
+            } else {
+                String::new()
+            };
             r.say(&format!(
-                "       docker run --rm -v \"{g}:/genome\" {} \\",
+                "       docker run --rm -v {}{downloads} {} \\",
+                quote(&format!("{g}:/genome")),
                 self.v("GATK_IMAGE")?
             ));
             r.say(&format!(
                 "         gatk CreateSequenceDictionary -R {}",
-                self.ref_fasta_c
+                quote(&self.ref_fasta_c)
             ));
         }
 
         let Some(fai) = fai else {
             return Ok(None);
         };
-        let dictionary = if s(dict) {
-            let text = std::fs::read(dict).map_err(|error| {
+        let (dictionary, stamps) = if s(dict) {
+            let fasta_stamp = FileStamp::read(fasta);
+            let read_dictionary = || {
+                let mut file = std::fs::File::open(dict)?;
+                let stamp = FileStamp::of(file.metadata()?);
+                let mut text = Vec::new();
+                file.read_to_end(&mut text)?;
+                Ok::<_, io::Error>((text, stamp))
+            };
+            let (text, dict_stamp) = read_dictionary().map_err(|error| {
                 let _ = writeln!(
                     err,
                     "ERROR: cannot read sequence dictionary {dict}: {error}"
@@ -2435,11 +2492,15 @@ impl Check {
                 CheckError::Stop(2)
             })?;
             self.check_reference_content(r, &fai_path, &fai, &text);
-            Some(text)
+            (Some(text), fasta_stamp.zip(dict_stamp))
         } else {
-            None
+            (None, None)
         };
-        Ok(Some(ReferenceIndex { fai, dictionary }))
+        Ok(Some(ReferenceIndex {
+            fai,
+            dictionary,
+            stamps,
+        }))
     }
 
     fn pgs_scores(&self, r: &mut Report, rows: Vec<(String, String)>) {
@@ -2831,7 +2892,14 @@ impl Check {
         let (mut has_ora, mut has_fastq, mut has_bam, mut has_vcf) = (false, false, false, false);
 
         let ora = if is_dir(&fq) {
-            count_in(&fq, |n| n.ends_with(b".ora"))
+            std::fs::read_dir(&fq).map_or(0, |entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| {
+                        entry.file_name().as_bytes().ends_with(b".ora") && entry.path().is_file()
+                    })
+                    .count()
+            })
         } else {
             0
         };
@@ -2875,7 +2943,8 @@ impl Check {
             }
         }
 
-        let bam = format!("{sd}/aligned/{sm}_sorted.bam");
+        let bam = self.bam();
+        let bam_c = self.bam_c();
         let bai = format!("{bam}.bai");
         if is_file(&bam) {
             has_bam = true;
@@ -2891,9 +2960,7 @@ impl Check {
                 r.say(&format!(
                     "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
                 ));
-                r.say(&format!(
-                    "         samtools index /genome/{sm}/aligned/{sm}_sorted.bam"
-                ));
+                r.say(&format!("         samtools index {}", shell_quote(&bam_c)));
             }
         }
 
@@ -2923,6 +2990,11 @@ impl Check {
 
         match self.vars.nonempty("INPUT").unwrap_or("auto") {
             "fastq" => {
+                if !has_fastq && !has_ora {
+                    r.fail(&format!(
+                        "INPUT=fastq needs paired FASTQ or ORA reads in {fq}"
+                    ));
+                }
                 if has_bam {
                     r.info("INPUT=fastq: the existing BAM is not read, so it is not checked");
                 }
@@ -2933,32 +3005,43 @@ impl Check {
                 has_vcf = false;
             }
             "bam" => {
+                if !has_bam {
+                    r.fail(&format!("INPUT=bam needs {bam}, which is missing"));
+                } else if !is_file(&bai) {
+                    r.fail(&format!("INPUT=bam needs {bai}, which is missing"));
+                }
                 if has_vcf {
                     r.info("INPUT=bam: the existing VCF is not read, so it is not checked");
                 }
                 has_vcf = false;
+                has_fastq = false;
+                has_ora = false;
             }
             "vcf" => {
+                if !has_vcf {
+                    r.fail(&format!("INPUT=vcf needs {vcf}, which is missing"));
+                } else if !is_file(&tbi) {
+                    r.fail(&format!("INPUT=vcf needs {tbi}, which is missing"));
+                }
                 if has_bam {
                     r.info("INPUT=vcf: the BAM is not read, so it is not checked");
                 }
                 has_bam = false;
+                has_fastq = false;
+                has_ora = false;
             }
             _ => {}
         }
 
         let engine = command_v(&self.engine.cmd);
-        let bam_c = self.bam_c();
         if has_bam && engine {
             r.say("");
             r.info("Checking genome build of BAM...");
-            let mut len = self.bam_chr1_len(&samtools, &bam_c, |l| l.contains("SN:chr1"));
+            let mut len =
+                self.bam_chr1_len(&samtools, &bam_c, |l| l.split('\t').any(|f| f == "SN:chr1"));
             if len.is_empty() || len == "0" {
                 // Try without chr prefix (hg19 style)
-                len = self.bam_chr1_len(&samtools, &bam_c, |l| {
-                    l.match_indices("SN:1")
-                        .any(|(i, _)| l[i + 4..].chars().next().is_some_and(|c| c.is_whitespace()))
-                });
+                len = self.bam_chr1_len(&samtools, &bam_c, |l| l.split('\t').any(|f| f == "SN:1"));
                 if !len.is_empty() && len != "0" {
                     r.fail("BAM uses chromosome names WITHOUT 'chr' prefix (hg19/GRCh37 style)");
                     r.say("       This pipeline requires GRCh38 (hg38) with 'chr' prefix.");
@@ -2983,7 +3066,19 @@ impl Check {
             // and DeepVariant takes the sample name from it.
             let (rc, header) = self.run_in_bytes(&[&samtools, "samtools", "view", "-H", &bam_c]);
             if rc == 0 {
-                let m5 = self.check_bam_reference(r, &header, reference);
+                let mut m5 = self.check_bam_reference(r, &header, reference);
+                if m5 == M5::Match {
+                    let current =
+                        FileStamp::read(&self.ref_fasta).zip(FileStamp::read(&self.ref_dict));
+                    let checked = reference.and_then(|index| index.stamps.as_ref());
+                    if checked.is_some() && current.as_ref() != checked {
+                        r.warn("The reference or its dictionary changed during this check. Run it again.");
+                        m5 = M5::Unknown;
+                    } else if !checked.is_some_and(|(fasta, dict)| dict.modified >= fasta.modified)
+                    {
+                        m5 = M5::Unknown;
+                    }
+                }
                 let header = String::from_utf8_lossy(&header);
                 self.check_bam_masked_reference(r, &header, m5);
                 if lines(&header).iter().any(|l| l.starts_with("@RG")) {
@@ -2995,18 +3090,22 @@ impl Check {
                         "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
                     ));
                     r.say(&format!("         samtools addreplacerg -r ID:{sm} -r SM:{sm} -r PL:ILLUMINA -r LB:{sm} \\"));
+                    let rg_bam_c = format!("{}.rg.bam", bam_c.trim_end_matches(".bam"));
+                    let rg_bam = format!("{}.rg.bam", bam.trim_end_matches(".bam"));
                     r.say(&format!(
-                        "         -o /genome/{sm}/aligned/{sm}_sorted.rg.bam /genome/{sm}/aligned/{sm}_sorted.bam"
+                        "         -o {} {}",
+                        shell_quote(&rg_bam_c),
+                        shell_quote(&bam_c)
                     ));
                     r.say(&format!(
-                        "       mv \"{sd}/aligned/{sm}_sorted.rg.bam\" \"{bam}\""
+                        "       mv {} {}",
+                        shell_quote(&rg_bam),
+                        shell_quote(&bam)
                     ));
                     r.say(&format!(
                         "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
                     ));
-                    r.say(&format!(
-                        "         samtools index /genome/{sm}/aligned/{sm}_sorted.bam"
-                    ));
+                    r.say(&format!("         samtools index {}", shell_quote(&bam_c)));
                 }
             } else {
                 r.fail("Could not read the BAM header (samtools view -H failed): the BAM is unreadable or not a BAM");
@@ -3053,7 +3152,11 @@ impl Check {
                         "VCF header has no ##contig lines, so it does not show the genome build",
                     );
                 }
-                self.check_vcf_ref_bases(r, &bcftools);
+                if is_file(&self.ref_fasta) {
+                    self.check_vcf_ref_bases(r, &bcftools);
+                } else {
+                    r.info("REF-base comparison skipped because REF_FASTA is missing.");
+                }
             }
 
             // One sample per run: a joint-called VCF holds one column per person.
@@ -3151,9 +3254,7 @@ impl Check {
                 r.say(&format!(
                     "         {sd}/fastq/{sm}_R1.fastq.gz + {sm}_R2.fastq.gz  (Path A)"
                 ));
-                r.say(&format!(
-                    "         {sd}/aligned/{sm}_sorted.bam                         (Path B)"
-                ));
+                r.say(&format!("         {bam}                         (Path B)"));
                 r.say(&format!(
                     "         {sd}/vcf/{sm}.vcf.gz                                 (Path C)"
                 ));
@@ -3319,6 +3420,9 @@ fn is_date(x: &str) -> bool {
 /// Whole days from DATE (YYYY-MM-DD, midnight UTC) to now, as `date -u -d`
 /// reads it; `None` for a date that is not on the calendar.
 pub fn days_since(date: &str) -> Option<i64> {
+    if !is_date(date) {
+        return None;
+    }
     let y: i64 = date[..4].parse().ok()?;
     let m: i64 = date[5..7].parse().ok()?;
     let d: i64 = date[8..].parse().ok()?;
@@ -3371,7 +3475,7 @@ const HELP: &str = "usage: og setup check [SAMPLE]
 
   Requires UTF-8 environment variables and configuration paths.
 
-  Reads GENOME_DIR, REF_FASTA, INPUT, TOOLS, ALLOW_ALT_REFERENCE,
+  Reads GENOME_DIR, REF_FASTA, INPUT, ALIGN_DIR, TOOLS, ALLOW_ALT_REFERENCE,
   READ_COUNT_CHECK, NXF_WORK, OG_ARCHES, THREADS and CONTAINER_ENGINE.
 ";
 
@@ -3419,6 +3523,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             }
         };
     let sample = args.first().cloned().unwrap_or_default();
+    rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let check = match Check::new_with_snapshot(&root, snapshot, vars, &sample) {
         Ok(c) => c,
         Err((code, m)) => {
