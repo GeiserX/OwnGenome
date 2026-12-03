@@ -461,20 +461,31 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let gene = val(row, "gene");
             let g = text_or_null(gene);
             let variant = text_or_null(val(row, "variant"));
-            found.push(
-                Finding::new(
-                    Level::Review,
-                    "clinical-filter",
-                    &["sf-apart", &g, &variant],
-                    format!("{g}: {meaning}"),
-                    format!("{g} {variant}: {}.", meaning.trim_end_matches('.')),
-                )
-                .gene(gene)
-                .variant(VariantKey::parse(&variant))
-                .event_if_none(EventKey::parse(&variant))
-                .evidence("Variant", &s(&variant))
-                .evidence("Evidence gaps", val(row, "evidence_notes")),
-            );
+            let mut text = format!("{g} {variant}: {}.", meaning.trim_end_matches('.'));
+            // A rule or mismatch reason leads; a held call stays visible.
+            let held = match get(row, "call_evidence") {
+                Some(Value::Str(held)) => Some(held),
+                _ => None,
+            };
+            if let Some(held) = held {
+                text.push_str(&format!(" {}.", held.trim_end_matches('.')));
+            }
+            let mut finding = Finding::new(
+                Level::Review,
+                "clinical-filter",
+                &["sf-apart", &g, &variant],
+                format!("{g}: {meaning}"),
+                text,
+            )
+            .gene(gene)
+            .variant(VariantKey::parse(&variant))
+            .event_if_none(EventKey::parse(&variant))
+            .evidence("Variant", &s(&variant))
+            .evidence("Evidence gaps", val(row, "evidence_notes"));
+            if let Some(held) = held {
+                finding = finding.evidence("Call", &s(held));
+            }
+            found.push(finding);
         }
     }
     let cpsr_rows = rows(val(data(summary, "cpsr"), "plp"));
