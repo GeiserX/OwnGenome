@@ -51,7 +51,7 @@ pub(super) struct Call<'a> {
 #[derive(Default)]
 pub(super) struct Disease {
     matched: BTreeSet<String>,
-    mismatch: bool,
+    pub(super) mismatch: bool,
 }
 
 impl Disease {
@@ -70,7 +70,7 @@ impl Disease {
             .map(|c| super::acmg::words(&c.name))
             .filter(|name| !name.is_empty())
             .collect();
-        let mismatch = !named.is_empty() && !named.iter().any(|c| matches(c));
+        let mismatch = !named.is_empty() && !conditions.iter().any(matches);
         Self { matched, mismatch }
     }
 
@@ -595,6 +595,7 @@ fn dosage(gt: &str) -> Option<u8> {
 
 fn indexed_dosage(gt: &str) -> Option<u8> {
     match gt {
+        "0" => Some(0),
         "1" => Some(HAPLOID_ALT),
         _ => dosage(gt),
     }
