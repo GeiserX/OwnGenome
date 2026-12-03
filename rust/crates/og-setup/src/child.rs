@@ -103,7 +103,13 @@ impl Ticket {
     /// The child has been reaped: take it off the list. When a signal is
     /// ending og, this thread goes no further.
     pub fn done(self) {
+        let managed = running()
+            .containers
+            .iter()
+            .find(|(pid, _)| *pid == self.0)
+            .cloned();
         drop(self);
+        finish_container(managed);
         if running().stopping {
             hold_forever();
         }
@@ -177,27 +183,26 @@ pub(crate) fn status_with_stdin(cmd: &mut Command, stdin: Stdio) -> io::Result<E
 /// Run an attached, named container whose daemon-side process must stop
 /// before the installer releases its locks on a signal.
 pub(crate) fn container_status(cmd: &mut Command, name: String) -> io::Result<ExitStatus> {
+    let (mut child, ticket) = spawn_container(cmd, name)?;
+    let status = child.wait();
+    ticket.done();
+    status
+}
+
+pub(crate) fn spawn_container(cmd: &mut Command, name: String) -> io::Result<(Child, Ticket)> {
     let container = Container {
         engine: cmd.get_program().to_owned(),
         name,
     };
-    let (mut child, ticket) = start(cmd.stdin(Stdio::null()), Some(container.clone()))?;
-    let pid = child.id();
-    let status = child.wait();
-    // Forget the reaped CLI and its process group before waiting on the
-    // engine. Shutdown still sees the container by its unique name.
+    start(cmd.stdin(Stdio::null()), Some(container))
+}
+
+pub(crate) fn container_output(cmd: &mut Command, name: String) -> io::Result<Output> {
+    cmd.stdout(Stdio::piped());
+    let (child, ticket) = spawn_container(cmd, name)?;
+    let output = child.wait_with_output();
     ticket.done();
-    if !container_absent(&container) {
-        stop_container(&container);
-    }
-    let mut r = running();
-    r.containers
-        .retain(|(p, registered)| *p != pid || registered.name != container.name);
-    if r.stopping {
-        drop(r);
-        hold_forever();
-    }
-    status
+    output
 }
 
 /// Wait for a child with null stdin and capture stdout. Stderr retains
@@ -249,6 +254,19 @@ pub(crate) fn stop_all(sig: i32) {
     for (_, container) in containers {
         stop_container(&container);
     }
+}
+
+// Keep the daemon-side container registered until the engine confirms it is gone.
+fn finish_container(managed: Option<(u32, Container)>) {
+    let Some((pid, container)) = managed else {
+        return;
+    };
+    if !container_absent(&container) {
+        stop_container(&container);
+    }
+    running()
+        .containers
+        .retain(|(owner, registered)| *owner != pid || registered.name != container.name);
 }
 
 fn container_absent(container: &Container) -> bool {
