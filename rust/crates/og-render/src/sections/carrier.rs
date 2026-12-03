@@ -26,6 +26,14 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
 }
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
+    if let Some(reason) = x.opt("call_evidence")? {
+        let mut out = format!(" ({})", reason.text()?);
+        // A held call keeps a condition mismatch visible: both need review.
+        if let Some((meaning, _)) = interpretation(x.v) {
+            out += &format!("; {meaning}");
+        }
+        return Ok(out);
+    }
     let mut out = String::new();
     if x.flag("low_confidence")? {
         out += "; low-confidence call: check the reads";

@@ -108,21 +108,6 @@
        "genotype": "het"
       },
       {
-       "gene": "MYBPC3",
-       "variant": "chr11:47332000 G>A",
-       "consequence": "splice_donor_variant,intron_variant",
-       "transcript": "ANY",
-       "frequency": "rare",
-       "frequency_unknown": false,
-       "weak_call": false,
-       "call_unverified": true,
-       "call_note": null,
-       "gq": null,
-       "dp": null,
-       "ad": null,
-       "genotype": "het"
-      },
-      {
        "gene": "MSH2",
        "variant": "chr2:47414000 A>AT",
        "consequence": "frameshift_variant",
@@ -159,7 +144,26 @@
      "structural": [],
      "structural_checked": false,
      "structural_note": null,
-     "not_reported": [],
+     "not_reported": [
+      {
+       "gene": "MYBPC3",
+       "variant": "chr11:47332000 G>A",
+       "consequence": "splice_donor_variant,intron_variant",
+       "transcript": "ANY",
+       "frequency": "rare",
+       "frequency_unknown": false,
+       "weak_call": false,
+       "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+       "call_unverified": true,
+       "call_note": null,
+       "gq": null,
+       "dp": null,
+       "ad": null,
+       "genotype": "het",
+       "source": "HIGH impact",
+       "reason": "No genotype quality or read depth. Confirm with clinical testing"
+      }
+     ],
      "two_hit_note": null
     }
    }
