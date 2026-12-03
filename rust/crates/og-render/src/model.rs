@@ -151,7 +151,7 @@ pub struct Summary {
     blank: Value,
 }
 
-/// Older saved summaries used a different label for unread MEI sites.
+/// Use current observation and depth labels for older saved MEI results.
 fn normalize_mei_sites(mut data: &mut Value) {
     for key in ["sections", "mei", "data", "sites"] {
         let Value::Object(fields) = data else {
