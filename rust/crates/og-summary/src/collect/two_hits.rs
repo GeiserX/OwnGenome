@@ -519,11 +519,14 @@ pub(super) fn read_step35(
     s: &str,
     assets: &str,
     catalog: &str,
+    index: &super::scan::FolderIndex,
     evidence: &mut Evidence,
 ) -> Result<Option<Step35>, String> {
     let paralogs = crate::join(dir, "paralogs");
     let mut tables: Vec<(String, String)> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&paralogs) {
+    if index.allows(&paralogs)
+        && let Ok(entries) = std::fs::read_dir(&paralogs)
+    {
         for e in entries.flatten() {
             let Ok(name) = e.file_name().into_string() else {
                 continue;
@@ -535,7 +538,7 @@ pub(super) fn read_step35(
                 continue;
             };
             let p = crate::join(&paralogs, &name);
-            if !NOT_CATALOG_TABLES.contains(&t) && crate::is_file(&p) {
+            if !NOT_CATALOG_TABLES.contains(&t) && index.is_file(&p) {
                 tables.push((t.to_owned(), p));
             }
         }
@@ -548,12 +551,7 @@ pub(super) fn read_step35(
         side("cyp21a2_psv.tsv"),
         side("cn_dosage.tsv"),
     );
-    let smn = tables
-        .iter()
-        .find(|(t, _)| t == "smn")
-        .map(|(_, p)| p.clone());
-    let any =
-        smn.is_some() || !tables.is_empty() || [&hp, &ip, &cp, &dp].iter().any(crate::is_file);
+    let any = !tables.is_empty() || [&hp, &ip, &cp, &dp].iter().any(|p| index.is_file(p));
     if !any {
         return Ok(None);
     }
@@ -563,7 +561,7 @@ pub(super) fn read_step35(
     } else {
         read_paralog_loci(assets, evidence).unwrap_or_default()
     };
-    let hba = if crate::is_file(&hp) {
+    let hba = if index.is_file(&hp) {
         let table = evidence
             .read_file(
                 Scope::All,
@@ -590,7 +588,7 @@ pub(super) fn read_step35(
     } else {
         None
     };
-    let mut intervals = if crate::is_file(&ip) {
+    let mut intervals = if index.is_file(&ip) {
         evidence
             .read_file(
                 Scope::All,
@@ -685,7 +683,7 @@ pub(super) fn read_step35(
         }
     }
     let mut measured = Vec::new();
-    if crate::is_file(&cp) {
+    if index.is_file(&cp) {
         let table = evidence
             .read_file(
                 Scope::All,
@@ -700,7 +698,7 @@ pub(super) fn read_step35(
             table.get("status").is_some_and(|s| s == "called"),
         ));
     }
-    if crate::is_file(&dp)
+    if index.is_file(&dp)
         && let Some(data) = evidence.read_file(
             Scope::All,
             "Step 35 dosage",

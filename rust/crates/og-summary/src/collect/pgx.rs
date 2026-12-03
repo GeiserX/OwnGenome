@@ -128,6 +128,14 @@ impl Cpic {
     /// `sec_cpic`: the phenotype table and, beside it, the recommendation
     /// text's parse failure and warnings.
     pub fn read(path: &str, s: &str) -> Result<Cpic, String> {
+        Self::read_with_index(path, s, &super::scan::FolderIndex::default())
+    }
+
+    pub(super) fn read_with_index(
+        path: &str,
+        s: &str,
+        index: &super::scan::FolderIndex,
+    ) -> Result<Cpic, String> {
         let genes: Vec<CpicGene> = rows_or_note(path)?
             .iter()
             .map(|r| CpicGene {
@@ -142,7 +150,7 @@ impl Cpic {
             &format!("{s}_cpic_recommendations.txt"),
         );
         let (mut warnings, mut failed) = (Vec::new(), false);
-        if crate::is_file(&rec) {
+        if index.is_file(&rec) {
             for line in text::lines(&rec).map_err(|e| e.note())? {
                 if line.contains("PARSING FAILED") {
                     failed = true;
@@ -244,6 +252,14 @@ fn key_text(v: Option<&str>) -> String {
 
 impl Pypgx {
     pub fn read(path: &str, s: &str) -> Result<Pypgx, String> {
+        Self::read_with_index(path, s, &super::scan::FolderIndex::default())
+    }
+
+    pub(super) fn read_with_index(
+        path: &str,
+        s: &str,
+        index: &super::scan::FolderIndex,
+    ) -> Result<Pypgx, String> {
         let rows = rows_or_note(path)?;
         // A called gene is one whose diplotype is a call by
         // `og_steps::pgx_rules::is_call`, the rule of step 32's Status column
@@ -309,7 +325,7 @@ impl Pypgx {
         });
         let dir = text::dirname(path);
         let dc = crate::join(dir, &format!("{s}_cyp2d6_depth_check.tsv"));
-        let depth_check = if crate::is_file(&dc) {
+        let depth_check = if index.is_file(&dc) {
             let mut kv: IndexMap<String, String> = IndexMap::new();
             for line in text::lines(&dc).map_err(|e| e.note())? {
                 if let Some((k, v)) = line.split_once('\t') {
@@ -326,7 +342,7 @@ impl Pypgx {
             None
         };
         let comp = crate::join(dir, &format!("{s}_pharmcat_comparison.tsv"));
-        let comparison = if crate::is_file(&comp) {
+        let comparison = if index.is_file(&comp) {
             let c = rows_or_note(&comp)?;
             let n =
                 |f: &dyn Fn(Option<&str>) -> bool| c.iter().filter(|r| f(cell(r, "Match"))).count();

@@ -134,6 +134,16 @@ impl Slivar {
         s: &str,
         hide: bool,
     ) -> Result<Slivar, String> {
+        Self::read_with_index(table, vcf, s, hide, &super::scan::FolderIndex::default())
+    }
+
+    pub(super) fn read_with_index(
+        table: Option<&str>,
+        vcf: Option<&str>,
+        s: &str,
+        hide: bool,
+        index: &super::scan::FolderIndex,
+    ) -> Result<Slivar, String> {
         let mut m: IndexMap<String, Value> = IndexMap::new();
         let Some(p) = table else {
             let Some(v) = vcf else {
@@ -152,6 +162,7 @@ impl Slivar {
                 s,
                 &mut m,
                 hide,
+                index,
             )?;
             return Ok(Slivar(Value::Object(m)));
         };
@@ -167,7 +178,7 @@ impl Slivar {
         }
         let dir = text::dirname(p);
         let ch = crate::join(dir, &format!("{s}_compound_hets.tsv"));
-        if crate::is_file(&ch) {
+        if index.is_file(&ch) {
             let c = visible_rows(&ch, &["GENE"], hide)?;
             let genes: std::collections::HashSet<&str> = c
                 .iter()
@@ -182,6 +193,7 @@ impl Slivar {
             s,
             &mut m,
             hide,
+            index,
         )?;
         Ok(Slivar(Value::Object(m)))
     }
@@ -199,8 +211,9 @@ fn comphet_phase(
     sample: &str,
     m: &mut IndexMap<String, Value>,
     hide: bool,
+    index: &super::scan::FolderIndex,
 ) -> Result<(), String> {
-    if !crate::is_file(path) {
+    if !index.is_file(path) {
         return Ok(());
     }
     let rows = visible_rows(path, &["GENE"], hide)?;
