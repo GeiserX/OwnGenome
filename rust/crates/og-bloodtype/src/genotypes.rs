@@ -33,7 +33,7 @@
 //!
 //! A call keeps its genotype whatever its quality, but one with a genotype
 //! quality under [`MIN_GQ`] or a read depth under [`MIN_DEPTH`] (FORMAT `GQ`,
-//! and `DP`, else a gVCF block's `MIN_DP`) is marked weak: the rules then give
+//! with `MIN_DP` when supplied, else `DP`) is marked weak: the rules then give
 //! the systems that use it confidence low. A phased call (`0|1`) keeps the
 //! haplotype that carries the marker's ALT, and its phase set (`PS`).
 
@@ -43,8 +43,8 @@ use indexmap::IndexMap;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-/// Reads (MAPQ >= 20) before a site missing from the VCF counts as reference,
-/// and the read depth (FORMAT `DP`) under which a call is weak.
+/// Read depth (FORMAT `DP`) under which a call is weak, and the boundary
+/// between low and adequate coverage in the BAM evidence.
 pub const MIN_DEPTH: f64 = 8.0;
 
 /// The genotype quality (FORMAT `GQ`) under which a call is weak.
@@ -53,15 +53,13 @@ pub const MIN_GQ: f64 = 20.0;
 /// What is known at one site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
-    /// No VCF record yet.
+    /// No VCF record and no BAM coverage information.
     Absent,
     /// A record with a genotype the site can read.
     Called,
     /// A record that says nothing about the site's alleles.
     NoCall,
-    /// No record and no BAM: read as reference.
-    Assumed,
-    /// No record, and enough reads: reference.
+    /// No record, with enough reads for coverage but no genotype.
     Covered,
     /// No record and too few reads.
     LowDepth,
@@ -74,7 +72,6 @@ impl Status {
             Status::Absent => "absent",
             Status::Called => "called",
             Status::NoCall => "no call",
-            Status::Assumed => "assumed",
             Status::Covered => "covered",
             Status::LowDepth => "low depth",
         }
@@ -258,7 +255,7 @@ impl Quality {
         };
         Quality {
             gq: num("GQ"),
-            dp: num("DP").or_else(|| num("MIN_DP")),
+            dp: num("MIN_DP").or_else(|| num("DP")),
             phased: gt.contains('|') && !gt.contains('/'),
             ps: get("PS").map(str::to_owned),
         }
@@ -398,7 +395,10 @@ fn info_end(info: &str) -> Option<i64> {
 /// What a reference block that covers a whole marker says about it: a
 /// reference call, with the block's quality, unless its genotype is not
 /// `0/0`.
-fn read_block(alleles: &[&str], quality: &Quality) -> Reading {
+fn read_block(alleles: &[&str], quality: &Quality, filt: &str) -> Reading {
+    if !matches!(filt, "PASS" | "." | "RefCall") {
+        return Reading::no_call(Weight::Other, format!("FILTER {filt}"));
+    }
     if alleles.len() != 2 || !alleles.iter().all(|a| *a == "0") {
         return Reading::no_call(Weight::Other, format!("genotype {}", alleles.join("/")));
     }
@@ -483,7 +483,7 @@ fn apply_record(
         if names.iter().any(|&i| covers(i, at)) {
             for &i in names {
                 if covers(i, at) {
-                    ev[i].add(read_block(&alleles, &quality));
+                    ev[i].add(read_block(&alleles, &quality, filt));
                 } else if at == p
                     && let Some(r) = read_record(&sites[i].row, rf, &alts, filt, &alleles, &quality)
                 {
@@ -579,7 +579,7 @@ fn read_record(
             ));
         }
     }
-    if filt != "PASS" && filt != "." && !all_ref {
+    if !matches!(filt, "PASS" | ".") && !(all_ref && filt == "RefCall") {
         return Some(Reading::no_call(doubt, format!("FILTER {filt}")));
     }
     let n = alleles
@@ -781,8 +781,7 @@ pub fn read_depth(path: &str) -> Result<HashMap<String, f64>, Error> {
     Ok(depth)
 }
 
-/// A site with no VCF record: reference when the reads cover it, else not
-/// known. Every site gets its depth.
+/// Every site gets its depth. Coverage alone cannot establish a genotype.
 pub fn apply_depth(sites: &mut Genotyped, depth: Option<&HashMap<String, f64>>) {
     for s in sites.values_mut() {
         let d = depth.and_then(|m| m.get(&s.row.name).copied());
@@ -792,9 +791,7 @@ pub fn apply_depth(sites: &mut Genotyped, depth: Option<&HashMap<String, f64>>) 
         }
         match (depth, d) {
             (None, _) => {
-                s.status = Status::Assumed;
-                s.n = Some(0);
-                s.note = "no VCF record; no BAM depth to confirm the reference".to_owned();
+                s.note = "no VCF genotype or BAM depth".to_owned();
             }
             (Some(_), None) => {
                 s.status = Status::NoCall;
@@ -802,7 +799,7 @@ pub fn apply_depth(sites: &mut Genotyped, depth: Option<&HashMap<String, f64>>) 
             }
             (Some(_), Some(d)) if d >= MIN_DEPTH => {
                 s.status = Status::Covered;
-                s.n = Some(0);
+                s.note = "no VCF genotype; BAM depth alone gives no allele call".to_owned();
             }
             (Some(_), Some(d)) => {
                 s.status = Status::LowDepth;
@@ -1048,16 +1045,16 @@ mod tests {
         assert!(is_block("<*>") && is_block(".") && is_block("<NON_REF>"));
         assert!(!is_block("A,<*>") && !is_block("<DEL>"));
         let q = Quality::of(&["GT", "GQ", "MIN_DP"], &["0/0", "3", "20"], "0/0");
-        let r = read_block(&["0", "0"], &q);
+        let r = read_block(&["0", "0"], &q, "PASS");
         assert_eq!(
             (r.status, r.n, r.weak.as_str()),
             (Status::Called, Some(0), "GQ 3 under 20")
         );
-        assert_eq!(read_block(&[".", "."], &q).status, Status::NoCall);
+        assert_eq!(read_block(&[".", "."], &q, "PASS").status, Status::NoCall);
     }
 
     #[test]
-    fn depth_decides_a_site_with_no_record() {
+    fn depth_records_coverage_without_calling_an_allele() {
         let mut g: Genotyped = IndexMap::new();
         for (name, _) in [("a", 0), ("b", 0), ("c", 0)] {
             let mut s = site("G", "A");
@@ -1067,6 +1064,7 @@ mod tests {
         let depth: HashMap<String, f64> = [("a".to_owned(), 8.0), ("b".to_owned(), 7.9)].into();
         apply_depth(&mut g, Some(&depth));
         assert_eq!(g["a"].status, Status::Covered);
+        assert_eq!(g["a"].n, None);
         assert_eq!(g["b"].status, Status::LowDepth);
         assert_eq!(
             g["b"].note,
