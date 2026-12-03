@@ -29,7 +29,8 @@ include { selected_tools } from './exome'
 workflow PGX {
 
     take:
-    ch_vcf            // channel: [meta, vcf, vcf_index]
+    ch_pgx_vcf        // channel: [meta, vcf, vcf_index] for PharmCAT and PyPGx
+    ch_clinvar_vcf    // channel: [meta, vcf, vcf_index] including array review inputs
     ch_reference      // channel: val(path) — reference FASTA
     ch_reference_fai  // channel: val(path) — reference FASTA index
     ch_clinvar        // channel: val(path) — ClinVar VCF or []
@@ -68,7 +69,7 @@ workflow PGX {
         // Each sample's VCF with its gVCF, or [] without one: the always-report
         // list reads a reference block's GQ from it.
         CLINVAR_SCREEN(
-            ch_vcf
+            ch_clinvar_vcf
                 .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
                 .join(ch_gvcf.map { meta, gvcf, gidx -> [meta.id, [gvcf, gidx]] }, remainder: true)
                 .filter { row -> row[1] != null }
@@ -124,7 +125,7 @@ workflow PGX {
         // Join BAM, VCF and the depth by sample ID so pypgx gets all per sample
         ch_bam_vcf = ch_bam
             .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
-            .join(ch_vcf.map { meta, vcf, idx -> [meta.id, vcf, idx] })
+            .join(ch_pgx_vcf.map { meta, vcf, idx -> [meta.id, vcf, idx] })
             .join(ch_depth)
             .map { id, meta, bam, bai, vcf, idx, q0, q1 -> tuple(meta, bam, bai, vcf, idx, q0, q1) }
 
@@ -189,7 +190,7 @@ workflow PGX {
         // A sample with a gVCF has its reference blocks expanded over
         // PharmCAT's regions, so a PGx position where it matches the
         // reference is a 0/0 call instead of missing; [] for the others.
-        ch_pharmcat_input = ch_vcf
+        ch_pharmcat_input = ch_pgx_vcf
             .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
             .join(ch_gvcf.map { meta, gvcf, gidx -> [meta.id, gvcf, gidx] }, remainder: true)
             .filter { row -> row[1] != null }
