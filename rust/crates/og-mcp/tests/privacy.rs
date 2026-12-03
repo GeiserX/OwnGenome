@@ -179,6 +179,92 @@ fn ids(v: &Value) -> Vec<String> {
         .collect()
 }
 
+fn synthetic_hit(gene: &str, chrom: &str, pos: u64, alleles: [&str; 2], genotype: &str) -> Value {
+    json!({
+        "gene": gene, "chrom": chrom, "pos": pos, "ref": alleles[0], "alt": alleles[1],
+        "genotype": genotype, "significance": "Pathogenic", "stars": 3, "dp": 30, "gq": 90
+    })
+}
+
+fn add_secondary_finding(summary: &mut Value, gene: &str, variant: &str, genotype: &str) {
+    summary["sections"]["clinical"] = json!({
+        "title": "Clinical filter", "step": "23", "state": "ok",
+        "data": {"acmg_sf": {
+            "version": "ACMG SF", "clinvar_hits": [{
+                "gene": gene, "variant": variant, "genotype": genotype, "significance": "Pathogenic"
+            }], "high_impact": [], "structural": [], "not_reported": []
+        }}
+    });
+}
+
+#[test]
+fn dominant_ret_allele_stays_in_review_without_an_open_secondary_finding() {
+    let mut v = summary(&[], &[]);
+    let mut hit = synthetic_hit("RET", "chr10", 43610000, ["C", "T"], "het");
+    hit["clinvar_condition"] = json!("Multiple endocrine neoplasia type 2");
+    v["sections"]["clinvar"]["data"]["hits"] = json!([hit]);
+    v["sections"]["clinvar"]["data"]["count"] = json!(1);
+    v["sections"]["carrier"] = json!({
+        "title": "Carrier list", "step": "06", "state": "ok",
+        "data": {"carriers": [{
+            "gene": "RET", "variant": "chr10:43610000 C>T", "genotype": "het",
+            "inheritance": "AR", "dominant": "AD", "condition": "Hirschsprung disease; and 1 other",
+            "significance": "Pathogenic", "stars": 3
+        }]}
+    });
+    let both = [Kind::Act, Kind::Sensitive];
+    let no_sf = genome("ret-review", &v, SHOWN);
+    let ret = |g: &Genome, open: &[Kind], level: &str| {
+        structured(
+            &server(g, open),
+            "og_findings",
+            json!({"gene": "RET", "level": level}),
+        )
+    };
+    let review = ret(&no_sf, &both, "review");
+    assert_eq!(ids(&review), ["clinvar-ret-chr10-43610000-c-t"], "{review}");
+    assert_eq!(review["total"], 1);
+    assert_eq!(ret(&no_sf, &both, "carrier")["total"], 0);
+
+    add_secondary_finding(&mut v, "RET", "chr10:43610000 C>T", "het");
+    let with_sf = genome("ret-act", &v, SHOWN);
+    let act = ret(&with_sf, &both, "act");
+    assert_eq!(ids(&act), ["sf-ret-chr10-43610000-c-t"], "{act}");
+    assert_eq!(ret(&with_sf, &both, "review")["total"], 0);
+    assert_eq!(ret(&with_sf, &both, "carrier")["total"], 0);
+    let with_optout = genome("ret-optout", &v, OPTED_OUT);
+    assert_eq!(ret(&with_optout, &both, "review")["total"], 0);
+    assert_eq!(ret(&with_optout, &both, "carrier")["total"], 0);
+    assert_eq!(ret(&with_optout, &both, "act")["total"], 0);
+    let baseline = genome("ret-closed-baseline", &summary(&[], &[]), SHOWN);
+    assert_eq!(
+        answers(&server(&with_sf, &[Kind::Sensitive])),
+        answers(&server(&baseline, &[Kind::Sensitive]))
+    );
+}
+
+#[test]
+fn same_position_hfe_alleles_keep_separate_dispositions() {
+    let mut v = summary(&[], &[]);
+    let a = synthetic_hit("HFE", "chr6", 26092913, ["G", "A"], "hom");
+    let t = synthetic_hit("HFE", "chr6", 26092913, ["G", "T"], "het");
+    v["sections"]["clinvar"]["data"]["hits"] = json!([a, t]);
+    v["sections"]["clinvar"]["data"]["count"] = json!(2);
+    add_secondary_finding(&mut v, "HFE", "chr6:26092913 G>A", "hom");
+    let g = genome("hfe-distinct-alleles", &v, SHOWN);
+    let s = server(&g, &[Kind::Act, Kind::Sensitive]);
+    let out = structured(&s, "og_findings", json!({"gene": "HFE"}));
+    assert_eq!(out["total"], 2, "{out}");
+    assert_eq!(out["counts"]["act"], 1);
+    assert_eq!(out["counts"]["review"], 1);
+    assert_eq!(
+        ids(&out),
+        ["sf-hfe-chr6-26092913-g-a", "clinvar-hfe-chr6-26092913-g-t"]
+    );
+    let review = structured(&s, "og_findings", json!({"gene": "HFE", "level": "review"}));
+    assert_eq!(ids(&review), ["clinvar-hfe-chr6-26092913-g-t"], "{review}");
+}
+
 #[test]
 fn secondary_findings_opted_out_leave_no_trace() {
     // BTD is an ACMG SF gene outside the sensitive list: only the run's
@@ -393,7 +479,7 @@ fn counts_pages_and_related_come_from_shown_rows_only() {
             }
         }
         // No synthetic card rows (P3), and no ClinVar hit listed twice
-        // beside a shown clinical or carrier row of its gene.
+        // beside a shown clinical or carrier row of the same allele.
         assert!(shown.iter().all(|i| !i.starts_with("card-")));
         if open.contains(&Kind::Sensitive) {
             assert!(shown.contains("sf-apart-mutyh-chr1-45331556-c-t"));
