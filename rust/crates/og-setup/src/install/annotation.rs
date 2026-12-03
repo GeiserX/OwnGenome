@@ -1432,11 +1432,12 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
             show(&linked),
             show(&dest)
         );
-        // The copy can be large. Track it as a child so shutdown can stop
-        // it before removing the stage without waiting on the stage mutex.
-        if !crate::child::status(Command::new("cp").arg(&dest).arg(&linked))
-            .is_ok_and(|s| s.success())
-        {
+        // Create the entry under the stage mutex. Shutdown can then unlink
+        // it during the copy, without waiting or leaving a separate worker.
+        let copy = lock::with_stage_write(|| fs::File::create_new(&linked))
+            .and_then(|mut output| io::copy(&mut fs::File::open(&dest)?, &mut output));
+        if let Err(error) = copy {
+            let _ = writeln!(err, "Could not copy {}: {error}", show(&dest));
             return false;
         }
     }

@@ -654,13 +654,7 @@ impl Run {
                 .unwrap_or(genome_dir)
                 .to_owned();
             vars.set("GENOME_DIR", &genome);
-            let dl = match vars.nonempty("OG_DOWNLOADS") {
-                Some(d) => std::path::absolute(d)
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .unwrap_or_else(|_| d.to_owned()),
-                None => format!("{genome}/downloads"),
-            };
-            let dl = dl.strip_suffix('/').unwrap_or(&dl).to_owned();
+            let dl = downloads_dir(&vars, &genome);
             vars.set("OG_DOWNLOADS", &dl);
             let reference = match vars.nonempty("REF_FASTA") {
                 Some(r) if r.starts_with('/') => r.to_owned(),
@@ -773,6 +767,17 @@ impl Run {
         let knobs = Knobs::from(&self.vars.lookup()).ok()?;
         fetch::get_quiet(url, &knobs)
     }
+}
+
+/// Resolve a relative download cache against the process working directory.
+pub(crate) fn downloads_dir(vars: &Vars, genome: &str) -> String {
+    let downloads = match vars.nonempty("OG_DOWNLOADS") {
+        Some(path) => std::path::absolute(path)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| path.to_owned()),
+        None => format!("{genome}/downloads"),
+    };
+    downloads.strip_suffix('/').unwrap_or(&downloads).to_owned()
 }
 
 /// `[ -s PATH ]`: there, and not empty.
