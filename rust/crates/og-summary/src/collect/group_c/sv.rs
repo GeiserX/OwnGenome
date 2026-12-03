@@ -3,12 +3,12 @@
 //! count, and step 05's class 4 and 5 calls with their support from the
 //! consensus.
 
-use super::roh::masked_overlap;
 use super::util::{Obj, at, base, cells, count, int, lines, number, s, strs, table, vcf_lines};
 use super::{Ctx, Found, Out};
 use og_steps::sv::postfilter::{
     BENIGN_MATCH, CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, Membership,
 };
+use og_steps::sv::{CnvExclusion, Sex, cnvpytor_exclusion, is_y};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use std::collections::HashMap;
@@ -69,7 +69,6 @@ pub fn sv_consensus(c: &Ctx<'_>) -> Out {
 /// its reads have mapping quality 0 and fewer than half of its bases are N,
 /// and it touches no masked band.
 const CNV_MAX_Q0: f64 = 0.5;
-const CNV_MAX_PN: f64 = 0.5;
 
 /// `(\S+):(\d+)-(\d+)` over a whole cell.
 fn span(x: &str) -> Option<(&str, i128, i128)> {
@@ -111,15 +110,16 @@ pub fn cnvpytor(c: &Ctx<'_>) -> Out {
         };
         if q0.is_some_and(|q| q >= CNV_MAX_Q0) {
             q0s += 1;
-        } else if pn.is_some_and(|q| q >= CNV_MAX_PN) {
-            gaps += 1;
-        } else if let Some((ch, a, b)) = m
-            && masked_overlap(ch, a, b) > 0
-        {
-            bands += 1;
-        } else {
-            kept += 1;
-            kept_y += usize::from(m.is_some_and(|(ch, ..)| ch == "chrY" || ch == "Y"));
+            continue;
+        }
+        let (chrom, start, end) = m.unwrap_or(("", 0, 0));
+        match cnvpytor_exclusion(chrom, start, end, pn, Sex::Unknown) {
+            Some(CnvExclusion::Gap) => gaps += 1,
+            Some(CnvExclusion::MaskedBand) => bands += 1,
+            _ => {
+                kept += 1;
+                kept_y += usize::from(is_y(chrom));
+            }
         }
     }
     let data = Obj::new()
