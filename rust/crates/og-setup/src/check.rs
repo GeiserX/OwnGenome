@@ -3036,8 +3036,7 @@ impl Check {
                 .map(|l| contig_lengths(l))
                 .unwrap_or_default();
             if hl.iter().any(|l| l.starts_with("##contig=<ID=1,")) {
-                r.fail("VCF uses chromosome names without the 'chr' prefix (1, 2, MT); the pipeline needs chr1, chr2, chrM");
-                r.say("       Rename them with bcftools annotate --rename-chrs: docs/vcf-first.md shows the commands.");
+                r.warn("VCF uses chromosome aliases (1, 2, MT); the pipeline normalizes supported aliases and rejects collisions");
             }
             if chr1 == "248956422" {
                 r.pass("VCF genome build: GRCh38");
