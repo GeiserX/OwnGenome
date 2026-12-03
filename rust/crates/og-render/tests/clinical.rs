@@ -1238,3 +1238,21 @@ fn step_16b_reads_the_genes_not_read_and_both_reports_list_them() {
         );
     }
 }
+
+#[test]
+fn a_held_hom_row_keeps_its_held_reason_in_the_apart_lines() {
+    // Synthetic: a homozygous call held for confirmation is listed with the
+    // collector's reason, not the generic "result unclear" phase text.
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [{"gene": "DEMO", "variant": "chr1:100 C>T", "genotype": "hom",
+            "source": "high_impact", "call_evidence": "No GQ or DP for this call",
+            "reason": "No GQ or DP for this call"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        ["DEMO chr1:100 C>T hom (high_impact): not reported, No GQ or DP for this call"]
+    );
+}
