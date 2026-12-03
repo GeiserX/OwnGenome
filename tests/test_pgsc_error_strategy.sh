@@ -110,40 +110,57 @@ audit() {
     awk -v covered="$(paste -sd'|' - <<< "$covered")" -v rel="${f#"$dir"/}" '
       # safe CODE: every errorStrategy of the line is a literal retry or ignore
       # that ends there (with ";", "}" or the line end), so no value can follow.
-      function safe(s,   rest) {
-        while (match(s, /errorStrategy/)) {
-          rest = substr(s, RSTART)
+      function safe(s, shape,   rest, start) {
+        while (match(shape, /errorStrategy/)) {
+          start = RSTART
+          rest = substr(s, start)
           if (!match(rest, /^errorStrategy[[:space:]]*=[[:space:]]*["\047](retry|ignore)["\047][[:space:]]*(;|\}|$)/)) return 0
           s = substr(rest, RLENGTH + 1)
+          shape = substr(shape, start + RLENGTH)
         }
         return 1
       }
-      # Keep offsets so a selector from the structural text can be named
-      # using the original code. Quotes and escaped characters delimit
-      # strings before comment markers and braces are interpreted.
-      function scan(s, keep_strings,   i,c,quote,out) {
-        for (i = 1; i <= length(s); i++) {
+      # Both outputs share offsets. Keep quoted values in code, and mask them
+      # in structure so they cannot open braces or supply a directive.
+      # Triple-quoted strings and block comments can continue across records.
+      function scan(s,   i,c,pair,chunk,n) {
+        code = structure = ""
+        for (i = 1; i <= length(s); i += n) {
           c = substr(s, i, 1)
-          if (quote != "") {
-            out = out (keep_strings ? c : " ")
-            if (c == "\\" && i < length(s)) {
-              ++i
-              out = out (keep_strings ? substr(s, i, 1) : " ")
-            } else if (c == quote) quote = ""
-          } else if (c == "/" && substr(s, i+1, 1) == "/") break
+          pair = substr(s, i, 2)
+          n = 1
+          if (block_comment || (quote == "" && pair == "/*")) {
+            if (pair == "*/") { block_comment = 0; n = 2 }
+            else { block_comment = 1; if (pair == "/*") n = 2 }
+            chunk = sprintf("%*s", n, "")
+            code = code chunk
+            structure = structure chunk
+          } else if (quote != "") {
+            if (c == "\\" && i < length(s)) n = 2
+            else if (substr(s, i, length(quote)) == quote) {
+              n = length(quote)
+              quote = ""
+            }
+            code = code substr(s, i, n)
+            structure = structure sprintf("%*s", n, "")
+          } else if (pair == "//") break
           else if (c == "\042" || c == "\047") {
             quote = c
-            out = out (keep_strings ? c : " ")
-          } else out = out c
+            if (substr(s, i, 3) == c c c) { quote = c c c; n = 3 }
+            code = code quote
+            structure = structure sprintf("%*s", n, "")
+          } else {
+            code = code c
+            structure = structure c
+          }
         }
-        return out
+        if (length(quote) == 1) quote = ""
       }
       BEGIN { n = split(covered, c, "|"); for (i = 1; i <= n; i++) if (c[i] != "") ok[c[i]] = 1
               nf = rel ~ /\.nf$/ }
       {
         line = $0
-        code = scan(line, 1)
-        structure = scan(line, 0)
+        scan(line)
         if (nf && code ~ /^[[:space:]]*process[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/) {
           split(code, w, /[[:space:]]+/); proc = (w[1] == "" ? w[3] : w[2]); sub(/[^A-Za-z0-9_].*$/, "", proc)
         }
@@ -163,7 +180,7 @@ audit() {
             # process { withLabel:x { ... } } is the selector, not "process".
             if (match(structure, /with(Label|Name)[[:space:]]*:[^{]*\{/)) { top = substr(code, RSTART, RLENGTH - 1); sub(/[[:space:]]+$/, "", top) }
             if (top == "process") { }
-            else if (top ~ /^with(Label|Name)[[:space:]]*:/ && safe(code)) { }
+            else if (top ~ /^with(Label|Name)[[:space:]]*:/ && safe(code, structure)) { }
             else print rel ":" FNR ": an errorStrategy under \"" top "\" that may be finish: " line
           }
         }
@@ -311,13 +328,24 @@ multi d "withLabel: planted_d {" "    ext.args = '--x {'" "    errorStrategy = '
 multi e "withLabel: planted_e {" '    ext.args = "an escaped quote \" and brace }"' "    errorStrategy = 'finish'" "}"
 printf '%s\n' 'process { ext.url = "https://example.org/a"; withLabel: planted_f { errorStrategy = "finish" } }' \
   > "${P}/conf/planted_multi_f.config"
+cat > "${P}/conf/planted_multi_g.config" <<'EOF'
+params.note = """
+withLabel: ignored { errorStrategy = 'finish' }
+"""; process { withLabel: planted_g { errorStrategy = 'finish' } }
+EOF
+cat > "${P}/conf/planted_multi_h.config" <<'EOF'
+process { withLabel: planted_h { /* don't retry
+  errorStrategy = 'ignore' */ errorStrategy = 'finish' } }
+EOF
 MULTI=$(audit "$P" "$(names "$PL")" | grep 'conf/planted_multi_' || true)
-if [ "$(grep -c . <<< "$MULTI")" = 5 ] \
+if [ "$(grep -c . <<< "$MULTI")" = 7 ] \
   && grep -q 'conf/planted_multi_a.config:5: an errorStrategy under "withName:' <<< "$MULTI" \
   && grep -q 'conf/planted_multi_b.config:4: an errorStrategy under "withLabel: planted_b"' <<< "$MULTI" \
   && grep -q 'conf/planted_multi_c.config:3: ' <<< "$MULTI" \
   && grep -q 'conf/planted_multi_e.config:4: ' <<< "$MULTI" \
-  && grep -q 'conf/planted_multi_f.config:1: ' <<< "$MULTI"; then
+  && grep -q 'conf/planted_multi_f.config:1: ' <<< "$MULTI" \
+  && grep -q 'conf/planted_multi_g.config:3: ' <<< "$MULTI" \
+  && grep -q 'conf/planted_multi_h.config:2: ' <<< "$MULTI"; then
   ok "the audit reports a 'finish' after a closure opened on the selector's line, after a '}' in a string and after a URL, and accepts a 'retry' after a '{' in a string and each generic line after them"
 else
   bad "the audit misreads multi-line selectors: ${MULTI:-nothing}"

@@ -238,7 +238,17 @@ pub(super) fn curl(url: &str, method: Method, timeout: Duration) -> Result<Statu
         Method::Range => command.args(["-r", "0-0", "--max-filesize", "1"]),
     };
     if url.starts_with("http://127.0.0.1:") {
-        command.args(["--noproxy", "127.0.0.1"]);
+        let mut exclusions = std::env::var_os("no_proxy")
+            .filter(|value| !value.is_empty())
+            .or_else(|| std::env::var_os("NO_PROXY"))
+            .unwrap_or_default();
+        if exclusions != "*" {
+            if !exclusions.is_empty() {
+                exclusions.push(",");
+            }
+            exclusions.push("127.0.0.1");
+        }
+        command.arg("--noproxy").arg(exclusions);
     }
     let result = command
         .arg(url)

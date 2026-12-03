@@ -27,8 +27,10 @@ static ESCAPES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\\\\|\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F]+)\})")
         .expect("valid source escape pattern")
 });
-static WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\S+").expect("valid shebang word pattern"));
+static WORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?:(?:[^\s"'\\]+)|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+"#)
+        .expect("valid shebang word pattern")
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
@@ -75,15 +77,23 @@ fn shebang_command(line: &str) -> Option<std::ops::Range<usize>> {
     let mut words = WORD.find_iter(body);
     let mut command = words.next()?;
     if command.as_str().rsplit('/').next() == Some("env") {
+        let mut options = true;
         loop {
             command = words.next()?;
             let word = command.as_str();
-            if matches!(word, "-u" | "--unset" | "-C" | "--chdir") {
+            if word.starts_with('#') {
+                return None;
+            }
+            if options
+                && matches!(
+                    word,
+                    "-u" | "--unset" | "-C" | "--chdir" | "-P" | "-a" | "--argv0"
+                )
+            {
                 words.next()?;
-            } else if word == "--" {
-                command = words.next()?;
-                break;
-            } else if !word.starts_with('-') && !word.contains('=') {
+            } else if options && word == "--" {
+                options = false;
+            } else if !word.contains('=') && (!options || !word.starts_with('-')) {
                 break;
             }
         }
@@ -421,13 +431,26 @@ mod tests {
     fn continuations_and_compact_comments_are_scanned_at_their_source_lines() {
         assert_eq!(
             scan_text("script.sh", "printf ok\npython3\\\n    -V\n"),
-            [finding("script.sh", 2, "mention", "python3\\")]
+            [finding("script.sh", 2, "mention", "python3\\", 0)]
         );
         for path in ["source.rs", "source.js"] {
             assert_eq!(
                 scan_text(path, "/*python3*/\n"),
-                [finding(path, 1, "mention", "/*python3*/")]
+                [finding(path, 1, "mention", "/*python3*/", 2)]
             );
+        }
+    }
+
+    #[test]
+    fn env_split_shebang_skips_whole_assignments() {
+        for prefix in [
+            r#"#!/usr/bin/env -S NAME="a b" "#,
+            "#!/usr/bin/env -S -- NAME=value ",
+        ] {
+            let line = [prefix, "py", "thon3 -V"].concat();
+            let findings = scan_text("launcher", &line);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].kind, "shebang", "{line}");
         }
     }
 
