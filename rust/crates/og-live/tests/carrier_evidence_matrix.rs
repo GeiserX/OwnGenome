@@ -189,6 +189,7 @@ fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
                 &named
             },
         ),
+        "PhasedHomSnv" => row(pos, "T", "1|1", 60, "0,40", &named),
         _ => row(pos, "T", "1/1", 60, "0,40", &named),
     };
     let mut hits = primary.clone();
@@ -402,6 +403,7 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         && matches!(
             shape,
             "HomSnv"
+                | "PhasedHomSnv"
                 | "HomIndel"
                 | "CleanHomWithCleanExtra"
                 | "OwnTrans"
@@ -441,24 +443,48 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         let contradiction = matches!(shape, "CleanHomWithReferenceConflict" | "MultiAltHom")
             || (shape == "OwnDiscordantThird"
                 && matches!(locus, "Auto" | "NonOverlap" | "X2" | "XWithMissingY"));
+        if shape == "OwnDiseaseMismatch" {
+            let (chrom, pos) = match locus {
+                "Par" => ("chrX", 600_000),
+                x if x.starts_with('X') => ("chrX", 153_730_010),
+                _ => ("chr1", 45_331_560),
+            };
+            let sf = secondary_findings(&result, embedded);
+            let discordant = Value::Str(format!("{chrom}:{} A>G", pos + 40));
+            let compatible = Value::Str(format!("{chrom}:{pos} A>T"));
+            let held = get(sf, &["not_reported"]);
+            let mismatch_held = matches!(held, Value::Array(rows) if rows.iter().any(|row| {
+                get(row, &["variant"]) == &discordant
+                    && get(row, &["condition_not_acmg"]) == &Value::Bool(true)
+                    && matches!(
+                        get(row, &["reason"]),
+                        Value::Str(reason) if reason.starts_with("ClinVar lists ")
+                    )
+            }));
+            let mismatch_reported = matches!(
+                get(sf, &["clinvar_hits"]),
+                Value::Array(rows) if rows.iter().any(|row| get(row, &["variant"]) == &discordant)
+            );
+            let separate_unclear = matches!(held, Value::Array(rows) if rows.iter().any(|row| {
+                get(row, &["variant"]) == &compatible
+                    && get(row, &["clinical_assessment", "outcome"]) == &Value::Str("unclear".into())
+            }));
+            if !mismatch_held
+                || mismatch_reported
+                || (matches!(locus, "Cn0" | "Cn3") && !separate_unclear)
+            {
+                failures.push(format!(
+                    "{locus}/{shape}/{embedded}: failed condition or copy-number hold: {held:?}"
+                ));
+            }
+        }
         if marks[1..].iter().any(|&seen| seen != marks[0])
             || if expected {
                 marks[0] != "two"
             } else if measured_hemi {
                 marks[0] != "hemi"
             } else if mismatch_only {
-                let sf = secondary_findings(&result, embedded);
-                let withheld = matches!(
-                    get(sf, &["not_reported"]),
-                    Value::Array(rows) if rows.iter().any(|row| {
-                        get(row, &["condition_not_acmg"]) == &Value::Bool(true)
-                            && matches!(
-                                get(row, &["reason"]),
-                                Value::Str(reason) if reason.starts_with("ClinVar lists ")
-                            )
-                    })
-                );
-                marks[0] != "absent" || !withheld
+                marks[0] != "absent"
             } else if contradiction {
                 !matches!(marks[0], "unclear" | "unclear+phase")
             } else {
@@ -486,6 +512,14 @@ fn all_432_shape_and_locus_cases_on_both_layouts() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+#[test]
+fn phased_homozygote_reaches_all_production_views() {
+    let dir = Scratch(std::env::temp_dir().join(format!("og-phased-hom-{}", std::process::id())));
+    let mut failures = Vec::new();
+    probe(&dir.0, "Auto", "PhasedHomSnv", &mut failures);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

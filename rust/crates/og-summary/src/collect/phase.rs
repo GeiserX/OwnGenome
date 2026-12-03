@@ -3,6 +3,8 @@
 use super::clinvar::{Condition, Floor, obj};
 use super::two_hits::{Deletion, VKey};
 use indexmap::IndexMap;
+use og_clinvar::biallelic_diploid_alt_copies;
+use og_vcf::Gt;
 use pycompat::json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -116,7 +118,7 @@ pub(super) enum Witness {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Decision {
-    Unphased,
+    Unphased([String; 2]),
     Unclear,
     Definitive(Witness),
 }
@@ -124,7 +126,7 @@ pub(super) enum Decision {
 impl Decision {
     pub(super) fn message(&self) -> &'static str {
         match self {
-            Self::Unphased => UNPHASED,
+            Self::Unphased(_) => UNPHASED,
             Self::Unclear => UNCLEAR,
             Self::Definitive(Witness::Hemi(_)) => HEMI,
             Self::Definitive(_) => TWO,
@@ -133,7 +135,7 @@ impl Decision {
 
     pub(super) fn record(&self, fields: &mut IndexMap<String, Value>) {
         let (kind, keys) = match self {
-            Self::Unphased => ("unphased", &[][..]),
+            Self::Unphased(keys) => ("unphased", keys.as_slice()),
             Self::Unclear => ("unclear", &[][..]),
             Self::Definitive(Witness::Hom(key)) => ("hom", std::slice::from_ref(key)),
             Self::Definitive(Witness::Hemi(key)) => ("hemi", std::slice::from_ref(key)),
@@ -471,25 +473,22 @@ fn verified_sites(
                 let fmt = super::text::format_map(fmt, sample);
                 let gt = fmt.get("GT").ok_or("an indexed sample record has no GT")?;
                 let alleles: Vec<_> = alts.split(',').collect();
-                let called = gt
-                    .split(['|', '/'])
-                    .filter(|a| *a != ".")
-                    .map(|a| a.parse::<usize>().map_err(|_| "invalid GT allele index"))
-                    .collect::<Result<Vec<_>, _>>()?;
-                if called.iter().any(|&i| i > alleles.len()) {
+                let gt = Gt::parse(gt.as_bytes()).ok_or("invalid GT allele index")?;
+                let called = gt.alleles.iter().flatten().map(|&a| a as usize);
+                if called.clone().any(|i| i > alleles.len()) {
                     return Err("a GT allele index exceeds the ALT list".into());
                 }
                 let allele_key =
                     |alt: &str| (chrom(ch).into(), i128::from(pos), (*r).into(), alt.into());
                 if alleles.len() == 1
-                    && let Some(n) = indexed_dosage(gt)
+                    && let Some(n) = indexed_dosage(&gt)
                 {
                     complete
                         .entry(allele_key(alleles[0]))
                         .or_default()
                         .insert(n);
                 }
-                for a in called.into_iter().filter(|&a| a > 0) {
+                for a in called.filter(|&a| a > 0) {
                     alternate.insert(allele_key(alleles[a - 1]));
                 }
                 Ok(())
@@ -584,25 +583,16 @@ fn small(k: &VKey) -> bool {
             || (k.2.len().abs_diff(k.3.len()) < 50 && k.2.len() != k.3.len()))
 }
 
-fn dosage(gt: &str) -> Option<u8> {
-    match gt {
-        "0/0" | "0|0" => Some(0),
-        "0/1" | "1/0" | "0|1" | "1|0" => Some(1),
-        "1/1" | "1|1" => Some(2),
-        _ => None,
-    }
-}
-
-fn indexed_dosage(gt: &str) -> Option<u8> {
-    match gt {
-        "1" => Some(HAPLOID_ALT),
-        _ => dosage(gt),
+fn indexed_dosage(gt: &Gt) -> Option<u8> {
+    if gt.alleles.as_slice() == [Some(1)] {
+        Some(HAPLOID_ALT)
+    } else {
+        gt.biallelic_diploid_alt_copies()
     }
 }
 
 pub(super) fn has_alt(gt: &str) -> bool {
-    gt.split(['/', '|'])
-        .any(|a| a.parse::<u32>().is_ok_and(|n| n > 0))
+    Gt::parse(gt.as_bytes()).is_some_and(|g| g.alleles.iter().flatten().any(|&a| a > 0))
 }
 
 fn supported(q: Quality<'_>, copies: u8) -> bool {
@@ -649,7 +639,7 @@ pub(super) fn evaluate(
     let keys: Vec<_> = calls.iter().map(|c| key(c.key)).collect();
     let known: Vec<_> = calls
         .iter()
-        .map(|c| dosage(c.gt).filter(|&n| supported(c.quality, n)))
+        .map(|c| biallelic_diploid_alt_copies(c.gt.as_bytes()).filter(|&n| supported(c.quality, n)))
         .collect();
     let mut observed = BTreeMap::<&VKey, BTreeSet<u8>>::new();
     let mut alts = BTreeMap::<(&str, i128), BTreeSet<&VKey>>::new();
@@ -687,7 +677,7 @@ pub(super) fn evaluate(
                         r.loss
                             .then_some(r.gt.as_deref())
                             .flatten()
-                            .and_then(dosage)
+                            .and_then(|gt| biallelic_diploid_alt_copies(gt.as_bytes()))
                             .filter(|&n| n > 0)
                             .map(|n| 2 - usize::from(n))
                     })
@@ -714,9 +704,10 @@ pub(super) fn evaluate(
                 && match &ctx.source {
                     SourceSites::Supplied => true,
                     SourceSites::Unknown => false,
-                    SourceSites::Verified(v) => {
-                        indexed_dosage(calls[i].gt).is_some_and(|n| v.get(k) == Some(&n))
-                    }
+                    SourceSites::Verified(v) => Gt::parse(calls[i].gt.as_bytes())
+                        .as_ref()
+                        .and_then(indexed_dosage)
+                        .is_some_and(|n| v.get(k) == Some(&n)),
                 }
         })
         .collect();
@@ -741,7 +732,6 @@ pub(super) fn evaluate(
         if eligible[i]
             && ctx.evidence.complete(&keys[i], false)
             && known[i] == Some(2)
-            && call.gt == "1/1"
             && (rule != Rule::SpecificHomozygous || call.specific)
         {
             // Row A. The witness names exactly this raw small allele.
@@ -859,13 +849,37 @@ pub(super) fn evaluate(
         .map(|(_, k)| k)
         .collect::<BTreeSet<_>>()
         .len();
+    // Two-variant wording needs two supported sequence calls. This does
+    // not establish whether those alternates occupy different copies.
+    let qualifies = |i: usize| {
+        let c = &calls[i];
+        known[i] == Some(1)
+            && !conflicts[i]
+            && !disputed[i]
+            && !c.excluded
+            && !c.predicted
+            && !c.disease.mismatch
+            && diploid_locus(&keys[i], ctx)
+            && alts
+                .get(&(keys[i].0.as_str(), keys[i].1))
+                .is_some_and(|site| site.len() == 1)
+    };
+    let pair_candidates: BTreeMap<_, _> = keys
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| qualifies(*i))
+        .map(|(i, k)| (k, i))
+        .collect();
     let rows = calls
         .iter()
         .enumerate()
         .map(|(i, c)| {
             let reference = !has_alt(c.gt) && !conflicts[i];
             let hemi = rule == Rule::Hemizygous
-                && matches!(c.gt, "1" | "1/1" | "1|1")
+                && matches!(
+                    Gt::parse(c.gt.as_bytes()).as_ref().and_then(indexed_dosage),
+                    Some(HAPLOID_ALT | 2)
+                )
                 && supported(c.quality, 2)
                 && non_par_x_with_copies(&keys[i], ctx, 1.0)
                 && !conflicts[i]
@@ -885,13 +899,22 @@ pub(super) fn evaluate(
                 Some(Decision::Unclear)
             } else {
                 decisions[i].take().or_else(|| {
+                    if qualifies(i)
+                        && let Some(j) = pair_candidates
+                            .values()
+                            .copied()
+                            .find(|&j| keys[i] != keys[j])
+                    {
+                        let mut variants = [label(c.key), label(calls[j].key)];
+                        variants.sort();
+                        return Some(Decision::Unphased(variants));
+                    }
                     (distinct >= 2
                         || known[i] != Some(1)
                         || !local[i].is_empty()
                         || !diploid_locus(c.key, ctx)
-                        || c.disease.mismatch
                         || c.excluded)
-                        .then_some(Decision::Unphased)
+                        .then_some(Decision::Unclear)
                 })
             };
             let genotype = if reference {
@@ -914,18 +937,18 @@ pub(super) fn evaluate(
                     || hemi
                     || matches!(decision, Some(Decision::Definitive(_)))
                     || (rule != Rule::SpecificHomozygous
-                        && distinct >= 2
-                        && genotype == Genotype::Het));
-            let evidence_notes = if matches!(decision, Some(Decision::Unphased | Decision::Unclear))
-                && known[i].is_some_and(|copies| copies > 0)
-                && !c.predicted
-                && !c.excluded
-            {
-                ctx.evidence
-                    .notes(&keys[i], known[i] == Some(1) && distinct > 1)
-            } else {
-                Vec::new()
-            };
+                        && matches!(decision, Some(Decision::Unphased(_)))));
+            let evidence_notes =
+                if matches!(decision, Some(Decision::Unphased(_) | Decision::Unclear))
+                    && known[i].is_some_and(|copies| copies > 0)
+                    && !c.predicted
+                    && !c.excluded
+                {
+                    ctx.evidence
+                        .notes(&keys[i], known[i] == Some(1) && distinct > 1)
+                } else {
+                    Vec::new()
+                };
             Row {
                 genotype,
                 decision,
@@ -973,16 +996,17 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             {
                 return Some((HEMI, witness));
             }
-            "trans"
+            "trans" | "unphased"
                 if witness.len() == 2
-                    && witness[0] != witness[1]
+                    && witness.iter().all(|k| !k.is_empty())
+                    && chrom(witness[0]) != chrom(witness[1])
                     && get("variant").is_some_and(|k| witness.contains(&k))
                     && get("genotype") == Some("het") =>
             {
-                return Some((TWO, witness));
+                let meaning = if outcome == "trans" { TWO } else { UNPHASED };
+                return Some((meaning, witness));
             }
             "unclear" if witness.is_empty() => return Some((UNCLEAR, witness)),
-            "unphased" if witness.is_empty() => return Some((UNPHASED, witness)),
             _ => {}
         }
     }
@@ -1004,13 +1028,14 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             [
                 "biallelic",
                 TWO,
+                "two variants found",
                 "both copies are hit",
                 "two changed copies",
             ]
             .iter()
             .any(|phrase| why.to_ascii_lowercase().contains(phrase))
         }))
-    .then_some((UNPHASED, Vec::new()))
+    .then_some((UNCLEAR, Vec::new()))
 }
 
 #[cfg(test)]
@@ -1018,10 +1043,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saved_phase_needs_two_distinct_variants_including_this_row() {
+        use pycompat::json::loads;
+
+        let saved = |outcome: &str, keys: &str, genotype: &str| {
+            loads(&format!(
+                r#"{{"variant":"chr1:100 C>T","genotype":"{genotype}","clinical_assessment":{{"version":4,"outcome":"{outcome}","witness":{keys}}}}}"#
+            ))
+            .unwrap()
+        };
+        for keys in [
+            "[]",
+            r#"["chr1:100 C>T"]"#,
+            r#"["chr1:100 C>T", "1:100 C>T"]"#,
+            r#"["chr1:200 A>G", "chr1:300 A>G"]"#,
+        ] {
+            assert_eq!(
+                interpretation(&saved("unphased", keys, "het")),
+                Some((UNCLEAR, Vec::new())),
+                "{keys}"
+            );
+        }
+        let pair = saved("unphased", r#"["chr1:100 C>T", "chr1:200 A>G"]"#, "het");
+        assert_eq!(
+            interpretation(&pair),
+            Some((UNPHASED, vec!["chr1:100 C>T", "chr1:200 A>G"]))
+        );
+        let old = loads(r#"{"variant":"chr1:100 C>T","pair":"possible two hits"}"#).unwrap();
+        assert_eq!(interpretation(&old), Some((UNCLEAR, Vec::new())));
+        let old_reason = loads(
+            r#"{"variant":"chr1:100 C>T","reason":"two variants found, phase not determined"}"#,
+        )
+        .unwrap();
+        assert_eq!(interpretation(&old_reason), Some((UNCLEAR, Vec::new())));
+    }
+
+    #[test]
     fn abcd1_reports_hemizygous_alternate_calls_on_the_measured_single_x() {
         let key = ("X".to_owned(), 153_750_000, "C".to_owned(), "T".to_owned());
         let disease = Disease::default();
-        for (gt, source_dosage) in [("1", HAPLOID_ALT), ("1/1", 2)] {
+        for (gt, source_dosage) in [
+            ("1", HAPLOID_ALT),
+            ("/1", HAPLOID_ALT),
+            ("1/1", 2),
+            ("1|1", 2),
+            ("/1|1", 2),
+        ] {
             let call = Call {
                 key: &key,
                 gt,
