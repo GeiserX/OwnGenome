@@ -220,8 +220,8 @@ pub fn put_couple(d: &Sample) {
 }
 
 pub fn put_comphet(d: &Sample, nextflow: bool) {
-    let pair_header = "GENE\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tDISTANCE\tPHASE\tCIS_READS\tTRANS_READS\tPHASE_NOTE\n";
-    let trans = "G2\tchr1\t50\tA\tG\t90\tC\tT\t40\ttrans\t1\t19\tx\n";
+    let pair_header = "GENE\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tDISTANCE\tPHASE\tCIS_READS\tTRANS_READS\tPHASE_NOTE\tPGP_READ_PHASE_V2\n";
+    let trans = "G2\tchr1\t50\tA\tG\t90\tC\tT\t40\ttrans\t1\t19\tx\tS\n";
     if nextflow {
         d.gzip(
             "slivar/S_prioritized.vcf.gz",
@@ -234,7 +234,7 @@ pub fn put_comphet(d: &Sample, nextflow: bool) {
             "CHROM\tPOS\tREF\tALT\tIMPACT\tSYMBOL\nchr1\t1\tA\tG\tHIGH\tX\n",
         );
         d.put("slivar/S_compound_hets.tsv", "GENE\tCHROM\tPOS\tREF\tALT\tIMPACT\tConsequence\tGT\tPHASE\nG1\tchr1\t10\tA\tG\tHIGH\tstop_gained\t0/1\t.\nG1\tchr1\t13\tA\tG\tHIGH\tstop_gained\t0/1\t.\nG2\tchr1\t50\tA\tG\tHIGH\tstop_gained\t0/1\t.\nG2\tchr1\t90\tA\tG\tHIGH\tstop_gained\t0/1\t.\n");
-        d.put(PAIRS, format!("{pair_header}G1\tchr1\t10\tA\tG\t13\tC\tT\t3\tcis\t22\t0\tx\n{trans}G3\tchr1\t100\tA\tG\t50100\tC\tT\t50000\tunknown\t0\t0\tno read or read pair covers both positions\n"));
+        d.put(PAIRS, format!("{pair_header}G1\tchr1\t10\tA\tG\t13\tC\tT\t3\tcis\t22\t0\tx\tS\n{trans}G3\tchr1\t100\tA\tG\t50100\tC\tT\t50000\tunknown\t0\t0\tno read or read pair covers both positions\tS\n"));
     }
 }
 

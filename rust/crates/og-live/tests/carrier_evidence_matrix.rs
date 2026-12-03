@@ -259,7 +259,7 @@ fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
             if note.is_empty() {
                 ""
             } else {
-                "\tPGP_READ_PHASE_V1"
+                "\tPGP_READ_PHASE_V2"
             },
             u8::from(shape == "OwnMixed")
         );
@@ -799,10 +799,13 @@ fn rollbacks_keep_their_named_controls() {
             _ => (),
         }
     }
-    for (locus, shape, definitive) in [("Auto", "OwnTrans", "two"), ("X1", "HomSnv", "hemi")] {
+    for (locus, shape, definitive, legacy_versions) in [
+        ("Auto", "OwnTrans", "two", &[0, 2, 3, 4][..]),
+        ("X1", "HomSnv", "hemi", &[0, 2, 3][..]),
+    ] {
         let original = post::collect(&fixture(&scratch.0.join(locus), locus, shape)).unwrap();
         assert_eq!(mark(&observe(&original, true)[2]), definitive);
-        for version in [0, 2, 3] {
+        for &version in legacy_versions {
             let mut legacy = original.clone();
             set_cached_version(&mut legacy, version);
             let views = observe(&legacy, true);
