@@ -13806,7 +13806,7 @@
     ],
     "risk_alleles": 0,
     "flag": ".",
-    "flag_text": "Not determined: neither the KIV-2 count nor the two risk variants could be read. Measure Lp(a) in blood."
+    "flag_text": "A blood test measures your Lp(a) level."
    }
   },
   "vntyper": {
