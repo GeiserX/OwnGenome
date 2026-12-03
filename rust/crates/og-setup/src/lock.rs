@@ -39,6 +39,14 @@ fn cleanup_paths() -> MutexGuard<'static, Vec<PathBuf>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Serialize local stage entry changes with signal cleanup. The operation
+/// must finish without starting or waiting for a managed child, since the
+/// signal watcher stops and reaps those children before removing stages.
+pub(crate) fn with_stage_write<T>(operation: impl FnOnce() -> T) -> T {
+    let _cleanup = cleanup_paths();
+    operation()
+}
+
 /// Creates and registers a stage while the signal watcher cannot drain the
 /// registry. Keep the returned directory lock open until the stage is removed.
 pub(crate) fn create_cleanup_dir(path: &Path) -> io::Result<File> {

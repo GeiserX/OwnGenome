@@ -1423,14 +1423,14 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
         return false;
     };
     let linked = stage.dir.join(name);
-    if let Err(e) = fs::hard_link(&dest, &linked) {
+    if let Err(e) = lock::with_stage_write(|| fs::hard_link(&dest, &linked)) {
         let _ = writeln!(
             err,
             "ln: failed to create hard link '{}' => '{}': {e}",
             show(&linked),
             show(&dest)
         );
-        if fs::copy(&dest, &linked).is_err() {
+        if lock::with_stage_write(|| fs::copy(&dest, &linked)).is_err() {
             return false;
         }
     }
