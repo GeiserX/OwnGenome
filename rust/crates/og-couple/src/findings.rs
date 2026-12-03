@@ -257,7 +257,11 @@ pub fn clinvar(
         aside: Vec::new(),
     };
     let floor = Cell::new(Floor::default());
+    let array = Cell::new(false);
     let metadata = |line: &str| {
+        if og_summary::collect::clinvar::array_source(line) {
+            array.set(true);
+        }
         if line.starts_with("##PGP_CALL_FLOOR=") {
             let mut values = floor.get();
             floor_values(line, false, &mut values);
@@ -267,7 +271,8 @@ pub fn clinvar(
     let record = |r: &[&str], column: usize| {
         let selected = r[..9].iter().copied().chain([r[column]]);
         let owned: Vec<String> = selected.map(str::to_owned).collect();
-        let h = Hit::parse(&owned, floor.get()).map_err(|e| Die::one(format!("{path}: {e}")))?;
+        let h = Hit::parse_with_source(&owned, floor.get(), array.get())
+            .map_err(|e| Die::one(format!("{path}: {e}")))?;
         let gt = r[8]
             .split(':')
             .zip(r[column].split(':'))
@@ -317,6 +322,11 @@ pub fn clinvar(
                     "{variant} in CYP21A2 (Q318X), {}. Carrier status requires CYP21A2 copy assignment",
                     h.significance
                 ));
+                continue;
+            }
+            if let Some(reason) = h.call_evidence {
+                out.aside
+                    .push(format!("{variant} {} in {g}: {reason}", z.word()));
                 continue;
             }
             if let Some(sev) = gene.alleles.get(&h.key()) {

@@ -4,7 +4,7 @@
 //! The ACMG SF tier used to count a rare VEP HIGH-impact record in every
 //! gene of the list, so a PCSK9 stop-gain (PCSK9 causes familial
 //! hypercholesterolemia by gain of function) read as a finding. A call with
-//! no GQ, DP or AD counted as a sound rare call. TTN's "truncating variants
+//! neither GQ nor DP counted as a sound rare call. TTN's "truncating variants
 //! only" and LMNA's "missense only with cardiac evidence" were notes, not
 //! rules. These cases run the tier on a synthetic clinical VCF, read from a
 //! file as the collector reads it, with the shipped `assets/acmg_sf.tsv`.
@@ -207,8 +207,12 @@ fn a_brca2_terminal_stop_with_a_clinvar_vus_is_review_only() {
 }
 
 #[test]
-fn a_call_with_no_gq_dp_or_ad_is_unverified() {
-    for call in [("GT", "0/1"), ("GT:GQ:DP:AD", "0/1:.:.:.")] {
+fn high_impact_calls_without_gq_or_dp_need_clinical_confirmation() {
+    for call in [
+        ("GT", "0/1"),
+        ("GT:GQ:DP:AD", "0/1:.:.:."),
+        ("GT:AD", "0/1:15,15"),
+    ] {
         let v = tier(
             Vec::new(),
             Some(&[record(
@@ -220,8 +224,10 @@ fn a_call_with_no_gq_dp_or_ad_is_unverified() {
                 call,
             )]),
         );
-        let rep = of(&v, "high_impact", "BRCA2");
+        assert!(of(&v, "high_impact", "BRCA2").is_empty(), "{call:?}: {v:?}");
+        let rep = of(&v, "not_reported", "BRCA2");
         assert_eq!(rep.len(), 1, "{call:?}: {v:?}");
+        assert!(s(rep[0], "reason").contains("No genotype quality or read depth"));
         assert_eq!(
             rep[0].get("call_unverified"),
             Some(&Value::Bool(true)),
