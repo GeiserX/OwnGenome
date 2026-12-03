@@ -1144,11 +1144,14 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         _ => None,
     };
     let clinical_high = clinical_vcf.and_then(|c| c.high.as_ref().ok());
-    for x in clinvar
-        .iter_mut()
-        .chain(high.iter_mut())
-        .filter(|x| x.apart.is_none())
-    {
+    for x in clinvar.iter_mut().chain(high.iter_mut()).filter(|x| {
+        // A held call still gets its gene rule's review condition.
+        x.apart.is_none()
+            || matches!(
+                (&x.apart, x.fields.get("call_evidence")),
+                (Some(apart), Some(Value::Str(held))) if apart == held
+            )
+    }) {
         let Some(k) = &x.key else { continue };
         let is_high = x.kind == Kind::High;
         let consequence = if is_high {
@@ -1269,7 +1272,15 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             f.insert("severity".into(), Value::Null);
             clinvar_rows.push(Value::Object(f));
         } else {
-            let reason = x.apart.unwrap_or_else(|| {
+            // A condition mismatch names the row before a held call does; a
+            // rule condition, a gate or a severity reason still comes first.
+            let held_only = matches!(
+                (&x.apart, f.get("call_evidence")),
+                (Some(apart), Some(Value::Str(held))) if apart == held
+            );
+            let mismatch = f.get("condition_not_acmg") == Some(&Value::Bool(true));
+            let apart = x.apart.filter(|_| !(held_only && mismatch));
+            let reason = apart.unwrap_or_else(|| {
                 if f.get("condition_not_acmg") == Some(&Value::Bool(true)) {
                     let condition = match f.get("clinvar_condition") {
                         Some(Value::Str(name)) => name.as_str(),
