@@ -515,6 +515,9 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
         );
         return false;
     }
+    // A stage left by a run that stopped early goes first, also when the
+    // index below is kept.
+    reclaim_roh_stages(Path::new(&dir));
     // htslib reads PANEL.csi before PANEL.tbi, and setup makes only the .tbi.
     let csi = format!("{path}.csi");
     if !keep::rm_rf(&[&csi], err) {
@@ -532,30 +535,49 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
         );
         return true;
     }
-    if nonempty(Path::new(&index)) {
+    // An index setup did not record goes before tabix runs, so step 11 never
+    // reads it, also when this run stops early.
+    if keep::exists(&index) {
         let _ = writeln!(
             out,
             "[WARN] {index} was not made and checked by setup, or changed since: indexing the panel again."
         );
     }
+    if !roh_retire(&path, &index, out, err) {
+        return false;
+    }
+    if !keep::rm_rf(&[&stamp], err) {
+        let _ = writeln!(
+            out,
+            "[WARN] Could not remove {stamp}, setup's record of the panel's index. Remove it and re-run setup.sh."
+        );
+        return false;
+    }
     if roh_index(r, &dir, &path, &index, &stamp, &digest, out, err) {
         let _ = writeln!(out, "[OK] ROH allele-frequency panel (step 11): {path}");
         return true;
     }
-    // Without an index step 11 says it runs on AF 0.4. With a broken one
-    // bcftools roh finds no sites and still exits 0.
-    if keep::rm_rf(&[&index, &stamp], err) {
+    // The index may be in place when only its record failed.
+    if roh_retire(&path, &index, out, err) {
         let _ = writeln!(
             out,
             "[WARN] Could not index step 11's allele-frequency panel ({path}): step 11 gives every site AF 0.4 until it is. Re-run setup.sh to try again."
         );
-    } else {
-        let _ = writeln!(
-            out,
-            "[WARN] Could not index step 11's allele-frequency panel ({path}), and could not remove the index there ({index}): step 11 reads it and may find no sites. Remove it and re-run setup.sh."
-        );
     }
     false
+}
+
+/// Removes INDEX. When it cannot, says that step 11 still reads it: with a
+/// broken index bcftools roh finds no sites and still exits 0.
+fn roh_retire(path: &str, index: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    let gone = keep::rm_rf(&[index], err);
+    if !gone {
+        let _ = writeln!(
+            out,
+            "[WARN] Could not remove {index}, an index of step 11's allele-frequency panel ({path}) that setup did not check: step 11 reads it and may find no sites. Remove it and re-run setup.sh."
+        );
+    }
+    gone
 }
 
 /// The line `{index}.checked` holds for an index of the panel with sha256
@@ -574,10 +596,11 @@ fn roh_index_checked(index: &str, stamp: &str, digest: &str) -> bool {
 
 /// Indexes the panel at PATH into INDEX, and records the index in STAMP.
 /// GATK_IMAGE's tabix (htslib 1.13) has no -o and writes its index beside
-/// its input, so it indexes a hard link to the panel. The link is in a stage
-/// folder of its own, the only folder the container can write, so a
-/// container of an earlier run that is still going cannot write into it.
-/// The index is checked, then renamed to INDEX, then recorded.
+/// its input, so it indexes a hard link to the panel's file (or a copy),
+/// whose sha256 must be DIGEST. The link is in a stage folder of its own,
+/// the only folder the container can write, so a container of an earlier
+/// run that is still going cannot write into it. The index is checked, then
+/// renamed to INDEX, then recorded.
 #[allow(clippy::too_many_arguments)]
 fn roh_index(
     r: &Run,
@@ -589,25 +612,43 @@ fn roh_index(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> bool {
-    reclaim_roh_stages(Path::new(dir));
     let Some(stage) = Stage::new(Path::new(dir), ROH_STAGE, err) else {
         return false;
     };
-    let sdir = stage.dir.display().to_string();
-    let link = format!("{sdir}/{}", basename(path));
-    let built = format!("{link}.tbi");
-    let linked = crate::lock::with_stage_write(|| {
-        fs::hard_link(path, &link).or_else(|_| fs::copy(path, &link).map(drop))
-    })
-    .inspect_err(|e| {
-        let _ = writeln!(err, "ERROR: cannot link or copy {path} to {link}: {e}");
-    })
-    .is_ok();
+    // Fixed names: the panel's own name could be one of the others.
+    let link = stage.dir.join("panel");
+    let built = stage.dir.join("panel.tbi");
+    let record = stage.dir.join("record");
+    let show = |p: &Path| p.display().to_string();
+    // A symlink is linked as itself, and a relative one would then name
+    // another file from the stage: link the file it names.
+    let linked = fs::canonicalize(path)
+        .and_then(|file| {
+            crate::lock::with_stage_write(|| {
+                fs::hard_link(&file, &link).or_else(|_| fs::copy(&file, &link).map(drop))
+            })
+        })
+        .inspect_err(|e| {
+            let _ = writeln!(
+                err,
+                "ERROR: cannot link or copy {path} to {}: {e}",
+                show(&link)
+            );
+        })
+        .is_ok();
+    if linked && sha256(&link) != digest {
+        let _ = writeln!(
+            err,
+            "ERROR: {} is not the pinned panel (sha256 differs from ROH_AF_PANEL_SHA256)",
+            show(&link)
+        );
+        return false;
+    }
     linked
-        && container_path(r, &link, err).is_some_and(|cpath| {
+        && container_path(r, &show(&link), err).is_some_and(|cpath| {
             container(
                 r,
-                &sdir,
+                &show(&stage.dir),
                 &[
                     &r.version("GATK_IMAGE"),
                     "tabix",
@@ -621,33 +662,39 @@ fn roh_index(
                 err,
             )
         })
-        && nonempty(Path::new(&built))
-        && roh_index_ok(r, &sdir, &link, out, err)
+        && nonempty(&built)
+        && roh_index_ok(r, &show(&stage.dir), &show(&link), out, err)
         && {
-            let tbi = sha256(Path::new(&built));
-            let part = format!("{sdir}/checked");
+            let tbi = sha256(&built);
             !tbi.is_empty()
-                && keep::rm_rf(&[stamp], err)
-                && keep::rename_atomic(&built, index, err)
-                && fs::write(&part, roh_stamp(digest, &tbi))
+                && File::options()
+                    .write(true)
+                    .create_new(true)
+                    .open(&record)
+                    .and_then(|mut f| f.write_all(roh_stamp(digest, &tbi).as_bytes()))
                     .inspect_err(|e| {
-                        let _ = writeln!(err, "ERROR: cannot write {part}: {e}");
+                        let _ = writeln!(err, "ERROR: cannot write {}: {e}", show(&record));
                     })
                     .is_ok()
-                && keep::rename_atomic(&part, stamp, err)
+                && keep::rename_atomic(&show(&built), index, err)
+                && keep::rename_atomic(&show(&record), stamp, err)
         }
 }
 
 const ROH_STAGE: &str = "roh-index";
 
 /// Removes the stage folders of runs that stopped early (their owner lock
-/// is free). The caller holds the roh_af/ lock.
+/// is free), named as [`Stage`] names them. The caller holds the roh_af/
+/// lock.
 fn reclaim_roh_stages(dir: &Path) {
     let prefix = format!(".{ROH_STAGE}.og-");
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
         if entry.file_type().is_ok_and(|t| t.is_dir())
-            && entry.file_name().to_string_lossy().starts_with(&prefix)
+            && name
+                .strip_prefix(&prefix)
+                .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
             && let Ok(_owner) = crate::lock::try_lock_directory(&path)
         {
             let _ = fs::remove_dir_all(&path);
@@ -972,6 +1019,9 @@ valid() {{ [ "$(index "$1")" = "TBI $(cksum < "$1")" ]; }}
 case "$1" in
   -f)
     p=${{@: -1}}
+    for f in "$(dirname "$(dirname "$p")")"/*.tbi; do
+      [ ! -e "$f" ] || echo "public index present at build" >> "{calls}"
+    done
     case "$(cat "{mode}" 2>/dev/null)" in
       fail) printf PARTIAL > "$p.tbi"; exit 1 ;;
       bad) printf PARTIAL > "$p.tbi"; exit 0 ;;
@@ -1108,12 +1158,19 @@ exec "${{args[@]}}"
         assert!(out.contains("was not made and checked by setup"), "{out}");
         rebuilt(ok, &out);
         assert!(calls().contains("/.roh-index.og-"), "{}", calls());
+        assert!(!calls().contains("public index present"), "{}", calls());
 
         // The index setup made and recorded is kept, and no container runs.
+        // A stage left by a run that stopped early still goes; a folder
+        // that is not named as a stage (six letters or digits) stays.
+        fs::create_dir_all(roh.join(".roh-index.og-GHIJKL")).unwrap();
+        fs::create_dir_all(roh.join(".roh-index.og-old-backup")).unwrap();
         let (ok, out) = run(None, "");
         assert!(ok, "{out}");
         assert!(out.contains("already present"), "{out}");
         assert_eq!(calls(), "");
+        assert_eq!(stages(), [".roh-index.og-old-backup"]);
+        fs::remove_dir(roh.join(".roh-index.og-old-backup")).unwrap();
 
         // An index changed after setup recorded it is built again, also one
         // that loads and lists a name: only the recorded index is trusted.
@@ -1129,6 +1186,19 @@ exec "${{args[@]}}"
         fs::write(&csi, "CSI").unwrap();
         let (ok, out) = run(None, "");
         assert!(ok && !csi.exists(), "{out}");
+
+        // A panel that is a relative symlink is indexed from the file it
+        // names, not from a file of that name beside the stage.
+        let bytes = fs::read(&panel).unwrap();
+        fs::write(genome.join("source.tsv.gz"), &bytes).unwrap();
+        fs::write(roh.join("source.tsv.gz"), "chr9\t1\tA,G\t0.3\n").unwrap();
+        fs::remove_file(&panel).unwrap();
+        std::os::unix::fs::symlink("../source.tsv.gz", &panel).unwrap();
+        fs::remove_file(&stamp).unwrap();
+        let (ok, out) = run(None, "");
+        rebuilt(ok, &out);
+        fs::remove_file(&panel).unwrap();
+        fs::write(&panel, &bytes).unwrap();
 
         // A build that fails, or that exits 0 with a bad index, leaves no
         // index, no record and no stage: step 11 then says it has no panel.
@@ -1151,7 +1221,10 @@ exec "${{args[@]}}"
             let (ok, out) = run(None, "");
             fs::set_permissions(&roh, fs::Permissions::from_mode(0o755)).unwrap();
             assert!(!ok, "{out}");
-            assert!(out.contains("could not remove the index there"), "{out}");
+            assert!(
+                out.contains("step 11 reads it and may find no sites"),
+                "{out}"
+            );
         }
     }
 }
