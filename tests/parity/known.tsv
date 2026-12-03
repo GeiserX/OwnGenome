@@ -255,13 +255,15 @@ report-render	s-sv-stale	s-sv-stale.txt	report unassessed MEI sites and use the 
 
 # Output headers from the commands that write them.
 pgx-refblock-fill	bad-pos	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
-pgx-refblock-fill	bgzip-min-gq-50	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	bgzip-min-gq-50	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill and the alternate below the GQ floor is left out
+pgx-refblock-fill	bgzip-min-gq-50	stderr	report the alternate below the GQ floor
 pgx-refblock-fill	block-then-kept	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	crlf	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	fixture	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	inconsistent	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	kept-then-block	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
-pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill and the alternate below the GQ floor is left out
+pgx-refblock-fill	min-gq-51	stderr	report the alternate below the GQ floor
 pgx-refblock-fill	no-final-newline	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	same-start	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 str-catalog	mix	str_ranges.tsv	the ranges header names og str catalog
@@ -277,3 +279,103 @@ sv-svlen-fix	header-no-newline	stdout	the ORIG_SVLEN and ORIG_END declarations n
 sv-svlen-fix	no-final-newline	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	stdin	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	test	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+
+# CYP2D6 one-caller evidence must verify the defining ALT genotype.
+summary-collect	all-nf	all-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	all-nf	all-nf.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	all-nf	all-nf.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+summary-collect	cb-nf	cb-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-nf	cb-nf.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-nf	cb-nf.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+summary-collect	cb-probable	cb-probable.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-probable	cb-probable.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-probable	cb-probable.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+# Intentional blood group expectations after requiring genotype evidence.
+bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	abo-ab-duffy-gata-kell-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	abo-ab-no-bam	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	abo-ab-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	abo-ab-no-bam	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	abo-bad-para-bombay-lan	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	abo-bad-para-bombay-lan	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	abo-bad-para-bombay-lan	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	abo-odd-fyx-kidd-two-nulls	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	abo-odd-fyx-kidd-two-nulls	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	abo-odd-fyx-kidd-two-nulls	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	bam-without-chr1-chr9	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	bam-without-chr1-chr9	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	bam-without-chr1-chr9	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	bgzip-no-index-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	bgzip-no-index-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	bgzip-no-index-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	bombay-null-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	bombay-null-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	bombay-null-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	gvcf-hna-disagree	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	gvcf-hna-disagree	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	gvcf-hna-disagree	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	hna1c	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	hna1c	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	hna1c	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	indexed-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	indexed-blocks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	indexed-blocks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-blocks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	indexed-bombay	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	indexed-bombay	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-bombay	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	indexed-gvcf	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	indexed-gvcf	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-gvcf	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	indexed-nochr	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	indexed-nochr	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-nochr	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	indexed-vcf-quirks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	indexed-vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	indexed-vcf-quirks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	low-site-depth	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	low-site-depth	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	low-site-depth	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	plain-nochr	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	plain-nochr	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	plain-nochr	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	pseudogene-one-copy	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	pseudogene-one-copy	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	ref-blocks-second-record	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	ref-blocks-second-record	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	ref-blocks-second-record	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	ref-no-bam	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	ref-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	ref-reads	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	ref-reads	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	ref-reads	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	rhd-boundary	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	rhd-boundary	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	rhd-boundary	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	rhd-broken-flank	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	rhd-broken-flank	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	rhd-broken-flank	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	rhd-hybrid	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	rhd-hybrid	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	rhd-hybrid	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	rhd-low-flank	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	rhd-low-flank	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	rhd-low-flank	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	rhd-none	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	rhd-none	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	rhd-none	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	rhd-one	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	rhd-one	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	rhd-one	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	rhd-three	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	rhd-three	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	rhd-three	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	vcf-quirks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
+bloodtype	vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
+bloodtype	vcf-quirks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+cn-engine	full	evidence.rhd.tsv	Read depth over the marker does not supply a genotype.
+cn-engine	full	bloodtype.rhd.tsv	Missing pseudogene genotypes leave RhD undetermined while preserving the observed 1.92-copy depth estimate.
