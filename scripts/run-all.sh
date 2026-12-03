@@ -234,15 +234,18 @@ for a in "$@"; do
 done
 SF_DIR="$NF_OUTDIR/$SAMPLE"
 mkdir -p "$SF_DIR"
-SF_FROM="$SF_DIR"
-# Preserve a preference written by an older launcher to the primary sample
-# folder until a run has recorded its own preference in the chosen outdir.
-if [ ! -e "$SF_DIR/.owngenome-secondary-findings" ] && [ ! -f "$SF_DIR/logs/run_status.tsv" ]; then
-  SF_FROM="$S"
+SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
+# Nextflow reads its output folder. Reports and live publication read the
+# primary sample folder. When old choices differ, keep the opt-out unless
+# this launch explicitly chooses a different setting.
+if [ "$SF_DIR" != "$S" ] && [ -z "$SF_EXPLICIT" ] && [ "$SF" = true ]; then
+  SF=$(secondary_findings_setting "$SF_DIR" "")
 fi
-SF=$(secondary_findings_setting "$SF_FROM" "$SF_EXPLICIT")
 [[ "$SF" =~ ^(true|false)$ ]] || { echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '${SF}'" >&2; exit 2; }
-save_secondary_findings_setting "$SF_DIR" "$SF" "$SF_EXPLICIT"
+save_secondary_findings_setting "$S" "$SF" "$SF_EXPLICIT"
+if [ "$SF_DIR" != "$S" ]; then
+  save_secondary_findings_setting "$SF_DIR" "$SF" "$SF_EXPLICIT"
+fi
 # The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
 # lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
 # and a refresh refuses while a run goes on. Without flock (macOS: brew install flock) nothing waits here.
