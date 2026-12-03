@@ -157,7 +157,7 @@ PASS alone does not make a call reliable, so `summary.json` flags two kinds of h
 
 Each entry of `heteroplasmic_sites` carries both flags, and `heteroplasmic_origin_edge` and `heteroplasmic_low_af` count the flagged ones beside the `heteroplasmic` total. The rows of the annotation list carry the same two flags, so a ClinVar class on a flagged call reads as a class on a less reliable call. On those rows `origin_edge` is set for any listed call, homoplasmic or not, and `low_af` only for a heteroplasmic one. A flag never removes a call: the ClinVar pathogenic count and the confirmed variants still name it. A PASS m.3243A>G at AF 0.07 carries `low_af` and stays in both.
 
-Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193), one C more or less, are found in most people and often read as a mix of lengths. The reports list them as "length heteroplasmy in the D-loop poly-C tracts" and leave them out of the heteroplasmic count. A call counts as in a tract when the bases it changes (an indel: the bases after its anchor base) overlap one.
+The reports put calls that overlap the D-loop poly-C tracts (m.303-315 and m.16184-16193) under "length heteroplasmy in the D-loop poly-C tracts" and leave them out of the main heteroplasmic count. This location rule also groups same-length substitutions, such as m.16189T>C, with insertions and deletions. Check REF and ALT in the call table to distinguish point heteroplasmy from variation in repeat length. [Ramos et al., Results](https://doi.org/10.1371/journal.pone.0074636)
 
 ## Runtime
 1 to 2 minutes per sample through the pipeline, measured in three 30-40x WGS runs ([runtime](hardware-requirements.md#runtime-per-step)), before eKLIPse and the shifted-reference pass were added; eKLIPse's run on a whole genome's chrM reads has not been timed yet. The shifted-reference pass took about 3 minutes on 4 CPUs for the 2.5 million chrM reads of the public HG002 35x genome (about 18,000x on chrM), where the linear Mutect2 took about 6.
@@ -169,7 +169,7 @@ In the Nextflow pipeline `MITO_DELETIONS` runs stages 7 and 8 on the same BAM, b
 - `--max-mnp-distance 0` prevents merging nearby variants into multi-nucleotide polymorphisms.
 - The GATK Docker image is large (~2.2 GB) but well-maintained and versioned.
 - Disease annotation: ClinVar and gnomAD come with the step (`${SAMPLE}_chrM_annotated.tsv`); [MITOMAP](https://www.mitomap.org/) is a manual lookup in a browser, as it refuses scripted requests.
-- Some mitochondrial diseases require heteroplasmy above a tissue-specific threshold (e.g., m.3243A>G MELAS requires >60% in blood).
+- A blood heteroplasmy percentage alone cannot establish or exclude MELAS. For m.3243A>G, heteroplasmy varies across tissues and can fall in blood with age. Clinical interpretation considers the person's symptoms and may use testing of another tissue. [UK mitochondrial testing guidelines](https://pmc.ncbi.nlm.nih.gov/articles/PMC9905091/)
 
 ## What is not done, and why
 

@@ -72,22 +72,15 @@ VEP annotates every variant with:
 - **PolyPhen score:** Predicts if change is benign (<0.15), possibly damaging (0.15-0.85), or probably damaging (>0.85)
 - **gnomAD frequencies:** How common this variant is in gnomAD's exomes (`gnomADe_AF`) and genomes (`gnomADg_AF`)
 
-### gnomAD Frequency: Your Best Sanity Check
+### Population allele frequency
 
-The single most useful annotation VEP adds is the **gnomAD allele frequency** — how common a variant is in the general population. Step 13 runs VEP with `--everything`, which turns on both `--af_gnomade` and `--af_gnomadg`, so each variant gets two frequencies: `gnomADe_AF` from gnomAD's exomes and `gnomADg_AF` from its genomes. A non-coding variant outside exome capture regions has no exome frequency but can still have a genome frequency, so check both before calling a variant absent from gnomAD. The recipes below do that.
+VEP reports **gnomAD allele frequencies** from population datasets. Step 13 runs VEP with `--everything`, which turns on both `--af_gnomade` and `--af_gnomadg`, so each variant gets two frequencies: `gnomADe_AF` from gnomAD's exomes and `gnomADg_AF` from its genomes. A non-coding variant outside exome capture regions has no exome frequency but can still have a genome frequency, so check both before calling a variant absent from gnomAD. The recipes below do that.
 
-**Key principle:** A variant that is common in healthy people is almost certainly benign, regardless of what any prediction tool says.
+Population frequency helps assess whether an allele is more common than expected for a specific disorder. Interpretation depends on inheritance, penetrance and the population sampled. ClinGen specifies exceptions to its general 5% BA1 criterion and supports gene-specific thresholds. [ClinGen BA1 recommendations](https://pmc.ncbi.nlm.nih.gov/articles/PMC6188666/)
 
-| gnomAD AF | Interpretation | Action |
-|---|---|---|
-| > 5% (0.05) | Common polymorphism | Benign. Ignore. |
-| 1-5% | Low-frequency variant | Almost certainly benign |
-| 0.1-1% | Uncommon | Probably benign, but check ClinVar |
-| 0.01-0.1% | Rare | Worth investigating if in a disease gene |
-| < 0.01% | Very rare | Potentially significant. Check ClinVar + literature |
-| Absent | Novel or ultra-rare | Could be significant OR a sequencing artifact. Verify with a second method |
+For a ClinVar hit, use the frequency with the named condition, review status and supporting evidence. An allele absent from gnomAD can be rare or poorly covered. A frequency cutoff in a shortlist is a research filter.
 
-**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** The ClinVar entry may be outdated or wrong. Truly pathogenic variants for severe diseases are almost always rare (< 0.1%) because natural selection removes them from the population.
+Frequency alone cannot settle a pathogenic or likely pathogenic classification. For example, HFE p.Cys282Tyr and factor V Leiden can be relatively common in some populations and still carry disease risk. Read the classification for the specific condition and inheritance pattern. [ClinVar HFE p.Cys282Tyr](https://www.ncbi.nlm.nih.gov/clinvar/variation/9/), [ClinVar factor V Leiden](https://www.ncbi.nlm.nih.gov/clinvar/variation/642/)
 
 ### Filtering Strategy
 

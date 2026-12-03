@@ -61,17 +61,17 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 
 **Key field:** `AF` (allele fraction) indicates heteroplasmy level:
 
-| AF Level | Meaning |
+| AF range | Description |
 |---|---|
-| >0.95 | Homoplasmic — fixed in all mitochondria (haplogroup-defining) |
-| 0.10-0.95 | Heteroplasmic — clinically significant range |
+| >0.95 | Near homoplasmy in the sampled tissue |
+| 0.10-0.95 | Mixed alleles in the sampled tissue. Clinical significance depends on the variant and tissue |
 | 0.03-0.10 | Low-level heteroplasmy — often age-related somatic |
 | <0.03 | Near detection limit |
 
 **What to expect:**
 - Homoplasmic variants mark your haplogroup. Their number depends on how far your maternal line is from the reference mitochondrial sequence, so it differs a lot between haplogroups.
 - Low-level heteroplasmic calls (mostly under 5%) range from none to dozens. Their number depends on read depth on chrM, the caller's allele-fraction floor and the age of the person. We have no measured range for them.
-- Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193) in most samples: the reports list them apart and do not count them as heteroplasmy
+- The reports list calls overlapping the D-loop poly-C tracts (m.303-315 and m.16184-16193) separately from the main heteroplasmic count. This group can include substitutions as well as changes in repeat length. [Step 20](../20-mtoolbox.md#interpreting-heteroplasmy)
 
 **When to investigate further:**
 - Heteroplasmic variant at a known disease position: the report lists each heteroplasmic call, and each call ClinVar classes as anything but benign, with its ClinVar class and gnomAD v3.1 frequency (`mito/<sample>_chrM_annotated.tsv`). [MITOMAP](https://www.mitomap.org/) has the curated status; look it up by hand, as it refuses scripted requests
@@ -79,7 +79,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 - Any position in MT-ATP6, MT-ND genes with AF >0.10
 
 **Important caveats about heteroplasmy thresholds:**
-- There is **no single absolute heteroplasmy threshold** that determines clinical significance. Thresholds vary by variant and by tissue (ClinGen/MSeqDR mtDNA interpretation specifications)
+- Clinical significance depends on the variant and tissue. For m.3243A>G, a blood heteroplasmy percentage alone cannot establish or exclude MELAS. [ClinGen/MSeqDR mtDNA interpretation specifications](https://pmc.ncbi.nlm.nih.gov/articles/PMC7717623/) and [UK mitochondrial testing guidelines](https://pmc.ncbi.nlm.nih.gov/articles/PMC9905091/)
 - **Blood and saliva underrepresent heteroplasmy** for many mitochondrial diseases. WGS from saliva, a cheek swab or blood may show lower heteroplasmy levels than affected tissues (muscle, nerve). m.3243A>G in particular shows different clinical phenotypes at very different heteroplasmy levels across tissues
 - The AF values from this pipeline reflect the tissue your sample came from. A low or absent heteroplasmy level there does **not** rule out clinically significant heteroplasmy in other tissues
 - A heteroplasmic call under 0.10 AF is less reliable, whatever its ClinVar class, and so is one at the edges of the control region (m.1-500 and m.16000-16569) when step 20 could not call that region again on a rotated chrM ([the shifted-reference pass](../20-mtoolbox.md#the-shifted-reference-pass-for-the-control-region); `shifted_pass` in `summary.json` says it ran). `summary.json` flags such a call (`low_af`, `origin_edge`) and still counts it, beside the number of flagged calls ([step 20](../20-mtoolbox.md#interpreting-heteroplasmy)); the text report, HTML report, live view and chrM chart all show those flags. A flagged m.3243A>G is still named

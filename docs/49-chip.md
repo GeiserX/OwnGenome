@@ -2,13 +2,13 @@
 
 ## What This Does
 
-Looks for mutations that blood stem cells acquired during life and that now sit in a clone of the blood: clonal haematopoiesis of indeterminate potential (CHIP). It calls low-VAF changes in 13 CHIP genes (DNMT3A, TET2, ASXL1, JAK2, TP53, PPM1D, SF3B1, SRSF2, U2AF1, CBL, GNB1, IDH1, IDH2), keeps the ones in each gene's published classes, and says how small a clone it could have found at the sample's depth. Opt-in.
+Screens for variants that could reflect clonal haematopoiesis of indeterminate potential (CHIP) in a blood sample. It calls low-VAF changes in 13 CHIP genes (DNMT3A, TET2, ASXL1, JAK2, TP53, PPM1D, SF3B1, SRSF2, U2AF1, CBL, GNB1, IDH1, IDH2), keeps the ones in each gene's published classes, and estimates how often the sample's depth would provide at least three reads carrying a variant at a given VAF. Opt-in.
 
 This is not a diagnosis. CHIP becomes common with age, and most people who have it never get a blood cancer.
 
 ## Why
 
-A whole genome from blood holds the blood's acquired mutations as well as the inherited ones. Jaiswal et al. found such mutations in 9.5% of people aged 70 to 79 in exome data of 17,182 people, most of them in DNMT3A, TET2 and ASXL1, and they were linked to a higher risk of blood cancer, of coronary heart disease and of death (PMID 25426837; Genovese et al., PMID 25426838, found the same). Bick et al. found CHIP in 4,229 of 97,691 whole genomes of the TOPMed programme (PMID 33057201). The term CHIP and its threshold, a VAF of at least 2% in a gene recurrently mutated in blood cancers, are from Steensma et al. (PMID 25931582).
+A whole genome from blood holds the blood's acquired mutations as well as the inherited ones. Jaiswal et al. analysed blood exomes from 17,182 people. They detected clonal mutations in 9.5% of participants aged 70 to 79, most often in DNMT3A, TET2 and ASXL1. These mutations were associated with higher risks of blood cancer, coronary heart disease and death. Genovese et al. separately analysed blood exomes from 12,380 people and found associations with subsequent blood cancer and higher mortality. Bick et al. found CHIP in 4,229 of 97,691 whole genomes of the TOPMed programme (PMID 33057201). Steensma et al. proposed the term CHIP and a VAF threshold of at least 2% (PMID 25931582). [Jaiswal et al.](https://doi.org/10.1056/NEJMoa1408617) and [Genovese et al.](https://doi.org/10.1056/NEJMoa1409405)
 
 The germline caller of step 3 is built for 50% and 100% alleles and does not report a change carried by a few reads. Step 29 runs Mutect2 on these genes but leaves its calls unread. This step reads them.
 
@@ -73,49 +73,49 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | `likely_germline` | VAF 35% or more. An inherited variant sits near 50% or 100%, and without a matched normal sample it cannot be told apart from a large clone |
 | `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column |
 | `low_support` | fewer than 3 reads with the change |
-| `low_vaf` | VAF under 2%, the VAF that defines CHIP (Steensma et al., PMID 25931582). Not counted |
+| `low_vaf` | VAF under the step's 2% candidate threshold. Not counted |
 | `other_change` | a protein change outside the gene's class |
 
 The rules are tested in that order, so a call is `low_vaf` only when it passed the filters and has 3 reads. Synonymous, intronic and UTR changes are left out.
 
-A `chip` row is a possible finding, not a diagnosis, and its `note` starts with `possible clonal haematopoiesis (not a diagnosis)`, then the class rule it matched. CHIP itself is a clinical term: it also needs a normal blood count and no blood cancer, which a genome cannot show.
+A `chip` row is a possible finding, not a diagnosis, and its `note` starts with `possible clonal haematopoiesis (not a diagnosis)`, then the class rule it matched. The WHO classification defines CHIP using a qualifying somatic mutation in blood or bone marrow at VAF ≥2% (≥4% for X-linked mutations in males), in someone without a diagnosed haematologic disorder or unexplained cytopenia. This screen uses its own candidate rules. Clinical assessment is needed to establish those criteria. [WHO classification, 5th edition](https://pmc.ncbi.nlm.nih.gov/articles/pmid/35732831/)
 
 5. A `chip` call whose reads also fit an inherited heterozygous variant keeps its status and gets one more sentence in its `note`: `10 of 30 reads also fit an inherited heterozygous variant`. The test is a binomial count at 50%: the reads fit when at least 1 in 100 inherited heterozygous variants at that depth would show as few reads with the change, or fewer. At 20x that is 5 reads of 20 and up (25%), at 30x 9 of 30 and up (30%), at 40x 13 of 40 and up (33%). From 60x the fit starts at the 35% cut, so no counted call gets the sentence there. These calls stay counted, because a real clone of 25% to 35% looks the same, and the step's log line counts them apart: `2 CHIP calls in 13 genes (possible clonal haematopoiesis, not a diagnosis; 1 of them also fits an inherited variant; ...)`.
 
 ## The read-support limit
 
-The step counts the depth of each coding base with bcftools mpileup, at Mutect2's default read filters (mapping quality 20 and up, base quality 10 and up, duplicates left out). A base with no pileup line has depth 0.
+The step uses bcftools mpileup over the padded target BED, which includes the coding exons and their 10-base flanks. The pileup uses mapping quality 20 and up and base quality 10 and up, and leaves duplicates out. A base with no pileup line has depth 0.
 
-Each gene then gets a read-support limit: the smallest VAF at which a clone shows at least 3 reads with the change 8 times in 10, averaged over the gene's coding bases, each at its own depth (a binomial count per base). A base the run did not read counts as a base where no clone can show. With every base at one depth, the limit is about 20% at 20x, 14% at 30x, 10% at 40x, 7% at 60x and 4% at 100x. Uneven depth raises it: half the bases at 20x and half at 40x give about 16%, where the mean of 30x would say 14%.
+Each gene gets a read-support limit. It is the smallest VAF at which the binomial model gives an average probability of at least 80% of sampling three or more reads carrying the variant. The model uses the depth at each base in the gene's padded target intervals. A base with no reads contributes zero probability. With every base at one depth, the limit is about 20% at 20x, 14% at 30x, 10% at 40x, 7% at 60x and 4% at 100x. Half the bases at 20x and half at 40x give a limit of about 16%, even though the mean depth is 30x.
 
-It is a read count, not the caller's sensitivity. Mutect2's model and FilterMutectCalls can still reject a change that 3 reads carry, so they find fewer clones than the limit says.
+This probability describes read support only. Mutect2 and FilterMutectCalls apply additional filters, and the report counts candidates only in its 2% to under 35% VAF window. The model's limit can fall outside that window.
 
 The status of each gene:
 
 | Status | Rule |
 |---|---|
-| `covered` | some VAF reaches 8 in 10; `detection_limit_vaf` holds it |
-| `partly_covered` | some coding bases have 3 reads or more, but too few: no VAF reaches 8 in 10 (a fifth of the bases or more under 3 reads is enough). No limit |
-| `too_shallow` | no coding base has 3 reads. No limit |
-| `not_on_reference` | none of its coding bases is on the reference |
+| `covered` | the model reaches 80% at some VAF and `detection_limit_vaf` holds that VAF |
+| `partly_covered` | some target bases have at least three reads, but too few for the model to reach 80% at any VAF. No limit |
+| `too_shallow` | no target base has three reads. No limit |
+| `not_on_reference` | no target bases are on the reference |
 
-`detection_limit_vaf` is rounded up at the third decimal, so a clone at the written VAF reaches 8 in 10 (0.138 at 30x, where the limit is 0.1373). The stated limit of the run is the median of the covered genes' written limits. The step's log line, the summary (`median_limit`) and both reports give that one figure, with the median of the covered genes' mean depths.
+`detection_limit_vaf` is rounded up at the third decimal (0.138 at uniform 30x, where the model gives 0.1373). The stated limit of the run is the median of the covered genes' written limits. The step's log line, the summary (`median_limit`) and both reports give that one figure, with the median of the covered genes' mean depths.
 
 Two more columns help to find a gene with a region the run did not read:
 
-- `callable_fraction`: the share of the gene's coding bases with 10 reads or more.
-- `assessable_fraction`: the share of its coding bases where a clone at the stated limit, as written, shows 3 reads 8 times in 10. The limit is an average over bases, so a gene read near the median depth has only part of its bases at full power, often under half. Compare genes by it: a gene far below the others has bases the run did not read. Empty when no gene is covered.
+- `callable_fraction` is the share of the gene's padded target bases with 10 reads or more.
+- `assessable_fraction` is the share of the same target bases with at least an 80% modelled probability of three supporting reads at the stated limit of the run. The limit is a median across genes, and coverage can vary within each gene. Empty when no gene is covered.
 
-A coding base that two genes of the BED share counts for the limit and both shares of each gene. Its depth counts in the mean depth of only the last of them in the BED, as before. The CHIP genes' exons do not overlap, so this matters only for a BED of your own with overlapping or padded rows.
+A target base shared by more than one gene in the BED contributes to each gene's limit and both fractions. Its depth contributes to the mean depth of only the last of those genes in the BED.
 
-So at the depth of a usual 30x genome, a clone has to hold about 14% of the alleles to show its reads reliably. CHIP starts at 2%, so a clone between 2% and the limit is likely missed: a result with no call does not rule out CHIP. A gene whose depth is far below the genome's (reads that map with low quality there) gets a higher limit, `partly_covered` when part of it has no reads, or `too_shallow`.
+At uniform 30x, variants below about 14% VAF have less than an 80% modelled chance of yielding three supporting reads. Lower usable coverage can raise the limit or leave a gene `partly_covered` or `too_shallow`. A result with no call leaves CHIP possible.
 
 ## Output
 
 | File | Contents |
 |---|---|
 | `chip/${SAMPLE}_chip.tsv` | one row per protein change in a CHIP gene: `gene`, `chrom`, `pos`, `ref`, `alt`, `consequence`, `protein_change` (for example `R882H`, `Q1200fs`), `exon`, `vaf`, `alt_reads`, `depth`, `filter`, `status`, `class` (truncating or missense, for a change in the gene's class), `note` |
-| `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases`, `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction` |
+| `chip/${SAMPLE}_chip_depth.tsv` | one row per gene: `transcript`, `chrom`, `coding_bases` (the count of target bases, including flanks), `mean_depth`, `detection_limit_vaf` (the read-support limit), `status` (covered, partly_covered, too_shallow, not_on_reference), `callable_fraction`, `assessable_fraction` |
 | `chip/${SAMPLE}_chip_filtered.vcf.gz` | Mutect2's calls after FilterMutectCalls |
 | `chip/${SAMPLE}_chip.gff3`, `chip/${SAMPLE}_chip.bed` | the transcripts and exons it called on (the bash step) |
 | `chip/${SAMPLE}_chip_contamination.table` | CalculateContamination's estimate, with the common-sites VCF (the bash step) |
