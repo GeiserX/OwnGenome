@@ -1022,6 +1022,60 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
 }
 
 #[test]
+fn live_results_collect_cpic_from_an_in_sample_link() {
+    let w = Work::new("collect-linked-cpic");
+    let run = w.root().join(RUN);
+    write(&run.join("logs/run_status.tsv"), "step\t27\tok\n");
+    write(
+        &run.join(format!("staged/{RUN}_phenotypes.tsv")),
+        "Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\tMalignant Hyperthermia Susceptibility\tnon-normal\n",
+    );
+    std::os::unix::fs::symlink("staged", run.join("cpic")).unwrap();
+
+    let mut cfg = config(&w);
+    cfg.results = Some(og_live::results::FNS);
+    let srv = start(cfg);
+    let response = get(srv.port(), &format!("/runs/{RUN}/results.json"));
+    assert_eq!(response.status, 200);
+    let body = response.text();
+    assert!(body.contains("One medicine result"), "{body}");
+    assert!(
+        body.contains("RYR1: Malignant Hyperthermia Susceptibility"),
+        "{body}"
+    );
+}
+
+#[test]
+fn live_results_ignore_cpic_from_another_sample() {
+    let w = Work::new("collect-foreign-cpic");
+    let run = w.root().join(RUN);
+    let other = format!("{RUN}-other");
+    let marker = "Synthetic different-run phenotype";
+    write(&run.join("logs/run_status.tsv"), "step\t27\tok\n");
+    let outside = w
+        .root()
+        .join(&other)
+        .join(format!("cpic/{other}_phenotypes.tsv"));
+    write(
+        &outside,
+        &format!("Gene\tDiplotype\tPhenotype\tStatus\nRYR1\tfixture\t{marker}\tnon-normal\n"),
+    );
+    let cpic = run.join("cpic");
+    std::fs::create_dir(&cpic).unwrap();
+    std::os::unix::fs::symlink(&outside, cpic.join(format!("{RUN}_phenotypes.tsv"))).unwrap();
+
+    let mut cfg = config(&w);
+    cfg.results = Some(og_live::results::FNS);
+    let srv = start(cfg);
+    let response = get(srv.port(), &format!("/runs/{RUN}/results.json"));
+    assert_eq!(response.status, 200);
+    assert!(
+        !response.text().contains(marker),
+        "the selected sample results contained the sibling run's synthetic CPIC value"
+    );
+}
+
+#[test]
 fn live_results_explain_an_invalid_publication_and_collect_when_absent() {
     let w = Work::new("saved-callability-cutoff");
     let root = make_root(&w);
