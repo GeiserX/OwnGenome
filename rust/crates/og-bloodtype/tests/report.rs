@@ -808,11 +808,68 @@ fn a_phased_gata_box_goes_on_the_chromosome_the_vcf_gives() {
     let r = duffy("0|1:7", "0|1:7");
     assert_eq!(r[..2], ["Fy(a+b-)", "FY*A/FY*B GATA"]);
     assert!(r[3].contains("the VCF's phase puts it on the Fyb chromosome"));
-    // Two phase sets, or no phase: Fyb first, as before.
+    // Separate phase sets and unphased calls leave both phenotypes possible.
     for (fy, gata) in [("0|1:7", "1|0:9"), ("0/1:.", "0/1:.")] {
         let r = duffy(fy, gata);
-        assert_eq!(r[..2], ["Fy(a+b-)", "FY*A/FY*B GATA"], "{fy} {gata}");
-        assert!(r[3].contains("with no phase it is placed on the Fyb chromosome first"));
+        assert_eq!(
+            r[..3],
+            ["Fy(a+b-)", "FY*A/FY*B GATA", "medium"],
+            "{fy} {gata}"
+        );
+        assert!(r[3].contains("possible alternative: Fy(a-b+) (FY*A GATA/FY*B)"));
+    }
+}
+
+#[test]
+fn duffy_weak_marker_follows_phase_or_reports_alternatives() {
+    let d = dir("duffy-weak-phase");
+    let duffy = |promoter: &str, weak: &str| {
+        run(
+            &d,
+            &[
+                recf("FY_125", "GT:PS", "0|1:7"),
+                recf("FY_GATA", "GT:PS", promoter),
+                recf("FY_265", "GT:PS", weak),
+            ],
+            None,
+        )["Duffy"]
+            .clone()
+    };
+    let a = duffy("0/0:.", "1|0:7");
+    assert_eq!(a[..3], ["Fy(a+wb+)", "FY*A weak/FY*B", "high"]);
+    let b = duffy("0/0:.", "0|1:7");
+    assert_eq!(b[..3], ["Fy(a+b+w)", "FY*A/FY*X", "high"]);
+    let silent = duffy("0|1:7", "0|1:7");
+    assert_eq!(silent[..3], ["Fy(a+b-)", "FY*A/FY*B GATA c.265T", "high"]);
+    let unphased = duffy("0/0:.", "0/1:.");
+    assert_eq!(unphased[0], "Fy(a+b+)");
+    assert_eq!(unphased[2], "medium");
+    assert!(unphased[3].contains("Fy(a+wb+)"));
+    assert!(unphased[3].contains("Fy(a+b+w)"));
+}
+
+#[test]
+fn a_subtype_distinguishes_a2_from_c1061delc_on_the_o_chromosome() {
+    let d = dir("a2-or-o0122");
+    let abo = |subgroup: &str| {
+        run(
+            &d,
+            &[
+                recf("ABO_261", "GT:PS", "0|1:7"),
+                rec("ABO_802", "0/0"),
+                rec("ABO_803", "0/0"),
+                recf("ABO_1061", "GT:PS", subgroup),
+            ],
+            None,
+        )["ABO"]
+            .clone()
+    };
+    assert_eq!(abo("1|0:7")[..3], ["A1", "A1/O.01", "low"]);
+    assert_eq!(abo("0|1:7")[..3], ["A2", "A2/O.01", "low"]);
+    for gt in ["0/1:.", "1|0:9"] {
+        let unresolved = abo(gt);
+        assert_eq!(unresolved[..3], ["A", "A/O.01", "low"]);
+        assert!(unresolved[3].contains("ABO*O.01.22"));
     }
 }
 

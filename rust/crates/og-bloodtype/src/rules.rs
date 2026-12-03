@@ -885,9 +885,22 @@ fn system_abo(sites: &Genotyped) -> Row {
                     // repeated; any A allele already reads low.
                     extra.push(format!("{}: weak call ({})", s1061.row.hgvs, s1061.weak));
                 }
-                let n_a2 = n1061.min(n_a);
-                alleles.extend(rep("A1", n_a - n_a2).chain(rep("A2", n_a2)));
-                a_label = if n_a > n_a2 { "A1" } else { "A2" };
+                // A deletional O allele can also carry c.1061delC (ABO*O.01.22).
+                let a2 = match (&need[0].phase, &s1061.phase) {
+                    (Some(p), Some(q)) if n_func == 1 && n1061 == 1 && p.block == q.block => {
+                        Some(i64::from(p.alt_on == q.alt_on))
+                    }
+                    _ if n_func == 1 && n1061 == 1 => None,
+                    _ => Some(n1061.min(n_a)),
+                };
+                if let Some(n_a2) = a2 {
+                    alleles.extend(rep("A1", n_a - n_a2).chain(rep("A2", n_a2)));
+                    a_label = if n_a > n_a2 { "A1" } else { "A2" };
+                } else {
+                    alleles.extend(rep("A", n_a));
+                    a_label = "A";
+                    extra.push("A1 or A2 not determined: without shared phase c.1061delC could be on a deletional O allele such as ABO*O.01.22".to_owned());
+                }
             }
         }
     }
@@ -939,6 +952,46 @@ fn system_abo(sites: &Genotyped) -> Row {
     )
 }
 
+/// True for orientations that agree with every pair of heterozygous calls in
+/// a shared phase set. Two phased calls without PS share the chromosome set.
+fn duffy_orientation(sites: [&Site; 3], alleles: [[bool; 2]; 3]) -> bool {
+    [(0, 1), (0, 2), (1, 2)]
+        .into_iter()
+        .all(|(i, j)| match (&sites[i].phase, &sites[j].phase) {
+            (Some(p), Some(q))
+                if sites[i].n == Some(1) && sites[j].n == Some(1) && p.block == q.block =>
+            {
+                (alleles[i] == alleles[j]) == (p.alt_on == q.alt_on)
+            }
+            _ => true,
+        })
+}
+
+fn duffy_prediction([b, gata, weak]: [[bool; 2]; 3]) -> (String, String) {
+    // Sorting by these indices keeps Fya before Fyb and expressed before silent.
+    const LABELS: [&str; 8] = [
+        "FY*A",
+        "FY*A weak",
+        "FY*A GATA",
+        "FY*A GATA c.265T",
+        "FY*B",
+        "FY*X",
+        "FY*B GATA",
+        "FY*B GATA c.265T",
+    ];
+    let mut levels = [0; 2];
+    let mut calls = [0, 1].map(|i| {
+        let antigen = usize::from(b[i]);
+        if !gata[i] {
+            levels[antigen] = levels[antigen].max(if weak[i] { 1 } else { 2 });
+        }
+        4 * antigen + 2 * usize::from(gata[i]) + usize::from(weak[i])
+    });
+    calls.sort_unstable();
+    let [a, b] = levels.map(|level| ["-", "+w", "+"][level]);
+    (format!("Fy(a{a}b{b})"), calls.map(|i| LABELS[i]).join("/"))
+}
+
 fn system_duffy(sites: &Genotyped) -> Row {
     let (s125, sg, s265) = (
         site(sites, "FY_125"),
@@ -949,57 +1002,70 @@ fn system_duffy(sites: &Genotyped) -> Row {
     if !missing.is_empty() {
         return unknown("Duffy", &missing, "");
     }
-    let (nb, ng) = (s125.n.unwrap_or(0), sg.n.unwrap_or(0));
-    // One GATA box and one Fyb: the VCF's phase says which chromosome it
-    // is on, when both calls are phased in one phase set.
-    let phased_on_a = match (&s125.phase, &sg.phase) {
-        (Some(p), Some(q)) if nb == 1 && ng == 1 && p.block == q.block => {
-            Some(p.alt_on != q.alt_on)
+    let sites = [s125, sg, s265];
+    let mut predictions = Vec::new();
+    // Start with the promoter and weak marker on Fyb when phase is unavailable.
+    // Enumerating both orientations covers distinct phase sets and homozygotes.
+    for mask in 0..8 {
+        let alleles = std::array::from_fn(|i| match sites[i].n {
+            Some(1) => {
+                let first = mask & (1 << i) != 0;
+                [first, !first]
+            }
+            Some(2) => [true; 2],
+            _ => [false; 2],
+        });
+        if duffy_orientation(sites, alleles) {
+            let prediction = duffy_prediction(alleles);
+            if !predictions.contains(&prediction) {
+                predictions.push(prediction);
+            }
         }
-        _ => None,
-    };
-    let sil_b = if phased_on_a == Some(true) {
-        0
-    } else {
-        ng.min(nb)
-    };
-    let sil_a = ng - sil_b;
-    let (a_expr, b_expr) = ((2 - nb) - sil_a, nb - sil_b);
-    let (mut used, mut extra) = (vec![s125, sg], Vec::new());
-    let mut weak = 0;
-    if let Some(n265) = s265.n {
-        used.push(s265);
-        weak = n265.min(b_expr);
     }
-    let b_sign = if b_expr - weak > 0 {
-        "+"
-    } else if weak != 0 {
-        "+w"
-    } else {
-        "-"
-    };
-    let alleles: Vec<&str> = rep("FY*A", 2 - nb - sil_a)
-        .chain(rep("FY*A GATA", sil_a))
-        .chain(rep("FY*B", b_expr - weak))
-        .chain(rep("FY*X", weak))
-        .chain(rep("FY*B GATA", sil_b))
-        .collect();
-    match phased_on_a {
-        Some(on_a) => extra.push(format!(
-            "c.-67T>C (GATA box) stops Duffy expression on red cells only; the VCF's phase puts it on the {} chromosome",
-            if on_a { "Fya" } else { "Fyb" }
-        )),
-        None if ng != 0 => extra.push(
-            "c.-67T>C (GATA box) stops Duffy expression on red cells only; with no phase it is placed on the Fyb chromosome first, where it usually lies (FY*02N.01)"
-                .to_owned(),
-        ),
-        None => {}
+    let mut predictions = predictions.into_iter();
+    let (mut phenotype, genotype) = predictions.next().expect("a Duffy orientation exists");
+    let alternatives: Vec<String> = predictions.map(|(p, g)| format!("{p} ({g})")).collect();
+    let mut extra = Vec::new();
+    if sg.n.is_some_and(|n| n != 0) {
+        let promoter = "c.-67T>C (GATA box) stops Duffy expression on red cells only";
+        extra.push(match (&s125.phase, &sg.phase) {
+            (Some(p), Some(q)) if s125.n == Some(1) && sg.n == Some(1) && p.block == q.block => {
+                let antigen = if p.alt_on == q.alt_on { "Fyb" } else { "Fya" };
+                format!("{promoter}; the VCF's phase puts it on the {antigen} chromosome")
+            }
+            _ if s125.n == Some(1) && sg.n == Some(1) => {
+                format!("{promoter}; without shared phase the primary prediction puts it on Fyb (FY*02N.01)")
+            }
+            _ => promoter.to_owned(),
+        });
+    }
+    if !alternatives.is_empty() {
+        extra.push(format!(
+            "phase unresolved, possible alternative: {}",
+            alternatives.join(" or ")
+        ));
+    }
+    let used = sites
+        .into_iter()
+        .filter(|s| s.n.is_some())
+        .collect::<Vec<_>>();
+    let mut confidence = level_of(&used);
+    if !alternatives.is_empty() {
+        // A weak label needs resolved phase. Keep all possible weak states in
+        // the note and leave the primary prediction's presence/absence visible.
+        if phenotype.contains("+w") {
+            extra.push(format!("primary phase could give {phenotype}"));
+            phenotype = phenotype.replace("+w", "+");
+        }
+        if confidence == "high" {
+            confidence = "medium";
+        }
     }
     Row::new(
         "Duffy",
-        format!("Fy(a{}b{b_sign})", sign(a_expr > 0)),
-        alleles.join("/"),
-        level_of(&used),
+        phenotype,
+        genotype,
+        confidence,
         notes_of(&used, extra),
     )
 }
