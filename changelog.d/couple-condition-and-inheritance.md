@@ -1,0 +1,1 @@
+- Use condition-specific inheritance and gene-specific exon evidence in couple screening. Explain reproductive probabilities conditionally, handle PCDH19 and FMR1 separately, keep unresolved CYP21A2 duplication evidence out of shared carrier findings, and reject incomplete ClinVar input.
