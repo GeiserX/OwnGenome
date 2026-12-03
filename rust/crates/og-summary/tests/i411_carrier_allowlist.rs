@@ -78,8 +78,16 @@ fn words(values: &Value, gene: &str, keys: &[&str]) -> Vec<String> {
                     {
                         continue;
                     }
+                    let condition_status = if row.get("condition_not_acmg")
+                        == Some(&Value::Bool(true))
+                        && text("reason").starts_with("ClinVar lists ")
+                    {
+                        "condition mismatch held"
+                    } else {
+                        ""
+                    };
                     fields.push(format!(
-                        "{key}:{}:{}:{}:{}",
+                        "{key}:{}:{}:{}:{condition_status}:{}",
                         text("genotype"),
                         text("pair"),
                         text("verdict"),
@@ -294,12 +302,17 @@ fn matrix_of_210_small_variant_shapes() {
                         || row.ends_with("result unclear; confirm with clinical testing")
                 })
                 };
+                let review_preserved = if matches!(shape, Shape::DiseaseMismatch) {
+                    sf.iter().any(|row| {
+                        row.starts_with("not_reported:")
+                            && row.contains(":condition mismatch held:")
+                    }) && !carrier.is_empty()
+                } else {
+                    has_outcome(&sf) && has_outcome(&carrier)
+                };
                 if (expected && !definite)
                     || (!expected
-                        && (unsafe_word(&sf)
-                            || unsafe_word(&carrier)
-                            || !has_outcome(&sf)
-                            || !has_outcome(&carrier)))
+                        && (unsafe_word(&sf) || unsafe_word(&carrier) || !review_preserved))
                 {
                     failures.push(format!(
                         "{name}: expected definitive={expected}, SF={sf:?}, carrier={carrier:?}"
