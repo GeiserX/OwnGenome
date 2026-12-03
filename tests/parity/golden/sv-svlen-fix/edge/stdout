@@ -13,6 +13,6 @@ chr20	600	lower	acgta	n	.	PASS	SVTYPE=DUP;SVLEN=-4
 chr20	700	same	AC	GT	.	PASS	SVLEN=0
 chr20	800	short
 
-chr20	900	x	ACG	A	.	PASS	SVLEN=-2;END=902;ORIG_SVLEN=5
+chr20	900	x	ACG	A	.	PASS	SVLEN=-2;END=902;ORIG_SVLEN=5;ORIG_END=901
 #a comment line between records
 chr20	+1_000	under	ACG	A	.	PASS	SVLEN=-2;END=1002
