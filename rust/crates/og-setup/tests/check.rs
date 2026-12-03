@@ -1,9 +1,9 @@
 //! og setup check reads the component table og setup install installs from.
 //! These tests hold the two together: every installed path of the table is
 //! read by a check or listed in NOT_CHECKED with its reason, and the lists
-//! the check keeps beside the table (common.sh's DATA_FILES, the academic
+//! the check keeps beside the table (the installed small files, the academic
 //! scores of assets/pgs_scores.tsv) say what their sources say. The output
-//! itself is compared with validate-setup.sh's by tests/setup/check-ab.sh.
+//! is also exercised by the setup-check fake Docker cases.
 
 use og_setup::check::{
     self, Check, Colors, DATA_FILES, NOT_CHECKED, Report, days_since, fixed, pgs_rows, uncovered,
@@ -135,14 +135,17 @@ fn academic_scores_are_the_prs_academic_row() {
 }
 
 #[test]
-fn data_files_are_common_sh_s() {
-    let common = std::fs::read_to_string(root().join("scripts/lib/common.sh")).unwrap();
-    let line = common
-        .lines()
-        .find_map(|l| l.strip_prefix("DATA_FILES=\""))
-        .and_then(|l| l.strip_suffix('"'))
-        .expect("DATA_FILES in common.sh");
-    assert_eq!(line.split(' ').collect::<Vec<_>>(), DATA_FILES);
+fn checks_cover_the_installed_data_files() {
+    assert_eq!(
+        DATA_FILES,
+        [
+            "delly_exclude",
+            "cytoband",
+            "hla_dat",
+            "gencode_genes",
+            "gencode_exons"
+        ]
+    );
 }
 
 /// Runs bash SCRIPT with common.sh sourced; its stdout and status.
@@ -255,41 +258,11 @@ fn check_with_ref(reference: &str) -> Check {
     Check::new(&root(), Vars::from_map(env), "").unwrap()
 }
 
-/// check_bam_masked_reference read out of validate-setup.sh, run by bash
-/// with REF_FASTA on HEADER and validate-setup.sh's own line formats.
-fn bash_masked(reference: &str, header: &str) -> String {
-    let fun = Command::new("awk")
-        .arg(r"/^check_bam_masked_reference\(\) \{$/ {on = 1} on {print} on && /^}$/ {exit}")
-        .arg(root().join("scripts/validate-setup.sh"))
-        .output()
-        .unwrap();
-    let fun = String::from_utf8(fun.stdout).unwrap();
-    assert!(
-        fun.contains("_maskedGRC"),
-        "check_bam_masked_reference not found"
-    );
-    let o = Command::new("bash")
-        .arg("-c")
-        .arg(format!(
-            "set -euo pipefail
-pass() {{ echo \"  [OK]    $1\"; }}
-warn() {{ echo \"  [WARN]  $1\"; }}
-fail() {{ echo \"  [FAIL]  $1\"; }}
-{fun}
-REF_FASTA=$0 check_bam_masked_reference \"$1\""
-        ))
-        .arg(reference)
-        .arg(header)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&o.stdout).into_owned()
-}
-
-/// The hand-made headers of tests/test_validate_setup_masked.sh: the @PG
+/// The synthetic @PG
 /// lines of minimap2 and bwa-mem2 on either reference, none, one without a
 /// command line, merged ids, and _maskedGRC only in read names.
 #[test]
-fn masked_reference_lines_are_validate_setup_s() {
+fn masked_reference_detects_mismatched_and_mixed_bam_headers() {
     let stock = "/genome/reference/GRCh38_no_alt_analysis_set";
     let masked = format!("{stock}_maskedGRC");
     let sq = "@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr21\tLN:46709983";
@@ -326,38 +299,38 @@ fn masked_reference_lines_are_validate_setup_s() {
     );
     let quoted = format!("{sq}\n@PG\tID:bwa\tPN:bwa\tCL:bwa mem  \"{masked}.fasta\" 'R1.fq.gz'");
     let headers = [
-        mm2(&masked),
-        mm2(stock),
-        bwa(&masked),
-        bwa(stock),
-        none.clone(),
-        nocl.clone(),
-        rgname(stock),
-        rgname(&masked),
-        merged(stock, "minimap2.1"),
-        merged(&masked, "minimap2.1.1"),
-        both,
-        quoted,
-        sq.to_owned(),
+        (mm2(&masked), "OK", "FAIL"),
+        (mm2(stock), "FAIL", ""),
+        (bwa(&masked), "OK", "FAIL"),
+        (bwa(stock), "FAIL", ""),
+        (none, "WARN", ""),
+        (nocl, "WARN", ""),
+        (rgname(stock), "FAIL", ""),
+        (rgname(&masked), "OK", "FAIL"),
+        (merged(stock, "minimap2.1"), "FAIL", ""),
+        (merged(&masked, "minimap2.1.1"), "OK", "FAIL"),
+        (both, "FAIL", "FAIL"),
+        (quoted, "OK", "FAIL"),
+        (sq.to_owned(), "WARN", ""),
     ];
-    let mut n = 0;
-    for reference in [format!("{masked}.fasta"), format!("{stock}.fasta")] {
-        let c = check_with_ref(&reference);
-        for h in &headers {
+    let masked_check = check_with_ref(&format!("{masked}.fasta"));
+    let stock_check = check_with_ref(&format!("{stock}.fasta"));
+    for (header, masked_status, stock_status) in headers {
+        for (check, status) in [(&masked_check, masked_status), (&stock_check, stock_status)] {
             let mut out = Vec::new();
-            let mut r = Report::new(&mut out, Colors::default());
-            c.check_bam_masked_reference(&mut r, h, check::M5::Unknown);
-            let sh = bash_masked(&reference, h);
-            assert_eq!(
-                String::from_utf8(out).unwrap(),
-                sh,
-                "REF_FASTA={reference}\n{h}"
-            );
-            n += usize::from(!sh.is_empty());
+            let mut report = Report::new(&mut out, Colors::default());
+            check.check_bam_masked_reference(&mut report, &header, check::M5::Unknown);
+            let got = String::from_utf8(out).unwrap();
+            if status.is_empty() {
+                assert!(got.is_empty(), "{header}\n{got}");
+            } else {
+                assert!(
+                    got.trim_start().starts_with(&format!("[{status}]")),
+                    "{header}\n{got}"
+                );
+            }
         }
     }
-    // Most cases print a line, so an empty compare cannot pass them all.
-    assert!(n >= 10, "only {n} cases printed a line");
 }
 
 /// read_count_check of common.sh, run by bash, on the counts of
@@ -585,14 +558,8 @@ fn settings_file_utf8_error_precedes_outside_ref_fasta() {
     let g = d.join("genome");
     std::fs::create_dir_all(&g).unwrap();
     let copy = d.join("checkout");
-    std::fs::create_dir_all(copy.join("scripts/lib")).unwrap();
-    std::fs::copy(root().join("versions.env"), copy.join("versions.env")).unwrap();
-    std::fs::copy(
-        root().join("scripts/lib/common.sh"),
-        copy.join("scripts/lib/common.sh"),
-    )
-    .unwrap();
-    std::fs::write(copy.join("scripts/setup.sh"), b"# bad: \xff\n").unwrap();
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join("versions.env"), b"# bad: \xff\n").unwrap();
 
     let env = BTreeMap::from([
         ("GENOME_DIR".to_owned(), g.to_str().unwrap().to_owned()),

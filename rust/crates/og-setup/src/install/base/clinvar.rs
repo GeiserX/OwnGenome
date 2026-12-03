@@ -5,7 +5,6 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
-const URL: &str = "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/clinvar.vcf.gz";
 const RAW: &str = "clinvar.vcf.gz";
 const CHR: &str = "clinvar_chr.vcf.gz";
 const PATHOGENIC: &str = "clinvar_pathogenic_chr.vcf.gz";
@@ -27,8 +26,17 @@ pub(super) fn guard(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> Opti
 fn download(r: &Run, dir: &str, err: &mut dyn Write) -> bool {
     let raw = format!("{dir}/{RAW}");
     let index = format!("{raw}.tbi");
-    (keep::is_file(&raw) || r.fetch(URL, Path::new(&raw), "md5", &format!("{URL}.md5"), err))
-        && (keep::is_file(&index) || r.fetch(&format!("{URL}.tbi"), Path::new(&index), "", "", err))
+    let Some(url) = r.source_of("clinvar", "url", err) else {
+        return false;
+    };
+    let Some(checksum) = r.source_of("clinvar", "value", err) else {
+        return false;
+    };
+    let Some(index_url) = r.source_of("clinvar_index", "url", err) else {
+        return false;
+    };
+    (keep::is_file(&raw) || r.fetch(&url, Path::new(&raw), "md5", &checksum, err))
+        && (keep::is_file(&index) || r.fetch(&index_url, Path::new(&index), "", "", err))
 }
 
 pub(super) fn install(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {

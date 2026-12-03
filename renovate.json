@@ -120,9 +120,9 @@
     },
     {
       "customType": "regex",
-      "description": "IPD-IMGT/HLA release step 8 types against: HLA_DB_RELEASE in scripts/lib/common.sh. The IMGTHLA repository tags each release v<x.y.z>-alpha. setup.sh checks the new hla.dat against the md5 that release lists, and step 8 builds a new T1K index for it.",
-      "managerFilePatterns": ["/^scripts/lib/common\\.sh$/"],
-      "matchStrings": ["HLA_DB_RELEASE=\\$\\{HLA_DB_RELEASE:-(?<currentValue>\\d+\\.\\d+\\.\\d+)\\}"],
+      "description": "IPD-IMGT/HLA release used by step 8. OwnGenome checks hla.dat against its release checksum and builds a new T1K index.",
+      "managerFilePatterns": ["/^versions\\.env$/"],
+      "matchStrings": ["HLA_DB_RELEASE=\"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
       "depNameTemplate": "ANHIG/IMGTHLA",
       "datasourceTemplate": "github-tags",
       "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)-alpha$"

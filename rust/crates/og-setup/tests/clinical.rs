@@ -30,43 +30,6 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// The text of shell function NAME in scripts/lib/common.sh.
-fn common_fn(name: &str) -> String {
-    let t = fs::read_to_string(root().join("scripts/lib/common.sh")).unwrap();
-    let start = t
-        .find(&format!("\n{name}() {{\n"))
-        .unwrap_or_else(|| panic!("common.sh has no {name}()"));
-    let body = &t[start + 1..];
-    let end = body.find("\n}\n").unwrap();
-    body[..end + 3].to_owned()
-}
-
-/// bash -c SCRIPT in DIR under OG_SETUP=bash, with PATH (fake tools first)
-/// and ENV: exit code, stdout, stderr.
-fn bash(
-    script: &str,
-    dir: &Path,
-    path_first: Option<&Path>,
-    env: &[(&str, &str)],
-) -> (i32, String, String) {
-    let path = std::env::var("PATH").unwrap_or_default();
-    let path = match path_first {
-        Some(p) => format!("{}:{path}", p.display()),
-        None => path,
-    };
-    let mut c = Command::new("bash");
-    c.arg("-c").arg(script).current_dir(dir).env_clear();
-    c.env("PATH", path).env("OG_SETUP", "bash");
-    for (k, v) in env {
-        c.env(k, v);
-    }
-    let o = c.output().unwrap();
-    (
-        o.status.code().unwrap_or(255),
-        String::from_utf8_lossy(&o.stdout).into_owned(),
-        String::from_utf8_lossy(&o.stderr).into_owned(),
-    )
-}
-
 fn run_for(genome: &Path, downloads: &Path, keep_downloads: bool) -> Run {
     let mut m = BTreeMap::new();
     m.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
@@ -105,95 +68,6 @@ impl Probe for Fixed {
 /// og's and bash's clinical_disk_ok on one disk: status and stdout, with
 /// free KiB FREE (None: df prints nothing usable), an archive.part whose
 /// allocated KiB is USED (None: no partial download).
-fn disk_both(name: &str, free: Option<&str>, used: Option<&str>, peak: u64) -> [(bool, String); 2] {
-    let d = scratch(name);
-    let bin = d.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    let df = match free {
-        Some(f) => format!(
-            "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho 'fakefs 1 0 {f} 0% /'\n"
-        ),
-        None => "#!/bin/sh\nexit 1\n".to_owned(),
-    };
-    let du = format!(
-        "#!/bin/sh\nprintf '%s\\t%s\\n' '{}' \"$2\"\n",
-        used.unwrap_or("0")
-    );
-    for (n, t) in [("df", df), ("du", du)] {
-        fs::write(bin.join(n), t).unwrap();
-        fs::set_permissions(bin.join(n), fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let dir = d.join("vep_cache");
-    let archive = d.join("dl/cache.tar.gz");
-    fs::create_dir_all(d.join("dl")).unwrap();
-    if used.is_some() {
-        fs::write(d.join("dl/cache.tar.gz.part"), b"x").unwrap();
-    }
-    let script = format!(
-        "{}\nclinical_disk_ok {} {peak} 'VEP 116 cache' {}",
-        common_fn("clinical_disk_ok"),
-        dir.display(),
-        archive.display()
-    );
-    let (code, said, _) = bash(&script, &d, Some(&bin), &[("GENOME_DIR", "/g")]);
-    let mut out = Vec::new();
-    let ok = disk::clinical_disk_ok(
-        &Fixed(free.map(str::to_owned), used.map(str::to_owned)),
-        &dir,
-        peak,
-        "VEP 116 cache",
-        Some(disk::ClinicalArchive {
-            path: &archive,
-            bytes: None,
-        }),
-        "/g",
-        &mut out,
-    );
-    let _ = fs::remove_dir_all(&d);
-    [(code == 0, said), (ok, String::from_utf8(out).unwrap())]
-}
-
-/// The skip lines are bash's to the byte, at and around the 5 GB margin,
-/// with a partial download counted, at the rounding ties of awk's %.1f,
-/// and when df cannot be read.
-#[test]
-fn the_disk_check_is_clinical_disk_ok_s() {
-    let need = (56 + 5) * 1_048_576u64;
-    let cases: Vec<(String, Option<String>, Option<String>)> = vec![
-        ("exact".into(), Some(need.to_string()), None),
-        ("one-short".into(), Some((need - 1).to_string()), None),
-        ("zero".into(), Some("0".into()), None),
-        // 0.25 and 0.75 GB: ties, where a rounding rule shows.
-        ("tie-low".into(), Some("262144".into()), None),
-        ("tie-high".into(), Some("786432".into()), None),
-        (
-            "tie-big".into(),
-            Some((40 * 1_048_576 + 262_144).to_string()),
-            None,
-        ),
-        (
-            "part-fits".into(),
-            Some((need - 100).to_string()),
-            Some("100".into()),
-        ),
-        (
-            "part-short".into(),
-            Some((need - 100).to_string()),
-            Some("99".into()),
-        ),
-        ("no-df".into(), None, None),
-        ("bad-df".into(), Some("12a".into()), None),
-        ("bad-du".into(), Some(need.to_string()), Some("x".into())),
-    ];
-    for (name, free, used) in &cases {
-        let [b, o] = disk_both(name, free.as_deref(), used.as_deref(), 56);
-        assert_eq!(o, b, "{name}: og (left) and bash (right) differ");
-    }
-}
-
-// --- the installers, on small archives ------------------------------------------
-
-/// A gzipped tar of SRC's entries NAMES, at OUT.
 fn tgz(src: &Path, names: &[&str], out: &Path) {
     let s = Command::new("tar")
         .arg("-czf")
@@ -509,130 +383,6 @@ fn the_part_forms_are_checked() {
     );
 }
 
-/// common.sh's three helpers hand the work to og unless OG_SETUP=bash, as
-/// their first line.
-#[test]
-fn the_common_sh_helpers_are_thin_calls() {
-    for (f, part) in [
-        ("install_vep_cache", "vep-cache"),
-        ("clinical_disk_ok", "disk-ok"),
-        ("install_pcgr_bundle", "pcgr-bundle"),
-    ] {
-        let body = common_fn(f);
-        let first = body.lines().nth(1).unwrap_or_default();
-        assert_eq!(
-            first,
-            format!(
-                "  [ \"${{OG_SETUP:-og}}\" = bash ] || {{ og_setup install --part {part} \"$@\"; return; }}"
-            ),
-            "{f}"
-        );
-    }
-}
-
-/// Failed df or du (non-zero exit even with valid stdout) must fail the disk
-/// check, matching bash under `set -o pipefail`.
-#[test]
-fn failed_df_and_du_match_bash_and_refuse_install() {
-    const CHILD_DIR: &str = "OG_TEST_DISK_SHELL_DIR";
-    const CHILD_ARCHIVE: &str = "OG_TEST_DISK_SHELL_ARCHIVE";
-    const CHILD_OUT: &str = "OG_TEST_DISK_SHELL_OUT";
-    if let Ok(dir) = std::env::var(CHILD_DIR) {
-        let archive = std::env::var(CHILD_ARCHIVE).ok().filter(|s| !s.is_empty());
-        let mut out = Vec::new();
-        let ok = disk::clinical_disk_ok(
-            &disk::Shell,
-            Path::new(&dir),
-            56,
-            "VEP 116 cache",
-            archive.as_deref().map(|a| disk::ClinicalArchive {
-                path: Path::new(a),
-                bytes: None,
-            }),
-            "/g",
-            &mut out,
-        );
-        if let Ok(out_path) = std::env::var(CHILD_OUT) {
-            fs::write(out_path, &out).unwrap();
-        }
-        std::process::exit(if ok { 0 } else { 1 });
-    }
-
-    let cases = [
-        (
-            "df-exit-1",
-            "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho 'fakefs 83886080 0 83886080 0% /'\nexit 1\n",
-            "#!/bin/sh\nexit 0\n",
-            false,
-        ),
-        (
-            "du-exit-1",
-            "#!/bin/sh\necho 'Filesystem 1024-blocks Used Available Capacity Mounted on'\necho 'fakefs 41943040 0 41943040 0% /'\nexit 0\n",
-            "#!/bin/sh\nprintf '23068672\\t%s\\n' \"$2\"\nexit 1\n",
-            true,
-        ),
-    ];
-
-    let exe = std::env::current_exe().unwrap();
-    for (name, df_script, du_script, with_part) in cases {
-        let d = scratch(name);
-        let bin = d.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join("df"), df_script).unwrap();
-        fs::write(bin.join("du"), du_script).unwrap();
-        fs::set_permissions(bin.join("df"), fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(bin.join("du"), fs::Permissions::from_mode(0o755)).unwrap();
-
-        let dir_b = d.join("bash_vep_cache");
-        let dir_o = d.join("og_vep_cache");
-        let archive = d.join("dl/cache.tar.gz");
-        fs::create_dir_all(d.join("dl")).unwrap();
-        if with_part {
-            fs::write(d.join("dl/cache.tar.gz.part"), b"x").unwrap();
-        }
-
-        let script = format!(
-            "set -o pipefail\n{}\nclinical_disk_ok {} 56 'VEP 116 cache' {}",
-            common_fn("clinical_disk_ok"),
-            dir_b.display(),
-            archive.display()
-        );
-        let (b_code, b_out, _) = bash(&script, &d, Some(&bin), &[("GENOME_DIR", "/g")]);
-
-        let out_file = d.join("og.out");
-        let path = format!(
-            "{}:{}",
-            bin.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        let o = Command::new(&exe)
-            .args([
-                "--exact",
-                "failed_df_and_du_match_bash_and_refuse_install",
-                "--nocapture",
-            ])
-            .env("PATH", path)
-            .env(CHILD_DIR, &dir_o)
-            .env(CHILD_ARCHIVE, &archive)
-            .env(CHILD_OUT, &out_file)
-            .output()
-            .unwrap();
-        let o_code = o.status.code().unwrap_or(255);
-        let o_out = fs::read_to_string(&out_file).unwrap_or_default();
-        let _ = fs::remove_dir_all(&d);
-
-        assert_ne!(b_code, 0, "{name}: bash should fail");
-        assert_eq!(
-            o_code, b_code,
-            "{name}: og exit ({o_code}) != bash exit ({b_code}); og stdout: {o_out:?}"
-        );
-        assert_eq!(o_out, b_out, "{name}: og stdout != bash stdout");
-    }
-}
-
-/// When vep_cache/homo_sapiens exists, clinical_disk_ok must probe that
-/// directory (it may be on a separate filesystem) and reclaim any stopped
-/// staging directories inside it.
 #[test]
 fn vep_disk_check_probes_homo_sapiens_when_present() {
     use std::cell::RefCell;
@@ -788,75 +538,6 @@ fn empty_pcgr_data_dir_is_refused_as_partial() {
 /// The sha256 of each bash reference function clinical.rs and disk.rs were
 /// ported from. A change to one of them in common.sh or setup.sh must be
 /// ported to Rust before updating its sha256 here.
-const PORTED_FROM: [(&str, &str, &str); 5] = [
-    (
-        "scripts/lib/common.sh",
-        "clinical_disk_ok",
-        "2145b5d5487fe853e78a49664d3065cb77beaa0be0ab19907282e7f6d92f4d0a",
-    ),
-    (
-        "scripts/lib/common.sh",
-        "install_vep_cache",
-        "e1342bf381187a68467d8e142931122f618bd0509db4d6ed87ef3d67ff0a039a",
-    ),
-    (
-        "scripts/lib/common.sh",
-        "install_pcgr_bundle",
-        "c0964e26b1a0edd61f93b279b6f60915a7785707b7ca4c2a28ef02d953a596c9",
-    ),
-    (
-        "scripts/setup.sh",
-        "install_vep_cache_opt_in",
-        "b09a59476dda7e70b3a0345582ce2f51cc52af3c8db78752029d7693c88f42a8",
-    ),
-    (
-        "scripts/setup.sh",
-        "install_clinical_data",
-        "98e4e2cd40f0fc241e4e3d1aa39c5a05ce4f3bdbf59d3db6e99603f9ada92d04",
-    ),
-];
-
-fn shell_fn(rel_path: &str, name: &str) -> String {
-    let t = fs::read_to_string(root().join(rel_path)).unwrap();
-    let start = t
-        .find(&format!("\n{name}() {{\n"))
-        .unwrap_or_else(|| panic!("{rel_path} has no {name}()"));
-    let body = &t[start + 1..];
-    let end = body.find("\n}\n").unwrap();
-    body[..end + 3].to_owned()
-}
-
-fn sha256_bytes(bytes: &[u8]) -> String {
-    let d = scratch("sha");
-    let f = d.join("in");
-    fs::write(&f, bytes).unwrap();
-    let h = digest(Kind::Sha256, &f).unwrap();
-    let _ = fs::remove_dir_all(&d);
-    h
-}
-
-#[test]
-fn bash_clinical_functions_are_the_ones_ported() {
-    let mut changed = Vec::new();
-    for (rel_path, name, want) in PORTED_FROM {
-        let got = sha256_bytes(shell_fn(rel_path, name).as_bytes());
-        if got != want {
-            changed.push(format!("{rel_path}:{name} {got}"));
-        }
-    }
-    assert!(
-        changed.is_empty(),
-        "bash clinical reference functions changed since rust/crates/og-setup/src/install/clinical.rs \
-         was written from them; port the change to Rust and update PORTED_FROM: {changed:#?}"
-    );
-    // Control: one extra character changes the sha256.
-    let f = shell_fn("scripts/lib/common.sh", "install_vep_cache");
-    assert_ne!(sha256_bytes(format!("{f} ").as_bytes()), PORTED_FROM[1].2);
-}
-
-/// Publishing a staged tree uses atomic rename(2) with no cross-filesystem
-/// copy fallback; when vep_cache/homo_sapiens lives on another filesystem,
-/// staging happens under homo_sapiens so publication stays atomic.
 #[test]
 fn atomic_publish_refuses_cross_fs_and_stages_under_homo_sapiens() {
     use std::os::unix::fs::MetadataExt;
@@ -983,9 +664,7 @@ fn clinical_child(test: &str, fixture: &Path) -> Command {
                 fixture.display(),
                 std::env::var("PATH").unwrap()
             ),
-        )
-        .env_remove("OG_SETUP")
-        .env_remove("OG_SETUP_SCRIPT");
+        );
     cmd
 }
 

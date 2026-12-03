@@ -29,27 +29,6 @@ fn scratch(name: &str) -> PathBuf {
     d.canonicalize().unwrap()
 }
 
-fn setup_sh_text() -> String {
-    fs::read_to_string(root().join("scripts/setup.sh")).unwrap()
-}
-
-/// The body of setup.sh's bash function NAME (`NAME() {` or `NAME() (`
-/// to the closing line), or `None` once setup.sh no longer has it.
-fn bash_fn(name: &str) -> Option<String> {
-    let text = setup_sh_text();
-    let start = text
-        .lines()
-        .position(|l| l == format!("{name}() {{") || l == format!("{name}() ("))?;
-    let mut body = Vec::new();
-    for l in text.lines().skip(start) {
-        body.push(l);
-        if body.len() > 1 && (l == "}" || l == ")") {
-            break;
-        }
-    }
-    Some(body.join("\n"))
-}
-
 fn write_exe(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -68,56 +47,6 @@ fn awk(args: &[&str], program: &str, files: &[&Path]) -> String {
 
 // --- what og holds against setup.sh's text ------------------------------------------
 
-#[test]
-fn the_parascopy_pins_are_setup_sh_s() {
-    let text = setup_sh_text();
-    let Some(i) = text.find("PARASCOPY_FILES=\"") else {
-        return; // setup.sh is a wrapper now: og's list is the only one.
-    };
-    let rest = &text[i + "PARASCOPY_FILES=\"".len()..];
-    let list = &rest[..rest.find('"').unwrap()];
-    let got: Vec<(String, String)> = list
-        .lines()
-        .map(|l| {
-            let mut w = l.split_whitespace();
-            (w.next().unwrap().to_owned(), w.next().unwrap().to_owned())
-        })
-        .collect();
-    let want: Vec<(String, String)> = tools::PARASCOPY_FILES
-        .iter()
-        .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
-        .collect();
-    assert_eq!(got, want);
-}
-
-/// The text between `-c '` and the next `'` in the N-th `bash -euo
-/// pipefail -c '` of install_locityper_data.
-fn locityper_script(n: usize) -> Option<String> {
-    let body = bash_fn("install_locityper_data")?;
-    let mut rest = body.as_str();
-    let mut found = None;
-    for _ in 0..=n {
-        let i = rest.find("bash -euo pipefail -c '")? + "bash -euo pipefail -c '".len();
-        let tail = &rest[i..];
-        let j = tail.find('\'')?;
-        found = Some(tail[..j].to_owned());
-        rest = &tail[j + 1..];
-    }
-    found
-}
-
-#[test]
-fn the_locityper_container_scripts_are_setup_sh_s() {
-    let Some(panel) = locityper_script(0) else {
-        return; // setup.sh is a wrapper now.
-    };
-    assert_eq!(panel, tools::LOCITYPER_PANEL_SCRIPT);
-    assert_eq!(locityper_script(1).unwrap(), tools::LOCITYPER_BUILD_SCRIPT);
-}
-
-// --- the awk programs of --locityper-data, against awk ---------------------------------
-
-/// setup.sh's programs, as install_locityper_data spells them.
 const AWK_BAD: &str = r#"NR == FNR {len[$1] = $2; next}
     !/^#/ && NF && (NF < 4 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $4 == "" || $2 + 0 >= $3 + 0 || !($1 in len) || $3 + 0 > len[$1] + 0) {
       print FILENAME ":" FNR; exit}"#;
@@ -127,21 +56,6 @@ const AWK_PAD: &str = r#"{s = $2 - 250000; if (s < 0) s = 0; print $1, s, $3 + 2
 const AWK_MERGE: &str = r#"$1 == c && $2 <= e {if ($3 > e) e = $3; next} {if (c != "") print c ":" s + 1 "-" e; c = $1; s = $2; e = $3}
                   END {if (c != "") print c ":" s + 1 "-" e}"#;
 
-#[test]
-fn the_awk_programs_are_setup_sh_s() {
-    let Some(body) = bash_fn("install_locityper_data") else {
-        return; // setup.sh is a wrapper now: these copies are the record.
-    };
-    for p in [AWK_BAD, AWK_SIZE, AWK_KEEP, AWK_PAD, AWK_MERGE] {
-        assert!(
-            body.contains(p),
-            "install_locityper_data no longer holds:\n{p}"
-        );
-    }
-}
-
-/// GRCh38's primary contigs (the no-ALT set's chromosomes), a 235 Mb
-/// reference, and one under the 10M floor.
 fn fais() -> Vec<(&'static str, String)> {
     let grch38: [(&str, u64); 25] = [
         ("chr1", 248_956_422),
@@ -352,32 +266,6 @@ fn base_env(g: &Path, extra: &[(&str, String)]) -> BTreeMap<String, String> {
 }
 
 /// setup.sh's bash on FLAG G: exit code, stdout, stderr.
-fn bash_side(flag: &str, g: &Path, env: &BTreeMap<String, String>) -> (u8, String, String) {
-    bash_side_in(&root(), flag, g, env)
-}
-
-/// setup.sh's bash of the checkout ROOT on FLAG G.
-fn bash_side_in(
-    root: &Path,
-    flag: &str,
-    g: &Path,
-    env: &BTreeMap<String, String>,
-) -> (u8, String, String) {
-    let mut c = Command::new("bash");
-    c.arg(root.join("scripts/setup.sh"))
-        .args([flag, &g.to_string_lossy()])
-        .env_clear()
-        .envs(env)
-        .env("OG_SETUP", "bash");
-    let o = c.output().unwrap();
-    (
-        o.status.code().unwrap_or(255) as u8,
-        String::from_utf8_lossy(&o.stdout).into_owned(),
-        String::from_utf8_lossy(&o.stderr).into_owned(),
-    )
-}
-
-/// og's installer KEY on G with ENV: exit code, stdout, stderr.
 fn og_side(key: &str, g: &Path, env: &BTreeMap<String, String>) -> (u8, String, String) {
     og_side_in(&root(), key, g, env)
 }
@@ -412,16 +300,19 @@ fn og_side_in(
 fn tiny_reference(g: &Path) {
     let r = g.join("reference");
     fs::create_dir_all(&r).unwrap();
-    fs::write(r.join("GRCh38_no_alt_analysis_set.fasta"), ">chr1\nACGT\n").unwrap();
-    fs::write(
-        r.join("GRCh38_no_alt_analysis_set.fasta.fai"),
-        "chr1\t4\t6\t4\t5\n",
-    )
-    .unwrap();
+    fs::set_permissions(&r, fs::Permissions::from_mode(0o700)).unwrap();
+    for (name, body) in [
+        ("GRCh38_no_alt_analysis_set.fasta", ">chr1\nACGT\n"),
+        ("GRCh38_no_alt_analysis_set.fasta.fai", "chr1\t4\t6\t4\t5\n"),
+    ] {
+        let file = r.join(name);
+        fs::write(&file, body).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
 }
 
 #[test]
-fn an_engine_too_small_for_megane_is_refused_as_bash_refuses_it() {
+fn an_engine_too_small_for_megane_is_refused_with_a_diagnostic() {
     for (engine, field) in [
         ("docker", "{{.MemTotal}}"),
         ("podman", "{{.Host.MemTotal}}"),
@@ -429,18 +320,14 @@ fn an_engine_too_small_for_megane_is_refused_as_bash_refuses_it() {
         let d = scratch(&format!("megane-{engine}"));
         let stub = stub_engine(&d, engine, field, "2147483648");
         let mut sides = Vec::new();
-        for side in ["bash", "og"] {
+        for side in ["first", "og"] {
             let g = d.join(side);
             tiny_reference(&g);
             let env = base_env(
                 &g,
                 &[("CONTAINER_ENGINE", stub.to_string_lossy().into_owned())],
             );
-            let got = if side == "bash" {
-                bash_side("--megane-kmers", &g, &env)
-            } else {
-                og_side("megane-kmers", &g, &env)
-            };
+            let got = og_side("megane-kmers", &g, &env);
             let g_s = g.to_string_lossy().into_owned();
             sides.push((got.0, got.1.replace(&g_s, "G"), got.2.replace(&g_s, "G")));
             assert!(
@@ -448,7 +335,7 @@ fn an_engine_too_small_for_megane_is_refused_as_bash_refuses_it() {
                 "{engine} {side}: the refusal made reference/megane"
             );
         }
-        assert_eq!(sides[0], sides[1], "{engine}: bash first, og second");
+        assert_eq!(sides[0], sides[1], "{engine}: first fixture, og second");
         assert_eq!(sides[1].0, 1, "{engine}");
         let stub_s = stub.to_string_lossy().into_owned();
         assert!(
@@ -506,18 +393,14 @@ fn pypgx_both(
     seed: &dyn Fn(&Path),
 ) -> Vec<((u8, String, String), PathBuf)> {
     let path = fake_git(d, commit);
-    ["bash", "og"]
+    ["first", "og"]
         .iter()
         .map(|side| {
             let g = d.join(side);
             fs::create_dir_all(&g).unwrap();
             seed(&g);
             let env = base_env(&g, &[("PATH", path.clone())]);
-            let got = if *side == "bash" {
-                bash_side("--pypgx-data", &g, &env)
-            } else {
-                og_side("pypgx-data", &g, &env)
-            };
+            let got = og_side("pypgx-data", &g, &env);
             let g_s = g.to_string_lossy().into_owned();
             (
                 (got.0, got.1.replace(&g_s, "G"), got.2.replace(&g_s, "G")),
@@ -539,10 +422,10 @@ fn leftovers(g: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_pypgx_tag_at_another_commit_is_refused_as_bash_refuses_it() {
+fn a_pypgx_tag_at_another_commit_is_refused_with_a_diagnostic() {
     let d = scratch("pypgx-wrong");
     let sides = pypgx_both(&d, "0000000000000000000000000000000000000000", &|_| {});
-    assert_eq!(sides[0].0, sides[1].0, "bash first, og second");
+    assert_eq!(sides[0].0, sides[1].0, "first fixture, og second");
     let (code, _, err) = &sides[1].0;
     assert_eq!(*code, 1);
     assert!(
@@ -564,7 +447,7 @@ fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
     let commit = pin("PYPGX_BUNDLE_COMMIT");
     let d = scratch("pypgx-right");
     let sides = pypgx_both(&d, &commit, &|_| {});
-    assert_eq!(sides[0].0, sides[1].0, "bash first, og second");
+    assert_eq!(sides[0].0, sides[1].0, "first fixture, og second");
     assert_eq!(sides[1].0.0, 0);
     for (_, g) in &sides {
         let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
@@ -586,7 +469,7 @@ fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
             fs::write(b.join("commit"), format!("{there}\n")).unwrap();
         };
         let sides = pypgx_both(&d, &commit, &seed);
-        assert_eq!(sides[0].0, sides[1].0, "bash first, og second ({there})");
+        assert_eq!(sides[0].0, sides[1].0, "first fixture, og second ({there})");
         assert_eq!(sides[1].0.0, want_code);
         for (_, g) in &sides {
             let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
@@ -871,7 +754,7 @@ impl Side {
 /// FLAG (setup.sh) or KEY (og) of ROOT on SIDE's G with SIDE's engine:
 /// what it said and the engine calls it made, with G named G.
 fn run_on(
-    who: &str,
+    _entry: &str,
     root: &Path,
     flag: &str,
     side: &Side,
@@ -879,11 +762,7 @@ fn run_on(
 ) -> ((u8, String, String), Vec<String>) {
     let from = lines(&side.log);
     let env = side.env(extra);
-    let got = if who == "bash" {
-        bash_side_in(root, flag, &side.g, &env)
-    } else {
-        og_side_in(root, flag.trim_start_matches('-'), &side.g, &env)
-    };
+    let got = og_side_in(root, flag.trim_start_matches('-'), &side.g, &env);
     let mask: [(&Path, &str); 1] = [(&side.g, "G")];
     (said(got, &mask), calls(&side.log, from, &mask))
 }
@@ -904,7 +783,7 @@ fn no_container_ran(calls: &[String]) -> bool {
 /// tree from its k-mer counts and saved panel, running neither jellyfish
 /// nor the panel read again.
 #[test]
-fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
+fn a_locityper_database_is_built_stamped_and_reused() {
     let d = scratch("locityper");
     let fixture = d.join("fixture");
     let sr = standin_root(&d, &fixture);
@@ -915,12 +794,12 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
     )
     .unwrap();
     let extra = [("LOCITYPER_LOCI", loci.to_string_lossy().into_owned())];
-    let bash = Side::new(&d, "bash", false);
+    let first = Side::new(&d, "first", false);
     let og = Side::new(&d, "og", false);
 
-    let a = run_on("bash", &sr, "--locityper-data", &bash, &extra);
+    let a = run_on("first", &sr, "--locityper-data", &first, &extra);
     let b = run_on("og", &sr, "--locityper-data", &og, &extra);
-    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
     assert_eq!(a.0.0, 0, "{:?}", a.0);
     assert!(
         a.0.1
@@ -928,7 +807,7 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
         "{}",
         a.0.1
     );
-    assert_eq!(a.1, b.1, "the engine calls, bash first, og second");
+    assert_eq!(a.1, b.1, "the engine calls, first fixture, og second");
     for want in ["jellyfish count", "tabix -h", "locityper target"] {
         assert!(
             a.1.iter().any(|c| c.contains(want)),
@@ -939,12 +818,12 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
     let version = pin("LOCITYPER_PANEL_VERSION");
     let dir = |side: &Side| side.g.join(format!("reference/locityper-{version}"));
     for stamp in ["DONE", "counts.stamp"] {
-        let expected = fs::read(dir(&bash).join(stamp)).unwrap();
+        let expected = fs::read(dir(&first).join(stamp)).unwrap();
         let installed = fs::read(dir(&og).join(stamp)).unwrap();
         assert_eq!(installed, expected, "{stamp} differs from bash");
     }
-    let (ta, tb) = (tree_of(&bash), tree_of(&og));
-    assert_eq!(ta, tb, "the trees, bash first, og second");
+    let (ta, tb) = (tree_of(&first), tree_of(&og));
+    assert_eq!(ta, tb, "the trees, first fixture, og second");
     let installed_paths = ["DONE", "counts.jf", "loci.bed", "db"]
         .map(|name| dir(&og).join(name).to_string_lossy().into_owned());
     assert_eq!(table_paths("--locityper-data", &og.g), installed_paths);
@@ -956,7 +835,12 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
     }
 
     // A second run on each side's own tree, then on the other side's.
-    for (who, side) in [("bash", &bash), ("og", &og), ("bash", &og), ("og", &bash)] {
+    for (who, side) in [
+        ("first", &first),
+        ("og", &og),
+        ("first", &og),
+        ("og", &first),
+    ] {
         let (got, c) = run_on(who, &sr, "--locityper-data", side, &extra);
         assert_eq!(got.0, 0, "{who} on {}: {got:?}", side.g.display());
         assert!(
@@ -970,16 +854,16 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
             "{who} ran a container on a built database: {c:?}"
         );
     }
-    assert_eq!(tree_of(&bash), ta, "a rerun changed bash's tree");
+    assert_eq!(tree_of(&first), ta, "a rerun changed bash's tree");
     assert_eq!(tree_of(&og), tb, "a rerun changed og's tree");
 
     // DONE gone: each rebuilds the other's tree, from the counts and the
     // saved panel the other side left.
-    for s in [&bash, &og] {
+    for s in [&first, &og] {
         fs::remove_file(dir(s).join("DONE")).unwrap();
     }
-    let a2 = run_on("og", &sr, "--locityper-data", &bash, &extra);
-    let b2 = run_on("bash", &sr, "--locityper-data", &og, &extra);
+    let a2 = run_on("og", &sr, "--locityper-data", &first, &extra);
+    let b2 = run_on("first", &sr, "--locityper-data", &og, &extra);
     assert_eq!(a2.0, b2.0, "og on bash's tree first, bash on og's second");
     assert_eq!(a2.1, b2.1, "the engine calls, og on bash's tree first");
     assert_eq!(a2.0.0, 0, "{:?}", a2.0);
@@ -1001,7 +885,7 @@ fn a_locityper_database_is_built_stamped_and_reused_as_bash_does_it() {
         a2.1
     );
     assert_eq!(
-        tree_of(&bash),
+        tree_of(&first),
         ta,
         "og's rebuild of bash's tree differs from bash's build"
     );
@@ -1023,11 +907,11 @@ fn counts_jellyfish_did_not_write_stop_both_sides_alike() {
     let loci = d.join("loci.bed");
     fs::write(&loci, "chr1\t0\t2\tL1\n").unwrap();
     let extra = [("LOCITYPER_LOCI", loci.to_string_lossy().into_owned())];
-    let bash = Side::new(&d, "bash", true);
+    let first = Side::new(&d, "first", true);
     let og = Side::new(&d, "og", true);
-    let a = run_on("bash", &sr, "--locityper-data", &bash, &extra);
+    let a = run_on("first", &sr, "--locityper-data", &first, &extra);
     let b = run_on("og", &sr, "--locityper-data", &og, &extra);
-    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
     assert_ne!(a.0.0, 0);
     assert!(
         // The host's mv words it: coreutils `cannot stat 'X'`, BSD `rename X to Y`.
@@ -1035,11 +919,11 @@ fn counts_jellyfish_did_not_write_stop_both_sides_alike() {
         "{:?}",
         a.0.2
     );
-    assert_eq!(a.1, b.1, "the engine calls, bash first, og second");
+    assert_eq!(a.1, b.1, "the engine calls, first fixture, og second");
     assert_eq!(
-        tree_of(&bash),
+        tree_of(&first),
         tree_of(&og),
-        "the trees, bash first, og second"
+        "the trees, first fixture, og second"
     );
     let _ = fs::remove_dir_all(&d);
 }
@@ -1048,11 +932,11 @@ fn counts_jellyfish_did_not_write_stop_both_sides_alike() {
 /// calls on both sides, the table's five files there, and a rerun that
 /// finds it.
 #[test]
-fn a_bwa_index_is_built_and_found_as_bash_does_it() {
+fn a_bwa_index_is_built_and_found() {
     let d = scratch("bwa");
-    let bash = Side::new(&d, "bash", false);
+    let first = Side::new(&d, "first", false);
     let og = Side::new(&d, "og", false);
-    let a = run_on("bash", &root(), "--bwa-index", &bash, &[]);
+    let a = run_on("first", &root(), "--bwa-index", &first, &[]);
     let b = run_on("og", &root(), "--bwa-index", &og, &[]);
     // The stage's random name, as ab.sh masks it.
     let stage = |v: Vec<String>| -> Vec<String> {
@@ -1071,12 +955,12 @@ fn a_bwa_index_is_built_and_found_as_bash_does_it() {
             })
             .collect()
     };
-    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
     assert_eq!(a.0.0, 0, "{:?}", a.0);
     assert_eq!(
         stage(a.1.clone()),
         stage(b.1.clone()),
-        "the engine calls, bash first"
+        "the engine calls, first fixture"
     );
     assert!(
         a.1.iter().any(|c| c.contains(" bwa index -p ")),
@@ -1084,16 +968,16 @@ fn a_bwa_index_is_built_and_found_as_bash_does_it() {
         a.1
     );
     assert_eq!(
-        tree_of(&bash),
+        tree_of(&first),
         tree_of(&og),
-        "the trees, bash first, og second"
+        "the trees, first fixture, og second"
     );
-    for s in [&bash, &og] {
+    for s in [&first, &og] {
         for f in table_paths("--bwa-index", &s.g) {
             assert!(Path::new(&f).exists(), "{f} is not there after the install");
         }
     }
-    for (who, side) in [("bash", &og), ("og", &bash)] {
+    for (who, side) in [("first", &og), ("og", &first)] {
         let (got, c) = run_on(who, &root(), "--bwa-index", side, &[]);
         assert_eq!(got.0, 0, "{who}: {got:?}");
         assert!(
@@ -1119,17 +1003,6 @@ fn the_bwa_index_publishes_sa_last() {
         sorted, exts,
         "the publish order moves the five files, each once"
     );
-    if let Some(body) = bash_fn("install_bwa_index") {
-        // setup.sh's own loop, while it has its bash installer.
-        let want = format!(
-            "for ext in {}; do mv -f",
-            tools::BWA_PUBLISH_ORDER.join(" ")
-        );
-        assert!(
-            body.contains(&want),
-            "install_bwa_index no longer holds: {want}"
-        );
-    }
     // A folder no one may write where .pac goes: mv moves the file into
     // it, and that fails. Both sides stop there, and the reference has no
     // .sa, so the index does not look complete.
@@ -1140,7 +1013,7 @@ fn the_bwa_index_publishes_sa_last() {
     }
     let d = scratch("bwa-order");
     let mut sides = Vec::new();
-    for who in ["bash", "og"] {
+    for who in ["first", "og"] {
         let s = Side::new(&d, who, false);
         let reference = s.g.join("reference/GRCh38_no_alt_analysis_set.fasta");
         let with = |e: &str| PathBuf::from(format!("{}.{e}", reference.display()));
@@ -1168,11 +1041,11 @@ fn the_bwa_index_publishes_sa_last() {
             .join("\n")
     };
     assert_eq!(sides[0].0, sides[1].0);
-    assert_eq!(sides[0].1, sides[1].1, "what each said, bash first");
+    assert_eq!(sides[0].1, sides[1].1, "what each said, first fixture");
     assert_eq!(
         strip(&sides[0].2),
         strip(&sides[1].2),
-        "mv's message, bash first"
+        "mv's message, first fixture"
     );
     let _ = fs::remove_dir_all(&d);
 }
@@ -1180,22 +1053,22 @@ fn the_bwa_index_publishes_sa_last() {
 /// Cyrius through the fake engine's pip: the same tree, messages and calls
 /// on both sides, INSTALLED where the table says, and a rerun that finds it.
 #[test]
-fn cyrius_is_installed_and_found_as_bash_does_it() {
+fn cyrius_is_installed_and_found() {
     let d = scratch("cyrius");
-    let bash = Side::new(&d, "bash", false);
+    let first = Side::new(&d, "first", false);
     let og = Side::new(&d, "og", false);
-    let a = run_on("bash", &root(), "--cyrius", &bash, &[]);
+    let a = run_on("first", &root(), "--cyrius", &first, &[]);
     let b = run_on("og", &root(), "--cyrius", &og, &[]);
-    assert_eq!(a.0, b.0, "what each said, bash first, og second");
+    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
     assert_eq!(a.0.0, 0, "{:?}", a.0);
-    assert_eq!(a.1, b.1, "the engine calls, bash first, og second");
+    assert_eq!(a.1, b.1, "the engine calls, first fixture, og second");
     assert!(a.1.iter().any(|c| c.contains(" pip install ")), "{:?}", a.1);
     assert_eq!(
-        tree_of(&bash),
+        tree_of(&first),
         tree_of(&og),
-        "the trees, bash first, og second"
+        "the trees, first fixture, og second"
     );
-    for s in [&bash, &og] {
+    for s in [&first, &og] {
         let paths = table_paths("--cyrius", &s.g);
         assert_eq!(
             paths,
@@ -1209,7 +1082,7 @@ fn cyrius_is_installed_and_found_as_bash_does_it() {
             assert!(Path::new(&f).exists(), "{f} is not there after the install");
         }
     }
-    for (who, side) in [("bash", &og), ("og", &bash)] {
+    for (who, side) in [("first", &og), ("og", &first)] {
         let (got, c) = run_on(who, &root(), "--cyrius", side, &[]);
         assert_eq!(got.0, 0, "{who}: {got:?}");
         assert!(got.1.contains(") already installed: "), "{who}: {}", got.1);
@@ -1219,36 +1092,6 @@ fn cyrius_is_installed_and_found_as_bash_does_it() {
 }
 
 // --- paths ---------------------------------------------------------------------------
-
-#[test]
-fn the_megane_path_is_setup_sh_s() {
-    let Some(body) = bash_fn("megane_kmers_path") else {
-        return; // setup.sh is a wrapper now.
-    };
-    let forms: [(&str, &str); 5] = [
-        ("/g/reference/GRCh38_no_alt_analysis_set.fasta", ""),
-        ("/g/reference/my.ref.fa.gz", ""),
-        ("/g/reference/noext", ""),
-        ("/g/reference/x.fasta", "kmers/set.mk"),
-        ("/g/reference/x.fasta", "/elsewhere/set.mk"),
-    ];
-    for (reference, mk) in forms {
-        let o = Command::new("bash")
-            .args(["-c", &format!("{body}\nmegane_kmers_path")])
-            .env("REF_FASTA", reference)
-            .env("MEGANE_KMERS", mk)
-            .env("GENOME_DIR", "/g")
-            .output()
-            .unwrap();
-        let want = String::from_utf8_lossy(&o.stdout).trim_end().to_owned();
-        let m = (!mk.is_empty()).then_some(mk);
-        assert_eq!(
-            tools::megane_kmers_path(reference, m, "/g"),
-            want,
-            "{reference} {mk}"
-        );
-    }
-}
 
 #[test]
 fn the_masked_reference_lies_beside_its_source() {

@@ -61,7 +61,6 @@ pub const ANCESTRY_FINE_MAP_URL: &str =
 pub const ANCESTRY_FINE_MAP_MIRROR_URL: &str = "https://web.archive.org/web/20260306143720id_/https://bochet.gcc.biostat.washington.edu/beagle/genetic_maps/plink.GRCh38.map.zip";
 pub const ARCHAIC_URL: &str = "https://cdna.eva.mpg.de/neandertal/Vindija/VCF";
 pub const ARCHAIC_FILTERBED_URL: &str = "https://cdna.eva.mpg.de/neandertal/Vindija/FilterBed";
-pub const ARCHAIC_1KG_SITES_URL: &str = "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/release/20130502/ALL.wgs.phase3_shapeit2_mvncall_integrated_v5c.20130502.sites.vcf.gz";
 pub const ARCHAIC_STRICT_MASK_URL: &str = "https://ftp.1000genomes.ebi.ac.uk/vol1/ftp/data_collections/1000_genomes_project/working/20160622_genome_mask_GRCh38/StrictMask/20160622.allChr.mask.bed";
 pub const ARCHAIC_SEGDUPS_URL: &str =
     "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/database/genomicSuperDups.txt.gz";
@@ -2594,7 +2593,9 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
             if !valid {
                 let md5k = val(r, "ARCHAIC_1KG_SITES_MD5");
                 if !has_md5(&sites, &md5k)
-                    && !r.fetch(ARCHAIC_1KG_SITES_URL, &sites, "md5", &md5k, err)
+                    && !r
+                        .source_of("archaic_1kg_sites", "url", err)
+                        .is_some_and(|url| r.fetch(&url, &sites, "md5", &md5k, err))
                 {
                     return Err(warn(
                         out,

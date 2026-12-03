@@ -41,8 +41,6 @@ scripts/ci/gen-containers-config.sh	11
 scripts/ci/image-smoke.sh	4
 scripts/owngenome-view.sh	1
 scripts/run-all.sh	2
-scripts/setup.sh	7
-scripts/validate-setup.sh	3
 tests/e2e/cn-report-1-tables.sh	1
 tests/e2e/consumer-export-1.sh	3
 tests/e2e/followups-cn-1-couple-report.sh	2
@@ -69,6 +67,5 @@ tests/smoke/eklipse.sh	1
 tests/smoke/hipstr.sh	1
 tests/smoke/pgsc-pyyaml.sh	1
 tests/smoke/pharmcat.sh	1
-tests/test_fixitfelix.sh	1
 tests/test_owngenome_view.sh	3
 tests/test_prs_memory.sh	3
