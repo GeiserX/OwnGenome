@@ -201,7 +201,14 @@ impl Carrier {
         rows.sort_by_key(|(i, _)| *i);
         let (mut carriers, mut both, mut set_aside, mut uncertain) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for (raw, (_, row)) in items.into_iter().zip(rows) {
+        for (raw, (_, mut row)) in items.into_iter().zip(rows) {
+            if !raw.aside
+                && row.genotype == Genotype::Het
+                && context.verified_one_copy_x_het(&raw.key)
+            {
+                row.genotype = Genotype::Unknown;
+                row.decision = Some(Decision::Unclear);
+            }
             let mut item = raw.item;
             item.insert("genotype".into(), Value::Str(row.genotype.word().into()));
             item.insert("zygosity".into(), Value::Str(row.genotype.word().into()));

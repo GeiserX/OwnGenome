@@ -340,6 +340,22 @@ impl Context {
         ctx
     }
 
+    /// A diploid heterozygote in the exact sample callset conflicts with
+    /// one measured X copy outside the pseudoautosomal regions.
+    pub(super) fn verified_one_copy_x_het(&self, allele: &VKey) -> bool {
+        chrom(&allele.0) == "X"
+            && self
+                .copies
+                .0
+                .is_some_and(|x| (x - 1.0).abs() <= super::sections::KARYOTYPE_TOL)
+            && self.par_x.as_ref().is_some_and(|regions| {
+                !regions
+                    .iter()
+                    .any(|&(start, stop)| start < end(allele) && allele.1 <= stop)
+            })
+            && matches!(&self.source, SourceSites::Verified(sites) if sites.get(&key(allele)) == Some(&1))
+    }
+
     pub(super) fn load_sites(
         &mut self,
         path: &str,
