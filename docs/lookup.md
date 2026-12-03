@@ -5,7 +5,7 @@
 Answers "what is my genotype at rs4988235?", "what do I have at chr2:135851076?" or "what do I carry in CFTR?" from the files the pipeline already wrote. You do not open a VCF by hand.
 
 - **A site** (an rsID or a GRCh38 position): your genotype from the gVCF of [step 3](03-variant-calling.md), its read depth and genotype quality, and, when you carry a variant there, its gene, consequence, ClinVar significance and gnomAD frequency from the annotated VCF of [step 13](13-vep-annotation.md).
-- **A gene**: every variant called in it with the same details, and how many of the gene's bases have a call at all.
+- **A gene**: the variants listed for it in the selected file, with the same details, and how many of the gene's bases have a usable genotype call.
 - Both end with what the reports already say about the gene or the rsID: PharmCAT and CPIC, the ClinVar screen, the couple carrier screen, the traits panel and every other section of `summary.json` that names it. A ClinVar hit names its rsIDs when step 13 ran (VEP's `Existing_variation`), so an rsID query finds the hit too.
 - To find which sections name a gene or rsID without reading the genome, use the list the HTML report closes with, or the search box on the live site. Both come from `<sample>_search_index.json` ([HTML report](24-html-report.md)), built with the same rule as the "in the reports" part here, so the two find the same sections. The index also holds the genes of steps 23 and 31 from their tables, which `summary.json` only counts.
 
@@ -25,7 +25,7 @@ Most questions about a genome are about one variant or one gene, often one a doc
 
 | File | Needed | What it gives |
 |---|---|---|
-| `${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz` (step 3) | yes (else the VCF) | the genotype at any position |
+| `${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz` (step 3) | yes (else the VCF) | the genotype and available evidence at positions represented in the file |
 | `${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz` (step 30) or `_vep.vcf.gz` (step 13) | no | gene, consequence, HGVS, ClinVar, gnomAD of your variants |
 | `${SAMPLE}/summary.json` (`generate-report.sh`) | no | what the reports say |
 | `reference/consumer/23andme_v5_sites_dbsnp<build>.tsv.gz` (`setup.sh --consumer-sites`) | no | the position of 613,971 rsIDs, also where you match the reference |
@@ -76,12 +76,14 @@ How to read the genotype line:
 |---|---|
 | `A/A (homozygous reference, inside the reference block ...)` | you match the reference here; the base is shown when the site table or a pipeline table knows it, else `ref/ref` |
 | `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
-| `no call (no gVCF record covers this position ...)` | no reads here, or the caller made no call: unknown, not the reference |
-| `no call (reference block ... has no genotype)` | the caller saw the position but could not call it |
+| `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
+| `no call (reference block ... has no genotype)` | the block supplies no called allele |
+| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, or a failed caller filter. The original GT and available depth and quality are shown |
+| `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
-For a gene, the line `N of M bases have a genotype call` tells you how much of the gene was readable. Each base counts once, also where two gVCF records cover it (a deletion and the reference block after it). A variant can only be missing from the list where there is no call.
+For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. The variant list reflects the selected file and its filters and annotations.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
 
