@@ -457,9 +457,8 @@ fn an_array_match_alone_does_not_supply_a_partner_carrier_call() {
     let (rows, report) = screen(&t, "array", &confirmed, &array, true);
     assert!(report.contains("Genotyping array call"), "{report}");
     assert!(
-        !rows
-            .get("CFTR")
-            .is_some_and(|row| row["offspring_risk"] == "1 in 4 per pregnancy")
+        rows.get("CFTR")
+            .is_none_or(|row| row["offspring_risk"] != "1 in 4 per pregnancy")
     );
     // Only the measured call reaches the table.
     assert_eq!(cell(&rows, "CFTR", "result"), "one_partner");
