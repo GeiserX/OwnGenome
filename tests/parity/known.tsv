@@ -469,11 +469,6 @@ couple-screen	x-linked-repeats	out/B_couple_carrier.tsv	the report preserves rep
 couple-screen	x-linked-repeats	out/couple_A_B.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
 couple-screen	x-linked-repeats	out/couple_A_B.md	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
 couple-screen	x-linked-repeats	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
-summary-collect	all-nf	all-nf.json	a single T1K allele leaves the second allele unresolved
-report-render	c-nf	c-nf.txt	a single T1K allele leaves the second allele unresolved
-report-render	c-nf	c-nf.html	a single T1K allele leaves the second allele unresolved
-report-render	all-nf	all-nf.txt	a single T1K allele leaves the second allele unresolved
-report-render	all-nf	all-nf.html	a single T1K allele leaves the second allele unresolved
 
 # Intentional blood group expectations after requiring genotype evidence.
 bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
@@ -564,6 +559,7 @@ bloodtype	vcf-quirks	t.tsv	Marker genotypes require VCF evidence. H deficiency a
 bloodtype	vcf-quirks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 cn-engine	full	evidence.rhd.tsv	Read depth over the marker does not supply a genotype.
 cn-engine	full	bloodtype.rhd.tsv	Missing pseudogene genotypes leave RhD undetermined while preserving the observed 1.92-copy depth estimate.
+
 # Clinical MEI catalog windows report nearby calls without assigning a disease allele.
 mei-report	annotsv	s.tsv	MEI catalog window evidence and allele confirmation wording
 mei-report	annotsv-empty	s.tsv	MEI catalog window evidence and allele confirmation wording
@@ -571,3 +567,8 @@ mei-report	classes	s.tsv	MEI catalog window evidence and allele confirmation wor
 mei-report	filtered	s.tsv	MEI catalog window evidence and allele confirmation wording
 mei-report	filtered-pass	s.tsv	MEI catalog window evidence and allele confirmation wording
 mei-report	fktn-seen	s.tsv	MEI catalog window evidence and allele confirmation wording
+summary-collect	all-nf	all-nf.json	a single T1K allele leaves the second allele unresolved
+report-render	c-nf	c-nf.txt	a single T1K allele leaves the second allele unresolved
+report-render	c-nf	c-nf.html	a single T1K allele leaves the second allele unresolved
+report-render	all-nf	all-nf.txt	a single T1K allele leaves the second allele unresolved
+report-render	all-nf	all-nf.html	a single T1K allele leaves the second allele unresolved
