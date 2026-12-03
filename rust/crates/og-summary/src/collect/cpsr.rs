@@ -22,6 +22,13 @@ pub fn is_pathogenic_class(class: &str) -> bool {
     PLP.contains(&norm_class(Some(class)).as_str())
 }
 
+/// Whether two available classifications disagree on pathogenicity.
+pub fn classifications_disagree(a: &str, b: &str) -> bool {
+    let a = norm_class(Some(a));
+    let b = norm_class(Some(b));
+    !a.is_empty() && !b.is_empty() && PLP.contains(&a.as_str()) != PLP.contains(&b.as_str())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cpsr {
     pub html_report: bool,
@@ -195,8 +202,7 @@ fn compare(i: &Inputs, rows: &[DictRow], cols: &[&str], col: &str) -> Result<Com
             own_benign += 1;
         }
         let is_plp = is(&final_) || is(&mine);
-        let differ =
-            own.is_some() && !clinvar.is_empty() && !mine.is_empty() && is(&clinvar) != is(&mine);
+        let differ = classifications_disagree(&clinvar, &mine);
         if !(is_plp || differ) {
             continue;
         }
