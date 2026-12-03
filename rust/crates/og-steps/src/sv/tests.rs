@@ -480,6 +480,8 @@ fn clinical_common_uses_frequency_and_overlap_from_one_bed_record() {
             "chr20\t41001\t49002\tshifted\t20:41001-49002\t0.03\n",
             "20\t80999\t97001\tboundary\t20:80999-97001\t0.01\n",
             "20\t120999\t129000\tlow\t20:120999-129000\t0.009\n",
+            "20\t144999\t153000\tintronic\t20:145000-153000\t0.02\n",
+            "20\t170999\t179000\texact\t20:171000-179000\t0.02\n",
         ),
     );
     let class45 = put(
@@ -516,6 +518,10 @@ fn clinical_common_uses_frequency_and_overlap_from_one_bed_record() {
                 ["", "", "", "boundary", "20:81000-97001", "0.01"],
             ),
             &benign_row("LOW", 121000, 129000, "DEL", ["", "", "", "", "", ""]),
+            // The call reaches a coding exon at 142000. The nearby common deletion
+            // lies wholly in the intron but shares at least half of both intervals.
+            &benign_row("EXONIC", 141000, 149000, "DEL", ["", "", "", "", "", ""]),
+            &benign_row("EXACT", 171000, 179000, "DEL", ["", "", "", "", "", ""]),
             &benign_row(
                 "MISSING_BED",
                 1000,
@@ -551,6 +557,7 @@ fn clinical_common_uses_frequency_and_overlap_from_one_bed_record() {
                 "Common",
                 "Benign_match",
                 "Clinical_common",
+                "Clinical_common_exact",
             ]
             .map(|name| cells[at(name)].to_owned())
         })
@@ -558,11 +565,13 @@ fn clinical_common_uses_frequency_and_overlap_from_one_bed_record() {
     assert_eq!(
         values,
         [
-            ["MIXED", "0.05", "yes", "same", "unknown"],
-            ["SHIFTED", "0.05", "yes", "contained", "yes"],
-            ["BOUNDARY", "0.01", "yes", "same", "yes"],
-            ["LOW", "", "no", "none", "no"],
-            ["MISSING_BED", "0.05", "yes", "same", "unknown"],
+            ["MIXED", "0.05", "yes", "same", "unknown", "unknown"],
+            ["SHIFTED", "0.05", "yes", "contained", "yes", "no"],
+            ["BOUNDARY", "0.01", "yes", "same", "yes", "no"],
+            ["LOW", "", "no", "none", "no", "no"],
+            ["EXONIC", "", "no", "none", "yes", "no"],
+            ["EXACT", "", "no", "none", "yes", "yes"],
+            ["MISSING_BED", "0.05", "yes", "same", "unknown", "unknown"],
         ]
     );
     std::fs::remove_dir_all(d).unwrap();

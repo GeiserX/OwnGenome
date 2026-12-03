@@ -5,7 +5,8 @@ use super::text::{self, EvidenceRows, cell, rows};
 use indexmap::IndexMap;
 use og_cn::catalog::{Catalog, Locus};
 use og_steps::sv::postfilter::{
-    BENIGN_MATCH, CLINICAL_COMMON, ConsensusSupport, DISRUPTED_GENES, Membership, SOURCE_FILTER,
+    CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, DISRUPTED_GENES, Membership,
+    SOURCE_FILTER,
 };
 use pycompat::csv::DictRow;
 use pycompat::text::isdigit;
@@ -42,9 +43,10 @@ pub struct SvRow {
     pub caller: Option<String>,
     /// Callers supporting it in step 22's consensus; `None` without one.
     pub support: Option<i128>,
-    /// The clinical rules set aside SVs with a common reciprocal BED match.
-    /// Legacy checked tables without either evidence column use `Common`.
+    /// The secondary-findings rule sets aside SVs with a common same-type
+    /// BED record at identical boundaries.
     pub common: bool,
+    pub clinical_common: Option<String>,
 }
 
 impl SvRow {
@@ -169,10 +171,8 @@ pub(super) fn read_annotsv_with_rows(
                     .collect(),
                 caller: cell(r, "Caller").map(str::to_owned),
                 support,
-                common: match evidence(CLINICAL_COMMON) {
-                    Some(value) => value == Some("yes"),
-                    None => evidence(BENIGN_MATCH).is_none() && cell(r, "Common") == Some("yes"),
-                },
+                common: evidence(CLINICAL_COMMON_EXACT).flatten() == Some("yes"),
+                clinical_common: evidence(CLINICAL_COMMON).flatten().map(str::to_owned),
             }
         })
         .filter(|x| matches!(x.class(), "4" | "5"))
@@ -1115,35 +1115,37 @@ mod tests {
     }
 
     #[test]
-    fn a_call_inside_a_much_larger_common_sv_is_not_read_as_common() {
-        let head = "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\tBenign_match\tClinical_common\tFORMAT\tS1\n";
+    fn only_exact_benign_bed_evidence_sets_aside_a_secondary_finding() {
+        let head = "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\tBenign_match\tClinical_common\tClinical_common_exact\tFORMAT\tS1\n";
         let rows = annotsv(
             "benign-match",
             &[
                 head,
-                "SAME\t1\t100\t200\tDEL\t4\tmanta\tno\t0.05\tyes\tsame\tyes\tGT\t0/1\n",
-                "NESTED\t1\t120\t180\tDEL\t4\tmanta\tno\t0.05\tyes\tcontained\tno\tGT\t0/1\n",
-                "NODATA\t1\t120\t180\tDEL\t4\tmanta\tno\t\tno\tnone\tunknown\tGT\t0/1\n",
+                "SAME\t1\t100\t200\tDEL\t4\tmanta\tno\t0.05\tyes\tsame\tyes\tyes\tGT\t0/1\n",
+                "SHIFTED\t1\t110\t210\tDEL\t4\tmanta\tno\t0.05\tyes\tsame\tyes\tno\tGT\t0/1\n",
+                "NESTED\t1\t120\t180\tDEL\t4\tmanta\tno\t0.05\tyes\tcontained\tno\tno\tGT\t0/1\n",
+                "NODATA\t1\t120\t180\tDEL\t4\tmanta\tno\t\tno\tnone\tunknown\tunknown\tGT\t0/1\n",
             ]
             .concat(),
         );
         let common: Vec<bool> = rows.iter().map(|r| r.common).collect();
-        assert_eq!(common, [true, false, false], "same, contained, no data");
-        // A table written before Benign_match: Common alone decides.
+        assert_eq!(common, [true, false, false, false]);
+        // A table written before exact matches were recorded cannot confirm
+        // that the call has the same boundaries as the common record.
         let rows = annotsv(
             "no-benign-match",
             "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\n\
              OLD\t1\t120\t180\tDEL\t4\tmanta\tno\t0.05\tyes\n",
         );
-        assert!(rows[0].common);
-        // The two-hit rule: the nested deletion is a second hit, the same-size
-        // common one is not.
+        assert!(!rows[0].common);
+        // Both records still count as local SV evidence when checking whether
+        // a small variant's dosage can be determined.
         let rows = annotsv(
             "benign-match-hits",
             &[
                 head,
-                "SAME\t1\t100\t200\tDEL\t4\tmanta\tno\t0.05\tyes\tsame\tyes\tGT\t0/1\n",
-                "NESTED\t1\t120\t180\tDEL\t4\tmanta\tno\t0.05\tyes\tcontained\tno\tGT\t0/1\n",
+                "SAME\t1\t100\t200\tDEL\t4\tmanta\tno\t0.05\tyes\tsame\tyes\tyes\tGT\t0/1\n",
+                "NESTED\t1\t120\t180\tDEL\t4\tmanta\tno\t0.05\tyes\tcontained\tno\tno\tGT\t0/1\n",
             ]
             .concat(),
         );
