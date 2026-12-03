@@ -1310,10 +1310,7 @@
   "LocusStructure": "(AGAGGG)*",
   "ReferenceRegion": "chrX:71453054-71453131",
   "VariantType": "Repeat",
-  "NormalMax": 12,
-  "PathologicMin": 35,
-  "Disease": "XDP",
-  "InheritanceMode": "XR",
+  "NoThresholds": "the reference repeat is outside the disease-associated TAF1 SVA insertion",
   "Source": "STRchive",
   "SourceId": "XDP_TAF1",
   "SourceDisplay": "STRchive-pinned"
