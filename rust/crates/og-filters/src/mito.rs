@@ -429,6 +429,7 @@ pub fn decide(
     let named: BTreeSet<i128> = a.snv.keys().map(|k| k.0).collect();
     let mut calls: Vec<Called> = Vec::new();
     let mut held: Vec<Held> = Vec::new();
+    let mut conflicts = Vec::new();
     for r in recs {
         let shown = format!(
             "chrM:{} {}>{}{}",
@@ -449,33 +450,41 @@ pub fn decide(
                     && r.af.is_none_or(|af| af.is_nan() || af >= min_af)
                 {
                     held.push(Held::UnnamedChange { shown });
+                    conflicts.push(r.pos..=r.pos);
                 }
                 continue;
             };
             let (name, shown) = (name.clone(), shown);
-            match r.af {
-                _ if r.filter != "PASS" => held.push(Held::Filtered {
+            let reason = match r.af {
+                _ if r.filter != "PASS" => Held::Filtered {
                     name,
                     shown,
                     filter: r.filter.clone(),
-                }),
+                },
                 // A NaN AF says nothing about detection: no AF.
-                None => held.push(Held::NoAf { name, shown }),
-                Some(af) if af.is_nan() => held.push(Held::NoAf { name, shown }),
-                Some(af) if af < min_af => held.push(Held::BelowFloor {
+                None => Held::NoAf { name, shown },
+                Some(af) if af.is_nan() => Held::NoAf { name, shown },
+                Some(af) if af < min_af => Held::BelowFloor {
                     name,
                     shown,
                     min_af,
-                }),
-                Some(af) => calls.push(Called {
-                    rank: Rank::of(function),
-                    pos: r.pos,
-                    name,
-                    function: function.clone(),
-                    shown,
-                    af,
-                }),
+                },
+                Some(af) => {
+                    calls.push(Called {
+                        rank: Rank::of(function),
+                        pos: r.pos,
+                        name,
+                        function: function.clone(),
+                        shown,
+                        af,
+                    });
+                    continue;
+                }
+            };
+            if !matches!(reason, Held::BelowFloor { .. }) {
+                conflicts.push(r.pos..=r.pos);
             }
+            held.push(reason);
             continue;
         }
         if r.filter != "PASS" {
@@ -497,6 +506,7 @@ pub fn decide(
         if let Some(&pos) = near {
             let mnv = crate::chars(&r.ref_) == crate::chars(&r.alt);
             held.push(Held::Near { shown, pos, mnv });
+            conflicts.push(start..=end);
         }
     }
     let mut lines = Vec::new();
@@ -506,19 +516,22 @@ pub fn decide(
         ));
         return (None, lines);
     }
-    // A named allele below the floor holds `Reference` back, but not a
-    // named call at the floor: then it is only logged.
-    let only_below = held.iter().all(|h| matches!(h, Held::BelowFloor { .. }));
-    if !held.is_empty() && (calls.is_empty() || !only_below) {
+    // A passing increased-risk allele establishes risk despite uncertainty
+    // elsewhere. Incomplete evidence cannot establish normal risk.
+    calls.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
+    let best = calls.iter().position(|c| {
+        held.is_empty()
+            || (c.rank == Rank::Increased && !conflicts.iter().any(|range| range.contains(&c.pos)))
+    });
+    if !held.is_empty() && best.is_none() {
         lines.extend(held.iter().map(|h| format!("held back: {h}")));
         lines.push(format!(
             "no {GENE} call passed to PharmCAT: it stays No Result; read the records above in the chrM call set"
         ));
         return (None, lines);
     }
-    if !calls.is_empty() {
-        calls.sort_by(|x, y| x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal));
-        let best = &calls[0];
+    if let Some(best) = best {
+        let best = calls.remove(best);
         let mut line = format!(
             "{GENE} {} passed to PharmCAT as an outside call ({}, {}; {})",
             best.name,
@@ -532,7 +545,7 @@ pub fn decide(
             );
         }
         lines.push(line);
-        for c in &calls[1..] {
+        for c in &calls {
             lines.push(format!(
                 "also {}, not passed (PharmCAT takes one {GENE} allele): {} ({}; {})",
                 c.plasmy(),
@@ -542,7 +555,7 @@ pub fn decide(
             ));
         }
         lines.extend(held.iter().map(|h| format!("not passed: {h}")));
-        return (Some(best.name.clone()), lines);
+        return (Some(best.name), lines);
     }
     if !a.has_reference {
         lines.push(format!(
