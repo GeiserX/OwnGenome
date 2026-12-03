@@ -8,7 +8,14 @@ seed_reference "$GENOME_DIR"
 seed_clinvar "$GENOME_DIR"
 fasta="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 validator="${SCRIPTS}/validate-setup.sh"
-check=(env OG_SETUP=og "$validator")
+check=("$validator")
+
+run_expect 2 removed-bash-check env OG_SETUP=bash "$REPO_ROOT/bin/og" setup check
+run_expect 2 removed-bash-wrapper env OG_SETUP=bash "$validator"
+for case_name in removed-bash-check removed-bash-wrapper; do
+  output_has "$case_name" 'The Bash setup check has been removed.*Unset OG_SETUP'
+  output_lacks "$case_name" 'System Requirements|\[OK\]'
+done
 
 if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$fasta"
@@ -54,12 +61,10 @@ fi
 exec docker "$@"
 ENGINE
 chmod +x "$verbose"
-for mode in bash og; do
-  run_expect 42 "$mode-no-shebang" env OG_SETUP="$mode" CONTAINER_ENGINE="$no_shebang" "$validator"
-  run_expect 141 "$mode-verbose-version" env OG_SETUP="$mode" CONTAINER_ENGINE="$verbose" "$validator"
-  run_expect 1 "$mode-malformed-arches" env OG_SETUP="$mode" OG_ARCHES=bad-arch "$validator"
-  output_has "$mode-malformed-arches" 'OG_ARCHES may name x86_64 and aarch64'
-done
+run_expect 42 "og-no-shebang" env CONTAINER_ENGINE="$no_shebang" "$validator"
+run_expect 141 "og-verbose-version" env CONTAINER_ENGINE="$verbose" "$validator"
+run_expect 1 "og-malformed-arches" env OG_ARCHES=bad-arch "$validator"
+output_has "og-malformed-arches" 'OG_ARCHES may name x86_64 and aarch64'
 
 raw=$(printf '\377')
 raw_engine="$engine-$raw"
@@ -78,9 +83,7 @@ for setting in CONTAINER_ENGINE OG_ARCHES TOOLS THREADS READ_COUNT_CHECK HLA_DB_
 done
 raw_checkout="${CASE_WORK}/checkout-$raw"
 ln -s "$REPO_ROOT" "$raw_checkout"
-run_expect 1 raw-checkout-bash env OG_SETUP=bash "$raw_checkout/scripts/validate-setup.sh"
-output_has raw-checkout-bash 'setup check configuration: PGP_ROOT is not valid UTF-8'
-run_expect 1 raw-checkout-og env OG_SETUP=og "$raw_checkout/scripts/validate-setup.sh"
+run_expect 1 raw-checkout-og "$raw_checkout/scripts/validate-setup.sh"
 output_has raw-checkout-og 'setup check configuration: PGP_ROOT is not valid UTF-8'
 output_lacks raw-checkout-og 'System Requirements|\[OK\]'
 
@@ -92,18 +95,14 @@ grep -Fx "  [FAIL]  The sequence dictionary $dict does not list the names and le
 cp "$fasta.fai" "$fasta.fai-original"
 printf 'chr\377\t248956422\t6\t60\t61\n' > "$fasta.fai"
 printf '@SQ\tSN:chr\376\tLN:248956422\n' > "$dict"
-run_expect 1 dictionary-bytes-bash env OG_SETUP=bash "$validator"
 run_expect 1 dictionary-bytes-og "${check[@]}"
 # gawk can also warn about invalid multibyte input in a UTF-8 locale.
-for mode in bash og; do
-  grep -Fx "  [FAIL]  The sequence dictionary $dict does not list the names and lengths of $fasta.fai: it was made from another FASTA" \
-    "$CASE_WORK/dictionary-bytes-$mode.out" || fail "$mode did not diagnose the byte mismatch"
-done
+grep -Fx "  [FAIL]  The sequence dictionary $dict does not list the names and lengths of $fasta.fai: it was made from another FASTA" \
+  "$CASE_WORK/dictionary-bytes-og.out" || fail "og did not diagnose the byte mismatch"
 mv "$fasta.fai-original" "$fasta.fai"
 if [ "$(id -u)" -ne 0 ]; then
   printf '@SQ\tSN:chr1\tLN:248956422\n' > "$dict"
   chmod 000 "$dict"
-  run_expect 2 dictionary-unreadable-bash env OG_SETUP=bash "$validator"
   run_expect 2 dictionary-unreadable-og "${check[@]}"
   output_has dictionary-unreadable-og 'cannot read sequence dictionary.*Permission denied'
   output_lacks dictionary-unreadable-og 'does not list the names and lengths'
@@ -132,17 +131,14 @@ case "$1:$2:$3" in
 esac
 HOOK
 chmod +x "${CASE_WORK}/vcf-hook"
-for mode in bash og; do
-  run_expect 1 "apostrophe-$mode" env OG_SETUP="$mode" \
-    REF_FASTA="$quoted_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-hook" "$validator" sample1
-  output_has "apostrophe-$mode" 'VCF REF bases differ from the reference in 738 of the first 1000 records'
-done
+run_expect 1 "apostrophe-og" env \
+  REF_FASTA="$quoted_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-hook" "$validator" sample1
+output_has "apostrophe-og" 'VCF REF bases differ from the reference in 738 of the first 1000 records'
 
 copy="${CASE_WORK}/checkout"
 mkdir -p "$copy/scripts" "$copy/assets" "$copy/rust"
 cp -R "${SCRIPTS}/lib" "$copy/scripts/"
 cp "${SCRIPTS}/validate-setup.sh" "$copy/scripts/"
-[ ! -f "${SCRIPTS}/validate-setup.real.sh" ] || cp "${SCRIPTS}/validate-setup.real.sh" "$copy/scripts/"
 cp "$REPO_ROOT/assets/pgs_scores.tsv" "$copy/assets/"
 cp "$REPO_ROOT/rust/og.sh" "$copy/rust/"
 ln -s "$REPO_ROOT/bin" "$copy/bin"
@@ -155,12 +151,11 @@ for pin in ROH_AF_PANEL_URL KIR_DB_RELEASE; do
   output_lacks "$pin" '\[OK\]|Setup validation'
 done
 cp "$REPO_ROOT/versions.env" "$copy/"
-printf '# bad config comment: \377\n' > "$copy/scripts/setup.sh"
+printf '# bad config comment: \377\n' >> "$copy/versions.env"
 run_expect 1 raw-settings-file "${check_copy[@]}"
-output_has raw-settings-file 'setup check configuration: cannot read .*scripts/setup.sh'
+output_has raw-settings-file 'setup check configuration: cannot read .*versions.env'
 output_lacks raw-settings-file 'System Requirements|\[OK\]'
-rm "$copy/scripts/setup.sh"
-
+cp "$REPO_ROOT/versions.env" "$copy/"
 
 run_expect 2 raw-sample "${check[@]}" "sample-$raw"
 LC_ALL=C grep -aqF "invalid sample name 'sample-$raw'" "$CASE_WORK/raw-sample.out" ||
@@ -168,44 +163,21 @@ LC_ALL=C grep -aqF "invalid sample name 'sample-$raw'" "$CASE_WORK/raw-sample.ou
 
 if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$copy/assets/pgs_scores.tsv"
-  for mode in bash og; do
-    run_expect 0 "unreadable-pgs-$mode" env OG_SETUP="$mode" "$copy/scripts/validate-setup.sh"
-    output_has "unreadable-pgs-$mode" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
-    output_lacks "unreadable-pgs-$mode" 'all 0 of assets/pgs_scores.tsv'
-  done
+  run_expect 0 "unreadable-pgs-og" env "$copy/scripts/validate-setup.sh"
+  output_has "unreadable-pgs-og" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
+  output_lacks "unreadable-pgs-og" 'all 0 of assets/pgs_scores.tsv'
   chmod 600 "$copy/assets/pgs_scores.tsv"
 fi
 rm -f "$copy/assets/pgs_scores.tsv"
-for mode in bash og; do
-  run_expect 0 "missing-pgs-$mode" env OG_SETUP="$mode" "$copy/scripts/validate-setup.sh"
-  output_has "missing-pgs-$mode" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
-  output_lacks "missing-pgs-$mode" 'all 0 of assets/pgs_scores.tsv'
-done
+run_expect 0 "missing-pgs-og" env "$copy/scripts/validate-setup.sh"
+output_has "missing-pgs-og" '\[WARN\].*PGS Catalog manifest missing or unreadable:.*assets/pgs_scores\.tsv'
+output_lacks "missing-pgs-og" 'all 0 of assets/pgs_scores.tsv'
 
-# --help works identically in both bash and og modes.
-for mode in bash og; do
-  run_expect 0 "help-$mode" env OG_SETUP="$mode" "$validator" --help
-  output_has "help-$mode" 'usage: og setup check \[SAMPLE\]'
-done
+# The compatibility wrapper passes --help to og.
+run_expect 0 "help-og" env OG_SETUP=bash "$validator" --help
+output_has "help-og" 'usage: og setup check \[SAMPLE\]'
 
-# An older og lists setup verbs and returns 0 for unknown-verb help.
-legacy="${CASE_WORK}/og-before-check"
-cat > "$legacy" <<'OG'
-#!/usr/bin/env bash
-if [ "$*" = 'setup check --help' ]; then
-  printf 'usage: og setup fetch URL DEST\n       og setup plan [--all]\n'
-  exit 0
-fi
-exit 2
-OG
-chmod +x "$legacy"
-run_expect 0 legacy-fallback env -u OG_SETUP OG="$legacy" "$validator"
-output_has legacy-fallback 'FASTA index \(\.fai\) present'
-OG="$legacy" run_expect 1 legacy-explicit "${check[@]}"
-output_has legacy-explicit 'cannot run og setup check'
-
-# Trailing-newline REF_FASTA with no trimmed-name alias: both Bash and Rust
-# preserve REF_FASTA_C and catch the REF mismatch.
+# Preserve the trailing newline in REF_FASTA and catch the REF mismatch.
 nl_fasta="$GENOME_DIR/reference/GRCh38_nl.fasta"$'\n'
 ln -s "$fasta" "$nl_fasta"
 ln -s "$fasta.fai" "${nl_fasta}.fai"
@@ -222,41 +194,35 @@ case "$1:$2:$3" in
 esac
 HOOK
 chmod +x "${CASE_WORK}/vcf-nl-hook"
-for mode in bash og; do
-  run_expect 1 "trailing-nl-ref-$mode" env OG_SETUP="$mode"     REF_FASTA="$nl_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-nl-hook" "$validator" sample1
-  output_has "trailing-nl-ref-$mode" 'VCF REF bases differ from the reference in 4 of the first 5 records'
-done
+run_expect 1 "trailing-nl-ref-og" env     REF_FASTA="$nl_fasta" FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/vcf-nl-hook" "$validator" sample1
+output_has "trailing-nl-ref-og" 'VCF REF bases differ from the reference in 4 of the first 5 records'
 
-# Non-UTF-8 resolved work dir is refused up front in both Bash and Rust.
+# Reject a non-UTF-8 resolved work directory before probing the engine.
 raw_fe=$(printf '\376')
 mkdir -p "${CASE_WORK}/wdir-${raw}" "${CASE_WORK}/wdir-${raw_fe}"
 touch "${CASE_WORK}/wdir-${raw_fe}/task1"
 ln -s "${CASE_WORK}/wdir-${raw}" "${CASE_WORK}/wlink-a"
 ln -s "${CASE_WORK}/wdir-${raw_fe}" "${CASE_WORK}/wlink-b"
-for mode in bash og; do
-  n_calls=$(wc -l < "$FAKE_DOCKER_LOG")
-  run_expect 1 "raw-workdir-$mode" env OG_SETUP="$mode" NXF_WORK="${CASE_WORK}/wlink-b" "$validator" sample1
-  output_has "raw-workdir-$mode" 'setup check configuration: work directory is not valid UTF-8'
-  output_lacks "raw-workdir-$mode" 'System Requirements|\[OK\]'
-  [ "$n_calls" -eq "$(wc -l < "$FAKE_DOCKER_LOG")" ] || fail "raw-workdir-$mode called engine before refusal"
-done
+n_calls=$(wc -l < "$FAKE_DOCKER_LOG")
+run_expect 1 "raw-workdir-og" env NXF_WORK="${CASE_WORK}/wlink-b" "$validator" sample1
+output_has "raw-workdir-og" 'setup check configuration: work directory is not valid UTF-8'
+output_lacks "raw-workdir-og" 'System Requirements|\[OK\]'
+[ "$n_calls" -eq "$(wc -l < "$FAKE_DOCKER_LOG")" ] || fail "raw-workdir-og called engine before refusal"
 
 # Invalid UTF-8 in a settings file precedes outside REF_FASTA (exit 1, not 2).
-printf '# bad config comment: \377\n' > "$copy/scripts/setup.sh"
+printf '# bad config comment: \377\n' >> "$copy/versions.env"
 n_calls=$(wc -l < "$FAKE_DOCKER_LOG")
 run_expect 1 raw-settings-before-ref env REF_FASTA="/outside/ref.fasta" "${check_copy[@]}"
-output_has raw-settings-before-ref 'setup check configuration: cannot read .*scripts/setup.sh'
+output_has raw-settings-before-ref 'setup check configuration: cannot read .*versions.env'
 output_lacks raw-settings-before-ref 'outside GENOME_DIR'
 [ "$n_calls" -eq "$(wc -l < "$FAKE_DOCKER_LOG")" ] || fail "raw-settings-before-ref called engine before refusal"
-rm -f "$copy/scripts/setup.sh"
+cp "${REPO_ROOT}/versions.env" "$copy/versions.env"
 
-# Stale index with a non-UTF-8 filename warns in both Bash and Rust.
+# A stale index with a non-UTF-8 filename still produces a warning.
 mkdir -p "$GENOME_DIR/sample1/aligned"
 touch -d '2020-01-01 00:00:00 UTC' "$GENOME_DIR/sample1/aligned/bad-${raw}.bam.bai"
 printf 'bam\n' > "$GENOME_DIR/sample1/aligned/bad-${raw}.bam"
-for mode in bash og; do
-  run_expect 0 "stale-raw-index-$mode" env OG_SETUP="$mode" "$validator" sample1
-  LC_ALL=C grep -aqF "Index older than its data file: sample1/aligned/bad-${raw}.bam.bai" "$CASE_WORK/stale-raw-index-$mode.out" ||
-    fail "stale-raw-index-$mode did not warn for raw-byte stale index"
-done
+run_expect 0 "stale-raw-index-og" env "$validator" sample1
+LC_ALL=C grep -aqF "Index older than its data file: sample1/aligned/bad-${raw}.bam.bai" "$CASE_WORK/stale-raw-index-og.out" ||
+  fail "stale-raw-index-og did not warn for raw-byte stale index"
 rm -f "$GENOME_DIR/sample1/aligned/bad-${raw}.bam" "$GENOME_DIR/sample1/aligned/bad-${raw}.bam.bai"

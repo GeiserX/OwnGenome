@@ -67,6 +67,12 @@ run_step() {
   STEP_RC=${PIPESTATUS[0]}
   echo "+ exit ${STEP_RC}"
 }
+run_setup_check() {
+  echo "+ og setup check $*"
+  "${REPO}/bin/og" setup check "$@" 2>&1 | tee "$STEP_LOG"
+  STEP_RC=${PIPESTATUS[0]}
+  echo "+ exit ${STEP_RC}"
+}
 check_step_exit() { check_eq "scripts/$1 exits 0" "$STEP_RC" 0; }
 
 # Tools from the pinned images; paths are relative to GENOME_DIR.
@@ -198,11 +204,11 @@ setup_ancestry_panel() {
   fi
   echo "+ ANCESTRY_PANEL_NAME=${name} scripts/setup.sh --ancestry-panel (panel from: ${from:-EBI, by setup.sh})"
   if [ -n "$from" ]; then
-    "${NET_BLOCKED[@]}" ANCESTRY_PANEL_NAME="$name" "${REPO}/scripts/setup.sh" --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
+    "${NET_BLOCKED[@]}" ANCESTRY_PANEL_NAME="$name" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
     check_eq "setup.sh --ancestry-panel exits 0 from the panel of ${from}, with EBI unreachable" "${PIPESTATUS[0]}" 0
     check "and downloads nothing" lacks 'Downloading' "$(cat "$STEP_LOG")"
   else
-    ANCESTRY_PANEL_NAME="$name" "${REPO}/scripts/setup.sh" --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
+    ANCESTRY_PANEL_NAME="$name" "${REPO}/bin/og" setup install --ancestry-panel "$GENOME_DIR" 2>&1 | tee "$STEP_LOG"
     check_eq "setup.sh --ancestry-panel exits 0" "${PIPESTATUS[0]}" 0
     if [ "$name" = GRCh38_HAPNEST_reference ]; then
       check_eq "the downloaded panel matches its pin" "$(_sha256 "$panel")" "$HAPNEST_SHA256"

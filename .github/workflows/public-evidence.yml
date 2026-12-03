@@ -162,7 +162,8 @@ jobs:
         run: |
           set -euo pipefail
           . ./versions.env
-          url=$(sed -n 's/^ARCHAIC_1KG_SITES_URL=//p' scripts/setup.sh)
+          url=$(awk -F '\t' '$1 == "archaic_1kg_sites" {print $6}' assets/data-sources.tsv)
+          [ -n "$url" ]
           mkdir -p sites
           curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o sites/1kg_sites.vcf.gz "$url"
           [ "$(md5sum sites/1kg_sites.vcf.gz | cut -d' ' -f1)" = "$ARCHAIC_1KG_SITES_MD5" ] || { echo "md5 of ${url} is not ARCHAIC_1KG_SITES_MD5"; exit 1; }

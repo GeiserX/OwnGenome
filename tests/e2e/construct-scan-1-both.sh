@@ -20,7 +20,7 @@
 #      CLINVAR_CDNA_CHECK the same scan table, and HTML_REPORT shows both.
 . "$(dirname "$0")/lib.sh"
 
-GENCODE_RELEASE=$(sed -n 's/^GENCODE_RELEASE=//p' "${REPO}/scripts/lib/common.sh")
+GENCODE_RELEASE=$(sed -n 's/^GENCODE_RELEASE="\(.*\)"$/\1/p' "${REPO}/versions.env")
 EXONS="${GENOME_DIR}/reference/gencode.v${GENCODE_RELEASE}.basic.exons.bed"
 trap 'rm -f "$EXONS"' EXIT
 CHR=$(planted chrom)

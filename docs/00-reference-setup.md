@@ -1,5 +1,10 @@
 # Step 0: Reference Data Setup
 
+`scripts/setup.sh` and `scripts/validate-setup.sh` are deprecated compatibility
+commands supported throughout 1.x. After installing `og`, use
+`bin/og setup install` and `bin/og setup check` for new commands.
+
+
 One-time downloads required before running the pipeline. Each heading below gives the size of its download; [Hardware and storage requirements](hardware-requirements.md#shared-reference-data-one-time) adds them up (about 73 GB for a default run, 248 GB with the optional annotation databases).
 
 > **Estimated time:** 1-3 hours depending on internet speed. The two VEP caches (26 GB for step 13, 24 GB for step 17) are the largest downloads of a default run.

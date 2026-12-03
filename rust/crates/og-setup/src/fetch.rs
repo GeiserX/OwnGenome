@@ -35,7 +35,7 @@
 //! installer and steps that need it, where it is stored, its URL, its
 //! checksum, its size, and for a raw download the files of the install it
 //! feeds. `${NAME}` is the pin NAME of `versions.env`, else the setting
-//! NAME of `scripts/lib/common.sh` or `scripts/setup.sh` as the shell sets
+//! NAME of `versions.env`
 //! it (`NAME=value`, or `NAME=${NAME:-value}`, which the environment
 //! overrides); `${NAME:-default}` is the environment variable NAME, or the
 //! default. A value `@ID` is the checksum list that row ID stores.
@@ -1224,67 +1224,8 @@ pub type Env = Box<dyn Fn(&str) -> Option<String>>;
 pub struct Ctx {
     pub root: PathBuf,
     pins: IndexMap<String, String>,
-    /// The settings of scripts/lib/common.sh and scripts/setup.sh.
-    shell: IndexMap<String, Setting>,
     env: Env,
 }
-
-/// A top-level setting of a shell script, as the shell sets it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Setting {
-    /// `NAME=value`: always this value.
-    Fixed(String),
-    /// `NAME=${NAME:-value}`: the environment's NAME, else this value.
-    EnvOr(String),
-}
-
-/// The settings a shell script makes at its top level with no expansion of
-/// another variable: `NAME=value` and `NAME=${NAME:-value}`, quoted or not
-/// (the first of each name). Anything else is not read.
-pub fn shell_settings(text: &str) -> IndexMap<String, Setting> {
-    let mut m = IndexMap::new();
-    for l in text.lines() {
-        let Some((k, v)) = l.split_once('=') else {
-            continue;
-        };
-        if k.is_empty()
-            || !k.starts_with(|c: char| c.is_ascii_uppercase())
-            || !k
-                .bytes()
-                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-        {
-            continue;
-        }
-        // The value ends at a comment or the end of the line.
-        let v = v.split(" #").next().unwrap_or("").trim_end();
-        let v = v
-            .strip_prefix('"')
-            .and_then(|x| x.strip_suffix('"'))
-            .unwrap_or(v);
-        let literal =
-            |x: &str| !x.is_empty() && !x.contains(['$', '`', ' ', '"', '\'', '(', ')', ';']);
-        let s = if let Some(d) = v
-            .strip_prefix("${")
-            .and_then(|x| x.strip_suffix('}'))
-            .and_then(|x| x.strip_prefix(k))
-            .and_then(|x| x.strip_prefix(":-"))
-        {
-            if !literal(d) {
-                continue;
-            }
-            Setting::EnvOr(d.to_owned())
-        } else if literal(v) {
-            Setting::Fixed(v.to_owned())
-        } else {
-            continue;
-        };
-        m.entry(k.to_owned()).or_insert(s);
-    }
-    m
-}
-
-/// The shell scripts whose settings a `${NAME}` of the table may name.
-pub const SETTING_FILES: [&str; 2] = ["scripts/lib/common.sh", "scripts/setup.sh"];
 
 impl fmt::Debug for Ctx {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1309,8 +1250,8 @@ pub fn versions_pins(text: &str) -> IndexMap<String, String> {
             continue;
         }
         let v = v.trim_start();
-        let v = if let Some(rest) = v.strip_prefix('"') {
-            rest.split('"').next().unwrap_or("")
+        let v = if let Some(quote @ ('"' | '\'')) = v.chars().next() {
+            v[1..].split(quote).next().unwrap_or("")
         } else {
             v.split_whitespace().next().unwrap_or("")
         };
@@ -1319,14 +1260,11 @@ pub fn versions_pins(text: &str) -> IndexMap<String, String> {
     m
 }
 
-/// Single validated configuration snapshot of versions.env and the shell
-/// setting files, read once up front and reused across context expansion and
-/// image listing.
+/// Configuration from versions.env, reused for source expansion and image listing.
 pub struct ConfigSnapshot {
     root: PathBuf,
     versions_text: String,
     pins: IndexMap<String, String>,
-    shell: IndexMap<String, Setting>,
 }
 
 impl ConfigSnapshot {
@@ -1334,35 +1272,11 @@ impl ConfigSnapshot {
         let p = root.join("versions.env");
         let versions_text = fs::read_to_string(&p)
             .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
-        let mut shell = IndexMap::new();
-        for f in SETTING_FILES {
-            let path = root.join(f);
-            let text = match fs::read_to_string(&path) {
-                Ok(text) => text,
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound && f == "scripts/lib/common.sh" =>
-                {
-                    return Err(format!(
-                        "{} is not an OwnGenome checkout (missing scripts/lib/common.sh)",
-                        root.display()
-                    ));
-                }
-                // A copied checkout without setup.sh (a test's) has no setup.sh settings.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(format!("ERROR: cannot read {}: {error}", path.display()));
-                }
-            };
-            for (key, setting) in shell_settings(&text) {
-                shell.entry(key).or_insert(setting);
-            }
-        }
         let pins = versions_pins(&versions_text);
         Ok(ConfigSnapshot {
             root: root.to_path_buf(),
             versions_text,
             pins,
-            shell,
         })
     }
 
@@ -1407,7 +1321,6 @@ impl ConfigSnapshot {
         Ctx {
             root: self.root,
             pins: self.pins,
-            shell: self.shell,
             env,
         }
     }
@@ -1418,36 +1331,14 @@ impl Ctx {
         let p = root.join("versions.env");
         let t = fs::read_to_string(&p)
             .map_err(|e| format!("ERROR: cannot read {}: {e}", p.display()))?;
-        // A checkout without these scripts has no settings.
-        let settings = SETTING_FILES
-            .iter()
-            .filter_map(|f| fs::read_to_string(root.join(f)).ok())
-            .collect::<Vec<_>>();
-        Ok(Self::from_inputs(
-            root,
-            env,
-            &t,
-            settings.iter().map(String::as_str),
-        ))
+        Ok(Self::from_inputs(root, env, &t))
     }
 
-    /// Builds the setup expansion context from inputs the caller has read.
-    pub fn from_inputs<'a>(
-        root: &Path,
-        env: Env,
-        pins: &str,
-        settings: impl IntoIterator<Item = &'a str>,
-    ) -> Self {
-        let mut shell = IndexMap::new();
-        for text in settings {
-            for (key, value) in shell_settings(text) {
-                shell.entry(key).or_insert(value);
-            }
-        }
+    /// Builds a context from the contents of versions.env.
+    pub fn from_inputs(root: &Path, env: Env, pins: &str) -> Self {
         Self {
             root: root.to_path_buf(),
             pins: versions_pins(pins),
-            shell,
             env,
         }
     }
@@ -1465,8 +1356,7 @@ impl Ctx {
         self.var(k)
     }
 
-    /// `${NAME}` from versions.env, else from the settings of common.sh and
-    /// setup.sh; `${NAME:-default}` from the environment.
+    /// Expand pinned values. HLA_DB_RELEASE is also an installer override.
     pub fn expand(&self, s: &str, part: Option<&str>) -> Result<String, String> {
         let mut out = String::new();
         let mut rest = s;
@@ -1478,20 +1368,16 @@ impl Ctx {
                 .ok_or_else(|| format!("unclosed ${{ in '{s}'"))?;
             let inner = &after[..j];
             let v = if let Some((k, d)) = inner.split_once(":-") {
-                self.var(k).unwrap_or_else(|| d.to_owned())
-            } else if let Some(p) = self.pins.get(inner) {
-                p.clone()
+                self.var(k)
+                    .or_else(|| self.pins.get(k).filter(|p| !p.is_empty()).cloned())
+                    .unwrap_or_else(|| d.to_owned())
             } else {
-                match self.shell.get(inner) {
-                    Some(Setting::Fixed(v)) => v.clone(),
-                    Some(Setting::EnvOr(d)) => self.var(inner).unwrap_or_else(|| d.clone()),
-                    None => {
-                        return Err(format!(
-                            "{inner} is not a pin of versions.env or a setting of {} (in '{s}')",
-                            SETTING_FILES.join(" or ")
-                        ));
-                    }
-                }
+                let override_value = (inner == "HLA_DB_RELEASE")
+                    .then(|| self.var(inner))
+                    .flatten();
+                override_value
+                    .or_else(|| self.pins.get(inner).cloned())
+                    .ok_or_else(|| format!("{inner} is not a pin of versions.env (in '{s}')"))?
             };
             out.push_str(&v);
             rest = &after[j + 1..];

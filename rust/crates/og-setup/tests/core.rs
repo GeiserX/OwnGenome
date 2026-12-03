@@ -10,7 +10,7 @@
 use og_setup::components::{self, Component, Kind as CKind};
 use og_setup::engine::{Place, RunIn};
 use og_setup::fetch::{Ctx, Sources};
-use og_setup::install::{self, Missing, Mode, Paths, Ported};
+use og_setup::install::{self, Mode, Paths, Ported};
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -44,28 +44,6 @@ fn versions(k: &str) -> String {
         .unwrap_or_default()
 }
 
-/// bash setup.sh ARGS with OG_SETUP=bash and ENV only: code, stdout, stderr.
-fn bash_setup(args: &[&str], env: &[(&str, &str)]) -> (u8, String, String) {
-    let mut c = Command::new("bash");
-    c.arg(setup_sh()).args(args).env_clear();
-    c.env("PATH", std::env::var("PATH").unwrap_or_default());
-    c.env("OG_SETUP", "bash");
-    // A run that gets past the parse by mistake starts no container.
-    c.env("CONTAINER_ENGINE", "false");
-    for (k, v) in env {
-        c.env(k, v);
-    }
-    let o = c.output().unwrap();
-    (
-        o.status.code().unwrap_or(255) as u8,
-        String::from_utf8_lossy(&o.stdout).into_owned(),
-        String::from_utf8_lossy(&o.stderr).into_owned(),
-    )
-}
-
-/// One run of setup.sh: its arguments, and the variables it starts with.
-type Form<A, V> = (Vec<A>, Vec<(&'static str, V)>);
-
 fn og_parse(args: &[&str], env: &[(&str, &str)]) -> Result<install::Parsed, install::Stop> {
     let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
     let m: BTreeMap<String, String> = env
@@ -79,37 +57,6 @@ fn og_parse(args: &[&str], env: &[(&str, &str)]) -> Result<install::Parsed, inst
 /// The forms that stop in the parse: og prints and exits as setup.sh does.
 /// The first form (no arguments) compares the whole usage text, so a line
 /// setup.sh's usage gains that USAGE lacks turns this red.
-#[test]
-fn the_forms_that_stop_match_setup_sh() {
-    let cases: Vec<Form<&str, &str>> = vec![
-        (vec![], vec![]),
-        (vec!["--kir-data"], vec![]),
-        (vec!["--no-keep-downloads"], vec![]),
-        (vec!["--no-clinical-data"], vec![]),
-        (vec!["--everything"], vec![]),
-        (vec!["--refresh"], vec![]),
-        (vec!["--refresh", "dbsnp", "/g"], vec![]),
-        (vec!["--refresh", "--kir-data"], vec![]),
-        (vec!["--bogus", "/g"], vec![]),
-        (vec!["--help"], vec![]),
-        (
-            vec!["--kir-data", "/g"],
-            vec![("SETUP_KEEP_DOWNLOADS", "yes")],
-        ),
-    ];
-    for (args, env) in cases {
-        let (code, out, err) = bash_setup(&args, &env);
-        let Err(stop) = og_parse(&args, &env) else {
-            panic!("og parsed {args:?} where setup.sh stops with {code}: {err}");
-        };
-        assert_eq!(
-            (stop.code, stop.stdout.as_str(), stop.stderr.as_str()),
-            (code, out.as_str(), err.as_str()),
-            "{args:?} {env:?}"
-        );
-    }
-}
-
 /// A flag setup.sh's bash runs, for the tests of a hand-back: `--og`
 /// stays setup.sh's (it builds og itself).
 const BASH_FLAG: &str = "--og";
@@ -284,80 +231,6 @@ fn the_second_flag_tests_hold_for_a_later_registry() {
 /// Every form setup.sh hands on: a fake og stands in for og, so setup.sh's
 /// own parse runs and its dispatch block shows what it hands on (the flag,
 /// the folder, SETUP_KEEP_DOWNLOADS). og's parse must give the same.
-#[test]
-fn every_handed_form_matches_setup_sh() {
-    let d = scratch("forms");
-    let fake = d.join("og");
-    let rec = d.join("record");
-    fs::write(
-        &fake,
-        "#!/usr/bin/env bash\ncase \"$1 $2\" in\n  'setup ported'|'setup plan') exit 0 ;;\n  'setup install') shift 2; { printf '%s\\n' \"keep=$SETUP_KEEP_DOWNLOADS\"; printf '%s\\n' \"$@\"; } > \"$(dirname \"$0\")/record\"; exit 0 ;;\nesac\nexit 3\n",
-    )
-    .unwrap();
-    fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
-    let g = d.join("genome").to_string_lossy().into_owned();
-    let mut forms: Vec<Form<String, String>> = Vec::new();
-    let mut flags: Vec<String> = install::OPT_IN.iter().map(|k| format!("--{k}")).collect();
-    flags.extend(["--clinical-data", "--sample-qc-data", "--pull-only"].map(String::from));
-    for f in &flags {
-        forms.push((vec![f.clone(), g.clone()], vec![]));
-    }
-    forms.push((
-        vec!["--no-keep-downloads".into(), "--kir-data".into(), g.clone()],
-        vec![],
-    ));
-    forms.push((
-        vec![
-            "--viral-data".into(),
-            g.clone(),
-            "--no-keep-downloads".into(),
-        ],
-        vec![],
-    ));
-    forms.push((vec!["--chip-data".into()], vec![("GENOME_DIR", g.clone())]));
-    forms.push((vec!["--pull-only".into()], vec![]));
-    forms.push((vec!["--somatic-data".into(), format!("{g}/")], vec![]));
-    forms.push((
-        vec!["--cnvpytor-data".into(), g.clone()],
-        vec![("SETUP_KEEP_DOWNLOADS", "false".into())],
-    ));
-    assert!(forms.len() >= 33, "{} forms", forms.len());
-    for (args, env) in forms {
-        let _ = fs::remove_file(&rec);
-        let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        let mut e: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        e.push(("OG", fake.to_str().unwrap()));
-        e.push(("OG_SETUP", "og"));
-        let (code, _, err) = bash_setup(&a, &e);
-        assert_eq!(code, 0, "setup.sh {args:?}: {err}");
-        let got = fs::read_to_string(&rec)
-            .unwrap_or_else(|_| panic!("setup.sh {args:?} handed nothing on: {err}"));
-        let p = og_parse(&a, &e).unwrap_or_else(|s| panic!("og refused {args:?}: {}", s.stderr));
-        let mut want = format!("keep={}\n", p.keep_downloads);
-        // setup.sh hands on its own words after the flag; og reads the same.
-        for w in &p.argv {
-            want.push_str(w);
-            want.push('\n');
-        }
-        // GENOME_DIR without a trailing slash is setup.sh's, which og strips too.
-        assert_eq!(
-            got.trim_end_matches('\n'),
-            want.trim_end_matches('\n'),
-            "{args:?}"
-        );
-        let folder = if p.genome_dir.is_empty() {
-            None
-        } else {
-            Some(p.genome_dir.trim_end_matches('/'))
-        };
-        if p.mode != Mode::PullOnly {
-            assert_eq!(folder, Some(g.as_str()), "{args:?}");
-        }
-    }
-    let _ = fs::remove_dir_all(&d);
-}
-
-/// The modes setup.sh keeps running itself parse to their own mode.
 #[test]
 fn the_other_modes_parse() {
     let m = |a: &[&str]| og_parse(a, &[]).unwrap().mode;
@@ -651,93 +524,14 @@ fn run_in_trims_root_trailing_slashes_and_rejects_downloads_root_rw() {
 }
 
 #[test]
-fn pinned_tags_match_the_shell() {
-    let h = "0123456789abcdef".repeat(4);
-    let shapes = [
-        format!("ubuntu:24.04@sha256:{h}"),
-        format!("ubuntu@sha256:{h}"),
-        format!("quay.io/biocontainers/eklipse:1.8--hdfd78af_1@sha256:{h}"),
-        format!("registry.example:5000/team/tool@sha256:{h}"),
-        format!("registry.example:5000/team/tool:2.0@sha256:{h}"),
-        "broadinstitute/gatk:4.7.0.0".to_owned(),
-        format!("Upper/case@sha256:{h}"),
-        format!("short@sha256:{}", &h[..63]),
-    ];
-    for s in shapes {
-        let o = Command::new("bash")
-            .args([
-                "-c",
-                ". \"$1/scripts/lib/common.sh\" && pinned_tag \"$2\"",
-                "_",
-            ])
-            .arg(root())
-            .arg(&s)
-            .output()
-            .unwrap();
-        let want = String::from_utf8_lossy(&o.stdout).trim_end().to_owned();
-        let got = og_setup::images::pinned_tag(&s).unwrap_or_default();
-        assert_eq!(got, want, "{s}");
-    }
-}
-
-/// print_missing of setup.sh (read from its text while it has it).
-#[test]
-fn the_missing_list_is_print_missings() {
-    let text = fs::read_to_string(setup_sh()).unwrap();
-    if !text.contains("print_missing() {") {
-        return;
-    }
-    let mut m = Missing::default();
-    m.note("PGS scores (step 25)", "./scripts/setup.sh /g");
-    m.note("a|b with a bar", "x");
-    let script = "eval \"$(sed -n '/^note_missing() /p; /^print_missing() {/,/^}/p' \"$1\")\"; MISSING=(); note_missing 'PGS scores (step 25)' './scripts/setup.sh /g'; note_missing 'a|b with a bar' x; print_missing";
-    let o = Command::new("bash")
-        .args(["-c", script, "_"])
-        .arg(setup_sh())
-        .output()
-        .unwrap();
-    // The shell splits each entry at its first bar, so "a|b with a bar"
-    // prints as "a" with the retry "b with a bar|x": the list is fed only
-    // by setup's own entries, which hold no bar.
-    let bash = String::from_utf8_lossy(&o.stdout).into_owned();
-    let mut first = Missing::default();
-    first.note("PGS scores (step 25)", "./scripts/setup.sh /g");
+fn the_missing_list_keeps_retries_and_literal_separators() {
+    let mut missing = install::Missing::default();
+    missing.note("a|b with a bar", "retry");
     assert!(
-        bash.starts_with(&first.text()),
-        "{bash}\n---\n{}",
-        first.text()
+        missing
+            .text()
+            .contains("  - a|b with a bar\n      retry: retry\n")
     );
-    assert_eq!(install::SETUP_PARTIAL_EXIT, 3);
-    assert_eq!(m.len(), 2);
-}
-
-/// The pins of `--sample-qc-data` live in setup.sh too while its bash
-/// installer is there: both must agree.
-#[test]
-fn the_sample_qc_pins_match_setup_sh() {
-    let text = fs::read_to_string(setup_sh()).unwrap();
-    let Some(url) = text
-        .lines()
-        .find_map(|l| l.strip_prefix("SOMALIER_SITES_URL="))
-    else {
-        return;
-    };
-    use og_setup::install::small;
-    assert_eq!(url, small::SOMALIER_SITES_URL);
-    let sha = text
-        .lines()
-        .find_map(|l| l.strip_prefix("SOMALIER_SITES_SHA256="))
-        .unwrap();
-    assert_eq!(sha, small::SOMALIER_SITES_SHA256);
-    for (u, s) in small::VB2_PANEL_FILES {
-        assert!(
-            text.lines().any(|l| l
-                .trim_start_matches("VB2_PANEL_FILES=\"")
-                .trim_end_matches('"')
-                == format!("{u} {s}")),
-            "setup.sh's VB2_PANEL_FILES lacks {u} {s}"
-        );
-    }
 }
 
 fn ctx_with(genome: &str) -> Ctx {
@@ -991,32 +785,12 @@ fn every_row_expands_and_names_real_images() {
             "MEGANE_KMERS={set}"
         );
     }
-    // --annotation-scores lists the files validate-setup.sh looks for in
-    // annotations/ (it listed `annotation_scores`, which nothing writes).
-    let validate = fs::read_to_string(root().join("scripts/validate-setup.sh")).unwrap();
     let scores = components::by_flag("--annotation-scores").unwrap();
     let paths = scores
         .installed_paths(&ctx, Path::new("/g"), reference)
         .unwrap();
     assert_eq!(paths.len(), 12, "{paths:?}");
-    for p in paths {
-        let name = p
-            .strip_prefix("/g/annotations")
-            .unwrap_or_else(|_| panic!("{p:?}"));
-        let name = name.to_string_lossy();
-        let base = name.strip_suffix(".tbi").unwrap_or(&name);
-        // It checks the two SpliceAI kinds in one loop over ${kind}.
-        let base = if base.starts_with("spliceai_scores.") {
-            base.replace(".snv.", ".${kind}.")
-                .replace(".indel.", ".${kind}.")
-        } else {
-            base.to_owned()
-        };
-        assert!(
-            validate.contains(&format!("${{ANNOT_DIR}}/{base}")),
-            "validate-setup.sh does not look for {name}"
-        );
-    }
+    assert!(paths.iter().all(|p| p.starts_with("/g/annotations")));
 }
 
 /// The retry command of every row is one setup takes, and runs that row:
@@ -1042,24 +816,6 @@ fn every_retry_command_parses_to_its_row() {
 
 /// OPT_IN is the pattern of setup.sh's opt-in case, flag for flag and in
 /// its order, while setup.sh has the case; each one is an installer row.
-#[test]
-fn opt_in_is_setup_sh_s_case() {
-    let text = fs::read_to_string(setup_sh()).unwrap();
-    let lines: Vec<&str> = text.lines().collect();
-    if let Some(i) = lines.iter().position(|l| l.trim() == "OPT_IN=${1#--}") {
-        let pattern = lines[i - 1].trim().strip_suffix(')').unwrap();
-        let case: Vec<&str> = pattern
-            .split('|')
-            .map(|f| f.strip_prefix("--").unwrap())
-            .collect();
-        assert_eq!(case, install::OPT_IN, "setup.sh's opt-in case");
-    }
-    for k in install::OPT_IN {
-        let c = components::by_key(k).unwrap_or_else(|| panic!("--{k} has no row"));
-        assert_eq!(c.kind, CKind::Installer, "--{k}");
-    }
-}
-
 #[test]
 fn every_ported_key_is_a_row() {
     for p in install::registry() {
@@ -1170,11 +926,11 @@ fn usage_expands_only_its_template() {
 #[test]
 fn a_variable_that_is_not_utf8_is_left_out() {
     use std::os::unix::ffi::OsStrExt;
-    const CHILD: &str = "OG_SETUP_TEST_VARS";
+    const CHILD: &str = "OG_INSTALL_TEST_VARS";
     if std::env::var_os(CHILD).is_some() {
         let v = install::Vars::from_process();
         assert_eq!(v.get(CHILD), Some("1"));
-        assert_eq!(v.get("OG_SETUP_TEST_BAD"), None);
+        assert_eq!(v.get("OG_INSTALL_TEST_BAD"), None);
         return;
     }
     let o = Command::new(std::env::current_exe().unwrap())
@@ -1185,7 +941,7 @@ fn a_variable_that_is_not_utf8_is_left_out() {
         ])
         .env(CHILD, "1")
         .env(
-            "OG_SETUP_TEST_BAD",
+            "OG_INSTALL_TEST_BAD",
             std::ffi::OsStr::from_bytes(b"\xff\xfe"),
         )
         .env(std::ffi::OsStr::from_bytes(b"OG_\xff"), "x")
@@ -1201,87 +957,9 @@ fn a_variable_that_is_not_utf8_is_left_out() {
 }
 
 /// A flag og hands back runs setup.sh in og's place (exec): setup.sh's
-/// bash has og's pid, so a SIGTERM sent to og ends it, and nothing keeps
-/// installing after og is gone. This test runs itself as og, with a
-/// stand-in checkout whose setup.sh prints its pid and waits.
-#[test]
-fn a_flag_handed_back_runs_in_og_s_place() {
-    use std::io::BufRead;
-    const CHILD: &str = "OG_SETUP_TEST_HANDBACK";
-    if std::env::var_os(CHILD).is_some() {
-        let args = ["--og".to_owned(), "/g".to_owned()];
-        let code = install::cli(&args, &mut std::io::stdout(), &mut std::io::stderr());
-        println!("og went on after the hand-back (exit {code})");
-        std::process::exit(i32::from(code));
-    }
-    let d = scratch("handback-exec");
-    let sh = d.join("scripts/setup.sh");
-    fs::create_dir_all(sh.parent().unwrap()).unwrap();
-    fs::write(
-        &sh,
-        "#!/usr/bin/env bash\necho \"setup.sh pid $$\"\nexec sleep 60\n",
-    )
-    .unwrap();
-    fs::set_permissions(&sh, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut og = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            "a_flag_handed_back_runs_in_og_s_place",
-            "--test-threads=1",
-            "--nocapture",
-        ])
-        .env(CHILD, "1")
-        .env("PGP_ROOT", &d)
-        .env_remove("OG_SETUP")
-        .env_remove("OG_SETUP_SCRIPT")
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut said = String::new();
-    let mut lines = std::io::BufReader::new(og.stdout.take().unwrap()).lines();
-    let pid = loop {
-        let Some(Ok(l)) = lines.next() else {
-            break None;
-        };
-        said.push_str(&l);
-        said.push('\n');
-        if let Some(p) = l.split("setup.sh pid ").nth(1) {
-            break p.trim().parse::<i32>().ok();
-        }
-    };
-    let og_pid = i32::try_from(og.id()).unwrap();
-    let _ = rustix::process::kill_process(
-        rustix::process::Pid::from_raw(og_pid).unwrap(),
-        rustix::process::Signal::TERM,
-    );
-    let status = og.wait().unwrap();
-    // A setup.sh that ran as og's child is still there: stop it.
-    let left = pid
-        .filter(|&p| p != og_pid)
-        .and_then(rustix::process::Pid::from_raw);
-    if let Some(p) = left {
-        let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
-    }
-    let _ = fs::remove_dir_all(&d);
-    assert!(pid.is_some(), "setup.sh never ran: {said}");
-    assert_eq!(
-        pid,
-        Some(og_pid),
-        "setup.sh ran as og's child, not in its place: {said}"
-    );
-    assert_eq!(
-        std::os::unix::process::ExitStatusExt::signal(&status),
-        Some(15),
-        "{status}"
-    );
-}
-
-/// An installer rejects a dangling symlink at its persistent lock file
-/// without following it or treating it as a lock holder.
 #[test]
 fn an_installer_refuses_a_symlink_in_place_of_its_lock_file() {
-    const CHILD: &str = "OG_SETUP_TEST_DANGLING_LOCK";
+    const CHILD: &str = "OG_INSTALL_TEST_DANGLING_LOCK";
     if let Some(g) = std::env::var_os(CHILD) {
         let args = [
             "--cnvpytor-data".to_owned(),
@@ -1307,8 +985,6 @@ fn an_installer_refuses_a_symlink_in_place_of_its_lock_file() {
         .env("PGP_ROOT", root())
         .env("OG_DOWNLOADS", d.join("dl"))
         .env("SETUP_DISK_CHECK", "false")
-        .env_remove("OG_SETUP")
-        .env_remove("OG_SETUP_SCRIPT")
         .output()
         .unwrap();
     let link_left = fs::read_link(&lock).unwrap();
@@ -1378,7 +1054,7 @@ fn check_child_stdin(test: &str, configure_neighbor: bool) {
     use std::io::Write;
     use std::process::Stdio;
 
-    const PROBE: &str = "OG_SETUP_STDIN_PROBE";
+    const PROBE: &str = "OG_INSTALL_STDIN_PROBE";
     if std::env::var_os(PROBE).is_some() {
         let mut child = Command::new("/bin/sh");
         child.args(["-c", "if IFS= read -r line; then exit 7; fi"]);
@@ -1415,4 +1091,30 @@ fn check_child_stdin(test: &str, configure_neighbor: bool) {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
+}
+
+#[test]
+fn setup_licence_notices_are_in_the_component_table_and_docs() {
+    use og_setup::components::*;
+    for (flag, notice) in [
+        ("--annotsv-data", ANNOTSV_TERMS),
+        ("--clinical-data", PCGR_TERMS),
+        ("--exomiser-data", EXOMISER_TERMS),
+        ("--consumer-sites", UCSC_CHAIN_TERMS),
+        ("--ancient-panel", UCSC_CHAIN_TERMS),
+        ("--archaic", UCSC_CHAIN_TERMS),
+    ] {
+        assert!(
+            by_flag(flag).unwrap().terms.contains(&notice),
+            "{flag}: {notice}"
+        );
+        assert!(
+            fs::read_to_string(root().join("docs/licences.md"))
+                .unwrap()
+                .contains(notice),
+            "{notice}"
+        );
+    }
+    assert_eq!(by_flag("--cyrius").unwrap().terms, [CYRIUS_TERMS]);
+    assert_eq!(by_flag("--prs-academic").unwrap().terms, PRS_ACADEMIC_TERMS);
 }

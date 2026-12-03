@@ -103,9 +103,9 @@ fn table_only_changes_preserve_url_paths_and_freshness_scope() {
     write_fixture(
         root,
         "versions.env",
-        "TABLE_PUNCT=\"https://fixture.test/folder/../end.\"\nTABLE_CHECKSUM=\"0123456789abcdef\"\nTOKEN=\"substituted\"\n",
+        "TABLE_RELEASE=\"42\"\nTABLE_PUNCT=\"https://fixture.test/folder/../end.\"\nTABLE_CHECKSUM=\"0123456789abcdef\"\nTOKEN=\"substituted\"\n",
     );
-    write_fixture(root, "scripts/lib/common.sh", "TABLE_RELEASE=42\n");
+
     write_fixture(
         root,
         "scripts/fetch.sh",
