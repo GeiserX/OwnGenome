@@ -9,7 +9,7 @@ use og_live::results::FindingView;
 use pycompat::json::Value;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 /// The same line on every answer at this level.
 pub const NOTICE: &str = "Research readings of this person's own files, not a diagnosis. Confirm any finding with a clinical test before acting on it. Results closed by this server's settings are not listed and not counted.";
@@ -187,29 +187,12 @@ fn has_gene(row: &FindingView, gene: &str) -> bool {
         .any(|g| g.eq_ignore_ascii_case(gene))
 }
 
-/// The page's rule that a ClinVar hit in a gene the clinical card or the
-/// carrier list reports is not listed twice, applied to shown rows only:
-/// a hidden row never removes a shown one.
-fn deduplicate(shown: Vec<&FindingView>) -> Vec<&FindingView> {
-    let reported: Vec<&str> = shown
-        .iter()
-        .filter(|r| matches!(r.section, "clinical-filter" | "carrier-list"))
-        .filter_map(|r| r.gene.as_deref())
-        .collect();
-    shown
-        .into_iter()
-        .filter(|r| {
-            r.section != "clinvar" || r.gene.as_deref().is_none_or(|g| !reported.contains(&g))
-        })
-        .collect()
-}
-
 fn first_sentence(s: &str) -> String {
     let end = s.match_indices(". ").next().map_or(s.len(), |(i, _)| i + 1);
     clean(&s[..end])
 }
 
-fn item(row: &FindingView, shown: &[&FindingView]) -> Item {
+fn item(row: &FindingView, shown: &[FindingView]) -> Item {
     let related = shown
         .iter()
         .filter(|o| {
@@ -306,22 +289,25 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         .as_ref()
         .ok_or_else(|| ToolError::new("not_ready", "The gene lists are not loaded.", &[]))?;
     let value = summary(env, &folder).map_err(read_error)?;
-    let rows = og_live::results::findings(&value).map_err(|_| read_error(ReadError::Unreadable))?;
     let sf = sf_of(env, &folder);
-    let ctx = Ctx::new(
-        lists,
-        &opened(env, &alias),
-        is_child(env, &folder),
-        sf,
-        &rows,
-    );
-    let mut seen_ids = HashSet::new();
-    let shown = deduplicate(
-        rows.iter()
-            .filter(|r| visible(r, &ctx))
-            .filter(|r| seen_ids.insert(r.id.as_str()))
-            .collect(),
-    );
+    let ((ctx, _had_hidden), mut shown) = og_live::results::grouped_findings(
+        &value,
+        |rows| {
+            let ctx = Ctx::new(
+                lists,
+                &opened(env, &alias),
+                is_child(env, &folder),
+                sf,
+                rows,
+            );
+            let had_hidden =
+                cfg!(feature = "planted-count-closed") && rows.iter().any(|r| !visible(r, &ctx));
+            (ctx, had_hidden)
+        },
+        |row, (ctx, _)| visible(row, ctx),
+    )
+    .map_err(|_| read_error(ReadError::Unreadable))?;
+    shown.retain(|row| visible(row, &ctx));
     let closed = ctx.closed();
     let mut counts: BTreeMap<String, u32> = Level::ALL
         .into_iter()
@@ -335,14 +321,11 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
     }
     // The planted mistake of the red control: a closed result is counted.
     #[cfg(feature = "planted-count-closed")]
-    if rows.iter().any(|r| !visible(r, &ctx))
-        && let Some(n) = counts.values_mut().next()
-    {
+    if _had_hidden && let Some(n) = counts.values_mut().next() {
         *n += 1;
     }
     let matching: Vec<&FindingView> = shown
         .iter()
-        .copied()
         .filter(|r| input.level.is_none_or(|l| l.name() == r.level))
         .filter(|r| input.gene.as_deref().is_none_or(|g| has_gene(r, g)))
         .collect();
@@ -397,31 +380,6 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn r(id: &str, section: &'static str, gene: &str) -> FindingView {
-        let mut v = crate::policy::tests::row(id, "review", Some(gene), "t");
-        v.section = section;
-        v
-    }
-
-    #[test]
-    fn deduplication_reads_shown_rows_only() {
-        let sf = {
-            let mut v = r("sf", "clinical-filter", "MUTYH");
-            v.level = "act";
-            v
-        };
-        let cv = r("cv", "clinvar", "MUTYH");
-        let other = r("cv2", "clinvar", "CFTR");
-        let both = deduplicate(vec![&sf, &cv, &other]);
-        assert_eq!(
-            both.iter().map(|x| &x.id[..]).collect::<Vec<_>>(),
-            ["sf", "cv2"]
-        );
-        // With the clinical row hidden, the hit is no longer a duplicate.
-        let alone = deduplicate(vec![&cv, &other]);
-        assert_eq!(alone.len(), 2);
-    }
 
     #[test]
     fn first_sentences() {
