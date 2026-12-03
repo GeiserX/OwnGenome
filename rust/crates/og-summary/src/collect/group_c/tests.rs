@@ -389,7 +389,7 @@ fn prnp_grade_requires_evidence_for_additional_octapeptides() {
         let raw = if n <= 4 { "normal" } else { "full_mutation" };
         d.put(
             "S/expansion_hunter/S_eh_stranger.vcf",
-            &format!("chr20\t4699397\t.\tA\t<STR{n}>\t.\t{filter}\tEND=4699493;REF=4;RU={motif};VARID=PRNP;REPID=PRNP;STR_STATUS={raw};STR_PATHOLOGIC_MIN=5\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:4/{n}:4-4/{ci}:SPANNING/{support}:8/{spanning}:0/0:0/{in_repeat}\n"),
+            format!("chr20\t4699397\t.\tA\t<STR{n}>\t.\t{filter}\tEND=4699493;REF=4;RU={motif};VARID=PRNP;REPID=PRNP;STR_STATUS={raw};STR_PATHOLOGIC_MIN=5\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:4/{n}:4-4/{ci}:SPANNING/{support}:8/{spanning}:0/0:0/{in_repeat}\n"),
         );
         let v = summary(&d, None);
         let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
@@ -455,7 +455,7 @@ fn zfhx3_reports_disease_associated_short_read_sizes_and_sizing_uncertainty() {
         let d = Dir::new("repeat-policy-zfhx3");
         d.put(
             "S/expansion_hunter/S_eh_stranger.vcf",
-            &format!("chr16\t72787694\t.\tG\t<STR{n}>\t.\tPASS\tEND=72787758;RU=CCG;REPID=ZFHX3;VARID=ZFHX3;STR_STATUS={raw};STR_PATHOLOGIC_MIN=46\tGT:REPCN:REPCI:SO:ADSP\t0/1:21/{n}:21-21/{ci}:SPANNING/SPANNING:8/8\n"),
+            format!("chr16\t72787694\t.\tG\t<STR{n}>\t.\tPASS\tEND=72787758;RU=CCG;REPID=ZFHX3;VARID=ZFHX3;STR_STATUS={raw};STR_PATHOLOGIC_MIN=46\tGT:REPCN:REPCI:SO:ADSP\t0/1:21/{n}:21-21/{ci}:SPANNING/SPANNING:8/8\n"),
         );
         let v = summary(&d, None);
         let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
@@ -480,7 +480,7 @@ fn taf1_reference_repeat_is_observational_with_or_without_a_legacy_flag() {
         let d = Dir::new("repeat-policy-taf1");
         d.put(
             &format!("S/expansion_hunter/{leaf}"),
-            &format!("chrX\t71453054\t.\tG\t<STR40>\t.\tPASS\tEND=71453131;RU=AGAGGG;{info}\tGT:REPCN:REPCI:SO:ADSP\t1:40:40-40:SPANNING:8\n"),
+            format!("chrX\t71453054\t.\tG\t<STR40>\t.\tPASS\tEND=71453131;RU=AGAGGG;{info}\tGT:REPCN:REPCI:SO:ADSP\t1:40:40-40:SPANNING:8\n"),
         );
         let v = summary(&d, None);
         let data = at(&v, &["sections", "expansions", "data"]);
@@ -520,7 +520,7 @@ fn lrp12_uses_the_published_expansion_range_with_sizing_evidence() {
         let d = Dir::new("repeat-policy-lrp12");
         d.put(
             "S/expansion_hunter/S_eh_stranger.vcf",
-            &format!("chr1\t100\t.\tA\t<STR{n}>\t.\t{filter}\tREPID=LRP12;STR_STATUS={raw};STR_NORMAL_MAX=45;STR_PATHOLOGIC_MIN=85;Source=STRchive;SourceId=OPDM1_LRP12\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}\n"),
+            format!("chr1\t100\t.\tA\t<STR{n}>\t.\t{filter}\tREPID=LRP12;STR_STATUS={raw};STR_NORMAL_MAX=45;STR_PATHOLOGIC_MIN=85;Source=STRchive;SourceId=OPDM1_LRP12\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}\n"),
         );
         let v = summary(&d, None);
         let data = at(&v, &["sections", "expansions", "data"]);
