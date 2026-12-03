@@ -665,23 +665,6 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             item.put("penetrance_citation", s(&p.citation));
         }
         let abnormal = status.iter().any(|x| *x != "normal");
-        if rep == "RFC1" && st.is_some() && abnormal {
-            item.put(
-                "rfc1_motif",
-                rfc1.clone().unwrap_or_else(|| {
-                    Obj::new()
-                        .set("verdict", s("not_checked"))
-                        .set("note", s("no motif count beside Stranger's output (step 9b runs it with the sample's BAM): confirm the flag with repeat-primed PCR"))
-                        .val()
-                }),
-            );
-        }
-        if rep != "RFC1"
-            && abnormal
-            && let Some(m) = motifs.get(&rep)
-        {
-            item.put("motif", m.clone());
-        }
         let withheld = get("SourceId")
             .filter(|_| get("Source") == Some("STRchive"))
             .and_then(withheld_strchive_grade)
@@ -710,6 +693,26 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     &mut item,
                 );
             }
+        }
+        // The motif keys follow the clinical keys, in the order of the flagged list.
+        if rep == "RFC1" && st.is_some() && abnormal {
+            item.put(
+                "rfc1_motif",
+                rfc1.clone().unwrap_or_else(|| {
+                    Obj::new()
+                        .set("verdict", s("not_checked"))
+                        .set("note", s("no motif count beside Stranger's output (step 9b runs it with the sample's BAM): confirm the flag with repeat-primed PCR"))
+                        .val()
+                }),
+            );
+        }
+        if rep != "RFC1"
+            && abnormal
+            && let Some(m) = motifs.get(&rep)
+        {
+            item.put("motif", m.clone());
+        }
+        if st.is_some() {
             if let Some(why) = withheld.or_else(|| {
                 status
                     .is_empty()
