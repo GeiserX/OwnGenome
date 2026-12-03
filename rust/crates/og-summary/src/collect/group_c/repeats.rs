@@ -820,6 +820,9 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             ),
         );
     }
+    // The grades STRchive does not support are withheld above, per record.
+    // The reports withhold them by locus name only in a summary without this.
+    out.put("withheld_by_source", Value::Bool(true));
 
     Ok(Some((p, out.val())))
 }
