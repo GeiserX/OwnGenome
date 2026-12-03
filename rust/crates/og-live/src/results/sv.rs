@@ -812,9 +812,9 @@ mod tests {
         let summary = parse(
             r#""annotsv": {"state": "ok", "data": {"count": 2, "consensus": null, "rows": [
                 {"type": "DEL", "sv": "chr1:1000-5000", "acmg_class": "5",
-                 "genes": ["G1"], "caller": "cnvpytor", "gt": "./."},
+                 "genes": ["G1"], "caller": "cnvpytor", "support": 1, "gt": "./."},
                 {"type": "DEL", "sv": "chr1:6000-10000", "acmg_class": "5",
-                 "genes": ["G1"], "caller": "cnvpytor", "gt": "0/1"}]}}"#,
+                 "genes": ["G1"], "caller": "cnvpytor", "support": 1, "gt": "0/1"}]}}"#,
         );
         let found = findings_of(&summary);
         assert_eq!(found[0].level, Level::Review);
