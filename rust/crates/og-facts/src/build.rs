@@ -749,6 +749,8 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
         // not make, and none from an outside call step 27 did not confirm.
         let mut dg = Vec::new();
         let mut seen = HashSet::new();
+        let mut omitted = HashSet::new();
+        let mut guidance_limits = Vec::new();
         let held = diplotype.split(" (1 of ").next().unwrap_or_default();
         if let Some(call) = calls.iter().find(|c| {
             c.gene == gene
@@ -758,14 +760,33 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
                 && same_diplotype(&c.labels[0], held)
         }) && let Some(entries) = guidance.get(gene)
         {
-            for g in og_pgx::guidance::matching(call, entries) {
+            let matching = og_pgx::guidance::matching(call, entries);
+            for g in &matching {
                 let src = match g.source {
                     og_pgx::guidance::Source::Cpic => "CPIC",
                     og_pgx::guidance::Source::Dpwg => "DPWG",
                     _ => continue,
                 };
                 let drug = g.drug.to_lowercase();
-                if !drug_ok(&drug) || !seen.insert((drug.clone(), src)) {
+                if !drug_ok(&drug)
+                    || !seen.insert((
+                        drug.clone(),
+                        src,
+                        g.class.as_str(),
+                        g.population.as_str(),
+                        g.rec.as_str(),
+                    ))
+                {
+                    continue;
+                }
+                if og_pgx::guidance::unscoped_conflict(g, &matching) {
+                    if omitted.insert((drug.clone(), src)) {
+                        let note = format!(
+                            "{src} guidance for {drug} has conflicting recommendations without full population or indication labels. See the PharmCAT report and the current guideline."
+                        );
+                        ctx.warn(format!("{gene}: {note}"));
+                        guidance_limits.push(s(&note));
+                    }
                     continue;
                 }
                 let class = if g.class.trim().is_empty() {
@@ -777,8 +798,22 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
                 if pheno_ok {
                     put(&mut o, "phenotype", s(&phenotype));
                 }
-                if !g.rec.trim().is_empty() {
-                    put(&mut o, "recommendation", s(&clean_text(&g.rec)));
+                let recommendation = match (g.population.as_str(), g.rec.trim()) {
+                    ("", rec) => rec.to_owned(),
+                    (scope, "") => format!("Population or indication: {scope}."),
+                    (scope, rec) => format!("{scope}: {rec}"),
+                };
+                if !recommendation.is_empty() {
+                    if recommendation.chars().count() <= MAX_TEXT {
+                        put(&mut o, "recommendation", s(&clean_text(&recommendation)));
+                    } else {
+                        let note = format!(
+                            "{src} guidance for {drug} exceeds the export's text limit. See the PharmCAT report for the full recommendation."
+                        );
+                        ctx.warn(format!("{gene}: {note}"));
+                        guidance_limits.push(s(&note));
+                        continue;
+                    }
                 }
                 dg.push(o);
             }
@@ -811,6 +846,9 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
         );
         if !dg.is_empty() {
             put(&mut fact, "drug_guidance", Value::Array(dg));
+        }
+        if !guidance_limits.is_empty() {
+            put(&mut fact, "limitations", Value::Array(guidance_limits));
         }
         put(
             &mut fact,
