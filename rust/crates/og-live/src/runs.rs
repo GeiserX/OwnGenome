@@ -15,7 +15,9 @@
 use crate::family::{inside, realpath};
 use crate::static_files::{normpath, unescape};
 use indexmap::IndexMap;
+use og_summary::publication::{Publication, SNAPSHOT};
 use pycompat::json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -233,29 +235,54 @@ fn has_scheme(h: &str) -> bool {
     false
 }
 
-/// The relative paths of run `name`'s folder `d` that its report links to.
+/// The committed report, or the disk export for a run without a publication.
+pub(crate) fn report_page<'a>(
+    name: &str,
+    dir: &Path,
+    publication: Option<&'a Publication>,
+) -> Option<Cow<'a, str>> {
+    if let Some(saved) = publication {
+        return saved.text("html").map(Cow::Borrowed);
+    }
+    let file = dir.join(format!("{name}_report.html"));
+    (file.is_file() && inside(&file, dir))
+        .then(|| fs::read(file).ok())
+        .flatten()
+        .map(|page| Cow::Owned(String::from_utf8_lossy(&page).into_owned()))
+}
+
+/// The relative paths linked from a run's available report.
 pub fn run_files(name: &str, d: Option<&Path>) -> BTreeSet<String> {
-    let Some(d) = d else {
+    let Some(d) = d.filter(|d| inside(&d.join(SNAPSHOT), d)) else {
         return BTreeSet::new();
     };
-    let rep = d.join(format!("{name}_report.html"));
-    let hide = !crate::state::secondary_findings_enabled(d);
-    match fs::read(&rep) {
-        Ok(b) if rep.is_file() && (!hide || filtered_report(&b)) => {
-            let mut links = report_links(&String::from_utf8_lossy(&b));
-            if hide {
-                links.retain(|rel| !og_summary::secondary_findings::raw_result(rel));
-            }
-            links
-        }
-        _ => BTreeSet::new(),
+    match Publication::read(d) {
+        Ok(publication) => publication_files(name, d, publication.as_ref()),
+        Err(_) => BTreeSet::new(),
     }
 }
 
-/// Whether the browser may fetch `rel` of the run: a report link, a file a
-/// plugin names, or the one HTML file of a folder the report links.
-pub fn file_allowed(run: &Run, root: &Path, rel: &str) -> bool {
-    let files = run_files(&run.name, run.dir.as_deref());
+pub(crate) fn publication_files(
+    name: &str,
+    dir: &Path,
+    publication: Option<&Publication>,
+) -> BTreeSet<String> {
+    let hide = !crate::state::secondary_findings_enabled(dir);
+    let Some(page) = report_page(name, dir, publication)
+        .filter(|page| !hide || filtered_report(page.as_bytes()))
+    else {
+        return BTreeSet::new();
+    };
+    let mut links = report_links(&page);
+    if hide {
+        links.retain(|rel| !og_summary::secondary_findings::raw_result(rel));
+    }
+    links
+}
+
+/// Whether the browser may fetch `rel`: a report link, a file a plugin
+/// names, or the one HTML file of a folder the report links.
+pub(crate) fn file_allowed(run: &Run, root: &Path, rel: &str, files: &BTreeSet<String>) -> bool {
     if files.contains(rel)
         || crate::plugins::RUN_GLOBS
             .iter()
@@ -267,7 +294,7 @@ pub fn file_allowed(run: &Run, root: &Path, rel: &str) -> bool {
         Some((f, b)) => (f, b),
         None => ("", rel),
     };
-    !folder.is_empty() && sole_html(run, root, folder, &files).as_deref() == Some(base)
+    !folder.is_empty() && sole_html(run, root, folder, files).as_deref() == Some(base)
 }
 
 /// The name of the only HTML file directly in a run folder the report

@@ -6,6 +6,7 @@
 . "$(dirname "$0")/lib.sh"
 
 command -v nextflow >/dev/null || { fail "nextflow is not on PATH"; finish; }
+unset OWNGENOME_DEFER_SECONDARY_FINDINGS
 
 ST="$REPO/assets/stub"
 DIR="$CASE_TMP/resume"
@@ -100,6 +101,14 @@ for task in CPSR HTML_REPORT; do
   after=$(task_hash "$TRACE" "$task")
   check "on: $task reuses the original task key" test -n "$before" -a "$before" = "$after"
 done
+
+# run-all.sh owns persistence. CPSR still honors its requested task
+# argument while the saved choice stays in force for publication.
+printf 'false\n' > "$PREFERENCE"
+OWNGENOME_DEFER_SECONDARY_FINDINGS=true stub_run managed -resume --cpsr_secondary_findings true
+check_eq "managed: the run exits 0" "$RC" 0
+check "managed: CPSR gets the requested --secondary_findings" cpsr_has_sf
+check "managed: Nextflow leaves the saved opt-out in place" grep -qx false "$PREFERENCE"
 
 stub_run bad -resume --cpsr_secondary_findings no
 check "bad: the run stops (exit $RC)" test "$RC" -ne 0
