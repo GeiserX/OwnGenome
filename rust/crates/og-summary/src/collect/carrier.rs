@@ -169,7 +169,7 @@ impl Carrier {
                 match row.genotype {
                     Genotype::Hom => both.push(item),
                     Genotype::Het => carriers.push(item),
-                    Genotype::Unknown | Genotype::Reference => {}
+                    Genotype::Unknown | Genotype::Reference | Genotype::Hemi => {}
                 }
             }
         }

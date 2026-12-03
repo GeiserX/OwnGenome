@@ -48,6 +48,8 @@ fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
         ps: (ps != ".").then(|| ps.into()),
         acmg_class: Some("5".into()),
         genes: vec![gene.into()],
+        filter_passed: Some(true),
+        disrupted_genes: vec![gene.into()],
         caller: Some("manta".into()),
         support: None,
         common: false,
