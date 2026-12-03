@@ -1256,3 +1256,43 @@ fn a_held_hom_row_keeps_its_held_reason_in_the_apart_lines() {
         ["DEMO chr1:100 C>T hom (high_impact): not reported, No GQ or DP for this call"]
     );
 }
+
+#[test]
+fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason_in_the_apart_lines() {
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [
+            {"gene": "GENEA", "variant": "chr1:100 C>T", "genotype": "unknown",
+             "source": "ClinVar", "rule_condition": "Needs case evidence",
+             "call_evidence": "Held call", "reason": "Needs case evidence"},
+            {"gene": "GENEB", "variant": "chr2:200 G>A", "genotype": "unknown",
+             "source": "ClinVar", "condition_not_acmg": true,
+             "call_evidence": "Held call", "reason": "Outside the counted regions"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "GENEA chr1:100 C>T unknown (ClinVar): not reported, Needs case evidence; Held call",
+            "GENEB chr2:200 G>A unknown (ClinVar): not reported, Outside the counted regions; Held call",
+        ]
+    );
+}
+
+#[test]
+fn a_held_severity_row_keeps_its_severity_reason_alone_in_the_apart_lines() {
+    // Its set-aside line already carries the hold.
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [{"gene": "GENEC", "variant": "chr3:300 G>C", "genotype": "unknown",
+            "source": "ClinVar", "severity": "hypomorph", "call_evidence": "Held call",
+            "reason": "hypomorph allele"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        ["GENEC chr3:300 G>C unknown (ClinVar): not reported, hypomorph allele"]
+    );
+}
