@@ -577,10 +577,15 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // above the range (or one not sized) keeps Stranger's reading,
             // and the sentence names the allele of reduced penetrance.
             let alleles = repeats::penetrance_alleles(l)?;
-            let (title, said) = if let Some(note) = repeats::clinical_text(l)? {
+            // The sentence leaves the source out, as the penetrance findings do:
+            // the expansions card gives the note with its citation.
+            let (title, said) = if repeats::clinical_text(l)?.is_some() {
                 (
                     format!("{name} repeat result"),
-                    format!("{name} has {count} repeats. {note}"),
+                    format!(
+                        "{name} has {count} repeats. {}",
+                        text(val(l, "clinical_note"))
+                    ),
                 )
             } else if needs_second {
                 let result = if expansion_count == 1 {
@@ -1075,6 +1080,32 @@ mod tests {
             fxn[0].text.contains("one expansion-sized allele"),
             "{}",
             fxn[0].text
+        );
+        let fmr1 = repeat(
+            "FMR1",
+            r#", "clinical_status": "review", "clinical_note": "Confirm the repeat size.",
+                "clinical_citation": "https://example.org/fmr1""#,
+        );
+        let found = findings_of(&fmr1);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].text, "FMR1 has 9/400 repeats. Confirm the repeat size.",
+            "the finding names no source; the expansions card does"
+        );
+        let numeric = repeat(
+            "FMR1",
+            r#", "clinical_status": "review", "clinical_note": 42,
+                "clinical_citation": "https://example.org/fmr1""#,
+        );
+        assert_eq!(findings_of(&numeric)[0].text, "FMR1 has 9/400 repeats. 42");
+        let table = card("expansions", &fmr1).unwrap().table.unwrap();
+        let Value::Array(rows) = val(&table, "rows") else {
+            panic!("{table:?}")
+        };
+        let row = text(&list(&rows[0])[2]);
+        assert!(
+            row.contains("Confirm the repeat size. (https://example.org/fmr1)"),
+            "{row}"
         );
     }
 
