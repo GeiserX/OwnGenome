@@ -52,13 +52,13 @@ fn seen_over(genome: &Path) -> BTreeSet<(String, String)> {
 }
 
 fn check_over(genome: &Path) -> (BTreeSet<(String, String)>, String) {
-    check_over_sample(genome, "", "")
+    check_over_sample(genome, "", &[])
 }
 
 fn check_over_sample(
     genome: &Path,
     sample: &str,
-    input: &str,
+    settings: &[(&str, &str)],
 ) -> (BTreeSet<(String, String)>, String) {
     let mut env = BTreeMap::new();
     for k in ["PATH", "HOME"] {
@@ -68,9 +68,11 @@ fn check_over_sample(
     }
     env.insert("GENOME_DIR".into(), genome.to_string_lossy().into_owned());
     env.insert("CONTAINER_ENGINE".into(), "og-check-test-no-engine".into());
-    if !input.is_empty() {
-        env.insert("INPUT".into(), input.into());
-    }
+    env.extend(
+        settings
+            .iter()
+            .map(|&(key, value)| (key.into(), value.into())),
+    );
     let c = Check::new(&root(), Vars::from_map(env), sample).unwrap();
     let mut out = Vec::new();
     let mut r = Report::new(&mut out, Colors::default());
@@ -88,7 +90,7 @@ fn empty_index_and_missing_selected_input_index_fail_readiness() {
     let bam = genome.join("s1/aligned/s1_sorted.bam");
     std::fs::create_dir_all(bam.parent().unwrap()).unwrap();
     std::fs::write(&bam, "test BAM").unwrap();
-    let (_, report) = check_over_sample(&genome, "s1", "bam");
+    let (_, report) = check_over_sample(&genome, "s1", &[("INPUT", "bam")]);
     assert!(
         report.contains("FASTA index has no sequence records:"),
         "{report}"
@@ -98,6 +100,22 @@ fn empty_index_and_missing_selected_input_index_fail_readiness() {
             && report.contains("s1_sorted.bam.bai, which is missing"),
         "{report}"
     );
+}
+
+#[test]
+fn selected_bam_and_index_are_read_from_align_dir() {
+    let genome = scratch("align-dir");
+    let bam = genome.join("s1/aligned_alt/s1_sorted.bam");
+    std::fs::create_dir_all(bam.parent().unwrap()).unwrap();
+    std::fs::write(&bam, "test BAM").unwrap();
+    std::fs::write(bam.with_extension("bam.bai"), "test index").unwrap();
+    let (_, report) = check_over_sample(
+        &genome,
+        "s1",
+        &[("INPUT", "bam"), ("ALIGN_DIR", "aligned_alt")],
+    );
+    assert!(report.contains("BAM index (.bai) present"), "{report}");
+    assert!(!report.contains("INPUT=bam needs"), "{report}");
 }
 
 fn rows() -> Vec<(&'static str, &'static [&'static str])> {

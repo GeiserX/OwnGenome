@@ -31,7 +31,7 @@ use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
 use crate::install::keep::{dirname, exists, is_file};
-use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
+use crate::install::{Vars, command_v, is_executable, nonempty, sha256, shell_quote};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -906,8 +906,17 @@ impl Check {
         }
     }
 
+    fn bam_relative(&self) -> String {
+        let align_dir = self.vars.nonempty("ALIGN_DIR").unwrap_or("aligned");
+        format!("{0}/{align_dir}/{0}_sorted.bam", self.sample)
+    }
+
+    fn bam(&self) -> String {
+        format!("{}/{}", self.genome, self.bam_relative())
+    }
+
     fn bam_c(&self) -> String {
-        format!("/genome/{0}/aligned/{0}_sorted.bam", self.sample)
+        format!("/genome/{}", self.bam_relative())
     }
 
     /// check_bam_reference HEADER: the BAM's @SQ names and lengths are the
@@ -999,10 +1008,7 @@ impl Check {
         match so.as_str() {
             "coordinate" => r.pass("BAM is coordinate-sorted (@HD SO:coordinate)"),
             "" => {
-                let bam = format!(
-                    "{}/{}/aligned/{}_sorted.bam",
-                    self.genome, self.sample, self.sample
-                );
+                let bam = self.bam();
                 let bai = format!("{bam}.bai");
                 if is_file(&bai) && !older(&bai, &bam) {
                     r.pass("BAM is coordinate-sorted (no @HD SO: tag, but samtools only indexes a sorted BAM and its .bai is not older than it)");
@@ -1284,7 +1290,7 @@ impl Check {
         let sm = &self.sample;
         let json = format!("{sample_dir}/fastq_trimmed/{sm}_fastp.json");
         let table = format!("{sample_dir}/qc/{sm}_read_count.tsv");
-        let bam = format!("{sample_dir}/aligned/{sm}_sorted.bam");
+        let bam = self.bam();
         if !is_file(&json) {
             return;
         }
@@ -2937,7 +2943,8 @@ impl Check {
             }
         }
 
-        let bam = format!("{sd}/aligned/{sm}_sorted.bam");
+        let bam = self.bam();
+        let bam_c = self.bam_c();
         let bai = format!("{bam}.bai");
         if is_file(&bam) {
             has_bam = true;
@@ -2953,9 +2960,7 @@ impl Check {
                 r.say(&format!(
                     "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
                 ));
-                r.say(&format!(
-                    "         samtools index /genome/{sm}/aligned/{sm}_sorted.bam"
-                ));
+                r.say(&format!("         samtools index {}", shell_quote(&bam_c)));
             }
         }
 
@@ -3029,7 +3034,6 @@ impl Check {
         }
 
         let engine = command_v(&self.engine.cmd);
-        let bam_c = self.bam_c();
         if has_bam && engine {
             r.say("");
             r.info("Checking genome build of BAM...");
@@ -3086,18 +3090,22 @@ impl Check {
                         "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
                     ));
                     r.say(&format!("         samtools addreplacerg -r ID:{sm} -r SM:{sm} -r PL:ILLUMINA -r LB:{sm} \\"));
+                    let rg_bam_c = format!("{}.rg.bam", bam_c.trim_end_matches(".bam"));
+                    let rg_bam = format!("{}.rg.bam", bam.trim_end_matches(".bam"));
                     r.say(&format!(
-                        "         -o /genome/{sm}/aligned/{sm}_sorted.rg.bam /genome/{sm}/aligned/{sm}_sorted.bam"
+                        "         -o {} {}",
+                        shell_quote(&rg_bam_c),
+                        shell_quote(&bam_c)
                     ));
                     r.say(&format!(
-                        "       mv \"{sd}/aligned/{sm}_sorted.rg.bam\" \"{bam}\""
+                        "       mv {} {}",
+                        shell_quote(&rg_bam),
+                        shell_quote(&bam)
                     ));
                     r.say(&format!(
                         "       docker run --rm -v \"{g}:/genome\" {samtools} \\"
                     ));
-                    r.say(&format!(
-                        "         samtools index /genome/{sm}/aligned/{sm}_sorted.bam"
-                    ));
+                    r.say(&format!("         samtools index {}", shell_quote(&bam_c)));
                 }
             } else {
                 r.fail("Could not read the BAM header (samtools view -H failed): the BAM is unreadable or not a BAM");
@@ -3246,9 +3254,7 @@ impl Check {
                 r.say(&format!(
                     "         {sd}/fastq/{sm}_R1.fastq.gz + {sm}_R2.fastq.gz  (Path A)"
                 ));
-                r.say(&format!(
-                    "         {sd}/aligned/{sm}_sorted.bam                         (Path B)"
-                ));
+                r.say(&format!("         {bam}                         (Path B)"));
                 r.say(&format!(
                     "         {sd}/vcf/{sm}.vcf.gz                                 (Path C)"
                 ));
@@ -3469,7 +3475,7 @@ const HELP: &str = "usage: og setup check [SAMPLE]
 
   Requires UTF-8 environment variables and configuration paths.
 
-  Reads GENOME_DIR, REF_FASTA, INPUT, TOOLS, ALLOW_ALT_REFERENCE,
+  Reads GENOME_DIR, REF_FASTA, INPUT, ALIGN_DIR, TOOLS, ALLOW_ALT_REFERENCE,
   READ_COUNT_CHECK, NXF_WORK, OG_ARCHES, THREADS and CONTAINER_ENGINE.
 ";
 
