@@ -458,7 +458,6 @@ pub fn put_repeat_sizing(d: &Sample) {
 
     let spanning = "SPANNING/SPANNING";
     let (c9_counts, c9_limits, c9_reads) = ("2/8", "2-2/8-8", "10/11");
-    let genotype = "1/2";
     let mut rows = VCF.to_owned();
     for (locus, counts, source, limits, reads, status, normal, pathogenic) in [
         (
@@ -537,7 +536,11 @@ pub fn put_repeat_sizing(d: &Sample) {
             12,
         ),
     ] {
-        let no_reads = "0/0";
+        let (genotype, no_reads) = if locus == "FMR1" {
+            ("1", "0")
+        } else {
+            ("1/2", "0/0")
+        };
         writeln!(rows, "chr1\t{}\t.\tC\t<STR50>\t.\tPASS\tEND=200;REPID={locus};VARID={locus};STR_STATUS={status};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathogenic}\tGT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC\t{genotype}:{source}:{counts}:{limits}:{reads}:{no_reads}:{no_reads}:30.0", 100 + locus.len()).unwrap();
     }
     d.put(STR, &rows);
