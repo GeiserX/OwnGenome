@@ -1322,6 +1322,22 @@ fn finding_rows_with_cards(
     let mut groups: Vec<Option<Vec<Finding>>> = groups.into_iter().map(Some).collect();
     for &(g, i) in &absorbed {
         if let (Some(members), Slot::Plain(target)) = (groups[g].take(), &mut slots[i]) {
+            if let Some(id) = members[0].key.as_ref().map(key_id)
+                && !target.aliases.contains(&id)
+            {
+                target.aliases.push(id);
+            }
+            let af = merged_af(&members, &members[0]);
+            let numeric = |v: &Value| {
+                matches!(v, Value::Int(_)) || matches!(v, Value::Float(n) if n.is_finite())
+            };
+            if let Some(viewer) = canonical_viewer(&members)
+                && (target.viewer.is_none() || (!numeric(&target.af) && numeric(&af)))
+            {
+                // The frequency belongs to the allele shown in the viewer.
+                target.viewer = Some(viewer);
+                target.af = af;
+            }
             for other in members {
                 covered_cards.insert(other.card);
                 if !target.aliases.contains(&other.id) {

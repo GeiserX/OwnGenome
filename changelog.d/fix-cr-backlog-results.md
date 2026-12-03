@@ -1,0 +1,2 @@
+- Keep ClinVar links, genome-viewer loci and allele frequencies when ClinVar evidence folds into a two-hit finding.
+- Report non-finite read depth in the coding-base input with the filename and invalid value.
