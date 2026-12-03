@@ -631,9 +631,10 @@ fn read_rest(
     };
     let pharmcat_file = pharmcat_at(index, input, s);
     let pharmcat = pharmcat_file.as_ref().map_err(Clone::clone).and_then(|at| {
-        read_at(at.as_ref().map(|f| (f.path.clone(), f.rel.clone())), |p| {
-            PharmCat::read(p).map(Data::PharmCat)
-        })
+        let Some(file) = at else { return Ok(None) };
+        let data = PharmCat::read(&file.path)?;
+        file.check_unchanged()?;
+        with_mtime(&file.path, file.rel.clone(), Data::PharmCat(data))
     });
     let cpic = read_at(one(format!("cpic/{s}_phenotypes.tsv")), |p| {
         let chosen = pharmcat_file.as_ref().map_err(Clone::clone)?;
@@ -646,17 +647,18 @@ fn read_rest(
             );
             for output in [p, recommendations.as_str()] {
                 if crate::is_file(output) && file_mtime(output)? < file.modified {
-                    return Err(
-                        "CPIC output predates the selected PharmCAT report. Run step 27 again."
-                            .into(),
-                    );
+                    return Err(OLD_CPIC_OUTPUT.into());
                 }
             }
             // Do not import guidance from earlier files after a malformed
             // replacement report has been selected.
             pharmcat.as_ref().map_err(Clone::clone)?;
         }
-        Cpic::read(p, &input.sample).map(Data::Cpic)
+        let cpic = Cpic::read(p, &input.sample)?;
+        if let Some(file) = chosen {
+            file.check_unchanged()?;
+        }
+        Ok(Data::Cpic(cpic))
     });
     let pypgx = read_at(one(format!("pypgx/{s}_pypgx_summary.tsv")), |p| {
         Pypgx::read(p, &input.sample).map(Data::Pypgx)
@@ -708,11 +710,26 @@ fn read_rest(
     [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar]
 }
 
+const OLD_CPIC_OUTPUT: &str =
+    "CPIC output predates the selected PharmCAT report. Run step 27 again.";
+const CHANGED_PHARMCAT_REPORT: &str =
+    "The selected PharmCAT report changed while the summary was being read. Run step 27 again.";
+
 struct PharmcatFile {
     path: String,
     rel: String,
     modified: i128,
     mixed_layouts: bool,
+}
+
+impl PharmcatFile {
+    fn check_unchanged(&self) -> Result<(), String> {
+        if file_mtime(&self.path).ok() == Some(self.modified) {
+            Ok(())
+        } else {
+            Err(CHANGED_PHARMCAT_REPORT.into())
+        }
+    }
 }
 
 fn file_mtime(path: &str) -> Result<i128, String> {
@@ -773,4 +790,31 @@ fn pharmcat_at(
         }
     }
     Ok(Some(newest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn cpic_rejects_a_pharmcat_report_changed_after_selection() {
+        let dir = crate::testutil::Dir::new("pharmcat-changed-after-selection");
+        let rel = "synthetic.report.json";
+        let path = dir.put(rel, r#"{"pharmcatVersion":"3.4.0"}"#);
+        let file = PharmcatFile {
+            path: path.clone(),
+            rel: rel.to_owned(),
+            modified: file_mtime(&path).unwrap(),
+            mixed_layouts: true,
+        };
+        assert_eq!(file.check_unchanged(), Ok(()));
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1_762_000_000))
+            .unwrap();
+        assert_eq!(file.check_unchanged().unwrap_err(), CHANGED_PHARMCAT_REPORT);
+    }
 }
