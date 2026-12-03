@@ -144,6 +144,33 @@ fn variants(v: &[u8], sep: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Source set by OwnGenome's chip-to-VCF converter, including older
+/// files that retained only bcftools' converter command line.
+pub fn array_source(header: &str) -> bool {
+    matches!(
+        header,
+        "##source=OwnGenome-chip-to-vcf" | "##PGP_SOURCE=genotyping_array"
+    ) || (header.starts_with("##bcftools_convertCommand=convert --tsv2vcf ")
+        && header.contains("/raw/")
+        && header.contains("_tsv2vcf.tsv"))
+}
+
+pub const ARRAY_REVIEW: &str = "Genotyping array call. Confirm with clinical testing";
+pub const MISSING_READ_QUALITY: &str =
+    "No genotype quality or read depth. Confirm with clinical testing";
+
+/// A reason to keep a genotype available for review without counting it
+/// as a read-supported clinical finding.
+pub fn unverified_call(array: bool, has_gq: bool, has_dp: bool) -> Option<&'static str> {
+    if array {
+        Some(ARRAY_REVIEW)
+    } else if !has_gq && !has_dp {
+        Some(MISSING_READ_QUALITY)
+    } else {
+        None
+    }
+}
+
 /// Step 06's call floor: a call with a GQ or DP below it is low confidence.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CallFloor {
