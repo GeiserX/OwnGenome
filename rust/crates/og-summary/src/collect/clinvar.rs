@@ -851,19 +851,19 @@ impl ClinVar {
     /// another of step 06's or 13's outputs, found in the folder.
     pub fn read(
         hits: &HitsVcf,
-        dir: &str,
+        _dir: &str,
         side: &dyn Fn(&str) -> Option<(String, String)>,
         s: &str,
     ) -> Result<ClinVar, String> {
-        Self::read_with_visibility(hits, dir, side, s, false)
+        Self::read_with_visibility(hits, side, s, false, &super::scan::FolderIndex::default())
     }
 
     pub(super) fn read_with_visibility(
         hits: &HitsVcf,
-        dir: &str,
         side: &dyn Fn(&str) -> Option<(String, String)>,
         s: &str,
         hide: bool,
+        index: &super::scan::FolderIndex,
     ) -> Result<ClinVar, String> {
         let (floor, recs) = match &hits.read {
             Ok((f, r)) => (*f, r),
@@ -879,7 +879,7 @@ impl ClinVar {
                 .then_with(|| a.chrom.cmp(&b.chrom))
                 .then_with(|| a.pos.cmp(&b.pos))
         });
-        let frequency = frequencies(dir, side, s, &mut rows);
+        let frequency = frequencies(side, s, &mut rows, index);
         let mut cdna = false;
         if let Some((p, _)) = side(&format!("clinvar/{s}_clinvar_cdna_check.tsv")) {
             let table = cdna_checks(&p)?;
@@ -979,18 +979,22 @@ impl ClinVar {
 /// `clinvar_frequencies`: puts the frequencies on each hit and says where
 /// they came from.
 fn frequencies(
-    dir: &str,
     side: &dyn Fn(&str) -> Option<(String, String)>,
     s: &str,
     rows: &mut [Hit],
+    index: &super::scan::FolderIndex,
 ) -> FrequencySource {
     let vep = side(&format!("vep/{s}_vep.vcf.gz"));
-    let _ = dir;
     let mut note = None;
     let mut found = HashMap::new();
     match &vep {
         None => note = Some("no VEP output (step 13) in this folder".to_owned()),
-        Some((p, rel)) if !std::path::Path::new(&format!("{p}.tbi")).exists() => {
+        Some((p, rel))
+            if {
+                let tbi = format!("{p}.tbi");
+                !index.allows(&tbi) || !std::path::Path::new(&tbi).exists()
+            } =>
+        {
             note = Some(format!("{rel} has no .tbi index"));
         }
         Some((p, rel)) => {
