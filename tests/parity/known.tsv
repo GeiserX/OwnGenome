@@ -255,13 +255,15 @@ report-render	s-sv-stale	s-sv-stale.txt	report unassessed MEI sites and use the 
 
 # Output headers from the commands that write them.
 pgx-refblock-fill	bad-pos	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
-pgx-refblock-fill	bgzip-min-gq-50	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	bgzip-min-gq-50	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill and the alternate below the GQ floor is left out
+pgx-refblock-fill	bgzip-min-gq-50	stderr	report the alternate below the GQ floor
 pgx-refblock-fill	block-then-kept	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	crlf	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	fixture	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	inconsistent	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	kept-then-block	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
-pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
+pgx-refblock-fill	min-gq-51	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill and the alternate below the GQ floor is left out
+pgx-refblock-fill	min-gq-51	stderr	report the alternate below the GQ floor
 pgx-refblock-fill	no-final-newline	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 pgx-refblock-fill	same-start	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
 str-catalog	mix	str_ranges.tsv	the ranges header names og str catalog
@@ -280,3 +282,13 @@ sv-svlen-fix	test	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svl
 
 # Clinical phase, genotype, and structural evidence changes.
 clinvar-hits	hits	stdout	#725: render the leading-zero genotype 01/1 as homozygous after interpreting its allele numbers.
+# CYP2D6 one-caller evidence must verify the defining ALT genotype.
+summary-collect	all-nf	all-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	all-nf	all-nf.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	all-nf	all-nf.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+summary-collect	cb-nf	cb-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-nf	cb-nf.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-nf	cb-nf.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+summary-collect	cb-probable	cb-probable.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-probable	cb-probable.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	cb-probable	cb-probable.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
