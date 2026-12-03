@@ -483,7 +483,7 @@ fn x_linked_genes_follow_their_table_1_rule() {
         ),
     );
     assert!(reported(&sfv, "ABCD1").is_empty());
-    assert!(s(at(apart(&sfv, "ABCD1")[0], &["reason"])).contains("phase not determined"));
+    assert!(s(at(apart(&sfv, "ABCD1")[0], &["reason"])).contains("result unclear"));
     let sfv = sf(
         &t,
         &sample(
@@ -672,7 +672,7 @@ fn both_reports_print_the_sf_verdicts_and_the_carrier_list() {
     for needle in [
         "MUTYH chr1:45332803 C>T het (ClinVar): not reported",
         "HFE chr6:26092913 G>A het (ClinVar): not reported",
-        "two variants found, phase not determined",
+        "result unclear; confirm with clinical testing",
         "DEL chr17:43070000-43080000",
         "Carrier list (",
     ] {
