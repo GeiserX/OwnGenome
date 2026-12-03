@@ -1,1 +1,1 @@
-- The HTML report gives tables more room on wide screens and scrolls wide tables on phones while keeping headings and values readable (#698).
+- On a phone, wide tables in the HTML report, such as ClinVar Hits, no longer squeeze each column to one character per line. Headings and values stay whole, and the table scrolls sideways inside its card (#698).

@@ -110,9 +110,8 @@
   .tscroll { overflow-x: auto; max-width: 100%; }
   .tscroll:focus-visible { outline: 2px solid var(--accent); }
   @media screen {
-    .layout { grid-template-columns: clamp(170px, 16vw, 220px) minmax(0, 1fr); max-width: 1680px; }
-    /* Keep words and numbers intact when sizing columns, while still
-       allowing unusually long tokens to wrap in a bounded cell. */
+    /* Keep words and numbers whole when sizing columns; a token longer
+       than about 24rem still wraps. */
     .tscroll th, .tscroll td { max-width: 24rem; overflow-wrap: break-word; }
   }
   @media screen and (max-width: 700px) { .layout { padding: 12px; } .card { padding: 16px; } }
