@@ -204,8 +204,20 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let d = std::env::temp_dir().join(format!("og-mcp-root-{}-{name}", std::process::id()));
-            std::fs::create_dir(&d).unwrap();
+            let base = std::env::temp_dir();
+            let d = (0u64..)
+                .find_map(|attempt| {
+                    let path = base.join(format!(
+                        "og-mcp-root-{}-{name}-{attempt}",
+                        std::process::id()
+                    ));
+                    match std::fs::create_dir(&path) {
+                        Ok(()) => Some(path),
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                        Err(e) => panic!("cannot create {}: {e}", path.display()),
+                    }
+                })
+                .expect("a free scratch directory");
             let scratch = Self(d);
             std::fs::create_dir_all(scratch.0.join("root/S1/logs")).unwrap();
             std::fs::create_dir_all(scratch.0.join("outside")).unwrap();

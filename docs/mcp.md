@@ -67,6 +67,8 @@ og mcp --print-config claude-code --config ~/.config/owngenome/mcp.json
 
 For Claude Code and Codex it prints the command that adds the server. For Claude Desktop, Cursor, Gemini CLI and VS Code it prints the JSON block for the client's MCP settings. Run in a terminal, it also lists the sample folders it finds, so you can pick aliases. That list goes to the terminal only, never to a client.
 
+When `GENOME_DIR` supplies the folder, the generated launcher includes its current value as `--genome-dir`. Regenerate and replace the launcher if that folder later changes.
+
 The same settings work as flags: `--genome-dir DIR`, `--share status|findings`, `--acknowledge-disclosure` and `--sample ALIAS=FOLDER`. These flags win over the config file, except `--sample`. It adds a sample to the config file's `samples`, and it refuses an alias that the config file gives to another folder. Prefer the config file: flags show in the process list.
 
 ## Open or close a kind of result

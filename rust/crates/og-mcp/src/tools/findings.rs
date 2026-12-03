@@ -410,7 +410,7 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
             return Err(ToolError::new(
                 "too_large",
                 "The findings answer exceeds this server's response limit.",
-                &["Read the report on the live site or in the report file."],
+                &["Narrow the findings request or ask the operator about the response limit."],
             ));
         }
         take -= 1;
