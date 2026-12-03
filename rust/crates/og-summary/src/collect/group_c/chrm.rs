@@ -592,6 +592,7 @@ mod tests {
             assets,
             tables: "",
             index: &index,
+            secondary_findings: true,
         };
         mito(&c).unwrap().expect("a mito section").1
     }

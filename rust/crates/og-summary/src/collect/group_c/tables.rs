@@ -155,8 +155,7 @@ pub fn couple(c: &Ctx<'_>) -> Out {
             cell(r, "partner_a")
         }
     });
-    let show_secondary = crate::secondary_findings::enabled(std::path::Path::new(c.dir))
-        .map_err(|e| e.to_string())?;
+    let show_secondary = c.secondary_findings;
     let visible = |kind| {
         t.rows.iter().filter(move |r| {
             cell(r, "result") == kind
@@ -946,6 +945,7 @@ pub fn lpa(c: &Ctx<'_>) -> Out {
             &crate::join(dir, &format!("{}_lpa_kiv2_4925.tsv", c.sample)),
             "46",
             "LPA_KIV2_4925",
+            c.index,
         ),
     );
     let mut variants = Vec::new();
@@ -1434,7 +1434,7 @@ pub fn mei(c: &Ctx<'_>) -> Out {
     }
     let dir = p.path.rsplit_once('/').map_or("", |x| x.0);
     let cp = crate::join(dir, &format!("{}_mei.tsv", c.sample));
-    if !crate::is_file(&cp) {
+    if !c.index.is_file(&cp) {
         return unreadable(format!("{} is missing beside {}", base(&cp), base(&p.path)));
     }
     let calls = table(&cp, false)?;
@@ -1598,7 +1598,7 @@ pub fn exomiser(c: &Ctx<'_>) -> Out {
     let dir = p.path.rsplit_once('/').map_or("", |x| x.0);
     let tp = crate::join(dir, &format!("{}_exomiser_terms.tsv", c.sample));
     let mut terms = Vec::new();
-    if crate::is_file(&tp) {
+    if c.index.is_file(&tp) {
         for r in table(&tp, true)?.rows {
             terms.push(
                 Obj::new()
@@ -1772,6 +1772,7 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\t6376\t0.783\tN668-5
             assets: "",
             tables: "",
             index: &index,
+            secondary_findings: true,
         };
         let (_, v) = y_tree(&c).unwrap().unwrap();
         let Value::Object(m) = v else { panic!() };
@@ -1793,6 +1794,54 @@ S\tN150-115\t9\t18\t0\t5\t.\t6108\t10\tsynthetic\ttables\t.\n",
         let Value::Object(m2) = v2 else { panic!() };
         assert!(!m2.contains_key("path_breadth"));
         assert!(!m2.contains_key("conflict"));
+    }
+
+    #[test]
+    fn exomiser_terms_follow_the_collectors_sample_path_policy() {
+        let d = crate::testutil::Dir::new("exomiser-companion");
+        d.put(
+            "sample/exomiser/S_exomiser_top.tsv",
+            "rank\tgene\tmoi\texomiser_score\tphenotype_score\tvariant\tgenotype\tconsequence\thgvs\tacmg\tdisease\n",
+        );
+        d.put("sample/staged.tsv", "hpo_id\tlabel\nFIXTURE\tStaged term\n");
+        d.put(
+            "external.tsv",
+            "hpo_id\tlabel\nEXTERNAL\tExternal fixture\n",
+        );
+        let sidecar = d.path("sample/exomiser/S_exomiser_terms.tsv");
+        let root = d.path("sample");
+        let count_terms = |index: &crate::collect::scan::FolderIndex| {
+            let c = Ctx {
+                sample: "S",
+                dir: &root,
+                assets: "",
+                tables: "",
+                index,
+                secondary_findings: true,
+            };
+            let (_, data) = exomiser(&c).unwrap().unwrap();
+            let Some(Value::Array(terms)) = text_at(&data, "terms") else {
+                panic!("missing terms array");
+            };
+            terms.len()
+        };
+        let path = std::path::Path::new(&root);
+        std::os::unix::fs::symlink("../staged.tsv", &sidecar).unwrap();
+        assert_eq!(
+            count_terms(&crate::collect::scan::FolderIndex::walk_within(path).unwrap()),
+            1
+        );
+
+        std::fs::remove_file(&sidecar).unwrap();
+        std::os::unix::fs::symlink("../../external.tsv", &sidecar).unwrap();
+        assert_eq!(
+            count_terms(&crate::collect::scan::FolderIndex::walk_within(path).unwrap()),
+            0
+        );
+        assert_eq!(
+            count_terms(&crate::collect::scan::FolderIndex::walk(path)),
+            1
+        );
     }
 
     #[test]
