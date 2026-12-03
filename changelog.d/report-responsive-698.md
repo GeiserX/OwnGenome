@@ -1,0 +1,1 @@
+- The HTML report gives tables more room on wide screens and scrolls wide tables on phones while keeping headings and values readable (#698).
