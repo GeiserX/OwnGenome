@@ -1,2 +1,0 @@
-- Group MCP findings by matching alleles and use the report inheritance interpretation after applying sharing settings.
-- On the live page, keep dominant carrier rows with unreadable allele identifiers out of carrier findings.

@@ -1,1 +1,0 @@
-- Validate that companion gVCFs and supplied alignments belong to the expected sample, callset and reference. Normalize chromosome aliases before analysis. Keep zero-depth reference blocks out of PRS and imputation, preserve exact scoring alleles, and use the intended GLnexus preset and Octopus coordinates.

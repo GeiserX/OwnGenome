@@ -1,1 +1,0 @@
-- Show one to four additional PRNP octapeptides as uncertain. Flag an estimate for clinical confirmation when the evidence supports at least five additional octapeptides. Keep the separate TAF1 reference repeat observational and label nearby SVA calls as candidates. Flag ZFHX3 repeat sizes reported in SCA4 with sizing and confirmation guidance.

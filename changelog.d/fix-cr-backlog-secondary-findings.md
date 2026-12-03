@@ -1,2 +1,0 @@
-- Honor secondary findings opt-outs in published charts and search, clear results from the previous reporting scope, and ignore their pending browser requests.
-- Keep the report link hidden until the current report is available. Read and write the selected run's secondary findings preference in its output folder, including explicit opt-ins and preferences from older Bash launch commands.

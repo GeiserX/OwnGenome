@@ -1,1 +1,0 @@
-- Live collects results only from files that resolve within the sample folder. Offline reports can still read files staged by Nextflow.
