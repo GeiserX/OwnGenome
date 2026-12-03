@@ -405,6 +405,26 @@ fn read_backed_phase_is_kept_in_both_folder_layouts() {
 }
 
 #[test]
+fn legacy_read_backed_phase_is_unknown_in_the_slivar_summary() {
+    let d = Sample::new("pairs-legacy", "S");
+    put_comphet(&d, false);
+    let path = d.path(PAIRS);
+    let old = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("PGP_READ_PHASE_V2", "PGP_READ_PHASE_V1");
+    d.put(PAIRS, old);
+    let summary = d.collect();
+    let slivar = data(&summary, "slivar");
+    expect(slivar, "compound_het_pairs", "3");
+    expect(
+        slivar,
+        "compound_het_phase",
+        r#"{"trans":0,"cis":0,"unknown":3}"#,
+    );
+    expect(slivar, "compound_het_trans", "[]");
+}
+
+#[test]
 fn couple_rows_follow_the_sample_and_reject_another_couple() {
     let d = Sample::new("couple", "B");
     let empty = d.collect();

@@ -3,6 +3,7 @@
 use super::clinvar::{Condition, Floor, obj};
 use super::two_hits::{Deletion, VKey};
 use indexmap::IndexMap;
+use og_bam::comphet::PROVENANCE_COLUMN;
 use og_clinvar::biallelic_diploid_alt_copies;
 use og_vcf::Gt;
 use pycompat::json::Value;
@@ -14,10 +15,11 @@ pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
 const VERSION: i128 = 4;
+const READ_PHASE_VERSION: i128 = 5;
 // Indexed evidence distinguishes a haploid ALT from a diploid heterozygote.
 const HAPLOID_ALT: u8 = 3;
 const PHASE_COLUMNS: [&str; 12] = [
-    "PGP_READ_PHASE_V1",
+    PROVENANCE_COLUMN,
     "CHROM",
     "POS_1",
     "REF_1",
@@ -141,11 +143,16 @@ impl Decision {
             Self::Definitive(Witness::Hemi(key)) => ("hemi", std::slice::from_ref(key)),
             Self::Definitive(Witness::Trans(keys)) => ("trans", keys.as_slice()),
         };
+        let version = if kind == "trans" {
+            READ_PHASE_VERSION
+        } else {
+            VERSION
+        };
         fields.insert("interpretation".into(), Value::Str(self.message().into()));
         fields.insert(
             "clinical_assessment".into(),
             obj([
-                ("version", Value::Int(VERSION)),
+                ("version", Value::Int(version)),
                 ("outcome", Value::Str(kind.into())),
                 (
                     "witness",
@@ -348,6 +355,11 @@ impl Context {
         file: &str,
     ) -> Result<(), String> {
         let columns = super::text::columns(path).map_err(|e| e.text())?;
+        if !columns.iter().any(|column| column == PROVENANCE_COLUMN) {
+            return Err(
+                "phase output predates the current read quality checks; rerun step 31".into(),
+            );
+        }
         if !PHASE_COLUMNS
             .iter()
             .all(|name| columns.iter().any(|column| column == name))
@@ -377,7 +389,7 @@ fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'s
             .filter(|s| !s.is_empty())
             .ok_or("missing phase field")
     };
-    if get("PGP_READ_PHASE_V1")? != sample {
+    if get(PROVENANCE_COLUMN)? != sample {
         return Err("phase row does not belong to this sample");
     }
     let contig = chrom(get("CHROM")?);
@@ -975,8 +987,13 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
     }
     let get = |k| field(value, k).and_then(string);
     if let Some(saved) = field(value, "clinical_assessment")
-        && field(saved, "version") == Some(&Value::Int(VERSION))
         && let Some(outcome) = field(saved, "outcome").and_then(string)
+        && field(saved, "version")
+            == Some(&Value::Int(if outcome == "trans" {
+                READ_PHASE_VERSION
+            } else {
+                VERSION
+            }))
         && let Some(Value::Array(keys)) = field(saved, "witness")
         && let Some(witness) = keys.iter().map(string).collect::<Option<Vec<_>>>()
     {
