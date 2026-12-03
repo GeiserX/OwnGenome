@@ -203,7 +203,11 @@ fn a_closed_act_result_leaves_no_trace() {
     // APC: a result to act on (CPSR), in a gene no other row names.
     let sensitive = [Kind::Sensitive];
     let a = genome("act-a", &summary(&["CFTR", "GJB2"], &[]), SHOWN);
-    let b = genome("act-b", &summary(&["CFTR", "GJB2"], &["APC"]), SHOWN);
+    let mut with_cpsr = summary(&["CFTR", "GJB2"], &["APC"]);
+    let apc = &mut with_cpsr["sections"]["cpsr"]["data"]["plp"][0];
+    apc["final"] = json!("Pathogenic");
+    apc["clinvar"] = json!("Pathogenic");
+    let b = genome("act-b", &with_cpsr, SHOWN);
     assert_eq!(
         answers(&server(&a, &sensitive)),
         answers(&server(&b, &sensitive))
@@ -214,7 +218,12 @@ fn a_closed_act_result_leaves_no_trace() {
         json!({}),
     );
     assert!(
-        ids(&v).iter().any(|i| i.starts_with("cpsr-apc")),
+        v["items"].as_array().unwrap().iter().any(|item| {
+            item["level"] == "act"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("cpsr-apc"))
+        }),
         "control: {v}"
     );
     // A ClinVar hit in the gene of a closed result to act on is closed
@@ -225,22 +234,19 @@ fn a_closed_act_result_leaves_no_trace() {
     with_sf["sections"]["clinical"] = json!({
         "state": "ok",
         "data": { "acmg_sf": {
-            "clinvar_hits": [],
-            "high_impact": [{
+            "clinvar_hits": [{
                 "gene": "MUTYH",
                 "variant": variant,
                 "genotype": "hom",
-                "consequence": "stop_gained",
-                "frequency": "rare",
-                "gq": 50,
-                "dp": 30,
-                "ad": "0,30",
+                "significance": "Pathogenic",
+                "low_confidence": false,
                 "clinical_assessment": {
                     "version": 4,
                     "outcome": "hom",
                     "witness": [variant]
                 }
-            }]
+            }],
+            "high_impact": []
         }}
     });
     let c = genome("act-c", &with_sf, SHOWN);
