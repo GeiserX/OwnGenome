@@ -1687,6 +1687,16 @@ pub fn bwa_index(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         let _ = writeln!(out, "[OK] Classic BWA index already present: {reference}");
         return 0;
     }
+    for ext in BWA_PUBLISH_ORDER {
+        let destination = format!("{reference}.{ext}");
+        if Path::new(&destination).is_dir() {
+            let _ = writeln!(
+                err,
+                "ERROR: {destination} is a directory; move it aside before rebuilding the index."
+            );
+            return 1;
+        }
+    }
     if !ensure(r, "BWA_IMAGE", "04b", out, err) {
         return 1;
     }
@@ -1719,9 +1729,9 @@ pub fn bwa_index(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         return 1;
     }
     for ext in BWA_PUBLISH_ORDER {
-        if !mv(
-            &p(&format!("{prefix}.{ext}")),
-            &p(&format!("{reference}.{ext}")),
+        if !keep::rename_atomic(
+            &format!("{prefix}.{ext}"),
+            &format!("{reference}.{ext}"),
             err,
         ) {
             return 1;
