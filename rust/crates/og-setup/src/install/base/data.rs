@@ -570,7 +570,7 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
     let eh_sha = r.version("STRCHIVE_EH_SHA256");
     let loci_sha = r.version("STRCHIVE_LOCI_SHA256");
     let stamp = format!(
-        "release={release} eh={eh_sha} loci={loci_sha} converter=og-str-catalog-2 extra={extra_sha}"
+        "release={release} eh={eh_sha} loci={loci_sha} converter=og-str-catalog-3 extra={extra_sha}"
     );
     if nonempty(Path::new(&catalog))
         && nonempty(Path::new(&ranges))
