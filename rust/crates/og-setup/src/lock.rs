@@ -504,12 +504,10 @@ mod tests {
         {
             std::thread::sleep(Duration::from_millis(50));
         }
-        let writer: i32 = std::fs::read_to_string(&pid_file)
-            .expect("the writer never started")
-            .trim()
-            .parse()
-            .unwrap();
-        let writer = rustix::process::Pid::from_raw(writer).unwrap();
+        let writer = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .and_then(rustix::process::Pid::from_raw);
         let og_pid = rustix::process::Pid::from_raw(og.id() as i32).unwrap();
         rustix::process::kill_process(og_pid, rustix::process::Signal::TERM).unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -522,6 +520,10 @@ mod tests {
                 break og.wait().unwrap();
             }
             std::thread::sleep(Duration::from_millis(20));
+        };
+        let Some(writer) = writer else {
+            let _ = std::fs::remove_dir_all(&d);
+            panic!("the writer never started; shutdown returned {status}");
         };
         // Looked at the moment og is gone: the writer must be gone already.
         let left = rustix::process::test_kill_process(writer).is_ok();
