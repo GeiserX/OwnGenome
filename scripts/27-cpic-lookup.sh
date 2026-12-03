@@ -23,9 +23,9 @@
 # Disease-variant contraindications: with step 06's ClinVar hits
 # (clinvar/<sample>_clinvar_hits.tsv), a pathogenic or likely pathogenic hit
 # in a gene of assets/pgx_contraindications.tsv (POLG and the urea-cycle
-# genes with valproate, HPRT1 with mycophenolate) adds a WARNING naming the
-# drug; one heterozygous hit in a recessive urea-cycle gene gives a NOTE (a
-# carrier). Without step 06 the report says those genes were not checked.
+# genes with valproate, HPRT1 with mycophenolate) adds a line naming the
+# drug. The table's genotype rule determines whether it is a WARNING or a
+# NOTE. Without step 06 the report lists those genes as unchecked.
 #
 # Requires: PharmCAT output from step 7. No internet connection needed.
 set -euo pipefail
@@ -35,13 +35,23 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
-# Find PharmCAT JSON output
+OUTDIR="${GENOME_DIR}/${SAMPLE}/cpic"
+OUTPUT="${OUTDIR}/${SAMPLE}_cpic_recommendations.txt"
+COMPARISON="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pharmcat_comparison.tsv"
+
+# Match the standalone summary: compare both output layouts. An older
+# report cannot resolve a tie between different reports at the newest time.
 PHARMCAT_JSON=""
+CONFLICT=""
 for DIR in "${GENOME_DIR}/${SAMPLE}/pharmcat" "${GENOME_DIR}/${SAMPLE}/vcf"; do
-  for FILE in "${DIR}"/*.report.json "${DIR}"/*_pharmcat.json; do
-    if [ -f "$FILE" ] 2>/dev/null; then
+  for FILE in "${DIR}/${SAMPLE}.report.json" "${DIR}"/*.report.json "${DIR}"/*_pharmcat.json; do
+    [ -f "$FILE" ] || continue
+    if [[ -z "$PHARMCAT_JSON" || "$FILE" -nt "$PHARMCAT_JSON" ]]; then
       PHARMCAT_JSON="$FILE"
-      break 2
+      CONFLICT=""
+    elif [[ "$FILE" != "$PHARMCAT_JSON" && ! "$PHARMCAT_JSON" -nt "$FILE" ]] \
+      && ! cmp -s "$FILE" "$PHARMCAT_JSON"; then
+      CONFLICT="$FILE"
     fi
   done
 done
@@ -51,10 +61,13 @@ if [ -z "$PHARMCAT_JSON" ]; then
   echo "  Expected in: ${GENOME_DIR}/${SAMPLE}/pharmcat/ or ${GENOME_DIR}/${SAMPLE}/vcf/"
   exit 1
 fi
-
-OUTDIR="${GENOME_DIR}/${SAMPLE}/cpic"
+if [ -n "$CONFLICT" ]; then
+  rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
+  echo "ERROR: Conflicting PharmCAT reports have the same newest modification time. Run step 7 again." >&2
+  printf '  %s\n' "$PHARMCAT_JSON" "$CONFLICT" >&2
+  exit 1
+fi
 mkdir -p "$OUTDIR"
-OUTPUT="${OUTDIR}/${SAMPLE}_cpic_recommendations.txt"
 
 echo "============================================"
 echo "  Step 27: CPIC Drug-Gene Recommendations"
@@ -104,7 +117,6 @@ fi
 # starts steps 07 and 32 side by side, so step 32 could read a missing or
 # previous-run report, while this step runs after both.
 PYPGX_SUMMARY="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv"
-COMPARISON="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pharmcat_comparison.tsv"
 PYPGX_ARGS=()
 rm -f "$COMPARISON"
 if [ -f "$PYPGX_SUMMARY" ]; then
