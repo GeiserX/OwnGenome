@@ -2,7 +2,7 @@ use super::clinvar::text_or_null;
 use super::*;
 use crate::{state::mito_origin_needs_review, widgets};
 use og_render::sections::{
-    annotsv, chip, clinvar::D, lpa, mito, mocha, sex_loss, smn1, str as repeats, vntyper,
+    annotsv, chip, clinvar::D, lpa, mei, mito, mocha, sex_loss, smn1, str as repeats, vntyper,
 };
 use pycompat::fmt::fixed;
 
@@ -189,7 +189,28 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("By element", text_or(&s(&elements), "none"));
             // The call MEGAnE made at the site, so "call filtered out (LC)"
             // names the flagged call as the report does.
-            out.fields_table(
+            let cells = sites
+                .iter()
+                .map(|site| {
+                    let mut cells = row(
+                        site,
+                        &[
+                            "gene",
+                            "element",
+                            "condition",
+                            "inheritance",
+                            "status",
+                            "mean_depth",
+                            "call",
+                        ],
+                    );
+                    if mei::taf1_candidate(site) {
+                        cells[4] = mei::TAF1_CANDIDATE.to_owned();
+                    }
+                    cells
+                })
+                .collect();
+            out.table(
                 &[
                     "Gene",
                     "Element",
@@ -199,16 +220,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "Depth",
                     "Call",
                 ],
-                sites,
-                &[
-                    "gene",
-                    "element",
-                    "condition",
-                    "inheritance",
-                    "status",
-                    "mean_depth",
-                    "call",
-                ],
+                cells,
             );
             out.attention = sites
                 .iter()
@@ -222,7 +234,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut penetrance = Vec::new();
             for l in array(d, "loci")? {
                 object_row(l)?;
-                let flagged = repeat_flags(repeat_status(l)?).next().is_some();
+                let taf1 = repeats::taf1_reference_repeat(l)?;
+                let flagged = !taf1 && repeat_flags(repeat_status(l)?).next().is_some();
                 outside += usize::from(flagged);
                 let zone = val(l, "zone");
                 let clinical = repeats::clinical_status(l)?;
@@ -263,15 +276,22 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     cell(val(l, "repeat_count"))
                 };
                 let mut r = vec![cell(val(l, "locus")), cell(&s(&count)), shown];
-                r.extend(row(l, &["normal_max", "pathologic_min", "ci", "sizing"]));
+                if taf1 {
+                    r.extend([".".to_owned(), ".".to_owned()]);
+                } else {
+                    r.extend(row(l, &["normal_max", "pathologic_min"]));
+                }
+                r.extend(row(l, &["ci", "sizing"]));
                 r.push(if truthy(zone) {
                     format!("{} ({})", text(val(l, "zone_label")), text(zone))
                 } else {
                     ".".into()
                 });
                 rows.push(r);
-                gauge.push((l.clone(), status));
-                penetrance.push(val(l, "penetrance").clone());
+                if !taf1 {
+                    gauge.push((l.clone(), status));
+                    penetrance.push(val(l, "penetrance").clone());
+                }
             }
             out.fact("Loci tested", cell(val(d, "records")));
             out.fact(
@@ -1369,6 +1389,65 @@ mod tests {
         assert!(
             row.contains("Confirm the repeat size. (https://example.org/fmr1)"),
             "{row}"
+        );
+    }
+
+    #[test]
+    fn old_prnp_and_zfhx3_flags_use_review_and_request_original_evidence() {
+        for (gene, counts, grade, note) in [
+            ("PRNP", "4/5", "full_mutation", "four octapeptides"),
+            ("PRNP", "4/9", "full_mutation", "four octapeptides"),
+            (
+                "ZFHX3",
+                "21/44",
+                "pre_mutation",
+                "reported in people with SCA4",
+            ),
+        ] {
+            let summary = parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"loci": [{{"locus": "{gene}",
+                    "repeat_count": "{counts}", "status": "{grade}", "sizing": "sized"}}]}}}}"#
+            ));
+            let found = findings_of(&summary);
+            assert_eq!(found.len(), 1, "{gene}: {counts}");
+            assert_eq!(found[0].level, Level::Review);
+            assert!(found[0].text.contains(note));
+            assert!(found[0].text.contains("Refresh this summary"));
+            assert!(!found[0].text.contains("premutation"));
+            assert!(!found[0].text.contains("full-mutation"));
+        }
+    }
+
+    #[test]
+    fn taf1_reference_repeat_and_nearby_mobile_element_do_not_form_a_disease_finding() {
+        let expansion = r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+            "loci": [{"locus": "TAF1", "repeat_count": "40", "status": "full_mutation", "sizing": "sized"}],
+            "flagged": [{"locus": "TAF1", "repeat_count": "40", "status": "full_mutation"}]}}"#;
+        let insertion = r#""mei": {"state": "ok", "data": {"sites": [{"gene": "TAF1", "element": "SVA",
+            "condition": "XDP", "inheritance": "XL", "status": "seen", "mean_depth": "45", "call": "SVA chrX:71440512"}]}}"#;
+        for summary in [parse(expansion), parse(&format!("{expansion},{insertion}"))] {
+            assert!(findings_of(&summary).is_empty());
+            let table = card("expansions", &summary).unwrap().table.unwrap();
+            let first = &list(val(&table, "rows"))[0];
+            assert_eq!(text(&list(first)[1]), "40");
+            let interpretation = text(&list(first)[2]);
+            assert!(interpretation.contains("reference repeat only"));
+            assert!(interpretation.contains("outside the disease-associated TAF1 SVA"));
+            assert!(!interpretation.contains("full_mutation"));
+            let lines = repeats::text(&summary).unwrap().join("\n");
+            assert!(lines.contains("reference repeat only"));
+            assert!(!lines.contains("Repeat results to review"));
+            assert!(!lines.contains("full_mutation"));
+        }
+        let summary = parse(&format!("{expansion},{insertion}"));
+        let table = card("mei", &summary).unwrap().table.unwrap();
+        let row = &list(val(&table, "rows"))[0];
+        assert_eq!(text(&list(row)[4]), mei::TAF1_CANDIDATE);
+        assert!(
+            mei::lines(&summary.section("mei"))
+                .unwrap()
+                .iter()
+                .any(|line| line.contains(mei::TAF1_CANDIDATE))
         );
     }
 
