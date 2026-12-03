@@ -2,7 +2,7 @@
 # Steps 03 and 03e take the sample's sex:
 #   03 male    DeepVariant gets --haploid_contigs=chrX,chrY and the PAR BED;
 #              female and no sex do not; any other value stops with exit 2.
-#   03         writes a VCF and a gVCF with their indexes under temporary
+#   03         writes a VCF and a gVCF with their indexes and pair provenance under temporary
 #              names, honours THREADS, DV_MEM, VCF_OUT_DIR and keeps its
 #              intermediate files in the sample directory, removed after; a
 #              run that leaves no gVCF fails and keeps the earlier VCF.
@@ -89,7 +89,7 @@ for want in '--cpus 2 ' '--memory 20g ' '--num_shards=2 ' \
             '--intermediate_results_dir=/genome/sample1/vcf/deepvariant_tmp '; do
   grep -qF -- "$want" <<<"$L" || fail "DeepVariant call lacks '${want}': ${L}"
 done
-for f in sample1.vcf.gz sample1.vcf.gz.tbi sample1.g.vcf.gz sample1.g.vcf.gz.tbi; do
+for f in sample1.vcf.gz sample1.vcf.gz.tbi sample1.g.vcf.gz.tbi sample1.g.vcf.gz sample1.g.vcf.gz.pair.tsv; do
   [ -f "${V}/${f}" ] || fail "no ${V}/${f} after step 03"
 done
 bgzf_complete() { [ "$(tail -c 28 "$1" | od -An -v -tx1 | tr -d ' \n')" = 1f8b08040000000000ff0600424302001b0003000000000000000000 ]; }
@@ -120,9 +120,12 @@ run_expect 2 dv-outdir-bad env VCF_OUT_DIR=../x "${SCRIPTS}/03-deepvariant.sh" s
 
 # --- DeepVariant leaves no gVCF: the step fails, the old VCF stays ---------------
 before=$(od -An -tx1 < "${V}/sample1.vcf.gz" | tr -d ' \n')
+cp "${V}/sample1.g.vcf.gz.pair.tsv" "${CASE_WORK}/before.pair.tsv"
 run_rc dv-nogvcf env FAKE_DV=nogvcf FAKE_TAG=new "${SCRIPTS}/03-deepvariant.sh" sample1
 expect_rc dv-nogvcf 1
 [ "$(od -An -tx1 < "${V}/sample1.vcf.gz" | tr -d ' \n')" = "$before" ] || fail "a run without a gVCF replaced the VCF"
+cmp -s "${CASE_WORK}/before.pair.tsv" "${V}/sample1.g.vcf.gz.pair.tsv" \
+  || fail "a run without a gVCF replaced the pair provenance"
 [ -z "$(leftovers)" ] || fail "files left after the failed run: $(leftovers)"
 
 # --- 03e Clair3 ---------------------------------------------------------------------

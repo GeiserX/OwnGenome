@@ -197,7 +197,8 @@ echo "+ nextflow run main.nf --pedigree (HG002 and PARTNER) --tools clinvar,html
 ( cd "$CASE_TMP" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false -work-dir "${E2E_WORK}/nf-work-couple" \
     --input "$SHEET" --reference "${C}/reference/${REF_NAME}.fasta" --tools clinvar,html_report \
     --clinvar "${C}/clinvar/clinvar_pathogenic_chr.vcf.gz" --clinvar_index "${C}/clinvar/clinvar_pathogenic_chr.vcf.gz.tbi" \
-    --pedigree "${C}/pedigree.tsv" --somalier_sites "$SITES" --outdir "$OUT" --max_cpus 4 --max_memory 14.GB ) \
+    --pedigree "${C}/pedigree.tsv" --somalier_sites "$SITES" --glnexus_preset DeepVariantWGS \
+    --outdir "$OUT" --max_cpus 4 --max_memory 14.GB ) \
   > "${CASE_TMP}/nf.log" 2>&1
 NF_RC=$?
 grep -vE 'Pulling|Waiting|Verifying|Download complete|Pull complete|Already exists' "${CASE_TMP}/nf.log" | tail -n 40
