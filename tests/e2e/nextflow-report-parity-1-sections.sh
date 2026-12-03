@@ -241,7 +241,14 @@ cp "${GENOME_DIR}/${C}/clinvar/${C}_clinvar_cdna_check.tsv" "${SD}/clinvar/${S}_
 cp "${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv" "${SD}/pypgx/${S}_pypgx_summary.tsv"
 cp "${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_cyp2d6_depth_check.tsv" "${SD}/pypgx/${S}_cyp2d6_depth_check.tsv"
 cp "${GENOME_DIR}/CHPH/slivar/CHPH_prioritized.vcf.gz" "${SD}/slivar/${S}_prioritized.vcf.gz"
-cp "${GENOME_DIR}/CHPH/slivar/CHPH_compound_het_pairs.tsv" "${SD}/slivar/${S}_compound_het_pairs.tsv"
+# The copied synthetic fixture belongs to NFPAR for both report paths.
+awk -F '\t' -v OFS='\t' -v sample="$S" '
+  NR == 1 { if ($NF != "PGP_READ_PHASE_V2") exit 1; print; next }
+  $NF == "CHPH" { $NF = sample }
+  { print }
+' "${GENOME_DIR}/CHPH/slivar/CHPH_compound_het_pairs.tsv" > "${SD}/slivar/${S}_compound_het_pairs.tsv"
+check_eq "the copied phase evidence names NFPAR" \
+  "$(awk -F '\t' 'NR > 1 { print $NF }' "${SD}/slivar/${S}_compound_het_pairs.tsv" | sort -u)" "$S"
 printf '%s\n' \
   $'SV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\tExon_edge\tExon_edge_detail\tPopulation_AF\tPopulation_source\tCommon' \
   $'chr20\t10100999\t10102999\t-2000\tDEL\tSNAP25\t5\tmanta\tno\t\t\t\tno' \
@@ -291,6 +298,8 @@ check "the Nextflow HTML report names the gnomAD chrM file" grep -q 'gnomad\.gen
 check "the Nextflow HTML report has the CYP2D6 depth-check line" grep -Eq 'CYP2D6 depth check: (ok|unreliable);' "$HTML"
 check "the Nextflow HTML report has the cDNA read check column" grep -q '<th>cDNA read check</th>' "$HTML"
 check "the Nextflow HTML report has the pairs by phase" grep -q 'Pairs in trans / cis / unknown' "$HTML"
+check "the Nextflow summary retains the read-backed trans pair" \
+  jq -e '.sections.slivar.data.compound_het_phase.trans == 1' "$NF_SUM"
 
 # --- 4. main.nf passes every table on (stub run of every tool) ----------------------------
 # PAIRS: each new table and the step output that says the step ran for the sample
