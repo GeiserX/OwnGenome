@@ -124,10 +124,12 @@ tval() {
 between() { [ -n "$1" ] && awk -v x="$1" -v lo="$2" -v hi="$3" 'BEGIN { exit !(x + 0 >= lo && x + 0 <= hi) }'; }
 
 # --- 3. Step 38 ------------------------------------------------------------------------------
-export SOMALIER_SITES="$SITES" THREADS=4 GLNEXUS_MEM=8
+export SOMALIER_SITES="$SITES" THREADS=4 GLNEXUS_MEM=8 GLNEXUS_PRESET=DeepVariantWGS
 FAM="${F}/trio"
 run_step 38-family.sh trio "${F}/pedigree.tsv"
 check_step_exit 38-family.sh
+check "step 38 records the WGS preset in the joint VCF" \
+  has '^##GLnexusConfigName=DeepVariantWGS$' "$(bcf view -h trio/family.vcf.gz)"
 check_eq "the joint VCF holds the trio" "$(bcf query -l trio/family.vcf.gz 2>/dev/null | tr '\n' ' ')" "HG002 HG003 HG004 "
 check_ge "joint VCF records" "$(vcf_count trio/family.vcf.gz)" 1500
 R="${FAM}/relationships.tsv"
@@ -221,7 +223,7 @@ nf_family() {
   ( cd "$dir" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false \
       -work-dir "${F}/nfwork" --input "${dir}/samplesheet.csv" \
       --reference "${F}/reference/${REF_NAME}.fasta" "${NF_TOOLS[@]}" \
-      --pedigree "$ped" --somalier_sites "$SITES" \
+      --pedigree "$ped" --somalier_sites "$SITES" --glnexus_preset DeepVariantWGS \
       --outdir "$OUT" --max_cpus 4 --max_memory 14.GB ) > "${dir}/run.log" 2>&1
   RC=$?
   LOG="${dir}/run.log"
@@ -233,6 +235,8 @@ nf_family clean "${F}/pedigree.tsv"
 check_eq "pipeline, the trio: exit" "$RC" 0
 TRIO_OUT=$OUT
 NF="${OUT}/family"
+check "Nextflow records the WGS preset in the joint VCF" \
+  has '^##GLnexusConfigName=DeepVariantWGS$' "$(gzip -dc "${NF}/family.vcf.gz" | sed -n '/^##GLnexusConfigName=/p')"
 cmp_items=(relationships.tsv HG002_inheritance.tsv.gz HG002_segments.tsv HG002_dnapainter.csv de_novo.tsv)
 for f in "${cmp_items[@]}"; do
   check "parity: ${f} of step 38 and of the pipeline are the same bytes" cmp -s "${FAM}/${f}" "${NF}/${f}"
