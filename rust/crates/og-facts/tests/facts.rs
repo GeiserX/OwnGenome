@@ -838,6 +838,17 @@ fn lpa_states_only_what_was_read() {
         (st(row, &["state"]), st(row, &["reason"])),
         ("not_assessed", "other")
     );
+    // A saved summary may still count the C allele. Read the observed genotype.
+    let c_only = swap(
+        "lpa",
+        r#""lpa":{"state":"ok","source":"lpa/x.tsv","data":{"status":"not assessed","risk_alleles":2,"variants":[{"rsid":"rs3798220","genotype":"C/C","status":"called"}]}}"#,
+    );
+    let (b, _) = run("lpa-c-only", &c_only);
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    assert!(get(lpa, &["value", "risk_alleles"]).is_none(), "{lpa:?}");
+    assert!(st(lpa, &["summary"]).contains("rs3798220 genotype observed"));
+    assert!(!st(lpa, &["summary"]).contains("risk allele"));
+
     // The KIV-2 count without the traits table: no sites, no risk allele count.
     let kiv2 = swap(
         "lpa",
@@ -1309,6 +1320,86 @@ fn guidance_belongs_to_the_call_the_fact_holds() {
     assert!(get(d6, &["drug_guidance"]).is_none(), "{d6:?}");
     // PharmCAT's own call keeps its guidance.
     assert!(!arr(fact(&b, "pgx", "CYP2C19")[0], "drug_guidance").is_empty());
+}
+
+fn voriconazole_export(name: &str, annotations: &str) -> Built {
+    let sections = full_sections().replace(
+        r#""gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal""#,
+        r#""gene":"CYP2C19","diplotype":"*1/*17","phenotype":"Rapid Metabolizer","status":"non-normal""#,
+    );
+    let dir = folder(name, &sections);
+    let dpwg = r#"{"classification":"Actionable",
+        "drugRecommendation":"Synthetic DPWG recommendation.",
+        "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+    let report = format!(
+        r#"{{"genes":{{"CYP2C19":{{"sourceDiplotypes":[
+            {{"label":"*1/*17","phenotypes":["Rapid Metabolizer"]}}
+        ]}}}},"drugs":{{
+            "CPIC Guideline Annotation":{{"voriconazole":{{
+                "guidelines":[{{"annotations":[{annotations}]}}]
+            }}}},
+            "DPWG Guideline Annotation":{{"voriconazole":{{
+                "guidelines":[{{"annotations":[{dpwg},{dpwg}]}}]
+            }}}}
+        }}}}"#
+    );
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn export_keeps_distinct_cpic_populations_and_the_dpwg_row() {
+    let adult = r#"{"population":"adults","classification":"Moderate",
+        "drugRecommendation":"Consider an alternative.",
+        "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+    let child = adult.replace("adults", "pediatrics").replace(
+        "Consider an alternative.",
+        "Start with standard dosing and monitor levels.",
+    );
+    let exported = voriconazole_export("voriconazole-scoped", &format!("{child},{adult},{child}"));
+    let c19 = fact(&exported, "pgx", "CYP2C19")[0];
+    let guidance: Vec<_> = arr(c19, "drug_guidance")
+        .iter()
+        .map(|g| (st(g, &["source"]), st(g, &["recommendation"])))
+        .collect();
+    assert_eq!(
+        guidance,
+        [
+            (
+                "CPIC",
+                "pediatrics: Start with standard dosing and monitor levels."
+            ),
+            ("CPIC", "adults: Consider an alternative."),
+            ("DPWG", "Synthetic DPWG recommendation."),
+        ]
+    );
+    assert!(get(c19, &["limitations"]).is_none());
+}
+
+#[test]
+fn export_withholds_conflicting_cpic_rows_without_scope() {
+    let first = r#"{"classification":"Moderate",
+        "drugRecommendation":"Consider an alternative.",
+        "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+    let second = first.replace(
+        "Consider an alternative.",
+        "Start with standard dosing and monitor levels.",
+    );
+    let exported = voriconazole_export("voriconazole-unscoped", &format!("{first},{second}"));
+    let c19 = fact(&exported, "pgx", "CYP2C19")[0];
+    let guidance = arr(c19, "drug_guidance");
+    assert_eq!(guidance.len(), 1);
+    assert_eq!(st(&guidance[0], &["source"]), "DPWG");
+    let limitations = arr(c19, "limitations");
+    assert!(
+        matches!(limitations, [Value::Str(note)] if note.contains("CPIC guidance for voriconazole")),
+        "{limitations:?}"
+    );
+    assert!(
+        exported.warnings.iter().any(
+            |w| w.contains("conflicting recommendations without full population or indication")
+        )
+    );
 }
 
 #[test]

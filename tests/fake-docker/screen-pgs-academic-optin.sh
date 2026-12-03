@@ -70,11 +70,11 @@ case " $* " in
   *" prs format "*)
     out=$(val --out); alleles=$(val --alleles)
     mkdir -p "$out"; : > "${out}/PGS000018.txt.gz"
-    printf 'chr20\t100\tA\nchr20\t100\tG\n' > "$alleles" ;;
+    printf 'chr20\t100\tA\tG\n' > "$alleles" ;;
   *" prs table "*)
     out=$(val --out)
     printf 'Condition\tPGS_ID\tScore_SUM\tVariants_Matched\tVariants_Total\tMatched_Pct\tPercentile\tAncestry_Group\tChrX\tAmbiguous\tApplies_To\tSex_Check\tInput\n' > "$out"
-    printf 'Coronary artery disease\tPGS000018\t1\t1\t1\t100.0\tNA\tNA\t0\t0\t\t\tgvcf\n' >> "$out" ;;
+    printf 'Coronary artery disease\tPGS000018\t1\t1\t1\t100.0\tNA\tNA\t0\t0\t\t\tvcf\n' >> "$out" ;;
   *" bcftools "*)
     printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\nchr20\t100\t.\tA\tG\t.\t.\t.\tGT\t0/1\n' ;;
 esac

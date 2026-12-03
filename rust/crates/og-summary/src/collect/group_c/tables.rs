@@ -907,8 +907,6 @@ pub fn archaic(c: &Ctx<'_>) -> Out {
 
 // --- step 46 --------------------------------------------------------------------
 
-const LPA_RISK_ALLELES: [(&str, &str); 2] = [("rs10455872", "G"), ("rs3798220", "C")];
-
 pub fn lpa(c: &Ctx<'_>) -> Out {
     let s_ = c.s();
     let Some(p) = c.find1(format!("lpa/{s_}_lpa_kiv2.tsv")) else {
@@ -949,62 +947,42 @@ pub fn lpa(c: &Ctx<'_>) -> Out {
         ),
     );
     let mut variants = Vec::new();
-    let mut risk = 0i128;
-    let mut any_read = false;
     if let Some(t) = c.find1(format!("traits/{s_}_traits.tsv")) {
         for r in table(&t.path, false)?.rows {
             let rsid = r.get("rsid").flatten();
-            let Some(alt) = LPA_RISK_ALLELES
-                .iter()
-                .find(|(id, _)| Some(*id) == rsid)
-                .map(|x| x.1)
-            else {
+            if !matches!(rsid, Some(crate::lpa::G_MARKER | crate::lpa::C_MARKER)) {
                 continue;
-            };
-            let called = r.get("status").flatten() == Some("called");
-            let gt = r.get("genotype").flatten().unwrap_or("");
-            let n = called.then(|| gt.split(['/', '|']).filter(|a| *a == alt).count() as i128);
-            if let Some(n) = n {
-                risk += n;
-                any_read = true;
             }
+            let status = or_dot(&r, "status");
+            let gt = or_dot(&r, "genotype");
+            let risk = (rsid == Some(crate::lpa::G_MARKER))
+                .then(|| crate::lpa::allele_copies(&status, &gt, "G"))
+                .flatten();
             variants.push(
                 Obj::new()
                     .set("rsid", opt_s(rsid))
-                    .set("genotype", s(&or_dot(&r, "genotype")))
-                    .set("status", s(&or_dot(&r, "status")))
-                    .set("risk_alleles", n.map_or(Value::Null, Value::Int))
+                    .set("genotype", s(&gt))
+                    .set("status", s(&status))
+                    .set("risk_alleles", risk.map_or(Value::Null, Value::Int))
                     .val(),
             );
         }
     }
-    let class = kv_dot(&kv, "class");
-    let mut reasons = Vec::new();
-    if risk != 0 {
-        reasons.push(format!(
-            "{risk} risk allele{} at rs10455872 and rs3798220",
-            if risk != 1 { "s" } else { "" }
-        ));
-    }
-    if class == "low" {
-        reasons.push("a low KIV-2 repeat count".to_owned());
-    }
-    let read = kv_dot(&kv, "status") == "estimated" || any_read;
-    let flag_text = if !reasons.is_empty() {
-        format!(
-            "Genetic signs of a high Lp(a): {}. Measure Lp(a) in blood.",
-            reasons.join(" and ")
-        )
-    } else if read {
-        "No genetic sign of a high Lp(a) from these markers. They explain only part of it: the KIV-2 count explained 21% to 27% of the variation in a Danish population study.".to_owned()
-    } else {
-        "Not determined: neither the KIV-2 count nor the two risk variants could be read. Measure Lp(a) in blood.".to_owned()
-    };
     data.put("variants", Value::Array(variants));
-    data.put("risk_alleles", Value::Int(risk));
-    data.put("flag", s(if reasons.is_empty() { "." } else { "high" }));
-    data.put("flag_text", s(&flag_text));
-    Ok(Some((p, data.val())))
+    let mut data = data.val();
+    let evidence = crate::lpa::evidence(&data);
+    if let Value::Object(fields) = &mut data {
+        fields.insert(
+            "risk_alleles".into(),
+            Value::Int(evidence.g_copies.unwrap_or(0)),
+        );
+        fields.insert(
+            "flag".into(),
+            s(if evidence.has_signal() { "high" } else { "." }),
+        );
+        fields.insert("flag_text".into(), s(&evidence.message()));
+    }
+    Ok(Some((p, data)))
 }
 
 // --- step 52 --------------------------------------------------------------------

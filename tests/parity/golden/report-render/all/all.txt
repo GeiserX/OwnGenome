@@ -282,7 +282,7 @@
   Length heteroplasmy in the D-loop poly-C tracts is found in most people and is usually technical; it is listed here and not counted as heteroplasmy.
   ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.
 
-## Lp(a): LPA KIV-2 Repeat Count and Risk Variants
+## Lp(a): LPA KIV-2 Repeat Count and LPA Markers
 ---
   KIV-2 repeats (both chromosomes): 35 (95% interval 30 to 40), low
     ok
@@ -290,8 +290,8 @@
     .
     A null allele lowers the Lp(a) made from the copies it sits on; the Lp(a) blood test is the measure.
   rs10455872: A/G (1 risk allele)
-  rs3798220: T|C (1 risk allele)
-  Genetic signs of a high Lp(a): 2 risk alleles at rs10455872 and rs3798220 and a low KIV-2 repeat count. Measure Lp(a) in blood.
+  rs3798220: T|C. The association of rs3798220 C with Lp(a) differs across study populations (PMID 27831500).
+  Associated with higher Lp(a) in studies: 1 G copy at rs10455872 and a low total KIV-2 repeat count. A blood test measures your Lp(a) level.
   .
   The KIV-2 repeat count from read depth is a research estimate, not an Lp(a) level: the level is a blood test, and the count explains only part of the difference between people.
 

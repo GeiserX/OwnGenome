@@ -722,6 +722,8 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
         // not make, and none from an outside call step 27 did not confirm.
         let mut dg = Vec::new();
         let mut seen = HashSet::new();
+        let mut omitted = HashSet::new();
+        let mut guidance_limits = Vec::new();
         let held = diplotype.split(" (1 of ").next().unwrap_or_default();
         if let Some(call) = calls.iter().find(|c| {
             c.gene == gene
@@ -731,14 +733,33 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
                 && same_diplotype(&c.labels[0], held)
         }) && let Some(entries) = guidance.get(gene)
         {
-            for g in og_pgx::guidance::matching(call, entries) {
+            let matching = og_pgx::guidance::matching(call, entries);
+            for g in &matching {
                 let src = match g.source {
                     og_pgx::guidance::Source::Cpic => "CPIC",
                     og_pgx::guidance::Source::Dpwg => "DPWG",
                     _ => continue,
                 };
                 let drug = g.drug.to_lowercase();
-                if !drug_ok(&drug) || !seen.insert((drug.clone(), src)) {
+                if !drug_ok(&drug)
+                    || !seen.insert((
+                        drug.clone(),
+                        src,
+                        g.class.as_str(),
+                        g.population.as_str(),
+                        g.rec.as_str(),
+                    ))
+                {
+                    continue;
+                }
+                if og_pgx::guidance::unscoped_conflict(g, &matching) {
+                    if omitted.insert((drug.clone(), src)) {
+                        let note = format!(
+                            "{src} guidance for {drug} has conflicting recommendations without full population or indication labels. See the PharmCAT report and the current guideline."
+                        );
+                        ctx.warn(format!("{gene}: {note}"));
+                        guidance_limits.push(s(&note));
+                    }
                     continue;
                 }
                 let class = if g.class.trim().is_empty() {
@@ -750,8 +771,22 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
                 if pheno_ok {
                     put(&mut o, "phenotype", s(&phenotype));
                 }
-                if !g.rec.trim().is_empty() {
-                    put(&mut o, "recommendation", s(&clean_text(&g.rec)));
+                let recommendation = match (g.population.as_str(), g.rec.trim()) {
+                    ("", rec) => rec.to_owned(),
+                    (scope, "") => format!("Population or indication: {scope}."),
+                    (scope, rec) => format!("{scope}: {rec}"),
+                };
+                if !recommendation.is_empty() {
+                    if recommendation.chars().count() <= MAX_TEXT {
+                        put(&mut o, "recommendation", s(&clean_text(&recommendation)));
+                    } else {
+                        let note = format!(
+                            "{src} guidance for {drug} exceeds the export's text limit. See the PharmCAT report for the full recommendation."
+                        );
+                        ctx.warn(format!("{gene}: {note}"));
+                        guidance_limits.push(s(&note));
+                        continue;
+                    }
                 }
                 dg.push(o);
             }
@@ -784,6 +819,9 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
         );
         if !dg.is_empty() {
             put(&mut fact, "drug_guidance", Value::Array(dg));
+        }
+        if !guidance_limits.is_empty() {
+            put(&mut fact, "limitations", Value::Array(guidance_limits));
         }
         put(
             &mut fact,
@@ -1193,8 +1231,8 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
 }
 
 /// Lp(a) from step 46 (the KIV-2 count) and step 42's two LPA sites. Only
-/// what was read goes in: a site with no step 42 row is not cited, the risk
-/// allele count needs a called site, and with neither a KIV-2 count nor a
+/// what was read goes in: a site with no step 42 row is not cited, the rs10455872
+/// G count needs a called genotype, and with neither a KIV-2 count nor a
 /// called site there is no fact. `None` when written, else why not.
 fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     let Some(lpa) = section(summary, "lpa") else {
@@ -1233,14 +1271,19 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
     }
     let mut value = obj([]);
     let mut parts = Vec::new();
-    if !called.is_empty() {
-        let n = int(get(lpa, &["risk_alleles"])).unwrap_or(0);
+    if let Some(n) = og_summary::lpa::evidence(lpa).g_copies {
         put(&mut value, "risk_alleles", Value::Int(n));
         parts.push(format!(
-            "{n} risk allele{} at {}",
-            if n == 1 { "" } else { "s" },
-            called.join(" and ")
+            "{n} G {} at {}",
+            if n == 1 { "copy" } else { "copies" },
+            og_summary::lpa::G_MARKER
         ));
+    }
+    let c_called = called.iter().any(|rsid| rsid == og_summary::lpa::C_MARKER);
+    if c_called {
+        parts.push(
+            "rs3798220 genotype observed; association varies across study populations".to_owned(),
+        );
     }
     if let Some(c) = copies {
         put(&mut value, "kiv2_copies", Value::Float(c));
@@ -1255,7 +1298,7 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
             kiv2.push_str(&format!(" (95% interval {lo} to {hi})"));
         }
         if text(lpa, &["class"]) == Some("low") {
-            kiv2.push_str(", a low count; low counts go with a high Lp(a)");
+            kiv2.push_str(", a low total count associated with higher Lp(a) on average");
         }
         parts.push(kiv2);
     } else {
@@ -1287,26 +1330,27 @@ fn lpa_fact(ctx: &mut Ctx<'_>, summary: &Value) -> Option<&'static str> {
         obj([
             ("level", s("E2")),
             ("native", s("replicated association with effect size")),
-            ("pmids", Value::Array(vec![Value::Int(20032323)])),
+            (
+                "pmids",
+                Value::Array(vec![Value::Int(20032323), Value::Int(27831500)]),
+            ),
         ]),
     );
     let basis = if copies.is_some() {
         "KIV-2 count is a read-depth estimate with an interval"
     } else {
-        "the two LPA sites only; the KIV-2 count was not estimated"
+        "observed LPA marker genotypes only"
     };
     put(
         &mut fact,
         "confidence",
         obj([("level", s("medium")), ("basis", s(basis))]),
     );
-    put(
-        &mut fact,
-        "limitations",
-        Value::Array(vec![s(
-            "A research estimate from read depth; Lp(a) itself is measured in blood.",
-        )]),
-    );
+    let mut limitations = vec![s("A blood test measures Lp(a).")];
+    if c_called {
+        limitations.push(s(og_summary::lpa::C_MARKER_CAVEAT));
+    }
+    put(&mut fact, "limitations", Value::Array(limitations));
     put(&mut fact, "sensitivity", obj([("level", s("normal"))]));
     put(&mut fact, "origin", origin(summary, "lpa", "46"));
     ctx.push(fact);

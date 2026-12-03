@@ -13840,7 +13840,7 @@
     ],
     "risk_alleles": 0,
     "flag": ".",
-    "flag_text": "Not determined: neither the KIV-2 count nor the two risk variants could be read. Measure Lp(a) in blood."
+    "flag_text": "A blood test measures your Lp(a) level."
    }
   },
   "vntyper": {
@@ -14493,11 +14493,7 @@
   },
   "agree": null,
   "consensus": null,
-  "probable": {
-   "diplotype": "*1/*2",
-   "phenotype": "Normal Metabolizer",
-   "label": "probable (one caller: pypgx)"
-  }
+  "probable": null
  },
  "not_run": [
   "Mosaic loss of chromosome Y or X",
