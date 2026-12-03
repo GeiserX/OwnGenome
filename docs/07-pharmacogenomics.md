@@ -28,7 +28,8 @@ GENOME_DIR=/path/to/your/data
 # then og pgx refblock-fill (bin/og) calls 0/0 the positions longer than one base
 # (indels) that reference blocks with GQ >= 20 cover. The filter also
 # leaves out failed calls (see below).
-if [ -f "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz.tbi" ]; then
+if [ -f "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz" ] \
+  && [ -f "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz.tbi" ]; then
   docker run --rm \
     -v ${GENOME_DIR}/${SAMPLE}/vcf:/data \
     -v "${GENOME_DIR}:/genome" \
