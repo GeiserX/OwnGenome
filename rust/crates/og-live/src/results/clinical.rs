@@ -433,9 +433,15 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             continue;
         }
         let rule_condition = str_val(val(row, "rule_condition"));
+        // A saved row whose mismatch reason is only the hold reads as held.
+        let saved = str_val(val(row, "reason"));
+        let reason_is_hold = matches!(
+            get(row, "call_evidence"),
+            Some(Value::Str(held)) if held.trim_end_matches('.') == saved.trim_end_matches('.')
+        );
         let reason = if !rule_condition.is_empty() {
             Some(rule_condition)
-        } else if truthy(val(row, "condition_not_acmg")) {
+        } else if truthy(val(row, "condition_not_acmg")) && !reason_is_hold {
             Some(str_val(val(row, "reason"))).filter(|text| !text.is_empty())
         } else if let Some(Value::Str(reason)) = get(row, "call_evidence") {
             let gene = val(row, "gene");
