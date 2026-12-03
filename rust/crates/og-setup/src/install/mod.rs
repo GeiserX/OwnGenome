@@ -654,18 +654,10 @@ impl Run {
                 .unwrap_or(genome_dir)
                 .to_owned();
             vars.set("GENOME_DIR", &genome);
-            let pwd = vars
-                .nonempty("PWD")
-                .map(str::to_owned)
-                .or_else(|| {
-                    std::env::current_dir()
-                        .ok()
-                        .map(|p| p.to_string_lossy().into_owned())
-                })
-                .unwrap_or_default();
             let dl = match vars.nonempty("OG_DOWNLOADS") {
-                Some(d) if d.starts_with('/') => d.to_owned(),
-                Some(d) => format!("{pwd}/{d}"),
+                Some(d) => std::path::absolute(d)
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_else(|_| d.to_owned()),
                 None => format!("{genome}/downloads"),
             };
             let dl = dl.strip_suffix('/').unwrap_or(&dl).to_owned();

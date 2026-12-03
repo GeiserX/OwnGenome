@@ -316,8 +316,12 @@ pub fn kir_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return 1;
     }
-    let says = std::fs::read(&dest)
-        .is_ok_and(|b| grep_line(&b, &format!("IPD-KIR Release Version {rel}")));
+    let release = format!("IPD-KIR Release Version {rel}");
+    let says = std::fs::read(&dest).is_ok_and(|b| {
+        String::from_utf8_lossy(&b)
+            .lines()
+            .any(|line| line.trim_end().ends_with(&release))
+    });
     if !says {
         // Not kept: the wrong release, which step 08 must not read.
         let _ = std::fs::remove_file(&dest);

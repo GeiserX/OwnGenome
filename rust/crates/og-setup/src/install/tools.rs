@@ -813,10 +813,15 @@ pub fn yleaf_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             continue;
         }
         let to = staging_dir.join(file);
-        if let Err(e) = std::fs::hard_link(&from, &to) {
+        let retained_file = match from.symlink_metadata() {
+            Ok(meta) if meta.is_symlink() => std::fs::copy(&from, &to).map(|_| ()),
+            Ok(_) => std::fs::hard_link(&from, &to),
+            Err(error) => Err(error),
+        };
+        if let Err(e) = retained_file {
             let _ = writeln!(
                 err,
-                "ln: cannot link '{}' to '{}': {}",
+                "cannot preserve '{}' at '{}': {}",
                 show(&from),
                 show(&to),
                 os(&e)
@@ -1085,7 +1090,8 @@ pub fn engine_mem_gb(ask: &dyn Fn(&str) -> Option<String>) -> Option<u64> {
 /// install_megane_kmers: MEGAnE's k-mer set of the reference (step 50),
 /// built by og (`og setup megane-kmers`) in OG_IMAGE with bin/ mounted,
 /// under `--memory 6g`; one newer than the reference is kept. An engine
-/// with less memory (and more than 0) is refused before og runs.
+/// reporting 1 to 5 whole GB is refused before og runs. Missing or
+/// sub-1-GB readings leave the check to the container engine.
 pub fn megane_kmers(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let reference = r.vars.get("REF_FASTA").unwrap_or("").to_owned();
     let mk = megane_kmers_path(&reference, r.vars.nonempty("MEGANE_KMERS"), &r.genome);
@@ -1379,6 +1385,9 @@ pub fn locityper_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if !mkdir(&p(&dir), err) {
         return 1;
     }
+    let Some(_held) = hold(&p(&dir).join(".locityper.setup.lock"), out, err) else {
+        return 1;
+    };
     let read =
         |f: &str| String::from_utf8_lossy(&std::fs::read(f).unwrap_or_default()).into_owned();
     let (fai_text, loci_text) = (read(&fai), read(&loci));

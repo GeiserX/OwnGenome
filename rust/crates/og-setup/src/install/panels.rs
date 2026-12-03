@@ -7,8 +7,9 @@
 //! same exit status. The steps bash ran in the host shell (awk, sort, cut,
 //! gzip) are Rust here, with the same bytes; og's own panel tools (`og
 //! ancient`, `og archaic`, `og ancestry-fine`, `og consumer build-sites`,
-//! `og setup genetic-map`) run as og on the host instead of inside
-//! OG_IMAGE ([`og_tool`]).
+//! `og setup genetic-map`) generally run as og on the host ([`og_tool`]).
+//! Consumer build-sites and ancient select, lift and align instead run
+//! inside OG_IMAGE with CPU and memory limits ([`og_in_container`]).
 //!
 //! The stamps (`panel/DONE`, `model/DONE`, `maps/DONE`, `chrN.stamp`, the
 //! MoChA and archaic `DONE`, the ancient `DONE`) are built by the
@@ -113,8 +114,10 @@ pub const ANCIENT_SELECT_LIFT_SH: &str = r#"
            /pgp-bin/og ancient select --anno "$1/aadr.anno" --ind "$1/aadr.ind" \
              --out-ind "$2/panel.ind" --poplist "$2/poplist.txt" --ancients "$2/ancients.tsv"
            /pgp-bin/og ancient lift --snp "$1/aadr.snp" --chain "$3" --fasta "$4" --out "$2/sites_grch38.tsv""#;
-pub const ARCHAIC_SITES_INDEX_SH: &str =
-    r#"rm -f "$1.tbi.part"; bcftools index -t -f -o "$1.tbi.part" "$1"; mv "$1.tbi.part" "$1.tbi""#;
+pub const ARCHAIC_SITES_INDEX_SH: &str = r#"tmp=$(mktemp "$1.tbi.part.XXXXXX")
+       trap 'rm -f -- "$tmp"' EXIT
+       bcftools index -t -f -o "$tmp" "$1"
+       mv "$tmp" "$1.tbi""#;
 pub const ANCIENT_EIGENSOFT_SH: &str = r#"
          convertf -p "$1/convertf.par" > "$1/convertf.log"
          smartpca -p "$1/panel.par" > "$1/panel.log"
@@ -285,15 +288,24 @@ fn cp(src: &Path, dest: &Path, err: &mut dyn Write) -> Step {
 /// umask, an existing one keeps its own mode. `fs::copy` would give DEST
 /// SRC's mode as it is.
 pub fn cp_file(src: &Path, dest: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
     let mut from = fs::File::open(src)?;
-    let mode = from.metadata()?.permissions().mode() & 0o7777;
+    let source = from.metadata()?;
+    let mode = source.permissions().mode() & 0o7777;
     let mut to = fs::OpenOptions::new()
         .write(true)
         .create(true)
-        .truncate(true)
+        .truncate(false)
         .mode(mode)
         .open(dest)?;
+    let destination = to.metadata()?;
+    if (source.dev(), source.ino()) == (destination.dev(), destination.ino()) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "source and destination are the same file",
+        ));
+    }
+    to.set_len(0)?;
     std::io::copy(&mut from, &mut to).map(|_| ())
 }
 
@@ -1023,6 +1035,7 @@ pub fn awk_nr(text: &[u8]) -> usize {
 pub fn fine_pin_line(c: &str, head: &str) -> Option<String> {
     let (mut h, mut n) = (String::new(), String::new());
     for l in awk_records(head) {
+        let l = l.trim_end_matches('\r');
         let f = awk_fields(l);
         let (k, v) = (
             f.first().copied().unwrap_or(""),
@@ -1032,8 +1045,17 @@ pub fn fine_pin_line(c: &str, head: &str) -> Option<String> {
             h.clear();
             n.clear();
         }
-        if k.eq_ignore_ascii_case("x-goog-hash:") && v.starts_with("crc32c=") {
-            h = v.chars().skip(7).collect();
+        if k.eq_ignore_ascii_case("x-goog-hash:")
+            && let Some(crc) = l
+                .split_once(':')
+                .and_then(|(_, values)| {
+                    values
+                        .split(',')
+                        .find_map(|value| value.trim().strip_prefix("crc32c="))
+                })
+                .filter(|crc| !crc.is_empty())
+        {
+            h = crc.to_owned();
         }
         if k.eq_ignore_ascii_case("content-length:") {
             n = v.to_owned();
@@ -1469,9 +1491,29 @@ fn vcf_pair_complete(panel: &Path, chrom: &str) -> bool {
 
 fn fine_panel_complete(panel: &Path, chroms: &str, stamp: &str) -> bool {
     cat(&panel.join("DONE")) == stamp
+        && ["sites.tsv", "positions.tsv"]
+            .iter()
+            .all(|name| panel.join(name).is_file())
         && chroms
             .split_whitespace()
             .all(|chrom| vcf_pair_complete(panel, chrom))
+}
+
+const FINE_MODEL_FILES: &[&str] = &[
+    "ref.bim",
+    "ref.fam",
+    "ref.geno",
+    "continent.P",
+    "region.P",
+    "levels.tsv",
+    "paint_map.tsv",
+];
+
+fn fine_model_complete(model: &Path, stamp: &str) -> bool {
+    cat(&model.join("DONE")) == stamp
+        && FINE_MODEL_FILES
+            .iter()
+            .all(|name| model.join(name).is_file())
 }
 
 fn publish_fine_sites(panel: &Path, part: &Path, err: &mut dyn Write) -> Step {
@@ -1777,7 +1819,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
 
     // model/: redone when samples.tsv or the panel changes.
     let mstamp = fine_model_stamp(&sha256(&panel.join("sites.tsv")), &sha256(&samples));
-    if cat(&model.join("DONE")) != mstamp {
+    if !fine_model_complete(&model, &mstamp) {
         let tmp = model.join("tmp");
         invalidate_stamp(&model.join("DONE"), err)?;
         rm_rf(&tmp, err);
@@ -1836,15 +1878,7 @@ pub fn ancestry_fine_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) ->
             tsv_select(&st, Some((6, "1")), &[1, 3]).as_bytes(),
             err,
         )?;
-        for e in [
-            "ref.bim",
-            "ref.fam",
-            "ref.geno",
-            "continent.P",
-            "region.P",
-            "levels.tsv",
-            "paint_map.tsv",
-        ] {
+        for e in FINE_MODEL_FILES {
             mv(&tmp.join(e), &model.join(e), err)?;
         }
         rm_rf(&tmp, err);
@@ -2064,9 +2098,11 @@ fn mocha_bed_complete(dir: &Path, chroms: &str) -> bool {
         return false;
     };
     let panel = dir.join("panel");
+    let maps = dir.join("maps");
     let size = chroms.split_whitespace().try_fold(0u64, |size, c| {
         let member = fs::metadata(panel.join(format!("{c}.cnp.bed"))).ok()?;
-        if !member.is_file() || !vcf_pair_complete(&panel, c) {
+        let map = fs::metadata(maps.join(format!("{c}.map"))).ok()?;
+        if !member.is_file() || !vcf_pair_complete(&panel, c) || !map.is_file() || map.len() == 0 {
             return None;
         }
         size.checked_add(member.len())
@@ -3066,7 +3102,6 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
             "[WARN] Could not build the site table of step 40; the dbSNP download is kept: run this command again.",
         ));
     }
-    done_with(r, &[&db], out, err);
     if !consumer_pin_check(
         r,
         &table,
@@ -3076,19 +3111,28 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
         ),
         out,
     ) {
+        if let Err(error) = fs::remove_file(&table) {
+            let _ = writeln!(
+                err,
+                "Cannot remove unpinned site table {}: {error}",
+                show(&table)
+            );
+        }
         return Err(warn(
             out,
             "       The inputs match their pins, so this checkout's og consumer build-sites does not give the pinned table.",
         ));
     }
+    done_with(r, &[&db], out, err);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        fine_panel_complete, finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete,
-        publish_fine_sites, reuse_chromosome,
+        FINE_MODEL_FILES, fine_model_complete, fine_panel_complete, fine_pin_line,
+        finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete, publish_fine_sites,
+        reuse_chromosome,
     };
     use std::{fs, io, path::PathBuf};
 
@@ -3176,9 +3220,37 @@ mod tests {
         fs::write(&index, "index").unwrap();
         assert!(!fine_panel_complete(&d.0, "chr22", "stamp"));
         fs::write(&data, "vcf").unwrap();
+        assert!(!fine_panel_complete(&d.0, "chr22", "stamp"));
+        fs::write(d.0.join("sites.tsv"), "chr22\t1\tA\tC\n").unwrap();
+        assert!(!fine_panel_complete(&d.0, "chr22", "stamp"));
+        fs::write(d.0.join("positions.tsv"), "chr22\t1\n").unwrap();
         assert!(fine_panel_complete(&d.0, "chr22", "stamp"));
         fs::write(&index, "").unwrap();
         assert!(!fine_panel_complete(&d.0, "chr22", "stamp"));
+    }
+
+    #[test]
+    fn fine_model_stamp_needs_the_published_model_files() {
+        let d = Fixture::new("fine-model-files");
+        fs::write(d.0.join("DONE"), "stamp\n").unwrap();
+        for name in FINE_MODEL_FILES {
+            fs::write(d.0.join(name), b"fixture").unwrap();
+        }
+        assert!(fine_model_complete(&d.0, "stamp"));
+        fs::remove_file(d.0.join("ref.geno")).unwrap();
+        assert!(!fine_model_complete(&d.0, "stamp"));
+    }
+
+    #[test]
+    fn fine_panel_pins_parse_combined_hash_headers_in_either_order() {
+        for hashes in ["md5=old, crc32c=E22=", "crc32c=E22=,md5=old"] {
+            let head =
+                format!("HTTP/1.1 200 OK\r\nx-goog-hash: {hashes}\r\nContent-Length: 123\r\n");
+            assert_eq!(
+                fine_pin_line("chr22", &head).as_deref(),
+                Some("chr22\tE22=\t123")
+            );
+        }
     }
 
     #[test]
@@ -3200,6 +3272,9 @@ mod tests {
         fs::write(d.0.join("panel/chr1.vcf.gz.tbi"), "index").unwrap();
         assert!(!mocha_bed_complete(&d.0, "chr1"));
         fs::write(d.0.join("panel/chr1.vcf.gz"), "vcf").unwrap();
+        assert!(!mocha_bed_complete(&d.0, "chr1"));
+        fs::create_dir(d.0.join("maps")).unwrap();
+        fs::write(d.0.join("maps/chr1.map"), "chr1\t.\t0\t1\n").unwrap();
         assert!(mocha_bed_complete(&d.0, "chr1"));
         fs::write(d.0.join("panel/chr2.vcf.gz.tbi"), "index").unwrap();
         fs::write(d.0.join("panel/chr2.vcf.gz"), "vcf").unwrap();

@@ -1270,7 +1270,7 @@ pub fn annotation_score_disk_ok(
     let rows = small::pin_rows(r, keys);
     let mut wants = Vec::new();
     for pair in rows.chunks_exact(2) {
-        let (file, _, pin) = small::three(&pair[0]);
+        let (file, kind, pin) = small::three(&pair[0]);
         let (index, _, _) = small::three(&pair[1]);
         let dest = p(&format!("{}/{file}", show(dir)));
         if nonempty(&dest) && nonempty(&p(&format!("{}/{index}", show(dir)))) {
@@ -1281,11 +1281,6 @@ pub fn annotation_score_disk_ok(
             "gnomad.genomes.r4.0.indel.tsv.gz" => r.version("CADD_INDEL_BYTES"),
             _ => pin.split(':').next().unwrap_or("").to_owned(),
         };
-        // Credit a size-matching file on an index retry; the installer
-        // checks its content before it uses it.
-        if nonempty(&dest) && fs::metadata(&dest).is_ok_and(|m| m.len().to_string() == bytes) {
-            continue;
-        }
         let Ok(n) = bytes.parse::<u64>() else {
             let _ = writeln!(
                 err,
@@ -1293,6 +1288,13 @@ pub fn annotation_score_disk_ok(
             );
             return false;
         };
+        // Only credit files whose existing contents can be reused by fetch.
+        if fs::metadata(&dest).is_ok_and(|m| m.is_file() && m.len() == n)
+            && Kind::parse(&kind)
+                .is_ok_and(|kind| fetch::check(kind, &pin, &dest, &dest, &file).is_ok())
+        {
+            continue;
+        }
         let part = p(&format!("{}.part", show(&dest)));
         let have = if nonempty(&part) {
             fs::metadata(&part).map_or(0, |m| m.len())
@@ -1430,7 +1432,11 @@ pub fn alphamissense(r: &Run, dir: &Path, out: &mut dyn Write, err: &mut dyn Wri
             show(&linked),
             show(&dest)
         );
-        if lock::with_stage_write(|| fs::copy(&dest, &linked)).is_err() {
+        // The copy can be large. Track it as a child so shutdown can stop
+        // it before removing the stage without waiting on the stage mutex.
+        if !crate::child::status(Command::new("cp").arg(&dest).arg(&linked))
+            .is_ok_and(|s| s.success())
+        {
             return false;
         }
     }

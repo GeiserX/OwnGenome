@@ -311,6 +311,7 @@ impl Probe for Free {
 /// Small sizes for the preflight tests instead of the real ones: the four
 /// data files hold 10241 bytes, one byte more than 10 KiB.
 const SCORE_PINS: &str = r#"CADD_SNV_BYTES="4096"
+CADD_SNV_PIN="whole_genome_SNVs.tsv.gz md5 620f0b67a91f7f74151bc5be745b7110"
 CADD_INDEL_BYTES="2048"
 SPLICEAI_MASKED_SNV_PIN="spliceai_scores.masked.snv.hg38.vcf.gz gzip-ends 3072:aa:bb"
 SPLICEAI_MASKED_INDEL_PIN="spliceai_scores.masked.indel.hg38.vcf.gz gzip-ends 1025:cc:dd""#;
@@ -357,12 +358,13 @@ fn the_score_preflight_is_annotation_score_disk_ok() {
     assert!(check("a .part of one byte", &kib(10)).0);
     assert!(!check("a .part of one byte, a KiB short", &kib(9)).0);
     fs::remove_file(&part).unwrap();
-    // A data file of its pinned size is credited (its index is fetched),
-    // one of another size is not.
+    // A pinned file is credited on an index retry. Size alone is insufficient.
     let snv = dir.join("whole_genome_SNVs.tsv.gz");
     fs::File::create(&snv).unwrap().set_len(4096).unwrap();
     assert!(check("a whole file is credited", &kib(7)).0);
     assert!(!check("a whole file is credited, a byte short", &kib(6)).0);
+    fs::write(&snv, [1; 4096]).unwrap();
+    assert!(!check("a file of matching size with the wrong digest", &kib(7)).0);
     fs::File::create(&snv).unwrap().set_len(4095).unwrap();
     assert!(!check("a file of another size", &kib(7)).0);
     // A free space that is not a number is a refusal.

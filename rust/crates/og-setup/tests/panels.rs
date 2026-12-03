@@ -371,6 +371,23 @@ fn cp_gives_the_mode_the_host_s_cp_gives() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[test]
+fn cp_rejects_aliases_before_truncating_the_source() {
+    let d = scratch("copy-alias");
+    let source = d.join("source");
+    let alias = d.join("alias");
+    fs::write(&source, "fixture").unwrap();
+    fs::hard_link(&source, &alias).unwrap();
+    for destination in [&source, &alias] {
+        assert_eq!(
+            p::cp_file(&source, destination).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert_eq!(fs::read_to_string(destination).unwrap(), "fixture");
+    }
+    let _ = fs::remove_dir_all(&d);
+}
+
 // --- ancestry_fine_pins, with a stand-in bucket ------------------------------------
 
 /// A local HTTP server in place of gnomAD's bucket: each HEAD of a panel
@@ -862,7 +879,6 @@ exit 0
     };
 
     let sites_tbi = adl.join("1kg_sites.vcf.gz.tbi");
-    let sites_part = adl.join("1kg_sites.vcf.gz.tbi.part");
 
     // 1. Interrupted indexing must not leave a truncated final .tbi.
     write(&fail_flag, b"1");
@@ -887,8 +903,12 @@ exit 0
         "pre-existing truncated .tbi was not validated and rebuilt"
     );
     assert!(
-        !sites_part.exists(),
-        "staged .tbi.part should be renamed away after publish"
+        fs::read_dir(&adl).unwrap().all(|entry| !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with("1kg_sites.vcf.gz.tbi.part")),
+        "interrupted and successful indexing both clean up their temporary files"
     );
     let logged = cat(&d.join("docker.calls"));
     assert!(
@@ -974,7 +994,8 @@ fn consumer_and_ancient_og_calls_preserve_container_caps() {
         format!(
             r#"#!/bin/bash
 set -euo pipefail
-printf '%s\n' "$*" >> "{calls}"
+command=$*
+printf '%s\n' "${{command//$'\n'/ }}" >> "{calls}"
 if [ "${{1:-}}" = "image" ] && [ "${{2:-}}" = "inspect" ]; then exit 0; fi
 case "$*" in
   *"consumer build-sites"*) exit 1 ;;
@@ -1032,9 +1053,11 @@ exit 0
         "consumer-sites did not run in container with --cpus 4 --memory 4g:\n{logged}"
     );
     assert!(
-        logged.contains("--cpus 1 --memory 4g")
-            && logged.contains("/pgp-bin/og ancient select")
-            && logged.contains("/pgp-bin/og ancient lift"),
+        logged
+            .lines()
+            .any(|line| line.contains("--cpus 1 --memory 4g")
+                && line.contains("/pgp-bin/og ancient select")
+                && line.contains("/pgp-bin/og ancient lift")),
         "ancient select/lift did not run in container with --cpus 1 --memory 4g:
 {logged}"
     );
