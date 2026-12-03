@@ -1,0 +1,2 @@
+- Keep passing mobile-element calls with unresolved copy number and describe nearby catalog hits as unconfirmed.
+- Include inherited-variant uncertainty in live CHIP findings and screen CBL missense calls within the documented linker and RING region.
