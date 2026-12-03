@@ -200,7 +200,24 @@ impl Carrier {
             } else {
                 Rule::Single
             };
-            let result = phase::evaluate(gene, &calls, &evidence, context, rule, &combined);
+            let mut result = phase::evaluate(gene, &calls, &evidence, context, rule, &combined);
+            let has_held_alt = indexes.iter().any(|&i| {
+                let raw = &items[i];
+                raw.unverified && !raw.aside && phase::has_alt(&raw.gt)
+            });
+            if has_held_alt {
+                for (&i, row) in indexes.iter().zip(&mut result.rows) {
+                    let raw = &items[i];
+                    if !raw.aside
+                        && !raw.unverified
+                        && row.genotype == Genotype::Het
+                        && row.decision.is_none()
+                    {
+                        // The held call needs confirmation before this can be called carrier-only.
+                        row.decision = Some(Decision::Unclear);
+                    }
+                }
+            }
             rows.extend(indexes.iter().copied().zip(result.rows));
         }
         rows.sort_by_key(|(i, _)| *i);
