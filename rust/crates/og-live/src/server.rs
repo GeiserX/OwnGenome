@@ -717,10 +717,7 @@ fn run_path(req: &mut Req<'_>, run: &Run, rest: &str) -> io::Result<()> {
             match req.live.publication(d) {
                 Ok(Some(publication)) => {
                     if let Some(data) = publication.value(field) {
-                        if hide
-                            && field == "search"
-                            && !og_summary::secondary_findings::filtered(data)
-                        {
+                        if hide && !og_summary::secondary_findings::filtered(data) {
                             return req.deny(404, None);
                         }
                         return req.send_json(data);
