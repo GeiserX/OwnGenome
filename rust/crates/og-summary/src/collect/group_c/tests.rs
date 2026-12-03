@@ -368,6 +368,35 @@ fn clinical_repeat_policy_preserves_unresolved_size_and_excludes_old_refuted_gra
         "uncertain"
     );
     assert!(text(at(data, &["not_graded", "DMD"])).contains("refuted"));
+    assert_eq!(at(data, &["withheld_by_source"]), &Value::Bool(true));
+}
+
+#[test]
+fn bundled_catalog_repeat_keeps_its_stranger_grade() {
+    // Stranger's bundled GRCh38 catalog grades DIP2B, and its records carry
+    // no STRchive source, so the collector keeps the flag.
+    let d = Dir::new("repeat-policy-bundled-dip2b");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chr1\t100\t.\tA\t<STR30>\t.\tPASS\tREPID=DIP2B;STR_STATUS=pre_mutation\tGT:REPCN:REPCI:SO:ADSP\t1:30:30-30:SPANNING:8\n",
+    );
+    let v = summary(&d, None);
+    let data = at(&v, &["sections", "expansions", "data"]);
+    assert_eq!(text(at(data, &["flagged", "0", "locus"])), "DIP2B");
+    assert_eq!(text(at(data, &["flagged", "0", "status"])), "pre_mutation");
+    assert_eq!(at(data, &["withheld_by_source"]), &Value::Bool(true));
+
+    // Without Stranger's copy the section still says the collector decides,
+    // so the reports do not withhold an ungraded row by name.
+    let d = Dir::new("repeat-policy-no-stranger");
+    d.put(
+        "S/expansion_hunter/S_eh.vcf",
+        "chr1\t100\t.\tA\t<STR30>\t.\tPASS\tREPID=DIP2B\tGT:REPCN:REPCI:SO:ADSP\t1:30:30-30:SPANNING:8\n",
+    );
+    let v = summary(&d, None);
+    let data = at(&v, &["sections", "expansions", "data"]);
+    assert_eq!(at(data, &["stranger"]), &Value::Bool(false));
+    assert_eq!(at(data, &["withheld_by_source"]), &Value::Bool(true));
 }
 
 // i411-roh-scope: ST rows describe assessed chromosomes, including ones
