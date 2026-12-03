@@ -418,7 +418,7 @@ Tools that require external databases (VEP, slivar, clinvar, CPSR, ExpansionHunt
 
 ### FILTER=PASS required
 
-ClinVar screen, clinical filter and slivar keep only records with FILTER=PASS. Before any analysis, `VCF_PRECHECK` counts the FILTER values of each sample. An unfiltered `chip-to-vcf.sh` export receives a working copy for those steps, with FILTER `.` represented as PASS and its source tag preserved. Other VCFs without a PASS record stop the run with a message naming the sample, because every PASS-only step would report zero hits. Filter them with your caller's recommended filters, or add `--allow_unfiltered` to treat FILTER `.` as PASS for those files. A VCF with any PASS record is used as given.
+Before any analysis, `VCF_PRECHECK` counts the FILTER values of each sample. For an unfiltered `chip-to-vcf.sh` export, ClinVar can screen the original calls. Clinical filter and slivar receive a working copy with FILTER `.` represented as PASS and the source tag preserved. Use `--allow_unfiltered` to include the export in PharmCAT and PyPGx. Other VCFs without a PASS record stop the run with a message naming the sample, because every PASS-only step would report zero hits. Filter them with your caller's recommended filters, or add `--allow_unfiltered` to treat FILTER `.` as PASS for those files. A VCF with any PASS record is used as given.
 
 ### One sample per VCF
 
