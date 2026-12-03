@@ -2,7 +2,7 @@
 
 use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
 use crate::pyio::{PyErr, basename, load_json};
-use crate::report::{GeneCall, Parsed, parse_genes, related_drugs, text};
+use crate::report::{CYP2C19_REVIEW, GeneCall, Parsed, parse_genes, related_drugs, text};
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare, consensus_lines,
     contraindication_lines, fallback_lines, phenoconversion, pypgx_warnings, stale_lines,
@@ -482,6 +482,22 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
     }
+    if pypgx
+        .get("CYP2C19")
+        .is_some_and(|p| p.phenotype == CYP2C19_REVIEW)
+        && let Some(call) = calls.iter_mut().find(|c| c.gene == "CYP2C19")
+        && matches!(
+            call.status(),
+            Status::Normal | Status::Incomplete | Status::NotCalled
+        )
+    {
+        *call = GeneCall::single(
+            "CYP2C19".to_owned(),
+            "Indeterminate".to_owned(),
+            CYP2C19_REVIEW.to_owned(),
+            false,
+        );
+    }
     let meds = medications(a, &calls, &guidance, &related);
 
     // The phenotypes table: the converted phenotype beside the genotype
@@ -738,6 +754,11 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     }
     if uncalled.is_empty() {
         lines.push("  None -- all genes were successfully called.".to_owned());
+    }
+    if uncalled.iter().any(|c| c.phenotype == CYP2C19_REVIEW) {
+        lines.push(
+            "  WARNING: The available diplotype leaves CYP2C19 rs4244285-A evidence unexplained. This splice variant defines the current *2 core allele. Confirm CYP2C19 with a clinical test before making decisions about clopidogrel or other CYP2C19 medicines.".to_owned(),
+        );
     }
     lines.push(String::new());
 

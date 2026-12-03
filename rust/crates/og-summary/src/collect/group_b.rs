@@ -629,9 +629,33 @@ fn read_rest(
         Some(h) => Carrier::read_with_context(&input.assets, &h.read, deletions, context)
             .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::Carrier(c))),
     };
-    let pharmcat = pharmcat_at(index, input, s)
-        .and_then(|at| read_at(at, |p| PharmCat::read(p).map(Data::PharmCat)));
+    let pharmcat_file = pharmcat_at(index, input, s);
+    let pharmcat = pharmcat_file.as_ref().map_err(Clone::clone).and_then(|at| {
+        read_at(at.as_ref().map(|f| (f.path.clone(), f.rel.clone())), |p| {
+            PharmCat::read(p).map(Data::PharmCat)
+        })
+    });
     let cpic = read_at(one(format!("cpic/{s}_phenotypes.tsv")), |p| {
+        let chosen = pharmcat_file.as_ref().map_err(Clone::clone)?;
+        if let Some(file) = chosen
+            && file.mixed_layouts
+        {
+            let recommendations = crate::join(
+                super::text::dirname(p),
+                &format!("{}_cpic_recommendations.txt", input.sample),
+            );
+            for output in [p, recommendations.as_str()] {
+                if crate::is_file(output) && file_mtime(output)? < file.modified {
+                    return Err(
+                        "CPIC output predates the selected PharmCAT report. Run step 27 again."
+                            .into(),
+                    );
+                }
+            }
+            // Do not import guidance from earlier files after a malformed
+            // replacement report has been selected.
+            pharmcat.as_ref().map_err(Clone::clone)?;
+        }
         Cpic::read(p, &input.sample).map(Data::Cpic)
     });
     let pypgx = read_at(one(format!("pypgx/{s}_pypgx_summary.tsv")), |p| {
@@ -684,30 +708,69 @@ fn read_rest(
     [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar]
 }
 
-/// PharmCAT's report: the newest of the files its four names match.
+struct PharmcatFile {
+    path: String,
+    rel: String,
+    modified: i128,
+    mixed_layouts: bool,
+}
+
+fn file_mtime(path: &str) -> Result<i128, String> {
+    pycompat::mtime::mtime_ns(path).map_err(|e| format!("{}: {e}", crate::basename(path)))
+}
+
+/// Like the Bash CPIC script, choose the newest report across both layouts.
+/// An equal timestamp can only be resolved if the reports are identical.
 fn pharmcat_at(
     index: &FolderIndex,
     input: &Input,
     s: &str,
-) -> Result<Option<(String, String)>, String> {
-    let d = input.sample_dir.as_str();
-    let found: Vec<&str> = [
-        format!("pharmcat/{s}.report.json"),
-        "pharmcat/*.report.json".to_owned(),
-        format!("vcf/{s}.report.json"),
-        "vcf/*.report.json".to_owned(),
-    ]
-    .iter()
-    .flat_map(|p| index.all(p))
-    .collect();
-    let paths: Vec<(String, &str)> = found
+) -> Result<Option<PharmcatFile>, String> {
+    let [nextflow, bash] = ["pharmcat", "vcf"].map(|dir| {
+        [
+            format!("{dir}/{s}.report.json"),
+            format!("{dir}/*.report.json"),
+            format!("{dir}/*_pharmcat.json"),
+        ]
         .iter()
-        .map(|rel| (crate::join(d, rel), *rel))
-        .collect();
-    let newest = pycompat::mtime::newest(paths.iter().map(|(p, _)| p.as_str()))
-        .map_err(|e| e.to_string())?;
-    Ok(newest.map(|p| {
-        let rel = paths.iter().find(|(q, _)| q == p).map_or("", |(_, r)| r);
-        (p.to_owned(), rel.to_owned())
-    }))
+        .flat_map(|pattern| index.all(pattern))
+        .collect::<Vec<_>>()
+    });
+    let mixed_layouts = !nextflow.is_empty() && !bash.is_empty();
+    let mut seen = std::collections::HashSet::new();
+    let mut reports = Vec::new();
+    for rel in nextflow
+        .into_iter()
+        .chain(bash)
+        .filter(|rel| seen.insert(*rel))
+    {
+        let path = crate::join(&input.sample_dir, rel);
+        reports.push(PharmcatFile {
+            modified: file_mtime(&path)?,
+            path,
+            rel: rel.to_owned(),
+            mixed_layouts,
+        });
+    }
+    reports.sort_by_key(|f| std::cmp::Reverse(f.modified));
+    let mut reports = reports.into_iter();
+    let Some(newest) = reports.next() else {
+        return Ok(None);
+    };
+    let mut tied = reports
+        .take_while(|f| f.modified == newest.modified)
+        .peekable();
+    if tied.peek().is_some() {
+        let read = |f: &PharmcatFile| std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.rel));
+        let expected = read(&newest)?;
+        for file in tied {
+            if read(&file)? != expected {
+                return Err(format!(
+                    "Conflicting PharmCAT reports have the same newest modification time: {} and {}. Run step 07 again.",
+                    newest.rel, file.rel
+                ));
+            }
+        }
+    }
+    Ok(Some(newest))
 }
