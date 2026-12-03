@@ -605,3 +605,10 @@ traits	reference	traits-out.tsv	LPA traits record population-specific associatio
 traits	shared-vocabulary	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
 traits	single	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
 traits	triple	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+report-render	c-nf	c-nf.html	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	c-nf	c-nf.txt	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	all-nf	all-nf.html	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	all-nf	all-nf.txt	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	m-genome-ok	m-genome-ok.html	Show the rs3798220 genotype with its study-population caveat and the Lp(a) blood-test advice.
+report-render	m-genome-ok	m-genome-ok.txt	Show the rs3798220 genotype with its study-population caveat and the Lp(a) blood-test advice.
+report-render	m-genome-stale	m-genome-stale.txt	Describe the low total KIV-2 count as a study association and give the Lp(a) blood-test advice.
