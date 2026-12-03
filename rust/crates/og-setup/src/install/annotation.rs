@@ -214,13 +214,13 @@ fn c(r: &Run, host: &Path, err: &mut dyn Write) -> Option<String> {
 }
 
 /// A staging directory with a kernel-held ownership lock.
-struct Stage {
-    dir: PathBuf,
+pub(super) struct Stage {
+    pub(super) dir: PathBuf,
     _owner: fs::File,
 }
 
 impl Stage {
-    fn new(dir: &Path, name: &str, err: &mut dyn Write) -> Option<Stage> {
+    pub(super) fn new(dir: &Path, name: &str, err: &mut dyn Write) -> Option<Stage> {
         const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
         let mut seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
