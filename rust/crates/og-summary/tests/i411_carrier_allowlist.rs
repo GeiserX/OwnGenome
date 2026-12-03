@@ -577,6 +577,30 @@ fn named_production_and_locus_probes() {
         false,
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+
+    // Use the production collection path with the hit, normalized indexed
+    // call, and the same sample's measured X copy number.
+    let one_x_het = call(("chrX", 153_730_010, "A", "T"), "ABCD1", "0/1", ".", "");
+    let par_het = call(("chrX", 600_000, "A", "T"), "ABCD1", "0/1", ".", "");
+    for (cn, candidate, expected, other) in [
+        ("1", &one_x_het, "uncertain", "carriers"),
+        ("2", &one_x_het, "carriers", "uncertain"),
+        ("1", &par_het, "carriers", "uncertain"),
+    ] {
+        let vcf = format!("{head}{}\n", candidate.join("\t"));
+        std::fs::write(dir.join("indexcov/indexcov-indexcov.ped"), ped(cn, "1")).unwrap();
+        std::fs::write(dir.join("clinvar/S_clinvar_hits.vcf"), &vcf).unwrap();
+        write_vcf(&dir.join("clinvar/S_pass.vcf.gz"), &vcf);
+        let result = post::collect(&input).unwrap();
+        let sections = object(&object(&result)["sections"]);
+        let carrier = &object(&sections["carrier"])["data"];
+        let matching = words(carrier, "ABCD1", &[expected]);
+        assert_eq!(matching.len(), 1, "X copies {cn}, candidate: {candidate:?}");
+        assert!(words(carrier, "ABCD1", &[other]).is_empty());
+        if expected == "uncertain" {
+            assert!(matching[0].ends_with("result unclear; confirm with clinical testing"));
+        }
+    }
 }
 
 #[test]
