@@ -18,7 +18,10 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tag.
 ```bash
 ./scripts/16-indexcov.sh your_name male     # or female; run-all.sh passes the sex you give it
 ./scripts/16-indexcov.sh your_name          # no declared sex: report only, no check
+ALIGN_DIR=aligned_longread ./scripts/16-indexcov.sh your_name male
 ```
+
+The default alignment directory is `aligned/`. Use `ALIGN_DIR=aligned_longread` for a BAM from [step 2b](long-read-guide.md#step-2-align-reads).
 
 The script runs:
 ```bash
