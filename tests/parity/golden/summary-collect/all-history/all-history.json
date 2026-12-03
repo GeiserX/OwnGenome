@@ -13114,8 +13114,8 @@
     "high_impact_frequency_unknown": 0,
     "high_impact_unverified": 1,
     "structural": [],
-    "structural_checked": true,
-    "structural_note": null,
+    "structural_checked": false,
+    "structural_note": "Step 5's table lacks source filter or gene disruption evidence. Rerun step 5 to assess structural secondary findings.",
     "not_reported": [
      {
       "gene": "MUTYH",
@@ -15774,8 +15774,8 @@
      "high_impact_frequency_unknown": 0,
      "high_impact_unverified": 1,
      "structural": [],
-     "structural_checked": true,
-     "structural_note": null,
+     "structural_checked": false,
+     "structural_note": "Step 5's table lacks source filter or gene disruption evidence. Rerun step 5 to assess structural secondary findings.",
      "not_reported": [
       {
        "gene": "MUTYH",

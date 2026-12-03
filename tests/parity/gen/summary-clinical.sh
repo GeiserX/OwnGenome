@@ -102,14 +102,16 @@ for i in $(seq 1 23); do PAIRS+="G${i}\tchr1\t${i}0\tA\tG\t${i}5\tC\tT\ttrans\t$
 PAIRS+='H\tchr2\t1\tA\tG\t2\tC\tT\tcis\t0\t4\nK\tchr2\t3\tA\tG\nL\tchr2\t4\tA\tG\t5\tC\tT\tunknown\tx\t\n'
 
 # --- the deletions of the two-hit rule --------------------------------------------------
-ANN='SV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\tExon_edge\tExon_edge_detail\tPopulation_AF\tPopulation_source\tCommon\tAnnotSV_class\tFORMAT\tS\tAnnotation_mode\n'
-ANN+='1\t45338000\t45340000\t-2000\tDEL\tMUTYH\t5\tManta\tyes\t\t\t\tno\t5\tGT:PS\t1|0:45331000\tfull\n'
-ANN+='chr2\t47386000\t47388000\t-2000\tDEL\tEPCAM\t4\tDelly\tno\t\t\t\tno\t4\tGT\t0/1\tfull\n'
-ANN+='17\t43000000\t43100000\t100000\tDUP\tBRCA1;NBR2\t4\tCNVpytor\tno\t\t0.001\tgnomAD\tno\t4\tGT\t0/1\tfull\n'
-ANN+='13\t20180000\t20200000\t-20000\tDEL\tGJB2;NOTAGENE\t5\tManta\tno\t\t\t\tno\t5\tGT\t0/0\tfull\n'
-ANN+='13\t20180000\t20200000\t-20000\tDEL\tGJB2;XYZ1\t4\tManta\tno\t\t\t\tno\t4\tGT\t0/1\tfull\n'
-ANN+='3\t15600000\t15700000\t-100000\tDEL\tBTD\t3\tManta\tno\t\t\t\tno\t5\tGT\t0/1\tfull\n'
-ANN+='3\t15600000\t15700000\t-100000\tDEL\tBTD\t5\tManta\tno\t\t0.2\tgnomAD\tyes\t5\tGT\t0/1\tfull\n'
+# Model a checked table. The EPCAM deletion has disruption evidence. The
+# broad BRCA1/NBR2 duplication has gene overlaps but no disruption evidence.
+ANN='SV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\tExon_edge\tExon_edge_detail\tPopulation_AF\tPopulation_source\tCommon\tAnnotSV_class\tSource_filter\tDisrupted_genes\tFORMAT\tS\tAnnotation_mode\n'
+ANN+='1\t45338000\t45340000\t-2000\tDEL\tMUTYH\t5\tManta\tyes\t\t\t\tno\t5\tPASS\tMUTYH\tGT:PS\t1|0:45331000\tfull\n'
+ANN+='chr2\t47386000\t47388000\t-2000\tDEL\tEPCAM\t4\tDelly\tno\t\t\t\tno\t4\tPASS\tEPCAM\tGT\t0/1\tfull\n'
+ANN+='17\t43000000\t43100000\t100000\tDUP\tBRCA1;NBR2\t4\tCNVpytor\tno\t\t0.001\tgnomAD\tno\t4\tPASS\t\tGT\t0/1\tfull\n'
+ANN+='13\t20180000\t20200000\t-20000\tDEL\tGJB2;NOTAGENE\t5\tManta\tno\t\t\t\tno\t5\tPASS\tGJB2\tGT\t0/0\tfull\n'
+ANN+='13\t20180000\t20200000\t-20000\tDEL\tGJB2;XYZ1\t4\tManta\tno\t\t\t\tno\t4\tPASS\tGJB2\tGT\t0/1\tfull\n'
+ANN+='3\t15600000\t15700000\t-100000\tDEL\tBTD\t3\tManta\tno\t\t\t\tno\t5\tPASS\tBTD\tGT\t0/1\tfull\n'
+ANN+='3\t15600000\t15700000\t-100000\tDEL\tBTD\t5\tManta\tno\t\t0.2\tgnomAD\tyes\t5\tPASS\tBTD\tGT\t0/1\tfull\n'
 CONSV='##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tmanta\tdelly\tcnvpytor\n'
 CONSV+='chr1\t45338010\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=45340020;SUPP=2;SUPP_VEC=110\n'
 CONSV+='chr1\t45338500\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=45340900;SUPP=3;SUPP_VEC=111\n'
