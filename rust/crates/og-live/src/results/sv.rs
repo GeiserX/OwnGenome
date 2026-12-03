@@ -1070,7 +1070,7 @@ mod tests {
         }
         let fxn = findings_of(&repeat("FXN", ""));
         assert_eq!(fxn.len(), 1);
-        assert_eq!(fxn[0].level, Level::Review);
+        assert!(matches!(fxn[0].level, Level::Review));
         assert!(
             fxn[0].text.contains("one expansion-sized allele"),
             "{}",
