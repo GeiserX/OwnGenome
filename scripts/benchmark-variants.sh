@@ -197,6 +197,20 @@ done
 
 NUM_CALLERS=${#CALLER_VCFS[@]}
 
+# Labels become output filenames, including on case-insensitive volumes.
+(
+  export LC_ALL=C
+  shopt -s nocasematch
+  for ((i = 0; i < NUM_CALLERS; i++)); do
+    for ((j = 0; j < i; j++)); do
+      [[ "${CALLER_NAMES[i]}" == "${CALLER_NAMES[j]}" ]] || continue
+      printf 'ERROR: Duplicate benchmark caller names (case-insensitive): %s (%s) and %s (%s). Rename one vcf_<name> directory.\n' \
+        "${CALLER_NAMES[j]}" "${CALLER_VCFS[j]}" "${CALLER_NAMES[i]}" "${CALLER_VCFS[i]}" >&2
+      exit 1
+    done
+  done
+)
+
 echo "=== Variant Caller Benchmarking: ${SAMPLE} ==="
 echo "Found ${NUM_CALLERS} caller VCF(s):"
 for i in $(seq 0 $((NUM_CALLERS - 1))); do
