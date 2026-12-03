@@ -1,0 +1,1 @@
+- Flag LRP12 CGG expansion estimates with a supported lower bound of at least 50 repeats for clinical confirmation. Show uncertain estimates and preserve the catalog’s original annotation. Refresh older LRP12 summaries to reassess the original call quality.
