@@ -92,6 +92,9 @@ pub fn count(l: &Value) -> Result<String, Malformed> {
 /// Stranger's status, never `normal` for a locus that was not sized.
 pub fn status(l: &Value) -> Result<String, Malformed> {
     let st = at(l, "status")?.filter(|v| truthy(v));
+    if st.is_some() && is_str(at(l, "sizing")?, "no_call") {
+        return Ok("no call".to_owned());
+    }
     if st.is_none() && at(l, "not_graded")?.is_some_and(truthy) {
         return Ok("not graded".to_owned());
     }
@@ -104,26 +107,43 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
     st.map_or(Ok(String::new()), py)
 }
 
-/// These published STRchive associations do not support a clinical grade.
+/// These research associations and the isolated SCA8 CTA tract do not
+/// support a clinical grade.
 pub fn withheld_in_saved_summary(l: &Value) -> Result<bool, Malformed> {
     Ok(matches!(
         text_or_empty(l, "locus")?.as_str(),
-        "DMD" | "DIP2B" | "NIPA1" | "GOLGA8A"
+        "DMD" | "DIP2B" | "NIPA1" | "GOLGA8A" | "ATXN8OS_CTA"
     ))
 }
 
-// An older summary cannot establish the original VCF FILTER, even if it
-// preserves the estimate and interval.
-fn lrp12_needs_refresh(l: &Value) -> Result<bool, Malformed> {
-    Ok(text_or_empty(l, "locus")? == "LRP12"
-        && text_or_empty(l, "status")?
+/// Saved summaries can contain a catalog flag without the locus-specific
+/// reading or the original VCF evidence needed to reconstruct it.
+fn recollection_note(l: &Value) -> Result<Option<&'static str>, Malformed> {
+    if is_str(at(l, "sizing")?, "no_call")
+        || !text_or_empty(l, "clinical_status")?.is_empty()
+        || !text_or_empty(l, "status")?
             .split(',')
-            .any(|status| matches!(status, "pre_mutation" | "full_mutation")))
+            .any(|status| matches!(status, "pre_mutation" | "full_mutation"))
+    {
+        return Ok(None);
+    }
+    Ok(match text_or_empty(l, "locus")?.as_str() {
+        "LRP12" => Some(
+            "LRP12 CGG expansions from 50 repeats have been reported in people with neuromuscular disease (Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121). Refresh this summary from the original repeat calls to assess the evidence. A clinical laboratory can confirm a suspected expansion.",
+        ),
+        "ATXN8OS" => Some(
+            "SCA8 interpretation needs the combined CTA and CTG size on each allele. Refresh the repeat section to apply the current interpretation.",
+        ),
+        "C9ORF72" => Some(
+            "Smaller C9ORF72 expansions have uncertain clinical significance. There is no validated diagnostic cutoff. Refresh the repeat section to apply the current interpretation.",
+        ),
+        _ => None,
+    })
 }
 
 pub fn clinical_status(l: &Value) -> Result<String, Malformed> {
     let stored = text_or_empty(l, "clinical_status")?;
-    if stored.is_empty() && lrp12_needs_refresh(l)? {
+    if stored.is_empty() && recollection_note(l)?.is_some() {
         Ok("uncertain".to_owned())
     } else {
         Ok(stored)
@@ -132,9 +152,13 @@ pub fn clinical_status(l: &Value) -> Result<String, Malformed> {
 
 /// The interpretation of a locus, with raw Stranger flags shown separately.
 pub fn reading_status(l: &Value) -> Result<String, Malformed> {
+    if is_str(at(l, "sizing")?, "no_call") {
+        return status(l);
+    }
     let stored = clinical_status(l)?;
     let clinical = match stored.as_str() {
         "" if withheld_in_saved_summary(l)? => "not clinically graded",
+        "normal" => "within the usual combined size range",
         "review" => "clinical follow-up",
         "uncertain" => "clinical significance uncertain",
         "intermediate" => "intermediate range",
@@ -153,9 +177,7 @@ pub fn reading_status(l: &Value) -> Result<String, Malformed> {
 pub fn clinical_text(l: &Value) -> Result<Option<String>, Malformed> {
     let note = text_or_empty(l, "clinical_note")?;
     if note.is_empty() {
-        return Ok(lrp12_needs_refresh(l)?.then(|| {
-            "LRP12 CGG expansions from 50 repeats have been reported in people with neuromuscular disease (Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121). Refresh this summary from the original repeat calls to assess the evidence. A clinical laboratory can confirm a suspected expansion.".to_owned()
-        }));
+        return Ok(recollection_note(l)?.map(str::to_owned));
     }
     let citation = text_or_empty(l, "clinical_citation")?;
     Ok(Some(if citation.is_empty() {

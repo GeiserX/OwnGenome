@@ -70,12 +70,12 @@ The output VCF lists each tested locus with the number of repeats found. Key loc
 | HTT | HTT | <=26 | 27-35 (mutable normal); 36-39 (reduced penetrance) | >=40 (full penetrance) | Huntington's disease |
 | FMR1 | FMR1 | <45 | 45-54 (intermediate); 55-200 (premutation) | >200 | Fragile X syndrome |
 | ATXN1 | ATXN1 | Up to 35, or 36–44 with a benign CAT interruption pattern | 36–38 without CAT interruptions | From 39 without CAT interruptions | Spinocerebellar ataxia 1 |
-| C9orf72 | C9orf72 | <24 | 24-30 (gray zone, lab cutoffs vary) | Typically hundreds-thousands | ALS / Frontotemporal dementia |
+| C9orf72 | C9orf72 | GeneReviews lists 2–24 | GeneReviews lists 25–60 as uncertain. Studies of 20–29 have conflicting results | GeneReviews lists 61 and above. Clinical testing is needed to interpret the result | ALS / Frontotemporal dementia |
 | DMPK | DMPK | <35 | 35-49 (premutation) | >=50 | Myotonic dystrophy type 1 |
 
 **HTT 36-39 repeats (reduced penetrance):** Individuals in this range may or may not develop Huntington's disease. The risk increases with repeat length but is not certain. GeneReviews classifies >=40 as full penetrance and 36-39 as reduced penetrance. Alleles of 27-35 ("mutable normal") do not cause disease but may expand in offspring.
 
-**C9orf72 gray zone:** The exact pathogenic threshold for C9orf72 is not established. Laboratory cutoffs are discordant (JNNP 2021 review). Clearly pathogenic expansions are typically hundreds to thousands of repeats. Short-read WGS has limited ability to size very large expansions accurately.
+**C9orf72 gray zone:** The ALS testing guidelines find no validated cutoff separating pathogenic and nonpathogenic alleles. The report marks smaller expansions and estimates that cross reference size ranges as uncertain. A supported lower bound of at least 61 repeats warrants clinical confirmation. The count cannot predict whether someone will develop symptoms. [ALS testing guidelines](https://doi.org/10.1002/acn3.51895), [C9orf72 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK268647/).
 
 **FMR1 intermediate zone (45-54 repeats):** Not affected, but repeats may expand in offspring. Carriers should receive genetic counseling. Premutation (55-200) carries risk of FXTAS (males >50) and FXPOI.
 
@@ -83,6 +83,8 @@ The report prints no all-clear verdict for these loci. It lists every locus in t
 
 - **Not sized.** A locus whose call rests on flanking reads only prints "size not determined (flanking reads only)"; one with in-repeat reads only (longer than a read) prints its count as at least the lower end of ExpansionHunter's interval. An allele counts as in-repeat when its `SO` says `INREPEAT`, or when ExpansionHunter found no spanning and no flanking read for it but at least one in-repeat read (`ADSP` and `ADFL` 0, `ADIR` above 0), whatever its `SO` says; one with fewer than 2 spanning reads, or an interval that reaches the catalog's pathogenic minimum, is marked low confidence. Such a locus is listed apart and never shown as normal, because an unsized repeat can hide an expansion.
 - **Intermediate range.** A sized count inside the HTT, FMR1 or DMPK intermediate range of the table above prints the range, a note that it does not cause disease but may expand in offspring, and the GeneReviews chapter. The report reads these ranges from `bin/str_intermediate_ranges.tsv`, and `rust/crates/og-setup/tests/genome_str_ranges.rs` checks that the table above prints the same ones.
+- **Other catalog intermediate bands.** The clinical meaning depends on the locus and repeat sequence. For example, ATXN2 33–34, ATXN7 34–36 and TBP 41–48 can have reduced penetrance. FGF14 requires confirmation of size and the purity of the GAA tract. [SCA2 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1275/), [SCA7 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1256/), [SCA17 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1438/), [FGF14 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK599589/).
+- **ATXN8OS (SCA8).** The clinical reference ranges use the combined CTA and CTG length on each chromosome. The report shows both component counts. It estimates combined lengths when both tracts are adequately sized and one has equal counts on both chromosomes. When both tracts have different counts, ExpansionHunter's unphased output cannot identify the same-copy totals. Expansions have variable penetrance. [SCA8 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1268/), [ExpansionHunter VCF format](https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/docs/06_OutputVcfFiles.md).
 - **Reduced penetrance.** Stranger grades HTT with one pathogenic minimum, 36 on the STRchive catalog, so a count of 36 to 39 reads as plain `full_mutation`. It is the reduced-penetrance range of the table above. `summary.json` marks a sized HTT allele of 36 to 39 with `penetrance` (`36-39`), `penetrance_label` and `penetrance_citation` (the GeneReviews chapter) on the locus, and on its entry in the flagged list. The range comes from `assets/str_penetrance_ranges.tsv`. An allele that was not sized gets no such mark: its point estimate is not a count. Stranger's status stays as Stranger wrote it. Each sized allele is read on its own. Both reports print the allele in the range, the range and its label beside the locus (`38 repeats in 36-39: reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)`), and under the locus in the list of flagged loci. The live person page puts it beside Stranger's status, under the locus's gauge (with or without Stranger thresholds), and in the finding. The finding's title follows the most severe allele: "HTT repeat in a reduced-penetrance range" when no allele is above the range, and Stranger's "full-mutation range" when the other allele is above it or was not sized, with the allele of reduced penetrance named in the text.
 - **RFC1.** A `full_mutation` flag at RFC1 carries the motif verdict of step 9b ([RFC1 note](../09b-stranger.md#notes)).
 
@@ -90,22 +92,22 @@ A count under every threshold is not a guarantee: repeat-expansion calls from sh
 
 ### Stranger Annotation (Step 9b)
 
-Step 9b adds a `STR_STATUS` field to each locus in the VCF so you do not need to look up thresholds manually:
+Step 9b adds the raw Stranger `STR_STATUS` to the VCF. It reports a record-wide catalog size band:
 
 | STR_STATUS | Meaning |
 |---|---|
-| `normal` | Stranger puts the record in the catalog’s normal size band |
+| `normal` | Stranger puts the record in the catalog’s normal size band. Check the genotype and repeat counts before reading the label |
 | `pre_mutation` | Stranger puts the record between the catalog’s two cutoffs. Clinical meaning varies by locus |
 | `full_mutation` | Stranger puts the record at or above the catalog’s upper cutoff |
 
-The `Disease`, `InheritanceMode`, `SourceDisplay`, `STR_NORMAL_MAX`, and `STR_PATHOLOGIC_MIN` INFO fields give the clinical context for each locus (a field the catalog has no value for prints as `.`). Use a VCF viewer or `bcftools query` to extract them:
+The `Disease`, `InheritanceMode`, `SourceDisplay`, `STR_NORMAL_MAX`, and `STR_PATHOLOGIC_MIN` INFO fields describe the catalog entry. Check the sample's genotype (`GT`) and repeat counts (`REPCN`) beside the raw label. ExpansionHunter can write `ALT=.` for a missing genotype or a reference genotype. A missing genotype or missing repeat counts mean no call even when Stranger writes `normal`. [ExpansionHunter VCF writer](https://github.com/Illumina/ExpansionHunter/blob/v5.0.0/ehunter/io/VcfWriter.cpp#L141-L169), [Stranger annotation code](https://github.com/Clinical-Genomics/stranger/blob/v0.10.2/stranger/utils.py#L141-L153).
 
 ```bash
-bcftools query -f '%INFO/STR_STATUS\t%INFO/Disease\t%INFO/InheritanceMode\t%INFO/SourceDisplay\t%INFO/STR_NORMAL_MAX\t%INFO/STR_PATHOLOGIC_MIN\n' \
+bcftools query -f '%INFO/REPID\t%INFO/VARID\t%INFO/STR_STATUS\t%INFO/STR_NORMAL_MAX\t%INFO/STR_PATHOLOGIC_MIN[\t%GT\t%REPCN]\n' \
     expansion_hunter/<sample>_eh_stranger.vcf
 ```
 
-`full_mutation` at any locus warrants follow-up with a clinical geneticist. Short-read WGS has limited sizing accuracy for very large expansions (>150 repeats), so confirmatory testing may be recommended.
+Use the report's locus-specific interpretation to guide follow-up. It considers available sizing evidence and the clinical limits of catalog flags. Targeted clinical assays can confirm an expansion and assess sequence features where needed.
 
 ---
 
