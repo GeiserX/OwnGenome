@@ -803,10 +803,16 @@ fn contaminated_mitochondrial_disease_hit_keeps_evidence_without_attribution() {
     let json = collect("SMIX", &d);
     let (txt, page) = reports(&json);
     for report in [&txt, &page] {
-        assert!(report.contains("origin unresolved (possible contamination)"), "{report}");
+        assert!(
+            report.contains("origin unresolved (possible contamination)"),
+            "{report}"
+        );
         assert!(report.contains("AF 0.10"), "{report}");
     }
-    assert!(txt.contains("Confirmed disease variants (assets/mito_confirmed.tsv): 0"), "{txt}");
+    assert!(
+        txt.contains("Confirmed disease variants (assets/mito_confirmed.tsv): 0"),
+        "{txt}"
+    );
     assert!(page.contains("Confirmed disease variants</span><span class=\"value\"><span class=\"badge badge-gray\">0<"), "{page}");
 }
 
