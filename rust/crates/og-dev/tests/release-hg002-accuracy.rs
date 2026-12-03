@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -298,6 +299,10 @@ fn controls_change_one_percent_and_preserve_other_records() {
     let annotation = dir.file("annotated.vcf", &annotated);
     let removed = dir.path("removed.vcf");
     let added = dir.path("added.vcf");
+    for path in [&removed, &added] {
+        fs::write(path, "existing control").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o200)).unwrap();
+    }
     let args = [
         &query_path,
         &annotation,
@@ -314,6 +319,13 @@ fn controls_change_one_percent_and_preserve_other_records() {
         "Removed 2 of 200 true calls. Added 2 false calls to 201 assessed calls.\n"
     );
 
+    for path in [&removed, &added] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o200
+        );
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let removed_text = fs::read_to_string(&removed).unwrap();
     let added_text = fs::read_to_string(&added).unwrap();
     let manifest = format!("{removed}.pair.sha256");

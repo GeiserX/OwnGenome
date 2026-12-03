@@ -59,7 +59,7 @@
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Seek, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::Path;
@@ -594,7 +594,12 @@ impl PendingOutput {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             let path = destination.with_file_name(tmp);
-            match File::options().write(true).create_new(true).open(&path) {
+            match File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
                 Ok(file) => {
                     let pending = Self {
                         path,
@@ -1022,8 +1027,14 @@ fn accuracy_false_sites(
         .collect())
 }
 
-fn control_checksum(output: &PendingOutput, manifest: &mut impl Write) -> std::io::Result<()> {
-    let mut source = BufReader::new(File::open(&output.path)?);
+fn control_checksum(
+    output: &PendingOutput,
+    file: &mut File,
+    manifest: &mut impl Write,
+) -> std::io::Result<()> {
+    // The descriptor was opened before preserving the destination's mode.
+    file.rewind()?;
+    let mut source = BufReader::new(file);
     let mut digest = Sha256::new();
     loop {
         let chunk = source.fill_buf()?;
@@ -1189,8 +1200,8 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
     // manifest is left behind, a reader will reject the incomplete pair.
     let (manifest_output, manifest_file) = PendingOutput::new(&manifest)?;
     let mut manifest_writer = BufWriter::new(manifest_file);
-    control_checksum(&drop_output, &mut manifest_writer).map_err(werr)?;
-    control_checksum(&add_output, &mut manifest_writer).map_err(werr)?;
+    control_checksum(&drop_output, drop_writer.get_mut(), &mut manifest_writer).map_err(werr)?;
+    control_checksum(&add_output, add_writer.get_mut(), &mut manifest_writer).map_err(werr)?;
     manifest_writer.flush().map_err(werr)?;
     drop_output.commit()?;
     add_output.commit()?;
