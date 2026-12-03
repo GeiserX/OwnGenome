@@ -15,6 +15,7 @@
 //! `clinical.acmg_sf`; its card is then `sections.acmg_sf`, built from
 //! step 6 alone, and says the HIGH-impact source was not checked.
 
+use og_summary::collect::acmg::saved_pair_needs_review;
 use pycompat::fmt::ljust;
 
 use crate::model::{
@@ -187,7 +188,8 @@ pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
         out.push(
             !x.flag("low_confidence")?
                 && !x.flag("condition_not_acmg")?
-                && x.opt("rule_condition")?.is_none(),
+                && x.opt("rule_condition")?.is_none()
+                && !saved_pair_needs_review(x.v),
         );
     }
     out.extend(std::iter::repeat_n(false, sf.at("high_impact")?.len()?));
@@ -355,6 +357,21 @@ pub fn selected(s: &Summary) -> Result<Option<D<'_>>, Malformed> {
     Ok(standalone(s)?.as_ref().map(D::of))
 }
 
+/// The ClinVar P/LP count and the suffix for older pairs that need review.
+pub fn clinvar_count(sf: &D<'_>) -> Result<(usize, String), Malformed> {
+    let hits = sf.at("clinvar_hits")?.items()?;
+    let review = hits
+        .iter()
+        .filter(|row| saved_pair_needs_review(row.v))
+        .count();
+    let suffix = if review > 0 {
+        format!(", {review} saved pair rows need reassessment")
+    } else {
+        String::new()
+    };
+    Ok((hits.len() - review, suffix))
+}
+
 /// The text lines of the SF tier, indented as the clinical block indents
 /// them.
 fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
@@ -367,11 +384,11 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
     } else {
         String::new()
     };
+    let (clinvar, suffix) = clinvar_count(sf)?;
     let mut line = format!(
-        "  Secondary-findings genes ({}, {} genes{label}): {} ClinVar P/LP",
+        "  Secondary-findings genes ({}, {} genes{label}): {clinvar} ClinVar P/LP{suffix}",
         sf.s("version")?,
         sf.s_or("genes_on_list", "?")?,
-        sf.at("clinvar_hits")?.len()?,
     );
     if !only {
         line += &format!(
@@ -570,4 +587,53 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards,
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pycompat::json::loads;
+
+    #[test]
+    fn old_pair_assessments_are_visible_without_counting_as_secondary_findings() {
+        let sf = loads(
+            r#"{"high_impact":[],"clinvar_hits":[
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:105 T>TGGG"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":5,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:105 T>TGGG"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"unphased","witness":["chr1:101 GCCAT>ACCATGGG","chr1:105 T>TGGG"]}},
+                {"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"hemi","witness":["chrX:153750000 C>T"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"hom","significance":"Pathogenic","clinical_assessment":{"version":4,"outcome":"hom","witness":["chr1:101 GCCAT>ACCATGGG"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":7,"outcome":"trans","witness":["chr1:101 GCCAT>ACCATGGG","chr1:200 C>T"]}},
+                {"gene":"MUTYH","variant":"chr1:101 GCCAT>ACCATGGG","genotype":"het","significance":"Pathogenic","clinical_assessment":{"version":6,"outcome":"unphased","witness":["chr1:101 GCCAT>ACCATGGG","chr1:200 C>T"]}},
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic","rule":"All P and LP","clinical_assessment":{"version":4,"outcome":"unphased","witness":["chr17:43057100 C>T","chr17:43057120 A>G"]}}
+            ]}"#,
+        ).unwrap();
+        let sf = D::new(&sf, "test");
+        assert_eq!(
+            counted(&sf).unwrap(),
+            [false, false, false, true, true, true, true, true]
+        );
+        let rows = rows(&sf, false).unwrap();
+        assert_eq!(rows.len(), 8);
+        assert_eq!(
+            clinvar_count(&sf).unwrap(),
+            (5, ", 3 saved pair rows need reassessment".to_owned())
+        );
+        for row in &rows[..3] {
+            assert!(row.3.contains("result unclear"), "{row:?}");
+            assert!(!row.3.contains("two pathogenic alleles"), "{row:?}");
+        }
+        assert!(
+            rows[3]
+                .3
+                .contains("one changed copy on the only X chromosome")
+        );
+        assert!(rows[4].3.contains("two pathogenic alleles"));
+        assert!(rows[5].3.contains("two pathogenic alleles"));
+        assert!(
+            rows[6]
+                .3
+                .contains("two variants found, phase not determined")
+        );
+    }
 }
