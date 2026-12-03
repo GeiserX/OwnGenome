@@ -57,7 +57,7 @@ awk '
     if (!a || !o || !c) die("could not find the script: block of VCF_PRECHECK")
     body = substr(rest, 2, c - 2)
     v["vcf"] = "input.vcf.gz"; v["vcf.name"] = "input.vcf.gz"; v["meta.id"] = "S1"
-    v["allow_unfiltered"] = "false"; v["task.process"] = "VCF_PRECHECK"
+    v["allow_unfiltered"] = "${TEST_ALLOW_UNFILTERED:-false}"; v["task.process"] = "VCF_PRECHECK"
     v["reference"] = "ref.fa"; v["reference_fai"] = "ref.fa.fai"
     esc["\\"] = "\\"; esc["$"] = "$"; esc["n"] = "\n"; esc["t"] = "\t"; esc["\""] = "\""; esc["\047"] = "\047"
     out = ""; n = length(body)
@@ -160,7 +160,7 @@ awk -v fa="${WORK}/ref.fa" -v fai="${WORK}/ref.fa.fai" '
     base[100] = "T"; seq("chrM", 16569)
   }'
 
-# run_precheck VCF_TEXT_FILE: run the block in a fresh directory; sets TASK_DIR, OUT and RC.
+# run_precheck VCF_TEXT_FILE [ALLOW_UNFILTERED]: sets TASK_DIR, OUT and RC.
 run_precheck() {
   TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
   gzip -c "$1" > "${TASK_DIR}/input.vcf.gz"
@@ -168,7 +168,8 @@ run_precheck() {
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
   set +e
-  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" bash -euo pipefail "${WORK}/precheck.sh" 2>&1)
+  OUT=$(cd "$TASK_DIR" && PATH="${WORK}/bin:${PATH}" TEST_ALLOW_UNFILTERED="${2:-false}" \
+    bash -euo pipefail -c 'source "$1"; printf "FILTER_STATUS=%s\n" "$FILTER_STATUS"' _ "${WORK}/precheck.sh" 2>&1)
   RC=$?
   set -e
 }
@@ -206,14 +207,16 @@ else
 fi
 
 run_precheck "${FIX}/one_sample.vcf"
-if [ "$RC" -eq 0 ] && ! grep -q 'samples (' <<<"$OUT" && grep -q 'FILTER counts PASS=3' <<<"$OUT"; then
+if [ "$RC" -eq 0 ] && ! grep -q 'samples (' <<<"$OUT" &&
+   grep -q 'FILTER counts PASS=3' <<<"$OUT" && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
+   [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK accepts a one-sample VCF and goes on to count FILTER values"
 else
   fail "VCF_PRECHECK on a one-sample VCF: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 # Default intake preserves the old behavior for external unfiltered VCFs.
-# The same calls from chip-to-vcf have an indexed working copy for PASS-only steps.
+# The same calls from chip-to-vcf have an indexed PASS copy for clinical review.
 awk -F'\t' -v OFS='\t' '!/^#/ { $7 = "." } { print }' "${FIX}/one_sample.vcf" > "${WORK}/unfiltered.vcf"
 run_precheck "${WORK}/unfiltered.vcf"
 if [ "$RC" -eq 0 ] && [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
@@ -226,14 +229,23 @@ awk '/^#CHROM/ { print "##source=OwnGenome-chip-to-vcf" } { print }' \
   "${WORK}/unfiltered.vcf" > "${WORK}/array.vcf"
 run_precheck "${WORK}/array.vcf"
 relaxed="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
-if [ "$RC" -eq 0 ] && [ -f "${relaxed}.tbi" ] &&
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT" && [ -f "${relaxed}.tbi" ] &&
    gzip -dc "$relaxed" | awk -F'\t' '
      /^##source=OwnGenome-chip-to-vcf$/ { source = 1 }
      !/^#/ { calls++; if ($7 != "PASS") bad = 1 }
      END { exit (!source || calls != 3 || bad) }'; then
-  pass "VCF_PRECHECK emits a PASS working copy of unfiltered chip input with its source tag"
+  pass "VCF_PRECHECK marks chip input for clinical review with its tagged PASS copy"
 else
-  fail "VCF_PRECHECK on chip input: rc=${RC}, output: ${OUT}"
+  fail "VCF_PRECHECK must keep chip input out of the PGx PASS route by default: rc=${RC}, output: ${OUT}"
+fi
+
+run_precheck "${WORK}/array.vcf" true
+opted_in="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=unfiltered' <<<"$OUT" && [ -f "${opted_in}.tbi" ] &&
+   diff -q <(gzip -dc "$relaxed") <(gzip -dc "$opted_in"); then
+  pass "VCF_PRECHECK uses the same tagged PASS copy for PGx with explicit opt-in"
+else
+  fail "VCF_PRECHECK on opted-in chip input: rc=${RC}, output: ${OUT}"
 fi
 
 awk -F'\t' -v OFS='\t' '!/^#/ && ++n == 1 { $7 = "LowQual" } { print }' \

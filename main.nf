@@ -669,9 +669,9 @@ workflow {
     // A file not on GRCh38 stops in VCF_PRECHECK too: by its ##contig lengths,
     // or, when the header gives none, by the REF bases of its first records,
     // compared with --reference.
-    // Downstream filters keep FILTER=PASS only. A VCF with no PASS record
-    // would give zero hits in those steps. For a chip-to-vcf export or with
-    // --allow_unfiltered, precheck can use a copy where '.' reads as PASS.
+    // A VCF with no PASS records can use a PASS working copy with
+    // --allow_unfiltered. By default, an all-dot chip-to-vcf export gets a
+    // PASS copy for clinical filter and slivar only.
     VCF_PRECHECK(ch_vcf_input, ch_reference, ch_reference_fai)
 
     ch_vcf_checked = ch_vcf_input
@@ -706,12 +706,13 @@ workflow {
             [id, meta, vcf, idx, status, counts]
         }
         .branch { id, meta, vcf, idx, status, counts ->
-            pass:       status == 'pass'
-            unfiltered: status == 'unfiltered'
-            no_pass:    true
+            pass:         status == 'pass'
+            unfiltered:   status == 'unfiltered'
+            array_review: status == 'array_review'
+            no_pass:      true
         }
 
-    ch_vcf = ch_vcf_checked.pass
+    ch_pgx_vcf = ch_vcf_checked.pass
         .map { id, meta, vcf, idx, status, counts -> [meta, vcf, idx] }
         .mix(
             ch_vcf_checked.unfiltered
@@ -724,7 +725,7 @@ workflow {
                 },
             ch_vcf_checked.no_pass
                 .map { id, meta, vcf, idx, status, counts ->
-                    def remedy = params.allow_unfiltered
+                    def remedy = params.allow_unfiltered?.toString() == 'true'
                         ? "Filter the VCF with your caller's recommended filters; --allow_unfiltered cannot " +
                           "help here, because no record has FILTER '.'."
                         : "Filter the VCF with your caller's recommended filters, or rerun with " +
@@ -733,6 +734,23 @@ workflow {
                           "Every PASS-only step would report zero hits. ${remedy}"
                 }
         )
+
+    // Keep the original array calls for ClinVar and reporting. The PASS
+    // copy joins only the annotation workflow for clinical filter and slivar.
+    ch_vcf = ch_pgx_vcf.mix(
+        ch_vcf_checked.array_review
+            .map { id, meta, vcf, idx, status, counts ->
+                log.warn "Sample '${id}': no PASS record in ${vcf.name} (${counts}). " +
+                         "Clinical review is available. To include this VCF in PGx, add --allow_unfiltered."
+                [meta, vcf, idx]
+            }
+    )
+    ch_review_vcf = ch_pgx_vcf.mix(
+        ch_vcf_checked.array_review
+            .map { id, meta, vcf, idx, status, counts -> [id, meta] }
+            .join(VCF_PRECHECK.out.relaxed.map { meta, vcf, idx -> [meta.id, vcf, idx] })
+            .map { id, meta, vcf, idx -> [meta, vcf, idx] }
+    )
 
     // Every BAM, given or aligned here, once INDEXCOV has checked its sex
     // (an exome's: SAMPLE_QC's somalier check, in BAM_ANALYSIS)
@@ -923,6 +941,7 @@ workflow {
     // The drugs a pathogenic ClinVar hit in a disease gene makes risky (POLG with valproate).
     ch_contraindications = Channel.value(file("${projectDir}/assets/pgx_contraindications.tsv", checkIfExists: true))
     PGX(
+        ch_pgx_vcf,
         ch_vcf,
         ch_reference,
         ch_reference_fai,
@@ -946,7 +965,7 @@ workflow {
     // WORKFLOW 3: ANNOTATION — VEP → vcfanno → slivar / clinical_filter
     // ═══════════════════════════════════════════════════════════════════
     ANNOTATION(
-        ch_vcf,
+        ch_review_vcf,
         ch_reference,
         ch_reference_fai,
         ch_vep_cache,
