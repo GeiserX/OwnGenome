@@ -167,14 +167,17 @@ awk '
   block { print }
   block && /^[[:space:]]*\} >> / { block=0 }
 ' "$WF" > "$T/append-notes.sh"
-(
+if (
   cd "$REPO"
   export RUNNER_TEMP="$T" REPO=GeiserX/OwnGenome TAG=v1.2.3
   export SHA=0123456789012345678901234567890123456789 run=12345678901234567890
   bash -eu "$T/append-notes.sh"
-)
-added=$(wc -m < "$T/notes.md")
-if [ "$added" -gt 0 ] && [ "$added" -le 2000 ]; then ok "the binary and HG002 notes fit the reserve (${added} of 2,000 characters)"; else bad "release.yml appends ${added} characters after the notes, over the 2,000 the limit keeps for it"; fi
+); then
+  added=$(wc -m < "$T/notes.md")
+  if [ "$added" -gt 0 ] && [ "$added" -le 2000 ]; then ok "the binary and HG002 notes fit the reserve (${added} of 2,000 characters)"; else bad "release.yml appends ${added} characters after the notes, outside the 2,000-character reserve"; fi
+else
+  bad "release.yml could not generate the binary and HG002 notes"
+fi
 
 # The real page: the 1.0.0 cut needs this section, and its anchor is the one the notes link.
 if grep -qxF "## Upgrading to 1.0" "${REPO}/UPGRADING.md"; then ok "UPGRADING.md has '## Upgrading to 1.0'"; else bad "UPGRADING.md has no '## Upgrading to 1.0' line"; fi

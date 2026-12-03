@@ -321,10 +321,10 @@ fn controls_change_one_percent_and_preserve_other_records() {
     assert_eq!(
         checksums,
         format!(
-            "{:x}  {}\n{:x}  {}\n",
-            Sha256::digest(&removed_text),
+            "{}  {}\n{}  {}\n",
+            digest(&removed_text),
             fs::canonicalize(&removed).unwrap().display(),
-            Sha256::digest(&added_text),
+            digest(&added_text),
             fs::canonicalize(&added).unwrap().display()
         )
     );

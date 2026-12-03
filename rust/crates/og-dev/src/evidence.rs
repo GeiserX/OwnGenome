@@ -1036,8 +1036,15 @@ fn control_checksum(output: &PendingOutput, manifest: &mut impl Write) -> std::i
     }
 
     let name = output.destination.as_os_str().as_bytes();
-    if name.iter().any(|b| matches!(b, b'\\' | b'\n' | b'\r')) {
-        write!(manifest, "\\{:x}  ", digest.finalize())?;
+    let escaped = name.iter().any(|b| matches!(b, b'\\' | b'\n' | b'\r'));
+    if escaped {
+        manifest.write_all(b"\\")?;
+    }
+    for byte in digest.finalize() {
+        write!(manifest, "{byte:02x}")?;
+    }
+    manifest.write_all(b"  ")?;
+    if escaped {
         for byte in name {
             match byte {
                 b'\\' => manifest.write_all(b"\\\\")?,
@@ -1047,7 +1054,6 @@ fn control_checksum(output: &PendingOutput, manifest: &mut impl Write) -> std::i
             }
         }
     } else {
-        write!(manifest, "{:x}  ", digest.finalize())?;
         manifest.write_all(name)?;
     }
     manifest.write_all(b"\n")
