@@ -83,7 +83,8 @@ impl Snapshot {
                 run.shift_remove("last_heard_utc");
             }
         }
-        let mut results = plugins::run_results(live, run, summary)?;
+        let mut results =
+            plugins::run_results(live, run, summary, crate::state::get(&state, "steps"))?;
         if let Value::Object(results) = &mut results {
             results.shift_remove("generated_utc");
             if let Some(p) = publication {

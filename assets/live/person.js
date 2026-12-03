@@ -28,9 +28,11 @@
   var rail = document.getElementById('rail');
   var NOT_ALL_CLEAR = 'No finding in what these steps assessed.';
 
+  // The run's steps, or none when the state has no list of them.
+  function stepList() { return state && Array.isArray(state.steps) ? state.steps : []; }
   function stepsBy() {
     var by = {};
-    ((state && state.steps) || []).forEach(function (s) { by[s.step] = s; });
+    stepList().forEach(function (s) { by[s.step] = s; });
     return by;
   }
   function running() { return !!(state && state.run && state.run.state === 'running'); }
@@ -899,7 +901,7 @@
   }
   function header() {
     var p = (results && results.person) || {};
-    var planned = ((state && state.steps) || []).filter(function (s) { return s.state !== 'not planned'; });
+    var planned = stepList().filter(function (s) { return s.state !== 'not planned'; });
     var done = planned.filter(function (s) { return s.state === 'done'; }).length;
     var slot = document.getElementById('avatar-slot');
     slot.textContent = '';

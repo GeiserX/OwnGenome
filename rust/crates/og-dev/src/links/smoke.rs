@@ -271,3 +271,138 @@ fn outage_notes(report: &Report, out: &mut dyn Write) -> Result<bool> {
     }
     Ok(found)
 }
+
+/// Local HTTP server for `--self-test` so the link-checker self-test runs real
+/// `curl` probes without depending on live github.com availability.
+pub(super) struct LocalStub {
+    port: u16,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl LocalStub {
+    pub(super) fn start<F>(answer: F) -> Result<Self>
+    where
+        F: Fn(&str) -> Option<u16> + Send + Sync + 'static,
+    {
+        use std::io::{BufRead, BufReader};
+        use std::net::TcpListener;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .map_err(|e| format!("could not bind local link self-test stub: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("could not read local link self-test stub address: {e}"))?
+            .port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop_bg.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                let mut line = String::new();
+                {
+                    let mut reader = BufReader::new(&stream);
+                    if reader.read_line(&mut line).is_err() {
+                        continue;
+                    }
+                    loop {
+                        let mut hdr = String::new();
+                        match reader.read_line(&mut hdr) {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) if hdr == "\r\n" || hdr == "\n" => break,
+                            Ok(_) => {}
+                        }
+                    }
+                }
+                let mut parts = line.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("/");
+                let Some(code) = answer(path) else {
+                    // Close without writing any response so curl reports "no answer".
+                    continue;
+                };
+                let reason = match code {
+                    200 => "OK",
+                    404 => "Not Found",
+                    503 => "Service Unavailable",
+                    _ => "Status",
+                };
+                let body: &[u8] = if code == 200 { b"ok" } else { b"" };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.0 {code} {reason}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                if method != "HEAD" && !body.is_empty() {
+                    let _ = stream.write_all(body);
+                }
+                let _ = stream.flush();
+            }
+        });
+        Ok(Self {
+            port,
+            stop,
+            handle: Some(handle),
+        })
+    }
+
+    pub(super) fn port(&self) -> u16 {
+        self.port
+    }
+}
+
+impl Drop for LocalStub {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+pub(super) fn run_local(out: &mut dyn Write, config: &probe::Config) -> Result<u8> {
+    let stub = LocalStub::start(|path| {
+        if path.contains("no-such-file-link-check-control") {
+            Some(404)
+        } else if matches!(
+            path,
+            "/GeiserX/OwnGenome"
+                | "/GeiserX/OwnGenome/blob/main/README.md"
+                | "/GeiserX/OwnGenome/blob/main/LICENSE"
+        ) {
+            Some(200)
+        } else {
+            Some(404)
+        }
+    })?;
+    let dead = LocalStub::start(|_| None)?;
+    let ok_port = stub.port();
+    let dead_port = dead.port();
+    let request = move |url: &str, method: probe::Method, timeout: std::time::Duration| {
+        if let Some(rest) = url.strip_prefix("https://github.com/") {
+            probe::curl(
+                &format!("http://127.0.0.1:{ok_port}/{rest}"),
+                method,
+                timeout,
+            )
+        } else if let Some(rest) = url.strip_prefix("https://192.0.2.1/") {
+            probe::curl(
+                &format!("http://127.0.0.1:{dead_port}/{rest}"),
+                method,
+                timeout,
+            )
+        } else {
+            probe::curl(url, method, timeout)
+        }
+    };
+    run(out, config, &request)
+}

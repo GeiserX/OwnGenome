@@ -66,6 +66,7 @@ fn og_child() {
     let args: Vec<String> = joined.split('\u{1f}').map(str::to_owned).collect();
     let (mut out, mut err) = (Vec::new(), std::io::stderr());
     let code = match args.get(1).map(String::as_str) {
+        Some("install") => og_setup::install::cli(&args[2..], &mut out, &mut err),
         Some("fetch") => og_setup::fetch::cli(&args[2..], &mut out, &mut err),
         Some("source") => og_setup::fetch::source_cli(&args[2..], &mut out, &mut err),
         Some("plan") => og_setup::plan::cli(&args[2..], &mut out, &mut err),
@@ -222,6 +223,12 @@ fn setup_keeps_the_checked_chry_mask() {
     fs::copy(
         repo().join("scripts/lib/common.sh"),
         w.root.join("scripts/lib/common.sh"),
+    )
+    .unwrap();
+    // common.sh sources the Java heap rule beside it.
+    fs::copy(
+        repo().join("scripts/lib/jvm-heap.sh"),
+        w.root.join("scripts/lib/jvm-heap.sh"),
     )
     .unwrap();
     let mut env = fs::read_to_string(repo().join("versions.env")).unwrap();

@@ -1064,6 +1064,8 @@ impl Demo {
     /// Nearest names the closest finding (else the first on the next chromosome) and flies there with
     /// its card; Esc closes the card; it never leads to APOE, closed.
     fn nearest_problems(&mut self) -> Vec<String> {
+        // The DEMOB finding, by the id of its variant.
+        const DEMOB: &str = "variant-11-108259012-g-a";
         let mut bad = vec![];
         for (link, words, chrom) in [
             (
@@ -1090,7 +1092,7 @@ impl Demo {
             let demob = |c: &Value| {
                 items(get(c, "marks"))
                     .iter()
-                    .any(|m| st(get(m, "id")).contains("demob"))
+                    .any(|m| st(get(m, "id")) == DEMOB)
             };
             let mut c = self.map_now();
             for _ in 0..10 {

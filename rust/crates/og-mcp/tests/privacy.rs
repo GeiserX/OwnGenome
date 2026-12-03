@@ -256,6 +256,51 @@ fn a_closed_act_result_leaves_no_trace() {
 }
 
 #[test]
+fn conflicting_carrier_rows_still_hide_a_closed_act_result() {
+    // This malformed summary gives the same allele two conflicting genotypes.
+    let variant = "chr7:1000 C>T";
+    let carrier = |genotype| {
+        json!({
+            "gene": "CFTR",
+            "variant": variant,
+            "genotype": genotype,
+            "inheritance": "AR",
+            "significance": "Pathogenic",
+            "stars": 2
+        })
+    };
+    let mut homozygous = carrier("hom");
+    homozygous["clinical_assessment"] = json!({
+        "version": 4,
+        "outcome": "hom",
+        "witness": [variant]
+    });
+    let baseline = summary(&["GJB2"], &[]);
+    let mut conflicting = baseline.clone();
+    conflicting["sections"]["carrier"] = json!({
+        "title": "Carrier list",
+        "step": "06",
+        "state": "ok",
+        "data": {
+            "carriers": [carrier("het")],
+            "hom_or_hemizygous": [homozygous]
+        }
+    });
+    let a = genome("duplicate-carrier-a", &baseline, SHOWN);
+    let b = genome("duplicate-carrier-b", &conflicting, SHOWN);
+    let result = |g: &Genome, open: &[Kind]| {
+        structured(&server(g, open), "og_findings", json!({"limit": 50}))
+    };
+    let sensitive = [Kind::Sensitive];
+    assert_eq!(result(&a, &sensitive), result(&b, &sensitive));
+    let opened = result(&b, &[Kind::Act, Kind::Sensitive]);
+    assert_eq!(
+        ids(&opened).iter().filter(|id| id.contains("cftr")).count(),
+        1
+    );
+}
+
+#[test]
 fn an_unlisted_sample_is_refused_the_same_way() {
     let g = genome("unlisted", &summary(&["CFTR"], &[]), SHOWN);
     std::fs::create_dir_all(g.dir.join("genomes/S2")).unwrap();

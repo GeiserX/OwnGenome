@@ -265,7 +265,7 @@ pub fn haplogroups(ctx: &Ctx, _rng: &mut Rng) -> Result<(), String> {
     put(
         &ctx.path(&format!("y_haplogroup/{s}_y_tree.txt")),
         &format!(
-            "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\n{s}\tI-M253\t5\t41\t0\t3\t.\t1187\t10\tYFull YTree v14.06.0\tYleaf hg38 position tables\t.\n"
+            "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\tInformative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\n{s}\tI-M253\t5\t41\t0\t3\t.\t1187\t10\tYFull YTree v14.06.0\tYleaf hg38 position tables\t.\t1205\t0.932\t.\t.\t41\n"
         ),
     )?;
     put(

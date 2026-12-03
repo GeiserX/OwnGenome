@@ -11,8 +11,8 @@ mkdir -p "$S" "$G"
 printf 'fake zip\n' > "${S}/hla.dat.zip"
 printf 'MD5 (hla.dat.zip) = %s\n' "$(md5sum < "${S}/hla.dat.zip" | cut -d' ' -f1)" > "${S}/md5checksum.txt"
 # shellcheck disable=SC2016  # the sed pattern names a shell variable as text
-REL=$(sed -n 's/^HLA_DB_RELEASE=\${HLA_DB_RELEASE:-\(.*\)}$/\1/p' "${REPO_ROOT}/scripts/lib/common.sh")
-[ -n "$REL" ] || fail "cannot read HLA_DB_RELEASE from scripts/lib/common.sh"
+REL=$(sed -n 's/^HLA_DB_RELEASE="\(.*\)"$/\1/p' "${REPO_ROOT}/versions.env")
+[ -n "$REL" ] || fail "cannot read HLA_DB_RELEASE from versions.env"
 use_output_hook
 cat > "${CASE_WORK}/hook" <<'HOOK'
 #!/usr/bin/env bash

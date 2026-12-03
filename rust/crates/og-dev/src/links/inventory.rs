@@ -1,6 +1,6 @@
 use super::*;
 use crate::{versions, versions_env};
-use og_setup::fetch::{Ctx, SETTING_FILES, Sources, TABLE};
+use og_setup::fetch::{Ctx, Sources, TABLE};
 use std::collections::{BTreeMap, HashSet};
 
 type Inventory = IndexMap<String, Vec<String>>;
@@ -13,6 +13,10 @@ static PERCENT_ESCAPE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"%[[:xdigit:]]{2}").expect("a valid percent escape pattern"));
 
 pub(super) fn scan(root: &Path) -> Result<Inventory> {
+    scan_with_pins(root, "")
+}
+
+fn scan_with_pins(root: &Path, supplemental: &str) -> Result<Inventory> {
     if !fs::metadata(root)
         .map_err(|e| format!("could not open {}: {e}", root.display()))?
         .is_dir()
@@ -20,10 +24,15 @@ pub(super) fn scan(root: &Path) -> Result<Inventory> {
         return Err(format!("{} is not a directory", root.display()));
     }
     let pins_text = optional_text(&root.join("versions.env"))?.unwrap_or_default();
-    let values = versions_env::parse(&pins_text)?
-        .into_iter()
-        .map(|p| (p.name, p.value))
-        .collect();
+    let mut pins = versions_env::parse(&pins_text)?;
+    let mut pins_text = pins_text;
+    for pin in versions_env::parse(supplemental)? {
+        if !pins.iter().any(|existing| existing.name == pin.name) {
+            pins_text.push_str(&format!("\n{}=\"{}\"\n", pin.name, pin.value));
+            pins.push(pin);
+        }
+    }
+    let values = pins.into_iter().map(|p| (p.name, p.value)).collect();
     let mut links = IndexMap::new();
     for (dir, extension) in [("scripts", ".sh"), ("docs", ".md")] {
         let mut files = Vec::new();
@@ -41,6 +50,12 @@ pub(super) fn scan(root: &Path) -> Result<Inventory> {
             let relative = file
                 .strip_prefix(root)
                 .map_err(|e| format!("could not name {}: {e}", file.display()))?;
+            if matches!(
+                relative.to_str(),
+                Some("scripts/setup.sh" | "scripts/validate-setup.sh")
+            ) {
+                continue;
+            }
             gather(
                 &read(&file)?,
                 relative,
@@ -51,18 +66,7 @@ pub(super) fn scan(root: &Path) -> Result<Inventory> {
         }
     }
     if let Some(table) = optional_text(&root.join(TABLE))? {
-        let mut settings = Vec::new();
-        for relative in SETTING_FILES {
-            if let Some(text) = optional_text(&root.join(relative))? {
-                settings.push(text);
-            }
-        }
-        let ctx = Ctx::from_inputs(
-            root,
-            Box::new(|key| std::env::var(key).ok()),
-            &pins_text,
-            settings.iter().map(String::as_str),
-        );
+        let ctx = Ctx::from_inputs(root, Box::new(|key| std::env::var(key).ok()), &pins_text);
         table_urls(&table, &ctx, &mut links)?;
     }
     Ok(links)
@@ -210,7 +214,24 @@ pub(super) fn base(root: &Path, base: &str) -> Result<HashSet<String>> {
             .arg(&tree),
         &context,
     )?;
-    let links = scan(&tree).map_err(|e| format!("could not scan sources in {base}: {e}"))?;
+    // Old trees kept these source pins in the setup scripts. Use the current
+    // pins to expand only the missing names when comparing those trees.
+    let migration_pins: String = optional_text(&root.join("versions.env"))?
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| {
+            [
+                "GENCODE_RELEASE=",
+                "HLA_DB_RELEASE=",
+                "PARASCOPY_DATA_RECORD=",
+            ]
+            .iter()
+            .any(|key| line.starts_with(key))
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let links = scan_with_pins(&tree, &migration_pins)
+        .map_err(|e| format!("could not scan sources in {base}: {e}"))?;
     Ok(links.into_keys().collect())
 }
 

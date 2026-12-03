@@ -867,7 +867,7 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
     store(&w, RUN, &[CLINVAR_DONE, STEP06_OK]);
     let mut cfg = config(&w);
     cfg.results = Some(og_live::plugins::ResultsFns {
-        build: og_live::results::build,
+        build: og_live::results::build_with_steps,
         overview: og_live::results::overview,
     });
     let srv = start(cfg);
@@ -1046,7 +1046,7 @@ fn live_results_explain_an_invalid_publication_and_collect_when_absent() {
     };
     let mut c = config(&w);
     c.results = Some(og_live::plugins::ResultsFns {
-        build: og_live::results::build,
+        build: og_live::results::build_with_steps,
         overview: og_live::results::overview,
     });
     let srv = start(c);
@@ -1115,7 +1115,7 @@ fn a_late_trace_completion_changes_the_snapshot_and_keeps_the_publication() {
 
     let mut c = config(&w);
     c.results = Some(og_live::plugins::ResultsFns {
-        build: og_live::results::build,
+        build: og_live::results::build_with_steps,
         overview: og_live::results::overview,
     });
     let srv = start(c);
@@ -1184,7 +1184,7 @@ fn cutoff_snapshot_server(w: &Work) -> Server {
     // Keep host disk telemetry out of the ETag comparison.
     c.ops.disk_warn_percent = Some("invalid".into());
     c.results = Some(og_live::plugins::ResultsFns {
-        build: og_live::results::build,
+        build: og_live::results::build_with_steps,
         overview: og_live::results::overview,
     });
     start(c)

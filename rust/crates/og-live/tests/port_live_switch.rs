@@ -67,7 +67,12 @@ fn collected(summary: &Value) -> Option<&str> {
 
 /// The stub results: a finding to act on when the summary plants one (or
 /// is child_a's collected summary), otherwise one finding for information.
-fn build(name: &str, summary: &Value, _: Option<&BTreeSet<String>>) -> Result<Value, String> {
+fn build(
+    name: &str,
+    summary: &Value,
+    _: Option<&BTreeSet<String>>,
+    _: Option<&Value>,
+) -> Result<Value, String> {
     let act = match collected(summary) {
         Some(s) => s == "child_a",
         None => planted_act(summary),

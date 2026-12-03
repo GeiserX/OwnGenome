@@ -7,8 +7,9 @@
 //! with their pinned tags, og's own binaries, and with SAMPLE the sample's
 //! reads, BAM or VCF. Every line keeps validate-setup.sh's text and its
 //! `[OK]`/`[WARN]`/`[FAIL]`/`[INFO]` form, and the exit status is its:
-//! 0 with no `[FAIL]`, 1 for a failure or invalid configuration, 2 for a sample name or a
-//! reference the scripts refuse. run-all.sh, CI and the tests read them.
+//! 0 with no `[FAIL]`, 1 for a failure or invalid configuration, 2 for a sample
+//! name or reference the scripts refuse, or for `OG_SETUP=bash`.
+//! run-all.sh, CI and the tests read them.
 //!
 //! The paths an installer writes come from the component table
 //! ([`crate::components`]) that `og setup install` installs from: each
@@ -3364,7 +3365,8 @@ const HELP: &str = "usage: og setup check [SAMPLE]
   Exit codes
     0  Setup is ready.
     1  A readiness or configuration check failed.
-    2  Invalid sample name, reference outside GENOME_DIR, or unreadable FASTA index or dictionary.
+    2  Invalid sample name, reference outside GENOME_DIR, unreadable FASTA index or dictionary,
+       or OG_SETUP=bash.
   A failed container-engine version probe returns the status of the version pipeline.
 
   Requires UTF-8 environment variables and configuration paths.
@@ -3383,6 +3385,13 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     {
         let _ = write!(out, "{HELP}");
         return 0;
+    }
+    if std::env::var_os("OG_SETUP").is_some_and(|value| value == "bash") {
+        let _ = writeln!(
+            err,
+            "ERROR: The Bash setup check has been removed. Unset OG_SETUP and run og setup check again."
+        );
+        return 2;
     }
     let vars = Vars::checked_from_process().and_then(|vars| {
         let cwd = std::env::current_dir()

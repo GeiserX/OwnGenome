@@ -26,6 +26,8 @@ on:
       - 'tests/rust/**'
       - 'versions.env'
       - 'scripts/setup.sh'
+      - 'scripts/validate-setup.sh'
+      - 'assets/data-sources.tsv'
       - '.github/workflows/rust.yml'
   workflow_dispatch:
 

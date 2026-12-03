@@ -52,7 +52,7 @@ Pipeline helpers (the steps run these):
   og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names)
   og map svg [args]
   og setup install [FLAG] <genome_dir>
-                       setup.sh's installers, run by og (the ported ones)
+                       install OwnGenome's reference data and tools
   og setup ported FLAG | og setup flags [--long]
   og setup fetch URL DEST [KIND VALUE] | --source ID [--part P] | --get URL OUT
   og setup source ID [--part P] path|url|check|value|bytes
@@ -320,9 +320,8 @@ fn main() -> ExitCode {
     // render; a panic anywhere else still ends og at once, as abort did, so
     // no worker thread can die quietly and leave a cut output.
     og_render::chapters::abort_outside_guarded();
-    // Refuse raw-byte scanner arguments before std::env::args can panic or
-    // any path can be replaced with a different name. Other verbs retain
-    // their existing argument handling.
+    // Don't decode argv[0]: the launcher can be reached through a path whose
+    // bytes aren't UTF-8. Check the actual arguments before using them.
     let raw: Vec<_> = std::env::args_os().skip(1).collect();
     if raw
         .get(..3)
@@ -352,7 +351,15 @@ fn main() -> ExitCode {
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
     } else {
-        std::env::args().skip(1).collect()
+        let Ok(args) = raw
+            .into_iter()
+            .map(|arg| arg.into_string())
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            eprintln!("ERROR: argument is not valid UTF-8");
+            return ExitCode::from(2);
+        };
+        args
     };
     if let Some(code) = help(&mut args) {
         return code;

@@ -8,8 +8,8 @@
 //! assumed. `curl` does the transfers, as in setup.
 
 use og_setup::fetch::{
-    self, Bad, Ctx, Done, Fetch, Kind, Knobs, OnWrong, Setting, Sources, digest, literal_pins,
-    saved_checksum_path, shell_settings, source_for,
+    self, Bad, Ctx, Done, Fetch, Kind, Knobs, OnWrong, Sources, digest, literal_pins,
+    saved_checksum_path, source_for, versions_pins,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -1450,13 +1450,13 @@ fn a_stamped_install_is_done_only_while_its_stamp_holds_todays_pins() {
 }
 
 #[test]
-fn the_next_gencode_release_is_one_line_of_common_sh() {
-    let now = read("scripts/lib/common.sh");
+fn the_next_gencode_release_is_one_line_of_versions_env() {
+    let now = read("versions.env");
     let line = now
         .lines()
         .find(|l| l.starts_with("GENCODE_RELEASE="))
-        .expect("common.sh sets GENCODE_RELEASE");
-    let root = real_checkout(Some(("scripts/lib/common.sh", line, "GENCODE_RELEASE=99")));
+        .expect("versions.env sets GENCODE_RELEASE");
+    let root = real_checkout(Some(("versions.env", line, "GENCODE_RELEASE=\"99\"")));
     let s = Sources::read(&root).unwrap();
     let g = tmp("gencode99");
     let c = ctx(&root, &[("GENOME_DIR", g.display().to_string())]);
@@ -1481,42 +1481,12 @@ fn the_next_gencode_release_is_one_line_of_common_sh() {
 }
 
 #[test]
-fn shell_settings_are_read_as_the_shell_sets_them() {
-    let t = "A_B=12\nHLA=${HLA:-3.66.0}  # a comment\nQ=\"x y\"\nR=\"1.2\"\n  INDENTED=1\nlower=1\nS=$(date)\nT=${OTHER:-1}\nA_B=13\n";
-    let m = shell_settings(t);
-    assert_eq!(
-        m.get("A_B"),
-        Some(&Setting::Fixed("12".into())),
-        "the first one"
-    );
-    assert_eq!(m.get("HLA"), Some(&Setting::EnvOr("3.66.0".into())));
-    assert_eq!(m.get("R"), Some(&Setting::Fixed("1.2".into())));
-    for k in ["Q", "INDENTED", "lower", "S", "T"] {
-        assert!(!m.contains_key(k), "{k}");
-    }
-    let root = checkout("a\tsetup\t1\treference/${HLA}/${A_B}\t\t-\t\t\t\t\t-\n", "");
-    fs::create_dir_all(root.join("scripts/lib")).unwrap();
-    fs::write(root.join("scripts/lib/common.sh"), t).unwrap();
-    let s = Sources::read(&root).unwrap();
-    let r = s.get("a").unwrap();
-    let c = ctx(&root, &[("GENOME_DIR", "/g".into())]);
-    assert_eq!(
-        c.path(r, None).unwrap(),
-        PathBuf::from("/g/reference/3.66.0/12")
-    );
-    let o = ctx(
-        &root,
-        &[
-            ("GENOME_DIR", "/g".into()),
-            ("HLA", "3.70.0".into()),
-            ("A_B", "99".into()),
-        ],
-    );
-    assert_eq!(
-        o.path(r, None).unwrap(),
-        PathBuf::from("/g/reference/3.70.0/12"),
-        "the environment overrides HLA=${{HLA:-...}}, never A_B=12"
-    );
+fn source_pins_accept_single_quotes_and_report_undefined_values() {
+    let p = Path::new(".");
+    let c = Ctx::from_inputs(p, Box::new(|_| None), "RELEASE='42'\n");
+    assert_eq!(c.expand("${RELEASE:-1}", None).unwrap(), "42");
+    assert_eq!(c.expand("${UNSET:-1}", None).unwrap(), "1");
+    assert!(c.expand("${UNSET}", None).unwrap_err().contains("UNSET"));
 }
 
 #[test]
@@ -1629,7 +1599,6 @@ fn duplicated_pins(s: &Sources, files: &[(String, String)]) -> Vec<(String, Stri
 fn pin_files() -> Vec<(String, String)> {
     let mut names = vec![
         "versions.env".to_owned(),
-        "scripts/setup.sh".to_owned(),
         "scripts/lib/common.sh".to_owned(),
     ];
     for dir in ["scripts", "scripts/lib"] {
@@ -1637,7 +1606,12 @@ fn pin_files() -> Vec<(String, String)> {
             .unwrap()
             .flatten()
             .map(|e| format!("{dir}/{}", e.file_name().to_string_lossy()))
-            .filter(|n| n.ends_with(".sh") && !names.contains(n))
+            .filter(|n| {
+                n.ends_with(".sh")
+                    && !names.contains(n)
+                    && n != "scripts/setup.sh"
+                    && n != "scripts/validate-setup.sh"
+            })
             .collect();
         more.sort();
         names.extend(more);
@@ -1679,7 +1653,7 @@ fn a_pin_planted_twice_is_caught() {
     let mut files = pin_files();
     files[1].1.push_str(&format!("\nPLANTED_SHA256={pin}\n"));
     let dup = duplicated_pins(&s, &files);
-    assert_eq!(dup, [(id, pin, "scripts/setup.sh".to_owned())]);
+    assert_eq!(dup, [(id, pin, "scripts/lib/common.sh".to_owned())]);
 }
 
 /// Defaults of the table, `${NAME:-default}`, for a NAME that versions.env,
@@ -1761,23 +1735,28 @@ fn spells_url(text: &str, url: &str, prefix: &str, tail: &str) -> bool {
     })
 }
 
-/// URL with a leading `${NAME}` (a pin) replaced by NAME's value in
-/// versions.env (ENV); None when ENV does not set NAME.
-fn literal_url(url: &str, env: &str) -> Option<String> {
-    let Some(rest) = url.strip_prefix("${") else {
-        return Some(url.to_owned());
-    };
-    let (name, after) = rest.split_once('}')?;
-    let v = env.lines().find_map(|l| {
-        let l = l.trim_start();
-        let l = l.strip_prefix("export ").unwrap_or(l);
-        l.strip_prefix(name)?.strip_prefix('=')
-    })?;
-    let v = match v.strip_prefix('"') {
-        Some(q) => q.split('"').next()?,
-        None => v.split_whitespace().next()?,
-    };
-    Some(format!("{v}{after}"))
+/// Resolve leading pin aliases without erasing the URL's template suffix.
+fn literal_url(url: &str, env: &str) -> Result<String, String> {
+    let pins = versions_pins(env);
+    let mut url = url.to_owned();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(rest) = url.strip_prefix("${") {
+        let (expr, suffix) = rest.split_once('}').ok_or("unterminated URL pin")?;
+        let (name, default) = expr
+            .split_once(":-")
+            .map_or((expr, None), |(n, v)| (n, Some(v)));
+        if !seen.insert(name.to_owned()) {
+            return Err(format!("cyclic URL pin {name}"));
+        }
+        let value = pins
+            .get(name)
+            .map(String::as_str)
+            .filter(|v| !v.is_empty())
+            .or(default)
+            .ok_or_else(|| format!("missing URL pin {name}"))?;
+        url = format!("{value}{suffix}");
+    }
+    Ok(url)
 }
 
 /// URLs of the table that a script also spells (`spells_url`): the start
@@ -1796,9 +1775,7 @@ fn repeated_urls(s: &Sources, files: &[(String, String)]) -> Vec<(String, String
         if r.url == "-" {
             continue;
         }
-        let Some(url) = literal_url(&r.url, env) else {
-            continue;
-        };
+        let url = literal_url(&r.url, env).unwrap_or_else(|e| panic!("{}: {e}", r.id));
         let end = [url.find("${"), url.find("{part}")]
             .into_iter()
             .flatten()
@@ -1853,7 +1830,7 @@ fn a_planted_default_or_url_is_caught() {
         [(
             "gencode".to_owned(),
             "GENCODE_RELEASE".to_owned(),
-            "scripts/lib/common.sh".to_owned()
+            "versions.env".to_owned()
         )]
     );
     // (b) An installer that builds the VEP URL again, as main's common.sh did.
@@ -1866,7 +1843,7 @@ fn a_planted_default_or_url_is_caught() {
     assert!(
         u.iter().any(|(id, p, f)| id == "vep_cache"
             && p == "https://ftp.ensembl.org/pub/release-"
-            && f == "scripts/setup.sh"),
+            && f == "scripts/lib/common.sh"),
         "{u:#?}"
     );
     // PN2: the same URL split over a base variable, in a step script.
@@ -1896,6 +1873,23 @@ fn a_planted_default_or_url_is_caught() {
         "a literal URL split {u:#?}"
     );
     // U3: a row whose URL is a pin, its value from versions.env written again.
+    assert_eq!(
+        literal_url(
+            "${ALIAS}/file",
+            "ALIAS='${BASE}'\nBASE='https://example.invalid/base'"
+        )
+        .unwrap(),
+        "https://example.invalid/base/file"
+    );
+    assert_eq!(
+        literal_url("${MISSING:-https://example.invalid/base}/file", "").unwrap(),
+        "https://example.invalid/base/file"
+    );
+    assert!(
+        literal_url("${MISSING}/file", "")
+            .unwrap_err()
+            .contains("MISSING")
+    );
     let mito = literal_url("${GNOMAD_MITO_URL}", &read("versions.env")).unwrap();
     assert!(mito.starts_with("https://"), "{mito}");
     let mut files = pin_files();
@@ -2201,10 +2195,7 @@ fn deleted_downloads(name: &str, text: &str) -> Vec<String> {
 /// The scripts the delete and stream guards read: setup.sh, common.sh and
 /// every other scripts/*.sh that calls fetch or done_with.
 fn guarded_scripts() -> Vec<(String, String)> {
-    let mut names = vec![
-        "scripts/setup.sh".to_owned(),
-        "scripts/lib/common.sh".to_owned(),
-    ];
+    let mut names = vec!["scripts/lib/common.sh".to_owned()];
     let mut more: Vec<String> = std::fs::read_dir(repo().join("scripts"))
         .unwrap()
         .filter_map(|e| {
@@ -2430,17 +2421,29 @@ fn unsaved_streams(name: &str, text: &str) -> Vec<String> {
             out.push(format!("{name}:{}: {}", i + 1, l.trim()));
             continue;
         }
-        let tool = w.iter().position(|x| x == "curl" || x == "wget");
-        if let Some(p) = tool {
-            let head_only = w[p + 1..]
+        // A diagnostic may mention curl, but the next shell command may run it.
+        let untracked = t.split([';', '|', '&']).any(|command| {
+            let words = words(command);
+            let Some(tool) = words.iter().position(|x| x == "curl" || x == "wget") else {
+                return false;
+            };
+            let before = &words[..tool];
+            let after = &words[tool + 1..];
+            let diagnostic = before
                 .iter()
-                .any(|x| x.starts_with("-") && !x.starts_with("--") && x.contains('I'));
-            let message = w[..p]
-                .iter()
-                .any(|x| x == "echo" || x == "printf" || x == "command");
-            if !head_only && !message {
-                out.push(format!("{name}:{}: {}", i + 1, l.trim()));
-            }
+                .any(|x| matches!(x.as_str(), "echo" | "printf"));
+            let lookup = before.last().is_some_and(|x| x == "-v" || x == "-V")
+                && before.iter().any(|x| x == "command");
+            let head = after.iter().any(|x| {
+                x == "--head" || (x.starts_with('-') && !x.starts_with("--") && x.contains('I'))
+            });
+            // live_post sends JSON, discarding the response.
+            let upload = after.windows(2).any(|w| w == ["-d", "@-"])
+                && after.windows(2).any(|w| w == ["-o", "/dev/null"]);
+            !diagnostic && !lookup && !head && !upload
+        });
+        if untracked {
+            out.push(format!("{name}:{}: {}", i + 1, t));
         }
     }
     out
@@ -2517,6 +2520,13 @@ fn a_planted_stream_is_caught() {
     assert_eq!(unsaved_streams("s5.sh", s5).len(), 1, "S5");
     let said = "x() {\n  printf '%s\\n' curl wget\n  echo curl is missing\n}\n";
     assert!(unsaved_streams("said.sh", said).is_empty(), "a message");
+    for line in [
+        "echo downloading; curl -fsSL URL",
+        "printf hello && wget URL",
+        "command curl URL",
+    ] {
+        assert_eq!(unsaved_streams("planted.sh", line).len(), 1, "{line}");
+    }
 }
 
 #[test]

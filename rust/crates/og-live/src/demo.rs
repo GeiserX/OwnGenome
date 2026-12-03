@@ -711,16 +711,27 @@ impl Demo<'_> {
             &dst.join("report.html"),
             name,
         )?;
+        // A page for each finding's id and for each id its sources gave it
+        // before (`aliases`), so an older link to the demo still opens it.
+        // An id is written once: a page never takes another finding's place.
+        let mut written = std::collections::HashSet::new();
         for finding in items(get(&results, "findings")) {
-            let id = string(get(finding, "id"))
-                .filter(|id| plugins::valid_finding_id(id))
-                .ok_or("a demo finding has an invalid id")?;
-            let html =
-                pages::finding_page(&self.live.cfg.assets, name, id).map_err(|e| e.to_string())?;
-            put(
-                &dst.join("finding").join(id).join("index.html"),
-                &page(html, "../../../../"),
-            )?;
+            let ids = std::iter::once(get(finding, "id"))
+                .chain(items(get(finding, "aliases")).iter().map(Some));
+            for id in ids {
+                let id = string(id)
+                    .filter(|id| plugins::valid_finding_id(id))
+                    .ok_or("a demo finding has an invalid id")?;
+                if !written.insert(id.to_owned()) {
+                    continue;
+                }
+                let html = pages::finding_page(&self.live.cfg.assets, name, id)
+                    .map_err(|e| e.to_string())?;
+                put(
+                    &dst.join("finding").join(id).join("index.html"),
+                    &page(html, "../../../../"),
+                )?;
+            }
         }
         put(&dst.join("viewer/index.html"), &page(
             "<!doctype html>\n<html lang=\"en\" data-theme=\"dark\"><head><meta charset=\"utf-8\">\
