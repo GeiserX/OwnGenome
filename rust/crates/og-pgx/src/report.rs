@@ -284,6 +284,14 @@ fn cyp2c19_core_dosage(gene: &Value) -> Option<RangeInclusive<usize>> {
     }
 }
 
+/// A partial PharmCAT call cannot corroborate an independent dosage.
+pub(crate) fn cyp2c19_core_matches(data: &Value, copies: usize) -> bool {
+    field(data, "genes")
+        .and_then(|genes| field(genes, "CYP2C19"))
+        .and_then(cyp2c19_core_dosage)
+        == Some(copies..=copies)
+}
+
 /// The pinned PharmCAT 3.4.0 translation lists `*2` as the only named
 /// CYP2C19 allele carrying rs4244285-A. Check the reported haplotypes,
 /// regardless of which phenotype PharmCAT assigned.

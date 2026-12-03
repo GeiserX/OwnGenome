@@ -193,20 +193,21 @@ pub struct Site {
 enum AltSupport {
     Homozygous,
     Heterozygous,
-    Phased { phase_set: u64, first: bool },
+    Phased { phase_set: PhaseSet, first: bool },
 }
 
-impl AltSupport {
-    fn copies(self) -> usize {
-        if self == Self::Homozygous { 2 } else { 1 }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhaseSet {
+    Implicit,
+    Explicit(u32),
 }
 
 struct Observation {
     site: Site,
     gt: String,
-    phase_set: Option<u64>,
+    phase_set: Option<PhaseSet>,
     alt: usize,
+    allele_count: usize,
     sample_pass: bool,
 }
 
@@ -217,7 +218,7 @@ impl Observation {
             .any(|a| a.parse::<usize>().ok() == Some(self.alt))
     }
 
-    fn support(&self, floor: i64) -> Option<AltSupport> {
+    fn diploid(&self, floor: i64) -> Option<(usize, usize)> {
         if self.site.filter != "PASS"
             || !self.sample_pass
             || self.site.gq.is_none_or(|gq| gq < floor)
@@ -227,6 +228,16 @@ impl Observation {
         let (a, b) = self.gt.split_once(['/', '|'])?;
         let a = a.parse::<usize>().ok()?;
         let b = b.parse::<usize>().ok()?;
+        (a < self.allele_count && b < self.allele_count).then_some((a, b))
+    }
+
+    fn alt_copies(&self, floor: i64) -> Option<usize> {
+        let (a, b) = self.diploid(floor)?;
+        Some(usize::from(a == self.alt) + usize::from(b == self.alt))
+    }
+
+    fn support(&self, floor: i64) -> Option<AltSupport> {
+        let (a, b) = self.diploid(floor)?;
         if a == self.alt && b == self.alt {
             return Some(AltSupport::Homozygous);
         }
@@ -287,6 +298,21 @@ fn thiopurine_phenotype(
 
 const CYP2C19_STAR2_CORE: &str = "10-94781859-G-A";
 const CYP2C19_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
+
+/// Return the ALT observation and its dosage when the passing matching
+/// records agree. Failed records cannot establish or contradict dosage,
+/// but even a failed ALT observation can trigger a request for verification.
+fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Option<usize>)> {
+    let observed = rows
+        .iter()
+        .find(|row| row.alt_copies(floor).is_some_and(|copies| copies > 0))
+        .or_else(|| rows.iter().find(|row| row.mentions_alt()))?;
+    let mut known = rows.iter().filter_map(|row| row.alt_copies(floor));
+    let dosage = known
+        .next()
+        .filter(|copies| *copies > 0 && known.all(|other| other == *copies));
+    Some((observed, dosage))
+}
 
 fn cyp2c19_core_explained(
     diplotype: &str,
@@ -630,6 +656,13 @@ fn read_results(path: &Path) -> Result<Vec<(String, String)>, String> {
 
 // --- the VCF ---------------------------------------------------------------------
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ObservationSearch {
+    First,
+    UniquePosition,
+    AllMatching,
+}
+
 /// The VCF pypgx read, looked up by variant through its tabix index.
 pub struct Vcf {
     reader: og_io::tabix::Reader,
@@ -666,22 +699,24 @@ impl Vcf {
 
     /// The first record at pypgx's `22-42128945-C-T` with that REF and that
     /// ALT among its ALTs: its FILTER and the first sample's GQ and AD.
-    /// CYP2D6 also requires a complete genotype naming the ALT.
+    /// CYP2D6 also requires a complete genotype naming the ALT and
+    /// reports a failed sample FT as failed defining-variant evidence.
     pub fn lookup(&mut self, v: &str, require_called_alt: bool) -> io::Result<Option<Site>> {
-        self.observation(v, require_called_alt, false)
-            .map(|row| row.map(|row| row.site))
+        self.observations(v, require_called_alt, ObservationSearch::First)
+            .map(|mut rows| rows.pop().map(|row| row.site))
     }
 
-    /// The newer clinical checks require a unique single-sample genotype.
-    fn observation(
+    /// A clinical marker lookup checks single-sample records. CYP2C19
+    /// reads every record with the requested REF and ALT at a split site.
+    fn observations(
         &mut self,
         v: &str,
         require_called_alt: bool,
-        unique: bool,
-    ) -> io::Result<Option<Observation>> {
+        search: ObservationSearch,
+    ) -> io::Result<Vec<Observation>> {
         let p: Vec<&str> = v.splitn(4, '-').collect();
         let [chrom, pos, r, a] = p.as_slice() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let chrom = chrom.replacen("chr", "", 1);
         let with = format!("chr{chrom}");
@@ -690,12 +725,12 @@ impl Vcf {
         } else if self.contigs.contains(&chrom) {
             chrom
         } else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
         let Ok(pos) = pos.parse::<u64>() else {
-            return Ok(None);
+            return Ok(Vec::new());
         };
-        let mut found = None;
+        let mut found = Vec::new();
         let mut at_position = false;
         for line in self.reader.query(&c, pos.saturating_sub(1), pos) {
             let line = line?;
@@ -704,8 +739,10 @@ impl Vcf {
             if f.len() < 8 || f[1].parse::<u64>().ok() != Some(pos) {
                 continue;
             }
-            if unique && (std::mem::replace(&mut at_position, true) || f.len() != 10) {
-                return Ok(None);
+            if search == ObservationSearch::UniquePosition
+                && (std::mem::replace(&mut at_position, true) || f.len() != 10)
+            {
+                return Ok(Vec::new());
             }
             if f[3] != *r {
                 continue;
@@ -713,14 +750,16 @@ impl Vcf {
             let Some(alt) = f[4].split(',').position(|x| x == *a) else {
                 continue;
             };
+            if search == ObservationSearch::AllMatching && f.len() != 10 {
+                continue;
+            }
             let filter = if f[6].is_empty() { "." } else { f[6] };
-            let sample = |key: &str| -> Option<&str> {
-                let at = f.get(8)?.split(':').position(|k| k == key)?;
-                f.get(9)?.split(':').nth(at)
-            };
+            let format_index = |key: &str| f.get(8)?.split(':').position(|k| k == key);
+            let sample = |key: &str| f.get(9)?.split(':').nth(format_index(key)?);
+            let sample_filter = sample("FT").filter(|f| !matches!(*f, "" | "." | "PASS"));
+            let n_alts = f[4].split(',').count();
             if require_called_alt
-                && !sample("GT")
-                    .is_some_and(|gt| genotype_calls_alt(gt, alt + 1, f[4].split(',').count()))
+                && !sample("GT").is_some_and(|gt| genotype_calls_alt(gt, alt + 1, n_alts))
             {
                 continue;
             }
@@ -741,19 +780,32 @@ impl Vcf {
             };
             let observation = Observation {
                 site: Site {
-                    filter: filter.to_owned(),
+                    filter: match sample_filter.filter(|_| require_called_alt && filter == "PASS") {
+                        Some(ft) => format!("sample FT {ft}"),
+                        None => filter.to_owned(),
+                    },
                     gq,
                     ad,
                 },
                 gt: sample("GT").unwrap_or("").to_owned(),
-                phase_set: sample("PS").and_then(|ps| ps.trim().parse().ok()),
+                phase_set: match (format_index("PS"), format_index("PSL")) {
+                    // VCF defines phased GTs without PS as one implicit
+                    // set. An explicitly missing PS or a per-allele PSL
+                    // cannot establish either of the supported phase sets.
+                    (None, None) => Some(PhaseSet::Implicit),
+                    (Some(_), None) => sample("PS")
+                        .and_then(|ps| ps.parse().ok())
+                        .map(PhaseSet::Explicit),
+                    _ => None,
+                },
                 alt: alt + 1,
-                sample_pass: matches!(sample("FT"), None | Some("" | "." | "PASS")),
+                allele_count: n_alts + 1,
+                sample_pass: sample_filter.is_none(),
             };
-            if !unique {
-                return Ok(Some(observation));
+            found.push(observation);
+            if search == ObservationSearch::First {
+                break;
             }
-            found = Some(observation);
         }
         Ok(found)
     }
@@ -907,8 +959,8 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 let [variant] = defining.as_slice() else {
                     return Ok(None);
                 };
-                v.observation(variant, true, true)
-                    .map(|row| row.and_then(|row| row.support(a.gq_floor)))
+                v.observations(variant, true, ObservationSearch::UniquePosition)
+                    .map(|mut rows| rows.pop().and_then(|row| row.support(a.gq_floor)))
                     .map_err(|e| Error::io(&e, &a.vcf))
             })?
         {
@@ -916,33 +968,36 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         }
         if gene == "CYP2C19"
             && let (Some(t), Some(v)) = (&tables, &mut vcf)
-            && let Some(row) = v
-                .observation(CYP2C19_STAR2_CORE, false, true)
-                .map_err(|e| Error::io(&e, &a.vcf))?
-            && row.mentions_alt()
         {
-            let support = row.support(a.gq_floor);
-            if support.is_none_or(|s| {
-                !cyp2c19_core_explained(&diplotype, s.copies(), |allele| {
-                    t.core_variants(gene, allele)
+            let rows = v
+                .observations(CYP2C19_STAR2_CORE, false, ObservationSearch::AllMatching)
+                .map_err(|e| Error::io(&e, &a.vcf))?;
+            if let Some((row, dosage)) = cyp2c19_marker(&rows, a.gq_floor)
+                && dosage.is_none_or(|copies| {
+                    !cyp2c19_core_explained(&diplotype, copies, |allele| {
+                        t.core_variants(gene, allele)
+                    })
                 })
-            }) {
-                let (observation, reason) = if support.is_some() {
+            {
+                let (observation, reason) = if let Some(copies) = dosage {
                     (
-                        "rs4244285-A observed",
+                        format!(
+                            "rs4244285-A observed ({copies} {})",
+                            if copies == 1 { "copy" } else { "copies" }
+                        ),
                         format!(
                             "rs4244285-A is not accounted for by the caller diplotype {diplotype}"
                         ),
                     )
                 } else {
                     (
-                        "rs4244285-A needs verification",
+                        "rs4244285-A needs verification".to_owned(),
                         format!(
-                            "Incomplete or low-quality rs4244285 genotype for the caller diplotype {diplotype}"
+                            "Incomplete, conflicting or low-quality rs4244285 genotype for the caller diplotype {diplotype}"
                         ),
                     )
                 };
-                evidence[0] = observation.to_owned();
+                evidence[0] = observation;
                 evidence[1] = row.site.gq.map(|gq| gq.to_string()).unwrap_or_else(na);
                 evidence[2] = format!("chr10:94781859 G>A GT {} AD {}", row.gt, row.site.ad);
                 evidence[3] = reason;
@@ -1112,7 +1167,7 @@ mod tests {
         }
     }
 
-    fn alt_observation(gt: &str, phase_set: Option<u64>, gq: Option<i64>) -> Observation {
+    fn alt_observation(gt: &str, phase_set: Option<PhaseSet>, gq: Option<i64>) -> Observation {
         Observation {
             site: Site {
                 filter: "PASS".to_owned(),
@@ -1121,6 +1176,7 @@ mod tests {
             },
             gt: gt.to_owned(),
             alt: 1,
+            allele_count: 2,
             phase_set,
             sample_pass: true,
         }
@@ -1144,17 +1200,29 @@ mod tests {
         let nudt15 = |other| {
             thiopurine_phenotype("NUDT15", "*5/*3", |a| {
                 Ok(if a == "*3" {
-                    phased("0|1", Some(100))
+                    phased("0|1", Some(PhaseSet::Explicit(100)))
                 } else {
                     other
                 })
             })
             .unwrap()
         };
-        assert_eq!(nudt15(phased("1|0", Some(100))), Some("Poor Metabolizer"));
-        assert_eq!(nudt15(phased("0|1", Some(100))), unresolved);
-        assert_eq!(nudt15(phased("1|0", Some(200))), unresolved);
-        assert_eq!(nudt15(phased("1/0", Some(100))), unresolved);
+        assert_eq!(
+            nudt15(phased("1|0", Some(PhaseSet::Explicit(100)))),
+            Some("Poor Metabolizer")
+        );
+        assert_eq!(
+            nudt15(phased("0|1", Some(PhaseSet::Explicit(100)))),
+            unresolved
+        );
+        assert_eq!(
+            nudt15(phased("1|0", Some(PhaseSet::Explicit(200)))),
+            unresolved
+        );
+        assert_eq!(
+            nudt15(phased("1/0", Some(PhaseSet::Explicit(100)))),
+            unresolved
+        );
         assert_eq!(nudt15(phased("1|0", None)), unresolved);
         assert_eq!(
             thiopurine_phenotype("NUDT15", "*3/*5x2", |_| unreachable!()).unwrap(),
@@ -1327,6 +1395,93 @@ mod tests {
         assert_eq!(t.core_variants("CYP2D7", "*1"), None);
         assert_eq!(t.has_phenotype("GSTM1"), Ok(false));
         assert!(t.has_phenotype("CYP2D7").is_err());
+    }
+
+    fn clinical_evidence_vcf() -> Vcf {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../tests/fixtures/pgx/summary/clinical-evidence.vcf.gz"
+        );
+        Vcf::open(path).unwrap()
+    }
+
+    #[test]
+    fn sample_filter_withholds_cyp2d6_verification_without_changing_generic_lookup() {
+        let mut vcf = clinical_evidence_vcf();
+        let failed = "22-42128945-C-T";
+        let passing = "22-42128946-C-T";
+        assert_eq!(vcf.lookup(failed, false).unwrap().unwrap().filter, "PASS");
+        let evidence = |vcf: &mut Vcf, marker: &str| {
+            defining_evidence(
+                "*2x2/*41",
+                |allele| {
+                    Some(vec![if allele == "*2" {
+                        marker.to_owned()
+                    } else {
+                        "22-42128947-C-T".to_owned()
+                    }])
+                },
+                |variant| Ok(vcf.lookup(variant, true).unwrap()),
+                20,
+            )
+            .unwrap()
+        };
+        let mut evidence_failed = evidence(&mut vcf, failed);
+        assert!(evidence_failed[3].contains("sample FT LowGQ"));
+        cyp2d6_evidence("*2x2/*41", &mut evidence_failed);
+        assert_ne!(evidence_failed[4], CYP2D6_GT_OK);
+        let mut evidence_passing = evidence(&mut vcf, passing);
+        cyp2d6_evidence("*2x2/*41", &mut evidence_passing);
+        assert_eq!(evidence_passing[4], CYP2D6_GT_OK);
+    }
+
+    #[test]
+    fn cyp2c19_keeps_matching_split_records_and_detects_conflicting_dosage() {
+        let mut vcf = clinical_evidence_vcf();
+        for (marker, matches, copies) in [
+            (CYP2C19_STAR2_CORE, 1, Some(1)),
+            ("10-94781860-G-A", 2, Some(1)),
+            ("10-94781861-G-A", 2, None),
+        ] {
+            let rows = vcf
+                .observations(marker, false, ObservationSearch::AllMatching)
+                .unwrap();
+            assert_eq!(rows.len(), matches, "{marker}");
+            let (observed, dosage) = cyp2c19_marker(&rows, 20).unwrap();
+            assert!(observed.mentions_alt(), "{marker}");
+            assert_eq!(dosage, copies, "{marker}");
+        }
+    }
+
+    #[test]
+    fn thiopurine_phase_set_uses_vcf_implicit_phase_and_rejects_missing_ps() {
+        let mut vcf = clinical_evidence_vcf();
+        for (second, expected) in [
+            ("13-48045719-C-T", "Poor Metabolizer"),
+            (
+                "13-48045720-C-T",
+                "Indeterminate (thiopurine diplotype evidence)",
+            ),
+            (
+                "13-48045721-C-T",
+                "Indeterminate (thiopurine diplotype evidence)",
+            ),
+        ] {
+            let phenotype = thiopurine_phenotype("NUDT15", "*3/*5", |allele| {
+                let marker = if allele == "*3" {
+                    "13-48037766-A-G"
+                } else {
+                    second
+                };
+                Ok(vcf
+                    .observations(marker, true, ObservationSearch::UniquePosition)
+                    .unwrap()
+                    .pop()
+                    .and_then(|row| row.support(20)))
+            })
+            .unwrap();
+            assert_eq!(phenotype, Some(expected), "{second}");
+        }
     }
 
     #[test]
