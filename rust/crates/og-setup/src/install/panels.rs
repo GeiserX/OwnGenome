@@ -492,6 +492,7 @@ enum To<'a> {
 /// could not start) and what it printed when captured.
 fn spawn(
     mut c: Command,
+    container: Option<String>,
     to: To,
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -523,7 +524,11 @@ fn spawn(
         }
     }
     c.stdin(Stdio::null());
-    let Ok((mut child, ticket)) = crate::child::spawn(&mut c) else {
+    let started = match container {
+        Some(name) => crate::child::spawn_container(&mut c, name),
+        None => crate::child::spawn(&mut c),
+    };
+    let Ok((mut child, ticket)) = started else {
         return Ok((false, Vec::new()));
     };
     let mut got = Vec::new();
@@ -552,13 +557,15 @@ fn run_in(
         root: false,
         rw: rw.iter().map(|d| show(d)).collect(),
     };
-    let argv = spec.argv(&Place::from_vars(&r.vars), rest).map_err(|m| {
-        let _ = writeln!(err, "{m}");
-        2u8
-    })?;
+    let (argv, name) = spec
+        .managed_argv(&Place::from_vars(&r.vars), rest)
+        .map_err(|m| {
+            let _ = writeln!(err, "{m}");
+            2u8
+        })?;
     let mut c = Command::new(Engine::from_vars(&r.vars).cmd);
     c.args(argv);
-    spawn(c, to, out, err)
+    spawn(c, Some(name), to, out, err)
 }
 
 /// Runs one of og's own panel tools inside OG_IMAGE with Bash's container
@@ -604,7 +611,7 @@ fn og_tool(
             c.env(k, v);
         }
     }
-    spawn(c, to, out, err)
+    spawn(c, None, to, out, err)
 }
 
 fn s(x: &str) -> String {
@@ -619,7 +626,7 @@ fn args(v: &[&str]) -> Vec<String> {
 fn tail(n: &str, files: &[PathBuf], out: &mut dyn Write) {
     let mut c = Command::new("tail");
     c.args(["-n", n]).args(files).stderr(Stdio::null());
-    let _ = spawn(c, To::Terminal, out, &mut std::io::sink());
+    let _ = spawn(c, None, To::Terminal, out, &mut std::io::sink());
 }
 
 /// The fields of an awk record split by the default FS (spaces and tabs).
