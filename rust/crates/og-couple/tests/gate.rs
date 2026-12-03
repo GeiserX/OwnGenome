@@ -1,0 +1,400 @@
+//! Synthetic release-gate regressions for condition and input evidence.
+
+mod common;
+
+use common::{Dir, by_gene, cell, og, read, repo};
+
+const COLUMNS: &str = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT";
+const PED: &str = "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\t.\tB\nB\tmale\t.\t.\tA\n";
+
+fn vcf(samples: &str, records: &str) -> String {
+    format!("##fileformat=VCFv4.2\n{COLUMNS}\t{samples}\n{records}")
+}
+
+fn run(t: &Dir, a: &str, b: &str, opts: &[&str]) -> (u8, String) {
+    let ped = t.put("ped.tsv", PED);
+    let a = format!("A={}", t.put("a.vcf", a));
+    let b = format!("B={}", t.put("b.vcf", b));
+    let genes = repo("assets/carrier_genes.tsv");
+    let out = t.path("out");
+    let mut args = vec![
+        "--pedigree",
+        &ped,
+        "--genes",
+        &genes,
+        "--clinvar",
+        &a,
+        "--clinvar",
+        &b,
+        "--out-dir",
+        &out,
+    ];
+    args.extend_from_slice(opts);
+    og("screen", &args)
+}
+
+fn hit(site: &str, gene: &str, condition: &str, genotype: &str) -> String {
+    format!(
+        "{site}\t.\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;CLNDN={condition}\tGT:GQ:DP\t{genotype}\n"
+    )
+}
+
+#[test]
+fn a1_conditions_and_modes_do_not_follow_the_gene_symbol() {
+    let t = Dir::new("gate-a1");
+    let dominant = hit(
+        "chr13\t20189359\t17011\tG\tA",
+        "GJB2",
+        "Palmoplantar_keratoderma_with_deafness",
+        "0/1:60:30",
+    );
+    let recessive = hit(
+        "chr13\t20189500\t.\tAG\tA",
+        "GJB2",
+        "Deafness,_autosomal_recessive_1A;CLNDISDB=OMIM:220290",
+        "0/1:60:30",
+    );
+    let vhl = hit(
+        "chr3\t10149921\t2232\tC\tT",
+        "VHL",
+        "Chuvash_erythrocytosis",
+        "0/1:60:30",
+    );
+    let a = vcf("A", &(dominant.clone() + &vhl));
+    for b in [vcf("B", ""), vcf("B", &recessive)] {
+        let (rc, log) = run(&t, &a, &b, &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(
+            cell(&rows, "GJB2", "offspring_risk"),
+            "condition-specific review"
+        );
+        assert_eq!(cell(&rows, "GJB2", "genotype_model"), ".");
+        assert!(!cell(&rows, "VHL", "explanation").contains("dominant"));
+    }
+    let projected = dominant.replace(
+        "Palmoplantar_keratoderma_with_deafness",
+        "Deafness,_autosomal_recessive_1A;CLNDISDB=OMIM:220290",
+    );
+    let (rc, log) = run(&t, &vcf("A", &projected), &vcf("B", &recessive), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "GJB2", "genotype_model"), ".");
+
+    let (rc, log) = run(&t, &vcf("A", &recessive), &vcf("B", &recessive), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "GJB2", "genotype_model"), "ar_het_cross");
+    assert!(cell(&rows, "GJB2", "offspring_risk").contains("inherit both changes (conditional)"));
+}
+
+#[test]
+fn a2_a_nested_exon_belongs_only_to_its_named_gene() {
+    let t = Dir::new("gate-a2");
+    let a = vcf("A", "");
+    let chat = hit(
+        "chr10\t49640170\t.\tA\tG",
+        "CHAT",
+        "CHAT-related_disorder",
+        "0/1:60:30",
+    );
+    let b = vcf("B", &chat);
+    let nested = "chr10\t49611000\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=49611100\tGT\t0/1\n";
+    let host = "chr10\t49640000\t.\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=49640100\tGT\t0/1\n";
+    let exons = t.put(
+        "exons.bed",
+        "chr10\t49611000\t49611100\tSLC18A3\nchr10\t49640000\t49640100\tCHAT\n",
+    );
+    for (record, result, finding) in [
+        (nested, "one_partner", "."),
+        (host, "shared", "Delly candidate"),
+    ] {
+        let delly = format!("A={}", t.put("delly.vcf", &vcf("A", record)));
+        let (rc, log) = run(&t, &a, &b, &["--delly", &delly, "--exons", &exons]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(cell(&rows, "CHAT", "result"), result);
+        assert!(cell(&rows, "CHAT", "findings_a").contains(finding));
+        assert_eq!(cell(&rows, "CHAT", "genotype_model"), ".");
+        if result == "one_partner" {
+            assert_eq!(cell(&rows, "CHAT", "findings_a"), ".");
+            assert!(rows.contains_key("SLC18A3"));
+        }
+    }
+    let legacy = t.put("legacy.bed", "chr10\t49611000\t49611100\n");
+    let delly = format!("A={}", t.put("delly.vcf", &vcf("A", nested)));
+    let (rc, log) = run(&t, &a, &b, &["--delly", &delly, "--exons", &legacy]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        read(&t.path("out/couple_A_B.md")).contains("not assessed (exon BED lacks gene names)")
+    );
+}
+
+#[test]
+fn a3_only_supported_calls_enable_the_genotype_chart() {
+    let t = Dir::new("gate-a3");
+    let cftr = |gt| hit("chr7\t117500000\t.\tA\tG", "CFTR", "Cystic_fibrosis", gt);
+    let good = cftr("0/1:60:30");
+    let weak = cftr("0/1:12:30");
+    for (variants, model) in [
+        (good.clone(), "ar_het_cross"),
+        (weak, "."),
+        (good.clone() + &good, "."),
+    ] {
+        let (rc, log) = run(&t, &vcf("A", &variants), &vcf("B", &good), &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(cell(&rows, "CFTR", "genotype_model"), model);
+        assert!(!cell(&rows, "CFTR", "explanation").contains("affected"));
+    }
+
+    let hypomorph = hit(
+        "chr9\t34649445\t.\tA\tG",
+        "GALT",
+        "Galactosemia",
+        "0/1:60:30",
+    );
+    let galt = hit(
+        "chr9\t34650000\t.\tA\tC",
+        "GALT",
+        "Galactosemia",
+        "0/1:60:30",
+    );
+    let (rc, log) = run(&t, &vcf("A", &hypomorph), &vcf("B", &galt), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "GALT", "genotype_model"), ".");
+    assert!(cell(&rows, "GALT", "explanation").contains("low-function allele"));
+
+    // The live consumer must not infer the chart from an older numeric risk string.
+    let js = read(&repo("assets/live/family-page.js"));
+    assert!(js.contains("fourChildren(r.genotype_model)"));
+    assert!(js.contains("of inheriting both changes"));
+    assert!(!js.contains("1 in 4 affected"));
+}
+
+#[test]
+fn a4_pcdh19_follows_female_limited_inheritance() {
+    let t = Dir::new("gate-a4");
+    let pcdh19 = |gt| {
+        hit(
+            "chrX\t100300000\t.\tA\tG",
+            "PCDH19",
+            "PCDH19_clustering_epilepsy",
+            gt,
+        )
+    };
+    let mecp2 = hit(
+        "chrX\t154030000\t.\tA\tG",
+        "MECP2",
+        "Rett_syndrome",
+        "0/1:60:30",
+    );
+    let (rc, log) = run(
+        &t,
+        &vcf("A", &(pcdh19("0/1:60:30") + &mecp2)),
+        &vcf("B", ""),
+        &[],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    let maternal = cell(&rows, "PCDH19", "explanation");
+    assert!(
+        maternal.contains("1 in 2 chance")
+            && maternal.contains("hemizygous males are usually spared")
+    );
+    assert!(
+        cell(&rows, "MECP2", "explanation")
+            .contains("a daughter or a son who inherits it can be affected")
+    );
+
+    let (rc, log) = run(&t, &vcf("A", ""), &vcf("B", &pcdh19("1:60:30")), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(
+        cell(&rows, "PCDH19", "offspring_risk"),
+        "B: every daughter inherits"
+    );
+    assert!(cell(&rows, "PCDH19", "explanation").contains("Sons inherit the paternal Y"));
+}
+
+#[test]
+fn a5_fmr1_reports_repeat_bands_and_transmission_separately() {
+    let t = Dir::new("gate-a5");
+    let repeats = |sample, call| {
+        vcf(
+            sample,
+            &format!("chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI\t{call}\n"),
+        )
+    };
+    let a = vcf("A", "");
+    let b = vcf("B", "");
+    let father = format!("B={}", t.put("father.vcf", &repeats("B", "60:59-61")));
+    for (call, needle) in [
+        ("30/55:29-31/55-57", "1 in 2 chance of inheriting"),
+        (
+            "60/220:59-61/210-230",
+            "one of the two expanded maternal alleles",
+        ),
+        ("30/198:29-31/192-208", "transmission unresolved"),
+    ] {
+        let mother = format!("A={}", t.put("mother.vcf", &repeats("A", call)));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &mother, "--eh", &father]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        let finding = cell(&rows, "FMR1", "findings_a");
+        let why = cell(&rows, "FMR1", "explanation");
+        let risk = cell(&rows, "FMR1", "offspring_risk");
+        assert_eq!(cell(&rows, "FMR1", "inheritance"), "X-repeat");
+        assert!(why.contains(needle) || risk.contains(needle));
+        assert!(why.contains("paternal premutation"));
+        assert!(!risk.contains("sons 1 in 2") && !risk.contains("daughters 1 in 2"));
+        if call.starts_with("60") {
+            assert!(finding.contains("60 CGG (59–61, premutation range)"));
+            assert!(finding.contains("220 CGG (210–230, full mutation range)"));
+        }
+        if call.contains("198") {
+            assert!(finding.contains("unresolved repeat band"));
+        }
+    }
+}
+
+#[test]
+fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
+    let t = Dir::new("gate-cyp21a2");
+    let condition = "Congenital_adrenal_hyperplasia_due_to_21-hydroxylase_deficiency";
+    let q318x = hit(
+        "chr6\t32040421\t12169\tC\tT",
+        "CYP21A2",
+        condition,
+        "0/1:60:40",
+    );
+    let independent_a = hit("chr6\t32040380\t.\tA\tG", "CYP21A2", condition, "0/1:60:40");
+    let b = vcf(
+        "B",
+        &hit("chr6\t32040390\t.\tC\tA", "CYP21A2", condition, "0/1:60:40"),
+    );
+    let a = vcf("A", &q318x);
+    let table = |modules, copies| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{copies}\nmodule_total\t{modules}\n\
+             expected_total\t4\nfinding\tconversion\nconversion_sites\tPSV_Q318X\n"
+        )
+    };
+    let duplicated = format!("A={}", t.put("duplicated.tsv", &table(5, 2)));
+    let ordinary = format!("A={}", t.put("ordinary.tsv", &table(4, 1)));
+    let result = |a, opts: &[&str]| {
+        let (rc, log) = run(&t, a, &b, opts);
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&t.path("out/couple_A_B.tsv")),
+            read(&t.path("out/couple_A_B.md")),
+        )
+    };
+    for opts in [&[][..], &["--cyp21a2", duplicated.as_str()][..]] {
+        let (rows, report) = result(&a, opts);
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
+        assert_eq!(cell(&rows, "CYP21A2", "genotype_model"), ".");
+        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".");
+        assert!(cell(&rows, "CYP21A2", "findings_b").contains("32040390"));
+        assert!(report.contains("Q318X"));
+        assert!(report.contains("Carrier status requires CYP21A2 copy assignment"));
+        if !opts.is_empty() {
+            assert!(report.contains("5 RCCX modules (4 expected)"));
+        }
+    }
+
+    let (rows, _) = result(&a, &["--cyp21a2", &ordinary]);
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
+    assert_eq!(cell(&rows, "CYP21A2", "genotype_model"), ".");
+    assert!(cell(&rows, "CYP21A2", "findings_a").contains("PSV sites"));
+
+    let independently_positive = vcf("A", &(q318x + &independent_a));
+    let (rows, _) = result(&independently_positive, &["--cyp21a2", &duplicated]);
+    assert!(cell(&rows, "CYP21A2", "findings_a").contains("32040380"));
+    assert!(!cell(&rows, "CYP21A2", "findings_a").contains("32040421"));
+}
+
+#[test]
+fn fmr1_requires_expansion_evidence_and_words_full_mutations_separately() {
+    let t = Dir::new("gate-fmr1-bands");
+    let repeats = |sample, filter, call| {
+        vcf(
+            sample,
+            &format!(
+                "chrX\t147912050\t.\tC\t<STR>\t.\t{filter}\tVARID=FMR1\tREPCN:REPCI\t{call}\n"
+            ),
+        )
+    };
+    let a = vcf("A", "");
+    let b = vcf("B", "");
+    let mother = |filter, call| {
+        format!(
+            "A={}",
+            t.put("mother.vcf", &repeats("A_sorted", filter, call))
+        )
+    };
+    let am = mother("LowDepth", "30/31:29-31/.");
+    let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!by_gene(&t.path("out/couple_A_B.tsv")).contains_key("FMR1"));
+
+    let am = mother("LowDepth", "30/54:29-31/53-55");
+    let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(cell(&rows, "FMR1", "offspring_risk").contains("transmission unresolved"));
+
+    let am = mother("PASS", "30/220:29-31/210-230");
+    let bf = format!(
+        "B={}",
+        t.put(
+            "father.vcf",
+            &repeats("aligned_father", "PASS", "220:210-230")
+        )
+    );
+    let (rc, log) = run(&t, &a, &b, &["--eh", &am, "--eh", &bf]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    let why = cell(&rows, "FMR1", "explanation");
+    assert!(why.contains("maternally inherited full mutation"));
+    assert!(why.contains("paternal full-mutation-range"));
+    assert!(!why.contains("premutation"));
+}
+
+#[test]
+fn a6_validates_completion_and_chooses_the_named_sample() {
+    let b = vcf("B", "");
+    let rec = hit(
+        "chr7\t117500000\t.\tA\tG",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/0:60:30\t0/1:60:30",
+    );
+    for (i, a) in [
+        String::new(),
+        "##fileformat=VCFv4.2\n".to_owned(),
+        vcf("B", ""),
+        vcf("A", "chr7\t117500000\n"),
+        vcf("A", "").trim_end().to_owned(),
+        vcf("A", "").replace("#CHROM", "##PGP_CLINVAR_HIT_COUNT=1\n#CHROM"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let t = Dir::new(&format!("gate-a6-invalid-{i}"));
+        let (rc, log) = run(&t, a, &b, &[]);
+        assert_eq!(rc, 2, "{log}");
+        assert!(log.contains("VCF for A not assessed"), "{log}");
+        if i == 2 {
+            assert!(log.contains("bcftools reheader"), "{log}");
+        }
+        assert!(read(&t.path("out/couple_A_B.tsv")).is_empty());
+    }
+    let t = Dir::new("gate-a6-valid");
+    let (rc, log) = run(&t, &vcf("other\tA", &rec), &b, &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(rows.contains_key("CFTR"));
+    assert!(read(&t.path("out/couple_A_B.md")).contains("| B | 0 / 0 |"));
+}
