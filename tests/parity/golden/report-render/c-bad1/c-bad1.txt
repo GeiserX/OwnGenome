@@ -46,7 +46,7 @@
 ## Mitochondrial Variants (Mutect2)
 ---
   [could not be read: KeyError: 'length']
-## Lp(a): LPA KIV-2 Repeat Count and Risk Variants
+## Lp(a): LPA KIV-2 Repeat Count and LPA Markers
 ---
   [could not be read: S_lpa_kiv2.tsv has no status row (estimated, too little depth or not assessed)]
 ## Clonal Haematopoiesis (CHIP, step 49)
