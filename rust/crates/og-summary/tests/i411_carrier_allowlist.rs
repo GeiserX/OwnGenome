@@ -77,7 +77,8 @@ fn words(values: &Value, gene: &str, keys: &[&str]) -> Vec<String> {
                         continue;
                     }
                     fields.push(format!(
-                        "{key}:{}:{}:{}:{}",
+                        "{key}:{}:{}:{}:{}:{}",
+                        text("call_evidence"),
                         text("genotype"),
                         text("pair"),
                         text("verdict"),
@@ -288,6 +289,11 @@ fn matrix_of_210_small_variant_shapes() {
                 };
                 let has_outcome = |rows: &[String]| {
                     rows.iter().any(|row| {
+                    if support == Support::Missing {
+                        let key = row.split(':').next().unwrap_or_default();
+                        return matches!(key, "not_reported" | "uncertain")
+                            && row.contains(og_clinvar::MISSING_READ_QUALITY);
+                    }
                     row.ends_with("two variants found, phase not determined; confirm with clinical testing")
                         || row.ends_with("result unclear; confirm with clinical testing")
                 })

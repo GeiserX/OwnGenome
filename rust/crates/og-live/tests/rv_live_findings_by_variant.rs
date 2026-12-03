@@ -153,7 +153,8 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
         })
         .collect();
     assert_eq!(gla.len(), 1, "GLA chrX:101398000 should be one finding");
-    assert_eq!(text(field(gla[0], "level")), "act");
+    assert_eq!(text(field(gla[0], "level")), "review");
+    assert!(text(field(gla[0], "text")).contains("Confirm with clinical testing"));
 
     // The act count equals the number of distinct act findings (no duplicate variants).
     let act_findings: Vec<&Value> = findings
@@ -164,9 +165,7 @@ fn brca1_variant_is_one_act_finding_with_all_four_sources() {
         int_val(field(field(&doc, "levels"), "act")) as usize,
         act_findings.len()
     );
-    // On all.json: 6 SF (MUTYH x2, BRCA1, GLA, MYBPC3, MSH2) + 1 CPSR-only (BRCA2)
-    // + 1 two-hits (SMN1) + any non-variant act findings (SV/STR/MUC1), with zero
-    // duplicates between SF, CPSR and carrier.
+    // The measured BRCA1 allele is the same finding across SF, CPSR and carrier.
     let act_brca1 = act_findings
         .iter()
         .filter(|f| {
@@ -458,6 +457,37 @@ fn a_carrier_row_keeps_its_level_over_the_same_clinvar_record() {
             .any(|(k, v)| k == "Carrier list" && v.contains("dominant AD")),
         "{dom:?}"
     );
+}
+
+#[test]
+fn a_saved_dominant_carrier_row_with_held_evidence_stays_in_review() {
+    let summary = r#"{"sections": {
+      "carrier": {"state": "ok", "data": {"genes_on_list": 1, "carriers": [{
+        "gene": "DEMOA", "variant": "chr7:150 C>T", "genotype": "het", "zygosity": "het",
+        "condition": "Synthetic condition", "inheritance": "AR", "dominant": "AD",
+        "significance": "Pathogenic", "stars": 3, "low_confidence": true,
+        "call_evidence": "Genotyping array call. Confirm with clinical testing"
+      }], "hom_or_hemizygous": [], "set_aside": []}}}
+    }"#;
+    let doc = build_from(summary);
+    assert_eq!(
+        ids(&doc),
+        [(
+            "variant-7-150-c-t".into(),
+            "review".into(),
+            "carrier-list".into()
+        )]
+    );
+    let finding = &list(field(&doc, "findings"))[0];
+    assert!(text(field(finding, "title")).starts_with("Unconfirmed variant"));
+    assert!(text(field(finding, "text")).contains("Confirm with clinical testing"));
+
+    let measured = summary.replace(
+        r#", "low_confidence": true,
+        "call_evidence": "Genotyping array call. Confirm with clinical testing""#,
+        r#", "low_confidence": false"#,
+    );
+    assert!(ids(&build_from(&measured)).is_empty());
 }
 
 #[test]

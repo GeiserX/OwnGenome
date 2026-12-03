@@ -2299,6 +2299,46 @@ fn contraindications_require_call_evidence_from_the_hits_file() {
 }
 
 #[test]
+fn contraindications_use_the_named_vcf_sample() {
+    let work = Scratch::new("contra-samples");
+    let report = pheno_report(Some("2.0"));
+    let hits = "\
+##fileformat=VCFv4.2\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tFIRST\tSECOND\n\
+chr15\t89300001\t.\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/0:60:35\t0/1:60:35\n\
+chr15\t89300002\t.\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic\tGT:GQ:DP\t0/1:60:35\t0/1:.:.\n";
+    let opts = contra_opts(contra(), Some(hits.to_owned()), None);
+    for (sample, pos, other_pos, held) in [
+        ("SECOND", 89300001, 89300002, true),
+        ("FIRST", 89300002, 89300001, false),
+    ] {
+        let got = run_report(&work, sample, &report, &opts);
+        assert_eq!(got.rc, 0);
+        let text = contra_section(&got.rec);
+        assert_eq!(
+            text.matches("WARNING: valproic acid -- POLG").count(),
+            1,
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("chr15:{pos} C>T, genotype 0/1")),
+            "{text}"
+        );
+        assert!(!text.contains(&format!("chr15:{other_pos}")), "{text}");
+        assert_eq!(
+            text.contains("1 ClinVar hit(s) need clinical confirmation"),
+            held,
+            "{text}"
+        );
+    }
+    let unknown = run_report(&work, "ABSENT", &report, &opts);
+    assert_eq!(unknown.rc, 0);
+    let text = contra_section(&unknown.rec);
+    assert!(text.contains("Not checked:"), "{text}");
+    assert!(!text.contains("WARNING: valproic acid"), "{text}");
+}
+
+#[test]
 fn no_or_an_unreadable_hits_table() {
     let work = Scratch::new("contranohits");
     let rep = pheno_report(Some("2.0"));

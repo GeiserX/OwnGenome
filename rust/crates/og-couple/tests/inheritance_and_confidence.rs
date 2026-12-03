@@ -91,8 +91,8 @@ fn a_gene_with_a_dominant_condition_reads_that_a_child_can_be_affected() {
     ]);
     let b = plain(&[hit(
         "BRCA1",
-        "GT",
-        "0/1",
+        "GT:GQ:DP",
+        "0/1:60:35",
         "Hereditary_breast_ovarian_cancer_syndrome",
     )]);
     let (rows, md) = screen(&t, "d", &a, &b, true);
@@ -443,11 +443,9 @@ fn an_array_match_alone_does_not_supply_a_partner_carrier_call() {
     );
     let (rows, report) = screen(&t, "array", &confirmed, &array, true);
     assert!(report.contains("Genotyping array call"), "{report}");
-    assert!(
-        !rows
-            .get("CFTR")
-            .is_some_and(|row| row["offspring_risk"] == "1 in 4 per pregnancy")
-    );
+    assert_eq!(cell(&rows, "CFTR", "result"), "one_partner");
+    assert!(cell(&rows, "CFTR", "findings_a").contains("ClinVar 9001"));
+    assert!(!cell(&rows, "CFTR", "findings_b").contains("ClinVar 9001"));
 }
 
 #[test]

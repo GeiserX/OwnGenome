@@ -378,6 +378,32 @@ fn both_reports_render_cpsr_disagreements_and_database_versions() {
 }
 
 #[test]
+fn cpsr_separates_confirmation_from_numeric_depth_failures() {
+    use og_render::sections::{clinvar::D, cpsr};
+
+    let data = loads(
+        r#"{"call_floor_dp":10,"low_confidence":2,"plp":[
+            {"gene":"DEMOA","variant":"chr1:100 C>T","final":"Pathogenic","dp":35,
+             "low_confidence":true,"call_evidence":"Genotyping array call. Confirm with clinical testing"},
+            {"gene":"DEMOB","variant":"chr1:200 G>A","final":"Pathogenic","dp":6,
+             "low_confidence":true}
+        ]}"#,
+    )
+    .unwrap();
+    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&Value::Null, "databases")).unwrap();
+    let text = lines.join("\n");
+    has(
+        &text,
+        &[
+            "P/LP rows needing clinical confirmation: 1",
+            "P/LP rows below the depth floor (DP below 10): 1",
+            "DEMOA chr1:100 C>T: final Pathogenic; Genotyping array call. Confirm with clinical testing",
+            "DEMOB chr1:200 G>A: final Pathogenic; low-confidence call (DP 6): check the reads",
+        ],
+    );
+}
+
+#[test]
 fn export_and_mosaic_sections_validate_with_the_same_summary_schema() {
     let sample = Sample::new("report-export-mosaic", "S");
     put_export(&sample);
@@ -828,7 +854,8 @@ fn clinvar_reports_show_call_quality_and_allele_frequency() {
                 "frequency: gnomAD AF 0.03; common: unlikely to be a high-penetrance finding",
                 "frequency: gnomAD AF unknown",
                 "call: low-confidence call (GQ 12, DP 6): check the reads",
-                "Low-confidence calls (GQ below 30 or DP below 10), listed but not counted above: 1",
+                "Calls needing confirmation, listed separately: 2",
+                "No genotype quality or read depth. Confirm with clinical testing",
             ],
         );
         has(
@@ -1169,7 +1196,13 @@ fn combined_alleles_are_reported_beside_their_clinvar_stars() {
                 line.trim_start().starts_with("<tr><td>chr22") && line.contains("<td>30000210</td>")
             })
             .unwrap();
-        assert!(snv.trim_end().ends_with("<td></td><td><a class=\"locus\" href=\"http://127.0.0.1:8765/#chr22:30000210\" target=\"_blank\" rel=\"noopener noreferrer\">chr22:30000210</a></td></tr>"));
+        has(
+            snv,
+            &[
+                "<td></td><td>No genotype quality or read depth. Confirm with clinical testing</td>",
+                "<a class=\"locus\" href=\"http://127.0.0.1:8765/#chr22:30000210\"",
+            ],
+        );
     });
 }
 

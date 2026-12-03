@@ -177,6 +177,29 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
     }
 
     #[test]
+    fn optional_evidence_column_distinguishes_array_and_numeric_gq() {
+        let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let row = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP";
+        for (source, call, expected) in [
+            (
+                "##source=OwnGenome-chip-to-vcf\n",
+                "0/1:60:35",
+                crate::ARRAY_REVIEW,
+            ),
+            ("", "0/1:12:35", "."),
+            ("", "0/1:.:.", crate::MISSING_READ_QUALITY),
+        ] {
+            let vcf = format!("##fileformat=VCFv4.2\n{source}{header}{row}\t{call}\n");
+            let mut out = Vec::new();
+            write_hits(vcf.as_bytes(), &mut out, true).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            let columns: Vec<_> = out.trim_end().split('\t').collect();
+            assert_eq!(columns.len(), 14);
+            assert_eq!(&columns[12..], &["yes", expected]);
+        }
+    }
+
+    #[test]
     fn crlf_vcf_preserves_last_format_field_for_low_confidence() {
         let vcf = "##fileformat=VCFv4.2\r\n\
 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\r\n\
