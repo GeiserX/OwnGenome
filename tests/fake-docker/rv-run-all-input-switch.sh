@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+# shellcheck source=variant-pair-fixture.bash
+. "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
 
 export GENOME_DIR="${CASE_WORK}/genome" SKIP_VALIDATION=true
 seed_reference "$GENOME_DIR"
@@ -22,7 +24,7 @@ expect_sheet() {
 }
 
 seed_sample "$GENOME_DIR" "$sample"
-touch "$gvcf" "${gvcf}.tbi"
+seed_fixture_pair "$GENOME_DIR" "$sample"
 run_expect 0 auto_gvcf "${launcher[@]}"
 expect_sheet "${header},gvcf,gvcf_index" "${sample},,,${bam},${bam}.bai,${vcf},${vcf}.tbi,female,${gvcf},${gvcf}.tbi"
 note=$(grep '^NOTE: .*gVCF' "${CASE_WORK}/auto_gvcf.out")
@@ -30,7 +32,7 @@ note=$(grep '^NOTE: .*gVCF' "${CASE_WORK}/auto_gvcf.out")
 
 seed_sample "$GENOME_DIR" s2
 rm -f "${GENOME_DIR}/s2/aligned/s2_sorted.bam" "${GENOME_DIR}/s2/aligned/s2_sorted.bam.bai"
-touch "${GENOME_DIR}/s2/vcf/s2.g.vcf.gz" "${GENOME_DIR}/s2/vcf/s2.g.vcf.gz.tbi"
+seed_fixture_pair "$GENOME_DIR" s2
 run_expect 0 vcf_only "${SCRIPTS}/run-all.sh" s2 female
 [ "$(head -n 1 "${GENOME_DIR}/s2/nextflow/samplesheet.csv")" = "$header" ] || fail "VCF-only input has gVCF columns"
 
@@ -72,7 +74,7 @@ output_lacks auto '^\[Input\].*samplesheet\.csv:'
 run_expect 0 empty_input env INPUT= "${launcher[@]}"
 expect_sheet "${header},gvcf,gvcf_index" "${sample},,,${bam},${bam}.bai,${vcf},${vcf}.tbi,female,${gvcf},${gvcf}.tbi"
 output_has empty_input '^Starting from the existing BAM and VCF: alignment and calling are reused$'
-for f in "$bam" "${bam}.bai" "$vcf" "${vcf}.tbi" "$gvcf" "${gvcf}.tbi"; do
+for f in "$bam" "${bam}.bai" "$vcf" "${vcf}.tbi" "$gvcf" "${gvcf}.tbi" "${gvcf}.pair.tsv"; do
   [ -f "$f" ] || fail "the launcher removed $f"
 done
 
