@@ -100,7 +100,8 @@ get_ref() {
     no-ALT)
       url="${NCBI}/${NOALT_NAME}"
       curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${W}/ref.fa.gz" "$url"
-      want=$(curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "${NCBI}/md5checksums.txt" | awk -v f="./${NOALT_NAME}" '$2 == f {print $1}')
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${W}/ref.md5" "${NCBI}/md5checksums.txt"
+      want=$(awk -v f="./${NOALT_NAME}" '$2 == f {print $1}' "${W}/ref.md5")
       got=$(md5sum "${W}/ref.fa.gz" | awk '{print $1}')
       [ -n "$want" ] && [ "$want" = "$got" ] || { echo "ERROR: ${NOALT_NAME} md5 ${got}, NCBI lists '${want}'" >&2; return 1; }
       gzip -dc "${W}/ref.fa.gz" > "${W}/ref.fa"
@@ -110,7 +111,8 @@ get_ref() {
       url="$BROAD_URL"
       curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${W}/ref.fa" "$url"
       # The bucket reports the object's md5 as base64 in x-goog-hash.
-      want=$(curl -fsSI --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 "$url" | tr -d '\r' | awk -F'md5=' 'tolower($0) ~ /^x-goog-hash:/ && NF > 1 {print $2}' \
+      curl -fsSI --retry 5 --retry-all-errors --retry-delay 10 --connect-timeout 30 -o "${W}/ref.headers" "$url"
+      want=$(tr -d '\r' < "${W}/ref.headers" | awk -F'md5=' 'tolower($0) ~ /^x-goog-hash:/ && NF > 1 {split($2, digest, ","); last=digest[1]} END {print last}' \
         | base64 -d | od -An -v -tx1 | tr -d ' \n')
       got=$(md5sum "${W}/ref.fa" | awk '{print $1}')
       [ -n "$want" ] && [ "$want" = "$got" ] || { echo "ERROR: Broad hg38 md5 ${got}, the bucket reports '${want}'" >&2; return 1; }

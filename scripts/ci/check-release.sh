@@ -166,7 +166,8 @@ check_workflow_contract() {
              (.branches | type == "array" and index("main") != null and all(.[]; startswith("!") | not))))
         else false end;
       def eligible:
-        (.if // "" | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
+        ((if .if == null then "" else .if | tostring end)
+          | gsub("[[:space:]]"; "") | sub("^[$][{][{]"; "") | sub("[}][}]$"; "")) as $condition
         | .["runs-on"] != null and (
           ($condition == "" and (.needs == null or .needs == []))
           or $condition == "always()" or $condition == "!cancelled()");
@@ -182,8 +183,10 @@ check_workflow_contract() {
           else empty end;
       if main_push | not then error("the workflow must run on every main push") else . end
       | [.jobs | to_entries[] | select(.value | eligible) | names] as $names
+      | [.jobs | to_entries[] | names] as $all
       | ($required | split("|"))[] as $name
-      | if ($names | map(select(. == $name)) | length) == 1 then "OK: \($name)"
+      | if ($names | map(select(. == $name)) | length) == 1
+          and ($all | map(select(. == $name)) | length) == 1 then "OK: \($name)"
         else error("expected one main-push job named \($name)") end
     ' <<< "$definition" || die "$workflow does not match the release workflow contract"
   done < <(required_push_jobs)

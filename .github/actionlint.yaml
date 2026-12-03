@@ -4,3 +4,6 @@ paths:
     # https://github.com/rhysd/actionlint/issues/657
     ignore:
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/e2e.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

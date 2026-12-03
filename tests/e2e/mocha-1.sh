@@ -77,7 +77,11 @@ check "MOCHA_IMAGE is pinned by digest" has '@sha256:[0-9a-f]{64}$' "$MOCHA_IMAG
 USAGE=$(docker run --rm "$MOCHA_IMAGE" bcftools +mocha 2>&1 || true)
 check "the image's plugin prints MOCHA_VERSION (${MOCHA_VERSION})" has "\(version ${MOCHA_VERSION}" "$USAGE"
 # shellcheck disable=SC2329  # called through retry, below
-define_at() { curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" | sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p'; }
+define_at() {
+  local version
+  version=$(curl -fsSL --retry 5 --retry-delay 10 --connect-timeout 30 "https://raw.githubusercontent.com/freeseek/mocha/$1/mocha.c" \
+    | sed -n 's/^#define MOCHA_VERSION "\(.*\)"$/\1/p') && printf '%s\n' "$version"
+}
 retry define_at "$MOCHA_COMMIT" > "${T}/define.txt"
 check_eq "mocha.c at MOCHA_COMMIT defines MOCHA_VERSION" "$(cat "${T}/define.txt")" "$MOCHA_VERSION"
 retry define_at 3eacae195e6228877ab354b3bef6c6a7ad360700 > "${T}/define_old.txt"

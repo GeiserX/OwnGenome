@@ -15,8 +15,9 @@ score_summary() {
         FILENAME == ARGV[1] {
             if (FNR == 1) next
             split($0, row, "\t")
+            if (check_floors && ((row[1] != "SNP" && row[1] != "INDEL") || ++floor_rows[row[1]] != 1)) exit 1
             for (i = 2; check_floors && i <= 4; i++) {
-                if (row[i] !~ /^0\.[0-9]+$/) exit 1
+                if (row[i] !~ /^(0\.[0-9]+|1(\.0+)?)$/ || row[i] + 0 <= 0) exit 1
                 floor[row[1], i] = row[i] + 0
             }
             next
@@ -38,12 +39,12 @@ score_summary() {
             fn = count[2]
             fp = count[4]
             query_tp = count[3] - fp - count[5]
-            if (truth_tp < 1 || query_tp < 1) exit 1
+            if (query_tp < 0 || query_tp + fp < 1 || truth_tp + fn < 1) exit 1
             p = query_tp / (query_tp + fp)
             r = truth_tp / (truth_tp + fn)
             score[2] = p
             score[3] = r
-            score[4] = 2*p*r/(p+r)
+            score[4] = p + r > 0 ? 2*p*r/(p+r) : 0
             split("class precision recall f1", metric, " ")
             for (i = 2; check_floors && i <= 4; i++) {
                 if (!(($1, i) in floor)) exit 1
@@ -56,7 +57,10 @@ score_summary() {
             printf "%s\t%s\t%d\t%d\t%d\t%d\t%.9f\t%.9f\t%.9f\n", region, $1,
                 truth_tp, query_tp, fn, fp, p, r, score[4]
         }
-        END { if (failed || seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1 }
+        END {
+            if (failed || seen["SNP"] != 1 || seen["INDEL"] != 1) exit 1
+            if (check_floors && (floor_rows["SNP"] != 1 || floor_rows["INDEL"] != 1)) exit 1
+        }
     ' "$floor_file" "$1" || die "hap.py SNP or INDEL scores failed the chr20 accuracy check in $region"
 }
 
@@ -69,6 +73,8 @@ fi
 [[ ${1:-} == measure && $# == 3 && "$2" == /* && "$3" == /* ]] \
     || die "usage: $0 measure WORK_DIR EVIDENCE_DIR (absolute paths) | scores SUMMARY.csv"
 work=$2 evidence=$3
+[[ "$work" != *[,\"$'\r\n']* && "$evidence" != *[,\"$'\r\n']* ]] \
+    || die "work and evidence paths cannot contain CSV separators (comma, quote or newline)"
 [[ ! -e "$evidence" ]] || die "use a fresh evidence directory"
 revision=$(git rev-parse HEAD)
 # shellcheck source=../../versions.env
@@ -146,7 +152,9 @@ score_summary "$evidence/chr20.summary.csv" /dev/null 0 > "$evidence/scores.tsv"
 {
     printf 'configured_image\tresolved_repo_digests\n'
     for image in "$DEEPVARIANT_IMAGE" "$SAMTOOLS_IMAGE" "$BCFTOOLS_IMAGE" "$HG002_HAPPY_IMAGE"; do
-        printf '%s\t%s\n' "$image" "$(docker image inspect --format '{{json .RepoDigests}}' "$image")"
+        digests=$(docker image inspect --format '{{json .RepoDigests}}' "$image")
+        [[ "$digests" == *sha256:* ]] || die "no repository digest for $image"
+        printf '%s\t%s\n' "$image" "$digests"
     done
 } > "$evidence/images.tsv"
 (

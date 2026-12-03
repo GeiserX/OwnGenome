@@ -622,10 +622,14 @@ need_chrx() {
 # AnnotSV's annotation data, as setup.sh fetches it (5.3 GB; the server is slow).
 need_annotsv() {
   local url="https://www.lbgi.fr/~geoffroy/Annotations/Annotations_Human_${ANNOTSV_ANNOTATIONS_VERSION}.tar.gz"
+  local archive="${IN}/annotsv.tar.gz.part" rc=0
   [ -d "${IN}/annotsv/Annotations_Human/Genes/GRCh38" ] && return 0
   rm -rf "${IN}/annotsv.part" && mkdir -p "${IN}/annotsv.part" || return 1
   echo "downloading ${url}"
-  curl -fsSL --retry 5 --retry-delay 30 --connect-timeout 30 "$url" | tar -xz -C "${IN}/annotsv.part" || return 1
+  curl -fsSL --retry 5 --retry-delay 30 --connect-timeout 30 -o "$archive" "$url" \
+    && tar -xzf "$archive" -C "${IN}/annotsv.part" || rc=$?
+  rm -f "$archive" || return 1
+  [ "$rc" -eq 0 ] || return "$rc"
   mv "${IN}/annotsv.part" "${IN}/annotsv"
   [ -d "${IN}/annotsv/Annotations_Human/Genes/GRCh38" ]
 }

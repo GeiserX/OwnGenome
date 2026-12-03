@@ -56,9 +56,11 @@
 //! Exit 0 when written, 1 when an input cannot be read or parsed (or the
 //! y-bench gate fails, after OUT is written), 2 on a usage error.
 
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, BufWriter, Seek, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::Path;
 use std::path::PathBuf;
@@ -592,7 +594,12 @@ impl PendingOutput {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             let path = destination.with_file_name(tmp);
-            match File::options().write(true).create_new(true).open(&path) {
+            match File::options()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
                 Ok(file) => {
                     let pending = Self {
                         path,
@@ -1020,6 +1027,49 @@ fn accuracy_false_sites(
         .collect())
 }
 
+fn control_checksum(
+    output: &PendingOutput,
+    file: &mut File,
+    manifest: &mut impl Write,
+) -> std::io::Result<()> {
+    // The descriptor was opened before preserving the destination's mode.
+    file.rewind()?;
+    let mut source = BufReader::new(file);
+    let mut digest = Sha256::new();
+    loop {
+        let chunk = source.fill_buf()?;
+        if chunk.is_empty() {
+            break;
+        }
+        digest.update(chunk);
+        let len = chunk.len();
+        source.consume(len);
+    }
+
+    let name = output.destination.as_os_str().as_bytes();
+    let escaped = name.iter().any(|b| matches!(b, b'\\' | b'\n' | b'\r'));
+    if escaped {
+        manifest.write_all(b"\\")?;
+    }
+    for byte in digest.finalize() {
+        write!(manifest, "{byte:02x}")?;
+    }
+    manifest.write_all(b"  ")?;
+    if escaped {
+        for byte in name {
+            match byte {
+                b'\\' => manifest.write_all(b"\\\\")?,
+                b'\n' => manifest.write_all(b"\\n")?,
+                b'\r' => manifest.write_all(b"\\r")?,
+                _ => manifest.write_all(&[*byte])?,
+            }
+        }
+    } else {
+        manifest.write_all(name)?;
+    }
+    manifest.write_all(b"\n")
+}
+
 fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let [query, annotation, truth, bed, reference, removed, added] = args else {
         return Err("expected seven accuracy control paths".into());
@@ -1034,13 +1084,17 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
         let parent = parent.canonicalize().map_err(|e| format!("{name}: {e}"))?;
         Ok(parent.join(p.file_name().ok_or("missing output file name")?))
     };
+    let manifest = output_path(&format!("{removed}.pair.sha256"))?;
     let (removed, added) = (output_path(removed)?, output_path(added)?);
+    if removed == added || removed == manifest || added == manifest {
+        return Err("control output paths must differ from each other and the manifest".into());
+    }
     let fai = format!("{reference}.fai");
     for input in [query.as_str(), annotation, truth, bed, reference, &fai] {
         let path = Path::new(input)
             .canonicalize()
             .map_err(|e| format!("{input}: {e}"))?;
-        if path == removed || path == added || removed == added {
+        if path == removed || path == added || path == manifest {
             return Err("control output paths must differ from each other and all inputs".into());
         }
     }
@@ -1142,8 +1196,16 @@ fn accuracy_controls(args: &[String], out: &mut dyn Write) -> Result<(), String>
     }
     drop_writer.flush().map_err(werr)?;
     add_writer.flush().map_err(werr)?;
+    // The manifest is published last. If either rename fails or an older
+    // manifest is left behind, a reader will reject the incomplete pair.
+    let (manifest_output, manifest_file) = PendingOutput::new(&manifest)?;
+    let mut manifest_writer = BufWriter::new(manifest_file);
+    control_checksum(&drop_output, drop_writer.get_mut(), &mut manifest_writer).map_err(werr)?;
+    control_checksum(&add_output, add_writer.get_mut(), &mut manifest_writer).map_err(werr)?;
+    manifest_writer.flush().map_err(werr)?;
     drop_output.commit()?;
     add_output.commit()?;
+    manifest_output.commit()?;
     writeln!(out, "Removed {dropped} of {tp} true calls. Added {to_add} false calls to {assessed} assessed calls.").map_err(werr)
 }
 

@@ -109,9 +109,11 @@ jobs:
        github.event_name == 'pull_request' ||
        (github.event_name == 'workflow_dispatch' && inputs.job == 'build-fixture'))
     runs-on: ubuntu-latest
-    # Main-push runs can overlap, but fixture uploads are serialized.
+    # Every writer shares the same queue so the notes, assets and manifest
+    # cannot come from different builds of the same fixture release.
     concurrency:
-      group: e2e-fixture-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+      group: e2e-fixture-main
+      queue: max
     # VEP --database answers at Ensembl's pace: 20 to 60 minutes so far.
     timeout-minutes: 150
     permissions:
@@ -134,6 +136,10 @@ jobs:
           REBUILD: ${{ inputs.rebuild }}
         run: |
           tag=$(tr -d '[:space:]' < tests/fixtures/VERSION)
+          if ! [[ "$tag" =~ ^fixture-v[0-9]+$ ]]; then
+            echo "::error::Expected a fixture-v<number> tag in tests/fixtures/VERSION."
+            exit 1
+          fi
           want=$(sha256sum scripts/ci/build-fixture.sh | awk '{print $1}')
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
@@ -221,15 +227,22 @@ jobs:
           # request run) is never taken for a finished one.
           files=()
           for f in *; do [ "$f" = MANIFEST.txt ] || files+=("$f"); done
+          notes="Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md."
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets,isPrerelease,name)
+            if ! jq -e --arg title "Test fixture ${TAG}" '.isPrerelease and .name == $title' <<< "$release" >/dev/null; then
+              echo "::error::Release ${TAG} is not an E2E fixture prerelease."
+              exit 1
+            fi
             # A rebuild in place: drop the old MANIFEST.txt first, or a cut
             # upload would leave it beside half-replaced data.
             # A failed listing stops the step; it must not read as "no manifest".
-            assets=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            assets=$(jq -r '.assets[].name' <<< "$release")
             if grep -qx MANIFEST.txt <<< "$assets"; then
               gh release delete-asset "$TAG" MANIFEST.txt -R "$GITHUB_REPOSITORY" -y
             fi
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes "$notes"
           else
             # A prerelease that is never "latest": the project's real releases
             # stay the ones people see. The tag does not match release.yml's v*.
@@ -238,7 +251,7 @@ jobs:
             # the notes name the commit that built the data.
             gh release create "$TAG" "${files[@]}" -R "$GITHUB_REPOSITORY" \
               --title "Test fixture ${TAG}" \
-              --notes "Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md." \
+              --notes "$notes" \
               --prerelease --latest=false
           fi
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber MANIFEST.txt

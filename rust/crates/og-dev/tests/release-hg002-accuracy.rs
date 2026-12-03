@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -298,6 +299,10 @@ fn controls_change_one_percent_and_preserve_other_records() {
     let annotation = dir.file("annotated.vcf", &annotated);
     let removed = dir.path("removed.vcf");
     let added = dir.path("added.vcf");
+    for path in [&removed, &added] {
+        fs::write(path, "existing control").unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o200)).unwrap();
+    }
     let args = [
         &query_path,
         &annotation,
@@ -314,8 +319,27 @@ fn controls_change_one_percent_and_preserve_other_records() {
         "Removed 2 of 200 true calls. Added 2 false calls to 201 assessed calls.\n"
     );
 
+    for path in [&removed, &added] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o200
+        );
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
     let removed_text = fs::read_to_string(&removed).unwrap();
     let added_text = fs::read_to_string(&added).unwrap();
+    let manifest = format!("{removed}.pair.sha256");
+    let checksums = fs::read_to_string(&manifest).unwrap();
+    assert_eq!(
+        checksums,
+        format!(
+            "{}  {}\n{}  {}\n",
+            digest(&removed_text),
+            fs::canonicalize(&removed).unwrap().display(),
+            digest(&added_text),
+            fs::canonicalize(&added).unwrap().display()
+        )
+    );
     assert_eq!(query.lines().count() - removed_text.lines().count(), 2);
     assert!(removed_text.contains("chr20\t40000\t"));
     assert_eq!(added_text.lines().count() - query.lines().count(), 2);
@@ -333,6 +357,11 @@ fn controls_change_one_percent_and_preserve_other_records() {
     assert_eq!(code, 1);
     assert!(err.contains("must differ"));
     assert_eq!(fs::read_to_string(&query_path).unwrap(), query);
+    bad[6] = &manifest;
+    let (code, _, err) = evidence("accuracy-controls", &bad.map(String::as_str));
+    assert_eq!(code, 1);
+    assert!(err.contains("must differ"));
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), checksums);
 }
 
 #[test]

@@ -291,7 +291,8 @@ reference="$GENOME_DIR/reference/GRCh38_no_alt_analysis_set.fasta"
 ./bin/og dev evidence accuracy-controls \
     "$GENOME_DIR/HG002/vcf/HG002.vcf.gz" "$EVIDENCE/v421.vcf.gz" \
     "$EVIDENCE/input/$v421.vcf.gz" "$EVIDENCE/input/${v421}_noinconsistent.bed" \
-    "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf"
+    "$reference" "$EVIDENCE/removed.vcf" "$EVIDENCE/added.vcf" &&
+    sha256sum --check "$EVIDENCE/removed.vcf.pair.sha256" || exit 1
 
 source "$SCORER/versions.env"
 
