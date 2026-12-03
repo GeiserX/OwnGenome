@@ -623,10 +623,11 @@ fn named_production_and_locus_probes() {
     // call, and the same sample's measured X copy number.
     let one_x_het = call(("chrX", 153_730_010, "A", "T"), "ABCD1", "0/1", ".", "");
     let par_het = call(("chrX", 600_000, "A", "T"), "ABCD1", "0/1", ".", "");
-    for (cn, candidate, expected, other) in [
-        ("1", &one_x_het, "uncertain", "carriers"),
-        ("2", &one_x_het, "carriers", "uncertain"),
-        ("1", &par_het, "carriers", "uncertain"),
+    // The PAR call keeps its diploid genotype while its disposition needs review.
+    for (cn, candidate, expected, other, genotype) in [
+        ("1", &one_x_het, "uncertain", "carriers", "unknown"),
+        ("2", &one_x_het, "carriers", "uncertain", "het"),
+        ("1", &par_het, "uncertain", "carriers", "het"),
     ] {
         let vcf = format!("{head}{}\n", candidate.join("\t"));
         std::fs::write(dir.join("indexcov/indexcov-indexcov.ped"), ped(cn, "1")).unwrap();
@@ -637,7 +638,9 @@ fn named_production_and_locus_probes() {
         let carrier = &object(&sections["carrier"])["data"];
         let matching = words(carrier, "ABCD1", &[expected]);
         assert_eq!(matching.len(), 1, "X copies {cn}, candidate: {candidate:?}");
+        assert_eq!(matching[0].split(':').nth(2), Some(genotype));
         assert!(words(carrier, "ABCD1", &[other]).is_empty());
+        assert!(words(carrier, "ABCD1", &["hom_or_hemizygous"]).is_empty());
         if expected == "uncertain" {
             assert!(matching[0].ends_with("result unclear; confirm with clinical testing"));
         }
