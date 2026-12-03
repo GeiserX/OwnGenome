@@ -122,7 +122,8 @@ workflow SV {
             .map { meta, sv_vcf, delly_vcf, cnvpytor_vcf -> [meta, sv_vcf, delly_vcf ?: [], cnvpytor_vcf ?: []] }
         ANNOTSV(ch_annotsv_input, ch_annotsv_annotations,
                 Channel.value(file("${projectDir}/assets/par_grch38.bed", checkIfExists: true)),
-                Channel.value(file("${projectDir}/assets/sv_rule_regions.tsv", checkIfExists: true)))
+                Channel.value(file("${projectDir}/assets/sv_rule_regions.tsv", checkIfExists: true)),
+                Channel.value(file("${projectDir}/bin/annotsv-deletions.tcl", checkIfExists: true)))
         ch_annotsv_raw     = ANNOTSV.out.input_vcf
         ch_annotsv_tsv     = ANNOTSV.out.annotated_tsv
         ch_annotsv_checked = ANNOTSV.out.class4_5_checked

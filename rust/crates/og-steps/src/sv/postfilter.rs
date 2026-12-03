@@ -25,6 +25,8 @@
 //! - `Clinical_common`: `yes` when a single benign BED record has AF at
 //!   least 1% and at least 50% reciprocal overlap with the call. A check
 //!   with insufficient evidence reads `unknown`;
+//! - `Clinical_common_exact`: a common same-type copy loss or gain with
+//!   identical interval boundaries, used for secondary findings;
 //! - `AnnotSV_class`: AnnotSV's own class; `ACMG_class` is the class after
 //!   these checks;
 //! - `Depth_support`: duphold's DHFFC (< 0.7 for a deletion) or DHBFC
@@ -113,10 +115,16 @@ pub const ADDED: [&str; 10] = [
 ];
 /// The columns `--consensus` adds.
 pub const SUPPORT: [&str; 2] = ["Support", "Support_callers"];
+/// Source VCF FILTER, before any AnnotSV classification.
+pub const SOURCE_FILTER: &str = "Source_filter";
+/// Genes whose transcript breakpoints or coding exons support the SV mechanism.
+pub const DISRUPTED_GENES: &str = "Disrupted_genes";
 /// The column the benign records' coordinates add, after `Common`.
 pub const BENIGN_MATCH: &str = "Benign_match";
-/// Per-record common evidence used by the clinical rules.
+/// Per-record common overlap evidence.
 pub const CLINICAL_COMMON: &str = "Clinical_common";
+/// Per-record common evidence at identical copy loss or gain boundaries.
+pub const CLINICAL_COMMON_EXACT: &str = "Clinical_common_exact";
 /// `Population_source` of a call AnnotSV gives no benign-set frequency.
 pub const NO_FREQUENCY: &str = "no frequency data";
 
@@ -184,6 +192,7 @@ struct Transcript {
     tx: String,
     gene: String,
     minus: bool,
+    coding: Option<(i64, i64)>,
     /// (start0, end1), sorted.
     exons: Vec<(i64, i64)>,
 }
@@ -371,6 +380,9 @@ fn read_transcripts(path: &str, chroms: &HashSet<String>) -> Result<Transcripts,
             tx: c[5].to_owned(),
             gene: c[4].to_owned(),
             minus: c[3] == "-",
+            coding: int(c[6])
+                .zip(int(c[7]))
+                .filter(|&(a, b)| start <= a && a < b && b <= end),
             exons,
         });
         Ok(())
@@ -413,6 +425,39 @@ fn exon_edge(chrom: &str, start: i64, end: i64, tx: &Transcripts) -> (&'static s
     ("no", String::new())
 }
 
+/// A DEL must affect coding bases. For other supported event types, a
+/// breakpoint must land inside a transcript of the overlapping gene.
+fn disrupted_genes(row: &Row, tx: &Transcripts) -> String {
+    let Some((start, end)) = row.start_end() else {
+        return String::new();
+    };
+    let genes: HashSet<_> = row.get("Gene_name").split(';').collect();
+    let c = chrom_key(row.get("SV_chrom"));
+    let kind = row.kind();
+    let mut disrupted = std::collections::BTreeSet::new();
+    for i in tx.window(c, start, end) {
+        let t = &tx.chrom(c)[i];
+        if !genes.contains(t.gene.as_str()) {
+            continue;
+        }
+        let affects = match kind.as_str() {
+            "DEL" => t.coding.is_some_and(|(cds_start, cds_end)| {
+                t.exons
+                    .iter()
+                    .any(|&(a, b)| a.max(cds_start).max(start) < b.min(cds_end).min(end))
+            }),
+            "DUP" | "INV" | "INS" | "BND" => [start, end]
+                .into_iter()
+                .any(|bp| t.start < bp && bp < t.end),
+            _ => false,
+        };
+        if affects {
+            disrupted.insert(t.gene.as_str());
+        }
+    }
+    disrupted.into_iter().collect::<Vec<_>>().join(";")
+}
+
 /// The prefix of AnnotSV's benign-set columns for the call's type.
 fn benign_columns(row: &Row) -> Option<&'static str> {
     Some(match row.kind().as_str() {
@@ -439,7 +484,7 @@ fn population(row: &Row) -> (Option<f64>, String) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct BedSpan {
     start: u64,
     end: u64,
@@ -576,11 +621,17 @@ impl BenignBed {
         })
     }
 
-    fn common(&self, chrom: &str, call: BedSpan) -> &'static str {
+    fn common(&self, chrom: &str, call: BedSpan, exact: bool) -> &'static str {
         let mut unknown = self.incomplete;
         if let Some(index) = self.by_chrom.get(chrom) {
             for &(start, end, common) in index.overlapping(call.start, call.end) {
-                if call.matches(BedSpan { start, end }) {
+                let record = BedSpan { start, end };
+                let matches = if exact {
+                    call == record
+                } else {
+                    call.matches(record)
+                };
+                if matches {
                     if common == Some(true) {
                         return "yes";
                     }
@@ -592,11 +643,14 @@ impl BenignBed {
     }
 }
 
-fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>) -> &'static str {
+fn clinical_common(row: &Row, beds: &HashMap<&str, BenignBed>, exact: bool) -> &'static str {
+    if exact && row.sv_kind() == SvKind::Other {
+        return "unknown";
+    }
     let bed = benign_columns(row).and_then(|kind| beds.get(kind));
     let chrom = chrom_key(row.get("SV_chrom"));
     match (bed, call_span(row)) {
-        (Some(bed), Some(call)) if !chrom.is_empty() => bed.common(chrom, call),
+        (Some(bed), Some(call)) if !chrom.is_empty() => bed.common(chrom, call, exact),
         _ => "unknown",
     }
 }
@@ -1057,7 +1111,16 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
             .collect(),
         rows: Vec::with_capacity(rows.len()),
     };
+    let supplied_filter = keys.iter().any(|k| k == "FILTER") && tx.is_some();
+    if supplied_filter {
+        checked
+            .cols
+            .extend([SOURCE_FILTER.to_owned(), DISRUPTED_GENES.to_owned()]);
+    }
     if let Some(i) = checked.cols.iter().position(|c| c == "Common") {
+        if benign_dir.is_some() {
+            checked.cols.insert(i + 1, CLINICAL_COMMON_EXACT.to_owned());
+        }
         if clinical {
             checked.cols.insert(i + 1, CLINICAL_COMMON.to_owned());
         }
@@ -1111,6 +1174,15 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
         let set = |row: &mut HashMap<String, String>, k: &str, v: String| {
             row.insert(k.to_owned(), v);
         };
+        if supplied_filter {
+            set(&mut o_row, SOURCE_FILTER, r.get("FILTER").to_owned());
+            set(
+                &mut o_row,
+                DISRUPTED_GENES,
+                tx.as_ref()
+                    .map_or_else(String::new, |t| disrupted_genes(r, t)),
+            );
+        }
         set(&mut o_row, "Caller", caller);
         set(&mut o_row, "Exon_edge", edge.to_owned());
         set(&mut o_row, "Exon_edge_detail", edge_detail);
@@ -1135,7 +1207,14 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
             set(
                 &mut o_row,
                 CLINICAL_COMMON,
-                clinical_common(r, &beds).to_owned(),
+                clinical_common(r, &beds, false).to_owned(),
+            );
+        }
+        if benign_dir.is_some() {
+            set(
+                &mut o_row,
+                CLINICAL_COMMON_EXACT,
+                clinical_common(r, &beds, true).to_owned(),
             );
         }
         set(

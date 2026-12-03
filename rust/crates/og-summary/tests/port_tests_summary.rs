@@ -294,6 +294,22 @@ fn either_clinvar_call_floor_marks_a_hit_as_low_confidence() {
 }
 
 #[test]
+fn cpsr_preserves_genotype_and_mode_of_inheritance() {
+    let d = Sample::new("cpsr-inheritance", "S");
+    d.gzip(
+        "cpsr/S.cpsr.grch38.classification.tsv.gz",
+        concat!(
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tASSERTION_AUTHORITY\tGENOTYPE\tCPG_MOI\n",
+            "1_100_A_G\tMUTYH\tPathogenic\tClinVar\theterozygous\tAR\n",
+        ),
+    );
+    let summary = d.collect();
+    let cpsr = data(&summary, "cpsr");
+    expect(cpsr, "plp.0.genotype", r#""heterozygous""#);
+    expect(cpsr, "plp.0.inheritance", r#""AR""#);
+}
+
+#[test]
 fn cpsr_compares_both_class_columns_and_joins_its_read_checks() {
     let d = Sample::new("cpsr", "S");
     put_cpsr(&d);
@@ -386,6 +402,26 @@ fn read_backed_phase_is_kept_in_both_folder_layouts() {
             expect(slivar, "prioritized", "1");
         }
     }
+}
+
+#[test]
+fn legacy_read_backed_phase_is_unknown_in_the_slivar_summary() {
+    let d = Sample::new("pairs-legacy", "S");
+    put_comphet(&d, false);
+    let path = d.path(PAIRS);
+    let old = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("PGP_READ_PHASE_V2", "PGP_READ_PHASE_V1");
+    d.put(PAIRS, old);
+    let summary = d.collect();
+    let slivar = data(&summary, "slivar");
+    expect(slivar, "compound_het_pairs", "3");
+    expect(
+        slivar,
+        "compound_het_phase",
+        r#"{"trans":0,"cis":0,"unknown":3}"#,
+    );
+    expect(slivar, "compound_het_trans", "[]");
 }
 
 #[test]
@@ -634,7 +670,7 @@ fn the_partial_call_construct_scan_and_always_report_rows_reach_the_summary() {
     expect(
         data(&summary, "carrier"),
         "uncertain.0.interpretation",
-        r#""two variants found, phase not determined; confirm with clinical testing""#,
+        r#""result unclear; confirm with clinical testing""#,
     );
 
     let mut hits = Vec::new();

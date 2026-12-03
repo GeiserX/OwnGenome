@@ -16,6 +16,7 @@ og-ancestry.workspace = true
 og-chip.workspace = true
 og-cn.workspace = true
 og-runlog.workspace = true
+og-vcf.workspace = true
 indexmap.workspace = true
 memchr.workspace = true
 

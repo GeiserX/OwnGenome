@@ -121,6 +121,7 @@ impl Carrier {
             }
         }
         let (evidence, read, unread) = locus_records(deletions);
+        let combined = phase::CombinedAlleles::from_hits(recs);
         let mut rows = Vec::new();
         for (gene, indexes) in &groups {
             let calls: Vec<_> = indexes
@@ -144,12 +145,14 @@ impl Carrier {
                     }
                 })
                 .collect();
-            let rule = if genes[gene].inheritance == "AR" {
+            let rule = if gene == "ABCD1" {
+                Rule::Hemizygous
+            } else if genes[gene].inheritance == "AR" {
                 Rule::Recessive
             } else {
                 Rule::Single
             };
-            let result = phase::evaluate(gene, &calls, &evidence, context, rule);
+            let result = phase::evaluate(gene, &calls, &evidence, context, rule, &combined);
             rows.extend(indexes.iter().copied().zip(result.rows));
         }
         rows.sort_by_key(|(i, _)| *i);
@@ -167,7 +170,7 @@ impl Carrier {
                 uncertain.push(item);
             } else {
                 match row.genotype {
-                    Genotype::Hom => both.push(item),
+                    Genotype::Hom | Genotype::Hemi => both.push(item),
                     Genotype::Het => carriers.push(item),
                     Genotype::Unknown | Genotype::Reference => {}
                 }
