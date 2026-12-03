@@ -59,6 +59,7 @@ awk '
     v["vcf"] = "input.vcf.gz"; v["vcf.name"] = "input.vcf.gz"; v["meta.id"] = "S1"
     v["allow_unfiltered"] = "${TEST_ALLOW_UNFILTERED:-false}"; v["task.process"] = "VCF_PRECHECK"
     v["reference"] = "ref.fa"; v["reference_fai"] = "ref.fa.fai"
+    v["validator"] = "validator.sh"; v["vcf_index"] = "input.vcf.gz.tbi"; v["index_type"] = "tbi"
     esc["\\"] = "\\"; esc["$"] = "$"; esc["n"] = "\n"; esc["t"] = "\t"; esc["\""] = "\""; esc["\047"] = "\047"
     out = ""; n = length(body)
     for (i = 1; i <= n; i++) {
@@ -101,7 +102,7 @@ case "$1 ${2:-}" in
     gzip -dc "$3" | grep -v '^#' ;;
   "view -h")
     gzip -dc "$3" | grep '^#' ;;
-  "view input.vcf.gz")
+  "view input.vcf.gz"|"view checked/input.vcf.gz")
     gzip -dc "$2" ;;
   "view -Oz")
     [ "$3" = "-o" ] || exit 2
@@ -138,6 +139,14 @@ esac
 FAKE
 chmod +x "${WORK}/bin/bcftools"
 
+# The fixtures already use reference contig names. Leave the output absent
+# so precheck prepares the unchanged VCF and index with its symlink fallback.
+cat > "${WORK}/validator.sh" <<'FAKE'
+#!/usr/bin/env bash
+test "$#" -eq 6 &&
+  test "$*" = 'normalize input.vcf.gz ref.fa.fai VCF checked/input.vcf.gz tbi'
+FAKE
+
 # --- a small reference -------------------------------------------------------
 # chr1 and chrM, every base G except the REF bases of the fixture's three
 # records: chr1:10000100 A, chr1:10000200 C, chrM:100 T.
@@ -165,6 +174,7 @@ run_precheck() {
   TASK_DIR=$(mktemp -d "${WORK}/task.XXXXXX")
   gzip -c "$1" > "${TASK_DIR}/input.vcf.gz"
   : > "${TASK_DIR}/input.vcf.gz.tbi"
+  ln -s "${WORK}/validator.sh" "${TASK_DIR}/validator.sh"
   ln -s "${WORK}/ref.fa" "${TASK_DIR}/ref.fa"
   ln -s "${WORK}/ref.fa.fai" "${TASK_DIR}/ref.fa.fai"
   set +e
@@ -207,7 +217,8 @@ else
 fi
 
 run_precheck "${FIX}/one_sample.vcf"
-if [ "$RC" -eq 0 ] && ! grep -q 'samples (' <<<"$OUT" &&
+if [ "$RC" -eq 0 ] && [ -L "${TASK_DIR}/checked/input.vcf.gz" ] &&
+   [ -L "${TASK_DIR}/checked/input.vcf.gz.tbi" ] && ! grep -q 'samples (' <<<"$OUT" &&
    grep -q 'FILTER counts PASS=3' <<<"$OUT" && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
    [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK accepts a one-sample VCF and goes on to count FILTER values"
