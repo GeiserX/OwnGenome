@@ -225,11 +225,31 @@ fn verified_ryr1_malignant_hyperthermia_with_aliases_is_still_reported() {
 
 #[test]
 fn ryr1_without_a_specific_condition_needs_review() {
-    for conditions in ["", ";CLNDN=RYR1-related_disorder|not_provided"] {
-        let pos = 38_433_868;
-        let v = tier(ASSETS, vec![ryr1_hit(pos, ".", "C", "T", conditions)]);
-        assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
-        assert!(s(sf_row(&v, pos), "rule_condition").contains("lacks a specific condition"));
+    let pos = 38_433_868;
+    for status in [
+        "reviewed_by_expert_panel",
+        "criteria_provided,_multiple_submitters,_no_conflicts",
+    ] {
+        let record = |conditions| {
+            let mut hit = ryr1_hit(pos, ".", "C", "T", conditions);
+            hit[7] = hit[7].replace("reviewed_by_expert_panel", status);
+            hit
+        };
+        for conditions in ["", ";CLNDN=RYR1-related_disorder|not_provided"] {
+            let v = tier(ASSETS, vec![record(conditions)]);
+            assert!(rows(&v, "clinvar_hits").is_empty(), "{status}: {v:?}");
+            assert!(
+                s(sf_row(&v, pos), "rule_condition").contains("lacks a specific condition"),
+                "{status}: {v:?}"
+            );
+        }
+        let v = tier(
+            ASSETS,
+            vec![record(
+                ";CLNDN=RYR1-related_disorder;CLNDISDB=MONDO:MONDO:0007783",
+            )],
+        );
+        assert_eq!(rows(&v, "clinvar_hits"), [sf_row(&v, pos)], "{status}");
     }
 }
 
