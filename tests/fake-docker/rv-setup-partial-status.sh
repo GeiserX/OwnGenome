@@ -71,7 +71,7 @@ seed_installed() {
   mkdir -p "${g}/roh_af"
   printf 'x\n' > "${g}/roh_af/${ROH_AF_PANEL_URL##*/}"
   printf 'x\n' > "${g}/roh_af/${ROH_AF_PANEL_URL##*/}.tbi"
-  printf 'release=%s eh=%s loci=%s converter=og-str-catalog-1 extra=off\n' \
+  printf 'release=%s eh=%s loci=%s converter=og-str-catalog-3 extra=off\n' \
     "$STRCHIVE_VERSION" "$STRCHIVE_EH_SHA256" "$STRCHIVE_LOCI_SHA256" > "${r}/strchive-${STRCHIVE_VERSION}/catalog.stamp"
   [ "${2:-}" = no-annotsv ] && return 0
   mkdir -p "${a}/Annotations_Human/Genes/GRCh38" "${a}/Annotations_Human/SVincludedInFt/BenignSV/GRCh38"
