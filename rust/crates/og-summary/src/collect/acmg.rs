@@ -688,10 +688,18 @@ fn sf_structural(
             f.insert("caller".into(), opt_s(x.caller.as_deref()));
             f.insert("support".into(), opt_int(x.support));
             f.insert("via".into(), opt_s(via.as_deref()));
-            let apart = match x.clinical_common.as_deref() {
-                Some("yes") => Some("A similar common structural variant overlaps this call. Confirm the breakpoints and coding effect before interpreting it.".into()),
-                Some("no") => None,
-                _ => Some("Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.".into()),
+            let partial =
+                x.gt.as_deref()
+                    .and_then(|gt| Gt::parse(gt.as_bytes()))
+                    .is_some_and(|gt| gt.is_partial());
+            let apart = if partial {
+                Some("The structural variant has a partial genotype. Confirm the genotype before interpreting it.".into())
+            } else {
+                match x.clinical_common.as_deref() {
+                    Some("yes") => Some("A similar common structural variant overlaps this call. Confirm the breakpoints and coding effect before interpreting it.".into()),
+                    Some("no") => None,
+                    _ => Some("Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.".into()),
+                }
             };
             out.push(Cand {
                 kind: Kind::Sv,
@@ -879,11 +887,7 @@ impl Phenotype {
     /// The VCF class is aggregated for the variant, with no class attached
     /// to individual conditions. Use the existing phenotype keys and shared
     /// condition IDs so known synonyms do not look like competing diseases.
-    fn ryr1_aggregate_review(
-        &self,
-        conditions: &[Condition],
-        check_competing: bool,
-    ) -> Option<String> {
+    fn ryr1_aggregate_review(&self, conditions: &[Condition]) -> Option<String> {
         const GENE: &str = "RYR1";
         let matched: Vec<_> = conditions.iter().filter(|c| self.matches(c)).collect();
         if matched.is_empty() {
@@ -894,9 +898,6 @@ impl Phenotype {
                     "ClinVar's aggregate classification lacks a specific condition for {}. Check the condition-specific classification.",
                     self.name
                 ));
-        }
-        if !check_competing {
-            return None;
         }
         let competing: Vec<_> = conditions
             .iter()
@@ -1026,12 +1027,11 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         );
                     }
                 }
-                // RYR1 myopathy and malignant hyperthermia have distinct expert
-                // panels. An aggregate expert P/LP call can reflect myopathy
-                // even when the same allele is VUS for malignant hyperthermia.
+                // An aggregate RYR1 P/LP class can reflect myopathy even
+                // when the same allele is VUS for malignant hyperthermia.
                 let review = phenotype
                     .filter(|_| g == "RYR1")
-                    .and_then(|p| p.ryr1_aggregate_review(conditions, row.stars >= 3));
+                    .and_then(|p| p.ryr1_aggregate_review(conditions));
                 if let Some(reason) = &review {
                     f.insert("rule_condition".into(), Value::Str(reason.clone()));
                 }

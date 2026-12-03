@@ -229,6 +229,7 @@ fn ryr1_without_a_specific_condition_needs_review() {
     for status in [
         "reviewed_by_expert_panel",
         "criteria_provided,_multiple_submitters,_no_conflicts",
+        "criteria_provided,_single_submitter",
     ] {
         let record = |conditions| {
             let mut hit = ryr1_hit(pos, ".", "C", "T", conditions);
@@ -874,4 +875,61 @@ fn table_one_cardiomyopathy_rows_match_the_primary_name_and_id_independently() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn ryr1_competing_condition_holds_across_review_levels() {
+    for (status, has_control) in [
+        ("criteria_provided,_single_submitter", true),
+        ("criteria_provided,_multiple_submitters,_no_conflicts", true),
+        ("reviewed_by_expert_panel", false),
+    ] {
+        let pos = 38_400_000;
+        let record = |conditions| {
+            let mut hit = ryr1_hit(pos, ".", "C", "T", conditions);
+            hit[7] = hit[7].replace("reviewed_by_expert_panel", status);
+            hit
+        };
+        let mixed = tier(
+            ASSETS,
+            vec![record(concat!(
+                ";CLNDN=Malignant_hyperthermia,_susceptibility_to,_1|Congenital_myopathy",
+                ";CLNDISDB=OMIM:145600|OMIM:117000"
+            ))],
+        );
+        assert!(
+            rows(&mixed, "clinvar_hits").is_empty(),
+            "{status}: {mixed:?}"
+        );
+        let held = sf_row(&mixed, pos);
+        assert!(
+            s(held, "rule_condition").contains("Congenital myopathy"),
+            "{held:?}"
+        );
+        if has_control {
+            let only_mhs = tier(
+                ASSETS,
+                vec![record(
+                    ";CLNDN=Malignant_hyperthermia,_susceptibility_to,_1;CLNDISDB=OMIM:145600",
+                )],
+            );
+            assert_eq!(
+                rows(&only_mhs, "clinvar_hits").len(),
+                1,
+                "{status}: {only_mhs:?}"
+            );
+            let same_id = tier(
+                ASSETS,
+                vec![record(concat!(
+                    ";CLNDN=Malignant_hyperthermia,_susceptibility_to,_1|Alternative_condition_label",
+                    ";CLNDISDB=OMIM:145600|OMIM:145600"
+                ))],
+            );
+            assert_eq!(
+                rows(&same_id, "clinvar_hits").len(),
+                1,
+                "{status}: {same_id:?}"
+            );
+        }
+    }
 }

@@ -887,12 +887,14 @@ pub(super) fn evaluate(
             PhaseLink::Uninformative => (),
         }
     }
+    // The root identifies the phase block. Its copy orientation is only
+    // comparable with another call in the same block.
     let mut orientation = vec![None; calls.len()];
     for root in 0..calls.len() {
         if orientation[root].is_some() {
             continue;
         }
-        orientation[root] = Some(false);
+        orientation[root] = Some((root, false));
         let mut queue = VecDeque::from([root]);
         let mut block = Vec::new();
         let mut conflicting = false;
@@ -900,7 +902,8 @@ pub(super) fn evaluate(
             block.push(a);
             conflicting |= disputed[a];
             for &(b, trans) in &graph[a] {
-                let placed = orientation[a].unwrap_or_default() ^ trans;
+                let (_, copy) = orientation[a].expect("queued allele has a phase block");
+                let placed = (root, copy ^ trans);
                 if let Some(previous) = orientation[b] {
                     conflicting |= placed != previous;
                 } else {
@@ -955,6 +958,17 @@ pub(super) fn evaluate(
         .collect();
     let independent =
         |i: usize, j: usize| keys[i] != keys[j] && !combined.shares_sequence(&keys[i], &keys[j]);
+    let phase_of = |i: usize| {
+        annotations
+            .get(&keys[i])
+            .and_then(|rows| orientation[rows[0]])
+    };
+    let unphased_pair = |i: usize, j: usize| {
+        keys[i].0 == keys[j].0
+            && keys[i].1 != keys[j].1
+            && independent(i, j)
+            && !phase_of(i).is_some_and(|left| Some(left) == phase_of(j))
+    };
     // Two-variant wording needs two supported sequence calls. This does
     // not establish whether those alternates occupy different copies.
     let qualifies = |i: usize| {
@@ -1008,7 +1022,7 @@ pub(super) fn evaluate(
                         && let Some(j) = pair_candidates
                             .values()
                             .copied()
-                            .find(|&j| independent(i, j))
+                            .find(|&j| unphased_pair(i, j))
                     {
                         let mut variants = [label(c.key), label(calls[j].key)];
                         variants.sort();
@@ -1105,6 +1119,23 @@ pub(super) fn saved_dosage_needs_review(value: &Value) -> bool {
     ) && interpretation(value).is_some_and(|(meaning, _)| meaning == UNCLEAR)
 }
 
+/// A saved variant label includes a normalized contig, a positive one-based
+/// position and two sequence alleles.
+fn witness_site(label: &str) -> Option<(&str, i128)> {
+    let (location, alleles) = label.split_once(' ')?;
+    let (contig, position) = location.rsplit_once(':')?;
+    let (reference, alternate) = alleles.split_once('>')?;
+    let contig = chrom(contig);
+    let position = position.parse().ok()?;
+    let dna = |a: &str| !a.is_empty() && a.bytes().all(|b| matches!(b, b'A' | b'C' | b'G' | b'T'));
+    (!contig.is_empty()
+        && position > 0
+        && dna(reference)
+        && dna(alternate)
+        && reference != alternate)
+        .then_some((contig, position))
+}
+
 /// All presentations decode the same versioned witness. Older summary
 /// labels are evidence that a case needs review, never proof.
 pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
@@ -1133,8 +1164,11 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             }
             "trans" | "unphased"
                 if witness.len() == 2
-                    && witness.iter().all(|k| !k.is_empty())
-                    && chrom(witness[0]) != chrom(witness[1])
+                    && witness_site(witness[0])
+                        .zip(witness_site(witness[1]))
+                        .is_some_and(|((a_contig, a_pos), (b_contig, b_pos))| {
+                            a_contig == b_contig && a_pos != b_pos
+                        })
                     && get("variant").is_some_and(|k| witness.contains(&k))
                     && get("genotype") == Some("het") =>
             {
@@ -1191,13 +1225,18 @@ mod tests {
             "[]",
             r#"["chr1:100 C>T"]"#,
             r#"["chr1:100 C>T", "1:100 C>T"]"#,
+            r#"["chr1:100 C>T", "1:100 C>G"]"#,
+            r#"["chr1:100 C>T", "chr2:200 A>G"]"#,
+            r#"["chr1:100 C>T", "garbage"]"#,
             r#"["chr1:200 A>G", "chr1:300 A>G"]"#,
         ] {
-            assert_eq!(
-                interpretation(&saved(INDEPENDENT_PAIR_VERSION, "unphased", keys, "het")),
-                Some((UNCLEAR, Vec::new())),
-                "{keys}"
-            );
+            for outcome in ["unphased", "trans"] {
+                assert_eq!(
+                    interpretation(&saved(assessment_version(outcome), outcome, keys, "het")),
+                    Some((UNCLEAR, Vec::new())),
+                    "{outcome}: {keys}"
+                );
+            }
         }
         let keys = r#"["chr1:100 C>T", "chr1:200 A>G"]"#;
         for (outcome, meaning) in [("unphased", UNPHASED), ("trans", TWO)] {
@@ -1321,6 +1360,67 @@ mod tests {
             let combined = CombinedAlleles::from_hits(&[first.clone(), second]);
             assert!(combined.shares_sequence(&combined_key, &other_key));
             assert!(combined.shares_sequence(&other_key, &combined_key));
+        }
+    }
+
+    #[test]
+    fn same_copy_phase_does_not_enter_the_unphased_fallback() {
+        let keys = [100, 200, 300].map(|pos| ("1".into(), pos, "C".into(), "T".into()));
+        let disease = Disease::default();
+        let calls: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| Call {
+                key,
+                gt: "0/1",
+                quality: Quality {
+                    gq: Some(60),
+                    dp: Some(35),
+                    ad: Some("17,18"),
+                    ..Quality::default()
+                },
+                disease: &disease,
+                excluded: i == 1, // This call supplies phase only.
+                specific: false,
+                predicted: false,
+            })
+            .collect();
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let mut ctx = Context::production(assets);
+        ctx.source = SourceSites::Verified(keys.iter().cloned().map(|k| (k, 1)).collect());
+        let link = |a: usize, b: usize, phase| ReadPair {
+            gene: "TEST".into(),
+            a: keys[a].clone(),
+            b: keys[b].clone(),
+            link: phase,
+        };
+        let decide = |ctx: &Context| {
+            evaluate(
+                "TEST",
+                &calls,
+                &[],
+                ctx,
+                Rule::Recessive,
+                &CombinedAlleles::default(),
+            )
+        };
+        let separate = decide(&ctx);
+        for i in [0, 2] {
+            assert!(matches!(
+                separate.rows[i].decision,
+                Some(Decision::Unphased(_))
+            ));
+        }
+        for phase in [
+            vec![link(0, 2, PhaseLink::Cis)],
+            vec![link(0, 1, PhaseLink::Trans), link(1, 2, PhaseLink::Trans)],
+        ] {
+            ctx.phase = phase;
+            let same_copy = decide(&ctx);
+            for i in [0, 2] {
+                assert_eq!(same_copy.rows[i].decision, Some(Decision::Unclear));
+                assert!(!same_copy.rows[i].report);
+            }
         }
     }
 

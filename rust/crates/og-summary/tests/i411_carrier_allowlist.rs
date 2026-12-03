@@ -658,3 +658,55 @@ fn witness_does_not_attach_to_another_row() {
         }
     }
 }
+
+#[test]
+fn partial_structural_genotype_stays_for_review() {
+    let structural = |gt| {
+        let mut sv = deletion("chr17:100000-100100", gt, ".", "BRCA1");
+        sv.clinical_common = Some("no".into());
+        acmg_sf(&Inputs {
+            assets: ASSETS,
+            hits: None,
+            clinical: None,
+            deletions: &DeletionInputs {
+                annotsv: Ok(Some(vec![sv])),
+                step35: Ok(None),
+            },
+        })
+        .unwrap()
+    };
+    let complete = structural("0/1");
+    let partial = structural("1/.");
+    assert!(matches!(&object(&complete)["structural"], Value::Array(rows) if rows.len() == 1));
+    assert!(matches!(&object(&partial)["structural"], Value::Array(rows) if rows.is_empty()));
+    assert!(
+        matches!(&object(&partial)["not_reported"], Value::Array(rows)
+        if rows.len() == 1 && matches!(&object(&rows[0])["reason"], Value::Str(reason)
+            if reason.contains("genotype")))
+    );
+}
+
+#[test]
+fn mismatched_carrier_allele_stays_in_uncertain() {
+    let hits = Ok((
+        Floor::default(),
+        hits(Shape::DiseaseMismatch, Support::Good),
+    ));
+    let c = Carrier::read(ASSETS, &hits, &evidence(Locus::Ordinary))
+        .unwrap()
+        .to_json();
+    let call = Value::Str("chr1:45331560 A>T".into());
+    let is_call = |row: &Value| object(row).get("variant") == Some(&call);
+    assert!(
+        matches!(&object(&c)["uncertain"], Value::Array(rows) if rows.iter().any(|row|
+            is_call(row) && object(row).get("carrier_condition_mismatch") == Some(&Value::Bool(true))
+        )),
+        "{c:?}"
+    );
+    for key in ["carriers", "hom_or_hemizygous"] {
+        assert!(
+            !matches!(&object(&c)[key], Value::Array(rows) if rows.iter().any(is_call)),
+            "{c:?}"
+        );
+    }
+}
