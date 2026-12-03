@@ -251,6 +251,118 @@ const NM: (&str, &str) = ("*1/*1", "Normal Metabolizer");
 const READ: &str = r#"{"position": 1, "dbSnpId": "rs12248560", "call": "C/C", "alleles": ["*17"]}"#;
 
 #[test]
+fn a_core_alt_missed_by_legacy_cyp2c19_definitions_holds_the_result_for_review() {
+    let r = |gt| {
+        format!(r#"{{"position":94781859,"dbSnpId":"rs4244285","call":"{gt}","alleles":["*2"]}}"#)
+    };
+    for (tag, gt) in [
+        ("unphased", "G/A"),
+        ("phased", "A|G"),
+        ("two-copy", "A/A"),
+        ("partial", "A/."),
+    ] {
+        assert_eq!(
+            status(&one_gene("MATCHER", &[NM], &[READ, &r(gt)]), tag),
+            (
+                "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)".to_owned(),
+                "not called".to_owned(),
+            )
+        );
+    }
+    assert_eq!(
+        status(&one_gene("MATCHER", &[NM], &[READ, &r("G/G")]), "reference").1,
+        "normal"
+    );
+    let recognized = ("*1/*2", "Intermediate Metabolizer");
+    let (rc, text, table) = run(
+        "recognized",
+        &one_gene("MATCHER", &[recognized], &[READ, &r("G/A")]),
+    );
+    assert_eq!(rc, 0, "{text}");
+    assert_eq!(
+        &row(&table, "CYP2C19")[1..],
+        ["*1/*2", "Intermediate Metabolizer", "non-normal"]
+    );
+    assert!(!text.contains("rs4244285-A evidence unexplained"), "{text}");
+    assert!(
+        section(&text, "Affected Medications:")
+            .unwrap()
+            .contains("CYP2C19 -- Intermediate Metabolizer"),
+        "{text}"
+    );
+
+    let promoter = r#"{"position":94761900,"dbSnpId":"rs12248560","call":"C/T","alleles":["*17"]}"#;
+    let (rc, text, table) = run(
+        "unexplained-rapid",
+        &one_gene(
+            "MATCHER",
+            &[("*1/*17", "Rapid Metabolizer")],
+            &[promoter, &r("G/A")],
+        ),
+    );
+    assert_eq!(rc, 0, "{text}");
+    assert_eq!(row(&table, "CYP2C19")[3], "not called");
+    assert!(text.contains("WARNING:"), "{text}");
+    assert!(text.contains("rs4244285-A evidence unexplained"), "{text}");
+    assert!(
+        text.contains("Confirm CYP2C19 with a clinical test"),
+        "{text}"
+    );
+    assert!(
+        text.contains("clopidogrel or other CYP2C19 medicines"),
+        "{text}"
+    );
+    assert!(!text.contains("PharmCAT and pypgx:"), "{text}");
+    assert!(
+        !section(&text, "Affected Medications:")
+            .unwrap()
+            .contains("CYP2C19"),
+        "{text}"
+    );
+
+    assert_eq!(
+        status(
+            &one_gene("MATCHER", &[recognized], &[READ, &r("A/A")]),
+            "unexplained-copy"
+        )
+        .1,
+        "not called"
+    );
+    assert_eq!(
+        status(
+            &one_gene(
+                "MATCHER",
+                &[("*2/*2", "Poor Metabolizer")],
+                &[READ, &r("A/A")]
+            ),
+            "recognized-two-copy"
+        )
+        .1,
+        "non-normal"
+    );
+
+    let raw = r#"{"genes":{"CYP2C19":{"variants":[
+        {"position":94781859,"dbSnpId":"rs4244285","call":"G/A","alleles":["*2"]}
+    ]}}}"#;
+    let (rc, text, table) = run("no-diplotype", raw);
+    assert_eq!(rc, 0, "{text}");
+    assert_eq!(row(&table, "CYP2C19")[3], "not called");
+    assert!(text.contains("WARNING:") && text.contains("rs4244285-A evidence unexplained"));
+
+    let review = "Gene\tDiplotype\tPhenotype\nCYP2C19\tIndeterminate\tIndeterminate (CYP2C19 rs4244285-A needs diplotype review)\n";
+    let (rc, text, table) = run_with(
+        "independent",
+        &one_gene("MATCHER", &[NM], &[READ]),
+        Some(review),
+    );
+    assert_eq!(rc, 0, "{text}");
+    assert_eq!(row(&table, "CYP2C19")[3], "not called");
+    assert!(text.contains("rs4244285-A evidence unexplained"));
+    assert!(text.contains("Confirm CYP2C19 with a clinical test"));
+    assert!(text.contains("clopidogrel"));
+}
+
+#[test]
 fn only_an_unread_position_that_defines_an_allele_counts() {
     let unread = |call: &str| {
         format!(r#"{{"position": 94781859, "dbSnpId": "rs4244285"{call}, "alleles": ["*2"]}}"#)
