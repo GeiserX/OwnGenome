@@ -13,7 +13,7 @@
 //! adopted, for example as PID 1 in a container, and waits at most 10
 //! seconds more before reporting a timeout and releasing the locks.
 //! A registered container can keep writing after its engine CLI exits.
-//! When stopping, og keeps the locks until the engine confirms its removal.
+//! og keeps the locks until the engine confirms the container is gone.
 //! A process that leaves its group (setsid) is outside this supervision,
 //! and so is a background job a command leaves when it exits before the
 //! signal. Plain shell background (`&`) jobs and SIGTERM have the same
@@ -47,6 +47,7 @@ struct Running {
     containers: Vec<(u32, Container)>,
 }
 
+#[derive(Clone)]
 struct Container {
     engine: OsString,
     name: String,
@@ -121,9 +122,6 @@ impl Drop for Ticket {
         if !r.stopping || !group_alive(self.0) {
             r.groups.retain(|&g| g != self.0);
         }
-        if !r.stopping {
-            r.containers.retain(|(pid, _)| *pid != self.0);
-        }
         LEFT.notify_all();
     }
 }
@@ -183,9 +181,22 @@ pub(crate) fn container_status(cmd: &mut Command, name: String) -> io::Result<Ex
         engine: cmd.get_program().to_owned(),
         name,
     };
-    let (mut child, ticket) = start(cmd.stdin(Stdio::null()), Some(container))?;
+    let (mut child, ticket) = start(cmd.stdin(Stdio::null()), Some(container.clone()))?;
+    let pid = child.id();
     let status = child.wait();
+    // Forget the reaped CLI and its process group before waiting on the
+    // engine. Shutdown still sees the container by its unique name.
     ticket.done();
+    if !container_absent(&container) {
+        stop_container(&container);
+    }
+    let mut r = running();
+    r.containers
+        .retain(|(p, registered)| *p != pid || registered.name != container.name);
+    if r.stopping {
+        drop(r);
+        hold_forever();
+    }
     status
 }
 
@@ -240,9 +251,14 @@ pub(crate) fn stop_all(sig: i32) {
     }
 }
 
+fn container_absent(container: &Container) -> bool {
+    let filter = format!("name={}", container.name);
+    container_command(container, &["ps", "--all", "--quiet", "--filter", &filter])
+        .is_ok_and(|o| o.status.success() && o.stdout.is_empty())
+}
+
 fn stop_container(container: &Container) {
     let name = &container.name;
-    let filter = format!("name={name}");
     let mut reported = false;
     loop {
         // Podman can wait out its normal stop timeout even under rm --force.
@@ -252,8 +268,7 @@ fn stop_container(container: &Container) {
         // run with --rm may already be gone, which a successful list can confirm.
         if container_command(container, &["rm", "--force", "--volumes", name])
             .is_ok_and(|o| o.status.success())
-            || container_command(container, &["ps", "--all", "--quiet", "--filter", &filter])
-                .is_ok_and(|o| o.status.success() && o.stdout.is_empty())
+            || container_absent(container)
         {
             return;
         }
@@ -372,6 +387,47 @@ mod tests {
             .trim()
             .parse()
             .unwrap()
+    }
+
+    #[test]
+    fn reaped_container_cli_cannot_leave_its_container_running() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("og-child-cli-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let engine = dir.join("engine");
+        std::fs::write(
+            &engine,
+            r#"#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+case "$1" in
+  run)
+    if [ "$2" = failed ]; then touch running; exit 125; fi
+    ;;
+  ps) test "$5" = name=og-test-cli; if [ -e running ]; then echo og-test-cli; fi ;;
+  kill) test "$4" = og-test-cli; touch killed ;;
+  rm) test "$4" = og-test-cli; test -e killed; rm running; touch removed ;;
+  *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let run = |mode| {
+            container_status(
+                Command::new(&engine).current_dir(&dir).args(["run", mode]),
+                "og-test-cli".into(),
+            )
+            .unwrap()
+        };
+        assert!(run("success").success());
+        assert!(!dir.join("killed").exists());
+        assert_eq!(run("failed").code(), Some(125));
+        let removed = dir.join("removed").is_file() && !dir.join("running").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(removed, "the daemon-side process survived the engine CLI");
     }
 
     #[test]

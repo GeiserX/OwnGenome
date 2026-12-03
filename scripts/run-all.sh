@@ -179,17 +179,21 @@ invalid_secondary_findings() {
   echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '$1'" >&2
   exit 2
 }
-prev=""
+expect_sf=false
 for a in "$@"; do
-  case "$prev:$a" in
-    --cpsr_secondary_findings:*) SF_EXPLICIT=$a ;;
-    *:--cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
-    *) prev=$a; continue ;;
-  esac
+  if $expect_sf; then
+    SF_EXPLICIT=$a
+    expect_sf=false
+  else
+    case "$a" in
+      --cpsr_secondary_findings) expect_sf=true; continue ;;
+      --cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
+      *) continue ;;
+    esac
+  fi
   [[ "$SF_EXPLICIT" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF_EXPLICIT"
-  prev=""
 done
-[ "$prev" != --cpsr_secondary_findings ] || invalid_secondary_findings ""
+! $expect_sf || invalid_secondary_findings ""
 # A second launch for this sample shares its launch directory and preference,
 # even with another --outdir. Wait before reading or changing that state.
 mkdir -p "$S"

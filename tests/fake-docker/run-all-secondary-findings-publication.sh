@@ -44,6 +44,32 @@ run_expect 2 unknown-tool env TOOLS=not_a_tool "$launcher" sample1 male --outdir
 output_has unknown-tool 'unknown step'
 check_choice unknown-tool false
 
+# An equals-form output directory may contain text that resembles a flag.
+flag_in_path="$CASE_WORK/project:--cpsr_secondary_findings=true"
+run_expect 2 preference-text-in-path env TOOLS=not_a_tool "$launcher" sample1 male "--outdir=$flag_in_path"
+output_has preference-text-in-path 'unknown step'
+grep -qx false "$flag_in_path/sample1/.owngenome-secondary-findings" \
+  || fail "the literal output directory did not inherit the opt-out"
+
+# If mkdir fails without a competing lock, the launcher must report an
+# error. Abort the old retry loop immediately so the fixture cannot hang.
+cat > "$CASE_WORK/bin/mkdir" <<'MOCK'
+#!/usr/bin/env bash
+if [ "${*: -1}" = "$GENOME_DIR/sample1/.run-all.lock" ]; then
+  exit 1
+fi
+exec /bin/mkdir "$@"
+MOCK
+cat > "$CASE_WORK/bin/sleep" <<'MOCK'
+#!/usr/bin/env bash
+echo 'unexpected lock retry' >&2
+exit 98
+MOCK
+chmod +x "$CASE_WORK/bin/mkdir" "$CASE_WORK/bin/sleep"
+run_expect 1 failed-launch-lock "$launcher" sample1 male --outdir "$custom"
+output_has failed-launch-lock 'ERROR: Cannot create lock directory .*\.run-all\.lock'
+rm -f "$CASE_WORK/bin/mkdir" "$CASE_WORK/bin/sleep"
+
 # A failed opt-in must leave the previous run record and facts intact.
 status="$GENOME_DIR/sample1/logs/run_status.tsv"
 facts="$GENOME_DIR/sample1/facts/sample1_genome_facts.json"
@@ -125,6 +151,11 @@ check_unpublished_opt_in failed-legacy-pipeline
 cat > "$CASE_WORK/bin/mv" <<'MOCK'
 #!/usr/bin/env bash
 if [ -n "${FAIL_PREFERENCE:-}" ] && [ "${*: -1}" = "$FAIL_PREFERENCE" ]; then
+  printf '%s\n' "$FAIL_PREFERENCE" > "$CASE_WORK/failed-rename"
+  if [ "$FAIL_PREFERENCE" = "$GENOME_DIR/sample1/.owngenome-secondary-findings" ] \
+    && grep -qx true "$CASE_WORK/custom/sample1/.owngenome-secondary-findings"; then
+    printf '%s\n' 'custom preference was true' >> "$CASE_WORK/failed-rename"
+  fi
   exit 1
 fi
 exec /bin/mv "$@"
@@ -133,15 +164,22 @@ chmod +x "$CASE_WORK/bin/mv"
 for target in "$primary_pref" "$custom_pref"; do
   printf 'false\n' > "$primary_pref"
   printf 'false\n' > "$custom_pref"
+  rm -f "$CASE_WORK/failed-rename"
   run_expect 1 failed-preference-write env FAIL_PREFERENCE="$target" "$launcher" sample1 male --outdir "$custom" --cpsr_secondary_findings true
+  grep -Fqx "$target" "$CASE_WORK/failed-rename" || fail "the rename failure was not injected at $target"
+  if [ "$target" = "$primary_pref" ]; then
+    grep -qx 'custom preference was true' "$CASE_WORK/failed-rename" || fail "the custom preference was never published before rollback"
+  fi
   check_choice "failed-preference-write $(dirname "$target")" false
   check_unpublished_opt_in failed-preference-write
 done
 
 # An older partial run may have no saved choice. Publishing the attempted
 # command would tell readers that this sample opted in despite the failure.
-rm -f "$primary_pref" "$custom_pref"
+rm -f "$primary_pref" "$custom_pref" "$CASE_WORK/failed-rename"
 run_expect 1 failed-without-preference env FAIL_PREFERENCE="$primary_pref" "$launcher" sample1 male --outdir "$custom" --cpsr_secondary_findings true
+grep -Fqx "$primary_pref" "$CASE_WORK/failed-rename" || fail "the rename failure was not injected without a prior preference"
+grep -qx 'custom preference was true' "$CASE_WORK/failed-rename" || fail "the new custom preference was never published before rollback"
 [ ! -e "$primary_pref" ] && [ ! -e "$custom_pref" ] || fail "rejected opt-in left a preference file"
 check_unpublished_opt_in failed-without-preference
 
@@ -163,6 +201,11 @@ if [ -n "${NEXTFLOW_GATE:-}" ]; then
     /bin/sleep .04
   done
   [ -e "$NEXTFLOW_GATE/release" ] || exit 99
+fi
+if [ -n "${INHERIT_PREFERENCE:-}" ]; then
+  . "$REPO_ROOT/scripts/lib/common.sh"
+  . "$REPO_ROOT/scripts/lib/secondary-findings.sh"
+  save_secondary_findings_setting "$INHERIT_PREFERENCE" false ""
 fi
 if [ -n "${WITHDRAW_PREFERENCE:-}" ]; then
   replacement=$(mktemp "$WITHDRAW_PREFERENCE.XXXXXXXX") || exit 1
@@ -229,6 +272,14 @@ cmp -s "$CASE_WORK/custom-status.tsv" "$custom/sample1/logs/run_status.tsv" \
   || fail "closing the custom snapshot changed its saved status"
 awk '/^nextflow :: / {line = $0} END {exit line !~ /--cpsr_secondary_findings true/}' "$FAKE_DOCKER_LOG" \
   || fail "Nextflow did not receive the accepted opt-in"
+# Another launcher inheriting the saved opt-out for this output must not
+# change its revision while an explicit opt-in is in flight.
+printf 'false\n' > "$primary_pref"
+printf 'false\n' > "$custom_pref"
+run_expect 0 inherited-opt-out env INHERIT_PREFERENCE="$custom/sample1" \
+  "$launcher" sample1 male --outdir "$custom" --cpsr_secondary_findings true
+check_choice inherited-opt-out true
+
 # A standalone writer can refresh the same false choice while this launch
 # is running. The earlier request must yield to that newer choice.
 for target in "$primary_pref" "$custom_pref"; do
