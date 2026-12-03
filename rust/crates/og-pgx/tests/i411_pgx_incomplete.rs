@@ -363,6 +363,49 @@ fn a_core_alt_missed_by_legacy_cyp2c19_definitions_holds_the_result_for_review()
 }
 
 #[test]
+fn the_pypgx_marker_requires_a_corroborated_pharmcat_dosage_before_drug_guidance() {
+    let pypgx = |evidence: &str| {
+        format!(
+            "Gene\tDiplotype\tPhenotype\tDefining_variants\nCYP2C19\tIndeterminate\tIndeterminate (CYP2C19 rs4244285-A needs diplotype review)\t{evidence}\n"
+        )
+    };
+    let one = pypgx("rs4244285-A observed (1 copy)");
+    let two = pypgx("rs4244285-A observed (2 copies)");
+    let uncertain = pypgx("rs4244285-A needs verification");
+    let core = r#"{"position":94781859,"dbSnpId":"rs4244285","call":"G/A","alleles":["*2"]}"#;
+    let supported = ("*1/*2", "Intermediate Metabolizer");
+    let evidence_absent = one_gene("MATCHER", &[("*1/*17", "Rapid Metabolizer")], &[READ]);
+    let evidence_present = one_gene("MATCHER", &[supported], &[READ, core]);
+    for (name, report, py, expected) in [
+        ("rapid-disagreement", &evidence_absent, &one, "not called"),
+        ("corroborated", &evidence_present, &one, "non-normal"),
+        ("discordant-dosage", &evidence_present, &two, "not called"),
+        (
+            "uncertain-dosage",
+            &evidence_present,
+            &uncertain,
+            "not called",
+        ),
+    ] {
+        let (rc, text, table) = run_with(name, report, Some(py));
+        assert_eq!(rc, 0, "{text}");
+        assert_eq!(row(&table, "CYP2C19")[3], expected, "{text}");
+        assert_eq!(
+            text.contains("Confirm CYP2C19 with a clinical test"),
+            expected == "not called",
+            "{text}"
+        );
+        assert_eq!(
+            section(&text, "Affected Medications:")
+                .unwrap()
+                .contains("CYP2C19"),
+            expected == "non-normal",
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn only_an_unread_position_that_defines_an_allele_counts() {
     let unread = |call: &str| {
         format!(r#"{{"position": 94781859, "dbSnpId": "rs4244285"{call}, "alleles": ["*2"]}}"#)
