@@ -340,6 +340,8 @@ pub enum ReportIf {
     /// The disorder is recessive: both copies changed, or two variants in
     /// the gene (`biallelic`). One heterozygous variant is a carrier.
     Biallelic,
+    /// The observed variant is called on every copy of this X-linked gene.
+    HemiOrHomozygous,
 }
 
 /// One rule of the contraindication table: a disease gene PharmCAT does not
@@ -359,7 +361,7 @@ pub struct Contraindication {
 
 /// The rows of the contraindication table; lines starting with `#` are
 /// comments. A missing column, an empty cell or a `Report_if` other than
-/// `any` or `biallelic` is an error, never a row read as half a rule.
+/// `any`, `biallelic`, or `hemi_or_homozygous` is an error.
 pub fn read_contraindications(path: &str) -> Result<Vec<Contraindication>, PyErr> {
     let (header, rows) = dict_rows(&uncommented(path)?)?;
     if header.as_deref() != Some(&CONTRA_COLUMNS.map(str::to_owned)[..]) {
@@ -386,9 +388,10 @@ pub fn read_contraindications(path: &str) -> Result<Vec<Contraindication>, PyErr
             let report_if = match cells[7] {
                 "any" => ReportIf::Any,
                 "biallelic" => ReportIf::Biallelic,
+                "hemi_or_homozygous" => ReportIf::HemiOrHomozygous,
                 other => {
                     return Err(PyErr::value(format!(
-                        "{path}: Report_if is {}, not any or biallelic: {}",
+                        "{path}: unsupported Report_if value {}: {}",
                         repr(other),
                         repr_row(r)
                     )));
@@ -609,6 +612,9 @@ mod tests {
                 .iter()
                 .any(|c| c.gene == "ASS1" && c.report_if == ReportIf::Biallelic)
         );
+        assert!(contra.iter().any(|c| c.gene == "HPRT1"
+            && c.drug == "mycophenolic acid"
+            && c.report_if == ReportIf::HemiOrHomozygous));
     }
 
     #[test]
@@ -661,7 +667,7 @@ mod tests {
         assert_eq!(
             read_contraindications(&p).unwrap_err().to_string(),
             format!(
-                "ValueError: {p}: Report_if is 'recessive', not any or biallelic: {{'Gene': 'ASL', 'Drug': 'v', 'Names': 'v', 'CPIC_level': 'B', 'Note': 'n', 'Pair_source': 'p', 'Label_source': 'l', 'Report_if': 'recessive'}}"
+                "ValueError: {p}: unsupported Report_if value 'recessive': {{'Gene': 'ASL', 'Drug': 'v', 'Names': 'v', 'CPIC_level': 'B', 'Note': 'n', 'Pair_source': 'p', 'Label_source': 'l', 'Report_if': 'recessive'}}"
             )
         );
         let p = tmp("hits.tsv", "nothing\there\n");
