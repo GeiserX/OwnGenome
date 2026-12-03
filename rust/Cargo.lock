@@ -947,6 +947,7 @@ dependencies = [
  "memchr",
  "og-intervals",
  "og-io",
+ "og-vcf",
 ]
 
 [[package]]
@@ -1251,6 +1252,7 @@ dependencies = [
  "og-io",
  "og-runlog",
  "og-steps",
+ "og-vcf",
  "pycompat",
 ]
 
