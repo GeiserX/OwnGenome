@@ -121,6 +121,7 @@ impl Carrier {
             }
         }
         let (evidence, read, unread) = locus_records(deletions);
+        let combined = phase::CombinedAlleles::from_hits(recs);
         let mut rows = Vec::new();
         for (gene, indexes) in &groups {
             let calls: Vec<_> = indexes
@@ -151,7 +152,7 @@ impl Carrier {
             } else {
                 Rule::Single
             };
-            let result = phase::evaluate(gene, &calls, &evidence, context, rule);
+            let result = phase::evaluate(gene, &calls, &evidence, context, rule, &combined);
             rows.extend(indexes.iter().copied().zip(result.rows));
         }
         rows.sort_by_key(|(i, _)| *i);

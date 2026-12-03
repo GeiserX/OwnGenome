@@ -87,9 +87,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "not checked".into()
                 };
                 let version = text_or(val(sf, "version"), "ACMG SF");
+                let (clinvar, suffix) = acmg_sf::clinvar_count(&record)?;
                 out.fact(
                     format!("{version}: ClinVar P/LP in its genes"),
-                    list(val(sf, "clinvar_hits")).len().to_string(),
+                    format!("{clinvar}{suffix}"),
                 );
                 out.fact("Rare HIGH-impact predictions for review", high);
                 out.attention = ["clinvar_hits", "high_impact", "structural", "not_reported"]
