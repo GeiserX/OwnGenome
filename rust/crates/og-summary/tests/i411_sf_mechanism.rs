@@ -380,3 +380,19 @@ fn the_hand_rows_decide_where_the_score_says_too_little() {
     assert!(of(&v, "high_impact", "DES").is_empty(), "{v:?}");
     assert_eq!(of(&v, "not_reported", "DES").len(), 1, "{v:?}");
 }
+
+#[test]
+fn a_held_lmna_call_keeps_its_rule_condition_and_its_hold() {
+    // A GT-only call (no GQ, no DP) is held for confirmation; the gene rule
+    // still names the cardiac evidence it needs.
+    let missense = record(LMNA, "missense_variant", "MODERATE", "LMNA", "0.0001", OK);
+    let mut held = hit(LMNA, "LMNA");
+    held[8] = "GT".to_owned();
+    held[9] = "0/1".to_owned();
+    let v = tier(vec![held], Some(&[missense]));
+    assert!(of(&v, "clinvar_hits", "LMNA").is_empty(), "{v:?}");
+    let review = of(&v, "not_reported", "LMNA");
+    assert_eq!(review.len(), 1, "{v:?}");
+    assert!(review[0].contains_key("call_evidence"), "{v:?}");
+    assert!(s(review[0], "rule_condition").contains("cardiac"), "{v:?}");
+}
