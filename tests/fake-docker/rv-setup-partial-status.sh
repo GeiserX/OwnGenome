@@ -67,10 +67,12 @@ seed_installed() {
     printf 'x\n' > "${r}/${u}"
   done
   printf 'x\n' > "${g}/gnomad_mito/${GNOMAD_MITO_URL##*/}"
-  # Step 11's panel with its index, as setup.sh leaves it.
+  # Step 11's panel with its index and setup's record of that index, as
+  # setup.sh leaves them.
   mkdir -p "${g}/roh_af"
   printf 'x\n' > "${g}/roh_af/${ROH_AF_PANEL_URL##*/}"
   printf 'x\n' > "${g}/roh_af/${ROH_AF_PANEL_URL##*/}.tbi"
+  printf 'panel=%s tbi=%s\n' "$fixture_sha" "$fixture_sha" > "${g}/roh_af/${ROH_AF_PANEL_URL##*/}.tbi.checked"
   printf 'release=%s eh=%s loci=%s converter=og-str-catalog-3 extra=off\n' \
     "$STRCHIVE_VERSION" "$STRCHIVE_EH_SHA256" "$STRCHIVE_LOCI_SHA256" > "${r}/strchive-${STRCHIVE_VERSION}/catalog.stamp"
   [ "${2:-}" = no-annotsv ] && return 0
