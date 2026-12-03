@@ -186,7 +186,7 @@
       var max = nice(Math.max(top * 1.15, (pmin || 0) * 1.3, (nmax || 0) * 1.6, 10));
       var parts = [];
       if (nmax !== null) { parts.push(band('w-normal', 0, nmax, max, 'Stranger’s "normal": up to ' + nmax)); }
-      if (pmin !== null) { parts.push(band('w-patho', pmin, max, max, 'pathologic from ' + pmin)); }
+      if (pmin !== null) { parts.push(band('w-patho', pmin, max, max, 'Stranger’s upper cutoff: ' + pmin)); }
       counts.forEach(function (c, i) {
         var v = num(c);
         if (v === null) { return; }
@@ -201,7 +201,7 @@
       // The range of reduced penetrance comes from its own table, not from Stranger, so it is
       // named whether or not the locus has Stranger thresholds.
       var thresholds = nmax !== null || pmin !== null;
-      var legend = [nmax !== null ? '"normal" up to ' + nmax : '', pmin !== null ? 'pathologic from ' + pmin : '',
+      var legend = [nmax !== null ? '"normal" up to ' + nmax : '', pmin !== null ? 'Stranger’s upper cutoff: ' + pmin : '',
         l.penetrance ? 'reduced penetrance ' + l.penetrance : '',
         thresholds ? 'scale 0 to ' + max : 'No Stranger thresholds for this locus. Scale 0 to ' + max + '.']
         .filter(Boolean).join(' · ');
@@ -209,7 +209,7 @@
       add(box, wrow(whead(l.locus, (l.repeat_count || '.') + ' repeats', st), trackOf(max, parts), legend, flagged ? 'w-attn' : ''));
     });
     add(box, el('p', { 'class': 'w-key dim' }, 'Tick: an allele’s repeat count; line: its 95% interval; hollow: not sized ' +
-      'from short reads. Shaded: Stranger’s "normal" band; hatched: its pathologic range.'));
+      'from short reads. Shaded: Stranger’s "normal" band; hatched: at or above Stranger’s upper cutoff.'));
     return box;
   }
 

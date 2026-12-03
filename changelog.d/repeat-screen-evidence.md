@@ -1,0 +1,2 @@
+- Apply the same clinical interpretation for FMR1, ATXN1, PHOX2B and PABPN1 in both repeat catalogs. Keep disputed associations and benign RFC1 motif evidence out of urgent findings, qualify one-copy recessive expansions, and show the reduced-penetrance range for HTT in Nextflow reports.
+- Refresh saved summaries to apply the updated FMR1, ATXN1, PHOX2B and PABPN1 interpretation.

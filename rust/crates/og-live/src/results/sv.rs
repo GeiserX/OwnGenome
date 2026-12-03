@@ -57,6 +57,33 @@ fn repeat_flags(status: &str) -> impl Iterator<Item = &str> {
         .filter(|x| !x.is_empty() && *x != "normal")
 }
 
+fn benign_rfc1(locus: &Value) -> bool {
+    string(locus, "locus") == "RFC1"
+        && string(val(locus, "rfc1_motif"), "verdict") == "benign_motif"
+}
+
+/// Count independently supported expansion-sized alleles. An estimated lower
+/// bound can support an expansion without determining its exact size.
+fn supported_expansions(locus: &Value) -> usize {
+    let Ok(min) = string(locus, "pathologic_min").parse::<u64>() else {
+        return 0;
+    };
+    string(locus, "repeat_count")
+        .split('/')
+        .zip(string(locus, "ci").split('/'))
+        .zip(string(locus, "allele_sizing").split('/'))
+        .filter(|&((count, ci), sizing)| {
+            matches!(sizing, "sized" | "in_repeat")
+                && count.parse::<u64>().is_ok_and(|n| n >= min)
+                && ci
+                    .split('-')
+                    .next()
+                    .and_then(|n| n.parse::<u64>().ok())
+                    .is_some_and(|n| n >= min)
+        })
+        .count()
+}
+
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -189,17 +216,24 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let flagged = repeat_flags(repeat_status(l)?).next().is_some();
                 outside += usize::from(flagged);
                 let zone = val(l, "zone");
-                out.attention |= flagged || truthy(zone);
-                let status = repeats::status(l)?;
+                let clinical = repeats::clinical_status(l)?;
+                out.attention |= !benign_rfc1(l)
+                    && !repeats::withheld_in_saved_summary(l)?
+                    && clinical != "not_graded"
+                    && (flagged || truthy(zone) || !clinical.is_empty());
+                let status = repeats::reading_status(l)?;
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
-                    "not graded" | "not sized" => status.clone(),
+                    "not graded" | "not sized" => status,
                     _ => format!("\"{status}\""),
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
                 // mutation: the range says what it is.
-                let shown = match repeats::penetrance_text(l)? {
+                let shown = match repeats::clinical_text(l)?.or(repeats::penetrance_text(l)?) {
                     Some(p) => format!("{shown}; {p}"),
+                    None if benign_rfc1(l) => {
+                        "Motif evidence does not support the RFC1 size flag".to_owned()
+                    }
                     None => shown,
                 };
                 let count = if matches!(val(l, "repeat_count"), Value::Str(_)) {
@@ -215,7 +249,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     ".".into()
                 });
                 rows.push(r);
-                gauge.push((l.clone(), status));
+                gauge.push((l.clone(), repeats::status(l)?));
                 penetrance.push(val(l, "penetrance").clone());
             }
             out.fact("Loci tested", cell(val(d, "records")));
@@ -244,7 +278,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "Repeats",
                     "Stranger status",
                     "Normal up to",
-                    "Pathologic from",
+                    "Stranger upper cutoff",
                     "95% interval",
                     "Sizing",
                     "Intermediate zone",
@@ -493,9 +527,17 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
     for l in rows(val(data(summary, "expansions"), "loci")) {
         add_row(found, "expansions", Level::Act, || {
             object_row(l)?;
+            let clinical = repeats::clinical_status(l)?;
+            if clinical == "not_graded"
+                || clinical == "normal"
+                || repeats::withheld_in_saved_summary(l)?
+                || benign_rfc1(l)
+            {
+                return Ok(None);
+            }
             let mut flags = repeat_flags(repeat_status(l)?);
             let first = flags.next();
-            if first.is_none() && !truthy(val(l, "zone")) {
+            if first.is_none() && !truthy(val(l, "zone")) && clinical.is_empty() {
                 return Ok(None);
             }
             let full = first
@@ -514,7 +556,16 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let locus = val(l, "locus");
             let name = text(locus);
-            let next = if full.is_some() {
+            let recessive = matches!(name.as_str(), "RFC1" | "FXN") && full.is_some();
+            let expansion_count = if recessive {
+                supported_expansions(l)
+            } else {
+                0
+            };
+            let needs_second = recessive && expansion_count < 2;
+            let act =
+                (clinical == "action" || clinical.is_empty() && full.is_some()) && !needs_second;
+            let next = if act {
                 "See a clinical geneticist."
             } else {
                 "It may grow when passed on; worth a word with a genetic counsellor."
@@ -526,31 +577,48 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // above the range (or one not sized) keeps Stranger's reading,
             // and the sentence names the allele of reduced penetrance.
             let alleles = repeats::penetrance_alleles(l)?;
-            let (title, said) = match repeats::penetrance_text(l)? {
-                Some(p) if matches!(alleles, Some((_, false))) => (
-                    format!("{name} repeat in a reduced-penetrance range"),
+            let (title, said) = if let Some(note) = repeats::clinical_text(l)? {
+                (
+                    format!("{name} repeat result"),
+                    format!("The {name} repeat estimate is {count}. {note}"),
+                )
+            } else if needs_second {
+                let result = if expansion_count == 1 {
+                    "This screen supports one expansion-sized allele"
+                } else {
+                    "This screen cannot establish how many alleles are expanded"
+                };
+                (
+                    format!("{name} repeat evidence to review"),
                     format!(
-                        "{name} has {count} repeats: Stranger reads it as \"{what}\", but {p}. {next}"
+                        "{name} has {count} estimated repeats. {result}. The associated recessive condition requires a disease-causing change on both copies."
                     ),
-                ),
-                Some(p) => (
-                    format!("{name} repeat in the {what}"),
-                    format!(
-                        "{name} has {count} repeats: Stranger reads it as \"{what}\"; {p}. {next}"
+                )
+            } else {
+                match repeats::penetrance_text(l)? {
+                    Some(p) if matches!(alleles, Some((_, false))) => (
+                        format!("{name} repeat in a reduced-penetrance range"),
+                        format!(
+                            "{name} has {count} repeats: Stranger reads it as \"{what}\", but {p}. {next}"
+                        ),
                     ),
-                ),
-                None => (
-                    format!("{name} repeat in the {what}"),
-                    format!("{name} has {count} repeats: Stranger reads it as \"{what}\". {next}"),
-                ),
+                    Some(p) => (
+                        format!("{name} repeat in the {what}"),
+                        format!(
+                            "{name} has {count} repeats: Stranger reads it as \"{what}\"; {p}. {next}"
+                        ),
+                    ),
+                    None => (
+                        format!("{name} repeat in the {what}"),
+                        format!(
+                            "{name} has {count} repeats: Stranger reads it as \"{what}\". {next}"
+                        ),
+                    ),
+                }
             };
             Ok(Some(
                 Finding::new(
-                    if full.is_some() {
-                        Level::Act
-                    } else {
-                        Level::Review
-                    },
+                    if act { Level::Act } else { Level::Review },
                     "expansions",
                     &["str", &text_or_null(locus)],
                     title,
@@ -563,7 +631,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     l,
                     &[
                         ("95% interval", "ci"),
-                        ("Pathologic from", "pathologic_min"),
+                        ("Stranger upper cutoff", "pathologic_min"),
                         ("Reduced penetrance", "penetrance"),
                     ],
                 )
@@ -976,6 +1044,66 @@ mod tests {
         assert!(get(&list(val(widget, "loci"))[0], "penetrance").is_none());
         let found = findings_of(&summary);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    #[test]
+    fn live_repeat_results_require_clinical_evidence_before_action() {
+        let repeat = |locus: &str, extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "{locus}", "repeat_count": "9/400", "status": "full_mutation",
+                    "normal_max": "33", "pathologic_min": "66", "ci": "9-9/400-400",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let benign = repeat("RFC1", r#", "rfc1_motif": {"verdict": "benign_motif"}"#);
+        assert!(findings_of(&benign).is_empty());
+        let dmd = repeat(
+            "DMD",
+            r#", "clinical_status": "not_graded", "clinical_note": "Disease link refuted.""#,
+        );
+        assert!(findings_of(&dmd).is_empty());
+        for locus in ["DMD", "DIP2B", "NIPA1", "GOLGA8A"] {
+            let saved = repeat(locus, "");
+            assert!(findings_of(&saved).is_empty(), "{locus}");
+        }
+        let fxn = findings_of(&repeat("FXN", ""));
+        assert_eq!(fxn.len(), 1);
+        assert_eq!(fxn[0].level, Level::Review);
+        assert!(
+            fxn[0].text.contains("one expansion-sized allele"),
+            "{}",
+            fxn[0].text
+        );
+    }
+
+    #[test]
+    fn lrp12_saved_repeat_flags_prompt_refresh_without_a_clinical_grade() {
+        for (count, raw) in [
+            ("20/49", "pre_mutation"),
+            ("20/58", "pre_mutation"),
+            ("20/85", "full_mutation"),
+        ] {
+            let summary = parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "LRP12", "repeat_count": "{count}", "status": "{raw}",
+                    "normal_max": "45", "pathologic_min": "85", "sizing": "sized",
+                    "allele_sizing": "sized/sized", "zone": ""}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ));
+            let found = findings_of(&summary);
+            assert_eq!(found[0].level, Level::Review);
+            assert!(found[0].text.contains("Refresh this summary"));
+            assert!(found[0].text.contains("from 50 repeats"));
+            assert!(!found[0].text.contains("premutation"));
+            assert!(!found[0].text.contains("passed on"));
+            let table = card("expansions", &summary).unwrap().table.unwrap();
+            let rows = list(val(&table, "rows"));
+            let shown = text(&list(&rows[0])[2]);
+            assert!(shown.contains("clinical significance uncertain"));
+            assert!(shown.contains("Refresh this summary"));
+        }
     }
 
     /// Each sized HTT allele is read on its own: in a mixed pair the

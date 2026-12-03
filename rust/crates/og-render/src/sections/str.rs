@@ -104,6 +104,67 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
     st.map_or(Ok(String::new()), py)
 }
 
+/// These published STRchive associations do not support a clinical grade.
+pub fn withheld_in_saved_summary(l: &Value) -> Result<bool, Malformed> {
+    Ok(matches!(
+        text_or_empty(l, "locus")?.as_str(),
+        "DMD" | "DIP2B" | "NIPA1" | "GOLGA8A"
+    ))
+}
+
+// An older summary cannot establish the original VCF FILTER, even if it
+// preserves the estimate and interval.
+fn lrp12_needs_refresh(l: &Value) -> Result<bool, Malformed> {
+    Ok(text_or_empty(l, "locus")? == "LRP12"
+        && text_or_empty(l, "status")?
+            .split(',')
+            .any(|status| matches!(status, "pre_mutation" | "full_mutation")))
+}
+
+pub fn clinical_status(l: &Value) -> Result<String, Malformed> {
+    let stored = text_or_empty(l, "clinical_status")?;
+    if stored.is_empty() && lrp12_needs_refresh(l)? {
+        Ok("uncertain".to_owned())
+    } else {
+        Ok(stored)
+    }
+}
+
+/// The interpretation of a locus, with raw Stranger flags shown separately.
+pub fn reading_status(l: &Value) -> Result<String, Malformed> {
+    let stored = clinical_status(l)?;
+    let clinical = match stored.as_str() {
+        "" if withheld_in_saved_summary(l)? => "not clinically graded",
+        "review" => "clinical follow-up",
+        "uncertain" => "clinical significance uncertain",
+        "intermediate" => "intermediate range",
+        "not_graded" => "not clinically graded",
+        "action" => "expanded repeat for clinical confirmation",
+        _ => return status(l),
+    };
+    let raw = text_or_empty(l, "status")?;
+    if raw.is_empty() {
+        Ok(clinical.to_owned())
+    } else {
+        Ok(format!("{clinical} (Stranger: {raw})"))
+    }
+}
+
+pub fn clinical_text(l: &Value) -> Result<Option<String>, Malformed> {
+    let note = text_or_empty(l, "clinical_note")?;
+    if note.is_empty() {
+        return Ok(lrp12_needs_refresh(l)?.then(|| {
+            "LRP12 CGG expansions from 50 repeats have been reported in people with neuromuscular disease (Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121). Refresh this summary from the original repeat calls to assess the evidence. A clinical laboratory can confirm a suspected expansion.".to_owned()
+        }));
+    }
+    let citation = text_or_empty(l, "clinical_citation")?;
+    Ok(Some(if citation.is_empty() {
+        note
+    } else {
+        format!("{note} ({citation})")
+    }))
+}
+
 /// How a locus's alleles sit against its range of reduced penetrance: the
 /// sized counts inside it, and whether another allele may be more severe
 /// (a sized count above the range, or an allele that was not sized).
@@ -152,6 +213,17 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
     }))
 }
 
+fn flagged_label(flagged: &[Value]) -> &'static str {
+    if flagged
+        .iter()
+        .any(|l| clinical_status(l).is_ok_and(|status| !status.is_empty()))
+    {
+        "Repeat results to review"
+    } else {
+        "Outside the normal range (Stranger)"
+    }
+}
+
 /// What the report says beside a locus: sizing, the catalog's normal
 /// maximum, an intermediate range, a range of reduced penetrance, no
 /// thresholds, the motif count.
@@ -172,7 +244,12 @@ pub fn notes(l: &Value) -> Result<String, Malformed> {
         });
     }
     if let Some(m) = at(l, "normal_max")?.filter(|v| truthy(v)) {
-        out.push(format!("normal max {}", py(m)?));
+        let source = if !clinical_status(l)?.is_empty() {
+            "Stranger normal max"
+        } else {
+            "normal max"
+        };
+        out.push(format!("{source} {}", py(m)?));
     }
     if let Some(z) = at(l, "zone")?.filter(|v| truthy(v)) {
         let path = format!("{PATH}.loci[]");
@@ -190,7 +267,9 @@ pub fn notes(l: &Value) -> Result<String, Malformed> {
             py(need(l, "penetrance_citation", &path)?)?
         ));
     }
-    if let Some(n) = at(l, "not_graded")?.filter(|v| truthy(v)) {
+    if let Some(note) = clinical_text(l)? {
+        out.push(note);
+    } else if let Some(n) = at(l, "not_graded")?.filter(|v| truthy(v)) {
         out.push(format!("no thresholds in the catalog ({})", py(n)?));
     }
     if let Some(m) = at(l, "motif")?.filter(|v| truthy(v)) {
@@ -208,7 +287,7 @@ pub fn rows(d: &Value) -> Result<Vec<[String; 4]>, Malformed> {
         rows.push([
             py(need(l, "locus", &format!("{PATH}.loci[]"))?)?,
             count(l)?,
-            status(l)?,
+            reading_status(l)?,
             notes(l)?,
         ]);
     }
@@ -322,7 +401,8 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         );
     } else if !flagged.is_empty() {
         w.push(format!(
-            "  Outside the normal range (Stranger): {}",
+            "  {}: {}",
+            flagged_label(flagged),
             len(sec.need("flagged")?, "flagged")?
         ));
         let loci = list(d, "loci")?;
@@ -334,8 +414,15 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 "    {} {}  {}",
                 ljust(&py(locus)?, 8),
                 count(full)?,
-                py(need(l, "status", &path)?)?
+                if clinical_status(full)?.is_empty() {
+                    py(need(l, "status", &path)?)?
+                } else {
+                    reading_status(full)?
+                }
             ));
+            if let Some(note) = clinical_text(full)? {
+                w.push(format!("      {note}"));
+            }
             if let Some(p) = penetrance_text(full)? {
                 w.push(format!("      {p}"));
             }
@@ -433,8 +520,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if shows_body(&sec) {
         let d = sec.data;
         let g = |k: &str| get(d, k, PATH);
-        let label = "Outside the normal range (Stranger)".to_owned();
         let flagged = list(d, "flagged")?;
+        let label = flagged_label(flagged).to_owned();
         body.push(if g("stranger_outdated")?.is_some_and(truthy) {
             Line::Stat(
                 label,
