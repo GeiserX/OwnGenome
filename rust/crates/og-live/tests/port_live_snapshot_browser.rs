@@ -122,6 +122,39 @@ fn fresh_snapshot_renders_the_person_before_reporting_ready() {
 }
 
 #[test]
+fn step_detail_hides_its_report_link_when_the_snapshot_has_no_report() {
+    let w = Work::new("report-link-unavailable");
+    let Some(mut b) = browser(
+        &w,
+        r#"
+        const native = window.fetch.bind(window);
+        window.fetch = async (url, opts) => {
+          const response = await native(url, opts);
+          if (!String(url).endsWith('snapshot.json') || !response.ok) return response;
+          const doc = await response.json();
+          doc.results.report_available = false;
+          doc.state.report_pending = null;
+          doc.state.steps.find(step => step.step === '06').sections = ['fixture'];
+          return new Response(JSON.stringify(doc), {status: response.status, headers: response.headers});
+        };
+        "#,
+    ) else {
+        return;
+    };
+    let server = fixture(&w, true);
+    b.go(&path(&server)).unwrap();
+    assert!(wait(&mut b, READY));
+    assert!(is_true(
+        &mut b,
+        r#"(() => {
+          document.querySelector('[data-step="06"]').dispatchEvent(new MouseEvent('click'));
+          const detail = document.getElementById('detail');
+          return detail.textContent.includes('Step 06:') && !detail.querySelector('a[href^="report.html#"]');
+        })()"#
+    ));
+}
+
+#[test]
 fn fresh_snapshot_never_reports_ready_after_a_failed_results_load() {
     let w = Work::new("fresh-failed");
     let Some(mut b) = browser(
