@@ -466,7 +466,7 @@ fn two_hit_gene_clinvar_row_folds_into_the_two_hits() {
         r#"{"sections": {
           "clinvar": {"state": "ok", "data": {"count": 1, "hits": [
             {"chrom": "chr5", "pos": 70951946, "ref": "C", "alt": "T", "genotype": "hom",
-             "gene": "SMN1", "significance": "Pathogenic", "stars": 2, "low_confidence": false}]}},
+             "gene": "SMN1", "significance": "Pathogenic", "stars": 2, "low_confidence": false, "af": 0.002}]}},
           "carrier": {"state": "ok", "data": {"genes_on_list": 1, "carriers": [],
             "hom_or_hemizygous": [{"gene": "SMN1", "variant": "chr5:70951946 C>T",
               "genotype": "hemizygous", "zygosity": "hemizygous", "significance": "Pathogenic",
@@ -479,6 +479,15 @@ fn two_hit_gene_clinvar_row_folds_into_the_two_hits() {
     let findings = list(field(&doc, "findings"));
     assert_eq!(findings.len(), 1, "{:?}", ids(&doc));
     assert_eq!(text(field(&findings[0], "id")), "two-hits-smn1");
+    assert_eq!(text(field(&findings[0], "viewer")), "chr5:70951946");
+    assert_eq!(field(&findings[0], "af"), &Value::Float(0.002));
+    assert!(
+        list(field(&findings[0], "aliases"))
+            .iter()
+            .any(|id| text(id) == "variant-5-70951946-c-t"),
+        "{:?}",
+        findings[0]
+    );
     assert!(
         evidence_pairs(&findings[0])
             .iter()

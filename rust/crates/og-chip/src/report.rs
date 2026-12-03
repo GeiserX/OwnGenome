@@ -694,10 +694,16 @@ pub fn depth_rows(
             return Ok(());
         }
         let pos = int(f[1], depth)?;
+        let Some(d) = num(f[2]) else { return Ok(()) };
+        if !d.is_finite() {
+            return Err(Error(format!(
+                "{depth}: depth '{}' is not a finite number",
+                f[2]
+            )));
+        }
         if let Some(seg) = owner.get_mut(f[0])
             && let Some((gi, genes, counted)) = seg.at(pos)
             && !*counted
-            && let Some(d) = num(f[2]).filter(|d| d.is_finite())
         {
             if !names[gi].is_empty() {
                 total[gi] += d;
@@ -926,6 +932,28 @@ pub fn report(files: &Files, sample: &str) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn non_finite_depth_reports_the_input_path_and_value() {
+        let dir = std::env::temp_dir().join(format!("og-chip-depth-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bed = dir.join("coding.bed");
+        let depth = dir.join("reads.tsv");
+        std::fs::write(&bed, "chr1\t0\t1\tGENE\n").unwrap();
+        for value in ["NaN", "inf"] {
+            std::fs::write(&depth, format!("chr1\t1\t{value}\n")).unwrap();
+            let result = depth_rows(
+                &[],
+                &IndexMap::new(),
+                bed.to_str().unwrap(),
+                depth.to_str().unwrap(),
+            );
+            assert!(
+                result.is_err_and(|error| error.0.contains("reads.tsv") && error.0.contains(value))
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn bcsq_of_one_transcript() {
