@@ -1311,6 +1311,86 @@ fn guidance_belongs_to_the_call_the_fact_holds() {
     assert!(!arr(fact(&b, "pgx", "CYP2C19")[0], "drug_guidance").is_empty());
 }
 
+fn voriconazole_export(name: &str, annotations: &str) -> Built {
+    let sections = full_sections().replace(
+        r#""gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal""#,
+        r#""gene":"CYP2C19","diplotype":"*1/*17","phenotype":"Rapid Metabolizer","status":"non-normal""#,
+    );
+    let dir = folder(name, &sections);
+    let dpwg = r#"{"classification":"Actionable",
+        "drugRecommendation":"Synthetic DPWG recommendation.",
+        "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+    let report = format!(
+        r#"{{"genes":{{"CYP2C19":{{"sourceDiplotypes":[
+            {{"label":"*1/*17","phenotypes":["Rapid Metabolizer"]}}
+        ]}}}},"drugs":{{
+            "CPIC Guideline Annotation":{{"voriconazole":{{
+                "guidelines":[{{"annotations":[{annotations}]}}]
+            }}}},
+            "DPWG Guideline Annotation":{{"voriconazole":{{
+                "guidelines":[{{"annotations":[{dpwg},{dpwg}]}}]
+            }}}}
+        }}}}"#
+    );
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    build(SAMPLE, &dir, &panels(), &mut genome()).unwrap()
+}
+
+#[test]
+fn export_keeps_distinct_cpic_populations_and_the_dpwg_row() {
+    let adult = r#"{"population":"adults","classification":"Moderate",
+        "drugRecommendation":"Consider an alternative.",
+        "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+    let child = adult.replace("adults", "pediatrics").replace(
+        "Consider an alternative.",
+        "Start with standard dosing and monitor levels.",
+    );
+    let exported = voriconazole_export("voriconazole-scoped", &format!("{child},{adult},{child}"));
+    let c19 = fact(&exported, "pgx", "CYP2C19")[0];
+    let guidance: Vec<_> = arr(c19, "drug_guidance")
+        .iter()
+        .map(|g| (st(g, &["source"]), st(g, &["recommendation"])))
+        .collect();
+    assert_eq!(
+        guidance,
+        [
+            (
+                "CPIC",
+                "pediatrics: Start with standard dosing and monitor levels."
+            ),
+            ("CPIC", "adults: Consider an alternative."),
+            ("DPWG", "Synthetic DPWG recommendation."),
+        ]
+    );
+    assert!(get(c19, &["limitations"]).is_none());
+}
+
+#[test]
+fn export_withholds_conflicting_cpic_rows_without_scope() {
+    let first = r#"{"classification":"Moderate",
+        "drugRecommendation":"Consider an alternative.",
+        "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+    let second = first.replace(
+        "Consider an alternative.",
+        "Start with standard dosing and monitor levels.",
+    );
+    let exported = voriconazole_export("voriconazole-unscoped", &format!("{first},{second}"));
+    let c19 = fact(&exported, "pgx", "CYP2C19")[0];
+    let guidance = arr(c19, "drug_guidance");
+    assert_eq!(guidance.len(), 1);
+    assert_eq!(st(&guidance[0], &["source"]), "DPWG");
+    let limitations = arr(c19, "limitations");
+    assert!(
+        matches!(limitations, [Value::Str(note)] if note.contains("CPIC guidance for voriconazole")),
+        "{limitations:?}"
+    );
+    assert!(
+        exported.warnings.iter().any(
+            |w| w.contains("conflicting recommendations without full population or indication")
+        )
+    );
+}
+
 #[test]
 fn an_outside_call_step_27_did_not_confirm_brings_no_guidance_even_on_the_same_pair() {
     // The report's outside CYP2D6 call is *1/*3, step 27 did not confirm it,
@@ -1822,4 +1902,109 @@ fn ownhealth_distinguishes_dedicated_caller_run_states() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+
+#[test]
+fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
+    for (name, alleles, state, optitype, step36, expect) in [
+        ("agree-negative", r#""HLA-B*07:02:01","HLA-B*08:01:01""#, "absent", "yes",
+         Some("*07:02/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields"), Some("ref")),
+        ("agree-positive", r#""HLA-B*57:01:01","HLA-B*08:01:01""#, "present", "yes",
+         Some("*57:01/*08:01\tyes\tT1K and OptiType (step 08), which agree at two fields"), Some("alt")),
+        ("disagree", r#""HLA-B*07:02:01","HLA-B*08:01:01""#, "absent", "no",
+         None, None),
+        ("withheld", r#""HLA-B*57:01:01","HLA-B*08:01:01""#, "present", "yes",
+         Some("indeterminate\tno\tT1K and OptiType disagree at two fields"), None),
+        ("legacy-single", r#""HLA-B*07:02:01""#, "absent", "",
+         Some("*07:02/*07:02\tyes\tT1K (step 08): one allele, read as homozygous"), None),
+        ("corroborated-single", r#""HLA-B*07:02:01""#, "uncertain", "yes",
+         Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"), Some("ref")),
+    ] {
+        let comparison = if optitype.is_empty() {
+            String::new()
+        } else {
+            format!(r#","optitype":{{"genes":[{{"gene":"HLA-B","agree":"{optitype}"}}]}}"#)
+        };
+        let sections = format!(
+            r#""hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":[{alleles}],"low_confidence":false}}],
+                "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"{state}"}}]}}
+                {comparison}
+            }}}}"#
+        );
+        let dir = folder(name, &sections);
+        if let Some(row) = step36 {
+            std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+            std::fs::write(
+                dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+                format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n"),
+            )
+            .unwrap();
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let hla = fact(&b, "hla", "HLA-B");
+        assert_eq!(
+            hla.first().map(|f| st(f, &["value", "call_state"])),
+            expect,
+            "{name}"
+        );
+        if name == "withheld" {
+            assert!(b.warnings.iter().any(|w| w.contains("T1K observed this marker")));
+        }
+    }
+}
+
+#[test]
+fn hla_facts_keep_an_observed_lone_positive_without_inferring_absence() {
+    let unresolved = "indeterminate\tno\tT1K reports one allele: homozygous or a missing second copy";
+    for (name, quality, comparison, step36, keep) in [
+        ("lone-positive", "60", "", Some(unresolved), true),
+        ("positive-without-consensus", "60", "", None, true),
+        ("discordant-positive", "60", "no", Some(unresolved), false),
+        ("second-caller-no-call", "60", "not compared", None, false),
+        (
+            "withheld-lone-positive",
+            "60",
+            "",
+            Some("indeterminate\tno\tT1K and OptiType disagree at two fields"),
+            false,
+        ),
+        ("lone-positive-quality-0", "0", "", Some(unresolved), false),
+    ] {
+        let optitype = if comparison.is_empty() {
+            String::new()
+        } else {
+            format!(r#", "optitype":{{"genes":[{{"gene":"HLA-B","agree":"{comparison}"}}]}}"#)
+        };
+        let sections = format!(
+            r#""hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":["HLA-B*57:01:01"],"quality":["{quality}"],"low_confidence":false}}],
+                "derived":{{"alleles":[
+                    {{"allele":"B*57:01","kind":"drug","state":"present"}},
+                    {{"allele":"B*58:01","kind":"drug","state":"absent"}}
+                ]}}
+                {optitype}
+            }}}}"#
+        );
+        let dir = folder(name, &sections);
+        if let Some(row) = step36 {
+            std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+            std::fs::write(
+                dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+                format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n"),
+            )
+            .unwrap();
+        }
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let hla = fact(&b, "hla", "HLA-B");
+        assert_eq!(hla.len(), if keep { 1 } else { 0 }, "{name}");
+        if let Some(f) = hla.first() {
+            assert_eq!(st(f, &["value", "marker"]), "HLA-B*57:01", "{name}");
+            assert_eq!(st(f, &["value", "call_state"]), "alt", "{name}");
+            assert!(st(f, &["summary"]).contains("second allele is unresolved"));
+            assert!(arr(f, "drug_guidance").is_empty(), "{name}");
+            assert!(coverage(&b, "HLA-B").iter().any(|c| st(c, &["state"]) == "partial"));
+        }
+    }
 }
