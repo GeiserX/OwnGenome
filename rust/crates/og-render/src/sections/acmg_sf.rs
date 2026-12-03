@@ -318,6 +318,9 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
             };
             let reason = if let Some(condition) = x.opt("rule_condition")? {
                 condition.text()?
+            } else if x.opt("call_evidence")?.is_some() {
+                // A held call keeps the collector's reason, not a phase fallback.
+                x.s("reason")?
             } else {
                 og_summary::collect::phase::interpretation(x.v)
                     .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?
