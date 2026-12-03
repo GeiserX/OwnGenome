@@ -446,10 +446,17 @@ fn the_abo_insertion_counts_after_a_reference_or_other_record() {
         assert_eq!((status.as_str(), n), ("called", Some(1)), "{recs:?}");
         assert_eq!(note, "another allele at this position (T>G, genotype 1/0)");
     }
-    // The whole report: A1/O.01, not O.
+    // The whole report: A1/O.01, not O. Read depth gives no genotype, so
+    // the other ABO markers carry their own reference calls.
     let t = run(
         &d,
-        &[line("chr9", 133257521, "T", ".", ".", "0/0"), ins("0/1")],
+        &[
+            line("chr9", 133257521, "T", ".", ".", "0/0"),
+            ins("0/1"),
+            rec("ABO_802", "0/0"),
+            rec("ABO_803", "0/0"),
+            rec("ABO_1061", "0/0"),
+        ],
         Some(depth(&d, 2.0, &HashMap::new())),
     );
     assert_eq!(t["ABO"][..3], ["A1", "A1/O.01", "low"]);
