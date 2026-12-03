@@ -38,7 +38,6 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
-require_clinvar_ready "$GENOME_DIR" || exit 1
 validate_sample "$SAMPLE"
 SAMPLE_DIR="${GENOME_DIR}/${SAMPLE}"
 BAM="${SAMPLE_DIR}/aligned/${SAMPLE}_sorted.bam"
@@ -58,7 +57,20 @@ done
 
 mkdir -p "$OUTPUT_DIR"
 # Tables of an earlier run go first, so a stage that fails now leaves none behind.
-rm -f "${OUTPUT_DIR}/${SAMPLE}_mtdna_copies.tsv" "${OUTPUT_DIR}/${SAMPLE}_chrM_deletions.tsv"
+STALE=("${OUTPUT_DIR}/${SAMPLE}_mtdna_copies.tsv" "${OUTPUT_DIR}/${SAMPLE}_chrM_deletions.tsv")
+# Stage 6 reads clinvar/, so an incomplete ClinVar refresh stops the step
+# here, before any stage starts and after the tables are gone. The filtered
+# calls (with their index) and annotation table of the earlier run go too:
+# the report, step 07 (MT-RNR1) and step 12 read them, and would take them
+# for this run's. One rm tries every file, even when one cannot go.
+clinvar_ready=true
+if ! require_clinvar_ready "$GENOME_DIR"; then
+  clinvar_ready=false
+  STALE+=("${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz" "${OUTPUT_DIR}/${SAMPLE}_chrM_filtered.vcf.gz.tbi"
+    "${OUTPUT_DIR}/${SAMPLE}_chrM_annotated.tsv")
+fi
+rm -f "${STALE[@]}"
+$clinvar_ready || exit 1
 
 
 echo "[1/8] Extracting chrM reads..."
