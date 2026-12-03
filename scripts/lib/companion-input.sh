@@ -1,0 +1,56 @@
+# shellcheck shell=bash
+# common.sh supplies the image, reference and repo path. Callers read CHECKED_VCF.
+# shellcheck disable=SC2034,SC2154
+# Bash adapters for input-validation.sh. Source after lib/common.sh.
+
+input_validation_dirs=()
+cleanup_input_validation() {
+  local dir
+  for dir in ${input_validation_dirs[@]+"${input_validation_dirs[@]}"}; do
+    rm -rf -- "$dir"
+  done
+}
+
+# Prepare the supplied VCF and, when recorded, its indexed companion.
+# The caller installs cleanup_input_validation in its EXIT trap.
+# Outputs remain available as CHECKED_VCF and CHECKED_GVCF for that step.
+prepare_variant_inputs() {
+  local vcf=$1 gvcf=${2:-} mode=${3:-optional}
+  local proof work validator=/pgp-input-validation.sh vcf_c gvcf_c dir_c source
+  CHECKED_VCF=$vcf
+  CHECKED_GVCF=
+  work=$(mktemp -d "${vcf%/*}/.input-check.XXXXXX") || return
+  input_validation_dirs+=("$work")
+  dir_c=$(cpath "$work") || return
+  vcf_c=$(cpath "$vcf") || return
+  local -a checker=(run_in --rw "$work" -v "${PGP_ROOT}/scripts/lib/input-validation.sh:$validator:ro"
+                    "$BCFTOOLS_IMAGE" bash "$validator")
+  if [ "${COMPANION_GVCF:-}" != none ] && [ -n "$gvcf" ] && [ -f "$gvcf" ] && [ -f "${gvcf}.tbi" ]; then
+    proof="${gvcf}.pair.tsv"
+    if [ -s "$proof" ]; then
+      # Keep the checked files even if a caller publishes a new pair at
+      # the original paths while this step runs.
+      mkdir "$work/raw" || return
+      for source in "$vcf" "${vcf}.tbi" "$gvcf" "${gvcf}.tbi"; do
+        ln -L "$source" "$work/raw/${source##*/}" 2>/dev/null ||
+          cp -p "$source" "$work/raw/${source##*/}" || return
+      done
+      CHECKED_VCF="$work/raw/${vcf##*/}"
+      CHECKED_GVCF="$work/raw/${gvcf##*/}"
+      vcf_c="$dir_c/raw/${vcf##*/}"
+      gvcf_c="$dir_c/raw/${gvcf##*/}"
+      "${checker[@]}" check-pair "${REF_FASTA_C}.fai" "$(cpath "$proof")" \
+        "$vcf_c" "${vcf_c}.tbi" "$gvcf_c" "${gvcf_c}.tbi" || return
+      "${checker[@]}" normalize "$gvcf_c" "${REF_FASTA_C}.fai" gVCF "${dir_c}/${gvcf##*/}" tbi || return
+      if [ -f "$work/${gvcf##*/}" ]; then CHECKED_GVCF="$work/${gvcf##*/}"; fi
+    else
+      printf 'NOTICE: companion %s has no pair provenance (docs/nextflow.md).\n' "$gvcf" >&2
+    fi
+  fi
+  if [ "$mode" = required ] && [ -z "$CHECKED_GVCF" ]; then
+    printf 'ERROR: a validated companion gVCF and index are required for %s.\n' "$vcf" >&2
+    return 1
+  fi
+  "${checker[@]}" normalize "$vcf_c" "${REF_FASTA_C}.fai" VCF "${dir_c}/${vcf##*/}" tbi || return
+  if [ -f "$work/${vcf##*/}" ]; then CHECKED_VCF="$work/${vcf##*/}"; fi
+}

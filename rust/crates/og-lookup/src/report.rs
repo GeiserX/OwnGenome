@@ -138,6 +138,26 @@ fn filtered(r: &Rec) -> bool {
     !matches!(r.filter.as_str(), "PASS" | "." | "")
 }
 
+/// Evidence that prevents a genotype from being used as a call. A missing
+/// depth or quality field is common in imported genotype files.
+fn call_problem(r: &Rec) -> Option<&'static str> {
+    let value = |key| r.fmt(key).and_then(|v| v.parse::<i64>().ok());
+    let depth = if r.is_block() {
+        value("MIN_DP").or_else(|| value("DP"))
+    } else {
+        value("DP")
+    };
+    if depth == Some(0) {
+        Some("zero read depth")
+    } else if value("GQ").is_some_and(|gq| gq < 20) {
+        Some("genotype quality below 20")
+    } else if filtered(r) {
+        Some("record failed the caller's filter")
+    } else {
+        None
+    }
+}
+
 /// True when a `GT=0` reference block at `chrom:pos` is biologically haploid:
 /// mitochondrial contigs always, and non-PAR chrX/chrY unless the sample is known
 /// to be female. Autosomes and PAR regions are diploid.
@@ -167,8 +187,7 @@ fn site_genotype(
         .collect();
     if cover.is_empty() {
         return Ok(vec![
-            "genotype: no call (no gVCF record covers this position: no reads there, or the caller made no call)"
-                .into(),
+            "genotype: no call (no gVCF record covers this position)".into(),
         ]);
     }
     let has_alt = |r: &&Rec| r.has_alt_call().unwrap_or(false);
@@ -181,20 +200,31 @@ fn site_genotype(
                 .iter()
                 .find(|r| !r.is_block() && !filtered(r) && has_alt(r))
         })
-        .or_else(|| cover.iter().find(|r| r.is_block() && !filtered(r)))
+        .or_else(|| {
+            cover
+                .iter()
+                .find(|r| r.is_block() && call_problem(r).is_none())
+        })
         .or_else(|| cover.iter().find(|r| r.is_block()))
         .or_else(|| cover.iter().find(|r| !r.is_block() && has_alt(r)))
         .unwrap_or(&cover[0]);
     let (bases, phased) = r.bases()?;
     let mut lines = Vec::new();
     let at = format!("{}:{}-{}", contig_name(&r.chrom), r.pos, r.end);
-    if r.is_block() {
-        let (idx, _) = r.gt()?;
-        if idx.iter().all(Option::is_none) {
+    if let Some(problem) = call_problem(r)
+        && bases.iter().any(Option::is_some)
+    {
+        let raw_gt = r.fmt("GT").unwrap_or(".");
+        lines.push(format!(
+            "genotype: no usable call ({problem}; VCF GT {raw_gt})"
+        ));
+    } else if r.is_block() {
+        if !r.has_call()? {
             lines.push(format!(
                 "genotype: no call (reference block {at} has no genotype)"
             ));
         } else {
+            let (idx, phased) = r.gt()?;
             // The table's base, else the block's own when it starts here;
             // an empty one reads as none.
             let base = if !ref_.is_empty() && ref_ != "." {
@@ -210,7 +240,7 @@ fn site_genotype(
                 .iter()
                 .map(|i| if is_ref(i) { base } else { "." })
                 .collect::<Vec<_>>()
-                .join("/");
+                .join(if phased { "|" } else { "/" });
             let what = if idx.iter().all(is_ref) {
                 if idx.len() == 1 && biologically_haploid(chrom, pos, summary) {
                     "hemizygous reference"
@@ -405,16 +435,20 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
     Ok(())
 }
 
-/// The bases of `[start, end]` that some called gVCF record covers: the
-/// union of the records' spans, so overlapping records (a deletion and the
-/// reference block after it) count each base once.
+/// The union of spans with a complete, usable genotype, so overlapping
+/// records (a deletion and the reference block after it) count once.
 fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Error> {
     let mut spans = Vec::new();
     for r in &gvcf.records {
-        if r.chrom != chrom || r.end < start || r.pos > end {
+        if r.chrom != chrom || r.end < start || r.pos > end || call_problem(r).is_some() {
             continue;
         }
-        if r.has_call()? {
+        let (bases, _) = r.bases()?;
+        if !bases.is_empty()
+            && bases
+                .iter()
+                .all(|base| !matches!(base, None | Some("<*>" | "<NON_REF>" | "*")))
+        {
             let (b, e) = (r.pos.max(start), r.end.min(end));
             if b <= e {
                 spans.push((b, e));
@@ -458,8 +492,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
     push(
         out,
         format!(
-            "  gVCF: {} of {} bases have a genotype call ({}%); a variant can only be missing from the list \
-             below where there is no call",
+            "  gVCF: {} of {} bases have a usable genotype call ({}%)",
             fmt::int_grouped(i128::from(cov)),
             fmt::int_grouped(i128::from(span)),
             fmt::fixed(100.0 * cov as f64 / span as f64, 1)
@@ -532,10 +565,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
         }
     }
     if listed == 0 {
-        push(
-            out,
-            "  - none: the sample matches the reference wherever the gene has a call",
-        );
+        push(out, "  - no variants listed in this file");
     }
     push(out, "  in the reports:");
     let genes = BTreeSet::from([gene.to_owned()]);
@@ -573,6 +603,36 @@ mod tests {
         };
         // 100-104 by the deletion, 101-103 again by the block: 5 bases, not 8.
         assert_eq!(covered(&g, "7", 100, 109).unwrap(), 5);
+    }
+
+    #[test]
+    fn site_and_gene_require_reference_evidence() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=109\tGT:GQ:MIN_DP\t0/0:1:0"),
+                rec("chr7\t110\t.\tA\t<*>\t0\t.\tEND=119\tGT:GQ:MIN_DP\t0/0:19:25"),
+                rec("chr7\t120\t.\tA\t<*>\t0\t.\tEND=129\tGT:GQ:DP:MIN_DP\t0/0:50:30:0"),
+                rec("chr7\t130\t.\tA\t<*>\t0\t.\tEND=139\tGT:GQ:MIN_DP\t0/.:50:25"),
+                rec("chr7\t140\t.\tA\t<*>\t0\t.\tEND=149\tGT:GQ:MIN_DP\t0/0:50:25"),
+                rec("chr7\t150\t.\tA\tC,<*>\t0\tRefCall\t.\tGT:GQ:DP\t0/0:50:0"),
+            ],
+        };
+        let site = |pos| site_genotype(&g, "7", pos, "A", None).unwrap();
+        let uncovered = site(105);
+        assert_eq!(
+            uncovered[0],
+            "genotype: no usable call (zero read depth; VCF GT 0/0)"
+        );
+        assert!(uncovered[1].contains("lowest depth in the block 0, genotype quality 1"));
+        assert!(site(115)[0].contains("genotype quality below 20"));
+        assert!(site(125)[0].contains("zero read depth"));
+        assert!(site(135)[0].contains("A/. (half call"));
+        assert!(site(145)[0].contains("A/A (homozygous reference"));
+        assert!(site(150)[0].contains("zero read depth"));
+        assert_eq!(covered(&g, "7", 100, 109).unwrap(), 0);
+        assert_eq!(covered(&g, "7", 100, 150).unwrap(), 10);
     }
 
     #[test]

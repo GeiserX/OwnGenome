@@ -6,7 +6,7 @@ Prepares a WGS VCF for submission to the Michigan Imputation Server (MIS) or TOP
 ## Why
 Imputation servers statistically infer missing genotypes using large reference panels. For WGS data, imputation is primarily useful for **phasing** (determining which alleles are on the same chromosome) rather than filling in missing variants. Phased data is what haplotype-level analyses need.
 
-Polygenic scores do not need it. Step 25 reads the gVCF, which records where you match the reference, so a score variant is missing only where the genome was not covered, and the scores are already near-complete; the report prints each score's matched and total variant counts. What a percentile needs is the ancestry reference panel (`setup.sh --ancestry-panel`, [step 26](26-ancestry.md)), not imputation. Use this step to phase the genome or to merge it with other samples.
+Polygenic scores do not need it. Step 25 reads the gVCF, which records where you match the reference, so a score can include covered reference sites that pass the genotype checks; the report prints each score's matched and total variant counts. What a percentile needs is the ancestry reference panel (`setup.sh --ancestry-panel`, [step 26](26-ancestry.md)), not imputation. Use this step to phase the genome or to merge it with other samples.
 
 ## Tool
 - **bcftools** (samtools/bcftools) — for VCF filtering, splitting, and indexing
@@ -43,7 +43,7 @@ docker run --rm \
 
 **By default the input is variant-only.** The step reads the VCF from step 3, which lists only the sites where the sample differs from the reference. A site that is missing from it is not a confirmed homozygous-reference genotype, and an imputation server treats it as missing.
 
-**With panel sites, hom-ref genotypes come from the gVCF.** Step 3 also writes a gVCF (`vcf/${SAMPLE}.g.vcf.gz`), which records where the sample matches the reference. Give the step the reference panel's sites and it genotypes each of them from the gVCF: a variant call, a 0/0 call where the sample matches the reference, and nothing where the site was not covered. The per-chromosome files then hold those sites only.
+**With panel sites, hom-ref genotypes come from the gVCF.** Step 3 also writes a gVCF (`vcf/${SAMPLE}.g.vcf.gz`), which records where the sample matches the reference. Give the step the reference panel's sites and it genotypes each of them from the gVCF: a variant call, a 0/0 call where the sample matches the reference, and no record where the genotype is missing or the reference block fails the confidence floor. Reference blocks require FILTER `PASS` or `.`, a fully called reference genotype, a minimum block GQ of at least 20 and FORMAT/MIN_DP of at least 10. Missing GQ or MIN_DP leaves the site missing. The per-chromosome files then hold those sites only.
 
 The 0/0 calls matter when you merge this sample's files with other samples before the upload: there they tell a 0/0 genotype from a missing one. In a single-sample upload they add nothing, because the Michigan server's input QC [excludes monomorphic sites](https://genepi.github.io/michigan-imputationserver/pipeline/) (a 0/0 or 1/1 site in the only sample is one) and alleles other than A, C, G and T (a 0/0 call has the ALT `.`).
 
