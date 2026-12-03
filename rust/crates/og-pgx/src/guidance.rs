@@ -125,6 +125,8 @@ pub struct Guidance {
     pub drug: String,
     pub source: Source,
     pub class: String,
+    /// Population or indication named by PharmCAT, empty when unspecified.
+    pub population: String,
     /// The recommendation as plain text, its whitespace collapsed.
     pub rec: String,
     /// The gene's diplotype labels the annotation names.
@@ -134,9 +136,15 @@ pub struct Guidance {
 }
 
 impl Guidance {
-    /// What a drug list shows of it: drug, source, class and text.
-    fn shown(&self) -> (&str, &Source, &str, &str) {
-        (&self.drug, &self.source, &self.class, &self.rec)
+    /// The fields that distinguish recommendations in the report.
+    fn shown(&self) -> (&str, &Source, &str, &str, &str) {
+        (
+            &self.drug,
+            &self.source,
+            &self.class,
+            &self.population,
+            &self.rec,
+        )
     }
 }
 
@@ -210,6 +218,19 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
     let class = truthy_field(ann, "classification")
         .map(text)
         .unwrap_or_default();
+    let population = match field(ann, "population") {
+        Some(Value::Str(value)) => {
+            let value = collapse(&decode_entities(&strip_tags(value)));
+            match lower(&value).as_str() {
+                "n/a" | "na" | "unspecified" | "not specified" | "unknown" | "-" => String::new(),
+                "cvi acs pci" => "cardiovascular indications with ACS and/or PCI".to_owned(),
+                "cvi non-acs non-pci" => "cardiovascular indications without ACS or PCI".to_owned(),
+                "nvi" => "neurovascular indications".to_owned(),
+                _ => value,
+            }
+        }
+        _ => String::new(),
+    };
     let mut genes: Vec<&str> = phen
         .map(|p| p.keys().map(String::as_str).collect())
         .unwrap_or_default();
@@ -223,6 +244,7 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
             drug: drug.to_owned(),
             source: source.clone(),
             class: class.clone(),
+            population: population.clone(),
             rec: rec.clone(),
             labels: labels
                 .iter()
@@ -343,8 +365,19 @@ pub fn gene_drugs(
     out
 }
 
+/// Whether an unscoped row disagrees with another matching recommendation
+/// from the same source for the same drug.
+pub fn unscoped_conflict(entry: &Guidance, matching: &[&Guidance]) -> bool {
+    entry.population.is_empty()
+        && matching.iter().any(|other| {
+            other.source == entry.source
+                && other.drug.eq_ignore_ascii_case(&entry.drug)
+                && (other.class != entry.class || other.rec != entry.rec)
+        })
+}
+
 /// The lines that list a gene's medications, best source first: CPIC's
-/// matched recommendation per drug, then the drugs other sources name.
+/// matched recommendations with their populations, then drugs other sources name.
 pub fn drug_lines(
     call: &GeneCall,
     guidance: &GuidanceMap,
@@ -354,19 +387,33 @@ pub fn drug_lines(
     let entries = matching(call, guidance.get(gene).map_or(&[], Vec::as_slice));
     if !entries.is_empty() {
         let mut lines = vec!["    Drugs with guidance in this PharmCAT report:".to_owned()];
-        let mut shown: Vec<&str> = Vec::new();
+        let mut shown_drugs = BTreeSet::new();
+        let mut shown_rows = BTreeSet::new();
+        let mut unscoped_drugs = BTreeSet::new();
         let mut has_recommendation = false;
         for e in &entries {
-            if e.source != Source::Cpic || shown.contains(&e.drug.as_str()) {
+            if e.source != Source::Cpic || !shown_rows.insert(e.shown()) {
                 continue;
             }
-            shown.push(&e.drug);
+            shown_drugs.insert(e.drug.as_str());
+            if unscoped_conflict(e, &entries) {
+                if unscoped_drugs.insert(e.drug.as_str()) {
+                    lines.push(format!(
+                        "      - {} [CPIC]: Matching rows differ and this report does not identify every population or indication. See the PharmCAT HTML report and the current CPIC guideline (https://www.clinpgx.org/cpic/guidelines).",
+                        e.drug
+                    ));
+                }
+                continue;
+            }
             let class = if !e.class.is_empty() && e.class != "Unspecified" {
                 format!(", {}", e.class)
             } else {
                 String::new()
             };
             let mut head = format!("      - {} [CPIC{class}]", e.drug);
+            if !e.population.is_empty() {
+                head.push_str(&format!(" ({})", e.population));
+            }
             if !e.rec.is_empty() {
                 // whole: a cut loses dose qualifiers at the end
                 head.push_str(": ");
@@ -380,7 +427,7 @@ pub fn drug_lines(
         }
         let others: BTreeSet<&str> = entries
             .iter()
-            .filter(|e| e.source != Source::Cpic && !shown.contains(&e.drug.as_str()))
+            .filter(|e| e.source != Source::Cpic && !shown_drugs.contains(e.drug.as_str()))
             .map(|e| e.drug.as_str())
             .collect();
         if !others.is_empty() {
@@ -436,7 +483,7 @@ pub fn drug_level_phenotype(call: &GeneCall, guidance: &GuidanceMap) -> Option<S
         return None;
     }
     let entries = guidance.get(&call.gene).map_or(&[][..], Vec::as_slice);
-    let per_label: Vec<BTreeSet<(&str, &Source, &str, &str)>> = call
+    let per_label: Vec<BTreeSet<_>> = call
         .labels
         .iter()
         .map(|label| {
@@ -495,6 +542,91 @@ mod tests {
         let names: Vec<&str> = s.iter().map(Source::name).collect();
         assert_eq!(names, ["CPIC", "DPWG", "FDA label", "FDA association"]);
         assert_eq!(Source::of("Other").name(), "Other");
+    }
+
+    fn cyp2c19_drug_lines(drug: &str, diplotype: &str, annotations: &str) -> Vec<String> {
+        let json = format!(
+            r#"{{"drugs":{{"CPIC Guideline Annotation":{{
+                "{drug}":{{"guidelines":[{{"annotations":[{annotations}]}}]}}
+            }}}}}}"#
+        );
+        let report = pycompat::json::loads(&json).unwrap();
+        let call = GeneCall::single(
+            "CYP2C19".to_owned(),
+            diplotype.to_owned(),
+            "Rapid Metabolizer".to_owned(),
+            true,
+        );
+        drug_lines(&call, &drug_guidance(&report), &HashMap::new())
+    }
+
+    #[test]
+    fn preserves_adult_and_pediatric_recommendations_for_one_diplotype() {
+        let adult = r#"{"population":"adults","classification":"Moderate",
+            "drugRecommendation":"Consider an alternative antifungal.",
+            "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+        let child = r#"{"population":"pediatrics","classification":"Moderate",
+            "drugRecommendation":"Start with the standard dose and monitor trough concentrations.",
+            "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+        let other_diplotype = adult.replace("*1/*17", "*17/*17").replace(
+            "Consider an alternative antifungal.",
+            "An unrelated diplotype should never appear.",
+        );
+        let lines = cyp2c19_drug_lines(
+            "voriconazole",
+            "*1/*17",
+            &format!("{adult},{child},{adult},{other_diplotype}"),
+        );
+        assert_eq!(
+            &lines[1..lines.len() - 1],
+            [
+                "      - voriconazole [CPIC, Moderate] (adults): Consider an alternative antifungal.",
+                "      - voriconazole [CPIC, Moderate] (pediatrics): Start with the standard dose and monitor trough concentrations.",
+            ]
+        );
+    }
+
+    #[test]
+    fn preserves_indications_even_when_the_recommendation_text_is_identical() {
+        let acs = r#"{"population":"CVI ACS PCI","classification":"Strong",
+            "drugRecommendation":"Use the standard dose if prescribing clopidogrel.",
+            "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*17/*17"}]}]}"#;
+        let other_cardiovascular = acs
+            .replace("CVI ACS PCI", "CVI non-ACS non-PCI")
+            .replace("Strong", "No recommendation")
+            .replace(
+                "Use the standard dose if prescribing clopidogrel.",
+                "No recommendation",
+            );
+        let neurovascular = other_cardiovascular.replace("CVI non-ACS non-PCI", "NVI");
+        let lines = cyp2c19_drug_lines(
+            "clopidogrel",
+            "*17/*17",
+            &format!("{acs},{other_cardiovascular},{neurovascular}"),
+        );
+        assert_eq!(
+            &lines[1..lines.len() - 1],
+            [
+                "      - clopidogrel [CPIC, Strong] (cardiovascular indications with ACS and/or PCI): Use the standard dose if prescribing clopidogrel.",
+                "      - clopidogrel [CPIC, No recommendation] (cardiovascular indications without ACS or PCI): No recommendation",
+                "      - clopidogrel [CPIC, No recommendation] (neurovascular indications): No recommendation",
+            ]
+        );
+    }
+
+    #[test]
+    fn conflicting_unscoped_rows_point_to_full_guidance() {
+        let first = r#"{"classification":"Moderate",
+            "drugRecommendation":"Consider an alternative antifungal.",
+            "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+        let second = first.replace(
+            "Consider an alternative antifungal.",
+            "Start with the standard dose and monitor trough concentrations.",
+        );
+        let lines = cyp2c19_drug_lines("voriconazole", "*1/*17", &format!("{first},{second}"));
+        assert_eq!(lines.len(), 2);
+        assert!(lines[1].contains("See the PharmCAT HTML report and the current CPIC guideline"));
+        assert!(!lines[1].contains("standard dose"));
     }
 
     #[test]
