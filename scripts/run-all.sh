@@ -246,10 +246,7 @@ if [ -d "${G}/clinvar" ] && command -v flock >/dev/null 2>&1; then
     flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${CVLOCK} to end ..."; flock -s 7; }
   fi
 fi
-if [ -e "${G}/clinvar/.refresh-incomplete" ]; then
-  printf 'ERROR: ClinVar refresh is incomplete. Run ./scripts/setup.sh --refresh clinvar %q\n' "$G" >&2
-  exit 1
-fi
+require_clinvar_ready "$G" || exit 1
 java_major=$(java -version 2>&1 | awk -F'"' '/version "/ {split($2, v, "."); print (v[1] == 1 ? v[2] : v[1]); exit}') || true
 if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]] || [ "$java_major" -lt 17 ]; then
   printf '%s\n' "ERROR: run-all.sh starts the Nextflow pipeline and needs Java 17 or later (found: ${java_major:-none}) and Nextflow ($(command -v nextflow || echo 'not on PATH'))." \

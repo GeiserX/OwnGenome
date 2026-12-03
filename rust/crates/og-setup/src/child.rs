@@ -245,6 +245,9 @@ fn stop_container(container: &Container) {
     let filter = format!("name={name}");
     let mut reported = false;
     loop {
+        // Podman can wait out its normal stop timeout even under rm --force.
+        // Send SIGKILL directly before asking either engine to remove it.
+        let _ = container_command(container, &["kill", "--signal", "KILL", name]);
         // Force removal stops and waits for a live container. An attached
         // run with --rm may already be gone, which a successful list can confirm.
         if container_command(container, &["rm", "--force", "--volumes", name])
@@ -255,8 +258,9 @@ fn stop_container(container: &Container) {
             return;
         }
         if !reported {
+            let engine = crate::install::shell_quote(&container.engine.to_string_lossy());
             eprintln!(
-                "og: cannot confirm that container {name} stopped. Retrying with setup locks held."
+                "og: cannot confirm that container {name} stopped. Setup locks remain held. Restore access to {engine}, or run `{engine} rm --force --volumes {name}` in another terminal. Setup exits once the engine confirms removal."
             );
             reported = true;
         }
@@ -401,7 +405,12 @@ set -eu
 cd "$OG_CHILD_TEST_CONTAINER"
 case "$1" in
   run) touch running; exec sleep 60 ;;
-  rm) test "$4" = og-test; sleep 0.1; rm running; touch removed ;;
+  kill) test "$4" = og-test; touch killed ;;
+  rm)
+    test "$4" = og-test && test -e killed
+    if [ ! -e first_attempt ]; then touch first_attempt; exit 1; fi
+    rm running; touch removed
+    ;;
   ps) if [ -e running ]; then echo og-test; fi ;;
   *) exit 1 ;;
 esac

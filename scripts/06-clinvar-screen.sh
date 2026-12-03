@@ -88,10 +88,7 @@ if [ -d "${GENOME_DIR}/clinvar" ] && command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-if [ -e "${GENOME_DIR}/clinvar/.refresh-incomplete" ]; then
-  printf 'ERROR: ClinVar refresh is incomplete. Run ./scripts/setup.sh --refresh clinvar %q\n' "$GENOME_DIR" >&2
-  exit 1
-fi
+require_clinvar_ready "$GENOME_DIR" || exit 1
 
 for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$SITES"; do
   if [ ! -f "$f" ]; then

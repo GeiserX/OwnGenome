@@ -303,6 +303,7 @@ fn deltas_of_two_runs() {
     assert!(changes(&d).is_empty());
     assert!(txt.contains(reason) && page.contains(reason));
     assert!(!txt.contains("No change:") && !page.contains("No change:"));
+    assert_eq!(text(get(&d, "previous_generated")), "2026-01-01T00:00:00Z");
 
     // 3. one reclassification and one new digest
     let mut sm = summary(FEB);

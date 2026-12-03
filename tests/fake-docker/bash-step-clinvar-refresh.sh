@@ -96,6 +96,12 @@ output_has mixed-clinvar 'ClinVar refresh is incomplete.*--refresh clinvar'
 [ ! -e "${C}/RELEASE" ] || fail 'setup labelled a partial refresh'
 run_expect 1 mixed-screen "${SCRIPTS}/06-clinvar-screen.sh" sample1
 output_has mixed-screen 'ClinVar refresh is incomplete.*--refresh clinvar'
+run_expect 1 mixed-vep "${SCRIPTS}/13-vep-annotation.sh" sample1
+output_has mixed-vep 'ClinVar refresh is incomplete.*--refresh clinvar'
+run_expect 1 mixed-mtoolbox "${SCRIPTS}/20-mtoolbox.sh" sample1
+output_has mixed-mtoolbox 'ClinVar refresh is incomplete.*--refresh clinvar'
+run_rc mixed-validate "${SCRIPTS}/validate-setup.sh" sample1
+output_has mixed-validate 'ClinVar refresh is incomplete.*--refresh clinvar'
 
 # A refresh whose conflicting subset cannot be built (og fails in the container)
 # still refreshes the other files, and removes the old subset, so it never sits
