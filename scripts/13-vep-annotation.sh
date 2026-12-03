@@ -94,7 +94,8 @@ run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
 # --keep-sum AD (when the VCF has AD): a split 1/2 keeps the reads of the other ALT in its REF
 # count, so the allele balance of each half stays true. The split writes the
 # ALT the sample does not carry as 0/0 (0/1 with ALT A,C gives a 0/0 record
-# for C), so the view after it keeps the records whose genotype holds an ALT.
+# for C), so the view after it keeps records with an observed ALT index.
+# A partial genotype such as 1/. keeps its known ALT and its missing copy.
 awk -v OFS='\t' '{print $1, 1, 2147483647}' "${REF_FASTA}.fai" > "$REF_TARGETS"
 OFF_REF=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bcftools index -s "/genome/${SAMPLE}/${VCF_DIR}/${SAMPLE}.vcf.gz" \
@@ -109,7 +110,7 @@ case "$PASS_HDR" in *'##FORMAT=<ID=AD,'*) KEEP_SUM=(--keep-sum AD) ;; esac
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bcftools norm -m -any ${KEEP_SUM[@]+"${KEEP_SUM[@]}"} -c w -f "$REF_FASTA_C" -T "$(cpath "$REF_TARGETS")" -Oz -o "$(cpath "$NORM_VCF")" "$(cpath "$PASS_VCF")"
 run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
-  bcftools view -i 'GT="alt"' -Oz -o "$(cpath "$PASS_VCF")" "$(cpath "$NORM_VCF")"
+  bcftools view -i 'ALT!="." && GT~"[1-9]"' -Oz -o "$(cpath "$PASS_VCF")" "$(cpath "$NORM_VCF")"
 rm -f "$NORM_VCF"
 # Each VEP fork holds its own copy of the cache index: 2 GB per thread, 8 GB at least.
 VEP_MEM=$(( THREADS * 2 > 8 ? THREADS * 2 : 8 ))
