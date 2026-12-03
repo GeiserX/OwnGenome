@@ -614,7 +614,7 @@ const ROWS7: [R7; 19] = [
 const GENES7: &str = "10\t46634910\t46635466\t+\tRHEB\tNM_990001\t46634910\t46635466\t46634910,\t46635466,\n\
 7\t151466000\t151520000\t-\tRHEB\tNM_005614\t151466100\t151519900\t151466000,151519000,\t151467000,151520000,\n";
 
-const SEX_ROWS: [R7; 10] = [
+const SEX_ROWS: [R7; 12] = [
     (
         "XDEL1", "X", 50000000, 50050000, "DEL", 4, "delly", "G20", "GT:RDCN", "1/1:1",
     ),
@@ -636,13 +636,12 @@ const SEX_ROWS: [R7; 10] = [
     (
         "YDUP2", "Y", 21000000, 21050000, "DUP", 4, "delly", "G26", "GT:RDCN", "0/1:2",
     ),
-    // PAR1 ends at chrX:2,781,479 (assets/par_grch38.bed): the last base in
-    // it, then the first base past it.
+    // Delly offsets for the last base in PAR1 and the first base past it.
     (
         "PAREDGE_IN",
         "X",
-        2781479,
-        2831479,
+        2781478,
+        2831478,
         "DUP",
         4,
         "delly",
@@ -653,8 +652,8 @@ const SEX_ROWS: [R7; 10] = [
     (
         "PAREDGE_OUT",
         "X",
-        2781480,
-        2831480,
+        2781479,
+        2831479,
         "DUP",
         4,
         "delly",
@@ -673,6 +672,12 @@ const SEX_ROWS: [R7; 10] = [
         "G29",
         "GT:RDCN",
         "0/1:1000000",
+    ),
+    (
+        "PAR2_DEL", "X", 155700200, 155702200, "DEL", 4, "delly", "G30", "GT:RDCN", "0/1:1",
+    ),
+    (
+        "PAR2_DUP", "chrX", 155700200, 155702200, "DUP", 4, "delly", "G31", "GT:RDCN", "0/1:2",
     ),
 ];
 
@@ -880,13 +885,21 @@ fn delly_depth_by_sex_and_par() {
         "PAREDGE_IN",
         "PAREDGE_OUT",
         "BIGDUP",
+        "PAR2_DEL",
+        "PAR2_DUP",
     ];
     for (sex, want) in [
-        (Sex::Male, [no, yes, no, yes, yes, no, yes, no, yes, yes]),
-        (Sex::Female, [yes, no, no, yes, yes, yes, no, no, no, yes]),
+        (
+            Sex::Male,
+            [no, yes, no, yes, yes, no, yes, no, yes, yes, yes, no],
+        ),
+        (
+            Sex::Female,
+            [yes, no, no, yes, yes, no, no, no, no, yes, yes, no],
+        ),
         (
             Sex::Unknown,
-            [yes, yes, no, yes, yes, yes, yes, no, yes, yes],
+            [yes, yes, no, yes, yes, yes, yes, no, yes, yes, yes, no],
         ),
     ] {
         let o = Opts {
@@ -903,7 +916,7 @@ fn delly_depth_by_sex_and_par() {
         assert_eq!(
             got, want,
             "sex {sex:?}: chrX and chrY RDCN against 1 copy (male), 2 (female), either (not given); \
-             inside the PAR, up to its last base, 2 copies; RDCN 1000000 is a gain ({ids:?})"
+             either breakpoint in PAR, up to its last base, gives 2 copies; RDCN 1000000 is a gain ({ids:?})"
         );
     }
 }
