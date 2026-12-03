@@ -277,3 +277,11 @@ sv-svlen-fix	header-no-newline	stdout	the ORIG_SVLEN and ORIG_END declarations n
 sv-svlen-fix	no-final-newline	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	stdin	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
 sv-svlen-fix	test	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svlen-fix
+
+# Clinical MEI catalog windows report nearby calls without assigning a disease allele.
+mei-report	annotsv	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	annotsv-empty	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	classes	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	filtered	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	filtered-pass	s.tsv	MEI catalog window evidence and allele confirmation wording
+mei-report	fktn-seen	s.tsv	MEI catalog window evidence and allele confirmation wording

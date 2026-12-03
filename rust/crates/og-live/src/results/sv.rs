@@ -159,7 +159,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "Element",
                     "Condition",
                     "Inheritance",
-                    "Known site",
+                    "Window status",
                     "Depth",
                     "Call",
                 ],
@@ -618,12 +618,23 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             object_row(c)?;
             let gene = val(c, "gene");
             let change = val(c, "protein_change");
-            Ok(Some(Finding::new(Level::Review, "chip", &["chip", &text_or_null(gene), &text_or_null(change)],
-                format!("A blood clone in {} (CHIP)", text(gene)),
-                format!("{} {} is carried by a share of the blood cells (VAF {}). It becomes common with age; most people with it never get a blood cancer.",
-                    text(gene), text_or(change, ""), text(val(c, "vaf"))))
-                .gene(gene).evidence("VAF", val(c, "vaf"))
-                .evidence("Reads", &s(&format!("{} of {}", text(val(c, "alt_reads")), text(val(c, "depth")))))))
+            Ok(Some(
+                Finding::new(
+                    Level::Review,
+                    "chip",
+                    &["chip", &text_or_null(gene), &text_or_null(change)],
+                    format!("Possible CHIP finding in {}", text(gene)),
+                    format!(
+                        "The {} {} variant was detected in the sampled DNA. An inherited variant and an acquired clone can produce similar read counts. A CHIP diagnosis requires clinical assessment.",
+                        text(gene),
+                        text_or(change, "")
+                    ),
+                )
+                .gene(gene)
+                .evidence("VAF", val(c, "vaf"))
+                .evidence("Reads", &s(&format!("{} of {}", text(val(c, "alt_reads")), text(val(c, "depth")))))
+                .evidence("Interpretation", val(c, "note")),
+            ))
         });
     }
     for c in rows(val(data(summary, "mosaic"), "calls")) {
@@ -703,6 +714,28 @@ mod tests {
         let mut found = Vec::new();
         findings(summary, true, &mut found);
         found
+    }
+
+    #[test]
+    fn possible_chip_keeps_the_inherited_variant_evidence() {
+        let summary = parse(
+            r#""chip":{"state":"ok","data":{"calls":[
+              {"gene":"IDH2","protein_change":"R140Q","vaf":"0.300","alt_reads":"9","depth":"30",
+               "note":"possible clonal haematopoiesis (not a diagnosis): hotspot R140; 9 of 30 reads also fit an inherited heterozygous variant"}
+            ]}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found.len(), 1);
+        let row = &found[0];
+        assert_eq!(row.title, "Possible CHIP finding in IDH2");
+        assert!(row.text.contains("sampled DNA"));
+        assert!(!row.text.contains("blood cells"));
+        assert!(
+            evidence_of(row)
+                .iter()
+                .any(|line| line
+                    .contains("9 of 30 reads also fit an inherited heterozygous variant"))
+        );
     }
 
     /// The live card and finding say "no frequency data", tell the
