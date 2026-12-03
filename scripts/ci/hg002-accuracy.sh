@@ -14,6 +14,11 @@ data=${2:?Provide an absolute data directory}
 evidence=${3:-}
 control=${4:-}
 
+if [[ "$data" != /* ]]; then
+    echo "ERROR: DATA_DIR must be an absolute path." >&2
+    exit 2
+fi
+
 sha() { sha256sum "$1" | cut -d ' ' -f 1; }
 
 download() {
@@ -62,7 +67,7 @@ if [[ "$mode" == reference && $# == 2 ]]; then
     exit
 fi
 
-if [[ "$mode" != score || $# -lt 3 || $# -gt 4 ]]; then
+if [[ "$mode" != score || $# -lt 3 || $# -gt 4 || "$evidence" != /* ]]; then
     echo "Usage: $0 reads DATA_DIR | reference DATA_DIR | score DATA_DIR EVIDENCE_DIR [CONTROL.vcf.gz]" >&2
     exit 2
 fi
@@ -110,15 +115,22 @@ mounts=(
 provenance() {
     local benchmark=$1 summary=$2 truth=$3 bed=$4 query=$5
     local strata='{}'
+    local summary_sha truth_sha bed_sha query_sha difficult_sha outside_sha tandem_sha
+    summary_sha=$(sha "$evidence/$summary") || return
+    truth_sha=$(sha "$evidence/input/$truth") || return
+    bed_sha=$(sha "$evidence/input/$bed") || return
+    query_sha=$(sha "$query") || return
     if [[ "$benchmark" != 'Q100 v5.0q SV' ]]; then
-        strata=$(jq -n --arg difficult "$(sha "$evidence/input/$difficult")" \
-            --arg outside "$(sha "$evidence/input/$outside")" \
-            --arg tandem "$(sha "$evidence/input/$tandem")" \
-            '{difficult_sha256: $difficult, outside_difficult_sha256: $outside, tandem_repeats_sha256: $tandem}')
+        difficult_sha=$(sha "$evidence/input/$difficult") || return
+        outside_sha=$(sha "$evidence/input/$outside") || return
+        tandem_sha=$(sha "$evidence/input/$tandem") || return
+        strata=$(jq -n --arg difficult "$difficult_sha" \
+            --arg outside "$outside_sha" --arg tandem "$tandem_sha" \
+            '{difficult_sha256: $difficult, outside_difficult_sha256: $outside, tandem_repeats_sha256: $tandem}') || return
     fi
-    jq -n --arg benchmark "$benchmark" --arg summary "$(sha "$evidence/$summary")" \
-        --arg truth "$(sha "$evidence/input/$truth")" --arg bed "$(sha "$evidence/input/$bed")" \
-        --arg reference "$reference_sha" --arg query "$(sha "$query")" --argjson strata "$strata" \
+    jq -n --arg benchmark "$benchmark" --arg summary "$summary_sha" \
+        --arg truth "$truth_sha" --arg bed "$bed_sha" \
+        --arg reference "$reference_sha" --arg query "$query_sha" --argjson strata "$strata" \
         '{benchmark: $benchmark, summary_sha256: $summary, truth_vcf_sha256: $truth,
           confident_bed_sha256: $bed, reference_sha256: $reference, query_sha256: $query} + $strata' \
         > "$evidence/$summary.provenance.json"

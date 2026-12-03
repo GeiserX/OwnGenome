@@ -257,6 +257,14 @@ cp "$REPO/.github/workflows/docs.yml" "$contract/docs.yml"
 CONDITION="github.event_name == 'pull_request'" yq -i '.jobs.e2e.if = strenv(CONDITION)' "$contract/e2e.yml"
 expect 1 "a job condition that excludes main pushes breaks the release contract" --repo "$T/contract" workflow-contract
 cause "expected one main-push job named e2e"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+yq -i '.jobs.e2e.if = false | del(.jobs.e2e.needs)' "$contract/e2e.yml"
+expect 1 "a job with a literal false condition breaks the release contract" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named e2e"
+cp "$REPO/.github/workflows/e2e.yml" "$contract/e2e.yml"
+yq -i '.jobs.shadow = {"name": "e2e", "runs-on": "ubuntu-latest", "if": false}' "$contract/e2e.yml"
+expect 1 "a conditional job still cannot share a required name" --repo "$T/contract" workflow-contract
+cause "expected one main-push job named e2e"
 
 # --- exact-commit HG002 accuracy ---
 sha=$(g rev-parse HEAD)
@@ -399,6 +407,21 @@ else
 fi
 printf 'class\tprecision\trecall\tf1\nSNP\t0.993773\t0.993734\t0.997496\nINDEL\t0.935064\t0.942857\t0.958934\n' \
   > "$T/score-tree/scripts/ci/hg002-accuracy-chr20.tsv"
+floor_file="$T/score-tree/scripts/ci/hg002-accuracy-chr20.tsv"
+cp "$floor_file" "$T/good-floors.tsv"
+printf 'SNP\t1.0\t1.0\t1.0\n' >> "$floor_file"
+if bash "$score_check" scores "$T/chr20-summary.csv" >/dev/null 2>&1; then
+  bad "duplicate floor rows passed calibration"
+else
+  ok "duplicate floor rows are rejected"
+fi
+sed 's/0\.993773/0.000000/' "$T/good-floors.tsv" > "$floor_file"
+if bash "$score_check" scores "$T/chr20-summary.csv" >/dev/null 2>&1; then
+  bad "a zero floor passed calibration"
+else
+  ok "zero floors are rejected"
+fi
+sed 's/0\.993773/1.0/' "$T/good-floors.tsv" > "$floor_file"
 if scores=$(bash "$score_check" scores "$T/chr20-summary.csv") \
     && grep -qxF $'chr20\tINDEL\t137\t144\t3\t5\t0.966442953\t0.978571429\t0.972469376' <<< "$scores" \
     && grep -qxF $'chr20\tSNP\t798\t798\t0\t0\t1.000000000\t1.000000000\t1.000000000' <<< "$scores"; then
@@ -406,6 +429,7 @@ if scores=$(bash "$score_check" scores "$T/chr20-summary.csv") \
 else
   bad "hap.py summary counts: $scores"
 fi
+cp "$T/good-floors.tsv" "$floor_file"
 
 cat > "$T/chr20-low.csv" <<'CSV'
 Type,Filter,TRUTH.TP,TRUTH.FN,QUERY.TOTAL,QUERY.FP,QUERY.UNK

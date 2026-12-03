@@ -164,7 +164,7 @@ jobs:
             printf 'GitHub-hosted CI calls full GRCh38 chromosome 20 from a prealigned public HG002 BAM using the Nextflow DEEPVARIANT process from the tagged commit. It scores PASS SNVs and indels in GIAB v4.2.1 confident regions.\n\n'
             printf '| Variant class | Precision floor | Recall floor | F1 floor |\n|---|---:|---:|---:|\n'
             awk -F '\t' 'NR > 1 { label = ($1 == "SNP" ? "SNV" : "Indel"); printf "| %s | %s | %s | %s |\n", label, $2, $3, $4 }' scripts/ci/hg002-accuracy-chr20.tsv
-            printf '\n[Passing hosted scores and evidence](https://github.com/%s/actions/runs/%s).\n\n' "$REPO" "$run"
+            printf '\n[Download the verified benchmark evidence](https://github.com/%s/releases/download/%s/hg002-chr20-evidence.tar.gz). [Hosted CI run](https://github.com/%s/actions/runs/%s).\n\n' "$REPO" "$TAG" "$REPO" "$run"
             printf 'The whole-genome SNV, indel, and SV scores are an offline comparison scored on 2026-11-28 from pipeline commit 3ccca49c65f82d4b7f180cc81ef473e1b6541a24 using downsampled PCR-free Illumina FASTQs. The archive has no measured aligned depth. Whole-genome scores and SVs are outside the release gate. [Benchmark methods and scores](https://github.com/%s/blob/%s/docs/accuracy.md).\n' "$REPO" "$SHA"
           } >> "$RUNNER_TEMP/notes.md"
 
@@ -193,6 +193,9 @@ jobs:
           scripts/ci/check-release.sh source "$SHA" dist/source-revision.txt
           scripts/ci/check-release.sh dist dist
           mkdir "$RUNNER_TEMP/approved"
+          tar -czf "$RUNNER_TEMP/approved/hg002-chr20-evidence.tar.gz" -C "$result" \
+            SHA256SUMS source-revision.txt chr20.summary.csv scores.tsv \
+            call-checksums.sha256 input-checksums.sha256 images.tsv nextflow-trace.tsv
           mv dist "$RUNNER_TEMP/approved/"
           mv "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/approved/"
 
@@ -252,6 +255,7 @@ jobs:
             ${{ runner.temp }}/approved/dist/og-darwin-arm64
             ${{ runner.temp }}/approved/dist/og-darwin-x86_64
             ${{ runner.temp }}/approved/dist/THIRD-PARTY-LICENSES.txt
+            ${{ runner.temp }}/approved/hg002-chr20-evidence.tar.gz
 
       # The approved run/attempt pairs identify immutable completed job results.
       # Re-select both kinds of evidence here, without checking out candidate code.
@@ -330,3 +334,4 @@ jobs:
             ${{ runner.temp }}/approved/dist/og-darwin-x86_64
             ${{ runner.temp }}/approved/dist/THIRD-PARTY-LICENSES.txt
             ${{ runner.temp }}/approved/dist/SHA256SUMS
+            ${{ runner.temp }}/approved/hg002-chr20-evidence.tar.gz

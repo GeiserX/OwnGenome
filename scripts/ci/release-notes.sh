@@ -59,7 +59,7 @@ fi
 # A link target with no scheme, no anchor-only form and no mailto: is a path
 # in the repository: point it at the tagged tree.
 out=$(printf '%s\n' "$notes" | TAG="$TAG" REPO="$REPO" perl -pe \
-  's{\]\((?!https?://|#|mailto:)([^)\s]+)\)}{](https://github.com/$ENV{REPO}/blob/$ENV{TAG}/$1)}g')
+  's{\]\((?!https?://|#|mailto:)([^)\s]+)((?:\s+"[^"]*")?)\)}{](https://github.com/$ENV{REPO}/blob/$ENV{TAG}/$1$2)}g')
 
 # The size of what this script prints, newline included, in characters.
 size=$(printf '%s\n' "$out" | perl -CSD -0777 -ne 'print length')

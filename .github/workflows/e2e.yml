@@ -112,6 +112,7 @@ jobs:
     # Main-push runs can overlap, but fixture uploads are serialized.
     concurrency:
       group: e2e-fixture-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+      queue: max
     # VEP --database answers at Ensembl's pace: 20 to 60 minutes so far.
     timeout-minutes: 150
     permissions:
@@ -221,6 +222,7 @@ jobs:
           # request run) is never taken for a finished one.
           files=()
           for f in *; do [ "$f" = MANIFEST.txt ] || files+=("$f"); done
+          notes="Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md."
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A rebuild in place: drop the old MANIFEST.txt first, or a cut
             # upload would leave it beside half-replaced data.
@@ -230,6 +232,7 @@ jobs:
               gh release delete-asset "$TAG" MANIFEST.txt -R "$GITHUB_REPOSITORY" -y
             fi
             gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber "${files[@]}"
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes "$notes"
           else
             # A prerelease that is never "latest": the project's real releases
             # stay the ones people see. The tag does not match release.yml's v*.
@@ -238,7 +241,7 @@ jobs:
             # the notes name the commit that built the data.
             gh release create "$TAG" "${files[@]}" -R "$GITHUB_REPOSITORY" \
               --title "Test fixture ${TAG}" \
-              --notes "Test data for the E2E workflow, not a pipeline release. A slice of the public GIAB HG002 genome, built by scripts/ci/build-fixture.sh at ${BUILD_SHA}; see MANIFEST.txt and docs/testing.md." \
+              --notes "$notes" \
               --prerelease --latest=false
           fi
           gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber MANIFEST.txt

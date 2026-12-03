@@ -11,7 +11,8 @@ hg002_fetch() {
         return 1
     fi
     for ((attempt=1; attempt<=10#$tries; attempt++)); do
-        if curl --fail --location --continue-at - --output "$partial" "$url"; then
+        if curl --fail --location --connect-timeout 30 --speed-limit 1024 --speed-time 120 \
+            --continue-at - --output "$partial" "$url"; then
             return 0
         fi
         if (( attempt < 10#$tries )); then

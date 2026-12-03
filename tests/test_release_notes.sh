@@ -64,6 +64,7 @@ cat > "${T}/CHANGELOG.md" <<'C'
 ## 1.2.3 (2026-12-01)
 
 - Fixes the [step 6 page](docs/06-clinvar-screen.md#floor) and keeps [the site](https://example.org/x) and [this anchor](#top).
+- Includes a [guide with a title](docs/guide.md "Guide").
 
 ## 1.2.2
 
@@ -91,6 +92,8 @@ run v1.2.3
 if [ "$rc" = 0 ]; then ok "v1.2.3 has notes"; else bad "v1.2.3 has notes (exit ${rc}): ${err}"; fi
 has "the notes are the entry's line, links into the tagged tree" \
   "- Fixes the [step 6 page](https://github.com/acme/genome/blob/v1.2.3/docs/06-clinvar-screen.md#floor) and keeps [the site](https://example.org/x) and [this anchor](#top)."
+has "relative links keep their Markdown title" \
+  '- Includes a [guide with a title](https://github.com/acme/genome/blob/v1.2.3/docs/guide.md "Guide").'
 lacks "the entry ends at the next heading" "Only in 1.2.1"
 lacks "## 1.2.30 is not the entry of 1.2.3" "Only in 1.2.30"
 lacks "the heading itself is not in the notes" "## 1.2.3"
@@ -158,8 +161,20 @@ for want in 'scripts/ci/release-notes.sh "$TAG" "$SHA" > "${RUNNER_TEMP}/notes.m
 done
 if grep -qE '^draft: *true' <<< "$wf"; then bad "release.yml makes a draft"; else ok "release.yml makes no draft"; fi
 # What the job appends after the notes must fit the 2,000-character reserve.
-added=$(awk '/release-notes\.sh "\$TAG" "\$SHA" > /{on = 1; next} on && /^[[:space:]]*\} >> /{exit} on {sub(/^[[:space:]]+/, ""); n += length + 1} END {print n + 0}' "$WF")
-if [ "$added" -gt 0 ] && [ "$added" -le 2000 ]; then ok "the og binaries paragraph fits the reserve (${added} of 2,000 characters)"; else bad "release.yml appends ${added} characters after the notes, over the 2,000 the limit keeps for it"; fi
+awk '
+  /release-notes\.sh "\$TAG" "\$SHA" > / { block=1; next }
+  /printf .*## HG002 accuracy/ { print "{"; block=1 }
+  block { print }
+  block && /^[[:space:]]*\} >> / { block=0 }
+' "$WF" > "$T/append-notes.sh"
+(
+  cd "$REPO"
+  export RUNNER_TEMP="$T" REPO=GeiserX/OwnGenome TAG=v1.2.3
+  export SHA=0123456789012345678901234567890123456789 run=12345678901234567890
+  bash -eu "$T/append-notes.sh"
+)
+added=$(wc -m < "$T/notes.md")
+if [ "$added" -gt 0 ] && [ "$added" -le 2000 ]; then ok "the binary and HG002 notes fit the reserve (${added} of 2,000 characters)"; else bad "release.yml appends ${added} characters after the notes, over the 2,000 the limit keeps for it"; fi
 
 # The real page: the 1.0.0 cut needs this section, and its anchor is the one the notes link.
 if grep -qxF "## Upgrading to 1.0" "${REPO}/UPGRADING.md"; then ok "UPGRADING.md has '## Upgrading to 1.0'"; else bad "UPGRADING.md has no '## Upgrading to 1.0' line"; fi

@@ -1,0 +1,3 @@
+- Keep pending fixture builds queued, attach validated accuracy evidence to the release, and reject skipped, duplicate or incorrectly reported accuracy checks.
+- Validate accuracy inputs, checksums and score floors, record zero scores, and verify both synthetic controls against a completion manifest before scoring.
+- Bound stalled downloads and handle retries without reusing partial output. Mark resource reports incomplete when sampling stops unexpectedly.
