@@ -36,6 +36,12 @@ fn smn1_pair(summary: &Summary) -> &Value {
     val(data(summary, "paralogs"), "smn1")
 }
 
+const COUPLE_RERUN: &str = "Rerun step 39 for a condition-specific assessment.";
+
+fn current_couple_assessment(row: &Value) -> bool {
+    matches!(string(row, "genotype_model"), "." | "ar_het_cross")
+}
+
 pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     let mut out = Adapter::default();
     match id {
@@ -264,25 +270,33 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("Partner", cell(val(d, "partner")));
             let shared = array(d, "shared")?;
             let x_linked = array(d, "x_linked")?;
-            out.fact("Genes where both carry a change", shared.len().to_string());
+            out.fact("Shared-gene findings", shared.len().to_string());
             out.fact("X-linked findings", x_linked.len().to_string());
             out.fact(
-                "Genes where only one partner carries a change",
-                format!(
-                    "{}, unless the other partner carries something the screen does not see",
-                    default(d, "one_partner", "0")
-                ),
+                "Genes with findings in one partner",
+                default(d, "one_partner", "0"),
             );
-            let rows = [("Both carry", shared), ("X-linked", x_linked)]
+            let rows = [("Both have findings", shared), ("X-linked", x_linked)]
                 .into_iter()
                 .flat_map(|(label, items)| {
                     items.iter().map(move |x| {
-                        let mut r = vec![label.to_owned()];
-                        r.extend(row(
-                            x,
-                            &["gene", "condition", "risk", "own", "partner_findings"],
-                        ));
-                        r
+                        let current = current_couple_assessment(x);
+                        vec![
+                            label.to_owned(),
+                            cell(val(x, "gene")),
+                            if current {
+                                cell(val(x, "condition"))
+                            } else {
+                                ".".to_owned()
+                            },
+                            if current {
+                                cell(val(x, "risk"))
+                            } else {
+                                COUPLE_RERUN.to_owned()
+                            },
+                            cell(val(x, "own")),
+                            cell(val(x, "partner_findings")),
+                        ]
                     })
                 })
                 .collect();
@@ -291,7 +305,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "Result",
                     "Gene",
                     "Condition",
-                    "Chance for a child",
+                    "Reproductive assessment",
                     "This person",
                     "Partner",
                 ],
@@ -671,6 +685,19 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             of()
                         ),
                     )
+                } else if matches!(str_val(val(c, "inheritance")), "XL" | "XLR") {
+                    let follow_up = if g == "DMD" {
+                        "Ask a clinician about confirmation, cardiac assessment and how the variant can be passed on."
+                    } else {
+                        "Ask a clinician about confirmation, health implications and how the variant can be passed on."
+                    };
+                    (
+                        Level::Review,
+                        format!("{g}: X-linked finding"),
+                        format!(
+                            "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. {follow_up}"
+                        ),
+                    )
                 } else {
                     (
                         Level::Carrier,
@@ -730,25 +757,39 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 let gene = val(x, "gene");
                 let g = text(gene);
                 let label = if key == "shared" {
-                    format!("Both partners carry {g}")
+                    format!("Both partners have findings in {g}")
                 } else {
                     format!("X-linked finding in {g}")
                 };
+                let current = current_couple_assessment(x);
+                let risk = if current {
+                    val(x, "risk")
+                } else {
+                    &Value::Null
+                };
+                let interpretation = if current {
+                    val(x, "explanation")
+                } else {
+                    &Value::Null
+                };
                 Ok(Some(
                     Finding::new(
-                        Level::Carrier,
+                        Level::Review,
                         "couple",
                         &["couple", key, &text_or_null(gene)],
                         label,
-                        format!(
-                            "{}: {} for each pregnancy, with {}.",
-                            text_or(val(x, "condition"), &g),
-                            text_or(val(x, "risk"), "see the couple screen"),
-                            text(val(cp, "partner"))
-                        ),
+                        text_or(risk, COUPLE_RERUN),
                     )
                     .gene(gene)
-                    .evidence("Chance for a child", val(x, "risk"))
+                    .evidence(
+                        "Condition",
+                        if current {
+                            val(x, "condition")
+                        } else {
+                            &Value::Null
+                        },
+                    )
+                    .evidence("Interpretation", interpretation)
                     .evidence("Partner", val(cp, "partner")),
                 ))
             });
@@ -794,6 +835,32 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    #[test]
+    fn couple_card_withholds_stale_assessments_and_keeps_current_evidence() {
+        let summary = parse(
+            r#""couple":{"state":"ok","data":{"partner":"B","shared":[
+               {"gene":"GJB2","condition":"old condition","risk":"1 in 4 per pregnancy",
+                "own":"a finding","partner_findings":"another finding"},
+               {"gene":"CYP21A2","condition":"Condition-specific review",
+                "genotype_model":".","risk":"condition-specific review"}
+            ],"x_linked":[
+               {"gene":"FMR1","condition":"Fragile X syndrome","genotype_model":".",
+                "risk":"expanded allele transmission, conditional"}
+            ],"one_partner":0}}"#,
+        );
+        let adapter = card("couple", &summary).unwrap();
+        let table = adapter.table.unwrap();
+        let items = rows(val(&table, "rows"));
+        assert_eq!(list(&items[0])[2], s("."));
+        assert_eq!(list(&items[0])[3], s(COUPLE_RERUN));
+        assert_eq!(list(&items[0])[4], s("a finding"));
+        assert_eq!(list(&items[1])[3], s("condition-specific review"));
+        assert_eq!(
+            list(&items[2])[3],
+            s("expanded allele transmission, conditional")
+        );
     }
 
     #[test]
