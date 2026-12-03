@@ -979,7 +979,9 @@ impl Live {
             group: Group::All,
             tables: bin_tables(group_c::util::default_tables(), &self.cfg.repo_assets),
         };
-        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| post::collect(&input)));
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            post::collect_within(&input)
+        }));
         match got {
             Ok(Ok(v)) => Some(v),
             Ok(Err(_)) | Err(_) => {
@@ -1194,7 +1196,7 @@ fn bin_tables(default: String, repo_assets: &Path) -> String {
 }
 
 pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
-    og_summary::secondary_findings::enabled(dir).unwrap_or(false)
+    og_summary::collect::secondary_findings_enabled_within(dir).unwrap_or(false)
 }
 
 #[cfg(test)]
