@@ -3107,7 +3107,7 @@ pub fn consumer_sites(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step
 #[cfg(test)]
 mod tests {
     use super::{
-        ancestry_sites, fine_panel_complete, finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete,
+        fine_panel_complete, finish_mocha_bed, gunzip, gzip_to, mocha_bed_complete,
         publish_fine_sites, reuse_chromosome,
     };
     use std::{fs, io, path::PathBuf};
@@ -3141,7 +3141,7 @@ mod tests {
             format!("{columns}2\t20\t.\tA\tG\n2\t3\t.\tG\tT\n2\t5\t.\tG\tTT\n"),
         )
         .unwrap();
-        ancestry_sites(&[a, b], &d.0, &out).unwrap();
+        super::ancestry_sites(&[a, b], &d.0, &out).unwrap();
         assert_eq!(
             fs::read_to_string(out).unwrap(),
             "chr1\t8\tT\tC\nchr2\t3\tG\tT\nchr2\t20\tA\tG\n"
