@@ -125,7 +125,7 @@ NuMTs are copies of mitochondrial DNA in the nuclear genome. Their reads can map
 - `${SAMPLE}_chrM_mutect2.vcf.gz` — Raw mitochondrial variant calls on the linear chrM, with its `.stats`
 - `shifted/shifted_mutect2.vcf.gz` — raw calls of the control region on the rotated chrM, in its positions; `shifted/merged_mutect2.vcf.gz` — those calls mapped back, merged with the linear ones outside the control region (the bash step only; Nextflow keeps them in its work directory)
 - `${SAMPLE}_chrM_mutect2_filtered.vcf.gz` — after FilterMutectCalls
-- `${SAMPLE}_chrM_filtered.vcf.gz` — after FilterMutectCalls and NuMTFilterTool, with PASS or the reasons a call failed (`possible_numt` among them); the file the reports and step 12 (haplogroup, haplocheck) read
+- `${SAMPLE}_chrM_filtered.vcf.gz` — after FilterMutectCalls and NuMTFilterTool, with PASS or the reasons a call failed (`possible_numt` among them); the file the reports and step 12 (haplogroup, haplocheck) read. At multiallelic sites the VCF can say PASS even when individual alternates fail. The annotation table and step 12 use each alternate's own filter
 - Each variant includes an `AF` (allele fraction) field indicating heteroplasmy level
 - `${SAMPLE}_chrM_annotated.tsv` — each allele of the filtered VCF with its FILTER, AF, ClinVar record and gnomAD v3.1 frequencies (above)
 - `${SAMPLE}_mtdna_copies.tsv` — the mtDNA copy number per cell, or why it was not assessed (from `${SAMPLE}_idxstats.txt`)
@@ -168,3 +168,6 @@ In the Nextflow pipeline `MITO_DELETIONS` runs stages 7 and 8 on the same BAM, b
 
 - **mtDNA-Server 2 (or mutserve) in place of this step.** Both were last released in December 2024 (mtDNA-Server 2.1.16, mutserve 2.0.3). The cheaper fix for the main source of false heteroplasmy, NuMT reads, is in place (NuMTFilterTool above), and haplocheck, the contamination check of the mtDNA-Server tools, runs in step 12 on these calls.
 
+
+
+If Haplocheck reports mixed mitochondrial lineages, the reports retain disease-associated observations and their measured allele fractions with an unresolved-origin warning. These observations do not count as disease alleles attributable to the sample. Haplocheck cannot determine which lineage carries a particular allele from its fraction alone.
