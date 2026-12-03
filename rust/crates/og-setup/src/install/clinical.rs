@@ -236,6 +236,23 @@ fn base(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
 }
 
+fn clean_archive(r: &Run, archive: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    if keep::done_with(r, &[archive], out, err) {
+        return true;
+    }
+    let _ = writeln!(
+        err,
+        "WARN: clinical data is installed, but cleanup of {archive} is pending. Fix the downloads folder permissions and rerun the same setup command."
+    );
+    false
+}
+
+fn retry_archive_cleanup(r: &Run, row: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+    r.vars.nonempty("SETUP_KEEP_DOWNLOADS") != Some("false")
+        || source_field(r, row, "path", err)
+            .is_some_and(|archive| clean_archive(r, &archive, out, err))
+}
+
 /// install_vep_cache with its download given: URL to TARBALL, checked
 /// against the checksum list SUMS, unpacked into a staging folder and moved
 /// to DIR/homo_sapiens/RELEASE_GRCh38 only when it holds that cache.
@@ -253,7 +270,7 @@ pub fn install_cache_from(
     let fin = format!("{dir}/homo_sapiens/{rel}_GRCh38");
     if is_file(&format!("{fin}/info.txt")) {
         let _ = writeln!(out, "[OK] VEP {rel} cache already present.");
-        return true;
+        return clean_archive(r, tarball, out, err);
     }
     if exists(&fin) {
         let _ = writeln!(
@@ -292,7 +309,7 @@ pub fn install_cache_from(
     };
     if is_file(&format!("{fin}/info.txt")) {
         let _ = writeln!(out, "[OK] VEP {rel} cache already present.");
-        return true;
+        return clean_archive(r, tarball, out, err);
     }
     if exists(&fin) {
         let _ = writeln!(
@@ -323,7 +340,7 @@ pub fn install_cache_from(
     }
     keep::rm_rf(&[&tmp], err);
     drop(held);
-    keep::done_with(r, &[tarball], out, err)
+    clean_archive(r, tarball, out, err)
 }
 
 /// install_pcgr_bundle DIR: the PCGR/CPSR bundle PCGR_DATA_BUNDLE, checked
@@ -335,7 +352,7 @@ pub fn install_pcgr_bundle(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dy
     let dest = format!("{dir}/{bundle}");
     if pcgr_bundle_ready(&dest) {
         let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
-        return true;
+        return retry_archive_cleanup(r, "pcgr_bundle", out, err);
     }
     if exists(&dest) {
         let _ = writeln!(
@@ -380,7 +397,7 @@ pub fn install_bundle_from(
     let dest = format!("{dir}/{bundle}");
     if pcgr_bundle_ready(&dest) {
         let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
-        return true;
+        return clean_archive(r, tarball, out, err);
     }
     if exists(&dest) {
         let _ = writeln!(
@@ -412,7 +429,7 @@ pub fn install_bundle_from(
     };
     if pcgr_bundle_ready(&dest) {
         let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
-        return true;
+        return clean_archive(r, tarball, out, err);
     }
     if exists(&dest) {
         let _ = writeln!(
@@ -438,9 +455,8 @@ pub fn install_bundle_from(
         return false;
     }
     drop(held);
-    keep::done_with(r, &[tarball], out, err);
     let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle installed.");
-    true
+    clean_archive(r, tarball, out, err)
 }
 
 /// install_vep_cache_opt_in: `setup.sh --vep-cache`, the cache of
@@ -451,7 +467,7 @@ pub fn vep_cache_opt_in(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
     let fin = format!("{dir}/homo_sapiens/{rel}_GRCh38");
     if is_file(&format!("{fin}/info.txt")) {
         let _ = writeln!(out, "[OK] VEP {rel} cache already present: {fin}");
-        return 0;
+        return u8::from(!retry_archive_cleanup(r, "vep_cache", out, err));
     }
     let archive = source_field(r, "vep_cache", "path", err).unwrap_or_default();
     if !disk_ok(r, &dir, 56, &format!("VEP {rel} cache"), &archive, out) {
@@ -501,11 +517,12 @@ pub fn clinical_data(
             let dest = format!("{g}/pcgr_data/{bundle}");
             if pcgr_bundle_ready(&dest) {
                 let _ = writeln!(out, "[OK] PCGR/CPSR bundle already present.");
+                rc |= u8::from(!retry_archive_cleanup(r, "pcgr_bundle", out, err));
                 continue;
             }
             let archive = source_field(r, "pcgr_bundle", "path", err).unwrap_or_default();
             let pdir = format!("{g}/pcgr_data");
-            if disk_ok(r, &pdir, 15, "PCGR/CPSR bundle", &archive, out) {
+            if exists(&dest) || disk_ok(r, &pdir, 15, "PCGR/CPSR bundle", &archive, out) {
                 if !install_pcgr_bundle(r, &pdir, out, err) {
                     rc = 1;
                     let _ = writeln!(
@@ -527,6 +544,11 @@ pub fn clinical_data(
         let info = format!("{dir}/homo_sapiens/{rel}_GRCh38/info.txt");
         if is_file(&info) {
             let _ = writeln!(out, "[OK] VEP {rel} cache already present.");
+            if r.vars.nonempty("SETUP_KEEP_DOWNLOADS") == Some("false") {
+                let clean = vep_cache_row(r, rel, err)
+                    .is_some_and(|row| retry_archive_cleanup(r, row, out, err));
+                rc |= u8::from(!clean);
+            }
             continue;
         }
         let peak = if rel == pcgr_vep { 52 } else { 56 };
