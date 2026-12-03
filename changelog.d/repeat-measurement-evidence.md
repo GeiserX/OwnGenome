@@ -1,0 +1,1 @@
+- Distinguish repeat no-calls from normal results. Interpret SCA8 using combined CTA and CTG lengths when both tracts are adequately sized and their pairing is resolved. Explain C9ORF72 uncertainty and use locus-specific evidence for intermediate repeat sizes.
