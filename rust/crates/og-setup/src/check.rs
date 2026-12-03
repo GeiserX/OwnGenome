@@ -2481,6 +2481,23 @@ impl Check {
     /// names no clinvar), the conflicting subset, and the release's age.
     fn clinvar(&self, r: &mut Report) {
         let g = &self.genome;
+        let marker = format!("{g}/clinvar/.refresh-incomplete");
+        match std::fs::symlink_metadata(&marker) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                r.fail(&format!(
+                    "Cannot check ClinVar refresh marker {marker}: {e}"
+                ));
+                return;
+            }
+            Ok(_) => {
+                let genome = crate::install::shell_quote(g);
+                r.fail(&format!(
+                    "ClinVar refresh is incomplete. Run ./scripts/setup.sh --refresh clinvar {genome}"
+                ));
+                return;
+            }
+        }
         let clinvar = format!("{g}/clinvar/clinvar_chr.vcf.gz");
         let path = format!("{g}/clinvar/clinvar_pathogenic_chr.vcf.gz");
         let tools = self.env("TOOLS");

@@ -1018,7 +1018,6 @@ pub fn run(a: &DeltaArgs<'_>) -> Result<String, DeltaError> {
         Some(p) => Some(load_json(&p.join("summary.json")).map_err(bad)?),
         None => None,
     };
-    let prev = prev.filter(|p| crate::files::filtered(p) == filtered);
     let malformed = |e: Malformed| DeltaError::Summary(e.0);
     let mut d = Obj::new();
     d.insert("sample".into(), s(a.sample));
@@ -1028,16 +1027,21 @@ pub fn run(a: &DeltaArgs<'_>) -> Result<String, DeltaError> {
             .map_or(Value::Null, |p| s(basename(&normpath(p)))),
     );
     let gen_of = |v: &Value| get_v(v, "generated_utc").cloned();
+    let previous_generated = prev.as_ref().map_or(Ok(Value::Null), gen_of);
+    let prev = prev.filter(|p| crate::files::filtered(p) == filtered);
+    let skipped = a.previous.is_some() && prev.is_none();
     d.insert(
         "previous_generated".into(),
-        prev.as_ref()
-            .map_or(Ok(Value::Null), gen_of)
-            .map_err(malformed)?,
+        if skipped {
+            previous_generated.unwrap_or(Value::Null)
+        } else {
+            previous_generated.map_err(malformed)?
+        },
     );
     d.insert("current_generated".into(), gen_of(&cur).map_err(malformed)?);
     d.insert("prs_band".into(), Value::Float(PRS_BAND));
     d.insert("changes".into(), Value::Array(Vec::new()));
-    if a.previous.is_some() && prev.is_none() {
+    if skipped {
         d.insert(
             "comparison_skipped".into(),
             s("Comparison skipped because the two summaries use different secondary findings settings."),
