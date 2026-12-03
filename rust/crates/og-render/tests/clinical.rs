@@ -163,9 +163,12 @@ fn h(chrom: &str, pos: i64, r: &str, a: &str, gene: &str, gt: &str) -> String {
 const ANNOTSV_COLS: &str = "SV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tGene_name\tACMG_class\tCaller\t\
                             Exon_edge\tExon_edge_detail\tPopulation_AF\tPopulation_source\tCommon";
 
-/// AnnotSV's class 4–5 checked table with source and mechanism evidence.
+/// AnnotSV's class 4–5 checked table with source, mechanism and population evidence.
 fn sf_sv_table(rows: &str) -> String {
-    format!("{ANNOTSV_COLS}\tSource_filter\tDisrupted_genes\tFORMAT\tS\n{rows}")
+    let rows = rows.replace("\tGT\t", "\tno\tno\tGT\t");
+    format!(
+        "{ANNOTSV_COLS}\tSource_filter\tDisrupted_genes\tClinical_common\tClinical_common_exact\tFORMAT\tS\n{rows}"
+    )
 }
 
 /// The same table with the genotype of each SV, as the two-hit test wrote it.
@@ -528,6 +531,80 @@ fn legacy_checked_sv_table_needs_a_refresh_before_assessment() {
     assert!(!og_render::model::truthy(at(&sfv, &["structural_checked"])));
     assert!(s(at(&sfv, &["structural_note"])).contains("Rerun step 5"));
     assert!(list(at(&sfv, &["structural"])).is_empty());
+}
+
+#[test]
+fn a_clinvar_single_allele_rule_holds_a_partial_genotype_for_review() {
+    let t = Dir::new("sf-partial-gt");
+    let hits = [
+        h("chr17", 43070000, "C", "T", "BRCA1", "1/."),
+        h("chr5", 112800000, "A", "G", "APC", "0/1"),
+    ];
+    let sfv = sf(&t, &sample(&t, "calls", &hits, None));
+    let clinvar = list(at(&sfv, &["clinvar_hits"]));
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let counted = og_render::sections::acmg_sf::counted(&disp).unwrap();
+    assert_eq!(clinvar.len(), 2);
+    for (row, counted) in clinvar.iter().zip(counted) {
+        if s(at(row, &["gene"])) == "BRCA1" {
+            assert_eq!(s(at(row, &["genotype"])), "unknown");
+            assert!(!counted);
+        } else {
+            assert_eq!(s(at(row, &["gene"])), "APC");
+            assert_eq!(s(at(row, &["genotype"])), "het");
+            assert!(counted);
+        }
+    }
+}
+
+#[test]
+fn structural_common_evidence_limits_reportability() {
+    let t = Dir::new("sf-sv-population");
+    let row = sf_sv(
+        ("17", 43070000, 43080000),
+        "BRCA1",
+        "DEL",
+        "PASS",
+        "BRCA1",
+        "0/1",
+    );
+    let old_row = row.replace("\tno\tPASS\t", "\tyes\tPASS\t");
+    let legacy = format!("{ANNOTSV_COLS}\tSource_filter\tDisrupted_genes\tFORMAT\tS\n{old_row}");
+    let checked = sf_sv_table(&row);
+    for (name, table, reported, reason) in [
+        ("absent", legacy, false, Some("Population evidence")),
+        (
+            "unknown",
+            checked.replace("\tno\tno\tGT\t", "\tunknown\tunknown\tGT\t"),
+            false,
+            Some("Population evidence"),
+        ),
+        (
+            "overlap",
+            checked.replace("\tno\tno\tGT\t", "\tyes\tno\tGT\t"),
+            false,
+            Some("similar common"),
+        ),
+        (
+            "exact",
+            checked.replace("\tno\tno\tGT\t", "\tyes\tyes\tGT\t"),
+            false,
+            None,
+        ),
+        ("checked", checked, true, None),
+    ] {
+        let card = sf(&t, &sample(&t, name, &[], Some(&table)));
+        assert_eq!(
+            !list(at(&card, &["structural"])).is_empty(),
+            reported,
+            "{name}"
+        );
+        let held = list(at(&card, &["not_reported"]));
+        assert_eq!(held.len(), usize::from(reason.is_some()), "{name}");
+        if let Some(reason) = reason {
+            assert!(s(at(&held[0], &["reason"])).contains(reason), "{name}");
+        }
+    }
 }
 
 /// test_acmg_sf_rules.py checks 5 and 6.

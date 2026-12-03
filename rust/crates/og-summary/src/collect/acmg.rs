@@ -690,8 +690,8 @@ fn sf_structural(
             f.insert("via".into(), opt_s(via.as_deref()));
             let apart = match x.clinical_common.as_deref() {
                 Some("yes") => Some("A similar common structural variant overlaps this call. Confirm the breakpoints and coding effect before interpreting it.".into()),
-                Some("unknown") => Some("Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.".into()),
-                _ => None,
+                Some("no") => None,
+                _ => Some("Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.".into()),
             };
             out.push(Cand {
                 kind: Kind::Sv,

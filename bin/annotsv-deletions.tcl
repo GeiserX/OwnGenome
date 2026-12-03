@@ -34,13 +34,24 @@ proc source {args} {
     set result [uplevel 1 [list og_annotsv_source {*}$args]]
     switch -- [file tail [lindex $args end]] {
         AnnotSV-vcf.tcl {
+            og_patch_annotsv ::VCFsToBED {## Case of very large DEL with NT sequences inside the REF column (=> bug, memory size)} {
+            # AnnotSV abbreviates long sequence deletions as symbolic alleles.
+            # Keep the resolved alleles for this record's projection only.
+            set og_ref $ref
+            set og_alt $alt
+            set og_declared_end [regexp {(^|;)END=} $INFOcol]
+            }
             og_patch_annotsv ::VCFsToBED {if {$end < $pos} {set tutu $end; set end $pos; set pos $tutu}} {
+            set og_projected 0
             set og_inserted 0
-            if {$svtype eq "DEL" && [regexp -nocase {^[ACGTN]+$} $ref] &&
-                [regexp -nocase {^[ACGTN]+$} $alt] && [string length $ref] > [string length $alt] &&
-                $end == $pos + [string length $ref] &&
+            if {$svtype eq "DEL" && [regexp -nocase {^[ACGTN]+$} $og_ref] &&
+                [regexp -nocase {^[ACGTN]+$} $og_alt] &&
+                [string length $og_ref] > [string length $og_alt] &&
+                ($end == $pos + [string length $og_ref] ||
+                    ($alt eq "<DEL>" && !$og_declared_end)) &&
                 ![regexp {(^|;)IMPRECISE(;|$)} $INFOcol]} {
-                lassign [og_changed_bases $ref $alt] left right og_inserted
+                lassign [og_changed_bases $og_ref $og_alt] left right og_inserted
+                set og_projected 1
                 set end [expr {$pos + $right}]
                 incr pos $left
                 # Use the projected start in the same ID read by OrganizeAnnotation.
@@ -53,12 +64,21 @@ proc source {args} {
             }
             }
             og_patch_annotsv ::VCFsToBED {# Definition of g_SVLEN:} {
+            if {$og_projected} {
+                set ::og_annotsv_projected($AnnotSV_ID) 1
+            }
             if {$og_inserted > 0} {
                 set ::og_annotsv_insertions($AnnotSV_ID) $og_inserted
             }
             }
         }
         AnnotSV-write.tcl {
+            og_patch_annotsv ::OrganizeAnnotation {ReplaceTextInFile $headerOutput $outputFile} {
+        append headerOutput "\tOG_Projected_deletion"
+            }
+            og_patch_annotsv ::switchAllCoordinatesFromBEDtoVCFinLine {return $lineCompleted} {
+        append lineCompleted "\t[expr {[info exists ::og_annotsv_projected($AnnotSV_ID)] ? "yes" : "no"}]"
+            }
             og_patch_annotsv ::OrganizeAnnotation {# Report of the SV length} {
         if {$AnnotationMode eq "split" && $CDSl > 0 &&
             [info exists ::og_annotsv_insertions($AnnotSV_ID)]} {

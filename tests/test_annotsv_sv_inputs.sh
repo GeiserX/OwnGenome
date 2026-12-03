@@ -91,6 +91,7 @@ mkdir -p "${H}/Genes/GRCh38" "${H}/Gene-based/Fixture" "${H}/Gene-based/NCBIandH
     s=$((2000000 + i * 10000))
     printf '20\t%d\t%d\t+\tG%02d\tNM_91%04d\t%d\t%d\t%d,\t%d,\n' "$s" $((s + 2000)) "$i" "$i" $((s + 100)) $((s + 1900)) "$s" $((s + 2000))
   done
+  printf '20\t39999900\t40020000\t+\tFIXLONG\tNM_930001\t39999900\t40020000\t39999900,\t40020000,\n'
   printf '20\t50000000\t50020000\t+\tFARG1\tNM_920001\t50000100\t50019900\t50000000,\t50020000,\n'
 } > "${H}/Genes/GRCh38/genes.RefSeq.sorted.bed"
 sed 's/\tNM_9/\tENST9/' "${H}/Genes/GRCh38/genes.RefSeq.sorted.bed" > "${H}/Genes/GRCh38/genes.ENSEMBL.sorted.bed"
@@ -122,6 +123,7 @@ mkdir -p "${S}/manta/results/variants" "${S}/delly" "${S}/cnvpytor"
 REF51="A$(printf 'C%.0s' $(seq 1 51))"
 REF52="${REF51}C"
 REF137=$(printf 'A%.0s' $(seq 1 137))
+REF10003=$(printf 'A%010002d' 0 | tr 0 C)
 {
   printf '##fileformat=VCFv4.1\n##contig=<ID=chr20,length=64444167>\n'
   printf '##INFO=<ID=END,Number=1,Type=Integer,Description="End">\n##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Type">\n'
@@ -147,6 +149,7 @@ REF137=$(printf 'A%.0s' $(seq 1 137))
   printf 'chr20\t2000001\tDEL2\tN\t<DEL>\t500\tPASS\tEND=2450000;SVTYPE=DEL;SVLEN=-450000\tGT\t0/1\n'
   printf 'chr20\t20000000\tMantaBND:7:0:1:0:0:0:0\tN\tN]chr20:25000000]\t500\tPASS\tSVTYPE=BND;MATEID=MantaBND:7:0:1:0:0:0:1;INV_JUNCTIONS=1\tGT\t0/1\n'
   printf 'chr20\t25000000\tMantaBND:7:0:1:0:0:0:1\tN\tN]chr20:20000000]\t500\tPASS\tSVTYPE=BND;MATEID=MantaBND:7:0:1:0:0:0:0;INV_JUNCTIONS=1\tGT\t0/1\n'
+  printf 'chr20\t40000000\tLONG10002\t%s\tA\t500\tPASS\tEND=40010002;SVTYPE=DEL;SVLEN=-10002\tGT\t0/1\n' "$REF10003"
 } | gzip -c > "${S}/manta/results/variants/diploidSV.vcf.gz"
 {
   printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\ts1\n'
@@ -183,6 +186,10 @@ if [ -s "$OUT" ]; then
     "$(field "$OUT" EDGE51 Overlapped_CDS_length FIXG1) $(field "$OUT" EDGE51 Frameshift FIXG1)" '^51 no$'
   expect "EDGE51: annotation excludes the unchanged intronic anchor" \
     "$(field "$OUT" EDGE51 SV_start) $(field "$OUT" EDGE51 SV_end)" '^1005001 1005051$'
+  expect "EDGE51 and DEL2: projection marker distinguishes sequence and symbolic deletions" \
+    "$(field "$OUT" EDGE51 OG_Projected_deletion) $(field "$OUT" DEL2 OG_Projected_deletion)" '^yes no$'
+  expect "LONG10002: symbolic shortening preserves the exact in-frame deletion span" \
+    "$(field "$OUT" LONG10002 SV_start) $(field "$OUT" LONG10002 Overlapped_CDS_length FIXLONG) $(field "$OUT" LONG10002 Frameshift FIXLONG)" '^40000001 10002 no$'
   expect "CDS51: annotation also excludes a coding anchor" \
     "$(field "$OUT" CDS51 Overlapped_CDS_length FIXG1) $(field "$OUT" CDS51 Frameshift FIXG1)" '^51 no$'
   expect "CDS52: genuine frame disruption is retained" \
