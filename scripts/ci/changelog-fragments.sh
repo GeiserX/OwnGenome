@@ -89,15 +89,15 @@ lint() {
 
 # check_base BASE: what HEAD changes since BASE needs a fragment, or a way out.
 check_base() {
-  local BASE=$1 changed user added emails bullets
+  local BASE=$1 changed user added removed version emails bullets
   [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] || die "the base must be a full commit sha (the value is not echoed)"
   g merge-base --is-ancestor "$BASE" HEAD || die "${BASE} is not an ancestor of HEAD"
   changed=$(g diff --name-only "$BASE" HEAD) || die "could not list the files changed since ${BASE}"
   # New bullets in CHANGELOG.md belong in a fragment. Only the release pull
   # request, which removes the fragments it joins, adds bullets there; a
   # correction of an existing bullet adds none.
-  if grep -qxF CHANGELOG.md <<< "$changed" \
-    && ! g diff --name-only --diff-filter=D "$BASE" HEAD -- "${DIR}/" | grep -vxF "${DIR}/README.md" | grep -q .; then
+  removed=$(g diff --name-only --diff-filter=D "$BASE" HEAD -- "${DIR}/" | grep -vxF "${DIR}/README.md" || true)
+  if grep -qxF CHANGELOG.md <<< "$changed" && [ -z "$removed" ]; then
     bullets=$(g diff -U0 "$BASE" HEAD -- CHANGELOG.md | awk '/^\+- /{n++} /^-- /{n--} END{print n+0}')
     [ "$bullets" -le 0 ] \
       || die "this change adds ${bullets} bullet(s) to CHANGELOG.md: move them to a fragment, ${DIR}/<branch-name>.md, and leave CHANGELOG.md as main has it (${DIR}/README.md)"
@@ -105,6 +105,15 @@ check_base() {
   user=$(grep -vE "$NOT_USER_FACING" <<< "$changed" || true)
   if [ -z "$user" ]; then
     echo "OK: no user-facing file changed since ${BASE}, so no fragment is needed"
+    return 0
+  fi
+  # A version bump consumes the fragments instead of adding one.
+  if [ -n "$removed" ] && [ -z "$(fragments)" ] &&
+    ! grep -qvxE 'UPGRADING[.]md|nextflow[.]config|rust/Cargo[.](toml|lock)' <<< "$user" &&
+    grep -qxF nextflow.config <<< "$user" &&
+    version=$(bash "$(dirname "$0")/check-release.sh" --repo "$ROOT" declared 2>/dev/null) &&
+    grep -qxF "+## ${version#OK: declared version }" < <(g diff -U0 "$BASE" HEAD -- CHANGELOG.md); then
+    echo "OK: release metadata changed and the release entry joins the fragments"
     return 0
   fi
   added=$(g diff --name-only --diff-filter=AM "$BASE" HEAD -- "${DIR}/" | grep -vxF "${DIR}/README.md" || true)
