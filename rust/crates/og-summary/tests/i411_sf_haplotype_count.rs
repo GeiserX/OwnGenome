@@ -205,7 +205,7 @@ fn the_two_alt_alleles_of_one_split_call_are_biallelic() {
     for m in apart {
         assert_eq!(
             s(m, "interpretation"),
-            "two variants found, phase not determined; confirm with clinical testing"
+            "result unclear; confirm with clinical testing"
         );
     }
 }
@@ -215,11 +215,30 @@ fn direct_calls_without_a_run_inventory_cannot_establish_two_alleles() {
     let v = tier(vec![hit(A, "MUTYH", "1/1", None, "")], none());
     let (rep, apart) = mutyh(&v);
     assert!(rep.is_empty());
-    assert!(s(apart[0], "interpretation").starts_with("two variants found"));
+    assert_eq!(
+        s(apart[0], "interpretation"),
+        "result unclear; confirm with clinical testing"
+    );
     let v = tier(vec![hit(A, "MUTYH", "0/1", None, "")], none());
     let (rep, apart) = mutyh(&v);
     assert!(rep.is_empty());
     assert!(s(apart[0], "genotype") == "het");
+}
+
+#[test]
+fn one_apparent_heterozygote_without_allele_depth_has_no_pair() {
+    let mut unsupported = hit(A, "MUTYH", "0/1", None, "");
+    unsupported[8] = "GT:GQ:DP".into();
+    unsupported[9] = "0/1:50:30".into();
+    let summary = tier(vec![unsupported], none());
+    let (reported, review) = mutyh(&summary);
+    assert!(reported.is_empty());
+    assert_eq!(review.len(), 1);
+    assert_eq!(s(review[0], "genotype"), "unknown");
+    assert_eq!(
+        s(review[0], "interpretation"),
+        "result unclear; confirm with clinical testing"
+    );
 }
 
 #[test]
@@ -317,7 +336,7 @@ fn an_unphased_combined_allele_with_two_candidate_parts_counts_its_parts() {
 }
 
 #[test]
-fn a_part_found_as_a_high_impact_record_counts_once_with_the_combined_allele() {
+fn a_prediction_and_its_combined_clinvar_allele_cannot_supply_two_hits() {
     let mut genes = IndexMap::new();
     genes.insert("MUTYH".to_owned(), "frameshift_variant".to_owned());
     let mut high = IndexMap::new();
@@ -342,16 +361,11 @@ fn a_part_found_as_a_high_impact_record_counts_once_with_the_combined_allele() {
         },
     );
     let v = tier(vec![hit(WHOLE, "MUTYH", "0/1", None, JOINED)], high);
-    let (rep, _) = mutyh(&v);
-    assert!(
-        rep.iter()
-            .all(|m| s(m, "interpretation").starts_with("two variants found"))
-    );
-    assert!(
-        rows(&v, "high_impact")
-            .iter()
-            .all(|m| s(m, "interpretation").starts_with("two variants found"))
-    );
+    let (reported, _) = mutyh(&v);
+    assert!(reported.is_empty(), "{v:?}");
+    let review = rows(&v, "high_impact");
+    assert_eq!(review.len(), 1, "{v:?}");
+    assert!(!review[0].contains_key("clinical_assessment"));
 }
 
 #[test]
@@ -386,4 +400,33 @@ fn a_hemizygous_rule_gene_also_counts_copies_not_records() {
         rows.iter()
             .all(|m| s(m, "interpretation").starts_with("two variants found"))
     );
+}
+
+#[test]
+fn a_high_impact_partial_call_keeps_the_variant_without_a_second_copy() {
+    let high = IndexMap::from([(
+        ("chr19".to_owned(), 112_000, "C".to_owned(), "T".to_owned()),
+        HighRecord {
+            genotype: "1/.".into(),
+            ps: None,
+            genes: IndexMap::from([("LDLR".to_owned(), "stop_gained".to_owned())]),
+            transcript: "MANE",
+            frequency: "rare",
+            weak: false,
+            why: Vec::new(),
+            gq: Some(60),
+            dp: Some(30),
+            ad: Some("15,15".into()),
+        },
+    )]);
+    let result = tier(Vec::new(), high);
+    let calls = rows(&result, "high_impact");
+    assert_eq!(calls.len(), 1, "{result:?}");
+    assert_eq!(calls[0].get("partial_genotype"), Some(&Value::Bool(true)));
+    assert_eq!(s(calls[0], "genotype"), "unknown");
+    let Value::Object(fields) = &result else {
+        panic!("{result:?}")
+    };
+    assert_eq!(fields.get("high_impact_partial"), Some(&Value::Int(1)));
+    assert_eq!(fields.get("high_impact_rare"), Some(&Value::Int(0)));
 }

@@ -73,6 +73,7 @@ fn deletion(sv: &str, gt: &str, ps: &str, gene: &str) -> SvRow {
         caller: Some("manta".into()),
         support: None,
         common: false,
+        clinical_common: None,
     }
 }
 
