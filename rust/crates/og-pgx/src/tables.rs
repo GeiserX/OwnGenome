@@ -75,22 +75,39 @@ pub struct PypgxCall {
 
 /// `{gene: call}` from step 32's / PYPGX's summary TSV.
 pub fn read_pypgx(path: &str) -> Result<HashMap<String, PypgxCall>, PyErr> {
+    read_pypgx_with_marker(path).map(|(calls, _)| calls)
+}
+
+/// The same table, with the verified rs4244285-A dosage if step 32
+/// recorded it in the evidence column for a diplotype held for review.
+pub(crate) fn read_pypgx_with_marker(
+    path: &str,
+) -> Result<(HashMap<String, PypgxCall>, Option<usize>), PyErr> {
     let (_, rows) = dict_rows(&read_text(path)?)?;
     let mut out = HashMap::new();
+    let mut core_dosage = None;
     for r in &rows {
         let gene = strip(cell(r, "Gene").unwrap_or(""), None);
         if !gene.is_empty() {
-            let get = |k| strip(cell(r, k).unwrap_or(""), None).to_owned();
+            let get = |k| strip(cell(r, k).unwrap_or(""), None);
+            let phenotype = get("Phenotype");
+            if gene == "CYP2C19" && phenotype == crate::report::CYP2C19_REVIEW {
+                core_dosage = match get("Defining_variants") {
+                    "rs4244285-A observed (1 copy)" => Some(1),
+                    "rs4244285-A observed (2 copies)" => Some(2),
+                    _ => None,
+                };
+            }
             out.insert(
                 gene.to_owned(),
                 PypgxCall {
-                    diplotype: get("Diplotype"),
-                    phenotype: get("Phenotype"),
+                    diplotype: get("Diplotype").to_owned(),
+                    phenotype: phenotype.to_owned(),
                 },
             );
         }
     }
-    Ok(out)
+    Ok((out, core_dosage))
 }
 
 /// A diplotype pypgx actually called. `Indeterminate` is no call, in any
@@ -335,6 +352,8 @@ pub enum ReportIf {
     /// The disorder is recessive: both copies changed, or two variants in
     /// the gene (`biallelic`). One heterozygous variant is a carrier.
     Biallelic,
+    /// The observed variant is called on every copy of this X-linked gene.
+    HemiOrHomozygous,
 }
 
 /// One rule of the contraindication table: a disease gene PharmCAT does not
@@ -354,7 +373,7 @@ pub struct Contraindication {
 
 /// The rows of the contraindication table; lines starting with `#` are
 /// comments. A missing column, an empty cell or a `Report_if` other than
-/// `any` or `biallelic` is an error, never a row read as half a rule.
+/// `any`, `biallelic`, or `hemi_or_homozygous` is an error.
 pub fn read_contraindications(path: &str) -> Result<Vec<Contraindication>, PyErr> {
     let (header, rows) = dict_rows(&uncommented(path)?)?;
     if header.as_deref() != Some(&CONTRA_COLUMNS.map(str::to_owned)[..]) {
@@ -381,9 +400,10 @@ pub fn read_contraindications(path: &str) -> Result<Vec<Contraindication>, PyErr
             let report_if = match cells[7] {
                 "any" => ReportIf::Any,
                 "biallelic" => ReportIf::Biallelic,
+                "hemi_or_homozygous" => ReportIf::HemiOrHomozygous,
                 other => {
                     return Err(PyErr::value(format!(
-                        "{path}: Report_if is {}, not any or biallelic: {}",
+                        "{path}: unsupported Report_if value {}: {}",
                         repr(other),
                         repr_row(r)
                     )));
@@ -604,6 +624,9 @@ mod tests {
                 .iter()
                 .any(|c| c.gene == "ASS1" && c.report_if == ReportIf::Biallelic)
         );
+        assert!(contra.iter().any(|c| c.gene == "HPRT1"
+            && c.drug == "mycophenolic acid"
+            && c.report_if == ReportIf::HemiOrHomozygous));
     }
 
     #[test]
@@ -656,7 +679,7 @@ mod tests {
         assert_eq!(
             read_contraindications(&p).unwrap_err().to_string(),
             format!(
-                "ValueError: {p}: Report_if is 'recessive', not any or biallelic: {{'Gene': 'ASL', 'Drug': 'v', 'Names': 'v', 'CPIC_level': 'B', 'Note': 'n', 'Pair_source': 'p', 'Label_source': 'l', 'Report_if': 'recessive'}}"
+                "ValueError: {p}: unsupported Report_if value 'recessive': {{'Gene': 'ASL', 'Drug': 'v', 'Names': 'v', 'CPIC_level': 'B', 'Note': 'n', 'Pair_source': 'p', 'Label_source': 'l', 'Report_if': 'recessive'}}"
             )
         );
         let p = tmp("hits.tsv", "nothing\there\n");

@@ -1061,18 +1061,18 @@ fn pypgx_copy_number_and_probable_cyp2d6_keep_their_evidence() {
     expect(
         &summary,
         "cyp2d6.probable",
-        r#"{"diplotype":"*1/*2","phenotype":"Normal Metabolizer","label":"probable (one caller: pypgx)"}"#,
+        r#"{"diplotype":"*2x2/*41","phenotype":"Normal Metabolizer","label":"probable (one caller: pypgx)"}"#,
     );
     put_pgx_evidence(&d, "unreliable");
     expect(&d.collect(), "cyp2d6.probable", "null");
     put_pgx_evidence(&d, "ok");
-    put_cyrius(&d, "*1/*2", "PASS");
+    put_cyrius(&d, "*2x2/*41", "PASS");
     expect(&d.collect(), "cyp2d6.probable", "null");
     d.put(
         CYRIUS,
         "Sample\tGenotype\tFilter\nS\tNone\tNot_assigned_to_haplotypes\n",
     );
-    expect(&d.collect(), "cyp2d6.probable.diplotype", r#""*1/*2""#);
+    expect(&d.collect(), "cyp2d6.probable.diplotype", r#""*2x2/*41""#);
     d.put(PYP, "Gene\tDiplotype\tPhenotype\tCNV_call\tSource\nCYP2D6\t*1/*2\tNormal Metabolizer\tNormal\tBAM\n");
     let summary = d.collect();
     expect(&summary, "cyp2d6.probable", "null");
