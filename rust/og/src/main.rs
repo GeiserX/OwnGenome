@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
+mod explore;
 mod map;
 mod probe;
 
@@ -51,6 +52,8 @@ Pipeline helpers (the steps run these):
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
   og map genes --root DIR --cache-dir DIR (--chrom CHROM | --names)
   og map svg [args]
+  og explore build --root DIR --run RUN --assets DIR --cache-dir DIR
+  og explore seq --fasta REF_FASTA --region CHROM:START-END
   og setup install [FLAG] <genome_dir>
                        install OwnGenome's reference data and tools
   og setup ported FLAG | og setup flags [--long]
@@ -395,6 +398,7 @@ fn main() -> ExitCode {
         }
         "map" if rest.first().is_some_and(|v| v == "svg") => io(og_map::svg::cli, &rest[1..]),
         "map" => map::run(rest, tree_hash()),
+        "explore" => explore::run(rest, tree_hash()),
         "setup" => match rest.first().map(String::as_str) {
             Some("check") => io(og_setup::check::cli, &rest[1..]),
             // Not io(): an installer runs containers and downloads whose

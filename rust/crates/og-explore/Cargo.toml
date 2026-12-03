@@ -1,0 +1,26 @@
+[package]
+name = "og-explore"
+description = "The 3D genome explorer's document: the layers the 2D map does not draw yet, with the map's veil, and reference windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pycompat.workspace = true
+og-io.workspace = true
+# The veil, the stamp, the reference bands and the GENCODE genes: the map's
+# own code, so the explorer can never show what the map hides.
+og-map.workspace = true
+# The secondary-findings choice and the genes it withholds.
+og-runlog.workspace = true
+og-summary.workspace = true
+# The CPIC recommendations of the PharmCAT report.
+og-pgx.workspace = true
+# The family folders and who is in them.
+og-pedigree.workspace = true
+indexmap.workspace = true
+flate2.workspace = true
+
+[lints]
+workspace = true

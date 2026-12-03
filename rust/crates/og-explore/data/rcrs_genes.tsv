@@ -1,0 +1,44 @@
+# The genes of the rCRS mitochondrial genome (GRCh38 chrM, NC_012920.1, 16,569 bp).
+# From GENCODE's basic gene set (release 49, UCSC track wgEncodeGencodeBasicV49, chrM),
+# 0-based starts and exclusive ends, as BED. The control region (MITOMAP's m.16024-576)
+# is the one row that is not a GENCODE gene: it wraps the origin, so it is two rows.
+# Columns: name, start, end, strand, kind (protein, rRNA, tRNA, control).
+MT-CR	0	576	.	control
+MT-TF	576	647	+	tRNA
+MT-RNR1	647	1601	+	rRNA
+MT-TV	1601	1670	+	tRNA
+MT-RNR2	1670	3229	+	rRNA
+MT-TL1	3229	3304	+	tRNA
+MT-ND1	3306	4262	+	protein
+MT-TI	4262	4331	+	tRNA
+MT-TQ	4328	4400	-	tRNA
+MT-TM	4401	4469	+	tRNA
+MT-ND2	4469	5511	+	protein
+MT-TW	5511	5579	+	tRNA
+MT-TA	5586	5655	-	tRNA
+MT-TN	5656	5729	-	tRNA
+MT-TC	5760	5826	-	tRNA
+MT-TY	5825	5891	-	tRNA
+MT-CO1	5903	7445	+	protein
+MT-TS1	7445	7514	-	tRNA
+MT-TD	7517	7585	+	tRNA
+MT-CO2	7585	8269	+	protein
+MT-TK	8294	8364	+	tRNA
+MT-ATP8	8365	8572	+	protein
+MT-ATP6	8526	9207	+	protein
+MT-CO3	9206	9990	+	protein
+MT-TG	9990	10058	+	tRNA
+MT-ND3	10058	10404	+	protein
+MT-TR	10404	10469	+	tRNA
+MT-ND4L	10469	10766	+	protein
+MT-ND4	10759	12137	+	protein
+MT-TH	12137	12206	+	tRNA
+MT-TS2	12206	12265	+	tRNA
+MT-TL2	12265	12336	+	tRNA
+MT-ND5	12336	14148	+	protein
+MT-ND6	14148	14673	-	protein
+MT-TE	14673	14742	-	tRNA
+MT-CYB	14746	15887	+	protein
+MT-TT	15887	15953	+	tRNA
+MT-TP	15955	16023	-	tRNA
+MT-CR	16023	16569	.	control

@@ -7,6 +7,7 @@
 //! | plugin  | state.json | routes | run files | report |
 //! |---------|------------|--------|-----------|--------|
 //! | charts  | [`crate::charts`] | | `*_charts.json` | |
+//! | explore | | [`crate::explore`] | | |
 //! | family  | [`crate::family`] | `/family/<family>/<file>`, `/runs/<family>/family.json` | | |
 //! | map     | | [`crate::map`] | | |
 //! | ops     | [`crate::ops`] | `/metrics` | | |
@@ -264,6 +265,32 @@ pub fn route(req: &mut Req<'_>, path: &str) -> io::Result<bool> {
             return Ok(false);
         }
         crate::map::genes(req, which)?;
+        return Ok(true);
+    }
+    // explore
+    if let Some(name) = run_route(path, "/explore.json") {
+        if !get_ {
+            return Ok(false);
+        }
+        crate::explore::build(req, name)?;
+        return Ok(true);
+    }
+    if let Some(name) = run_route(path, "/explore.html") {
+        if !get_ {
+            return Ok(false);
+        }
+        crate::explore::page(req, name)?;
+        return Ok(true);
+    }
+    if let Some((chrom, s, e)) = path
+        .strip_prefix("/map/seq/")
+        .and_then(|w| w.strip_suffix(".txt"))
+        .and_then(crate::explore::valid_window)
+    {
+        if !get_ {
+            return Ok(false);
+        }
+        crate::explore::seq(req, chrom, s, e)?;
         return Ok(true);
     }
     // ops

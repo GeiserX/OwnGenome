@@ -28,6 +28,48 @@ const FIXTURES: &str = "tests/fixtures/live";
 const USAGE: &str = "usage: og live demo --out DIR [--repo DIR] [--genome-dir DIR] [--records N] [--work DIR] [--og OG]";
 const INTERVAL_MS: i128 = 600;
 const GIB: u64 = 1 << 30;
+/// The UGT1A1 promoter's TA repeat on GRCh38, as an ExpansionHunter record
+/// gives it: POS is the base before the repeat, END its last base, so the
+/// reference's six units are 0-based `[POS, END)`.
+const TA_REPEAT: (u64, u64) = (233_760_234, 233_760_246);
+/// The reference slice the demo serves bases from: a public stretch of
+/// GRCh38 chr2 around UGT1A1, `tests/fixtures/explore/README.md`. Its
+/// 0-based start and end are both on the 4096-base tiles the explorer asks.
+const SEQ_FASTA: &str = "tests/fixtures/explore/ugt1a1.fa";
+const SEQ_SLICE: (&str, u64, u64) = ("chr2", 233_754_624, 233_783_296);
+/// The bases in one tile of `map/seq/`.
+const SEQ_TILE: u64 = 4096;
+/// Step 38's shared stretches of the demo trio, invented.
+const IBD_SEGMENTS: &str = "tests/fixtures/explore/DEMO-FAMILY/ibd_segments.tsv";
+
+/// `vcf` with `record` among its records, in chromosome and position order.
+fn with_record(vcf: &str, record: &str) -> String {
+    let rank = |line: &str| {
+        let mut f = line.split('\t');
+        let chrom = f.next().unwrap_or("");
+        let c = chrom.strip_prefix("chr").unwrap_or(chrom);
+        let n = match c {
+            "X" => 23,
+            "Y" => 24,
+            "M" | "MT" => 25,
+            _ => c.parse::<u32>().unwrap_or(26),
+        };
+        (n, f.next().and_then(|p| p.parse::<u64>().ok()).unwrap_or(0))
+    };
+    let (head, mut body): (Vec<&str>, Vec<&str>) = vcf
+        .lines()
+        .filter(|l| !l.is_empty())
+        .partition(|l| l.starts_with('#'));
+    body.push(record);
+    body.sort_by_key(|l| rank(l));
+    let mut out = head.join("\n");
+    for line in body {
+        out.push('\n');
+        out.push_str(line);
+    }
+    out.push('\n');
+    out
+}
 
 struct Args {
     output: PathBuf,
@@ -249,6 +291,9 @@ impl Demo<'_> {
                 ],
                 b"",
             )?;
+            if name == SAMPLE {
+                self.gilbert(&folder)?;
+            }
         }
 
         let status_path = folder.join("logs/run_status.tsv");
@@ -295,6 +340,145 @@ impl Demo<'_> {
             ],
             b"",
         )?;
+        Ok(())
+    }
+
+    /// The 3D explorer's showcase, written into the invented DEMO-001:
+    /// Gilbert syndrome's UGT1A1*28/*28, seven TA repeats on both copies of
+    /// the UGT1A1 promoter where the reference has six (`A(TA)6TAA` at
+    /// [`TA_REPEAT`]). PharmCAT's and pypgx's calls become *28/*28, with
+    /// CPIC's atazanavir recommendation for that call, step 27's tables are
+    /// made again from the report, and both ExpansionHunter VCFs gain the
+    /// repeat with seven units on each copy. Invented, like the rest of
+    /// DEMO-001.
+    fn gilbert(&self, folder: &Path) -> Result<(), String> {
+        let name = SAMPLE;
+        let report_path = folder.join(format!("pharmcat/{name}.report.json"));
+        let mut report = json_file(&report_path)?;
+        let allele = || {
+            obj([
+                ("gene", s("UGT1A1")),
+                ("name", s("*28")),
+                ("function", s("Decreased function")),
+            ])
+        };
+        let gene = fields(&mut report)?
+            .get_mut("genes")
+            .and_then(|g| match g {
+                Value::Object(m) => m.get_mut("UGT1A1"),
+                _ => None,
+            })
+            .ok_or("the demo PharmCAT report has no UGT1A1")?;
+        fields(gene)?.insert(
+            "sourceDiplotypes".into(),
+            Value::Array(vec![obj([
+                ("gene", s("UGT1A1")),
+                ("label", s("*28/*28")),
+                ("phenotypes", Value::Array(vec![s("Poor Metabolizer")])),
+                ("activityScore", Value::Null),
+                ("outsidePhenotype", Value::Bool(false)),
+                ("allele1", allele()),
+                ("allele2", allele()),
+            ])]),
+        );
+        og_dev::demo::pgx::prune_annotations(
+            &mut report,
+            &std::collections::HashMap::from([("UGT1A1".to_owned(), "*28/*28".to_owned())]),
+        );
+        // CPIC's guideline for UGT1A1 and atazanavir (2015), poor metabolizer.
+        let annotation = obj([
+            ("phenotypes", obj([("UGT1A1", s("Poor Metabolizer"))])),
+            ("classification", s("Strong")),
+            (
+                "drugRecommendation",
+                s(
+                    "Consider an alternative agent particularly where jaundice would be of concern to \
+                   the patient. If atazanavir is to be prescribed, there is a high likelihood of \
+                   developing jaundice that will result in atazanavir discontinuation (at least 20% \
+                   and as high as 60%).",
+                ),
+            ),
+            (
+                "genotypes",
+                Value::Array(vec![obj([(
+                    "diplotypes",
+                    Value::Array(vec![obj([("gene", s("UGT1A1")), ("label", s("*28/*28"))])]),
+                )])]),
+            ),
+        ]);
+        let drugs = fields(&mut report)?
+            .entry("drugs".to_owned())
+            .or_insert_with(|| Value::Object(state::Obj::new()));
+        let cpic = fields(drugs)?
+            .entry("CPIC Guideline Annotation".to_owned())
+            .or_insert_with(|| Value::Object(state::Obj::new()));
+        fields(cpic)?.insert(
+            "atazanavir".into(),
+            obj([
+                ("name", s("atazanavir")),
+                ("id", s("PA10251")),
+                (
+                    "guidelines",
+                    Value::Array(vec![obj([
+                        (
+                            "name",
+                            s("Annotation of CPIC Guideline for atazanavir and UGT1A1"),
+                        ),
+                        ("source", s("CPIC_GUIDELINE")),
+                        ("annotations", Value::Array(vec![annotation])),
+                    ])]),
+                ),
+            ]),
+        );
+        put_json(&report_path, &report)?;
+        // Step 27's tables, by the parser step 27 runs.
+        og(
+            self.args,
+            &[
+                "pgx",
+                "cpic-report",
+                "--sample",
+                name,
+                "--report",
+                path_text(&report_path)?,
+                "--outdir",
+                path_text(&folder.join("cpic"))?,
+            ],
+            b"",
+        )?;
+        // pypgx (step 32) agrees with PharmCAT.
+        let pypgx = folder.join(format!("pypgx/{name}_pypgx_summary.tsv"));
+        if pypgx.is_file() {
+            let text: String = read(&pypgx)?
+                .lines()
+                .map(|l| {
+                    if l.starts_with("UGT1A1\t") {
+                        "UGT1A1\t*28/*28\tPoor Metabolizer\tN/A\tVCF\n".to_owned()
+                    } else {
+                        format!("{l}\n")
+                    }
+                })
+                .collect();
+            put(&pypgx, &text)?;
+        }
+        // ExpansionHunter (step 09) and Stranger (step 09b): (TA)7 on both copies.
+        let (pos, end) = TA_REPEAT;
+        for (file, format) in [
+            (
+                format!("expansion_hunter/{name}_eh.vcf"),
+                "GT:SO:REPCN:LC\t1/1:SPANNING/SPANNING:7/7:30.0",
+            ),
+            (
+                format!("expansion_hunter/{name}_eh_stranger.vcf"),
+                "GT:SO:REPCN:REPCI:LC\t1/1:SPANNING/SPANNING:7/7:7-7/7-7:30.0",
+            ),
+        ] {
+            let path = folder.join(file);
+            let record = format!(
+                "chr2\t{pos}\t.\tA\t<STR7>\t.\tPASS\tEND={end};REF=6;RL=12;RU=TA;VARID=UGT1A1;REPID=UGT1A1\t{format}"
+            );
+            put(&path, &with_record(&read(&path)?, &record))?;
+        }
         Ok(())
     }
 
@@ -742,6 +926,36 @@ impl Demo<'_> {
              The demo has no reads to show.</p><p><a href=\"../\">Back to the run</a></p></main></body></html>\n".into(),
             "../../../",
         ))?;
+        // The 3D explorer: its page, and its document from the same results
+        // and the summary the site serves.
+        let html = pages::explore_page(&self.live.cfg.assets, name).map_err(|e| e.to_string())?;
+        put(&dst.join("explore.html"), &page(html, "../../"))?;
+        let summary = self.live.summary(name, &src, &base);
+        let input = dumps_compact(&obj([
+            ("results", results.clone()),
+            ("summary", summary.map_or(Value::Null, |v| (*v).clone())),
+        ]));
+        let cache = self.live.cfg.state_dir.join("explore");
+        let doc = og(
+            self.args,
+            &[
+                "explore",
+                "build",
+                "--root",
+                path_text(&self.live.root)?,
+                "--run",
+                name,
+                "--assets",
+                path_text(&self.live.cfg.repo_assets)?,
+                "--cache-dir",
+                path_text(&cache)?,
+            ],
+            input.as_bytes(),
+        )?;
+        io_at(
+            &dst.join("explore.json"),
+            fs::write(dst.join("explore.json"), doc),
+        )?;
         let input = dumps_compact(&obj([("results", results)]));
         let cache = self.live.cfg.state_dir.join("map");
         let doc = og(
@@ -859,7 +1073,33 @@ impl Demo<'_> {
         }
         let names = genes.join("names.json");
         let data = og(self.args, &[base.as_slice(), &["--names"]].concat(), b"")?;
-        io_at(&names, fs::write(&names, data))
+        io_at(&names, fs::write(&names, data))?;
+
+        // The bases of the reference slice, one file per tile, as the
+        // explorer asks the live site for them.
+        let (chrom, lo, hi) = SEQ_SLICE;
+        let fasta = self.args.repo.join(SEQ_FASTA);
+        let tiles = out.join("map/seq").join(chrom);
+        io_at(&tiles, fs::create_dir_all(&tiles))?;
+        for start in (lo..hi).step_by(SEQ_TILE as usize) {
+            let end = start + SEQ_TILE;
+            let region = format!("{chrom}:{start}-{end}");
+            let data = og(
+                self.args,
+                &[
+                    "explore",
+                    "seq",
+                    "--fasta",
+                    path_text(&fasta)?,
+                    "--region",
+                    &region,
+                ],
+                b"",
+            )?;
+            let file = tiles.join(format!("{start}-{end}.txt"));
+            io_at(&file, fs::write(&file, data))?;
+        }
+        Ok(())
     }
 }
 
@@ -923,6 +1163,11 @@ fn build(args: &Args) -> Result<usize, String> {
     }
     let family = demo.live.root.join(FAMILY);
     copy_tree(&demo.path("demo/DEMO-FAMILY"), &family)?;
+    let segments = args.repo.join(IBD_SEGMENTS);
+    io_at(
+        &segments,
+        fs::copy(&segments, family.join("ibd_segments.tsv")),
+    )?;
     let couple = demo
         .live
         .root

@@ -28,7 +28,7 @@ fn usage(msg: &str) -> ExitCode {
 /// Parses `--name VALUE`, `--name=VALUE` and bare flags, argparse's way.
 /// Returns each option's value in the order of `valued`, and whether each
 /// of `flags` was given.
-fn options(
+pub(crate) fn options(
     args: &[String],
     valued: &[&str],
     flags: &[&str],

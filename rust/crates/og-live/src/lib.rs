@@ -8,6 +8,7 @@ pub mod auth;
 pub mod charts;
 pub mod csp;
 pub mod demo;
+pub mod explore;
 pub mod family;
 pub mod headlines;
 pub mod ingest;

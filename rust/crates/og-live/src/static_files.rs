@@ -11,12 +11,13 @@ use std::fs;
 use std::path::Path;
 
 /// The page templates of `assets/live`: served filled in, never as an asset.
-pub const PAGES: [&str; 5] = [
+pub const PAGES: [&str; 6] = [
     "index.html",
     "login.html",
     "home.html",
     "family.html",
     "finding.html",
+    "explore.html",
 ];
 
 /// What a browser's page shows while there is no run under the root.
@@ -172,6 +173,15 @@ pub fn finding_page(assets: &Path, name: &str, id: &str) -> std::io::Result<Stri
         .replace("{{assets}}", "/assets")
         .replace("{{run}}", &esc(name))
         .replace("{{finding}}", &esc(id))
+        .replace("{{mode}}", "live"))
+}
+
+/// The 3D explorer page of `name`, from `explore.html`.
+pub fn explore_page(assets: &Path, name: &str) -> std::io::Result<String> {
+    let page = fs::read_to_string(assets.join("explore.html"))?;
+    Ok(page
+        .replace("{{assets}}", "/assets")
+        .replace("{{run}}", &esc(name))
         .replace("{{mode}}", "live"))
 }
 

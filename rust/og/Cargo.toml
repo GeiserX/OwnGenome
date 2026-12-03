@@ -35,6 +35,7 @@ og-live.workspace = true
 og-couple.workspace = true
 og-facts.workspace = true
 og-mcp.workspace = true
+og-explore.workspace = true
 
 [features]
 # BAM reading (og-bam, on a statically linked htslib written in C) is on by

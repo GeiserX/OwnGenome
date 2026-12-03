@@ -850,6 +850,7 @@ dependencies = [
  "og-cn",
  "og-couple",
  "og-dev",
+ "og-explore",
  "og-facts",
  "og-filters",
  "og-fresh",
@@ -995,6 +996,21 @@ dependencies = [
  "serde_json",
  "sha2",
  "url",
+]
+
+[[package]]
+name = "og-explore"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "indexmap",
+ "og-io",
+ "og-map",
+ "og-pedigree",
+ "og-pgx",
+ "og-runlog",
+ "og-summary",
+ "pycompat",
 ]
 
 [[package]]
