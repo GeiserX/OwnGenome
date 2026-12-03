@@ -1,0 +1,2 @@
+- Show the rs3798220 genotype with its study-population caveat and keep the Lp(a) blood test guidance independent of the marker.
+- Report alternative Duffy predictions and lower confidence when phase can change the result. Use shared phase to distinguish A1 and A2 when a deletional O allele could carry the subgroup marker.
