@@ -66,6 +66,8 @@ pub const NO_CALL: [&str; 9] = [
     "unknown",
     ".",
 ];
+/// The pypgx summary checked each CYP2D6 defining ALT in the sample's GT.
+pub const CYP2D6_GT_OK: &str = "ok (defining ALT genotypes verified)";
 /// The reason a lone CYP2D6 caller is not passed on.
 pub const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
@@ -738,7 +740,7 @@ fn read_pypgx(path: &str) -> Result<(String, String), Error> {
             let quality = cell(row, "Quality");
             let fine: [(String, &[&str]); 2] = [
                 (filter, &["", "PASS", "none", "N/A"]),
-                (quality, &["", "ok", "N/A"]),
+                (quality, &["", "ok", "N/A", CYP2D6_GT_OK]),
             ];
             let weak: Vec<String> = fine
                 .into_iter()
