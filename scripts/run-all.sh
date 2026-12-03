@@ -50,6 +50,8 @@
 #   plan writes GENOME_DIR/<family>/family_plan.tsv from what the members have, and step 38 (38-family.sh) and step 39
 #   (39-couple.sh) run when it says so, or are recorded as skipped with the reason (waiting: a member has no gVCF, or for step 39 no ClinVar hits, yet).
 #   The other members are never run here: run run-all.sh for each, and the last one runs the family steps.
+#   Set GLNEXUS_PRESET for step 38 to DeepVariantWES for verified exome or targeted capture gVCFs, or
+#   DeepVariantWGS for verified WGS gVCFs. The model of this sample cannot tell what the other members used.
 #   A step without its data or BAM is skipped. A report-only tool whose task fails is skipped, and its step is marked
 #   failed (logs/run_status.tsv). Results are published by hard link when work/ and GENOME_DIR share a filesystem,
 #   you passed no -w, -c or --publish_dir_mode, and you run as root or Linux's fs.protected_hardlinks is 0. Every
@@ -465,14 +467,14 @@ if [ -n "$f1" ]; then
   echo "Starting from FASTQ: aligning and calling"
 elif [ -n "$fb" ] && [ -n "$fv" ]; then
   echo "Starting from the existing BAM and VCF: alignment and calling are reused"
-  if [ -z "$recovery" ] && [ -f "$GV" ] && [ -f "${GV}.tbi" ]; then
+  if [ -z "$recovery" ] && [ -f "$GV" ] && [ -f "${GV}.tbi" ] && [ -s "${GV}.pair.tsv" ]; then
     original_gvcf=$GV original_gvcf_index=${GV}.tbi
   fi
   if [ -n "$original_gvcf" ]; then
     GCOL=",gvcf,gvcf_index" GROW=",$original_gvcf,$original_gvcf_index"
     echo "NOTE: PharmCAT and PRS read its gVCF ($original_gvcf)."
   else
-    echo "NOTE: starting from the existing VCF, with no gVCF with its index beside it (${GV}). PharmCAT and PRS read its variant sites only. Set INPUT=bam to call again and write a gVCF."
+    echo "NOTE: starting from the existing VCF, without a companion gVCF with recorded provenance (${GV}). PharmCAT and PRS read its variant sites only. Set INPUT=bam to call again and write a gVCF."
   fi
 elif [ -n "$fb" ]; then
   echo "Starting from the existing BAM: calling variants"
@@ -863,7 +865,7 @@ fi
 family_steps() {
   [ -n "$FAM" ] && [ "$rc" -eq 0 ] || return 0
   HG=() HC=()
-  for f in "$G"/*/vcf/*.g.vcf.gz; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/vcf/${m}.g.vcf.gz" ] || [ ! -f "${f}.tbi" ] || HG+=("$m"); done
+  for f in "$G"/*/vcf/*.g.vcf.gz; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/vcf/${m}.g.vcf.gz" ] || [ ! -f "${f}.tbi" ] || [ ! -s "${f}.pair.tsv" ] || HG+=("$m"); done
   for f in "$G"/*/clinvar/*_clinvar_hits.vcf; do m=${f#"$G"/}; m=${m%%/*}; [ "$f" != "${G}/${m}/clinvar/${m}_clinvar_hits.vcf" ] || [ ! -f "$f" ] || HC+=("$m"); done
   IBD=no; [ "$AF" = none ] || { [ -s "${AF}/panel/DONE" ] && [ -d "${AF}/maps" ] && IBD=yes; } || true
   FP="${G}/${FAM}/family_plan.tsv"; mkdir -p "${G}/${FAM}"

@@ -15,6 +15,9 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
@@ -33,7 +36,13 @@ done
 
 mkdir -p "$MIS_DIR"
 
-INPUT_C="/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+if [ -n "$IMPUTATION_SITES" ]; then
+  prepare_variant_inputs "$VCF" "$GVCF" required
+  GVCF=$CHECKED_GVCF
+else
+  prepare_variant_inputs "$VCF"
+fi
+INPUT_C=$(cpath "$CHECKED_VCF")
 if [ -n "$IMPUTATION_SITES" ]; then
   for f in "$IMPUTATION_SITES" "$GVCF" "${GVCF}.tbi"; do
     if [ ! -f "$f" ]; then
@@ -43,18 +52,17 @@ if [ -n "$IMPUTATION_SITES" ]; then
   done
   SITES_C=$(cpath "$IMPUTATION_SITES") || exit 2
   echo "Input: the sites in ${IMPUTATION_SITES}, genotyped from ${GVCF}"
-  # gvcf2vcf expands the reference blocks over the panel sites (one 0/0 record
-  # per base, the base from the reference); -T keeps the panel sites,
-  # --trim-alt-alleles drops the <*> allele, and a no-call (./.) is dropped.
+  # Keep only covered, confident reference blocks and called variant sites.
   # shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
   run_in --cpus 2 --memory 8g \
+    -v "${PGP_ROOT}/scripts/lib/gvcf-panel-sites.sh:/gvcf-panel-sites.sh:ro" \
     "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c '
-      bcftools convert --gvcf2vcf -f "$1" -R "$2" -Ou "$3" \
-        | bcftools view -T "$2" --trim-alt-alleles -i "GT!=\"mis\"" -Oz -o "$4.part" --write-index=tbi
+      bash /gvcf-panel-sites.sh "$1" "$2" "$3" \
+        | bcftools view -Oz -o "$4.part" --write-index=tbi
       mv -f "$4.part" "$4"
       mv -f "$4.part.tbi" "$4.tbi"' \
-    _ "${REF_FASTA_C}" "$SITES_C" "/genome/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz" \
+    _ "${REF_FASTA_C}" "$SITES_C" "$(cpath "$GVCF")" \
       "/genome/${SAMPLE}/imputation/${SAMPLE}.panel_sites.vcf.gz"
   INPUT_C="/genome/${SAMPLE}/imputation/${SAMPLE}.panel_sites.vcf.gz"
 elif [ -f "$GVCF" ]; then
