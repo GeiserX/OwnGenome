@@ -1406,13 +1406,16 @@ pub fn chip(c: &Ctx<'_>) -> Out {
 
 // --- step 50 --------------------------------------------------------------------
 
-/// Normalize the status used by step 50 before "not assessed".
+/// Put older step 50 statuses in the current report's terms.
 pub fn normalize_mei_site_status(site: &mut Value) {
     if let Value::Object(fields) = site
         && let Some(Value::Str(status)) = fields.get_mut("status")
-        && status == "not callable"
     {
-        *status = "not assessed".into();
+        match status.as_str() {
+            "not callable" => *status = "not assessed".into(),
+            "seen" => *status = "nearby call (unconfirmed)".into(),
+            _ => {}
+        }
     }
 }
 
