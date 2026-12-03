@@ -813,3 +813,32 @@ fn an_unreadable_row_leaves_no_trace() {
     let b = genome("unreadable-b", &with_sv(json!(["BRCA1", null])), OPTED_OUT);
     assert_eq!(answers(&server(&a, &both)), answers(&server(&b, &both)));
 }
+
+#[test]
+fn a_demoted_cpsr_finding_stays_closed_with_act() {
+    let before = genome("cpsr-without", &summary(&["CFTR"], &[]), SHOWN);
+    let mut with_cpsr = summary(&["CFTR"], &["APC"]);
+    let row = &mut with_cpsr["sections"]["cpsr"]["data"]["plp"][0];
+    row["gene"] = json!("TESTCPSR");
+    row["variant"] = json!("chr5:100 A>G");
+    row["final"] = json!("Pathogenic");
+    row["clinvar"] = json!("Uncertain significance");
+    let after = genome("cpsr-with-review", &with_cpsr, SHOWN);
+    assert_eq!(
+        answers(&server(&before, &[Kind::Sensitive])),
+        answers(&server(&after, &[Kind::Sensitive]))
+    );
+    let open = structured(
+        &server(&after, &[Kind::Act, Kind::Sensitive]),
+        "og_findings",
+        json!({ "level": "review" }),
+    );
+    assert!(
+        open["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| { item["level"] == "review" && item["gene"] == "TESTCPSR" }),
+        "{open}"
+    );
+}

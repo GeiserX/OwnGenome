@@ -541,7 +541,7 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         );
         (Level::Act, format!("Cancer predisposition ({gene_name})"))
     };
-    Finding::new(
+    let mut finding = Finding::new(
         level,
         "cpsr",
         &["cpsr", &gene_name, &variant_label],
@@ -569,7 +569,9 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         } else {
             Value::Null
         },
-    )
+    );
+    finding.close_with_act = true;
+    finding
 }
 
 fn is_dominant_carrier_only(c: &Value) -> bool {
