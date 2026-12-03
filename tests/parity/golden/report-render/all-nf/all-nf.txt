@@ -196,7 +196,7 @@
   mtDNA copy number: not counted (no copy-number table (mito/<id>_mtdna_copies.tsv): step 20 ran before it counted mtDNA copies, or the Nextflow MITO_DELETIONS task failed (see the Nextflow log))
   ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.
 
-## Lp(a): LPA KIV-2 Repeat Count and Risk Variants
+## Lp(a): LPA KIV-2 Repeat Count and LPA Markers
 ---
   KIV-2 repeats: too little depth
     .
