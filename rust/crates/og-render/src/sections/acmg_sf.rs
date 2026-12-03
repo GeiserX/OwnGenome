@@ -316,14 +316,26 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 Some(g) => g.text()?,
                 None => ".".to_owned(),
             };
+            let held = match x.opt("call_evidence")? {
+                Some(held) => Some(held.text()?),
+                None => None,
+            };
             let reason = if let Some(condition) = x.opt("rule_condition")? {
                 condition.text()?
-            } else if x.opt("call_evidence")?.is_some() {
+            } else if held.is_some() {
                 // A held call keeps the collector's reason, not a phase fallback.
                 x.s("reason")?
             } else {
                 og_summary::collect::phase::interpretation(x.v)
                     .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?
+            };
+            // A rule, gate or mismatch reason leads and the hold stays visible;
+            // a severity row already shows the hold on its set-aside line.
+            let reason = match held {
+                Some(held) if held != reason && x.opt("severity")?.is_none() => {
+                    format!("{reason}; {held}")
+                }
+                _ => reason,
             };
             let evidence = super::two_hits::evidence_notes(&x)?;
             let evidence = if evidence.is_empty() {
