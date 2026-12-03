@@ -29,6 +29,10 @@ const MOTIF_KEYS: [&str; 7] = [
 const EXTRA_SETUP: &str = "STR_EXTRA_LOCI=yes ./scripts/setup.sh --strchive-data <genome_dir>";
 const LRP12_REVIEW_MIN: i128 = 50;
 const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
+const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
+const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
+const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
+const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
 const UGT1A1_SOURCE: &str = "Gammal et al. 2016, PMID 26417955";
@@ -359,6 +363,26 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "Pure GAA tracts above 300 repeats are associated with SCA27B. This screen does not establish repeat purity or exact length. A clinical assay can confirm both.",
             "https://www.ncbi.nlm.nih.gov/books/NBK599589/",
         ),
+        "PRNP" if (5..=8).contains(&n) => (
+            "uncertain",
+            "The reference has four octapeptide units in this tract, excluding the adjacent nonapeptide. Five to eight units would mean one to four additional octapeptides, of uncertain clinical significance. Targeted PRNP testing can confirm the sequence and number of inserted repeats.",
+            PRNP_CITATION,
+        ),
+        "PRNP" if n >= 9 => (
+            "uncertain",
+            "The estimate suggests five or more additional octapeptides relative to the four-unit reference tract, but the evidence does not resolve the insertion. Confirm the repeat sequence and size with a clinical PRNP test.",
+            PRNP_CITATION,
+        ),
+        "ZFHX3" if (27..=41).contains(&n) => (
+            "intermediate",
+            "The estimate is in the catalog's intermediate ZFHX3 size band. The clinical significance depends on the repeat sequence and clinical context.",
+            ZFHX3_CITATION,
+        ),
+        "ZFHX3" if n >= 42 => (
+            "review",
+            "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Clinical testing can confirm the repeat length and check for interruptions. The estimate alone cannot predict whether symptoms will develop.",
+            ZFHX3_CITATION,
+        ),
         _ => return None,
     };
     Some(ClinicalBand {
@@ -417,6 +441,16 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             "This is above the range of reduced penetrance for spinocerebellar ataxia type 17. Confirm the repeat size clinically.",
             "https://www.ncbi.nlm.nih.gov/books/NBK1438/",
         ),
+        "PRNP" => (
+            9,
+            "This is at least five additional octapeptides relative to the four-unit reference tract, excluding the adjacent nonapeptide. Insertions of this size are associated with inherited prion disease. Confirm the repeat sequence and size with a clinical PRNP test.",
+            PRNP_CITATION,
+        ),
+        "ZFHX3" => (
+            46,
+            "Short-read estimates in this range have been reported in people with SCA4. Confirm the repeat length and check for interruptions with a clinical test. The estimate alone cannot predict whether symptoms will develop.",
+            ZFHX3_CITATION,
+        ),
         _ => return None,
     };
     (lower >= boundary).then_some(ClinicalBand {
@@ -466,7 +500,7 @@ fn apply_clinical_policy(
             }
             if matches!(
                 locus,
-                "FMR1" | "LRP12" | "C9ORF72" | "ATXN2" | "ATXN7" | "TBP"
+                "FMR1" | "LRP12" | "C9ORF72" | "ATXN2" | "ATXN7" | "TBP" | "PRNP" | "ZFHX3"
             ) || *size == Sizing::InRepeat
             {
                 higher_citation = Some(higher.citation);
@@ -496,6 +530,12 @@ fn apply_clinical_policy(
                 }
                 "C9ORF72" => {
                     "The repeat estimate does not resolve a size range. Smaller C9ORF72 expansions have uncertain clinical significance, and there is no validated diagnostic cutoff. Confirm with a clinical assay."
+                }
+                "PRNP" => {
+                    "The evidence cannot resolve how many octapeptides are present relative to the four-unit reference tract. Targeted PRNP testing can confirm the repeat sequence and size."
+                }
+                "ZFHX3" if n >= 42 || limits.is_some_and(|(_, hi)| hi >= 42) => {
+                    "This estimate overlaps sizes reported in people with SCA4. Short reads do not resolve the size range or interruption pattern here. Confirm the result with clinical testing."
                 }
                 _ => {
                     "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test."
@@ -875,21 +915,32 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         {
             item.put("motif", m.clone());
         }
-        let withheld = get("SourceId")
-            .filter(|_| get("Source") == Some("STRchive"))
-            .and_then(withheld_strchive_grade)
-            .or_else(|| {
-                ungraded.get(&lid).map(String::as_str).filter(|why| {
-                    why.starts_with("STRchive evidence is")
-                        || why.starts_with("STRchive describes a risk association")
+        let taf1_reference =
+            matches!(rep.as_str(), "TAF1" | "XDP_TAF1") || get("SourceId") == Some("XDP_TAF1");
+        let withheld = taf1_reference.then_some(TAF1_REFERENCE_NOTE).or_else(|| {
+            get("SourceId")
+                .filter(|_| get("Source") == Some("STRchive"))
+                .and_then(withheld_strchive_grade)
+                .or_else(|| {
+                    ungraded.get(&lid).map(String::as_str).filter(|why| {
+                        why.starts_with("STRchive evidence is")
+                            || why.starts_with("STRchive describes a risk association")
+                    })
                 })
-            });
+        });
+        if taf1_reference {
+            item.put("clinical_status", s("not_graded"));
+            item.put("clinical_note", s(TAF1_REFERENCE_NOTE));
+            item.put("clinical_citation", s(TAF1_CITATION));
+        }
         let mut clinical_status = None;
         if st.is_some() {
             if let Some(why) = withheld {
-                item.put("clinical_status", s("not_graded"));
-                item.put("clinical_note", s(why));
-                item.put("clinical_citation", s("https://strchive.org/"));
+                if !taf1_reference {
+                    item.put("clinical_status", s("not_graded"));
+                    item.put("clinical_note", s(why));
+                    item.put("clinical_citation", s("https://strchive.org/"));
+                }
                 clinical_status = Some("not_graded");
             } else if matches!(
                 rep.as_str(),
@@ -903,15 +954,46 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "TBP"
                     | "FGF14"
                     | "LRP12"
+                    | "PRNP"
+                    | "ZFHX3"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.
+                let mut passed = r[6] == "PASS";
+                let mut clinical_sizing = sized_against(None);
+                if matches!(rep.as_str(), "PRNP" | "ZFHX3") {
+                    passed &= called && cn_list.len() == 2;
+                    for (i, size) in clinical_sizing.iter_mut().enumerate() {
+                        let supported = match *size {
+                            Sizing::Sized => {
+                                sources[i] == "SPANNING"
+                                    && str_int(&sp[i]).is_some_and(|depth| depth >= MIN_SPANNING)
+                            }
+                            Sizing::InRepeat => {
+                                str_int(&ir[i]).is_some_and(|depth| depth >= MIN_SPANNING)
+                            }
+                            _ => true,
+                        };
+                        if !supported {
+                            *size = Sizing::LowConfidence;
+                        }
+                    }
+                }
+                if rep == "PRNP" {
+                    // EH's POS is the preceding base. This record is the four
+                    // octapeptide units, and the nonapeptide has a separate row.
+                    passed &= matches!(r[0].as_str(), "chr20" | "20")
+                        && r[1] == "4699397"
+                        && get("END") == Some("4699493")
+                        && get("REF") == Some("4")
+                        && get("RU") == Some("CCTCATGGTGGTGGCTGGGGGCAG");
+                }
                 clinical_status = apply_clinical_policy(
                     &rep,
                     &cn_list,
                     &intervals,
-                    &sized_against(None),
-                    r[6] == "PASS",
+                    &clinical_sizing,
+                    passed,
                     &mut item,
                 );
             }

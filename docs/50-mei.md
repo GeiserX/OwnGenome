@@ -118,7 +118,7 @@ The e2e case `tests/e2e/mei-1.sh` runs the step on HG002's chr20: the reads of c
 ## Notes
 
 - Not seen is not proof of absence. An SVA is about 2 kb of repeat, and short reads find its edges, not its body; a low-complexity or repeat-rich window can hide one. A finding is confirmed in a clinical laboratory, usually by long-range PCR across the site.
-- Carrying one copy of the FKTN or BBS1 insertion means carrier status for a recessive condition, not the disease. The TAF1 insertion is on chrX: one copy in a male means the X he has carries it.
+- Carrying one confirmed copy of the FKTN or BBS1 insertion indicates carrier status for a recessive condition. At the TAF1 site, `seen` means a passing SVA call landed inside the catalog window. The reports label it as a nearby candidate. Targeted clinical testing can establish whether it is the insertion associated with X-linked dystonia-parkinsonism. [TAF1 insertion study](https://pubmed.ncbi.nlm.nih.gov/29474918/).
 - The e2e case scores Alu calls only: chr20 has 15 GIAB Alu insertions that pass its filter, and too few L1 or SVA insertions to count. The L1 and SVA calls are listed but not measured here.
 - MEGAnE's last release is a 2022 beta. Its image is amd64 only, so on an Apple Silicon Mac Docker runs it under emulation (not tested here).
 - The step needs paired-end short reads. It has not been tested on long reads.
