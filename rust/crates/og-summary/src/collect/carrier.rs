@@ -144,7 +144,9 @@ impl Carrier {
                     }
                 })
                 .collect();
-            let rule = if genes[gene].inheritance == "AR" {
+            let rule = if gene == "ABCD1" {
+                Rule::Hemizygous
+            } else if genes[gene].inheritance == "AR" {
                 Rule::Recessive
             } else {
                 Rule::Single
@@ -167,9 +169,9 @@ impl Carrier {
                 uncertain.push(item);
             } else {
                 match row.genotype {
-                    Genotype::Hom => both.push(item),
+                    Genotype::Hom | Genotype::Hemi => both.push(item),
                     Genotype::Het => carriers.push(item),
-                    Genotype::Unknown | Genotype::Reference | Genotype::Hemi => {}
+                    Genotype::Unknown | Genotype::Reference => {}
                 }
             }
         }
