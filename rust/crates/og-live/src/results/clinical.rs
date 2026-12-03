@@ -329,22 +329,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
-pub(super) fn clinical_findings<'a>(
-    summary: &'a Summary,
-    found: &mut Vec<Finding>,
-) -> Vec<&'a Value> {
+pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let selected = acmg_sf::selected(summary);
     let selection_error = selected.as_ref().err();
     let sf_record = selected.as_ref().ok().and_then(Option::as_ref);
     let sf = sf_record.map_or(&Value::Null, |record| record.v);
     let car = data(summary, "carrier");
-    let sf_excluded = rows(val(sf, "clinvar_hits"))
-        .iter()
-        .filter(|x| matches!(x, Value::Object(_)))
-        .map(|x| val(x, "gene"));
-    let carrier_excluded = carrier_rows(car)
-        .filter(|x| matches!(x, Value::Object(_)))
-        .map(|x| val(x, "gene"));
     let two_hit: BTreeSet<_> = two_hit_genes(car)
         .map(str_val)
         .filter(|g| !g.is_empty())
@@ -389,6 +379,8 @@ pub(super) fn clinical_findings<'a>(
                         "{gene} {variant} {}",
                         if genotype == "." { "" } else { &genotype }
                     ))
+                    .variant(VariantKey::parse(&variant))
+                    .event_if_none(EventKey::parse(&variant))
                     .evidence("Variant", &s(&variant))
                     .evidence("Genotype", &s(&genotype))
                     .evidence("Reporting list", &s(&sf_list))
@@ -417,6 +409,8 @@ pub(super) fn clinical_findings<'a>(
                     format!("{g} {variant}: {meaning}."),
                 )
                 .gene(gene)
+                .variant(VariantKey::parse(&variant))
+                .event_if_none(EventKey::parse(&variant))
                 .evidence("Variant", &s(&variant))
                 .evidence("Evidence gaps", val(row, "evidence_notes")),
             );
@@ -431,12 +425,24 @@ pub(super) fn clinical_findings<'a>(
                 format!("Cancer predisposition ({})", text(gene)),
                 format!("CPSR grades this change in {} as {}: it can raise the risk of some cancers. It is not a diagnosis of cancer.",
                     text(gene), text(val(x, "final")))).gene(gene)
+                .variant(VariantKey::parse(&text_or_null(variant)))
                 .detail(format!("{} {}", text(gene), text(variant)))
                 .evidence_fields(x, &[("Class", "final"), ("ClinVar", "clinvar")])
                 .evidence("Call", &if truthy(val(x, "low_confidence")) { s("low confidence") } else { Value::Null })))
         });
     }
     for gene in two_hit {
+        // The alleles the carrier list reads in the gene: their ClinVar rows
+        // are these two hits, not findings of their own.
+        let alleles = carrier_rows(car)
+            .filter(|c| str_val(val(c, "gene")) == gene)
+            .chain(
+                rows(val(val(car, "two_hits"), "genes"))
+                    .iter()
+                    .filter(|g| str_val(val(g, "gene")) == gene),
+            )
+            .filter_map(|c| VariantKey::parse(&text_or_null(val(c, "variant"))))
+            .collect();
         found.push(
             Finding::new(
                 Level::Act,
@@ -445,13 +451,31 @@ pub(super) fn clinical_findings<'a>(
                 format!("Two changes in {gene}"),
                 format!("{gene}: {}.", og_summary::collect::phase::UNPHASED),
             )
-            .gene(&s(gene)),
+            .gene(&s(gene))
+            .absorbs(alleles),
         );
     }
-    sf_excluded
-        .chain(carrier_excluded)
-        .chain(two_hit_genes(car))
-        .collect()
+}
+
+fn is_dominant_carrier_only(c: &Value) -> bool {
+    let gt = text_or(val(c, "genotype"), "");
+    if matches!(gt.as_str(), "hom" | "hemizygous") {
+        return false;
+    }
+    if og_summary::collect::phase::interpretation(c).is_some() {
+        return false;
+    }
+    let pair = text_or(val(c, "pair"), "");
+    if pair == "two hits" || pair.starts_with("possible two hits") {
+        return false;
+    }
+    matches!(str_val(val(c, "dominant")), "AD" | "SD")
+}
+
+/// A gene whose X-linked condition is dominant, by the list's dominant
+/// column or its inheritance column: one changed copy can cause signs.
+fn is_x_dominant(c: &Value) -> bool {
+    str_val(val(c, "dominant")) == "XLD" || str_val(val(c, "inheritance")) == "XLD"
 }
 
 pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
@@ -488,11 +512,52 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     format!("{name}: {meaning}."),
                 )
             } else {
-                (
-                    Level::Carrier,
-                    format!("{name} carrier"),
-                    format!("This sample has a heterozygous carrier finding in {g}."),
-                )
+                let of = || {
+                    format!(
+                        "a gene of {} ({})",
+                        text_or(condition, "a condition on the carrier list"),
+                        text_or(val(c, "inheritance"), "inheritance not given")
+                    )
+                };
+                if matches!(gt.as_str(), "hom" | "hemizygous") {
+                    let (title, copies) = if gt == "hom" {
+                        ("two changed copies", "two changed copies")
+                    } else {
+                        ("the only copy changed", "no unchanged copy")
+                    };
+                    (
+                        Level::Act,
+                        format!("{name}: {title}"),
+                        format!(
+                            "This genome has {copies} of {g}, {}. That is not the pattern of a carrier: a doctor or genetic counsellor reads it.",
+                            of()
+                        ),
+                    )
+                } else if names_dominant_condition(val(c, "clinvar_condition")) {
+                    (
+                        Level::Review,
+                        format!("{name}: one changed copy"),
+                        format!(
+                            "This genome has one changed copy of {g}, {}. ClinVar also names a dominant or semidominant condition for this change, where one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            of()
+                        ),
+                    )
+                } else if is_x_dominant(c) {
+                    (
+                        Level::Review,
+                        format!("{name}: one changed copy"),
+                        format!(
+                            "This genome has one changed copy of {g}, {}. In an X-linked dominant condition one changed copy can be enough to cause signs, so this is not read as a carrier result: a doctor or genetic counsellor reads it.",
+                            of()
+                        ),
+                    )
+                } else {
+                    (
+                        Level::Carrier,
+                        format!("{name} carrier"),
+                        format!("This sample has a heterozygous carrier finding in {g}."),
+                    )
+                }
             };
             let finding = Finding::new(level, "carrier-list", &key, title, lede)
                 .detail(format!("{g} {} {gt}", text_or(variant, "")))
@@ -501,6 +566,17 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 s("low confidence: check the reads")
             } else {
                 Value::Null
+            };
+            let dom = str_val(val(c, "dominant"));
+            let dom_carrier_only = is_dominant_carrier_only(c);
+            let ctx = {
+                let cond = text_or(condition, &g);
+                let inh = text_or(val(c, "inheritance"), "inheritance not given");
+                if matches!(dom, "AD" | "SD" | "XLD") {
+                    format!("{cond} ({inh}; dominant {dom})")
+                } else {
+                    format!("{cond} ({inh})")
+                }
             };
             let meaning = result.as_ref().map_or(Value::Null, |(word, _)| s(word));
             let witness = result.map_or(Value::Null, |(_, keys)| {
@@ -513,7 +589,12 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             Ok(Some(
                 finding
                     .gene(gene)
+                    .variant(VariantKey::parse(&text_or_null(variant)))
+                    .merge_only(dom_carrier_only)
+                    .carrier_context(ctx)
+                    .dominant_condition(val(c, "clinvar_condition"))
                     .evidence_fields(c, &evidence)
+                    .evidence("ClinVar condition", val(c, "clinvar_condition"))
                     .evidence("Call", &call)
                     .evidence("Evidence gaps", val(c, "evidence_notes"))
                     .evidence("Interpretation", &meaning)
@@ -876,14 +957,17 @@ mod tests {
                     "significance": "Pathogenic", "low_confidence": false}]}}"#,
         );
         let mut found = Vec::new();
-        let excluded = clinical_findings(&summary, &mut found);
+        clinical_findings(&summary, &mut found);
         let f = found
             .iter()
             .find(|f| f.title == "Secondary finding in BRCA1")
             .expect("the SF finding");
         assert!(f.level == Level::Act);
         assert!(f.text.contains("reporting rule counts"), "{}", f.text);
-        assert!(excluded.contains(&&s("BRCA1")));
+        assert_eq!(
+            f.key,
+            Some(Key::Allele(VariantKey::parse("17:100 C>T").unwrap()))
+        );
     }
     /// No SF card, or a card with no rows (unavailable), adds no finding:
     /// in particular not "A row of this section could not be read".

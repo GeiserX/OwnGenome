@@ -813,7 +813,7 @@ jobs:
           for try in 1 2 3 4 5; do
             t0=$(date +%s)
             # curl, not gh api: gh took 5 minutes for the 3 GB of run 41455829120.
-            if curl -sSfL --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -o "${RUNNER_TEMP}/e2e-base.zip" \
+            if curl -sSfL --retry 5 --retry-delay 10 --connect-timeout 30 -H "Authorization: Bearer ${GH_TOKEN}" -o "${RUNNER_TEMP}/e2e-base.zip" \
                  "${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" \
                && unzip -o -q "${RUNNER_TEMP}/e2e-base.zip" -d "${RUNNER_TEMP}/e2e-base"; then
               rm -f "${RUNNER_TEMP}/e2e-base.zip"

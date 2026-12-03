@@ -43,12 +43,12 @@ if [ "${1:-}" = --download ]; then
   mkdir -p "$DIR"
   t0=$(date +%s)
   url="${RES}/${PGSC_PANEL}.tar.zst"
-  if ! size=$(curl -fsSIL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
+  if ! size=$(curl -fsSIL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
       "$url" | tr -d '\r' | awk '
         /^HTTP\// { n = "" }
         tolower($1) == "content-length:" { n = $2 }
         END { print n }') \
-    || ! curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
+    || ! curl -fsSL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
       -o "${CASE_TMP}/md5s.txt" "${RES}/md5s.txt" \
     || ! want=$(awk -v f="${PGSC_PANEL}.tar.zst" '$2 == f {print $1}' "${CASE_TMP}/md5s.txt") \
     || ! [[ "$size" =~ ^[1-9][0-9]*$ ]] || [ -z "$want" ]; then
@@ -59,7 +59,7 @@ if [ "${1:-}" = --download ]; then
   pids=()
   for i in $(seq 0 $((n - 1))); do
     a=$((i * chunk)); b=$(( (i + 1) * chunk - 1 )); [ "$b" -lt "$size" ] || b=$((size - 1))
-    curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
+    curl -fsSL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
       -r "${a}-${b}" -o "${PANEL}.part${i}" "$url" & pids+=($!)
   done
   ok=true
@@ -124,13 +124,13 @@ check_ge "GRCh38 SNVs in the site list" "${N_SITES:-0}" 100000
 G="${CASE_TMP}/genomewide"
 rm -rf "$G"
 mkdir -p "$G"
-curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
+curl -fsSL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
   -o "${G}/target.tar.zst" "${RES}/GRCh38_HAPNEST_target.tar.zst" \
   || { fail "the HAPNEST target download"; finish; }
 tar -C "$G" --zstd -xf "${G}/target.tar.zst" && rm -f "${G}/target.tar.zst"
 PREFIX=$(find "$G" -name '*.pgen' | head -1); PREFIX=${PREFIX%.pgen}
 check "the HAPNEST target is unpacked" test -s "${PREFIX}.pgen"
-curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors --connect-timeout 30 \
+curl -fsSL --retry 10 --retry-delay 30 --retry-max-time 360 --retry-all-errors --connect-timeout 30 \
   -o "${G}/PGS000018_hmPOS_GRCh38.txt.gz" \
   https://ftp.ebi.ac.uk/pub/databases/spot/pgs/scores/PGS000018/ScoringFiles/Harmonized/PGS000018_hmPOS_GRCh38.txt.gz \
   || { fail "the PGS000018 score download"; finish; }

@@ -70,7 +70,14 @@
     return box;
   }
   function draw(r, family, pending) {
-    var f = (r.findings || []).filter(function (x) { return x.id === fid; })[0];
+    // The finding with this id; else the one finding that had it before (aliases). An old id that two
+    // findings had opens neither: the page says it is not in the results.
+    var all = r.findings || [];
+    var f = all.filter(function (x) { return x.id === fid; })[0];
+    if (!f) {
+      var had = all.filter(function (x) { return Array.isArray(x.aliases) && x.aliases.indexOf(fid) >= 0; });
+      f = had.length === 1 ? had[0] : undefined;
+    }
     main.textContent = '';
     if (!f) {
       add(main, el('p', { 'class': 'empty' }, 'This finding is not in the results of this run now. The report lists every finding there is.'));
