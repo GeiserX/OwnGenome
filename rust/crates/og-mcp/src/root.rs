@@ -200,17 +200,41 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    fn scratch(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("og-mcp-root-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(d.join("root/S1/logs")).unwrap();
-        std::fs::create_dir_all(d.join("outside")).unwrap();
-        d
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let base = std::env::temp_dir();
+            let d = (0u64..)
+                .find_map(|attempt| {
+                    let path = base.join(format!(
+                        "og-mcp-root-{}-{name}-{attempt}",
+                        std::process::id()
+                    ));
+                    match std::fs::create_dir(&path) {
+                        Ok(()) => Some(path),
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                        Err(e) => panic!("cannot create {}: {e}", path.display()),
+                    }
+                })
+                .expect("a free scratch directory");
+            let scratch = Self(d);
+            std::fs::create_dir_all(scratch.0.join("root/S1/logs")).unwrap();
+            std::fs::create_dir_all(scratch.0.join("outside")).unwrap();
+            scratch
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
     fn reads_a_file_and_refuses_links_parents_and_caps() {
-        let d = scratch("read");
+        let scratch = Scratch::new("read");
+        let d = &scratch.0;
         let r = d.join("root");
         std::fs::write(r.join("S1/summary.json"), "{}").unwrap();
         std::fs::write(d.join("outside/secret.json"), "{\"x\":1}").unwrap();
@@ -235,12 +259,12 @@ mod tests {
             root.read(&["S1", "summary.json"], 1),
             Err(ReadError::TooLarge)
         );
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
     fn a_fifo_is_not_a_file_and_does_not_hang() {
-        let d = scratch("fifo");
+        let scratch = Scratch::new("fifo");
+        let d = &scratch.0;
         let r = d.join("root");
         rustix::fs::mknodat(
             rustix::fs::CWD,
@@ -255,12 +279,12 @@ mod tests {
             root.read(&["S1", "summary.json"], 10),
             Err(ReadError::Missing)
         );
-        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
     fn family_scan_fails_closed() {
-        let d = scratch("family");
+        let scratch = Scratch::new("family");
+        let d = &scratch.0;
         let r = d.join("root");
         std::fs::create_dir_all(r.join("FAM")).unwrap();
         std::fs::write(r.join("FAM/members.tsv"), "sample\tfather\n").unwrap();
@@ -277,6 +301,5 @@ mod tests {
         }
         symlink(d.join("outside"), r.join("LINKED")).unwrap();
         assert_eq!(Root::open(&r).unwrap().family_folders(), None);
-        std::fs::remove_dir_all(&d).unwrap();
     }
 }

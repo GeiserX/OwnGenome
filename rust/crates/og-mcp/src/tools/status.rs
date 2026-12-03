@@ -126,9 +126,11 @@ fn run_of(env: &Env, alias: &str, folder: &str, next: &mut Vec<String>) -> (Run,
     let st = run_status(env, folder);
     let sf = sf_of(env, folder);
     let Ok(Some(st)) = st else {
-        next.push(format!(
-            "{alias}: no run found. A run starts from the person's own terminal (docs/getting-started.md)."
-        ));
+        next.push(if st.is_err() {
+            format!("{alias}: the run's status file cannot be read. Check logs/run_status.tsv or try again in a minute.")
+        } else {
+            format!("{alias}: no run found. A run starts from the person's own terminal (docs/getting-started.md).")
+        });
         return (
             Run {
                 state: RunState::None,

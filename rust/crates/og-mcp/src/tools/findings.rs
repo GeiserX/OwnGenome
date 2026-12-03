@@ -119,6 +119,10 @@ pub struct Assessment {
     pub not_run: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_assessed: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_run_omitted: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_assessed_omitted: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -146,20 +150,28 @@ pub struct FindingsOutput {
     pub assessment: Assessment,
 }
 
-fn strings(v: &Value, key: &str) -> Vec<String> {
-    match v {
-        Value::Object(o) => match o.get(key) {
-            Some(Value::Array(a)) => a
-                .iter()
-                .filter_map(|x| match x {
-                    Value::Str(s) if !s.is_empty() => Some(clean(s)),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
+fn assessment_notes(v: &Value, key: &str) -> (Vec<String>, Option<usize>) {
+    const LIMIT: usize = 50;
+    let Value::Object(fields) = v else {
+        return (Vec::new(), None);
+    };
+    let Some(Value::Array(notes)) = fields.get(key) else {
+        return (Vec::new(), None);
+    };
+    let mut kept = Vec::new();
+    let mut omitted = 0;
+    for note in notes {
+        if let Value::Str(s) = note
+            && !s.is_empty()
+        {
+            if kept.len() < LIMIT {
+                kept.push(clean(s));
+            } else {
+                omitted += 1;
+            }
+        }
     }
+    (kept, (omitted > 0).then_some(omitted))
 }
 
 fn str_at<'a>(v: &'a Value, path: &[&str]) -> Option<&'a str> {
@@ -273,7 +285,10 @@ fn read_error(e: ReadError) -> ToolError {
 
 /// The encoded size of an answer: the object and its text copy.
 pub fn encoded_size<T: Serialize>(out: &T) -> usize {
-    serde_json::to_string(out).map_or(usize::MAX, |s| 2 * s.len())
+    serde_json::to_string(out).map_or(usize::MAX, |object| {
+        serde_json::to_string(&object)
+            .map_or(usize::MAX, |text| object.len().saturating_add(text.len()))
+    })
 }
 
 pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError> {
@@ -346,8 +361,8 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         .filter(|r| input.level.is_none_or(|l| l.name() == r.level))
         .filter(|r| input.gene.as_deref().is_none_or(|g| has_gene(r, g)))
         .collect();
-    let not_run = strings(&value, "not_run");
-    let not_assessed = strings(&value, "not_assessed");
+    let (not_run, not_run_omitted) = assessment_notes(&value, "not_run");
+    let (not_assessed, not_assessed_omitted) = assessment_notes(&value, "not_assessed");
     let first = offset == 0;
     let mut out = FindingsOutput {
         sample: alias,
@@ -372,6 +387,8 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
             },
             not_run: first.then_some(not_run),
             not_assessed: first.then_some(not_assessed),
+            not_run_omitted: not_run_omitted.filter(|_| first),
+            not_assessed_omitted: not_assessed_omitted.filter(|_| first),
         },
     };
     let page: Vec<&FindingView> = matching
@@ -386,12 +403,18 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
         let end = offset + take;
         out.next_offset = (end < matching.len()).then_some(end as u32);
         out.truncated = take < page.len();
-        if take <= 1 || encoded_size(&out) <= RESPONSE_CAP {
-            break;
+        if encoded_size(&out) <= RESPONSE_CAP {
+            return Ok(out);
+        }
+        if take <= 1 {
+            return Err(ToolError::new(
+                "too_large",
+                "The findings answer exceeds this server's response limit.",
+                &["Narrow the findings request or ask the operator about the response limit."],
+            ));
         }
         take -= 1;
     }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -427,5 +450,14 @@ mod tests {
     fn first_sentences() {
         assert_eq!(first_sentence("One. Two."), "One.");
         assert_eq!(first_sentence("Only one"), "Only one");
+    }
+
+    #[test]
+    fn encoded_size_counts_escaped_text_and_structured_copies() {
+        let out = serde_json::json!({"quotes": "\"\\\n".repeat(30)});
+        let object = serde_json::to_string(&out).unwrap();
+        let text = serde_json::to_string(&object).unwrap();
+        assert!(text.len() > object.len());
+        assert_eq!(encoded_size(&out), object.len() + text.len());
     }
 }

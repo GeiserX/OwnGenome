@@ -120,17 +120,20 @@ fn genome(name: &str, summary: &Value, command: &str) -> Genome {
 /// `logs/run_status.tsv`, and `saved` as its saved secondary-findings
 /// preference.
 fn genome_status(name: &str, summary: &Value, run_status: &str, saved: Option<&str>) -> Genome {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("og-mcp-privacy-{name}"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("og-mcp-privacy-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let s1 = dir.join("genomes/S1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let g = Genome { dir };
+    let s1 = g.dir.join("genomes/S1");
     std::fs::create_dir_all(s1.join("logs")).unwrap();
     std::fs::write(s1.join("summary.json"), summary.to_string()).unwrap();
     std::fs::write(s1.join("logs/run_status.tsv"), run_status).unwrap();
     if let Some(saved) = saved {
         std::fs::write(s1.join(".owngenome-secondary-findings"), saved).unwrap();
     }
-    std::fs::create_dir_all(dir.join("state")).unwrap();
-    Genome { dir }
+    std::fs::create_dir_all(g.dir.join("state")).unwrap();
+    g
 }
 
 fn server(g: &Genome, open: &[Kind]) -> Server {
@@ -164,6 +167,47 @@ fn structured(s: &Server, tool: &str, args: Value) -> Value {
     let (r, _, _) = s.call(tool, Some(a)).expect("a listed tool");
     assert_ne!(r.is_error, Some(true), "{r:?}");
     r.structured_content.unwrap()
+}
+
+#[test]
+fn findings_limits_assessment_notes_and_refuses_oversized_pages() {
+    let mut summary = summary_with(&[], &[], false);
+    summary["not_assessed"] = json!(vec!["No measurement"; 52]);
+    let g = genome("limited-notes", &summary, SHOWN);
+    let result = structured(&server(&g, &[]), "og_findings", json!({}));
+    assert_eq!(
+        result["assessment"]["not_assessed"]
+            .as_array()
+            .unwrap()
+            .len(),
+        50
+    );
+    assert_eq!(result["assessment"]["not_assessed_omitted"], 2);
+
+    summary["not_assessed"] = json!(vec!["\"".repeat(300); 50]);
+    let g = genome("oversized-notes", &summary, SHOWN);
+    let (reply, is_error) = call(&server(&g, &[]), "og_findings", json!({}));
+    assert!(is_error && reply.contains("too_large"), "{reply}");
+}
+
+#[test]
+fn status_distinguishes_unreadable_and_missing_run_records() {
+    let g = genome("status-read-error", &summary_with(&[], &[], false), SHOWN);
+    let path = g.dir.join("genomes/S1/logs/run_status.tsv");
+    std::fs::File::create(&path)
+        .unwrap()
+        .set_len(og_mcp::tools::STATUS_CAP + 1)
+        .unwrap();
+    let s = server(&g, &[]);
+    let unreadable = structured(&s, "og_status", json!({}));
+    assert!(
+        unreadable["next_steps"]
+            .to_string()
+            .contains("status file cannot be read")
+    );
+    std::fs::remove_file(path).unwrap();
+    let missing = structured(&s, "og_status", json!({}));
+    assert!(missing["next_steps"].to_string().contains("no run found"));
 }
 
 /// Every answer both tools give on the first pages.

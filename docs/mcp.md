@@ -33,7 +33,7 @@ The server itself makes no network call, opens no port and never writes in your 
 - **Some results never open.** When a run switched secondary findings off, or when the server cannot tell the setting, no finding in an ACMG SF gene is shared. The server reads the setting the way the pipeline does: the sample folder's saved choice first, then what the run recorded, then its command (`CPSR_SECONDARY_FINDINGS=` or `--cpsr_secondary_findings`). Where the pipeline would assume "on" because nothing is recorded, the server counts it as "cannot tell". A run limited with `TOOLS=` also counts as "cannot tell", unless it explicitly turned secondary findings on.
 - **A child's results never open.** For a person a family lists with a parent, `open` is ignored. The same happens for every sample while a family folder cannot be read.
 
-A closed result leaves no trace. It is not listed, not counted, and it changes no other answer. Instead, each answer lists which kinds are closed, so the agent can say "results to act on are closed by your settings" rather than "nothing to act on". These settings change only what this server shares. They do not change your report or the live site.
+The server omits closed results from its lists and counts. It also closes rows that name the same gene or overlap the same locus, since those rows could reveal the closed result. Each answer lists which kinds are closed, so the agent can say "results to act on are closed by your settings". These settings affect what the server shares. Your report and the live site use their own settings.
 
 Only the samples you name are served, under names you pick (aliases). A folder you did not name is answered as if it did not exist. A result that names another sample, such as a match of two runs of the same person or the couple screen, is not shared. Neither is a row the report could not read.
 
@@ -67,6 +67,8 @@ og mcp --print-config claude-code --config ~/.config/owngenome/mcp.json
 
 For Claude Code and Codex it prints the command that adds the server. For Claude Desktop, Cursor, Gemini CLI and VS Code it prints the JSON block for the client's MCP settings. Run in a terminal, it also lists the sample folders it finds, so you can pick aliases. That list goes to the terminal only, never to a client.
 
+When `GENOME_DIR` supplies the folder, the generated launcher includes its current value as `--genome-dir`. Regenerate and replace the launcher if that folder later changes.
+
 The same settings work as flags: `--genome-dir DIR`, `--share status|findings`, `--acknowledge-disclosure` and `--sample ALIAS=FOLDER`. These flags win over the config file, except `--sample`. It adds a sample to the config file's `samples`, and it refuses an alias that the config file gives to another folder. Prefer the config file: flags show in the process list.
 
 ## Open or close a kind of result
@@ -89,9 +91,9 @@ When the genome is on another machine, the client can start the server there ove
 
 ## Answers in detail
 
-- `og_findings` takes `sample`, `level`, `gene` (an HGNC symbol in upper case), `limit` (1 to 50, default 10) and `offset`. Counts per level and the lists of what the run did not assess come with the first page only.
+- `og_findings` takes `sample`, `level`, `gene` (an HGNC symbol in upper case), `limit` (1 to 50, default 10) and `offset`. Counts per level and assessment notes come with the first page only. Each list keeps up to 50 notes. `not_run_omitted` and `not_assessed_omitted` count any notes left out.
 - Each answer carries `basis`: when the report was written, its ClinVar release and the og version. A new report between two pages shows there.
-- An answer is at most 64 KiB. A page that would be larger holds fewer findings and says `truncated: true`.
+- The findings payload is limited to 64 KiB across its structured and text copies. The server reduces the page and reports `truncated: true` when it can still return findings. It returns `too_large` if a single finding or the assessment notes alone exceed the limit.
 - Errors come back as `{code, message, next_steps}`: `unknown_sample`, `no_sample_selected`, `not_ready`, `updating`, `too_large`, `invalid_argument` and `audit_unavailable`.
 
 Why the server is built this way, and what later versions add: [the design](https://github.com/GeiserX/OwnGenome/blob/main/docs/design/mcp.md).
