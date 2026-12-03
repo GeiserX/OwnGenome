@@ -1,0 +1,1 @@
+- Use the variant’s ClinVar condition and verified phase for OwnHealth carrier facts. Describe X-linked findings separately from autosomal-recessive carrier findings.
