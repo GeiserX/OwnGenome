@@ -34,12 +34,6 @@ fn fixture() -> Value {
 /// The fixture with only `sections` kept, its ClinVar hits limited to
 /// `genes`, and its CPSR rows (results to act on) limited to `cpsr`.
 fn summary(genes: &[&str], cpsr: &[&str]) -> Value {
-    summary_with(genes, cpsr, false)
-}
-
-/// [`summary`], with the clinical card (its secondary findings are results
-/// to act on) when `clinical`.
-fn summary_with(genes: &[&str], cpsr: &[&str], clinical: bool) -> Value {
     let mut v = fixture();
     let all = v["sections"].as_object().unwrap().clone();
     let mut kept = serde_json::Map::new();
@@ -70,11 +64,6 @@ fn summary_with(genes: &[&str], cpsr: &[&str], clinical: bool) -> Value {
             .collect();
         c["data"]["plp"] = Value::Array(plp);
         kept.insert("cpsr".into(), c);
-    }
-    if clinical {
-        let mut cl = all["clinical"].clone();
-        cl["data"]["acmg_sf"]["not_reported"] = json!([]);
-        kept.insert("clinical".into(), cl);
     }
     v["sections"] = Value::Object(kept);
     v
@@ -229,21 +218,45 @@ fn a_closed_act_result_leaves_no_trace() {
         "control: {v}"
     );
     // A ClinVar hit in the gene of a closed result to act on is closed
-    // with it (rule 4): MUTYH, reported on the clinical card.
-    let c = genome(
-        "act-c",
-        &summary_with(&["CFTR", "GJB2", "MUTYH"], &[], true),
-        SHOWN,
-    );
+    // with it (rule 4). Give MUTYH a confirmed synthetic secondary
+    // finding so the fixture tests the act gate independently.
+    let mut with_sf = summary(&["CFTR", "GJB2", "MUTYH"], &[]);
+    let variant = "chr1:45332000 G>A";
+    with_sf["sections"]["clinical"] = json!({
+        "state": "ok",
+        "data": { "acmg_sf": {
+            "clinvar_hits": [],
+            "high_impact": [{
+                "gene": "MUTYH",
+                "variant": variant,
+                "genotype": "hom",
+                "consequence": "stop_gained",
+                "frequency": "rare",
+                "gq": 50,
+                "dp": 30,
+                "ad": "0,30",
+                "clinical_assessment": {
+                    "version": 4,
+                    "outcome": "hom",
+                    "witness": [variant]
+                }
+            }]
+        }}
+    });
+    let c = genome("act-c", &with_sf, SHOWN);
     let v = structured(
         &server(&c, &[Kind::Act, Kind::Sensitive]),
         "og_findings",
         json!({"limit": 50}),
     );
     assert!(
-        ids(&v).iter().any(|i| i.starts_with("sf-mutyh")),
-        "control: {}",
-        ids(&v).join(" ")
+        v["items"].as_array().unwrap().iter().any(|item| {
+            item["level"] == "act"
+                && item["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("sf-mutyh"))
+        }),
+        "control: {v}"
     );
     assert_eq!(
         answers(&server(&a, &sensitive)),
