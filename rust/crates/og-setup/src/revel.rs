@@ -141,9 +141,7 @@ fn convert(zip: &str, tsv: &Path) -> Result<(), ZipError> {
         drop(sorted);
         (writer.join().expect("REVEL projection thread"), copied)
     });
-    let status = sort.wait();
-    ticket.done();
-    let status = status?;
+    let status = ticket.wait(&mut sort)?;
     copied?;
     projected?;
     if !status.success() {
