@@ -528,6 +528,7 @@ cd "$(dirname "$0")"
 case "$1" in
   run)
     if [ "$2" = failed ]; then touch running; exit 125; fi
+    if [ "$2" = capture ]; then touch running; echo captured; exit 125; fi
     ;;
   ps) test "$5" = name=og-test-cli; if [ -e running ]; then echo og-test-cli; fi ;;
   kill) test "$4" = og-test-cli; touch killed ;;
@@ -549,6 +550,19 @@ esac
         assert!(run("success").success());
         assert!(!dir.join("killed").exists());
         assert_eq!(run("failed").code(), Some(125));
+        assert!(dir.join("removed").is_file() && !dir.join("running").exists());
+        std::fs::remove_file(dir.join("removed")).unwrap();
+        std::fs::remove_file(dir.join("killed")).unwrap();
+
+        let output = container_output(
+            Command::new(&engine)
+                .current_dir(&dir)
+                .args(["run", "capture"]),
+            "og-test-cli".into(),
+        )
+        .unwrap();
+        assert_eq!(output.status.code(), Some(125));
+        assert_eq!(output.stdout, b"captured\n");
         let removed = dir.join("removed").is_file() && !dir.join("running").exists();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(removed, "the daemon-side process survived the engine CLI");
