@@ -1,0 +1,5 @@
+- Preserve a passing increased-risk MT-RNR1 allele when evidence at another site is unresolved. Incomplete results withhold normal-risk calls.
+- Use the newest PharmCAT report across Bash and Nextflow output folders. Withhold conflicting reports that tie for newest and refresh CPIC results when the selected report is newer.
+- Hold automatic CYP2C19 guidance when the called diplotype leaves rs4244285-A evidence unresolved. Show the reason and the need for clinical confirmation.
+- Apply the current CPIC thiopurine phenotypes to supported TPMT *8/*8 and NUDT15 *3/*5 calls.
+- Require supported pathogenic alleles for recessive valproate warnings and resolve the X-linked HPRT1 genotype before raising a mycophenolate warning.
