@@ -8,13 +8,14 @@
 //!   REVIEW_STATUS are CLNSIG and CLNREVSTAT with `_` as spaces (`.` when
 //!   absent); COMBINED_ALLELE from [`combined_note`].
 //! - DP and GQ are FORMAT/DP and FORMAT/GQ when they are whole numbers,
-//!   else `.`; LOW_CONFIDENCE is `yes` when either is below the call floor
+//!   else `.`; LOW_CONFIDENCE is `yes` for array probes, when both metrics
+//!   are absent, or when either is below the call floor
 //!   (`##PGP_CALL_FLOOR=GQ=..,DP=..`, GQ 30 and DP 10 without the line).
 
 use std::io::{self, BufRead, Write};
 
 use crate::text::{is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, combined_note, zygosity};
+use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
 
 /// `_` as spaces, or `.` for an empty value.
 fn words(v: &[u8]) -> Vec<u8> {
@@ -28,6 +29,10 @@ fn words(v: &[u8]) -> Vec<u8> {
 
 /// The row of one hit record, under `floor`.
 pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
+    row_with_source(line, floor, false)
+}
+
+fn row_with_source(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
     let f = split(line, b'\t');
     let (mut geneinfo, mut clnsig, mut rev): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
     let (mut joined, mut part_of, mut one): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
@@ -65,7 +70,11 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
             gq = v;
         }
     }
-    let low = floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
+    let gq_value = (gq != b".").then_some(gq);
+    let dp_value = (dp != b".").then_some(dp);
+    let low = !gt.is_empty()
+        && unverified_call(array, gq_value.is_some(), dp_value.is_some()).is_some()
+        || floor.low(gq_value, dp_value);
     [
         stars.to_string().as_bytes(),
         nth(&f, 1),
@@ -88,6 +97,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
 /// the records after it.
 pub fn hits(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
     let mut floor = CallFloor::default();
+    let mut array = false;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -102,8 +112,10 @@ pub fn hits(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
         }
         if line.starts_with(b"##PGP_CALL_FLOOR=") {
             floor.read_line(&line);
-        } else if !line.starts_with(b"#") {
-            out.write_all(&row(&line, &floor))?;
+        } else if line.starts_with(b"#") {
+            array |= std::str::from_utf8(&line).is_ok_and(array_source);
+        } else {
+            out.write_all(&row_with_source(&line, &floor, array))?;
             out.write_all(b"\n")?;
         }
     }
@@ -131,12 +143,22 @@ mod tests {
     fn missing_values_and_an_empty_gene_segment() {
         assert_eq!(
             r("chr1\t10\t.\tC\tT\t.\tPASS\t.\tGT\t1/."),
-            "0\tchr1\t10\tC\tT\tone copy, other copy not called ref (1/.)\t.\t.\t.\t.\t.\t.\tno"
+            "0\tchr1\t10\tC\tT\tone copy, other copy not called ref (1/.)\t.\t.\t.\t.\t.\t.\tyes"
         );
         assert_eq!(
             r("c\t1\t.\tC\tT\t.\t.\tGENEINFO=A:1||:3\tGT:DP\t1/1:x"),
-            "0\tc\t1\tC\tT\thom\tA,\t.\t.\t.\t.\t.\tno"
+            "0\tc\t1\tC\tT\thom\tA,\t.\t.\t.\t.\t.\tyes"
         );
+    }
+
+    #[test]
+    fn array_provenance_marks_a_probe_even_with_numeric_metrics() {
+        let vcf = "##fileformat=VCFv4.2\n##source=OwnGenome-chip-to-vcf\n\
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
+        let mut out = Vec::new();
+        hits(vcf.as_bytes(), &mut out).unwrap();
+        assert!(out.ends_with(b"\t35\t60\tyes\n"));
     }
 
     #[test]

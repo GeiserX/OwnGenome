@@ -1131,6 +1131,7 @@ dependencies = [
 name = "og-pgx"
 version = "0.1.0"
 dependencies = [
+ "og-clinvar",
  "og-io",
  "pycompat",
 ]

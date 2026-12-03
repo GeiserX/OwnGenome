@@ -580,6 +580,37 @@ fn named_production_and_locus_probes() {
 }
 
 #[test]
+fn a_btd_hypomorph_without_quality_stays_in_set_aside() {
+    let variant = row(("chr3", 15_645_186, "G", "C"), "BTD", "GT", "0/1", "");
+    let hits: Result<HitRecords, String> = Ok((Floor::default(), vec![variant]));
+    let evidence = DeletionInputs {
+        annotsv: Ok(None),
+        step35: Ok(None),
+    };
+    let card = Carrier::read(ASSETS, &hits, &evidence).unwrap().to_json();
+    let Some(Value::Array(aside)) = object(&card).get("set_aside") else {
+        panic!("{card:?}");
+    };
+    assert_eq!(aside.len(), 1, "{card:?}");
+    let btd = object(&aside[0]);
+    assert_eq!(btd.get("kind"), Some(&Value::Str("hypomorph".into())));
+    assert_eq!(
+        btd.get("call_evidence"),
+        Some(&Value::Str(
+            "No genotype quality or read depth. Confirm with clinical testing".into(),
+        ))
+    );
+    assert!(
+        words(
+            &card,
+            "BTD",
+            &["uncertain", "carriers", "hom_or_hemizygous"]
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn witness_does_not_attach_to_another_row() {
     let rows = vec![
         call(A, "MUTYH", "1/1", ".", ""),

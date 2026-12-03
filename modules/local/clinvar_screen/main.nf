@@ -285,7 +285,11 @@ process CLINVAR_SCREEN {
         cut -f1 hit_rows.tsv | sort -nr | uniq -c \\
             | awk '{printf "  %d star%s: %d\\n", \$2, (\$2 == 1 ? "" : "s"), \$1}'
         LOW=\$(awk -F'\\t' '\$13 == "yes"' hit_rows.tsv | wc -l | tr -d ' ')
-        echo "Low-confidence calls among them (GQ below ${min_gq} or DP below ${min_dp}): \${LOW}"
+        if awk -F'\\t' '\$13 == "yes" && \$11 == "." && \$12 == "." { seen = 1 } END { exit !seen }' hit_rows.tsv; then
+            echo "Low-confidence calls among them (array calls or insufficient read evidence): \${LOW}"
+        else
+            echo "Low-confidence calls among them (GQ below ${min_gq} or DP below ${min_dp}): \${LOW}"
+        fi
     fi
     echo "Records whose REF differs from the reference (REF_MISMATCH): \${REF_MISMATCH}"
     if [ "\${REF_MISMATCH}" -gt 0 ]; then

@@ -86,14 +86,16 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     );
     if let Some(n) = get(d, "low_confidence") {
         let f = val(d, "call_floor");
-        out.fact(
+        let label = if clinvar::has_unverified_calls(&D::of(&sec))? {
+            "Calls needing confirmation, omitted from the confident count".into()
+        } else {
             format!(
                 "Low-confidence calls (GQ below {} or DP below {}), not counted",
                 text(val(f, "GQ")),
                 text(val(f, "DP"))
-            ),
-            cell(n),
-        );
+            )
+        };
+        out.fact(label, cell(n));
     }
     let hits = array(d, "hits")?;
     let mut table = Vec::new();
@@ -160,19 +162,52 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 _ => text_or(genotype, "genotype not given"),
             };
             let key = ["gene", "chrom", "pos", "ref", "alt"].map(|k| text_or_null(val(h, k)));
-            let mut finding = Finding::new(Level::Review, "clinvar",
+            let (heading, detail) = if let Some(reason) = d.opt("call_evidence")? {
+                (
+                    format!("Unconfirmed ClinVar match in {}", text(gene)),
+                    format!(
+                        "ClinVar classifies this variant as {}. {}.",
+                        text_or(significance, "").to_lowercase(),
+                        reason.text()?
+                    ),
+                )
+            } else {
+                (
+                    format!(
+                        "{} change in {}",
+                        text_or(significance, "Pathogenic"),
+                        text(gene)
+                    ),
+                    format!(
+                        "ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
+                        text(gene),
+                        text_or(significance, "").to_lowercase()
+                    ),
+                )
+            };
+            let mut finding = Finding::new(
+                Level::Review,
+                "clinvar",
                 &["clinvar", &key[0], &key[1], &key[2], &key[3], &key[4]],
-                format!("{} change in {}", text_or(significance, "Pathogenic"), text(gene)),
-                format!("ClinVar lists this change in {} as {}; this genome has {copies}. Whether it matters depends on how the gene is inherited: a genetic counsellor reads it with the rest of this report.",
-                    text(gene), text_or(significance, "").to_lowercase()))
-                .gene(gene)
-                .variant(VariantKey::from_parts(&key[1], &key[2], &key[3], &key[4]))
-                .dominant_condition(val(h, "clinvar_condition"))
-                .detail(format!("{} {} {}", text(gene), variant(h), text_or(genotype, "")))
-                .evidence("Significance", significance).evidence("ClinVar review", &s(&stars(h, "0 stars")?))
-                .evidence("Genotype", genotype).evidence("ClinVar condition", val(h, "clinvar_condition"))
-                .evidence("Frequency", &s(&frequency(&d)?))
-                .evidence("Call", &s(&call(&d)?)).viewer(locus(h));
+                heading,
+                detail,
+            )
+            .gene(gene)
+            .variant(VariantKey::from_parts(&key[1], &key[2], &key[3], &key[4]))
+            .dominant_condition(val(h, "clinvar_condition"))
+            .detail(format!(
+                "{} {} {}",
+                text(gene),
+                variant(h),
+                text_or(genotype, "")
+            ))
+            .evidence("Significance", significance)
+            .evidence("ClinVar review", &s(&stars(h, "0 stars")?))
+            .evidence("Genotype", genotype)
+            .evidence("ClinVar condition", val(h, "clinvar_condition"))
+            .evidence("Frequency", &s(&frequency(&d)?))
+            .evidence("Call", &s(&call(&d)?))
+            .viewer(locus(h));
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
         });

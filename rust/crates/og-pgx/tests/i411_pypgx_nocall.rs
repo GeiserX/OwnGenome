@@ -256,7 +256,7 @@ fn contra(name: &str, meds: &str) -> String {
     let list = s.put("meds.txt", meds);
     let hits = s.put(
         "hits.tsv",
-        "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\nchr15\t89300000\tC\tT\t0/1\t1\tPOLG:1\tLikely_pathogenic\tx\n",
+        "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tgq\tdp\nchr15\t89300000\tC\tT\t0/1\t1\tPOLG:1\tLikely_pathogenic\tx\t60\t35\n",
     );
     let (inh, table) = (
         format!("{ASSETS}pgx_inhibitors.tsv"),

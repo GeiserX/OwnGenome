@@ -293,6 +293,9 @@ pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
 /// The low-confidence mark of a ClinVar or CPSR row, `""` for a confident
 /// one.
 pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
+    if let Some(reason) = h.opt("call_evidence")? {
+        return reason.text();
+    }
     if !h.flag("low_confidence")? {
         return Ok(String::new());
     }
@@ -315,10 +318,32 @@ pub fn floor_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
         return Ok(None);
     }
     let (gq, dp) = floor(d)?;
-    Ok(Some(format!(
-        "Low-confidence calls (GQ below {gq} or DP below {dp}), listed but not counted above: {}",
-        d.s("low_confidence")?
-    )))
+    let label = if has_unverified_calls(d)? {
+        "Calls needing confirmation, listed separately".to_owned()
+    } else {
+        format!(
+            "Low-confidence calls (GQ below {gq} or DP below {dp}), listed but not counted above"
+        )
+    };
+    Ok(Some(format!("{label}: {}", d.s("low_confidence")?)))
+}
+
+pub fn has_unverified_calls(d: &D<'_>) -> Result<bool, Malformed> {
+    Ok(if let Some(hits) = d.opt("hits")? {
+        hits.items()?.iter().any(|hit| hit.has("call_evidence"))
+    } else {
+        false
+    })
+}
+
+fn floor_label(d: &D<'_>, gq: &str, dp: &str) -> Result<String, Malformed> {
+    if has_unverified_calls(d)? {
+        Ok("Calls needing confirmation, omitted from the confident count".into())
+    } else {
+        Ok(format!(
+            "Low-confidence calls (GQ below {gq} or DP below {dp}), not counted"
+        ))
+    }
 }
 
 /// The call floor's GQ and DP, `None` when the summary has none.
@@ -694,7 +719,7 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
         body.insert(
             1,
             Line::Stat(
-                format!("Low-confidence calls (GQ below {gq} or DP below {dp}), not counted"),
+                floor_label(d, &gq, &dp)?,
                 badge(&d.at("low_confidence")?, Colour::Yellow)?,
             ),
         );

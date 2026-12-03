@@ -79,7 +79,7 @@ impl Fixture {
 
 fn hit_at(gene: &str, gt: &str, off: i64, c: &str, p: i64) -> String {
     format!(
-        "{c}\t{p}\t9000{}\tA\tG\t.\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED}\tGT\t{gt}\n",
+        "{c}\t{p}\t9000{}\tA\tG\t.\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;CLNREVSTAT={REVIEWED}\tGT:GQ:DP\t{gt}:60:35\n",
         off % 97
     )
 }

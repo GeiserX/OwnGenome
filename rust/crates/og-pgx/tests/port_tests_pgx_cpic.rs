@@ -2030,12 +2030,12 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
 // --- 9. disease-variant contraindications ------------------------------------------
 
 const HITS_HEADER: &str =
-    "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\n";
+    "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tgq\tdp\n";
 
 /// One synthetic row of step 06's hits table (no one's variant).
 fn hit(gene: &str, clnsig: &str, gt: &str) -> String {
     format!(
-        "{HITS_HEADER}chr15\t89300000\tC\tT\t{gt}\t9900001\t{gene}:1\t{clnsig}\tcriteria_provided,_single_submitter\n"
+        "{HITS_HEADER}chr15\t89300000\tC\tT\t{gt}\t9900001\t{gene}:1\t{clnsig}\tcriteria_provided,_single_submitter\t60\t35\n"
     )
 }
 
@@ -2235,6 +2235,67 @@ fn a_pathogenic_polg_hit_adds_the_valproate_warning() {
             && !r.rec.contains("ON THE MEDICATION LIST"),
         "contraindications: a drug not on the list is not marked"
     );
+}
+
+#[test]
+fn contraindications_require_call_evidence_from_the_hits_file() {
+    let work = Scratch::new("contraevidence");
+    let report = pheno_report(Some("2.0"));
+    let base = "##fileformat=VCFv4.2\n";
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    let row = "chr15\t89300000\t1\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Pathogenic";
+    let legacy = "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\nchr15\t89300000\tC\tT\t0/1\t1\tPOLG:5428\tPathogenic\t.";
+    for (name, specimen, confirmed) in [
+        (
+            "ARRAY",
+            format!("{base}##source=OwnGenome-chip-to-vcf\n{header}{row}\tGT\t0/1\n"),
+            false,
+        ),
+        (
+            "ARRAYMEASURED",
+            format!("{base}##source=OwnGenome-chip-to-vcf\n{header}{row}\tGT:GQ:DP\t0/1:60:35\n"),
+            false,
+        ),
+        ("GENOTYPE", format!("{base}{header}{row}\tGT\t0/1\n"), false),
+        ("ARCHIVE", legacy.to_owned(), false),
+        (
+            "SEQUENCED",
+            format!("{base}{header}{row}\tGT:GQ:DP\t0/1:60:35\n"),
+            true,
+        ),
+    ] {
+        let got = run_report(
+            &work,
+            name,
+            &report,
+            &contra_opts(contra(), Some(specimen), None),
+        );
+        let text = contra_section(&got.rec);
+        assert_eq!(
+            text.contains("WARNING: valproic acid -- POLG"),
+            confirmed,
+            "{text}"
+        );
+        assert_eq!(
+            text.contains("need clinical confirmation"),
+            !confirmed,
+            "{text}"
+        );
+    }
+    let other_gene = row.replace("POLG:5428", "BRCA1:672");
+    let unrelated = run_report(
+        &work,
+        "ARRAYOTHER",
+        &report,
+        &contra_opts(
+            contra(),
+            Some(format!(
+                "{base}##source=OwnGenome-chip-to-vcf\n{header}{other_gene}\tGT\t0/1\n"
+            )),
+            None,
+        ),
+    );
+    assert!(!contra_section(&unrelated.rec).contains("need clinical confirmation"));
 }
 
 #[test]

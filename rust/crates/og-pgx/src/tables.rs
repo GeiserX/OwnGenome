@@ -5,6 +5,7 @@
 //! exception Python would have raised, which the report quotes.
 
 use crate::pyio::{PyErr, csv_error, lines, read_text, repr};
+use og_clinvar::{array_source, unverified_call};
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::text::{lower, split, strip};
 use std::collections::{HashMap, HashSet};
@@ -424,7 +425,11 @@ pub struct ClinvarHit {
 
 /// The rows of step 06's hits table.
 pub fn read_clinvar_hits(path: &str) -> Result<Vec<ClinvarHit>, PyErr> {
-    let (header, rows) = dict_rows(&read_text(path)?)?;
+    clinvar_tsv(path, &read_text(path)?).map(|rows| rows.into_iter().map(|(hit, _)| hit).collect())
+}
+
+fn clinvar_tsv(path: &str, text: &str) -> Result<Vec<(ClinvarHit, bool)>, PyErr> {
+    let (header, rows) = dict_rows(text)?;
     let names: HashSet<&str> = header.iter().flatten().map(String::as_str).collect();
     let mut missing: Vec<&str> = HIT_COLUMNS
         .iter()
@@ -440,16 +445,81 @@ pub fn read_clinvar_hits(path: &str) -> Result<Vec<ClinvarHit>, PyErr> {
     }
     Ok(rows
         .iter()
-        .map(|r| ClinvarHit {
-            chrom: cell_or(r, "chrom", ""),
-            pos: cell_or(r, "pos", ""),
-            ref_: cell_or(r, "ref", ""),
-            alt: cell_or(r, "alt", ""),
-            genotype: cell_or(r, "genotype", ""),
-            geneinfo: cell(r, "geneinfo").map(str::to_owned),
-            clnsig: cell(r, "clnsig").map(str::to_owned),
+        .map(|r| {
+            let numeric = |key| cell(r, key).is_some_and(|value| value.parse::<u64>().is_ok());
+            let hit = ClinvarHit {
+                chrom: cell_or(r, "chrom", ""),
+                pos: cell_or(r, "pos", ""),
+                ref_: cell_or(r, "ref", ""),
+                alt: cell_or(r, "alt", ""),
+                genotype: cell_or(r, "genotype", ""),
+                geneinfo: cell(r, "geneinfo").map(str::to_owned),
+                clnsig: cell(r, "clnsig").map(str::to_owned),
+            };
+            (hit, numeric("gq") || numeric("dp"))
         })
         .collect())
+}
+
+/// The VCF retains the source and sample quality lost in the legacy
+/// nine-column TSV. The TSV remains readable for confirmation review.
+pub(crate) fn clinical_clinvar_hits(
+    path: &str,
+) -> Result<(Vec<ClinvarHit>, Vec<ClinvarHit>), PyErr> {
+    let text = read_text(path)?;
+    let (hits, held): (Vec<_>, Vec<_>) = if text.starts_with("##fileformat=VCF") {
+        if !text.lines().any(|line| line.starts_with("#CHROM\t")) {
+            return Err(PyErr::value(format!("{path}: no VCF column header")));
+        }
+        let mut array = false;
+        text.lines()
+            .filter_map(|line| {
+                if line.starts_with('#') {
+                    array |= array_source(line);
+                    return None;
+                }
+                let f: Vec<_> = line.split('\t').collect();
+                let [chrom, pos, _, ref_, alt, _, _, info, format, sample, ..] = f.as_slice()
+                else {
+                    return None;
+                };
+                let field = |key| {
+                    format
+                        .split(':')
+                        .zip(sample.split(':'))
+                        .find_map(|(k, v)| (k == key).then_some(v))
+                };
+                let info = |key| {
+                    info.split(';').find_map(|item| {
+                        let (k, v) = item.split_once('=')?;
+                        (k == key).then(|| v.to_owned())
+                    })
+                };
+                let numeric = |key| field(key).is_some_and(|value| value.parse::<u64>().is_ok());
+                let usable = unverified_call(array, numeric("GQ"), numeric("DP")).is_none();
+                Some((
+                    ClinvarHit {
+                        chrom: (*chrom).to_owned(),
+                        pos: (*pos).to_owned(),
+                        ref_: (*ref_).to_owned(),
+                        alt: (*alt).to_owned(),
+                        genotype: field("GT").unwrap_or_default().to_owned(),
+                        geneinfo: info("GENEINFO"),
+                        clnsig: info("CLNSIG"),
+                    },
+                    usable,
+                ))
+            })
+            .partition(|(_, usable)| *usable)
+    } else {
+        clinvar_tsv(path, &text)?
+            .into_iter()
+            .partition(|(_, usable)| *usable)
+    };
+    Ok((
+        hits.into_iter().map(|(hit, _)| hit).collect(),
+        held.into_iter().map(|(hit, _)| hit).collect(),
+    ))
 }
 
 #[cfg(test)]

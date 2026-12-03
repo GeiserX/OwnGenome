@@ -411,7 +411,11 @@ fi
 if [ "$HIT_COUNT" -gt 0 ]; then
   HIT_ROWS=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar hits "$(cpath "$HITS")")
   LOW_COUNT=$(awk -F'\t' '$13 == "yes"' <<< "$HIT_ROWS" | wc -l | tr -d ' ')
-  echo "Low-confidence calls among them (GQ below ${MIN_GQ} or DP below ${MIN_DP}): ${LOW_COUNT}"
+  if awk -F'\t' '$13 == "yes" && $11 == "." && $12 == "." { seen = 1 } END { exit !seen }' <<< "$HIT_ROWS"; then
+    echo "Low-confidence calls among them (array calls or insufficient read evidence): ${LOW_COUNT}"
+  else
+    echo "Low-confidence calls among them (GQ below ${MIN_GQ} or DP below ${MIN_DP}): ${LOW_COUNT}"
+  fi
 fi
 # A zero-star submission counts as a hit like an expert-panel one; the review
 # status (CLNREVSTAT, copied on above) says how much weight each deserves.
@@ -421,7 +425,7 @@ fi
 if [ "$HIT_COUNT" -gt 0 ]; then
   echo "By review status (ClinVar stars):"
   sort -t$'\t' -k1,1nr -k2,2V -k3,3n <<< "$HIT_ROWS" \
-    | awk -F'\t' '{n[$1]++; line[$1] = line[$1] sprintf("    %s %s:%s %s>%s %s %s [%s]%s%s\n", $7, $2, $3, $4, $5, $6, $8, $9, ($10 != "." && $10 != "" ? " (" $10 ")" : ""), ($13 == "yes" ? " LOW-CONFIDENCE CALL (GQ " $12 ", DP " $11 "): check the reads" : ""))}
+    | awk -F'\t' '{n[$1]++; line[$1] = line[$1] sprintf("    %s %s:%s %s>%s %s %s [%s]%s%s\n", $7, $2, $3, $4, $5, $6, $8, $9, ($10 != "." && $10 != "" ? " (" $10 ")" : ""), ($13 != "yes" ? "" : ($11 == "." && $12 == "." ? " LOW-CONFIDENCE CALL: clinical confirmation needed" : " LOW-CONFIDENCE CALL (GQ " $12 ", DP " $11 "): check the reads")))}
         END {for (s = 4; s >= 0; s--) if (n[s]) printf "  %d star%s: %d\n%s", s, (s == 1 ? "" : "s"), n[s], line[s]}'
 fi
 echo "Records whose REF differs from the reference (REF_MISMATCH): ${REF_MISMATCH}"

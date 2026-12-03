@@ -1012,6 +1012,28 @@ fn a_hit_naming_several_genes_is_filed_under_the_one_on_the_carrier_list() {
 }
 
 #[test]
+fn array_and_untyped_clinvar_matches_do_not_become_health_facts() {
+    let source = hit("chr7", 117_300_101, "CFTR", "hom", "Pathogenic", 3, None);
+    let array = source.replace(
+        "\"low_confidence\":false",
+        "\"low_confidence\":true,\"call_evidence\":\"Genotyping array call. Confirm with clinical testing\"",
+    );
+    let missing = hit("chr7", 117_300_102, "CFTR", "hom", "Pathogenic", 3, None)
+        .replace("\"dp\":35,\"gq\":60,", "");
+    let sections =
+        full_sections().replacen("\"hits\":[", &format!("\"hits\":[{array},{missing},"), 1);
+    let (bundle, _) = run("unverified-clinvar", &sections);
+    for position in [117_300_101, 117_300_102] {
+        let rsid = format!("rs999{position}");
+        assert!(
+            facts(&bundle)
+                .iter()
+                .all(|f| !format!("{f:?}").contains(&rsid))
+        );
+    }
+}
+
+#[test]
 fn a_hypomorph_on_the_carrier_list_is_never_a_carrier_finding_on_its_own() {
     // carrier_genes.tsv: RBM8A chr1:145927447:C:T is a hypomorph (TAR syndrome).
     let hypomorph = r#"{"stars":2,"chrom":"chr1","pos":145927447,"ref":"C","alt":"T","genotype":"het","gene":"RBM8A",

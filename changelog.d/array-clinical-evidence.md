@@ -1,0 +1,1 @@
+- Keep genotyping array matches and ClinVar calls without genotype quality or read depth visible for clinical confirmation. Exclude those calls from confident ClinVar and ACMG counts, disease-variant drug alerts, and OwnHealth clinical facts.
