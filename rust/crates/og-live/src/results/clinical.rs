@@ -551,6 +551,19 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                             of()
                         ),
                     )
+                } else if matches!(str_val(val(c, "inheritance")), "XL" | "XLR") {
+                    let follow_up = if g == "DMD" {
+                        "Ask a clinician about confirmation, cardiac assessment and how the variant can be passed on."
+                    } else {
+                        "Ask a clinician about confirmation, health implications and how the variant can be passed on."
+                    };
+                    (
+                        Level::Review,
+                        format!("{g}: X-linked finding"),
+                        format!(
+                            "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. {follow_up}"
+                        ),
+                    )
                 } else {
                     (
                         Level::Carrier,
@@ -609,23 +622,33 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 object_row(x)?;
                 let gene = val(x, "gene");
                 let g = text(gene);
-                let label = if key == "shared" {
-                    format!("Both partners carry {g}")
+                let condition = text_or(val(x, "condition"), &g);
+                let risk = text_or(val(x, "risk"), "see the couple screen");
+                let (level, label, lede) = if key == "shared" {
+                    (
+                        Level::Carrier,
+                        format!("Both partners carry {g}"),
+                        format!(
+                            "{condition}: {risk} for each pregnancy, with {}.",
+                            text(val(cp, "partner"))
+                        ),
+                    )
                 } else {
-                    format!("X-linked finding in {g}")
+                    (
+                        Level::Review,
+                        format!("X-linked finding in {g}"),
+                        format!(
+                            "{condition}: {risk} for each pregnancy. Discuss X-linked transmission and clinical implications with a genetic counsellor."
+                        ),
+                    )
                 };
                 Ok(Some(
                     Finding::new(
-                        Level::Carrier,
+                        level,
                         "couple",
                         &["couple", key, &text_or_null(gene)],
                         label,
-                        format!(
-                            "{}: {} for each pregnancy, with {}.",
-                            text_or(val(x, "condition"), &g),
-                            text_or(val(x, "risk"), "see the couple screen"),
-                            text(val(cp, "partner"))
-                        ),
+                        lede,
                     )
                     .gene(gene)
                     .evidence("Chance for a child", val(x, "risk"))

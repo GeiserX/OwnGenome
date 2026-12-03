@@ -142,6 +142,16 @@ pub struct Hit {
     pub conditions: Option<Vec<Condition>>,
 }
 
+/// Whether the condition labels ClinVar gives for an allele explicitly name
+/// dominant or semidominant inheritance.
+pub fn names_dominant_condition(condition: &str) -> bool {
+    condition
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| {
+            word.eq_ignore_ascii_case("dominant") || word.eq_ignore_ascii_case("semidominant")
+        })
+}
+
 /// One condition ClinVar names for an allele: its name (`CLNDN`, `_` read
 /// as a space) and its database ids (`CLNDISDB`, such as `OMIM:171400` or
 /// `MedGen:C0025269`), paired by their place in the `|` lists.
