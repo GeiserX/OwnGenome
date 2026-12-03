@@ -47,6 +47,27 @@ use pycompat::json::Value;
 use pycompat::text::isdigit;
 use std::collections::{HashMap, HashSet};
 
+/// An older pair needs reassessment only when the saved reporting rule
+/// relies on that evidence or the rule is unknown. A single-allele rule
+/// can still count its own P/LP variant independently of the stale pair.
+pub fn saved_pair_needs_review(row: &Value) -> bool {
+    let single_allele_rule = matches!(
+        row,
+        Value::Object(fields)
+            if matches!(
+                fields.get("rule"),
+                Some(Value::Str(rule))
+                    if matches!(
+                        rule.as_str(),
+                        "All P and LP"
+                            | "All P and LP (See text)"
+                            | "All hemi, het, homozygous P and LP"
+                    )
+            )
+    );
+    !single_allele_rule && phase::saved_pair_needs_review(row)
+}
+
 /// The genotype check's floors: step 06's GQ and DP, the alt read share a
 /// heterozygote must lie within and a homozygous alt call must reach.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1152,6 +1173,12 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     let (svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);
 
     let (evidence, _, _) = locus_records(i.deletions);
+    let combined = i
+        .hits
+        .and_then(|h| h.as_ref().ok())
+        .map_or_else(phase::CombinedAlleles::default, |(_, hits)| {
+            phase::CombinedAlleles::from_hits(hits)
+        });
     let mut by_gene = IndexMap::<(&str, bool), Vec<usize>>::new();
     for (i, x) in clinvar.iter().enumerate() {
         by_gene
@@ -1190,7 +1217,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 }
             })
             .collect();
-        let result = phase::evaluate(gene, &calls, &evidence, context, mode);
+        let result = phase::evaluate(gene, &calls, &evidence, context, mode, &combined);
         rows.extend(indexes.into_iter().zip(result.rows));
     }
     rows.sort_by_key(|(i, _)| *i);

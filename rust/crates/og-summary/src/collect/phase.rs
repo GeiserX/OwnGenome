@@ -15,7 +15,20 @@ pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
 const VERSION: i128 = 4;
-const READ_PHASE_VERSION: i128 = 5;
+const INDEPENDENT_PAIR_VERSION: i128 = 6;
+const READ_BACKED_INDEPENDENT_PAIR_VERSION: i128 = 7;
+
+fn pair_outcome(outcome: &str) -> bool {
+    matches!(outcome, "trans" | "unphased")
+}
+
+fn assessment_version(outcome: &str) -> i128 {
+    match outcome {
+        "trans" => READ_BACKED_INDEPENDENT_PAIR_VERSION,
+        "unphased" => INDEPENDENT_PAIR_VERSION,
+        _ => VERSION,
+    }
+}
 // Indexed evidence distinguishes a haploid ALT from a diploid heterozygote.
 const HAPLOID_ALT: u8 = 3;
 const PHASE_COLUMNS: [&str; 12] = [
@@ -143,16 +156,11 @@ impl Decision {
             Self::Definitive(Witness::Hemi(key)) => ("hemi", std::slice::from_ref(key)),
             Self::Definitive(Witness::Trans(keys)) => ("trans", keys.as_slice()),
         };
-        let version = if kind == "trans" {
-            READ_PHASE_VERSION
-        } else {
-            VERSION
-        };
         fields.insert("interpretation".into(), Value::Str(self.message().into()));
         fields.insert(
             "clinical_assessment".into(),
             obj([
-                ("version", Value::Int(version)),
+                ("version", Value::Int(assessment_version(kind))),
                 ("outcome", Value::Str(kind.into())),
                 (
                     "witness",
@@ -639,14 +647,91 @@ fn label(k: &VKey) -> String {
     format!("{}:{} {}>{}", k.0, k.1, k.2, k.3)
 }
 
+/// The original allele keys of step 06's synthesized combined records.
+/// Individually called components can remain distinct observations. Imported
+/// phase does not determine which copies carry them.
+/// Each combined record, however, reuses the sequence of its named parts.
+#[derive(Default)]
+pub(super) struct CombinedAlleles {
+    parts: BTreeMap<VKey, BTreeSet<VKey>>,
+}
+
+impl CombinedAlleles {
+    pub(super) fn from_hits(hits: &[Vec<String>]) -> Self {
+        let mut combined = Self::default();
+        for r in hits {
+            let [contig, pos, _, reference, alternate, _, _, info, ..] = r.as_slice() else {
+                continue;
+            };
+            let Ok(pos) = pos.parse() else { continue };
+            let allele = (
+                chrom(contig).into(),
+                pos,
+                reference.clone(),
+                alternate.clone(),
+            );
+            let info = super::text::info_map(info);
+            if let Some(from) = info.get("PGP_JOINED_FROM") {
+                let parts = combined.parts.entry(allele.clone()).or_default();
+                parts.extend(
+                    from.split('|')
+                        .filter_map(Self::decode)
+                        .filter(|part| *part != allele),
+                );
+            }
+            if let Some(of) = info.get("PGP_PART_OF") {
+                for whole in of
+                    .split('|')
+                    .filter_map(Self::decode)
+                    .filter(|whole| *whole != allele)
+                {
+                    combined
+                        .parts
+                        .entry(whole)
+                        .or_default()
+                        .insert(allele.clone());
+                }
+            }
+        }
+        combined
+    }
+
+    fn decode(value: &str) -> Option<VKey> {
+        let mut fields = value.split(':');
+        let (contig, pos, reference, alternate) = (
+            chrom(fields.next()?),
+            fields.next()?.parse().ok()?,
+            fields.next()?,
+            fields.next()?,
+        );
+        if contig.is_empty()
+            || pos <= 0
+            || reference.is_empty()
+            || alternate.is_empty()
+            || fields.next().is_some()
+        {
+            return None;
+        }
+        Some((contig.into(), pos, reference.into(), alternate.into()))
+    }
+
+    fn shares_sequence(&self, a: &VKey, b: &VKey) -> bool {
+        let (parts_a, parts_b) = (self.parts.get(a), self.parts.get(b));
+        parts_a.is_some_and(|parts| parts.contains(b))
+            || parts_b.is_some_and(|parts| parts.contains(a))
+            || parts_a.zip(parts_b).is_some_and(|(a, b)| !a.is_disjoint(b))
+    }
+}
+
 /// The sole inference rule. Copy-number and structural records only veto
-/// a witness. Imported GT separators and PS tags are never phase evidence.
+/// a witness. Only read-backed links establish phase between calls.
 pub(super) fn evaluate(
     gene: &str,
     calls: &[Call<'_>],
     records: &[Deletion],
     ctx: &Context,
     rule: Rule,
+    combined: &CombinedAlleles,
 ) -> Assessment {
     let keys: Vec<_> = calls.iter().map(|c| key(c.key)).collect();
     let known: Vec<_> = calls
@@ -707,12 +792,19 @@ pub(super) fn evaluate(
                         .is_some_and(|x| (0.0..super::sections::KARYOTYPE_TOL).contains(&x)))
         })
         .collect();
+    // A component may start at the same position as its composite.
+    // Keep the separate-ALT guard for records without shared provenance.
+    let only_alternate = |k: &VKey| {
+        alts.get(&(k.0.as_str(), k.1)).is_some_and(|site| {
+            site.iter()
+                .all(|&other| other == k || combined.shares_sequence(k, other))
+        })
+    };
     let verified: Vec<_> = keys
         .iter()
         .enumerate()
         .map(|(i, k)| {
-            alts.get(&(k.0.as_str(), k.1))
-                .is_some_and(|site| site.len() == 1)
+            only_alternate(k)
                 && match &ctx.source {
                     SourceSites::Supplied => true,
                     SourceSites::Unknown => false,
@@ -763,6 +855,9 @@ pub(super) fn evaluate(
     let mut disputed = vec![false; calls.len()];
     let mut direct = BTreeSet::new();
     for pair in ctx.phase.iter().filter(|p| p.gene == gene) {
+        if combined.shares_sequence(&pair.a, &pair.b) {
+            continue;
+        }
         let (Some(a_rows), Some(b_rows)) = (annotations.get(&pair.a), annotations.get(&pair.b))
         else {
             continue;
@@ -852,15 +947,14 @@ pub(super) fn evaluate(
             }
         }
     }
-    let distinct = keys
+    let alternate_candidates: Vec<_> = calls
         .iter()
         .enumerate()
-        .filter(|(i, _)| {
-            !calls[*i].excluded && !calls[*i].disease.mismatch && has_alt(calls[*i].gt)
-        })
-        .map(|(_, k)| k)
-        .collect::<BTreeSet<_>>()
-        .len();
+        .filter(|(_, c)| !c.excluded && !c.predicted && !c.disease.mismatch && has_alt(c.gt))
+        .map(|(i, _)| i)
+        .collect();
+    let independent =
+        |i: usize, j: usize| keys[i] != keys[j] && !combined.shares_sequence(&keys[i], &keys[j]);
     // Two-variant wording needs two supported sequence calls. This does
     // not establish whether those alternates occupy different copies.
     let qualifies = |i: usize| {
@@ -872,9 +966,7 @@ pub(super) fn evaluate(
             && !c.predicted
             && !c.disease.mismatch
             && diploid_locus(&keys[i], ctx)
-            && alts
-                .get(&(keys[i].0.as_str(), keys[i].1))
-                .is_some_and(|site| site.len() == 1)
+            && only_alternate(&keys[i])
     };
     let pair_candidates: BTreeMap<_, _> = keys
         .iter()
@@ -887,6 +979,7 @@ pub(super) fn evaluate(
         .enumerate()
         .map(|(i, c)| {
             let reference = !has_alt(c.gt) && !conflicts[i];
+            let has_independent_pair = alternate_candidates.iter().any(|&j| independent(i, j));
             let hemi = rule == Rule::Hemizygous
                 && matches!(
                     Gt::parse(c.gt.as_bytes()).as_ref().and_then(indexed_dosage),
@@ -915,13 +1008,13 @@ pub(super) fn evaluate(
                         && let Some(j) = pair_candidates
                             .values()
                             .copied()
-                            .find(|&j| keys[i] != keys[j])
+                            .find(|&j| independent(i, j))
                     {
                         let mut variants = [label(c.key), label(calls[j].key)];
                         variants.sort();
                         return Some(Decision::Unphased(variants));
                     }
-                    (distinct >= 2
+                    (has_independent_pair
                         || known[i] != Some(1)
                         || !local[i].is_empty()
                         || !diploid_locus(c.key, ctx)
@@ -957,7 +1050,7 @@ pub(super) fn evaluate(
                     && !c.excluded
                 {
                     ctx.evidence
-                        .notes(&keys[i], known[i] == Some(1) && distinct > 1)
+                        .notes(&keys[i], known[i] == Some(1) && has_independent_pair)
                 } else {
                     Vec::new()
                 };
@@ -972,28 +1065,43 @@ pub(super) fn evaluate(
     Assessment { rows }
 }
 
+fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
+    if let Value::Object(m) = v {
+        m.get(k)
+    } else {
+        None
+    }
+}
+
+fn string(v: &Value) -> Option<&str> {
+    if let Value::Str(s) = v { Some(s) } else { None }
+}
+
+/// A saved pair that needs independent-allele evidence rechecked. Keep its
+/// variants visible for review without treating the saved tier as positive.
+pub fn saved_pair_needs_review(value: &Value) -> bool {
+    let versioned_pair = field(value, "clinical_assessment")
+        .and_then(|saved| field(saved, "outcome"))
+        .and_then(string)
+        .is_some_and(pair_outcome);
+    let legacy_pair = ["pair", "two_hit"]
+        .iter()
+        .any(|k| field(value, k).is_some_and(|v| *v != Value::Null))
+        || field(value, "genotype").and_then(string) == Some("het")
+            && field(value, "interpretation")
+                .and_then(string)
+                .is_some_and(|text| matches!(text, TWO | UNPHASED));
+    (versioned_pair || legacy_pair)
+        && interpretation(value).is_some_and(|(meaning, _)| meaning == UNCLEAR)
+}
+
 /// All presentations decode the same versioned witness. Older summary
 /// labels are evidence that a case needs review, never proof.
 pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
-    fn field<'a>(v: &'a Value, k: &str) -> Option<&'a Value> {
-        if let Value::Object(m) = v {
-            m.get(k)
-        } else {
-            None
-        }
-    }
-    fn string(v: &Value) -> Option<&str> {
-        if let Value::Str(s) = v { Some(s) } else { None }
-    }
     let get = |k| field(value, k).and_then(string);
     if let Some(saved) = field(value, "clinical_assessment")
         && let Some(outcome) = field(saved, "outcome").and_then(string)
-        && field(saved, "version")
-            == Some(&Value::Int(if outcome == "trans" {
-                READ_PHASE_VERSION
-            } else {
-                VERSION
-            }))
+        && field(saved, "version") == Some(&Value::Int(assessment_version(outcome)))
         && let Some(Value::Array(keys)) = field(saved, "witness")
         && let Some(witness) = keys.iter().map(string).collect::<Option<Vec<_>>>()
     {
@@ -1063,9 +1171,9 @@ mod tests {
     fn saved_phase_needs_two_distinct_variants_including_this_row() {
         use pycompat::json::loads;
 
-        let saved = |outcome: &str, keys: &str, genotype: &str| {
+        let saved = |version: i128, outcome: &str, keys: &str, genotype: &str| {
             loads(&format!(
-                r#"{{"variant":"chr1:100 C>T","genotype":"{genotype}","clinical_assessment":{{"version":4,"outcome":"{outcome}","witness":{keys}}}}}"#
+                r#"{{"variant":"chr1:100 C>T","genotype":"{genotype}","clinical_assessment":{{"version":{version},"outcome":"{outcome}","witness":{keys}}}}}"#
             ))
             .unwrap()
         };
@@ -1076,16 +1184,34 @@ mod tests {
             r#"["chr1:200 A>G", "chr1:300 A>G"]"#,
         ] {
             assert_eq!(
-                interpretation(&saved("unphased", keys, "het")),
+                interpretation(&saved(INDEPENDENT_PAIR_VERSION, "unphased", keys, "het")),
                 Some((UNCLEAR, Vec::new())),
                 "{keys}"
             );
         }
-        let pair = saved("unphased", r#"["chr1:100 C>T", "chr1:200 A>G"]"#, "het");
+        let keys = r#"["chr1:100 C>T", "chr1:200 A>G"]"#;
+        for (outcome, meaning) in [("unphased", UNPHASED), ("trans", TWO)] {
+            let pair = saved(assessment_version(outcome), outcome, keys, "het");
+            assert_eq!(
+                interpretation(&pair),
+                Some((meaning, vec!["chr1:100 C>T", "chr1:200 A>G"]))
+            );
+            assert!(!saved_pair_needs_review(&pair));
+            for version in 4..assessment_version(outcome) {
+                let old_pair = saved(version, outcome, keys, "het");
+                assert_eq!(interpretation(&old_pair), Some((UNCLEAR, Vec::new())));
+                assert!(saved_pair_needs_review(&old_pair));
+            }
+        }
+        let old_hom = saved(4, "hom", r#"["chr1:100 C>T"]"#, "hom");
+        assert_eq!(interpretation(&old_hom), Some((TWO, vec!["chr1:100 C>T"])));
+        assert!(!saved_pair_needs_review(&old_hom));
+        let old_hemi = loads(r#"{"gene":"ABCD1","variant":"chrX:153750000 C>T","genotype":"hemi","clinical_assessment":{"version":4,"outcome":"hemi","witness":["chrX:153750000 C>T"]}}"#).unwrap();
         assert_eq!(
-            interpretation(&pair),
-            Some((UNPHASED, vec!["chr1:100 C>T", "chr1:200 A>G"]))
+            interpretation(&old_hemi),
+            Some((HEMI, vec!["chrX:153750000 C>T"]))
         );
+        assert!(!saved_pair_needs_review(&old_hemi));
         let old = loads(r#"{"variant":"chr1:100 C>T","pair":"possible two hits"}"#).unwrap();
         assert_eq!(interpretation(&old), Some((UNCLEAR, Vec::new())));
         let old_reason = loads(
@@ -1099,6 +1225,7 @@ mod tests {
     fn abcd1_reports_hemizygous_alternate_calls_on_the_measured_single_x() {
         let key = ("X".to_owned(), 153_750_000, "C".to_owned(), "T".to_owned());
         let disease = Disease::default();
+        let combined = CombinedAlleles::default();
         for (gt, source_dosage) in [
             ("1", HAPLOID_ALT),
             ("/1", HAPLOID_ALT),
@@ -1131,7 +1258,7 @@ mod tests {
                 ..Context::default()
             };
             let calls = [call];
-            let result = evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous);
+            let result = evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous, &combined);
             assert!(result.rows[0].report, "{gt}");
             assert_eq!(result.rows[0].genotype.word(), "hemi");
             assert_eq!(
@@ -1139,11 +1266,126 @@ mod tests {
                 Some(Decision::Definitive(Witness::Hemi(label(&key)))),
             );
             ctx.copies.0 = None;
-            assert!(!evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous).rows[0].report);
+            assert!(
+                !evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous, &combined).rows[0].report
+            );
 
             ctx.copies.0 = Some(1.0);
             ctx.source = SourceSites::Verified(BTreeMap::from([(key.clone(), 1)]));
-            assert!(!evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous).rows[0].report);
+            assert!(
+                !evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous, &combined).rows[0].report
+            );
+        }
+    }
+
+    #[test]
+    fn composite_identity_detects_shared_components_at_both_start_positions() {
+        let record = |start: &str, ref_: &str, alt: &str, info: &str| {
+            ["chr1", start, ".", ref_, alt, ".", "PASS", info]
+                .map(str::to_owned)
+                .to_vec()
+        };
+        let first = record(
+            "100",
+            "ACT",
+            "GCG",
+            "PGP_JOINED_FROM=chr1:100:A:G|chr1:102:T:G",
+        );
+        let combined_key = ("1".into(), 100, "ACT".into(), "GCG".into());
+        for (start, reference, alternate, info) in [
+            (
+                100,
+                "ACTAA",
+                "GCTAT",
+                "PGP_JOINED_FROM=chr1:100:A:G|chr1:104:A:T",
+            ),
+            (
+                102,
+                "TAA",
+                "GAT",
+                "PGP_JOINED_FROM=chr1:102:T:G|chr1:104:A:T",
+            ),
+        ] {
+            let second = record(&start.to_string(), reference, alternate, info);
+            let other_key = ("1".into(), start, reference.into(), alternate.into());
+            let combined = CombinedAlleles::from_hits(&[first.clone(), second]);
+            assert!(combined.shares_sequence(&combined_key, &other_key));
+            assert!(combined.shares_sequence(&other_key, &combined_key));
+        }
+    }
+
+    #[test]
+    fn an_overlapping_representation_cannot_supply_a_trans_witness() {
+        let whole = (
+            "1".to_owned(),
+            101,
+            "GCCAT".to_owned(),
+            "ACCATGGG".to_owned(),
+        );
+        let part = ("1".to_owned(), 105, "T".to_owned(), "TGGG".to_owned());
+        let unrelated = ("1".to_owned(), 200, "C".to_owned(), "T".to_owned());
+        let combined = CombinedAlleles::from_hits(&[vec![
+            "chr1",
+            "101",
+            ".",
+            "GCCAT",
+            "ACCATGGG",
+            ".",
+            "PASS",
+            "PGP_JOINED_FROM=chr1:101:G:A|chr1:105:T:TGGG",
+            "GT:PS",
+            "0|1:7",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect()]);
+        let disease = Disease {
+            matched: BTreeSet::from(["mutyh associated polyposis".to_owned()]),
+            mismatch: false,
+        };
+        let calls = [&whole, &part, &unrelated].map(|key| Call {
+            key,
+            gt: "0/1",
+            quality: Quality {
+                gq: Some(60),
+                dp: Some(35),
+                ad: Some("17,18"),
+                ..Quality::default()
+            },
+            disease: &disease,
+            excluded: false,
+            specific: false,
+            predicted: false,
+        });
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let mut ctx = Context::production(assets);
+        ctx.source = SourceSites::Verified(
+            [&whole, &part, &unrelated]
+                .into_iter()
+                .map(|key| ((*key).clone(), 1))
+                .collect(),
+        );
+        let trans = |key: &VKey| ReadPair {
+            gene: "MUTYH".into(),
+            a: whole.clone(),
+            b: key.clone(),
+            link: PhaseLink::Trans,
+        };
+        ctx.phase = vec![trans(&part)];
+        let overlapping = evaluate("MUTYH", &calls[..2], &[], &ctx, Rule::Recessive, &combined);
+        assert!(overlapping.rows.iter().all(|row| !row.report));
+        ctx.phase.push(trans(&unrelated));
+        let independent = evaluate("MUTYH", &calls, &[], &ctx, Rule::Recessive, &combined);
+        for i in [0, 2] {
+            let row = &independent.rows[i];
+            assert!(row.report);
+            assert_eq!(
+                row.decision,
+                Some(Decision::Definitive(Witness::Trans([
+                    label(&whole),
+                    label(&unrelated)
+                ])))
+            );
         }
     }
 }
