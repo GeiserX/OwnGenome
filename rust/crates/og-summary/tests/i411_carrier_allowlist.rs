@@ -848,3 +848,55 @@ fn mismatched_carrier_allele_stays_in_uncertain() {
         );
     }
 }
+
+#[test]
+fn a_held_alternate_keeps_a_sound_recessive_call_at_review() {
+    let gene = "MUTYH";
+    let sound = call(A, gene, "0/1", ".", "");
+    let held = row(C, gene, "GT:AD", "0/1:15,15", "");
+    let collect = |rows| {
+        Carrier::read(
+            ASSETS,
+            &Ok((Floor::default(), rows)),
+            &evidence(Locus::Ordinary),
+        )
+        .unwrap()
+        .to_json()
+    };
+    let mixed = collect(vec![sound.clone(), held]);
+    let mixed = object(&mixed);
+    assert_eq!(mixed["carriers"], Value::Array(Vec::new()));
+    let Value::Array(uncertain) = &mixed["uncertain"] else {
+        panic!("expected review rows: {mixed:?}");
+    };
+    assert_eq!(uncertain.len(), 2, "{uncertain:?}");
+    assert_eq!(
+        object(&uncertain[0])["interpretation"],
+        Value::Str("result unclear; confirm with clinical testing".into())
+    );
+    assert!(object(&uncertain[0]).get("call_evidence").is_none());
+    assert!(object(&uncertain[1]).get("call_evidence").is_some());
+    assert_eq!(
+        object(&mixed["two_hits"])["genes"],
+        Value::Array(Vec::new())
+    );
+    assert!(
+        uncertain
+            .iter()
+            .all(|call| !format!("{call:?}").contains(TWO))
+    );
+
+    let solo = collect(vec![sound.clone()]);
+    let Value::Array(carriers) = &object(&solo)["carriers"] else {
+        panic!("expected a carrier row: {solo:?}");
+    };
+    assert_eq!(carriers.len(), 1, "{carriers:?}");
+    assert!(object(&carriers[0]).get("interpretation").is_none());
+
+    let supported = collect(vec![sound, call(C, gene, "0/1", ".", "")]);
+    let words = words(&supported, gene, &["carriers", "uncertain"]);
+    assert!(
+        words.iter().any(|row| row.contains("phase not determined")),
+        "{words:?}"
+    );
+}
