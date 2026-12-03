@@ -18,7 +18,7 @@ pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
     if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
     {
         return Some((
-            "ClinVar names a different disease. Check whether the variant is pathogenic for the carrier-list condition",
+            "ClinVar's condition could not be matched to the carrier-list condition. Review the variant before interpreting it as a carrier finding",
             Vec::new(),
         ));
     }
