@@ -310,6 +310,209 @@ fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
 }
 
 #[test]
+fn prnp_grade_requires_evidence_for_additional_octapeptides() {
+    for (n, ci, filter, support, spanning, in_repeat, motif, expected) in [
+        (
+            3,
+            "3-3",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "",
+        ),
+        (
+            4,
+            "4-4",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "",
+        ),
+        (
+            5,
+            "5-5",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            8,
+            "8-8",
+            "PASS",
+            "SPANNING",
+            8,
+            0,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            9,
+            "9-11",
+            "PASS",
+            "INREPEAT",
+            0,
+            8,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "action",
+        ),
+        (
+            9,
+            "8-11",
+            "PASS",
+            "INREPEAT",
+            0,
+            8,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            9,
+            "9-11",
+            "PASS",
+            "INREPEAT",
+            0,
+            1,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            9,
+            "9-11",
+            "LowDepth",
+            "INREPEAT",
+            0,
+            8,
+            "CCTCATGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+        (
+            9,
+            "9-11",
+            "PASS",
+            "INREPEAT",
+            0,
+            8,
+            "CCTCAGGGCGGTGGTGGCTGGGGGCAG",
+            "uncertain",
+        ),
+    ] {
+        let d = Dir::new("repeat-policy-prnp");
+        let raw = if n <= 4 { "normal" } else { "full_mutation" };
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            &format!("chr20\t4699397\t.\tA\t<STR{n}>\t.\t{filter}\tEND=4699493;REF=4;RU={motif};VARID=PRNP;REPID=PRNP;STR_STATUS={raw};STR_PATHOLOGIC_MIN=5\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:4/{n}:4-4/{ci}:SPANNING/{support}:8/{spanning}:0/0:0/{in_repeat}\n"),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        let Value::Object(fields) = locus else {
+            panic!("{locus:?}");
+        };
+        assert_eq!(text(at(locus, &["status"])), raw);
+        assert_eq!(text(at(locus, &["repeat_count"])), format!("4/{n}"));
+        assert_eq!(
+            fields.get("clinical_status").map_or("", text),
+            expected,
+            "{n}: {locus:?}"
+        );
+        if expected == "action" {
+            assert!(text(at(locus, &["clinical_note"])).contains("five additional octapeptides"));
+        } else if (5..=8).contains(&n) {
+            assert!(
+                text(at(locus, &["clinical_note"])).contains("one to four additional octapeptides")
+            );
+        }
+    }
+}
+
+#[test]
+fn zfhx3_reports_disease_associated_short_read_sizes_and_sizing_uncertainty() {
+    for (n, ci, raw, expected, note) in [
+        (
+            41,
+            "41-41",
+            "pre_mutation",
+            "intermediate",
+            "intermediate ZFHX3",
+        ),
+        (
+            42,
+            "42-42",
+            "pre_mutation",
+            "review",
+            "reported in people with SCA4",
+        ),
+        (
+            45,
+            "45-45",
+            "pre_mutation",
+            "review",
+            "reported in people with SCA4",
+        ),
+        (
+            46,
+            "46-46",
+            "full_mutation",
+            "action",
+            "reported in people with SCA4",
+        ),
+        (
+            44,
+            "40-49",
+            "pre_mutation",
+            "uncertain",
+            "overlaps sizes reported in people with SCA4",
+        ),
+    ] {
+        let d = Dir::new("repeat-policy-zfhx3");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            &format!("chr16\t72787694\t.\tG\t<STR{n}>\t.\tPASS\tEND=72787758;RU=CCG;REPID=ZFHX3;VARID=ZFHX3;STR_STATUS={raw};STR_PATHOLOGIC_MIN=46\tGT:REPCN:REPCI:SO:ADSP\t0/1:21/{n}:21-21/{ci}:SPANNING/SPANNING:8/8\n"),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        assert_eq!(text(at(locus, &["status"])), raw);
+        assert_eq!(text(at(locus, &["clinical_status"])), expected, "{locus:?}");
+        assert!(
+            text(at(locus, &["clinical_note"])).contains(note),
+            "{locus:?}"
+        );
+    }
+}
+
+#[test]
+fn taf1_reference_repeat_is_observational_with_or_without_a_legacy_flag() {
+    for (leaf, info) in [
+        ("S_eh.vcf", "VARID=TAF1;REPID=TAF1"),
+        (
+            "S_eh_stranger.vcf",
+            "VARID=TAF1;REPID=TAF1;STR_STATUS=full_mutation;Disease=XDP",
+        ),
+    ] {
+        let d = Dir::new("repeat-policy-taf1");
+        d.put(
+            &format!("S/expansion_hunter/{leaf}"),
+            &format!("chrX\t71453054\t.\tG\t<STR40>\t.\tPASS\tEND=71453131;RU=AGAGGG;{info}\tGT:REPCN:REPCI:SO:ADSP\t1:40:40-40:SPANNING:8\n"),
+        );
+        let v = summary(&d, None);
+        let data = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(data, &["loci", "0"]);
+        assert_eq!(text(at(locus, &["repeat_count"])), "40");
+        assert_eq!(text(at(locus, &["clinical_status"])), "not_graded");
+        assert!(text(at(locus, &["clinical_note"])).contains("outside the disease-associated"));
+        if leaf == "S_eh_stranger.vcf" {
+            assert_eq!(at(data, &["flagged"]), &Value::Array(Vec::new()));
+        }
+    }
+}
+
+#[test]
 fn lrp12_uses_the_published_expansion_range_with_sizing_evidence() {
     for (n, interval, filter, so, clinical) in [
         (45, "45-45", "PASS", "SPANNING", ""),
