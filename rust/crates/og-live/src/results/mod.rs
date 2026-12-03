@@ -649,6 +649,8 @@ pub(crate) struct Finding {
     carrier_context: Option<String>,
     /// ClinVar names a dominant condition for this allele.
     dominant_condition: bool,
+    /// A CPSR source remains behind the Act gate at any reporting level.
+    close_with_act: bool,
     /// The ids its sources gave it before it took the id of its variant or
     /// event: a link to one of them opens this finding.
     aliases: Vec<String>,
@@ -679,6 +681,7 @@ impl Finding {
             merge_only: false,
             carrier_context: None,
             dominant_condition: false,
+            close_with_act: false,
             aliases: Vec::new(),
         }
     }
@@ -757,6 +760,10 @@ impl Finding {
         self
     }
 
+    pub(crate) fn closes_with_act(&self) -> bool {
+        self.level == Level::Act || self.close_with_act
+    }
+
     fn json(&self, cards: &[Obj], found: &[Finding]) -> Value {
         let card = cards
             .iter()
@@ -798,10 +805,13 @@ impl Finding {
                 ),
             ),
         ]);
-        if !self.aliases.is_empty()
-            && let Value::Object(o) = &mut out
-        {
-            o.insert("aliases".into(), strings(&self.aliases));
+        if let Value::Object(o) = &mut out {
+            if !self.aliases.is_empty() {
+                o.insert("aliases".into(), strings(&self.aliases));
+            }
+            if self.close_with_act && self.level != Level::Act {
+                o.insert("close_with_act".into(), Value::Bool(true));
+            }
         }
         out
     }
@@ -1007,6 +1017,7 @@ fn has_evidence_label(target: &[Value], label: &str) -> bool {
 /// Fold a secondary source's evidence into the finding that shows the same
 /// variant or event, each value under a label that names its source.
 fn merge_secondary(winner: &mut Finding, other: Finding) {
+    winner.close_with_act |= other.close_with_act;
     match other.card {
         "carrier-list" => {
             if let Some(ctx) = &other.carrier_context {
@@ -1758,6 +1769,13 @@ pub struct FindingView {
     pub plan: &'static [&'static str],
     /// The locus the reads viewer opens.
     pub viewer: Option<String>,
+}
+
+impl FindingView {
+    /// CPSR sensitivity is independent of the finding's clinical level.
+    pub fn closes_with_act(&self) -> bool {
+        self.level == "act" || self.section == "cpsr"
+    }
 }
 
 /// Read source findings with their original IDs so a reader can filter each

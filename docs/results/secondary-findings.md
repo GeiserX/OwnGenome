@@ -18,12 +18,12 @@ The carrier list shows supported heterozygous calls under `carriers` and support
 
 **Secondary findings follow each gene's ACMG rule.** The secondary-findings card (`sections.acmg_sf` in `summary.json`, computed when secondary findings are on and step 6 (ClinVar, `clinvar`) runs, with or without the VEP cache) applies the reporting rule of each of the 84 ACMG SF v3.3 genes (Lee et al., Genet Med 2025;27(8):101454, Table 1), written gene by gene in `assets/acmg_sf.tsv`:
 
-- a dominant gene (BRCA1, LDLR, MYH7 and most others): one pathogenic or likely pathogenic variant is reported;
+- For a dominant gene such as BRCA1, LDLR or MYH7, the card reports one pathogenic or likely pathogenic variant.
 - A recessive gene follows the shared assessment below. A single supported heterozygous variant usually indicates carrier status.
-- HFE: only homozygous p.Cys282Tyr. A heterozygous p.Cys282Tyr or a homozygous p.His63Asp is not reported;
-- X-linked: GLA (Fabry disease) and OTC are reported in a hemizygous male and a heterozygous female alike. ABCD1 (X-linked adrenoleukodystrophy) is reported hemizygous, homozygous or with two heterozygous variants, never for one heterozygous variant;
+- For HFE, the card reports homozygous p.Cys282Tyr only.
+- For X-linked disorders, GLA (Fabry disease) and OTC are reported in a hemizygous male and a heterozygous female alike. ABCD1 (X-linked adrenoleukodystrophy) is reported hemizygous, homozygous or with two heterozygous variants, never for one heterozygous variant.
 - BTD hypomorph calls and possible deletion combinations are listed for review.
-- AnnotSV class 4 and 5 structural variants (step 5) in BRCA1, BRCA2, MLH1, MSH2 and LDLR reach the same card, and so does a deletion of the 3' end of EPCAM (exons 8 and 9), which silences MSH2 (Kovacs et al., Hum Mutat 2009;30(2):197-203). Each call needs FILTER PASS and an alternate genotype. A deletion must overlap a coding exon of the implicated gene, including EPCAM for its 3′-deletion rule. Other supported event types must break within the implicated gene.
+- AnnotSV class 4 and 5 structural variants (step 5) in BRCA1, BRCA2, MLH1, MSH2 and LDLR reach the same card, and so does a deletion of the 3' end of EPCAM (exons 8 and 9), which silences MSH2 (Kovacs et al., Hum Mutat 2009;30(2):197-203). Each call needs FILTER PASS and a complete genotype with an alternate allele. A deletion must overlap a coding exon of the implicated gene, including EPCAM for its 3′-deletion rule. Other supported event types must break within the implicated gene.
 
 The 1.0 rule is deliberately conservative. Wider phase sources are post-1.0.
 

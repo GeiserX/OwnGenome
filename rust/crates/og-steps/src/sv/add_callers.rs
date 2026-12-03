@@ -156,6 +156,8 @@ pub struct Opts {
 pub enum Error {
     /// A file that cannot be opened or read.
     Read(String, io::Error),
+    /// The native calls table name cannot be determined from this VCF name.
+    CnvpytorName(String),
     /// The PAR file could not be read.
     Par(String),
     /// A record of fewer than 8 columns: file and record number.
@@ -170,6 +172,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Read(p, e) => write!(f, "cannot read {p}: {}", og_filters::os_error(e, p)),
+            Error::CnvpytorName(p) => {
+                write!(f, "CNVpytor VCF name must end in .vcf or .vcf.gz: {p}")
+            }
             Error::Par(m) => write!(f, "{m}"),
             Error::Short(p, n) => write!(
                 f,
@@ -330,15 +335,15 @@ type CnvGaps = HashMap<(String, SvKind, i64, i64), f64>;
 /// Read the original step-18 table rather than using that truncated field.
 fn cnvpytor_gaps(vcf: &str) -> Result<Option<CnvGaps>, Error> {
     let path = Path::new(vcf);
-    let Some(file) = path.file_name().and_then(|name| name.to_str()) else {
-        return Ok(None);
-    };
-    let Some(stem) = file
-        .strip_suffix(".vcf.gz")
-        .or_else(|| file.strip_suffix(".vcf"))
-    else {
-        return Ok(None);
-    };
+    let stem = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|file| {
+            file.strip_suffix(".vcf.gz")
+                .or_else(|| file.strip_suffix(".vcf"))
+        })
+        .filter(|stem| !stem.is_empty())
+        .ok_or_else(|| Error::CnvpytorName(vcf.to_owned()))?;
     let native = path.with_file_name(format!("{stem}.txt"));
     let read = |e| Error::Read(native.display().to_string(), e);
     let input = match og_io::open(&native) {
@@ -539,17 +544,12 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             if !(info.float("pytorP1") < o.max_eval && info.float("pytorQ0") < o.max_q0) {
                 return false;
             }
-            let pn = if let Some(native) = &native {
-                let key = (chrom_key(f[0]).to_ascii_uppercase(), kind, start, end);
-                let Some(&pn) = native.get(&key) else {
-                    unavailable += 1;
-                    return false;
-                };
-                Some(pn)
-            } else {
-                None
+            let key = (chrom_key(f[0]).to_ascii_uppercase(), kind, start, end);
+            let Some(&pn) = native.as_ref().and_then(|native| native.get(&key)) else {
+                unavailable += 1;
+                return false;
             };
-            if cnvpytor_exclusion(f[0], start.into(), end.into(), pn, o.sex).is_some() {
+            if cnvpytor_exclusion(f[0], start.into(), end.into(), Some(pn), o.sex).is_some() {
                 excluded += 1;
                 return false;
             }

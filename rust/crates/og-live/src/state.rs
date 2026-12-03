@@ -1155,6 +1155,9 @@ impl Live {
                 for k in ["levels", "top", "lead", "lead_closed"] {
                     item.insert(k.into(), get(o, k).cloned().unwrap_or(Value::Null));
                 }
+                if let Some(count) = get(o, "act_gate_count") {
+                    item.insert("act_gate_count".into(), count.clone());
+                }
                 item.insert(
                     "screened".into(),
                     get(o, "screened").cloned().unwrap_or(Value::Bool(false)),
@@ -1171,8 +1174,7 @@ impl Live {
 
 /// Whether an overview counts a result to act on.
 pub fn has_act(o: Option<&Value>) -> bool {
-    o.and_then(|o| get(o, "levels"))
-        .and_then(|l| get(l, "act"))
+    o.and_then(|o| get(o, "act_gate_count").or_else(|| get(get(o, "levels")?, "act")))
         .is_some_and(truthy)
 }
 
