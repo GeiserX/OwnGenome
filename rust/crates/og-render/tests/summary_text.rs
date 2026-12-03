@@ -508,7 +508,7 @@ fn the_clinical_cards_explain_which_calls_did_not_count_as_rare() {
         has(
             txt,
             &[
-                "0 ClinVar P/LP, 2 rare HIGH impact (listed apart: 2 weak call(s), 1 of unknown frequency)",
+                "0 ClinVar P/LP, 2 rare HIGH-impact predictions for review (listed apart: 2 weak call(s), 1 of unknown frequency)",
                 "Frequency unknown (not counted as rare): 1",
                 "Weak genotype calls (check the reads): 1",
                 "Frequency unknown (prioritized, not counted as rare): 1",
@@ -1568,7 +1568,11 @@ fn acmg_secondary_findings_are_visible_in_both_reports() {
     with_reports(&d, |txt, html| {
         has(
             txt,
-            &["1 ClinVar P/LP, 1 rare HIGH impact", "    BRCA2", "    TTN"],
+            &[
+                "1 ClinVar P/LP, 1 rare HIGH-impact predictions for review",
+                "    BRCA2",
+                "    TTN",
+            ],
         );
         let html = card(html, "Secondary-Findings Genes (ACMG SF v3.3)");
         has(html, &["<td>TTN</td>"]);

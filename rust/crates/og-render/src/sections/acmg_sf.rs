@@ -1,8 +1,8 @@
 //! Step 23's clinical filter and the ACMG secondary-findings tier: the
 //! counts of the filtered variants, then each SF gene's verdict by its
-//! reporting rule (`assets/acmg_sf.tsv`): the ClinVar P/LP hits, the rare
-//! HIGH-impact records and the class 4/5 SVs it reports, and the variants
-//! it does not report, each with the reason. Every phrase comes from the
+//! reporting rule (`assets/acmg_sf.tsv`): the ClinVar P/LP hits and class
+//! 4/5 SVs it reports, predictions for review, and excluded variants with
+//! their reasons. The evidence comes from the
 //! summary as `og summary collect` wrote it.
 //!
 //! Each row also carries the marks the collector writes when they apply:
@@ -54,6 +54,9 @@ pub fn high_apart(sf: &D<'_>) -> Result<String, Malformed> {
             n.text()?
         ));
     }
+    if let Some(n) = sf.opt("high_impact_partial")? {
+        parts.push(format!("{} with a partially called genotype", n.text()?));
+    }
     Ok(if parts.is_empty() {
         String::new()
     } else {
@@ -77,6 +80,9 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
     if x.flag("call_unverified")? {
         marks.push("no GQ, DP or AD to judge the call, not counted as rare".to_owned());
     }
+    if x.flag("partial_genotype")? {
+        marks.push("alternate allele observed with an unread copy".to_owned());
+    }
     if marks.is_empty() {
         return Ok(String::new());
     }
@@ -86,14 +92,15 @@ pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
 
 /// The severity, rule, rule condition, mechanism and two-hit notes of a
 /// row, then the pair word of a recessive gene with its phase and note.
-fn extra(x: &D<'_>) -> Result<String, Malformed> {
+fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
     let mut out = String::new();
     for k in ["rule_note", "rule_condition", "mechanism_note"] {
         if let Some(v) = x.opt(k)? {
             out += &format!("; {}", v.text()?);
         }
     }
-    if let Some((meaning, witness)) = og_summary::collect::phase::interpretation(x.v) {
+    if assessment && let Some((meaning, witness)) = og_summary::collect::phase::interpretation(x.v)
+    {
         out += &format!("; {meaning}");
         if !witness.is_empty() {
             out += &format!(" ({})", witness.join(" and "));
@@ -161,8 +168,7 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
     let found = if counted {
         "This genome has a change there that the gene's reporting rule counts."
     } else {
-        "This genome may have a change there that counts: its call or its frequency needs \
-         checking first."
+        "This genome may have a change there that counts. The evidence needs checking first."
     };
     format!(
         "{gene} is one of the genes doctors report even when nobody looked for it, because \
@@ -171,19 +177,20 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
     )
 }
 
-/// Whether the gene's rule counts each row of [`rows`] as it stands, in the
-/// same order: false for a row whose call or frequency needs checking first
-/// (a ClinVar hit with a low-confidence call, or a HIGH-impact record the
-/// card lists apart: a weak call, a call with no GQ, DP or AD, or unknown
-/// frequency), true for every other row.
+/// Whether the gene's rule counts each row of [`rows`], in the same order.
+/// Predictions and ClinVar hits with unresolved call or rule evidence go
+/// to review. Older summaries may still store an open rule condition on a
+/// row in the ClinVar list.
 pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
     let mut out = Vec::new();
     for x in sf.at("clinvar_hits")?.items()? {
-        out.push(!x.flag("low_confidence")?);
+        out.push(
+            !x.flag("low_confidence")?
+                && !x.flag("condition_not_acmg")?
+                && x.opt("rule_condition")?.is_none(),
+        );
     }
-    for x in sf.at("high_impact")?.items()? {
-        out.push(high_marks(&x, "")?.is_empty());
-    }
+    out.extend(std::iter::repeat_n(false, sf.at("high_impact")?.len()?));
     if let Some(sv) = sf.get("structural")? {
         out.extend(std::iter::repeat_n(true, sv.len()?));
     }
@@ -232,7 +239,7 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
                 "ClinVar {}{low}{}{}",
                 x.at("significance")?.string()?,
                 condition(&x)?,
-                extra(&x)?
+                extra(&x, true)?
             ),
         ));
     }
@@ -242,10 +249,10 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "{}{}{}",
+                "VEP prediction for review: {}{}{}",
                 x.at("consequence")?.string()?,
                 high_marks(&x, "; ")?,
-                extra(&x)?
+                extra(&x, false)?
             ),
         ));
     }
@@ -270,7 +277,7 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
                 format!(
                     "AnnotSV class {}, {support}{via}{}",
                     x.s("acmg_class")?,
-                    extra(&x)?
+                    extra(&x, true)?
                 ),
             ));
         }
@@ -288,14 +295,21 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
         )]);
     }
     let mut out = Vec::new();
+    if let Some(note) = sf.opt("structural_note")? {
+        out.push(note.text()?);
+    }
     if let Some(nr) = sf.get("not_reported")? {
         for x in nr.items()? {
             let gt = match x.opt("genotype")? {
                 Some(g) => g.text()?,
                 None => ".".to_owned(),
             };
-            let reason = og_summary::collect::phase::interpretation(x.v)
-                .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?;
+            let reason = if let Some(condition) = x.opt("rule_condition")? {
+                condition.text()?
+            } else {
+                og_summary::collect::phase::interpretation(x.v)
+                    .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?
+            };
             let evidence = super::two_hits::evidence_notes(&x)?;
             let evidence = if evidence.is_empty() {
                 String::new()
@@ -360,7 +374,11 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
         sf.at("clinvar_hits")?.len()?,
     );
     if !only {
-        line += &format!(", {} rare HIGH impact{}", high_rare(sf)?, high_apart(sf)?);
+        line += &format!(
+            ", {} rare HIGH-impact predictions for review{}",
+            high_rare(sf)?,
+            high_apart(sf)?
+        );
     }
     if sf.flag("structural_checked")? {
         line += &format!(", {} class 4/5 SV(s)", sf.at("structural")?.len()?);
@@ -482,6 +500,7 @@ fn sf_card(sf: &D<'_>, consensus: bool) -> Result<Option<Card>, Malformed> {
         || sf.at("high_impact")?.truthy()
         || sf.flag("structural")?
         || sf.flag("not_reported")?
+        || sf.flag("structural_note")?
         || sf.flag("unavailable")?
         || sf.flag("high_impact_note")?
         || clinvar_only(sf)?;
