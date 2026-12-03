@@ -379,7 +379,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             }
             out.lines = mito::mito_lines(&sec)?;
             out.attention = num(get(a, "clinvar_plp")).is_some_and(|n| n > 0.0)
-                || array(d, "confirmed")?.iter().any(mito::confirmed_sample_call);
+                || array(d, "confirmed")?
+                    .iter()
+                    .any(mito::confirmed_sample_call);
         }
         "lpa" => {
             let sec = summary.section("lpa");
