@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "og"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "mimalloc",
  "og-ancestry",
@@ -875,7 +875,7 @@ dependencies = [
 
 [[package]]
 name = "og-admix"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "memchr",
  "og-io",
@@ -885,7 +885,7 @@ dependencies = [
 
 [[package]]
 name = "og-ancestry"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "og-admix",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "og-bam"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "og-io",
@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "og-bloodtype"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "og-browser"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "og-chip"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "memchr",
@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "og-clinvar"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "memchr",
  "og-intervals",
@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "og-cn"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "og-filters",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "og-couple"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "og-cn",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "og-dev"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "fancy-regex",
  "flate2",
@@ -1000,7 +1000,7 @@ dependencies = [
 
 [[package]]
 name = "og-facts"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "og-dev",
  "og-intervals",
@@ -1013,7 +1013,7 @@ dependencies = [
 
 [[package]]
 name = "og-filters"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "og-io",
@@ -1022,7 +1022,7 @@ dependencies = [
 
 [[package]]
 name = "og-fresh"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "jiff 0.2.42",
@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "og-intervals"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "og-io",
  "pycompat",
@@ -1041,7 +1041,7 @@ dependencies = [
 
 [[package]]
 name = "og-io"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "zlib-rs",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "og-live"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -1072,7 +1072,7 @@ dependencies = [
 
 [[package]]
 name = "og-lookup"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "memchr",
  "og-io",
@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "og-map"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "og-mcp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "og-facts",
  "og-live",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "og-nf"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jiff 0.2.42",
  "og-io",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "og-pedigree"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "og-io",
@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "og-pgx"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "og-clinvar",
  "og-io",
@@ -1141,7 +1141,7 @@ dependencies = [
 
 [[package]]
 name = "og-qc"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "og-io",
  "pycompat",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "og-recheck"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "jiff 0.2.42",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "og-render"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -1179,7 +1179,7 @@ dependencies = [
 
 [[package]]
 name = "og-reports"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "og-filters",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "og-runlog"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
  "jiff 0.2.42",
@@ -1204,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "og-setup"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "og-steps"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -1242,7 +1242,7 @@ dependencies = [
 
 [[package]]
 name = "og-summary"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "flate2",
  "indexmap",
@@ -1262,7 +1262,7 @@ dependencies = [
 
 [[package]]
 name = "og-tsv"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "og-io",
  "pycompat",
@@ -1270,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "og-vcf"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "memchr",
  "og-io",
@@ -1356,7 +1356,7 @@ dependencies = [
 
 [[package]]
 name = "pycompat"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap",
 ]
