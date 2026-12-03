@@ -128,10 +128,8 @@ NOSEX=()
 grep -qE '^(chr)?X$' "${P}_mei_mainchr.txt" || NOSEX=(-no_sex_chr)
 ln -s "$REF_FASTA_C" "${WORK}/ref.fa"
 cp "${REF_FASTA}.fai" "${WORK}/ref.fa.fai"
-# BATCH_SIZE caps how many query letters BLAST searches at once. With BLAST's
-# own batch size, MEGAnE's blastn of a whole genome's unmapped reads against
-# the genome grew past 16 GB, and past 28 GB, on a 30x genome; with 10000 it
-# stayed under 3 GB at the same speed. The modules/local/mei process sets the same.
+# Reduce peak memory in the BLAST search of unmapped reads. The Nextflow MEI
+# process uses the same query batch size.
 run_in -w "$WC" --cpus "$THREADS" --memory 16g -e BATCH_SIZE=10000 "$MEGANE_IMAGE" call_genotype_38 -i "$B" -fa "${WC}/ref.fa" -mk "$(cpath "$MK")" \
   -mainchr "${O}_mei_mainchr.txt" -sex "$SEX" ${NOSEX[@]+"${NOSEX[@]}"} -sample_name "$SAMPLE" -p "$THREADS" -only_ins -outdir "${WC}/out"
 VCF="${WORK}/out/MEI_final_percentile_genotyped.vcf"
