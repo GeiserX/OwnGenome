@@ -76,12 +76,11 @@ pub(super) fn install(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
         if !keep::rm_rf(&[&stage], err)
             || !keep::mkdir_p(&stage, err)
             || !build_derived(r, dir, &stage, out, err)
-            || !publish(&stage, dir, err)
+            || !publish(&stage, dir, &[CHR, PATHOGENIC], out, err)
         {
             return false;
         }
-    }
-    if !keep::is_file(&format!("{dir}/RELEASE")) && !record_release(dir, out, err) {
+    } else if !keep::is_file(&format!("{dir}/RELEASE")) && !record_release(dir, out, err) {
         return false;
     }
     let _ = writeln!(
@@ -209,18 +208,95 @@ fn build_conflicting(
     )
 }
 
-fn publish(stage: &str, dir: &str, err: &mut dyn Write) -> bool {
+fn publish(
+    stage: &str,
+    dir: &str,
+    files: &[&str],
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    let dir_path = Path::new(dir);
+    let marker = dir_path.join(REFRESH_INCOMPLETE);
+    // Normal setup can also replace an existing VCF/index pair. Persist the
+    // marker before any live changes, and let an explicit refresh recover it.
+    let begin = (|| -> io::Result<()> {
+        for name in files {
+            File::open(Path::new(stage).join(name))?.sync_all()?;
+            File::open(Path::new(stage).join(format!("{name}.tbi")))?.sync_all()?;
+        }
+        match File::options().write(true).create_new(true).open(&marker) {
+            Ok(file) => file.sync_all()?,
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&marker)?.is_file() => {}
+            Err(e) => return Err(e),
+        }
+        rustix::fs::fsync(File::open(dir_path)?)?;
+        Ok(())
+    })();
+    if let Err(e) = begin {
+        let _ = writeln!(
+            err,
+            "ERROR: cannot prepare ClinVar publication in {dir}: {e}"
+        );
+        return false;
+    }
+    if files.contains(&RAW)
+        && !files.contains(&CONFLICTING)
+        && !keep::rm_rf(
+            &[
+                &format!("{dir}/{CONFLICTING}.tbi"),
+                &format!("{dir}/{CONFLICTING}"),
+            ],
+            err,
+        )
+    {
+        return false;
+    }
+    let replaces_pathogenic = files.contains(&PATHOGENIC);
+    if replaces_pathogenic
+        && !keep::rm_rf(
+            &[
+                &format!("{dir}/RELEASE"),
+                &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz"),
+                &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"),
+            ],
+            err,
+        )
+    {
+        return false;
+    }
     // The data files are moved before their indexes, as in setup.sh.
     for suffix in ["", ".tbi"] {
-        for name in [RAW, CHR, PATHOGENIC, CONFLICTING] {
+        for name in files {
             let file = format!("{name}{suffix}");
-            let from = format!("{stage}/{file}");
-            if keep::is_file(&from) && !keep::rename_atomic(&from, &format!("{dir}/{file}"), err) {
+            if !keep::rename_atomic(&format!("{stage}/{file}"), &format!("{dir}/{file}"), err) {
                 return false;
             }
         }
     }
-    keep::rm_rf(&[stage], err)
+    if !keep::rm_rf(&[stage], err) || (replaces_pathogenic && !record_release(dir, out, err)) {
+        return false;
+    }
+    let finish = (|| -> io::Result<()> {
+        let release = dir_path.join("RELEASE");
+        if release.try_exists()? {
+            File::open(release)?.sync_all()?;
+        }
+        let directory = File::open(dir_path)?;
+        rustix::fs::fsync(&directory)?;
+        fs::remove_file(&marker)?;
+        rustix::fs::fsync(&directory)?;
+        Ok(())
+    })();
+    if let Err(e) = finish {
+        let _ = writeln!(
+            err,
+            "ERROR: cannot finish ClinVar publication in {dir}: {e}"
+        );
+        return false;
+    }
+    true
 }
 
 fn record_release(dir: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
@@ -288,7 +364,7 @@ pub(super) fn conflicting(
         && keep::mkdir_p(&stage, err)
         && panels::need_og(r, SUBSET_PURPOSE, out)
         && build_conflicting(r, dir, &stage, out, err)
-        && publish(&stage, dir, err)
+        && publish(&stage, dir, &[CONFLICTING], out, err)
     {
         let _ = writeln!(
             out,
@@ -348,88 +424,14 @@ pub(super) fn refresh(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
     }
     let has_conflicting =
         panels::need_og(r, SUBSET_PURPOSE, out) && build_conflicting(r, &stage, &stage, out, err);
-    let dir_path = Path::new(dir);
-    let marker = dir_path.join(REFRESH_INCOMPLETE);
-    // Stage files can be rebuilt freely. Persist the marker before the first
-    // change to live files so the default installer cannot bless a mixed set.
-    let begin = (|| -> io::Result<()> {
-        for name in [RAW, CHR, PATHOGENIC, CONFLICTING] {
-            if name == CONFLICTING && !has_conflicting {
-                continue;
-            }
-            let file = Path::new(&stage).join(name);
-            File::open(file)?.sync_all()?;
-            File::open(Path::new(&stage).join(format!("{name}.tbi")))?.sync_all()?;
-        }
-        match File::options().write(true).create_new(true).open(&marker) {
-            Ok(file) => file.sync_all()?,
-            Err(e)
-                if e.kind() == io::ErrorKind::AlreadyExists
-                    && fs::symlink_metadata(&marker)?.is_file() => {}
-            Err(e) => return Err(e),
-        }
-        rustix::fs::fsync(File::open(dir_path)?)?;
-        Ok(())
-    })();
-    if let Err(e) = begin {
-        let _ = writeln!(
-            err,
-            "ERROR: cannot prepare ClinVar publication in {dir}: {e}"
-        );
-        return false;
-    }
-    if !has_conflicting {
-        if !keep::rm_rf(
-            &[
-                &format!("{stage}/{CONFLICTING}.tbi"),
-                &format!("{stage}/{CONFLICTING}"),
-                &format!("{dir}/{CONFLICTING}.tbi"),
-                &format!("{dir}/{CONFLICTING}"),
-            ],
-            err,
-        ) {
-            return false;
-        }
+    let files: &[&str] = if has_conflicting {
+        &[RAW, CHR, PATHOGENIC, CONFLICTING]
+    } else {
         let _ = writeln!(
             err,
             "[WARN] Could not build the conflicting ClinVar subset of the new release; step 06 says those records were not checked until setup.sh builds it."
         );
-    }
-    if !keep::rm_rf(
-        &[
-            &format!("{dir}/RELEASE"),
-            &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz"),
-            &format!("{dir}/clinvar_pathogenic_chr.norm.vcf.gz.tbi"),
-        ],
-        err,
-    ) || !publish(&stage, dir, err)
-    {
-        let _ = writeln!(
-            err,
-            "ERROR: could not move the new ClinVar files into {dir}; they may mix two releases. Run setup.sh --refresh clinvar again."
-        );
-        return false;
-    }
-    if !record_release(dir, out, err) {
-        return false;
-    }
-    let finish = (|| -> io::Result<()> {
-        let release = dir_path.join("RELEASE");
-        if release.try_exists()? {
-            File::open(release)?.sync_all()?;
-        }
-        let directory = File::open(dir_path)?;
-        rustix::fs::fsync(&directory)?;
-        fs::remove_file(&marker)?;
-        rustix::fs::fsync(&directory)?;
-        Ok(())
-    })();
-    if let Err(e) = finish {
-        let _ = writeln!(
-            err,
-            "ERROR: cannot finish ClinVar publication in {dir}: {e}"
-        );
-        return false;
-    }
-    true
+        &[RAW, CHR, PATHOGENIC]
+    };
+    publish(&stage, dir, files, out, err)
 }
