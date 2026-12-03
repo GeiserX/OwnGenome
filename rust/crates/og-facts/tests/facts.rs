@@ -877,6 +877,17 @@ fn lpa_states_only_what_was_read() {
         (st(row, &["state"]), st(row, &["reason"])),
         ("not_assessed", "other")
     );
+    // A saved summary may still count the C allele. Read the observed genotype.
+    let c_only = swap(
+        "lpa",
+        r#""lpa":{"state":"ok","source":"lpa/x.tsv","data":{"status":"not assessed","risk_alleles":2,"variants":[{"rsid":"rs3798220","genotype":"C/C","status":"called"}]}}"#,
+    );
+    let (b, _) = run("lpa-c-only", &c_only);
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    assert!(get(lpa, &["value", "risk_alleles"]).is_none(), "{lpa:?}");
+    assert!(st(lpa, &["summary"]).contains("rs3798220 genotype observed"));
+    assert!(!st(lpa, &["summary"]).contains("risk allele"));
+
     // The KIV-2 count without the traits table: no sites, no risk allele count.
     let kiv2 = swap(
         "lpa",
