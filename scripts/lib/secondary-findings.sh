@@ -55,8 +55,31 @@ save_secondary_findings_setting() {
   with_secondary_findings_lock "$1" write_secondary_findings_setting "$@"
 }
 
+migrate_secondary_findings_opt_out() {
+  with_secondary_findings_lock "$1" write_legacy_secondary_findings_opt_out "$1"
+}
+
+write_legacy_secondary_findings_opt_out() {
+  local dir=$1 file=$1/.owngenome-secondary-findings current
+  if [[ -e "$file" || -L "$file" ]]; then
+    return 0
+  fi
+  current=$(secondary_findings_setting "$dir" "") || return
+  if [ "$current" = false ]; then
+    write_secondary_findings_setting "$dir" false ""
+  fi
+}
+
 write_secondary_findings_setting() {
-  local dir=$1 setting=$2 explicit=$3 force=${4:-false} file=$1/.owngenome-secondary-findings temp
+  local dir=$1 setting=$2 explicit=$3 force=${4:-false} file=$1/.owngenome-secondary-findings temp current
+  # An inherited opt-out already on disk does not supersede an in-flight
+  # explicit choice. A new explicit opt-out still changes the revision.
+  if [ "$force" = false ] && [ "$setting" = false ] && [ -z "$explicit" ] && [ -f "$file" ]; then
+    current=$(cat "$file") || return
+    if [ "$current" = false ]; then
+      return 0
+    fi
+  fi
   # The default needs no file. Keep true on disk when it replaces a
   # preference, so an older run_status.tsv cannot turn that preference back.
   if [ "$force" = false ] && [ "$setting" = true ] && { [ -z "$explicit" ] || [ "$(secondary_findings_setting "$dir" "")" = true ]; }; then

@@ -557,10 +557,12 @@ workflow {
             java.nio.file.Files.createDirectories(dir)
             // Use the same short lock as the shell writers. Standalone
             // Nextflow persists explicit true even for a new sample.
-            def save = ['bash', '-c',
-                'unset REF_FASTA; . "$0" && . "$1" && save_secondary_findings_setting "$2" "$3" "$3" true',
-                "${projectDir}/scripts/lib/common.sh", "${projectDir}/scripts/lib/secondary-findings.sh",
-                dir.toString(), choice].execute()
+            def args = sf_choice == null
+                ? ['migrate_secondary_findings_opt_out', dir.toString()]
+                : ['save_secondary_findings_setting', dir.toString(), choice, choice, 'true']
+            def save = (['bash', '-c',
+                'unset REF_FASTA; . "$0" && . "$1" && "$2" "${@:3}"',
+                "${projectDir}/scripts/lib/common.sh", "${projectDir}/scripts/lib/secondary-findings.sh"] + args).execute()
             save.waitForProcessOutput(System.out, System.err)
             if (save.exitValue() != 0) {
                 error "Cannot save the secondary-findings preference for ${row.sample}"

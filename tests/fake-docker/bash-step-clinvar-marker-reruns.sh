@@ -256,11 +256,16 @@ for a in pair relink finish start; do
   {
     echo '#!/usr/bin/env bash'
     case $a in
-      pair | finish) echo "echo new > '${CASE_WORK}/new.vcf.gz'; echo new > '${CASE_WORK}/new.tbi'; mv -f '${CASE_WORK}/new.tbi' '${P}.tbi'; mv -f '${CASE_WORK}/new.vcf.gz' '${P}'" ;;
-      relink) echo "echo new > '${CASE_WORK}/new.vcf.gz'; mv -f '${CASE_WORK}/new.vcf.gz' '${P}'" ;;
-      start) echo ": > '${C}/.refresh-incomplete'; echo new > '${CASE_WORK}/new.vcf.gz'; mv -f '${CASE_WORK}/new.vcf.gz' '${P}'" ;;
+      pair | finish)
+        printf 'echo new > %q; echo new > %q; mv -f %q %q; mv -f %q %q\n' \
+          "$CASE_WORK/new.vcf.gz" "$CASE_WORK/new.tbi" "$CASE_WORK/new.tbi" "${P}.tbi" "$CASE_WORK/new.vcf.gz" "$P" ;;
+      relink)
+        printf 'echo new > %q; mv -f %q %q\n' "$CASE_WORK/new.vcf.gz" "$CASE_WORK/new.vcf.gz" "$P" ;;
+      start)
+        printf ': > %q; echo new > %q; mv -f %q %q\n' \
+          "$C/.refresh-incomplete" "$CASE_WORK/new.vcf.gz" "$CASE_WORK/new.vcf.gz" "$P" ;;
     esac
-    [ "$a" != finish ] || echo "rm -f '${C}/.refresh-incomplete'"
+    [ "$a" != finish ] || printf 'rm -f %q\n' "$C/.refresh-incomplete"
   } > "${CASE_WORK}/act-${a}"
   chmod +x "${CASE_WORK}/act-${a}"
 done

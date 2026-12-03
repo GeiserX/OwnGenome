@@ -601,6 +601,16 @@ install_vep_cache() {
 lock_acquire() {
   local lock=$1 pid stale
   until mkdir "$lock" 2>/dev/null; do
+    if [ ! -d "$lock" ]; then
+      # A holder can release the directory between mkdir and this check.
+      if mkdir "$lock" 2>/dev/null; then
+        break
+      fi
+      if [ ! -d "$lock" ]; then
+        printf 'ERROR: Cannot create lock directory %s.\n' "$lock" >&2
+        return 1
+      fi
+    fi
     pid=$(cat "${lock}/pid" 2>/dev/null || true)
     stale=false
     if [ -n "$pid" ]; then
