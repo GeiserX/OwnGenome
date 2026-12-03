@@ -72,10 +72,11 @@ pub(crate) fn cached_file_state(
     Value::Object(o)
 }
 
+/// Check the markers on the exact legacy sidecar bytes being considered.
 pub(crate) fn filtered_json(body: &[u8]) -> bool {
     pycompat::json::loads(&String::from_utf8_lossy(body))
         .as_ref()
-        .is_ok_and(og_summary::secondary_findings::filtered)
+        .is_ok_and(og_summary::secondary_findings::annotsv_spans_filtered)
 }
 
 /// `plugins.search` of `state.json`: `{file, mtime}` of the run's

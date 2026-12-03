@@ -1911,13 +1911,14 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         .map_err(|e| e.to_string())?;
         let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
+        let mut hide_secondary = false;
         if args.summary != "-" && !args.tag_search {
             let dir = std::path::Path::new(&args.summary)
                 .parent()
                 .unwrap_or(std::path::Path::new("."));
-            if !og_summary::secondary_findings::enabled(dir).map_err(|e| e.to_string())?
-                && !og_summary::secondary_findings::filtered(&root)
-            {
+            hide_secondary =
+                !og_summary::secondary_findings::enabled(dir).map_err(|e| e.to_string())?;
+            if hide_secondary && !og_summary::secondary_findings::filtered(&root) {
                 return Err(
                     "secondary findings are off. Generate a filtered summary first.".into(),
                 );
@@ -1930,7 +1931,11 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             veil::tag_search(&mut terms, &veil::spans(&finding_rows(&summary)))?;
             terms
         } else {
-            let root = og_summary::callability::load_summary(&text).map_err(|e| e.to_string())?;
+            let mut root =
+                og_summary::callability::load_summary(&text).map_err(|e| e.to_string())?;
+            if hide_secondary {
+                og_summary::collect::group_c::prune_saved_annotsv(&mut root);
+            }
             let summary = parsed(&root)?;
             if args.spans {
                 veil::spans_json(&finding_rows(&summary))

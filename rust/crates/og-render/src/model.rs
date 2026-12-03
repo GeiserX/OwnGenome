@@ -190,6 +190,10 @@ impl Summary {
         &self.root
     }
 
+    pub(crate) fn root_mut(&mut self) -> &mut Value {
+        &mut self.root
+    }
+
     /// `s[key]`.
     pub fn need(&self, key: &str) -> Result<&Value, Malformed> {
         need(&self.root, key, "summary")
