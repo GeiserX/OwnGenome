@@ -136,7 +136,7 @@ pub fn couple(c: &Ctx<'_>) -> Out {
         } else {
             ("b", "a")
         };
-        Obj::new()
+        let row = Obj::new()
             .set("gene", s(&cell(r, "gene")))
             .set("condition", s(&cell(r, "condition")))
             .set("risk", s(&cell(r, "offspring_risk")))
@@ -145,8 +145,13 @@ pub fn couple(c: &Ctx<'_>) -> Out {
                 "partner_findings",
                 s(&cell(r, &format!("findings_{other}"))),
             )
-            .set("explanation", s(&cell(r, "explanation")))
-            .val()
+            .set("explanation", s(&cell(r, "explanation")));
+        if t.has("genotype_model") {
+            row.set("genotype_model", s(&cell(r, "genotype_model")))
+                .val()
+        } else {
+            row.val()
+        }
     };
     let partner = t.rows.first().map(|r| {
         if cell(r, "partner_a") == sample {
