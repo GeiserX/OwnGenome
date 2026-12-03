@@ -495,6 +495,39 @@ fn lpa_summary(message: &str) -> Summary {
     ))
 }
 
+#[test]
+fn a_saved_c_only_lpa_marker_appears_without_a_high_result() {
+    let s = summary(&section(
+        "lpa",
+        "Lp(a): LPA KIV-2 repeat count and markers",
+        "46",
+        r#"{"status":"not assessed","class":".","flag":"high",
+            "flag_text":"Genetic signs of a high Lp(a).","risk_alleles":2,
+            "variants":[{"rsid":"rs3798220","genotype":"C/C","status":"called","risk_alleles":2}]}"#,
+    ));
+    let (txt, page) = reports(&s);
+    for rendered in [&txt, frame(&page, "lpa")] {
+        assert!(rendered.contains("rs3798220: C/C"), "{rendered}");
+        assert!(
+            rendered.contains("differs across study populations"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("A blood test measures your Lp(a) level."),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("risk allele"), "{rendered}");
+        assert!(
+            !rendered.contains("associated with higher Lp(a)"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("Genetic signs of a high Lp(a)"),
+            "{rendered}"
+        );
+    }
+}
+
 const SAMPLING: &str = "about 29 KIV-2 repeats in total over both copies (95% interval for read \
     sampling, 23.8 to 35.8; aligner or library bias not included): within or overlapping the range \
     most people have";
