@@ -27,7 +27,7 @@
                 },
                 "allow_unfiltered": {
                     "type": "boolean",
-                    "description": "Accept a VCF that has no FILTER=PASS record by treating FILTER '.' as PASS. Without it such a VCF stops the run, because every PASS-only step would report zero hits.",
+                    "description": "Treat FILTER '.' as PASS in a working copy of a VCF with no PASS records. The workflow does this automatically for unfiltered chip-to-vcf.sh exports.",
                     "default": false,
                     "fa_icon": "fas fa-filter"
                 },
