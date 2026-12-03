@@ -292,12 +292,17 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     rm -f '$(cpath "${HITS}.untagged")'
     bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t[%GT]\\t%ID\\t%INFO/GENEINFO\\t%INFO/CLNSIG\\t%INFO/CLNREVSTAT\\n' \
       -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"
-# A floor other than the default, for og clinvar hits and the reports. At
-# the default the hits file stays as it was before the floor existed.
-if [ "$MIN_GQ" -ne 30 ] || [ "$MIN_DP" -ne 10 ]; then
-  awk -v l="##PGP_CALL_FLOOR=GQ=${MIN_GQ},DP=${MIN_DP}" '/^#CHROM/ {print l} {print}' "${HITS}.part" > "${HITS}.floor"
-  mv "${HITS}.floor" "${HITS}.part"
-fi
+# Store the producer's record count in the VCF header so step 39 can
+# reject a truncated copy that ends on a complete record or header line.
+awk -v gq="$MIN_GQ" -v dp="$MIN_DP" '
+  NR == FNR { if ($0 !~ /^#/) n++; next }
+  /^#CHROM/ {
+    print "##PGP_CLINVAR_HIT_COUNT=" n+0
+    if (gq != 30 || dp != 10) print "##PGP_CALL_FLOOR=GQ=" gq ",DP=" dp
+  }
+  { print }
+' "${HITS}.part" "${HITS}.part" > "${HITS}.header"
+mv "${HITS}.header" "${HITS}.part"
 # The same hits as a table, one row per hit.
 {
   printf 'chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\n'

@@ -139,7 +139,7 @@ fn both_reports_give_the_couple_the_same_findings_and_risk() {
                 report,
                 &[
                     "Partner: A",
-                    "Shared: NAGA (NAGA disease): 1 in 4 per pregnancy",
+                    "Shared: NAGA (NAGA disease): assessment needs update",
                     "This sample: b-snv. A: a-snv",
                     "genetic counsellor",
                 ],
