@@ -417,7 +417,7 @@ fn contra(name: &str, meds: &str) -> String {
     let list = s.put("meds.txt", meds);
     let hits = s.put(
         "hits.tsv",
-        "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\nchr15\t89300000\tC\tT\t0/1\t1\tPOLG:1\tLikely_pathogenic\tx\n",
+        "chrom\tpos\tref\talt\tgenotype\tclinvar_id\tgeneinfo\tclnsig\tclnrevstat\tgq\tdp\nchr15\t89300000\tC\tT\t0/1\t1\tPOLG:1\tLikely_pathogenic\tx\t60\t35\n",
     );
     let (inh, table) = (
         format!("{ASSETS}pgx_inhibitors.tsv"),
@@ -439,6 +439,44 @@ fn contra(name: &str, meds: &str) -> String {
     );
     assert_eq!(rc, 0, "{rec}");
     rec
+}
+
+#[test]
+fn an_unsplit_clinvar_record_cannot_warn_for_an_uncarried_alt() {
+    let s = Scratch::new("contra-unsplit-alt");
+    let rep = report(&[gene(
+        "CYP2D6",
+        "*1",
+        "*1",
+        "Normal Metabolizer",
+        Some("2.0"),
+    )]);
+    let hits = s.put(
+        "hits.vcf",
+        concat!(
+            "##fileformat=VCFv4.3\n",
+            "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\tOTHER\n",
+            "chr15\t89300000\t.\tC\tT,G\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Likely_pathogenic;CLNALLE=1\tGT:GQ:DP\t0/2:60:30\t0/1:60:30\n",
+            "chr15\t89300010\t.\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Likely_pathogenic\tGT:GQ:DP\t0/1:60:30\t0/0:60:30\n",
+            "chr15\t89300020\t.\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Likely_pathogenic\tGT:GQ:DP\t./1:60:30\t0/0:60:30\n",
+            "chr15\t89300030\t.\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Likely_pathogenic\tGT:GQ:DP\t0/0:60:30\t0/1:60:30\n",
+        ),
+    );
+    let table = format!("{ASSETS}pgx_contraindications.tsv");
+    let (rc, rec, _, _) = run(
+        &s,
+        &rep,
+        &["--contraindications", &table, "--clinvar-hits", &hits],
+    );
+    assert_eq!(rc, 0, "{rec}");
+    let warnings: Vec<_> = rec
+        .lines()
+        .filter(|line| line.trim_start().starts_with("WARNING: valproic acid"))
+        .collect();
+    assert_eq!(warnings.len(), 2, "{rec}");
+    assert!(warnings[0].contains("89300010 C>T, genotype 0/1"));
+    assert!(warnings[1].contains("89300020 C>T, genotype ./1"));
+    assert!(rec.contains("1 ClinVar hit(s) need clinical confirmation"));
 }
 
 #[test]

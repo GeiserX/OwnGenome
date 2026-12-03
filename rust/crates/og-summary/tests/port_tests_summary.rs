@@ -163,9 +163,9 @@ fn indexed_vep_maps_frequencies_and_rsids_to_the_hit_allele() {
 
     let summary = d.collect();
     let cv = data(&summary, "clinvar");
-    expect(cv, "count", "3");
-    expect(cv, "low_confidence", "1");
-    expect(cv, "by_stars", r#"{"4":0,"3":1,"2":0,"1":2,"0":0}"#);
+    expect(cv, "count", "2");
+    expect(cv, "low_confidence", "2");
+    expect(cv, "by_stars", r#"{"4":0,"3":1,"2":0,"1":1,"0":0}"#);
     expect(cv, "frequency.source", r#""vep/S_vep.vcf.gz""#);
     expect(cv, "frequency.note", "null");
     let Value::Array(found) = at(cv, "hits") else {
@@ -184,7 +184,7 @@ fn indexed_vep_maps_frequencies_and_rsids_to_the_hit_allele() {
             "40",
         ),
         ("GENEC", "0.0001", "[]", "false", "false", "45", "35"),
-        ("GENED", "null", "[]", "false", "false", "null", "null"),
+        ("GENED", "null", "[]", "true", "false", "null", "null"),
     ] {
         let hit = row(cv, "hits", "gene", gene);
         expect(hit, "af", af);
@@ -215,7 +215,7 @@ fn indexed_vep_maps_frequencies_and_rsids_to_the_hit_allele() {
             ("GENEA", "6", "12", "yes"),
             ("GENEB", "40", "50", "no"),
             ("GENEC", "35", "45", "no"),
-            ("GENED", ".", ".", "no"),
+            ("GENED", ".", ".", "yes"),
         ]
     );
 
@@ -254,9 +254,21 @@ fn indexed_vep_maps_frequencies_and_rsids_to_the_hit_allele() {
     d.put(CLINVAR, &zero);
     let mut zero_rows = Vec::new();
     og_clinvar::hits::hits(zero.as_bytes(), &mut zero_rows).unwrap();
-    assert!(!String::from_utf8(zero_rows).unwrap().contains("\tyes"));
-    expect(data(&d.collect(), "clinvar"), "count", "4");
-    expect(data(&d.collect(), "clinvar"), "low_confidence", "0");
+    let zero_rows = String::from_utf8(zero_rows).unwrap();
+    assert_eq!(
+        zero_rows
+            .lines()
+            .filter(|line| line.ends_with("\tyes"))
+            .count(),
+        1
+    );
+    assert!(
+        zero_rows
+            .lines()
+            .any(|line| line.contains("\tGENED\t") && line.ends_with("\tyes"))
+    );
+    expect(data(&d.collect(), "clinvar"), "count", "3");
+    expect(data(&d.collect(), "clinvar"), "low_confidence", "1");
     fs::remove_file(d.path(&format!("{VEP}.tbi"))).unwrap();
     let no_index = d.collect();
     let cv = data(&no_index, "clinvar");
