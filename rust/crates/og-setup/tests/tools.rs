@@ -592,6 +592,15 @@ fn tree(dir: &Path, mask: &[(&Path, &str)]) -> Vec<String> {
 }
 
 fn masked(s: &str, mask: &[(&Path, &str)]) -> String {
+    const CONTAINER_PROBE: &str = "ps --all --quiet --filter name=og-setup-";
+    if let Some(name) = s.strip_prefix(CONTAINER_PROBE)
+        && name.split('-').count() == 3
+        && name
+            .split('-')
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return format!("{CONTAINER_PROBE}NAME");
+    }
     let mut s = s.to_owned();
     if let Some(start) = s.find(" --name og-setup-") {
         let end = start + " --name og-setup-".len();
