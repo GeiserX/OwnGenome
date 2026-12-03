@@ -844,10 +844,27 @@
         var mapUrl = replay ? 'map.json' : 'map.json?snapshot=' + encodeURIComponent(resultsKey);
         genomeMap = window.PGPMap.create({ url: mapUrl, veil: mapVeil, now: mapNow, known: mapKnown, stepDone: stepDone, open: function (id) { setShown(id, true); },
           close: function (id) { setShown(id, false); }, fallback: mapFallback });
+        add3d(genomeMap.node);
       }
       add(slot, genomeMap.node);
       genomeMap.refresh(resultsKey);
     }
+  }
+
+  // The way from the 2D map to the 3D explorer (explore.html beside this page, docs/genome-explorer.md). It
+  // carries the map's place in the address, so the explorer opens where the map is. The map writes that
+  // address with replaceState, which fires no event, so the link reads it each time it may be followed.
+  var PLACE = /^#(genome|chr[0-9XYMT]+(:[0-9.,]+-[0-9.,]+[MmKk]?)?|(view|chr)=[^#]*)$/i;
+  function add3d(fig) {
+    var row = fig.querySelector('.gm-titlerow') || fig;
+    var a = el('a', { 'class': 'btn ghost gm-3d', id: 'gm-3d', href: 'explore.html#genome' }, 'The genome in 3D');
+    var sync = function () {
+      var h = window.location.hash || '';
+      a.setAttribute('href', 'explore.html' + (PLACE.test(h) ? h : '#genome'));
+    };
+    ['pointerdown', 'focus', 'mouseenter', 'click', 'auxclick', 'contextmenu'].forEach(function (ev) { a.addEventListener(ev, sync); });
+    window.addEventListener('hashchange', sync);
+    add(row, a);
   }
 
   // --- the table of contents, the phone tab bar, the cover ------------------------------------------

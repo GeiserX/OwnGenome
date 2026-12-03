@@ -31,6 +31,10 @@ name = "live_demo"
 path = "../../../tests/browser/live_demo.rs"
 
 [[test]]
+name = "explore"
+path = "../../../tests/browser/explore.rs"
+
+[[test]]
 name = "live_gate"
 path = "tests/live_gate.rs"
 

@@ -349,6 +349,80 @@ fn charts_contract(og: &Path, work: &Path, scratch: &Path) {
     assert!(html.matches("<tr><td>chr").count() >= 50);
 }
 
+fn gunzip(path: &Path) -> Value {
+    let mut raw = String::new();
+    GzDecoder::new(fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+        .read_to_string(&mut raw)
+        .unwrap();
+    loads(&raw).unwrap()
+}
+
+/// The 3D explorer's files in the demo (`docs/genome-explorer.md`): each person's page and document, and
+/// the reference tiles of the UGT1A1 slice, which hold the promoter's `A(TA)6TAA`. DEMO-001 carries
+/// Gilbert's UGT1A1*28/*28: its `str` layer has the TA repeat with six reference units and seven on each
+/// copy.
+fn explore_contract(site: &Path) {
+    for name in PEOPLE {
+        let run = site.join("runs").join(name);
+        let page = fs::read_to_string(run.join("explore.html"))
+            .unwrap_or_else(|e| panic!("{name} has no explore.html: {e}"));
+        assert!(
+            page.contains(&format!("data-run=\"{name}\"")) && page.contains("explore-main.js"),
+            "{name}'s explore.html is not the explorer's page"
+        );
+        let doc = gunzip(&run.join("explore.json"));
+        assert_eq!(field(&doc, "kind"), &Value::Str("explore".into()), "{name}");
+        assert_eq!(field(&doc, "run"), &Value::Str(name.into()), "{name}");
+        assert_eq!(field(&doc, "v"), &Value::Int(1), "{name}");
+    }
+    let doc = gunzip(&site.join("runs").join(PEOPLE[0]).join("explore.json"));
+    let repeats = field(&doc, "str");
+    let at = list(field(repeats, "gene"))
+        .iter()
+        .position(|g| text(g) == Some("UGT1A1"))
+        .expect("DEMO-001's explore.json has the UGT1A1 repeat");
+    let col = |k: &str| list(field(repeats, k))[at].clone();
+    assert_eq!(
+        (col("chrom"), col("s"), col("e"), col("unit")),
+        (
+            Value::Str("chr2".into()),
+            Value::Int(233_760_234),
+            Value::Int(233_760_246),
+            Value::Str("TA".into())
+        )
+    );
+    assert_eq!(
+        (col("ref"), col("a1"), col("a2"), col("veil")),
+        (Value::Int(6), Value::Int(7), Value::Int(7), Value::Int(-1))
+    );
+
+    // Seven whole tiles of 4,096 bases over the slice, named by their 0-based start and end.
+    let tiles = site.join("map/seq/chr2");
+    let mut names: Vec<String> = fs::read_dir(&tiles)
+        .unwrap_or_else(|e| panic!("{}: {e}", tiles.display()))
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    let want: Vec<String> = (0..7)
+        .map(|i| {
+            let s = 233_754_624 + i * 4096;
+            format!("{s}-{}.txt", s + 4096)
+        })
+        .collect();
+    assert_eq!(names, want);
+    for name in &names {
+        let bases = fs::read_to_string(tiles.join(name)).unwrap();
+        assert!(
+            bases.len() == 4096 && bases.bytes().all(|b| b"ACGTN".contains(&b)),
+            "{name} is not 4,096 bases"
+        );
+    }
+    // The promoter: the base before the repeat at 0-based 233,760,233, in the tile from 233,758,720.
+    let tile = fs::read_to_string(tiles.join("233758720-233762816.txt")).unwrap();
+    let at = 233_760_233 - 233_758_720;
+    assert_eq!(&tile[at..at + 16], "ATATATATATATATAA", "the reference's A(TA)6TAA");
+}
+
 #[test]
 fn live_charts_render_after_sign_in() {
     use og_browser::{Browser, chrome_or_skip, js_str};
@@ -728,6 +802,8 @@ fn the_built_site_keeps_the_demo_contract() {
         )
         .is_empty()
     );
+
+    explore_contract(&site);
 
     for (gene, chrom) in INVENTED_GENES {
         let mut genes = String::new();

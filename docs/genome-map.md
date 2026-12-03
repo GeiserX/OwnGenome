@@ -2,6 +2,8 @@
 
 The genome map is Figure 1 of each person's page on the live site (`docs/live-site.md`). It draws one person's genome from the whole set of chromosomes down to the exons of one gene, with the findings, the runs of homozygosity and the genes in place. It runs in the browser from one file the server builds for the run, and it needs no outside service: gene names and gene models come from the GENCODE files setup installs.
 
+The button **The genome in 3D**, beside the map's title, opens the same place in the 3D explorer, which zooms on down to single bases: [The Genome in 3D](genome-explorer.md).
+
 ## What the map shows
 
 The map has five levels. The level follows how many bases one screen pixel covers, so each level shows the same detail at any window size; the reads level is any view under 50 kb.
