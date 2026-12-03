@@ -140,7 +140,7 @@
     var c = state && state.plugins && state.plugins.charts;
     if (c && 'data' in c) {
       if (!c.data) {
-        if (request || figs.length) { clear(); }
+        if (request || document.documentElement.hasAttribute('data-pgp-charts')) { clear(); }
         return;
       }
       shownKey = null;
@@ -150,7 +150,7 @@
     }
     if (!c || !c.file) {
       // The file went away (step 24 deletes it before it writes the report again).
-      if (request || figs.length) { clear(); }
+      if (request || document.documentElement.hasAttribute('data-pgp-charts')) { clear(); }
       return;
     }
     var key = c.file;

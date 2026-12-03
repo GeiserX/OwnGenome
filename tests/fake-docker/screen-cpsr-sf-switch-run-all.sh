@@ -79,6 +79,20 @@ printf 'false\n' > "$CUSTOM/sample1/.owngenome-secondary-findings"
 run_expect 0 sf-custom env TOOLS=cpsr CPSR_SECONDARY_FINDINGS=true "${SCRIPTS}/run-all.sh" sample1 male --outdir "$CUSTOM"
 nf_line | grep -q -- ' --cpsr_secondary_findings true' || miss "sf-custom: nextflow lost the explicit opt-in"
 grep -qx true "$CUSTOM/sample1/.owngenome-secondary-findings" || miss "sf-custom: the outdir preference was not updated"
+run_expect 0 sf-custom-off env TOOLS=cpsr CPSR_SECONDARY_FINDINGS=false "${SCRIPTS}/run-all.sh" sample1 male --outdir "$CUSTOM"
+nf_line | grep -q -- ' --cpsr_secondary_findings false' || miss "sf-custom-off: nextflow lost the opt-out"
+grep -qx false "$CUSTOM/sample1/.owngenome-secondary-findings" || miss "sf-custom-off: the outdir still opts in"
+grep -qx false "$PREFERENCE" || miss "sf-custom-off: the primary sample reports still opt in"
+
+printf 'true\n' > "$CUSTOM/sample1/.owngenome-secondary-findings"
+run_expect 0 sf-custom-legacy env TOOLS=clinvar "${SCRIPTS}/run-all.sh" sample1 male --outdir "$CUSTOM"
+nf_line | grep -q -- ' --cpsr_secondary_findings false' || miss "sf-custom-legacy: an older outdir choice overrode the primary opt-out"
+grep -qx false "$CUSTOM/sample1/.owngenome-secondary-findings" || miss "sf-custom-legacy: the outdir opt-out was not restored"
+
+printf 'true\n' > "$PREFERENCE"
+run_expect 0 sf-custom-saved-off env TOOLS=clinvar "${SCRIPTS}/run-all.sh" sample1 male --outdir "$CUSTOM"
+nf_line | grep -q -- ' --cpsr_secondary_findings false' || miss "sf-custom-saved-off: nextflow lost the outdir opt-out"
+grep -qx false "$PREFERENCE" || miss "sf-custom-saved-off: the primary sample reports still opt in"
 
 # 4. false with CPSR skipped: the report still needs the preference.
 run_expect 0 sf-nocpsr env TOOLS=pharmcat CPSR_SECONDARY_FINDINGS=false "${SCRIPTS}/run-all.sh" sample1 male
