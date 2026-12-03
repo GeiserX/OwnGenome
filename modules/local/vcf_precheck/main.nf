@@ -11,14 +11,13 @@
     (unfiltered GATK HaplotypeCaller, FreeBayes) would give zero records
     everywhere and a report with zero hits. FILTER_STATUS:
       pass        — at least one PASS record; the VCF is used as given
-      no_pass     — no PASS record; main.nf stops the run naming the sample
-                    (also with --allow_unfiltered when no record has FILTER '.',
-                    since the relaxed copy would still have no PASS record)
-      unfiltered  — no PASS record, at least one FILTER '.' record, and
-                    --allow_unfiltered is set: a copy with
-                    FILTER '.' rewritten to PASS is emitted, which is what
-                    `bcftools view -f .,PASS` would select (records with any
-                    other FILTER value stay excluded)
+      no_pass     — no PASS record and neither fallback applies; main.nf
+                    stops the run naming the sample
+      unfiltered  — no PASS record and at least one FILTER '.' record, with
+                    --allow_unfiltered or an all-unfiltered chip-to-vcf export.
+                    The working copy rewrites FILTER '.' to PASS, which is
+                    what `bcftools view -f .,PASS` would select (other FILTER
+                    values stay excluded). The export retains its source tag.
     The fallback applies only when the file has no PASS record at all, and
     the log says so. A file with some PASS records is never relaxed.
 
@@ -236,11 +235,17 @@ process VCF_PRECHECK {
     fi
     echo "${meta.id}: contigs \${CONTIG_STYLE} (\${CONTIGS_SEEN}), gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
 
+    UNFILTERED_REASON=''
+    if [ "${allow_unfiltered}" = "true" ]; then
+        UNFILTERED_REASON="--allow_unfiltered set"
+    elif [ "\${N_OTHER}" -eq 0 ] && grep -Fxq '##source=OwnGenome-chip-to-vcf' header.txt; then
+        UNFILTERED_REASON="chip-to-vcf export"
+    fi
     if [ "\${N_PASS}" -gt 0 ]; then
         FILTER_STATUS=pass
-    elif [ "${allow_unfiltered}" = "true" ] && [ "\${N_DOT}" -gt 0 ]; then
+    elif [ -n "\${UNFILTERED_REASON}" ] && [ "\${N_DOT}" -gt 0 ]; then
         FILTER_STATUS=unfiltered
-        echo "WARNING: ${meta.id} has no PASS record; --allow_unfiltered set, treating FILTER '.' as PASS" >&2
+        echo "WARNING: ${meta.id} has no PASS record (\${UNFILTERED_REASON}), treating FILTER '.' as PASS in the working copy" >&2
         bcftools view ${vcf} \\
             | awk -F'\\t' -v OFS='\\t' '/^#/ { print; next } \$7 == "." { \$7 = "PASS" } { print }' \\
             | bcftools view -Oz -o ${meta.id}.unfiltered_as_pass.vcf.gz
