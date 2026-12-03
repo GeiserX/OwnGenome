@@ -258,6 +258,7 @@ fn agreement(with: &Value, without: &Value) -> Vec<String> {
         }
         let key = gene_variant(row);
         let resolved = matches!(key.0.as_str(), "TTN" | "LMNA")
+            && !footnote(row)
             && without_review
                 .iter()
                 .any(|r| footnote(r) && gene_variant(r) == key);
@@ -281,6 +282,28 @@ fn agreement(with: &Value, without: &Value) -> Vec<String> {
         }
     }
     bad
+}
+
+#[test]
+fn a_ttn_or_lmna_footnote_must_be_resolved_before_promotion() {
+    for (gene, variant) in [
+        ("TTN", "chr2:178600000 A>G"),
+        ("LMNA", "chr1:156100000 A>G"),
+    ] {
+        let card = |bucket: &str, footnote: &str| {
+            pycompat::json::loads(&format!(
+                r#"{{"{bucket}":[{{"gene":"{gene}","variant":"{variant}"{footnote}}}]}}"#
+            ))
+            .unwrap()
+        };
+        let footnote = r#","rule_condition":"truncation unresolved""#;
+        let before = card("not_reported", footnote);
+        assert!(agreement(&card("not_reported", footnote), &before).is_empty());
+        assert!(agreement(&card("clinvar_hits", ""), &before).is_empty());
+        let errors = agreement(&card("clinvar_hits", footnote), &before);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("promoted without resolved rule evidence"));
+    }
 }
 
 #[test]

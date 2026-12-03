@@ -336,6 +336,20 @@ impl Row {
     fn start_end(&self) -> Option<(i64, i64)> {
         Some((int(self.get("SV_start"))?, int(self.get("SV_end"))?))
     }
+
+    /// The deletion span in BED coordinates. The adapter writes a projected
+    /// start as the first deleted base, while other rows start at the anchor.
+    fn deletion_span(&self) -> Option<(i64, i64)> {
+        let (start, end) = self.start_end()?;
+        Some((
+            if self.get("OG_Projected_deletion") == "yes" {
+                start.checked_sub(1)?
+            } else {
+                start
+            },
+            end,
+        ))
+    }
 }
 
 /// The FORMAT and sample columns of AnnotSV's header: the column after
@@ -431,12 +445,17 @@ fn exon_edge(chrom: &str, start: i64, end: i64, tx: &Transcripts) -> (&'static s
 /// A DEL must affect coding bases. For other supported event types, a
 /// breakpoint must land inside a transcript of the overlapping gene.
 fn disrupted_genes(row: &Row, tx: &Transcripts) -> String {
-    let Some((start, end)) = row.start_end() else {
+    let kind = row.kind();
+    let span = if kind == "DEL" {
+        row.deletion_span()
+    } else {
+        row.start_end()
+    };
+    let Some((start, end)) = span else {
         return String::new();
     };
     let genes: HashSet<_> = row.get("Gene_name").split(';').collect();
     let c = chrom_key(row.get("SV_chrom"));
-    let kind = row.kind();
     let mut disrupted = std::collections::BTreeSet::new();
     for i in tx.window(c, start, end) {
         let t = &tx.chrom(c)[i];
@@ -1166,7 +1185,7 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
         let (edge, edge_detail) = if r.kind() != "DEL" {
             (".", String::new())
         } else {
-            match (&tx, r.start_end()) {
+            match (&tx, r.deletion_span()) {
                 (None, _) | (_, None) => ("not checked", String::new()),
                 (Some(t), Some((s, e))) => exon_edge(r.get("SV_chrom"), s, e, t),
             }
