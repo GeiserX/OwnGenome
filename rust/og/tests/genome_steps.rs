@@ -929,46 +929,49 @@ fn the_lpa_section_in_both_reports() {
     assert_eq!(s(at(sec, &["data", "flag"])), "high");
     assert!(
         s(at(sec, &["data", "flag_text"]))
-            .contains("1 risk allele at rs10455872 and rs3798220 and a low KIV-2 repeat count"),
+            .contains("1 G copy at rs10455872 and a low total KIV-2 repeat count"),
         "{sec:?}"
     );
     for want in [
-        "## Lp(a): LPA KIV-2 Repeat Count and Risk Variants",
+        "## Lp(a): LPA KIV-2 Repeat Count and LPA Markers",
         "KIV-2 repeats (both chromosomes): 20.0",
         &format!("{R1}: A/G (1 risk allele)"),
-        &format!("{R2}: T/T (0 risk alleles)"),
+        &format!("{R2}: T/T. The association of rs3798220 C"),
         ADVICE,
     ] {
         assert!(txt.contains(want), "the text section: {want}");
     }
     assert!(
         html.contains("<h2>Lp(a): LPA KIV-2 Repeat Count</h2>")
-            && html.contains("Genetic sign of high Lp(a)")
+            && html.contains("Genetic findings associated with higher Lp(a)")
     );
     assert!(html.contains(&e(ADVICE)));
     let (v, txt, html) = lpa_sample(&w, "typ", 38.0, 30.0, &[(R1, "A/A"), (R2, "T|T")]);
     assert_eq!(s(at(&v, &["sections", "lpa", "data", "flag"])), ".");
     assert!(
-        txt.contains("No genetic sign of a high Lp(a)")
-            && !html.contains("Genetic sign of high Lp(a)")
+        txt.contains("A blood test measures your Lp(a) level.")
+            && !html.contains("Genetic findings associated with higher Lp(a)")
     );
     let (_, txt, _) = lpa_sample(&w, "nov", 38.0, 30.0, &[]);
     assert!(
         txt.contains("rs10455872 and rs3798220: not read (step 42, the traits panel, did not run)"),
         "{txt}"
     );
-    let (_, txt, _) = lpa_sample(&w, "thin", 38.0, 3.0, &[(R1, "."), (R2, "C/C")]);
+    let (v, txt, html) = lpa_sample(&w, "thin", 38.0, 3.0, &[(R1, "."), (R2, "C/C")]);
+    assert_eq!(s(at(&v, &["sections", "lpa", "data", "flag"])), ".");
+    assert!(!html.contains("Genetic findings associated with higher Lp(a)"));
     for want in [
         "KIV-2 repeats: too little depth",
         &format!("{R1}: . (not read)"),
-        &format!("{R2}: C/C (2 risk alleles)"),
+        &format!("{R2}: C/C. The association of rs3798220 C"),
     ] {
         assert!(txt.contains(want), "{want}");
     }
     let (v, txt, _) = lpa_sample(&w, "thin0", 38.0, 3.0, &[]);
     assert_eq!(s(at(&v, &["sections", "lpa", "data", "flag"])), ".");
     assert!(
-        txt.contains("Not determined") && !txt.contains("No genetic sign"),
+        txt.contains("KIV-2 repeats: too little depth")
+            && txt.contains("A blood test measures your Lp(a) level."),
         "never a negative result"
     );
     let none = w.dir("none/S");
