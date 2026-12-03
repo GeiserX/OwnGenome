@@ -877,7 +877,6 @@ pub fn annotsv_merge_benign(
     let rest: Vec<String> = [
         "--name",
         &name,
-        "--init",
         "--cpus",
         "2",
         "--memory",
