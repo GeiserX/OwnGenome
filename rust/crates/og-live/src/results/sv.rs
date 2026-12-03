@@ -467,6 +467,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let genes = all.join(", ");
             let kind = text_or(val(x, "type"), "structural change");
             let class = val(x, "acmg_class");
+            let gt = val(x, "gt");
+            let depth_only = str_val(val(x, "caller")) == "cnvpytor"
+                && matches!(str_val(gt), "" | "." | "./." | ".|.");
+            let genotype = if depth_only {
+                s("unresolved (read-depth evidence)")
+            } else {
+                gt.clone()
+            };
             let sv = val(x, "sv");
             let length = num(get(x, "length"))
                 .or_else(|| string(x, "length").trim().parse().ok())
@@ -475,7 +483,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .abs() as i128;
             let length = pycompat::fmt::int_grouped(length);
             let summary_genes = if genes.is_empty() { "no gene" } else { &genes };
-            Ok(Some(Finding::new(if text(class) == "5" { Level::Act } else { Level::Review },
+            Ok(Some(Finding::new(if text(class) == "5" && !depth_only { Level::Act } else { Level::Review },
                 "structural-variants", &["sv", &text_or_null(sv)], format!("Large {kind} over {summary_genes}"),
                 format!("A {kind} of {length} bases that AnnotSV ranks class {}. Short reads can misplace large changes: confirm it.", text(class)))
                 .gene(gene)
@@ -483,7 +491,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .detail(text_or(sv, ""))
                 .event(EventKey::from_parts(str_val(val(x, "type")), str_val(sv)))
                 .evidence("Class", class).evidence("Callers", &s(&annotsv_support(summary, &D::new(x, "AnnotSV row"))?))
-                .evidence("Genotype", val(x, "gt"))
+                .evidence("Genotype", &genotype)
                 .evidence("Benign records", &benign_records(x)?)
                 .evidence_fields(x, &[("Same-size benign record at 1% or more", "clinical_common")])
                 .evidence("Benign-set AF", &frequency(x)?)
@@ -797,6 +805,25 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    #[test]
+    fn cnvpytor_class_five_with_unresolved_genotype_stays_review() {
+        let summary = parse(
+            r#""annotsv": {"state": "ok", "data": {"count": 2, "consensus": null, "rows": [
+                {"type": "DEL", "sv": "chr1:1000-5000", "acmg_class": "5",
+                 "genes": ["G1"], "caller": "cnvpytor", "gt": "./."},
+                {"type": "DEL", "sv": "chr1:6000-10000", "acmg_class": "5",
+                 "genes": ["G1"], "caller": "cnvpytor", "gt": "0/1"}]}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found[0].level, Level::Review);
+        assert!(
+            evidence_of(&found[0])
+                .iter()
+                .any(|e| e.contains("unresolved (read-depth evidence)"))
+        );
+        assert_eq!(found[1].level, Level::Act);
     }
 
     /// A legacy row (no per-record evidence, no "no frequency data" marker)

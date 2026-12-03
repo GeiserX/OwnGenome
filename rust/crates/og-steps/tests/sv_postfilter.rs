@@ -971,6 +971,32 @@ fn the_rule_table() {
 }
 
 #[test]
+fn cnvpytor_depth_support_does_not_supply_a_genotype() {
+    let scratch = Scratch::new("cnvpytor-unresolved-gt");
+    let input = scratch.put(
+        "calls.tsv",
+        concat!(
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_length\tSV_type\tACMG_class\tGene_name\tFILTER\tINFO\tFORMAT\tX\n",
+            "unresolved\t20\t31000001\t31200000\t-199999\tDEL\t5\tBRCA1\tPASS\tSVCALLER=cnvpytor\tGT\t./.\n",
+            "failed_ft\t20\t31000001\t31200000\t-199999\tDEL\t5\tBRCA1\tPASS\tSVCALLER=cnvpytor\tGT:FT\t./.:LowQual\n",
+            "reference\t20\t31000001\t31200000\t-199999\tDEL\t5\tBRCA1\tPASS\tSVCALLER=cnvpytor\tGT\t0/0\n",
+            "manta\t20\t31000001\t31200000\t-199999\tDEL\t5\tBRCA1\tPASS\tSVCALLER=manta\tGT\t./.\n",
+        ),
+    );
+    let options = opts(&input, &scratch.path("checked.tsv"));
+    let (rows, summary) = run(&options, "ID");
+    assert_eq!(rows.len(), 4, "{summary}");
+    assert_eq!(rows["unresolved"]["ACMG_class"], "5");
+    assert_eq!(rows["unresolved"]["Depth_support"], "yes");
+    assert_eq!(rows["unresolved"]["X"], "./.");
+    assert!(!rows["unresolved"]["Rule"].contains("source_call_not_supported"));
+    for id in ["failed_ft", "reference", "manta"] {
+        assert_eq!(rows[id]["ACMG_class"], "3");
+        assert!(rows[id]["Rule"].contains("source_call_not_supported"));
+    }
+}
+
+#[test]
 fn checked_rows_preserve_source_filter_and_gene_disruption() {
     let scratch = Scratch::new("secondary-findings");
     let input = scratch.put(
@@ -993,6 +1019,9 @@ fn checked_rows_preserve_source_filter_and_gene_disruption() {
     assert_eq!(rows.len(), 5, "{summary}");
     assert_eq!(rows["exonic"]["Source_filter"], "PASS");
     assert_eq!(rows["failed"]["Source_filter"], "LowQual");
+    assert_eq!(rows["failed"]["ACMG_class"], "3");
+    assert!(rows["failed"]["Rule"].contains("source_call_not_supported"));
+    assert_eq!(rows["exonic"]["ACMG_class"], "5");
     assert_eq!(rows["exonic"]["Disrupted_genes"], "BRCA1");
     assert_eq!(rows["intronic"]["Disrupted_genes"], "");
     assert_eq!(rows["intact"]["Disrupted_genes"], "");
