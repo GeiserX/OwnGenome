@@ -332,18 +332,19 @@ fn run_in_capture(
         rw: rw.iter().map(|d| (*d).to_owned()).collect(),
     };
     let e = Engine::from_vars(&r.vars);
-    let argv = match ri.argv(&Place::from_vars(&r.vars), rest) {
+    let (argv, name) = match ri.managed_argv(&Place::from_vars(&r.vars), rest) {
         Ok(a) => a,
         Err(m) => {
             let _ = writeln!(err, "{m}");
             return (1, String::new());
         }
     };
-    match child::output(
+    match child::container_output(
         Command::new(&e.cmd)
             .args(&argv)
             .stdin(Stdio::inherit())
             .stderr(Stdio::inherit()),
+        name,
     ) {
         Ok(o) => (
             o.status.code().unwrap_or(1),
