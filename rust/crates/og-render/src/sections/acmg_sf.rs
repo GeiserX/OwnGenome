@@ -319,7 +319,17 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 None => None,
             };
             let reason = if let Some(condition) = x.opt("rule_condition")? {
-                condition.text()?
+                let condition = condition.text()?;
+                // A severity reason saved beside a rule condition stays visible.
+                let saved = match x.opt("severity")? {
+                    Some(_) => x.s("reason")?,
+                    None => condition.clone(),
+                };
+                if saved == condition {
+                    condition
+                } else {
+                    format!("{condition}; {saved}")
+                }
             } else if held.is_some() {
                 // A held call keeps the collector's reason, not a phase fallback.
                 x.s("reason")?
