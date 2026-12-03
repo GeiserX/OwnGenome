@@ -27,6 +27,8 @@ const MOTIF_KEYS: [&str; 7] = [
 ];
 /// The repeats STRchive leaves out, read when step 09 sized them.
 const EXTRA_SETUP: &str = "STR_EXTRA_LOCI=yes ./scripts/setup.sh --strchive-data <genome_dir>";
+const LRP12_REVIEW_MIN: i128 = 50;
+const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121";
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
 const UGT1A1_SOURCE: &str = "Gammal et al. 2016, PMID 26417955";
@@ -277,6 +279,16 @@ struct ClinicalBand {
 
 fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
     let (status, note, citation) = match locus {
+        "LRP12" if (46..LRP12_REVIEW_MIN).contains(&n) => (
+            "uncertain",
+            "The significance of 46–49 LRP12 CGG repeats is uncertain. Confirm the repeat size if clinically relevant.",
+            LRP12_CITATION,
+        ),
+        "LRP12" if n >= LRP12_REVIEW_MIN => (
+            "uncertain",
+            "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.",
+            LRP12_CITATION,
+        ),
         "ATXN1" if (39..=44).contains(&n) => (
             "uncertain",
             "CAT interruptions can change the meaning of 39–44 repeats. This screen does not determine their pattern.",
@@ -325,6 +337,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
 /// even if another allele falls in a less conclusive range.
 fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
     let (boundary, note, citation) = match locus {
+        "LRP12" => (
+            LRP12_REVIEW_MIN,
+            "This reaches the range reported in people with LRP12-related neuromuscular disease. A clinical laboratory can confirm the expansion. Diagnosis also depends on clinical findings.",
+            LRP12_CITATION,
+        ),
         "ATXN1" => (
             45,
             "This is above the 39–44 range. A clinical test can confirm the expansion and check for CAT interruptions.",
@@ -590,7 +607,11 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 })
                 .collect::<Vec<Sizing>>()
         };
-        let sizing = sized_against(path_min);
+        let sizing = sized_against(if rep == "LRP12" {
+            Some(LRP12_REVIEW_MIN)
+        } else {
+            path_min
+        });
         let status: Vec<&str> = if st.is_some() {
             info.get("STR_STATUS")
                 .copied()
@@ -689,7 +710,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                 item.put("clinical_note", s(why));
                 item.put("clinical_citation", s("https://strchive.org/"));
                 clinical_status = Some("not_graded");
-            } else if matches!(rep.as_str(), "ATXN1" | "PHOX2B" | "PABPN1" | "FMR1") {
+            } else if matches!(
+                rep.as_str(),
+                "ATXN1" | "PHOX2B" | "PABPN1" | "FMR1" | "LRP12"
+            ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.
                 clinical_status = apply_clinical_policy(
