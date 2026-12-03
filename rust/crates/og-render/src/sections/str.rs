@@ -107,10 +107,20 @@ pub fn status(l: &Value) -> Result<String, Malformed> {
     st.map_or(Ok(String::new()), py)
 }
 
-/// The isolated CTA tract and unsupported grades in older summaries are withheld.
+/// The TAF1 reference repeat is outside the insertion associated with XDP.
+pub fn taf1_reference_repeat(l: &Value) -> Result<bool, Malformed> {
+    Ok(matches!(
+        text_or_empty(l, "locus")?.as_str(),
+        "TAF1" | "XDP_TAF1"
+    ))
+}
+
+/// The TAF1 reference repeat and isolated SCA8 tract are withheld.
+/// Older summaries also lack STRchive source decisions for several loci.
 pub fn withheld_in_saved_summary(d: &Value, l: &Value) -> Result<bool, Malformed> {
     let locus = text_or_empty(l, "locus")?;
-    Ok(locus == "ATXN8OS_CTA"
+    Ok(taf1_reference_repeat(l)?
+        || locus == "ATXN8OS_CTA"
         || (!matches!(get(d, "withheld_by_source", PATH)?, Some(Value::Bool(true)))
             && matches!(locus.as_str(), "DMD" | "DIP2B" | "NIPA1" | "GOLGA8A")))
 }
@@ -136,11 +146,20 @@ fn recollection_note(l: &Value) -> Result<Option<&'static str>, Malformed> {
         "C9ORF72" => Some(
             "Smaller C9ORF72 expansions have uncertain clinical significance. There is no validated diagnostic cutoff. Refresh the repeat section to apply the current interpretation.",
         ),
+        "PRNP" => Some(
+            "The reference tract has four octapeptides and is measured separately from the adjacent nonapeptide. One to four extra octapeptides have uncertain clinical significance. Refresh this summary from the original repeat calls to assess the evidence. A targeted clinical PRNP test can confirm the repeat sequence and size.",
+        ),
+        "ZFHX3" => Some(
+            "Short-read estimates of 42 or more GGC repeats have been reported in people with SCA4. Refresh this summary from the original repeat calls to assess the sizing evidence. Clinical testing can confirm repeat length and check for interruptions.",
+        ),
         _ => None,
     })
 }
 
 pub fn clinical_status(l: &Value) -> Result<String, Malformed> {
+    if taf1_reference_repeat(l)? {
+        return Ok("not_graded".to_owned());
+    }
     let stored = text_or_empty(l, "clinical_status")?;
     if stored.is_empty() && recollection_note(l)?.is_some() {
         Ok("uncertain".to_owned())
@@ -153,6 +172,9 @@ pub fn clinical_status(l: &Value) -> Result<String, Malformed> {
 pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
     if is_str(at(l, "sizing")?, "no_call") {
         return status(l);
+    }
+    if taf1_reference_repeat(l)? {
+        return Ok("reference repeat only".to_owned());
     }
     let stored = clinical_status(l)?;
     let clinical = if withheld_in_saved_summary(d, l)? {
@@ -177,6 +199,9 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
 }
 
 pub fn clinical_text(l: &Value) -> Result<Option<String>, Malformed> {
+    if taf1_reference_repeat(l)? {
+        return Ok(Some("This reference repeat is outside the disease-associated TAF1 SVA insertion. XDP is not assessed by this repeat count. See the step 50 insertion screen if available. A nearby SVA call needs targeted clinical confirmation of the insertion. (https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/)".to_owned()));
+    }
     let note = text_or_empty(l, "clinical_note")?;
     if note.is_empty() {
         return Ok(recollection_note(l)?.map(str::to_owned));
@@ -237,7 +262,17 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
     }))
 }
 
-fn flagged_label(flagged: &[Value]) -> &'static str {
+fn shown_flags(d: &Value) -> Result<Vec<&Value>, Malformed> {
+    let mut shown = Vec::new();
+    for row in list(d, "flagged")? {
+        if !taf1_reference_repeat(row)? {
+            shown.push(row);
+        }
+    }
+    Ok(shown)
+}
+
+fn flagged_label(flagged: &[&Value]) -> &'static str {
     if flagged
         .iter()
         .any(|l| clinical_status(l).is_ok_and(|status| !status.is_empty()))
@@ -267,7 +302,9 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
             t.to_owned()
         });
     }
-    if let Some(m) = at(l, "normal_max")?.filter(|v| truthy(v)) {
+    if !taf1_reference_repeat(l)?
+        && let Some(m) = at(l, "normal_max")?.filter(|v| truthy(v))
+    {
         let source = if !clinical_status(l)?.is_empty() {
             "Stranger normal max"
         } else {
@@ -291,10 +328,10 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
             py(need(l, "penetrance_citation", &path)?)?
         ));
     }
-    let clinical = if withheld_in_saved_summary(d, l)? {
-        None
-    } else {
+    let clinical = if taf1_reference_repeat(l)? || !withheld_in_saved_summary(d, l)? {
         clinical_text(l)?
+    } else {
+        None
     };
     if let Some(note) = clinical {
         out.push(note);
@@ -416,7 +453,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let d = sec.data;
     let g = |k: &str| get(d, k, PATH);
     w.push(format!("  Loci in output: {}", py(sec.need("records")?)?));
-    let flagged = list(d, "flagged")?;
+    let flagged = shown_flags(d)?;
     if g("stranger_outdated")?.is_some_and(truthy) {
         w.push(
             "  Stranger's result is older than ExpansionHunter's: rerun step 9b. No locus is \
@@ -429,13 +466,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 .to_owned(),
         );
     } else if !flagged.is_empty() {
-        w.push(format!(
-            "  {}: {}",
-            flagged_label(flagged),
-            len(sec.need("flagged")?, "flagged")?
-        ));
+        w.push(format!("  {}: {}", flagged_label(&flagged), flagged.len()));
         let loci = list(d, "loci")?;
-        for l in flagged {
+        for &l in &flagged {
             let path = format!("{PATH}.flagged[]");
             let locus = need(l, "locus", &path)?;
             let full = full_row(loci, l, locus);
@@ -551,8 +584,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if shows_body(&sec) {
         let d = sec.data;
         let g = |k: &str| get(d, k, PATH);
-        let flagged = list(d, "flagged")?;
-        let label = flagged_label(flagged).to_owned();
+        let flagged = shown_flags(d)?;
+        let label = flagged_label(&flagged).to_owned();
         body.push(if g("stranger_outdated")?.is_some_and(truthy) {
             Line::Stat(
                 label,
