@@ -237,6 +237,9 @@ pub(super) fn curl(url: &str, method: Method, timeout: Duration) -> Result<Statu
         Method::Head => command.arg("-I"),
         Method::Range => command.args(["-r", "0-0", "--max-filesize", "1"]),
     };
+    if url.starts_with("http://127.0.0.1:") {
+        command.args(["--noproxy", "127.0.0.1"]);
+    }
     let result = command
         .arg(url)
         .output()

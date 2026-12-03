@@ -65,12 +65,13 @@ jvm_rule="$(dirname "${BASH_SOURCE[0]}")/../../lib/jvm-heap.sh"
 # that is a script body, one with a space or a newline in it. A tool's name
 # as a plain argument (og exomiser prepare) is not one.
 jvm_heap_check() {
-  local image=$1 a line jvm=false heaps h v ceil
+  local image=$1 a line jvm=false heaps h v ceil command
   local tools='java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser|hap\.py'
   local at_start="(^|[;|&(])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(${tools})([[:space:]]|$)"
   shift
   case "${entrypoint##*/}" in java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser|hap.py) jvm=true ;; esac
-  case "${1##*/}" in java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser|hap.py) jvm=true ;; esac
+  command=${1:-}
+  case "${command##*/}" in java|gatk|beagle|hap-ibd|haplogrep3|haplocheck|gridss|exomiser|hap.py) jvm=true ;; esac
   for a in "$@"; do
     case "$a" in *[[:space:]]*) ;; *) continue ;; esac
     while IFS= read -r line; do

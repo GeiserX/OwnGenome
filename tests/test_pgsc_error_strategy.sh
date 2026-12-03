@@ -118,15 +118,36 @@ audit() {
         }
         return 1
       }
+      # Keep offsets so a selector from the structural text can be named
+      # using the original code. Quotes and escaped characters delimit
+      # strings before comment markers and braces are interpreted.
+      function scan(s, keep_strings,   i,c,quote,out) {
+        for (i = 1; i <= length(s); i++) {
+          c = substr(s, i, 1)
+          if (quote != "") {
+            out = out (keep_strings ? c : " ")
+            if (c == "\\" && i < length(s)) {
+              ++i
+              out = out (keep_strings ? substr(s, i, 1) : " ")
+            } else if (c == quote) quote = ""
+          } else if (c == "/" && substr(s, i+1, 1) == "/") break
+          else if (c == "\042" || c == "\047") {
+            quote = c
+            out = out (keep_strings ? c : " ")
+          } else out = out c
+        }
+        return out
+      }
       BEGIN { n = split(covered, c, "|"); for (i = 1; i <= n; i++) if (c[i] != "") ok[c[i]] = 1
               nf = rel ~ /\.nf$/ }
       {
         line = $0
-        code = line; sub(/\/\/.*$/, "", code)
+        code = scan(line, 1)
+        structure = scan(line, 0)
         if (nf && code ~ /^[[:space:]]*process[[:space:]]+[A-Za-z_][A-Za-z0-9_]*/) {
           split(code, w, /[[:space:]]+/); proc = (w[1] == "" ? w[3] : w[2]); sub(/[^A-Za-z0-9_].*$/, "", proc)
         }
-        if (code ~ /errorStrategy/) {
+        if (structure ~ /errorStrategy/) {
           if (nf) {
             if (code !~ /^[[:space:]]*errorStrategy([^A-Za-z0-9_]|$)/)
               print rel ":" FNR ": an errorStrategy that is not a process directive: " line
@@ -140,7 +161,7 @@ audit() {
             # its braces, so depth never enters it: the line is the context. The
             # selector is read where withLabel or withName starts, so a one-line
             # process { withLabel:x { ... } } is the selector, not "process".
-            if (match(code, /with(Label|Name)[[:space:]]*:[^{]*\{/)) { top = substr(code, RSTART, RLENGTH - 1); sub(/[[:space:]]+$/, "", top) }
+            if (match(structure, /with(Label|Name)[[:space:]]*:[^{]*\{/)) { top = substr(code, RSTART, RLENGTH - 1); sub(/[[:space:]]+$/, "", top) }
             if (top == "process") { }
             else if (top ~ /^with(Label|Name)[[:space:]]*:/ && safe(code)) { }
             else print rel ":" FNR ": an errorStrategy under \"" top "\" that may be finish: " line
@@ -152,7 +173,7 @@ audit() {
           # brace the line leaves open gets the text before it as its head, any
           # further one gets "", which no withLabel/withName or "process" test
           # matches (fail-closed).
-          s = line; gsub(/\047[^\047]*\047|"[^"]*"/, "", s); sub(/\/\/.*$/, "", s)
+          s = structure
           opens = gsub(/\{/, "{", s); closes = gsub(/\}/, "}", s)
           h = s; sub(/\{.*$/, "", h); gsub(/^[[:space:]]+|[[:space:]]+$/, "", h)
           for (k = opens - closes; k > 0; k--) { depth++; head[depth] = (k == opens - closes ? h : "") }
@@ -287,11 +308,16 @@ multi a "withName: 'PLANTED_A' { ext.when = {" "    true" "}" "    errorStrategy
 multi b "withLabel: planted_b {" "    ext.args = '--sep }'" "    errorStrategy = 'finish'" "}"
 multi c "ext.args = 'http://example.org'; withLabel: planted_c {" "    errorStrategy = 'finish'" "}"
 multi d "withLabel: planted_d {" "    ext.args = '--x {'" "    errorStrategy = 'retry'" "}"
+multi e "withLabel: planted_e {" '    ext.args = "an escaped quote \" and brace }"' "    errorStrategy = 'finish'" "}"
+printf '%s\n' 'process { ext.url = "https://example.org/a"; withLabel: planted_f { errorStrategy = "finish" } }' \
+  > "${P}/conf/planted_multi_f.config"
 MULTI=$(audit "$P" "$(names "$PL")" | grep 'conf/planted_multi_' || true)
-if [ "$(grep -c . <<< "$MULTI")" = 3 ] \
+if [ "$(grep -c . <<< "$MULTI")" = 5 ] \
   && grep -q 'conf/planted_multi_a.config:5: an errorStrategy under "withName:' <<< "$MULTI" \
   && grep -q 'conf/planted_multi_b.config:4: an errorStrategy under "withLabel: planted_b"' <<< "$MULTI" \
-  && grep -q 'conf/planted_multi_c.config:3: ' <<< "$MULTI"; then
+  && grep -q 'conf/planted_multi_c.config:3: ' <<< "$MULTI" \
+  && grep -q 'conf/planted_multi_e.config:4: ' <<< "$MULTI" \
+  && grep -q 'conf/planted_multi_f.config:1: ' <<< "$MULTI"; then
   ok "the audit reports a 'finish' after a closure opened on the selector's line, after a '}' in a string and after a URL, and accepts a 'retry' after a '{' in a string and each generic line after them"
 else
   bad "the audit misreads multi-line selectors: ${MULTI:-nothing}"

@@ -1855,7 +1855,7 @@ static GIT_PROGRESS: LazyLock<Regex> = LazyLock::new(|| {
     // how far it got when the terminal was drawn, which two runs of the
     // same clone print at other points.
     Regex::new(
-        r"^(remote: )?((Enumerating|Counting|Compressing|Receiving|Unpacking) objects|Resolving deltas|Updating files):\s+\d{1,3}% |^remote: Total \d+ ",
+        r"^(remote: )?((Enumerating|Counting|Compressing|Receiving|Unpacking) objects|Resolving deltas|Updating files):\s+\d{1,3}% |^(remote: )?Enumerating objects: \d+(, done\.)?$|^remote: Total \d+ ",
     )
     .expect("a valid pattern")
 });
@@ -2502,7 +2502,7 @@ Runtime.totalMemory()=100\n";
         // git clone's progress rows come at other points in two runs, and
         // the stage mktemp made has a new name each run.
         let l = masked_log(
-            "Cloning into '/g/reference/.pypgx.oR0S9n/bundle'...\nremote: Total 391 (delta 18), reused 5 (delta 0)\nReceiving objects:  40% (3/7)\rUpdating files:  96% (357/369)\rUpdating files: 100% (369/369), done.\nNote: switching to 'abc'.\n",
+            "Cloning into '/g/reference/.pypgx.oR0S9n/bundle'...\nremote: Enumerating objects: 391, done.\nremote: Total 391 (delta 18), reused 5 (delta 0)\nReceiving objects:  40% (3/7)\rUpdating files:  96% (357/369)\rUpdating files: 100% (369/369), done.\nNote: switching to 'abc'.\n",
         );
         assert_eq!(
             l,
