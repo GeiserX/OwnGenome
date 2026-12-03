@@ -8,8 +8,8 @@ use super::model::{Section, State};
 use super::sections::Data;
 use super::text::{self, cell, stripped};
 use indexmap::IndexMap;
-use og_steps::pgx_rules::{is_call, same_diplotype};
-use og_steps::pypgx_summary::{LOW_GQ, NOT_CALLABLE};
+use og_steps::pgx_rules::{CYP2D6_GT_OK, is_call, same_diplotype};
+use og_steps::pypgx_summary::{LOW_GQ, NOT_CALLABLE, cyp2d6_phenotype};
 use pycompat::csv::DictRow;
 use pycompat::json::Value;
 use pycompat::text::{lower, strip, upper};
@@ -502,21 +502,13 @@ fn probable(
     {
         return None;
     }
-    if depth_status.is_some_and(|d| d != "ok") {
-        return None;
-    }
-    let [phenotype, filter, quality] = evidence.cloned().unwrap_or_default();
-    // A row without the evidence passes None, which neither list holds.
-    let have = evidence.is_some();
-    if !have
-        || !matches!(filter.as_str(), "PASS" | "none")
-        || !matches!(quality.as_str(), "ok" | "N/A")
-    {
+    let [_, filter, quality] = evidence?;
+    if depth_status != Some("ok") || filter != "PASS" || quality != CYP2D6_GT_OK {
         return None;
     }
     Some(Probable {
         diplotype: strip(diplotype, None).to_owned(),
-        phenotype: strip(&phenotype, None).to_owned(),
+        phenotype: cyp2d6_phenotype(diplotype)?.to_owned(),
     })
 }
 
@@ -707,7 +699,7 @@ mod tests {
     fn pypgx_alone_is_probable_only_on_clean_evidence() {
         let ev = |filter: &str, quality: &str| {
             Some([
-                "Normal Metabolizer".to_owned(),
+                "Ultrarapid Metabolizer".to_owned(),
                 filter.to_owned(),
                 quality.to_owned(),
             ])
@@ -717,30 +709,33 @@ mod tests {
             filter: Some(f.into()),
         };
         let p = |e: Option<[String; 3]>, c: Option<&Cyrius>, depth: &str| {
-            probable("*1/*2", e.as_ref(), c, Some(depth))
+            probable("*2x2/*41", e.as_ref(), c, Some(depth))
         };
         assert_eq!(
-            p(ev("PASS", "ok"), None, "ok"),
+            p(ev("PASS", CYP2D6_GT_OK), None, "ok"),
             Some(Probable {
-                diplotype: "*1/*2".into(),
+                diplotype: "*2x2/*41".into(),
                 phenotype: "Normal Metabolizer".into()
             })
         );
         let none = cy("None", "Not_assigned_to_haplotypes");
         assert!(
-            p(ev("PASS", "ok"), Some(&none), "ok").is_some(),
+            p(ev("PASS", CYP2D6_GT_OK), Some(&none), "ok").is_some(),
             "Cyrius ran, no call"
         );
         assert!(
-            p(ev("PASS", "ok"), None, "unreliable").is_none(),
+            p(ev("PASS", CYP2D6_GT_OK), None, "unreliable").is_none(),
             "a failed depth check"
         );
-        let call = cy("*1/*2", "PASS");
+        let call = cy("*2x2/*41", "PASS");
         assert!(
-            p(ev("PASS", "ok"), Some(&call), "ok").is_none(),
+            p(ev("PASS", CYP2D6_GT_OK), Some(&call), "ok").is_none(),
             "two callers decide"
         );
         for (filter, quality) in [
+            ("PASS", "ok"),
+            ("none", "N/A"),
+            ("PASS", "CYP2D6 reference allele not verified"),
             ("PASS", "low-confidence: check the reads"),
             ("not PASS: chr22:42128945 C>T RefCall", "ok"),
             ("not in pypgx's table: *99", "ok"),
@@ -755,7 +750,9 @@ mod tests {
             p(None, None, "ok").is_none(),
             "a summary without the columns"
         );
-        assert!(probable("None", ev("PASS", "ok").as_ref(), None, None).is_none());
+        let verified = ev("PASS", CYP2D6_GT_OK);
+        assert!(probable("*2x2/*41", verified.as_ref(), None, None).is_none());
+        assert!(probable("None", verified.as_ref(), None, Some("ok")).is_none());
     }
 
     /// Step 27's phenotypes table with these rows, read as the summary reads
