@@ -574,8 +574,10 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 0
             };
             let needs_second = recessive && expansion_count < 2;
-            let act =
-                (clinical == "action" || clinical.is_empty() && full.is_some()) && !needs_second;
+            let note = repeats::clinical_text(l)?;
+            let act = (clinical == "action"
+                || clinical.is_empty() && note.is_none() && full.is_some())
+                && !needs_second;
             let next = if act {
                 "See a clinical geneticist."
             } else {
