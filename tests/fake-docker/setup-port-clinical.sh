@@ -45,10 +45,11 @@ side_tree() {
         if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -s "$f" ]; then continue; fi ;;
     esac
     m=$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")
-    case "$f" in */.extract.*) f="${f%%/.extract.*}/.extract.X" ;; esac
-    if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"
-    elif [ -d "$f" ]; then printf '%s/ %s\n' "$f" "$m"
-    else printf '%s %s %s\n' "$f" "$m" "$(cksum < "$f")"; fi
+    label=$f
+    case "$f" in */.extract.*) label="${f%%/.extract.*}/.extract.X" ;; esac
+    if [ -L "$f" ]; then printf '%s -> %s\n' "$label" "$(readlink "$f")"
+    elif [ -d "$f" ]; then printf '%s/ %s\n' "$label" "$m"
+    else printf '%s %s %s\n' "$label" "$m" "$(cksum < "$f")"; fi
   done)
 }
 

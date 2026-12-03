@@ -138,6 +138,7 @@ fn a_cache_is_unpacked_checked_and_moved_into_place() {
         staging_left(Path::new(&dir)).is_empty(),
         "the staging folders are gone"
     );
+    assert!(staging_left(&Path::new(&dir).join("homo_sapiens")).is_empty());
     assert!(
         Path::new(&tarball).is_file(),
         "the checked tarball stays in the downloads folder"
@@ -204,6 +205,10 @@ fn a_tarball_of_another_layout_is_refused() {
             "{case}: staging left"
         );
         assert!(
+            staging_left(&Path::new(&dir).join("homo_sapiens")).is_empty(),
+            "{case}: staging left under homo_sapiens"
+        );
+        assert!(
             String::from_utf8_lossy(&err).contains(&format!(
                 "ERROR: could not unpack {tarball} into a 116_GRCh38 cache.\n"
             )),
@@ -212,6 +217,34 @@ fn a_tarball_of_another_layout_is_refused() {
         );
         let _ = fs::remove_dir_all(&d);
     }
+}
+
+#[test]
+fn an_existing_cache_retries_pending_archive_cleanup() {
+    let d = scratch("retry-cleanup");
+    let g = d.join("g");
+    let dir = g.join("vep_cache");
+    let info = dir.join("homo_sapiens/116_GRCh38/info.txt");
+    fs::create_dir_all(info.parent().unwrap()).unwrap();
+    fs::write(&info, "cache").unwrap();
+    let dl = d.join("downloads");
+    fs::create_dir_all(&dl).unwrap();
+    let archive = dl.join("cache.tar.gz");
+    let checksum = dl.join("cache.tar.gz.checksum");
+    fs::write(&checksum, "left after earlier cleanup").unwrap();
+    let r = run_for(&g, &dl, false);
+    assert!(clinical::install_cache_from(
+        &r,
+        dir.to_str().unwrap(),
+        "116",
+        "unused",
+        archive.to_str().unwrap(),
+        "unused",
+        &mut Vec::new(),
+        &mut Vec::new()
+    ));
+    assert!(info.exists());
+    assert!(!checksum.exists());
 }
 
 /// A cache folder there without info.txt stops with bash's message, before
