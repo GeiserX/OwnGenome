@@ -1,0 +1,1 @@
+- Reduce peak memory in step 50 (MEGAnE) by setting `BATCH_SIZE=10000` for the BLAST search of unmapped reads in both the Bash step and the Nextflow `MEI` process.

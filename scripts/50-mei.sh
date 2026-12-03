@@ -128,7 +128,9 @@ NOSEX=()
 grep -qE '^(chr)?X$' "${P}_mei_mainchr.txt" || NOSEX=(-no_sex_chr)
 ln -s "$REF_FASTA_C" "${WORK}/ref.fa"
 cp "${REF_FASTA}.fai" "${WORK}/ref.fa.fai"
-run_in -w "$WC" --cpus "$THREADS" --memory 16g "$MEGANE_IMAGE" call_genotype_38 -i "$B" -fa "${WC}/ref.fa" -mk "$(cpath "$MK")" \
+# Reduce peak memory in the BLAST search of unmapped reads. The Nextflow MEI
+# process uses the same query batch size.
+run_in -w "$WC" --cpus "$THREADS" --memory 16g -e BATCH_SIZE=10000 "$MEGANE_IMAGE" call_genotype_38 -i "$B" -fa "${WC}/ref.fa" -mk "$(cpath "$MK")" \
   -mainchr "${O}_mei_mainchr.txt" -sex "$SEX" ${NOSEX[@]+"${NOSEX[@]}"} -sample_name "$SAMPLE" -p "$THREADS" -only_ins -outdir "${WC}/out"
 VCF="${WORK}/out/MEI_final_percentile_genotyped.vcf"
 if [ ! -s "$VCF" ] && [ -s "${WORK}/out/MEI_final_failed_genotyped.vcf" ]; then

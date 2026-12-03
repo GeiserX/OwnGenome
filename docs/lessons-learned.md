@@ -628,6 +628,11 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 - **Why:** with a trace, report or timeline on, Nextflow's task wrapper lists the task's processes with `ps -e -o pid= -o ppid=` to measure its memory, and checks for `ps` first. MEGAnE's image does not have it, and it is the only image there is.
 - **Fix:** `modules/local/mei/resources/usr/bin/ps` prints those two columns from `/proc`. It is a module binary (`nextflow.enable.moduleBinaries = true`), so it is on the PATH of the three tasks of `modules/local/mei` only.
 
+### MEGAnE's BLAST search of unmapped reads can run out of memory
+- A BLAST query batch exhausted the container's memory during a whole-genome run.
+- Peak memory depends on how BLAST groups query sequences into batches. Smaller batches can use less memory.
+- `scripts/50-mei.sh` passes `BATCH_SIZE=10000` to `run_in`, and the `MEI` process exports it. The setting reduced peak memory for the failing batch. Changing batch size can affect which hits BLAST keeps when hits tie. `tests/fake-docker/mei-blast-batch-size.sh` checks both entry points.
+
 ### The staphb samtools image cannot read a BAM over https
 - **Failed:** streaming the GIAB BAM's chr20 with `SAMTOOLS_IMAGE` failed with libcurl error 60.
 - **Why:** the image has no CA certificate bundle.
