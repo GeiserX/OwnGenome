@@ -385,7 +385,7 @@ mod tests {
             let engine = dir.join("engine");
             own_groups();
             std::thread::spawn(move || {
-                container_status(&mut Command::new(engine).arg("run"), "og-test".into()).unwrap();
+                container_status(Command::new(engine).arg("run"), "og-test".into()).unwrap();
             });
             wait_for("fake container to start", Duration::from_secs(5), || {
                 dir.join("running").exists()
