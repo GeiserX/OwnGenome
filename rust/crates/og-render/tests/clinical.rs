@@ -1296,3 +1296,28 @@ fn a_held_severity_row_keeps_its_severity_reason_alone_in_the_apart_lines() {
         ["GENEC chr3:300 G>C unknown (ClinVar): not reported, hypomorph allele"]
     );
 }
+
+#[test]
+fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
+    // Synthetic: one gene rule carries both a limit and a severity entry.
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [
+            {"gene": "GENED", "variant": "chr4:400 C>T", "genotype": "unknown",
+             "source": "ClinVar", "rule_condition": "Needs case evidence",
+             "severity": "hypomorph", "call_evidence": "Held call",
+             "reason": "D1: hypomorph allele"},
+            {"gene": "GENEE", "variant": "chr5:500 C>T", "genotype": "het",
+             "source": "ClinVar", "rule_condition": "Needs case evidence",
+             "severity": "hypomorph", "reason": "E1: hypomorph allele"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "GENED chr4:400 C>T unknown (ClinVar): not reported, Needs case evidence; D1: hypomorph allele",
+            "GENEE chr5:500 C>T het (ClinVar): not reported, Needs case evidence; E1: hypomorph allele",
+        ]
+    );
+}
