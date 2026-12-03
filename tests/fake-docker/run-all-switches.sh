@@ -24,6 +24,8 @@
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
 export GENOME_DIR="${CASE_WORK}/genome" SKIP_VALIDATION=true
+# Keep the fake engine from imposing a smaller memory cap than the host in this case.
+export FAKE_DOCKER_MEM_BYTES=$(($(host_mem_gb) * 1073741824))
 G=$GENOME_DIR
 seed_reference "$G"
 seed_clinvar "$G"

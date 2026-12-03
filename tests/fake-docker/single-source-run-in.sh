@@ -24,8 +24,8 @@ fi
 
 # --- an analysis step ---------------------------------------------------------
 run_expect 0 roh "${SCRIPTS}/11-roh-analysis.sh" sample1
-docker_log_has "^run image=[^ ]*bcftools[^ ]* :: .*--network none .*--user [0-9]+:[0-9]+ -e HOME=/tmp -v [^ ]*/genome:/genome:ro -v [^ ]*/genome/sample1:/genome/sample1 " \
-  "step 11 did not run bcftools with --network none, the caller's user, /genome read-only and the sample directory writable"
+docker_log_has "^run image=[^ ]*bcftools[^ ]* :: .*--network none --hostname localhost --user [0-9]+:[0-9]+ -e HOME=/tmp -v [^ ]*/genome:/genome:ro -v [^ ]*/genome/sample1:/genome/sample1 " \
+  "step 11 did not run bcftools with --network none and a resolvable hostname (localhost), the caller's user, /genome read-only and the sample directory writable"
 [ -f "${GENOME_DIR}/sample1/vcf/sample1_roh.txt" ] || fail "step 11 wrote no output (the hook did not run)"
 
 # --- a setup that downloads and installs (Cyrius wheels via setup.sh --cyrius) ----

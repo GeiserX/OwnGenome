@@ -12,7 +12,6 @@
 //! - the words of `SWITCHES=(...)` in `scripts/run-all.sh`;
 //! - the flags of og's setup table (`og setup flags`,
 //!   rust/crates/og-setup/src/components.rs), which must equal the first
-//!   `case "${1:-}" in` of `scripts/setup.sh` while setup.sh still has one;
 //! - the images of `versions.env` whose comment starts with `optional`;
 //!
 //! and fails when one of them has no row, when a row names an item that is
@@ -49,8 +48,6 @@ struct Items {
     nf_params: BTreeSet<String>,
     switches: BTreeSet<String>,
     setup_flags: BTreeSet<String>,
-    /// The flags of setup.sh's case, while it has one.
-    setup_case: Option<BTreeSet<String>>,
     images: BTreeSet<String>,
 }
 
@@ -202,76 +199,6 @@ fn switches(run_all: &str) -> Result<BTreeSet<String>, String> {
     Ok(words)
 }
 
-/// The flags of the first `case "${1:-}" in` of `setup.sh`: every `--flag`
-/// of each pattern line, up to its `esac`. `None` only for the wrapper
-/// setup.sh becomes once og runs every installer ([`is_wrapper`]). Anything
-/// else without that exact opener is setup.sh read wrong, an error.
-fn setup_flags(setup: &str) -> Result<Option<BTreeSet<String>>, String> {
-    let mut lines = setup.lines();
-    if !lines.any(|l| l.trim() == r#"case "${1:-}" in"#) {
-        if is_wrapper(setup) {
-            return Ok(None);
-        }
-        return Err(r#"scripts/setup.sh: no `case "${1:-}" in` line, and it is not a wrapper that execs `og setup install "$@"`: the flags cannot be read"#.to_owned());
-    }
-    let mut out = BTreeSet::new();
-    for line in lines.take_while(|l| l.trim() != "esac") {
-        let t = line.trim();
-        let Some(pattern) = t.strip_suffix(')') else {
-            continue;
-        };
-        if pattern.starts_with("--") {
-            out.extend(pattern.split('|').map(str::to_owned));
-        }
-    }
-    if out.len() < 5 {
-        return Err(format!(
-            "scripts/setup.sh: its flags read as {}: that is the case read wrong",
-            out.len()
-        ));
-    }
-    Ok(Some(out))
-}
-
-/// Recognize the setup forwarder's supported forms. The optional preamble
-/// uses the literal og path, so environment-prefixed shell commands cannot
-/// hide an installer from the flag check.
-fn is_wrapper(setup: &str) -> bool {
-    const OG_PATH: &str = r#""$(dirname "$0")/../bin/og""#;
-    // Bash treats CR as input, and lines() would discard it in CRLF.
-    if setup.contains('\r') {
-        return false;
-    }
-    let code: Vec<&str> = setup
-        .lines()
-        .filter(|line| {
-            let line = line.trim_start_matches([' ', '\t']);
-            !line.is_empty() && !line.starts_with('#')
-        })
-        .collect();
-    let Some((last, before)) = code.split_last() else {
-        return false;
-    };
-    let before = before
-        .strip_prefix(&["set -euo pipefail"])
-        .unwrap_or(before);
-    let executable = last
-        .trim_end_matches([' ', '\t'])
-        .strip_prefix("exec ")
-        .and_then(|l| l.strip_suffix(r#" setup install "$@""#));
-    match (executable, before) {
-        (Some("og" | OG_PATH), []) => true,
-        (Some(r#""$OG""#), [assignment]) => {
-            assignment
-                .strip_prefix("OG=")
-                .or_else(|| assignment.strip_prefix("export OG="))
-                == Some(OG_PATH)
-        }
-        _ => false,
-    }
-}
-
-/// The images of `versions.env` whose comment starts with `optional`.
 fn optional_images(env: &str) -> BTreeSet<String> {
     env.lines()
         .filter_map(|l| {
@@ -317,7 +244,6 @@ fn read_items(repo: &Path) -> Result<Items, String> {
         nf_params: optional_params(&read(repo, "nextflow.config")?)?,
         switches: switches(&read(repo, "scripts/run-all.sh")?)?,
         setup_flags: og_setup::components::flags().map(str::to_owned).collect(),
-        setup_case: setup_flags(&read(repo, "scripts/setup.sh")?)?,
         images,
     })
 }
@@ -417,20 +343,6 @@ fn problems(repo: &Path) -> Result<(Vec<String>, usize), String> {
         if !has(s) {
             bad.push(format!(
                 "scripts/run-all.sh: switch {s} of SWITCHES has no row in {LIST}"
-            ));
-        }
-    }
-    // og's table is the list of setup's flags; while setup.sh parses its
-    // own flags, the two must agree.
-    if let Some(case) = &items.setup_case {
-        for f in case.difference(&items.setup_flags) {
-            bad.push(format!(
-                "scripts/setup.sh: flag {f} is not in og's setup table (rust/crates/og-setup/src/components.rs)"
-            ));
-        }
-        for f in items.setup_flags.difference(case) {
-            bad.push(format!(
-                "rust/crates/og-setup/src/components.rs: flag {f} is not a flag of scripts/setup.sh"
             ));
         }
     }
@@ -562,12 +474,11 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    const FILES: [&str; 8] = [
+    const FILES: [&str; 7] = [
         LIST,
         "main.nf",
         "nextflow.config",
         "scripts/run-all.sh",
-        "scripts/setup.sh",
         "versions.env",
         "conf/everything.config",
         "conf/test_all.config",
@@ -661,175 +572,6 @@ mod tests {
         assert_fails(
             &d,
             "nextflow.config: params.bar (false by default or opt-in) has no row",
-        );
-    }
-
-    #[test]
-    fn a_new_setup_flag_fails() {
-        let d = copy("setup");
-        edit(
-            &d,
-            "scripts/setup.sh",
-            "|--archaic)",
-            "|--archaic|--new-data)",
-        );
-        assert_fails(
-            &d,
-            "scripts/setup.sh: flag --new-data is not in og's setup table",
-        );
-    }
-
-    /// A case opener the parse does not know is no wrapper: the check
-    /// fails instead of skipping the compare (a planted flag got through).
-    #[test]
-    fn an_unknown_case_opener_fails() {
-        let d = copy("setup-opener");
-        edit(
-            &d,
-            "scripts/setup.sh",
-            "case \"${1:-}\" in\n  --everything)",
-            "case \"${1:-}\" in  # the flags\n  --everything)",
-        );
-        edit(
-            &d,
-            "scripts/setup.sh",
-            "|--archaic)",
-            "|--archaic|--planted-data)",
-        );
-        let (code, text) = run(&d);
-        let _ = fs::remove_dir_all(&d);
-        // 2, as for any file the check cannot read.
-        assert_eq!(code, 2, "{text}");
-        assert!(
-            text.contains("scripts/setup.sh: no `case \"${1:-}\" in` line"),
-            "{text}"
-        );
-    }
-
-    /// The last slice's setup.sh, a wrapper that hands its arguments to og,
-    /// has no case to compare: the table alone lists the flags.
-    #[test]
-    fn a_forwarding_wrapper_has_no_case_to_compare() {
-        let d = copy("setup-wrapper");
-        let setup = d.join("scripts/setup.sh");
-        let accepted = [
-            " \t# setup is og's now.\n\t \nexec og setup install \"$@\" \t\n",
-            "exec \"$(dirname \"$0\")/../bin/og\" setup install \"$@\"\n",
-            "set -euo pipefail\nexport OG=\"$(dirname \"$0\")/../bin/og\"\nexec \"$OG\" setup install \"$@\"\n",
-        ]
-        .map(|body| {
-            fs::write(&setup, format!("#!/usr/bin/env bash\n{body}")).unwrap();
-            let (code, out) = run(&d);
-            (body, code, out)
-        });
-        let _ = fs::remove_dir_all(&d);
-        assert!(
-            accepted.iter().all(|(_, code, _)| *code == 0),
-            "{accepted:#?}"
-        );
-    }
-
-    /// Only the wrapper itself skips the compare: a setup.sh with a case
-    /// the parse does not read (four spaces after `case`), a planted flag
-    /// and an exec it never reaches fails; so does an exec after an exit,
-    /// in a function or behind `||`.
-    #[test]
-    fn a_script_that_only_looks_like_the_wrapper_fails() {
-        let d = copy("setup-not-wrapper");
-        edit(
-            &d,
-            "scripts/setup.sh",
-            "case \"${1:-}\" in\n  --everything)",
-            "case    \"${1:-}\" in\n  --everything)",
-        );
-        edit(
-            &d,
-            "scripts/setup.sh",
-            "|--archaic)",
-            "|--archaic|--planted-data)",
-        );
-        let p = d.join("scripts/setup.sh");
-        let text = fs::read_to_string(&p).unwrap();
-        fs::write(
-            &p,
-            format!("{text}\nexec /bin/false setup install \"$@\"\n"),
-        )
-        .unwrap();
-        let (code, out) = run(&d);
-        assert_eq!(code, 2, "{out}");
-        assert!(out.contains("it is not a wrapper"), "{out}");
-        let rejected = [
-            "exit 0\nexec og setup install \"$@\"\n",
-            "f() {\nexec og setup install \"$@\"\n}\n",
-            "true || exec og setup install \"$@\"\n",
-            "  exec og setup install \"$@\"\n",
-            "X=1; exit\nexec og setup install \"$@\"\n",
-            "exec og setup install \"$@\"\r\n",
-            "set -euo pipefail\n\u{a0}#; exit 0\nexec og setup install \"$@\"\n",
-        ]
-        .map(|body| {
-            fs::write(&p, format!("#!/usr/bin/env bash\n{body}")).unwrap();
-            let (code, out) = run(&d);
-            (body, code, out)
-        });
-        // The wrapper with a set line and an assignment is still one.
-        fs::write(
-            &p,
-            "#!/usr/bin/env bash\nset -euo pipefail\nOG=\"$(dirname \"$0\")/../bin/og\"\nexec \"$OG\" setup install \"$@\"\n",
-        )
-        .unwrap();
-        let (code, out) = run(&d);
-        let _ = fs::remove_dir_all(&d);
-        assert!(
-            rejected.iter().all(|(_, code, _)| *code == 2),
-            "{rejected:#?}"
-        );
-        assert_eq!(code, 0, "{out}");
-    }
-
-    #[test]
-    fn environment_prefixed_commands_are_not_wrapper_assignments() {
-        let d = copy("setup-prefixed-command");
-        edit(
-            &d,
-            "scripts/setup.sh",
-            "|--archaic)",
-            "|--archaic|--planted-data)",
-        );
-        assert_eq!(run(&d).0, 1, "the planted flag must be visible");
-        let setup = d.join("scripts/setup.sh");
-        fs::rename(&setup, d.join("scripts/setup-legacy.sh")).unwrap();
-
-        let commands = [
-            r#"LEGACY=1 source "$(dirname "$0")/setup-legacy.sh" "$@""#,
-            r#"LEGACY=1 . "$(dirname "$0")/setup-legacy.sh" "$@""#,
-            "A=1 exit 0",
-        ];
-        let results = commands.map(|line| {
-            fs::write(
-                &setup,
-                format!(
-                    "#!/usr/bin/env bash\nset -euo pipefail\n{line}\nexec og setup install \"$@\"\n"
-                ),
-            )
-            .unwrap();
-            let (code, out) = run(&d);
-            (line, code, out)
-        });
-        let _ = fs::remove_dir_all(&d);
-        assert!(
-            results.iter().all(|(_, code, _)| *code == 2),
-            "{results:#?}"
-        );
-    }
-
-    #[test]
-    fn a_flag_gone_from_setup_sh_fails() {
-        let d = copy("setup-gone");
-        edit(&d, "scripts/setup.sh", "|--archaic)", ")");
-        assert_fails(
-            &d,
-            "rust/crates/og-setup/src/components.rs: flag --archaic is not a flag of scripts/setup.sh",
         );
     }
 

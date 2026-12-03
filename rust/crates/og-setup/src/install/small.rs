@@ -55,18 +55,18 @@ pub const SOMALIER_SITES_URL: &str =
 pub const SOMALIER_SITES_SHA256: &str =
     "d1a853b8bb2e5f1a520bc67c8303be699543d225d785bce51e8335a2420489b5";
 /// The VerifyBamID2 panel of the release VERIFYBAMID2_IMAGE packages
-/// (v2.0.3): each file's URL and sha256.
+/// (v2.0.3): each file's name and sha256.
 pub const VB2_PANEL_FILES: [(&str, &str); 3] = [
     (
-        "https://raw.githubusercontent.com/Griffan/VerifyBamID/v2.0.3/resource/1000g.phase3.100k.b38.vcf.gz.dat.UD",
+        "1000g.phase3.100k.b38.vcf.gz.dat.UD",
         "259e320123756bb702542e3b3c4d766b481426d96cd63abd4b9f9fced035f375",
     ),
     (
-        "https://raw.githubusercontent.com/Griffan/VerifyBamID/v2.0.3/resource/1000g.phase3.100k.b38.vcf.gz.dat.mu",
+        "1000g.phase3.100k.b38.vcf.gz.dat.mu",
         "f7e8b4fad17cc433d887f18bf183fa4b89597d5a375f22133f44f39c5e35ffc8",
     ),
     (
-        "https://raw.githubusercontent.com/Griffan/VerifyBamID/v2.0.3/resource/1000g.phase3.100k.b38.vcf.gz.dat.bed",
+        "1000g.phase3.100k.b38.vcf.gz.dat.bed",
         "0025d782137e5906bbc7afc553c49d2c82c5b8f0bfa0649bc415887442f42869",
     ),
 ];
@@ -172,8 +172,19 @@ pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             rc = 1;
         }
     }
-    for (url, default_sha) in VB2_PANEL_FILES {
-        let name = url.rsplit('/').next().unwrap_or(url);
+    for (name, default_sha) in VB2_PANEL_FILES {
+        let part = name.rsplit('.').next().unwrap_or_default();
+        let sources = r.ctx().and_then(|ctx| {
+            let rows = crate::fetch::Sources::read(&ctx.root)?;
+            ctx.url(rows.get("verifybamid2_panel")?, Some(part))
+        });
+        let url = match sources {
+            Ok(url) => url,
+            Err(e) => {
+                let _ = writeln!(err, "{e}");
+                return 1;
+            }
+        };
         let pin_key = name
             .rsplit('.')
             .next()
@@ -195,7 +206,7 @@ pub fn sample_qc_data(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 show(&f)
             );
         }
-        if !r.fetch(url, &f, "sha256", sha, err) {
+        if !r.fetch(&url, &f, "sha256", sha, err) {
             let _ = writeln!(
                 out,
                 "[WARN] Could not install {name} of VerifyBamID2's panel. Step 33 needs it; re-run setup.sh."

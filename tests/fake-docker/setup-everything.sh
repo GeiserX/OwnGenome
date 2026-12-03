@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Exercise the manifest dispatcher and the new indexed-data and BWA installers.
-# Stub the older install bodies, which have their own fake-docker cases.
+# Use a short manifest and pinned synthetic downloads.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -16,29 +16,13 @@ cat > "${COPY}/rust/og.sh" <<'OG'
 exit 0
 OG
 chmod +x "${COPY}/rust/og.sh"
+ln -s "${SCRIPTS}/setup.sh" "${COPY}/scripts/setup.sh"
 SETUP="${COPY}/scripts/setup.sh"
-
-# Keep the dispatch and base setup control flow. The stubs only replace
-# installer bodies, and are entered through the same case as a normal run.
-legacy='ancestry_panel|ancestry_fine_panel|cyrius|parascopy_data|kir_data|yleaf_data|consumer_sites|ancient_panel|viral_data|exomiser_data|chip_data|strchive_data|megane_kmers|mocha_data|locityper_data|clinical_data|vep_cache_opt_in|annotsv_data|archaic|sample_qc_data|prs|tandem_repeats'
-awk -v legacy="$legacy" '
-  $0 ~ "^install_(" legacy ")\\(\\) \\{" {
-    print
-    if ($0 ~ /^install_sample_qc_data/) print "  if $SAMPLE_QC_ONLY; then echo legacy --sample-qc-data >> \"$FAKE_DOCKER_LOG\"; fi"
-    else print "  if [ -n \"$OPT_IN\" ]; then printf \"legacy --%s\\n\" \"$OPT_IN\" >> \"$FAKE_DOCKER_LOG\"; fi"
-
-    if ($0 ~ /^install_strchive_data/) print "  if [ \"$OPT_IN\" = strchive-data ]; then [ \"${STR_EXTRA_LOCI:-}\" = yes ] || return 1; fi"
-    print "  return 0"
-    next
-  }
-  { print }
-' "${SCRIPTS}/setup.sh" > "$SETUP"
-chmod +x "$SETUP"
-# The stubs replace setup.sh's bash bodies, so every flag stays in bash here:
-# og runs a flag it has ported instead (og setup install), and that has its
-# own case, setup-port-core. The --annotation-scores runs below are the
-# exception: each runs on both sides (scores).
-export OG_SETUP=bash
+export OG="${REPO_ROOT}/bin/og"
+# Each opt-in's separate test covers its downloads. This fixture runs the
+# rows that test dispatch ordering, shared downloads, and retry.
+awk -F '\t' '$1 != "setup" || $2 ~ /^--(cnvpytor-data|pypgx-data|annotation-scores|somatic-data|bwa-index|prs-academic)$/' \
+  "${REPO_ROOT}/assets/everything.tsv" > "${COPY}/assets/everything.tsv"
 
 # Pin the exact bytes served by fake wget. Keep the real fetch and digest
 # code, including the SpliceAI range checks. The largest fixture is about two MiB.
@@ -70,9 +54,8 @@ for spec in CADD SPLICEAI_MASKED SOMATIC_DATA CNVPYTOR_DATA; do
   base_var="${spec}_BASE_URL" files_var="${spec}_FILES"
   seed_pins "${!base_var}" "${!files_var}" >> "${COPY}/versions.env"
 done
-# REVEL's download is a real zip of its release CSV's layout: og converts it
-# in process when og installs the scores, and as og setup revel inside the
-# fake container (the hook below) when setup.sh's bash does.
+# REVEL's download is a zip in its release CSV's layout. og converts it
+# before calling bgzip and tabix via the container engine.
 printf '%s\n' 'chr,hg19_pos,grch38_pos,ref,alt,aaref,aaalt,REVEL,Ensembl_transcriptid' \
   '2,30,40,C,T,R,W,0.75,ENST2' '1,20,30,A,G,K,E,0.5,ENST1' '1,25,.,A,C,K,Q,0.2,ENST1' \
   '10,5,9,G,A,V,I,0.1,ENST3' 'X,7,8,T,C,L,P,0.9,ENST4' > "${CASE_WORK}/revel.csv"
@@ -97,13 +80,20 @@ printf 'GNOMAD_MITO_SHA256="%s"\n' "$(sha256sum "${G}/gnomad_mito/${GNOMAD_MITO_
 mkdir -p "${G}/roh_af"
 printf 'fixture\n' > "${G}/roh_af/${ROH_AF_PANEL_URL##*/}"
 printf 'ROH_AF_PANEL_SHA256="%s"\n' "$(sha256sum "${G}/roh_af/${ROH_AF_PANEL_URL##*/}" | awk '{print $1}')" >> "${COPY}/versions.env"
+repeat_map="${G}/reference/${TANDEM_REPEATS_URL##*/}"
+printf 'fixture\n' > "${repeat_map%.gz}"
+gzip -nc "${repeat_map%.gz}" > "$repeat_map"
+printf 'TANDEM_REPEATS_SHA256="%s"\n' "$(sha256sum "$repeat_map" | awk '{print $1}')" >> "${COPY}/versions.env"
+export NXF_HOME="${CASE_WORK}/nextflow-home"
+mkdir -p "${NXF_HOME}/plugins/nf-schema-${PGSC_CALC_NF_SCHEMA}" "${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}"
+printf 'fixture\n' > "${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}/main.nf"
 
 # Reuse the paths the unmodified base setup checks. Each file is a preinstalled fixture.
 # shellcheck disable=SC2016  # the inner Bash resolves the installed paths
 while read -r file; do
   mkdir -p "${file%/*}"
   printf 'fixture\n' > "$file"
-done < <(GENOME_DIR="$G" bash -c '. "$1"; for name in $DATA_FILES; do data_file "$name" || :; done' _ "${COPY}/scripts/lib/common.sh")
+done < <(GENOME_DIR="$G" bash -c '. "$1"; for name in delly_exclude cytoband hla_dat gencode_genes gencode_exons; do data_file "$name" || :; done' _ "${COPY}/scripts/lib/common.sh")
 
 ln -s "${REPO_ROOT}/assets/reference" "${COPY}/assets/reference"
 
@@ -117,9 +107,6 @@ umask 022
 shift
 host() { printf '%s%s' "$SETUP_FIXTURE_DIR" "${1#/genome}"; }
 case "$1" in
-  /pgp-bin/og)
-    [ "$2/$3" = setup/revel ]
-    "${REPO_ROOT}/bin/og" setup revel "$(host "$4")" "$(host "$5")" ;;
   bgzip)
     if [ -n "${FAKE_REVEL_BGZIP_READY:-}" ]; then
       : > "$FAKE_REVEL_BGZIP_READY"
@@ -165,10 +152,15 @@ export PATH="${CASE_WORK}/test-bin:$PATH"
 
 # Use the actual fake wget path, including its resume and failure handling.
 hide_commands curl
-run_expect 0 plain "$SETUP" "$G"
+run_expect 3 plain "$SETUP" "$G"
+output_has plain '^  Setup finished: core ready, .* items missing$'
 [ ! -e "${G}/annotations" ] && [ ! -e "${G}/somatic" ] || fail 'plain setup installed opt-in data'
 [ ! -e "${G}/reference/GRCh38_no_alt_analysis_set.fasta.sa" ] || fail 'plain setup built a classic BWA index'
 output_lacks plain '^  (CADD|SpliceAI precomputed scores|REVEL|AlphaMissense|Cyrius|PGS000014):'
+author_scores=$(find "${G}/prs_scores" -name 'PGS*.txt.gz' | wc -l)
+for id in PGS000014 PGS000016 PGS000017 PGS000027; do
+  [ ! -e "${G}/prs_scores/${id}.txt.gz" ] || fail "plain setup installed ${id}"
+done
 
 # Force one download to fail. The other score files and later installers
 # still finish, and retrying the same directory only fetches the failed pair.
@@ -177,10 +169,6 @@ FAKE_DOWNLOAD_FAIL='whole_genome_SNVs\.tsv\.gz$' run_expect 3 partial "$SETUP" -
 sed -n 's/^=== Everything installer: \(.*\) ===$/\1/p' "${CASE_WORK}/partial.out" > "${CASE_WORK}/ran"
 awk -F'\t' '$1=="setup" {print $2}' "${COPY}/assets/everything.tsv" > "${CASE_WORK}/expected"
 diff -u "${CASE_WORK}/expected" "${CASE_WORK}/ran"
-sed -n 's/^legacy //p' "$FAKE_DOCKER_LOG" > "${CASE_WORK}/legacy-ran"
-awk '$0 !~ /^--(cnvpytor-data|pypgx-data|annotation-scores|somatic-data|bwa-index|prs-academic)$/' "${CASE_WORK}/expected" > "${CASE_WORK}/legacy-expected"
-diff -u "${CASE_WORK}/legacy-expected" "${CASE_WORK}/legacy-ran"
-
 for name in CADD 'SpliceAI precomputed scores' REVEL AlphaMissense Cyrius PGS000014 PGS000016 PGS000017 PGS000027; do
   [ "$(grep -c "^  ${name}:" "${CASE_WORK}/partial.out")" -eq 1 ] || fail "expected one licence line for $name"
 done
@@ -203,7 +191,8 @@ done
 for id in PGS000014 PGS000016 PGS000017 PGS000027; do
   [ -s "${G}/prs_scores/${id}.txt.gz" ] || fail "--prs-academic did not install ${id}"
 done
-[ "$(find "${G}/prs_scores" -name 'PGS*.txt.gz' | wc -l)" -eq 4 ] || fail "--prs-academic installed other scores: $(ls "${G}/prs_scores")"
+[ "$(find "${G}/prs_scores" -name 'PGS*.txt.gz' | wc -l)" -eq "$((author_scores + 4))" ] ||
+  fail '--prs-academic installed more than the four academic scores'
 docker_log_has '^wget .*/revel-v1.3_all_chromosomes.zip .*\.part$' 'REVEL did not use resumable fake wget'
 
 : > "$FAKE_DOCKER_LOG"
@@ -213,56 +202,8 @@ output_has retry '^Everything setup complete!$'
 [ -s "${G}/annotations/whole_genome_SNVs.tsv.gz.tbi" ] || fail 'retry did not finish CADD'
 output_has retry 'Classic BWA index already present'
 
-# --annotation-scores is a flag og runs. scores RC NAME runs setup.sh
-# --annotation-scores G under OG_SETUP=bash, then from the same files again
-# under og, to which setup.sh hands the flag: each exits RC, and both give the
-# same messages, the same docker and download calls and the same files, with
-# their modes, under G/annotations and G/downloads. og's run stays, as NAME,
-# for the checks that follow. og's empty persistent lock files are
-# installer metadata, not installed data.
-side_tree() {
-  local d
-  for d in annotations downloads; do
-    [ -d "${G}/${d}" ] || continue
-    (cd "$G" && find "$d" \( -type f -o -type l \) -print | LC_ALL=C sort | while IFS= read -r f; do
-      case "$f" in
-        annotations/.setup-indexed.lock.flock|annotations/.setup-scores.lock.flock)
-          if [ -f "$f" ] && [ ! -L "$f" ] && [ ! -s "$f" ]; then continue; fi ;;
-      esac
-      printf '%s %s %s\n' "$f" "$(stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f")" "$(cksum < "$f")"
-    done)
-  done
-}
 scores() {
-  local rc=$1 name=$2 before="${CASE_WORK}/scores-before" start d side run what
-  rm -rf "$before"
-  mkdir -p "$before"
-  for d in annotations downloads; do [ ! -e "${G}/${d}" ] || cp -a "${G}/${d}" "${before}/"; done
-  start=$(wc -l < "$FAKE_DOCKER_LOG")
-  for side in bash og; do
-    run=$name
-    if [ "$side" = bash ]; then
-      run="${name}-bash"
-    else
-      for d in annotations downloads; do
-        rm -rf "${G:?}/${d}"
-        [ ! -e "${before}/${d}" ] || cp -a "${before}/${d}" "${G}/"
-      done
-      head -n "$start" "$FAKE_DOCKER_LOG" > "${CASE_WORK}/log-before"
-      cat "${CASE_WORK}/log-before" > "$FAKE_DOCKER_LOG"
-    fi
-    OG_SETUP=$side run_expect "$rc" "$run" "$SETUP" --annotation-scores "$G"
-    cp "${CASE_WORK}/${run}.out" "${CASE_WORK}/${name}.${side}.said"
-    # Normalize both installers' transient stage names.
-    tail -n "+$((start + 1))" "$FAKE_DOCKER_LOG" \
-      | sed -E 's#/\.(revel|alphamissense)\.(og-)?[A-Za-z0-9]{6}#/.\1.XXXXXX#g' > "${CASE_WORK}/${name}.${side}.calls"
-    side_tree > "${CASE_WORK}/${name}.${side}.tree"
-  done
-  for what in said calls tree; do
-    diff -u "${CASE_WORK}/${name}.bash.${what}" "${CASE_WORK}/${name}.og.${what}" \
-      || fail "${name}: og and setup.sh's bash differ in ${what} (the diff above, bash first)"
-  done
-  echo "[OK] ${name}: og and setup.sh's bash give exit ${rc}, the same messages, $(wc -l < "${CASE_WORK}/${name}.og.calls" | tr -d ' ') calls and $(wc -l < "${CASE_WORK}/${name}.og.tree" | tr -d ' ') files"
+  run_expect "$1" "$2" "$SETUP" --annotation-scores "$G"
 }
 
 # Force the score preflight to run one KiB short. The same free space
@@ -390,7 +331,7 @@ rm -f "${G}/annotations/revel_grch38.tsv.gz" "${G}/annotations/revel_grch38.tsv.
 ready="${CASE_WORK}/revel-sigint.ready"
 rm -f "$ready"
 : > "$FAKE_DOCKER_LOG"
-setsid env --default-signal=INT OG_SETUP=bash FAKE_REVEL_BGZIP_READY="$ready" \
+setsid env --default-signal=INT FAKE_REVEL_BGZIP_READY="$ready" \
   "$SETUP" --annotation-scores "$G" > "${CASE_WORK}/revel-sigint.out" 2>&1 &
 pgid=$!
 waited=0

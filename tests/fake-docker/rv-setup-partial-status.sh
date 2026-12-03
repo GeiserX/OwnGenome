@@ -39,28 +39,8 @@ for a in x86_64 aarch64; do
 done
 SETUP="${COPY}/scripts/setup.sh"
 
-# Supply Bash's hardcoded SHA-256 pins for the four step 33 fixture files.
-# The other fixtures use their real digests from the copied versions.env.
-real_sha=$(command -v sha256sum || true)
-mkdir -p "${CASE_WORK}/sha-bin"
-{
-  # shellcheck disable=SC2016  # expanded by the inner bash
-  bash -c 'eval "$(sed -n "/^SOMALIER_SITES_SHA256=/p; /^VB2_PANEL_FILES=\"/,/\"\$/p" "$1")"
-    printf "sites.hg38.vcf.gz %s\n" "$SOMALIER_SITES_SHA256"
-    while read -r u s; do printf "%s %s\n" "${u##*/}" "$s"; done <<<"$VB2_PANEL_FILES"' _ "${REPO_ROOT}/scripts/setup.sh"
-} > "${CASE_WORK}/sha-bin/pins"
-[ "$(wc -l < "${CASE_WORK}/sha-bin/pins")" -eq 4 ] || { echo "FAIL: expected 4 pinned digests, got:"; cat "${CASE_WORK}/sha-bin/pins"; exit 1; }
-cat > "${CASE_WORK}/sha-bin/sha256sum" <<SHA
-#!/usr/bin/env bash
-pin=\$(awk -v n="\${1##*/}" '\$1 == n {print \$2}' "${CASE_WORK}/sha-bin/pins")
-if [ -n "\$pin" ]; then echo "\$pin  \$1"; exit 0; fi
-if [ -n "${real_sha}" ]; then exec "${real_sha}" "\$@"; else exec shasum -a 256 "\$@"; fi
-SHA
-chmod +x "${CASE_WORK}/sha-bin/sha256sum"
-export PATH="${CASE_WORK}/sha-bin:${PATH}"
-
 # The Rust installer checks SHA-256 itself. Pin the fixture's real bytes in
-# this checkout's settings, while the shim supplies Bash's hardcoded pins.
+# this checkout's settings.
 fixture_sha=$(printf 'x\n' | sha256sum | awk '{print $1}')
 for key in TANDEM_REPEATS_SHA256 GNOMAD_MITO_SHA256 ROH_AF_PANEL_SHA256 \
            SOMALIER_SITES_SHA256 VB2_PANEL_UD_SHA256 VB2_PANEL_MU_SHA256 VB2_PANEL_BED_SHA256; do
@@ -78,7 +58,7 @@ seed_installed() {
   while read -r u; do
     mkdir -p "${u%/*}"
     printf 'x\n' > "$u"
-  done < <(GENOME_DIR=$g bash -c '. "$1"; for n in $DATA_FILES; do data_file "$n" || true; done' _ "${COPY}/scripts/lib/common.sh")
+  done < <(GENOME_DIR=$g bash -c '. "$1"; for n in delly_exclude cytoband hla_dat gencode_genes gencode_exons; do data_file "$n" || true; done' _ "${COPY}/scripts/lib/common.sh")
   for u in somalier/sites.hg38.vcf.gz \
            verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat.UD verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat.mu \
            verifybamid2/1000g.phase3.100k.b38.vcf.gz.dat.bed "${TANDEM_REPEATS_URL##*/}" \
@@ -189,12 +169,12 @@ summary_lines() {
 export NXF_HOME="${CASE_WORK}/nx-home"
 mkdir -p "${NXF_HOME}/plugins/nf-schema-${PGSC_CALC_NF_SCHEMA}"
 # Only these two rows run in this fixture, with the second forced to fail.
-# setup-everything.sh exercises the complete checked-in manifest under Bash.
+# setup-everything.sh exercises retries with the indexed-data installers.
 printf 'setup\t--strchive-data\t-\t-\tSTRchive fixture\nsetup\t--kir-data\t-\t-\tforced download failure\n' \
   > "${COPY}/assets/everything.tsv"
 G="${CASE_WORK}/parity data"
 for state in all-present bad-checksum og-unbuildable no-clinical base-scope everything; do
-  for side in bash og; do
+  for side in direct og; do
     rm -rf "$G"
     seed_parity "$G"
     prep=() args=() expected=0
@@ -219,25 +199,29 @@ for state in all-present bad-checksum og-unbuildable no-clinical base-scope ever
         expected=3 ;;
     esac
     name="${state}-${side}"
-    run_expect "$expected" "$name" env OG_SETUP="$side" "${prep[@]}" "$SETUP" "${args[@]}" "$G"
+    if [ "$side" = direct ]; then
+      run_expect "$expected" "$name" env PGP_ROOT="$COPY" "${prep[@]}" "$OG" setup install "${args[@]}" "$G"
+    else
+      run_expect "$expected" "$name" env "${prep[@]}" "$SETUP" "${args[@]}" "$G"
+    fi
     summary_lines "${CASE_WORK}/${name}.out" > "${CASE_WORK}/${name}.summary"
   done
-  diff -u "${CASE_WORK}/${state}-bash.summary" "${CASE_WORK}/${state}-og.summary" || fail "$state summary differs"
+  diff -u "${CASE_WORK}/${state}-direct.summary" "${CASE_WORK}/${state}-og.summary" || fail "$state summary differs"
 done
 
 # A changed retry is caught even when the item, status and phases still match.
 sed 's/retry: /retry: PLANTED /' "${CASE_WORK}/bad-checksum-og.summary" > "${CASE_WORK}/planted.summary"
-if cmp -s "${CASE_WORK}/bad-checksum-bash.summary" "${CASE_WORK}/planted.summary"; then
+if cmp -s "${CASE_WORK}/bad-checksum-direct.summary" "${CASE_WORK}/planted.summary"; then
   fail 'the comparison missed a changed retry command'
 fi
 
 # When REF_FASTA_MD5 is absent, fetch must look up the reference in the
 # adjacent checksums file. An explicitly empty pin skips that lookup.
-for side in bash og; do
+for side in direct og; do
   G="${CASE_WORK}/reference-unset-$side"
   : > "$FAKE_DOCKER_LOG"
   FAKE_DOWNLOAD_FAIL='md5checksums\.txt' run_expect 1 "fasta-unset-$side" \
-    env -u REF_FASTA_MD5 OG_SETUP="$side" "$SETUP" --no-clinical-data "$G"
+    env -u REF_FASTA_MD5 "$SETUP" --no-clinical-data "$G"
   docker_log_has '/md5checksums\.txt ' 'an unset REF_FASTA_MD5 did not fetch the checksum list'
   [ ! -e "$G/reference/GRCh38_no_alt_analysis_set.fasta" ] || fail 'unverified reference was published'
   G="${CASE_WORK}/reference-empty-$side"
@@ -245,7 +229,7 @@ for side in bash og; do
   rm -f "$G/reference/GRCh38_no_alt_analysis_set.fasta"
   : > "$FAKE_DOCKER_LOG"
   FAKE_DOWNLOAD_FAIL='md5checksums\.txt' run_expect 0 "fasta-empty-$side" \
-    env REF_FASTA_MD5= OG_SETUP="$side" "$SETUP" --no-clinical-data "$G"
+    env REF_FASTA_MD5= "$SETUP" --no-clinical-data "$G"
   [ -s "$G/reference/GRCh38_no_alt_analysis_set.fasta" ] || fail 'an explicitly unchecked reference was not downloaded'
   if grep -q '/md5checksums\.txt ' "$FAKE_DOCKER_LOG"; then
     fail 'an empty REF_FASTA_MD5 still fetched the checksum list'
@@ -257,7 +241,7 @@ done
 G="${CASE_WORK}/empty-pcgr"
 seed_parity "$G"
 rmdir "$G/pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38"
-OG_SETUP=og run_expect 3 empty-pcgr "$SETUP" "$G"
+run_expect 3 empty-pcgr "$SETUP" "$G"
 output_has empty-pcgr '^  - PCGR/CPSR bundle .* \(step 17\)$'
 output_has empty-pcgr '^      retry: .* --clinical-data '
 output_lacks empty-pcgr 'PCGR/CPSR bundle already present'
@@ -295,6 +279,6 @@ esac
 exec "$REAL_TAR" "$@"
 TAR
 chmod +x "${CASE_WORK}/vep-bin/tar"
-PATH="${CASE_WORK}/vep-bin:$PATH" OG_SETUP=og run_expect 0 rust-vep "$SETUP" "$G"
+PATH="${CASE_WORK}/vep-bin:$PATH" run_expect 0 rust-vep "$SETUP" "$G"
 [ "$(cat "$VEP_SETUP_TRACE")" = rust ] || fail "the default run called the Bash VEP writer"
 [ -s "$G/vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt" ] || fail 'og did not publish the VEP cache'

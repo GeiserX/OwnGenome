@@ -28,7 +28,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::path::Path;
 
-use og_io::{AtomicFile, Lines, Utf8};
+use og_io::{Lines, Utf8};
 use pycompat::fmt::fixed;
 use pycompat::num::{parse_float, parse_int};
 use pycompat::text::strip;
@@ -132,7 +132,12 @@ pub struct Depths {
 /// is not read at all. Reads that map well are not enough: flanks under 10x
 /// at MAPQ >= 1 are unreliable too (multi-mapped reads are named first).
 pub fn assess(all: Depths, q1: Depths) -> Verdict {
-    if all.flank <= 0.0 {
+    if !all.gene.is_finite()
+        || !all.flank.is_finite()
+        || !q1.gene.is_finite()
+        || !q1.flank.is_finite()
+        || all.flank <= 0.0
+    {
         return Verdict::NoFlankDepth;
     }
     let ratio_all = all.gene / all.flank;
@@ -193,7 +198,10 @@ pub fn read_regions(path: &str) -> Result<Depths, String> {
             continue;
         };
         let (start, end) = (int(f[1], path)?, int(f[2], path)?);
-        let mean = parse_float(f[4]).map_err(|_| format!("{path}: not a number: {:?}", f[4]))?;
+        let mean = parse_float(f[4])
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{path}: not a number: {:?}", f[4]))?;
         match seen.entry((f[0].to_owned(), start, end, kind)) {
             Entry::Occupied(o) if *o.get() == mean.to_bits() => continue,
             Entry::Occupied(_) => {
@@ -304,10 +312,7 @@ fn measure(bam: &str, out: &str) -> Result<(), String> {
 }
 
 fn write_atomic(path: &str, text: &str) -> Result<(), String> {
-    let mut f = AtomicFile::create(path).map_err(|e| format!("cannot write {path}: {e}"))?;
-    f.write_all(text.as_bytes())
-        .and_then(|()| f.commit())
-        .map_err(|e| format!("cannot write {path}: {e}"))
+    og_io::write_atomic(path, text.as_bytes()).map_err(|e| format!("cannot write {path}: {e}"))
 }
 
 /// `((region, min_mapq), mean depth)` rows of `measure`'s file.
@@ -337,7 +342,10 @@ fn read_measure(path: &str) -> Result<Measured, String> {
             ));
         };
         let key = (n.to_owned(), int(q, path)?);
-        let d = parse_float(d).map_err(|_| format!("{path}: not a number: {d:?}"))?;
+        let d = parse_float(d)
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{path}: not a number: {d:?}"))?;
         match out.iter_mut().find(|(k, _)| *k == key) {
             Some(slot) => slot.1 = d,
             None => out.push((key, d)),
@@ -531,5 +539,68 @@ mod tests {
         let e = read_measure(measure.to_str().unwrap()).unwrap_err();
         assert!(e.ends_with("not a file of `og pgx cyp2d6-measure`"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nan_depth_is_rejected_and_never_ok() {
+        let good = Depths {
+            gene: 30.0,
+            flank: 30.0,
+        };
+        for (a, q) in [
+            (
+                Depths {
+                    gene: f64::NAN,
+                    flank: 30.0,
+                },
+                good,
+            ),
+            (
+                Depths {
+                    gene: 30.0,
+                    flank: f64::NAN,
+                },
+                good,
+            ),
+            (
+                good,
+                Depths {
+                    gene: f64::NAN,
+                    flank: 30.0,
+                },
+            ),
+            (
+                good,
+                Depths {
+                    gene: 30.0,
+                    flank: f64::NAN,
+                },
+            ),
+        ] {
+            assert_ne!(
+                assess(a, q),
+                Verdict::Ok,
+                "NaN depth must never yield Verdict::Ok"
+            );
+        }
+        let dir = std::env::temp_dir().join(format!("og-cyp2d6-nan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let regions = dir.join("nan.regions.bed");
+        let mut bed = String::new();
+        for (i, (c, s, e, n)) in REGIONS.iter().enumerate() {
+            let d = if i == 0 { "NaN" } else { "30.0" };
+            bed.push_str(&format!("{c}\t{s}\t{e}\t{n}\t{d}\n"));
+        }
+        std::fs::write(&regions, bed).unwrap();
+        assert!(read_regions(regions.to_str().unwrap()).is_err());
+
+        let measure = dir.join("nan.measure.tsv");
+        std::fs::write(
+            &measure,
+            "region\tmin_mapq\tmean_depth\ncyp2d6_rep6\t0\tNaN\n",
+        )
+        .unwrap();
+        assert!(read_measure(measure.to_str().unwrap()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

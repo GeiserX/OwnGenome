@@ -50,7 +50,7 @@ BANDS="${G}/reference/cytoBand.hg38.txt"
 EXCL="${G}/reference/delly_human.hg38.excl.tsv"
 [ -s "$EXCL" ] || bash -c '. "$1/scripts/lib/common.sh" && install_data_file delly_exclude' _ "$REPO"
 YDATA="${G}/reference/yleaf-${YLEAF_DATA_VERSION}/data"
-check "Yleaf's marker tables install" "${REPO}/scripts/setup.sh" --yleaf-data "$G"
+check "Yleaf's marker tables install" "${REPO}/bin/og" setup install --yleaf-data "$G"
 
 # Keep going after a failed task, so one run shows every broken module.
 cat > "${CASE_TMP}/e2e.config" <<'NFCONF'
