@@ -81,6 +81,8 @@ while IFS= read -r n; do
 done <<<"$listed"
 if $marker && { $file || $index; }; then
   printf 'ERROR: ClinVar refresh is incomplete. Run ./scripts/setup.sh --refresh clinvar %q\n' "$GENOME_DIR" >&2
+  printf 'To refresh and rerun this sample: GENOME_DIR=%q bin/og recheck --sample %q --rerun --refresh-clinvar\n' \
+    "$GENOME_DIR" "$SAMPLE" >&2
   exit 1
 fi
 if $file && $index && [ -f "$CLINVAR" ] && [ -f "${CLINVAR}.tbi" ]; then
