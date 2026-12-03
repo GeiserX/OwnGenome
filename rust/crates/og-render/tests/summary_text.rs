@@ -606,7 +606,7 @@ fn a_pypgx_only_call_is_reported_with_its_quality_and_depth_evidence() {
         has(text_depth, &[shares]);
         let html_depth = html.lines().find(|line| line.contains(depth)).unwrap();
         has(html_depth, &[&og_render::escape::e(shares)]);
-        let probable = "*1/*2, Normal Metabolizer; not passed to PharmCAT";
+        let probable = "*2x2/*41, Normal Metabolizer; not passed to PharmCAT";
         has(
             txt,
             &[
