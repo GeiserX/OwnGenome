@@ -21,6 +21,8 @@
 # host build), through a hook on the fake docker.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+# shellcheck source=variant-pair-fixture.bash
+. "${REPO_ROOT}/tests/fake-docker/variant-pair-fixture.bash"
 
 export GENOME_DIR="${CASE_WORK}/genome" SKIP_VALIDATION=true
 G=$GENOME_DIR
@@ -60,11 +62,10 @@ HOOK
 chmod +x "${CASE_WORK}/tools-hook"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
 
-# member S: what the pipeline leaves for S: the BAM and VCF, the gVCF with its index, step 06's hits
+# member S: the BAM and VCF, the indexed companion with pair provenance, and step 06 hits
 member() {
   seed_sample "$G" "$1"
-  printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$1" | gzip -c > "${G}/$1/vcf/$1.g.vcf.gz"
-  : > "${G}/$1/vcf/$1.g.vcf.gz.tbi"
+  seed_fixture_pair "$G" "$1"
   mkdir -p "${G}/$1/clinvar"
   printf '##fileformat=VCFv4.2\n' > "${G}/$1/clinvar/$1_clinvar_hits.vcf"
 }

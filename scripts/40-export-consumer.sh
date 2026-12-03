@@ -30,8 +30,11 @@ SEX=${2:-}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
-require_image OG_IMAGE
+require_image OG_IMAGE BCFTOOLS_IMAGE
 case "$SEX" in
   ''|male|female) ;;
   *) echo "ERROR: sex must be 'male' or 'female' (or left out), got '${SEX}'." >&2; exit 2 ;;
@@ -39,6 +42,8 @@ esac
 
 S="${GENOME_DIR}/${SAMPLE}"
 GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+prepare_variant_inputs "${S}/vcf/${SAMPLE}.vcf.gz" "$GVCF" required
+GVCF=$CHECKED_GVCF
 SITES="${GENOME_DIR}/reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz"
 OUTDIR="${S}/consumer_export"
 
