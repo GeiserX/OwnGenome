@@ -2,6 +2,7 @@
 //!
 //! Columns, tab-separated, no header: STARS CHROM POS REF ALT GENOTYPE GENE
 //! SIGNIFICANCE REVIEW_STATUS COMBINED_ALLELE DP GQ LOW_CONFIDENCE.
+//! The optional 14th column gives the clinical confirmation reason, if any.
 //!
 //! - STARS from [`ReviewStatus`]; GENOTYPE from [`zygosity`]; GENE the
 //!   GENEINFO symbols, comma-joined (`.` when none); SIGNIFICANCE and
@@ -29,10 +30,10 @@ fn words(v: &[u8]) -> Vec<u8> {
 
 /// The row of one hit record, under `floor`.
 pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
-    row_with_source(line, floor, false)
+    row_with_source(line, floor, false, false)
 }
 
-fn row_with_source(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
+fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: bool) -> Vec<u8> {
     let f = split(line, b'\t');
     let (mut geneinfo, mut clnsig, mut rev): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
     let (mut joined, mut part_of, mut one): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
@@ -72,10 +73,11 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
     }
     let gq_value = (gq != b".").then_some(gq);
     let dp_value = (dp != b".").then_some(dp);
-    let low = !gt.is_empty()
-        && unverified_call(array, gq_value.is_some(), dp_value.is_some()).is_some()
-        || floor.low(gq_value, dp_value);
-    [
+    let evidence = (!gt.is_empty())
+        .then(|| unverified_call(array, gq_value.is_some(), dp_value.is_some()))
+        .flatten();
+    let low = evidence.is_some() || floor.low(gq_value, dp_value);
+    let mut row = [
         stars.to_string().as_bytes(),
         nth(&f, 1),
         nth(&f, 2),
@@ -90,12 +92,25 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
         gq,
         if low { b"yes" } else { b"no" },
     ]
-    .join(&b'\t')
+    .join(&b'\t');
+    if show_evidence {
+        row.push(b'\t');
+        row.extend_from_slice(evidence.unwrap_or(".").as_bytes());
+    }
+    row
 }
 
 /// The rows of a hits VCF. A `##PGP_CALL_FLOOR=` line sets the floor for
 /// the records after it.
-pub fn hits(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
+pub fn hits(input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
+    write_hits(input, out, false)
+}
+
+pub(crate) fn write_hits(
+    mut input: impl BufRead,
+    out: &mut impl Write,
+    show_evidence: bool,
+) -> io::Result<()> {
     let mut floor = CallFloor::default();
     let mut array = false;
     let mut line = Vec::new();
@@ -115,7 +130,7 @@ pub fn hits(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
         } else if line.starts_with(b"#") {
             array |= std::str::from_utf8(&line).is_ok_and(array_source);
         } else {
-            out.write_all(&row_with_source(&line, &floor, array))?;
+            out.write_all(&row_with_source(&line, &floor, array, show_evidence))?;
             out.write_all(b"\n")?;
         }
     }

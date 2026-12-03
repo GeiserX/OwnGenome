@@ -502,7 +502,9 @@ fn is_dominant_carrier_only(c: &Value) -> bool {
     if matches!(gt.as_str(), "hom" | "hemizygous") {
         return false;
     }
-    if og_summary::collect::phase::interpretation(c).is_some() {
+    if matches!(get(c, "call_evidence"), Some(Value::Str(_)))
+        || og_summary::collect::phase::interpretation(c).is_some()
+    {
         return false;
     }
     let pair = text_or(val(c, "pair"), "");

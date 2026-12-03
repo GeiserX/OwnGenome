@@ -280,15 +280,16 @@ process CLINVAR_SCREEN {
     # Grouped by ClinVar review stars, as scripts/06 prints them
     # (og clinvar hits, bin/og on the task PATH).
     if [ "\${HITS}" -gt 0 ]; then
-        og clinvar hits ${meta.id}_clinvar_hits.vcf > hit_rows.tsv
+        og clinvar hits --with-call-evidence ${meta.id}_clinvar_hits.vcf > hit_rows.tsv
         echo "By review status (ClinVar stars):"
         cut -f1 hit_rows.tsv | sort -nr | uniq -c \\
             | awk '{printf "  %d star%s: %d\\n", \$2, (\$2 == 1 ? "" : "s"), \$1}'
-        LOW=\$(awk -F'\\t' '\$13 == "yes"' hit_rows.tsv | wc -l | tr -d ' ')
-        if awk -F'\\t' '\$13 == "yes" && \$11 == "." && \$12 == "." { seen = 1 } END { exit !seen }' hit_rows.tsv; then
-            echo "Low-confidence calls among them (array calls or insufficient read evidence): \${LOW}"
-        else
-            echo "Low-confidence calls among them (GQ below ${min_gq} or DP below ${min_dp}): \${LOW}"
+        read -r BELOW HELD < <(awk -F'\\t' '\$13 == "yes" { if (\$14 == ".") below++; else held++ } END { print below+0, held+0 }' hit_rows.tsv)
+        if [ "\${HELD}" -gt 0 ]; then
+            echo "Calls needing clinical confirmation among them: \${HELD}"
+        fi
+        if [ "\${BELOW}" -gt 0 ] || [ "\${HELD}" -eq 0 ]; then
+            echo "Low-confidence calls among them (GQ below ${min_gq} or DP below ${min_dp}): \${BELOW}"
         fi
     fi
     echo "Records whose REF differs from the reference (REF_MISMATCH): \${REF_MISMATCH}"

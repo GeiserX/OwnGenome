@@ -345,7 +345,7 @@ fn contraindication_section(a: &CpicArgs, table_path: &str) -> Vec<String> {
         ]);
         return out;
     };
-    let (hits, held) = match clinical_clinvar_hits(hits_path) {
+    let (hits, held) = match clinical_clinvar_hits(hits_path, &a.sample) {
         Ok(h) => h,
         Err(e) => {
             eprintln!("WARNING: could not read the ClinVar hits table ({e})");

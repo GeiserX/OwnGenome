@@ -269,13 +269,6 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
             continue;
         };
         let at = format!("{chrom}:{pos} {r}>{a}");
-        let lacks_read_quality = int(get(h, &["gq"])).is_none() && int(get(h, &["dp"])).is_none();
-        if let Some(reason) = text(h, &["call_evidence"])
-            .or_else(|| lacks_read_quality.then_some("No genotype quality or read depth"))
-        {
-            ctx.leave_out(&format!("{chrom}:{pos}"), &at, reason);
-            continue;
-        }
         let sig = text(h, &["significance"]).unwrap_or_default();
         let lower = sig.to_ascii_lowercase();
         if !lower.contains("pathogenic") || lower.contains("conflicting") {
@@ -308,6 +301,13 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
                 &format!("{sig} {at}"),
                 &format!("no HGNC gene symbol ({gene:?})"),
             );
+            continue;
+        }
+        let lacks_read_quality = int(get(h, &["gq"])).is_none() && int(get(h, &["dp"])).is_none();
+        if let Some(reason) = text(h, &["call_evidence"])
+            .or_else(|| lacks_read_quality.then_some("No genotype quality or read depth"))
+        {
+            ctx.leave_out(&gene, &format!("{sig} {gene} {at}"), reason);
             continue;
         }
         let zygosity = text(h, &["genotype"]).unwrap_or("unknown");
