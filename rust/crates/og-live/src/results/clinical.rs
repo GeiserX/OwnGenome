@@ -215,7 +215,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 "condition",
                             ],
                         );
-                        let mut result = og_summary::collect::phase::interpretation(c)
+                        let mut result = carrier::interpretation(c)
                             .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned());
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
@@ -413,10 +413,12 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
     for row in rows(val(sf, "not_reported")) {
         let rule_condition = str_val(val(row, "rule_condition"));
-        let reason = if rule_condition.is_empty() {
-            og_summary::collect::phase::interpretation(row).map(|(meaning, _)| meaning)
-        } else {
+        let reason = if !rule_condition.is_empty() {
             Some(rule_condition)
+        } else if truthy(val(row, "condition_not_acmg")) {
+            Some(str_val(val(row, "reason"))).filter(|text| !text.is_empty())
+        } else {
+            og_summary::collect::phase::interpretation(row).map(|(meaning, _)| meaning)
         };
         if let Some(meaning) = reason {
             let gene = val(row, "gene");
@@ -472,7 +474,7 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
 }
 
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
-    use og_summary::collect::cpsr::is_pathogenic_class;
+    use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
     let gene = val(row, "gene");
     let variant = val(row, "variant");
@@ -482,12 +484,9 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     let final_plp = is_pathogenic_class(final_class);
     let clinvar = str_val(val(row, "clinvar"));
     let cpsr = str_val(val(row, "cpsr"));
-    let disagreement = (!matches!(clinvar, "" | "." | "NA")
-        && is_pathogenic_class(clinvar) != final_plp)
-        || matches!(
-            cpsr.to_ascii_lowercase().replace('_', " ").as_str(),
-            "benign" | "likely benign"
-        ) && final_plp;
+    let disagreement = classifications_disagree(clinvar, cpsr)
+        || classifications_disagree(clinvar, final_class)
+        || classifications_disagree(cpsr, final_class);
     let recessive = str_val(val(row, "inheritance")).eq_ignore_ascii_case("AR");
     let heterozygous = matches!(
         str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
@@ -578,7 +577,7 @@ fn is_dominant_carrier_only(c: &Value) -> bool {
     if matches!(gt.as_str(), "hom" | "hemizygous") {
         return false;
     }
-    if og_summary::collect::phase::interpretation(c).is_some() {
+    if carrier::interpretation(c).is_some() {
         return false;
     }
     let pair = text_or(val(c, "pair"), "");
@@ -614,7 +613,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 ("Stars", "stars"),
                 ("Inheritance", "inheritance"),
             ];
-            let result = og_summary::collect::phase::interpretation(c);
+            let result = carrier::interpretation(c);
             let name = text_or(condition, &g);
             let (level, title, lede) = if let Some((meaning, _)) = &result {
                 let level = if matches!(
@@ -806,12 +805,14 @@ mod tests {
               {"gene":"MUTYH","variant":"1:100 A>G","final":"Pathogenic","authority":"ClinVar",
                "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AR"},
               {"gene":"MLH1","variant":"3:100 A>G","final":"Pathogenic","authority":"ClinVar",
-               "clinvar":"Pathogenic","cpsr":"VUS","genotype":"heterozygous","inheritance":"AD"}
+               "clinvar":"Pathogenic","cpsr":"VUS","genotype":"heterozygous","inheritance":"AD"},
+              {"gene":"APC","variant":"5:101 G>A","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Likely_Pathogenic","genotype":"heterozygous","inheritance":"AD"}
             ]}}"#,
         );
         let mut found = Vec::new();
         clinical_findings(&summary, &mut found);
-        assert_eq!(found.len(), 4);
+        assert_eq!(found.len(), 5);
         assert!(found[0].level == Level::Review);
         assert!(found[0].text.contains("Benign"));
         assert!(!found[0].text.contains("cancer risk"));
@@ -824,7 +825,14 @@ mod tests {
         assert!(found[2].level == Level::Carrier);
         assert!(found[2].text.contains("compatible with carrier status"));
         assert!(evidence_of(&found[2]).contains(&"Genotype: heterozygous".to_owned()));
-        assert!(found[3].level == Level::Act);
+        assert!(found[3].level == Level::Review);
+        assert!(found[3].text.contains("reports MLH1 as Pathogenic"));
+        assert!(
+            evidence_of(&found[3])
+                .iter()
+                .any(|line| line.contains("VUS"))
+        );
+        assert!(found[4].level == Level::Act);
     }
 
     /// A ClinVar hit in BRCA1 on the SF card: one ClinVar P/LP hit whose
@@ -1035,6 +1043,8 @@ mod tests {
                     "significance": "Pathogenic", "low_confidence": true}},
                   {{"gene": "BRCA1", "variant": "chr17:100 C>T", "genotype": "het",
                     "significance": "Pathogenic", "low_confidence": false}},
+                  {{"gene": "APC", "variant": "chr5:100 C>T", "genotype": "unknown",
+                    "significance": "Pathogenic", "low_confidence": false}},
                   {{"gene": "TTN", "variant": "chr2:178600000 C>T", "genotype": "het",
                     "significance": "Pathogenic", "low_confidence": false,
                     "rule_condition": "TTN truncation has not been established"}}],
@@ -1045,7 +1055,7 @@ mod tests {
         ));
         let mut found = Vec::new();
         clinical_findings(&summary, &mut found);
-        for gene in ["BRCA2", "MSH2", "MYBPC3", "PKP2", "MLH1", "TTN"] {
+        for gene in ["BRCA2", "APC", "MSH2", "MYBPC3", "PKP2", "MLH1", "TTN"] {
             let finding = found
                 .iter()
                 .find(|f| f.title == format!("Variant to review in {gene}"))

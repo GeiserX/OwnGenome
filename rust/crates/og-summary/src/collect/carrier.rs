@@ -111,7 +111,9 @@ impl Carrier {
                         g,
                         row.conditions.as_deref().unwrap_or_default(),
                         |condition| {
-                            super::acmg::words(&condition.name) == super::acmg::words(&x.condition)
+                            (!condition.name.is_empty()
+                                && super::acmg::words(&condition.name)
+                                    == super::acmg::words(&x.condition))
                                 || phenotypes.get(g).is_some_and(|p| p.matches(condition))
                         },
                     ),
@@ -163,10 +165,17 @@ impl Carrier {
             item.insert("genotype".into(), Value::Str(row.genotype.word().into()));
             item.insert("zygosity".into(), Value::Str(row.genotype.word().into()));
             row.record(&mut item);
+            let mismatch = raw.disease.mismatch && row.genotype != Genotype::Reference;
+            if mismatch {
+                item.insert("carrier_condition_mismatch".into(), Value::Bool(true));
+            }
             let item = Value::Object(item);
             if raw.aside {
                 set_aside.push(item);
-            } else if row.decision == Some(Decision::Unclear) || row.genotype == Genotype::Unknown {
+            } else if mismatch
+                || row.decision == Some(Decision::Unclear)
+                || row.genotype == Genotype::Unknown
+            {
                 uncertain.push(item);
             } else {
                 match row.genotype {
