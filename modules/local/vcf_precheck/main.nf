@@ -6,18 +6,17 @@
     so every stop names the sample and says how to fix the file. The
     sample count, build and FORMAT order checks stop here on invalid input.
 
-    FILTER values. ClinVar screen, clinical filter and slivar keep only
-    FILTER=PASS records. A VCF from a caller that leaves FILTER as '.'
-    (unfiltered GATK HaplotypeCaller, FreeBayes) would give zero records
-    everywhere and a report with zero hits. FILTER_STATUS:
-      pass        — at least one PASS record; the VCF is used as given
-      no_pass     — no PASS record and neither fallback applies; main.nf
-                    stops the run naming the sample
-      unfiltered  — no PASS record and at least one FILTER '.' record, with
-                    --allow_unfiltered or an all-unfiltered chip-to-vcf export.
-                    The working copy rewrites FILTER '.' to PASS, which is
-                    what `bcftools view -f .,PASS` would select (other FILTER
-                    values stay excluded). The export retains its source tag.
+    FILTER values. Clinical filter and slivar keep only FILTER=PASS records.
+    FILTER_STATUS:
+      pass         — at least one PASS record; the VCF is used as given
+      no_pass      — no PASS record and neither fallback applies; main.nf
+                     stops the run naming the sample
+      unfiltered   — --allow_unfiltered enables the PASS copy for all steps
+                     when the VCF has FILTER '.' records
+      array_review — a tagged all-dot chip-to-vcf export gets a PASS copy
+                     for clinical filter and slivar. PGx requires opt-in.
+    The working copy rewrites FILTER '.' to PASS and preserves other FILTER
+    values and the source tag.
     The fallback applies only when the file has no PASS record at all, and
     the log says so. A file with some PASS records is never relaxed.
 
@@ -86,7 +85,7 @@ process VCF_PRECHECK {
     task.ext.when == null || task.ext.when
 
     script:
-    def allow_unfiltered = params.allow_unfiltered ? 'true' : 'false'
+    def allow_unfiltered = params.allow_unfiltered?.toString() == 'true' ? 'true' : 'false'
     """
     # Contigs that hold records, from the index (no pass over the file)
     bcftools index -s ${vcf} | awk '\$3 > 0 { print \$1 }' > contigs.txt || true
@@ -235,23 +234,24 @@ process VCF_PRECHECK {
     fi
     echo "${meta.id}: contigs \${CONTIG_STYLE} (\${CONTIGS_SEEN}), gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
 
-    UNFILTERED_REASON=''
-    if [ "${allow_unfiltered}" = "true" ]; then
-        UNFILTERED_REASON="--allow_unfiltered set"
-    elif [ "\${N_OTHER}" -eq 0 ] && grep -Fxq '##source=OwnGenome-chip-to-vcf' header.txt; then
-        UNFILTERED_REASON="chip-to-vcf export"
-    fi
     if [ "\${N_PASS}" -gt 0 ]; then
         FILTER_STATUS=pass
-    elif [ -n "\${UNFILTERED_REASON}" ] && [ "\${N_DOT}" -gt 0 ]; then
+    elif [ "\${N_DOT}" -eq 0 ]; then
+        FILTER_STATUS=no_pass
+    elif [ "${allow_unfiltered}" = "true" ]; then
         FILTER_STATUS=unfiltered
-        echo "WARNING: ${meta.id} has no PASS record (\${UNFILTERED_REASON}), treating FILTER '.' as PASS in the working copy" >&2
+    elif [ "\${N_OTHER}" -eq 0 ] && grep -Fxq '##source=OwnGenome-chip-to-vcf' header.txt; then
+        FILTER_STATUS=array_review
+    else
+        FILTER_STATUS=no_pass
+    fi
+
+    if [ "\${FILTER_STATUS}" = "unfiltered" ] || [ "\${FILTER_STATUS}" = "array_review" ]; then
+        echo "WARNING: ${meta.id} has no PASS record (\${FILTER_STATUS}), treating FILTER '.' as PASS in the working copy" >&2
         bcftools view ${vcf} \\
             | awk -F'\\t' -v OFS='\\t' '/^#/ { print; next } \$7 == "." { \$7 = "PASS" } { print }' \\
             | bcftools view -Oz -o ${meta.id}.unfiltered_as_pass.vcf.gz
         bcftools index -t ${meta.id}.unfiltered_as_pass.vcf.gz
-    else
-        FILTER_STATUS=no_pass
     fi
 
     cat <<-END_VERSIONS > versions.yml
