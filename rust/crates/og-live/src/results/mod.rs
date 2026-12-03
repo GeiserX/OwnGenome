@@ -497,11 +497,7 @@ fn normal_chrom(chrom: &str) -> Option<String> {
 /// "semidominant" as a word ("semi-dominant" reads as "dominant"), such as
 /// "Autosomal dominant nonsyndromic hearing loss 3A".
 pub(crate) fn names_dominant_condition(condition: &Value) -> bool {
-    str_val(condition)
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|word| {
-            word.eq_ignore_ascii_case("dominant") || word.eq_ignore_ascii_case("semidominant")
-        })
+    og_summary::collect::clinvar::names_dominant_condition(str_val(condition))
 }
 
 /// Normalized `(chrom_no_chr, pos, ref, alt)` key for variant-level findings.
