@@ -477,6 +477,38 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
                     "{locus}/{shape}/{embedded}: failed condition or copy-number hold: {held:?}"
                 ));
             }
+            if locus == "Auto" {
+                let carrier = get(&result, &["sections", "carrier", "data"]);
+                let mismatched = |row: &Value| get(row, &["variant"]) == &discordant;
+                let carrier_held = matches!(get(carrier, &["uncertain"]), Value::Array(rows) if rows.iter().any(|row| {
+                    mismatched(row) && get(row, &["carrier_condition_mismatch"]) == &Value::Bool(true)
+                }));
+                let carrier_reported = matches!(get(carrier, &["carriers"]), Value::Array(rows) if rows.iter().any(mismatched));
+                let findings = og_live::results::findings(&result).unwrap();
+                let expected = format!("{chrom}:{} A>G", pos + 40);
+                for section in ["carrier-list", "clinical-filter"] {
+                    if !findings.iter().any(|f| {
+                        f.section == section
+                            && f.level == "review"
+                            && (f
+                                .detail
+                                .as_ref()
+                                .is_some_and(|detail| detail.contains(&expected))
+                                || f.evidence
+                                    .iter()
+                                    .any(|(_, detail)| detail.contains(&expected)))
+                    }) {
+                        failures.push(format!(
+                            "{locus}/{shape}/{embedded}: missing {section} condition review"
+                        ));
+                    }
+                }
+                if !carrier_held || carrier_reported {
+                    failures.push(format!(
+                        "{locus}/{shape}/{embedded}: mismatched carrier reported as positive"
+                    ));
+                }
+            }
         }
         if marks[1..].iter().any(|&seen| seen != marks[0])
             || if expected {

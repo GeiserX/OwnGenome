@@ -187,6 +187,7 @@ pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
         out.push(
             !x.flag("low_confidence")?
                 && !x.flag("condition_not_acmg")?
+                && !x.get("genotype")?.is_some_and(|gt| gt.is("unknown"))
                 && x.opt("rule_condition")?.is_none(),
         );
     }

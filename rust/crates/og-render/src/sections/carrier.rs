@@ -9,15 +9,28 @@ use crate::notes::CARRIER_NOTE;
 use crate::sections::clinvar::D;
 use crate::sections::two_hits;
 use crate::{html, text};
+use pycompat::json::Value;
 
 const TITLE: &str = "Carrier List (this sample)";
+
+/// A condition mismatch requires review independently of the genotype and phase.
+pub fn interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
+    if matches!(row, Value::Object(fields) if fields.get("carrier_condition_mismatch") == Some(&Value::Bool(true)))
+    {
+        return Some((
+            "ClinVar names a different disease. Check whether the variant is pathogenic for the carrier-list condition",
+            Vec::new(),
+        ));
+    }
+    og_summary::collect::phase::interpretation(row)
+}
 
 fn marks(x: &D<'_>) -> Result<String, Malformed> {
     let mut out = String::new();
     if x.flag("low_confidence")? {
         out += "; low-confidence call: check the reads";
     }
-    if let Some((meaning, witness)) = og_summary::collect::phase::interpretation(x.v) {
+    if let Some((meaning, witness)) = interpretation(x.v) {
         out += &format!("; {meaning}");
         if !witness.is_empty() {
             out += &format!(" ({})", witness.join(" and "));
