@@ -1,0 +1,4 @@
+- Keep setup locks held until managed processes exit. Reap and remove child PIDs under the same lock so shutdown cannot signal a PID already returned to the kernel.
+- Clean up test processes and workspaces when a setup signal or input check fails.
+- Retry clinical archive cleanup on an installed cache and show an incomplete PCGR bundle before checking free disk space.
+- Stream ancestry site filtering to an external sort with bounded memory.
