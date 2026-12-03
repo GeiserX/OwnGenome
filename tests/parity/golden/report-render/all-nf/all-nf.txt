@@ -312,7 +312,7 @@
   Coeliac DQ: not determined (HLA-DQA1 low confidence)
   DQB1*02 copies: not determined
   DRB1*04:01 present: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DQB1*06:02 absent: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
+  DQB1*06:02 uncertain: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
   DRB1*15:01 absent: multiple sclerosis (Barcellos 2003, Am J Hum Genet)
   DRB1*01:01 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
   DRB1*04:04 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
