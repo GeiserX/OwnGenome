@@ -63,7 +63,10 @@ use og_pedigree::Par;
 use pycompat::csv::{DictReader, DictRow, Quoting, Writer};
 use pycompat::fmt::{general, percent};
 
-use super::{DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, chrom_key, depth_contradicts, info_value};
+use super::{
+    CnvExclusion, DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, chrom_key, cnvpytor_exclusion, delly_par,
+    depth_contradicts, info_value, sample_call_holds,
+};
 
 const USAGE: &str = "usage: og sv postfilter --class45 CLASS45.tsv [--genes GENES.bed]
        [--rules RULES.tsv] [--consensus CONSENSUS.vcf.gz] [--benign-dir GRCh38_DIR]
@@ -669,6 +672,17 @@ fn depth_support(
         return (".", String::new());
     }
     if caller == "cnvpytor" {
+        let (start, end) = row.start_end().unwrap_or((0, 0));
+        if let Some(reason) =
+            cnvpytor_exclusion(row.get("SV_chrom"), start.into(), end.into(), None, sex)
+        {
+            let detail = match reason {
+                CnvExclusion::Gap => "reference gaps",
+                CnvExclusion::MaskedBand => "a masked reference band",
+                CnvExclusion::FemaleY => "chrY in a sample declared female",
+            };
+            return ("no", format!("CNVpytor call on {detail}"));
+        }
         return ("yes", "a read-depth call (CNVpytor)".to_owned());
     }
     let (key, ok): (&str, fn(f64) -> bool) = if kind == SvKind::Del {
@@ -700,19 +714,27 @@ fn depth_support(
     {
         // The rule of og sv add-callers, so a call reads the same in both
         // places.
-        let chrom = format!(
-            "chr{}",
-            pycompat::text::upper(chrom_key(row.get("SV_chrom")))
-        );
-        let start = int(row.get("SV_start")).unwrap_or(0);
-        let no = depth_contradicts(
-            kind,
-            &chrom,
-            len,
-            Rdcn::Copies(n),
-            sex,
-            par.contains(&chrom, start),
-        );
+        let chrom = row.get("SV_chrom");
+        let (start, end) = row.start_end().unwrap_or((0, 0));
+        let (pos, end) = if caller == "delly" {
+            // AnnotSV widens the TSV interval with the CI. Its INFO still
+            // contains the original DEL/DUP END and left offset from POS.
+            let info = row.get("INFO");
+            let left = info_value(info, "CIPOS")
+                .split(',')
+                .next()
+                .and_then(int)
+                .unwrap_or(0)
+                .min(0);
+            (
+                start.saturating_sub(left),
+                int(info_value(info, "END")).unwrap_or(end),
+            )
+        } else {
+            (start, end)
+        };
+        let in_par = delly_par(chrom, pos, end, |chr, offset| par.contains(chr, offset));
+        let no = depth_contradicts(kind, chrom, len, Rdcn::Copies(n), sex, in_par);
         return (
             if no { "no" } else { "yes" },
             format!("Delly RDCN {}", general(v, 6)),
@@ -1154,6 +1176,23 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
         let (depth, depth_detail) = depth_support(r, &caller, &fmt, o.sex, &par);
         let (mut hits, new_genes, mut downgrade) =
             region_rules(r, rules.as_ref().unwrap_or(&no_rules), tx.as_ref());
+        let filter = r.get("FILTER");
+        let ft = fmt.get("FT").copied().unwrap_or_default();
+        let genotype_failed = fmt.get("GT").is_some_and(|&gt| {
+            let depth_only = caller == "cnvpytor" && matches!(gt, "" | "." | "./." | ".|.");
+            !depth_only && !sample_call_holds(gt, ft)
+        });
+        if !matches!(filter, "" | "." | "PASS")
+            || !matches!(ft, "" | "." | "PASS")
+            || genotype_failed
+        {
+            hits.push((
+                "source_call_not_supported",
+                "source FILTER, sample FT or genotype does not support an alternate allele"
+                    .to_owned(),
+            ));
+            downgrade = true;
+        }
         if depth == "no" {
             hits.insert(
                 0,

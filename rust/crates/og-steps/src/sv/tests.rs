@@ -233,6 +233,67 @@ fn add_callers_adds_what_no_call_covers() {
 }
 
 #[test]
+fn delly_admission_uses_sample_ft_and_both_par_breakpoints() {
+    let d = scratch("delly-ft-par");
+    let mut o = opts(&put(&d, "base.vcf", HEAD));
+    o.sex = Sex::Male;
+    o.par_bed = Some(put(&d, "par.bed", "chrX\t155701382\t156030895\n"));
+    o.delly = Some(put(
+        &d,
+        "delly.vcf",
+        &format!(
+            "{HEAD}chr1\t10000\tFAILED_FT\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=14000\tGT:GQ:FT:RDCN\t0/1:9:LowQual:1\n\
+             chr1\t20000\tPASS_FT\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=24000\tGT:GQ:FT:RDCN\t0|1:30:PASS:1\n\
+             X\t155700200\tPAR_DEL\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=155702200\tGT:FT:RDCN\t0/1:PASS:1\n\
+             chrX\t155700200\tNEUTRAL_DUP\tN\t<DUP>\t60\tPASS\tSVTYPE=DUP;END=155702200\tGT:FT:RDCN\t0/1:PASS:2\n\
+             chrX\t155680200\tNON_PAR_DEL\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=155682200\tGT:FT:RDCN\t1:PASS:1\n\
+             chrX\t155690000\tNON_PAR_DUP\tN\t<DUP>\t60\tPASS\tSVTYPE=DUP;END=155692000\tGT:FT:RDCN\t1:PASS:2\n"
+        ),
+    ));
+    let (vcf, _) = add_callers::run_text(&o).unwrap();
+    let ids = ids(&vcf);
+    assert!(ids.iter().any(|id| id == "PASS_FT"));
+    assert!(ids.iter().any(|id| id == "PAR_DEL"));
+    assert!(ids.iter().any(|id| id == "NON_PAR_DUP"));
+    assert!(
+        !ids.iter()
+            .any(|id| matches!(id.as_str(), "FAILED_FT" | "NEUTRAL_DUP" | "NON_PAR_DEL"))
+    );
+    assert!(vcf.contains("\tGT:RDCN\t0|1:1\n"), "{vcf}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn cnvpytor_admission_uses_native_gaps_masks_and_declared_sex() {
+    let d = scratch("cnvpytor-eligibility");
+    let mut o = opts(&put(&d, "base.vcf", HEAD));
+    o.sex = Sex::Female;
+    o.cnvpytor = Some(put(
+        &d,
+        "calls_cnvs.vcf",
+        &format!(
+            "{HEAD}chr1\t50000\tHIGH_PN\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=60000;pytorP1=0.001;pytorQ0=0;pytorPN=0\tGT\t0/1\n\
+             chr1\t122000000\tMASK\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=122010000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n\
+             chrY\t4000000\tFEMALE_Y\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=4010000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n\
+             chr1\t70000\tGOOD\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=80000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n\
+             chr1\t90000\tNO_NATIVE_MATCH\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=100000;pytorP1=0.001;pytorQ0=0\tGT\t0/1\n"
+        ),
+    ));
+    put(
+        &d,
+        "calls_cnvs.txt",
+        "deletion\t1:50000-60000\t10001\t0.5\t0.001\t0\t0\t0\t0\t0.75\n\
+         deletion\tchr1:122000000-122010000\t10001\t0.5\t0.001\t0\t0\t0\t0\t0\n\
+         deletion\tY:4000000-4010000\t10001\t0.5\t0.001\t0\t0\t0\t0\t0\n\
+         deletion\tchr1:70000-80000\t10001\t0.5\t0.001\t0\t0\t0\t0\t0.1\n",
+    );
+    let (vcf, note) = add_callers::run_text(&o).unwrap();
+    assert_eq!(ids(&vcf), ["GOOD"]);
+    assert!(note.contains("1 without matching native gap evidence and 3"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn add_callers_keeps_rdcn_as_an_integer_field() {
     let d = scratch("add-rdcn-cell");
     let base = put(&d, "base.vcf", HEAD);
