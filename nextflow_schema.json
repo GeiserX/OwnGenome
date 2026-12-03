@@ -27,7 +27,7 @@
                 },
                 "allow_unfiltered": {
                     "type": "boolean",
-                    "description": "Treat FILTER '.' as PASS in a working copy of a VCF with no PASS records. The workflow does this automatically for unfiltered chip-to-vcf.sh exports.",
+                    "description": "Treat FILTER '.' as PASS in a working copy of a VCF with no PASS records. Unfiltered chip-to-vcf.sh exports need this option for PGx. Clinical filter and slivar can use an automatic copy.",
                     "default": false,
                     "fa_icon": "fas fa-filter"
                 },
