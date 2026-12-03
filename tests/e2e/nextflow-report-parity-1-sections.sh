@@ -21,6 +21,8 @@
 #      the clinvar, pypgx, annotsv,
 #      expansions, mito and slivar sections of the two summary.json files
 #      must be equal. Control: the comparison reports a changed section.
+#      The same report task checks two sized synthetic HTT calls at the
+#      reduced-penetrance and full-penetrance boundaries.
 #   4. main.nf passes every new table on: a stub run of every tool
 #      (-profile test_all) stages each one in each HTML_REPORT task that has
 #      the step's main output, and every VEP task reads VEP_NORM's file.
@@ -250,11 +252,32 @@ printf '%s\n' \
 run_step 24-html-report.sh "$S"
 check_step_exit 24-html-report.sh
 
+# Sized synthetic HTT calls with Stranger's grade on the longer allele.
+for size in 38 40; do
+  id="HTTSYN${size}"
+  {
+    grep '^##' "${REPO}/tests/smoke/stranger_input.vcf.in"
+    printf '##ALT=<ID=STR18,Description="Allele comprised of 18 repeat units">\n'
+    printf '##ALT=<ID=STR%s,Description="Allele comprised of %s repeat units">\n' "$size" "$size"
+    printf '%s\n' \
+      '##INFO=<ID=STR_STATUS,Number=A,Type=String,Description="Stranger grade by allele">' \
+      '##INFO=<ID=STR_NORMAL_MAX,Number=1,Type=Integer,Description="Maximum normal count">' \
+      '##INFO=<ID=STR_PATHOLOGIC_MIN,Number=1,Type=Integer,Description="Minimum pathogenic count">'
+    printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$id"
+    printf 'chr4\t3074876\tHTT\tC\t<STR18>,<STR%s>\t.\tPASS\t' "$size"
+    printf '%s' 'SVTYPE=STR;END=3074939;REF=21;RL=63;RU=CAG;VARID=HTT;REPID=HTT;STR_STATUS=normal,full_mutation;STR_NORMAL_MAX=26;STR_PATHOLOGIC_MIN=36'
+    printf '\tGT:SO:REPCN:REPCI:ADSP:ADFL:ADIR:LC'
+    printf '\t%s\n' "1/2:SPANNING/SPANNING:18/${size}:18-18/${size}-${size}:15/12:0/0:0/0:35.0"
+  } > "${CASE_TMP}/${id}_eh_stranger.vcf"
+done
+
 cat > "${NP}/main.nf" <<NF
 include { HTML_REPORT } from '${REPO}/modules/local/html_report/main'
 
 workflow {
-    HTML_REPORT(channel.of([[id: '${S}', sex: 'male'], file('${SD}/vcf/${S}.vcf.gz'), [
+    def penetrance = file('${REPO}/assets/str_penetrance_ranges.tsv')
+    def sample_vcf = file('${SD}/vcf/${S}.vcf.gz')
+    HTML_REPORT(channel.of([[id: '${S}', sex: 'male'], sample_vcf, [
         file('${SD}/clinvar/${S}_clinvar_hits.vcf'), file('${SD}/clinvar/${S}_clinvar_cdna_check.tsv'),
         file('${SD}/pypgx/${S}_pypgx_summary.tsv'), file('${SD}/pypgx/${S}_cyp2d6_depth_check.tsv'),
         file('${SD}/slivar/${S}_prioritized.vcf.gz'), file('${SD}/slivar/${S}_compound_het_pairs.tsv'),
@@ -262,7 +285,9 @@ workflow {
         file('${NF_DIR}/expansion_hunter/${S}_eh_stranger.vcf'), file('${NF_DIR}/expansion_hunter/${S}_rfc1_motif.tsv'),
         file('${MT_VCF}'), file('${NF_DIR}/mito/${S}_chrM_annotated.tsv'),
         file('${SD}/mito/${S}_mtdna_copies.tsv'), file('${SD}/mito/${S}_chrM_deletions.tsv'),
-        file('${REPO}/assets/mito_confirmed.tsv')]]))
+        file('${REPO}/assets/mito_confirmed.tsv'), penetrance]],
+        [[id: 'HTTSYN38'], sample_vcf, [file('${CASE_TMP}/HTTSYN38_eh_stranger.vcf'), penetrance]],
+        [[id: 'HTTSYN40'], sample_vcf, [file('${CASE_TMP}/HTTSYN40_eh_stranger.vcf'), penetrance]]))
 }
 NF
 nf_run report
@@ -291,6 +316,25 @@ check "the Nextflow HTML report names the gnomAD chrM file" grep -q 'gnomad\.gen
 check "the Nextflow HTML report has the CYP2D6 depth-check line" grep -Eq 'CYP2D6 depth check: (ok|unreliable);' "$HTML"
 check "the Nextflow HTML report has the cDNA read check column" grep -q '<th>cDNA read check</th>' "$HTML"
 check "the Nextflow HTML report has the pairs by phase" grep -q 'Pairs in trans / cis / unknown' "$HTML"
+
+HTT38="${CASE_TMP}/report/results/HTTSYN38"
+HTT40="${CASE_TMP}/report/results/HTTSYN40"
+HTT_COUNTS_38='18/38'
+check "the Nextflow summary labels a sized 38-repeat HTT allele as reduced penetrance" \
+  jq -e --arg counts "$HTT_COUNTS_38" '.sections.expansions
+    | .state == "ok" and .data.loci[0].sizing == "sized"
+      and ([.data.loci[], .data.flagged[]] | length == 2 and all(.[];
+        .locus == "HTT" and .repeat_count == $counts and .status == "normal,full_mutation"
+        and .penetrance == "36-39" and (.penetrance_citation | contains("NBK1305"))))' "${HTT38}/summary.json"
+check "the Nextflow HTML report names the 38-repeat allele and its reduced penetrance" \
+  grep -Fq '38 repeats in 36-39: reduced penetrance' "${HTT38}/HTTSYN38_report.html"
+HTT_COUNTS_40='18/40'
+check "the Nextflow summary leaves a sized 40-repeat HTT allele in the full-mutation range" \
+  jq -e --arg counts "$HTT_COUNTS_40" '.sections.expansions
+    | .state == "ok" and .data.loci[0].sizing == "sized"
+      and ([.data.loci[], .data.flagged[]] | length == 2 and all(.[];
+        .locus == "HTT" and .repeat_count == $counts and .status == "normal,full_mutation"
+        and (has("penetrance") | not)))' "${HTT40}/summary.json"
 
 # --- 4. main.nf passes every table on (stub run of every tool) ----------------------------
 # PAIRS: each new table and the step output that says the step ran for the sample
@@ -344,6 +388,8 @@ check_eq "the annotation workflow gives VEP VEP_NORM's output" "$(grep -c '^    
 check_eq "control copy: VEP reads the VCF itself" "$(grep -c '^            VEP_NORM\.out\.vcf,$' "${CASE_TMP}/stub-control/workflows/annotation.nf")" 0
 stub_run stub
 stub_run stub-control
+check "main.nf and HTML_REPORT place the STR penetrance table in task assets" \
+  test -n "$(find "${CASE_TMP}/stub/work" -type l -path '*/assets/str_penetrance_ranges.tsv' -print -quit)"
 while read -r new hits got; do
   check_ge "stub run: tasks with the step before ${new}" "$hits" 1
   check_eq "stub run: each of them gets ${new}" "$got" "$hits"
