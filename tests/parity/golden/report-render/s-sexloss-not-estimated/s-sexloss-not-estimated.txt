@@ -48,8 +48,8 @@
 ## Copy Number Variants (CNVpytor)
 ---
   Total CNVs: 8 (5 deletions, 3 duplications)
-  Significant (e-val < 0.01): 7
-  Significant after filters: 4 (left out: 1 q0 0.5 or more, 1 over N gaps (pN 0.5 or more), 1 over a centromere or heterochromatin band); no declared sex, so chrY calls are kept
+  Significant (e-val < 0.01): 6
+  Significant after filters: 3 (left out: 1 q0 0.5 or more, 1 over N gaps (pN 0.5 or more), 1 over a centromere or heterochromatin band); no declared sex, so chrY calls are kept
   Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female.
 
 ## SV Consensus Merge

@@ -368,6 +368,23 @@ impl Drop for AtomicFile {
     }
 }
 
+/// GRCh38's pseudoautosomal regions, 1-based and inclusive, as in
+/// `assets/par_grch38.bed`.
+const PAR_X: [(u64, u64); 2] = [(10_001, 2_781_479), (155_701_383, 156_030_895)];
+const PAR_Y: [(u64, u64); 2] = [(10_001, 2_781_479), (56_887_903, 57_217_415)];
+
+/// True where a caller may write one copy: chrX and chrY outside the
+/// pseudoautosomal regions, and mitochondrial contigs (chrM/MT).
+pub fn one_copy(chrom: &[u8], pos: u64) -> bool {
+    let par = match chrom.strip_prefix(b"chr").unwrap_or(chrom) {
+        b"X" => &PAR_X,
+        b"Y" => &PAR_Y,
+        b"M" | b"MT" => return true,
+        _ => return false,
+    };
+    !par.iter().any(|&(a, b)| (a..=b).contains(&pos))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

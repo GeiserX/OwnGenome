@@ -168,7 +168,7 @@ echo "=== [1/4] Running Mutect2 in tumor-only mode ==="
 echo "  The slowest step: minutes on the CHIP genes, ~2-6 hours with INTERVALS=genome."
 echo ""
 if [ "${#UNITS[@]}" -le 1 ]; then
-  run_in --cpus "$THREADS" --memory 8g \
+  run_in --cpus "$THREADS" --memory 8g -e JAVA_TOOL_OPTIONS="$(jvm_opts 8g)" \
     "$GATK_IMAGE" \
     "${MUTECT2_CMD[@]}"
 else
@@ -188,7 +188,7 @@ else
         *) cmd+=("${MUTECT2_CMD[$i]}") ;;
       esac
     done
-    run_in --cpus 2 --memory 8g "$GATK_IMAGE" "${cmd[@]}" -L "$(cpath "$bed")" > "${bed%.bed}.log" 2>&1 \
+    run_in --cpus 2 --memory 8g -e JAVA_TOOL_OPTIONS="$(jvm_opts 8g)" "$GATK_IMAGE" "${cmd[@]}" -L "$(cpath "$bed")" > "${bed%.bed}.log" 2>&1 \
       || { echo "ERROR: Mutect2 failed on ${bed##*/}; its log:" >&2; tail -n 20 "${bed%.bed}.log" >&2; return 1; }
   }
   run_parallel "$SCATTER_JOBS" call_unit "${UNITS[@]}"
@@ -198,13 +198,13 @@ else
     MERGE+=(-I "${u}.vcf.gz") STATS+=(--stats "${u}.vcf.gz.stats") F1R2+=(-I "${u}_f1r2.tar.gz")
   done
   echo "  Joining the units (MergeVcfs, MergeMutectStats)..."
-  run_in --cpus 2 --memory 4g "$GATK_IMAGE" gatk MergeVcfs "${MERGE[@]}" -O "${S}_somatic_unfiltered.vcf.gz"
-  run_in --cpus 2 --memory 4g "$GATK_IMAGE" gatk MergeMutectStats "${STATS[@]}" -O "${S}_somatic_unfiltered.vcf.gz.stats"
+  run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" "$GATK_IMAGE" gatk MergeVcfs "${MERGE[@]}" -O "${S}_somatic_unfiltered.vcf.gz"
+  run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" "$GATK_IMAGE" gatk MergeMutectStats "${STATS[@]}" -O "${S}_somatic_unfiltered.vcf.gz.stats"
 fi
 
 echo ""
 echo "=== [2/4] Read orientation model (LearnReadOrientationModel) ==="
-run_in --cpus 2 --memory 4g \
+run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
   "$GATK_IMAGE" \
   gatk LearnReadOrientationModel \
     "${F1R2[@]}" \
@@ -224,13 +224,13 @@ if [ "$HAVE_COMMON" = yes ]; then
   # Estimate contamination from common sites across the BAM, even when
   # Mutect2 was confined to the CHIP genes or a single small interval.
   COMMON_VCF_C=$(cpath "$COMMON_VCF")
-  run_in --cpus 2 --memory 4g \
+  run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
     "$GATK_IMAGE" \
     gatk GetPileupSummaries \
       -I "/genome/${SAMPLE}/${ALIGN_DIR}/${SAMPLE}_sorted.bam" \
       -V "$COMMON_VCF_C" -L "$COMMON_VCF_C" \
       -O "${S}_pileups.table"
-  run_in --cpus 2 --memory 4g \
+  run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
     "$GATK_IMAGE" \
     gatk CalculateContamination \
       -I "${S}_pileups.table" \
@@ -243,7 +243,7 @@ fi
 
 echo ""
 echo "=== [4/4] Filtering somatic calls (FilterMutectCalls) ==="
-run_in --cpus 2 --memory 4g \
+run_in --cpus 2 --memory 4g -e JAVA_TOOL_OPTIONS="$(jvm_opts 4g)" \
   "$GATK_IMAGE" \
   "${FILTER_CMD[@]}"
 printf '%s\n' "$RUN_KEY" > "$RUN_FILE"

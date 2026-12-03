@@ -855,7 +855,7 @@ const PORTED_FROM: [(&str, &str); 11] = [
     ),
     (
         "install_archaic",
-        "ffe5e2fdd057cb1990e5a49998dfcfaa5943fec0aec62599b4934efb28e45958",
+        "7fd17dcc0aa7e3571a54a6bbbfa60a3f1f488bd20d6ac7d49c853011c478c0e4",
     ),
     (
         "install_consumer_sites",
