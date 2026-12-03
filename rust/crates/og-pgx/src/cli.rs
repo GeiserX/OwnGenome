@@ -2,7 +2,9 @@
 
 use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
 use crate::pyio::{PyErr, basename, load_json};
-use crate::report::{CYP2C19_REVIEW, GeneCall, Parsed, parse_genes, related_drugs, text};
+use crate::report::{
+    CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, parse_genes, related_drugs, text,
+};
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare, consensus_lines,
     contraindication_lines, fallback_lines, phenoconversion, pypgx_warnings, stale_lines,
@@ -11,7 +13,7 @@ use crate::sections::{
 use crate::status::Status;
 use crate::tables::{
     Medication, read_clinvar_hits, read_consensus, read_contraindications, read_inhibitors,
-    read_medications, read_pypgx,
+    read_medications, read_pypgx_with_marker,
 };
 use og_io::AtomicFile;
 use pycompat::csv::Writer;
@@ -469,9 +471,13 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
 
     let mut pypgx = std::collections::HashMap::new();
     let mut pypgx_error = None;
+    let mut pypgx_core_dosage = None;
     if let Some(path) = &a.pypgx {
-        match read_pypgx(path) {
-            Ok(p) => pypgx = p,
+        match read_pypgx_with_marker(path) {
+            Ok((p, dosage)) => {
+                pypgx = p;
+                pypgx_core_dosage = dosage;
+            }
             Err(e) => {
                 // The CPIC report does not depend on pypgx: write it, say
                 // why the comparison is missing, and write no comparison.
@@ -485,18 +491,26 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     if pypgx
         .get("CYP2C19")
         .is_some_and(|p| p.phenotype == CYP2C19_REVIEW)
-        && let Some(call) = calls.iter_mut().find(|c| c.gene == "CYP2C19")
-        && matches!(
-            call.status(),
-            Status::Normal | Status::Incomplete | Status::NotCalled
-        )
     {
-        *call = GeneCall::single(
-            "CYP2C19".to_owned(),
-            "Indeterminate".to_owned(),
-            CYP2C19_REVIEW.to_owned(),
-            false,
-        );
+        let review = || {
+            GeneCall::single(
+                "CYP2C19".to_owned(),
+                "Indeterminate".to_owned(),
+                CYP2C19_REVIEW.to_owned(),
+                false,
+            )
+        };
+        match calls.iter_mut().find(|call| call.gene == "CYP2C19") {
+            // parse_genes already checks that the PharmCAT diplotype
+            // accounts for the dosage of its own observed marker.
+            Some(call)
+                if call.called
+                    && !call.ambiguous()
+                    && pypgx_core_dosage
+                        .is_some_and(|copies| cyp2c19_core_matches(&data, copies)) => {}
+            Some(call) => *call = review(),
+            None => calls.push(review()),
+        }
     }
     let meds = medications(a, &calls, &guidance, &related);
 
