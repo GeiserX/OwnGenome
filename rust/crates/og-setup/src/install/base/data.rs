@@ -505,10 +505,13 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
                 .ok()
         })
         .flatten();
-    if guard.is_none()
-        || (!nonempty(dest) || sha256(dest) != digest)
-            && (!roh_unlink(&index, err) || !r.fetch(&url, dest, "sha256", &digest, err))
-    {
+    let stale = guard.is_some() && !(nonempty(dest) && sha256(dest) == digest);
+    // The index of a panel about to be replaced goes first. When it cannot,
+    // setup says that step 11 still reads it, not that step 11 uses AF 0.4.
+    if stale && !roh_retire(&path, &index, out, err) {
+        return false;
+    }
+    if guard.is_none() || stale && !r.fetch(&url, dest, "sha256", &digest, err) {
         let _ = writeln!(
             out,
             "[WARN] Could not install step 11's allele-frequency panel: step 11 gives every site AF 0.4 without it. Re-run setup.sh to try again."
@@ -746,7 +749,8 @@ fn reclaim_roh_stages(dir: &Path) {
 /// and the panel's records of the first chromosome it lists come back
 /// through it. PUBLIC, the panel's own path, must be the same file inside
 /// the container, where step 11 opens it: a symlink to a folder outside
-/// GENOME_DIR names nothing there.
+/// GENOME_DIR names nothing there. It must be a plain file there before
+/// cmp opens it: a FIFO would wait for a writer, with the roh_af/ lock held.
 fn roh_index_ok(
     r: &Run,
     dir: &str,
@@ -756,6 +760,7 @@ fn roh_index_ok(
     err: &mut dyn Write,
 ) -> bool {
     const CHECK: &str = r#"set -o pipefail
+[ -f "$2" ] || exit 1
 cmp -s "$2" "$1" || exit 1
 seqs=$(tabix -l "$1") || exit 1
 seq=${seqs%%$'\n'*}
@@ -1259,6 +1264,26 @@ exec "${{args[@]}}"
         assert!(out.contains("setup removed the .tbi"), "{out}");
         assert!(csi2.join("keep").exists() && !index.exists(), "{out}");
         fs::remove_dir_all(&csi2).unwrap();
+        let (ok, out) = run(None, "");
+        rebuilt(ok, &out);
+
+        // A folder at the .tbi of a panel to be fetched again stays, and
+        // setup says that step 11 still reads it, not that step 11 has no
+        // panel. No download is tried.
+        let bytes = fs::read(&panel).unwrap();
+        fs::write(&panel, "changed").unwrap();
+        fs::remove_file(&index).unwrap();
+        fs::create_dir_all(index.join("keep")).unwrap();
+        let (ok, out) = run(None, "");
+        assert!(!ok, "{out}");
+        assert!(
+            out.contains("step 11 reads it and may find no sites"),
+            "{out}"
+        );
+        assert!(!out.contains("without it"), "{out}");
+        assert!(index.join("keep").exists(), "{out}");
+        fs::remove_dir_all(&index).unwrap();
+        fs::write(&panel, &bytes).unwrap();
         let (ok, out) = run(None, "");
         rebuilt(ok, &out);
 
