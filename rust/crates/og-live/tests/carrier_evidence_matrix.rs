@@ -1,6 +1,6 @@
 //! The clinical assessment must survive both layouts and all presentations.
 use og_summary::collect::{Group, Input, post};
-use pycompat::json::{Dump, Value, dumps};
+use pycompat::json::{Dump, Value, dumps, loads};
 use std::{
     fs,
     io::Write,
@@ -10,6 +10,7 @@ use std::{
 const HEADER: &str =
     "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
 const TWO: &str = "two pathogenic alleles";
+const HEMI: &str = "one changed copy on the only X chromosome";
 const PHASE: &str = "two variants found, phase not determined; confirm with clinical testing";
 const UNCLEAR: &str = "result unclear; confirm with clinical testing";
 
@@ -101,17 +102,20 @@ fn live_card(v: &Value) -> Option<&Value> {
     }
 }
 
+fn secondary_findings(v: &Value, embedded: bool) -> &Value {
+    if embedded {
+        get(v, &["sections", "clinical", "data", "acmg_sf"])
+    } else {
+        get(v, &["sections", "acmg_sf", "data"])
+    }
+}
+
 fn observe(v: &Value, embedded: bool) -> [String; 6] {
     let json = dumps(v, &Dump::default()).unwrap();
     let summary = og_render::model::Summary::parse(&json).unwrap();
-    let sf_path: &[&str] = if embedded {
-        &["sections", "clinical", "data", "acmg_sf"]
-    } else {
-        &["sections", "acmg_sf", "data"]
-    };
     let live = og_live::results::build("S", v, None).unwrap();
     [
-        dumps(get(v, sf_path), &Dump::default()).unwrap(),
+        dumps(secondary_findings(v, embedded), &Dump::default()).unwrap(),
         dumps(get(v, &["sections", "carrier", "data"]), &Dump::default()).unwrap(),
         og_render::text::report(&summary).unwrap(),
         og_render::html::report(&summary).unwrap(),
@@ -126,6 +130,7 @@ fn mark(s: &str) -> &str {
         (_, true, true) => "unclear+phase",
         (_, true, _) => "unclear",
         (_, _, true) => "phase",
+        _ if s.contains(HEMI) => "hemi",
         _ => "absent",
     }
 }
@@ -160,7 +165,7 @@ fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
         "HomNoAd" => row(pos, "T", "1/1", 60, ".", &named),
         "HomImbalanced" | "HomFraction" => row(pos, "T", "1/1", 60, "38,2", &named),
         "HomIndel" => row(pos, "AT", "1/1", 60, "0,40", &named),
-        "Haploid" => row(pos, "T", "1", 60, "0,40", &named),
+        "Haploid" | "HaploidWithReferenceConflict" => row(pos, "T", "1", 60, "0,40", &named),
         "Partial" => row(pos, "T", "1/.", 60, "20,20", &named),
         "OwnPartialPair" => row(pos, "T", "1|.", 60, "20,20", &named),
         "OwnCombinedNoAdNamed" => row(
@@ -233,6 +238,8 @@ fn fixture(root: &Path, locus: &str, shape: &str) -> Input {
         let other = row(pos, "T", "0/0", 60, "40,0", &named);
         original += &other;
         hits += &other;
+    } else if shape == "HaploidWithReferenceConflict" {
+        original += &row(pos, "T", "0", 60, "40,0", &named);
     } else if shape == "CleanHomWithCleanExtra" {
         let other = row(p2, "G", "0/1", 60, "20,20", &named);
         hits += &other;
@@ -405,6 +412,11 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
                 | "OwnOtherAnnotationOrder"
                 | "OwnUnrelated"
         );
+    let measured_hemi = locus == "X1" && matches!(shape, "HomSnv" | "HomIndel" | "Haploid");
+    // These loci have no independent reason to retain a phase warning on
+    // the one matching allele once the other condition has been excluded.
+    let mismatch_only = shape == "OwnDiseaseMismatch"
+        && matches!(locus, "Auto" | "NonOverlap" | "X2" | "XWithMissingY");
     for embedded in [true, false] {
         if !embedded
             && let Value::Object(summary) = &mut result
@@ -417,7 +429,15 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         println!(
             "R5\t{locus}/{shape}/{}\t{}\t{}",
             if embedded { "embedded" } else { "standalone" },
-            if expected { "two" } else { "provisional" },
+            if expected {
+                "two"
+            } else if measured_hemi {
+                "hemi"
+            } else if mismatch_only {
+                "condition mismatch"
+            } else {
+                "provisional"
+            },
             marks.join(",")
         );
         let contradiction = matches!(shape, "CleanHomWithReferenceConflict" | "MultiAltHom")
@@ -426,6 +446,21 @@ fn probe(root: &Path, locus: &str, shape: &str, failures: &mut Vec<String>) {
         if marks[1..].iter().any(|&seen| seen != marks[0])
             || if expected {
                 marks[0] != "two"
+            } else if measured_hemi {
+                marks[0] != "hemi"
+            } else if mismatch_only {
+                let sf = secondary_findings(&result, embedded);
+                let withheld = matches!(
+                    get(sf, &["not_reported"]),
+                    Value::Array(rows) if rows.iter().any(|row| {
+                        get(row, &["condition_not_acmg"]) == &Value::Bool(true)
+                            && matches!(
+                                get(row, &["reason"]),
+                                Value::Str(reason) if reason.starts_with("ClinVar lists ")
+                            )
+                    })
+                );
+                marks[0] != "absent" || !withheld
             } else if contradiction {
                 !matches!(marks[0], "unclear" | "unclear+phase")
             } else {
@@ -669,6 +704,83 @@ fn supplemental_completeness_and_fallback_repros() {
 }
 
 #[test]
+fn conflicting_haploid_source_calls_do_not_verify_hemizygosity() {
+    let scratch =
+        Scratch(std::env::temp_dir().join(format!("og-haploid-index-{}", std::process::id())));
+    for (shape, definitive) in [("Haploid", true), ("HaploidWithReferenceConflict", false)] {
+        let summary = post::collect(&fixture(&scratch.0.join(shape), "X1", shape)).unwrap();
+        for view in observe(&summary, true) {
+            assert_eq!(view.contains(HEMI), definitive, "{shape}: {view}");
+        }
+    }
+}
+
+#[test]
+fn mismatched_carrier_allele_is_retained_for_review() {
+    let scratch =
+        Scratch(std::env::temp_dir().join(format!("og-carrier-condition-{}", std::process::id())));
+    let summary = post::collect(&fixture(&scratch.0, "Auto", "OwnDiseaseMismatch")).unwrap();
+    let carrier = get(&summary, &["sections", "carrier", "data"]);
+    let variant = Value::Str("chr1:45331600 A>G".into());
+    let has_variant = |key: &str| {
+        matches!(get(carrier, &[key]), Value::Array(rows) if rows.iter().any(|row| {
+            get(row, &["variant"]) == &variant
+        }))
+    };
+    assert!(has_variant("uncertain"), "{carrier:?}");
+    assert!(!has_variant("carriers"), "{carrier:?}");
+    let findings = og_live::results::findings(&summary).unwrap();
+    for section in ["carrier-list", "clinical-filter"] {
+        assert!(
+            findings.iter().any(|finding| {
+                finding.section == section
+                    && finding.level == "review"
+                    && (finding
+                        .detail
+                        .as_ref()
+                        .is_some_and(|detail| detail.contains("45331600 A>G"))
+                        || finding
+                            .evidence
+                            .iter()
+                            .any(|(_, value)| value.contains("45331600 A>G")))
+            }),
+            "missing {section} review for the mismatched allele"
+        );
+    }
+}
+
+#[test]
+fn serialized_hemizygous_witness_validates_against_summary_schema() {
+    let scratch =
+        Scratch(std::env::temp_dir().join(format!("og-hemi-schema-{}", std::process::id())));
+    let summary = post::collect(&fixture(&scratch.0, "X1", "HomSnv")).unwrap();
+    let serialized = dumps(&summary, &Dump::default()).unwrap();
+    let doc = loads(&serialized).unwrap();
+    let rows = get(&doc, &["sections", "carrier", "data", "hom_or_hemizygous"]);
+    let Value::Array(rows) = rows else {
+        panic!("missing hemizygous carrier rows: {rows:?}");
+    };
+    let [row] = rows.as_slice() else {
+        panic!("expected one hemizygous carrier row: {rows:?}");
+    };
+    assert_eq!(get(row, &["gene"]), &Value::Str("ABCD1".into()));
+    for path in [
+        &["genotype"][..],
+        &["zygosity"],
+        &["clinical_assessment", "outcome"],
+    ] {
+        assert_eq!(get(row, path), &Value::Str("hemi".into()), "{path:?}");
+    }
+    assert_eq!(
+        get(row, &["clinical_assessment", "witness"]),
+        &Value::Array(vec![get(row, &["variant"]).clone()])
+    );
+    let schema = loads(include_str!("../../../../tests/schema/summary.schema.json")).unwrap();
+    let errors = og_dev::schema::validate(&schema, &doc).unwrap();
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+#[test]
 fn rollbacks_keep_their_named_controls() {
     let scratch =
         Scratch(std::env::temp_dir().join(format!("og-rollback-controls-{}", std::process::id())));
@@ -732,14 +844,23 @@ fn rollbacks_keep_their_named_controls() {
             _ => (),
         }
     }
-    let original = post::collect(&fixture(&scratch.0.join("legacy"), "Auto", "OwnTrans")).unwrap();
-    assert_eq!(mark(&observe(&original, true)[2]), "two");
-    for version in [0, 2, 3] {
-        let mut legacy = original.clone();
-        set_cached_version(&mut legacy, version);
-        let views = observe(&legacy, true);
-        if views[2..].iter().any(|v| mark(v) == "two") {
-            failures.push(format!("legacy-{version}: an old witness was accepted"));
+    for (locus, shape, definitive) in [("Auto", "OwnTrans", TWO), ("X1", "HomSnv", HEMI)] {
+        let original = post::collect(&fixture(&scratch.0.join(locus), locus, shape)).unwrap();
+        assert_eq!(mark(&observe(&original, true)[2]), mark(definitive));
+        for version in [0, 2, 3] {
+            let mut legacy = original.clone();
+            set_cached_version(&mut legacy, version);
+            let views = observe(&legacy, true);
+            for (view, text) in ["text", "HTML", "live card", "live findings"]
+                .into_iter()
+                .zip(&views[2..])
+            {
+                if text.contains(definitive) {
+                    failures.push(format!(
+                        "legacy-{locus}-{version}: {view} showed definitive wording from an old witness"
+                    ));
+                }
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -214,7 +214,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 "condition",
                             ],
                         );
-                        let mut result = og_summary::collect::phase::interpretation(c)
+                        let mut result = carrier::interpretation(c)
                             .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned());
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
@@ -359,16 +359,20 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             .zip(counted)
             .map(|(r, counted)| {
                 let condition = acmg_sf::listed_condition(sf_record, &r.0)?;
-                Ok((acmg_sf::lede(&r.0, condition.as_deref(), counted), r))
+                Ok((
+                    acmg_sf::lede(&r.0, condition.as_deref(), counted),
+                    counted,
+                    r,
+                ))
             })
             .collect::<Read<Vec<_>>>()
     };
     match selection_error.cloned().map_or_else(displayed, Err) {
         Ok(rows) => {
-            for (lede, (gene, variant, genotype, why)) in rows {
+            for (lede, counted, (gene, variant, genotype, why)) in rows {
                 found.push(
                     Finding::new(
-                        Level::Act,
+                        if counted { Level::Act } else { Level::Review },
                         "clinical-filter",
                         &["sf", &gene, &variant],
                         format!("Secondary finding in {gene}"),
@@ -396,7 +400,12 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
         )),
     }
     for row in rows(val(sf, "not_reported")) {
-        if let Some((meaning, _)) = og_summary::collect::phase::interpretation(row) {
+        let reason = if truthy(val(row, "condition_not_acmg")) {
+            Some(str_val(val(row, "reason"))).filter(|text| !text.is_empty())
+        } else {
+            og_summary::collect::phase::interpretation(row).map(|(meaning, _)| meaning)
+        };
+        if let Some(meaning) = reason {
             let gene = val(row, "gene");
             let g = text_or_null(gene);
             let variant = text_or_null(val(row, "variant"));
@@ -462,7 +471,7 @@ fn is_dominant_carrier_only(c: &Value) -> bool {
     if matches!(gt.as_str(), "hom" | "hemizygous") {
         return false;
     }
-    if og_summary::collect::phase::interpretation(c).is_some() {
+    if carrier::interpretation(c).is_some() {
         return false;
     }
     let pair = text_or(val(c, "pair"), "");
@@ -498,10 +507,13 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 ("Stars", "stars"),
                 ("Inheritance", "inheritance"),
             ];
-            let result = og_summary::collect::phase::interpretation(c);
+            let result = carrier::interpretation(c);
             let name = text_or(condition, &g);
             let (level, title, lede) = if let Some((meaning, _)) = &result {
-                let level = if *meaning == og_summary::collect::phase::TWO {
+                let level = if matches!(
+                    *meaning,
+                    og_summary::collect::phase::TWO | og_summary::collect::phase::HEMI
+                ) {
                     Level::Act
                 } else {
                     Level::Review

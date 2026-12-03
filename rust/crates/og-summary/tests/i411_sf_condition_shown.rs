@@ -84,14 +84,15 @@ fn rows<'a>(v: &'a Value, k: &str) -> Vec<&'a Row> {
         .collect()
 }
 
-/// The reported ClinVar row of the variant at `pos`.
+/// The ClinVar row of the variant at `pos`, including rows set aside.
 fn sf_row(v: &Value, pos: i128) -> &Row {
     let at = format!(":{pos} ");
     let found: Vec<&Row> = rows(v, "clinvar_hits")
         .into_iter()
+        .chain(rows(v, "not_reported"))
         .filter(|m| matches!(m.get("variant"), Some(Value::Str(s)) if s.contains(&at)))
         .collect();
-    assert_eq!(found.len(), 1, "one reported row at {pos}: {v:?}");
+    assert_eq!(found.len(), 1, "one row at {pos}: {v:?}");
     found[0]
 }
 
@@ -107,7 +108,7 @@ fn mark(m: &Row) -> Option<&Value> {
 }
 
 #[test]
-fn a_ret_hirschsprung_variant_is_reported_with_the_mark() {
+fn a_ret_hirschsprung_variant_is_set_aside_with_the_mark() {
     let v = tier(ASSETS, vec![hit("chr10", 43_100_000, "RET", HIRSCHSPRUNG)]);
     let m = sf_row(&v, 43_100_000);
     assert_eq!(s(m, "gene"), "RET");
@@ -128,19 +129,33 @@ fn a_ret_hirschsprung_variant_is_reported_with_the_mark() {
         "{m:?}"
     );
     assert_eq!(mark(m), Some(&Value::Bool(true)), "{m:?}");
-    // Shown and marked, never dropped: nothing of RET is set apart.
-    assert!(
-        rows(&v, "not_reported")
-            .iter()
-            .all(|r| s(r, "gene") != "RET"),
-        "{v:?}"
+    assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+    assert!(s(m, "reason").contains("Hirschsprung"), "{m:?}");
+}
+
+#[test]
+fn congenital_myopathy_alone_does_not_count_as_malignant_hyperthermia() {
+    let v = tier(
+        ASSETS,
+        vec![hit(
+            "chr19",
+            38_519_366,
+            "RYR1",
+            ";CLNDN=Congenital_myopathy",
+        )],
     );
+    assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+    let m = sf_row(&v, 38_519_366);
+    assert_eq!(mark(m), Some(&Value::Bool(true)), "{m:?}");
+    assert!(s(m, "reason").contains("Congenital myopathy"), "{m:?}");
 }
 
 #[test]
 fn a_ret_men2_variant_has_no_mark() {
     let v = tier(ASSETS, vec![hit("chr10", 43_114_500, "RET", MEN2)]);
     let m = sf_row(&v, 43_114_500);
+    assert_eq!(rows(&v, "clinvar_hits"), [m]);
+    assert!(rows(&v, "not_reported").is_empty());
     // "not provided" is left out of the name.
     assert_eq!(
         s(m, "clinvar_condition"),
@@ -158,8 +173,12 @@ fn the_two_ret_variants_side_by_side() {
             hit("chr10", 43_114_500, "RET", MEN2),
         ],
     );
-    assert_eq!(mark(sf_row(&v, 43_100_000)), Some(&Value::Bool(true)));
-    assert_eq!(mark(sf_row(&v, 43_114_500)), Some(&Value::Bool(false)));
+    let hirschsprung = sf_row(&v, 43_100_000);
+    let men2 = sf_row(&v, 43_114_500);
+    assert_eq!(rows(&v, "clinvar_hits"), [men2]);
+    assert_eq!(rows(&v, "not_reported"), [hirschsprung]);
+    assert_eq!(mark(hirschsprung), Some(&Value::Bool(true)));
+    assert_eq!(mark(men2), Some(&Value::Bool(false)));
 }
 
 #[test]
@@ -475,6 +494,28 @@ fn ids_without_a_name_are_kept_and_never_mark() {
     );
     assert!(m.contains_key("acmg_phenotype"), "{m:?}");
     assert_eq!(mark(m), Some(&Value::Bool(false)), "{m:?}");
+}
+
+#[test]
+fn a_nameless_men2_id_prevents_a_false_ret_disease_veto() {
+    let v = tier(
+        ASSETS,
+        vec![
+            hit("chr10", 43_100_000, "RET", HIRSCHSPRUNG),
+            hit(
+                "chr10",
+                43_114_500,
+                "RET",
+                ";CLNDN=Hirschsprung_disease_1|.;CLNDISDB=OMIM:142623|OMIM:171400",
+            ),
+        ],
+    );
+    let reported = rows(&v, "clinvar_hits");
+    let held = rows(&v, "not_reported");
+    assert_eq!(reported, [sf_row(&v, 43_114_500)]);
+    assert_eq!(mark(reported[0]), Some(&Value::Bool(false)));
+    assert_eq!(held, [sf_row(&v, 43_100_000)]);
+    assert_eq!(mark(held[0]), Some(&Value::Bool(true)));
 }
 
 #[test]

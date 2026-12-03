@@ -75,7 +75,7 @@
    "required": ["version", "outcome", "witness"],
    "properties": {
     "version": {"enum": [1, 2, 3, 4]},
-    "outcome": {"enum": ["hom", "trans", "unphased", "unclear"]},
+    "outcome": {"enum": ["hom", "hemi", "trans", "unphased", "unclear"]},
     "witness": {"type": "array", "items": {"type": "string"}, "maxItems": 2}
    }
   },
@@ -109,6 +109,7 @@
       "het",
       "hom",
       "hemizygous",
+      "hemi",
       "unknown"
      ]
     },

@@ -7,10 +7,13 @@ use pycompat::json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub const TWO: &str = "two pathogenic alleles";
+pub const HEMI: &str = "one changed copy on the only X chromosome";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
 const VERSION: i128 = 4;
+// Indexed evidence distinguishes a haploid ALT from a diploid heterozygote.
+const HAPLOID_ALT: u8 = 3;
 const PHASE_COLUMNS: [&str; 12] = [
     "PGP_READ_PHASE_V1",
     "CHROM",
@@ -48,7 +51,7 @@ pub(super) struct Call<'a> {
 #[derive(Default)]
 pub(super) struct Disease {
     matched: BTreeSet<String>,
-    mismatch: bool,
+    pub(super) mismatch: bool,
 }
 
 impl Disease {
@@ -67,7 +70,7 @@ impl Disease {
             .map(|c| super::acmg::words(&c.name))
             .filter(|name| !name.is_empty())
             .collect();
-        let mismatch = !named.is_empty() && !named.iter().any(|c| matches(c));
+        let mismatch = !named.is_empty() && !conditions.iter().any(matches);
         Self { matched, mismatch }
     }
 
@@ -90,6 +93,7 @@ pub(super) enum Genotype {
     Unknown,
     Het,
     Hom,
+    Hemi,
 }
 
 impl Genotype {
@@ -98,6 +102,7 @@ impl Genotype {
             Self::Reference | Self::Unknown => "unknown",
             Self::Het => "het",
             Self::Hom => "hom",
+            Self::Hemi => "hemi",
         }
     }
 }
@@ -105,6 +110,7 @@ impl Genotype {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Witness {
     Hom(String),
+    Hemi(String),
     Trans([String; 2]),
 }
 
@@ -120,6 +126,7 @@ impl Decision {
         match self {
             Self::Unphased => UNPHASED,
             Self::Unclear => UNCLEAR,
+            Self::Definitive(Witness::Hemi(_)) => HEMI,
             Self::Definitive(_) => TWO,
         }
     }
@@ -129,6 +136,7 @@ impl Decision {
             Self::Unphased => ("unphased", &[][..]),
             Self::Unclear => ("unclear", &[][..]),
             Self::Definitive(Witness::Hom(key)) => ("hom", std::slice::from_ref(key)),
+            Self::Definitive(Witness::Hemi(key)) => ("hemi", std::slice::from_ref(key)),
             Self::Definitive(Witness::Trans(keys)) => ("trans", keys.as_slice()),
         };
         fields.insert("interpretation".into(), Value::Str(self.message().into()));
@@ -474,7 +482,7 @@ fn verified_sites(
                 let allele_key =
                     |alt: &str| (chrom(ch).into(), i128::from(pos), (*r).into(), alt.into());
                 if alleles.len() == 1
-                    && let Some(n) = dosage(gt)
+                    && let Some(n) = indexed_dosage(gt)
                 {
                     complete
                         .entry(allele_key(alleles[0]))
@@ -552,11 +560,15 @@ fn diploid_locus(k: &VKey, ctx: &Context) -> bool {
     {
         return true;
     }
-    c == "X"
+    non_par_x_with_copies(k, ctx, 2.0)
+}
+
+fn non_par_x_with_copies(k: &VKey, ctx: &Context, copies: f64) -> bool {
+    chrom(&k.0) == "X"
         && ctx
             .copies
             .0
-            .is_some_and(|x| (x - 2.0).abs() <= super::sections::KARYOTYPE_TOL)
+            .is_some_and(|x| (x - copies).abs() <= super::sections::KARYOTYPE_TOL)
         && ctx
             .par_x
             .as_ref()
@@ -581,7 +593,15 @@ fn dosage(gt: &str) -> Option<u8> {
     }
 }
 
-fn has_alt(gt: &str) -> bool {
+fn indexed_dosage(gt: &str) -> Option<u8> {
+    match gt {
+        "0" => Some(0),
+        "1" => Some(HAPLOID_ALT),
+        _ => dosage(gt),
+    }
+}
+
+pub(super) fn has_alt(gt: &str) -> bool {
     gt.split(['/', '|'])
         .any(|a| a.parse::<u32>().is_ok_and(|n| n > 0))
 }
@@ -695,7 +715,9 @@ pub(super) fn evaluate(
                 && match &ctx.source {
                     SourceSites::Supplied => true,
                     SourceSites::Unknown => false,
-                    SourceSites::Verified(v) => known[i].is_some_and(|n| v.get(k) == Some(&n)),
+                    SourceSites::Verified(v) => {
+                        indexed_dosage(calls[i].gt).is_some_and(|n| v.get(k) == Some(&n))
+                    }
                 }
         })
         .collect();
@@ -832,7 +854,9 @@ pub(super) fn evaluate(
     let distinct = keys
         .iter()
         .enumerate()
-        .filter(|(i, _)| !calls[*i].excluded && has_alt(calls[*i].gt))
+        .filter(|(i, _)| {
+            !calls[*i].excluded && !calls[*i].disease.mismatch && has_alt(calls[*i].gt)
+        })
         .map(|(_, k)| k)
         .collect::<BTreeSet<_>>()
         .len();
@@ -841,8 +865,23 @@ pub(super) fn evaluate(
         .enumerate()
         .map(|(i, c)| {
             let reference = !has_alt(c.gt) && !conflicts[i];
-            let decision = if reference {
+            let hemi = rule == Rule::Hemizygous
+                && matches!(c.gt, "1" | "1/1" | "1|1")
+                && supported(c.quality, 2)
+                && non_par_x_with_copies(&keys[i], ctx, 1.0)
+                && !conflicts[i]
+                && !disputed[i]
+                && local[i].is_empty()
+                && verified[i]
+                && ctx.evidence.complete(&keys[i], false)
+                && small(&keys[i])
+                && !c.excluded
+                && !c.predicted
+                && !c.disease.mismatch;
+            let decision = if reference || c.disease.mismatch {
                 None
+            } else if hemi {
+                Some(Decision::Definitive(Witness::Hemi(label(c.key))))
             } else if conflicts[i] || disputed[i] {
                 Some(Decision::Unclear)
             } else {
@@ -860,6 +899,8 @@ pub(super) fn evaluate(
                 Genotype::Reference
             } else if conflicts[i] || disputed[i] {
                 Genotype::Unknown
+            } else if hemi {
+                Genotype::Hemi
             } else if known[i] == Some(1) {
                 Genotype::Het
             } else if matches!(decision, Some(Decision::Definitive(Witness::Hom(_)))) {
@@ -869,7 +910,9 @@ pub(super) fn evaluate(
             };
             let report = !reference
                 && !c.excluded
+                && !c.disease.mismatch
                 && (rule == Rule::Single
+                    || hemi
                     || matches!(decision, Some(Decision::Definitive(_)))
                     || (rule != Rule::SpecificHomozygous
                         && distinct >= 2
@@ -923,6 +966,14 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             {
                 return Some((TWO, witness));
             }
+            "hemi"
+                if witness.len() == 1
+                    && get("gene") == Some("ABCD1")
+                    && get("variant") == Some(witness[0])
+                    && get("genotype") == Some("hemi") =>
+            {
+                return Some((HEMI, witness));
+            }
             "trans"
                 if witness.len() == 2
                     && witness[0] != witness[1]
@@ -936,7 +987,7 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             _ => {}
         }
     }
-    if get("interpretation") == Some(UNCLEAR) {
+    if get("interpretation") == Some(UNCLEAR) || get("genotype") == Some("hemi") {
         return Some((UNCLEAR, Vec::new()));
     }
     ([
@@ -961,4 +1012,55 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             .any(|phrase| why.to_ascii_lowercase().contains(phrase))
         }))
     .then_some((UNPHASED, Vec::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abcd1_reports_hemizygous_alternate_calls_on_the_measured_single_x() {
+        let key = ("X".to_owned(), 153_750_000, "C".to_owned(), "T".to_owned());
+        let disease = Disease::default();
+        for (gt, source_dosage) in [("1", HAPLOID_ALT), ("1/1", 2)] {
+            let call = Call {
+                key: &key,
+                gt,
+                quality: Quality {
+                    gq: Some(60),
+                    dp: Some(35),
+                    ad: Some("0,35"),
+                    ..Quality::default()
+                },
+                disease: &disease,
+                excluded: false,
+                predicted: false,
+                specific: false,
+            };
+            let mut ctx = Context {
+                source: SourceSites::Verified(BTreeMap::from([(key.clone(), source_dosage)])),
+                copies: (Some(1.0), None),
+                par_x: Some(vec![(10_000, 2_781_479), (155_701_382, 156_030_895)]),
+                evidence: Evidence {
+                    tracked: true,
+                    ..Evidence::default()
+                },
+                ..Context::default()
+            };
+            let calls = [call];
+            let result = evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous);
+            assert!(result.rows[0].report, "{gt}");
+            assert_eq!(result.rows[0].genotype.word(), "hemi");
+            assert_eq!(
+                result.rows[0].decision,
+                Some(Decision::Definitive(Witness::Hemi(label(&key)))),
+            );
+            ctx.copies.0 = None;
+            assert!(!evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous).rows[0].report);
+
+            ctx.copies.0 = Some(1.0);
+            ctx.source = SourceSites::Verified(BTreeMap::from([(key.clone(), 1)]));
+            assert!(!evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous).rows[0].report);
+        }
+    }
 }
