@@ -529,7 +529,10 @@ pub(crate) fn clinical_clinvar_hits(
                     })
                 };
                 let numeric = |key| field(key).is_some_and(|value| value.parse::<u64>().is_ok());
-                let usable = unverified_call(array, numeric("GQ"), numeric("DP")).is_none();
+                // Step 06 emits biallelic hits. On unsplit records, the ClinVar
+                // significance cannot be assigned to the ALT the sample carries.
+                let usable = !alt.contains(',')
+                    && unverified_call(array, numeric("GQ"), numeric("DP")).is_none();
                 Some((
                     ClinvarHit {
                         chrom: (*chrom).to_owned(),
