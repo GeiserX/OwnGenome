@@ -1,0 +1,1 @@
+- Set aside ACMG secondary-finding candidates when ClinVar lists a different disease. Report qualifying hemizygous ABCD1 variants on a measured single X chromosome for both haploid and diploid-encoded genotypes. Recognize the ACMG-listed TRDN long-QT and CALM1–3 CPVT associations. Require passing, alternate, gene-disrupting structural calls for ACMG secondary findings.

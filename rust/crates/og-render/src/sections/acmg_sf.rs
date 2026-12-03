@@ -161,8 +161,7 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
     let found = if counted {
         "This genome has a change there that the gene's reporting rule counts."
     } else {
-        "This genome may have a change there that counts: its call or its frequency needs \
-         checking first."
+        "This genome may have a change there that counts. The evidence needs checking first."
     };
     format!(
         "{gene} is one of the genes doctors report even when nobody looked for it, because \
@@ -179,7 +178,7 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
 pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
     let mut out = Vec::new();
     for x in sf.at("clinvar_hits")?.items()? {
-        out.push(!x.flag("low_confidence")?);
+        out.push(!x.flag("low_confidence")? && !x.flag("condition_not_acmg")?);
     }
     for x in sf.at("high_impact")?.items()? {
         out.push(high_marks(&x, "")?.is_empty());
@@ -288,6 +287,9 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
         )]);
     }
     let mut out = Vec::new();
+    if let Some(note) = sf.opt("structural_note")? {
+        out.push(note.text()?);
+    }
     if let Some(nr) = sf.get("not_reported")? {
         for x in nr.items()? {
             let gt = match x.opt("genotype")? {
@@ -482,6 +484,7 @@ fn sf_card(sf: &D<'_>, consensus: bool) -> Result<Option<Card>, Malformed> {
         || sf.at("high_impact")?.truthy()
         || sf.flag("structural")?
         || sf.flag("not_reported")?
+        || sf.flag("structural_note")?
         || sf.flag("unavailable")?
         || sf.flag("high_impact_note")?
         || clinvar_only(sf)?;
