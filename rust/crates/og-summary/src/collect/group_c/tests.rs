@@ -264,7 +264,7 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
             let d = Dir::new("repeat-policy");
             d.put(
                 "S/expansion_hunter/S_eh_stranger.vcf",
-                &format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={gene};STR_STATUS={raw};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathologic}\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
+                format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={gene};STR_STATUS={raw};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathologic}\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
             );
             let v = summary(&d, None);
             let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
@@ -338,7 +338,7 @@ fn clinical_repeat_policy_keeps_supported_larger_allele_lower_bounds() {
         let d = Dir::new("repeat-policy-larger-allele");
         d.put(
             "S/expansion_hunter/S_eh_stranger.vcf",
-            &format!("chr1\t100\t.\tA\t<STR{larger}>\t.\t{quality}\tREPID={gene};STR_STATUS=full_mutation\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:{smaller}/{larger}:{smaller}-{smaller}/{interval}:SPANNING/INREPEAT:8/0:0/0:0/20\n"),
+            format!("chr1\t100\t.\tA\t<STR{larger}>\t.\t{quality}\tREPID={gene};STR_STATUS=full_mutation\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:{smaller}/{larger}:{smaller}-{smaller}/{interval}:SPANNING/INREPEAT:8/0:0/0:0/20\n"),
         );
         let v = summary(&d, None);
         let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
