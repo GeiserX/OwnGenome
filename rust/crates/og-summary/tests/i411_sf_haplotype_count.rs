@@ -520,7 +520,10 @@ fn a_high_impact_partial_call_keeps_the_variant_without_a_second_copy() {
     let calls = rows(&result, "high_impact");
     assert_eq!(calls.len(), 1, "{result:?}");
     assert_eq!(calls[0].get("partial_genotype"), Some(&Value::Bool(true)));
-    assert_eq!(s(calls[0], "genotype"), "unknown");
+    assert_eq!(
+        s(calls[0], "genotype"),
+        "one copy, other copy not called ref (1/.)"
+    );
     let Value::Object(fields) = &result else {
         panic!("{result:?}")
     };

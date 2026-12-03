@@ -499,10 +499,14 @@ fn x_linked_genes_follow_their_table_1_rule() {
             None,
         ),
     );
-    assert_eq!(
-        reported(&sfv, "ABCD1").len(),
-        2,
-        "two het ABCD1 variants are"
+    // These heterozygotes have no verified X copy state for a two-allele assessment.
+    assert!(reported(&sfv, "ABCD1").is_empty(), "{sfv:?}");
+    let held = apart(&sfv, "ABCD1");
+    assert_eq!(held.len(), 2, "{sfv:?}");
+    assert!(
+        held.iter()
+            .all(|row| s(at(row, &["reason"])).contains("result unclear")),
+        "{held:?}"
     );
 }
 
