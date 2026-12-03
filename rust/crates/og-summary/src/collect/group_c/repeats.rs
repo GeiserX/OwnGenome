@@ -266,6 +266,201 @@ fn not_graded(c: &Ctx<'_>) -> IndexMap<String, String> {
     out
 }
 
+/// Clinical interpretation of measured counts where a Stranger size bin is
+/// misleading. Both catalogs reach this policy through the same FORMAT fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ClinicalBand {
+    status: &'static str,
+    note: &'static str,
+    citation: &'static str,
+}
+
+fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
+    let (status, note, citation) = match locus {
+        "ATXN1" if (39..=44).contains(&n) => (
+            "uncertain",
+            "CAT interruptions can change the meaning of 39–44 repeats. This screen does not determine their pattern.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1184/",
+        ),
+        "PHOX2B" if (21..=23).contains(&n) => (
+            "uncertain",
+            "The clinical significance of 21–23 polyalanine repeats is uncertain.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1427/",
+        ),
+        "PHOX2B" if (24..=25).contains(&n) => (
+            "review",
+            "24–25 polyalanine repeats are associated with congenital central hypoventilation syndrome, which can present later or with milder symptoms. Confirm with a clinical test.",
+            "https://doi.org/10.1186/s13023-020-01460-2",
+        ),
+        "PABPN1" if n == 11 => (
+            "review",
+            "An 11-repeat GCN allele can be associated with oculopharyngeal muscular dystrophy. Clinical effects depend on the genotype and can be mild or late-onset.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1126/",
+        ),
+        "FMR1" if (45..=54).contains(&n) => (
+            "intermediate",
+            "45–54 CGG repeats are in the intermediate range. Transmission can change repeat length.",
+            "https://doi.org/10.1038/s41436-021-01115-y",
+        ),
+        "FMR1" if (55..=200).contains(&n) => (
+            "review",
+            "55–200 CGG repeats are in the premutation size range. Confirm the repeat size and methylation if the result matters clinically.",
+            "https://doi.org/10.1038/s41436-021-01115-y",
+        ),
+        "FMR1" if n > 200 => (
+            "review",
+            "More than 200 CGG repeats is in the full-mutation size range. This screen does not measure methylation or exclude mosaicism.",
+            "https://doi.org/10.1038/s41436-021-01115-y",
+        ),
+        _ => return None,
+    };
+    Some(ClinicalBand {
+        status,
+        note,
+        citation,
+    })
+}
+
+/// A lower bound at or above this range supports clinical confirmation,
+/// even if another allele falls in a less conclusive range.
+fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
+    let (boundary, note, citation) = match locus {
+        "ATXN1" => (
+            45,
+            "This is above the 39–44 range. A clinical test can confirm the expansion and check for CAT interruptions.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1184/",
+        ),
+        "PHOX2B" => (
+            26,
+            "This falls in a disease-associated size range and warrants clinical confirmation.",
+            "https://doi.org/10.1186/s13023-020-01460-2",
+        ),
+        "PABPN1" => (
+            12,
+            "This falls in a disease-associated size range and warrants clinical confirmation.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1126/",
+        ),
+        "FMR1" => (
+            201,
+            "This is in the FMR1 full-mutation size range. A clinical test can confirm repeat size, sequence interruptions, methylation and mosaicism.",
+            "https://doi.org/10.1038/s41436-021-01115-y",
+        ),
+        _ => return None,
+    };
+    (lower >= boundary).then_some(ClinicalBand {
+        status: "action",
+        note,
+        citation,
+    })
+}
+
+fn apply_clinical_policy(
+    locus: &str,
+    alleles: &[&str],
+    intervals: &[String],
+    sizing: &[Sizing],
+    passed: bool,
+    item: &mut Obj,
+) -> Option<&'static str> {
+    let mut most_severe = None::<ClinicalBand>;
+    let mut allele_status = Vec::new();
+    let mut notes = Vec::new();
+    let mut higher_notes = Vec::new();
+    let mut higher_citation = None;
+    for ((allele, interval), size) in alleles.iter().zip(intervals).zip(sizing) {
+        let limits = interval.split_once('-').and_then(|(lo, hi)| {
+            let (lo, hi) = (str_int(lo)?, str_int(hi)?);
+            (lo <= hi).then_some((lo, hi))
+        });
+        let Some(n) = str_int(allele) else {
+            allele_status.push("unresolved");
+            continue;
+        };
+        if passed
+            && matches!(size, Sizing::Sized | Sizing::InRepeat)
+            && let Some((lo, hi)) = limits
+            && lo <= n
+            && n <= hi
+            && let Some(higher) = higher_range(locus, lo)
+        {
+            let measure = if *size == Sizing::InRepeat {
+                format!("In-repeat reads support at least {lo} repeats.")
+            } else {
+                format!("A sized allele has {n} repeats (estimated interval {lo}–{hi}).")
+            };
+            let note = format!("{measure} {}", higher.note);
+            if !higher_notes.contains(&note) {
+                higher_notes.push(note);
+            }
+            if locus == "FMR1" || *size == Sizing::InRepeat {
+                higher_citation = Some(higher.citation);
+            }
+            allele_status.push(higher.status);
+            continue;
+        }
+        let Some(mut band) = clinical_band(locus, n).or_else(|| {
+            limits.and_then(|(lo, hi)| clinical_band(locus, lo).or(clinical_band(locus, hi)))
+        }) else {
+            allele_status.push("unclassified");
+            continue;
+        };
+        if !passed
+            || *size != Sizing::Sized
+            || !limits.is_some_and(|(lo, hi)| {
+                lo <= n
+                    && n <= hi
+                    && clinical_band(locus, lo) == Some(band)
+                    && clinical_band(locus, hi) == Some(band)
+            })
+        {
+            band.status = "uncertain";
+            band.note = "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.";
+        }
+        allele_status.push(band.status);
+        if !notes.contains(&band.note) {
+            notes.push(band.note);
+        }
+        let rank = |s| match s {
+            "review" => 3,
+            "uncertain" => 2,
+            _ => 1,
+        };
+        if most_severe.is_none_or(|previous| rank(band.status) > rank(previous.status)) {
+            most_severe = Some(band);
+        }
+    }
+    let citation = higher_citation.or_else(|| most_severe.map(|band| band.citation))?;
+    if locus == "PABPN1"
+        && alleles == ["11", "11"]
+        && most_severe.is_some_and(|band| band.status == "review")
+    {
+        notes.push("An 11/11 result is biallelic and merits clinical confirmation.");
+    }
+    notes.extend(higher_notes.iter().map(String::as_str));
+    let status = if higher_notes.is_empty() {
+        most_severe?.status
+    } else {
+        "action"
+    };
+    item.put("clinical_status", s(status));
+    item.put("clinical_allele_status", s(&allele_status.join("/")));
+    item.put("clinical_note", s(&notes.join(" ")));
+    item.put("clinical_citation", s(citation));
+    Some(status)
+}
+
+/// Older STRchive catalogs and their existing VCFs may still grade these
+/// entries. The source ID identifies the association, independently of the
+/// display name in the catalog.
+fn withheld_strchive_grade(source_id: &str) -> Option<&'static str> {
+    Some(match source_id {
+        "DMD_DMD" => "STRchive evidence for this repeat is refuted.",
+        "FRA12A_DIP2B" | "ALS_NIPA1" => "STRchive evidence for this repeat is disputed.",
+        "aFTLD-U_GOLGA8A" => "STRchive describes this repeat as a risk association.",
+        _ => return None,
+    })
+}
+
 /// One locus as the reports read it.
 struct Locus {
     json: Obj,
@@ -321,8 +516,12 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     };
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
-    let (mut loci, mut flagged, mut no_status, mut graded_none) =
-        (Vec::<Locus>::new(), Vec::new(), 0, Vec::<String>::new());
+    let (mut loci, mut flagged, mut no_status, mut graded_none) = (
+        Vec::<Locus>::new(),
+        Vec::new(),
+        0,
+        IndexMap::<String, String>::new(),
+    );
     let mut tested = 0;
     for r in &records {
         if r.len() < 10 {
@@ -365,20 +564,25 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             split_n(field("ADFL"), n),
             split_n(field("ADIR"), n),
         );
-        let sizing: Vec<Sizing> = split_n(field("SO"), n)
-            .iter()
-            .zip(split_n(field("REPCI"), n))
-            .zip(cn_list)
-            .enumerate()
-            .map(|(i, ((so, ci), cn))| {
-                let reads = Reads {
-                    spanning: &sp[i],
-                    flanking: &fl[i],
-                    in_repeat: &ir[i],
-                };
-                allele_sizing(so, &reads, &ci, cn, path_min)
-            })
-            .collect();
+        let sources = split_n(field("SO"), n);
+        let intervals = split_n(field("REPCI"), n);
+        let sized_against = |path_min| {
+            sources
+                .iter()
+                .zip(&intervals)
+                .zip(&cn_list)
+                .enumerate()
+                .map(|(i, ((so, ci), cn))| {
+                    let reads = Reads {
+                        spanning: &sp[i],
+                        flanking: &fl[i],
+                        in_repeat: &ir[i],
+                    };
+                    allele_sizing(so, &reads, ci, cn, path_min)
+                })
+                .collect::<Vec<Sizing>>()
+        };
+        let sizing = sized_against(path_min);
         let status: Vec<&str> = if st.is_some() {
             info.get("STR_STATUS")
                 .copied()
@@ -461,6 +665,36 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             item.put("penetrance_citation", s(&p.citation));
         }
         let abnormal = status.iter().any(|x| *x != "normal");
+        let withheld = get("SourceId")
+            .filter(|_| get("Source") == Some("STRchive"))
+            .and_then(withheld_strchive_grade)
+            .or_else(|| {
+                ungraded.get(&lid).map(String::as_str).filter(|why| {
+                    why.starts_with("STRchive evidence is")
+                        || why.starts_with("STRchive describes a risk association")
+                })
+            });
+        let mut clinical_status = None;
+        if st.is_some() {
+            if let Some(why) = withheld {
+                item.put("clinical_status", s("not_graded"));
+                item.put("clinical_note", s(why));
+                item.put("clinical_citation", s("https://strchive.org/"));
+                clinical_status = Some("not_graded");
+            } else if matches!(rep.as_str(), "ATXN1" | "PHOX2B" | "PABPN1" | "FMR1") {
+                // Stranger's raw cutoff can differ between catalogs. The
+                // clinical rules compare the interval with their own boundaries.
+                clinical_status = apply_clinical_policy(
+                    &rep,
+                    &cn_list,
+                    &intervals,
+                    &sized_against(None),
+                    r[6] == "PASS",
+                    &mut item,
+                );
+            }
+        }
+        // The motif keys follow the clinical keys, in the order of the flagged list.
         if rep == "RFC1" && st.is_some() && abnormal {
             item.put(
                 "rfc1_motif",
@@ -478,20 +712,19 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         {
             item.put("motif", m.clone());
         }
-        if st.is_some()
-            && status.is_empty()
-            && let Some(why) = ungraded.get(&lid)
-        {
-            item.put("not_graded", s(why));
-        }
         if st.is_some() {
-            if status.is_empty() && item.0.contains_key("not_graded") {
-                if !graded_none.contains(&lid) {
-                    graded_none.push(lid.clone());
-                }
-            } else if status.is_empty() {
-                no_status += 1;
-            } else if abnormal {
+            if let Some(why) = withheld.or_else(|| {
+                status
+                    .is_empty()
+                    .then(|| ungraded.get(&lid))
+                    .flatten()
+                    .map(String::as_str)
+            }) {
+                item.put("not_graded", s(why));
+                graded_none
+                    .entry(lid.clone())
+                    .or_insert_with(|| why.to_owned());
+            } else if clinical_status.is_some() || abnormal {
                 let mut f = Obj::new();
                 for k in ["locus", "repeat_count", "status", "sizing"] {
                     f.put(k, item.0[k].clone());
@@ -500,6 +733,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     "penetrance",
                     "penetrance_label",
                     "penetrance_citation",
+                    "clinical_status",
+                    "clinical_allele_status",
+                    "clinical_note",
+                    "clinical_citation",
                     "rfc1_motif",
                     "motif",
                 ] {
@@ -508,6 +745,8 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     }
                 }
                 flagged.push(f.val());
+            } else if status.is_empty() {
+                no_status += 1;
             }
         }
         loci.push(Locus {
@@ -576,11 +815,14 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             Value::Object(
                 graded_none
                     .iter()
-                    .map(|k| (k.clone(), s(&ungraded[k])))
+                    .map(|(k, why)| (k.clone(), s(why)))
                     .collect(),
             ),
         );
     }
+    // The grades STRchive does not support are withheld above, per record.
+    // The reports withhold them by locus name only in a summary without this.
+    out.put("withheld_by_source", Value::Bool(true));
 
     Ok(Some((p, out.val())))
 }

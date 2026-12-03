@@ -224,6 +224,181 @@ fn every_row_of_the_repeat_ranges_table_is_read() {
     assert!(loci.len() >= 3, "{loci:?}");
 }
 
+#[test]
+fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
+    let cases = [
+        ("FMR1", 44, "", ""),
+        ("FMR1", 45, "intermediate", "45–54"),
+        ("FMR1", 54, "intermediate", "45–54"),
+        ("FMR1", 55, "review", "premutation size range"),
+        ("FMR1", 200, "review", "premutation size range"),
+        ("FMR1", 201, "action", "full-mutation size range"),
+        ("ATXN1", 38, "", ""),
+        ("ATXN1", 39, "uncertain", "CAT interruptions"),
+        ("ATXN1", 44, "uncertain", "CAT interruptions"),
+        ("ATXN1", 45, "", ""),
+        ("PHOX2B", 20, "", ""),
+        ("PHOX2B", 21, "uncertain", "21–23"),
+        ("PHOX2B", 23, "uncertain", "21–23"),
+        ("PHOX2B", 24, "review", "24–25"),
+        ("PHOX2B", 25, "review", "24–25"),
+        ("PHOX2B", 26, "", ""),
+        ("PABPN1", 10, "", ""),
+        ("PABPN1", 11, "review", "11-repeat"),
+        ("PABPN1", 12, "", ""),
+    ];
+    for (gene, n, wanted_status, wanted_note) in cases {
+        for (normal, pathologic) in match gene {
+            "FMR1" => [(55, 200), (44, 201)],
+            "ATXN1" => [(35, 40), (35, 39)],
+            "PHOX2B" => [(21, 25), (20, 26)],
+            _ => [(10, 12), (10, 12)],
+        } {
+            let raw = if n <= normal {
+                "normal"
+            } else if n < pathologic {
+                "pre_mutation"
+            } else {
+                "full_mutation"
+            };
+            let d = Dir::new("repeat-policy");
+            d.put(
+                "S/expansion_hunter/S_eh_stranger.vcf",
+                format!("chr1\t100\t.\tA\t<STR{n}>\t.\tPASS\tREPID={gene};STR_STATUS={raw};STR_NORMAL_MAX={normal};STR_PATHOLOGIC_MIN={pathologic}\tGT:REPCN:REPCI:SO:ADSP\t1/1:{n}/{n}:{n}-{n}/{n}-{n}:SPANNING/SPANNING:8/8\n"),
+            );
+            let v = summary(&d, None);
+            let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+            let Value::Object(fields) = locus else {
+                panic!("expected locus object")
+            };
+            assert_eq!(text(at(locus, &["status"])), raw, "{gene} {n}");
+            assert_eq!(
+                fields.get("clinical_status").map_or("", text),
+                wanted_status,
+                "{gene} {n} with catalog status {raw}",
+            );
+            assert!(
+                fields
+                    .get("clinical_note")
+                    .map_or("", text)
+                    .contains(wanted_note),
+                "{gene} {n} with catalog status {raw}",
+            );
+            if gene == "PABPN1" && n == 11 {
+                assert!(text(at(locus, &["clinical_note"])).contains("11/11"));
+            }
+        }
+    }
+}
+
+#[test]
+fn clinical_repeat_policy_keeps_supported_larger_allele_lower_bounds() {
+    for (gene, smaller, larger, interval, quality, status, alleles, note) in [
+        (
+            "ATXN1",
+            41,
+            60,
+            "50-80",
+            "PASS",
+            "action",
+            "uncertain/action",
+            "In-repeat reads support at least 50 repeats.",
+        ),
+        (
+            "FMR1",
+            55,
+            230,
+            "201-280",
+            "PASS",
+            "action",
+            "review/action",
+            "In-repeat reads support at least 201 repeats.",
+        ),
+        (
+            "FMR1",
+            55,
+            230,
+            "200-280",
+            "PASS",
+            "review",
+            "review/uncertain",
+            "does not resolve a clinical size range",
+        ),
+        (
+            "FMR1",
+            55,
+            230,
+            "201-280",
+            "LowDepth",
+            "uncertain",
+            "uncertain/uncertain",
+            "does not resolve a clinical size range",
+        ),
+    ] {
+        let d = Dir::new("repeat-policy-larger-allele");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr1\t100\t.\tA\t<STR{larger}>\t.\t{quality}\tREPID={gene};STR_STATUS=full_mutation\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:{smaller}/{larger}:{smaller}-{smaller}/{interval}:SPANNING/INREPEAT:8/0:0/0:0/20\n"),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        assert_eq!(text(at(locus, &["status"])), "full_mutation");
+        assert_eq!(text(at(locus, &["clinical_status"])), status);
+        assert_eq!(text(at(locus, &["clinical_allele_status"])), alleles);
+        assert!(text(at(locus, &["clinical_note"])).contains(note));
+    }
+}
+
+#[test]
+fn clinical_repeat_policy_preserves_unresolved_size_and_excludes_old_refuted_grade() {
+    let d = Dir::new("repeat-policy-unresolved");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chr1\t100\t.\tA\t<STR60>\t.\tPASS\tREPID=DMD;STR_STATUS=full_mutation;Source=STRchive;SourceId=DMD_DMD\tGT:REPCN:REPCI:SO:ADSP\t1:60:60-60:SPANNING:8\nchr1\t200\t.\tA\t<STR55>\t.\tPASS\tREPID=FMR1;STR_STATUS=normal;STR_PATHOLOGIC_MIN=200\tGT:REPCN:REPCI:SO:ADSP\t1:55:54-56:SPANNING:8\n",
+    );
+    let v = summary(&d, None);
+    let data = at(&v, &["sections", "expansions", "data"]);
+    let dmd = at(data, &["loci", "1"]);
+    assert_eq!(text(at(dmd, &["status"])), "full_mutation");
+    assert_eq!(text(at(dmd, &["clinical_status"])), "not_graded");
+    assert_eq!(text(at(dmd, &["repeat_count"])), "60");
+    assert_eq!(text(at(data, &["flagged", "0", "locus"])), "FMR1");
+    assert_eq!(
+        text(at(data, &["flagged", "0", "clinical_status"])),
+        "uncertain"
+    );
+    assert!(text(at(data, &["not_graded", "DMD"])).contains("refuted"));
+    assert_eq!(at(data, &["withheld_by_source"]), &Value::Bool(true));
+}
+
+#[test]
+fn bundled_catalog_repeat_keeps_its_stranger_grade() {
+    // Stranger's bundled GRCh38 catalog grades DIP2B, and its records carry
+    // no STRchive source, so the collector keeps the flag.
+    let d = Dir::new("repeat-policy-bundled-dip2b");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chr1\t100\t.\tA\t<STR30>\t.\tPASS\tREPID=DIP2B;STR_STATUS=pre_mutation\tGT:REPCN:REPCI:SO:ADSP\t1:30:30-30:SPANNING:8\n",
+    );
+    let v = summary(&d, None);
+    let data = at(&v, &["sections", "expansions", "data"]);
+    assert_eq!(text(at(data, &["flagged", "0", "locus"])), "DIP2B");
+    assert_eq!(text(at(data, &["flagged", "0", "status"])), "pre_mutation");
+    assert_eq!(at(data, &["withheld_by_source"]), &Value::Bool(true));
+
+    // Without Stranger's copy the section still says the collector decides,
+    // so the reports do not withhold an ungraded row by name.
+    let d = Dir::new("repeat-policy-no-stranger");
+    d.put(
+        "S/expansion_hunter/S_eh.vcf",
+        "chr1\t100\t.\tA\t<STR30>\t.\tPASS\tREPID=DIP2B\tGT:REPCN:REPCI:SO:ADSP\t1:30:30-30:SPANNING:8\n",
+    );
+    let v = summary(&d, None);
+    let data = at(&v, &["sections", "expansions", "data"]);
+    assert_eq!(at(data, &["stranger"]), &Value::Bool(false));
+    assert_eq!(at(data, &["withheld_by_source"]), &Value::Bool(true));
+}
+
 // i411-roh-scope: ST rows describe assessed chromosomes, including ones
 // with no long run. A run list alone cannot establish whole-genome scope.
 fn roh_scope_summary(sites: &[u8], runs: &str) -> Value {
