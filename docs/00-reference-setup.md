@@ -413,7 +413,7 @@ wget -c -O gnomad_v4.1_constraint.tsv \
   https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/constraint/gnomad.v4.1.constraint_metrics.tsv
 ```
 
-> **Key metrics:** LOEUF (oe_lof_upper) < 0.35 = constrained for LoF; pLI >= 0.9 = intolerant to LoF; missense Z > 3.09 = constrained for missense.
+The table supplies gene-level LOEUF, pLI, and missense Z scores. [Step 31](31-slivar.md#gene-constraint-enrichment) documents the project’s prioritization flag. Use release-specific guidance to interpret LOEUF. [gnomAD v4.1.1 constraint guidance](https://gnomad.broadinstitute.org/news/2026-03-gnomad-v4-1-1/)
 
 ## Ensembl Gene Annotation (Optional, for Step 49, ~110 MB)
 

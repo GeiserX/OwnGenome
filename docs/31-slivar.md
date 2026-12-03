@@ -87,10 +87,12 @@ If `gnomad_v4.1_constraint.tsv` is available, the summary TSV is enriched with p
 
 | Column | Description | Threshold |
 |---|---|---|
-| LOEUF | Loss-of-function observed/expected upper bound | < 0.35 = constrained |
-| pLI | Probability of LoF intolerance | > 0.9 = constrained |
-| mis_z | Missense Z-score (gnomAD v4.1 `mis.z_score`) | > 3.09 = constrained |
-| CONSTRAINED | YES if LOEUF < 0.35 or pLI > 0.9; NO if LOEUF or pLI is known and neither says so; `.` if the gene has no constraint values | Flag column |
+| LOEUF | Loss-of-function observed/expected upper bound | Lower values indicate stronger constraint |
+| pLI | Probability of loss-of-function intolerance | Higher values indicate stronger evidence of constraint |
+| mis_z | Missense Z score (gnomAD v4.1 `mis.z_score`) | Higher values indicate stronger missense constraint |
+| CONSTRAINED | Project prioritization flag | `YES` if LOEUF is below 0.35 or pLI is above 0.9. `NO` if at least one value is known and neither passes its cutoff. `.` if both are missing. |
+
+The flag reflects a fixed project cutoff. Interpret each metric in the context of its gnomAD release and use the individual values for comparison. [gnomAD v4.1.1 constraint guidance](https://gnomad.broadinstitute.org/news/2026-03-gnomad-v4-1-1/)
 
 The values come from `og table constraint-join`, the loader step 23 and the Nextflow module run too: only canonical transcripts count, and of a gene's two canonical rows (Ensembl and RefSeq) the Ensembl one wins, so steps 23 and 31 report the same value for a gene. When rows carry gene symbols and not one matches the table, the step fails rather than write `.` in every row.
 

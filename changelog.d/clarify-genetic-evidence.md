@@ -1,0 +1,1 @@
+- Clarify how CADD ranks predicted deleteriousness and how to interpret gnomAD constraint values and OwnGenome's prioritization flag.

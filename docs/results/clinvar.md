@@ -114,17 +114,9 @@ If you ran step 30, your VCF now includes quantitative pathogenicity scores beyo
 
 ### CADD (Combined Annotation Dependent Depletion)
 
-Scores **all** variant types (coding, non-coding, splice, regulatory). Uses a PHRED-like scale where higher = more deleterious.
+CADD ranks predicted deleteriousness on a PHRED-like scale. A score of 10 corresponds to the top 10% of possible single-nucleotide substitutions, 20 to the top 1%, and 30 to the top 0.1%. These are ranks. CADD does not assign a clinical classification, and there is no universal cutoff for classifying a variant. [CADD scoring documentation](https://cadd.kircherlab.bihealth.org/info)
 
-| CADD PHRED | Interpretation | Context |
-|---|---|---|
-| < 10 | Likely benign | Bottom 90% of genome variation |
-| 10-20 | Uncertain | Top 10%, but most are still benign |
-| 20-25 | Potentially deleterious | Top 1% — investigate if in a disease gene |
-| 25-30 | Likely deleterious | Top 0.3% — strong candidate for pathogenicity |
-| > 30 | Highly deleterious | Top 0.1% — likely damaging if in a constrained gene |
-
-**When to use CADD:** Best for non-coding and splice-region variants where SIFT/PolyPhen don't apply. For missense variants, REVEL and AlphaMissense are more specific.
+CADD provides a way to prioritize coding and non-coding variants, including splice-region variants. REVEL and AlphaMissense focus on missense substitutions.
 
 ### REVEL (Rare Exome Variant Ensemble Learner)
 
@@ -180,11 +172,13 @@ These are per-gene metrics (not per-variant) added to the clinical filter summar
 
 | Metric | Threshold | Meaning |
 |---|---|---|
-| LOEUF < 0.35 | Constrained for loss-of-function | Gene is intolerant to LoF mutations — a HIGH impact variant here is more likely to cause disease |
-| pLI >= 0.9 | Loss-of-function intolerant | Same as LOEUF but older metric. LOEUF is preferred. |
-| mis_Z > 3.09 | Constrained for missense | Gene is intolerant to missense mutations — a REVEL-high missense here is more concerning |
+| LOEUF | Loss-of-function constraint | Lower values indicate that fewer predicted loss-of-function variants were observed than expected. |
+| pLI | Loss-of-function constraint | Higher values indicate stronger evidence of depletion of loss-of-function variants. |
+| mis_Z | Missense constraint | Higher values indicate stronger evidence of depletion of missense variants. |
 
-**Combining scores:** A rare variant (gnomAD AF < 0.01%) with CADD > 25, in a constrained gene (LOEUF < 0.35), with ClinVar pathogenic classification, is a high-confidence pathogenic finding. Any one of these alone is insufficient.
+Compare LOEUF within the same gnomAD release. The project’s constraint flag uses a prioritization cutoff documented in [Step 31](../31-slivar.md#gene-constraint-enrichment). gnomAD recommends a cutoff of 0.45 for applications that need a threshold in its v4.1.1 release. [gnomAD v4.1.1 constraint guidance](https://gnomad.broadinstitute.org/news/2026-03-gnomad-v4-1-1/)
+
+Population frequency, prediction scores, gene constraint, and ClinVar assertions are different kinds of evidence. Review the ClinVar assertion for the relevant condition and its review status when interpreting a result.
 
 ---
 
