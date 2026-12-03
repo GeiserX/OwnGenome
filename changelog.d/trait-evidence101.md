@@ -1,0 +1,2 @@
+- Report 3.7 kb alpha-globin hybrids separately from HBA1 and HBA2 dosage and count the 4.2 kb duplication as an extra HBA2 copy.
+- Withhold the combined APOL1 genotype when G2 is unresolved. Describe the population-specific evidence for one confirmed risk copy.
