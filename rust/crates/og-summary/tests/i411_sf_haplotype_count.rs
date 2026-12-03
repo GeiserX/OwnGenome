@@ -262,33 +262,38 @@ fn a_record_with_no_alt_copy_called_completes_no_pair() {
     }
 }
 
-// A combined allele of step 06 and its parts (chr1:100 AGC>A and chr1:105
-// T>TGGG joined as chr1:101 GCCAT>CATGGG).
-const PART1: (i128, &str, &str) = (100, "AGC", "A");
+// Step 06 joins chr1:101 G>A and chr1:105 T>TGGG into
+// chr1:101 GCCAT>ACCATGGG.
+const PART1: (i128, &str, &str) = (101, "G", "A");
 const PART2: (i128, &str, &str) = (105, "T", "TGGG");
-const WHOLE: (i128, &str, &str) = (101, "GCCAT", "CATGGG");
-const JOINED: &str = ";PGP_JOINED_FROM=chr1:100:AGC:A|chr1:105:T:TGGG";
-const PART_OF: &str = ";PGP_PART_OF=chr1:101:GCCAT:CATGGG";
+const WHOLE: (i128, &str, &str) = (101, "GCCAT", "ACCATGGG");
+const JOINED: &str = ";PGP_JOINED_FROM=chr1:101:G:A|chr1:105:T:TGGG";
+const PART_OF: &str = ";PGP_PART_OF=chr1:101:GCCAT:ACCATGGG";
 
 #[test]
-fn a_combined_allele_counts_once_with_its_part() {
-    let v = tier(
-        vec![
-            hit(PART1, "MUTYH", "0/1", None, PART_OF),
-            hit(WHOLE, "MUTYH", "0/1", None, JOINED),
-        ],
-        none(),
-    );
-    let (rep, apart) = mutyh(&v);
-    assert!(apart.is_empty());
-    assert!(
-        rep.iter()
-            .all(|m| s(m, "interpretation").starts_with("two variants found"))
-    );
+fn a_combined_allele_and_its_part_are_never_a_pair() {
+    // Either side of the Step 06 provenance link is enough. Old files
+    // can contain one tag without the other, and contig prefixes can differ.
+    for (part, joined) in [
+        ("", JOINED),
+        (";PGP_PART_OF=1:101:GCCAT:ACCATGGG", ""),
+        (PART_OF, JOINED),
+    ] {
+        let v = tier(
+            vec![
+                hit(PART1, "MUTYH", "0/1", None, part),
+                hit(WHOLE, "MUTYH", "0/1", None, joined),
+            ],
+            none(),
+        );
+        let (reported, review) = mutyh(&v);
+        assert!(reported.is_empty(), "{v:?}");
+        assert_eq!(review.len(), 2, "{v:?}");
+    }
 }
 
 #[test]
-fn a_phased_combined_allele_counts_once_with_both_parts() {
+fn imported_phase_does_not_settle_the_components_of_a_combined_allele() {
     let v = tier(
         vec![
             hit(PART1, "MUTYH", "0|1", Some("90"), PART_OF),
@@ -297,17 +302,54 @@ fn a_phased_combined_allele_counts_once_with_both_parts() {
         ],
         none(),
     );
-    let (rep, apart) = mutyh(&v);
-    assert!(apart.is_empty());
+    let (reported, review) = mutyh(&v);
+    assert_eq!(reported.len(), 2, "{v:?}");
     assert!(
-        rep.iter()
+        reported
+            .iter()
             .all(|m| s(m, "interpretation").starts_with("two variants found"))
     );
+    assert_eq!(review.len(), 1, "{v:?}");
+    assert_eq!(s(review[0], "variant"), "chr1:101 GCCAT>ACCATGGG");
 }
 
 #[test]
-fn an_unphased_combined_allele_with_two_candidate_parts_counts_its_parts() {
-    // The two parts may sit on different copies: possibly biallelic.
+fn two_composites_that_reuse_a_component_cannot_pair() {
+    // The same-start record shares the component at 101. The later
+    // record shares the component at 105.
+    for (other, joined) in [
+        (
+            (101, "GCCA", "ACCG"),
+            ";PGP_JOINED_FROM=chr1:101:G:A|chr1:104:A:G",
+        ),
+        (
+            (104, "AT", "GTGGG"),
+            ";PGP_JOINED_FROM=chr1:104:A:G|chr1:105:T:TGGG",
+        ),
+    ] {
+        let v = tier(
+            vec![
+                hit(WHOLE, "MUTYH", "0/1", None, JOINED),
+                hit(other, "MUTYH", "0/1", None, joined),
+            ],
+            none(),
+        );
+        let (reported, review) = mutyh(&v);
+        assert!(reported.is_empty(), "{v:?}");
+        assert_eq!(review.len(), 2, "{v:?}");
+        assert!(
+            review
+                .iter()
+                .all(|m| !m.contains_key("clinical_assessment")),
+            "{v:?}"
+        );
+    }
+}
+
+#[test]
+fn independent_parts_of_an_unphased_join_can_be_a_pair() {
+    // The individually classified parts could be on opposite copies. The
+    // hypothesized composite cannot serve as a separate pathogenic allele.
     let v = tier(
         vec![
             hit(PART1, "MUTYH", "0/1", None, PART_OF),
@@ -316,22 +358,26 @@ fn an_unphased_combined_allele_with_two_candidate_parts_counts_its_parts() {
         ],
         none(),
     );
-    let (rep, apart) = mutyh(&v);
-    assert!(apart.is_empty(), "{apart:?}");
-    assert_eq!(rep.len(), 3);
+    let (reported, review) = mutyh(&v);
+    assert_eq!(reported.len(), 2, "{v:?}");
+    for m in reported {
+        assert!(s(m, "interpretation").starts_with("two variants found"));
+        let Value::Object(assessment) = &m["clinical_assessment"] else {
+            panic!("{m:?}")
+        };
+        assert_eq!(
+            assessment["witness"],
+            Value::Array(vec![
+                Value::Str("chr1:101 G>A".into()),
+                Value::Str("chr1:105 T>TGGG".into()),
+            ])
+        );
+    }
+    assert_eq!(review.len(), 1, "{v:?}");
+    assert_eq!(s(review[0], "variant"), "chr1:101 GCCAT>ACCATGGG");
     assert!(
-        rep.iter()
-            .all(|m| s(m, "interpretation").starts_with("two variants found"))
-    );
-    let whole = rep
-        .iter()
-        .find(|m| s(m, "variant").contains("GCCAT"))
-        .unwrap();
-    assert!(
-        s(whole, "combined_allele")
-            .ends_with("unphased, so the parts may sit on different haplotypes"),
-        "{}",
-        s(whole, "combined_allele")
+        s(review[0], "combined_allele")
+            .ends_with("unphased, so the parts may sit on different haplotypes")
     );
 }
 
@@ -369,18 +415,69 @@ fn a_prediction_and_its_combined_clinvar_allele_cannot_supply_two_hits() {
 }
 
 #[test]
-fn a_combined_allele_with_an_unrelated_variant_is_still_two() {
+fn a_phased_combined_allele_can_pair_with_an_independent_variant() {
     let v = tier(
         vec![
-            hit(PART1, "MUTYH", "0/1", None, PART_OF),
-            hit(WHOLE, "MUTYH", "0/1", None, JOINED),
+            hit(PART1, "MUTYH", "0|1", Some("90"), PART_OF),
+            hit(WHOLE, "MUTYH", "0|1", Some("90"), JOINED),
             hit(A, "MUTYH", "0/1", None, ""),
         ],
         none(),
     );
-    let (rep, apart) = mutyh(&v);
-    assert!(apart.is_empty(), "{apart:?}");
-    assert_eq!(rep.len(), 3);
+    let (reported, _) = mutyh(&v);
+    let whole = reported
+        .iter()
+        .find(|m| s(m, "variant") == "chr1:101 GCCAT>ACCATGGG")
+        .unwrap();
+    let Value::Object(assessment) = &whole["clinical_assessment"] else {
+        panic!("{whole:?}")
+    };
+    assert_eq!(
+        assessment["witness"],
+        Value::Array(vec![
+            Value::Str("chr1:101 GCCAT>ACCATGGG".into()),
+            Value::Str("chr1:45331556 C>T".into()),
+        ])
+    );
+    // Several annotations can describe the same phase-review event, but
+    // every reported witness has to include the independent allele.
+    assert!(reported.iter().all(|m| {
+        let Value::Object(assessment) = &m["clinical_assessment"] else {
+            return false;
+        };
+        let Value::Array(witness) = &assessment["witness"] else {
+            return false;
+        };
+        witness.contains(&Value::Str("chr1:45331556 C>T".into()))
+    }));
+}
+
+#[test]
+fn the_carrier_list_does_not_pair_a_combined_allele_with_its_part() {
+    use og_summary::collect::carrier::Carrier;
+    let hits: Result<HitRecords, String> = Ok((
+        Floor::default(),
+        vec![
+            hit(PART1, "MUTYH", "0|1", Some("90"), PART_OF),
+            hit(WHOLE, "MUTYH", "0|1", Some("90"), JOINED),
+        ],
+    ));
+    let v = Carrier::read(ASSETS, &hits, &no_deletions())
+        .unwrap()
+        .to_json();
+    assert!(rows(&v, "hom_or_hemizygous").is_empty(), "{v:?}");
+    let carriers = rows(&v, "carriers");
+    assert_eq!(carriers.len(), 2, "{v:?}");
+    assert!(
+        carriers
+            .iter()
+            .all(|m| { s(m, "genotype") == "het" && !m.contains_key("clinical_assessment") }),
+        "{v:?}"
+    );
+    let Value::Object(card) = &v else {
+        panic!("{v:?}")
+    };
+    assert!(!card.contains_key("uncertain"), "{v:?}");
 }
 
 #[test]

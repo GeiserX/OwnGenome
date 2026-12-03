@@ -248,6 +248,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
     )
     .iter()
     .filter(|h| get(h, &["condition_not_acmg"]) != Some(&Value::Bool(true)))
+    .filter(|h| !og_summary::collect::acmg::saved_pair_needs_review(h))
     .filter_map(|h| Some((text(h, &["variant"])?, text(h, &["gene"])?)))
     .collect();
     let primary: HashSet<(&str, &str)> = if hide {
