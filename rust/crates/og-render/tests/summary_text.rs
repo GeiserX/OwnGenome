@@ -390,7 +390,8 @@ fn cpsr_separates_confirmation_from_numeric_depth_failures() {
         ]}"#,
     )
     .unwrap();
-    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&Value::Null, "databases")).unwrap();
+    let databases = loads("{}").unwrap();
+    let lines = cpsr::lines(&D::new(&data, "cpsr"), &D::new(&databases, "databases")).unwrap();
     let text = lines.join("\n");
     has(
         &text,
@@ -1196,10 +1197,11 @@ fn combined_alleles_are_reported_beside_their_clinvar_stars() {
                 line.trim_start().starts_with("<tr><td>chr22") && line.contains("<td>30000210</td>")
             })
             .unwrap();
+        assert_eq!(snv.split("</td><td>").nth(9), Some(""), "{snv}");
         has(
             snv,
             &[
-                "<td></td><td>No genotype quality or read depth. Confirm with clinical testing</td>",
+                "No genotype quality or read depth. Confirm with clinical testing",
                 "<a class=\"locus\" href=\"http://127.0.0.1:8765/#chr22:30000210\"",
             ],
         );
