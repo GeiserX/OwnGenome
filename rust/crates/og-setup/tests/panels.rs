@@ -819,7 +819,7 @@ shift
 while [ $# -gt 0 ]; do
   case "$1" in
     --rm) shift ;;
-    --network|--hostname|--user|-e|-v|--cpus|--memory|-w) shift 2 ;;
+    --network|--hostname|--user|--name|-e|-v|--cpus|--memory|-w) shift 2 ;;
     -*) shift ;;
     *) break ;;
   esac
