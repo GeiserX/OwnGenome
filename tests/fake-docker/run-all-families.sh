@@ -47,6 +47,10 @@ set -euo pipefail
 . "${CASE_WORK:?}/host-path.sh"
 case "${*:2}" in
   "/pgp-bin/og family"*)
+    if [ "${FAIL_STEP39_PLAN:-}" = 1 ]; then
+      echo 'fake docker: cannot start the pedigree container' >&2
+      exit 125
+    fi
     # The real og family, on the host paths of every /... argument.
     shift
     mapped=()
@@ -131,6 +135,9 @@ run_expect 0 couple "${REPO_ROOT}/scripts/39-couple.sh" family_b "$FAMS"
 [ "$(cut -f1 "${G}/family_b/pedigree.tsv" 2>/dev/null | tr '\n' ' ')" = "sample partner_x partner_y " ] \
   || fail "family_b/pedigree.tsv is not family_b's rows: $(cat "${G}/family_b/pedigree.tsv" 2>/dev/null)"
 cmp -s "$FAMS" "${G}/family_b/families.tsv" || fail "the families file was not kept beside it as families.tsv"
+stage_path='/genome/\.og-couple\.[[:alnum:]]+'
+docker_log_has " -v [^ ]+${stage_path}:${stage_path} .*--families ${stage_path}/input\.tsv --family family_b --write-pedigree ${stage_path}/selected " \
+  "step 39 did not stage the selected pedigree in a writable work folder under GENOME_DIR"
 docker_log_has '/pgp-bin/og couple screen --pedigree /genome/family_b/pedigree\.tsv ' \
   "og couple screen was not given family_b's own pedigree"
 docker_log_has '--clinvar partner_y=/genome/partner_y/clinvar/partner_y_clinvar_hits\.vcf' \
@@ -138,4 +145,33 @@ docker_log_has '--clinvar partner_y=/genome/partner_y/clinvar/partner_y_clinvar_
 if grep 'og couple screen' "$FAKE_DOCKER_LOG" | grep -q child_a; then fail "step 39 handed family_a's child_a over"; fi
 run_expect 2 nofam "${REPO_ROOT}/scripts/39-couple.sh" family_c "$FAMS"
 output_has nofam "has no family 'family_c'; its families are: family_a, family_b"
+
+# A shared recipient cannot belong to both A–B and B–C. Both input formats
+# must keep the existing family files and each sample's positive report copy.
+AMBIGUOUS="${CASE_WORK}/ambiguous.tsv"
+AMBIGUOUS_FAMILIES="${CASE_WORK}/ambiguous-families.tsv"
+printf 'sample\tpartner\nA\tB\nB\t.\nC\tB\n' > "$AMBIGUOUS"
+awk 'NR == 1 {print "family\t" $0; next} {print "family_b\t" $0}' "$AMBIGUOUS" > "$AMBIGUOUS_FAMILIES"
+
+OLD_FILES=("${G}/family_b/pedigree.tsv" "${G}/family_b/families.tsv"
+           "${G}/family_b/couple_A_B.tsv" "${G}/family_b/couple_A_B.md"
+           "${G}/A/couple/A_couple_carrier.tsv" "${G}/B/couple/B_couple_carrier.tsv")
+mkdir -p "${G}/A/couple" "${G}/B/couple"
+for old in "${OLD_FILES[@]:2}"; do printf 'previous shared carrier finding\n' > "$old"; done
+prior=$(cksum "${OLD_FILES[@]}")
+for input in "$AMBIGUOUS" "$AMBIGUOUS_FAMILIES"; do
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 2 ambiguous "${REPO_ROOT}/scripts/39-couple.sh" family_b "$input"
+  output_has ambiguous "'B' is named as partner by both 'A' and 'C'"
+  [ "$(cksum "${OLD_FILES[@]}")" = "$prior" ] || fail "step 39 changed existing outputs for ${input##*/}"
+  if grep -q '/pgp-bin/og couple screen' "$FAKE_DOCKER_LOG"; then
+    fail "step 39 started the couple screen for ${input##*/}"
+  fi
+done
+
+FAIL_STEP39_PLAN=1 run_expect 2 plan-engine-error "${REPO_ROOT}/scripts/39-couple.sh" family_b "$FAMS"
+output_has plan-engine-error 'cannot start the pedigree container'
+output_has plan-engine-error 'Step 39 could not validate .*\(exit 125\)'
+[ "$(cksum "${OLD_FILES[@]}")" = "$prior" ] || fail "step 39 changed existing outputs after a container error"
+if compgen -G "${G}/.og-couple.*" >/dev/null; then fail 'step 39 did not remove its private staging folders'; fi
 echo "FAMILIES: the family steps waited for the second member, then ran on family_b's own rows."
