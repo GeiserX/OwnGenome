@@ -153,6 +153,7 @@ consumer	export-old-table	out/S_consumer_export.tsv	og consumer export refuses a
 # Intentional clinical report and filter fixes (#681).
 lookup	site-in-deletion	stdout	#681: upstream passing called deletion (chr7:500 ACGT>A) now wins over the covering gVCF ref block (chr7:501-520)
 lookup	site-hemizygous-block	stdout	#681: haploid GT=0 gVCF ref block at non-PAR chrX:1500 is now labeled hemizygous reference
+lookup	site-half-block	stdout	#709: a half call with genotype quality below 20 is no usable call
 vcf-csq-rank	gnomad	out.vcf	#681: CRLF line endings are stripped before reading trailing FORMAT fields (DP=10 -> PGP_CALL=ok) and 1/2 calls check alt allele balance (AB0.20 -> PGP_CALL=weak)
 vcf-csq-rank	edge	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
 vcf-csq-rank	edge-floors	out.vcf	#681: CRLF stripping and compound-het 1/2 allele-balance check update canonical out.vcf checksum
@@ -567,6 +568,10 @@ mei-report	classes	s.tsv	MEI catalog window evidence and allele confirmation wor
 mei-report	filtered	s.tsv	MEI catalog window evidence and allele confirmation wording
 mei-report	filtered-pass	s.tsv	MEI catalog window evidence and allele confirmation wording
 mei-report	fktn-seen	s.tsv	MEI catalog window evidence and allele confirmation wording
+report-render	m-optin-ok	m-optin-ok.html	MEI catalog window evidence and allele confirmation wording
+report-render	m-optin-stale	m-optin-stale.html	MEI catalog window evidence and allele confirmation wording
+report-render	m-optin-since	m-optin-since.html	MEI catalog window evidence and allele confirmation wording
+report-render	m-optin-partial	m-optin-partial.html	MEI catalog window evidence and allele confirmation wording
 summary-collect	all-nf	all-nf.json	a single T1K allele leaves the second allele unresolved
 report-render	c-nf	c-nf.txt	a single T1K allele leaves the second allele unresolved
 report-render	c-nf	c-nf.html	a single T1K allele leaves the second allele unresolved
