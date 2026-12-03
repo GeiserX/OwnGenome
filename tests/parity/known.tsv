@@ -308,3 +308,8 @@ pgx-outside-calls	hla-homozygous-q0	calls.tsv	a single T1K allele leaves the sec
 pgx-outside-calls	hla-homozygous-q0	cons.tsv	a single T1K allele leaves the second allele unresolved
 pgx-outside-calls	hla-homozygous-q0	stdout	a single T1K allele leaves the second allele unresolved
 summary-collect	c-nf	nf.json	a single T1K allele leaves the second allele unresolved
+summary-collect	all-nf	all-nf.json	a single T1K allele leaves the second allele unresolved
+report-render	c-nf	c-nf.txt	a single T1K allele leaves the second allele unresolved
+report-render	c-nf	c-nf.html	a single T1K allele leaves the second allele unresolved
+report-render	all-nf	all-nf.txt	a single T1K allele leaves the second allele unresolved
+report-render	all-nf	all-nf.html	a single T1K allele leaves the second allele unresolved
