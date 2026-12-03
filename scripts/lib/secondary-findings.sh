@@ -26,17 +26,40 @@ secondary_findings_setting() {
           }
         }
       }
-      END { print setting != "" ? setting : legacy }
+      END { print (setting != "" ? setting : legacy) }
     ' "$dir/logs/run_status.tsv") || return
   fi
   printf '%s\n' "${value:-true}"
 }
 
+# Writers take this short lock only while saving. A long-running pipeline
+# must leave standalone opt-outs free to take effect immediately.
+with_secondary_findings_lock() (
+  local sample_dir=$1 lock=$1/.owngenome-secondary-findings.lock
+  shift
+  [ -d "$sample_dir" ] && [ -w "$sample_dir" ] && lock_acquire "$lock" || return 1
+  trap 'lock_release "$lock"' EXIT
+  "$@"
+)
+
+secondary_findings_revision() {
+  local file=$1/.owngenome-secondary-findings
+  if [[ -e "$file" || -L "$file" ]]; then
+    stat -c '%d:%i:%s:%y:%z' "$file" 2>/dev/null || stat -f '%d:%i:%z:%.9Fm:%.9Fc' "$file"
+  else
+    printf 'absent\n'
+  fi
+}
+
 save_secondary_findings_setting() {
-  local dir=$1 setting=$2 explicit=$3 file=$1/.owngenome-secondary-findings temp
+  with_secondary_findings_lock "$1" write_secondary_findings_setting "$@"
+}
+
+write_secondary_findings_setting() {
+  local dir=$1 setting=$2 explicit=$3 force=${4:-false} file=$1/.owngenome-secondary-findings temp
   # The default needs no file. Keep true on disk when it replaces a
   # preference, so an older run_status.tsv cannot turn that preference back.
-  if [ "$setting" = true ] && { [ -z "$explicit" ] || [ "$(secondary_findings_setting "$dir" "")" = true ]; }; then
+  if [ "$force" = false ] && [ "$setting" = true ] && { [ -z "$explicit" ] || [ "$(secondary_findings_setting "$dir" "")" = true ]; }; then
     return 0
   fi
   temp=$(mktemp "$file.XXXXXXXX") || return

@@ -174,6 +174,53 @@ for option in "$@"; do
   fi
 done
 case "$NF_OUTDIR" in /*) ;; *) NF_OUTDIR="$S/nextflow/$NF_OUTDIR" ;; esac
+SF_EXPLICIT=${CPSR_SECONDARY_FINDINGS:-}
+invalid_secondary_findings() {
+  echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '$1'" >&2
+  exit 2
+}
+prev=""
+for a in "$@"; do
+  case "$prev:$a" in
+    --cpsr_secondary_findings:*) SF_EXPLICIT=$a ;;
+    *:--cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
+    *) prev=$a; continue ;;
+  esac
+  [[ "$SF_EXPLICIT" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF_EXPLICIT"
+  prev=""
+done
+[ "$prev" != --cpsr_secondary_findings ] || invalid_secondary_findings ""
+# A second launch for this sample shares its launch directory and preference,
+# even with another --outdir. Wait before reading or changing that state.
+mkdir -p "$S"
+[ -w "$S" ] || { echo "ERROR: Cannot write to sample directory $S" >&2; exit 1; }
+RUN_LOCK="$S/.run-all.lock"
+lock_acquire "$RUN_LOCK"
+STATUS_STAGE="" CUSTOM_PUBLICATION="" started=false
+# As run-all.sh ends, however it ends: a step still 'planned' did not finish, and the time is recorded
+# (og run state reads both). A planned row gives way to the step's result, so each step keeps one row.
+# The function is the EXIT handler.
+# shellcheck disable=SC2329
+finish_status() {
+  local rc=$? finished
+  if ! $started; then
+    [ -z "$STATUS_STAGE" ] || rm -rf "$STATUS_STAGE" || true
+    lock_release "$RUN_LOCK"
+    return
+  fi
+  live_post "$SAMPLE" "{\"event\":\"pgp_run_finished\",\"exit\":${rc},\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"runId\":\"$OWNGENOME_RUN_ID\"}"
+  awk -F'\t' -v OFS='\t' 'NR == FNR { if ($1 == "step" && $3 != "planned") ended[$2] = 1; next }
+    $1 == "step" && $3 == "planned" { if ($2 in ended) next; $3 = "not finished" } { print }' "$STATUS" "$STATUS" \
+    > "${STATUS}.tmp" && mv "${STATUS}.tmp" "$STATUS" || true
+  finished=$(date -u '+%Y-%m-%d %H:%M:%S UTC')
+  printf 'meta\tfinished_utc\t%s\n' "$finished" >> "$STATUS" && publish_progress || true
+  if [ -n "$CUSTOM_PUBLICATION" ]; then
+    bash "$SCRIPT_DIR/publish-run.sh" finish "$CUSTOM_PUBLICATION" "$OWNGENOME_RUN_ID" "$finished" --snapshot-only || true
+  fi
+  rm -rf "$STATUS_STAGE" || true
+  lock_release "$RUN_LOCK"
+}
+trap finish_status EXIT
 if [ "$NF_OUTDIR" != "$G" ]; then require_complete_pipeline_outputs "$G" "$SAMPLE" || exit 1; fi
 resume=(-resume)
 recovery=""
@@ -223,35 +270,26 @@ for f in "${input_files[@]}"; do
   [ -f "$f" ] || { echo "ERROR: INPUT=${input_mode} requires ${f}." >&2; exit 2; }
 done
 on() { [[ "${!1:-}" =~ ^(true|1)$ ]]; }
-SF_EXPLICIT=${CPSR_SECONDARY_FINDINGS:-}
-invalid_secondary_findings() {
-  echo "ERROR: CPSR_SECONDARY_FINDINGS must be true or false, got '$1'" >&2
-  exit 2
-}
-prev=""
-for a in "$@"; do
-  case "$prev:$a" in
-    --cpsr_secondary_findings:*) SF_EXPLICIT=$a ;;
-    *:--cpsr_secondary_findings=*) SF_EXPLICIT=${a#*=} ;;
-    *) prev=$a; continue ;;
-  esac
-  [[ "$SF_EXPLICIT" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF_EXPLICIT"
-  prev=""
-done
-[ "$prev" != --cpsr_secondary_findings ] || invalid_secondary_findings ""
 SF_DIR="$NF_OUTDIR/$SAMPLE"
-mkdir -p "$SF_DIR"
+SF_PRIMARY_REV="" SF_OUTDIR_REV=""
+if [ "$SF_EXPLICIT" = true ]; then
+  SF_PRIMARY_REV=$(secondary_findings_revision "$S")
+  SF_OUTDIR_REV=$(secondary_findings_revision "$SF_DIR")
+fi
 SF=$(secondary_findings_setting "$S" "$SF_EXPLICIT")
-# Nextflow reads its output folder. Reports and live publication read the
-# primary sample folder. When old choices differ, keep the opt-out unless
-# this launch explicitly chooses a different setting.
-if [ "$SF_DIR" != "$S" ] && [ -z "$SF_EXPLICIT" ] && [ "$SF" = true ]; then
+# Nextflow reads the output folder; reports and live publication read the
+# primary sample folder. An inherited opt-out wins if those choices differ.
+if [ -z "$SF_EXPLICIT" ] && [ "$SF" = true ] && [ ! "$SF_DIR" -ef "$S" ]; then
   SF=$(secondary_findings_setting "$SF_DIR" "")
 fi
 [[ "$SF" =~ ^(true|false)$ ]] || invalid_secondary_findings "$SF"
-save_secondary_findings_setting "$S" "$SF" "$SF_EXPLICIT"
-if [ "$SF_DIR" != "$S" ]; then
-  save_secondary_findings_setting "$SF_DIR" "$SF" "$SF_EXPLICIT"
+if [ "$SF" = false ]; then
+  # Withdraw consent before startup checks, even if the launch cannot run.
+  save_secondary_findings_setting "$S" false "$SF_EXPLICIT"
+  if [ ! "$SF_DIR" -ef "$S" ]; then
+    mkdir -p "$SF_DIR"
+    save_secondary_findings_setting "$SF_DIR" false "$SF_EXPLICIT"
+  fi
 fi
 # The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
 # lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
@@ -316,26 +354,21 @@ write_run_manifest() {
 write_run_manifest || echo "WARNING: could not write ${S}/run_manifest.tsv"
 STATUS_STAGE=$(mktemp -d "$LOG_DIR/.run-status.XXXXXXXX")
 STATUS="$STATUS_STAGE/run_status.tsv"
-started=false
 publish_progress() {
   bash "$SCRIPT_DIR/publish-run.sh" progress "$S" "$OWNGENOME_RUN_ID" "$STATUS"
 }
-printf '# run-all.sh: when this run started and how each step ended\nmeta\tstarted_epoch\t%s\nmeta\tstarted_utc\t%s\nmeta\tdeclared_sex\t%s\nmeta\tcommand\t%s\nmeta\tswitches\t%s\n' \
-  "$(date +%s)" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$SEX" "$RERUN_CMD" "${SWITCHES[*]}" > "$STATUS"
-[ "$SF" != false ] || printf 'meta\tcpsr_secondary_findings\tfalse\n' >> "$STATUS"
-# As run-all.sh ends, however it ends: a step still 'planned' did not finish, and the time is recorded
-# (og run state reads both). A planned row gives way to the step's result, so each step keeps one row.
-finish_status() {
-  local rc=$?
-  if ! $started; then rm -rf "$STATUS_STAGE"; return; fi
-  live_post "$SAMPLE" "{\"event\":\"pgp_run_finished\",\"exit\":${rc},\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"runId\":\"$OWNGENOME_RUN_ID\"}"
-  awk -F'\t' -v OFS='\t' 'NR == FNR { if ($1 == "step" && $3 != "planned") ended[$2] = 1; next }
-    $1 == "step" && $3 == "planned" { if ($2 in ended) next; $3 = "not finished" } { print }' "$STATUS" "$STATUS" \
-    > "${STATUS}.tmp" && mv "${STATUS}.tmp" "$STATUS" || true
-  printf 'meta\tfinished_utc\t%s\n' "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" >> "$STATUS" && publish_progress || true
-  rm -rf "$STATUS_STAGE"
-}
-trap finish_status EXIT
+printf '# run-all.sh: when this run started and how each step ended\nmeta\tstarted_epoch\t%s\nmeta\tstarted_utc\t%s\nmeta\tdeclared_sex\t%s\nmeta\tswitches\t%s\n' \
+  "$(date +%s)" "$(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$SEX" "${SWITCHES[*]}" > "$STATUS"
+if [ "$SF_EXPLICIT" = true ]; then
+  # The command itself can grant consent to readers of the fallback status.
+  # Keep a legacy opt-out in that status until the opt-in can be committed.
+  if [ "$(secondary_findings_setting "$S" "")" = false ]; then
+    printf 'meta\tcpsr_secondary_findings\tfalse\n' >> "$STATUS"
+  fi
+else
+  printf 'meta\tcommand\t%s\n' "$RERUN_CMD" >> "$STATUS"
+  [ "$SF" != false ] || printf 'meta\tcpsr_secondary_findings\tfalse\n' >> "$STATUS"
+fi
 NF=() SEL=() RUNS=() KNOWN="" OPTIN=()  # every step of a default run: it runs, or it is skipped with the reason
 declare -A TOOL_OF=()                   # step number -> its --tools name, for the steps that run
 need() { local f; for f in "$@"; do [ -e "$f" ] || { echo "data not installed: ${f#"$G"/}"; return; }; done; }
@@ -605,12 +638,6 @@ if [ "${#EVMISS[@]}" -gt 0 ]; then
   # Nothing ran: the last run's status stays as it was (or there is none), and no run-finished event goes out.
   exit 2
 fi
-# Switch identity before the staged progress is committed.
-OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
-export OWNGENOME_RUN_ID
-bash "$SCRIPT_DIR/publish-run.sh" start "$S" "$OWNGENOME_RUN_ID"
-started=true
-publish_progress
 arg --cytoband "$(data_file cytoband || true)"; ! GEX=$(data_file gencode_exons) || NF+=(--gencode_exons "$GEX"); arg --delly_exclude "$(data_file delly_exclude || true)"; arg --manta_call_regions "${MANTA_CALL_REGIONS:-}"
 # Step 20's annotation of the chrM calls (MITO_VARIANTS_ANNOTATE): ClinVar with its index, and gnomAD's chrM sites.
 MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -s "$MC" ] && [ -s "${MC}.tbi" ]; then NF+=(--mito_clinvar "$MC"); fi; arg --gnomad_mito "${G}/gnomad_mito/${GNOMAD_MITO_URL##*/}"
@@ -688,14 +715,78 @@ else
 fi
 live_step() { live_post "$SAMPLE" "{\"event\":\"pgp_step\",\"step\":\"$1\",\"state\":\"$2\",\"utcTime\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\",\"runId\":\"$OWNGENOME_RUN_ID\"}"; }
 echo "[Nextflow ${NXF_VER}] launch directory ${S}/nextflow: .nextflow.log, and every task's files under work/"
-FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f "$FT" "$PT"  # main.nf writes both as the run ends
+# Stage both opt-in writes before replacing either preference. Publish to the
+# primary sample last and restore the output copy if that final write fails.
+commit_secondary_findings_opt_in() {
+  local primary_dir output_dir LC_ALL=C
+  mkdir -p "$SF_DIR" || return 1
+  primary_dir=$(cd "$S" && pwd -P) || return 1
+  output_dir=$(cd "$SF_DIR" && pwd -P) || return 1
+  # Another launcher can use the same two directories in reverse order.
+  if [ "$primary_dir" -ef "$output_dir" ]; then
+    with_secondary_findings_lock "$primary_dir" write_secondary_findings_opt_in
+  elif [[ "$primary_dir" < "$output_dir" ]]; then
+    with_secondary_findings_lock "$primary_dir" with_secondary_findings_lock "$output_dir" write_secondary_findings_opt_in
+  else
+    with_secondary_findings_lock "$output_dir" with_secondary_findings_lock "$primary_dir" write_secondary_findings_opt_in
+  fi
+}
+
+# shellcheck disable=SC2329  # callback under the preference locks
+write_secondary_findings_opt_in() (
+  local name=.owngenome-secondary-findings primary custom="" previous=false primary_rev output_rev
+  primary_rev=$(secondary_findings_revision "$S") || return 1
+  output_rev=$(secondary_findings_revision "$SF_DIR") || return 1
+  # A replacement with the same bytes can still be a newer opt-out.
+  if [ "$primary_rev" != "$SF_PRIMARY_REV" ] || [ "$output_rev" != "$SF_OUTDIR_REV" ]; then
+    return 3
+  fi
+  primary=$(mktemp -d "$S/$name.XXXXXXXX") || return 1
+  trap 'rm -rf "$primary"; [ -z "$custom" ] || rm -rf "$custom"' EXIT
+  printf 'true\n' > "$primary/next" && chmod 644 "$primary/next" || return 1
+  if [ ! "$SF_DIR" -ef "$S" ]; then
+    custom=$(mktemp -d "$SF_DIR/$name.XXXXXXXX") || return 1
+    if [[ -e "$SF_DIR/$name" || -L "$SF_DIR/$name" ]]; then
+      [ -f "$SF_DIR/$name" ] && cp -pP "$SF_DIR/$name" "$custom/previous" || return 1
+      previous=true
+    fi
+    printf 'true\n' > "$custom/next" && chmod 644 "$custom/next" || return 1
+  fi
+  [ ! -d "$S/$name" ] || return 1
+  if [ -n "$custom" ]; then
+    mv -f "$custom/next" "$SF_DIR/$name" || return 1
+  fi
+  if ! mv -f "$primary/next" "$S/$name"; then
+    if [ -n "$custom" ]; then
+      if "$previous"; then
+        mv -f "$custom/previous" "$SF_DIR/$name" || echo "ERROR: Cannot restore $SF_DIR/$name" >&2
+      else
+        rm -f "$SF_DIR/$name" || echo "ERROR: Cannot remove $SF_DIR/$name" >&2
+      fi
+    fi
+    return 1
+  fi
+)
 # Every step that will run, before it starts: 'planned' until its result row (og run state shows the run as it goes).
 for n in "${RUNS[@]}" "${OPTIN[@]}"; do n=${n%%-*}; [[ "$n" != [0-9]* ]] || printf 'step\t%s\tplanned\n' "$n" >> "$STATUS"; done
+OWNGENOME_RUN_ID=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+export OWNGENOME_RUN_ID
+bash "$SCRIPT_DIR/publish-run.sh" start "$S" "$OWNGENOME_RUN_ID"
+started=true
+# Nextflow can overwrite linked attachments in a custom output directory.
+# Retire its previous report before the driver can publish any new files.
+if [ ! "$SF_DIR" -ef "$S" ]; then
+  mkdir -p "$SF_DIR"
+  bash "$SCRIPT_DIR/publish-run.sh" start "$SF_DIR" "$OWNGENOME_RUN_ID"
+  CUSTOM_PUBLICATION=$SF_DIR
+fi
 publish_progress
+FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f "$FT" "$PT"  # main.nf writes both as the run ends
 # An earlier run's OwnHealth file goes before any result changes, so a run cut short never leaves it beside new results.
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.
-rc=0; run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
+rc=0
+OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
@@ -745,6 +836,21 @@ for n in "${RUNS[@]}"; do
   [ "$t" != stranger ] || [ -z "${BAD[expansion_hunter]:-}" ] || r="skipped (expansion_hunter failed)"
   printf 'step\t%s\t%s\n' "$n" "$r" >> "$STATUS"
 done
+# Start and task failures leave both saved choices intact. Publish the opt-in
+# only after Nextflow has completed without a failed or ignored selected task,
+# so the reports of this successful pipeline can use the new choice.
+if [ "$SF_EXPLICIT" = true ] && [ "$rc" -eq 0 ] && [ "$failed" -eq 0 ]; then
+  accepted_status="$STATUS_STAGE/accepted.tsv"
+  awk -F '\t' '$1 != "meta" || $2 != "cpsr_secondary_findings"' "$STATUS" > "$accepted_status"
+  printf 'meta\tcommand\t%s\n' "$RERUN_CMD" >> "$accepted_status"
+  opt_in_rc=0
+  commit_secondary_findings_opt_in || opt_in_rc=$?
+  case "$opt_in_rc" in
+    0) STATUS=$accepted_status ;;
+    3) echo "Secondary findings: kept the preference saved during the run." ;;
+    *) echo "ERROR: Could not save the secondary-findings opt-in." >&2; exit 1 ;;
+  esac
+fi
 # The reports are written after a failed pipeline too: they show what finished and mark older results stale.
 [ "$rc" -eq 0 ] || { echo "ERROR: the pipeline failed (exit ${rc}): see above and ${S}/nextflow/.nextflow.log. Fix the cause and run the same command; -resume reruns only what did not finish. Writing the reports of what finished." >&2; OPTIN=(); }
 # Steps 38 and 39 for the sample's family, after the pipeline and the opt-in scripts and before the reports (so they

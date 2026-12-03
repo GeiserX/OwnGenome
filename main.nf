@@ -522,6 +522,11 @@ workflow {
         }
     }
 
+    def report_run_id = System.getenv('OWNGENOME_RUN_ID')
+    if (report_run_id && !(report_run_id ==~ /[0-9a-f]{32}/)) {
+        error 'Invalid run id from run-all.sh'
+    }
+    def defer_sf_opt_in = report_run_id && System.getenv('OWNGENOME_DEFER_SECONDARY_FINDINGS') == 'true'
     def sf_choice = params.cpsr_secondary_findings?.toString()
     if (sf_choice != null && !(sf_choice in ["true", "false"])) {
         error "--cpsr_secondary_findings must be true or false, got '${sf_choice}'"
@@ -545,14 +550,21 @@ workflow {
         }
         def previous = (saved ?: recorded) == "false" ? "false" : "true"
         def choice = sf_choice ?: previous
-        if (sf_choice != null || (choice == "false" && choice != saved)) {
+        // run-all.sh commits explicit opt-in only after the pipeline succeeds.
+        // CPSR still uses the requested choice for the tasks of this attempt.
+        if (!(defer_sf_opt_in && sf_choice == "true") &&
+            (sf_choice != null || (choice == "false" && choice != saved))) {
             java.nio.file.Files.createDirectories(dir)
-            def tmp = java.nio.file.Files.createTempFile(dir, ".owngenome-secondary-findings.", ".tmp")
-            java.nio.file.Files.writeString(tmp, choice + "\n")
-            // The live site can run as a different account from Nextflow.
-            tmp.toFile().setReadable(true, false)
-            java.nio.file.Files.move(tmp, preference, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            // Use the same short lock as the shell writers. Standalone
+            // Nextflow persists explicit true even for a new sample.
+            def save = ['bash', '-c',
+                'unset REF_FASTA; . "$0" && . "$1" && save_secondary_findings_setting "$2" "$3" "$3" true',
+                "${projectDir}/scripts/lib/common.sh", "${projectDir}/scripts/lib/secondary-findings.sh",
+                dir.toString(), choice].execute()
+            save.waitForProcessOutput(System.out, System.err)
+            if (save.exitValue() != 0) {
+                error "Cannot save the secondary-findings preference for ${row.sample}"
+            }
         }
         [(row.sample): choice != "false"]
     }
@@ -562,10 +574,6 @@ workflow {
     def publisher = file("${projectDir}/scripts/publish-run.sh")
     def report_destinations = samplesheet_rows.collectEntries { row ->
         [(row.sample): file("${params.outdir}/${row.sample}")]
-    }
-    def report_run_id = System.getenv('OWNGENOME_RUN_ID')
-    if (report_run_id && !(report_run_id ==~ /[0-9a-f]{32}/)) {
-        error 'Invalid run id from run-all.sh'
     }
     def standalone_report = !report_run_id && !workflow.stubRun && !workflow.preview
     if (!report_run_id) {
