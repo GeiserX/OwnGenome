@@ -1,8 +1,11 @@
 //! The DNA the person shares with each relative, as step 38 measured it.
 //!
-//! The family folders are found as the live site finds them: a folder
-//! under the root holding `members.tsv` or `pedigree.tsv`, read by
-//! og-pedigree, that lists the run. From each, in name order, every pair
+//! The family folders are found as the live site finds them, by its own
+//! code (`og_live::family::family_dirs`): a folder under the root, links
+//! followed, that stays inside the root and holds `members.tsv` or
+//! `pedigree.tsv`, read by og-pedigree, that lists the run. A table that is
+//! a link out of its family folder is read as not there, as the family
+//! page reads it (`og_live::family::read_tsv`). From each, in name order, every pair
 //! of `ibd_pairs.tsv` with the run in it, and that pair's stretches from
 //! `ibd_segments.tsv`. A relative in two families is read from the first.
 //!
@@ -63,34 +66,21 @@ pub struct Share {
     pub pairs: Vec<Pair>,
 }
 
-fn valid_name(n: &str) -> bool {
-    og_map::valid_run(n)
-}
-
 /// The family folders under `root` that list `run`: (name, folder), by name.
 pub fn families_of(root: &Path, run: &str) -> Vec<(String, PathBuf)> {
-    let Ok(rd) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = rd
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| valid_name(n))
-        .collect();
-    names.sort();
-    names
+    og_live::family::family_dirs(root)
         .into_iter()
-        .filter_map(|n| {
-            let d = root.join(&n);
-            let marked = og_pedigree::layout::MARKERS
-                .iter()
-                .any(|m| d.join(m).is_file());
-            if !d.is_dir() || !marked {
-                return None;
-            }
-            let (people, _) = og_pedigree::layout::load(&d).ok()?;
-            people.contains_key(run).then_some((n, d))
+        .filter(|(_, d)| {
+            og_live::family::members_of(d).is_ok_and(|people| people.contains_key(run))
         })
         .collect()
+}
+
+/// `file` of a family folder `dir`, when it is a file that stays inside the
+/// folder, links followed.
+fn own_file(dir: &Path, file: &str) -> Option<PathBuf> {
+    let p = dir.join(file);
+    (p.is_file() && og_live::family::inside(&p, dir)).then_some(p)
 }
 
 /// The files the layer depends on, present or not (for the stamp): the root
@@ -148,10 +138,9 @@ fn opt_num(v: Option<&String>) -> Option<f64> {
 
 /// The pairs of one family with `run` in them.
 fn family_pairs(run: &str, family: &str, dir: &Path) -> Result<Option<Vec<Pair>>, String> {
-    let pairs_file = dir.join("ibd_pairs.tsv");
-    if !pairs_file.is_file() {
+    let Some(pairs_file) = own_file(dir, "ibd_pairs.tsv") else {
         return Ok(None);
-    }
+    };
     let pname = format!("{family}/ibd_pairs.tsv");
     let (head, rows) = table(&pairs_file, &pname)?;
     let (a, b) = (
@@ -187,10 +176,9 @@ fn family_pairs(run: &str, family: &str, dir: &Path) -> Result<Option<Vec<Pair>>
             has_segments: false,
         });
     }
-    let seg_file = dir.join("ibd_segments.tsv");
-    if !seg_file.is_file() {
+    let Some(seg_file) = own_file(dir, "ibd_segments.tsv") else {
         return Ok(Some(out));
-    }
+    };
     let sname = format!("{family}/ibd_segments.tsv");
     let (head, rows) = table(&seg_file, &sname)?;
     let col = |k: &str| column(&head, k, &sname);

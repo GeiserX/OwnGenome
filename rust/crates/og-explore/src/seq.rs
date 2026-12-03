@@ -105,13 +105,18 @@ fn read_fai(fai: &Path) -> Result<Vec<Entry>, SeqError> {
             let f: Vec<&str> = l.split('\t').collect();
             let n = |k: usize| f.get(k).and_then(|x| x.trim().parse::<u64>().ok());
             match (n(1), n(2), n(3), n(4)) {
-                (Some(len), Some(offset), Some(lb), Some(lw)) if lb > 0 && lw > lb => Ok(Entry {
-                    name: f[0].to_owned(),
-                    len,
-                    offset,
-                    line_bases: lb,
-                    line_bytes: lw,
-                }),
+                // A line ends in \n or \r\n: one or two bytes past its bases.
+                (Some(len), Some(offset), Some(lb), Some(lw))
+                    if lb > 0 && lw > lb && lw - lb <= 2 =>
+                {
+                    Ok(Entry {
+                        name: f[0].to_owned(),
+                        len,
+                        offset,
+                        line_bases: lb,
+                        line_bytes: lw,
+                    })
+                }
                 _ => Err(SeqError::NoReference(format!(
                     "{}:{}: not a .fai line",
                     fai.display(),
@@ -181,9 +186,32 @@ pub fn window(fasta: &Path, w: &Window) -> Result<String, SeqError> {
     }
     let entries = read_fai(&fai)?;
     let (e, s, end) = locate(&entries, w)?;
-    let byte = |p: u64| e.offset + (p / e.line_bases) * e.line_bytes + p % e.line_bases;
-    let (from, to) = (byte(s), byte(end - 1) + 1);
+    let bad = || {
+        SeqError::NoReference(format!(
+            "{name}: the .fai does not match the file ({} points past its end)",
+            e.name
+        ))
+    };
+    // Checked: a .fai is a file, not a promise.
+    let byte = |p: u64| {
+        (p / e.line_bases)
+            .checked_mul(e.line_bytes)
+            .and_then(|x| x.checked_add(p % e.line_bases))
+            .and_then(|x| x.checked_add(e.offset))
+    };
+    let (from, to) = match (byte(s), byte(end - 1).and_then(|b| b.checked_add(1))) {
+        (Some(a), Some(b)) if a < b => (a, b),
+        _ => return Err(bad()),
+    };
     let mut f = File::open(fasta).map_err(|x| SeqError::NoReference(format!("{name}: {x}")))?;
+    let size = f
+        .metadata()
+        .map_err(|x| SeqError::NoReference(format!("{name}: {x}")))?
+        .len();
+    // Never more than the window's own bytes, and never past the file.
+    if to > size || to - from > MAX * 3 {
+        return Err(bad());
+    }
     f.seek(SeekFrom::Start(from))
         .map_err(|x| SeqError::NoReference(format!("{name}: {x}")))?;
     let mut raw = Vec::with_capacity((to - from) as usize);
@@ -275,6 +303,34 @@ mod tests {
             window(&dir.join("none.fa"), &w("chrA", 0, 1)),
             Err(SeqError::NoReference(_))
         ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_fai_that_lies_is_refused_before_anything_is_read() {
+        let dir = std::env::temp_dir().join(format!("og-explore-seq-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fa = dir.join("r.fa");
+        std::fs::write(&fa, ">chrA\nacgt\nACGT\nNN\n").unwrap();
+        let w = Window {
+            chrom: "chrA".into(),
+            s: 0,
+            e: 10,
+        };
+        for fai in [
+            // An offset that overflows the byte arithmetic.
+            "chrA\t10\t18446744073709551610\t4\t5\n",
+            // A line width that would make the window terabytes long.
+            "chrA\t10\t6\t4\t1099511627776\n",
+            // An offset past the end of the file.
+            "chrA\t10\t5000\t4\t5\n",
+        ] {
+            std::fs::write(dir.join("r.fa.fai"), fai).unwrap();
+            assert!(
+                matches!(window(&fa, &w), Err(SeqError::NoReference(_))),
+                "{fai:?}"
+            );
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

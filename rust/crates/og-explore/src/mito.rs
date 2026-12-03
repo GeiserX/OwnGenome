@@ -135,14 +135,20 @@ pub fn read(ctx: &Ctx<'_>) -> Mito {
                 continue;
             }
             all += 1;
+            let veil = ctx.veil.tag_chrm((pos - 1, span_end));
             rows.push(Row {
                 pos,
                 reference: f[3].to_owned(),
                 alt: alt.to_owned(),
-                af: afs.get(i).copied().flatten(),
+                // A gated result's row carries no share of copies.
+                af: afs
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .filter(|_| !ctx.veil.is_gated(veil)),
                 depth,
                 gene: gene.clone(),
-                veil: ctx.veil.tag_chrm((pos - 1, span_end)),
+                veil,
             });
         }
         Ok(())

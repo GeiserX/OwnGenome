@@ -12,12 +12,17 @@
 //!   UGT1A1*28/*28);
 //! - a search for UGT1A1 flies there;
 //! - an adult's gated result (APOE on DEMO-001) is counted by the closed-results chip and is no mark,
-//!   no search hit and no card;
-//! - DEMO-003, the child whose report stays closed: no closed result's id, title or change is anywhere
-//!   in the page, its address, a search answer or a card; the page either holds (and points to the
-//!   person page) or draws and counts them in the chip;
+//!   no search hit and no card, at the nucleus and at APOE's own locus, where no layer lists it, no
+//!   allele panel carries it and no point of the canvas picks it;
+//! - DEMO-003, the child whose report stays closed: the page holds, says why and points to the person
+//!   page, reads no map and registers no layer; no closed result's id, title or change is anywhere in
+//!   the page or its address;
 //! - the person page's link to the 3D view carries the 2D map's place, and the 3D view's link back to
-//!   the 2D map carries its own: the place survives both ways.
+//!   the 2D map carries its own: the place survives both ways;
+//! - where the reference has no bases the helix is still drawn, without letters; a view inside the
+//!   reference whose padded neighbour tile is missing keeps its letters;
+//! - reference tiles whose body breaks off after the headers never stall the queue of tiles;
+//! - a replay whose recorded state cannot be read holds the page.
 //!
 //! Red controls, run by hand on 2026-12-03 on the committed engine (each turned this test red, then was
 //! restored): a person.js whose link always says `explore.html#genome` fails the 2D to 3D check ("the
@@ -228,13 +233,13 @@ fn closed_words(site: &Path, person: &str) -> Vec<String> {
     words
 }
 
-/// UGT1A1's place in the demo's gene names: chromosome, 0-based start, end.
-fn ugt1a1(site: &Path) -> (String, f64, f64) {
+/// A gene's place in the demo's gene names: chromosome, 0-based start, end.
+fn gene(site: &Path, name: &str) -> (String, f64, f64) {
     let names = gz_json(&site.join("map/genes/names.json"));
     let i = list(field(&names, "name"))
         .iter()
-        .position(|n| string(n) == Some("UGT1A1"))
-        .expect("the demo's gene names have UGT1A1");
+        .position(|n| string(n) == Some(name))
+        .unwrap_or_else(|| panic!("the demo's gene names have {name}"));
     (
         string(&list(field(&names, "chrom"))[i]).unwrap().to_owned(),
         number(&list(field(&names, "s"))[i]).unwrap(),
@@ -466,7 +471,7 @@ fn promoter(b: &mut Browser, misses: &mut Vec<String>) {
 
 /// A search for UGT1A1 offers the gene and flies to it.
 fn search_flies(b: &mut Browser, base: &str, site: &Path) {
-    let (chrom, s, e) = ugt1a1(site);
+    let (chrom, s, e) = gene(site, "UGT1A1");
     go(b, &format!("{base}runs/{MAIN}/explore.html"));
     require(b, READY);
     search(b, "UGT1A1", Some("UGT1A1 · gene"));
@@ -503,7 +508,8 @@ fn search_flies(b: &mut Browser, base: &str, site: &Path) {
     clean(b, "the search");
 }
 
-/// DEMO-003, a child whose report stays closed: nothing of a closed result anywhere.
+/// DEMO-003, a child whose report stays closed: the page holds, as the person page's gate holds the
+/// report, and nothing of a closed result is anywhere.
 fn child(b: &mut Browser, base: &str, site: &Path) {
     let closed = closed_words(site, CHILD);
     assert!(
@@ -519,60 +525,103 @@ fn child(b: &mut Browser, base: &str, site: &Path) {
     std::thread::sleep(Duration::from_millis(1500));
     clean(b, "the child's page");
     none_named(b, &closed, "the child's page");
-    let held = eval(b, STOPPED) == Value::Bool(true);
-    if held {
-        // The page holds the whole view, as the person page's gate holds the report, and points there.
-        let msg = text(b, "document.getElementById('xp-msg').textContent");
-        assert!(
-            msg.contains("stays closed"),
-            "the held page says why: {msg:?}"
-        );
-        assert_eq!(
-            eval(
-                b,
-                "document.querySelector('#xp-msg a').getAttribute('href')"
-            ),
-            Value::Str("./".into())
-        );
-        assert_eq!(
-            eval(b, "document.getElementById('xp-find').parentNode.hidden"),
-            Value::Bool(true),
-            "a held page offers no search"
-        );
-        assert_eq!(
-            eval(b, "document.getElementById('xp-card').hidden"),
-            Value::Bool(true)
-        );
-        return;
-    }
-    let chip = text(b, "document.getElementById('xp-chips').textContent");
-    let n: usize = chip
-        .split(' ')
-        .next()
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0);
-    assert!(
-        n >= 2,
-        "the chip counts the child's closed results: {chip:?}"
+    assert_eq!(
+        eval(b, STOPPED),
+        Value::Bool(true),
+        "the child's page holds: {}",
+        state(b)
     );
-    for q in ["KCNH2", "Secondary", "Large DEL", "variant-7"] {
-        let answers = search(b, q, None);
-        for a in &answers {
-            assert!(
-                !closed.iter().any(|w| a.contains(w.as_str())),
-                "a search for {q} answers a closed result: {a}"
-            );
-            assert!(
-                a.starts_with("gene ")
-                    || a.starts_with("band ")
-                    || a.starts_with("place ")
-                    || !a.contains("KCNH2"),
-                "a search for {q} answers a finding on KCNH2: {a}"
-            );
-        }
-        close_search(b);
+    let msg = text(b, "document.getElementById('xp-msg').textContent");
+    assert!(
+        msg.contains("stays closed"),
+        "the held page says why: {msg:?}"
+    );
+    assert_eq!(
+        eval(
+            b,
+            "document.querySelector('#xp-msg a').getAttribute('href')"
+        ),
+        Value::Str("./".into()),
+        "the held page points to the person page"
+    );
+    assert_eq!(
+        eval(b, "document.getElementById('xp-find').parentNode.hidden"),
+        Value::Bool(true),
+        "a held page offers no search"
+    );
+    assert_eq!(
+        eval(b, "document.getElementById('xp-card').hidden"),
+        Value::Bool(true),
+        "a held page shows no card"
+    );
+    assert_eq!(
+        eval(
+            b,
+            "window.PGPExplore.ctx.doc.map === null && window.PGPExplore.ctx.layers.length === 0"
+        ),
+        Value::Bool(true),
+        "a held page reads no map and registers no layer"
+    );
+}
+
+/// Everything the page could say about what is in view: every layer's items, the alleles over the view,
+/// and the hit under every point of a 6 px grid over the canvas (a mark that is drawn can be picked).
+const IN_VIEW: &str = "(() => { const x = window.PGPExplore.ctx, v = x.view, out = []; \
+    x.layers.forEach((L) => { if (L.items) { (L.items(v) || []).forEach((i) => out.push('item ' + L.name + ' ' + i.kind + ' ' + i.id + ' ' + i.words)); } }); \
+    x.alleles(v.ch.n, Math.floor(v.a), Math.ceil(v.b)).forEach((a) => out.push('allele ' + a.id + ' ' + a.label + ' ' + a.summary)); \
+    for (let px = 0; px < v.W; px += 6) { for (let py = 0; py < v.H; py += 6) { x.layers.forEach((L) => { if (!L.pick) { return; } \
+      const h = L.pick(px, py, v); if (h) { out.push('pick ' + L.name + ' ' + h.id + ' ' + (h.tip || '') + ' ' + JSON.stringify(h.card || {})); } }); } } \
+    return Array.from(new Set(out)); })()";
+
+/// DEMO-001's gated APOE result at its own locus, not at the nucleus's scale: the view lies over APOE and
+/// nothing of the result is drawn, listed, searched or carded; the chip still counts it.
+fn gated_at_its_locus(b: &mut Browser, base: &str, site: &Path) {
+    let (chrom, s, e) = gene(site, "APOE");
+    let closed = closed_words(site, MAIN);
+    let at = format!("#{chrom}:{}-{}", s as u64 - 1_000 + 1, e as u64 + 1_000);
+    go(b, &format!("{base}runs/{MAIN}/explore.html{at}"));
+    require(b, READY);
+    require(
+        b,
+        &format!(
+            "window.PGPExplore.view && window.PGPExplore.view.u > 0.9 && window.PGPExplore.view.ch.n === {} && \
+             window.PGPExplore.view.a < {e} && window.PGPExplore.view.b > {s} && !window.PGPExplore.ctx.moving",
+            js_str(&chrom)
+        ),
+    );
+    std::thread::sleep(Duration::from_millis(1200));
+    clean(b, "APOE's locus");
+    canvas_drawn(b, "APOE's locus");
+    none_named(b, &closed, "APOE's locus");
+    let chip = text(b, "document.getElementById('xp-chips').textContent");
+    assert!(
+        chip.starts_with("1 result closed"),
+        "the chip counts the gated result at its locus: {chip:?}"
+    );
+    let seen: Vec<String> = list(&eval(b, IN_VIEW))
+        .iter()
+        .filter_map(string)
+        .map(str::to_owned)
+        .collect();
+    for w in &seen {
+        assert!(
+            !w.contains("APOE") && !w.contains(" apoe "),
+            "at APOE's locus the page has the gated result: {w}"
+        );
     }
-    // Every mark's card, one by one.
+    let marks = text(b, "document.getElementById('xp-marks').textContent");
+    assert!(
+        !marks.contains("APOE"),
+        "the gated APOE is no mark at its locus: {marks:?}"
+    );
+    let answers = search(b, "APOE", Some("APOE"));
+    assert!(
+        answers
+            .iter()
+            .all(|a| a.starts_with("gene ") || a.starts_with("band ")),
+        "at its locus a search for APOE answers only the gene: {answers:?}"
+    );
+    close_search(b);
     let count = number(&eval(
         b,
         "document.querySelectorAll('#xp-marks button').length",
@@ -583,9 +632,12 @@ fn child(b: &mut Browser, base: &str, site: &Path) {
             b,
             &format!("document.querySelectorAll('#xp-marks button')[{i}].focus(); true"),
         );
-        none_named(b, &closed, &format!("the child's card {i}"));
+        let card = text(b, "document.getElementById('xp-card').textContent");
+        assert!(
+            !card.contains("APOE"),
+            "a card at APOE's locus names the gated result: {card:?}"
+        );
     }
-    none_named(b, &closed, "the child's page");
 }
 
 /// The person page's link to the 3D view carries the 2D map's place, and the 3D view's link back carries
@@ -700,6 +752,132 @@ fn both_ways(b: &mut Browser, base: &str) {
     clean(b, "the person page from the explorer");
 }
 
+/// The demo's reference slice on chr2, 0-based and half-open: seven 4,096-base tiles
+/// (`tests/fixtures/explore/README.md`). A tile outside it answers 404.
+const SLICE: (u64, u64) = (233_754_624, 233_783_296);
+
+/// The view's place in bases, once the camera is still: (a, b).
+fn view_span(b: &mut Browser) -> (f64, f64) {
+    require(b, "window.PGPExplore.view && !window.PGPExplore.ctx.moving");
+    let v = eval(b, "[window.PGPExplore.view.a, window.PGPExplore.view.b]");
+    (number(&list(&v)[0]).unwrap(), number(&list(&v)[1]).unwrap())
+}
+
+/// The bases level where the reference has no bases: the helix is drawn all the same, only its letters
+/// stay out, and the line says why. Then a view inside the slice whose padded neighbour (fetched ahead of
+/// a pan) lies past the slice's start: the view's own bases are there, so its letters show.
+fn bases_edges(b: &mut Browser, base: &str) {
+    go(
+        b,
+        &format!("{base}runs/{MAIN}/explore.html#chr2:100000001-100000040"),
+    );
+    require(b, READY);
+    level(b, "bases");
+    require(
+        b,
+        &format!("/Bases need the reference genome/.test({LINE})"),
+    );
+    std::thread::sleep(Duration::from_millis(600));
+    let v = eval(
+        b,
+        "[window.PGPExplore.view.wHelix, window.PGPExplore.view.wLetters]",
+    );
+    let (helix, letters) = (number(&list(&v)[0]).unwrap(), number(&list(&v)[1]).unwrap());
+    assert!(
+        helix > 0.5 && letters < 0.05,
+        "with no bases the helix follows the zoom and only its letters stay out: helix {helix}, letters {letters}"
+    );
+    canvas_drawn(b, "a helix without letters");
+    clean(b, "a helix without letters");
+
+    // The view starts just inside the slice; half a view to its left (the padded neighbour) is outside.
+    let at = format!("#chr2:{}-{}", SLICE.0 + 17, SLICE.0 + 56);
+    eval(b, &format!("location.hash = {}; true", js_str(&at)));
+    // The camera has reached the new address (a hash change lands on the next turn of the page).
+    require(
+        b,
+        &format!(
+            "window.PGPExplore.view && window.PGPExplore.view.ch.n === 'chr2' && Math.abs(window.PGPExplore.view.c - {}) < 10",
+            SLICE.0 + 36
+        ),
+    );
+    level(b, "bases");
+    let (a, z) = view_span(b);
+    assert!(
+        a >= SLICE.0 as f64 && a - (z - a) * 0.5 < SLICE.0 as f64,
+        "the view {a}-{z} lies inside the slice with its padded neighbour outside it ({at})"
+    );
+    require(
+        b,
+        &format!("/Bases from the reference genome/.test({LINE})"),
+    );
+    require(b, "window.PGPExplore.view.wLetters > 0.5");
+    clean(b, "the slice's edge");
+}
+
+/// Reference tiles whose body breaks off after the headers (here every tile off chr2) free their place in
+/// the queue: after more broken tiles than the queue has places, the promoter's bases still arrive.
+fn broken_tiles(b: &mut Browser, base: &str) {
+    let added = call(
+        b,
+        "Page.addScriptToEvaluateOnNewDocument",
+        r#"{"source":"(() => { const f = window.fetch; window.fetch = function (u, o) { const s = String(u); if (s.indexOf('/map/seq/') >= 0 && s.indexOf('/map/seq/chr2/') < 0) { return Promise.resolve(new Response(new ReadableStream({ start(c) { c.error(new TypeError('cut off')); } }), { status: 200 })); } return f.call(this, u, o); }; })();"}"#,
+    );
+    let id = string(field(&added, "identifier")).unwrap().to_owned();
+    go(b, &format!("{base}runs/{MAIN}/explore.html#genome"));
+    require(b, READY);
+    for chrom in ["chr1", "chr3", "chr4", "chr5", "chr6", "chr7"] {
+        eval(
+            b,
+            &format!("location.hash = '#{chrom}:10000001-10000040'; true"),
+        );
+        level(b, "bases");
+        require(
+            b,
+            &format!(
+                "/^{chrom}, .*Bases need the reference genome: the bases could not be read/.test({LINE})"
+            ),
+        );
+    }
+    let at = format!("#chr2:{}-{}", TA.0 - 14, TA.1 + 14);
+    eval(b, &format!("location.hash = {}; true", js_str(&at)));
+    level(b, "bases");
+    require(
+        b,
+        &format!("/Bases from the reference genome/.test({LINE})"),
+    );
+    call(
+        b,
+        "Page.removeScriptToEvaluateOnNewDocument",
+        &format!(r#"{{"identifier":{}}}"#, js_str(&id)),
+    );
+}
+
+/// A replay whose recorded state cannot be read holds the page at once, as the person page does with a
+/// snapshot it cannot read: nothing is read or drawn. DEMO-002 is an adult with no result to act on, so
+/// only the unreadable state can hold it. Run last: it breaks the demo's DEMO-002.
+fn unreadable_state(b: &mut Browser, base: &str, site: &Path) {
+    let page = format!("{base}runs/DEMO-002/explore.html");
+    go(b, &page);
+    require(b, READY);
+    fs::write(site.join("runs/DEMO-002/frames.json"), "{ not json").unwrap();
+    go(b, &page);
+    require(b, STOPPED);
+    let msg = text(b, "document.getElementById('xp-msg').textContent");
+    assert!(
+        msg.contains("could not read this run's state"),
+        "the held page says why: {msg:?}"
+    );
+    assert_eq!(
+        eval(
+            b,
+            "window.PGPExplore.ctx.doc.map === null && window.PGPExplore.ctx.layers.length === 0"
+        ),
+        Value::Bool(true),
+        "a page held for its state reads no map and registers no layer"
+    );
+}
+
 #[test]
 fn the_explorer_draws_the_demo_and_keeps_its_veil() {
     let Some(chrome) = chrome_or_skip("open the 3D explorer") else {
@@ -729,8 +907,12 @@ fn the_explorer_draws_the_demo_and_keeps_its_veil() {
     nucleus(&mut b, &base, &demo);
     promoter(&mut b, &mut misses);
     search_flies(&mut b, &base, &demo);
+    gated_at_its_locus(&mut b, &base, &demo);
     child(&mut b, &base, &demo);
     both_ways(&mut b, &base);
+    bases_edges(&mut b, &base);
+    broken_tiles(&mut b, &base);
+    unreadable_state(&mut b, &base, &demo);
     assert!(misses.is_empty(), "{misses:#?}");
 }
 

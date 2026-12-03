@@ -17,8 +17,10 @@ og-runlog.workspace = true
 og-summary.workspace = true
 # The CPIC recommendations of the PharmCAT report.
 og-pgx.workspace = true
-# The family folders and who is in them.
+# The family folders and who is in them: found and read by the live site's
+# own code, with its containment checks.
 og-pedigree.workspace = true
+og-live.workspace = true
 indexmap.workspace = true
 flate2.workspace = true
 

@@ -84,6 +84,7 @@ pub fn read(ctx: &Ctx<'_>) -> Repeats {
         .unwrap_or_default();
     let mut rows = Vec::new();
     let mut all = 0usize;
+    let mut unresolved = false;
     let read = vcf::records(&abs, &file, |f| {
         all += 1;
         let Some(chrom) = chrom_index(f[0]) else {
@@ -102,12 +103,28 @@ pub fn read(ctx: &Ctx<'_>) -> Repeats {
         // The catalogue names most loci after their gene, and a promoter
         // repeat (UGT1A1's TA) lies outside the gene's own span: a locus
         // that is an installed gene on this chromosome is that gene.
-        let gene = ctx.genes.and_then(|g| match g.span(&locus) {
-            Some((c, _, _)) if c == chrom => Some(locus.clone()),
-            _ => g.label(chrom, pos, end.max(pos + 1)).0,
-        });
-        if ctx.withheld(&locus) || gene.as_deref().is_some_and(|g| ctx.withheld(g)) {
+        let (gene, on) = match ctx.genes {
+            Some(g) => {
+                let (label, on) = g.label(chrom, pos, end.max(pos + 1));
+                let named = match g.span(&locus) {
+                    Some((c, _, _)) if c == chrom => Some(locus.clone()),
+                    _ => label,
+                };
+                (named, on.into_iter().map(|x| x.name.clone()).collect())
+            }
+            None => (None, Vec::new()),
+        };
+        // With the secondary findings off: withheld when the locus, its gene
+        // or any gene across its span is secondary-only, and when no GENCODE
+        // release can say which genes it lies on.
+        if !ctx.secondary
+            && (ctx.genes.is_none()
+                || ctx.withheld(&locus)
+                || gene.as_deref().is_some_and(|g| ctx.withheld(g))
+                || on.iter().any(|g: &String| ctx.withheld(g)))
+        {
             all -= 1;
+            unresolved |= ctx.genes.is_none();
             return Ok(());
         }
         let sample = vcf::sample(f);
@@ -151,6 +168,10 @@ pub fn read(ctx: &Ctx<'_>) -> Repeats {
     rows.sort_by(|a, b| (a.chrom, a.s, a.e, &a.locus).cmp(&(b.chrom, b.s, b.e, &b.locus)));
     for r in &mut rows {
         r.veil = ctx.veil.tag(r.chrom, (r.s, r.e));
+        // A row a gated result tags carries no sizes and no status.
+        if ctx.veil.is_gated(r.veil) {
+            (r.a1, r.a2, r.status) = (None, None, None);
+        }
     }
     let tagged = rows.iter().filter(|r| r.veil.is_some()).count();
     let mut layer = Layer::new(step, name);
@@ -160,5 +181,12 @@ pub fn read(ctx: &Ctx<'_>) -> Repeats {
     layer.count = rows.len() - tagged;
     layer.totals = Some((all - tagged, rows.len() - tagged));
     layer.empty = Some("ExpansionHunter sized no repeat.".to_owned());
+    if unresolved {
+        layer.note = Some(
+            "the secondary findings are off and no GENCODE release is installed to check the \
+             repeats' genes with, so none is drawn"
+                .to_owned(),
+        );
+    }
     Repeats { layer, rows }
 }

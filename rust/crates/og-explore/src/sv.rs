@@ -5,7 +5,13 @@
 //!   allele's `POS` is the base before the event and `END` its last base,
 //!   so the span is `[POS, END)` 0-based; an insertion is the point at
 //!   `POS`; a breakend (`BND`, SURVIVOR's `TRA`) is its own base
-//!   `[POS - 1, POS)` with its mate in `chrom2`/`pos2` (1-based).
+//!   `[POS - 1, POS)` with its mate in `chrom2`/`pos2` (1-based). The mate
+//!   is SURVIVOR's validated INFO (`CHR2`, and `POS2` else `END`, as step
+//!   22's consensus check reads a record), else the ALT's `N[chr:pos[`.
+//! - The copies: step 22's sample columns are its callers. A call is on one
+//!   copy (`het`) or both (`hom`) only when every caller that gives a
+//!   genotype gives the same one; callers that differ give `disagree`, and
+//!   none at all `unknown`.
 //! - AnnotSV's class 4 and 5 calls (step 05), as the summary keeps them
 //!   (`sections.annotsv.data.rows`): a consensus call with the same
 //!   chromosome, `POS` and `END` takes its class and AnnotSV's gene; a
@@ -13,9 +19,12 @@
 //! - Each row's gene is the first protein-coding GENCODE gene it lies on
 //!   (else the first gene), unless AnnotSV named one.
 //! - With the secondary findings off, a call on any gene reported only as
-//!   a secondary finding is withheld, and with no GENCODE release to tell,
-//!   only AnnotSV's calls (already filtered in the summary) are kept.
-//! - At most [`CAP`] rows: every classified call, then the longest.
+//!   a secondary finding is withheld (a breakend by either of its ends),
+//!   and with no GENCODE release to tell, only AnnotSV's calls (already
+//!   filtered in the summary) are kept.
+//! - Rows are tagged first; then at most [`CAP`] untagged rows are kept
+//!   (every classified call, then the longest), so a tagged row never takes
+//!   a visible row's place and no count includes one.
 
 use crate::input::{self, get, list, text};
 use crate::veil::first;
@@ -53,7 +62,8 @@ pub struct Row {
     pub n_genes: usize,
     /// AnnotSV's ACMG class, when it classified the call 4 or 5.
     pub class: Option<String>,
-    /// `het`, `hom`, `hemi` or `unknown`.
+    /// `het`, `hom`, `hemi`, `disagree` (the callers give different
+    /// genotypes) or `unknown`.
     pub zyg: &'static str,
     /// The step the row comes from: 22, or 05 for an AnnotSV call alone.
     pub step: &'static str,
@@ -82,21 +92,52 @@ fn kind_of(info: &HashMap<&str, &str>, alt: &str) -> String {
     if k == "TRA" { "BND".to_owned() } else { k }
 }
 
-/// A breakend's mate from its ALT (`N[chr2:123[`) or INFO (CHR2 and POS2 or END).
+/// A breakend's mate: SURVIVOR's INFO (`CHR2`, and `POS2` else `END`) when
+/// it names a chromosome of the map and a 1-based position, as step 22's
+/// consensus check reads it; else the ALT's `N[chr2:123[`.
 fn mate(info: &HashMap<&str, &str>, alt: &str) -> (Option<String>, Option<u64>) {
+    let at = |p: &str| p.trim().parse::<u64>().ok().filter(|&p| p >= 1);
+    if let Some(c) = info.get("CHR2").filter(|c| chrom_index(c).is_some())
+        && let Some(p) = info
+            .get("POS2")
+            .or_else(|| info.get("END"))
+            .and_then(|p| at(p))
+    {
+        return (Some((*c).to_owned()), Some(p));
+    }
     if let Some(i) = alt.find(['[', ']']) {
         let inner = &alt[i + 1..];
         if let Some(j) = inner.find(['[', ']'])
             && let Some((c, p)) = inner[..j].rsplit_once(':')
         {
-            return (Some(c.to_owned()), p.parse().ok());
+            return (Some(c.to_owned()), at(p));
         }
     }
-    let pos = info.get("POS2").or_else(|| info.get("END"));
-    (
-        info.get("CHR2").map(|c| (*c).to_owned()),
-        pos.and_then(|p| p.parse().ok()),
-    )
+    (None, None)
+}
+
+/// The copies a call is on, from every sample column (step 22's are its
+/// callers): one answer when every caller with a genotype gives it.
+fn copies(f: &[&str]) -> &'static str {
+    let Some(keys) = f.get(8) else {
+        return "unknown";
+    };
+    let Some(gt) = keys.split(':').position(|k| k == "GT") else {
+        return "unknown";
+    };
+    let mut seen: Option<&'static str> = None;
+    for col in f.iter().skip(9) {
+        let z = og_map::findings::zygosity(col.split(':').nth(gt));
+        if z == "unknown" {
+            continue;
+        }
+        match seen {
+            None => seen = Some(z),
+            Some(x) if x == z => {}
+            Some(_) => return "disagree",
+        }
+    }
+    seen.unwrap_or("unknown")
 }
 
 /// Reads the consensus: its rows on the map's chromosomes keyed for
@@ -139,7 +180,6 @@ fn consensus(path: &std::path::Path, name: &str) -> Result<(Vec<(Key, Row)>, usi
                 (pos, e, Some(len), None, None)
             }
         };
-        let gt = vcf::sample(f).get("GT").copied();
         rows.push((
             (chrom, pos, end),
             Row {
@@ -153,7 +193,7 @@ fn consensus(path: &std::path::Path, name: &str) -> Result<(Vec<(Key, Row)>, usi
                 gene: None,
                 n_genes: 0,
                 class: None,
-                zyg: og_map::findings::zygosity(gt),
+                zyg: copies(f),
                 step: STEP,
                 veil: None,
             },
@@ -277,7 +317,12 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
     for (key, mut r) in rows.drain(..) {
         if let Some(g) = ctx.genes {
             let (label, on) = g.label(r.chrom, r.s, r.e);
-            if on.iter().any(|x| ctx.withheld(&x.name)) {
+            // A breakend's other end lies on genes too.
+            let other = match (r.chrom2.as_deref().and_then(chrom_index), r.pos2) {
+                (Some(c), Some(p)) => g.overlapping(c, p - 1, p),
+                _ => Vec::new(),
+            };
+            if on.iter().chain(&other).any(|x| ctx.withheld(&x.name)) {
                 all -= 1;
                 continue;
             }
@@ -308,6 +353,18 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
             }
         }
     }
+    for r in &mut rows {
+        let own = ctx.veil.tag(r.chrom, (r.s, r.e));
+        let mate = match (r.chrom2.as_deref().and_then(chrom_index), r.pos2) {
+            (Some(c), Some(p)) if p >= 1 => ctx.veil.tag(c, (p - 1, p)),
+            _ => None,
+        };
+        r.veil = first(own, mate);
+    }
+    // The cap counts and drops untagged rows only: a tagged row is never
+    // drawn while closed, so it must not push a visible row out.
+    let (mut rows, tagged_rows): (Vec<Row>, Vec<Row>) =
+        rows.into_iter().partition(|r| r.veil.is_none());
     if rows.len() > CAP {
         rows.sort_by(|a, b| {
             (a.class.is_none(), std::cmp::Reverse(a.len), a.chrom, a.s).cmp(&(
@@ -323,16 +380,9 @@ pub fn read(ctx: &Ctx<'_>) -> Sv {
             "the explorer draws at most {CAP} calls: the {left} shortest unclassified ones are left off"
         ));
     }
+    let tagged = tagged_rows.len();
+    rows.extend(tagged_rows);
     rows.sort_by(|a, b| (a.chrom, a.s, a.e, &a.kind).cmp(&(b.chrom, b.s, b.e, &b.kind)));
-    for r in &mut rows {
-        let own = ctx.veil.tag(r.chrom, (r.s, r.e));
-        let mate = match (r.chrom2.as_deref().and_then(chrom_index), r.pos2) {
-            (Some(c), Some(p)) if p >= 1 => ctx.veil.tag(c, (p - 1, p)),
-            _ => None,
-        };
-        r.veil = first(own, mate);
-    }
-    let tagged = rows.iter().filter(|r| r.veil.is_some()).count();
     let count = rows.len() - tagged;
     layer.state = State::Ok;
     layer.count = count;

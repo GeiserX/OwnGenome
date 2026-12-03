@@ -5,7 +5,9 @@
 //! GET /runs/<run>/explore.json        `og explore build` of a person's run: stdin is
 //!                                     {"results": the body /runs/<run>/results.json sends,
 //!                                     "summary": the summary the site serves}, the answer is
-//!                                     og's stdout (gzip)
+//!                                     og's stdout (gzip). With `?snapshot=<hash>` (the page's
+//!                                     snapshot.json ETag) the results are that snapshot's, as
+//!                                     for map.json, and a snapshot that changed is 409
 //! GET /map/seq/<chrom>/<start>-<end>.txt
 //!                                     `og explore seq` of the site's reference genome
 //!                                     (`viewer_fasta`): the uppercase bases of the window,
@@ -91,7 +93,24 @@ pub fn build(req: &mut Req<'_>, name: &str) -> io::Result<()> {
         req.log("explore", &run.name, "-", 503);
         return req.send_body(503, TEXT, NO_RESULTS);
     };
-    let body = match crate::plugins::results_body(live, &run, &fns) {
+    // The results the page gated on: its snapshot's, as map.json takes them.
+    let body = if let Some(hash) = sf::query_value(&req.query, "snapshot") {
+        match crate::snapshot::Snapshot::read(live, &run) {
+            Ok(snapshot) if snapshot.hash == hash => Ok(snapshot.results),
+            Ok(_) => {
+                req.log("explore", &run.name, "-", 409);
+                return req.send_body(
+                    409,
+                    TEXT,
+                    "The report changed. Reload it for the new explorer.\n",
+                );
+            }
+            Err(e) => Err(e),
+        }
+    } else {
+        crate::plugins::results_body(live, &run, &fns)
+    };
+    let body = match body {
         Ok(b) => b,
         Err(e) => {
             eprintln!(

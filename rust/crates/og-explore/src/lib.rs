@@ -97,9 +97,29 @@ impl Request<'_> {
         v
     }
 
+    /// The person's secondary-findings choice, as the live site reads it:
+    /// a choice that cannot be read counts as off.
+    pub fn secondary(&self) -> bool {
+        og_runlog::files::secondary_findings_enabled(&self.root.join(self.run)).unwrap_or(false)
+    }
+
     /// The stamp of this request's inputs.
     pub fn stamp(&self) -> String {
-        og_map::stamp::stamp(VERSION, self.made_by, self.stdin, &self.inputs())
+        self.stamp_with(self.secondary())
+    }
+
+    /// The stamp with the choice `secondary` resolved: the choice itself is
+    /// stamped, not only its files, so a changed choice is never answered
+    /// with a document built for the other one.
+    fn stamp_with(&self, secondary: bool) -> String {
+        let mut input = Vec::with_capacity(self.stdin.len() + 16);
+        input.extend_from_slice(if secondary {
+            b"secondary=true\n"
+        } else {
+            b"secondary=false\n"
+        });
+        input.extend_from_slice(self.stdin);
+        og_map::stamp::stamp(VERSION, self.made_by, &input, &self.inputs())
     }
 }
 
@@ -123,12 +143,19 @@ pub struct Model {
 /// Builds the model of `req`.
 pub fn build(req: &Request<'_>) -> Result<Model, BuildError> {
     req.check()?;
-    build_with_stamp(req, req.stamp())
+    let secondary = req.secondary();
+    build_with_stamp(req, req.stamp_with(secondary), secondary)
 }
 
-fn build_with_stamp(req: &Request<'_>, stamp: String) -> Result<Model, BuildError> {
+/// Builds with the choice read once: the stamp and the document use the same.
+fn build_with_stamp(
+    req: &Request<'_>,
+    stamp: String,
+    secondary: bool,
+) -> Result<Model, BuildError> {
     let reference = Reference::load(req.assets).map_err(|e| BuildError::Internal(e.to_string()))?;
-    let inp = input::Input::read(req.root, req.run, req.stdin).map_err(BuildError::Usage)?;
+    let inp =
+        input::Input::read(req.root, req.run, req.stdin, secondary).map_err(BuildError::Usage)?;
     let veil = veil::Veil::new(&inp.facts.findings, req.root, req.run, &reference);
     let genes = genes::GeneIndex::load(req.root);
     let ctx = Ctx {
@@ -198,12 +225,13 @@ impl Ctx<'_> {
 /// on stderr and the document is still returned.
 pub fn build_cached(req: &Request<'_>, cache_dir: &Path) -> Result<Vec<u8>, BuildError> {
     req.check()?;
-    let stamp = req.stamp();
+    let secondary = req.secondary();
+    let stamp = req.stamp_with(secondary);
     let path = og_map::stamp::cache_path(cache_dir, req.run, &stamp);
     if let Some(doc) = og_map::stamp::lookup(&path) {
         return Ok(doc);
     }
-    let model = build_with_stamp(req, stamp)?;
+    let model = build_with_stamp(req, stamp, secondary)?;
     let doc = doc::write(&model).map_err(|e| BuildError::Internal(e.to_string()))?;
     if let Err(e) = og_map::stamp::store(&path, &doc) {
         eprintln!("og explore build: the cache was not written: {e}");

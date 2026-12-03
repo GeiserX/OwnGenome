@@ -362,3 +362,38 @@ fn a_site_with_no_reference_says_so_and_runs_no_og() {
             .any(|r| r[3] == "explore" && r[4] == "-" && r[5] == "seq" && r[6] == "404")
     );
 }
+
+#[test]
+fn the_explorer_only_uses_results_from_the_requested_snapshot() {
+    let s = Site::new("explore-snapshot");
+    let mut cfg = s.config(true, true);
+    cfg.ops.disk_warn_percent = Some("invalid".into());
+    let srv = start(cfg);
+    let p = srv.port();
+    let route = format!("/runs/{RUN}/snapshot.json");
+    let hash = |r: &Resp| {
+        assert_eq!(r.status, 200);
+        r.header("etag").unwrap().trim_matches('"').to_owned()
+    };
+    let before = hash(&get(p, &route));
+    write(
+        &s.w.root().join(RUN).join("summary.json"),
+        r#"{"sections": {}, "planted": false}"#,
+    );
+    let explore = |h: &str| get(p, &format!("/runs/{RUN}/explore.json?snapshot={h}"));
+    let old = explore(&before);
+    assert_eq!(old.status, 409, "built with newer results than its page");
+    assert!(s.calls().is_empty());
+    let current = get(p, &route);
+    let want = current.json();
+    assert_eq!(explore(&hash(&current)).status, 200);
+    let calls = s.calls();
+    assert_eq!(calls.len(), 1);
+    let Value::Object(sent) = loads(&calls[0].1).unwrap() else {
+        panic!("og's stdin is not an object");
+    };
+    let Value::Object(want) = want else {
+        panic!("invalid snapshot");
+    };
+    assert_eq!(sent.get("results"), want.get("results"));
+}

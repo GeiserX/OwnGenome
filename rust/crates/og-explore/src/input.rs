@@ -10,9 +10,10 @@
 //! is read. Either way it is used only when the run's secondary-findings
 //! choice allows it: with the choice off, a summary that is not the
 //! filtered one (`secondary_findings: false`) is not read at all, the way
-//! the live site refuses it.
+//! the live site refuses it, and a finding of `results` on a gene reported
+//! only as a secondary finding is dropped before the veil is built.
 
-use og_map::facts::{self, Facts};
+use og_map::facts::{self, Facts, Findings};
 use pycompat::json::{self, Value};
 use std::path::Path;
 
@@ -31,10 +32,20 @@ pub struct Input {
 }
 
 impl Input {
-    /// Parses stdin and finds the summary. Err is a usage error (stdin that
-    /// is not a JSON object).
-    pub fn read(root: &Path, run: &str, stdin: &[u8]) -> Result<Input, String> {
-        let facts = facts::parse(stdin)?;
+    /// Parses stdin and finds the summary, for a person whose
+    /// secondary-findings choice is `secondary` ([`crate::Request::secondary`]).
+    /// Err is a usage error (stdin that is not a JSON object).
+    pub fn read(root: &Path, run: &str, stdin: &[u8], secondary: bool) -> Result<Input, String> {
+        let mut facts = facts::parse(stdin)?;
+        // With the choice off, a finding on a secondary-only gene is not one
+        // this person asked for: it never reaches dict.veil.
+        if !secondary && let Findings::Read(list) = &mut facts.findings {
+            list.retain(|f| {
+                !f.gene
+                    .as_deref()
+                    .is_some_and(og_summary::secondary_findings::hides)
+            });
+        }
         let text = std::str::from_utf8(stdin).map_err(|_| "stdin is not UTF-8".to_owned())?;
         let given = if text.trim().is_empty() {
             None
@@ -48,9 +59,6 @@ impl Input {
                 _ => return Err("stdin is not a JSON object".to_owned()),
             }
         };
-        let dir = root.join(run);
-        // A choice that cannot be read withholds, as the live site does.
-        let secondary = og_runlog::files::secondary_findings_enabled(&dir).unwrap_or(false);
         let (summary, mut note) = match given {
             Some(v) => (Some(v), None),
             None => saved(root, run),

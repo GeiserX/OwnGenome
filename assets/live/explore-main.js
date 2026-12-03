@@ -152,38 +152,71 @@ async function fetchGz(url) {
   return JSON.parse(text);
 }
 
-// The page's veil, by the person page's rule (person.js mapVeil and core.js): a gated result (APOE) is closed
-// on every page until opened on that page; on a child's page every result to act on is closed until opened
-// there. This page opens nothing (an opening lives in the person page's memory only), so on a child's page
-// with a result to act on it holds everything, as the person page's gate does, and points to that page.
-async function readGate() {
-  const st = await getJSON(MODE === 'replay' ? 'frames.json' : 'state.json');
-  const state = MODE === 'replay' ? (st && st.frames && st.frames.length ? st.frames[st.frames.length - 1].state : null) : st;
-  const fam = state && state.plugins ? state.plugins.family : undefined;
-  const child = !state || !state.plugins || !!(fam && (fam.unknown || (fam.kind === 'member' && fam.child !== false)));
-  if (!child) { return { closedPage: false, results: null }; }
-  const res = await getJSON('results.json');
-  const acts = res && Array.isArray(res.findings) ? res.findings.filter((x) => x && x.level === 'act') : null;
-  if (!acts || acts.length) { return { held: true, words: !state || !state.plugins ? UNREAD_TEXT : CLOSED_TEXT }; }
-  return { closedPage: true, results: res };
+// The page's gate, by the person page's rule (core.js, person.js mapVeil). One reading decides who this is and
+// which results the page has, as the person page reads them: on the live site its snapshot (snapshot.json: the
+// run's state and its results, one document under one ETag), whose hash then asks for map.json and explore.json
+// built from those same results; in a replay, the last recorded state and results.json. A state or snapshot that
+// cannot be read holds the page at once, whatever results arrive. On a child's page with a result to act on it
+// holds everything, as the person page's gate does, and points to that page: this page opens nothing.
+function isChild(state) {
+  const fam = state.plugins.family;
+  return !!(fam && (fam.unknown || (fam.kind === 'member' && fam.child !== false)));
 }
-function makeVeil(M, gate) {
-  const known = gate.results ? new Set((gate.results.findings || []).map((x) => x && x.id)) : null;
-  const isKnown = (id) => (known ? known.has(id) : !M.gated[id]);
+function decide(state, res, key) {
+  const child = isChild(state);
+  const acts = res && Array.isArray(res.findings) ? res.findings.filter((x) => x && x.level === 'act') : null;
+  if (child && (!acts || acts.length)) { return { held: true, words: CLOSED_TEXT }; }
+  return { closedPage: child, results: res && Array.isArray(res.findings) ? res : null, key };
+}
+async function readGate() {
+  const unread = { held: true, words: UNREAD_TEXT };
+  if (MODE === 'replay') {
+    const st = await getJSON('frames.json');
+    const state = st && st.frames && st.frames.length ? st.frames[st.frames.length - 1].state : null;
+    if (!state || !state.plugins) { return unread; }
+    return decide(state, await getJSON('results.json'), null);
+  }
+  try {
+    const r = await fetch(pageUrl('snapshot.json'), { credentials: 'same-origin', cache: 'no-store' });
+    if (r.status === 401) { login(); return unread; }
+    const m = /^"([a-f0-9]{64})"$/.exec(r.headers.get('ETag') || '');
+    if (!r.ok || !m) { return unread; }
+    const doc = await r.json();
+    if (!doc || !doc.state || !doc.state.run || !Array.isArray(doc.state.steps) || !doc.state.plugins ||
+        !doc.results || !Array.isArray(doc.results.chapters)) { return unread; }
+    return decide(doc.state, doc.results, m[1]);
+  } catch (e) { return unread; }
+}
+// A document built from the page's snapshot, in live mode.
+function docUrl(name, gate) { return gate.key ? name + '?snapshot=' + encodeURIComponent(gate.key) : name; }
+// The veil. Every id either document tags a row with is closed unless the page's own rule says its result is open:
+// a gated result (map.json's gate column, explore.json's dict.gate) is closed on every page, an adult's too; an id
+// whose gate neither document states is closed; on a child's page (with no result to act on left) a result is
+// open only when it is one of this page's results.
+function makeVeil(M, E, gate) {
+  const known = gate.results ? new Set(gate.results.findings.map((x) => x && x.id)) : null;
+  const inResults = (id) => (known ? known.has(id) : false);
+  const gated = {};
+  M.findings.forEach((r) => { gated[r.id] = !!r.gate || !!gated[r.id]; });
+  const xIds = (E && E.dict && E.dict.veil) || [], xGate = (E && E.dict && E.dict.gate) || [];
+  xIds.forEach((id, k) => { gated[id] = xGate[k] !== false || !!gated[id]; });
+  const closable = M.closable.slice();
+  xIds.forEach((id) => { if (closable.indexOf(id) < 0) { closable.push(id); } });
   function state(id) {
-    if (M.gated[id]) { return 'closed'; }
+    if (!(id in gated) || gated[id]) { return 'closed'; }
     if (!gate.closedPage) { return 'open'; }
-    return isKnown(id) ? 'open' : 'closed';
+    return inResults(id) ? 'open' : 'closed';
   }
   return {
     state,
     shows(r) {
       const own = M.closable.indexOf(r.id) < 0 || state(r.id) !== 'closed';
-      const tag = isKnown(r.id) || !r.veil || state(r.veil) !== 'closed';
+      // map.js shownRow: a finding of this page's results is not hidden by another result's tag.
+      const tag = inResults(r.id) || !r.veil || state(r.veil) !== 'closed';
       return own && tag;
     },
     tagOpen(id) { return !id || state(id) !== 'closed'; },
-    closedCount() { return M.closable.filter((id) => state(id) === 'closed').length; },
+    closedCount() { return closable.filter((id) => state(id) === 'closed').length; },
   };
 }
 
@@ -342,15 +375,17 @@ function pumpSeq() {
     const [chrom, t] = seqQueue.shift();
     t.state = 'loading';
     seqInflight++;
+    // Every way out (a failed request, a body that breaks off after the headers, a 401) frees the slot.
     fetch(pageUrl('../../map/seq/' + encodeURIComponent(chrom) + '/' + t.start + '-' + t.end + '.txt'), { credentials: 'same-origin' })
       .then(async (r) => {
-        if (r.status === 401) { login(); return; }
+        if (r.status === 401) { t.state = 'missing'; t.note = 'sign in first'; login(); return; }
         const text = await r.text();
         if (!r.ok) { t.state = 'missing'; t.note = (text || '').trim().split('\n')[0] || ('the server answered ' + r.status); return; }
         t.bases = text.split('\n').filter((l) => l[0] !== '>').join('').replace(/\s+/g, '').toUpperCase();
         t.state = 'ready';
-      }, () => { t.state = 'missing'; t.note = 'the bases could not be read'; })
-      .then(() => { seqInflight--; pumpSeq(); redraw(); });
+      })
+      .catch(() => { t.state = 'missing'; t.note = 'the bases could not be read'; })
+      .finally(() => { seqInflight--; pumpSeq(); redraw(); });
   }
 }
 function seq(chrom, a, b) {
@@ -924,23 +959,25 @@ async function boot() {
   new window.ResizeObserver(size).observe(canvas);
   size();
   if (!window.DecompressionStream) { failure = 'This browser cannot read the map files (no DecompressionStream). The 2D map on the person page has a table instead.'; emit('fail', failure); return; }
+  // The gate first: nothing of the results is read for a page it holds.
   gateInfo = await readGate();
   if (gateInfo.held) { failure = gateInfo.words; emit('held', gateInfo.words); return; }
   let mapDoc;
-  try { mapDoc = await fetchGz(pageUrl('map.json')); } catch (e) {
+  try { mapDoc = await fetchGz(pageUrl(docUrl('map.json', gateInfo))); } catch (e) {
     failure = 'The genome map could not be read: ' + String(e.message || e).replace(/\.$/, '') + '.';
     emit('fail', failure);
     return;
   }
   // M stays null until the scene and the fibre exist: the loop draws only the envelope until then.
   const m = prepare(mapDoc);
-  veil = makeVeil(m, gateInfo);
   ctx.doc.map = m;
-  try { E = await fetchGz(pageUrl('explore.json')); exploreState.state = 'ready'; } catch (e) {
+  try { E = await fetchGz(pageUrl(docUrl('explore.json', gateInfo))); exploreState.state = 'ready'; } catch (e) {
     E = null; exploreState.state = e.status === 404 || e.status === undefined ? 'missing' : 'unreadable';
     exploreState.note = String(e.message || e).replace(/\.$/, '');
   }
   ctx.doc.explore = E;
+  // The veil from both documents, before any layer registers: no layer ever sees a tag the page has not resolved.
+  veil = makeVeil(m, E, gateInfo);
   scene.load(m, RUN || m.id);
   fibre = createFibre(ctx, shapes);
   M = m;

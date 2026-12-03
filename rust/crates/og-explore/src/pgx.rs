@@ -100,7 +100,6 @@ pub fn read(ctx: &Ctx<'_>) -> Pgx {
         Err(why) => (Default::default(), Some(why)),
     };
     let mut rows = Vec::new();
-    let mut unplaced = 0usize;
     for g in input::list(data, "genes") {
         let Some(gene) = text(g, "gene") else {
             continue;
@@ -118,9 +117,16 @@ pub fn read(ctx: &Ctx<'_>) -> Pgx {
                 Some(m.e),
                 ctx.veil.tag_chrm((m.s, m.e)),
             ),
-            (None, None) => {
-                unplaced += 1;
-                (None, None, None, None)
+            (None, None) => (None, None, None, None),
+        };
+        let veil = first(tag, ctx.veil.tag_gene(gene));
+        // A row a gated result tags carries no call: the map never carries
+        // a gated result's text.
+        let call = |k: &str| {
+            if ctx.veil.is_gated(veil) {
+                String::new()
+            } else {
+                text(g, k).unwrap_or("").to_owned()
             }
         };
         rows.push(Row {
@@ -128,11 +134,15 @@ pub fn read(ctx: &Ctx<'_>) -> Pgx {
             chrom,
             s,
             e,
-            diplotype: text(g, "diplotype").unwrap_or("").to_owned(),
-            phenotype: text(g, "phenotype").unwrap_or("").to_owned(),
-            status: text(g, "status").unwrap_or("").to_owned(),
-            drugs: drugs.get(gene).cloned().unwrap_or_default(),
-            veil: first(tag, ctx.veil.tag_gene(gene)),
+            diplotype: call("diplotype"),
+            phenotype: call("phenotype"),
+            status: call("status"),
+            drugs: if ctx.veil.is_gated(veil) {
+                Vec::new()
+            } else {
+                drugs.get(gene).cloned().unwrap_or_default()
+            },
+            veil,
         });
     }
     let order = |r: &Row| {
@@ -146,6 +156,11 @@ pub fn read(ctx: &Ctx<'_>) -> Pgx {
     };
     rows.sort_by_key(order);
     let tagged = rows.iter().filter(|r| r.veil.is_some()).count();
+    // Counted from the untagged rows only, as every number of the document.
+    let unplaced = rows
+        .iter()
+        .filter(|r| r.chrom.is_none() && r.veil.is_none())
+        .count();
     let mut notes: Vec<String> = note.into_iter().collect();
     if unplaced > 0 {
         notes.push(match ctx.genes {

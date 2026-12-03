@@ -59,21 +59,21 @@ The search box finds a gene by its name, a band by its name (`2q37`), a finding 
 |---|---|---|
 | Findings | the results the page shows (`map.json`) | each finding with a place, as its level's shape: a diamond to act on, a pill for a medicine, a triangle worth a look, rings for family planning |
 | Runs of homozygosity | step 11 | solid for a run of 5 Mb or more, faint for a shorter one |
-| Structural variants | step 22 (SURVIVOR's consensus), with AnnotSV's class 4 and 5 calls of step 05 | deletions, duplications, inversions, insertions and breakends, coloured by type; a breakend's two ends joined by an arc |
+| Structural variants | step 22 (SURVIVOR's consensus), with AnnotSV's class 4 and 5 calls of step 05 | deletions, duplications, inversions, insertions and breakends, coloured by type; a breakend's two ends joined by an arc. A call says one copy or both only when the callers that read the copies agree; otherwise its card says the callers disagree, or that the copy count was not read |
 | Repeat loci | step 09b (Stranger), else step 09 (ExpansionHunter) | each locus with its unit; at the bases level, the reference's count of units beside this person's |
 | Pharmacogenes | step 27 | the gene's span with step 27's call and the drugs CPIC's guidance matches |
 | Ancestry | step 26b, with step 25's placement | the continental and regional shares; the paint along the chromosomes where step 26b painted it |
 | Haplogroups | steps 12 and 37 | the maternal (mt) haplogroup in the middle of the mitochondrial ring, the Y haplogroup as a label on chrY |
-| Mitochondrial DNA | step 20 | the 16,569-base circle as a ring beside the nucleus: its genes as arcs (outer lane the + strand, inner lane the − strand) and this person's changes as ticks, longer the more copies carry the change. Click the ring for a close-up with every gene named; Esc, a click outside or a zoom goes back |
+| Mitochondrial DNA | step 20 | the 16,569-base circle as a ring beside the nucleus: its genes as arcs (outer lane the + strand, inner lane the − strand) and this person's changes as ticks, longer the more copies carry the change. A change whose share of copies step 20 does not give gets a short grey tick, and its card says the share is not given. Click the ring for a close-up with every gene named; Esc, a click outside or a zoom goes back |
 | Shared with a relative | step 38 | the stretches shared with one relative, while **Compare** shows one |
 
-The genes are the GENCODE files setup installs, as on the 2D map. The bases come from the site's reference genome (`REF_FASTA`); without one, the bases level says so and draws the helix without letters.
+The genes are the GENCODE files setup installs, as on the 2D map. The bases come from the site's reference genome (`REF_FASTA`); without one, the bases level says so and draws the helix without letters. The helix follows the zoom; only its letters wait for the bases of the view, and fade in when they arrive.
 
 A layer whose input is missing or cannot be read says so in words, in the layer list and in **About this view**, never as a blank lane.
 
 ## Compare two genomes
 
-**Compare** lists the relatives step 38 measured this person against, with the share of DNA each pair shares. Pick one and the view paints the stretches they share on every chromosome: one copy shared (IBD1) or both (IBD2), with the shared cM per chromosome as bars. A parent and a child share one copy everywhere, about 50% of their DNA; partners usually share close to 0%. The address keeps the choice (`#chr2&with=DEMO-003`), so a link opens the same comparison. Without a family run, the panel says why there is nothing to compare.
+**Compare** lists the relatives step 38 measured this person against, with the share of DNA each pair shares. Pick one and the view paints the stretches they share on every chromosome: one copy shared (IBD1) or both (IBD2), with the shared cM per chromosome as bars. The banner names each number, for example "at least one copy shared along 99.8% of the genome analysed · relatedness 50% · 3,400 cM in 23 stretches". A parent and a child share one copy everywhere, about 50% of their DNA; partners usually share close to 0%. The address keeps the choice (`#chr2&with=DEMO-003`), so a link opens the same comparison. Without a family run, the panel says why there is nothing to compare.
 
 ## The guided tour
 
@@ -87,9 +87,12 @@ A layer whose input is missing or cannot be read says so in words, in the layer 
 
 The explorer keeps closed what the person page keeps closed, by the same rule (`docs/genome-map.md` "Closed results"):
 
-- APOE stays behind its warning on every page. While it is closed, it has no mark, no search hit, no card and no tour stop, and a chip under the view counts the closed results without naming one.
+- The page first reads who this is and which results it has, as the person page does: on the live site the run's snapshot (its state and its results, under one hash), and `map.json` and `explore.json` built from that same snapshot; in the demo, the last recorded state and `results.json`. A state or snapshot it cannot read holds the whole page at once, with a message.
+- APOE stays behind its warning on every page, an adult's too. While it is closed, it has no mark, no search hit, no card and no tour stop, and a chip under the view counts the closed results without naming one.
 - On the page of a child in a family with a result to act on, the explorer draws nothing. It says the child's report stays closed until every result to act on in adult life is opened on purpose, and links to the person page, where that is done. An opening there is not carried to the explorer.
-- A row of a layer that a closed result could come from (a structural variant, a repeat, a pharmacogene, a mitochondrial variant over a closed finding) carries its veil tag and stays hidden the same way.
+- A row of a layer that a closed result could come from (a structural variant, a repeat, a pharmacogene, a mitochondrial variant over a closed finding) carries its veil tag and stays hidden the same way. A tag the page cannot resolve counts as closed. A row tagged by a gated result such as APOE carries no call at all in `explore.json`, so the hidden genotype is not in the file either.
+- With the secondary findings turned off, `explore.json` leaves out every row on one of those genes: a structural variant with either end on one, a repeat with any gene of its span on one, and every repeat when no GENCODE file is installed to check with.
+- Stretches shared with a relative and the ancestry paint carry no tag: they are no result.
 - The address names a place only, never a result.
 
 ## Privacy
@@ -109,7 +112,7 @@ The server answers these routes behind its login, with `og`:
 |---|---|
 | `/runs/<run>/explore.html` | the page, from `assets/live/explore.html` |
 | `/runs/<run>/map.json` | the 2D map's document (`docs/genome-map.md`): the chromosomes, bands, findings and runs of homozygosity |
-| `/runs/<run>/explore.json` | the layers the 2D map does not draw: `og explore build` with the results the page gets |
+| `/runs/<run>/explore.json` | the layers the 2D map does not draw: `og explore build` with the results the page gets. `?snapshot=<hash>` builds it from that snapshot's results, and answers 409 when the run has moved on |
 | `/map/genes/<chrom>.json`, `/map/genes/names.json` | the genes and their names, as for the 2D map |
 | `/map/seq/<chrom>/<start>-<end>.txt` | the reference's bases in a window of at most 4,096 (0-based start, exclusive end): `og explore seq` on the site's reference |
 
@@ -119,6 +122,6 @@ The public demo writes the same files as static ones: each person's `explore.htm
 
 ## Tests
 
-- `tests/browser/explore.rs` (`cargo test -p og-browser --test explore`) builds the demo and drives the explorer in a headless Chrome that draws WebGL2 in software: no page error or policy violation, a canvas that is not blank, the levels, the UGT1A1 promoter's bases and repeat, search, the closed results of DEMO-001 and DEMO-003, and the links between the 2D map and the 3D view, both ways.
+- `tests/browser/explore.rs` (`cargo test -p og-browser --test explore`) builds the demo and drives the explorer in a headless Chrome that draws WebGL2 in software: no page error or policy violation, a canvas that is not blank, the levels, the UGT1A1 promoter's bases and repeat, search, the closed results of DEMO-001 (at the nucleus and at APOE's own locus) and DEMO-003 (a held page), the links between the 2D map and the 3D view both ways, the helix without letters, tiles that break off, and a state that cannot be read.
 - `rust/crates/og-live/tests/demo.rs` checks that the demo writes each person's page and document and the UGT1A1 tiles.
 - `rust/crates/og-live/tests/explore_routes.rs` checks the routes, og's exit codes and the access log; `rust/crates/og-explore/tests/` the document, its veil tags and the bases.

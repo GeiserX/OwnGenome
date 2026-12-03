@@ -192,15 +192,23 @@ function findingsLayer() {
         const on = sel && sel.id === r.id;
         if (p.w < 0.5 && !on) { return; }
         const y = p.w < 0.5 ? p.y : v.fibreTop - stalkOf(v);
-        const t = r.gene || r.title, x = p.x + 16;
+        // Right of the mark, or left of it when the words would run past the stage's right edge: never cut off.
+        const t = r.gene || r.title, lw = ctx.LEVEL_WORDS[r.level] || r.level;
+        g.font = '10.5px ' + ctx.fonts.sans;
+        const w2 = g.measureText(lw).width;
         g.font = '600 12px ' + ctx.fonts.sans;
-        const w = g.measureText(t).width;
+        const w = Math.max(g.measureText(t).width, w2);
+        const left = p.x + 16 + w > v.W - 8 && p.x - 16 - w >= 8;
+        const x = left ? p.x - 16 - w : p.x + 16;
         if (used.some((u) => Math.abs(u[1] - y) < 14 && !(x + w < u[0] || x > u[2]))) { return; }
         used.push([x, y, x + w]);
-        label(g, t, x, y, on ? BRASS : INK);
+        g.textAlign = left ? 'right' : 'left';
+        const tx = left ? x + w : x;
+        label(g, t, tx, y, on ? BRASS : INK);
         g.font = '10.5px ' + ctx.fonts.sans;
         g.fillStyle = INK3;
-        g.fillText(ctx.LEVEL_WORDS[r.level] || r.level, x, y + 14);
+        g.fillText(lw, tx, y + 14);
+        g.textAlign = 'left';
       });
     },
     pick(x, y, view) {
@@ -318,7 +326,11 @@ function rohLayer() {
 // nucleus and, on the chromosome, an arc out to the screen's edge towards its mate. An AnnotSV class 4 or 5
 // call is drawn thicker and labelled.
 const SV_NAME = { DEL: 'deletion', DUP: 'duplication', INV: 'inversion', INS: 'insertion', BND: 'breakend', CNV: 'copy-number change' };
+// The copies a call is on: one copy or both only when every caller that gave a genotype agrees (step 22's
+// sample columns are its callers); callers that differ say so, and none at all leaves it unknown.
 const ZYG = { het: 'on one of the two copies', hom: 'on both copies', hemi: 'on the single copy' };
+const ZYG_NONE = { disagree: '(the callers disagree on one copy or both)', unknown: '(the copy count was not read)' };
+function zygWords(r) { return ZYG[r.zyg] || ZYG_NONE[r.zyg] || ZYG_NONE.unknown; }
 function svLayer() {
   let ctx = null, rows = [], by = {}, mates = {}, marks = [], nuc = [], st = null, shownN = 0, order = {};
   const colour = (t) => rgba(PAL[t] || PAL.SV);
@@ -331,10 +343,10 @@ function svLayer() {
   function card(r) {
     const f = findingFor(ctx, (q) => q.chrom === r.chrom && Math.abs(q.s - r.s) < 2 && Math.abs(q.e - r.e) < 2);
     const why = [];
-    if (r.type === 'DEL') { why.push('A stretch of DNA is missing ' + (ZYG[r.zyg] || 'here (the copy count was not read)') + '.'); }
-    else if (r.type === 'DUP') { why.push('A stretch of DNA is present an extra time ' + (ZYG[r.zyg] || '(the copy count was not read)') + '.'); }
-    else if (r.type === 'INV') { why.push('A stretch of DNA is turned around in place ' + (ZYG[r.zyg] || '') + '. Nothing is lost or gained, but a gene cut at either end can stop working.'); }
-    else if (r.type === 'INS') { why.push('Extra DNA is inserted at this point ' + (ZYG[r.zyg] || '') + '. Short reads often see that something was inserted, not its whole length.'); }
+    if (r.type === 'DEL') { why.push('A stretch of DNA is missing ' + (ZYG[r.zyg] || 'here ' + zygWords(r)) + '.'); }
+    else if (r.type === 'DUP') { why.push('A stretch of DNA is present an extra time ' + zygWords(r) + '.'); }
+    else if (r.type === 'INV') { why.push('A stretch of DNA is turned around in place ' + zygWords(r) + '. Nothing is lost or gained, but a gene cut at either end can stop working.'); }
+    else if (r.type === 'INS') { why.push('Extra DNA is inserted at this point ' + zygWords(r) + '. Short reads often see that something was inserted, not its whole length.'); }
     else if (r.type === 'BND') { why.push('One end of a rearrangement that joins this place to ' + r.chrom2 + ':' + comma(r.pos2) + ': a translocation, or a large event the callers saw only by its ends.'); }
     else { why.push('A structural change of type ' + r.type + '.'); }
     why.push(r.nGenes ? 'It touches ' + (r.nGenes === 1 ? (r.gene || 'one gene') : r.nGenes + ' genes' + (r.gene ? ', ' + r.gene + ' among them' : '')) + '.'
@@ -348,9 +360,9 @@ function svLayer() {
     const where = r.chrom + ':' + comma(r.s + 1) + (r.e > r.s + 1 ? '–' + comma(r.e) : '');
     return { level: f ? f.level : 'info', kicker: 'Structural variant', swatch: PAL[r.type] || PAL.SV, title: titleOf(r),
       gene: r.gene ? r.gene + (r.nGenes > 1 ? ' and ' + (r.nGenes - 1) + ' more' : '') : '', where,
-      change: [r.type, r.len ? sizeWords(r.len) : '', r.zyg && r.zyg !== 'unknown' ? r.zyg : '', r.cls ? 'AnnotSV class ' + r.cls : ''].filter(Boolean).join(' · '),
+      change: [r.type, r.len ? sizeWords(r.len) : '', ZYG[r.zyg] ? r.zyg : r.zyg === 'disagree' ? 'callers disagree' : '', r.cls ? 'AnnotSV class ' + r.cls : ''].filter(Boolean).join(' · '),
       phrase: why.join(' ') + ' ' + src, href: f ? f.href : '',
-      facts: [['Type', cap(nameOf(r))], ['Size', r.len ? sizeWords(r.len) : 'not given'], ['Copies', r.zyg && ZYG[r.zyg] ? cap(ZYG[r.zyg]) : 'not read'],
+      facts: [['Type', cap(nameOf(r))], ['Size', r.len ? sizeWords(r.len) : 'not given'], ['Copies', ZYG[r.zyg] ? cap(ZYG[r.zyg]) : r.zyg === 'disagree' ? 'The callers disagree' : 'not read'],
         ['Class', r.cls ? 'AnnotSV class ' + r.cls : 'not classified'], ['Source', 'step ' + r.step]].concat(r.type === 'BND' ? [['Mate', r.chrom2 + ':' + comma(r.pos2)]] : []) };
   }
   function hitOf(r) {
@@ -507,11 +519,19 @@ function svLayer() {
       marks.forEach((m) => { types[m.r.type] = 1; });
       const keys = ['DEL', 'DUP', 'INV', 'INS', 'BND'].filter((k) => types[k]);
       if (keys.length && v.z > 0.35) {
-        // Two lines when one would run into the middle of the stage (the hint and the gauge live there).
-        let x = 18, y = v.H - 96;
-        const room = Math.max(260, v.W / 2 - 250);
+        // Clear of the hint line and the gauge in the middle of the stage: the key keeps left of where the hint
+        // starts, wraps onto more lines when it must, and its last line sits well above the hint.
+        const hintEl = document.getElementById('xp-hint');
+        const hintHalf = hintEl && hintEl.offsetWidth ? hintEl.offsetWidth / 2 : 380;
+        const room = Math.max(240, v.W / 2 - hintHalf - 40);
         g.textAlign = 'left';
         g.font = '10.5px ' + ctx.fonts.sans;
+        let lines = 1;
+        {
+          let lx = 18 + g.measureText('Structural variants:').width + 10;
+          keys.forEach((k) => { const w = 18 + g.measureText(SV_NAME[k]).width; if (lx + w > 18 + room) { lx = 18; lines++; } lx += w + 14; });
+        }
+        let x = 18, y = v.H - 124 - (lines - 1) * 20;
         g.fillStyle = INK3;
         g.fillText('Structural variants:', x, y);
         x += g.measureText('Structural variants:').width + 10;

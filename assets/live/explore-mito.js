@@ -24,6 +24,12 @@ const HOMO = '#efe3c4', HETERO = '#ff9a7a';
 function ease(t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; }
 function short(name) { return String(name).replace(/^MT-/, ''); }
 function pct(af) { return af >= 0.995 ? '100%' : (af * 100 >= 10 ? Math.round(af * 100) : (af * 100).toFixed(1)) + '%'; }
+// The share of copies: a number, or null where step 20 gave none (never read as every copy).
+function known(r) { return typeof r.af === 'number'; }
+function isHomo(r) { return known(r) && r.af >= 0.9; }
+function isHetero(r) { return known(r) && r.af < 0.9; }
+function share(r) { return known(r) ? pct(r.af) + ' of reads' : 'share of copies not given'; }
+const UNKNOWN = '#8f8d86';
 
 export function createMito() {
   let ctx = null, E = null, len = 16569, genes = [], vars = [], hg = null, st = null, pgx = [];
@@ -42,7 +48,7 @@ export function createMito() {
     return { x: lerp(x0, v.W / 2, k), y: lerp(y0, v.H * 0.46, k), R, lw: Math.max(3, R * 0.07), k };
   }
   function ringCard() {
-    const sv = shown(), het = sv.filter((r) => r.af < 0.9).length;
+    const sv = shown(), het = sv.filter(isHetero).length;
     const lay = (E && E.layers && E.layers.mito) || {};
     return { level: 'info', kicker: 'Mitochondrial DNA', swatch: KIND.protein, title: 'Mitochondrial DNA' + (hg ? ' · haplogroup ' + hg : ''),
       where: 'chrM, ' + comma(len) + ' bases (the rCRS reference)',
@@ -73,17 +79,18 @@ export function createMito() {
         phrase: what, facts: [['Kind', KIND_WORDS[gn.kind]], ['Length', comma(gn.e - gn.s) + ' bases'], ['Changes', String(here.length)]] } };
   }
   function varHit(r) {
-    const lay = (E && E.layers && E.layers.mito) || {}, homo = r.af >= 0.9;
+    const lay = (E && E.layers && E.layers.mito) || {}, homo = isHomo(r);
     const p = pgx.find((q) => r.gene && r.gene.split(',').indexOf(q.gene) >= 0);
     return { layer: 'mito', kind: 'mito-variant', id: 'mito:v:' + r.pos + r.alt, place: { nucleus: true },
-      tip: 'm.' + r.pos + r.ref + '>' + r.alt + (r.gene ? ' · ' + r.gene : '') + ' · ' + pct(r.af) + ' of reads',
-      card: { level: 'info', kicker: 'Mitochondrial change', swatch: homo ? HOMO : HETERO, title: 'm.' + r.pos + r.ref + '>' + r.alt, gene: r.gene || '',
-        where: 'chrM:' + comma(r.pos), change: r.ref + '>' + r.alt + ' · ' + pct(r.af) + ' of reads' + (r.dp ? ' · depth ' + comma(r.dp) : ''),
-        phrase: (homo ? 'This change is on ' + (r.af >= 0.995 ? 'every' : 'nearly every') + ' copy of the mitochondrial DNA in the sample (homoplasmic). Changes like it are mostly the markers that place the maternal line on the haplogroup tree.'
+      tip: 'm.' + r.pos + r.ref + '>' + r.alt + (r.gene ? ' · ' + r.gene : '') + ' · ' + share(r),
+      card: { level: 'info', kicker: 'Mitochondrial change', swatch: !known(r) ? UNKNOWN : homo ? HOMO : HETERO, title: 'm.' + r.pos + r.ref + '>' + r.alt, gene: r.gene || '',
+        where: 'chrM:' + comma(r.pos), change: r.ref + '>' + r.alt + ' · ' + share(r) + (r.dp ? ' · depth ' + comma(r.dp) : ''),
+        phrase: (!known(r) ? 'Step 20 does not give the share of the copies that carry this change, so the explorer does not guess it.'
+          : homo ? 'This change is on ' + (r.af >= 0.995 ? 'every' : 'nearly every') + ' copy of the mitochondrial DNA in the sample (homoplasmic). Changes like it are mostly the markers that place the maternal line on the haplogroup tree.'
           : 'This change is on about ' + pct(r.af) + ' of the copies in the sample (heteroplasmic): some of this person’s mitochondria carry it and some do not.') +
           (r.gene ? ' It lies in ' + r.gene.split(',').join(' and ') + '.' : ' It lies between genes.') +
           (p ? ' ' + p.gene + ' is a pharmacogene: step 27 calls it ' + p.diplotype + (p.phenotype ? ' (' + p.phenotype + ')' : '') + '.' : '') + (lay.caveat ? ' ' + lay.caveat : ''),
-        facts: [['Change', r.ref + '>' + r.alt], ['Heteroplasmy', pct(r.af) + ' of reads'], ['Depth', r.dp ? comma(r.dp) + ' reads' : 'not given'], ['Gene', r.gene || 'none']] } };
+        facts: [['Change', r.ref + '>' + r.alt], ['Heteroplasmy', known(r) ? pct(r.af) + ' of reads' : 'not given'], ['Depth', r.dp ? comma(r.dp) + ' reads' : 'not given'], ['Gene', r.gene || 'none']] } };
   }
   function backHit() { return { layer: 'mito', kind: 'mito-back', id: 'mito:back', tip: 'Back to the nucleus', place: { nucleus: true } }; }
   function close() { if (open) { open = false; ctx.redraw(); } }
@@ -97,7 +104,7 @@ export function createMito() {
         len = M.len || 16569;
         hg = M.haplogroup || (E.haplo && E.haplo.mt && E.haplo.mt.name) || null;
         genes = M.genes && M.genes.name ? rowsOf(M.genes) : [];
-        vars = M.variants && M.variants.pos ? rowsOf(M.variants).map((r) => ({ pos: r.pos, ref: r.ref, alt: r.alt, af: typeof r.af === 'number' ? r.af : 1, dp: r.dp, gene: r.gene, veil: tagOf(E, r.veil) })) : [];
+        vars = M.variants && M.variants.pos ? rowsOf(M.variants).map((r) => ({ pos: r.pos, ref: r.ref, alt: r.alt, af: typeof r.af === 'number' ? r.af : null, dp: r.dp, gene: r.gene, veil: tagOf(E, r.veil) })) : [];
       }
       pgx = pgxRows(c).filter((r) => r.chrom === 'chrM' && c.veil.tagOpen(r.veil));
       c.on('select', (h) => { if (h && h.layer === 'mito' && genes.length) { if (!open) { open = true; } c.redraw(); } });
@@ -178,13 +185,14 @@ export function createMito() {
       const T0 = R + lw * 1.45, TL = R * 0.17;
       g.lineCap = 'round';
       sv.forEach((r) => {
-        const an = ang(r.pos - 0.5), homo = r.af >= 0.9, L = TL * (0.3 + 0.7 * clamp(r.af, 0, 1));
+        // A change whose share is not given: a short neutral tick, no dot, never drawn as on every copy.
+        const an = ang(r.pos - 0.5), homo = isHomo(r), unknown = !known(r), L = TL * (unknown ? 0.3 : 0.3 + 0.7 * clamp(r.af, 0, 1));
         const on = sel && sel.id === 'mito:v:' + r.pos + r.alt;
-        g.strokeStyle = on ? BRASS : homo ? HOMO : HETERO;
-        g.globalAlpha = a * (homo ? 0.8 : 1);
+        g.strokeStyle = on ? BRASS : unknown ? UNKNOWN : homo ? HOMO : HETERO;
+        g.globalAlpha = a * (homo || unknown ? 0.8 : 1);
         g.lineWidth = (k > 0.5 ? 1.6 : 1.1) + (on ? 1 : 0);
         g.beginPath(); g.moveTo(x + Math.cos(an) * T0, y + Math.sin(an) * T0); g.lineTo(x + Math.cos(an) * (T0 + L), y + Math.sin(an) * (T0 + L)); g.stroke();
-        if (!homo) {
+        if (isHetero(r)) {
           g.fillStyle = HETERO; g.shadowColor = HETERO; g.shadowBlur = 8;
           g.beginPath(); g.arc(x + Math.cos(an) * (T0 + L + 2.5), y + Math.sin(an) * (T0 + L + 2.5), k > 0.5 ? 3 : 2, 0, Math.PI * 2); g.fill();
           g.shadowBlur = 0;
@@ -193,7 +201,7 @@ export function createMito() {
       g.globalAlpha = a;
       // The words in the middle: the haplogroup, the size, the count.
       g.textAlign = 'center'; g.textBaseline = 'middle';
-      const het = sv.filter((r) => r.af < 0.9).length;
+      const het = sv.filter(isHetero).length;
       if (k < 0.5) {
         const kk = 1 - k * 2;
         g.globalAlpha = a * kk;
@@ -230,7 +238,7 @@ export function createMito() {
           g.textAlign = right ? 'left' : 'right';
           label(g, text, cx, cy, col);
         };
-        sv.filter((r) => r.af < 0.9).forEach((r) => {
+        sv.filter(isHetero).forEach((r) => {
           put(ang(r.pos), T0 + TL + 16, 'm.' + r.pos + r.ref + '>' + r.alt + ' · ' + pct(r.af), HETERO, '600 11px ' + ctx.fonts.sans);
         });
         // The control region wraps the circle's start: one name, at the top.
@@ -263,6 +271,11 @@ export function createMito() {
         g.strokeStyle = HETERO; g.beginPath(); g.moveTo(31, ky + 4); g.lineTo(31, ky - 2); g.stroke();
         g.fillStyle = HETERO; g.beginPath(); g.arc(31, ky - 4.5, 2.5, 0, Math.PI * 2); g.fill();
         g.fillStyle = INK2; g.fillText('a change on part of the copies (heteroplasmy)', 46, ky);
+        if (sv.some((r) => !known(r))) {
+          ky += 17;
+          g.strokeStyle = UNKNOWN; g.beginPath(); g.moveTo(31, ky + 2); g.lineTo(31, ky - 3); g.stroke();
+          g.fillStyle = INK2; g.fillText('a change whose share of copies is not given', 46, ky);
+        }
         g.fillStyle = INK3;
         g.fillText('Outer lane: + strand · inner lane: − strand', 24, v.H - 150);
         g.fillText('Click a gene or a change for its card · Esc or a click outside the ring goes back', 24, v.H - 133);
@@ -297,7 +310,7 @@ export function createMito() {
     },
     items(view) {
       if (!G || view.u >= 0.5) { return []; }
-      if (G.k > 0.5) { return shown().filter((r) => r.af < 0.9).map((r) => { const h = varHit(r); return { kind: 'mito-variant', id: h.id, words: h.tip, place: h.place, hit: h }; }); }
+      if (G.k > 0.5) { return shown().filter(isHetero).map((r) => { const h = varHit(r); return { kind: 'mito-variant', id: h.id, words: h.tip, place: h.place, hit: h }; }); }
       const h = ringHit();
       return [{ kind: 'mito', id: h.id, words: h.tip.replace(' · click for a close-up', ''), place: h.place, hit: h }];
     },

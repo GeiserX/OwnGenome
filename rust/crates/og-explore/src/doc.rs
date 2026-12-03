@@ -277,10 +277,16 @@ pub fn to_value(m: &Model) -> Value {
         ("share", share(m)),
         (
             "dict",
-            obj([(
-                "veil",
-                Value::Array(m.veil.ids.iter().map(|x| s(x)).collect()),
-            )]),
+            obj([
+                (
+                    "veil",
+                    Value::Array(m.veil.ids.iter().map(|x| s(x)).collect()),
+                ),
+                (
+                    "gate",
+                    Value::Array(m.veil.gated.iter().map(|g| Value::Bool(*g)).collect()),
+                ),
+            ]),
         ),
     ])
 }

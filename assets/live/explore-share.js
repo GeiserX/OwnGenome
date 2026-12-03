@@ -42,10 +42,18 @@ export function createShare(ctx) {
         const c = by[ch.n];
         return { chrom: ch.n, len: ch.len, bp: c ? c.bp : 0, fraction: c ? Math.min(1, c.bp / ch.len) : 0, cm: c ? c.cm : 0, ibd2Cm: c ? c.ibd2_cm : 0 };
       });
-      const words = (p.declared ? p.declared.replace(/-/g, ' and ') + ', ' : '') + (p.degree || 'degree not given') + ': ' +
-        (typeof p.shared_fraction === 'number' ? Math.round(p.shared_fraction * 1000) / 10 + '% of the genome analysed, ' : '') +
-        (typeof p.shared_cm === 'number' ? comma(p.shared_cm) + ' cM in ' + p.segments + ' stretch' + (p.segments === 1 ? '' : 'es') : '') +
-        (p.ibd2_cm ? ', ' + comma(p.ibd2_cm) + ' cM of it on both copies' : '');
+      // Each number says what it is: the stretch share is of the genome analysed (a parent and child share one
+      // copy almost everywhere), the relatedness is the share of DNA in common (about 50% for them).
+      const pc = (x) => Math.round(x * 1000) / 10 + '%';
+      const parts = [];
+      if (typeof p.shared_fraction === 'number') { parts.push('at least one copy shared along ' + pc(p.shared_fraction) + ' of the genome analysed'); }
+      if (typeof p.relatedness === 'number') { parts.push('relatedness ' + pc(p.relatedness)); }
+      if (typeof p.shared_cm === 'number') {
+        parts.push(comma(p.shared_cm) + ' cM in ' + p.segments + ' stretch' + (p.segments === 1 ? '' : 'es') +
+          (p.ibd2_cm ? ', ' + comma(p.ibd2_cm) + ' cM of it on both copies' : ''));
+      }
+      const words = (p.declared ? p.declared.replace(/-/g, ' and ') + ', ' : '') + (p.degree || 'degree not given') +
+        (parts.length ? ': ' + parts.join(' · ') : '');
       return { id: p.other, family: p.family, declared: p.declared, degree: p.degree, relatedness: p.relatedness, sharedFraction: p.shared_fraction,
         sharedCm: p.shared_cm, ibd2Cm: p.ibd2_cm, longestCm: p.longest_cm, segments: p.segments, hasSegments: !!p.has_segments && segs.length > 0, words, chroms };
     });

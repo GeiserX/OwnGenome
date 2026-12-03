@@ -15,6 +15,10 @@
 //!
 //! Closable is the map's rule (`og_map::veil::closable`): level `act`, or a
 //! gated finding (APOE). Gated findings come first, then the page's order.
+//!
+//! `gated`, written as `dict.gate`, says for each id whether its finding is
+//! gated: the page keeps a gated result closed on every page, an adult's
+//! too, and an id the map cannot place has no row of `map.json` to say so.
 
 use og_map::facts::{Finding, Findings};
 use og_map::findings::{self, Placed};
@@ -28,6 +32,8 @@ pub use og_map::veil::NONE;
 pub struct Veil {
     /// `dict.veil`: the map's ids, then the closable findings it cannot place.
     pub ids: Vec<String>,
+    /// `dict.gate`: true for each id in `ids` whose finding is gated (APOE).
+    pub gated: Vec<bool>,
     map: og_map::veil::Veil,
     /// chrM spans (0-based, end-exclusive), with their index in `ids`, by index.
     chrm: Vec<(u64, u64, u32)>,
@@ -96,8 +102,13 @@ impl Veil {
         }
         chrm.sort_by_key(|x| x.2);
         genes.sort_by_key(|x| x.1);
+        let gated = ids
+            .iter()
+            .map(|id| list.iter().any(|f| f.id == *id && f.gate.is_some()))
+            .collect();
         Veil {
             ids,
+            gated,
             map: placed.veil,
             chrm,
             genes,
@@ -116,6 +127,13 @@ impl Veil {
             .iter()
             .find(|&&(vs, ve, _)| s < ve.max(vs + 1) && vs < e)
             .map(|x| x.2)
+    }
+
+    /// True when `tag` names a gated finding: a row it tags carries no call
+    /// of its own (no genotype, no size, no status), since the map never
+    /// carries a gated result's text either.
+    pub fn is_gated(&self, tag: Option<u32>) -> bool {
+        tag.is_some_and(|k| self.gated.get(k as usize).copied().unwrap_or(true))
     }
 
     /// The tag of a row with no place, by its gene's name.

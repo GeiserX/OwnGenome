@@ -15,7 +15,7 @@ use og_explore::{Request, State, doc};
 use og_map::reference::CHROMS;
 use pycompat::json::{self, Value};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const RUN: &str = "DEMO-005";
@@ -163,6 +163,38 @@ fn stdin_with(genes: &[&str], filtered: bool) -> Vec<u8> {
         .into_bytes()
 }
 
+/// `input` with `extra` (JSON objects) added to `results.findings`.
+fn with_findings(input: &[u8], extra: &[&str]) -> Vec<u8> {
+    let mut v = json::loads(std::str::from_utf8(input).unwrap()).unwrap();
+    let Value::Object(top) = &mut v else {
+        panic!("not an object")
+    };
+    let Some(Value::Object(results)) = top.get_mut("results") else {
+        panic!("no results")
+    };
+    let Some(Value::Array(findings)) = results.get_mut("findings") else {
+        panic!("no findings")
+    };
+    for f in extra {
+        findings.push(json::loads(f).unwrap());
+    }
+    json::dumps(&v, &json::Dump::default())
+        .unwrap()
+        .into_bytes()
+}
+
+/// `v[path]`, or null.
+fn at(v: &Value, path: &[&str]) -> Value {
+    let mut x = v.clone();
+    for k in path {
+        x = match x {
+            Value::Object(o) => o.get(*k).cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+    }
+    x
+}
+
 fn request<'a>(root: &'a Path, assets: &'a Path, stdin: &'a [u8]) -> Request<'a> {
     Request {
         root,
@@ -244,6 +276,9 @@ fn every_row_over_a_closable_finding_carries_its_id() {
         ]
     );
     assert_eq!(m.pgx.layer.count, 2);
+    // LPA has no place but is tagged: no note counts it.
+    let note = m.pgx.layer.note.as_deref().unwrap_or("");
+    assert!(!note.contains("no span"), "{note}");
 
     // Mitochondrial variants: m.3243 carries the raised hit, weak_evidence
     // is not read.
@@ -265,16 +300,6 @@ fn every_row_over_a_closable_finding_carries_its_id() {
 
     // The document writes the same tags: -1 or the index into dict.veil.
     let v = doc::to_value(&m);
-    let at = |v: &Value, path: &[&str]| -> Value {
-        let mut x = v.clone();
-        for k in path {
-            x = match x {
-                Value::Object(o) => o.get(*k).cloned().unwrap_or(Value::Null),
-                _ => Value::Null,
-            };
-        }
-        x
-    };
     let ints = |x: Value| -> Vec<i128> {
         match x {
             Value::Array(a) => a
@@ -295,6 +320,16 @@ fn every_row_over_a_closable_finding_carries_its_id() {
         Value::Array(a) => assert_eq!(a.len(), 6),
         _ => panic!("no dict.veil"),
     }
+    // dict.gate: which ids are gated, so the page closes them on every
+    // page, even one the map has no row for.
+    assert_eq!(
+        at(&v, &["dict", "gate"]),
+        Value::Array(
+            [true, false, false, false, false, false]
+                .map(Value::Bool)
+                .to_vec()
+        )
+    );
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -309,11 +344,18 @@ fn the_secondary_findings_choice_withholds_rows_on_its_genes() {
         "chr19\tHAVANA\tgene\t11089462\t11133820\t.\t+\t.\tgene_id \"ENSG00000130164.15\"; \
          gene_type \"protein_coding\"; gene_name \"LDLR\";\n",
     );
+    // A made-up gene that starts before LDLR and spans it: a repeat on both
+    // is labelled with it, and LDLR still withholds the repeat.
+    text.push_str(
+        "chr19\tHAVANA\tgene\t11000000\t11200000\t.\t+\t.\tgene_id \"ENSG99999999999.1\"; \
+         gene_type \"protein_coding\"; gene_name \"ZZTEST\";\n",
+    );
     fs::write(&gtf, text).unwrap();
     gz(
         sv_path(&root),
         &format!(
-            "{HEAD}{SV}chr19\t11100000\tsv7\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=11101000\tGT\t0/1\n"
+            "{HEAD}{SV}chr19\t11100000\tsv7\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=11101000\tGT\t0/1\n\
+             chr4\t50000\tsv8\tN\tN[chr19:11100100[\t.\tPASS\tSVTYPE=BND;CHR2=chr19;END=11100100\tGT\t0/1\n"
         ),
     );
     fs::write(
@@ -325,7 +367,14 @@ fn the_secondary_findings_choice_withholds_rows_on_its_genes() {
     .unwrap();
     let assets = repo().join("assets");
     let pref = root.join(RUN).join(og_runlog::files::PREFERENCE);
-    let input = stdin();
+    // A result to act on, on LDLR: with the choice off it is not this
+    // person's, so it never reaches dict.veil.
+    let input = with_findings(
+        &stdin(),
+        &[
+            r#"{"id":"sf-ldlr","level":"act","title":"Secondary finding in LDLR","gene":"LDLR","viewer":"chr19:11100000","steps":["24"]}"#,
+        ],
+    );
     let sv = |m: &og_explore::Model| -> Vec<(&'static str, u64)> {
         m.sv.rows.iter().map(|r| (CHROMS[r.chrom], r.s)).collect()
     };
@@ -337,8 +386,10 @@ fn the_secondary_findings_choice_withholds_rows_on_its_genes() {
     fs::write(&pref, "true\n").unwrap();
     let on = og_explore::build(&request(&root, &assets, &input)).unwrap();
     assert!(sv(&on).contains(&("chr19", 11_100_000)));
+    assert!(sv(&on).contains(&("chr4", 49_999)));
     assert_eq!(loci(&on), ["TEST2", "TEST1", "TEST3"]);
-    assert_eq!(on.sv.layer.totals, Some((3, 3)));
+    assert!(on.veil.ids.iter().any(|x| x == "sf-ldlr"));
+    assert_eq!(on.sv.layer.totals, Some((4, 4)));
 
     // Off: they go, and the totals never count them. BRCA2 stays: the
     // cancer screen reports it as a primary finding.
@@ -355,7 +406,13 @@ fn the_secondary_findings_choice_withholds_rows_on_its_genes() {
         ]
     );
     assert_eq!(off.sv.layer.totals, Some((2, 2)));
+    // TEST3 is labelled ZZTEST, but it lies on LDLR too.
     assert_eq!(loci(&off), ["TEST2", "TEST1"]);
+    assert!(
+        !off.veil.ids.iter().any(|x| x == "sf-ldlr"),
+        "{:?}",
+        off.veil.ids
+    );
     // A summary that is not the filtered one is not read at all.
     assert_eq!(off.pgx.layer.state, State::Missing);
     assert!(off.pgx.rows.is_empty());
@@ -403,10 +460,25 @@ fn the_same_input_gives_the_same_bytes_and_the_cache_keeps_them() {
     fs::write(&stored, b"cached").unwrap();
     assert_eq!(og_explore::build_cached(&req, &cache).unwrap(), b"cached");
     // A changed input is a new stamp, built again; the old one is removed.
-    fs::write(root.join(RUN).join(og_runlog::files::PREFERENCE), "true\n").unwrap();
+    let pref = root.join(RUN).join(og_runlog::files::PREFERENCE);
+    fs::write(&pref, "true\n").unwrap();
     let fresh = og_explore::build_cached(&req, &cache).unwrap();
     assert_ne!(fresh, b"cached");
     assert!(!stored.exists());
+    // The choice itself is stamped: turned off with a file of the same size
+    // and the same time, it is never answered with the document built for
+    // it on.
+    let time = fs::metadata(&pref).unwrap().modified().unwrap();
+    fs::write(&pref, "false").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&pref)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    let off = og_explore::build_cached(&req, &cache).unwrap();
+    assert_ne!(off, fresh);
+    assert_eq!(off, doc::write(&og_explore::build(&req).unwrap()).unwrap());
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&cache).unwrap();
 }
@@ -447,4 +519,205 @@ fn a_run_with_no_folder_is_no_explorer_and_a_bad_name_is_usage() {
         );
     }
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_breakend_takes_its_mate_from_the_consensus_and_copies_need_the_callers_to_agree() {
+    let root = genome_dir("mate");
+    // Step 22's consensus has three callers. A translocation whose INFO
+    // puts the mate on sf-brca2 (chr13:32340000) while the ALT says
+    // elsewhere: SURVIVOR's INFO wins. Two deletions: callers that agree on
+    // one copy, and callers that disagree.
+    let head = "##fileformat=VCFv4.1\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tmanta\tdelly\tcnvpytor\n";
+    gz(
+        sv_path(&root),
+        &format!(
+            "{head}\
+             chr4\t50000\tt1\tN\tN[chr13:1000[\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVTYPE=TRA;CHR2=chr13;END=32340000\tGT\t0/1\t0/1\t./.\n\
+             chr19\t1000000\td1\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVTYPE=DEL;END=1001000\tGT\t0/1\t0/1\t./.\n\
+             chr19\t3000000\td2\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVTYPE=DEL;END=3001000\tGT\t0/1\t1/1\t./.\n\
+             chr19\t5000000\td3\tN\t<DEL>\t60\tPASS\tSUPP=2;SUPP_VEC=110;SVTYPE=DEL;END=5001000\tGT\t1/1\t1/1\t1/1\n"
+        ),
+    );
+    // Without a CHR2, the ALT names the mate.
+    let assets = repo().join("assets");
+    let input = stdin();
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    type Seen<'a> = (
+        &'a str,
+        Option<&'a str>,
+        Option<u64>,
+        &'a str,
+        Option<&'a str>,
+    );
+    let rows: Vec<Seen> =
+        m.sv.rows
+            .iter()
+            .map(|r| {
+                (
+                    CHROMS[r.chrom],
+                    r.chrom2.as_deref(),
+                    r.pos2,
+                    r.zyg,
+                    r.veil.map(|k| m.veil.ids[k as usize].as_str()),
+                )
+            })
+            .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "chr4",
+                Some("chr13"),
+                Some(32_340_000),
+                "het",
+                Some("sf-brca2-c-1a-g")
+            ),
+            ("chr19", None, None, "het", None),
+            ("chr19", None, None, "disagree", None),
+            ("chr19", None, None, "hom", None),
+        ]
+    );
+    // The tagged breakend is not counted.
+    assert_eq!(m.sv.layer.count, 3);
+    gz(
+        sv_path(&root),
+        &format!("{HEAD}chr4\t50000\tb1\tN\tN[chr13:32340000[\t.\tPASS\tSVTYPE=BND\tGT\t0/1\n"),
+    );
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    assert_eq!(
+        (m.sv.rows[0].chrom2.as_deref(), m.sv.rows[0].pos2),
+        (Some("chr13"), Some(32_340_000))
+    );
+    assert!(m.sv.rows[0].veil.is_some());
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn the_cap_keeps_every_visible_call_a_tagged_one_never_takes_a_place() {
+    let root = genome_dir("cap");
+    let cap = og_explore::sv::CAP;
+    // cap short untagged deletions, and one long call over sf-brca2: the
+    // cap keeps every untagged one, and the tagged one is not counted.
+    let mut text = String::from(HEAD);
+    text.push_str("chr13\t32000000\tlong\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=33000000\tGT\t0/1\n");
+    for i in 0..cap {
+        let pos = 10_000_000 + i as u64 * 10;
+        text.push_str(&format!(
+            "chr1\t{pos}\ts{i}\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END={}\tGT\t0/1\n",
+            pos + 5
+        ));
+    }
+    gz(sv_path(&root), &text);
+    let assets = repo().join("assets");
+    let input = stdin();
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    let untagged = m.sv.rows.iter().filter(|r| r.veil.is_none()).count();
+    assert_eq!(untagged, cap);
+    assert_eq!(m.sv.layer.count, cap);
+    assert_eq!(m.sv.layer.totals, Some((cap, cap)));
+    assert_eq!(m.sv.layer.note, None, "{:?}", m.sv.layer.note);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_gated_result_tags_its_rows_and_they_carry_no_call() {
+    let root = genome_dir("gated");
+    let assets = repo().join("assets");
+    // APOE is the gated finding (DEMO-005's traits card keeps it behind its
+    // warning). A pharmacogene row on APOE is tagged with it and carries no
+    // diplotype, phenotype, status or drug: map.json never carries them.
+    let input = stdin_with(&["APOE", "CYP2D6"], false);
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    let apoe = m.pgx.rows.iter().find(|r| r.gene == "APOE").unwrap();
+    assert_eq!(
+        apoe.veil.map(|k| m.veil.ids[k as usize].as_str()),
+        Some("apoe")
+    );
+    assert!(m.veil.is_gated(apoe.veil));
+    assert_eq!(
+        (
+            apoe.diplotype.as_str(),
+            apoe.phenotype.as_str(),
+            apoe.status.as_str()
+        ),
+        ("", "", "")
+    );
+    assert!(apoe.drugs.is_empty());
+    // An open row keeps its call.
+    let cyp = m.pgx.rows.iter().find(|r| r.gene == "CYP2D6").unwrap();
+    assert_eq!(cyp.diplotype, "*1/*2");
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(&doc::write(&m).unwrap()[..])
+        .read_to_string(&mut text)
+        .unwrap();
+    assert_eq!(text.matches("*1/*2").count(), 1, "{text}");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn with_the_choice_off_and_no_genes_installed_no_repeat_is_drawn() {
+    let root = genome_dir("unresolved");
+    fs::remove_dir_all(root.join("reference")).unwrap();
+    fs::write(root.join(RUN).join(og_runlog::files::PREFERENCE), "false\n").unwrap();
+    let assets = repo().join("assets");
+    let input = stdin();
+    let m = og_explore::build(&request(&root, &assets, &input)).unwrap();
+    assert!(m.str_.rows.is_empty(), "{:?}", m.str_.rows);
+    assert_eq!(m.str_.layer.count, 0);
+    assert!(
+        m.str_
+            .layer
+            .note
+            .as_deref()
+            .unwrap_or("")
+            .contains("no GENCODE release"),
+        "{:?}",
+        m.str_.layer.note
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_family_folder_or_table_that_leads_out_of_the_root_is_not_read() {
+    use std::os::unix::fs::symlink;
+    let root = genome_dir("family");
+    let outside = std::env::temp_dir().join(format!("og-explore-outside-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&outside);
+    fs::create_dir_all(&outside).unwrap();
+    let members = "sample\tsex\tfather\tmother\tpartner\tsequenced\n\
+                   DEMO-005\tmale\t\t\t\tyes\nREL-1\tfemale\t\t\t\tyes\n";
+    let pairs = "sample_a\tsample_b\trelatedness\tshared_fraction\nDEMO-005\tREL-1\t0.5\t0.99\n";
+    fs::write(outside.join("members.tsv"), members).unwrap();
+    fs::write(outside.join("ibd_pairs.tsv"), pairs).unwrap();
+    let assets = repo().join("assets");
+    let input = stdin();
+    let share = |root: &Path| {
+        og_explore::build(&request(root, &assets, &input))
+            .unwrap()
+            .share
+    };
+    // A family folder that is a link to a folder outside the root.
+    symlink(&outside, root.join("fam-link")).unwrap();
+    let s = share(&root);
+    assert_eq!(s.layer.state, State::Missing, "{:?}", s.layer);
+    assert!(s.pairs.is_empty());
+    fs::remove_file(root.join("fam-link")).unwrap();
+    // A family folder inside the root whose table is a link out of it.
+    let fam = root.join("fam");
+    fs::create_dir_all(&fam).unwrap();
+    fs::write(fam.join("members.tsv"), members).unwrap();
+    symlink(outside.join("ibd_pairs.tsv"), fam.join("ibd_pairs.tsv")).unwrap();
+    let s = share(&root);
+    assert!(s.pairs.is_empty(), "{:?}", s.pairs);
+    assert_eq!(s.layer.state, State::Missing, "{:?}", s.layer);
+    // The same table, its own file: read.
+    fs::remove_file(fam.join("ibd_pairs.tsv")).unwrap();
+    fs::write(fam.join("ibd_pairs.tsv"), pairs).unwrap();
+    let s = share(&root);
+    assert_eq!(s.pairs.len(), 1);
+    assert_eq!(s.pairs[0].other, "REL-1");
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&outside).unwrap();
 }

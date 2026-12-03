@@ -60,18 +60,22 @@ export function createFibre(ctx, shapes) {
     view.gene = gi >= 0 ? { name: gs.g.o.name[gi], s: gs.g.s[gi], e: gs.g.e[gi], strand: gs.g.o.strand[gi], type: gs.g.o.type[gi] } : null;
     view.inExon = gs ? inExon(gs, view.c) : false;
     view.promoter = gs && view.z < 1.5 ? promoterAt(gs, view.c) : null;
-    // The bases: asked for once the helix is near; their arrival fades the helix in.
+    // The bases: asked for once the helix is near. The helix itself follows the zoom; only its letters wait for
+    // the bases and fade in when the tiles of the view have arrived. The neighbours on each side are fetched
+    // ahead of a pan, but they never decide anything: a neighbour past the reference's end (a 404) leaves a
+    // covered view's letters in place.
     let seq = null;
     if (view.wHelixNear > 0) {
-      const pad = (view.b - view.a) * 0.5;
-      seq = ctx.seq(view.ch.n, Math.max(0, view.a - pad), Math.min(view.ch.len, view.b + pad));
+      const a = Math.max(0, Math.floor(view.a)), b = Math.min(view.ch.len, Math.ceil(view.b)), pad = (b - a) * 0.5;
+      seq = ctx.seq(view.ch.n, a, Math.max(a + 1, b));
+      ctx.seq(view.ch.n, Math.max(0, a - pad), Math.min(view.ch.len, b + pad));
     }
     view.seq = seq;
     const ready = !!(seq && seq.state === 'ready');
     baseFade = clamp(baseFade + (ready ? 1 : -1) * view.dt * (view.reduced ? 100 : 3.5), 0, 1);
     seqNote = seq && seq.state === 'missing' ? seq.note : '';
     view.baseFade = baseFade;
-    view.wHelix = view.wHelixIn * baseFade;
+    view.wHelix = view.wHelixIn;
     view.wNuc = view.wNucIn * (1 - view.wHelix);
     view.wLetters = view.wLettersIn * baseFade;
     view.hr = clamp(2.95 / view.bpp, 13, 44);
@@ -218,8 +222,9 @@ export function createFibre(ctx, shapes) {
   function drawHelix(view) {
     letters = null; ticks = null;
     const a = view.wHelix;
-    if (a <= 0.01 || !view.seq) { return; }
-    const Y = view.ribbonY, hr = view.hr, k = view.wUntwist, ppb = 1 / view.bpp, seq = view.seq;
+    if (a <= 0.01) { return; }
+    // Without bases (none yet, or no reference) the rungs are neutral and carry no letters.
+    const Y = view.ribbonY, hr = view.hr, k = view.wUntwist, ppb = 1 / view.bpp, seq = view.seq || { at: () => '' };
     const theta = (t) => 2 * Math.PI * ((((t / TURN) % 1) + 1) % 1);
     const yA = (t) => Y - hr * lerp(Math.sin(theta(t)), 1, k);
     const yB = (t) => Y - hr * lerp(Math.sin(theta(t) + GROOVE), -1, k);
