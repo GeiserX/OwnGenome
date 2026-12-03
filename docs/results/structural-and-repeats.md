@@ -174,7 +174,7 @@ One SMN1 copy suggests SMA carrier status; two do not rule it out (two copies on
 
 ## Lp(a) and the LPA KIV-2 Count (Step 46, opt-in)
 
-**Where to look:** `${SAMPLE}/lpa/${SAMPLE}_lpa_kiv2.tsv`, the KIV-2 repeat count over both chromosomes with its 95% interval and class, and `${SAMPLE}/lpa/${SAMPLE}_lpa_kiv2_4925.tsv`, the KIV-2 4925G>A splice variant. Both reports put the count beside the two LPA risk variants of step 42 (rs10455872, rs3798220), and print the 4925G>A line right under the count: `present` or `uncertain` with the reads that carry it and the copies, `not seen`, `too little depth` or `not assessed`.
+**Where to look:** `${SAMPLE}/lpa/${SAMPLE}_lpa_kiv2.tsv`, the KIV-2 repeat count over both chromosomes with its 95% interval and class, and `${SAMPLE}/lpa/${SAMPLE}_lpa_kiv2_4925.tsv`, the KIV-2 4925G>A splice variant. Both reports put the count beside the two LPA markers of step 42 (rs10455872, rs3798220), and print the 4925G>A line right under the count: `present` or `uncertain` with the reads that carry it and the copies, `not seen`, `too little depth` or `not assessed`.
 
 The interval covers read sampling only, unless the locus catalog gives an error measured against assembled genomes: both reports and the live person page label it "95% interval for read sampling only" (or "for read sampling and the error measured against assembled genomes"), as step 46's message says. Aligner and library bias are not in it.
 
