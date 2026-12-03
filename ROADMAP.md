@@ -88,7 +88,7 @@ Released on 2026-07-01. These releases went to hardening and upgrades instead of
 
 ## v1.0.0 — One pipeline from the reads to the report, stable options and outputs
 
-The next release, and the first stable one. From 1.0.0 on, options, config keys, and output file names and formats change only in a backward-compatible way within 1.x; a breaking change waits for 2.0. What it ships beyond v0.8.2:
+The first stable release. From 1.0.0 on, options, config keys, and output file names and formats change only in a backward-compatible way within 1.x; a breaking change waits for 2.0. What it ships beyond v0.8.2:
 
 - [x] **One pipeline from FASTQ** — Nextflow runs fastp, minimap2 with read groups and duplicate marking, the indexcov sex check and DeepVariant with a gVCF, and a samplesheet row can also start from a BAM, a CRAM or a VCF. `run-all.sh` is a thin launcher of that pipeline ([docs/nextflow.md](docs/nextflow.md), [docs/parameters.md](docs/parameters.md))
 - [x] **A reference without ALT contigs** — GRCh38's no-ALT analysis set, and an optional copy with the false duplications masked (`setup.sh --masked-reference`), so depth at CYP2D6, MHC and KIR is real ([docs/00-reference-setup.md](docs/00-reference-setup.md), [docs/realignment.md](docs/realignment.md))

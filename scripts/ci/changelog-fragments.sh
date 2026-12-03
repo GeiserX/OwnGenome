@@ -159,7 +159,8 @@ case "$MODE" in
     trap 'rm -f "$list" "$block"' EXIT
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      t=$(g log --diff-filter=A --format=%ct -1 -- "$f")
+      # A merge can introduce a fragment absent from all of its parents.
+      t=$(g log -c --no-patch --diff-filter=A --format=%ct -1 -- "$f")
       [ -n "$t" ] || die "${f} is not committed: commit it first, so its place in the list is the commit that added it"
       printf '%s\t%s\n' "$t" "$f"
     done < <(fragments) | sort -t $'\t' -k1,1nr -k2,2 > "$list"

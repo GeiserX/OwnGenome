@@ -179,17 +179,26 @@ g commit -q -m 'fix: a human commit on the bot branch'
 expect 1 "check: a human commit among bot commits needs a fragment" check "$BASE"
 
 # --- join ---------------------------------------------------------------
+start jside
+put tests/join-side.txt 'change on the side branch'
+GIT_COMMITTER_DATE='2026-12-01T09:00:00Z' g commit -q -m 'side branch'
 start j
 put changelog.d/older.md $'- Fragment from the first pull request.\n  - Its detail.'
 GIT_COMMITTER_DATE='2026-12-01T10:00:00Z' g commit -q -m first
+g merge -q --no-ff --no-commit prjside || bad "could not plant the merge that adds a fragment"
+put changelog.d/merge-added.md '- Fragment added during a merge.'
+GIT_COMMITTER_DATE='2026-12-01T10:30:00Z' g commit -q -m 'add a fragment while merging'
 put changelog.d/newer.md '- Fragment from the second pull request.'
 GIT_COMMITTER_DATE='2026-12-01T11:00:00Z' g commit -q -m second
-expect 0 "join: committed fragments join" join
-cause "joined 2 fragment(s)"
+start jrelease
+GIT_COMMITTER_DATE='2026-12-01T12:00:00Z' g merge -q --no-ff --no-edit prj || bad "could not plant the release merge"
+expect 0 "join: fragments added in ordinary and merge commits join" join
+cause "joined 3 fragment(s)"
 want=$(cat <<'CL'
 ### Every change
 
 - Fragment from the second pull request.
+- Fragment added during a merge.
 - Fragment from the first pull request.
   - Its detail.
 - Older change one.
@@ -199,7 +208,7 @@ want=$(cat <<'CL'
 CL
 )
 if grep -qzF -- "$want" "${T}/CHANGELOG.md"; then ok "join: newest first, before the older bullets, entry intact"; else bad "join: unexpected CHANGELOG.md: $(cat "${T}/CHANGELOG.md")"; fi
-if [ ! -e "${T}/changelog.d/older.md" ] && [ ! -e "${T}/changelog.d/newer.md" ] && [ -e "${T}/changelog.d/README.md" ]; then
+if [ ! -e "${T}/changelog.d/older.md" ] && [ ! -e "${T}/changelog.d/newer.md" ] && [ ! -e "${T}/changelog.d/merge-added.md" ] && [ -e "${T}/changelog.d/README.md" ]; then
   ok "join: the fragments are gone, README.md stays"
 else
   bad "join: fragments left behind: $(ls "${T}/changelog.d")"
