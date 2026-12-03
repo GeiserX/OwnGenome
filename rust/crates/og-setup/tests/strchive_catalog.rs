@@ -405,9 +405,24 @@ fn the_converter_on_the_pinned_files() {
         .collect();
     assert_eq!(
         none.iter().copied().collect::<Vec<_>>(),
-        ["CEL", "MIR7-2", "MUC1", "PLIN4", "POLG", "TYMS", "VWA1"],
-        "no thresholds: the four repeats longer than two reads, two without a pathogenic size, one contraction"
+        [
+            "CEL", "DIP2B", "DMD", "GOLGA8A", "MIR7-2", "MUC1", "NIPA1", "PLIN4", "POLG", "TYMS",
+            "VWA1",
+        ],
+        "no thresholds: unsupported associations, four large reference repeats, two without a cutoff, and one contraction"
     );
+    for (id, evidence) in [
+        ("DMD", "Refuted"),
+        ("DIP2B", "Disputed"),
+        ("NIPA1", "Disputed"),
+        ("GOLGA8A", "Provisional"),
+    ] {
+        assert_eq!(
+            by[id].get("Evidence"),
+            Some(&Value::Array(vec![Value::Str(evidence.into())]))
+        );
+        assert!(by[id].contains_key("AssociationType"));
+    }
     assert!(
         none.iter()
             .all(|k| !by[k].contains_key("NormalMax") && !by[k].contains_key("PathologicMin")),
