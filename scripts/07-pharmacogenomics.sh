@@ -10,6 +10,9 @@ SAMPLE=${1:?Usage: $0 <sample_name>}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
+# shellcheck source=lib/companion-input.sh
+. "$(dirname "$0")/lib/companion-input.sh"
+trap cleanup_input_validation EXIT
 validate_sample "$SAMPLE"
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 REF="$REF_FASTA"
@@ -39,12 +42,13 @@ done
 GVCF="${OUTPUT_DIR}/${SAMPLE}.g.vcf.gz"
 PGX_INPUT="${SAMPLE}.pgx_regions.vcf.gz"
 rm -f "${OUTPUT_DIR}/${PGX_INPUT}" "${OUTPUT_DIR}/${PGX_INPUT}.tbi"
+prepare_variant_inputs "$VCF" "$GVCF"
 INPUT_KIND=vcf
-PGX_SOURCE="${SAMPLE}.vcf.gz"
-if [ -f "$GVCF" ] && [ -f "${GVCF}.tbi" ]; then
-  echo "Input: ${GVCF} (reference blocks expanded over PharmCAT's gene regions)"
+PGX_SOURCE=$(cpath "$CHECKED_VCF")
+if [ -n "$CHECKED_GVCF" ]; then
+  echo "Input: ${CHECKED_GVCF} (reference blocks expanded over PharmCAT's gene regions)"
   INPUT_KIND=gvcf
-  PGX_SOURCE="${SAMPLE}.g.vcf.gz"
+  PGX_SOURCE=$(cpath "$CHECKED_GVCF")
 else
   echo "Input: ${VCF} (no gVCF: only explicit genotypes are available)"
 fi
@@ -68,7 +72,7 @@ run_in \
     fi | bcftools view -Oz -o "$3.part" --write-index=tbi
     mv -f "$3.part" "$3"
     mv -f "$3.part.tbi" "$3.tbi"' \
-  _ "${REF_FASTA_C}" "/data/${PGX_SOURCE}" "/data/${PGX_INPUT}" "$INPUT_KIND"
+  _ "${REF_FASTA_C}" "$PGX_SOURCE" "/data/${PGX_INPUT}" "$INPUT_KIND"
 
 # Step 1: Preprocess VCF (normalize, filter to PGx positions)
 ref_dir=$(dirname "$REF_FASTA")
