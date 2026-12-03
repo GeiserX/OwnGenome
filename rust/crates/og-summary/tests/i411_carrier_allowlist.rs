@@ -518,7 +518,7 @@ fn named_production_and_locus_probes() {
         "MUTYH\tchr1\t{}\tA\tT\t{}\tG\tA\t2400\ttrans\t0\t3\tread support",
         A.1, C.1
     );
-    let proven = format!("{phase_header}\tPGP_READ_PHASE_V1\n{phase_row}\tS\n");
+    let proven = format!("{phase_header}\tPGP_READ_PHASE_V2\n{phase_row}\tS\n");
     let candidates = [a, c];
     save(
         "owned_read_phase_positive",
@@ -535,10 +535,17 @@ fn named_production_and_locus_probes() {
         false,
     );
     save(
+        "legacy_read_phase_without_base_quality_checks",
+        &candidates,
+        &candidates,
+        &format!("{phase_header}\tPGP_READ_PHASE_V1\n{phase_row}\tS\n"),
+        false,
+    );
+    save(
         "foreign_sample_read_phase",
         &candidates,
         &candidates,
-        &format!("{phase_header}\tPGP_READ_PHASE_V1\n{phase_row}\tOTHER\n"),
+        &format!("{phase_header}\tPGP_READ_PHASE_V2\n{phase_row}\tOTHER\n"),
         false,
     );
     let opposite = phase_row.replace("\ttrans\t0\t3", "\tcis\t3\t0");
