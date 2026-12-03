@@ -200,13 +200,18 @@ Step 11 (`bcftools roh`) needs each site's population allele frequency: see [All
 # before the panel is joined.
 set -euo pipefail
 mkdir -p rows
+work=$(mktemp -d)
+trap 'rm -f -- "$work/md5"; rmdir -- "$work"' EXIT
+mkfifo "$work/md5"
 for c in $(seq 1 22); do
   f=gnomad.genomes.v4.1.sites.chr${c}.vcf.bgz
   want=$(curl -sS --fail "https://storage.googleapis.com/storage/v1/b/gcp-public-data--gnomad/o/release%2F4.1%2Fvcf%2Fgenomes%2F${f}?fields=md5Hash" \
     | sed -n 's/.*"md5Hash": *"\([^"]*\)".*/\1/p')
-  curl -sS --fail "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/vcf/genomes/${f}" | tee >(openssl dgst -md5 -binary | base64 > "rows/chr${c}.md5") \
+  (openssl dgst -md5 -binary < "$work/md5" | base64 > "rows/chr${c}.md5") &
+  digest_pid=$!
+  curl -sS --fail "https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/vcf/genomes/${f}" | tee "$work/md5" \
     | bin/og dev build roh-af rows --vcf - --out "rows/chr${c}.tsv"
-  sleep 2
+  wait "$digest_pid"
   if [ -z "$want" ] || [ "$(cat "rows/chr${c}.md5")" != "$want" ]; then
     echo "chr${c}: MD5 differs from gnomAD's, build it again" >&2
     exit 1

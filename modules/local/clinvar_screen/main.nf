@@ -267,7 +267,9 @@ process CLINVAR_SCREEN {
     bcftools query -T sites_pos.tsv -f "\$(query_format ${meta.id}_pass.vcf.gz)" -o sites_vcf.txt ${meta.id}_pass.vcf.gz
     : > sites_gvcf.txt
     if [ "${has_gvcf}" = yes ]; then
-        bcftools query -R sites_pos.tsv -f "\$(query_format sample.g.vcf.gz)" -o sites_gvcf.txt sample.g.vcf.gz
+        awk -F'\\t' -v OFS='\\t' '!/^#/ && \$1 != "chrom" && NF >= 7 { print \$1, \$2, \$2 + length(\$3) - 1 }' ${sites} \\
+            | sort -k1,1 -k2,2n -k3,3n -u > sites_span.tsv
+        bcftools query -R sites_span.tsv -f "\$(query_format sample.g.vcf.gz)" -o sites_gvcf.txt sample.g.vcf.gz
     fi
     og clinvar deep-intronic ${has_gvcf == 'yes' ? '' : '--no-gvcf '}--min-gq ${min_gq} --min-dp ${min_dp} ${sites} sites_vcf.txt sites_gvcf.txt \\
         > ${meta.id}_clinvar_deep_intronic.tsv

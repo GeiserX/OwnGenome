@@ -51,6 +51,11 @@ process CYRIUS {
         echo "  (want '\$want'). Run scripts/setup.sh --cyrius <genome_dir> again." >&2
         exit 1
     fi
+    og bam contigs "${bam}" > bam_contigs.txt
+    if ! grep -qxF chr22 bam_contigs.txt; then
+        echo "ERROR: Cyrius needs the GRCh38 chromosome named chr22 in ${bam}." >&2
+        exit 1
+    fi
     og pgx cyp2d6-check --all ${depth_q0} --mapq1 ${depth_q1} --out ${meta.id}_cyp2d6_depth_check.tsv
 
     echo "${bam}" > manifest.txt

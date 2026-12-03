@@ -130,8 +130,6 @@ workflow PGX {
 
         PYPGX(
             ch_bam_vcf,
-            ch_reference,
-            ch_reference_fai,
             ch_pypgx_bundle
         )
         ch_pypgx_results = PYPGX.out.results

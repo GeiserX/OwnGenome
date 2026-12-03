@@ -356,8 +356,12 @@ bcftools_run bcftools query -T "$(cpath "$SITES_POS")" -f "$(query_format "$PASS
 HAS_GVCF=no
 if [ -f "$GVCF" ] && [ -f "${GVCF}.tbi" ]; then
   HAS_GVCF=yes
-  bcftools_run bcftools query -R "$(cpath "$SITES_POS")" -f "$(query_format "$GVCF")" \
+  SITES_SPAN="${OUTPUT_DIR}/${SAMPLE}_sites_span.tsv"
+  awk -F'\t' -v OFS='\t' '!/^#/ && $1 != "chrom" && NF >= 7 {print $1, $2, $2 + length($3) - 1}' "$SITES" \
+    | sort -k1,1 -k2,2n -k3,3n -u > "$SITES_SPAN"
+  bcftools_run bcftools query -R "$(cpath "$SITES_SPAN")" -f "$(query_format "$GVCF")" \
     -o "$(cpath "${DEEP_TSV}.gvcf")" "$(cpath "$GVCF")"
+  rm -f "$SITES_SPAN"
 fi
 NO_GVCF=(); [ "$HAS_GVCF" = yes ] || NO_GVCF=(--no-gvcf)
 # The list can live outside GENOME_DIR (CLINVAR_ALWAYS_REPORT), so it goes in on stdin.

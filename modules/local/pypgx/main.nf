@@ -33,8 +33,6 @@ process PYPGX {
 
     input:
     tuple val(meta), path(bam), path(bai), path(vcf), path(vcf_index), path(depth_q0), path(depth_q1)
-    path(reference)
-    path(reference_fai)
     path(pypgx_bundle)
 
     output:
