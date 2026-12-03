@@ -1095,6 +1095,16 @@ pub fn saved_pair_needs_review(value: &Value) -> bool {
         && interpretation(value).is_some_and(|(meaning, _)| meaning == UNCLEAR)
 }
 
+/// A saved homozygous or hemizygous witness that the decoder rejected.
+pub(super) fn saved_dosage_needs_review(value: &Value) -> bool {
+    matches!(
+        field(value, "clinical_assessment")
+            .and_then(|saved| field(saved, "outcome"))
+            .and_then(string),
+        Some("hom" | "hemi")
+    ) && interpretation(value).is_some_and(|(meaning, _)| meaning == UNCLEAR)
+}
+
 /// All presentations decode the same versioned witness. Older summary
 /// labels are evidence that a case needs review, never proof.
 pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
