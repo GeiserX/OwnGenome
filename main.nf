@@ -670,8 +670,8 @@ workflow {
     // or, when the header gives none, by the REF bases of its first records,
     // compared with --reference.
     // Downstream filters keep FILTER=PASS only. A VCF with no PASS record
-    // (FILTER '.' everywhere) would give zero hits in every step, so stop,
-    // or with --allow_unfiltered use a copy where '.' reads as PASS.
+    // would give zero hits in those steps. For a chip-to-vcf export or with
+    // --allow_unfiltered, precheck can use a copy where '.' reads as PASS.
     VCF_PRECHECK(ch_vcf_input, ch_reference, ch_reference_fai)
 
     ch_vcf_checked = ch_vcf_input
@@ -718,8 +718,8 @@ workflow {
                 .map { id, meta, vcf, idx, status, counts -> [id, meta, vcf.name, counts] }
                 .join(VCF_PRECHECK.out.relaxed.map { meta, vcf, idx -> [meta.id, vcf, idx] })
                 .map { id, meta, name, counts, vcf, idx ->
-                    log.warn "Sample '${id}': no PASS record in ${name} (${counts}); --allow_unfiltered is set, " +
-                             "so records with FILTER '.' are used as PASS."
+                    log.warn "Sample '${id}': no PASS record in ${name} (${counts}). " +
+                             "The working copy uses records with FILTER '.' as PASS."
                     [meta, vcf, idx]
                 },
             ch_vcf_checked.no_pass
