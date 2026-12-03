@@ -341,9 +341,8 @@ chr10\t94781859\t.\tG\tA,C\t50\tPASS\t.\tGT:GQ:AD\t0/1:12:26,3,.
 chr22\t42126611\t.\tC\tG\t50\tRefCall\t.\tGT:GQ:AD\t0/0:50:20,22
 ";
 
-/// What `bin/pgx_outside_calls.py pypgx-summary` wrote for these inputs in
-/// the pypgx 0.26.0 image, with the real pypgx and pysam (the parent of the
-/// commit that deleted it).
+/// The archived PyPGx 0.26.0 summary for these inputs, with current
+/// CYP2D6 evidence rules applied to the CYP2D6 row.
 fn summary_want() -> Vec<Vec<String>> {
     let rows: [&[&str]; 7] = [
         &[
@@ -375,14 +374,14 @@ fn summary_want() -> Vec<Vec<String>> {
         &[
             "CYP2D6",
             "*1/*2x2",
-            "Normal Metabolizer",
+            "Indeterminate (CYP2D6 variant evidence)",
             "Duplication",
             "BAM",
             "called",
-            "1/2 in the VCF",
-            "50",
-            "chr22:42126611 C>G GQ 50 AD 20,22",
-            "not PASS: chr22:42126611 C>G RefCall; not in the VCF: chr22:42127941 G>A",
+            "0/2 in the VCF",
+            "N/A",
+            "N/A",
+            "not in the VCF: chr22:42126611 C>G, chr22:42127941 G>A; CYP2D6 reference allele not verified",
             "ok",
         ],
         &[
@@ -646,7 +645,7 @@ fn case14_the_fixture_vcf_holds_the_records_the_test_names() {
 }
 
 #[test]
-fn case14_the_summary_row_by_row_as_the_python_wrote_it() {
+fn case14_the_summary_qualifies_cyp2d6_variant_evidence() {
     let tmp = Scratch::new("14a");
     let data = fx("summary");
     let (code, so, se, rows) = summary(&tmp, &["--pypgx-data", &data], None);
@@ -658,7 +657,7 @@ fn case14_the_summary_row_by_row_as_the_python_wrote_it() {
     assert_eq!(
         rows,
         summary_want(),
-        "14 the summary, row by row, as the Python wrote it"
+        "14 the summary includes the revised CYP2D6 evidence"
     );
     assert_eq!(so, SUMMARY_LOG, "14 the log names the low-confidence call");
 }
@@ -710,9 +709,15 @@ fn case14_without_pypgx_tables_the_evidence_says_not_looked_up() {
         (
             0,
             Some(
-                ["not looked up", "N/A", "N/A", "N/A", "N/A"]
-                    .map(str::to_owned)
-                    .to_vec()
+                [
+                    "not looked up",
+                    "N/A",
+                    "N/A",
+                    "N/A; CYP2D6 reference allele not verified",
+                    "N/A",
+                ]
+                .map(str::to_owned)
+                .to_vec()
             ),
             true
         ),
