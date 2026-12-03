@@ -50,6 +50,44 @@ fn build_from(json: &str) -> Value {
     build("S", &loads(json).expect("valid summary"), None).expect("build results")
 }
 
+#[test]
+fn dmd_x_linked_finding_has_a_clinical_follow_up_instead_of_a_carrier_plan() {
+    let fixture = r#"{"sections":{
+        "carrier":{"state":"ok","data":{"carriers":[{
+            "gene":"DMD","variant":"chrX:32000001 A>C","genotype":"het","inheritance":"XL",
+            "significance":"Pathogenic","condition":"Duchenne and Becker muscular dystrophy",
+            "clinvar_condition":"Duchenne muscular dystrophy"
+        }],"hom_or_hemizygous":[],"set_aside":[]}},
+        "clinvar":{"state":"ok","data":{"count":1,"hits":[{
+            "chrom":"chrX","pos":32000001,"ref":"A","alt":"C","genotype":"het",
+            "gene":"DMD","significance":"Pathogenic","stars":2,"low_confidence":false
+        }]}}
+    }}"#;
+    let doc = build_from(fixture);
+    let findings = list(field(&doc, "findings"));
+    let [dmd] = findings else {
+        panic!("{findings:?}")
+    };
+    assert_eq!(text(field(dmd, "level")), "review");
+    let lede = text(field(dmd, "text"));
+    assert!(
+        lede.contains("can have signs") && lede.contains("cardiac assessment"),
+        "{dmd:?}"
+    );
+    let plan = format!("{:?}", field(dmd, "plan"));
+    assert!(
+        !plan.contains("not affected") && !plan.contains("partner"),
+        "{plan}"
+    );
+    let overview = og_live::results::overview(&loads(fixture).unwrap()).unwrap();
+    let lead = text(field(&overview, "lead"));
+    assert!(lead.contains("DMD"), "{overview:?}");
+    assert!(
+        !lead.contains("partner") && !lead.contains("not affected"),
+        "{lead}"
+    );
+}
+
 fn ids(doc: &Value) -> Vec<(String, String, String)> {
     list(field(doc, "findings"))
         .iter()
