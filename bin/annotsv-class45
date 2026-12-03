@@ -1,6 +1,6 @@
 #!/usr/bin/awk -f
 # Keep the original AnnotSV table intact. A clinical candidate also needs a
-# usable source call and, for a sampled VCF, an alternate genotype.
+# usable source call. CNVpytor can supply read-depth evidence without GT.
 BEGIN { FS = "\t" }
 
 NR == 1 {
@@ -33,7 +33,8 @@ $columns["Annotation_mode"] != "full" ||
         if (keys[i] == "FT") ft = values[i]
     }
     if (ft != "" && ft != "." && ft != "PASS") next
-    if (gt == "" && "INFO" in columns && $columns["INFO"] ~ /(^|;)SVCALLER=cnvpytor(;|$)/) {
+    missing_gt = (gt == "" || gt == "." || gt == "./." || gt == ".|.")
+    if (missing_gt && "INFO" in columns && $columns["INFO"] ~ /(^|;)SVCALLER=cnvpytor(;|$)/) {
         print
         next
     }
