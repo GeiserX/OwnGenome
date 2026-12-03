@@ -94,6 +94,16 @@ run_expect 0 sf-custom-saved-off env TOOLS=clinvar "${SCRIPTS}/run-all.sh" sampl
 nf_line | grep -q -- ' --cpsr_secondary_findings false' || miss "sf-custom-saved-off: nextflow lost the outdir opt-out"
 grep -qx false "$PREFERENCE" || miss "sf-custom-saved-off: the primary sample reports still opt in"
 
+# Explicit command-line choices override the saved preference in either form.
+run_expect 0 sf-cli-on env TOOLS=cpsr "${SCRIPTS}/run-all.sh" sample1 male --outdir "$CUSTOM" --cpsr_secondary_findings true
+nf_line | grep -q -- ' --cpsr_secondary_findings true' || miss "sf-cli-on: nextflow lost the explicit opt-in"
+grep -qx true "$PREFERENCE" || miss "sf-cli-on: the primary sample reports still opt out"
+grep -qx true "$CUSTOM/sample1/.owngenome-secondary-findings" || miss "sf-cli-on: the outdir still opts out"
+run_expect 0 sf-cli-off env TOOLS=cpsr "${SCRIPTS}/run-all.sh" sample1 male --cpsr_secondary_findings=false --outdir "$CUSTOM"
+nf_line | grep -q -- ' --cpsr_secondary_findings false' || miss "sf-cli-off: nextflow lost the explicit opt-out"
+grep -qx false "$PREFERENCE" || miss "sf-cli-off: the primary sample reports still opt in"
+grep -qx false "$CUSTOM/sample1/.owngenome-secondary-findings" || miss "sf-cli-off: the outdir still opts in"
+
 # 4. false with CPSR skipped: the report still needs the preference.
 run_expect 0 sf-nocpsr env TOOLS=pharmcat CPSR_SECONDARY_FINDINGS=false "${SCRIPTS}/run-all.sh" sample1 male
 output_has sf-nocpsr '^  17 CPSR +skipped +\(not in TOOLS\)$'
@@ -104,6 +114,14 @@ before=$(nf_calls)
 run_expect 2 sf-bad env TOOLS=cpsr CPSR_SECONDARY_FINDINGS=no "${SCRIPTS}/run-all.sh" sample1 male
 output_has sf-bad "CPSR_SECONDARY_FINDINGS must be true or false, got 'no'"
 [ "$(nf_calls)" = "$before" ] || miss "sf-bad: nextflow ran with CPSR_SECONDARY_FINDINGS=no"
+
+run_expect 2 sf-bare env TOOLS=cpsr "${SCRIPTS}/run-all.sh" sample1 male --outdir "$CUSTOM" --cpsr_secondary_findings
+output_has sf-bare "CPSR_SECONDARY_FINDINGS must be true or false, got ''"
+run_expect 2 sf-bare-middle env TOOLS=cpsr "${SCRIPTS}/run-all.sh" sample1 male --cpsr_secondary_findings --outdir "$CUSTOM"
+output_has sf-bare-middle "CPSR_SECONDARY_FINDINGS must be true or false, got '--outdir'"
+[ "$(nf_calls)" = "$before" ] || miss "a bare option reached nextflow"
+grep -qx false "$PREFERENCE" || miss "a bare option changed the primary preference"
+grep -qx false "$CUSTOM/sample1/.owngenome-secondary-findings" || miss "a bare option changed the outdir preference"
 
 [ "$MISSES" -eq 0 ] || fail "${MISSES} result(s) above are wrong"
 echo "CPSR_SECONDARY_FINDINGS=false reaches the pipeline as --cpsr_secondary_findings false and is kept for the replay."
