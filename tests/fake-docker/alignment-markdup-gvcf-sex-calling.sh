@@ -157,6 +157,18 @@ fi
 docker_log_has 'run_clair3\.sh .*--model_path=/opt/models/hifi_revio ' "Clair3 HiFi model path changed"
 run_expect 2 clair3-badsex env PLATFORM=ont "${SCRIPTS}/03e-clair3.sh" sample1 M
 
+status="${GENOME_DIR}/sample1/logs/run_status.tsv"
+mkdir -p "$(dirname "$status")"
+printf 'meta\tdeclared_sex\tmale\n' > "$status"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 clair3-saved-sex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1
+docker_log_has 'run_clair3\.sh .*--gender=male --par_regions_bed=/pgp/par_grch38\.bed' \
+  "Clair3 did not use the recorded male ploidy settings"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 clair3-explicit-sex env PLATFORM=hifi "${SCRIPTS}/03e-clair3.sh" sample1 female
+docker_log_has 'run_clair3\.sh .*--gender=female( |$)' "Explicit sex did not override the recorded sex"
+mv "$status" "${CASE_WORK}/clair3-run-status.tsv"
+
 # --- 03e ONT: the model follows the basecaller -------------------------------------
 mkbam "$LRBAM" $'@HD\tVN:1.6\n@RG\tID:sample1\tSM:sample1\tPL:ONT\tDS:basecall_model=dna_r10.4.1_e8.2_400bps_hac@v4.1.0\n'
 : > "$FAKE_DOCKER_LOG"
