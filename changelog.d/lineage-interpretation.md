@@ -1,0 +1,1 @@
+- Clarify the wording for mitochondrial results, insertion evidence and potential CHIP findings. Explain how population frequency contributes to ClinVar interpretation.
