@@ -231,6 +231,10 @@ fn red(what: &str, seen: &dyn std::fmt::Debug) {
 
 /// `og live results -` with `summary` on stdin and `args` after it.
 fn og_results(og: &Path, summary: &str, args: &[&str]) -> Value {
+    // These synthetic inputs represent filtered summaries and have no sample directory.
+    let mut summary = loads(summary).unwrap();
+    obj(&mut summary).insert("secondary_findings".into(), Value::Bool(false));
+    let input = dumps(&summary, &Default::default()).unwrap();
     let mut child = Command::new(og)
         .args(["live", "results", "-"])
         .args(args)
@@ -243,7 +247,7 @@ fn og_results(og: &Path, summary: &str, args: &[&str]) -> Value {
         .stdin
         .take()
         .unwrap()
-        .write_all(summary.as_bytes())
+        .write_all(input.as_bytes())
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(
