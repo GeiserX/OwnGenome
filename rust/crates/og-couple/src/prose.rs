@@ -627,13 +627,13 @@ impl Report<'_> {
             String::new(),
         ];
         let shared_none = if self.shared_cn.is_empty() {
-            "No listed gene with findings in both partners."
+            "No listed non-X-linked gene has findings in both partners."
         } else {
-            "No listed gene with findings in both partners in the gene table. See the read-depth candidates below."
+            "No listed non-X-linked gene has findings in both partners in the gene table. See the read-depth candidates below."
         };
         self.section(
             &mut out,
-            "Findings in the same gene in both partners",
+            "Shared findings in non-X-linked genes",
             Outcome::Shared,
             shared_none,
         );
