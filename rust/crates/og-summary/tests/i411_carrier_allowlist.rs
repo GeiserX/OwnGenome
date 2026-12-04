@@ -740,6 +740,30 @@ fn partial_structural_genotype_stays_for_review() {
 }
 
 #[test]
+fn gjb2_recessive_alias_without_read_phase_stays_unphased() {
+    let alias = ";CLNDN=Deafness,_autosomal_recessive_1A";
+    let records = vec![
+        call(("chr13", 20_189_400, "A", "T"), "GJB2", "0|1", "5", alias),
+        call(("chr13", 20_189_500, "G", "A"), "GJB2", "1|0", "5", alias),
+    ];
+    let hits = Ok((Floor::default(), records));
+    let card = Carrier::read(ASSETS, &hits, &evidence(Locus::Ordinary))
+        .unwrap()
+        .to_json();
+    let Some(Value::Array(rows)) = object(&card).get("carriers") else {
+        panic!("{card:?}");
+    };
+    assert_eq!(rows.len(), 2, "{card:?}");
+    for row in rows {
+        assert_eq!(
+            object(row).get("interpretation"),
+            Some(&Value::Str(og_summary::collect::phase::UNPHASED.to_owned())),
+            "{row:?}"
+        );
+    }
+}
+
+#[test]
 fn mismatched_carrier_allele_stays_in_uncertain() {
     let hits = Ok((
         Floor::default(),
