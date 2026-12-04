@@ -638,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn a_planted_sva_is_seen_and_each_window_has_its_own_depth() {
+    fn a_nearby_sva_stays_unconfirmed_and_each_window_has_its_own_depth() {
         let (calls, sites) = run(&format!(
             "{HEAD}{}{}",
             rec("chr4", 105620300, "Retroposon/SVA", "1"),
@@ -647,7 +647,8 @@ mod tests {
         assert_eq!(calls.lines().count(), 3);
         let rows: Vec<&str> = sites.lines().collect();
         assert!(
-            rows[1].ends_with("\tseen\t30.0\tchr4:105620300 SVA_E 1 copy PASS"),
+            rows[1]
+                .ends_with("\tnearby call (unconfirmed)\t30.0\tchr4:105620300–. SVA_E 1 copy PASS"),
             "{}",
             rows[1]
         );
