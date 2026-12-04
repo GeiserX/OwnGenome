@@ -305,6 +305,14 @@ fn carrier_rows(summary: &Value) -> impl Iterator<Item = &Value> {
     })
 }
 
+fn clinvar_review_stars(stars: i128) -> String {
+    if stars == 1 {
+        "1 star".to_owned()
+    } else {
+        format!("{stars} stars")
+    }
+}
+
 /// Both components must have survived the usual export checks. Retain
 /// separate review facts if a second component cannot be included.
 fn push_trans_facts(ctx: &mut Ctx<'_>, gene: &str, mut pair: Vec<Value>) {
@@ -330,13 +338,16 @@ fn push_trans_facts(ctx: &mut Ctx<'_>, gene: &str, mut pair: Vec<Value>) {
     .flatten()
     .max()
     .unwrap_or("E3");
-    let evidence = obj([
-        ("level", s(weaker_evidence)),
-        (
-            "native",
-            s("The carrier assessment supports variants on separate copies"),
-        ),
-    ]);
+    let phase_evidence = "The carrier assessment supports variants on separate copies.";
+    let review_stars = [&combined, &pair[0]]
+        .map(|fact| int(get(fact, &["evidence", "clinvar_stars"])).map(clinvar_review_stars));
+    let native = match review_stars {
+        [Some(first), Some(second)] => {
+            format!("ClinVar review, variant 1: {first}, variant 2: {second}. {phase_evidence}")
+        }
+        _ => phase_evidence.to_owned(),
+    };
+    let evidence = obj([("level", s(weaker_evidence)), ("native", s(&native))]);
     put(&mut combined, "variants", Value::Array(variants.into()));
     put(
         &mut combined,
@@ -613,11 +624,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             put(&mut variant, "clinvar_variation_id", Value::Int(*id));
         }
         put(&mut variant, "genotype", genotype);
-        let star_text = if stars == 1 {
-            "1 star".to_owned()
-        } else {
-            format!("{stars} stars")
-        };
+        let star_text = clinvar_review_stars(stars);
         let confirmed = format!(
             "ClinVar lists a {lower} {gene} variant ({zygosity}), reviewed at {star_text}. Confirm the research result with clinical testing."
         );
