@@ -458,6 +458,33 @@ fn match_pair(t1k: &[Vec<String>], ot: &[String]) -> Option<Vec<String>> {
     }
 }
 
+/// Whether the callers agree after removing an expression suffix from
+/// the other allele, while T1K directly supports the requested marker.
+pub fn hla_marker_suffix_agreement(
+    gene: &str,
+    alleles: &[&str],
+    optitype: &str,
+    marker: &str,
+) -> bool {
+    let [first, second] = alleles else {
+        return false;
+    };
+    let pair = [candidates(gene, first), candidates(gene, second)];
+    let ([a], [b]) = (pair[0].as_slice(), pair[1].as_slice()) else {
+        return false;
+    };
+    if ![a.as_str(), b.as_str()].contains(&marker)
+        || [a, b]
+            .iter()
+            .any(|name| expressed(name) == marker && name.as_str() != marker)
+        || pharmcat_ambiguity(gene, alleles).is_some()
+    {
+        return false;
+    }
+    let calls: Vec<_> = optitype.split('/').map(str::to_owned).collect();
+    match_pair(&pair, &calls).is_none() && match_pair(&expressed_pair(&pair), &calls).is_some()
+}
+
 /// Two allele pairs are the same pair, in either order.
 fn same_pair(a: &[String], b: &[String]) -> bool {
     let (mut a, mut b) = (a.to_vec(), b.to_vec());

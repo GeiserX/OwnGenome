@@ -636,8 +636,30 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
             } else if status == "not called"
                 && let Some(p) = probable
             {
-                diplotype = text(p, &["diplotype"]).unwrap_or_default().to_owned();
-                phenotype = text(p, &["phenotype"]).unwrap_or_default().to_owned();
+                let pypgx = section(summary, "pypgx");
+                let supported = og_summary::collect::pgx::verified_cyp2d6_evidence(
+                    pypgx.and_then(|d| text(d, &["depth_check", "status"])),
+                    pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "defining_filter"])),
+                    pypgx.and_then(|d| text(d, &["cyp2d6_evidence", "quality"])),
+                );
+                let called = text(p, &["diplotype"]).unwrap_or_default();
+                let named = text(p, &["phenotype"]);
+                if !supported
+                    || !cyp
+                        .and_then(|c| text(c, &["calls", "pypgx"]))
+                        .is_some_and(|d| same_diplotype(d, called))
+                    || named.is_none()
+                    || named != og_steps::pypgx_summary::cyp2d6_phenotype(called)
+                {
+                    ctx.leave_out(
+                        gene,
+                        gene,
+                        "the saved probable PyPGx call lacks verified CYP2D6 evidence; regenerate the summary",
+                    );
+                    continue;
+                }
+                diplotype = called.to_owned();
+                phenotype = named.unwrap_or_default().to_owned();
                 let label = text(p, &["label"]).unwrap_or("probable, one caller");
                 (conf, basis) = (
                     if ctx.vcf_only { "low" } else { "medium" },
@@ -761,7 +783,7 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
         }) && let Some(entries) = guidance.get(gene)
         {
             let matching = og_pgx::guidance::matching(call, entries);
-            for g in &matching {
+            for g in &matching.common {
                 let src = match g.source {
                     og_pgx::guidance::Source::Cpic => "CPIC",
                     og_pgx::guidance::Source::Dpwg => "DPWG",
@@ -779,7 +801,7 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
                 {
                     continue;
                 }
-                if og_pgx::guidance::unscoped_conflict(g, &matching) {
+                if matching.unscoped_conflict(g) {
                     if omitted.insert((drug.clone(), src)) {
                         let note = format!(
                             "{src} guidance for {drug} has conflicting recommendations without full population or indication labels. See the PharmCAT report and the current guideline."
@@ -816,6 +838,19 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
                     }
                 }
                 dg.push(o);
+            }
+            for g in matching.varying {
+                let src = match g.source {
+                    og_pgx::guidance::Source::Cpic => "CPIC",
+                    og_pgx::guidance::Source::Dpwg => "DPWG",
+                    _ => continue,
+                };
+                let drug = g.drug.to_lowercase();
+                if drug_ok(&drug) && omitted.insert((drug, src)) {
+                    let note = og_pgx::guidance::varying_guidance_note(g);
+                    ctx.warn(format!("{gene}: {note}"));
+                    guidance_limits.push(s(&note));
+                }
             }
         }
         let on_cpic = ctx.panels.cpic.iter().any(|g| g == gene);
@@ -1013,7 +1048,25 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         // The current producer explicitly records two OptiType copies.
         let agreement =
             step36.filter(|row| row.passed && row.reason.starts_with("T1K and OptiType (step 08)"));
-        let corroborated = agrees
+        let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
+        let suffix_agrees = state == "present"
+            && same_consensus
+            && comparison.and_then(|row| text(row, &["agree"])) == Some("no")
+            && comparison
+                .and_then(|row| text(row, &["optitype"]))
+                .is_some_and(|other| {
+                    agreement.is_some_and(|row| same_diplotype(other, &row.result))
+                        && og_steps::pgx_rules::hla_marker_suffix_agreement(
+                            &gene,
+                            &alleles
+                                .iter()
+                                .filter_map(|v| text(v, &[]))
+                                .collect::<Vec<_>>(),
+                            other,
+                            risk,
+                        )
+                });
+        let corroborated = (agrees || suffix_agrees)
             && agreement.is_some_and(|row| {
                 alleles.len() != 1
                     || row.reason.split("; ").any(|note| {
@@ -1032,7 +1085,6 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             }
         }
         let complete = alleles.len() == 2 || (alleles.len() == 1 && corroborated);
-        let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
         let unresolved = step36.is_none_or(|row| {
             !row.passed
                 && row.result == "indeterminate"
@@ -1064,7 +1116,7 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             Some(format!("step 36 withheld the gene ({})", row.reason))
         } else if consensus.is_some() && step36.is_none() && !lone_positive {
             Some("step 36 has no decision for this gene".to_owned())
-        } else if optitype.is_some() && !agrees {
+        } else if optitype.is_some() && !agrees && !suffix_agrees {
             Some(match comparison.and_then(|row| text(row, &["agree"])) {
                 Some("no") => "T1K and OptiType disagree".to_owned(),
                 _ => "OptiType did not corroborate the T1K call".to_owned(),

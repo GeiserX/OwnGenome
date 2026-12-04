@@ -486,6 +486,15 @@ pub struct Cyp2d6 {
     pub probable: Option<Probable>,
 }
 
+/// The PyPGx evidence needed to keep a probable, one-caller CYP2D6 call.
+pub fn verified_cyp2d6_evidence(
+    depth_status: Option<&str>,
+    defining_filter: Option<&str>,
+    quality: Option<&str>,
+) -> bool {
+    depth_status == Some("ok") && defining_filter == Some("PASS") && quality == Some(CYP2D6_GT_OK)
+}
+
 /// `probable_cyp2d6`: pypgx's call when it is the only usable one.
 fn probable(
     diplotype: &str,
@@ -503,7 +512,7 @@ fn probable(
         return None;
     }
     let [_, filter, quality] = evidence?;
-    if depth_status != Some("ok") || filter != "PASS" || quality != CYP2D6_GT_OK {
+    if !verified_cyp2d6_evidence(depth_status, Some(filter), Some(quality)) {
         return None;
     }
     Some(Probable {
