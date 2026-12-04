@@ -12,8 +12,8 @@
 #      its split half reads ./1 (the other copy carries another ALT, so it
 #      is not called ref) and prints as "one copy, other copy not called ref";
 #   3. a VCF whose FILTER is '.' everywhere gives the same hits, with a notice;
-#   4. a ClinVar file named 1,2,... against chr1,... stops with an error, and
-#      a sample VCF named 1,2,... stops with a hint about the sample;
+#   4. a ClinVar file named 1,2,... against chr1,... stops with an error.
+#      A GRCh38 sample VCF using 1,2,... is normalized and gives the same hits;
 #   5. zero hits print a single 0 in both reports, with no
 #      "integer expression expected" (the `grep -c ... || echo 0` bug);
 #   6. a ClinVar allele the person does not carry is no hit: GT 0/0, GT ./.,
@@ -270,19 +270,20 @@ else
   fail "ClinVar without chr prefix failed without the contig message: $(tail -2 "${GD}/step06.log")"
 fi
 
-# ---- Case 4b: a sample VCF named 1,2,... is the one to blame, not ClinVar
+# ---- Case 4b: normalize a valid sample contig alias before matching ClinVar
 GD="${WORK}/samplenochr"
 make_genome "$GD" PASS chr1 hit
 docker run --rm -v "${GD}:/g" "$BCFTOOLS_IMAGE" sh -c '
   set -e
   sed -e "s/^chr1\t/1\t/" -e "s/ID=chr1,/ID=1,/" /g/S1/vcf/S1.vcf | bcftools view -Oz -o /g/S1/vcf/S1.vcf.gz
   bcftools index -f -t /g/S1/vcf/S1.vcf.gz'
-if run_step06 "$GD" > "${GD}/step06.log" 2>&1; then
-  fail "a sample VCF named 1,2,... exited 0"
-elif grep -q 'sample VCF is not chr-named' "${GD}/step06.log" && ! grep -q 'Rebuild the ClinVar file' "${GD}/step06.log"; then
-  pass "a sample VCF named 1,2,... stops with a message about the sample, not ClinVar"
+if ! run_step06 "$GD" > "${GD}/step06.log" 2>&1; then
+  fail "a GRCh38 sample VCF using contig 1 was refused: $(tail -4 "${GD}/step06.log")"
+elif cmp -s "${GD}/S1/clinvar/S1_clinvar_hits.tsv" "${WORK}/pass/S1/clinvar/S1_clinvar_hits.tsv" &&
+     grep -q 'Count: 2 pathogenic hits' "${GD}/step06.log"; then
+  pass "a sample VCF using contig 1 gives the same two ClinVar hits as chr1"
 else
-  fail "a sample VCF named 1,2,... got the wrong hint: $(grep -A4 'no contig name' "${GD}/step06.log" | tr '\n' '|')"
+  fail "a sample VCF using contig 1 did not preserve the ClinVar hit rows"
 fi
 
 # ---- Case 5: zero hits print a single 0 in both reports
