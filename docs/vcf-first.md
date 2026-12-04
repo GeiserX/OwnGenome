@@ -28,7 +28,7 @@ What the check cannot catch:
 - **The build, when the REF bases cannot be compared.** Without `##contig` lengths the build is read from the REF bases of the first 1000 records, less any on a contig the reference lacks. When none is left, or `bcftools norm` fails, nothing is compared and the run goes on; the task log of `VCF_PRECHECK` says so. Check the build yourself then: [Genome Build](vendor-guide.md#genome-build-grch37-hg19-vs-grch38-hg38).
 - **Unplaced scaffolds.** Records on contigs outside the 25 main ones (`GL000195.1`, `KI270706.1`) keep their names after the rename. The ClinVar screen leaves out records on contigs that ClinVar or the reference lacks and says how many. Nothing else reads them.
 
-`run-all.sh` starts this pipeline, so it runs the check too. For standalone scripts that take a VCF directly, the chr-named variant-only file below works across all steps.
+`run-all.sh` starts this pipeline, so it runs the check too. The chr-named variant-only file below works for standalone scripts that accept a VCF alone. Steps 40, 42, 43 and 44 require a [validated companion gVCF](nextflow.md#contig-names-and-gvcf-input).
 
 ## Setup
 
