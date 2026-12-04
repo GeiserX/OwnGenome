@@ -51,7 +51,7 @@ jobs:
             # Include Zensical snippets, demo inputs, and the source of og.
             # versions.env pins PYTHON_IMAGE, which builds the site.
             run=$(scripts/ci/push-paths.sh "$BEFORE" \
-              'docs/**' 'zensical.toml' '.github/workflows/docs.yml' 'versions.env' \
+              'docs/**' 'zensical.toml' 'overrides/**' '.github/workflows/docs.yml' 'versions.env' \
               'assets/**' 'bin/**' 'tests/demo/**' 'tests/fixtures/live/**' \
               'tests/browser/live_demo*.rs' 'rust/**' 'tests/fixtures/map/**' \
               'scripts/ci/push-paths.sh')
