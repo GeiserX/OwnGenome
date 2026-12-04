@@ -329,6 +329,7 @@ check "the Nextflow summary retains the read-backed trans pair" \
 HTT38="${CASE_TMP}/report/results/HTTSYN38"
 HTT40="${CASE_TMP}/report/results/HTTSYN40"
 HTT_COUNTS_38='18/38'
+# shellcheck disable=SC2016 # jq expands $counts.
 check "the Nextflow summary labels a sized 38-repeat HTT allele as reduced penetrance" \
   jq -e --arg counts "$HTT_COUNTS_38" '.sections.expansions
     | .state == "ok" and .data.loci[0].sizing == "sized"
@@ -338,6 +339,7 @@ check "the Nextflow summary labels a sized 38-repeat HTT allele as reduced penet
 check "the Nextflow HTML report names the 38-repeat allele and its reduced penetrance" \
   grep -Fq '38 repeats in 36-39: reduced penetrance' "${HTT38}/HTTSYN38_report.html"
 HTT_COUNTS_40='18/40'
+# shellcheck disable=SC2016 # jq expands $counts.
 check "the Nextflow summary leaves a sized 40-repeat HTT allele in the full-mutation range" \
   jq -e --arg counts "$HTT_COUNTS_40" '.sections.expansions
     | .state == "ok" and .data.loci[0].sizing == "sized"
