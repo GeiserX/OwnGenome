@@ -1981,7 +1981,9 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             r#""HLA-B*57:01:01""#,
             "present",
             "yes",
-            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            Some(
+                "*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
+            ),
             None,
         ),
         (
@@ -1989,7 +1991,9 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             r#""HLA-B*57:01:01""#,
             "present",
             "yes",
-            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            Some(
+                "*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
+            ),
             None,
         ),
         (
@@ -1997,7 +2001,9 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             r#""HLA-B*07:02:01""#,
             "uncertain",
             "yes",
-            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            Some(
+                "*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
+            ),
             None,
         ),
         (
@@ -2005,17 +2011,29 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             r#""HLA-B*07:02:01""#,
             "uncertain",
             "yes",
-            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            Some(
+                "*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
+            ),
             Some("ref"),
+        ),
+        (
+            "legacy-duplicated-agreement",
+            r#""HLA-B*07:02:01""#,
+            "uncertain",
+            "yes",
+            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            None,
         ),
     ] {
         let table =
             |row| format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n");
         let live = step36.map(table);
         let saved = match name {
-            "corroborated-single" | "corroborated-single-other-caller" => live.clone(),
+            "corroborated-single"
+            | "corroborated-single-other-caller"
+            | "legacy-duplicated-agreement" => live.clone(),
             "corroborated-single-other-run" => Some(table(
-                "*57:01/*57:01\tyes\tT1K and OptiType (step 08), which agree at two fields",
+                "*57:01/*57:01\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
             )),
             _ => None,
         };
@@ -2094,9 +2112,40 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
 fn hla_facts_keep_an_observed_lone_positive_without_inferring_absence() {
     let unresolved =
         "indeterminate\tno\tT1K reports one allele: homozygous or a missing second copy";
+    let legacy = "*57:01/*57:01\tyes\tT1K (step 08): one allele, read as homozygous";
     for (name, quality, comparison, step36, keep) in [
         ("lone-positive", "60", "", Some(unresolved), true),
         ("positive-without-consensus", "60", "", None, true),
+        ("legacy-t1k-only-positive", "60", "", Some(legacy), true),
+        (
+            "legacy-t1k-only-different-observation",
+            "60",
+            "",
+            Some(legacy),
+            false,
+        ),
+        (
+            "legacy-t1k-only-null-observation",
+            "60",
+            "",
+            Some(legacy),
+            false,
+        ),
+        ("legacy-t1k-only-zero-quality", "0", "", Some(legacy), false),
+        (
+            "legacy-t1k-only-discordant",
+            "60",
+            "no",
+            Some(legacy),
+            false,
+        ),
+        (
+            "legacy-t1k-only-different-allele",
+            "60",
+            "",
+            Some("*07:02/*07:02\tyes\tT1K (step 08): one allele, read as homozygous"),
+            false,
+        ),
         ("discordant-positive", "60", "no", Some(unresolved), false),
         ("second-caller-no-call", "60", "not compared", None, false),
         (
@@ -2113,22 +2162,33 @@ fn hla_facts_keep_an_observed_lone_positive_without_inferring_absence() {
         } else {
             format!(r#", "optitype":{{"genes":[{{"gene":"HLA-B","agree":"{comparison}"}}]}}"#)
         };
+        let contents = step36.map(|row| {
+            format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n")
+        });
+        let snapshot = contents.as_ref().map_or(String::new(), |text| {
+            format!(r#","step36_sha256":"{}""#, sha256_hex(text.as_bytes()))
+        });
+        let observed = match name {
+            "legacy-t1k-only-different-observation" => "HLA-B*07:02:01",
+            "legacy-t1k-only-null-observation" => "HLA-B*57:01:01N",
+            _ => "HLA-B*57:01:01",
+        };
         let sections = format!(
             r#""hla":{{"state":"ok","data":{{
-                "loci":[{{"gene":"HLA-B","alleles":["HLA-B*57:01:01"],"quality":["{quality}"],"low_confidence":false}}],
+                "loci":[{{"gene":"HLA-B","alleles":["{observed}"],"quality":["{quality}"],"low_confidence":false}}],
                 "derived":{{"alleles":[
                     {{"allele":"B*57:01","kind":"drug","state":"present"}},
                     {{"allele":"B*58:01","kind":"drug","state":"absent"}}
                 ]}}
-                {optitype}
+                {optitype}{snapshot}
             }}}}"#
         );
         let dir = folder(name, &sections);
-        if let Some(row) = step36 {
+        if let Some(contents) = contents {
             std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
             std::fs::write(
                 dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
-                format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n"),
+                contents,
             )
             .unwrap();
         }

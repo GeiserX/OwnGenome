@@ -989,11 +989,16 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         });
         let agrees = comparison.and_then(|row| text(row, &["agree"])) == Some("yes");
         let passed = step36.is_some_and(|row| row.passed);
-        // A legacy single-allele result can say “passed” without OptiType.
-        // Only the second caller's corroboration permits its use here.
+        // Legacy agreement rows could duplicate one OptiType call.
+        // The current producer explicitly records two OptiType copies.
+        let agreement =
+            step36.filter(|row| row.passed && row.reason.starts_with("T1K and OptiType (step 08)"));
         let corroborated = agrees
-            && step36.is_some_and(|row| {
-                row.passed && row.reason.starts_with("T1K and OptiType (step 08)")
+            && agreement.is_some_and(|row| {
+                alleles.len() != 1
+                    || row.reason.split("; ").any(|note| {
+                        note == "OptiType called two copies of T1K's one reported allele"
+                    })
             });
         if alleles.len() == 1 && corroborated {
             let optitype_pair = comparison.and_then(|row| text(row, &["optitype"]));
@@ -1007,17 +1012,34 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             }
         }
         let complete = alleles.len() == 2 || (alleles.len() == 1 && corroborated);
+        let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
+        let unresolved = step36.is_none_or(|row| {
+            !row.passed
+                && row.result == "indeterminate"
+                && row.reason == "T1K reports one allele: homozygous or a missing second copy"
+        });
+        // A matching legacy T1K-only call preserves the observed marker,
+        // with no evidence about the second copy.
+        let legacy_positive = optitype.is_none()
+            && matches!(alleles.as_slice(), [Value::Str(called)] if called.split(',').all(|name| {
+                let name = name.trim();
+                let name = name.strip_prefix("HLA-").unwrap_or(name);
+                !name.ends_with(['N', 'Q'])
+                    && (name == allele
+                        || name.strip_prefix(allele).is_some_and(|tail| tail.starts_with(':')))
+            }))
+            && step36.is_some_and(|row| {
+                row.passed
+                    && row.reason == "T1K (step 08): one allele, read as homozygous"
+                    && row.result.split_once('/') == Some((risk, risk))
+            });
         // Presence needs one observed copy. An unresolved second copy
         // still prevents a complete diplotype and any inference of absence.
         let lone_positive = state == "present"
             && alleles.len() == 1
             && number(locus.and_then(|l| list(l, &["quality"]).first())).is_some_and(|q| q > 0.0)
             && (optitype.is_none() || agrees)
-            && step36.is_none_or(|row| {
-                !row.passed
-                    && row.result == "indeterminate"
-                    && row.reason == "T1K reports one allele: homozygous or a missing second copy"
-            });
+            && (unresolved || legacy_positive);
         let gap = if let Some(row) = step36.filter(|row| !row.passed && !lone_positive) {
             Some(format!("step 36 withheld the gene ({})", row.reason))
         } else if consensus.is_some() && step36.is_none() && !lone_positive {
@@ -1033,6 +1055,8 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             Some("T1K's result was withheld from PharmCAT".to_owned())
         } else if locus.and_then(|l| get(l, &["low_confidence"])) == Some(&Value::Bool(true)) {
             Some("T1K's result is low confidence".to_owned())
+        } else if alleles.len() == 1 && agrees && agreement.is_some() && !corroborated {
+            Some("step 36 lacks proof of two OptiType calls. Rerun step 36 and regenerate the summary".to_owned())
         } else if !complete && !lone_positive {
             Some("T1K did not resolve two alleles".to_owned())
         } else {
@@ -1046,7 +1070,6 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             continue;
         }
         let state = if alleles.len() == 1 && corroborated {
-            let risk = &allele[allele.find('*').unwrap_or(allele.len())..];
             let diplotype = step36.and_then(|row| row.result.split_once('/'));
             match diplotype {
                 Some((first, second)) if first == second && first.starts_with('*') => {
