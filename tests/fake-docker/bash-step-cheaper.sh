@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Cheaper and quieter steps:
-#   - step 14 prepares every chromosome, chrX included, in one container and
-#     one bcftools pass each (it started 66 containers in two passes before);
+#   - step 14 validates the VCF once and prepares every chromosome, chrX
+#     included, in one more container and one bcftools view per chromosome;
 #   - benchmark-variants.sh normalises each caller's VCF once: five callers,
 #     five normalisations (it ran two per pair, twenty, before);
 #   - MultiQC (script and module) does not ask its server for a new version;
@@ -20,7 +20,9 @@ use_output_hook
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 imputation "${SCRIPTS}/14-imputation-prep.sh" sample1
 n=$(grep -c '^run ' "$FAKE_DOCKER_LOG" || true)
-[ "$n" -eq 1 ] || fail "step 14 started ${n} containers, want 1"
+[ "$n" -eq 2 ] || fail "step 14 started ${n} containers, want one validator and one chromosome pass"
+docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/vcf/sample1.vcf.gz .*\.fai VCF .+ tbi ' \
+  "step 14 did not validate the VCF against the reference index with tabix output"
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"
 docker_log_has '^run .*bcftools view -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
 
