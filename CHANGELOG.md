@@ -27,6 +27,7 @@ Each release's changes, one `## X.Y.Z` entry per release (a date may follow the 
 
 ### Every change
 
+- On a phone, wide tables in the HTML report, such as ClinVar Hits, no longer squeeze each column to one character per line. Headings and values stay whole, and the table scrolls sideways inside its card (#698).
 - Keep setup locks held until managed processes exit. Reap and remove child PIDs under the same lock so shutdown cannot signal a PID already returned to the kernel.
 - Name installer containers and remove them from the container engine when setup receives a shutdown signal.
 - Clean up test processes and workspaces when a setup signal or input check fails.

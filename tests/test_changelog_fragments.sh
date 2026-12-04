@@ -160,6 +160,26 @@ g commit -q -m 'fix: another user-facing change'
 expect 1 "check: unrelated code still needs a fragment on a release branch" check "$JBASE"
 cause "add a fragment"
 
+start c6
+put nextflow.config $'manifest {\n    version = "0.8.2"\n}'
+put changelog.d/on-main.md '- An earlier change.'
+g commit -q -m 'main with a pending fragment'
+JBASE=$(g rev-parse HEAD)
+put scripts/step.sh 'echo responsive report'
+put changelog.d/responsive.md $'- Keep report tables readable on phones.\n  - Preserve the desktop layout.'
+g commit -q -m 'fix: responsive report'
+bash "$FRAG" --repo "$T" join > /dev/null 2>&1 || bad "could not plant feature notes in the release join"
+perl -0pi -e 's/^## Unreleased\n/## Unreleased\n\n## 1.0.0\n/m' "${T}/CHANGELOG.md"
+g add CHANGELOG.md
+put nextflow.config $'manifest {\n    version = "1.0.0"\n}'
+g commit -q -m 'chore: prepare the 1.0.0 release'
+expect 0 "check: a release may join a fragment introduced by the same branch" check "$JBASE"
+perl -0pi -e 's/^  - Preserve the desktop layout\.\n//m' "${T}/CHANGELOG.md"
+g add CHANGELOG.md
+g commit -q -m 'test: omit part of a joined fragment'
+expect 1 "check: a partial feature fragment in the release is refused" check "$JBASE"
+cause "add a fragment"
+
 start d
 put tests/test_x.sh 'true'
 put .github/workflows/x.yml 'name: x'
