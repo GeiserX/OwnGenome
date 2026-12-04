@@ -204,6 +204,8 @@ fn done_with_is_common_sh_s() {
                             for x in ["", ".part", ".checksum"] {
                                 fs::write(format!("{}{x}", f.display()), "x").unwrap();
                             }
+                        } else {
+                            fs::write(format!("{}.checksum", f.display()), "x").unwrap();
                         }
                         if stuck {
                             // A .part rm cannot finish: a file in a read-only folder.
@@ -239,7 +241,11 @@ fn done_with_is_common_sh_s() {
                                 String::from_utf8(err).unwrap(),
                             )
                         };
-                        seen.push((ok, said, errs, tree(&d.join("dl"))));
+                        let remaining = tree(&d.join("dl"));
+                        if !keep_all && !present && !stuck {
+                            assert!(ok && remaining.is_empty(), "{side}: {remaining:?}");
+                        }
+                        seen.push((ok, said, errs, remaining));
                     }
                     assert_eq!(
                         seen[1], seen[0],
