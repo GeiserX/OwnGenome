@@ -118,6 +118,10 @@ fn full_sections() -> String {
         r#"
         "read_count":{{"state":"ok","data":{{}}}},
         "coverage":{{"state":"ok","data":{{"mean_depth":31.5}}}},
+        "pypgx":{{"state":"ok","data":{{
+            "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"ok (defining ALT genotypes verified)"}},
+            "depth_check":{{"status":"ok"}}
+        }}}},
         "clinvar":{{"state":"ok","source":"clinvar/{SAMPLE}_clinvar_hits.vcf","data":{{"call_floor":{{"GQ":30,"DP":10}},"hits":[
             {},{},{},{},{},{},{}]}}}},
         "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[{{"gene":"BRCA2","variant":"chr13:32320000 {}>{}"}}]}}}}}},
@@ -960,6 +964,48 @@ fn cyp2d6_is_high_only_when_two_callers_agree() {
 }
 
 #[test]
+fn probable_cyp2d6_requires_verified_saved_evidence() {
+    let ok = "ok (defining ALT genotypes verified)";
+    for (name, evidence, depth, expected) in [
+        ("legacy-missing-depth", "ok", "", false),
+        ("verified-missing-depth", ok, "", false),
+        (
+            "legacy-quality",
+            "ok",
+            r#","depth_check":{"status":"ok"}"#,
+            false,
+        ),
+        (
+            "failed-depth",
+            ok,
+            r#","depth_check":{"status":"unreliable"}"#,
+            false,
+        ),
+        (
+            "verified-depth",
+            ok,
+            r#","depth_check":{"status":"ok"}"#,
+            true,
+        ),
+    ] {
+        let sections = format!(
+            r#""cpic":{{"state":"ok","data":{{"genes":[
+                {{"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}}
+            ]}}}},
+            "pypgx":{{"state":"ok","data":{{
+                "cyp2d6_evidence":{{"defining_filter":"PASS","quality":"{evidence}"}}{depth}
+            }}}}"#
+        );
+        let (b, _) = run(name, &sections);
+        let calls = fact(&b, "pgx", "CYP2D6");
+        assert_eq!(!calls.is_empty(), expected, "{name}: {calls:?}");
+        if expected {
+            assert_eq!(st(calls[0], &["value", "diplotype"]), "*4/*5");
+        }
+    }
+}
+
+#[test]
 fn a_reference_without_grch38_names_is_refused() {
     let dir = std::env::temp_dir().join(format!("og-facts-{}-b37", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -1392,6 +1438,49 @@ fn export_keeps_distinct_cpic_populations_and_the_dpwg_row() {
         ]
     );
     assert!(get(c19, &["limitations"]).is_none());
+}
+
+#[test]
+fn export_keeps_only_guidance_shared_by_all_possible_diplotypes() {
+    let sections = full_sections().replace(
+        r#""gene":"CYP2C19","diplotype":"*38/*38","phenotype":"Normal Metabolizer","status":"normal""#,
+        r#""gene":"CYP2C19","diplotype":"*1/*17 (1 of 2 possible)","phenotype":"Rapid Metabolizer","status":"non-normal""#,
+    );
+    let dir = folder("voriconazole-possible", &sections);
+    let row = |scope: &str, recommendation: &str, label: &str| {
+        format!(
+            r#"{{"population":"{scope}","classification":"Moderate",
+            "drugRecommendation":"{recommendation}",
+            "genotypes":[{{"diplotypes":[{{"gene":"CYP2C19","label":"{label}"}}]}}]}}"#
+        )
+    };
+    let adult_one = row("adults", "Shared adult recommendation.", "*1/*17");
+    let adult_two = row("adults", "Shared adult recommendation.", "*2/*17");
+    let child_one = row("pediatrics", "First pediatric recommendation.", "*1/*17");
+    let child_two = row("pediatrics", "Second pediatric recommendation.", "*2/*17");
+    let report = format!(
+        r#"{{"genes":{{"CYP2C19":{{"sourceDiplotypes":[
+            {{"label":"*1/*17","phenotypes":["Rapid Metabolizer"]}},
+            {{"label":"*2/*17","phenotypes":["Rapid Metabolizer"]}}
+        ]}}}},"drugs":{{"CPIC Guideline Annotation":{{"voriconazole":{{
+            "guidelines":[{{"annotations":[{adult_one},{adult_two},{child_one},{child_two}]}}]
+        }}}}}}}}"#
+    );
+    std::fs::write(dir.join(format!("pharmcat/{SAMPLE}.report.json")), report).unwrap();
+    let exported = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let c19 = fact(&exported, "pgx", "CYP2C19")[0];
+    let rows = arr(c19, "drug_guidance");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        st(&rows[0], &["recommendation"]),
+        "adults: Shared adult recommendation."
+    );
+    assert!(
+        arr(c19, "limitations")
+            .iter()
+            .any(|note| matches!(note, Value::Str(note) if note.contains("possible diplotypes"))),
+        "{c19:?}"
+    );
 }
 
 #[test]
@@ -2133,6 +2222,59 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
                     .any(|w| w.contains("T1K observed this marker"))
             );
         }
+    }
+}
+
+#[test]
+fn hla_facts_keep_the_saved_marker_when_only_the_other_alleles_suffix_differs() {
+    for (name, other, optitype, saved, expected) in [
+        ("suffix-only", "*08:67", "*57:01/*08:67", true, Some("alt")),
+        ("different-optitype", "*08:67", "*57:01/*08:68", true, None),
+        ("no-saved-consensus", "*08:67", "*57:01/*08:67", false, None),
+        ("different-step36", "*08:68", "*57:01/*08:68", true, None),
+        ("stale-step36", "*08:67", "*57:01/*08:67", true, None),
+        ("held", "*08:67", "*57:01/*08:67", true, None),
+        ("suffix-on-marker", "*08:67", "*57:01/*08:67", true, None),
+    ] {
+        let table = format!(
+            "Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t*57:01/{other}\tyes\tT1K and OptiType (step 08), which agree at two fields; T1K's *08:67N passed as *08:67: PharmCAT acts on neither\tT1K, OptiType\n"
+        );
+        let snapshot = if name == "stale-step36" {
+            format!(r#","step36_sha256":"{}""#, sha256_hex(b"an older decision"))
+        } else if saved {
+            format!(r#","step36_sha256":"{}""#, sha256_hex(table.as_bytes()))
+        } else {
+            String::new()
+        };
+        let marker = if name == "suffix-on-marker" {
+            "HLA-B*57:01:01N"
+        } else {
+            "HLA-B*57:01:01"
+        };
+        let held = name == "held";
+        let sections = format!(
+            r#""hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":["{marker}","HLA-B*08:67:01N"],
+                    "quality":["1","1"],"low_confidence":false,"withheld_from_pharmcat":{held}}}],
+                "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"present"}}]}},
+                "optitype":{{"genes":[{{"gene":"HLA-B","agree":"no","optitype":"{optitype}"}}]}}
+                {snapshot}
+            }}}}"#
+        );
+        let dir = folder(name, &sections);
+        std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+        std::fs::write(
+            dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+            table,
+        )
+        .unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        let hla = fact(&b, "hla", "HLA-B");
+        assert_eq!(
+            hla.first().map(|f| st(f, &["value", "call_state"])),
+            expected,
+            "{name}"
+        );
     }
 }
 

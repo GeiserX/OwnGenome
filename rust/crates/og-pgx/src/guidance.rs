@@ -265,12 +265,19 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
     }
 }
 
-/// The guidance entries for the diplotype PharmCAT called: those naming the
-/// called diplotype, else those for the called phenotype exactly.
-pub fn matching<'a>(call: &GeneCall, entries: &'a [Guidance]) -> Vec<&'a Guidance> {
+/// Guidance shared by every possible diplotype, and guidance that differs
+/// among the possibilities.
+pub struct MatchedGuidance<'a> {
+    pub common: Vec<&'a Guidance>,
+    pub varying: Vec<&'a Guidance>,
+}
+
+/// The rows naming a particular diplotype, else the unlabeled rows for
+/// the called phenotype exactly.
+fn matching_label<'a>(call: &GeneCall, label: &str, entries: &'a [Guidance]) -> Vec<&'a Guidance> {
     let by_label: Vec<&Guidance> = entries
         .iter()
-        .filter(|e| e.labels.contains(&call.labels[0]))
+        .filter(|e| e.labels.contains(label))
         .collect();
     if !by_label.is_empty() {
         return by_label;
@@ -289,6 +296,34 @@ pub fn matching<'a>(call: &GeneCall, entries: &'a [Guidance]) -> Vec<&'a Guidanc
                 && called.contains(&strip(&e.phenotype, None))
         })
         .collect()
+}
+
+/// Recommendations must apply to every diplotype the report could have called.
+pub fn matching<'a>(call: &GeneCall, entries: &'a [Guidance]) -> MatchedGuidance<'a> {
+    let mut matches = call
+        .labels
+        .iter()
+        .map(|label| matching_label(call, label, entries));
+    let first = matches.next().unwrap_or_default();
+    if call.labels.len() <= 1 {
+        return MatchedGuidance {
+            common: first,
+            varying: Vec::new(),
+        };
+    }
+
+    let mut shared: BTreeSet<_> = first.into_iter().map(Guidance::shown).collect();
+    let mut applicable = shared.clone();
+    for rows in matches {
+        let shown: BTreeSet<_> = rows.into_iter().map(Guidance::shown).collect();
+        shared.retain(|row| shown.contains(row));
+        applicable.extend(shown);
+    }
+    let (common, varying) = entries
+        .iter()
+        .filter(|entry| applicable.contains(&entry.shown()))
+        .partition(|entry| shared.contains(&entry.shown()));
+    MatchedGuidance { common, varying }
 }
 
 /// `re.sub(r"<[^>]+>", " ", s)`: each HTML tag becomes a space.
@@ -366,15 +401,25 @@ pub fn gene_drugs(
     out
 }
 
-/// Whether an unscoped row disagrees with another matching recommendation
-/// from the same source for the same drug.
-pub fn unscoped_conflict(entry: &Guidance, matching: &[&Guidance]) -> bool {
-    entry.population.is_empty()
-        && matching.iter().any(|other| {
-            other.source == entry.source
-                && other.drug.eq_ignore_ascii_case(&entry.drug)
-                && (other.class != entry.class || other.rec != entry.rec)
-        })
+impl MatchedGuidance<'_> {
+    /// An unscoped row must also be checked against recommendations that
+    /// apply to only some of the possible diplotypes.
+    pub fn unscoped_conflict(&self, entry: &Guidance) -> bool {
+        entry.population.is_empty()
+            && self.common.iter().chain(&self.varying).any(|other| {
+                other.source == entry.source
+                    && other.drug.eq_ignore_ascii_case(&entry.drug)
+                    && (other.class != entry.class || other.rec != entry.rec)
+            })
+    }
+}
+
+pub fn varying_guidance_note(entry: &Guidance) -> String {
+    format!(
+        "{} guidance for {} differs among the possible diplotypes. See the PharmCAT report and the original guidance.",
+        entry.source.name(),
+        entry.drug,
+    )
 }
 
 /// The lines that list a gene's medications, best source first: CPIC's
@@ -385,19 +430,20 @@ pub fn drug_lines(
     related: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
     let gene = &call.gene;
-    let entries = matching(call, guidance.get(gene).map_or(&[], Vec::as_slice));
-    if !entries.is_empty() {
+    let matched = matching(call, guidance.get(gene).map_or(&[], Vec::as_slice));
+    if !matched.common.is_empty() || !matched.varying.is_empty() {
+        let entries = &matched.common;
         let mut lines = vec!["    Drugs with guidance in this PharmCAT report:".to_owned()];
         let mut shown_drugs = BTreeSet::new();
         let mut shown_rows = BTreeSet::new();
         let mut unscoped_drugs = BTreeSet::new();
         let mut has_recommendation = false;
-        for e in &entries {
+        for e in entries {
             if e.source != Source::Cpic || !shown_rows.insert(e.shown()) {
                 continue;
             }
             shown_drugs.insert(e.drug.as_str());
-            if unscoped_conflict(e, &entries) {
+            if matched.unscoped_conflict(e) {
                 if unscoped_drugs.insert(e.drug.as_str()) {
                     lines.push(format!(
                         "      - {} [CPIC]: Matching rows differ and this report does not identify every population or indication. See the PharmCAT HTML report and the current CPIC guideline (https://www.clinpgx.org/cpic/guidelines).",
@@ -444,6 +490,12 @@ pub fn drug_lines(
                 others.into_iter().collect::<Vec<_>>().join(", ")
             ));
         }
+        let mut varying_drugs = BTreeSet::new();
+        for entry in &matched.varying {
+            if varying_drugs.insert((&entry.source, entry.drug.as_str())) {
+                lines.push(format!("      - {}", varying_guidance_note(entry)));
+            }
+        }
         return lines;
     }
     if let Some(r) = related.get(gene) {
@@ -478,7 +530,7 @@ pub const INDETERMINATE_NOTE: &str =
 /// of the gene, so diplotypes PharmCAT cannot tell apart must agree. An
 /// annotation that says Indeterminate, No Result or n/a disagrees; one with
 /// no phenotype for the gene says nothing. Several possible diplotypes must
-/// also get the same guidance, because [`drug_lines`] shows the first one's.
+/// also get the same guidance before this fallback infers their phenotype.
 pub fn drug_level_phenotype(call: &GeneCall, guidance: &GuidanceMap) -> Option<String> {
     if !call.called || call.ambiguous() || lower(strip(&call.phenotype, None)) != "indeterminate" {
         return None;
@@ -559,6 +611,39 @@ mod tests {
             true,
         );
         drug_lines(&call, &drug_guidance(&report), &HashMap::new())
+    }
+
+    #[test]
+    fn possible_diplotypes_keep_only_shared_recommendations() {
+        let row = |label: &str, scope: &str, advice: &str| Guidance {
+            drug: "voriconazole".to_owned(),
+            source: Source::Cpic,
+            class: "Moderate".to_owned(),
+            population: scope.to_owned(),
+            rec: advice.to_owned(),
+            labels: BTreeSet::from([label.to_owned()]),
+            phenotype: "Rapid Metabolizer".to_owned(),
+        };
+        let guidance = GuidanceMap::from([(
+            "CYP2C19".to_owned(),
+            vec![
+                row("*1/*17", "adults", "Shared adult recommendation."),
+                row("*2/*17", "adults", "Shared adult recommendation."),
+                row("*1/*17", "pediatrics", "First pediatric recommendation."),
+                row("*2/*17", "pediatrics", "Second pediatric recommendation."),
+            ],
+        )]);
+        let mut call = GeneCall::single(
+            "CYP2C19".to_owned(),
+            "*1/*17".to_owned(),
+            "Rapid Metabolizer".to_owned(),
+            true,
+        );
+        call.labels.push("*2/*17".to_owned());
+        let lines = drug_lines(&call, &guidance, &HashMap::new()).join("\n");
+        assert!(lines.contains("Shared adult recommendation."), "{lines}");
+        assert!(!lines.contains("pediatric recommendation."), "{lines}");
+        assert!(lines.contains("possible diplotypes"), "{lines}");
     }
 
     #[test]
