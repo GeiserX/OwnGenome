@@ -4,9 +4,9 @@ C (female) and D (sex unknown), partners in the pedigree. The screen covers 3292
 
 This is a screen, not a diagnosis, and not medical advice. Before acting on a result, or on its absence, see a genetic counsellor: a clinical carrier test confirms a finding, and the counsellor can say what a negative screen leaves out for your ancestry.
 
-## Findings in the same gene in both partners
+## Shared findings in non-X-linked genes
 
-No listed gene with findings in both partners in the gene table. See the read-depth candidates below.
+No listed non-X-linked gene has findings in both partners in the gene table. See the read-depth candidates below.
 
 Possible shared risk from read depth (step 35's carrier deletion alleles, not in the gene table):
 

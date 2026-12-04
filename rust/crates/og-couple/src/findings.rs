@@ -228,8 +228,8 @@ fn cyp21a2_q318x(hit: &Hit) -> bool {
     let (chrom, site) = &*SITE;
     plain_chrom(&hit.chrom) == plain_chrom(chrom)
         && i64::try_from(hit.pos).ok() == Some(site.gene_pos + 1)
-        && hit.reference.as_bytes() == site.gene.as_slice()
-        && hit.alt.as_bytes() == site.pseudo.as_slice()
+        && hit.reference.as_bytes().eq_ignore_ascii_case(&site.gene)
+        && hit.alt.as_bytes().eq_ignore_ascii_case(&site.pseudo)
 }
 
 /// Step 06's hits of one person.
@@ -387,8 +387,8 @@ pub fn clinvar(
                 && (r[2].split(';').any(|id| id == "17011")
                     || (plain_chrom(&h.chrom) == "13"
                         && h.pos == 20_189_359
-                        && h.reference == "G"
-                        && h.alt == "A"));
+                        && h.reference.eq_ignore_ascii_case("G")
+                        && h.alt.eq_ignore_ascii_case("A")));
             if !r75w && !h.gene.contains(',') {
                 f.condition = single_condition(&h);
             }
@@ -734,7 +734,7 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
     let mut expanded = 0u8;
     let mut premutations = 0u8;
     let mut candidate = false;
-    let mut unresolved = !matches!(filter, "PASS" | ".");
+    let mut unresolved = !matches!(filter, "PASS" | ".") || intervals.len() != estimates.len();
     let mut alleles = Vec::new();
     for (i, estimate) in estimates.iter().enumerate() {
         let size = estimate.parse::<i64>().ok().filter(|&n| n >= 0);
@@ -784,8 +784,7 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
     );
     f.fmr1_repeat = Some(estimates.len());
     f.fmr1_premutations = premutations;
-    f.modelable_gt =
-        !unresolved && intervals.len() == estimates.len() && matches!(estimates.len(), 1 | 2);
+    f.modelable_gt = !unresolved && matches!(estimates.len(), 1 | 2);
     f.low = unresolved;
     Some(f)
 }
