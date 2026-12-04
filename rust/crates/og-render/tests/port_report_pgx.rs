@@ -377,9 +377,9 @@ fn the_coeliac_dq_types_and_the_dqb1_02_dose_follow_the_alleles() {
         &[("HLA-DQB1", "DQB1*02:01:01", 40, None)],
     ));
     assert_eq!(
-        at(&hom, &["dqb1_02_dose"]),
-        &Value::Null,
-        "T1K's single allele cannot establish a dose"
+        pycompat::value::get(&hom, "dqb1_02_dose").unwrap(),
+        Some(&Value::Null),
+        "T1K's single allele requires an explicit unknown dose"
     );
     assert_eq!(s(at(&hom, &["reason"])), "HLA-DQA1 not typed");
     let _ = fs::remove_dir_all(work);

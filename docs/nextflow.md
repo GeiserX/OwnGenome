@@ -430,7 +430,7 @@ Tools that require external databases (VEP, slivar, clinvar, CPSR, ExpansionHunt
 
 ### FILTER=PASS required
 
-Before any analysis, `VCF_PRECHECK` counts the FILTER values of each sample. For an unfiltered `chip-to-vcf.sh` export, ClinVar can screen the original calls. Clinical filter and slivar receive a working copy with FILTER `.` represented as PASS and the source tag preserved. Use `--allow_unfiltered` to include the export in PharmCAT and PyPGx. Other VCFs without a PASS record stop the run with a message naming the sample, because every PASS-only step would report zero hits. Filter them with your caller's recommended filters, or add `--allow_unfiltered` to treat FILTER `.` as PASS for those files. A VCF with any PASS record is used as given.
+Before any analysis, `VCF_PRECHECK` counts the FILTER values of each sample. The automatic array review applies when every FILTER is `.` and the VCF header contains `##source=OwnGenome-chip-to-vcf`. ClinVar screens the original calls. Clinical filter and slivar receive a working copy with FILTER `.` represented as PASS and the source tag preserved. Reconvert older array exports with `bin/chip-to-vcf.sh` to add the source tag. Set `--allow_unfiltered true` to include these calls in PharmCAT and PyPGx. Other VCFs without a PASS record stop the run with a message naming the sample, because every PASS-only step would report zero hits. Filter them with your caller's recommended filters, or add `--allow_unfiltered` to treat FILTER `.` as PASS for those files. A VCF with any PASS record is used as given.
 
 ### One sample per VCF
 

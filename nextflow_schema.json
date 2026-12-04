@@ -27,7 +27,7 @@
                 },
                 "allow_unfiltered": {
                     "type": "boolean",
-                    "description": "Treat FILTER '.' as PASS in a working copy of a VCF with no PASS records. Unfiltered chip-to-vcf.sh exports need this option for PGx. Clinical filter and slivar can use an automatic copy.",
+                    "description": "Treat FILTER '.' as PASS in a working copy of a VCF with no PASS records. Automatic array review requires all FILTER values to be '.' and the header line ##source=OwnGenome-chip-to-vcf. Enable this option to include those calls in PharmCAT and PyPGx.",
                     "default": false,
                     "fa_icon": "fas fa-filter"
                 },
