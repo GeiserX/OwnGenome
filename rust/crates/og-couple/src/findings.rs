@@ -730,21 +730,24 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
         _ => "full mutation range",
     };
     let estimates: Vec<_> = cn.split('/').collect();
-    let intervals: Vec<_> = ci.unwrap_or("").split('/').collect();
+    let intervals: Vec<_> = ci
+        .unwrap_or("")
+        .split('/')
+        .map(|r| {
+            let (lo, hi) = r.split_once('-')?;
+            let (lo, hi) = (lo.parse::<i64>().ok()?, hi.parse::<i64>().ok()?);
+            (0 <= lo && lo <= hi).then_some((lo, hi))
+        })
+        .collect();
     let mut expanded = 0u8;
     let mut premutations = 0u8;
-    let mut candidate = false;
+    let mut candidate = intervals.iter().flatten().any(|&(_, hi)| hi >= 55);
     let mut unresolved = !matches!(filter, "PASS" | ".") || intervals.len() != estimates.len();
     let mut alleles = Vec::new();
     for (i, estimate) in estimates.iter().enumerate() {
         let size = estimate.parse::<i64>().ok().filter(|&n| n >= 0);
-        let reported_interval = intervals.get(i).and_then(|r| {
-            let (lo, hi) = r.split_once('-')?;
-            let (lo, hi) = (lo.parse::<i64>().ok()?, hi.parse::<i64>().ok()?);
-            (0 <= lo && lo <= hi).then_some((lo, hi))
-        });
-        candidate |=
-            size.is_some_and(|n| n >= 55) || reported_interval.is_some_and(|(_, hi)| hi >= 55);
+        let reported_interval = intervals.get(i).copied().flatten();
+        candidate |= size.is_some_and(|n| n >= 55);
         let Some(n) = size else {
             unresolved = true;
             let label = reported_interval.map_or_else(
@@ -773,6 +776,11 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
     }
     if !candidate {
         return None;
+    }
+    for (lo, hi) in intervals.into_iter().skip(estimates.len()).flatten() {
+        alleles.push(format!(
+            "unresolved repeat interval without an estimate ({lo}–{hi})"
+        ));
     }
     let mut f = Finding::new(
         "FMR1",

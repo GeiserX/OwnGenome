@@ -1233,6 +1233,53 @@ fn cftr_and_hbb_known_recessive_conditions_match_beside_other_labels() {
 }
 
 #[test]
+fn each_explicit_carrier_panel_condition_can_match() {
+    for (label, expected) in [
+        ("Pendred syndrome", true),
+        ("Hearing loss, recessive 4", true),
+        ("A different hearing phenotype", false),
+    ] {
+        let record = hit("chr7", 107_680_004, "SLC26A4", "het", "Pathogenic", 2, None).replace(
+            r#""clinvar_condition":"""#,
+            &format!(r#""clinvar_condition":"{label}""#),
+        );
+        let (b, _) = run(
+            label,
+            &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+        );
+        let carriers = fact(&b, "carrier", "SLC26A4");
+        assert_eq!(!carriers.is_empty(), expected, "{label}: {:?}", facts(&b));
+        if expected {
+            assert_eq!(st(carriers[0], &["condition", "name"]), label);
+            assert!(fact(&b, "monogenic_pathogenic", "SLC26A4").is_empty());
+        }
+    }
+}
+
+#[test]
+fn saved_carrier_mismatch_remains_for_review_for_a_supported_alias() {
+    let pos = 20_189_400;
+    let (reference, alternate) = snv(pos);
+    let record = hit("chr13", pos, "GJB2", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"Deafness, autosomal recessive 1A""#,
+    );
+    let sections = format!(
+        r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}},
+        "carrier":{{"state":"ok","data":{{"uncertain":[
+            {{"gene":"GJB2","variant":"chr13:{pos} {reference}>{alternate}","genotype":"het",
+              "inheritance":"AR","carrier_condition_mismatch":true}}
+        ]}}}}"#
+    );
+    let (b, _) = run("saved-carrier-mismatch", &sections);
+    assert!(fact(&b, "carrier", "GJB2").is_empty(), "{:?}", facts(&b));
+    let reviews = fact(&b, "monogenic_pathogenic", "GJB2");
+    assert_eq!(reviews.len(), 1);
+    assert!(st(reviews[0], &["summary"]).contains("condition"));
+    assert!(get(reviews[0], &["condition", "inheritance"]).is_none());
+}
+
+#[test]
 fn legacy_no_condition_keeps_a_possible_carrier_fact_without_a_disease_label() {
     let cftr = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None)
         .replace(r#","clinvar_condition":"Cystic fibrosis""#, "");
@@ -1270,6 +1317,106 @@ fn x_linked_dmd_heterozygote_has_a_personal_health_fact() {
         !summary.contains("partner") && !summary.contains("not affected"),
         "{summary}"
     );
+}
+
+#[test]
+fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
+    let sites = [5_227_100, 5_227_104];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr11:{pos} {reference}>{alternate}")
+    });
+    for (second_label, same) in [("Beta thalassemia", false), ("Hb SS disease", true)] {
+        let hits = sites
+            .into_iter()
+            .zip(["Hb SS disease", second_label])
+            .map(|(pos, label)| {
+                hit("chr11", pos, "HBB", "het", "Pathogenic", 2, None).replace(
+                    r#""clinvar_condition":"""#,
+                    &format!(r#""clinvar_condition":"{label}""#),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let rows = keys
+            .iter()
+            .map(|key| {
+                format!(
+                    r#"{{"gene":"HBB","variant":"{key}","genotype":"het",
+                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    keys[0], keys[1]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let (b, _) = run(
+            second_label,
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let facts = fact(&b, "monogenic_pathogenic", "HBB");
+        assert_eq!(facts.len(), 1, "{facts:?}");
+        assert_eq!(arr(facts[0], "variants").len(), 2);
+        assert!(st(facts[0], &["summary"]).contains("separate copies"));
+        assert_eq!(get(facts[0], &["condition"]).is_some(), same, "{facts:?}");
+    }
+}
+
+#[test]
+fn each_proven_trans_pair_uses_the_surviving_facts_for_its_gene() {
+    let sites = [117_300_000, 117_300_004, 117_300_008];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr7:{pos} {reference}>{alternate}")
+    });
+    let rows = [(0, 1), (1, 1), (2, 2)]
+        .map(|(index, partner)| {
+            format!(
+                r#"{{"gene":"CFTR","variant":"{}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[index], keys[0], keys[partner]
+            )
+        })
+        .join(",");
+    for count in [3, 2] {
+        let hits = sites[..count]
+            .iter()
+            .map(|&pos| hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None))
+            .collect::<Vec<_>>()
+            .join(",");
+        let (b, _) = run(
+            &format!("trans-allele-index-{count}"),
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let calls = fact(&b, "monogenic_pathogenic", "CFTR");
+        let pairs: Vec<_> = calls
+            .iter()
+            .map(|call| {
+                arr(call, "variants")
+                    .iter()
+                    .map(|variant| get(variant, &["pos"]).unwrap().clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let expected = sites[1..count]
+            .iter()
+            .map(|&pos| {
+                vec![
+                    Value::Int(i128::from(sites[0])),
+                    Value::Int(i128::from(pos)),
+                ]
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(pairs, expected, "{calls:?}");
+        if calls.len() == 2 {
+            assert_ne!(st(calls[0], &["id"]), st(calls[1], &["id"]));
+        }
+    }
 }
 
 #[test]
