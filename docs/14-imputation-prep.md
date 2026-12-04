@@ -48,11 +48,12 @@ docker run --rm \
 The 0/0 calls matter when you merge this sample's files with other samples before the upload: there they tell a 0/0 genotype from a missing one. In a single-sample upload they add nothing, because the Michigan server's input QC [excludes monomorphic sites](https://genepi.github.io/michigan-imputationserver/pipeline/) (a 0/0 or 1/1 site in the only sample is one) and alleles other than A, C, G and T (a 0/0 call has the ALT `.`).
 
 ```bash
-# CHROM<TAB>POS per line, or a VCF of the panel's sites, inside GENOME_DIR
+# CHROM<TAB>POS per line, or a VCF of the panel's sites, inside GENOME_DIR.
+# Use normalized GRCh38 contig names, such as chr1 and chrX.
 IMPUTATION_SITES=${GENOME_DIR}/reference/panel_sites.tsv ./scripts/14-imputation-prep.sh your_sample
 ```
 
-A panel of tens of millions of sites needs a few GB of memory for this. Without `IMPUTATION_SITES` and with a gVCF present, the step prints how to use it.
+If no usable panel record overlaps chr1 through chr22 or chrX, the step exits with an error and preserves the existing MIS outputs. A panel of tens of millions of sites needs a few GB of memory for this. Without `IMPUTATION_SITES` and with a gVCF present, the step prints how to use it.
 
 ## Server Options
 | Server | Panel | Samples | Build | URL |
