@@ -87,6 +87,35 @@ lint() {
   echo "OK: ${n} fragment(s) in ${DIR}/ read as changelog bullets"
 }
 
+# A release can include a feature from the same branch. Its fragment must
+# have been committed and then joined in full into this release entry.
+joined_branch_fragments() {
+  local base=$1 version=$2 release fragment deleted body found=0
+  release=$(awk -v heading="## $version" '
+    $0 == heading { in_release=1; next }
+    in_release && /^## / { exit }
+    in_release { print }
+  ' "$ROOT/CHANGELOG.md")
+  while IFS= read -r fragment; do
+    case "$fragment" in
+      "$DIR/README.md") continue ;;
+      "$DIR/"*.md) ;;
+      *) continue ;;
+    esac
+    deleted=$(g log --no-merges -1 --format=%H --diff-filter=D "$base..HEAD" -- "$fragment")
+    [ -n "$deleted" ] || return 1
+    body=$(g show "$deleted^:$fragment" | awk '
+      /[^[:space:]]/ { if (!first) first=NR; last=NR }
+      { lines[NR]=$0 }
+      END { if (first) for (i=first; i<=last; i++) print lines[i] }
+    ') || return 1
+    [ -n "$body" ] || return 1
+    [[ $'\n'$release$'\n' == *$'\n'"$body"$'\n'* ]] || return 1
+    found=1
+  done < <(g log --no-merges --format= --name-only --diff-filter=A "$base..HEAD" -- "$DIR/" | sort -u)
+  [ "$found" = 1 ]
+}
+
 # check_base BASE: what HEAD changes since BASE needs a fragment, or a way out.
 check_base() {
   local BASE=$1 changed user added removed version emails bullets
@@ -107,14 +136,16 @@ check_base() {
     echo "OK: no user-facing file changed since ${BASE}, so no fragment is needed"
     return 0
   fi
-  # A version bump consumes the fragments instead of adding one.
+  # A version bump consumes the fragments instead of leaving them in changelog.d.
   if [ -n "$removed" ] && [ -z "$(fragments)" ] &&
-    ! grep -qvxE 'UPGRADING[.]md|nextflow[.]config|rust/Cargo[.](toml|lock)' <<< "$user" &&
     grep -qxF nextflow.config <<< "$user" &&
     version=$(bash "$(dirname "$0")/check-release.sh" --repo "$ROOT" declared 2>/dev/null) &&
     grep -qxF "+## ${version#OK: declared version }" < <(g diff -U0 "$BASE" HEAD -- CHANGELOG.md); then
-    echo "OK: release metadata changed and the release entry joins the fragments"
-    return 0
+    if ! grep -qvxE 'UPGRADING[.]md|nextflow[.]config|rust/Cargo[.](toml|lock)' <<< "$user" ||
+      joined_branch_fragments "$BASE" "${version#OK: declared version }"; then
+      echo "OK: release metadata changed and the release entry joins the fragments"
+      return 0
+    fi
   fi
   added=$(g diff --name-only --diff-filter=AM "$BASE" HEAD -- "${DIR}/" | grep -vxF "${DIR}/README.md" || true)
   if [ -n "$added" ]; then
