@@ -439,7 +439,8 @@ fn read_pair(row: &pycompat::csv::DictRow, sample: &str) -> Result<ReadPair, &'s
 }
 
 /// Step 06's indexed, normalized sample VCF still holds the ALT alleles
-/// that ClinVar filtered out. Query each candidate position exactly once.
+/// that ClinVar filtered out and complete reference calls for named alleles.
+/// Query each candidate position exactly once.
 fn verified_sites(
     path: &str,
     sample: &str,
@@ -513,6 +514,13 @@ fn verified_sites(
                 }
                 Ok(())
             })());
+        }
+        // An explicit reference call for this exact allele can contradict a
+        // cached hit. A different ALT alone cannot establish its dosage.
+        for (allele, ns) in &complete {
+            if ns.len() == 1 && ns.contains(&0) && !alternate.contains(allele) {
+                verified.insert(allele.clone(), 0);
+            }
         }
         if alternate.len() == 1
             && let Some(allele) = alternate.pop_first()
@@ -817,7 +825,7 @@ pub(super) fn evaluate(
                     SourceSites::Verified(v) => Gt::parse(calls[i].gt.as_bytes())
                         .as_ref()
                         .and_then(indexed_dosage)
-                        .is_some_and(|n| v.get(k) == Some(&n)),
+                        .is_some_and(|n| n > 0 && v.get(k) == Some(&n)),
                 }
         })
         .collect();
@@ -975,11 +983,15 @@ pub(super) fn evaluate(
             && independent(i, j)
             && phase_of(i).is_none_or(|left| Some(left) != phase_of(j))
     };
-    // Two-variant wording needs two supported sequence calls. This does
-    // not establish whether those alternates occupy different copies.
+    // Two-variant wording needs two supported sequence calls. An explicit
+    // indexed dosage can contradict a het; a missing record, such as for a
+    // synthesized combined allele, leaves the original call as supplied.
     let qualifies = |i: usize| {
         let c = &calls[i];
+        let contradicted = matches!(&ctx.source, SourceSites::Verified(sites)
+            if sites.get(&keys[i]).is_some_and(|&dosage| dosage != 1));
         known[i] == Some(1)
+            && !contradicted
             && !conflicts[i]
             && !disputed[i]
             && !c.excluded
