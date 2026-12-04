@@ -397,6 +397,44 @@ fn one_t1k_allele_needs_corroboration() {
 }
 
 #[test]
+fn a_single_optitype_allele_cannot_corroborate_two_copies() {
+    let d = Scratch::new("partial-optitype");
+    let hla = d.put("t.tsv", &t1k_row("HLA-B", "HLA-B*35:01:01", 60, ".", 0));
+    let t1k = read_t1k(&hla, &HLA_GENES).unwrap();
+    let ot = read_optitype(&d.put("o.tsv", &optitype(("A*01:01", "A*01:01"), ("B*35:01", "."))))
+        .unwrap();
+
+    let row = hla_row("HLA-B", Some(&t1k), Some(&ot), true);
+    assert_eq!(row.decision, Decision::Withheld("indeterminate"));
+    assert!(row.evidence.ends_with("OptiType: *35:01"));
+    let rows = concordance_rows(&t1k, &ot);
+    let b = rows.iter().find(|row| row[0] == "HLA-B").unwrap();
+    assert_eq!(b[2], "*35:01");
+    assert_eq!(b[3], "not compared");
+}
+
+#[test]
+fn a_single_tied_t1k_allele_cannot_corroborate_a_mixed_pair() {
+    let d = Scratch::new("single-tied");
+    let hla = d.put(
+        "t.tsv",
+        &t1k_row("HLA-B", "HLA-B*35:01:01,HLA-B*44:02:01", 60, ".", 0),
+    );
+    let t1k = read_t1k(&hla, &HLA_GENES).unwrap();
+    let ot = read_optitype(&d.put(
+        "o.tsv",
+        &optitype(("A*01:01", "A*01:01"), ("B*35:01", "B*44:02")),
+    ))
+    .unwrap();
+
+    let row = hla_row("HLA-B", Some(&t1k), Some(&ot), true);
+    assert_eq!(row.decision, Decision::Withheld("indeterminate"));
+    let rows = concordance_rows(&t1k, &ot);
+    let b = rows.iter().find(|row| row[0] == "HLA-B").unwrap();
+    assert_eq!(b[3], "no");
+}
+
+#[test]
 fn cyp2d6_agreement_is_not_withheld_for_pypgx_evidence_columns() {
     let d = Scratch::new("cyp");
     let pypgx = d.put(
