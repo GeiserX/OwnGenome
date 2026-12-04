@@ -335,7 +335,7 @@ fn lrp12_uses_the_published_expansion_range_with_sizing_evidence() {
         let d = Dir::new("repeat-policy-lrp12");
         d.put(
             "S/expansion_hunter/S_eh_stranger.vcf",
-            &format!("chr1\t100\t.\tA\t<STR{n}>\t.\t{filter}\tREPID=LRP12;STR_STATUS={raw};STR_NORMAL_MAX=45;STR_PATHOLOGIC_MIN=85;Source=STRchive;SourceId=OPDM1_LRP12\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}\n"),
+            format!("chr1\t100\t.\tA\t<STR{n}>\t.\t{filter}\tREPID=LRP12;STR_STATUS={raw};STR_NORMAL_MAX=45;STR_PATHOLOGIC_MIN=85;Source=STRchive;SourceId=OPDM1_LRP12\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}\n"),
         );
         let v = summary(&d, None);
         let data = at(&v, &["sections", "expansions", "data"]);
