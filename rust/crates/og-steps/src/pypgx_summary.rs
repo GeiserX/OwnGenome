@@ -871,6 +871,11 @@ mod tests {
         ] {
             assert_eq!(cyp2d6_phenotype(diplotype), Some(expected), "{diplotype}");
         }
+        assert_eq!(
+            cyp2d6_phenotype("*2x2/*2x2"),
+            Some("Ultrarapid Metabolizer")
+        );
+        assert_eq!(cyp2d6_phenotype("*1/*10x3"), None);
         assert_eq!(cyp2d6_phenotype("*1xN/*4"), None);
         assert_eq!(cyp2d6_phenotype("*2/*22"), None);
     }
