@@ -13,5 +13,6 @@ workflow {
     reference = file(params.reference, checkIfExists: true)
     index = file("${reference}.fai", checkIfExists: true)
     par = file("${projectDir}/../../assets/par_grch38.bed", checkIfExists: true)
-    DEEPVARIANT(samples, reference, index, par, [])
+    validator = file("${projectDir}/../lib/input-validation.sh", checkIfExists: true)
+    DEEPVARIANT(samples, reference, index, par, [], validator)
 }
