@@ -465,3 +465,39 @@ fn cyp2d6_agreement_is_not_withheld_for_pypgx_evidence_columns() {
         "CYP2D6\t*1/*4\tyes\tpypgx and Cyrius agree; the depth check passed"
     );
 }
+
+#[test]
+fn conflicting_duplicate_t1k_rows_withhold_the_locus_in_either_order() {
+    let dir = Scratch::new("duplicate-t1k");
+    let a = t1k_row("HLA-A", "HLA-A*02:01:01", 60, "HLA-A*24:02:01", 60);
+    let ordinary = t1k_row("HLA-B", "HLA-B*07:02:01", 60, "HLA-B*08:01:01", 60);
+    let marker = t1k_row("HLA-B", "HLA-B*57:01:01", 60, "HLA-B*08:01:01", 60);
+    let same = dir.put("same.tsv", &format!("{a}{marker}{marker}"));
+    let (calls, _) = outside(&dir, &[("hla", &same)], false);
+    assert!(
+        calls.lines().any(|row| row.starts_with("HLA-B\t")
+            && row.contains("*57:01")
+            && row.contains("*08:01")),
+        "{calls}"
+    );
+
+    let incomplete = "HLA-B\t1\tHLA-B*07:02:01\n";
+    for (first, second) in [
+        (ordinary.as_str(), marker.as_str()),
+        (marker.as_str(), ordinary.as_str()),
+        (incomplete, marker.as_str()),
+        (marker.as_str(), incomplete),
+    ] {
+        let path = dir.put("conflict.tsv", &format!("{a}{first}{second}"));
+        let (calls, consensus) = outside(&dir, &[("hla", &path)], false);
+        assert!(calls.contains("HLA-A\t"), "{calls}");
+        assert!(
+            !calls.contains("HLA-B\t"),
+            "conflicting T1K rows produced {calls}"
+        );
+        assert!(
+            consensus.contains("HLA-B\tindeterminate\tno\tT1K reported conflicting rows"),
+            "{consensus}"
+        );
+    }
+}

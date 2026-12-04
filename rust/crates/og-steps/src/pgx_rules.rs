@@ -294,16 +294,41 @@ impl Allele {
     }
 }
 
+/// Whether two T1K rows carry the same allele candidates and qualities.
+/// Alleles are unphased, and candidate order within an allele is immaterial.
+pub fn same_t1k_evidence(left: &[Allele], right: &[Allele]) -> bool {
+    fn names(name: &str) -> Vec<&str> {
+        let mut names: Vec<_> = name
+            .split(',')
+            .map(strip)
+            .map(|name| name.strip_prefix("HLA-").unwrap_or(name))
+            .filter(|name| !name.is_empty())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+    let same = |a: &Allele, b: &Allele| a.quality == b.quality && names(&a.name) == names(&b.name);
+    match (left, right) {
+        ([], []) => true,
+        ([a], [b]) => same(a, b),
+        ([a, b], [c, d]) => (same(a, c) && same(b, d)) || (same(a, d) && same(b, c)),
+        _ => false,
+    }
+}
+
 /// T1K's alleles per gene, for the genes asked for. T1K's genotype TSV:
 /// gene, number of distinct alleles, then allele, abundance, quality twice
-/// (`.` when there is no second allele). The last row of a gene wins.
-pub type T1k = Vec<(String, Vec<Allele>)>;
+/// (`.` when there is no second allele). A conflicting locus stores `None`.
+pub type T1k = Vec<(String, Option<Vec<Allele>>)>;
 
-/// The alleles of `gene` in `t1k`, none when T1K wrote no row for it.
-fn alleles_of<'a>(t1k: &'a T1k, gene: &str) -> &'a [Allele] {
+const CONFLICTING_T1K_ROWS: &str = "T1K reported conflicting rows for this locus";
+
+/// A missing row has an empty slice. Conflicting rows have no usable call.
+fn alleles_of<'a>(t1k: &'a T1k, gene: &str) -> Option<&'a [Allele]> {
     t1k.iter()
         .find(|(g, _)| g == gene)
-        .map_or(&[], |(_, a)| a.as_slice())
+        .map_or(Some(&[]), |(_, alleles)| alleles.as_deref())
 }
 
 /// Reads T1K's genotype TSV for `genes`.
@@ -312,22 +337,36 @@ pub fn read_t1k(path: &str, genes: &[&str]) -> Result<T1k, Error> {
     for line in TextLines::open(path, Utf8::Strict)? {
         let line = line.map_err(|e| Error::io(&e, path))?;
         let fields: Vec<&str> = chomp(&line).split('\t').collect();
-        if fields.len() < 5 || !genes.contains(&fields[0]) {
+        if fields.len() < 3 || !genes.contains(&fields[0]) {
             continue;
         }
-        let mut alleles = Vec::new();
-        for i in [2, 5] {
-            if i + 2 < fields.len() && !matches!(fields[i], "" | ".") {
-                let quality = pycompat::num::parse_float(fields[i + 2]).unwrap_or(-1.0);
-                alleles.push(Allele {
-                    name: fields[i].to_owned(),
+        let alleles = [2, 5]
+            .into_iter()
+            .filter_map(|i| {
+                let name = *fields.get(i)?;
+                if matches!(name, "" | ".") {
+                    return None;
+                }
+                let quality = fields
+                    .get(i + 2)
+                    .and_then(|q| pycompat::num::parse_float(q).ok())
+                    .unwrap_or(-1.0);
+                Some(Allele {
+                    name: name.to_owned(),
                     quality,
-                });
-            }
-        }
+                })
+            })
+            .collect::<Vec<_>>();
         match out.iter_mut().find(|(g, _)| g == fields[0]) {
-            Some(slot) => slot.1 = alleles,
-            None => out.push((fields[0].to_owned(), alleles)),
+            Some((_, recorded)) => {
+                if recorded
+                    .as_ref()
+                    .is_some_and(|first| !same_t1k_evidence(first, &alleles))
+                {
+                    *recorded = None;
+                }
+            }
+            None => out.push((fields[0].to_owned(), Some(alleles))),
         }
     }
     Ok(out)
@@ -528,7 +567,9 @@ pub fn hla_row(
     let Some(t1k) = t1k else {
         return Row::withheld(gene, "not typed", "HLA typing (step 08) did not run", "-");
     };
-    let alleles = alleles_of(t1k, gene);
+    let Some(alleles) = alleles_of(t1k, gene) else {
+        return Row::withheld(gene, "indeterminate", CONFLICTING_T1K_ROWS, "-");
+    };
     if alleles.is_empty() {
         return Row::withheld(gene, "not typed", "T1K reported no allele", "-");
     }
@@ -629,10 +670,13 @@ pub fn hla_row(
 pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
     let mut rows = Vec::new();
     for gene in OPTITYPE_GENES {
-        let alleles = alleles_of(t1k, gene);
+        let called = alleles_of(t1k, gene);
+        let alleles = called.unwrap_or_default();
         let ot = optitype_of(optitype, gene);
         let pair = optitype_comparison_pair(gene, alleles);
-        let t_txt = if alleles.is_empty() {
+        let t_txt = if called.is_none() {
+            "unresolved".to_owned()
+        } else if alleles.is_empty() {
             "no call".to_owned()
         } else {
             pair_text(&pair)
@@ -644,7 +688,9 @@ pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
         };
         let names: Vec<&str> = alleles.iter().map(|a| a.name.as_str()).collect();
         let mut suffix_only = false;
-        let (agree, mut note) = if alleles.is_empty() || ot.is_empty() {
+        let (agree, mut note) = if called.is_none() {
+            ("not compared", CONFLICTING_T1K_ROWS.to_owned())
+        } else if alleles.is_empty() || ot.is_empty() {
             ("not compared", "a caller made no call".to_owned())
         } else if ot.len() == 1 {
             (
