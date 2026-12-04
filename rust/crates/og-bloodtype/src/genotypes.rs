@@ -579,7 +579,7 @@ fn read_record(
             ));
         }
     }
-    if !matches!(filt, "PASS" | ".") && !(all_ref && filt == "RefCall") {
+    if !(matches!(filt, "PASS" | ".") || (all_ref && filt == "RefCall")) {
         return Some(Reading::no_call(doubt, format!("FILTER {filt}")));
     }
     let n = alleles
