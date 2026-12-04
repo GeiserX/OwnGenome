@@ -9,6 +9,8 @@
 #   - PRS_ACADEMIC with another value than true or false is refused.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+
+use_output_hook
 # shellcheck source=../../versions.env
 . "${REPO_ROOT}/versions.env"
 
@@ -58,7 +60,6 @@ export FAKE_DOWNLOAD_DIR="${CASE_WORK}/downloads" FETCH_TRIES=1 FETCH_WAIT=0
 mkdir -p "$FAKE_DOWNLOAD_DIR"
 for id in $ACADEMIC; do printf '%b' "$BODY" | gzip -nc > "${FAKE_DOWNLOAD_DIR}/${id}_hmPOS_GRCh38.txt.gz"; done
 
-use_output_hook
 cat > "${CASE_WORK}/hook-prs" <<'HOOK'
 #!/usr/bin/env bash
 set -euo pipefail
