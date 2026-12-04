@@ -53,7 +53,11 @@ plant_mac() {  # plant_mac HASH: the macOS pair, stamped with HASH
 }
 
 committed_hash() {
-  printf '%s\n' "$(g rev-parse HEAD:rust)" "$(g rev-parse HEAD:assets/imprinted_regions.tsv HEAD:assets/acmg_sf.tsv HEAD:assets/cpsr_acmg_primary.txt)" | g hash-object --stdin
+  local assets
+  assets=$(g rev-parse HEAD:assets/imprinted_regions.tsv HEAD:assets/acmg_sf.tsv \
+    HEAD:assets/acmg_sf_extra_spans.tsv HEAD:assets/carrier_genes.tsv \
+    HEAD:assets/cpsr_acmg_primary.txt HEAD:assets/ownhealth/sensitive_genes.tsv) || return 1
+  printf '%s\n' "$(g rev-parse HEAD:rust)" "$assets" | g hash-object --stdin
 }
 h0=$(bash "$OG" tree-hash)
 [ "$h0" = "$(committed_hash)" ] && ok "source hash covers rust/ and the embedded table" || bad "source hash omits an input"
@@ -77,7 +81,8 @@ out=$(bash "$OG" check); rc=$?
 expect "binaries of this rust/: OK" "$rc" 0 "$out" "OK: og is built for x86_64, aarch64*${h0}*"
 out=$(bash "$OG" built); [ "$out" = "$h0" ] && ok "built prints the one hash" || bad "built printed '${out}'"
 
-for extra_asset in assets/acmg_sf.tsv assets/cpsr_acmg_primary.txt; do
+for extra_asset in assets/acmg_sf.tsv assets/acmg_sf_extra_spans.tsv assets/carrier_genes.tsv \
+  assets/cpsr_acmg_primary.txt assets/ownhealth/sensitive_genes.tsv; do
   cp "${C}/${extra_asset}" "${T}/extra.saved"
   printf '\n# edited source\n' >> "${C}/${extra_asset}"
   if [ "$(bash "$OG" tree-hash)" != "$h0" ]; then
