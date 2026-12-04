@@ -125,7 +125,10 @@ run_expect 0 bloodtype "${SCRIPTS}/41-bloodtype.sh" sample1
 [ "$(awk -F'\t' '$4 == "RHD_GENE" {n++} END {print n + 0}' "${S}/bloodtype/sample1_bloodtype_depth.tsv")" = 1 ] \
   || fail "step 41: the depth table has no RHD_GENE row"
 R=$(awk -F'\t' '$1 == "RhD"' "${S}/bloodtype/sample1_bloodtype.tsv")
-case "$R" in *"not determined"*"RHD/RHD (RHD copies by read depth 2.00)"*) ;; *) fail "step 41: two RHD copies with no pseudogene call expected: ${R}" ;; esac
+case "$R" in
+  $'RhD\tnot determined\tRHD copies by read depth 2.00\tnot determined\tRHD pseudogene (RHD*08N.01) not checked:'*) ;;
+  *) fail "step 41: read depth should report two RHD copies and leave RhD undetermined: ${R}" ;;
+esac
 
 # --- step 46 ---------------------------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
