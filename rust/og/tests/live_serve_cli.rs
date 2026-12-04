@@ -278,3 +278,57 @@ fn a_post_to_the_browser_port_never_prints_the_token() {
     );
     assert!(!err.contains(token), "stderr shows the ingest token: {err}");
 }
+
+fn stdin_results(summary: &[u8]) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_og"))
+        .args(["live", "results", "--summary", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(summary).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn stdin_results_withhold_secondary_annotsv_rows() {
+    let output = stdin_results(
+        br#"{"sample":"SYNTHETIC","secondary_findings":false,"sections":{
+          "annotsv":{"state":"ok","data":{"count":3,"rows":[
+            {"type":"DEL","sv":"19:11088300-11089418","genes":[],"acmg_class":"4","support":null},
+            {"type":"DEL","sv":"19:1000-2000","genes":["ACVRL1"],"acmg_class":"4","support":null},
+            {"type":"DEL","sv":"19:3000-4000","genes":[],"acmg_class":"4","support":null}
+          ]}}}}
+        "#,
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let result = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        result.contains("19:3000-4000"),
+        "unrelated AnnotSV row is missing"
+    );
+    assert!(
+        !result.contains("19:11088300-11089418") && !result.contains("19:1000-2000"),
+        "stdin disclosed secondary AnnotSV rows"
+    );
+}
+
+#[test]
+fn stdin_results_require_a_filtered_summary() {
+    for summary in [
+        r#"{"sample":"SYNTHETIC","sections":{}}"#,
+        r#"{"sample":"SYNTHETIC","secondary_findings":true,"sections":{}}"#,
+    ] {
+        let output = stdin_results(summary.as_bytes());
+        assert_eq!(output.status.code(), Some(1), "accepted {summary}");
+        assert!(output.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Generate a filtered summary first.")
+        );
+    }
+}

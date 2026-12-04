@@ -1887,7 +1887,7 @@ fn args(argv: &[String]) -> Result<Args, String> {
     Ok(args)
 }
 
-/// Dispatch the live results verb. The summary may be read from stdin with `-`.
+/// Dispatch the live results verb. With `-`, read a filtered summary from stdin.
 pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if argv
         .iter()
@@ -1911,18 +1911,17 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         }
         .map_err(|e| e.to_string())?;
         let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;
-        let mut hide_secondary = false;
+        // Stdin has no sample directory that can authorize secondary AnnotSV rows.
+        let mut hide_secondary = args.summary == "-";
         if args.summary != "-" && !args.tag_search {
             let dir = std::path::Path::new(&args.summary)
                 .parent()
                 .unwrap_or(std::path::Path::new("."));
             hide_secondary =
                 !og_summary::secondary_findings::enabled(dir).map_err(|e| e.to_string())?;
-            if hide_secondary && !og_summary::secondary_findings::filtered(&root) {
-                return Err(
-                    "secondary findings are off. Generate a filtered summary first.".into(),
-                );
-            }
+        }
+        if hide_secondary && !args.tag_search && !og_summary::secondary_findings::filtered(&root) {
+            return Err("secondary findings are off. Generate a filtered summary first.".into());
         }
         let result = if args.tag_search {
             let root = pycompat::json::loads(&text).map_err(|e| e.to_string())?;

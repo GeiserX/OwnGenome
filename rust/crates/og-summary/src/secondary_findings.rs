@@ -100,10 +100,13 @@ pub(crate) fn no_assigned_genes(genes: &str) -> bool {
         .all(|gene| matches!(gene.trim(), "" | "."))
 }
 
-/// AnnotSV start is the base before the first affected base, and its end
-/// is inclusive. The reference span is 1-based and closed.
-pub(crate) fn hides_annotsv_span(chrom: &str, start: &str, end: &str) -> bool {
+/// AnnotSV records normally start at the anchor before the affected span.
+/// Projected deletions start at the first deleted base. Ends are inclusive.
+pub(crate) fn hides_annotsv_span(chrom: &str, start: &str, end: &str, projected: bool) -> bool {
     let (Ok(start), Ok(end)) = (start.trim().parse::<u64>(), end.trim().parse::<u64>()) else {
+        return false;
+    };
+    let Some(start) = start.checked_sub(u64::from(projected)) else {
         return false;
     };
     let chrom = chrom_key(chrom.trim());
@@ -216,11 +219,11 @@ mod tests {
                 "invalid span for {gene}"
             );
         }
-        assert!(!hides_annotsv_span("chr17", "43044800", "43045000"));
-        assert!(hides_annotsv_span("Chr12", "51906907", "51906908"));
-        assert!(!hides_annotsv_span("12", "51923361", "51923362"));
-        assert!(hides_annotsv_span("12", "51900000", "52000000"));
-        assert!(!hides_annotsv_span("Y", "51900000", "52000000"));
+        assert!(!hides_annotsv_span("chr17", "43044800", "43045000", false));
+        assert!(hides_annotsv_span("Chr12", "51906907", "51906908", false));
+        assert!(!hides_annotsv_span("12", "51923361", "51923362", false));
+        assert!(hides_annotsv_span("12", "51900000", "52000000", false));
+        assert!(!hides_annotsv_span("Y", "51900000", "52000000", false));
     }
 
     #[test]

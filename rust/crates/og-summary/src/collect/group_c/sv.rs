@@ -212,6 +212,20 @@ fn sample_format(r: &DictRow, head: &[String]) -> HashMap<String, String> {
         .collect()
 }
 
+fn projected_deletion(row: &DictRow) -> Option<bool> {
+    match row.get("OG_Projected_deletion").flatten() {
+        Some("yes") => Some(true),
+        Some("no") => Some(false),
+        _ => None,
+    }
+}
+
+/// Older deletion rows may have either start convention. Treat their first
+/// base as affected to keep an ambiguous boundary out of an opted-out result.
+fn deletion_start_is_inclusive(projected: Option<bool>, kind: &str) -> bool {
+    projected.unwrap_or_else(|| kind.eq_ignore_ascii_case("DEL"))
+}
+
 /// Step 05's class 4 and 5 SVs, each with the callers that support it from
 /// step 22's consensus; a call step 05's rules moved to class 3 listed
 /// apart.
@@ -258,7 +272,12 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
             let genes = cell("Gene_name");
             !(hides(genes)
                 || (no_assigned_genes(genes)
-                    && hides_annotsv_span(cell("SV_chrom"), cell("SV_start"), cell("SV_end"))))
+                    && hides_annotsv_span(
+                        cell("SV_chrom"),
+                        cell("SV_start"),
+                        cell("SV_end"),
+                        deletion_start_is_inclusive(projected_deletion(row), cell("SV_type")),
+                    )))
         });
     }
     let mut cons = c.find1(format!("sv_merged/{}_sv_consensus.vcf.gz", c.s()));
@@ -339,6 +358,11 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
                 s(&super::util::or(r, "Population_source", "")),
             )
             .set("common", Value::Bool(at(r, "Common")? == Some("yes")));
+        let row = if let Some(projected) = projected_deletion(r) {
+            row.set("projected_deletion", Value::Bool(projected))
+        } else {
+            row
+        };
         let evidence_value = |index| super::util::opt_s(r.cells().get(index).map(String::as_str));
         let row = if let Some(index) = benign_match {
             row.set("benign_match", evidence_value(index))
@@ -404,10 +428,17 @@ fn annotsv_counts(rows: &[Value]) -> [(&'static str, Value); 4] {
     ]
 }
 
-fn saved_annotsv_overlaps(row: &Value) -> bool {
+fn saved_annotsv_is_withheld(row: &Value) -> bool {
     let Value::Object(fields) = row else {
         return false;
     };
+    if let Some(Value::Array(genes)) = fields.get("genes")
+        && genes
+            .iter()
+            .any(|v| matches!(v, Value::Str(gene) if hides(gene)))
+    {
+        return true;
+    }
     let unnamed = match fields.get("genes") {
         None | Some(Value::Null) => true,
         Some(Value::Array(genes)) => genes
@@ -418,6 +449,15 @@ fn saved_annotsv_overlaps(row: &Value) -> bool {
     let Some(Value::Str(locus)) = fields.get("sv") else {
         return false;
     };
+    let projected = match fields.get("projected_deletion") {
+        Some(Value::Bool(value)) => Some(*value),
+        _ => None,
+    };
+    let kind = match fields.get("type") {
+        Some(Value::Str(value)) => value.as_str(),
+        _ => "",
+    };
+    let inclusive = deletion_start_is_inclusive(projected, kind);
     unnamed
         && locus
             .rsplit_once(':')
@@ -426,11 +466,11 @@ fn saved_annotsv_overlaps(row: &Value) -> bool {
                     .split_once('-')
                     .map(|(start, end)| (chrom, start, end))
             })
-            .is_some_and(|(chrom, start, end)| hides_annotsv_span(chrom, start, end))
+            .is_some_and(|(chrom, start, end)| hides_annotsv_span(chrom, start, end, inclusive))
 }
 
-/// Whether a report generated from this summary can show an unnamed
-/// AnnotSV call that the current span guard would withhold.
+/// Whether a report generated from this summary can show a secondary
+/// AnnotSV row that the current guard would withhold.
 pub fn saved_annotsv_has_withheld_spans(summary: &Value) -> bool {
     fn field<'a>(data: &'a Value, key: &str) -> Option<&'a Value> {
         pycompat::value::get(data, key).ok().flatten()
@@ -440,13 +480,13 @@ pub fn saved_annotsv_has_withheld_spans(summary: &Value) -> bool {
         .try_fold(summary, field);
     data.is_some_and(|data| {
         ["rows", "downgraded"].into_iter().any(|key| {
-            matches!(field(data, key), Some(Value::Array(rows)) if rows.iter().any(saved_annotsv_overlaps))
+            matches!(field(data, key), Some(Value::Array(rows)) if rows.iter().any(saved_annotsv_is_withheld))
         })
     })
 }
 
-/// Apply the span guard to AnnotSV rows in an already filtered saved summary.
-/// Older summaries carry the opt-out marker but were written without this guard.
+/// Withhold secondary AnnotSV rows when the caller has no applicable opt-in.
+/// Older summaries can carry the opt-out marker without the coordinate guard.
 pub fn prune_saved_annotsv(summary: &mut Value) {
     if let Value::Object(root) = summary
         && let Some(Value::Object(sections)) = root.get_mut("sections")
@@ -455,7 +495,7 @@ pub fn prune_saved_annotsv(summary: &mut Value) {
     {
         if let Some(Value::Array(rows)) = data.get_mut("rows") {
             let before = rows.len();
-            rows.retain(|row| !saved_annotsv_overlaps(row));
+            rows.retain(|row| !saved_annotsv_is_withheld(row));
             if rows.len() != before {
                 let total = count(rows.len());
                 let counts = annotsv_counts(rows);
@@ -468,7 +508,7 @@ pub fn prune_saved_annotsv(summary: &mut Value) {
             }
         }
         if let Some(Value::Array(rows)) = data.get_mut("downgraded") {
-            rows.retain(|row| !saved_annotsv_overlaps(row));
+            rows.retain(|row| !saved_annotsv_is_withheld(row));
         }
     }
 }
@@ -507,6 +547,82 @@ mod tests {
 
     fn report_counts(data: &Value) -> [&Value; 4] {
         ["count", "single_caller", "exon_edge", "common"].map(|key| report_field(data, key))
+    }
+
+    #[test]
+    fn annotsv_projected_deletion_withholds_last_base_of_secondary_gene() {
+        use crate::collect::{Group, Input, collect};
+        use crate::secondary_findings::{PREFERENCE, can_mark_annotsv_spans_filtered};
+        use crate::testutil::Dir;
+
+        let dir = Dir::new("annotsv-projected-opt-out");
+        dir.put(
+            "S/annotsv/S_sv_class4_5_checked.tsv",
+            concat!(
+                "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tGene_name\tExon_edge\tPopulation_AF\tCommon\tOG_Projected_deletion\n",
+                "PROJECTED\tchr12\t51923361\t51923461\tDEL\t4\tmanta\t\tno\t\tno\tyes\n",
+                "ANCHOR\t12\t51923361\t51923461\tDEL\t4\tmanta\t\tno\t\tno\tno\n",
+            ),
+        );
+        let collect_summary = |opted_in| {
+            dir.put(
+                &format!("S/{PREFERENCE}"),
+                if opted_in { "true\n" } else { "false\n" },
+            );
+            collect(&Input {
+                sample: "S".into(),
+                sample_dir: dir.path("S"),
+                declared_sex: None,
+                assets: dir.path("assets"),
+                group: Group::C,
+                tables: dir.path("bin"),
+            })
+            .unwrap()
+            .to_json()
+        };
+        let check_rows = |summary: &Value, expected| {
+            let section = report_field(report_field(summary, "sections"), "annotsv");
+            assert_eq!(report_field(section, "state"), &s("ok"));
+            let rows = report_rows(report_field(section, "data"), "rows");
+            assert_eq!(rows.len(), expected);
+            assert_eq!(
+                report_field(rows.last().unwrap(), "sv"),
+                &s("12:51923361-51923461")
+            );
+        };
+        check_rows(&collect_summary(true), 2);
+        let filtered = collect_summary(false);
+        check_rows(&filtered, 1);
+        assert!(can_mark_annotsv_spans_filtered(&filtered));
+    }
+
+    #[test]
+    fn saved_annotsv_ambiguous_deletion_cannot_attest_span_filtering() {
+        use crate::secondary_findings::can_mark_annotsv_spans_filtered;
+
+        let mut saved = pycompat::json::loads(
+            r#"{"secondary_findings":false,"sections":{
+            "annotsv":{"state":"ok","data":{"count":3,"rows":[
+                {"type":"DEL","sv":"chr12:51923361-51923461","genes":[]},
+                {"type":"DEL","sv":"12:51923361-51923461","genes":[],"projected_deletion":true},
+                {"type":"DEL","sv":"12:51923361-51923461","genes":[],"projected_deletion":false}
+            ]}}
+        }}"#,
+        )
+        .unwrap();
+        assert!(!can_mark_annotsv_spans_filtered(&saved));
+        prune_saved_annotsv(&mut saved);
+        let annotsv = report_field(report_field(&saved, "sections"), "annotsv");
+        let data = report_field(annotsv, "data");
+        assert_eq!(report_field(data, "count"), &int(1));
+        let [anchor] = report_rows(data, "rows") else {
+            panic!("expected the unprojected anchor only");
+        };
+        assert_eq!(
+            report_field(anchor, "projected_deletion"),
+            &Value::Bool(false)
+        );
+        assert!(can_mark_annotsv_spans_filtered(&saved));
     }
 
     #[test]
