@@ -26,10 +26,12 @@ use og_runlog::state::{Inputs, RunState, State, StepState, trace_files};
 use og_runlog::steps::Step;
 use og_runlog::tasks;
 use og_summary::callability::{CUTOFF_ERROR, load_summary};
+use og_summary::collect::group_c::{prune_saved_annotsv, saved_annotsv_has_withheld_spans};
 use og_summary::publication::{Publication, SNAPSHOT};
 use pycompat::json::{self, Dump, Value};
 use pycompat::value::{py_str, truthy};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::Read;
@@ -561,6 +563,20 @@ struct SavedSummary {
     modified: Option<f64>,
 }
 
+fn visible_saved_summary(
+    mut summary: Cow<'_, Value>,
+    show_secondary: bool,
+) -> Option<Cow<'_, Value>> {
+    if show_secondary {
+        return Some(summary);
+    }
+    if !og_summary::secondary_findings::filtered(&summary) {
+        return None;
+    }
+    prune_saved_annotsv(summary.to_mut());
+    Some(summary)
+}
+
 impl SavedSummary {
     fn read(d: &Path, root: &Path) -> Option<Self> {
         let p = d.join("summary.json");
@@ -591,6 +607,14 @@ impl SavedSummary {
             Err(_) => Ok(None),
         }
     }
+}
+
+/// A committed report and its sidecars share an atomic publication with
+/// their source summary. A loose summary cannot attest to legacy files.
+pub(crate) fn published_annotsv_artifacts_stale(publication: &Publication) -> bool {
+    publication
+        .value("summary")
+        .is_none_or(saved_annotsv_has_withheld_spans)
 }
 
 pub(crate) enum SummaryError {
@@ -827,7 +851,7 @@ impl Live {
         let summary = self.summary_for_snapshot(&run.name, &d, &st, publication.as_ref());
         self.state_json(
             run,
-            &d,
+            publication.as_ref(),
             &st,
             events.len(),
             plugins,
@@ -857,7 +881,7 @@ impl Live {
         let summary = self.summary_with_error(&run.name, &d, &st);
         self.state_json(
             run,
-            &d,
+            None,
             &st,
             events.len(),
             plugins,
@@ -868,12 +892,13 @@ impl Live {
     pub(crate) fn state_json(
         &self,
         run: &Run,
-        d: &Path,
+        publication: Option<&Publication>,
         st: &State<'_>,
         events: usize,
         mut plugins: Value,
         summary: Option<&Value>,
     ) -> Value {
+        let d = run.folder(&self.root);
         let mut v = self.base_json(st, events);
         let mut anchors = Obj::new();
         for k in st.steps.iter().flat_map(|s| s.step.sections.iter()) {
@@ -882,10 +907,14 @@ impl Live {
             }
         }
         let headlines = headlines(st, summary);
-        let show_secondary = secondary_findings_enabled(d);
+        let show_secondary = secondary_findings_enabled(&d);
+        let annotsv_stale =
+            !show_secondary && publication.is_some_and(published_annotsv_artifacts_stale);
         if !show_secondary && let Value::Object(addons) = &mut plugins {
             for name in ["charts", "search"] {
-                if let Some(Value::Object(addon)) = addons.get_mut(name)
+                if annotsv_stale {
+                    addons.insert(name.into(), Value::Object(Obj::new()));
+                } else if let Some(Value::Object(addon)) = addons.get_mut(name)
                     && let Some(data) = addon.get_mut("data")
                     && !og_summary::secondary_findings::filtered(data)
                 {
@@ -904,7 +933,7 @@ impl Live {
             o.insert("headlines".into(), headlines);
             o.insert("plugins".into(), plugins);
             o.insert("results_stamp".into(), stamp);
-            if !show_secondary && !runs::filtered_report_exists(&run.name, d) {
+            if !show_secondary && !runs::filtered_report_exists(&run.name, &d, publication) {
                 o.insert(
                     "report_pending".into(),
                     s(og_summary::secondary_findings::REPORT_PENDING),
@@ -944,8 +973,8 @@ impl Live {
             let Some(summary) = p.value("summary") else {
                 return Err(SummaryError::Unpublished);
             };
-            if show_secondary || og_summary::secondary_findings::filtered(summary) {
-                return Ok(Some(Arc::new(summary.clone())));
+            if let Some(summary) = visible_saved_summary(Cow::Borrowed(summary), show_secondary) {
+                return Ok(Some(Arc::new(summary.into_owned())));
             }
             if done_steps(st).next().is_none() || !d.is_dir() {
                 return Ok(None);
@@ -960,7 +989,8 @@ impl Live {
             .map_or(Ok(None), SavedSummary::parse)
             .map(|saved| {
                 saved
-                    .filter(|v| show_secondary || og_summary::secondary_findings::filtered(v))
+                    .and_then(|summary| visible_saved_summary(Cow::Owned(summary), show_secondary))
+                    .map(Cow::into_owned)
                     .or_else(|| self.collect(sample, d))
                     .map(Arc::new)
             })
@@ -979,7 +1009,9 @@ impl Live {
             group: Group::All,
             tables: bin_tables(group_c::util::default_tables(), &self.cfg.repo_assets),
         };
-        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| post::collect(&input)));
+        let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            post::collect_within(&input)
+        }));
         match got {
             Ok(Ok(v)) => Some(v),
             Ok(Err(_)) | Err(_) => {
@@ -994,14 +1026,14 @@ impl Live {
         let show_secondary = secondary_findings_enabled(d);
         match self.publication(d) {
             Ok(Some(publication)) => {
-                let summary = publication
-                    .value("summary")
-                    .filter(|v| show_secondary || og_summary::secondary_findings::filtered(v));
+                let summary = publication.value("summary").and_then(|summary| {
+                    visible_saved_summary(Cow::Borrowed(summary), show_secondary)
+                });
                 let value = self
                     .cfg
                     .results
                     .as_ref()
-                    .and_then(|fns| (fns.overview)(summary?).ok());
+                    .and_then(|fns| (fns.overview)(summary.as_deref()?).ok());
                 let modified = summary.and_then(|_| pycompat::mtime::mtime(d.join(SNAPSHOT)).ok());
                 return (value, modified);
             }
@@ -1031,7 +1063,7 @@ impl Live {
             return (Some(value.clone()), saved.modified);
         }
         if let Ok(Some(summary)) = saved.parse()
-            && (show_secondary || og_summary::secondary_findings::filtered(&summary))
+            && let Some(summary) = visible_saved_summary(Cow::Owned(summary), show_secondary)
             && let Ok(value) = (fns.overview)(&summary)
         {
             if show_secondary {
@@ -1194,7 +1226,7 @@ fn bin_tables(default: String, repo_assets: &Path) -> String {
 }
 
 pub(crate) fn secondary_findings_enabled(dir: &Path) -> bool {
-    og_summary::secondary_findings::enabled(dir).unwrap_or(false)
+    og_summary::collect::secondary_findings_enabled_within(dir).unwrap_or(false)
 }
 
 #[cfg(test)]

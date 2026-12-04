@@ -421,7 +421,7 @@ fn opted_out_members(d: &Path, people: &People) -> HashSet<String> {
         .filter(|name| valid_name(name))
         .filter_map(|name| {
             let member = root.join(name);
-            (inside(&member, root) && !crate::state::secondary_findings_enabled(&member))
+            (!inside(&member, root) || !crate::state::secondary_findings_enabled(&member))
                 .then(|| name.clone())
         })
         .collect()

@@ -693,11 +693,23 @@ pub fn changed_sections(changes: &[Obj]) -> Vec<String> {
 /// half-copied folder without one is passed over. The report step and the
 /// summary's "New since" both pick the previous run by this one rule.
 pub fn newest_history(sample_dir: &Path) -> Option<PathBuf> {
+    newest_history_where(sample_dir, |_| true)
+}
+
+/// Select the previous run whose directory and summary are in scope.
+pub fn newest_history_where(sample_dir: &Path, allows: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let h = sample_dir.join("history");
+    if !allows(&h) {
+        return None;
+    }
     let mut names: Vec<std::ffi::OsString> = std::fs::read_dir(&h)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.file_name()))
-        .filter(|n| h.join(n).join("summary.json").is_file())
+        .filter(|n| {
+            let dir = h.join(n);
+            let summary = dir.join("summary.json");
+            allows(&dir) && allows(&summary) && summary.is_file()
+        })
         .collect();
     pycompat::mtime::sort(&mut names);
     names.pop().map(|n| h.join(n))
@@ -717,6 +729,14 @@ fn utc14(v: Option<&Value>) -> String {
 /// written after it, so its "newer than the run used" may be what this run
 /// used).
 pub fn read_recheck(path: &Path) -> Option<Obj> {
+    read_recheck_where(path, |_| true)
+}
+
+/// Read the recheck and its run manifest through the same path policy.
+pub fn read_recheck_where(path: &Path, allows: impl Fn(&Path) -> bool) -> Option<Obj> {
+    if !allows(path) {
+        return None;
+    }
     let st_ = pycompat::json::loads(&crate::util::read_text(path).ok()?).ok()?;
     let Value::Object(o) = &st_ else { return None };
     let Some(Value::Array(list)) = o.get("items") else {
@@ -727,7 +747,7 @@ pub fn read_recheck(path: &Path) -> Option<Obj> {
         .parent()
         .and_then(Path::parent)
         .map(|d| d.join("run_manifest.tsv"));
-    let man = read_manifest(man_path.as_deref()).unwrap_or_default();
+    let man = read_manifest(man_path.as_deref().filter(|path| allows(path))).unwrap_or_default();
     let written = man
         .get(&("run".to_owned(), "written_utc".to_owned()))
         .map(|v| s(v.as_str()));

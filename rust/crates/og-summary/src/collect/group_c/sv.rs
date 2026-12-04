@@ -5,6 +5,7 @@
 
 use super::util::{Obj, at, base, cells, count, int, lines, number, s, strs, table, vcf_lines};
 use super::{Ctx, Found, Out};
+use crate::secondary_findings::{hides, hides_annotsv_span, no_assigned_genes};
 use og_steps::sv::postfilter::{
     BENIGN_MATCH, CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, Membership,
 };
@@ -251,11 +252,13 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
                 .join(", ")
         ));
     }
-    if !crate::secondary_findings::enabled(std::path::Path::new(c.dir))
-        .map_err(|e| e.to_string())?
-    {
+    if !c.secondary_findings {
         t.rows.retain(|row| {
-            !crate::secondary_findings::hides(&super::util::or(row, "Gene_name", ""))
+            let cell = |key| row.get(key).flatten().unwrap_or_default();
+            let genes = cell("Gene_name");
+            !(hides(genes)
+                || (no_assigned_genes(genes)
+                    && hides_annotsv_span(cell("SV_chrom"), cell("SV_start"), cell("SV_end"))))
         });
     }
     let mut cons = c.find1(format!("sv_merged/{}_sv_consensus.vcf.gz", c.s()));
@@ -368,39 +371,106 @@ pub fn annotsv(c: &Ctx<'_>) -> Out {
             moved.push(row.val());
         }
     }
-    let field = |v: &Value, k: &str| -> Value {
-        match v {
-            Value::Object(m) => m.get(k).cloned().unwrap_or(Value::Null),
-            _ => Value::Null,
-        }
-    };
-    let single = keep
-        .iter()
-        .filter(|x| field(x, "support") == Value::Int(1))
-        .count();
-    let edge = keep
-        .iter()
-        .filter(|x| field(x, "exon_edge") == s("yes"))
-        .count();
-    let edge_checked = !keep
-        .iter()
-        .any(|x| field(x, "exon_edge") == s("not checked"));
-    let common = keep
-        .iter()
-        .filter(|x| field(x, "common") == Value::Bool(true))
-        .count();
-    let data = Obj::new()
+    let counts = annotsv_counts(&keep);
+    let mut data = Obj::new()
         .set("count", count(keep.len()))
         .set("rows", Value::Array(keep))
         .set("downgraded", Value::Array(moved))
         .set("consensus", cons.map_or(Value::Null, |f| s(&f.rel)))
-        .set("consensus_note", cons_note)
-        .set("single_caller", count(single))
-        .set("exon_edge", count(edge))
-        .set("exon_edge_checked", Value::Bool(edge_checked))
-        .set("common", count(common));
+        .set("consensus_note", cons_note);
+    data.0
+        .extend(counts.map(|(key, value)| (key.to_owned(), value)));
     let _ = cells;
     Ok(Some((p, data.val())))
+}
+
+fn annotsv_counts(rows: &[Value]) -> [(&'static str, Value); 4] {
+    let has = |row: &Value, key, value: &Value| matches!(row, Value::Object(fields) if fields.get(key) == Some(value));
+    let single = rows.iter().filter(|r| has(r, "support", &int(1))).count();
+    let edge = rows
+        .iter()
+        .filter(|r| has(r, "exon_edge", &s("yes")))
+        .count();
+    let edge_checked = !rows.iter().any(|r| has(r, "exon_edge", &s("not checked")));
+    let common = rows
+        .iter()
+        .filter(|r| has(r, "common", &Value::Bool(true)))
+        .count();
+    [
+        ("single_caller", count(single)),
+        ("exon_edge", count(edge)),
+        ("exon_edge_checked", Value::Bool(edge_checked)),
+        ("common", count(common)),
+    ]
+}
+
+fn saved_annotsv_overlaps(row: &Value) -> bool {
+    let Value::Object(fields) = row else {
+        return false;
+    };
+    let unnamed = match fields.get("genes") {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(genes)) => genes
+            .iter()
+            .all(|v| matches!(v, Value::Str(gene) if no_assigned_genes(gene))),
+        _ => false,
+    };
+    let Some(Value::Str(locus)) = fields.get("sv") else {
+        return false;
+    };
+    unnamed
+        && locus
+            .rsplit_once(':')
+            .and_then(|(chrom, range)| {
+                range
+                    .split_once('-')
+                    .map(|(start, end)| (chrom, start, end))
+            })
+            .is_some_and(|(chrom, start, end)| hides_annotsv_span(chrom, start, end))
+}
+
+/// Whether a report generated from this summary can show an unnamed
+/// AnnotSV call that the current span guard would withhold.
+pub fn saved_annotsv_has_withheld_spans(summary: &Value) -> bool {
+    fn field<'a>(data: &'a Value, key: &str) -> Option<&'a Value> {
+        pycompat::value::get(data, key).ok().flatten()
+    }
+    let data = ["sections", "annotsv", "data"]
+        .into_iter()
+        .try_fold(summary, field);
+    data.is_some_and(|data| {
+        ["rows", "downgraded"].into_iter().any(|key| {
+            matches!(field(data, key), Some(Value::Array(rows)) if rows.iter().any(saved_annotsv_overlaps))
+        })
+    })
+}
+
+/// Apply the span guard to AnnotSV rows in an already filtered saved summary.
+/// Older summaries carry the opt-out marker but were written without this guard.
+pub fn prune_saved_annotsv(summary: &mut Value) {
+    if let Value::Object(root) = summary
+        && let Some(Value::Object(sections)) = root.get_mut("sections")
+        && let Some(Value::Object(annotsv)) = sections.get_mut("annotsv")
+        && let Some(Value::Object(data)) = annotsv.get_mut("data")
+    {
+        if let Some(Value::Array(rows)) = data.get_mut("rows") {
+            let before = rows.len();
+            rows.retain(|row| !saved_annotsv_overlaps(row));
+            if rows.len() != before {
+                let total = count(rows.len());
+                let counts = annotsv_counts(rows);
+                data.insert("count".into(), total);
+                for (key, value) in counts {
+                    if let Some(field) = data.get_mut(key) {
+                        *field = value;
+                    }
+                }
+            }
+        }
+        if let Some(Value::Array(rows)) = data.get_mut("downgraded") {
+            rows.retain(|row| !saved_annotsv_overlaps(row));
+        }
+    }
 }
 
 #[cfg(test)]

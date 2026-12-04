@@ -8,6 +8,16 @@ Grouping source rows for the live journal before MCP applies its privacy rules
 can change which evidence and IDs a client receives. MCP reads each source row
 with its original ID, applies its privacy rules, then deduplicates the visible rows.
 
+## Sample paths in Live summaries
+
+Live resolves sample paths before it collects results so a link cannot bring
+another run's output into the summary. Apply the same check to companion files
+that a reader opens by name. Live can show a family report when an unsequenced
+member has no sample folder. If an existing member's preference cannot be read
+within its sample folder, Live hides the family report. The offline collector
+follows staged links because Nextflow uses them to assemble the HTML report
+inputs.
+
 ## Setup A/B seed copies
 
 When an installer rewrote a seeded file in place, a hard link carried the write back to the source seed. The second installer then started with the first installer's changes. `tests/setup/ab.sh` now gives each installer its own copy and uses copy-on-write clones when supported.
