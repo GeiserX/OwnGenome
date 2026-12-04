@@ -251,6 +251,23 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
     .filter(|h| !og_summary::collect::acmg::saved_assessment_needs_review(h))
     .filter_map(|h| Some((text(h, &["variant"])?, text(h, &["gene"])?)))
     .collect();
+    let condition_mismatch =
+        |hit: &Value| get(hit, &["condition_not_acmg"]) == Some(&Value::Bool(true));
+    let acmg_cards: [&[&str]; 2] = [
+        &["sections", "clinical", "data", "acmg_sf"],
+        &["sections", "acmg_sf", "data"],
+    ];
+    let mismatches: HashSet<_> = acmg_cards
+        .into_iter()
+        .filter_map(|path| get(summary, path))
+        .flat_map(|card| {
+            ["clinvar_hits", "not_reported"]
+                .into_iter()
+                .flat_map(move |key| list(card, &[key]))
+        })
+        .filter(|hit| condition_mismatch(hit))
+        .filter_map(|hit| Some((text(hit, &["variant"])?, text(hit, &["gene"])?)))
+        .collect();
     let primary: HashSet<(&str, &str)> = if hide {
         list(summary, &["sections", "cpsr", "data", "plp"])
             .iter()
@@ -302,6 +319,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
                 &locus,
                 &format!("{sig} {at}"),
                 &format!("no HGNC gene symbol ({gene:?})"),
+            );
+            continue;
+        }
+        if condition_mismatch(h) || mismatches.contains(&(at.as_str(), gene.as_str())) {
+            ctx.leave_out(
+                &gene,
+                &format!("{sig} {gene} {at}"),
+                "the ClinVar condition needs review before assigning a panel condition",
             );
             continue;
         }

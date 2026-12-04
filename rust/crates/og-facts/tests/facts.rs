@@ -344,6 +344,35 @@ fn clinvar_hits_are_carrier_acmg_sf_or_monogenic() {
 }
 
 #[test]
+fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
+    let het = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let raw = full_sections().replacen(
+        &het,
+        &format!("{{\"condition_not_acmg\":true,{}", &het[1..]),
+        1,
+    );
+    let (r, a) = snv(117_300_004);
+    let apart = format!(
+        r#""acmg_sf":{{"not_reported":[{{"gene":"CFTR","variant":"chr7:117300004 {r}>{a}","condition_not_acmg":true}}],"clinvar_hits":["#,
+    );
+    let sections = raw.replacen(r#""acmg_sf":{"clinvar_hits":["#, &apart, 1);
+    let (b, _) = run("clinvar-condition-review", &sections);
+    assert!(fact(&b, "carrier", "CFTR").is_empty());
+    assert!(fact(&b, "monogenic_pathogenic", "CFTR").is_empty());
+    for pos in ["117300000", "117300004"] {
+        assert!(
+            b.warnings.iter().any(|w| {
+                w.contains(pos) && w.contains("review") && w.contains("ClinVar condition")
+            }),
+            "{pos}: {:?}",
+            b.warnings
+        );
+    }
+    assert_eq!(st(coverage(&b, "CFTR")[0], &["state"]), "partial");
+    assert_eq!(fact(&b, "acmg_sf", "BRCA2").len(), 1);
+}
+
+#[test]
 fn sensitive_and_adult_onset_follow_ownhealth_and_stay_in_its_spans() {
     let (b, _) = run("sensitivity", &full_sections());
     let p = panels();

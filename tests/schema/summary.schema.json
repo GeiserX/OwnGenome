@@ -2172,6 +2172,13 @@
                "unknown"
               ]
              },
+             "clinical_common_exact": {
+              "enum": [
+               "yes",
+               "no",
+               "unknown"
+              ]
+             },
              "benign_match": {
               "enum": [
                "same",

@@ -178,6 +178,14 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
     )
 }
 
+fn clinvar_row_counted(row: &D<'_>) -> Result<bool, Malformed> {
+    Ok(!row.flag("low_confidence")?
+        && !row.flag("condition_not_acmg")?
+        && !row.get("genotype")?.is_some_and(|gt| gt.is("unknown"))
+        && row.opt("rule_condition")?.is_none()
+        && !saved_assessment_needs_review(row.v))
+}
+
 /// Whether the gene's rule counts each row of [`rows`], in the same order.
 /// Predictions and ClinVar hits with unresolved call or rule evidence go
 /// to review. Older summaries may still store an open rule condition on a
@@ -185,13 +193,7 @@ pub fn lede(gene: &str, condition: Option<&str>, counted: bool) -> String {
 pub fn counted(sf: &D<'_>) -> Result<Vec<bool>, Malformed> {
     let mut out = Vec::new();
     for x in sf.at("clinvar_hits")?.items()? {
-        out.push(
-            !x.flag("low_confidence")?
-                && !x.flag("condition_not_acmg")?
-                && !x.get("genotype")?.is_some_and(|gt| gt.is("unknown"))
-                && x.opt("rule_condition")?.is_none()
-                && !saved_assessment_needs_review(x.v),
-        );
+        out.push(clinvar_row_counted(&x)?);
     }
     out.extend(std::iter::repeat_n(false, sf.at("high_impact")?.len()?));
     if let Some(sv) = sf.get("structural")? {
@@ -358,19 +360,28 @@ pub fn selected(s: &Summary) -> Result<Option<D<'_>>, Malformed> {
     Ok(standalone(s)?.as_ref().map(D::of))
 }
 
-/// The ClinVar P/LP count and the suffix for saved findings that need review.
+/// The reportable ClinVar P/LP count and a suffix for findings under review.
 pub fn clinvar_count(sf: &D<'_>) -> Result<(usize, String), Malformed> {
-    let hits = sf.at("clinvar_hits")?.items()?;
-    let review = hits
-        .iter()
-        .filter(|row| saved_assessment_needs_review(row.v))
-        .count();
-    let suffix = if review > 0 {
-        format!(", {review} saved findings need reassessment")
-    } else {
-        String::new()
-    };
-    Ok((hits.len() - review, suffix))
+    let mut reported = 0;
+    let mut saved = 0;
+    let mut review = 0;
+    for row in sf.at("clinvar_hits")?.items()? {
+        if clinvar_row_counted(&row)? {
+            reported += 1;
+        } else if saved_assessment_needs_review(row.v) {
+            saved += 1;
+        } else {
+            review += 1;
+        }
+    }
+    let mut suffix = String::new();
+    if saved > 0 {
+        suffix.push_str(&format!(", {saved} saved findings need reassessment"));
+    }
+    if review > 0 {
+        suffix.push_str(&format!(", {review} findings need review"));
+    }
+    Ok((reported, suffix))
 }
 
 /// The text lines of the SF tier, indented as the clinical block indents
@@ -594,6 +605,26 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    #[test]
+    fn headline_holds_the_same_clinvar_rows_as_the_report_table() {
+        let value = loads(
+            r#"{"high_impact":[],"clinvar_hits":[
+            {"genotype":"het"},
+            {"genotype":"het","low_confidence":true},
+            {"genotype":"het","condition_not_acmg":true},
+            {"genotype":"unknown"},
+            {"genotype":"het","rule_condition":"unresolved"}
+        ]}"#,
+        )
+        .unwrap();
+        let card = D::new(&value, "test");
+        assert_eq!(counted(&card).unwrap(), [true, false, false, false, false]);
+        assert_eq!(
+            clinvar_count(&card).unwrap(),
+            (1, ", 4 findings need review".into())
+        );
+    }
 
     #[test]
     fn rejected_saved_witnesses_stay_visible_for_review() {

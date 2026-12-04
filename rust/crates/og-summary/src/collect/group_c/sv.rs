@@ -731,6 +731,7 @@ mod tests {
         let required = report_rows(row, "required");
         for (field, allowed) in [
             ("clinical_common", &["yes", "no", "unknown"][..]),
+            ("clinical_common_exact", &["yes", "no", "unknown"][..]),
             (
                 "benign_match",
                 &["same", "contained", "none", ".", "not checked"][..],

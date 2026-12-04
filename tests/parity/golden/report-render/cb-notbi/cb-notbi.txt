@@ -45,7 +45,7 @@
 
 ## Secondary-Findings Genes
 ---
-  Secondary-findings genes (ACMG SF v3.3, 84 genes; ClinVar only, HIGH-impact not checked): 2 ClinVar P/LP, 3 not reported by the gene's rule
+  Secondary-findings genes (ACMG SF v3.3, 84 genes; ClinVar only, HIGH-impact not checked): 0 ClinVar P/LP, 2 findings need review, 3 not reported by the gene's rule
     BRCA1    chr17:43057100 C>T  unknown  ClinVar Pathogenic; result unclear; confirm with clinical testing
     GLA      chrX:101398000 C>T  unknown  ClinVar Pathogenic; result unclear; confirm with clinical testing
     MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, result unclear; confirm with clinical testing

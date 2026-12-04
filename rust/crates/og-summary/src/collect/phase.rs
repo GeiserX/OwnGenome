@@ -594,8 +594,14 @@ fn non_par_x_with_copies(k: &VKey, ctx: &Context, copies: f64) -> bool {
             .is_some_and(|regions| !regions.iter().any(|&(a, b)| a < end(k) && k.1 <= b))
 }
 
+fn dna(allele: &str) -> bool {
+    !allele.is_empty()
+        && allele
+            .bytes()
+            .all(|b| matches!(b, b'A' | b'C' | b'G' | b'T'))
+}
+
 fn small(k: &VKey) -> bool {
-    let dna = |a: &str| !a.is_empty() && a.bytes().all(|b| matches!(b, b'A' | b'C' | b'G' | b'T'));
     dna(&k.2)
         && dna(&k.3)
         && k.2 != k.3
@@ -980,6 +986,9 @@ pub(super) fn evaluate(
             && !c.predicted
             && !c.disease.mismatch
             && diploid_locus(&keys[i], ctx)
+            && dna(&keys[i].2)
+            && dna(&keys[i].3)
+            && keys[i].2 != keys[i].3
             && only_alternate(&keys[i])
     };
     let pair_candidates: BTreeMap<_, _> = keys
@@ -1127,7 +1136,6 @@ fn witness_site(label: &str) -> Option<(&str, i128)> {
     let (reference, alternate) = alleles.split_once('>')?;
     let contig = chrom(contig);
     let position = position.parse().ok()?;
-    let dna = |a: &str| !a.is_empty() && a.bytes().all(|b| matches!(b, b'A' | b'C' | b'G' | b'T'));
     (!contig.is_empty()
         && position > 0
         && dna(reference)
@@ -1360,6 +1368,52 @@ mod tests {
             let combined = CombinedAlleles::from_hits(&[first.clone(), second]);
             assert!(combined.shares_sequence(&combined_key, &other_key));
             assert!(combined.shares_sequence(&other_key, &combined_key));
+        }
+    }
+
+    #[test]
+    fn only_sequence_alleles_can_be_an_unphased_witness() {
+        let disease = Disease::default();
+        for (alternate, reports) in [("<DEL>", false), ("TG", true)] {
+            let keys = [
+                ("1".into(), 100, "AC".into(), alternate.into()),
+                ("1".into(), 200, "C".into(), "T".into()),
+            ];
+            let calls = keys
+                .iter()
+                .map(|key| Call {
+                    key,
+                    gt: "0/1",
+                    quality: Quality {
+                        gq: Some(60),
+                        dp: Some(35),
+                        ad: Some("17,18"),
+                        ..Quality::default()
+                    },
+                    disease: &disease,
+                    excluded: false,
+                    specific: false,
+                    predicted: false,
+                })
+                .collect::<Vec<_>>();
+            let mut ctx =
+                Context::production(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets"));
+            ctx.source = SourceSites::Verified(keys.iter().cloned().map(|k| (k, 1)).collect());
+            let assessment = evaluate(
+                "TEST",
+                &calls,
+                &[],
+                &ctx,
+                Rule::Recessive,
+                &CombinedAlleles::default(),
+            );
+            for row in assessment.rows {
+                assert_eq!(
+                    matches!(row.decision, Some(Decision::Unphased(_))),
+                    reports,
+                    "{alternate}"
+                );
+            }
         }
     }
 

@@ -444,7 +444,7 @@ fn exon_edge(chrom: &str, start: i64, end: i64, tx: &Transcripts) -> (&'static s
 
 /// A DEL must affect coding bases. For other supported event types, a
 /// breakpoint must land inside a transcript of the overlapping gene.
-fn disrupted_genes(row: &Row, tx: &Transcripts) -> String {
+fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> String {
     let kind = row.kind();
     let span = if kind == "DEL" {
         row.deletion_span()
@@ -454,7 +454,14 @@ fn disrupted_genes(row: &Row, tx: &Transcripts) -> String {
     let Some((start, end)) = span else {
         return String::new();
     };
-    let genes: HashSet<_> = row.get("Gene_name").split(';').collect();
+    let genes: HashSet<_> = reported_genes
+        .split(';')
+        .filter(|gene| {
+            row.get("Gene_name")
+                .split(';')
+                .any(|source| source == *gene)
+        })
+        .collect();
     let c = chrom_key(row.get("SV_chrom"));
     let mut disrupted = std::collections::BTreeSet::new();
     for i in tx.window(c, start, end) {
@@ -1259,12 +1266,13 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
         };
         if supplied_filter {
             set(&mut o_row, SOURCE_FILTER, r.get("FILTER").to_owned());
-            set(
-                &mut o_row,
-                DISRUPTED_GENES,
-                tx.as_ref()
-                    .map_or_else(String::new, |t| disrupted_genes(r, t)),
-            );
+            let genes = o_row
+                .get("Gene_name")
+                .map_or(r.get("Gene_name"), String::as_str);
+            let disrupted = tx
+                .as_ref()
+                .map_or_else(String::new, |t| disrupted_genes(r, t, genes));
+            set(&mut o_row, DISRUPTED_GENES, disrupted);
         }
         set(&mut o_row, "Caller", caller);
         set(&mut o_row, "Exon_edge", edge.to_owned());
