@@ -169,11 +169,13 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn push(&mut self, fact: Value) {
+    fn push(&mut self, fact: Value) -> bool {
         let id = text(&fact, &["id"]).unwrap_or_default().to_owned();
-        if self.ids.insert(id) {
-            self.facts.push(fact);
+        if !self.ids.insert(id) {
+            return false;
         }
+        self.facts.push(fact);
+        true
     }
 
     fn warn(&mut self, w: String) {
@@ -720,11 +722,15 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 let id = fact_id("monogenic_pathogenic", gene, &format!("{a}/{b}"));
                 put(&mut combined, "id", s(&id));
             }
-            ctx.push(combined);
-            paired.extend([a, b]);
+            if ctx.push(combined) {
+                // Compare normalized fact IDs so aliases of either retained
+                // endpoint do not reappear as standalone findings.
+                paired
+                    .extend([left, right].map(|f| text(f, &["id"]).unwrap_or_default().to_owned()));
+            }
         }
-        for (allele, fact) in by_allele {
-            if !paired.contains(allele.as_str()) {
+        for fact in by_allele.into_values() {
+            if !paired.contains(text(&fact, &["id"]).unwrap_or_default()) {
                 ctx.push(fact);
             }
         }
