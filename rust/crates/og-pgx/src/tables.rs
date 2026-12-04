@@ -138,7 +138,12 @@ pub struct ConsensusRow {
 
 /// The rows of step 36's consensus table that name a gene.
 pub fn read_consensus(path: &str) -> Result<Vec<ConsensusRow>, PyErr> {
-    let (_, rows) = dict_rows(&read_text(path)?)?;
+    parse_consensus(&read_text(path)?)
+}
+
+/// Parses the consensus from a snapshot of the table's contents.
+pub fn parse_consensus(contents: &str) -> Result<Vec<ConsensusRow>, PyErr> {
+    let (_, rows) = dict_rows(contents)?;
     Ok(rows
         .iter()
         .filter(|r| !strip(cell(r, "Gene").unwrap_or(""), None).is_empty())
