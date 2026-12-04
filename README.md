@@ -18,6 +18,7 @@ OwnGenome was called Personal-Genome-Pipeline until November 2026.
   <a href="https://github.com/GeiserX/OwnGenome/actions/workflows/lint.yml"><img src="https://img.shields.io/github/actions/workflow/status/GeiserX/OwnGenome/lint.yml?style=flat-square&label=CI" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/GeiserX/OwnGenome?style=flat-square" alt="License"></a>
   <a href="https://github.com/GeiserX/OwnGenome/stargazers"><img src="https://img.shields.io/github/stars/GeiserX/OwnGenome?style=flat-square&logo=github" alt="GitHub Stars"></a>
+  <a href="https://owndata.club/projects/owngenome/"><img src="https://owndata.club/assets/badge/member.svg" alt="Member of OwnDataClub"></a>
 </p>
 
 This pipeline takes raw sequencing data (FASTQ/BAM/VCF) from any vendor and runs the [analysis steps of a default run](https://geiserx.github.io/OwnGenome/pipeline-overview/#what-a-default-run-covers) to produce a full genomic profile: variant calling, pharmacogenomics, structural variants, cancer predisposition screening, polygenic risk scores, ancestry estimation, telomere length, mitochondrial analysis, and more. Everything runs locally in Docker containers, each with a hard memory limit.
