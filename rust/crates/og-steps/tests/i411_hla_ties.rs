@@ -17,8 +17,8 @@
 //!    it, with or without OptiType (OptiType never calls a null); a null of
 //!    a drug allele is ambiguous, a null on the other copy of a sure
 //!    B*57:01 withholds nothing, with or without OptiType;
-//! 5. T1K's single allele keeps the caveat "one allele, read as homozygous",
-//!    and two alleles that OptiType agrees with keep their reason;
+//! 5. T1K's single allele needs a matching homozygous OptiType call.
+//!    Two alleles that OptiType agrees with keep their reason;
 //! 6. CYP2D6: when pypgx and Cyrius agree and the depth check passed, the
 //!    call is passed whatever pypgx's Defining_filter and Quality columns
 //!    say (the owner's rule: the reports show that flag, step 36 does not
@@ -354,13 +354,29 @@ fn a_null_of_a_drug_allele_is_ambiguous_but_a_null_beside_one_is_not() {
 }
 
 #[test]
-fn one_allele_keeps_the_homozygous_caveat_and_agreement_its_reason() {
+fn one_t1k_allele_needs_corroboration() {
     let d = Scratch::new("hom");
+    for observed in ["HLA-B*35:01:01", "HLA-B*57:01:01"] {
+        let hla = d.put("t.tsv", &t1k_row("HLA-B", observed, 60, ".", 0));
+        let t1k = read_t1k(&hla, &HLA_GENES).unwrap();
+        let row = hla_row("HLA-B", Some(&t1k), None, false);
+        assert_eq!(row.decision, Decision::Withheld("indeterminate"));
+        assert_eq!(
+            row.reason,
+            "T1K reports one allele: homozygous or a missing second copy"
+        );
+        assert!(row.evidence.contains(observed));
+    }
     let hla = d.put("t.tsv", &t1k_row("HLA-B", "HLA-B*35:01:01", 60, ".", 0));
     let t1k = read_t1k(&hla, &HLA_GENES).unwrap();
-    let row = hla_row("HLA-B", Some(&t1k), None, false);
+    let ot = read_optitype(&d.put(
+        "o.tsv",
+        &optitype(("A*01:01", "A*01:01"), ("B*35:01", "B*35:01")),
+    ))
+    .unwrap();
+    let row = hla_row("HLA-B", Some(&t1k), Some(&ot), true);
     assert_eq!(row.decision, Decision::Passed("*35:01/*35:01".to_owned()));
-    assert_eq!(row.reason, "T1K (step 08): one allele, read as homozygous");
+    assert!(row.reason.contains("OptiType called two copies"));
     // Two alleles that agree: the reason the e2e cases match stays as it was.
     let hla = d.put(
         "t.tsv",
@@ -378,6 +394,44 @@ fn one_allele_keeps_the_homozygous_caveat_and_agreement_its_reason() {
         row.reason,
         "T1K and OptiType (step 08), which agree at two fields"
     );
+}
+
+#[test]
+fn a_single_optitype_allele_cannot_corroborate_two_copies() {
+    let d = Scratch::new("partial-optitype");
+    let hla = d.put("t.tsv", &t1k_row("HLA-B", "HLA-B*35:01:01", 60, ".", 0));
+    let t1k = read_t1k(&hla, &HLA_GENES).unwrap();
+    let ot = read_optitype(&d.put("o.tsv", &optitype(("A*01:01", "A*01:01"), ("B*35:01", "."))))
+        .unwrap();
+
+    let row = hla_row("HLA-B", Some(&t1k), Some(&ot), true);
+    assert_eq!(row.decision, Decision::Withheld("indeterminate"));
+    assert!(row.evidence.ends_with("OptiType: *35:01"));
+    let rows = concordance_rows(&t1k, &ot);
+    let b = rows.iter().find(|row| row[0] == "HLA-B").unwrap();
+    assert_eq!(b[2], "*35:01");
+    assert_eq!(b[3], "not compared");
+}
+
+#[test]
+fn a_single_tied_t1k_allele_cannot_corroborate_a_mixed_pair() {
+    let d = Scratch::new("single-tied");
+    let hla = d.put(
+        "t.tsv",
+        &t1k_row("HLA-B", "HLA-B*35:01:01,HLA-B*44:02:01", 60, ".", 0),
+    );
+    let t1k = read_t1k(&hla, &HLA_GENES).unwrap();
+    let ot = read_optitype(&d.put(
+        "o.tsv",
+        &optitype(("A*01:01", "A*01:01"), ("B*35:01", "B*44:02")),
+    ))
+    .unwrap();
+
+    let row = hla_row("HLA-B", Some(&t1k), Some(&ot), true);
+    assert_eq!(row.decision, Decision::Withheld("indeterminate"));
+    let rows = concordance_rows(&t1k, &ot);
+    let b = rows.iter().find(|row| row[0] == "HLA-B").unwrap();
+    assert_eq!(b[3], "no");
 }
 
 #[test]

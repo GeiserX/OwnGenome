@@ -194,7 +194,7 @@ put cb-nf/annotsv/S_sv_class4_5_checked.tsv ''
 put cb-nf/paralogs/S_cn_intervals.tsv "$IV"
 put cb-nf/logs/run_status.tsv "meta\tstarted_epoch\t${T0}\nstep\t07\tfailed (exit 1)\nstep\t27\tskipped\nstep\t32\tok\nstep\t21\tok\n"
 
-# probable: pypgx alone, Cyrius not usable, the depth check ok; no consensus.
+# Legacy PyPGx evidence with no usable Cyrius call stays inconclusive despite passing depth.
 put cb-probable/pypgx/S_pypgx_summary.tsv "$PYPGX"
 put cb-probable/pypgx/S_cyp2d6_depth_check.tsv "$DEPTH"
 put cb-probable/cyrius/S_cyp2d6.tsv "${CYRIUS_HEADER}S\t*1/*3\tLowQ\n"

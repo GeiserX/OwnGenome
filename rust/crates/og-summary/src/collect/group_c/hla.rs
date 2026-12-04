@@ -8,6 +8,7 @@ use super::util::{Obj, at, bin_rows, count, key_error, lines, s, strs, table};
 use super::{Ctx, Out};
 use og_steps::pgx_rules::{HLA_GENES, pharmcat_ambiguity};
 use pycompat::json::Value;
+use sha2::{Digest, Sha256};
 
 /// A quality-0 allele with more candidates than this is "no confident call".
 pub const MAX_CANDIDATES: usize = 3;
@@ -178,12 +179,13 @@ fn matches(allele: &str, group: &str) -> Match {
     }
 }
 
-/// Over both alleles of a locus.
+/// An observed allele can establish presence. T1K's single-allele
+/// output can also mean a missing second copy, so it cannot establish absence.
 fn carries(l: &Locus, group: &str) -> Match {
     let m: Vec<Match> = l.alleles.iter().map(|a| matches(a, group)).collect();
     if m.contains(&Match::Yes) {
         Match::Yes
-    } else if m.contains(&Match::Mixed) {
+    } else if m.contains(&Match::Mixed) || l.alleles.len() < 2 {
         Match::Mixed
     } else {
         Match::No
@@ -234,14 +236,11 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         .set("dq2_2", Value::Null)
         .set("dq8", Value::Null)
         .set("dqb1_02_dose", Value::Null);
-    if let Some(dqb) = dqb {
+    if let Some(dqb) = dqb.filter(|l| l.alleles.len() == 2) {
         let m: Vec<Match> = dqb.alleles.iter().map(|a| matches(a, "DQB1*02")).collect();
         if !m.contains(&Match::Mixed) {
             let n = m.iter().filter(|x| **x == Match::Yes).count();
-            co.put(
-                "dqb1_02_dose",
-                count(if dqb.one_allele_type { 2 * n } else { n }),
-            );
+            co.put("dqb1_02_dose", count(n));
         }
     }
     if let (Some(dqa), Some(dqb)) = (dqa, dqb) {
@@ -455,6 +454,18 @@ pub fn hla(c: &Ctx<'_>) -> Out {
     if let Some(k) = kir(c)? {
         out.put("kir", k);
     }
+    // Bind any later marker inference to the consensus present when this
+    // summary captured the HLA typing and caller comparison.
+    let consensus = format!("pgx_consensus/{s_}_pgx_consensus.tsv");
+    if let Some(found) = c.find1(consensus)
+        && let Ok(contents) = std::fs::read(found.path)
+    {
+        let digest: String = Sha256::digest(contents)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        out.put("step36_sha256", s(&digest));
+    }
     let _ = at;
     Ok(Some((p, out.val())))
 }
@@ -496,6 +507,17 @@ mod tests {
             Value::Object(m) => m.get(k).unwrap_or_else(|| panic!("no {k} in {v:?}")),
             _ => panic!("{k} of {v:?}"),
         }
+    }
+
+    #[test]
+    fn hla_records_the_consensus_snapshot() {
+        let d = Dir::new("hla-consensus");
+        d.put("S/pgx_consensus/S_pgx_consensus.tsv", "Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t*07:02/*07:02\tyes\tjoined\tT1K\n");
+        let section = hla(&d, "HLA-B\t1\tHLA-B*07:02:01\t10\t60\t.\t.\t.\n");
+        assert_eq!(
+            get(get(&section, "data"), "step36_sha256"),
+            &super::s("076a9feb30c619b70d576f9c29d2563fd19d84a22f9fbccf1850e49b10922ebb")
+        );
     }
 
     fn list(v: &Value) -> &[Value] {

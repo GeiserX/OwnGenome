@@ -13,7 +13,8 @@
 //! its outside-call file (`gene<TAB>diplotype`, PharmCAT's `-po`) holds:
 //!
 //! - HLA-A and HLA-B: T1K's two alleles at two fields (`*57:01`) when every
-//!   allele has a quality above 0; one allele reads as homozygous. A gene
+//!   allele has a quality above 0. A lone allele needs corroboration from
+//!   OptiType before it can be passed as homozygous. A gene
 //!   whose tied candidates, or an allele with an expression suffix, leave
 //!   an allele PharmCAT acts on (A*31:01, B*15:02, B*57:01, B*58:01)
 //!   uncertain is not passed: its reason reads `ambiguous: B*57:01
@@ -66,9 +67,12 @@ pub const NO_CALL: [&str; 9] = [
     "unknown",
     ".",
 ];
+/// The pypgx summary checked each CYP2D6 defining ALT in the sample's GT.
+pub const CYP2D6_GT_OK: &str = "ok (defining ALT genotypes verified)";
 /// The reason a lone CYP2D6 caller is not passed on.
 pub const ONE_CALLER: &str =
     "one caller only: a second caller must agree (Cyrius: setup.sh --cyrius)";
+const ONE_HLA_ALLELE: &str = "T1K reports one allele: homozygous or a missing second copy";
 const NO_OPTITYPE: &str = "the second caller was asked for (HLA_QC), but there is no OptiType result: step 08 did not finish it";
 
 /// Why a tool stopped: the message after `ERROR: `.
@@ -372,9 +376,6 @@ pub fn read_optitype(path: &str) -> Result<OptiType, Error> {
                 calls.push(two_fields(v, gene));
             }
         }
-        if calls.len() == 1 {
-            calls.push(calls[0].clone());
-        }
         out.push((gene, calls));
     }
     Ok(out)
@@ -387,15 +388,9 @@ fn optitype_of<'a>(ot: &'a OptiType, gene: &str) -> &'a [String] {
         .map_or(&[], |(_, c)| c.as_slice())
 }
 
-/// T1K's alleles of one gene at two fields, two of them, each the list of
-/// its tied candidates ([`candidates`]): one allele reads as homozygous.
-fn t1k_pair(gene: &str, alleles: &[Allele]) -> Vec<Vec<String>> {
-    let lists: Vec<Vec<String>> = alleles.iter().map(|a| candidates(gene, &a.name)).collect();
-    if lists.len() == 1 {
-        vec![lists[0].clone(), lists[0].clone()]
-    } else {
-        lists
-    }
+/// T1K's observed alleles as their two-field candidate lists.
+fn optitype_comparison_pair(gene: &str, alleles: &[Allele]) -> Vec<Vec<String>> {
+    alleles.iter().map(|a| candidates(gene, &a.name)).collect()
 }
 
 /// T1K's pair as text: `*01:01/*26:01`, tied candidates comma-separated.
@@ -407,11 +402,14 @@ fn pair_text(pair: &[Vec<String>]) -> String {
 }
 
 /// OptiType's pair against T1K's: OptiType's two alleles in T1K's order
-/// when each is one of the candidates of a different T1K allele, else
-/// `None`. Without ties this is "the same pair, in either order".
+/// when each is one of the candidates of a different T1K allele. A single
+/// T1K allele requires two identical OptiType calls of one candidate.
 fn match_pair(t1k: &[Vec<String>], ot: &[String]) -> Option<Vec<String>> {
-    let [t1, t2] = t1k else { return None };
     let [o1, o2] = ot else { return None };
+    if let [one] = t1k {
+        return (o1 == o2 && one.contains(o1)).then(|| ot.to_vec());
+    }
+    let [t1, t2] = t1k else { return None };
     if t1.contains(o1) && t2.contains(o2) {
         Some(vec![o1.clone(), o2.clone()])
     } else if t1.contains(o2) && t2.contains(o1) {
@@ -564,15 +562,15 @@ pub fn hla_row(
     if let Some(why) = pharmcat_ambiguity(gene, &names) {
         return Row::withheld(gene, "indeterminate", &why, &evidence);
     }
-    let pair = t1k_pair(gene, alleles);
+    if optitype.is_none() && need_optitype {
+        return Row::withheld(gene, "indeterminate", NO_OPTITYPE, &evidence);
+    }
+    if optitype.is_none() && alleles.len() == 1 {
+        return Row::withheld(gene, "indeterminate", ONE_HLA_ALLELE, &evidence);
+    }
+    let pair = optitype_comparison_pair(gene, alleles);
     let tied = pair.iter().any(|l| l.len() > 1);
-    let one = if alleles.len() == 1 {
-        ": one allele, read as homozygous"
-    } else {
-        ""
-    };
     match optitype {
-        None if need_optitype => Row::withheld(gene, "indeterminate", NO_OPTITYPE, &evidence),
         Some(ot) => {
             let calls = optitype_of(ot, gene);
             // OptiType never calls a null, so it is compared with the names
@@ -586,11 +584,17 @@ pub fn hla_row(
             if calls.is_empty() {
                 let why = "OptiType, the second caller, made no call";
                 Row::withheld(gene, "indeterminate", why, &evidence)
+            } else if calls.len() == 1 {
+                let why = "OptiType reported only one allele";
+                Row::withheld(gene, "indeterminate", why, &evidence)
             } else if !same_pair(&names, calls) {
                 let why = "T1K and OptiType disagree at two fields";
                 Row::withheld(gene, "indeterminate", why, &evidence)
             } else {
                 let mut reason = "T1K and OptiType (step 08), which agree at two fields".to_owned();
+                if alleles.len() == 1 {
+                    reason.push_str("; OptiType called two copies of T1K's one reported allele");
+                }
                 if tied {
                     reason.push_str(
                         "; T1K ties candidates on one allele, and OptiType's call is one of them",
@@ -610,7 +614,7 @@ pub fn hla_row(
             Row {
                 gene,
                 decision: Decision::Passed(names.join("/")),
-                reason: format!("T1K (step 08){one}{notes}"),
+                reason: format!("T1K (step 08){notes}"),
                 evidence,
             }
         }
@@ -627,7 +631,7 @@ pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
     for gene in OPTITYPE_GENES {
         let alleles = alleles_of(t1k, gene);
         let ot = optitype_of(optitype, gene);
-        let pair = t1k_pair(gene, alleles);
+        let pair = optitype_comparison_pair(gene, alleles);
         let t_txt = if alleles.is_empty() {
             "no call".to_owned()
         } else {
@@ -642,6 +646,11 @@ pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
         let mut suffix_only = false;
         let (agree, mut note) = if alleles.is_empty() || ot.is_empty() {
             ("not compared", "a caller made no call".to_owned())
+        } else if ot.len() == 1 {
+            (
+                "not compared",
+                "OptiType reported only one allele".to_owned(),
+            )
         } else if alleles.iter().any(Allele::unusable) {
             (
                 "not compared",
@@ -669,6 +678,9 @@ pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
         } else {
             ("no", "the callers disagree at two fields".to_owned())
         };
+        if alleles.len() == 1 && agree == "yes" {
+            note = "OptiType called two copies of T1K's one reported allele".to_owned();
+        }
         if HLA_GENES.contains(&gene) && agree != "yes" {
             note.push_str(if suffix_only {
                 "; step 36 passes it to PharmCAT without the suffix"
@@ -738,7 +750,7 @@ fn read_pypgx(path: &str) -> Result<(String, String), Error> {
             let quality = cell(row, "Quality");
             let fine: [(String, &[&str]); 2] = [
                 (filter, &["", "PASS", "none", "N/A"]),
-                (quality, &["", "ok", "N/A"]),
+                (quality, &["", "ok", "N/A", CYP2D6_GT_OK]),
             ];
             let weak: Vec<String> = fine
                 .into_iter()

@@ -19,6 +19,7 @@ og-runlog.workspace = true
 og-vcf.workspace = true
 indexmap.workspace = true
 memchr.workspace = true
+sha2 = "0.11"
 
 [dev-dependencies]
 flate2.workspace = true

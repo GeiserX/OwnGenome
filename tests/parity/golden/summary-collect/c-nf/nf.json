@@ -166,7 +166,7 @@
       "dq2_5_phase": null,
       "dq2_2": null,
       "dq8": null,
-      "dqb1_02_dose": 2
+      "dqb1_02_dose": null
      },
      "alleles": [
       {
@@ -229,7 +229,7 @@
        "association": "narcolepsy with cataplexy",
        "pmids": "11179016",
        "citation": "Mignot 2001, Am J Hum Genet",
-       "state": "absent",
+       "state": "uncertain",
        "reason": ""
       },
       {

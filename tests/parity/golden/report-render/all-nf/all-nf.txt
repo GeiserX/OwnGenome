@@ -302,7 +302,6 @@
   pypgx                      *1/*2
   Cyrius                     *1/*2 (not usable: Filter LowQ)
   pypgx and Cyrius agree: fewer than two usable calls
-  Probable (one caller: pypgx): *1/*2, Normal Metabolizer; not passed to PharmCAT, so no drug guidance rests on it
   CYP2D6 sits beside its look-alike CYP2D7, and short reads often cannot tell them apart, so pypgx, Cyrius and step 36 can disagree or give no call. A disagreement or a missing call means the gene was not read reliably here; a clinical CYP2D6 test settles it.
 
 ## HLA Typing (T1K)
@@ -311,9 +310,9 @@
     HLA-DQB1 DQB1*02:01 (quality 40)
     HLA-DRB1 DRB1*04:01 (quality 40) / DRB1*07:01 (quality 40)
   Coeliac DQ: not determined (HLA-DQA1 low confidence)
-  DQB1*02 copies: 2
+  DQB1*02 copies: not determined
   DRB1*04:01 present: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
-  DQB1*06:02 absent: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
+  DQB1*06:02 uncertain: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
   DRB1*15:01 absent: multiple sclerosis (Barcellos 2003, Am J Hum Genet)
   DRB1*01:01 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
   DRB1*04:04 absent: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)

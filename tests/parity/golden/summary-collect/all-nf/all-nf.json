@@ -13235,7 +13235,7 @@
       "dq2_5_phase": null,
       "dq2_2": null,
       "dq8": null,
-      "dqb1_02_dose": 2
+      "dqb1_02_dose": null
      },
      "alleles": [
       {
@@ -13298,7 +13298,7 @@
        "association": "narcolepsy with cataplexy",
        "pmids": "11179016",
        "citation": "Mignot 2001, Am J Hum Genet",
-       "state": "absent",
+       "state": "uncertain",
        "reason": ""
       },
       {
@@ -13374,7 +13374,8 @@
      "typed": [],
      "not_called": [],
      "reason": "too few KIR reads"
-    }
+    },
+    "step36_sha256": "22fb2fd050a365c933c73cb98f119c529db64837b503293a51737dd2358dd538"
    }
   },
   "prs": {
@@ -14423,11 +14424,7 @@
   },
   "agree": null,
   "consensus": null,
-  "probable": {
-   "diplotype": "*1/*2",
-   "phenotype": "Normal Metabolizer",
-   "label": "probable (one caller: pypgx)"
-  }
+  "probable": null
  },
  "not_run": [
   "Mosaic loss of chromosome Y or X",

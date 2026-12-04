@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use og_io::Utf8;
 use pycompat::csv::{Quoting, Reader};
 
-use crate::pgx_rules::{self, Error, NO_CALL, TextLines, is_call, strip};
+use crate::pgx_rules::{self, CYP2D6_GT_OK, Error, NO_CALL, TextLines, is_call, strip};
 
 /// The summary's columns.
 pub const SUMMARY_HEADER: [&str; 11] = [
@@ -104,6 +104,78 @@ fn without_copy_count(a: &str) -> &str {
         return &a[..a.len() - digits - 1];
     }
     a
+}
+
+/// The predicted CYP2D6 phenotype for a diplotype independently of its
+/// analytical evidence. Activity values are from the versioned CPIC snapshot,
+/// and the cutoffs are CPIC's 2026 Table 1 (doi:10.1002/cpt.70291).
+pub fn cyp2d6_phenotype(diplotype: &str) -> Option<&'static str> {
+    const ACTIVITY: &str = include_str!("../data/cyp2d6-cpic.tsv");
+    fn allele_score(allele: &str) -> Option<f64> {
+        let allele = strip(allele);
+        let lookup = |name: &str| {
+            ACTIVITY
+                .lines()
+                .filter_map(|line| line.split_once('\t'))
+                .find(|(a, _)| *a == name)
+                .and_then(|(_, value)| value.trim_start_matches('≥').parse::<f64>().ok())
+        };
+        lookup(allele).or_else(|| {
+            let (base, copies) = allele.rsplit_once('x')?;
+            if copies.parse::<u32>().ok()? >= 3 {
+                lookup(&format!("{base}x≥3"))
+            } else {
+                None
+            }
+        })
+    }
+
+    let (a, b) = diplotype.split_once('/')?;
+    let score = allele_score(a)? + allele_score(b)?;
+    Some(if score > 2.25 {
+        "Ultrarapid Metabolizer"
+    } else if score >= 1.25 {
+        "Normal Metabolizer"
+    } else if score > 0.0 {
+        "Intermediate Metabolizer"
+    } else {
+        "Poor Metabolizer"
+    })
+}
+
+/// Qualify the evidence for a one-caller result and interpret its phenotype.
+/// The called variants do not establish that a chromosome carries *1, because
+/// that allele has no defining ALT on GRCh38. Keep the raw diplotype for Cyrius
+/// comparison, but require positive evidence before giving it a phenotype here.
+fn cyp2d6_evidence(diplotype: &str, evidence: &mut [String]) -> &'static str {
+    if star_alleles(diplotype).iter().any(|a| a == "*1") {
+        const REFERENCE_UNVERIFIED: &str = "CYP2D6 reference allele not verified";
+        if matches!(evidence[3].as_str(), "PASS" | "none") {
+            evidence[3] = REFERENCE_UNVERIFIED.to_owned();
+        } else {
+            let _ = write!(evidence[3], "; {REFERENCE_UNVERIFIED}");
+        }
+    } else if evidence[3] == "PASS" && evidence[4] == "ok" {
+        evidence[4] = CYP2D6_GT_OK.to_owned();
+        return cyp2d6_phenotype(diplotype).unwrap_or("Indeterminate (no CPIC activity value)");
+    }
+    "Indeterminate (CYP2D6 variant evidence)"
+}
+
+/// Whether a complete GT names the defining ALT. A listed ALT is not a
+/// sample call, and a partially missing genotype cannot establish it.
+fn genotype_calls_alt(genotype: &str, alt: usize, n_alts: usize) -> bool {
+    let mut present = false;
+    for a in genotype.split(['/', '|']) {
+        let Ok(i) = a.parse::<usize>() else {
+            return false;
+        };
+        if i > n_alts {
+            return false;
+        }
+        present |= i == alt;
+    }
+    present
 }
 
 /// What the VCF says at one defining variant.
@@ -475,7 +547,8 @@ impl Vcf {
 
     /// The first record at pypgx's `22-42128945-C-T` with that REF and that
     /// ALT among its ALTs: its FILTER and the first sample's GQ and AD.
-    pub fn lookup(&mut self, v: &str) -> io::Result<Option<Site>> {
+    /// CYP2D6 also requires a complete genotype naming the ALT.
+    pub fn lookup(&mut self, v: &str, require_called_alt: bool) -> io::Result<Option<Site>> {
         let p: Vec<&str> = v.splitn(4, '-').collect();
         let [chrom, pos, r, a] = p.as_slice() else {
             return Ok(None);
@@ -496,18 +569,23 @@ impl Vcf {
             let line = line?;
             let line = String::from_utf8_lossy(&line);
             let f: Vec<&str> = line.split('\t').collect();
-            if f.len() < 8
-                || f[1].parse::<u64>().ok() != Some(pos)
-                || f[3] != *r
-                || !f[4].split(',').any(|x| x == *a)
-            {
+            if f.len() < 8 || f[1].parse::<u64>().ok() != Some(pos) || f[3] != *r {
                 continue;
             }
+            let Some(alt) = f[4].split(',').position(|x| x == *a) else {
+                continue;
+            };
             let filter = if f[6].is_empty() { "." } else { f[6] };
             let sample = |key: &str| -> Option<&str> {
                 let at = f.get(8)?.split(':').position(|k| k == key)?;
                 f.get(9)?.split(':').nth(at)
             };
+            if require_called_alt
+                && !sample("GT")
+                    .is_some_and(|gt| genotype_calls_alt(gt, alt + 1, f[4].split(',').count()))
+            {
+                continue;
+            }
             let gq = sample("GQ")
                 .and_then(|g| pycompat::num::parse_float(g).ok())
                 .filter(|g| g.is_finite())
@@ -653,11 +731,14 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 }
             }
         }
-        let evidence = match (&tables, &mut vcf) {
+        let mut evidence = match (&tables, &mut vcf) {
             (Some(t), Some(v)) => defining_evidence(
                 &diplotype,
                 |allele| t.core_variants(gene, allele),
-                |variant| v.lookup(variant).map_err(|e| Error::io(&e, &a.vcf)),
+                |variant| {
+                    v.lookup(variant, gene == "CYP2D6")
+                        .map_err(|e| Error::io(&e, &a.vcf))
+                },
                 a.gq_floor,
             )?
             .to_vec(),
@@ -668,6 +749,9 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
             }
         };
         let status = if is_call(&diplotype) {
+            if gene == "CYP2D6" {
+                phenotype = cyp2d6_evidence(&diplotype, &mut evidence).to_owned();
+            }
             "called"
         } else {
             "no call"
@@ -774,6 +858,66 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cpic_cyp2d6_phenotype_includes_updated_activity_values() {
+        for (diplotype, expected) in [
+            ("*2x2/*41", "Normal Metabolizer"),
+            ("*9/*2x2", "Normal Metabolizer"),
+            ("*17/*41x2", "Intermediate Metabolizer"),
+            ("*4/*36+*10", "Intermediate Metabolizer"),
+            ("*1x4/*4", "Ultrarapid Metabolizer"),
+            ("*4/*5", "Poor Metabolizer"),
+        ] {
+            assert_eq!(cyp2d6_phenotype(diplotype), Some(expected), "{diplotype}");
+        }
+        assert_eq!(
+            cyp2d6_phenotype("*2x2/*2x2"),
+            Some("Ultrarapid Metabolizer")
+        );
+        assert_eq!(cyp2d6_phenotype("*1/*10x3"), None);
+        assert_eq!(cyp2d6_phenotype("*1xN/*4"), None);
+        assert_eq!(cyp2d6_phenotype("*2/*22"), None);
+    }
+
+    #[test]
+    fn cyp2d6_evidence_requires_positive_support_for_the_alleles() {
+        for (dip, filter, quality, expected) in [
+            ("*2x2/*41", "PASS", "ok", "Normal Metabolizer"),
+            (
+                "*1/*1",
+                "none",
+                "N/A",
+                "Indeterminate (CYP2D6 variant evidence)",
+            ),
+            (
+                "*1/*4",
+                "PASS",
+                "ok",
+                "Indeterminate (CYP2D6 variant evidence)",
+            ),
+            (
+                "*2/*4",
+                "missing",
+                "ok",
+                "Indeterminate (CYP2D6 variant evidence)",
+            ),
+        ] {
+            let mut evidence = ["", "", "", filter, quality].map(str::to_owned);
+            assert_eq!(cyp2d6_evidence(dip, &mut evidence), expected, "{dip}");
+            assert_eq!(evidence[4] == CYP2D6_GT_OK, dip == "*2x2/*41", "{dip}");
+        }
+    }
+
+    #[test]
+    fn defining_alt_must_be_found_in_complete_gt() {
+        for genotype in ["0/0", "0/2", "./.", "1|.", "0|3"] {
+            assert!(!genotype_calls_alt(genotype, 1, 2), "{genotype}");
+        }
+        for genotype in ["0/1", "1|0", "2|1"] {
+            assert!(genotype_calls_alt(genotype, 1, 2), "{genotype}");
+        }
+    }
 
     #[test]
     fn star_alleles_of_a_diplotype() {
@@ -909,7 +1053,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         let mut v = Vcf::open(&path).unwrap();
-        let site = v.lookup("10-94781859-G-A").unwrap().unwrap();
+        let site = v.lookup("10-94781859-G-A", false).unwrap().unwrap();
         assert_eq!(site.gq, Some(12));
         assert_eq!(site.filter, "PASS");
     }
