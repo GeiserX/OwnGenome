@@ -95,7 +95,10 @@ rust_tree_hash() {
 EMBEDDED_ASSETS=(
   assets/imprinted_regions.tsv
   assets/acmg_sf.tsv
+  assets/acmg_sf_extra_spans.tsv
+  assets/carrier_genes.tsv
   assets/cpsr_acmg_primary.txt
+  assets/ownhealth/sensitive_genes.tsv
 )
 
 # Hash the source object IDs without writing to the checkout's object
