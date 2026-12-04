@@ -86,6 +86,13 @@ fn words(values: &Value, gene: &str, keys: &[&str]) -> Vec<String> {
                         {
                             "condition mismatch held"
                         }
+                        "chr1:45331560 A>T"
+                            if row.get("carrier_condition_mismatch")
+                                == Some(&Value::Bool(true)) =>
+                        {
+                            "A>T carrier condition mismatch held"
+                        }
+                        "chr1:45331560 A>T" => "A>T",
                         "chr1:45334000 G>A"
                             if text("interpretation")
                                 == "result unclear; confirm with clinical testing" =>
@@ -314,12 +321,18 @@ fn matrix_of_210_small_variant_shapes() {
                     sf.iter().any(|row| {
                         row.starts_with("not_reported:")
                             && row.contains(":condition mismatch held:")
-                    }) && !carrier.is_empty()
-                        && (support != Support::Good
-                            || !matches!(locus, Locus::Gain | Locus::Loss | Locus::Zero)
-                            || sf
-                                .iter()
-                                .any(|row| row.contains(":compatible allele unclear:")))
+                    }) && carrier.iter().any(|row| {
+                        row.starts_with("uncertain:")
+                            && row.contains(":A>T carrier condition mismatch held:")
+                    }) && !carrier.iter().any(|row| {
+                        (row.starts_with("carriers:") || row.starts_with("hom_or_hemizygous:"))
+                            && (row.contains(":A>T:")
+                                || row.contains(":A>T carrier condition mismatch held:"))
+                    }) && (support != Support::Good
+                        || !matches!(locus, Locus::Gain | Locus::Loss | Locus::Zero)
+                        || sf
+                            .iter()
+                            .any(|row| row.contains(":compatible allele unclear:")))
                 } else {
                     has_outcome(&sf) && has_outcome(&carrier)
                 };
@@ -509,6 +522,13 @@ fn named_production_and_locus_probes() {
                 failures.push(format!("{name}: expected definitive={expected}: {view:?}"));
             }
         }
+        [&s, &carrier].map(|view| {
+            view.iter().any(|r| {
+                r.ends_with(
+                    "two variants found, phase not determined; confirm with clinical testing",
+                )
+            })
+        })
     };
     let named = ";CLNDN=MUTYH-associated_polyposis";
     let a = call(A, "MUTYH", "0|1", "71", named);
@@ -567,7 +587,39 @@ fn named_production_and_locus_probes() {
         false,
     );
     let a_hom = call(A, "MUTYH", "1/1", ".", "");
+    let a_ref = call(A, "MUTYH", "0/0", ".", "");
     let other_alt = call((A.0, A.1, A.2, "C"), "MUTYH", "0/1", ".", "");
+    let mut dosage_failures = Vec::new();
+    for (name, source, expected_unphased) in [
+        ("indexed_het_agrees", candidates.to_vec(), true),
+        (
+            "indexed_allele_not_observed",
+            vec![candidates[1].clone()],
+            true,
+        ),
+        (
+            "indexed_homozygote_contradicts_hit",
+            vec![a_hom.clone(), candidates[1].clone()],
+            false,
+        ),
+        (
+            "indexed_reference_contradicts_hit",
+            vec![a_ref.clone(), candidates[1].clone()],
+            false,
+        ),
+        (
+            "indexed_other_alt_with_explicit_reference_contradicts_hit",
+            vec![a_ref, other_alt.clone(), candidates[1].clone()],
+            false,
+        ),
+    ] {
+        let actual = save(name, &candidates, &source, "", false);
+        if actual != [expected_unphased; 2] {
+            dosage_failures.push(format!(
+                "{name}: ACMG and carrier unphased={actual:?}, expected {expected_unphased}"
+            ));
+        }
+    }
     save(
         "other_alt_filtered_out_by_clinvar",
         std::slice::from_ref(&a_hom),
@@ -611,6 +663,7 @@ fn named_production_and_locus_probes() {
         "",
         false,
     );
+    failures.extend(dosage_failures);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
