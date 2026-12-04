@@ -70,6 +70,7 @@ fn a1_conditions_and_modes_do_not_follow_the_gene_symbol() {
             "condition-specific review"
         );
         assert_eq!(cell(&rows, "GJB2", "genotype_model"), ".");
+        assert!(cell(&rows, "VHL", "findings_a").contains("10149921"));
         assert!(!cell(&rows, "VHL", "explanation").contains("dominant"));
     }
     let projected = dominant.replace(
@@ -397,4 +398,138 @@ fn a6_validates_completion_and_chooses_the_named_sample() {
     let rows = by_gene(&t.path("out/couple_A_B.tsv"));
     assert!(rows.contains_key("CFTR"));
     assert!(read(&t.path("out/couple_A_B.md")).contains("| B | 0 / 0 |"));
+}
+
+#[test]
+fn lower_case_q318x_still_needs_copy_assignment() {
+    let t = Dir::new("gate-q318x-case");
+    let condition = "Congenital_adrenal_hyperplasia_due_to_21-hydroxylase_deficiency";
+    let b = vcf(
+        "B",
+        &hit("chr6\t32040390\t.\tC\tA", "CYP21A2", condition, "0/1:60:40"),
+    );
+    for alleles in ["C\tT", "c\tt"] {
+        let row = hit(
+            &format!("chr6\t32040421\t.\t{alleles}"),
+            "CYP21A2",
+            condition,
+            "0/1:60:40",
+        );
+        let (rc, log) = run(&t, &vcf("A", &row), &b, &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".", "{alleles}");
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
+    }
+}
+
+#[test]
+fn lower_case_gjb2_mixed_condition_cannot_model_inheritance() {
+    let t = Dir::new("gate-r75w-case");
+    let condition = "Deafness,_autosomal_recessive_1A;CLNDISDB=OMIM:220290";
+    let b = vcf(
+        "B",
+        &hit("chr13\t20189500\t.\tAG\tA", "GJB2", condition, "0/1:60:30"),
+    );
+    for alleles in ["G\tA", "g\ta"] {
+        let row = hit(
+            &format!("chr13\t20189359\t.\t{alleles}"),
+            "GJB2",
+            condition,
+            "0/1:60:30",
+        );
+        let (rc, log) = run(&t, &vcf("A", &row), &b, &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert!(cell(&rows, "GJB2", "findings_a").contains("20189359"));
+        assert_eq!(cell(&rows, "GJB2", "genotype_model"), ".", "{alleles}");
+    }
+}
+
+#[test]
+fn fmr1_interval_count_mismatch_is_unresolved_in_the_report() {
+    let t = Dir::new("gate-fmr1-interval-count");
+    let a = vcf("A", "");
+    let b = vcf("B", "");
+    for (intervals, assessed) in [
+        ("29-31/59-61", "1 expanded"),
+        ("29-31/59-61/210-230", "0 expanded, 1 unresolved"),
+    ] {
+        let eh = vcf(
+            "A",
+            &format!(
+                "chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI\t30/60:{intervals}\n"
+            ),
+        );
+        let am = format!("A={}", t.put("mother.vcf", &eh));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let report = read(&t.path("out/couple_A_B.md"));
+        assert!(report.contains(assessed), "{intervals}: {report}");
+    }
+}
+
+#[test]
+fn shared_findings_heading_distinguishes_x_linked_genes() {
+    let t = Dir::new("gate-shared-heading");
+    let otc = |gt| {
+        hit(
+            "chrX\t12900100\t.\tC\tT",
+            "OTC",
+            "Ornithine_transcarbamylase_deficiency",
+            gt,
+        )
+    };
+    let (rc, log) = run(
+        &t,
+        &vcf("A", &otc("0/1:60:30")),
+        &vcf("B", &otc("1:60:30")),
+        &[],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "OTC", "result"), "x_linked");
+    let report = read(&t.path("out/couple_A_B.md"));
+    assert!(
+        report.contains("## Shared findings in non-X-linked genes"),
+        "{report}"
+    );
+    assert!(report.contains("No listed non-X-linked gene has findings in both partners."));
+    assert!(report.contains("## X-linked findings"));
+}
+
+#[test]
+fn failed_direct_rerun_removes_prior_outputs_for_the_pair() {
+    let t = Dir::new("gate-failed-rerun");
+    let a = vcf("A", "");
+    let b = vcf("B", "");
+    let (rc, log) = run(&t, &a, &b, &[]);
+    assert_eq!(rc, 0, "{log}");
+    let outputs = [
+        "couple_A_B.tsv",
+        "couple_A_B.md",
+        "A_couple_carrier.tsv",
+        "B_couple_carrier.tsv",
+    ];
+    for output in outputs {
+        assert!(
+            std::path::Path::new(&t.path(&format!("out/{output}"))).is_file(),
+            "{output}"
+        );
+    }
+    assert!(read(&t.path("out/A_couple_carrier.tsv")).contains("genotype_model"));
+    t.put("out/couple_C_D.tsv", "unrelated");
+    let (rc, log) = run(&t, "##fileformat=VCFv4.2\n", &b, &[]);
+    assert_eq!(rc, 2, "{log}");
+    for output in outputs {
+        assert!(
+            !std::path::Path::new(&t.path(&format!("out/{output}"))).exists(),
+            "{output}"
+        );
+    }
+    assert_eq!(read(&t.path("out/couple_C_D.tsv")), "unrelated");
+    assert!(
+        log.contains("Discarded previous couple carrier reports"),
+        "{log}"
+    );
 }
