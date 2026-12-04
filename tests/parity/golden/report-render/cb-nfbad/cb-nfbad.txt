@@ -50,7 +50,7 @@
 ## Clinical Variant Filter
 ---
   [could not be read: S_clinical.vcf.gz: Compressed file ended before the end-of-stream marker was reached]
-  Secondary-findings genes (ACMG SF v3.3, 84 genes; ClinVar only, HIGH-impact not checked): 1 ClinVar P/LP, 4 listed separately for review
+  Secondary-findings genes (ACMG SF v3.3, 84 genes; ClinVar only, HIGH-impact not checked): 0 ClinVar P/LP, 1 findings need review, 4 listed separately for review
     BRCA1    chr17:43057100 C>T  unknown  ClinVar Pathogenic; result unclear; confirm with clinical testing
     MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, result unclear; confirm with clinical testing
     HFE chr6:26092913 G>A unknown (ClinVar): not reported, result unclear; confirm with clinical testing
