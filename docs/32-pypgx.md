@@ -151,6 +151,8 @@ Why the share of uniquely mapped reads, not the ratio of CYP2D6 to flank depth: 
 
 ## Output
 
+For CYP2D6, `Defining_filter` reports `not in the VCF` for an absent variant or a listed ALT that is missing from the sample's complete genotype, such as a `0/0` call.
+
 All output is written to `${GENOME_DIR}/${SAMPLE}/pypgx/`.
 
 | File | Contents |
