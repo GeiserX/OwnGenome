@@ -1189,7 +1189,8 @@ fn x_linked_dmd_heterozygote_has_a_personal_health_fact() {
 #[test]
 fn cftr_export_uses_the_shared_clinical_assessment() {
     let [left, right] = [117_300_000, 117_300_004];
-    let hits = [left, right].map(|pos| hit("chr7", pos, "CFTR", "het", "Pathogenic", 3, None));
+    let hits = [(left, 3), (right, 1)]
+        .map(|(pos, stars)| hit("chr7", pos, "CFTR", "het", "Pathogenic", stars, None));
     let keys = [left, right].map(|pos| {
         let (r, a) = snv(pos);
         format!("chr7:{pos} {r}>{a}")
@@ -1240,6 +1241,12 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
                 case == "trans",
                 "{case}: {review:?}"
             );
+            if case == "trans" {
+                assert_eq!(st(review, &["evidence", "level"]), "E2");
+                let native = st(review, &["evidence", "native"]);
+                assert!(native.contains("variant 1: 3 stars"), "{native}");
+                assert!(native.contains("variant 2: 1 star"), "{native}");
+            }
             assert_eq!(
                 get(review, &["confirm_clinically"]),
                 Some(&Value::Bool(true))

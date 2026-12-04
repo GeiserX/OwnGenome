@@ -1092,7 +1092,7 @@ fn carrier_deletion_alleles_and_azf() {
 /// The shared-risk section of a couple report.
 fn shared_head(md: &str) -> String {
     let after = md
-        .split_once("## Findings in the same gene in both partners")
+        .split_once("## Shared findings in non-X-linked genes")
         .map_or(md, |(_, b)| b);
     after.split("## X-linked").next().unwrap().to_owned()
 }
@@ -1161,7 +1161,7 @@ fn read_depth_alleles_add_a_shared_risk() {
     assert_eq!(rc, 0, "{log}");
     assert!(!tab.iter().any(|r| r["result"] == "shared"));
     assert!(head.contains(
-        "No listed gene with findings in both partners in the gene table. See the read-depth candidates below."
+        "No listed non-X-linked gene has findings in both partners in the gene table. See the read-depth candidates below."
     ), "{head}");
     assert!(head.contains(
         "- **CFTR**: C: CFTRdele2,3 present (read depth, step 35: 1 of 2 copies); D: CFTRdele2,3 present (read depth, \
@@ -1186,7 +1186,7 @@ fn read_depth_alleles_add_a_shared_risk() {
     let head = shared_head(&md);
     assert_eq!(rc, 0);
     assert!(
-        head.contains("No listed gene with findings in both partners.\n"),
+        head.contains("No listed non-X-linked gene has findings in both partners.\n"),
         "red: {head}"
     );
     assert!(!head.contains("Possible shared risk") && !log.contains("possibly shared"));
