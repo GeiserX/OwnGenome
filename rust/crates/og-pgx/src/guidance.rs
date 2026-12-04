@@ -217,6 +217,7 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
         .unwrap_or_default();
     let class = truthy_field(ann, "classification")
         .map(text)
+        .map(|class| class.trim().to_owned())
         .unwrap_or_default();
     let population = match field(ann, "population") {
         Some(Value::Str(value)) => {

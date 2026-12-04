@@ -15,6 +15,7 @@
 mod chrm;
 mod cn;
 mod hla;
+pub use hla::saved_t1k_rows_conflict;
 mod repeats;
 pub mod roh;
 mod sv;
