@@ -931,6 +931,9 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
     let Some(hla) = section(summary, "hla") else {
         return;
     };
+    let loci = list(hla, &["loci"]);
+    let conflicting =
+        |gene: &str| og_summary::collect::group_c::saved_t1k_rows_conflict(loci, gene);
     let path = dir.join(format!("pgx_consensus/{sample}_pgx_consensus.tsv"));
     let consensus = match std::fs::read_to_string(&path) {
         Ok(contents) => og_pgx::tables::parse_consensus(&contents)
@@ -943,8 +946,17 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         Ok(snapshot) => snapshot,
         Err(e) => {
             let why = format!("cannot read step 36: {e}");
-            ctx.leave_out("HLA-A", "HLA-A", &why);
-            ctx.leave_out("HLA-B", "HLA-B", &why);
+            ctx.warn(why.clone());
+            for gene in ["HLA-A", "HLA-B"] {
+                if conflicting(gene)
+                    || loci.iter().any(|locus| {
+                        text(locus, &["gene"]) == Some(gene)
+                            && !list(locus, &["alleles"]).is_empty()
+                    })
+                {
+                    ctx.leave_out(gene, gene, &why);
+                }
+            }
             return;
         }
     };
@@ -965,6 +977,14 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             continue;
         }
         let marker = format!("HLA-{allele}");
+        if conflicting(&gene) {
+            ctx.leave_out(
+                &gene,
+                &marker,
+                "T1K reported conflicting rows for this locus",
+            );
+            continue;
+        }
         if saved_digest.is_some() && !same_consensus {
             ctx.leave_out(
                 &gene,
@@ -973,7 +993,7 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             );
             continue;
         }
-        let locus = list(hla, &["loci"])
+        let locus = loci
             .iter()
             .find(|l| text(l, &["gene"]) == Some(gene.as_str()));
         let alleles: Vec<Value> = locus
@@ -1117,7 +1137,11 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         if !pmids.is_empty() {
             put(&mut evidence, "pmids", Value::Array(pmids));
         }
-        put(&mut evidence, "tools", Value::Array(vec![s("T1K")]));
+        let mut tools = vec![s("T1K")];
+        if corroborated {
+            tools.push(s("OptiType"));
+        }
+        put(&mut evidence, "tools", Value::Array(tools));
         let fact = obj([
             ("id", s(&fact_id("hla", &gene, &marker))),
             ("category", s("hla")),
