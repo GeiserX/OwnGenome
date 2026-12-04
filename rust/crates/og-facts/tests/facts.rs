@@ -1395,6 +1395,24 @@ fn export_keeps_distinct_cpic_populations_and_the_dpwg_row() {
 }
 
 #[test]
+fn export_deduplicates_whitespace_in_matching_cpic_classifications() {
+    let row = r#"{"classification":"Moderate",
+        "drugRecommendation":"Synthetic recommendation.",
+        "genotypes":[{"diplotypes":[{"gene":"CYP2C19","label":"*1/*17"}]}]}"#;
+    let spaced = row.replace("Moderate", " Moderate ");
+    let b = voriconazole_export("voriconazole-whitespace", &format!("{row},{spaced}"));
+    let c19 = fact(&b, "pgx", "CYP2C19")[0];
+    let rows = arr(c19, "drug_guidance");
+    let cpic: Vec<_> = rows
+        .iter()
+        .filter(|g| st(g, &["source"]) == "CPIC")
+        .collect();
+    assert_eq!(cpic.len(), 1, "{rows:?}");
+    assert_eq!(st(cpic[0], &["level"]), "Moderate");
+    assert!(get(c19, &["limitations"]).is_none());
+}
+
+#[test]
 fn export_withholds_conflicting_cpic_rows_without_scope() {
     let first = r#"{"classification":"Moderate",
         "drugRecommendation":"Consider an alternative.",
@@ -2081,6 +2099,16 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             expect,
             "{name}"
         );
+        if name == "corroborated-single" {
+            let tools = get(hla[0], &["evidence", "tools"]).unwrap();
+            assert_eq!(
+                tools,
+                &Value::Array(vec![
+                    Value::Str("T1K".into()),
+                    Value::Str("OptiType".into())
+                ])
+            );
+        }
         if name == "corroborated-single-other-run" {
             assert!(
                 b.warnings
@@ -2207,4 +2235,53 @@ fn hla_facts_keep_an_observed_lone_positive_without_inferring_absence() {
             );
         }
     }
+}
+
+#[test]
+fn hla_facts_withhold_conflicting_rows_even_with_legacy_passed_consensus() {
+    let loci = [
+        r#"{"gene":"HLA-B","alleles":["HLA-B*07:02:01","HLA-B*08:01:01"],"quality":["60","60"]}"#,
+        r#"{"gene":"HLA-B","alleles":["HLA-B*57:01:01","HLA-B*08:01:01"],"quality":["60","60"]}"#,
+    ];
+    let consensus = "Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t*57:01/*08:01\tyes\tT1K (step 08)\tT1K\n";
+    let sections = format!(
+        r#""hla":{{"state":"ok","data":{{"loci":[{},{}],
+        "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"absent"}}]}},
+        "step36_sha256":"{}"}}}}"#,
+        loci[0],
+        loci[1],
+        sha256_hex(consensus.as_bytes()),
+    );
+    let dir = folder("hla-conflicting-legacy-rows", &sections);
+    std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
+    std::fs::write(
+        dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
+        consensus,
+    )
+    .unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    let rows = fact(&b, "hla", "HLA-B");
+    assert!(
+        rows.is_empty(),
+        "conflicting T1K rows produced a marker claim: {rows:?}"
+    );
+    assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
+}
+
+#[test]
+fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
+    let sections = r#""hla":{"state":"ok","data":{
+        "loci":[{"gene":"HLA-B","alleles":["HLA-B*57:01:01","HLA-B*08:01:01"]}],
+        "derived":{"alleles":[
+            {"allele":"A*31:01","kind":"drug","state":"not_determined"},
+            {"allele":"B*57:01","kind":"drug","state":"present"}
+        ]}
+    }}"#;
+    let dir = folder("hla-unread-consensus", sections);
+    std::fs::create_dir_all(dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv"))).unwrap();
+    let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+    assert!(b.warnings.iter().any(|w| w.contains("cannot read step 36")));
+    assert_eq!(st(coverage(&b, "HLA-A")[0], &["state"]), "not_assessed");
+    assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
+    assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
