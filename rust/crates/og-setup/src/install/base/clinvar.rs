@@ -190,7 +190,7 @@ fn build_conflicting(
     let script = format!(
         "set -e\n    /pgp-bin/og clinvar conflicting-subset '{input}' \\\n      | bcftools view --no-version -Oz -o '{output}' -\n    bcftools index -f -t '{output}'"
     );
-    container(
+    let built = container(
         r,
         stage,
         &[
@@ -205,7 +205,23 @@ fn build_conflicting(
         ],
         out,
         err,
-    )
+    );
+    if !built {
+        return false;
+    }
+    // Treat the optional subset as a pair. A missing half cannot be
+    // published, and a refresh can still publish the required core files.
+    let vcf = Path::new(stage).join(CONFLICTING);
+    let index = Path::new(stage).join(format!("{CONFLICTING}.tbi"));
+    if let Some(path) = [vcf, index].into_iter().find(|path| !path.is_file()) {
+        let _ = writeln!(
+            err,
+            "[WARN] The conflicting ClinVar build did not produce {}.",
+            path.display()
+        );
+        return false;
+    }
+    true
 }
 
 fn publish(
@@ -220,9 +236,33 @@ fn publish(
     // Normal setup can also replace an existing VCF/index pair. Persist the
     // marker before any live changes, and let an explicit refresh recover it.
     let begin = (|| -> io::Result<()> {
-        for name in files {
-            File::open(Path::new(stage).join(name))?.sync_all()?;
-            File::open(Path::new(stage).join(format!("{name}.tbi")))?.sync_all()?;
+        for &name in files {
+            let vcf_step = match name {
+                RAW => "the ClinVar download",
+                CHR => "bcftools annotate for the chr-prefixed ClinVar file",
+                PATHOGENIC => "bcftools view for the pathogenic ClinVar subset",
+                CONFLICTING => "bcftools view for the conflicting ClinVar subset",
+                _ => "the ClinVar build",
+            };
+            let index_step = if name == RAW {
+                "the ClinVar index download"
+            } else {
+                "bcftools index"
+            };
+            for (file, step) in [
+                (name.to_owned(), vcf_step),
+                (format!("{name}.tbi"), index_step),
+            ] {
+                let path = Path::new(stage).join(file);
+                File::open(&path)
+                    .and_then(|file| file.sync_all())
+                    .map_err(|e| {
+                        io::Error::new(
+                            e.kind(),
+                            format!("{} (expected from {step}): {e}", path.display()),
+                        )
+                    })?;
+            }
         }
         match File::options().write(true).create_new(true).open(&marker) {
             Ok(file) => file.sync_all()?,
@@ -434,4 +474,92 @@ pub(super) fn refresh(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dyn Wri
         &[RAW, CHR, PATHOGENIC]
     };
     publish(&stage, dir, files, out, err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir()
+                .join(format!("og-clinvar-publish-{}-{name}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            Self(root)
+        }
+
+        fn stage(&self) -> PathBuf {
+            let stage = self.0.join(".build");
+            fs::create_dir(&stage).unwrap();
+            stage
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn missing_required_index_names_the_file_and_producer_before_publication() {
+        let scratch = Scratch::new("missing-index");
+        let stage = scratch.stage();
+        fs::write(stage.join(CHR), b"new VCF").unwrap();
+        fs::write(scratch.0.join(CHR), b"old VCF").unwrap();
+        let index = format!("{CHR}.tbi");
+        fs::write(scratch.0.join(&index), b"old index").unwrap();
+        let mut err = Vec::new();
+        assert!(!publish(
+            stage.to_str().unwrap(),
+            scratch.0.to_str().unwrap(),
+            &[CHR],
+            &mut Vec::new(),
+            &mut err,
+        ));
+        assert_eq!(fs::read(scratch.0.join(CHR)).unwrap(), b"old VCF");
+        assert_eq!(fs::read(scratch.0.join(&index)).unwrap(), b"old index");
+        assert!(!scratch.0.join(REFRESH_INCOMPLETE).exists());
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.contains(".build/clinvar_chr.vcf.gz.tbi"), "{err}");
+        assert!(err.contains("bcftools index"), "{err}");
+    }
+
+    #[test]
+    fn refresh_can_publish_the_required_pairs_without_the_optional_subset() {
+        let scratch = Scratch::new("optional-subset");
+        let stage = scratch.stage();
+        let required = [RAW, CHR, PATHOGENIC];
+        for name in required {
+            fs::write(stage.join(name), b"new VCF").unwrap();
+            fs::write(stage.join(format!("{name}.tbi")), b"new index").unwrap();
+        }
+        fs::write(scratch.0.join(CONFLICTING), b"older subset").unwrap();
+        fs::write(scratch.0.join(format!("{CONFLICTING}.tbi")), b"older index").unwrap();
+        let mut err = Vec::new();
+        assert!(
+            publish(
+                stage.to_str().unwrap(),
+                scratch.0.to_str().unwrap(),
+                &required,
+                &mut Vec::new(),
+                &mut err,
+            ),
+            "{}",
+            String::from_utf8_lossy(&err)
+        );
+        for name in required {
+            assert_eq!(fs::read(scratch.0.join(name)).unwrap(), b"new VCF");
+            assert_eq!(
+                fs::read(scratch.0.join(format!("{name}.tbi"))).unwrap(),
+                b"new index"
+            );
+        }
+        assert!(!scratch.0.join(CONFLICTING).exists());
+        assert!(!scratch.0.join(format!("{CONFLICTING}.tbi")).exists());
+        assert!(!scratch.0.join(REFRESH_INCOMPLETE).exists());
+    }
 }

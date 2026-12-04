@@ -87,7 +87,7 @@ rm -f "$blocked"
 mkdir -p "${blocked}/clinvar_pathogenic_chr.vcf.gz"
 echo 2025-01-01 > "${C}/RELEASE"
 FAKE_DOWNLOAD_DIR="$SERVED" run_expect 1 refresh-move-fails "${SCRIPTS}/setup.sh" --refresh clinvar "$GENOME_DIR"
-output_has refresh-move-fails 'could not move the new ClinVar files'
+output_has refresh-move-fails 'cannot publish .*/[.]refresh/clinvar_pathogenic_chr[.]vcf[.]gz to .*/clinvar/clinvar_pathogenic_chr[.]vcf[.]gz:'
 [ ! -e "${C}/RELEASE" ] || fail "a refresh that failed part way left RELEASE: $(cat "${C}/RELEASE")"
 [ -f "${C}/.refresh-incomplete" ] || fail 'partial publication left no recovery marker'
 rm -rf "$blocked"

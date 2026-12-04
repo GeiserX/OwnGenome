@@ -12,6 +12,8 @@
 # sha256sum gives the files setup.sh checks by digest their pinned values.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+
+use_output_hook
 # shellcheck source=../../versions.env
 . "${REPO_ROOT}/versions.env"
 seed_clinical_downloads
