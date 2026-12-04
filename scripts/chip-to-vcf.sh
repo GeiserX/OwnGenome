@@ -364,6 +364,7 @@ run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bcftools concat "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
     "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
     -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
+# shellcheck disable=SC2016 # The container shell expands the two paths.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bash -o pipefail -c '
     bcftools annotate -x FILTER --header-line "##source=OwnGenome-chip-to-vcf" -Ou "$1" \
