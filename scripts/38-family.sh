@@ -199,15 +199,12 @@ mapfile -t NAMED < <(awk -F'\t' '
   /^#/ || !c { next }
   { s = $c; gsub(/^[ \t]+|[ \t]+$/, "", s); if (s != "") print s }' "$PEDIGREE")
 MEMBERS=()
-GVCFS_C=()
 for s in ${NAMED[@]+"${NAMED[@]}"}; do
   validate_sample "$s"
   [ "$IBD_ONLY" = true ] && continue
   g="${GENOME_DIR}/${s}/vcf/${s}.g.vcf.gz"
   if [ -f "$g" ] && [ -f "${g}.tbi" ] && [ -s "${g}.pair.tsv" ]; then
-    prepare_variant_inputs "${GENOME_DIR}/${s}/vcf/${s}.vcf.gz" "$g" required
     MEMBERS+=("$s")
-    GVCFS_C+=("$(cpath "$CHECKED_GVCF")")
   else
     echo "  ${s}: no gVCF with its index and pair provenance at ${g#"${GENOME_DIR}"/}; left out (run step 03 for it)"
   fi
@@ -249,6 +246,12 @@ fi
 echo "Members: ${MEMBERS[*]}"
 
 mkdir -p "$OUT"
+GVCFS_C=()
+for s in "${MEMBERS[@]}"; do
+  callset="${GENOME_DIR}/${s}/vcf/${s}"
+  prepare_variant_inputs "${callset}.vcf.gz" "${callset}.g.vcf.gz" required "$OUT"
+  GVCFS_C+=("$(cpath "$CHECKED_GVCF")")
+done
 [ "$PEDIGREE" -ef "${OUT}/pedigree.tsv" ] || cp -f "$PEDIGREE" "${OUT}/pedigree.tsv"
 OG=(run_in --rw "$OUT" --cpus 2 --memory 4g -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets/par_grch38.bed:/pgp/par_grch38.bed:ro"
     "$OG_IMAGE" /pgp-bin/og family)
