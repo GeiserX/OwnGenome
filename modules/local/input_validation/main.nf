@@ -14,9 +14,10 @@ process GVCF_PRECHECK {
     path reference_fai
     path validator
 
+    // The staged inputs include companion/. Publish the filenames under checked/.
     output:
-    tuple val(meta), path("checked/${gvcf.name}"),
-          path("checked/${gvcf.name}.${gvcf_index.name.tokenize('.').last()}"), emit: gvcf
+    tuple val(meta), path("checked/${gvcf.name.tokenize('/').last()}"),
+          path("checked/${gvcf.name.tokenize('/').last()}.${gvcf_index.name.tokenize('.').last()}"), emit: gvcf
     tuple val(meta), path(vcf, includeInputs: true), path(vcf_index, includeInputs: true), emit: vcf
     path "versions.yml", emit: versions
 
@@ -25,10 +26,10 @@ process GVCF_PRECHECK {
     """
     bash "${validator}" check-pair "${reference_fai}" "${provenance}" "${vcf}" "${vcf_index}" "${gvcf}" "${gvcf_index}"
     mkdir checked
-    bash "${validator}" normalize "${gvcf}" "${reference_fai}" gVCF "checked/${gvcf.name}" ${index_type}
-    if [ ! -e "checked/${gvcf.name}" ]; then
-        ln -s "\$PWD/${gvcf}" "checked/${gvcf.name}"
-        ln -s "\$PWD/${gvcf_index}" "checked/${gvcf.name}.${index_type}"
+    bash "${validator}" normalize "${gvcf}" "${reference_fai}" gVCF "checked/${gvcf.name.tokenize('/').last()}" ${index_type}
+    if [ ! -e "checked/${gvcf.name.tokenize('/').last()}" ]; then
+        ln -s "\$PWD/${gvcf}" "checked/${gvcf.name.tokenize('/').last()}"
+        ln -s "\$PWD/${gvcf_index}" "checked/${gvcf.name.tokenize('/').last()}.${index_type}"
     fi
 
     cat <<-END_VERSIONS > versions.yml
@@ -40,7 +41,7 @@ process GVCF_PRECHECK {
     stub:
     """
     mkdir checked
-    touch "checked/${gvcf.name}" "checked/${gvcf.name}.${gvcf_index.name.tokenize('.').last()}"
+    touch "checked/${gvcf.name.tokenize('/').last()}" "checked/${gvcf.name.tokenize('/').last()}.${gvcf_index.name.tokenize('.').last()}"
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
