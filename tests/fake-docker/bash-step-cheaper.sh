@@ -26,6 +26,20 @@ docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/vcf/sample1.v
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"
 docker_log_has '^run .*bcftools view -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
 
+# Lookup validates read-only results using the caller's scratch directory.
+if [ "$(id -u)" -ne 0 ]; then
+  lookup_tmp="${CASE_WORK}/lookup-tmp"
+  vcf_dir="${GENOME_DIR}/sample1/vcf"
+  mkdir -p "$lookup_tmp"
+  : > "$FAKE_DOCKER_LOG"
+  chmod a-w "$vcf_dir"
+  TMPDIR="$lookup_tmp" run_rc lookup-read-only "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
+  chmod u+w "$vcf_dir"
+  expect_rc lookup-read-only 0
+  docker_log_has ' lookup query ' "lookup did not query the read-only callset"
+  [ -z "$(find "$lookup_tmp" -mindepth 1 -print)" ] || fail "lookup left validation scratch behind"
+fi
+
 # --- benchmark: one normalisation per caller --------------------------------------------
 S="${GENOME_DIR}/sample1"
 mkdir -p "${S}/vcf_gatk" "${S}/vcf_freebayes" "${S}/vcf_strelka2/results/variants" "${S}/vcf_octopus"
