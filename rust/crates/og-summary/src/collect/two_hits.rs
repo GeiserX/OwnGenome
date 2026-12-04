@@ -161,7 +161,7 @@ pub(super) fn read_annotsv_with_rows(
                     .collect(),
                 filter_passed: evidence(SOURCE_FILTER)
                     .zip(evidence(DISRUPTED_GENES))
-                    .map(|(filter, _)| filter == Some("PASS")),
+                    .map(|(filter, _)| matches!(filter, None | Some("" | "." | "PASS"))),
                 disrupted_genes: evidence(DISRUPTED_GENES)
                     .flatten()
                     .unwrap_or_default()
@@ -1112,6 +1112,23 @@ mod tests {
             .unwrap();
         std::fs::remove_dir_all(d).unwrap();
         rows
+    }
+
+    #[test]
+    fn source_filters_agree_with_the_sv_postfilter() {
+        let mut text = String::from(
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tCaller\tExon_edge\tPopulation_AF\tCommon\tGene_name\tSource_filter\tDisrupted_genes\tFORMAT\tS1\n",
+        );
+        for (i, filter) in ["", ".", "PASS", "LowQual"].into_iter().enumerate() {
+            text.push_str(&format!(
+                "{i}\t1\t100\t200\tDEL\t4\tmanta\tno\t\tno\tTEST\t{filter}\tTEST\tGT\t0/1\n"
+            ));
+        }
+        let rows = annotsv("source-filter", &text);
+        assert_eq!(
+            rows.iter().map(|row| row.filter_passed).collect::<Vec<_>>(),
+            [Some(true), Some(true), Some(true), Some(false)]
+        );
     }
 
     #[test]

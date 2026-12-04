@@ -478,10 +478,7 @@ pub fn delly(
         let chrom = r[0];
         let pos = int(r[1], path)?;
         let end = int(end, path)?;
-        let in_par = delly_par(chrom, pos, end, |chr, offset| par.contains(chr, offset));
-        let Some(z) = zygosity(gt, chrom, sex, in_par) else {
-            return Ok(());
-        };
+        let depth_in_par = delly_par(chrom, pos, end, |chr, offset| par.contains(chr, offset));
         let size = end - pos;
         if size < SV_MIN_SIZE {
             skip.short += usize::from(over_exon(chrom, pos, end));
@@ -495,7 +492,7 @@ pub fn delly(
             size,
             Rdcn::from_format(&fmt, &vals),
             sv_sex(sex),
-            in_par,
+            depth_in_par,
         ) {
             skip.no_loss += usize::from(over_exon(chrom, pos, end));
             return Ok(());
@@ -506,10 +503,16 @@ pub fn delly(
             return Ok(());
         }
         for (gs, ge, g) in index.overlapping(chrom, pos + 1, end) {
-            let n = exons.hit(chrom, pos.max(gs - 1), end.min(ge));
+            let from = pos.max(gs - 1);
+            let to = end.min(ge);
+            let n = exons.hit(chrom, from, to);
             if n == 0 {
                 continue;
             }
+            let gene_in_par = par.contains(chrom, from + 1) && par.contains(chrom, to);
+            let Some(z) = zygosity(gt, chrom, sex, gene_in_par) else {
+                continue;
+            };
             let span = if size >= 1000 {
                 format!("{} kb", pycompat::fmt::fixed(size as f64 / 1000.0, 1))
             } else {

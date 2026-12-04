@@ -619,7 +619,14 @@ fn sf_deletions_and_btd_severity() {
     let rows = sf_sv(brca1, "BRCA1", "DEL", "PASS", "BRCA1", "0/1")
         + &sf_sv(brca1, "BRCA1", "DEL", "PASS", "BRCA1", "0/0")
         + &sf_sv(brca1, "BRCA1", "DEL", "MinGQ", "BRCA1", "0/1")
-        + &sf_sv(brca1, "BRCA1", "DEL", ".", "BRCA1", "1")
+        + &sf_sv(
+            ("17", 43080100, 43090000),
+            "BRCA1",
+            "DEL",
+            ".",
+            "BRCA1",
+            "1",
+        )
         + &sf_sv(brca1, "BRCA1", "DEL", "PASS", "", "0/1")
         + &sf_sv(
             ("17", 43000000, 43100000),
@@ -655,8 +662,12 @@ fn sf_deletions_and_btd_severity() {
             )
         })
         .collect();
-    assert_eq!(st.len(), 2, "{st:?}");
-    assert!(st.contains(&("BRCA1".into(), String::new())), "{st:?}");
+    assert_eq!(st.len(), 3, "{st:?}");
+    assert_eq!(
+        st.iter().filter(|(gene, _)| gene == "BRCA1").count(),
+        2,
+        "both the PASS and unset-filter deletions should report: {st:?}"
+    );
     assert!(
         st.iter().any(|(g, v)| g == "MSH2" && v.contains("EPCAM")),
         "an EPCAM 3' deletion counts for MSH2: {st:?}"
