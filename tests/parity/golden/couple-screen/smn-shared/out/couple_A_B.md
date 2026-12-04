@@ -4,7 +4,7 @@ A (female) and B (male), partners in the pedigree. The screen covers 3292 genes 
 
 This is a screen, not a diagnosis, and not medical advice. Before acting on a result, or on its absence, see a genetic counsellor: a clinical carrier test confirms a finding, and the counsellor can say what a negative screen leaves out for your ancestry.
 
-## Findings in the same gene in both partners
+## Shared findings in non-X-linked genes
 
 - **SMN1** (Condition-specific review; ACMG,ACOG): condition-specific review
   - A: SMN1 1 copy (Parascopy: 1 (quality 45, filter PASS))

@@ -4,7 +4,7 @@ A (female) and B (male), partners in the pedigree. The screen covers 3292 genes 
 
 This is a screen, not a diagnosis, and not medical advice. Before acting on a result, or on its absence, see a genetic counsellor: a clinical carrier test confirms a finding, and the counsellor can say what a negative screen leaves out for your ancestry.
 
-## Findings in the same gene in both partners
+## Shared findings in non-X-linked genes
 
 - **RBM8A** (Condition-specific review; Orphanet): condition-specific review
   - A: chr1:145927447 C>T het, c.-21G>A (rs139428292), a low-expression allele: TAR syndrome with a null allele such as the 1q21.1 deletion on the other copy, a hypomorph allele
