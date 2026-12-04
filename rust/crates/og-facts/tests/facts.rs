@@ -1977,6 +1977,30 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             None,
         ),
         (
+            "corroborated-single-other-run",
+            r#""HLA-B*57:01:01""#,
+            "present",
+            "yes",
+            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            None,
+        ),
+        (
+            "corroborated-single-other-caller",
+            r#""HLA-B*57:01:01""#,
+            "present",
+            "yes",
+            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            None,
+        ),
+        (
+            "corroborated-single-legacy-summary",
+            r#""HLA-B*07:02:01""#,
+            "uncertain",
+            "yes",
+            Some("*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields"),
+            None,
+        ),
+        (
             "corroborated-single",
             r#""HLA-B*07:02:01""#,
             "uncertain",
@@ -1985,24 +2009,50 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             Some("ref"),
         ),
     ] {
+        let table =
+            |row| format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n");
+        let live = step36.map(table);
+        let saved = match name {
+            "corroborated-single" | "corroborated-single-other-caller" => live.clone(),
+            "corroborated-single-other-run" => Some(table(
+                "*57:01/*57:01\tyes\tT1K and OptiType (step 08), which agree at two fields",
+            )),
+            _ => None,
+        };
+        let snapshot = saved.map_or(String::new(), |contents| {
+            format!(r#","step36_sha256":"{}""#, sha256_hex(contents.as_bytes()))
+        });
         let comparison = if optitype.is_empty() {
             String::new()
         } else {
-            format!(r#","optitype":{{"genes":[{{"gene":"HLA-B","agree":"{optitype}"}}]}}"#)
+            let pair = step36
+                .and_then(|r| r.split_once('\t'))
+                .map_or("", |(result, _)| result);
+            let pair = if matches!(
+                name,
+                "corroborated-single-other-run" | "corroborated-single-other-caller"
+            ) {
+                "*57:01/*57:01"
+            } else {
+                pair
+            };
+            format!(
+                r#","optitype":{{"genes":[{{"gene":"HLA-B","agree":"{optitype}","optitype":"{pair}"}}]}}"#
+            )
         };
         let sections = format!(
             r#""hla":{{"state":"ok","data":{{
                 "loci":[{{"gene":"HLA-B","alleles":[{alleles}],"low_confidence":false}}],
                 "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"{state}"}}]}}
-                {comparison}
+                {comparison}{snapshot}
             }}}}"#
         );
         let dir = folder(name, &sections);
-        if let Some(row) = step36 {
+        if let Some(contents) = live {
             std::fs::create_dir_all(dir.join("pgx_consensus")).unwrap();
             std::fs::write(
                 dir.join(format!("pgx_consensus/{SAMPLE}_pgx_consensus.tsv")),
-                format!("Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t{row}\tT1K\n"),
+                contents,
             )
             .unwrap();
         }
@@ -2013,6 +2063,23 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             expect,
             "{name}"
         );
+        if name == "corroborated-single-other-run" {
+            assert!(
+                b.warnings
+                    .iter()
+                    .any(|w| w.contains("step 36 differs from the saved HLA summary"))
+            );
+        }
+        if matches!(
+            name,
+            "corroborated-single-legacy-summary" | "corroborated-single-other-caller"
+        ) {
+            assert!(
+                b.warnings
+                    .iter()
+                    .any(|w| w.contains("step 36 cannot corroborate the saved HLA typing"))
+            );
+        }
         if name == "withheld" {
             assert!(
                 b.warnings
