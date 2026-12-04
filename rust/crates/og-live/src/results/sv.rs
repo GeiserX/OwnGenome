@@ -220,7 +220,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 out.attention |= !benign_rfc1(l)
                     && !repeats::withheld_in_saved_summary(d, l)?
                     && clinical != "not_graded"
-                    && (flagged || truthy(zone) || !clinical.is_empty());
+                    && (flagged || truthy(zone) || !matches!(clinical, "" | "normal"));
                 let status = repeats::reading_status(d, l)?;
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
@@ -1077,6 +1077,22 @@ mod tests {
         assert!(get(&list(val(widget, "loci"))[0], "penetrance").is_none());
         let found = findings_of(&summary);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    #[test]
+    fn normal_repeat_clinical_status_does_not_raise_attention() {
+        let count = 30;
+        for (clinical, expected) in [("normal", false), ("review", true)] {
+            let summary = parse(&format!(
+                r#""expansions": {{"state":"ok","data":{{"records":1,"stranger":true,
+                    "loci":[{{"locus":"FMR1","repeat_count":"{count}/{count}","status":"normal",
+                    "normal_max":"44","pathologic_min":"201","ci":"30-30/30-30",
+                    "sizing":"sized","allele_sizing":"sized/sized","zone":"",
+                    "clinical_status":"{clinical}","clinical_note":"Synthetic note"}}],
+                    "unsized":[],"intermediate":[]}}}}"#
+            ));
+            assert_eq!(card("expansions", &summary).unwrap().attention, expected);
+        }
     }
 
     #[test]
