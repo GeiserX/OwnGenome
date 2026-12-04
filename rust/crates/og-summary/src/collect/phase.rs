@@ -973,7 +973,7 @@ pub(super) fn evaluate(
         keys[i].0 == keys[j].0
             && keys[i].1 != keys[j].1
             && independent(i, j)
-            && !phase_of(i).is_some_and(|left| Some(left) == phase_of(j))
+            && phase_of(i).is_none_or(|left| Some(left) != phase_of(j))
     };
     // Two-variant wording needs two supported sequence calls. This does
     // not establish whether those alternates occupy different copies.
