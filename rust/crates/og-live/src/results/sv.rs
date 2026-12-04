@@ -227,7 +227,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 out.attention |= !benign_rfc1(l)
                     && !withheld
                     && clinical != "not_graded"
-                    && (flagged || truthy(zone) || !matches!(clinical, "" | "normal"));
+                    && (flagged || truthy(zone) || !matches!(clinical.as_str(), "" | "normal"));
                 let status = repeats::reading_status(d, l)?;
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
