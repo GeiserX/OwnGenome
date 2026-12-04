@@ -35,9 +35,13 @@ prepare_variant_inputs() {
   vcf_c=$(cpath "$vcf") || return
   local -a checker=(run_in "${scratch_mount[@]}" -v "${PGP_ROOT}/scripts/lib/input-validation.sh:$validator:ro"
                     "$BCFTOOLS_IMAGE" bash "$validator")
-  if [ "${COMPANION_GVCF:-}" != none ] && [ -n "$gvcf" ] && [ -f "$gvcf" ] && [ -f "${gvcf}.tbi" ]; then
+  if [ "${COMPANION_GVCF:-}" != none ] && [ -n "$gvcf" ] && [ -f "$gvcf" ]; then
     proof="${gvcf}.pair.tsv"
-    if [ -s "$proof" ]; then
+    if [ ! -f "${gvcf}.tbi" ]; then
+      printf 'WARNING: ignoring companion %s because its index is missing. Step 03 writes the gVCF and its index.\n' "$gvcf" >&2
+    elif [ ! -s "$proof" ]; then
+      printf 'WARNING: ignoring companion %s because it has no pair provenance. Rerun step 03 or record a verified pair (docs/nextflow.md).\n' "$gvcf" >&2
+    else
       # Keep the checked files even if a caller publishes a new pair at
       # the original paths while this step runs.
       mkdir "$work/raw" || return
@@ -53,12 +57,10 @@ prepare_variant_inputs() {
         "$vcf_c" "${vcf_c}.tbi" "$gvcf_c" "${gvcf_c}.tbi" || return
       "${checker[@]}" normalize "$gvcf_c" "${REF_FASTA_C}.fai" gVCF "${dir_c}/${gvcf##*/}" tbi || return
       if [ -f "$work/${gvcf##*/}" ]; then CHECKED_GVCF="$work/${gvcf##*/}"; fi
-    else
-      printf 'NOTICE: companion %s has no pair provenance (docs/nextflow.md).\n' "$gvcf" >&2
     fi
   fi
   if [ "$mode" = required ] && [ -z "$CHECKED_GVCF" ]; then
-    printf 'ERROR: a validated companion gVCF and index are required for %s.\n' "$vcf" >&2
+    printf 'ERROR: a validated companion gVCF and index are required for %s. Step 03 writes the gVCF and its index, or record a verified pair (docs/nextflow.md).\n' "$vcf" >&2
     return 1
   fi
   "${checker[@]}" normalize "$vcf_c" "${REF_FASTA_C}.fai" VCF "${dir_c}/${vcf##*/}" tbi || return

@@ -104,9 +104,9 @@ fi
 # The strand of an ambiguous pair is known only where the genotypes come from
 # the reads; the gVCF is step 3's, so a VCF alone (chip data, an older run) is refused.
 if $KEEP_AMBIGUOUS; then
-  prepare_variant_inputs "$VCF" "$GVCF" required
+  prepare_variant_inputs "$VCF" "$GVCF" required "$OUTDIR"
 else
-  prepare_variant_inputs "$VCF" "$GVCF"
+  prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTDIR"
 fi
 VCF=$CHECKED_VCF
 GVCF=$CHECKED_GVCF

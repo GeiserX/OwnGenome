@@ -69,6 +69,10 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-prs"
 
 summary() { awk -F'\t' 'NR == 2 {print $3}' "$1" 2>/dev/null; }
 
+# Both modes must leave the sample's callset directory untouched.
+trap 'chmod u+w "${G}/sample1/vcf"' EXIT
+chmod a-w "${G}/sample1/vcf"
+
 # --- first run, female, default options ------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
 RUN_TAG=first run_expect 0 first "${SCRIPTS}/25-prs.sh" sample1 female
@@ -118,6 +122,9 @@ THIRD=$(for f in "$D"/sample1_prs_summary.*.tsv; do if [ "$(summary "$f")" = thi
 [[ "$THIRD" =~ sample1_prs_summary\.[0-9]{8}-[0-9]{4}-[0-9]+\.tsv$ ]] \
   || fail "the third run's dated copy did not take a -N name beside the earlier one of its minute: ${THIRD:-none}"
 
+chmod u+w "${G}/sample1/vcf"
+trap - EXIT
+
 # --- refusals --------------------------------------------------------------------------------
 mv "${G}/sample1/vcf/sample1.g.vcf.gz" "${CASE_WORK}/gvcf.hidden"
 : > "$FAKE_DOCKER_LOG"
@@ -127,6 +134,19 @@ if grep -qE '^run ' "$FAKE_DOCKER_LOG"; then fail "the refused run started a con
 mv "${CASE_WORK}/gvcf.hidden" "${G}/sample1/vcf/sample1.g.vcf.gz"
 RUN_TAG=x PRS_KEEP_AMBIGUOUS=yes run_expect 1 bad-value "${SCRIPTS}/25-prs.sh" sample1
 output_has bad-value "PRS_KEEP_AMBIGUOUS must be 'true' or 'false'"
+
+# Optional companion loss is visible. A deliberate opt-out stays quiet.
+INPUT="${G}/sample1/vcf/sample1.g.vcf.gz"
+mv "${INPUT}.pair.tsv" "${CASE_WORK}/pair.hidden"
+RUN_TAG=missing-pair run_expect 0 missing-pair "${SCRIPTS}/25-prs.sh" sample1
+output_has missing-pair '^WARNING: ignoring companion .* no pair provenance.*step 03'
+COMPANION_GVCF=none RUN_TAG=opt-out run_expect 0 opt-out "${SCRIPTS}/25-prs.sh" sample1
+output_lacks opt-out '^WARNING: ignoring companion'
+mv "${CASE_WORK}/pair.hidden" "${INPUT}.pair.tsv"
+mv "${INPUT}.tbi" "${CASE_WORK}/index.hidden"
+RUN_TAG=missing-index run_expect 0 missing-index "${SCRIPTS}/25-prs.sh" sample1
+output_has missing-index '^WARNING: ignoring companion .* index is missing.*Step 03'
+mv "${CASE_WORK}/index.hidden" "${INPUT}.tbi"
 
 # --- control: step 25 without the "previous run" block -------------------------------------
 # A copy of the checkout's scripts, bin, assets and versions.env (common.sh
