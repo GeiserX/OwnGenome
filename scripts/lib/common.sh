@@ -519,13 +519,14 @@ source_of() {
 # downloads folder, so a rerun, another install sharing OG_DOWNLOADS or
 # another use of the same data does not download it again; og setup prune
 # deletes the kept downloads later. With SETUP_KEEP_DOWNLOADS=false
-# (setup.sh --no-keep-downloads) each is deleted here instead, with the
-# checksum fetch saved beside it.
+# (setup.sh --no-keep-downloads) remove each download and its companion
+# files, even when only the partial download or checksum is still present.
 done_with() {
   [ "${SETUP_KEEP_DOWNLOADS:-true}" = false ] || return 0
   local f
   for f in "$@"; do
-    [ -e "$f" ] || continue
+    [[ -e $f || -L $f || -e ${f}.part || -L ${f}.part ||
+       -e ${f}.checksum || -L ${f}.checksum ]] || continue
     rm -rf -- "$f" "${f}.part" "${f}.checksum" && echo "  Deleted the raw download ${f} (SETUP_KEEP_DOWNLOADS=false)."
   done
 }
