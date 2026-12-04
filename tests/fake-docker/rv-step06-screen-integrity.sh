@@ -174,6 +174,15 @@ expect_rc clean 0
 [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "a clean screen published a .tbi of another write than the normalised ClinVar"
 [ ! -e "${C}/.norm.lock.d" ] || fail "a clean screen left the lock folder clinvar/.norm.lock.d behind"
 
+# The callset may be read-only even when the screen can write its output.
+if [ "$(id -u)" -ne 0 ]; then
+  vcf_dir="${GENOME_DIR}/sample1/vcf"
+  chmod a-w "$vcf_dir"
+  run_rc read-only-input "${SCRIPTS}/06-clinvar-screen.sh" sample1
+  chmod u+w "$vcf_dir"
+  expect_rc read-only-input 0
+fi
+
 # --- A failed first stage of each nested pipeline fails the step ---------------------
 # name|regex of the first stage's arguments
 for stage in \
