@@ -4,7 +4,7 @@
 //! `csv.DictReader(open(path), delimiter="\t")` reads it; a failure is the
 //! exception Python would have raised, which the report quotes.
 
-use crate::pyio::{PyErr, csv_error, lines, read_text, repr};
+use crate::pyio::{PyErr, csv_error, lines, read_text, repr, universal_newlines};
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::text::{lower, split, strip};
 use std::collections::{HashMap, HashSet};
@@ -143,7 +143,7 @@ pub fn read_consensus(path: &str) -> Result<Vec<ConsensusRow>, PyErr> {
 
 /// Parses the consensus from a snapshot of the table's contents.
 pub fn parse_consensus(contents: &str) -> Result<Vec<ConsensusRow>, PyErr> {
-    let (_, rows) = dict_rows(contents)?;
+    let (_, rows) = dict_rows(&universal_newlines(contents))?;
     Ok(rows
         .iter()
         .filter(|r| !strip(cell(r, "Gene").unwrap_or(""), None).is_empty())
@@ -669,5 +669,21 @@ mod tests {
             read_clinvar_hits(&p).unwrap_err().to_string(),
             format!("ValueError: {p}: no column alt, chrom, clnsig, geneinfo, genotype, pos, ref")
         );
+    }
+}
+
+#[cfg(test)]
+mod consensus_snapshot_tests {
+    use super::parse_consensus;
+
+    #[test]
+    fn raw_consensus_accepts_universal_newlines() {
+        let lf = "Gene\tResult\tOutside_call\tReason\nHLA-A\t*02:01/*03:01\tyes\tT1K\nHLA-B\t*07:02/*08:01\tyes\tT1K\n";
+        let expected = parse_consensus(lf).unwrap();
+        assert_eq!(expected.len(), 2);
+        for newline in ["\r\n", "\r"] {
+            let result = parse_consensus(&lf.replace('\n', newline));
+            assert_eq!(result, Ok(expected.clone()), "separator {newline:?}");
+        }
     }
 }
