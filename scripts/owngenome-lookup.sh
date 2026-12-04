@@ -64,7 +64,7 @@ if [ -d "$REF_DIR" ]; then REF_DIR=$(cd "$REF_DIR" && pwd); fi
 
 VCF="${S}/vcf/${SAMPLE}.vcf.gz"
 [ -s "$VCF" ] || { echo "ERROR: missing $VCF (step 03 writes the call pair)." >&2; exit 1; }
-prepare_variant_inputs "$VCF" "${S}/vcf/${SAMPLE}.g.vcf.gz"
+prepare_variant_inputs "$VCF" "${S}/vcf/${SAMPLE}.g.vcf.gz" optional "${TMPDIR:-/tmp}"
 GVCF=$CHECKED_GVCF
 if [ -z "$GVCF" ]; then
   GVCF=$CHECKED_VCF
@@ -102,7 +102,15 @@ case "$REF_DIR/" in
   *) [ -d "$REF_DIR" ] && MOUNTS+=(-v "${REF_DIR}:/pgp-ref:ro") ;;
 esac
 
-ARGS=(--gvcf "$(cpath "$GVCF")" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodtype_markers.tsv)
+case "$GVCF" in
+  "$CHECKED_INPUT_DIR"/*)
+    check_abs=$(cd "$CHECKED_INPUT_DIR" && pwd)
+    MOUNTS+=(-v "${check_abs}:${CHECKED_INPUT_CONTAINER}:ro")
+    gvcf_c="${CHECKED_INPUT_CONTAINER}/${GVCF#"$CHECKED_INPUT_DIR"/}"
+    ;;
+  *) gvcf_c=$(cpath "$GVCF") ;;
+esac
+ARGS=(--gvcf "$gvcf_c" --table /pgp-assets/traits.tsv --table /pgp-assets/bloodtype_markers.tsv)
 [ -z "$ANN" ] || ARGS+=(--annotated "$(cpath "$ANN")")
 [ -z "$SUMMARY" ] || ARGS+=(--summary "$(cpath "$SUMMARY")")
 [ -z "$SITES" ] || ARGS+=(--sites "$(ref_c "$SITES")")
