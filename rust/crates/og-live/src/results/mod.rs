@@ -1014,10 +1014,21 @@ fn has_evidence_label(target: &[Value], label: &str) -> bool {
         .any(|item| evidence_label_value(item).is_some_and(|(k, _)| k == label))
 }
 
-/// Fold a secondary source's evidence into the finding that shows the same
-/// variant or event, each value under a label that names its source.
+/// Fold a secondary source's evidence and genes into the finding that
+/// shows the same variant or event.
 fn merge_secondary(winner: &mut Finding, other: Finding) {
     winner.close_with_act |= other.close_with_act;
+    for gene in str_val(&winner.gene)
+        .split(',')
+        .chain(str_val(&other.gene).split(','))
+        .chain(other.genes.iter().map(String::as_str))
+        .map(str::trim)
+        .filter(|gene| !gene.is_empty())
+    {
+        if !winner.genes.iter().any(|known| known == gene) {
+            winner.genes.push(gene.to_owned());
+        }
+    }
     match other.card {
         "carrier-list" => {
             if let Some(ctx) = &other.carrier_context {
