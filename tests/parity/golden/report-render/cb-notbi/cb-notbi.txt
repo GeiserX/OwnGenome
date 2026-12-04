@@ -53,7 +53,7 @@
     BRCA1    chr17:43057100 C>T  unknown  ClinVar Pathogenic; result unclear; confirm with clinical testing
     MUTYH chr1:45331556 C>T unknown (ClinVar): not reported, result unclear; confirm with clinical testing
     HFE chr6:26092913 G>A unknown (ClinVar): not reported, result unclear; confirm with clinical testing
-    BTD chr3:15645186 G>C unknown (ClinVar): not reported, p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele
+    BTD chr3:15645186 G>C unknown (ClinVar): not reported, p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency: hypomorph allele; No genotype quality or read depth. Confirm with clinical testing
     GLA chrX:101398000 C>T unknown (ClinVar): not reported, No genotype quality or read depth. Confirm with clinical testing
     Rare HIGH-impact variants were not screened: step 23 (clinical filter) did not run; it needs VEP's annotation (step 13) and the VEP cache. This card holds the ClinVar P/LP hits and the class 4 and 5 structural variants only, so it can miss a predicted loss-of-function variant that is not in ClinVar, alone or as the second hit of a recessive gene.
     A list to review with a clinician, not a diagnosis. Each gene's ACMG SF v3.3 reporting rule (assets/acmg_sf.tsv) is applied: one variant in a dominant gene; two in a recessive gene such as MUTYH, BTD or ATP7B, even when their phase is unknown; HFE only as homozygous p.C282Y. A variant the rule does not report is listed apart with the reason. A rare HIGH-impact record is not a ClinVar classification.

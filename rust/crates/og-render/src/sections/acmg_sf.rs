@@ -339,12 +339,9 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 og_summary::collect::phase::interpretation(x.v)
                     .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?
             };
-            // A rule, gate or mismatch reason leads and the hold stays visible;
-            // a severity row already shows the hold on its set-aside line.
+            // Keep the confirmation hold beside a distinct interpretation reason.
             let reason = match held {
-                Some(held) if held != reason && x.opt("severity")?.is_none() => {
-                    format!("{reason}; {held}")
-                }
+                Some(held) if held != reason => format!("{reason}; {held}"),
                 _ => reason,
             };
             let evidence = super::two_hits::evidence_notes(&x)?;
