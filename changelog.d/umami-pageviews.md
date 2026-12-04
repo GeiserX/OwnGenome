@@ -1,0 +1,1 @@
+- Count visits to the hosted documentation with self-hosted Umami.
