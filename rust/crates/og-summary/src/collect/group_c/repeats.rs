@@ -392,14 +392,22 @@ fn apply_clinical_policy(
             if !higher_notes.contains(&note) {
                 higher_notes.push(note);
             }
-            if locus == "FMR1" || *size == Sizing::InRepeat {
-                higher_citation = Some(higher.citation);
-            }
+            higher_citation = Some(higher.citation);
             allele_status.push(higher.status);
             continue;
         }
-        let Some(mut band) = clinical_band(locus, n).or_else(|| {
+        let only_uncertain = "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.";
+        let band_at_estimate_or_bounds = clinical_band(locus, n).or_else(|| {
             limits.and_then(|(lo, hi)| clinical_band(locus, lo).or(clinical_band(locus, hi)))
+        });
+        let Some(mut band) = band_at_estimate_or_bounds.or_else(|| {
+            higher_range(locus, n)
+                .or_else(|| limits.and_then(|(_, hi)| higher_range(locus, hi)))
+                .map(|higher| ClinicalBand {
+                    status: "uncertain",
+                    note: only_uncertain,
+                    citation: higher.citation,
+                })
         }) else {
             allele_status.push("unclassified");
             continue;
@@ -414,7 +422,7 @@ fn apply_clinical_policy(
             })
         {
             band.status = "uncertain";
-            band.note = "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.";
+            band.note = only_uncertain;
         }
         allele_status.push(band.status);
         if !notes.contains(&band.note) {

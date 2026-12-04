@@ -1,7 +1,10 @@
 //! The sample's ClinVar carrier findings and their shared genotype assessment.
 
+use super::acmg::words;
 use super::assets::carrier_genes;
-use super::clinvar::{Floor, Hit, HitRecords, VarKey, condition_fields, obj, opt_int};
+use super::clinvar::{
+    Floor, Hit, HitRecords, VarKey, condition_fields, names_dominant_condition, obj, opt_int,
+};
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule};
 use super::text::{self, gt_field};
 use super::two_hits::{DeletionInputs, locus_records};
@@ -21,6 +24,46 @@ struct Raw {
     disease: Disease,
     aside: bool,
     item: IndexMap<String, Value>,
+}
+
+/// An explicit panel condition or a recognized name for that gene's condition.
+pub fn matches_condition(gene: &str, panel: &str, label: &str) -> bool {
+    let name = words(label);
+    if name.is_empty() {
+        return false;
+    }
+    let explicit = panel.split_once("; and ").map_or(panel, |(names, _)| names);
+    explicit
+        .split(';')
+        .any(|condition| words(condition) == name)
+        || match gene {
+            "GJB2" => matches!(
+                name.as_str(),
+                "dfnb1a"
+                    | "autosomal recessive nonsyndromic hearing loss 1a"
+                    | "deafness autosomal recessive 1a"
+                    | "autosomal recessive gjb2 related disorders"
+            ),
+            "DMD" => matches!(
+                name.as_str(),
+                "duchenne muscular dystrophy" | "becker muscular dystrophy" | "dystrophinopathy"
+            ),
+            "HBB" => matches!(
+                name.as_str(),
+                "sickle cell disease"
+                    | "sickle cell anemia"
+                    | "sickle cell anaemia"
+                    | "sickle cell trait"
+                    | "hb ss disease"
+                    | "hbs disease"
+                    | "hemoglobin s disease"
+                    | "beta thalassemia"
+                    | "beta thalassemia trait"
+                    | "beta thalassemia major"
+                    | "beta thalassemia intermedia"
+            ),
+            _ => false,
+        }
 }
 
 impl Carrier {
@@ -100,6 +143,9 @@ impl Carrier {
                     );
                     item.insert("name".into(), Value::Str(s.name.clone()));
                 }
+                let conditions = row.conditions.as_deref().unwrap_or_default();
+                let dominant = x.inheritance == "AR"
+                    && conditions.iter().any(|c| names_dominant_condition(&c.name));
                 groups.entry(g.to_owned()).or_default().push(items.len());
                 items.push(Raw {
                     key: key.clone(),
@@ -107,16 +153,11 @@ impl Carrier {
                     ad: gt_field(r, "AD"),
                     gq: row.gq,
                     dp: row.dp,
-                    disease: Disease::of(
-                        g,
-                        row.conditions.as_deref().unwrap_or_default(),
-                        |condition| {
-                            (!condition.name.is_empty()
-                                && super::acmg::words(&condition.name)
-                                    == super::acmg::words(&x.condition))
-                                || phenotypes.get(g).is_some_and(|p| p.matches(condition))
-                        },
-                    ),
+                    disease: Disease::of(g, conditions, |condition| {
+                        !dominant
+                            && (matches_condition(g, &x.condition, &condition.name)
+                                || phenotypes.get(g).is_some_and(|p| p.matches(condition)))
+                    }),
                     aside: sev.is_some(),
                     item,
                 });
@@ -211,5 +252,70 @@ impl Carrier {
 
     pub fn to_json(&self) -> Value {
         self.0.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::Dir;
+
+    #[test]
+    fn gjb2_recessive_alias_passes_a_read_backed_trans_assessment() {
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let dir = Dir::new("gjb2-alias-phase");
+        let phase = dir.put(
+            "phase.tsv",
+            format!(
+                "{}\tCHROM\tPOS_1\tREF_1\tALT_1\tPOS_2\tREF_2\tALT_2\tGENE\tCIS_READS\tTRANS_READS\tPHASE\nS\tchr13\t20189400\tA\tT\t20189500\tG\tA\tGJB2\t0\t12\ttrans\n",
+                og_bam::comphet::PROVENANCE_COLUMN,
+            ),
+        );
+        let mut context = Context::production(assets);
+        context.source = phase::SourceSites::Supplied;
+        context.load_phase(&phase, "S", "phase.tsv").unwrap();
+        let info = "GENEINFO=GJB2:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN=Deafness,_autosomal_recessive_1A";
+        let hits = Ok((
+            Floor::default(),
+            [("20189400", "A", "T"), ("20189500", "G", "A")]
+                .map(|(pos, reference, alternate)| {
+                    [
+                        "chr13",
+                        pos,
+                        ".",
+                        reference,
+                        alternate,
+                        ".",
+                        "PASS",
+                        info,
+                        "GT:GQ:DP:AD",
+                        "0/1:60:30:15,15",
+                    ]
+                    .map(str::to_owned)
+                    .to_vec()
+                })
+                .to_vec(),
+        ));
+        let deletions = DeletionInputs {
+            annotsv: Ok(None),
+            step35: Ok(None),
+        };
+        let result = Carrier::read_with_context(assets, &hits, &deletions, &context)
+            .unwrap()
+            .to_json();
+        let Value::Object(fields) = &result else {
+            panic!("{result:?}");
+        };
+        let Some(Value::Array(rows)) = fields.get("carriers") else {
+            panic!("{result:?}");
+        };
+        assert_eq!(rows.len(), 2, "{result:?}");
+        for row in rows {
+            assert!(
+                matches!(phase::interpretation(row), Some((phase::TWO, witness))
+                if witness == ["chr13:20189400 A>T", "chr13:20189500 G>A"]),
+                "{row:?}"
+            );
+        }
     }
 }
