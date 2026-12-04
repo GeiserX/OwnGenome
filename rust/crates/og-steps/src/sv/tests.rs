@@ -542,7 +542,8 @@ fn clinical_common_uses_frequency_and_overlap_from_one_bed_record() {
             "20\t80999\t97001\tboundary\t20:80999-97001\t0.01\n",
             "20\t120999\t129000\tlow\t20:120999-129000\t0.009\n",
             "20\t144999\t153000\tintronic\t20:145000-153000\t0.02\n",
-            "20\t170999\t179000\texact\t20:171000-179000\t0.02\n",
+            // The deletion is anchored at POS 171000, so its BED interval starts at 171000.
+            "20\t171000\t179000\texact\t20:171001-179000\t0.02\n",
         ),
     );
     let class45 = put(
@@ -626,7 +627,7 @@ fn clinical_common_uses_frequency_and_overlap_from_one_bed_record() {
     assert_eq!(
         values,
         [
-            ["MIXED", "0.05", "yes", "same", "unknown", "unknown"],
+            ["MIXED", "0.05", "yes", "same", "unknown", "no"],
             ["SHIFTED", "0.05", "yes", "contained", "yes", "no"],
             ["BOUNDARY", "0.01", "yes", "same", "yes", "no"],
             ["LOW", "", "no", "none", "no", "no"],

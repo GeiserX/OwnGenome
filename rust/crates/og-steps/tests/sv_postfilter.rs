@@ -997,6 +997,30 @@ fn cnvpytor_depth_support_does_not_supply_a_genotype() {
 }
 
 #[test]
+fn remapped_alias_is_not_a_disrupted_gene() {
+    let scratch = Scratch::new("remapped-disruption");
+    let input = scratch.put(
+        "calls.tsv",
+        concat!(
+            "ID\tSV_chrom\tSV_start\tSV_end\tSV_type\tACMG_class\tGene_name\tFILTER\tFORMAT\tX\n",
+            "mixed\t10\t46634800\t46635600\tDEL\t5\tRHEB;SYNTH\tPASS\tGT:DHFFC\t0/1:0.3\n",
+        ),
+    );
+    let options = Opts {
+        genes: Some(scratch.put("genes.bed", &format!(
+            "{GENES7}10\t46635100\t46635500\t+\tSYNTH\tNM_990002\t46635100\t46635500\t46635100,\t46635500,\n"
+        ))),
+        rules: Some(asset("sv_rule_regions.tsv")),
+        ..opts(&input, &scratch.path("checked.tsv"))
+    };
+    let (rows, _) = run(&options, "ID");
+    let row = &rows["mixed"];
+    assert!(row["Gene_name"].split(';').any(|gene| gene == "RHEBP1"));
+    assert_eq!(row["Disrupted_genes"], "SYNTH");
+    assert_eq!(row["ACMG_class"], "5");
+}
+
+#[test]
 fn checked_rows_preserve_source_filter_and_gene_disruption() {
     let scratch = Scratch::new("secondary-findings");
     let input = scratch.put(

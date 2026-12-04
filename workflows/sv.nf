@@ -122,8 +122,8 @@ workflow SV {
             .map { meta, vcf, calls -> [meta, [vcf: vcf, calls: calls]] }
         ch_annotsv_input = ch_duphold_vcf
             .join(ch_delly_vcf, remainder: true)
-            .filter { row -> row[1] != null }
             .join(ch_cnvpytor_pair, remainder: true)
+            .filter { row -> row[1] != null }
             .map { meta, sv_vcf, delly_vcf, cnvpytor ->
                 [meta, sv_vcf, delly_vcf ?: [], cnvpytor?.vcf ?: [], cnvpytor?.calls ?: []]
             }

@@ -521,6 +521,25 @@ fn delly_uses_the_same_called_allele_and_sample_filter_as_annotsv() {
 }
 
 #[test]
+fn delly_par_endpoint_does_not_make_a_non_par_gene_diploid() {
+    let f = Fixture::new();
+    let t = Dir::new("delly-par-end");
+    let (chr, pos) = f.mid("F8", 0);
+    let exons = t.put("exons.bed", &format!("{chr}\t{}\t{}\n", pos - 50, pos + 50));
+    let path = t.put(
+        "B_par_end.vcf",
+        &format!("{HEAD}{}", deletion(&chr, pos - 100, 155_702_200, "PASS")),
+    );
+    let b = format!("B={path}");
+    let (rc, log, rows, _) = empty_screen(&f, &t, "par-end", &["--delly", &b, "--exons", &exons]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(
+        cell(&rows, "F8", "findings_b").contains("hemizygous"),
+        "{rows:?}"
+    );
+}
+
+#[test]
 fn read_depth_decides_long_deletions() {
     let f = Fixture::new();
     let t = Dir::new("depth");
