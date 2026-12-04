@@ -4,7 +4,7 @@ A (female) and B (male), partners in the pedigree. The screen covers 3292 genes 
 
 This is a screen, not a diagnosis, and not medical advice. Before acting on a result, or on its absence, see a genetic counsellor: a clinical carrier test confirms a finding, and the counsellor can say what a negative screen leaves out for your ancestry.
 
-## Findings in the same gene in both partners
+## Shared findings in non-X-linked genes
 
 - **CYP21A2** (Condition-specific review; ACMG): condition-specific review
   - A: deletion chr6:32039310-32041309 (2.0 kb) het, 1 exon of the gene (Delly candidate)
