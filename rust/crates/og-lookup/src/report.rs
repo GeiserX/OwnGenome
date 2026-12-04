@@ -191,22 +191,20 @@ fn site_genotype(
         ]);
     }
     let has_alt = |r: &&Rec| r.has_alt_call().unwrap_or(false);
+    let usable_alt = |r: &&Rec| has_alt(r) && call_problem(r).is_none();
     let r = cover
         .iter()
-        .find(|r| r.pos == pos && !r.is_block() && !filtered(r) && has_alt(r))
+        .find(|r| r.pos == pos && !r.is_block() && usable_alt(r))
         .or_else(|| cover.iter().find(|r| r.pos == pos && !r.is_block()))
-        .or_else(|| {
-            cover
-                .iter()
-                .find(|r| !r.is_block() && !filtered(r) && has_alt(r))
-        })
+        .or_else(|| cover.iter().find(|r| !r.is_block() && usable_alt(r)))
+        // A held spanning ALT conflicts with an overlapping reference block.
+        .or_else(|| cover.iter().find(|r| !r.is_block() && has_alt(r)))
         .or_else(|| {
             cover
                 .iter()
                 .find(|r| r.is_block() && call_problem(r).is_none())
         })
         .or_else(|| cover.iter().find(|r| r.is_block()))
-        .or_else(|| cover.iter().find(|r| !r.is_block() && has_alt(r)))
         .unwrap_or(&cover[0]);
     let (bases, phased) = r.bases()?;
     let mut lines = Vec::new();
@@ -645,6 +643,28 @@ mod tests {
     }
 
     #[test]
+    fn site_genotype_prefers_usable_same_position_alt() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t115\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:0:40"),
+                rec("chr7\t115\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+            ],
+        };
+        let site = |region| site_genotype(region, "7", 115, "A", None).unwrap();
+        assert_eq!(site(&g)[0], "genotype: A/T (heterozygous; REF A, ALT T)");
+        let held_only = Region {
+            csq: Csq::default(),
+            records: vec![rec("chr7\t115\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:0:40")],
+        };
+        assert_eq!(
+            site(&held_only)[0],
+            "genotype: no usable call (zero read depth; VCF GT 0/1)"
+        );
+    }
+
+    #[test]
     fn site_genotype_prefers_overlapping_deletion_over_gvcf_ref_block() {
         let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
         let g = Region {
@@ -684,7 +704,7 @@ mod tests {
     }
 
     #[test]
-    fn site_genotype_does_not_let_uncalled_or_filtered_upstream_indel_hide_ref_block() {
+    fn site_genotype_distinguishes_uncalled_and_held_overlapping_alleles() {
         let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
         // Probe 1a: RefCall 0/0 upstream candidate deletion + passing 0/0 ref block.
         let g_refcall = Region {
@@ -714,19 +734,23 @@ mod tests {
             "genotype: G/G (homozygous reference, inside the reference block chr7:101-103)"
         );
 
-        // Filtered 0/1 deletion does not hide a passing 0/0 ref block.
-        let g_filt_alt = Region {
-            csq: Csq::default(),
-            records: vec![
-                rec("chr7\t100\t.\tACGTA\tA\t10\tLowQual\t.\tGT:DP:GQ\t0/1:10:10"),
-                rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
-            ],
-        };
-        let lines = site_genotype(&g_filt_alt, "7", 102, "G", None).unwrap();
-        assert_eq!(
-            lines[0],
-            "genotype: G/G (homozygous reference, inside the reference block chr7:101-103)"
-        );
+        // A held 0/1 deletion conflicts with the overlapping 0/0 block.
+        for filter in ["PASS", "LowQual"] {
+            let held = Region {
+                csq: Csq::default(),
+                records: vec![
+                    rec(&format!(
+                        "chr7\t100\t.\tACGTA\tA\t10\t{filter}\t.\tGT:DP:GQ\t0/1:10:10"
+                    )),
+                    rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
+                ],
+            };
+            let lines = site_genotype(&held, "7", 102, "G", None).unwrap();
+            assert_eq!(
+                lines[0], "genotype: no usable call (genotype quality below 20; VCF GT 0/1)",
+                "{filter}"
+            );
+        }
 
         // Passing called variant wins over an earlier filtered called variant.
         let g_pass_over_filt = Region {

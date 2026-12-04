@@ -52,19 +52,21 @@ if [ -n "$IMPUTATION_SITES" ]; then
   done
   SITES_C=$(cpath "$IMPUTATION_SITES") || exit 2
   echo "Input: the sites in ${IMPUTATION_SITES}, genotyped from ${GVCF}"
-  # Keep only covered, confident reference blocks and called variant sites.
+  # Keep the panel VCF private to this invocation. An empty selection
+  # must fail before the chromosome loop can replace or remove outputs.
+  INPUT_C=$(cpath "${CHECKED_INPUT_DIR}/${SAMPLE}.panel_sites.vcf.gz")
   # shellcheck disable=SC2016  # $1 to $4 belong to the inner bash
   run_in --cpus 2 --memory 8g \
     -v "${PGP_ROOT}/scripts/lib/gvcf-panel-sites.sh:/gvcf-panel-sites.sh:ro" \
     "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c '
       bash /gvcf-panel-sites.sh "$1" "$2" "$3" \
-        | bcftools view -Oz -o "$4.part" --write-index=tbi
-      mv -f "$4.part" "$4"
-      mv -f "$4.part.tbi" "$4.tbi"' \
-    _ "${REF_FASTA_C}" "$SITES_C" "$(cpath "$GVCF")" \
-      "/genome/${SAMPLE}/imputation/${SAMPLE}.panel_sites.vcf.gz"
-  INPUT_C="/genome/${SAMPLE}/imputation/${SAMPLE}.panel_sites.vcf.gz"
+        | bcftools view -Oz -o "$4" --write-index=tbi
+      if ! bcftools index -s "$4" | awk '\''$3 > 0 && $1 ~ /^chr([1-9]|1[0-9]|2[0-2]|X)$/ {found=1} END {exit !found}'\''; then
+        echo "ERROR: IMPUTATION_SITES selected no usable records on chr1-22 or chrX. Use the normalized chr-named GRCh38 coordinates." >&2
+        exit 1
+      fi' \
+    _ "${REF_FASTA_C}" "$SITES_C" "$(cpath "$GVCF")" "$INPUT_C"
 elif [ -f "$GVCF" ]; then
   echo "Input: ${VCF} (variant sites only). Set IMPUTATION_SITES to the panel's site list"
   echo "  to add the sites where you match the reference, genotyped from ${GVCF}."
@@ -101,7 +103,6 @@ run_in --cpus 2 --memory 2g \
       mv -f "${part}.tbi" "${final}.tbi"
     done' \
   _ "$INPUT_C" "/genome/${SAMPLE}/imputation/mis_ready" "$SAMPLE" "${CHROMS[@]}"
-rm -f "${OUTPUT_DIR}/${SAMPLE}.panel_sites.vcf.gz" "${OUTPUT_DIR}/${SAMPLE}.panel_sites.vcf.gz.tbi"
 
 echo "=== Imputation prep complete ==="
 echo "MIS-ready VCFs: ${MIS_DIR}/${SAMPLE}_chr{1-22,X}.vcf.gz"
