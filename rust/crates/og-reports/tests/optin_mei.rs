@@ -260,7 +260,9 @@ fn fractional_copies_keep_a_passing_insertion_without_inventing_a_genotype() {
     assert_eq!(r.0[0]["confidence"], "L");
     let row = site(&r, "FKTN");
     assert_eq!(row["status"], "nearby call (unconfirmed)");
-    assert!(row["call"].contains("dosage unresolved (CN 1.5)"));
+    assert!(row["call"].contains("copy number unclear (1 or 2)"));
+    assert!(!row["call"].contains("1 copy") && !row["call"].contains("2 copies"));
+    assert!(!row["call"].contains("dosage unresolved"));
 
     let (input, _) = annotsv_run("fractional-annotation", &[candidate], AHEAD).unwrap();
     assert!(input.lines().any(|line| line.ends_with("\tGT\t./.")));
@@ -274,6 +276,24 @@ fn fractional_copies_keep_a_passing_insertion_without_inventing_a_genotype() {
     );
     assert!(r.0.is_empty());
     assert_eq!(site(&r, "FKTN")["status"], "not seen");
+}
+
+#[test]
+fn other_copy_numbers_keep_their_wording() {
+    for (cn, expected) in [
+        ("1.2", "dosage unresolved (CN 1.2)"),
+        ("3", "dosage unresolved (CN 3)"),
+    ] {
+        let r = run(
+            &format!("other-cn-{cn}"),
+            &[Rec { cn, ..fktn_sva() }],
+            DEPTH_30X,
+        );
+        assert_eq!(r.0[0]["copies"], cn);
+        let call = &site(&r, "FKTN")["call"];
+        assert!(call.contains(expected), "{call}");
+        assert!(!call.contains("1 or 2"), "{call}");
+    }
 }
 
 #[test]

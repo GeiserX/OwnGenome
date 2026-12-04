@@ -207,7 +207,8 @@ pub fn read_calls(path: &str) -> Result<(Vec<Call>, Vec<String>), Error> {
         let Some(element) = Element::from_svtype(svtype) else {
             continue;
         };
-        // MEGAnE can report CN=1.5 for a passing insertion with unresolved dosage.
+        // MEGAnE can report CN=1.5 for a passing insertion whose copy number
+        // it cannot tell apart (1 or 2); keep it, never round it.
         if *mepred != "PASS" || !cn.parse::<f64>().is_ok_and(|n| n.is_finite() && n >= 1.0) {
             continue;
         }
@@ -422,6 +423,8 @@ fn site_status(
         let dosage = match c.copies.as_str() {
             "1" => "1 copy".to_owned(),
             "2" => "2 copies".to_owned(),
+            // MEGAnE writes 1.5 when it cannot tell one copy from two.
+            "1.5" => "copy number unclear (1 or 2)".to_owned(),
             cn => format!("dosage unresolved (CN {cn})"),
         };
         format!(
