@@ -14,7 +14,9 @@ printf 'sample\tsex\nparent1\tfemale\nparent2\tmale\nchild\tfemale\n' > "${GENOM
 for member in parent1 parent2 child; do
   seed_sample "$GENOME_DIR" "$member"
   seed_fixture_pair "$GENOME_DIR" "$member"
+  chmod a-w "${GENOME_DIR}/${member}/vcf"
 done
+trap 'chmod u+w "${GENOME_DIR}"/{parent1,parent2,child}/vcf' EXIT
 use_output_hook
 cat > "${CASE_WORK}/glnexus-hook" <<'HOOK'
 #!/usr/bin/env bash
