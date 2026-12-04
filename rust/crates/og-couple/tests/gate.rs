@@ -451,6 +451,7 @@ fn fmr1_interval_count_mismatch_is_unresolved_in_the_report() {
     let t = Dir::new("gate-fmr1-interval-count");
     let a = vcf("A", "");
     let b = vcf("B", "");
+    let (first_count, second_count) = (30, 60);
     for (intervals, assessed) in [
         ("29-31/59-61", "1 expanded"),
         ("29-31/59-61/210-230", "0 expanded, 1 unresolved"),
@@ -458,7 +459,7 @@ fn fmr1_interval_count_mismatch_is_unresolved_in_the_report() {
         let eh = vcf(
             "A",
             &format!(
-                "chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI\t30/60:{intervals}\n"
+                "chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI\t{first_count}/{second_count}:{intervals}\n"
             ),
         );
         let am = format!("A={}", t.put("mother.vcf", &eh));
