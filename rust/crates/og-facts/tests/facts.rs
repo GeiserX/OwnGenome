@@ -1325,6 +1325,89 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
 }
 
 #[test]
+fn equivalent_first_alleles_do_not_hide_a_distinct_witness_endpoint() {
+    // The invented reference has TA here. TA>TG represents the same
+    // change as A>G one base later, but their saved raw keys differ.
+    let first = (117_300_000, "TA", "TG");
+    let equivalent_first = (117_300_001, "A", "G");
+    let second = (117_300_004, "T", "A");
+    let make_hit = |(pos, r, a)| {
+        format!(
+            r#"{{"stars":2,"chrom":"chr7","pos":{pos},"ref":"{r}","alt":"{a}",
+            "genotype":"het","gene":"CFTR","significance":"Pathogenic","dp":35,"gq":60,
+            "clinvar_condition":"Cystic fibrosis"}}"#
+        )
+    };
+    let vrs_ids = [first, equivalent_first].map(|allele| {
+        let (built, _) = run(
+            &format!("equivalent-witness-allele-{}", allele.0),
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{}]}}}}"#,
+                make_hit(allele)
+            ),
+        );
+        let calls = fact(&built, "carrier", "CFTR");
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        let id = st(&arr(calls[0], "variants")[0], &["vrs_id"]);
+        assert!(id.starts_with("ga4gh:VA."), "{id}");
+        id.to_owned()
+    });
+    assert_eq!(vrs_ids[0], vrs_ids[1]);
+
+    for (name, other, standalone) in [
+        (
+            "different-endpoint",
+            (117_300_008, "T", "A"),
+            Some(117_300_008),
+        ),
+        ("equivalent-endpoint", (117_300_004, "TA", "AA"), None),
+    ] {
+        let alleles = [first, equivalent_first, second, other];
+        let keys = alleles.map(|(pos, r, a)| format!("chr7:{pos} {r}>{a}"));
+        let rows = [(0, 0, 2), (2, 0, 2), (1, 1, 3), (3, 1, 3)]
+            .map(|(index, left, right)| {
+                format!(
+                    r#"{{"gene":"CFTR","variant":"{}","genotype":"het",
+                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    keys[index], keys[left], keys[right]
+                )
+            })
+            .join(",");
+        let hits = alleles.map(make_hit).join(",");
+        let (built, _) = run(
+            name,
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let calls = fact(&built, "monogenic_pathogenic", "CFTR");
+        let mut positions: Vec<_> = calls
+            .iter()
+            .map(|call| {
+                arr(call, "variants")
+                    .iter()
+                    .map(|variant| get(variant, &["pos"]).unwrap().clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        positions.sort_by_key(Vec::len);
+        let mut expected = Vec::new();
+        if let Some(pos) = standalone {
+            expected.push(vec![Value::Int(pos)]);
+        }
+        expected.push(vec![
+            Value::Int(i128::from(first.0)),
+            Value::Int(i128::from(second.0)),
+        ]);
+        assert_eq!(
+            positions, expected,
+            "{name}: keep the original pair and any distinct endpoint"
+        );
+    }
+}
+
+#[test]
 fn each_proven_trans_pair_uses_the_surviving_facts_for_its_gene() {
     let sites = [117_300_000, 117_300_004, 117_300_008];
     let keys = sites.map(|pos| {
