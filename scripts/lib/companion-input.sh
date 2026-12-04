@@ -13,17 +13,27 @@ cleanup_input_validation() {
 
 # Prepare the supplied VCF and, when recorded, its indexed companion.
 # The caller installs cleanup_input_validation in its EXIT trap.
-# Outputs remain available as CHECKED_VCF and CHECKED_GVCF for that step.
+# The fourth argument optionally gives a writable workspace parent.
+# Keep CHECKED_VCF and CHECKED_GVCF available until the step's EXIT trap.
 prepare_variant_inputs() {
   local vcf=$1 gvcf=${2:-} mode=${3:-optional}
-  local proof work validator=/pgp-input-validation.sh vcf_c gvcf_c dir_c source
+  local proof work work_abs validator=/pgp-input-validation.sh vcf_c gvcf_c dir_c source
+  local -a scratch_mount
   CHECKED_VCF=$vcf
   CHECKED_GVCF=
-  work=$(mktemp -d "${vcf%/*}/.input-check.XXXXXX") || return
+  work=$(mktemp -d "${4:-${vcf%/*}}/.input-check.XXXXXX") || return
   input_validation_dirs+=("$work")
-  dir_c=$(cpath "$work") || return
+  CHECKED_INPUT_DIR=$work
+  if dir_c=$(cpath "$work" 2>/dev/null); then
+    scratch_mount=(--rw "$work")
+  else
+    work_abs=$(cd "$work" && pwd) || return
+    dir_c=/pgp-input-check
+    scratch_mount=(-v "${work_abs}:${dir_c}")
+  fi
+  CHECKED_INPUT_CONTAINER=$dir_c
   vcf_c=$(cpath "$vcf") || return
-  local -a checker=(run_in --rw "$work" -v "${PGP_ROOT}/scripts/lib/input-validation.sh:$validator:ro"
+  local -a checker=(run_in "${scratch_mount[@]}" -v "${PGP_ROOT}/scripts/lib/input-validation.sh:$validator:ro"
                     "$BCFTOOLS_IMAGE" bash "$validator")
   if [ "${COMPANION_GVCF:-}" != none ] && [ -n "$gvcf" ] && [ -f "$gvcf" ] && [ -f "${gvcf}.tbi" ]; then
     proof="${gvcf}.pair.tsv"
