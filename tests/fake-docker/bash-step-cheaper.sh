@@ -26,6 +26,10 @@ docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/vcf/sample1.v
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"
 docker_log_has '^run .*bcftools view -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
 
+printf 'chr1\t20\n' > "${GENOME_DIR}/panel-sites.tsv"
+IMPUTATION_SITES="${GENOME_DIR}/panel-sites.tsv" run_expect 1 imputation-no-companion "${SCRIPTS}/14-imputation-prep.sh" sample1
+output_has imputation-no-companion 'a validated companion gVCF and index are required.*Step 03 writes the gVCF'
+
 # Lookup validates read-only results using the caller's scratch directory.
 if [ "$(id -u)" -ne 0 ]; then
   lookup_tmp="${CASE_WORK}/lookup-tmp"

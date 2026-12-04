@@ -10,7 +10,23 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 contig_map() {
   local input=$1 fai=$2 kind=$3 output=$4 schema=${5:-}
   bcftools view --no-version -h "$input" > "$work/header"
-  bcftools index -s "$input" > "$work/index"
+  local index_error="$work/index-error" missing_counts
+  missing_counts="index of $input does not contain any count metadata. Please re-index with a newer version of bcftools or tabix."
+  if bcftools index -s "$input" > "$work/index" 2> "$index_error"; then
+    cat "$index_error" >&2
+  else
+    if [ "$(cat "$index_error")" != "$missing_counts" ]; then
+      cat "$index_error" >&2
+      return 1
+    fi
+    # With --all, bcftools also prints indexed names whose counts are unknown.
+    if ! bcftools index -a -s "$input" > "$work/index" 2> "$index_error"; then
+      if [ "$(cat "$index_error")" != "$missing_counts" ] || [ ! -s "$work/index" ]; then
+        cat "$index_error" >&2
+        return 1
+      fi
+    fi
+  fi
   awk -F '\t' -v file="$input" -v kind="$kind" -v schema="$schema" '
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
@@ -48,6 +64,7 @@ contig_map() {
       }
       next
     }
+    $3 == "0" { next }
     {
       id = $1
       key = register(id)
@@ -66,7 +83,7 @@ contig_map() {
       }
       if (bad) exit 1
       for (key in name)
-        if (key != name[key]) print name[key], key
+        if (key != name[key]) printf "%s\t%s\n", name[key], key
     }' "$fai" "$work/header" "$work/index" > "$output"
 }
 
@@ -74,7 +91,28 @@ normalize_variant() {
   local input=$1 fai=$2 kind=$3 output=$4 index_type=$5
   contig_map "$input" "$fai" "$kind" "$work/rename"
   if [ -s "$work/rename" ]; then
-    bcftools annotate --no-version --rename-chrs "$work/rename" -Oz -o "$output" "$input"
+    # bcftools renames CHROM and its declaration, but leaves breakend mates alone.
+    bcftools annotate --no-version --rename-chrs "$work/rename" -Ov "$input" |
+      awk -F '\t' -v OFS='\t' '
+        FILENAME == ARGV[1] { rename[$1] = $2; next }
+        /^#/ || $5 !~ /[][]/ { print; next }
+        {
+          n = split($5, alt, ",")
+          for (i = 1; i <= n; i++) {
+            if (!match(alt[i], /[][][^][]+:[0-9]+[][]/)) continue
+            opening = RSTART
+            closing = RSTART + RLENGTH - 1
+            if (substr(alt[i], opening, 1) != substr(alt[i], closing, 1)) continue
+            chrom = substr(alt[i], opening + 1, closing - opening - 1)
+            sub(/:[0-9]+$/, "", chrom)
+            if (chrom in rename)
+              alt[i] = substr(alt[i], 1, opening) rename[chrom] substr(alt[i], opening + 1 + length(chrom))
+          }
+          $5 = alt[1]
+          for (i = 2; i <= n; i++) $5 = $5 "," alt[i]
+          print
+        }' "$work/rename" - |
+      bcftools view --no-version -Oz -o "$output"
     bcftools index "--$index_type" "$output"
     printf 'Normalized chromosome aliases in %s\n' "$input" >&2
   fi
@@ -160,7 +198,7 @@ verify_pair_record() {
 check_alignment() {
   local input=$1 reference=$2 fai=$3 dict=$4
   samtools view -H --no-PG "$input" > "$work/alignment"
-  if grep -q $'^@SQ\t.*\tM5:' "$work/alignment"; then
+  if grep -Eq $'^@SQ(\t[^\t]*)*\tM5:' "$work/alignment"; then
     if [ -n "$dict" ]; then
       cat "$dict" > "$work/dict"
     else
