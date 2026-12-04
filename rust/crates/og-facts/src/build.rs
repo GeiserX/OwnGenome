@@ -19,7 +19,7 @@ use og_summary::callability::{
 use pycompat::json::{self, Value};
 
 use crate::panels::{Panels, Site};
-use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, term_ok};
+use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
 use og_summary::secondary_findings;
 
@@ -932,17 +932,15 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         return;
     };
     let path = dir.join(format!("pgx_consensus/{sample}_pgx_consensus.tsv"));
-    let consensus = match path.try_exists() {
-        Ok(true) => og_pgx::tables::read_consensus(&path.to_string_lossy()).map(Some),
-        Ok(false) => Ok(None),
-        Err(e) => {
-            ctx.leave_out("HLA-A", "HLA-A", &format!("cannot check step 36: {e}"));
-            ctx.leave_out("HLA-B", "HLA-B", &format!("cannot check step 36: {e}"));
-            return;
-        }
+    let consensus = match std::fs::read_to_string(&path) {
+        Ok(contents) => og_pgx::tables::parse_consensus(&contents)
+            .map(|rows| Some((rows, sha256_hex(contents.as_bytes()))))
+            .map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
     };
     let consensus = match consensus {
-        Ok(rows) => rows,
+        Ok(snapshot) => snapshot,
         Err(e) => {
             let why = format!("cannot read step 36: {e}");
             ctx.leave_out("HLA-A", "HLA-A", &why);
@@ -950,6 +948,10 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             return;
         }
     };
+    let saved_digest = text(hla, &["step36_sha256"]);
+    let same_consensus = consensus
+        .as_ref()
+        .is_some_and(|(_, digest)| saved_digest == Some(digest.as_str()));
     let optitype = get(hla, &["optitype"]);
     for a in list(hla, &["derived", "alleles"]) {
         if text(a, &["kind"]) != Some("drug") {
@@ -963,6 +965,14 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             continue;
         }
         let marker = format!("HLA-{allele}");
+        if saved_digest.is_some() && !same_consensus {
+            ctx.leave_out(
+                &gene,
+                &marker,
+                "step 36 differs from the saved HLA summary; regenerate the summary",
+            );
+            continue;
+        }
         let locus = list(hla, &["loci"])
             .iter()
             .find(|l| text(l, &["gene"]) == Some(gene.as_str()));
@@ -971,7 +981,7 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             .unwrap_or_default();
         let step36 = consensus
             .as_ref()
-            .and_then(|rows| rows.iter().find(|row| row.gene == gene));
+            .and_then(|(rows, _)| rows.iter().find(|row| row.gene == gene));
         let comparison = optitype.and_then(|o| {
             list(o, &["genes"])
                 .iter()
@@ -985,6 +995,17 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             && step36.is_some_and(|row| {
                 row.passed && row.reason.starts_with("T1K and OptiType (step 08)")
             });
+        if alleles.len() == 1 && corroborated {
+            let optitype_pair = comparison.and_then(|row| text(row, &["optitype"]));
+            if !same_consensus || optitype_pair != step36.map(|row| row.result.as_str()) {
+                ctx.leave_out(
+                    &gene,
+                    &marker,
+                    "step 36 cannot corroborate the saved HLA typing; regenerate the summary",
+                );
+                continue;
+            }
+        }
         let complete = alleles.len() == 2 || (alleles.len() == 1 && corroborated);
         // Presence needs one observed copy. An unresolved second copy
         // still prevents a complete diplotype and any inference of absence.

@@ -376,9 +376,6 @@ pub fn read_optitype(path: &str) -> Result<OptiType, Error> {
                 calls.push(two_fields(v, gene));
             }
         }
-        if calls.len() == 1 {
-            calls.push(calls[0].clone());
-        }
         out.push((gene, calls));
     }
     Ok(out)
@@ -391,16 +388,9 @@ fn optitype_of<'a>(ot: &'a OptiType, gene: &str) -> &'a [String] {
         .map_or(&[], |(_, c)| c.as_slice())
 }
 
-/// T1K's alleles of one gene at two fields, two of them, each the list of
-/// its tied candidates ([`candidates`]). Duplicate a lone allele only to
-/// check whether OptiType corroborates the homozygous interpretation.
+/// T1K's observed alleles as their two-field candidate lists.
 fn optitype_comparison_pair(gene: &str, alleles: &[Allele]) -> Vec<Vec<String>> {
-    let lists: Vec<Vec<String>> = alleles.iter().map(|a| candidates(gene, &a.name)).collect();
-    if lists.len() == 1 {
-        vec![lists[0].clone(), lists[0].clone()]
-    } else {
-        lists
-    }
+    alleles.iter().map(|a| candidates(gene, &a.name)).collect()
 }
 
 /// T1K's pair as text: `*01:01/*26:01`, tied candidates comma-separated.
@@ -412,11 +402,14 @@ fn pair_text(pair: &[Vec<String>]) -> String {
 }
 
 /// OptiType's pair against T1K's: OptiType's two alleles in T1K's order
-/// when each is one of the candidates of a different T1K allele, else
-/// `None`. Without ties this is "the same pair, in either order".
+/// when each is one of the candidates of a different T1K allele. A single
+/// T1K allele requires two identical OptiType calls of one candidate.
 fn match_pair(t1k: &[Vec<String>], ot: &[String]) -> Option<Vec<String>> {
-    let [t1, t2] = t1k else { return None };
     let [o1, o2] = ot else { return None };
+    if let [one] = t1k {
+        return (o1 == o2 && one.contains(o1)).then(|| ot.to_vec());
+    }
+    let [t1, t2] = t1k else { return None };
     if t1.contains(o1) && t2.contains(o2) {
         Some(vec![o1.clone(), o2.clone()])
     } else if t1.contains(o2) && t2.contains(o1) {
@@ -591,6 +584,9 @@ pub fn hla_row(
             if calls.is_empty() {
                 let why = "OptiType, the second caller, made no call";
                 Row::withheld(gene, "indeterminate", why, &evidence)
+            } else if calls.len() == 1 {
+                let why = "OptiType reported only one allele";
+                Row::withheld(gene, "indeterminate", why, &evidence)
             } else if !same_pair(&names, calls) {
                 let why = "T1K and OptiType disagree at two fields";
                 Row::withheld(gene, "indeterminate", why, &evidence)
@@ -639,7 +635,7 @@ pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
         let t_txt = if alleles.is_empty() {
             "no call".to_owned()
         } else {
-            pair_text(&pair[..alleles.len()])
+            pair_text(&pair)
         };
         let o_txt = if ot.is_empty() {
             "no call".to_owned()
@@ -650,6 +646,11 @@ pub fn concordance_rows(t1k: &T1k, optitype: &OptiType) -> Vec<[String; 5]> {
         let mut suffix_only = false;
         let (agree, mut note) = if alleles.is_empty() || ot.is_empty() {
             ("not compared", "a caller made no call".to_owned())
+        } else if ot.len() == 1 {
+            (
+                "not compared",
+                "OptiType reported only one allele".to_owned(),
+            )
         } else if alleles.iter().any(Allele::unusable) {
             (
                 "not compared",
