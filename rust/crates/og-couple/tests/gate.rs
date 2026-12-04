@@ -471,6 +471,32 @@ fn fmr1_interval_count_mismatch_is_unresolved_in_the_report() {
 }
 
 #[test]
+fn a_surplus_fmr1_interval_keeps_unresolved_expansion_evidence() {
+    let t = Dir::new("gate-fmr1-surplus-interval");
+    let a = vcf("A", "");
+    let b = vcf("B", "");
+    let count = 30;
+    for (bound, expected) in [(40, "0 expanded"), (60, "0 expanded, 1 unresolved")] {
+        let eh = vcf(
+            "A",
+            &format!(
+                "chrX\t147912050\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tREPCN:REPCI\t{count}:29-31/{}-{}\n",
+                bound - 1,
+                bound + 1,
+            ),
+        );
+        let am = format!("A={}", t.put("mother.vcf", &eh));
+        let (rc, log) = run(&t, &a, &b, &["--eh", &am]);
+        assert_eq!(rc, 0, "{log}");
+        let report = read(&t.path("out/couple_A_B.md"));
+        assert!(report.contains(expected), "{bound}: {report}");
+        if bound < 55 {
+            assert!(!report.contains("1 unresolved"), "{report}");
+        }
+    }
+}
+
+#[test]
 fn shared_findings_heading_distinguishes_x_linked_genes() {
     let t = Dir::new("gate-shared-heading");
     let otc = |gt| {

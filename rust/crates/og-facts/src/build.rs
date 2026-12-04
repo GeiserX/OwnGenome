@@ -9,7 +9,7 @@
 //! section the run did not produce adds no fact; the coverage map says
 //! `not_assessed` for what it would have covered.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -21,7 +21,9 @@ use pycompat::json::{self, Value};
 use crate::panels::{Carrier, Panels, Site};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
-use og_summary::collect::{acmg::words, clinvar::names_dominant_condition, phase};
+use og_summary::collect::{
+    acmg::words, carrier::matches_condition, clinvar::names_dominant_condition, phase,
+};
 use og_summary::secondary_findings;
 
 /// The genome the calls were made on, read for VRS normalisation.
@@ -237,12 +239,6 @@ fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a
     if names_dominant_condition(named) {
         return CarrierCondition::Other;
     }
-    let panel_name = words(
-        panel
-            .condition
-            .split_once("; and ")
-            .map_or(panel.condition.as_str(), |(name, _)| name),
-    );
     let gene_name = words(&panel.span.gene);
     let umbrella = [
         format!("{gene_name} related disorder"),
@@ -258,38 +254,7 @@ fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a
         {
             continue;
         }
-        if name == panel_name
-            || match panel.span.gene.as_str() {
-                "GJB2" => matches!(
-                    name.as_str(),
-                    "dfnb1a"
-                        | "autosomal recessive nonsyndromic hearing loss 1a"
-                        | "deafness autosomal recessive 1a"
-                        | "autosomal recessive gjb2 related disorders"
-                ),
-                "DMD" => matches!(
-                    name.as_str(),
-                    "duchenne muscular dystrophy"
-                        | "becker muscular dystrophy"
-                        | "dystrophinopathy"
-                ),
-                "HBB" => matches!(
-                    name.as_str(),
-                    "sickle cell disease"
-                        | "sickle cell anemia"
-                        | "sickle cell anaemia"
-                        | "sickle cell trait"
-                        | "hb ss disease"
-                        | "hbs disease"
-                        | "hemoglobin s disease"
-                        | "beta thalassemia"
-                        | "beta thalassemia trait"
-                        | "beta thalassemia major"
-                        | "beta thalassemia intermedia"
-                ),
-                _ => false,
-            }
-        {
+        if matches_condition(&panel.span.gene, &panel.condition, label) {
             return CarrierCondition::Matched(label);
         }
         result = CarrierCondition::Other;
@@ -313,33 +278,28 @@ fn clinvar_review_stars(stars: i128) -> String {
     }
 }
 
-/// Both components must have survived the usual export checks. Retain
-/// separate review facts if a second component cannot be included.
-fn push_trans_facts(ctx: &mut Ctx<'_>, gene: &str, mut pair: Vec<Value>) {
-    let [left, right] = pair.as_mut_slice() else {
-        for fact in pair {
-            ctx.push(fact);
-        }
-        return;
-    };
+/// Combine two distinct, export-checked variants from a saved trans witness.
+fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
     if text(&variants[0], &["vrs_id"]) == text(&variants[1], &["vrs_id"]) {
-        for fact in pair {
-            ctx.push(fact);
-        }
-        return;
+        return None;
     }
-    let mut combined = pair.remove(0);
+    let mut combined = left.clone();
+    if get(left, &["condition"]) != get(right, &["condition"])
+        && let Value::Object(fields) = &mut combined
+    {
+        fields.shift_remove("condition");
+    }
     let weaker_evidence = [
-        text(&combined, &["evidence", "level"]),
-        text(&pair[0], &["evidence", "level"]),
+        text(left, &["evidence", "level"]),
+        text(right, &["evidence", "level"]),
     ]
     .into_iter()
     .flatten()
     .max()
     .unwrap_or("E3");
     let phase_evidence = "The carrier assessment supports variants on separate copies.";
-    let review_stars = [&combined, &pair[0]]
+    let review_stars = [left, right]
         .map(|fact| int(get(fact, &["evidence", "clinvar_stars"])).map(clinvar_review_stars));
     let native = match review_stars {
         [Some(first), Some(second)] => {
@@ -370,7 +330,7 @@ fn push_trans_facts(ctx: &mut Ctx<'_>, gene: &str, mut pair: Vec<Value>) {
             ),
         ]),
     );
-    ctx.push(combined);
+    Some(combined)
 }
 
 /// The ClinVar P/LP hits of step 06.
@@ -435,7 +395,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 .insert(variant, row);
         }
     }
-    let mut trans_facts = BTreeMap::<(&str, [&str; 2]), BTreeMap<String, Value>>::new();
+    let mut trans_facts = BTreeMap::<&str, (BTreeMap<String, Value>, BTreeSet<[&str; 2]>)>::new();
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     for h in list(data, &["hits"]) {
@@ -504,17 +464,24 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         let carrier = ctx.panels.carrier_gene(&gene);
         let named_condition = text(h, &["clinvar_condition"]).unwrap_or_default();
-        let condition = carrier.map_or(CarrierCondition::Other, |c| {
-            carrier_condition(c, named_condition)
-        });
-        let matched_condition = match condition {
-            CarrierCondition::Matched(name) => Some(name),
-            _ => None,
-        };
         let in_panel = carrier.is_some_and(|c| c.span.holds(chrom, pos));
         let carrier_row = carrier_by_gene
             .get_key_value(gene.as_str())
             .and_then(|(&gene, rows)| Some((gene, *rows.get(at.as_str())?)));
+        let carrier_mismatch = carrier_row
+            .and_then(|(_, row)| get(row, &["carrier_condition_mismatch"]))
+            == Some(&Value::Bool(true));
+        let condition = if carrier_mismatch {
+            CarrierCondition::Other
+        } else {
+            carrier.map_or(CarrierCondition::Other, |c| {
+                carrier_condition(c, named_condition)
+            })
+        };
+        let matched_condition = match condition {
+            CarrierCondition::Matched(name) => Some(name),
+            _ => None,
+        };
         let assessment = carrier_row.and_then(|(_, row)| phase::interpretation(row));
         let x_het = in_panel
             && zygosity == "het"
@@ -644,6 +611,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             _ if x_het => format!(
                 "{confirmed} People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on."
             ),
+            _ if ar_het && carrier_mismatch => format!(
+                "{confirmed} The carrier assessment held this variant for condition review."
+            ),
             _ if assessment
                 .as_ref()
                 .is_some_and(|(meaning, _)| *meaning == phase::UNPHASED) =>
@@ -727,16 +697,37 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         {
             let mut keys = [*a, *b];
             keys.sort_unstable();
-            trans_facts
-                .entry((assessed_gene, keys))
-                .or_default()
-                .insert(at, fact);
+            let (by_allele, witnesses) = trans_facts.entry(assessed_gene).or_default();
+            by_allele.insert(at, fact);
+            witnesses.insert(keys);
         } else {
             ctx.push(fact);
         }
     }
-    for ((gene, _), by_allele) in trans_facts {
-        push_trans_facts(ctx, gene, by_allele.into_values().collect());
+    for (gene, (by_allele, witnesses)) in trans_facts {
+        let mut paired = HashSet::new();
+        let mut used_first = HashSet::new();
+        for [a, b] in witnesses {
+            let (Some(left), Some(right)) = (by_allele.get(a), by_allele.get(b)) else {
+                continue;
+            };
+            let Some(mut combined) = trans_fact(gene, left, right) else {
+                continue;
+            };
+            if !used_first.insert(a) {
+                // The first pair keeps its original fact ID. Another pair
+                // with the same first allele needs its own stable ID.
+                let id = fact_id("monogenic_pathogenic", gene, &format!("{a}/{b}"));
+                put(&mut combined, "id", s(&id));
+            }
+            ctx.push(combined);
+            paired.extend([a, b]);
+        }
+        for (allele, fact) in by_allele {
+            if !paired.contains(allele.as_str()) {
+                ctx.push(fact);
+            }
+        }
     }
 }
 
