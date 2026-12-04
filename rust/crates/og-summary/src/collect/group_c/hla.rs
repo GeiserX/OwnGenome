@@ -6,7 +6,7 @@
 
 use super::util::{Obj, at, bin_rows, count, key_error, lines, s, strs, table};
 use super::{Ctx, Out};
-use og_steps::pgx_rules::{HLA_GENES, pharmcat_ambiguity};
+use og_steps::pgx_rules::{Allele, HLA_GENES, pharmcat_ambiguity, same_t1k_evidence};
 use pycompat::json::Value;
 use sha2::{Digest, Sha256};
 
@@ -23,6 +23,7 @@ pub struct Locus {
     pub low_confidence: bool,
     pub candidates: Vec<usize>,
     pub one_allele_type: bool,
+    conflicting_t1k_rows: bool,
 }
 
 impl Locus {
@@ -46,7 +47,9 @@ impl Locus {
             })
             .collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        self.low_confidence || pharmcat_ambiguity(&self.gene, &names).is_some()
+        self.conflicting_t1k_rows
+            || self.low_confidence
+            || pharmcat_ambiguity(&self.gene, &names).is_some()
     }
 
     fn json(&self) -> Value {
@@ -64,6 +67,9 @@ impl Locus {
                 Value::Array(self.candidates.iter().map(|n| count(*n)).collect()),
             )
             .set("one_allele_type", Value::Bool(self.one_allele_type));
+        if self.conflicting_t1k_rows {
+            o.put("conflicting_t1k_rows", Value::Bool(true));
+        }
         if name(&self.gene) == "HFE" {
             o.put("label", s(HFE_LABEL));
         }
@@ -132,6 +138,7 @@ fn locus(gene: &str, alleles: Vec<String>, quals: Vec<String>, n_diff: &str) -> 
         low_confidence: low,
         candidates: counts,
         one_allele_type: one,
+        conflicting_t1k_rows: false,
     }
 }
 
@@ -211,6 +218,9 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
     }
     let usable = |gene: &str| -> (Option<&Locus>, String) {
         match by.get(gene) {
+            Some(l) if l.conflicting_t1k_rows => {
+                (None, format!("HLA-{gene} has conflicting T1K rows"))
+            }
             Some(l) if !l.alleles.is_empty() => {
                 if l.low_confidence {
                     (None, format!("HLA-{gene} low confidence"))
@@ -424,6 +434,55 @@ fn allele_table(c: &Ctx<'_>) -> String {
         .map_or(t, |p| p.display().to_string())
 }
 
+/// Recognize unresolved rows in a current summary and disagreements between
+/// the duplicate genotype rows retained by older summaries.
+pub fn saved_t1k_rows_conflict(loci: &[Value], gene: &str) -> bool {
+    let mut first: Option<Vec<Allele>> = None;
+    for row in loci {
+        let Value::Object(fields) = row else { continue };
+        if !matches!(fields.get("gene"), Some(Value::Str(recorded)) if name(recorded) == name(gene))
+        {
+            continue;
+        }
+        if fields.get("conflicting_t1k_rows") == Some(&Value::Bool(true)) {
+            return true;
+        }
+        let evidence: Vec<_> = match fields.get("alleles") {
+            Some(Value::Array(alleles)) => alleles
+                .iter()
+                .enumerate()
+                .filter_map(|(i, allele)| {
+                    let Value::Str(name) = allele else {
+                        return None;
+                    };
+                    let q = match fields.get("quality") {
+                        Some(Value::Array(values)) => match values.get(i) {
+                            Some(Value::Str(value)) => quality(value),
+                            Some(Value::Int(value)) => *value as f64,
+                            Some(Value::Float(value)) => *value,
+                            _ => -1.0,
+                        },
+                        _ => -1.0,
+                    };
+                    Some(Allele {
+                        name: name.clone(),
+                        quality: q,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let Some(first) = &first {
+            if !same_t1k_evidence(first, &evidence) {
+                return true;
+            }
+        } else {
+            first = Some(evidence);
+        }
+    }
+    false
+}
+
 /// Step 08's T1K genotype table, the derived calls, and OptiType and KIR
 /// when they ran.
 pub fn hla(c: &Ctx<'_>) -> Out {
@@ -435,15 +494,50 @@ pub fn hla(c: &Ctx<'_>) -> Out {
     ]) else {
         return Ok(None);
     };
-    let mut loci = Vec::new();
+    let mut calls: indexmap::IndexMap<String, (Locus, Option<Vec<Allele>>)> =
+        indexmap::IndexMap::new();
     for l in lines(&p.path)? {
         let c: Vec<&str> = l.split('\t').collect();
         if c.len() < 3 || c[0].starts_with('#') {
             continue;
         }
         let (a, q) = alleles(&c, false);
-        loci.push(locus(c[0], a, q, c.get(1).copied().unwrap_or("")));
+        let evidence: Vec<_> = a
+            .iter()
+            .zip(&q)
+            .map(|(name, q)| Allele {
+                name: name.clone(),
+                quality: quality(q),
+            })
+            .collect();
+        let gene = name(c[0]);
+        if let Some((_, first)) = calls.get_mut(gene) {
+            if first
+                .as_ref()
+                .is_some_and(|first| !same_t1k_evidence(first, &evidence))
+            {
+                *first = None;
+            }
+        } else {
+            calls.insert(
+                gene.to_owned(),
+                (
+                    locus(c[0], a, q, c.get(1).copied().unwrap_or("")),
+                    Some(evidence),
+                ),
+            );
+        }
     }
+    let loci: Vec<_> = calls
+        .into_values()
+        .map(|(mut row, evidence)| {
+            if evidence.is_none() {
+                row = locus(&row.gene, Vec::new(), Vec::new(), "");
+                row.conflicting_t1k_rows = true;
+            }
+            row
+        })
+        .collect();
     let table = bin_rows(&allele_table(c))?;
     let mut out = Obj::new()
         .set("loci", Value::Array(loci.iter().map(Locus::json).collect()))
@@ -507,6 +601,31 @@ mod tests {
             Value::Object(m) => m.get(k).unwrap_or_else(|| panic!("no {k} in {v:?}")),
             _ => panic!("{k} of {v:?}"),
         }
+    }
+
+    #[test]
+    fn a_conflicting_duplicate_t1k_locus_stays_unresolved_in_the_summary() {
+        let d = Dir::new("hla-duplicate-summary");
+        let first = "HLA-B\t2\tHLA-B*07:02:01\t10\t60\tHLA-B*08:01:01\t9\t60\n";
+        let last = "HLA-B\t2\tHLA-B*57:01:01\t10\t60\tHLA-B*08:01:01\t9\t60\n";
+        let b57_state = |genotype: &str| {
+            let section = hla(&d, genotype);
+            let rows = list(get(get(get(&section, "data"), "derived"), "alleles"));
+            let marker = rows
+                .iter()
+                .find(|r| get(r, "allele") == &super::s("B*57:01"))
+                .unwrap();
+            get(marker, "state").clone()
+        };
+        assert_eq!(b57_state(&format!("{last}{last}")), super::s("present"));
+        assert_eq!(
+            b57_state(&format!("{first}{last}")),
+            super::s("not_determined")
+        );
+        assert_eq!(
+            b57_state(&format!("{last}{first}")),
+            super::s("not_determined")
+        );
     }
 
     #[test]
