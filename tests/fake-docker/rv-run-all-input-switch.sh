@@ -139,7 +139,8 @@ calls=$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")
 run_expect 1 bam_wrong_build_bam "${validate[@]}" INPUT=bam BAM_CHR1_LENGTH=249250621 "${launcher[@]}"
 output_has bam_wrong_build_bam '\[FAIL\].*BAM genome build: GRCh37/hg19'
 run_expect 1 vcf_nochr_vcf "${validate[@]}" INPUT=vcf VCF_CHR1=1 VCF_CHR1_LENGTH=249250621 "${launcher[@]}"
-output_has vcf_nochr_vcf "chromosome names without the 'chr' prefix"
+output_has vcf_nochr_vcf '\[WARN\].*VCF uses chromosome aliases'
+output_has vcf_nochr_vcf '\[FAIL\].*VCF genome build: GRCh37/hg19'
 [ "$(grep -c '^nextflow :: ' "$FAKE_DOCKER_LOG")" -eq "$calls" ] || fail "Nextflow ran with a wrong-build input the run reads"
 run_expect 0 vcf_wrong_build_bam "${validate[@]}" INPUT=vcf BAM_CHR1_LENGTH=249250621 "${launcher[@]}"
 output_has vcf_wrong_build_bam 'INPUT=vcf: the BAM is not read, so it is not checked'
