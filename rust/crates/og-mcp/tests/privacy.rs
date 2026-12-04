@@ -244,6 +244,29 @@ fn dominant_ret_allele_stays_in_review_without_an_open_secondary_finding() {
 }
 
 #[test]
+fn same_allele_keeps_visible_source_genes() {
+    let mut v = summary(&[], &[]);
+    let hit = synthetic_hit("BRCA1,NBR2", "chr17", 1234567, ["A", "G"], "het");
+    v["sections"]["clinvar"]["data"]["hits"] = json!([hit]);
+    v["sections"]["clinvar"]["data"]["count"] = json!(1);
+    let both = [Kind::Act, Kind::Sensitive];
+    let before = genome("multi-gene-clinvar", &v, SHOWN);
+    let for_gene = |g: &Genome, can_open: &[Kind], gene: &str| {
+        structured(&server(g, can_open), "og_findings", json!({"gene": gene}))
+    };
+    assert_eq!(for_gene(&before, &both, "NBR2")["total"], 1);
+
+    add_secondary_finding(&mut v, "BRCA1", "chr17:1234567 A>G", "het");
+    let after = genome("multi-gene-grouped", &v, SHOWN);
+    let act = for_gene(&after, &both, "BRCA1");
+    assert_eq!(act["total"], 1, "{act}");
+    assert_eq!(ids(&act), ["sf-brca1-chr17-1234567-a-g"], "{act}");
+    let via_other_gene = for_gene(&after, &both, "NBR2");
+    assert_eq!(ids(&via_other_gene), ids(&act), "{via_other_gene}");
+    assert_eq!(for_gene(&after, &[Kind::Sensitive], "NBR2")["total"], 0);
+}
+
+#[test]
 fn same_position_hfe_alleles_keep_separate_dispositions() {
     let mut v = summary(&[], &[]);
     let a = synthetic_hit("HFE", "chr6", 26092913, ["G", "A"], "hom");
