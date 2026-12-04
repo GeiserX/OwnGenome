@@ -8,6 +8,8 @@ if [ -z "$lane" ]; then
   mkdir -p "$bundle"
   cp "${REPO}/scripts/lib/input-validation.sh" "$bundle"
   cp "$0" "$bundle/run.sh"
+  cp "${REPO}/assets/stub/sample.g.vcf.gz" "$bundle"
+  cp "${REPO}/tests/fixtures/vcf/stub-sample-countless.tbi" "$bundle"
   for lane in variants alignment; do
     case "$lane" in
       variants) image=$BCFTOOLS_IMAGE ;;
@@ -25,7 +27,8 @@ if [ -z "$lane" ]; then
   done
   finish
 fi
-checker="$(cd "$(dirname "$0")" && pwd)/input-validation.sh"
+bundle=$(cd "$(dirname "$0")" && pwd)
+checker="$bundle/input-validation.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -66,6 +69,40 @@ printf 'chr7\t20\t.\tC\tA\t60\tPASS\t.\tGT\t0/1\nchrM\t20\t.\tA\tT\t60\tPASS\t.\
 bash "$checker" normalize mixed.vcf.gz ref.fa.fai VCF normalized.vcf.gz tbi
 matches=$(bcftools isec -n=2 -w1 -Ou normalized.vcf.gz clinvar.vcf.gz | bcftools query -f '%CHROM:%POS\n')
 [ "$matches" = $'chr7:20\nchrM:20' ]
+
+# A breakend's partner must be normalized with the record's own chromosome.
+printf '%s\n' \
+  $'7\t20\t.\tA\tA]7:25]\t60\tPASS\t.\tGT\t0/1' \
+  $'7\t21\t.\tA\tA[7:25[\t60\tPASS\t.\tGT\t0/1' \
+  $'7\t22\t.\tA\t]7:25]A\t60\tPASS\t.\tGT\t0/1' \
+  $'7\t23\t.\tA\t[7:25[A\t60\tPASS\t.\tGT\t0/1' \
+  $'7\t24\t.\tA\tG,<DEL>,A]7:25],A]chr7:26]\t60\tPASS\t.\tGT\t1/3' \
+  $'7\t25\t.\tA\tA]7:20]\t60\tPASS\t.\tGT\t0/1' |
+  make_vcf breakends.vcf.gz DeepVariant TEST '##contig=<ID=7,length=159345973>'
+bash "$checker" normalize breakends.vcf.gz ref.fa.fai VCF breakends-normalized.vcf.gz tbi
+bcftools query -f '%CHROM\t%POS\t%ALT[\t%GT]\n' breakends-normalized.vcf.gz > breakends.tsv
+diff -u - breakends.tsv <<'EXPECTED'
+chr7	20	A]chr7:25]	0/1
+chr7	21	A[chr7:25[	0/1
+chr7	22	]chr7:25]A	0/1
+chr7	23	[chr7:25[A	0/1
+chr7	24	G,<DEL>,A]chr7:25],A]chr7:26]	1/3
+chr7	25	A]chr7:20]	0/1
+EXPECTED
+
+# This synthetic index has working seek offsets and no optional count bin.
+cp "$bundle/sample.g.vcf.gz" legacy.g.vcf.gz
+cp "$bundle/stub-sample-countless.tbi" legacy.g.vcf.gz.tbi
+printf 'chr1\t10\t6\t10\t11\n' > legacy.fa.fai
+[ -n "$(bcftools query -r chr1:1-10 -f '%POS\n' legacy.g.vcf.gz)" ]
+bash "$checker" normalize legacy.g.vcf.gz legacy.fa.fai gVCF legacy-normalized.g.vcf.gz tbi
+cmp "$bundle/stub-sample-countless.tbi" legacy.g.vcf.gz.tbi
+[ ! -e legacy-normalized.g.vcf.gz ]
+printf 'corrupt index\n' > legacy.g.vcf.gz.tbi
+reject 'Could not load index' bash "$checker" normalize legacy.g.vcf.gz legacy.fa.fai gVCF rejected.vcf.gz tbi
+make_vcf empty.g.vcf.gz DeepVariant TEST "$chr1" < /dev/null
+reject 'gVCF index has no contigs with records' \
+  bash "$checker" normalize empty.g.vcf.gz ref.fa.fai gVCF rejected.vcf.gz tbi
 
 printf 'chr1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n1\t25\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n' |
   make_vcf chr1-collision.vcf.gz DeepVariant TEST "$chr1" '##contig=<ID=1,length=248956422>'
@@ -123,6 +160,11 @@ bash "$checker" alignment subset.bam ref.fa ref.fa.fai ""
 printf '>chr1\nACGT\n' > tiny.fa
 samtools faidx tiny.fa
 samtools dict tiny.fa > tiny.dict
+md5=$(awk -F '\t' '$1 == "@SQ" { for (i = 2; i <= NF; i++) if ($i ~ /^M5:/) print $i }' tiny.dict)
+printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\t%s\tSN:chr1\tLN:4\n' "$md5" |
+  samtools view -b -o md5-first.bam
+samtools view -H --no-PG md5-first.bam | grep -F $'@SQ\tM5:'
+bash "$checker" alignment md5-first.bam tiny.fa tiny.fa.fai ""
 printf '@HD\tVN:1.6\tSO:coordinate\n@SQ\tSN:chr1\tLN:4\tM5:00000000000000000000000000000000\n' |
   samtools view -b -o wrong-md5.bam
 reject 'has M5 00000000000000000000000000000000' \
