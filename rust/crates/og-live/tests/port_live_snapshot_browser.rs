@@ -144,10 +144,20 @@ fn step_detail_hides_its_report_link_when_the_snapshot_has_no_report() {
     let server = fixture(&w, true);
     b.go(&path(&server)).unwrap();
     assert!(wait(&mut b, READY));
+    // The results can be ready before the timeline renders its step buttons.
+    const STEP_BUTTON: &str = r#"document.querySelector('#map g.box[data-step="06"]')"#;
+    assert!(
+        wait(&mut b, &format!("Boolean({STEP_BUTTON})")),
+        "the step 06 timeline button did not appear: {:?}",
+        b.page_errors()
+    );
+    b.eval(&format!(
+        "{STEP_BUTTON}.dispatchEvent(new MouseEvent('click'))"
+    ))
+    .unwrap();
     assert!(is_true(
         &mut b,
         r#"(() => {
-          document.querySelector('[data-step="06"]').dispatchEvent(new MouseEvent('click'));
           const detail = document.getElementById('detail');
           return detail.textContent.includes('Step 06:') && !detail.querySelector('a[href^="report.html#"]');
         })()"#
