@@ -236,16 +236,16 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
         ("ATXN1", 38, "", ""),
         ("ATXN1", 39, "uncertain", "CAT interruptions"),
         ("ATXN1", 44, "uncertain", "CAT interruptions"),
-        ("ATXN1", 45, "", ""),
+        ("ATXN1", 45, "action", "sized allele"),
         ("PHOX2B", 20, "", ""),
         ("PHOX2B", 21, "uncertain", "21–23"),
         ("PHOX2B", 23, "uncertain", "21–23"),
         ("PHOX2B", 24, "review", "24–25"),
         ("PHOX2B", 25, "review", "24–25"),
-        ("PHOX2B", 26, "", ""),
+        ("PHOX2B", 26, "action", "sized allele"),
         ("PABPN1", 10, "", ""),
         ("PABPN1", 11, "review", "11-repeat"),
-        ("PABPN1", 12, "", ""),
+        ("PABPN1", 12, "action", "sized allele"),
     ];
     for (gene, n, wanted_status, wanted_note) in cases {
         for (normal, pathologic) in match gene {
@@ -289,6 +289,24 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
             }
         }
     }
+}
+
+#[test]
+fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
+    let d = Dir::new("repeat-policy-unflagged");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chr1\t100\t.\tA\t<STR45>\t.\tPASS\tREPID=ATXN1;STR_STATUS=normal;STR_NORMAL_MAX=45;STR_PATHOLOGIC_MIN=50\tGT:REPCN:REPCI:SO:ADSP\t1:45:45-45:SPANNING:8\n",
+    );
+    let v = summary(&d, None);
+    let card = at(&v, &["sections", "expansions", "data"]);
+    let locus = at(card, &["loci", "0"]);
+    assert_eq!(text(at(locus, &["status"])), "normal");
+    assert_eq!(text(at(locus, &["clinical_status"])), "action");
+    assert_eq!(
+        text(at(card, &["flagged", "0", "clinical_status"])),
+        "action"
+    );
 }
 
 #[test]
@@ -346,6 +364,25 @@ fn clinical_repeat_policy_keeps_supported_larger_allele_lower_bounds() {
         assert_eq!(text(at(locus, &["clinical_status"])), status);
         assert_eq!(text(at(locus, &["clinical_allele_status"])), alleles);
         assert!(text(at(locus, &["clinical_note"])).contains(note));
+    }
+}
+
+#[test]
+fn weak_higher_range_str_evidence_is_uncertain() {
+    for (quality, interval) in [("LowDepth", "26-26"), ("PASS", "20-30")] {
+        let d = Dir::new("repeat-policy-weak-higher");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr1\t100\t.\tA\t<STR26>\t.\t{quality}\tREPID=PHOX2B;STR_STATUS=full_mutation\tGT:REPCN:REPCI:SO:ADSP\t1:26:{interval}:SPANNING:8\n"),
+        );
+        let v = summary(&d, None);
+        let card = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(card, &["loci", "0"]);
+        assert_eq!(text(at(locus, &["clinical_status"])), "uncertain");
+        assert_eq!(
+            text(at(card, &["flagged", "0", "clinical_status"])),
+            "uncertain"
+        );
     }
 }
 

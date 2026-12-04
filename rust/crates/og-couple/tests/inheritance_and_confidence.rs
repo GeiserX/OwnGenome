@@ -427,11 +427,11 @@ fn a_call_below_the_floor_is_marked_low_confidence_and_still_counts() {
     let t = Dir::new("low");
     let weak = format!(
         "{FORMAT_HEAD}{COLUMNS}{}",
-        hit("CFTR", "GT:GQ:DP", "0/1:1:1", "")
+        hit("CFTR", "GT:GQ:DP", "0/1:1:1", "Cystic_fibrosis")
     );
     let strong = format!(
         "{FORMAT_HEAD}{COLUMNS}{}",
-        hit("CFTR", "GT:GQ:DP", "0/1:99:40", "")
+        hit("CFTR", "GT:GQ:DP", "0/1:99:40", "Cystic_fibrosis")
     );
     let (rows, md) = screen(&t, "low", &weak, &strong, true);
     assert_eq!(cell(&rows, "CFTR", "result"), "shared", "it still counts");
@@ -440,6 +440,7 @@ fn a_call_below_the_floor_is_marked_low_confidence_and_still_counts() {
             .ends_with(", low-confidence call (GQ 1, DP 1): check the reads")
     );
     assert!(!cell(&rows, "CFTR", "findings_b").contains("low-confidence"));
+    assert_eq!(cell(&rows, "CFTR", "genotype_model"), ".");
     let why = cell(&rows, "CFTR", "explanation");
     assert!(
         why.contains("A low-confidence call needs confirmation"),
@@ -449,11 +450,12 @@ fn a_call_below_the_floor_is_marked_low_confidence_and_still_counts() {
     // Control: the run's own floor (the file's ##PGP_CALL_FLOOR line) of 0 marks nothing.
     let floor0 = format!(
         "{FORMAT_HEAD}##PGP_CALL_FLOOR=GQ=0,DP=0\n{COLUMNS}{}",
-        hit("CFTR", "GT:GQ:DP", "0/1:1:1", "")
+        hit("CFTR", "GT:GQ:DP", "0/1:1:1", "Cystic_fibrosis")
     );
     let (rows, _) = screen(&t, "floor0", &floor0, &strong, true);
     assert!(!cell(&rows, "CFTR", "findings_a").contains("low-confidence"));
     assert!(!cell(&rows, "CFTR", "explanation").contains("low-confidence"));
+    assert_eq!(cell(&rows, "CFTR", "genotype_model"), "ar_het_cross");
 }
 
 #[test]
