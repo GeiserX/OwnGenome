@@ -128,17 +128,23 @@ cat > "${CASE_WORK}/hook-run" <<'HOOK'
 #!/usr/bin/env bash
 set -uo pipefail
 shift   # the image
-cmd=()
-for a in "$@"; do
-  a=${a//\/pgp-bin\/og/og}
-  cmd+=("${a//\/genome\//${GENOME_DIR}/}")
-done
+validator=''
 while IFS= read -r v; do
   case "$v" in
+    *:/pgp-input-validation.sh:ro) validator=${v%:/pgp-input-validation.sh:ro} ;;
     *:/genome/clinvar*) ;;
     *:/genome/*) [ -d "${v%%:*}/clinvar" ] && cd "${v%%:*}/clinvar" ;;
   esac
 done <<<"${FAKE_DOCKER_VOLUMES:-}"
+cmd=()
+for a in "$@"; do
+  if [ "$a" = /pgp-input-validation.sh ]; then
+    [ -f "$validator" ] || { echo 'fixture: no input validator mounted' >&2; exit 1; }
+    a=$validator
+  fi
+  a=${a//\/pgp-bin\/og/og}
+  cmd+=("${a//\/genome\//${GENOME_DIR}/}")
+done
 PATH="${FAKE_TOOLS}:${PATH}" exec "${cmd[@]}"
 HOOK
 chmod +x "${CASE_WORK}/hook-run"
