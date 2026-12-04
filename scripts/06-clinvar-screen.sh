@@ -100,10 +100,10 @@ for f in "$VCF" "${VCF}.tbi" "$CLINVAR" "${CLINVAR}.tbi" "$REF" "${REF}.fai" "$S
   fi
 done
 
-prepare_variant_inputs "$VCF" "$GVCF"
+mkdir -p "$OUTPUT_DIR"
+prepare_variant_inputs "$VCF" "$GVCF" optional "$OUTPUT_DIR"
 VCF=$CHECKED_VCF
 GVCF=$CHECKED_GVCF
-mkdir -p "$OUTPUT_DIR"
 
 # bcftools_run [--rw DIR] ARGS...: bcftools in its container.
 bcftools_run() {

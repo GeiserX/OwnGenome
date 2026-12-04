@@ -42,12 +42,20 @@ nf_run ensembl "${CASE_TMP}/ensembl.csv" roh,mito_haplogroup
 LOG=$(cat "$NF_LOG")
 check_eq "Ensembl names: pipeline normalizes the aliases" "$NF_RC" 0
 R="${NF_OUT}/${SAMPLE}"
+roh="${R}/roh/${SAMPLE}_roh.txt"
+chr_roh="${INTAKE}/chr-run/${SAMPLE}_roh.txt"
+haplogroup="${R}/mito/${SAMPLE}_haplogroup.txt"
+chr_haplogroup="${INTAKE}/chr-run/${SAMPLE}_haplogroup.txt"
+check "Ensembl names: ROH output is nonempty" test -s "$roh"
+check "chr slice: ROH output is nonempty" test -s "$chr_roh"
 check_eq "Ensembl names: ROH segments match the chr slice's" \
-  "$(grep -v '^#' "${R}/roh/${SAMPLE}_roh.txt" 2>/dev/null | md5sum)" \
-  "$(grep -v '^#' "${INTAKE}/chr-run/${SAMPLE}_roh.txt" 2>/dev/null | md5sum)"
+  "$(grep -v '^#' "$roh" 2>/dev/null | md5sum)" \
+  "$(grep -v '^#' "$chr_roh" 2>/dev/null | md5sum)"
+check "Ensembl names: haplogroup output is nonempty" test -s "$haplogroup"
+check "chr slice: haplogroup output is nonempty" test -s "$chr_haplogroup"
 check_eq "Ensembl names: haplogroup matches the chr slice's" \
-  "$(md5sum < "${R}/mito/${SAMPLE}_haplogroup.txt" 2>/dev/null)" \
-  "$(md5sum < "${INTAKE}/chr-run/${SAMPLE}_haplogroup.txt" 2>/dev/null)"
+  "$(md5sum < "$haplogroup" 2>/dev/null)" \
+  "$(md5sum < "$chr_haplogroup" 2>/dev/null)"
 
 # --- gVCF with pharmcat --------------------------------------------------------------
 # The chr slice plus two reference blocks, one per common style.
