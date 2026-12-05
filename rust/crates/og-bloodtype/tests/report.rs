@@ -171,7 +171,10 @@ fn rhd_hybrid_needs_an_exon_under_half_a_copy() {
     let t = run(&d, &[], Some(depth(&d, 1.6, &exons(0.45))));
     assert_eq!(t["RhD"][0], "not determined");
     assert!(t["RhD"][3].contains("exons 3, 4, 5, 6, 7 without RHD reads"));
+    assert_eq!(t["RhD"][1], "RHD copies by read depth 1.60");
     let markers = [rec("RHD_PSI_DUP", "0/0"), rec("RHD_PSI_609", "0/0")];
+    let resolved_hybrid = run(&d, &markers, Some(depth(&d, 1.6, &exons(0.45))));
+    assert!(resolved_hybrid["RhD"][1].starts_with("RHD/RHD ("));
     let t = run(&d, &markers, Some(depth(&d, 1.6, &exons(0.55))));
     assert_eq!(t["RhD"][0], "D+");
 }
@@ -301,6 +304,27 @@ fn phased_null_markers_count_chromosomes() {
             assert!(result["H"][3].contains("phase does not resolve"));
             assert_ne!(result["ABO"][0], "Oh (Bombay)");
         }
+    }
+}
+
+#[test]
+fn conflicting_repeated_null_alt_phase_is_order_independent() {
+    let d = dir("fut1-duplicate-phase");
+    let markers = read_markers(&markers()).unwrap();
+    for calls in [["1|0:50", "0|1:50"], ["0|1:50", "1|0:50"]] {
+        let mut records: Vec<_> = markers
+            .values()
+            .filter(|m| m.system == "H" && m.name != "FUT1_01N01")
+            .map(|m| match m.name.as_str() {
+                "FUT1_01N02" => recf(&m.name, "GT:PS", "1|0:50"),
+                _ => rec(&m.name, "0/0"),
+            })
+            .collect();
+        records.extend(calls.map(|gt| recf("FUT1_01N01", "GT:PS", gt)));
+        let result = run(&d, &records, None);
+        assert_eq!(result["H"][0], "not determined", "{calls:?}");
+        assert!(result["H"][3].contains("phase does not resolve"));
+        assert_ne!(result["ABO"][0], "Oh (Bombay)");
     }
 }
 
