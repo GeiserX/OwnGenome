@@ -27,29 +27,28 @@ MIS_DIR="${OUTPUT_DIR}/mis_ready"
 
 echo "=== Imputation Prep: ${SAMPLE} ==="
 
-for f in "$VCF" "${VCF}.tbi"; do
-  if [ ! -f "$f" ]; then
-    echo "ERROR: File not found: ${f}" >&2
-    exit 1
-  fi
-done
-
+if [ ! -f "$VCF" ]; then
+  echo "ERROR: File not found: ${VCF}" >&2
+  exit 1
+fi
+if ! variant_input_index "$VCF" >/dev/null; then
+  echo "ERROR: No Tabix or CSI index found for ${VCF}" >&2
+  exit 1
+fi
+if [ -n "$IMPUTATION_SITES" ] && [ ! -f "$IMPUTATION_SITES" ]; then
+  echo "ERROR: IMPUTATION_SITES needs ${IMPUTATION_SITES}." >&2
+  exit 1
+fi
 mkdir -p "$MIS_DIR"
 
 if [ -n "$IMPUTATION_SITES" ]; then
-  prepare_variant_inputs "$VCF" "$GVCF" required
+  prepare_variant_inputs "$VCF" "$GVCF" required "$OUTPUT_DIR"
   GVCF=$CHECKED_GVCF
 else
-  prepare_variant_inputs "$VCF"
+  prepare_variant_inputs "$VCF" "" optional "$OUTPUT_DIR"
 fi
 INPUT_C=$(cpath "$CHECKED_VCF")
 if [ -n "$IMPUTATION_SITES" ]; then
-  for f in "$IMPUTATION_SITES" "$GVCF" "${GVCF}.tbi"; do
-    if [ ! -f "$f" ]; then
-      echo "ERROR: IMPUTATION_SITES needs ${f}; step 03 writes the gVCF." >&2
-      exit 1
-    fi
-  done
   SITES_C=$(cpath "$IMPUTATION_SITES") || exit 2
   echo "Input: the sites in ${IMPUTATION_SITES}, genotyped from ${GVCF}"
   # Keep the panel VCF private to this invocation. An empty selection

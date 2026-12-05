@@ -42,10 +42,11 @@ esac
 
 S="${GENOME_DIR}/${SAMPLE}"
 GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
-prepare_variant_inputs "${S}/vcf/${SAMPLE}.vcf.gz" "$GVCF" required
+OUTDIR="${S}/consumer_export"
+mkdir -p "$OUTDIR"
+prepare_variant_inputs "${S}/vcf/${SAMPLE}.vcf.gz" "$GVCF" required "$OUTDIR"
 GVCF=$CHECKED_GVCF
 SITES="${GENOME_DIR}/reference/consumer/23andme_v5_sites_dbsnp${CONSUMER_DBSNP_BUILD}.tsv.gz"
-OUTDIR="${S}/consumer_export"
 
 echo "=== Raw-data export (23andMe v5 layout): ${SAMPLE} ==="
 if [ ! -s "$SITES" ]; then
@@ -72,7 +73,6 @@ echo "Input:  ${GVCF}"
 echo "Sites:  ${SITES}"
 echo "Sex:    ${SEX:-not given (each site keeps the ploidy of its call)}"
 
-mkdir -p "$OUTDIR"
 rm -f "${OUTDIR}/${SAMPLE}_23andme_v5.zip" "${OUTDIR}/${SAMPLE}_ancestrydna_layout.zip" "${OUTDIR}/${SAMPLE}_consumer_export.tsv"
 # og reads the BGZF gVCF on up to 4 cores; bin/og runs it in this image.
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" -v "${PGP_ROOT}/assets:/pgp-assets:ro" --cpus 4 --memory 2g "$OG_IMAGE" \

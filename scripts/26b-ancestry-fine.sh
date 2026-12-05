@@ -80,7 +80,7 @@ GENO="${WORK}/genotypes.vcf"
 # The awk below reads the first sample column only, so a file with more than
 # one sample would give that person's ancestry under this sample's name: the
 # inner bash stops first unless the file holds exactly one sample.
-prepare_variant_inputs "$VCF" "$GVCF"
+prepare_variant_inputs "$VCF" "$GVCF" optional "$OUT"
 VCF=$CHECKED_VCF
 GVCF=$CHECKED_GVCF
 if [ -n "$GVCF" ]; then

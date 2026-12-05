@@ -249,13 +249,37 @@ cut -f1,2 "$ALLELES" | uniq > "$SITES"
 if [ -n "$GVCF" ]; then
   INPUT_KIND=gvcf
   echo "[3/5] Genotyping the score positions$($USE_PANEL && echo " and the panel's") from the gVCF (${GVCF})..."
+  # Probe the reference span of each potentially unoriented insertion.
+  # A match to the longer allele leaves the pair ambiguous, so the
+  # selector withholds it instead of assuming an insertion.
+  REF_REGIONS="${WORK}/reference-probes.txt"
+  REF_WINDOWS="${WORK}/reference-windows.tsv"
+  awk -F '\t' '
+    $5 == 1 && $2 ~ /^[1-9][0-9]*$/ && $3 ~ /^[ACGT]+$/ && $4 ~ /^[ACGT]+$/ {
+      if (length($3) == 1 && length($4) > 1 && substr($4, 1, 1) == $3) n = length($4)
+      else if (length($4) == 1 && length($3) > 1 && substr($3, 1, 1) == $4) n = length($3)
+      else next
+      print $1 ":" $2 "-" ($2 + n - 1)
+    }' "$ALLELES" | LC_ALL=C sort -u > "$REF_REGIONS"
+  : > "$REF_WINDOWS"
+  if [ -s "$REF_REGIONS" ]; then
+    require_image SAMTOOLS_IMAGE
+    run_in --cpus 1 --memory 1g "$SAMTOOLS_IMAGE" samtools faidx -c \
+      -r "$(cpath "$REF_REGIONS")" "$REF_FASTA_C" |
+      awk 'BEGIN {OFS="\t"}
+        /^>/ {if (region != "") print region, sequence; region=substr($0, 2); sequence=""; next}
+        {sequence=sequence $0}
+        END {if (region != "") print region, sequence}' > "$REF_WINDOWS"
+  fi
   # Expand confident blocks and keep the exact, biallelic candidate pairs.
   run_in --cpus 2 --memory 8g \
     -v "${PGP_ROOT}/scripts/lib/gvcf-panel-sites.sh:/gvcf-panel-sites.sh:ro" \
     "${BCFTOOLS_IMAGE}" \
     bash /gvcf-panel-sites.sh "${REF_FASTA_C}" "$(cpath "$SITES")" "$(cpath "$GVCF")" \
-  | awk -v pairs="$ALLELES" -v with_panel="$($USE_PANEL && printf 1 || printf 0)" \
+  | awk -v pairs="$ALLELES" -v reference_windows="$REF_WINDOWS" \
+      -v with_panel="$($USE_PANEL && printf 1 || printf 0)" \
       -f "${PGP_ROOT}/scripts/lib/prs-reference-alleles.awk" | gzip -c > "${TARGET}.tmp"
+  rm -f "$REF_REGIONS" "$REF_WINDOWS"
 else
   INPUT_KIND=vcf
   echo "[3/5] No gVCF beside the VCF: scoring the variant sites only (sites where you match the reference are missing)..."
