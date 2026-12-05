@@ -239,15 +239,18 @@ if command -v nextflow >/dev/null; then
   fi
   sam index "$NF_BAM"
   check_eq "the pipeline fixture retains every HiFi alignment" "$(sam view -c "$NF_BAM")" "$(sam view -c "$SOURCE_BAM")"
-  # Give the negative control a synthetic Illumina read group on a contig
-  # from the same reduced reference so it reaches the read-group check.
+  # Give the Illumina control two reads in separate 16 KiB index bins.
+  # This lets indexcov finish so the sample reaches the platform check.
   NF_SHORT="${NF_FIXTURE}/illumina.bam"
-  read -r short_chrom short_length _ < "${GENOME_DIR}/${NF_REF}.fai"
-  if ! {
+  if ! read -r short_chrom short_length < <(
+    awk '$1 ~ /^(chr)?[0-9]+$/ && $2 >= 16385 { print $1, $2; exit }' "${GENOME_DIR}/${NF_REF}.fai"
+  ) || ! {
     printf '@HD\tVN:1.6\tSO:coordinate\n'
     printf '@SQ\tSN:%s\tLN:%s\n' "$short_chrom" "$short_length"
     printf '@RG\tID:short\tSM:HG002ill\tPL:ILLUMINA\n'
-    printf 'short\t0\t%s\t1\t60\t1M\t*\t0\t0\tN\tI\tRG:Z:short\n' "$short_chrom"
+    for position in 1 16385; do
+      printf 'short-%s\t0\t%s\t%s\t60\t1M\t*\t0\t0\tN\tI\tRG:Z:short\n' "$position" "$short_chrom" "$position"
+    done
   } | in_genome "$SAMTOOLS_IMAGE" samtools view -b -o "$NF_SHORT" - || ! sam index "$NF_SHORT"; then
     fail "the synthetic Illumina fixture uses the reduced reference"
     finish
