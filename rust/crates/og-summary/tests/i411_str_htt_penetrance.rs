@@ -128,6 +128,157 @@ fn text(v: &Value) -> &str {
     }
 }
 
+#[test]
+fn stranger_normal_requires_a_called_genotype_and_repeat_counts() {
+    let reference = rec(
+        "HTT",
+        "SPANNING/SPANNING",
+        "19/19",
+        "19-19/19-19",
+        ["12/12", "0/0", "0/0"],
+        "normal",
+    )
+    .replace("<STR40>", ".")
+    .replace("\t0/1:", "\t0/0:");
+    let called = loci("called-hom-ref", &reference);
+    assert_eq!(text(at(locus(&called, "HTT"), &["status"])), "normal");
+    for gt in ["./.", "0/."] {
+        let uncalled = reference.replace("\t0/0:", &format!("\t{gt}:"));
+        let ls = loci(&format!("no-gt-{}", gt.replace('/', "_")), &uncalled);
+        let row = locus(&ls, "HTT");
+        assert_eq!(text(at(row, &["sizing"])), "no_call");
+        assert_eq!(text(at(row, &["status"])), "");
+        assert_eq!(text(at(row, &["repeat_count"])), ".");
+    }
+    let no_counts = reference.replace(":19/19:", ":.:");
+    let ls = loci("no-counts", &no_counts);
+    assert_eq!(text(at(locus(&ls, "HTT"), &["status"])), "");
+    let no_gt_field = reference
+        .replace(FMT, FMT.trim_start_matches("GT:"))
+        .replace("\t0/0:", "\t");
+    let ls = loci("no-gt-field", &no_gt_field);
+    assert_eq!(text(at(locus(&ls, "HTT"), &["sizing"])), "no_call");
+    for (gt, cn, ci) in [
+        ("0/1", "19/40", "19-19/40-40"),
+        ("1/1", "40/40", "40-40/40-40"),
+    ] {
+        let call = rec(
+            "HTT",
+            "SPANNING/SPANNING",
+            cn,
+            ci,
+            ["12/12", "0/0", "0/0"],
+            "full_mutation",
+        )
+        .replace("\t0/1:", &format!("\t{gt}:"));
+        let ls = loci(&format!("alt-{}", gt.replace('/', "_")), &call);
+        assert_eq!(text(at(locus(&ls, "HTT"), &["repeat_count"])), cn);
+        assert_eq!(text(at(locus(&ls, "HTT"), &["status"])), "full_mutation");
+    }
+}
+
+#[test]
+fn sca8_uses_same_copy_combined_repeats_when_phase_is_immaterial() {
+    let record = |variant, cn, ci, status| {
+        rec(
+            variant,
+            "SPANNING/SPANNING",
+            cn,
+            ci,
+            ["12/12", "0/0", "0/0"],
+            status,
+        )
+        .replace("chr4\t3074877", "chr13\t70139384")
+    };
+    let cta_equal = record("ATXN8OS_CTA", "10/10", "10-10/10-10", ".")
+        .replace("70139384", "70139354")
+        .replace("\t0/1:", "\t0/0:");
+    let ctg = record("ATXN8OS", "15/65", "15-15/65-65", "pre_mutation");
+    let ls = loci("combined-sca8", &format!("{ctg}{cta_equal}"));
+    let row = locus(&ls, "ATXN8OS");
+    assert_eq!(text(at(row, &["clinical_status"])), "review");
+    assert!(text(at(row, &["clinical_note"])).contains("25/75"));
+    assert_eq!(text(at(row, &["repeat_count"])), "15/65");
+    assert_eq!(text(at(row, &["status"])), "pre_mutation");
+    assert_eq!(
+        text(at(locus(&ls, "ATXN8OS_CTA"), &["repeat_count"])),
+        "10/10"
+    );
+
+    let cta_het = record("ATXN8OS_CTA", "8/16", "8-8/16-16", ".").replace("70139384", "70139354");
+    let ctg_het = record("ATXN8OS", "45/60", "45-45/60-60", "full_mutation");
+    let ls = loci("unphased-sca8", &format!("{cta_het}{ctg_het}"));
+    let row = locus(&ls, "ATXN8OS");
+    assert_eq!(text(at(row, &["clinical_status"])), "uncertain");
+    assert!(text(at(row, &["clinical_note"])).contains("do not resolve"));
+
+    let ctg_short = record("ATXN8OS", "15/20", "15-15/20-20", "normal");
+    let ls = loci("usual-sca8", &format!("{cta_equal}{ctg_short}"));
+    assert_eq!(
+        text(at(locus(&ls, "ATXN8OS"), &["clinical_status"])),
+        "normal"
+    );
+}
+
+#[test]
+fn c9orf72_intermediate_sizes_and_intervals_do_not_set_an_action() {
+    for (n, bounds, want) in [
+        (31, "31-31", "uncertain"),
+        (40, "40-40", "uncertain"),
+        (60, "60-60", "uncertain"),
+        (61, "60-62", "uncertain"),
+        (61, "61-62", "action"),
+    ] {
+        let row = rec(
+            "C9ORF72",
+            "SPANNING/SPANNING",
+            &format!("4/{n}"),
+            &format!("4-4/{bounds}"),
+            ["12/12", "0/0", "0/0"],
+            "full_mutation",
+        );
+        let ls = loci(&format!("c9-{bounds}"), &row);
+        let row = locus(&ls, "C9ORF72");
+        assert_eq!(text(at(row, &["clinical_status"])), want, "{row:?}");
+        assert_eq!(text(at(row, &["status"])), "full_mutation");
+    }
+    let large = rec(
+        "C9ORF72",
+        "SPANNING/INREPEAT",
+        "4/180",
+        "4-4/91-252",
+        ["12/0", "0/0", "0/12"],
+        "full_mutation",
+    );
+    let ls = loci("c9-in-repeat-lower-bound", &large);
+    let row = locus(&ls, "C9ORF72");
+    assert_eq!(text(at(row, &["clinical_status"])), "action");
+    assert!(text(at(row, &["clinical_note"])).contains("at least 91"));
+}
+
+#[test]
+fn locus_specific_intermediate_results_use_penetrance_and_sequence_caveats() {
+    for (gene, n, note) in [
+        ("ATXN2", 34, "reduced penetrance"),
+        ("ATXN7", 35, "reduced penetrance"),
+        ("TBP", 44, "reduced penetrance"),
+        ("FGF14", 260, "repeat purity"),
+    ] {
+        let row = rec(
+            gene,
+            "SPANNING/SPANNING",
+            &format!("22/{n}"),
+            &format!("22-22/{n}-{n}"),
+            ["12/12", "0/0", "0/0"],
+            "pre_mutation",
+        );
+        let ls = loci(&format!("clinical-{gene}"), &row);
+        let row = locus(&ls, gene);
+        assert_eq!(text(at(row, &["clinical_status"])), "review");
+        assert!(text(at(row, &["clinical_note"])).contains(note), "{row:?}");
+    }
+}
+
 const SPAN2: &str = "SPANNING/SPANNING";
 
 #[test]

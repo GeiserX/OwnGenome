@@ -178,49 +178,49 @@ mei-report	empty-depth	s.tsv	step 50 uses not assessed for sites with too few re
 mei-report	thin-no-call	s.tsv	step 50 uses not assessed for sites with too few reads
 mei-report	thin	s.tsv	step 50 uses not assessed for sites with too few reads
 mei-report	two-windows	s.tsv	step 50 uses not assessed for sites with too few reads
-summary-collect	all-history	all-history.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
-summary-collect	all	all.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
-summary-collect	c-float--inf	float--inf.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
-summary-collect	c-float-inf	float-inf.json	use the catalogued step 35 PMS2 table and the not assessed MEI status
-summary-collect	c-float-nan	float-nan.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (1->0, significant_filtered 1->0)
-summary-collect	c-full	full.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3)
-report-render	a-escape	a-escape.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-escape	a-escape.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-failed	a-failed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-failed	a-failed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-full	a-full.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-full	a-full.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-missing	a-missing.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-missing	a-missing.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-no-painting	a-no-painting.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-no-painting	a-no-painting.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-numbers	a-numbers.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-painting	a-painting.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-painting	a-painting.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-partial	a-partial.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-partial	a-partial.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-prs-raw	a-prs-raw.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-prs-raw	a-prs-raw.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-prs-sex	a-prs-sex.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-prs-sex	a-prs-sex.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-since	a-since.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-since	a-since.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-stale	a-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-stale	a-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-unreadable	a-unreadable.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-unreadable	a-unreadable.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-y-calls	a-y-calls.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	a-y-calls	a-y-calls.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	all-history	all-history.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+summary-collect	all-history	all-history.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3). Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
+summary-collect	all	all.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3). Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
+summary-collect	c-float--inf	float--inf.json	use the catalogued step 35 PMS2 table and the not assessed MEI status. Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
+summary-collect	c-float-inf	float-inf.json	use the catalogued step 35 PMS2 table and the not assessed MEI status. Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
+summary-collect	c-float-nan	float-nan.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (1->0, significant_filtered 1->0). Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
+summary-collect	c-full	full.json	use the catalogued step 35 PMS2 table and the not assessed MEI status; #681: CNVpytor NaN e-values no longer count as significant (7->6, significant_filtered 4->3). Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
+report-render	a-escape	a-escape.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-escape	a-escape.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-failed	a-failed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-failed	a-failed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-full	a-full.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-full	a-full.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-missing	a-missing.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-missing	a-missing.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-no-painting	a-no-painting.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-no-painting	a-no-painting.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-numbers	a-numbers.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-painting	a-painting.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-painting	a-painting.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-partial	a-partial.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-partial	a-partial.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-prs-raw	a-prs-raw.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-prs-raw	a-prs-raw.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-prs-sex	a-prs-sex.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-prs-sex	a-prs-sex.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-since	a-since.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-since	a-since.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-stale	a-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-stale	a-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-unreadable	a-unreadable.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-unreadable	a-unreadable.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-y-calls	a-y-calls.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	a-y-calls	a-y-calls.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	all-history	all-history.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 report-render	all-nf	all-nf.html	report MEI sites with too few reads as not assessed
 report-render	all-nf	all-nf.txt	report MEI sites with too few reads as not assessed
-report-render	all	all.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	c-float--inf	c-float--inf.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	c-float-inf	c-float-inf.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	c-float-nan	c-float-nan.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	c-full	c-full.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	all	all.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	c-float--inf	c-float--inf.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	c-float-inf	c-float-inf.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	c-float-nan	c-float-nan.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	c-full	c-full.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 report-render	c-nf	c-nf.html	report MEI sites with too few reads as not assessed
-report-render	c-nf	c-nf.txt	report MEI sites with too few reads as not assessed
+report-render	c-nf	c-nf.txt	report MEI sites with too few reads as not assessed. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 report-render	m-optin-empty	m-optin-empty.html	report MEI sites with too few reads as not assessed
 report-render	m-optin-empty	m-optin-empty.txt	report MEI sites with too few reads as not assessed
 report-render	m-optin-odd	m-optin-odd.html	report MEI sites with too few reads as not assessed
@@ -232,26 +232,26 @@ report-render	m-optin-since	m-optin-since.html	report MEI sites with too few rea
 report-render	m-optin-since	m-optin-since.txt	report MEI sites with too few reads as not assessed
 report-render	m-optin-stale	m-optin-stale.html	report MEI sites with too few reads as not assessed
 report-render	m-optin-stale	m-optin-stale.txt	report MEI sites with too few reads as not assessed
-report-render	s-consumer-reasons	s-consumer-reasons.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-consumer-reasons	s-consumer-reasons.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-consumer-stale	s-consumer-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-consumer-stale	s-consumer-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-chrx	s-sexloss-chrx.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-chrx	s-sexloss-chrx.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-detected	s-sexloss-detected.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-detected	s-sexloss-detected.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-failed	s-sexloss-failed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-failed	s-sexloss-failed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-odd	s-sexloss-odd.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sexloss-odd	s-sexloss-odd.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sv-mixed	s-sv-mixed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sv-mixed	s-sv-mixed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sv-stale	s-sv-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table
-report-render	s-sv-stale	s-sv-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table
+report-render	s-consumer-reasons	s-consumer-reasons.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-consumer-stale	s-consumer-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-consumer-stale	s-consumer-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-detected	s-sexloss-detected.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-failed	s-sexloss-failed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-odd	s-sexloss-odd.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sv-mixed	s-sv-mixed.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sv-mixed	s-sv-mixed.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sv-stale	s-sv-stale.html	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	s-sv-stale	s-sv-stale.txt	report unassessed MEI sites and use the catalogued step 35 PMS2 table. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 
 # Output headers from the commands that write them.
 pgx-refblock-fill	bad-pos	stdout	the PGX_REFBLOCK declaration names og pgx refblock-fill
@@ -283,9 +283,9 @@ sv-svlen-fix	test	stdout	the ORIG_SVLEN and ORIG_END declarations name og sv svl
 # Clinical phase, genotype, and structural evidence changes.
 clinvar-hits	hits	stdout	#725: render the leading-zero genotype 01/1 as homozygous after interpreting its allele numbers.
 # CYP2D6 one-caller evidence must verify the defining ALT genotype.
-summary-collect	all-nf	all-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+summary-collect	all-nf	all-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call. Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
 report-render	all-nf	all-nf.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
-report-render	all-nf	all-nf.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
+report-render	all-nf	all-nf.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call. Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 summary-collect	cb-nf	cb-nf.json	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
 report-render	cb-nf	cb-nf.html	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
 report-render	cb-nf	cb-nf.txt	Legacy PyPGx output does not verify the reference allele or ALT genotypes and no longer produces a probable call.
@@ -472,11 +472,11 @@ couple-screen	x-linked-repeats	stdout	same-gene findings now call for condition-
 
 # Intentional blood group expectations after requiring genotype evidence.
 bloodtype	abo-ab-duffy-gata-kell-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
-bloodtype	abo-ab-duffy-gata-kell-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	abo-ab-duffy-gata-kell-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	abo-ab-duffy-gata-kell-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	abo-ab-no-bam	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	abo-ab-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
-bloodtype	abo-ab-no-bam	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	abo-ab-no-bam	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	abo-ab-no-bam	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	abo-bad-para-bombay-lan	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	abo-bad-para-bombay-lan	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	abo-bad-para-bombay-lan	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
@@ -487,8 +487,8 @@ bloodtype	bam-without-chr1-chr9	e.tsv	BAM coverage is evidence of depth only and
 bloodtype	bam-without-chr1-chr9	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	bam-without-chr1-chr9	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	bgzip-no-index-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	bgzip-no-index-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
-bloodtype	bgzip-no-index-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	bgzip-no-index-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	bgzip-no-index-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	bombay-null-null	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	bombay-null-null	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	bombay-null-null	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
@@ -499,8 +499,8 @@ bloodtype	hna1c	e.tsv	BAM coverage is evidence of depth only and an untyped mark
 bloodtype	hna1c	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	hna1c	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	indexed-abo	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
-bloodtype	indexed-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	indexed-abo	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	indexed-abo	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	indexed-blocks	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	indexed-blocks	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	indexed-blocks	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
@@ -523,8 +523,8 @@ bloodtype	plain-nochr	e.tsv	BAM coverage is evidence of depth only and an untype
 bloodtype	plain-nochr	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	plain-nochr	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
 bloodtype	pseudogene-one-copy	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
-bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
-bloodtype	pseudogene-one-copy	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
+bloodtype	pseudogene-one-copy	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype. Duffy has medium confidence and reports the alternative when GATA phase is unresolved.
+bloodtype	pseudogene-one-copy	stdout	The displayed blood group states retain unknown or unresolved phenotype results. The displayed Duffy prediction has medium confidence when phase is unresolved.
 bloodtype	ref-blocks-second-record	e.tsv	BAM coverage is evidence of depth only and an untyped marker has no allele count.
 bloodtype	ref-blocks-second-record	t.tsv	Marker genotypes require VCF evidence. H deficiency and null-variant phase affect the predicted phenotype.
 bloodtype	ref-blocks-second-record	stdout	The displayed blood group states retain unknown or unresolved phenotype results.
@@ -572,6 +572,41 @@ report-render	c-nf	c-nf.txt	a single T1K allele leaves the second allele unresol
 report-render	c-nf	c-nf.html	a single T1K allele leaves the second allele unresolved
 report-render	all-nf	all-nf.txt	a single T1K allele leaves the second allele unresolved
 report-render	all-nf	all-nf.html	a single T1K allele leaves the second allele unresolved
+
+# Intentional Duffy and Lp(a) science review expectations.
+report-render	all-bad	all-bad.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	c-bad1	c-bad1.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	m-genome-failed	m-genome-failed.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+report-render	m-genome-stale	m-genome-stale.html	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
+summary-collect	c-nf	nf.json	Only rs10455872 G contributes to the LPA marker signal; rs3798220 is retained as a genotype.
+traits	apoe-00	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-01	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-02	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-10	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-11	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-12	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-20	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-21	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	apoe-22	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	duplicate	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	empty	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	half	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	missing	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	other	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	phase-empty	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	phase-phased	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	phase-split	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	reference	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	shared-vocabulary	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	single	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+traits	triple	traits-out.tsv	LPA traits record population-specific associations and report rs3798220 as an observed genotype.
+report-render	c-nf	c-nf.html	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	c-nf	c-nf.txt	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	all-nf	all-nf.html	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	all-nf	all-nf.txt	Use the Lp(a) blood-test advice when neither an rs10455872 G copy nor a low KIV-2 count was observed.
+report-render	m-genome-ok	m-genome-ok.html	Show the rs3798220 genotype with its study-population caveat and the Lp(a) blood-test advice.
+report-render	m-genome-ok	m-genome-ok.txt	Show the rs3798220 genotype with its study-population caveat and the Lp(a) blood-test advice.
+report-render	m-genome-stale	m-genome-stale.txt	Describe the low total KIV-2 count as a study association and give the Lp(a) blood-test advice.
 bloodtype	bombay-null-null	stdout	ABO confidence also reflects the underlying genotype evidence.
 bloodtype	bombay-null-null	t.tsv	ABO confidence also reflects the underlying genotype evidence.
 bloodtype	indexed-bombay	stdout	ABO confidence also reflects the underlying genotype evidence.

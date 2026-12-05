@@ -2,7 +2,7 @@ use super::clinvar::text_or_null;
 use super::*;
 use crate::{state::mito_origin_needs_review, widgets};
 use og_render::sections::{
-    annotsv, chip, clinvar::D, lpa, mito, mocha, sex_loss, smn1, str as repeats, vntyper,
+    annotsv, chip, clinvar::D, lpa, mei, mito, mocha, sex_loss, smn1, str as repeats, vntyper,
 };
 use pycompat::fmt::fixed;
 
@@ -41,6 +41,9 @@ fn annotsv_support(summary: &Summary, x: &D<'_>) -> Read<String> {
 }
 
 fn repeat_status(locus: &Value) -> Read<&str> {
+    if string(locus, "sizing") == "no_call" {
+        return Ok("");
+    }
     let status = val(locus, "status");
     if !truthy(status) {
         return Ok("");
@@ -186,7 +189,28 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("By element", text_or(&s(&elements), "none"));
             // The call MEGAnE made at the site, so "call filtered out (LC)"
             // names the flagged call as the report does.
-            out.fields_table(
+            let cells = sites
+                .iter()
+                .map(|site| {
+                    let mut cells = row(
+                        site,
+                        &[
+                            "gene",
+                            "element",
+                            "condition",
+                            "inheritance",
+                            "status",
+                            "mean_depth",
+                            "call",
+                        ],
+                    );
+                    if mei::taf1_candidate(site) {
+                        cells[4] = mei::TAF1_CANDIDATE.to_owned();
+                    }
+                    cells
+                })
+                .collect();
+            out.table(
                 &[
                     "Gene",
                     "Element",
@@ -196,16 +220,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     "Depth",
                     "Call",
                 ],
-                sites,
-                &[
-                    "gene",
-                    "element",
-                    "condition",
-                    "inheritance",
-                    "status",
-                    "mean_depth",
-                    "call",
-                ],
+                cells,
             );
             out.attention = sites
                 .iter()
@@ -219,24 +234,31 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut penetrance = Vec::new();
             for l in array(d, "loci")? {
                 object_row(l)?;
-                let flagged = repeat_flags(repeat_status(l)?).next().is_some();
+                let taf1 = repeats::taf1_reference_repeat(l)?;
+                let flagged = !taf1 && repeat_flags(repeat_status(l)?).next().is_some();
                 outside += usize::from(flagged);
                 let zone = val(l, "zone");
                 let clinical = repeats::clinical_status(l)?;
                 let withheld = repeats::withheld_in_saved_summary(d, l)?;
-                out.attention |= !benign_rfc1(l)
+                let no_call = string(l, "sizing") == "no_call";
+                out.attention |= !no_call
+                    && !benign_rfc1(l)
                     && !withheld
-                    && clinical != "not_graded"
-                    && (flagged || truthy(zone) || !matches!(clinical.as_str(), "" | "normal"));
-                let status = repeats::reading_status(d, l)?;
+                    && !matches!(clinical.as_str(), "normal" | "not_graded")
+                    && (flagged || truthy(zone) || !clinical.is_empty());
+                let status = if no_call {
+                    "no call".to_owned()
+                } else {
+                    repeats::reading_status(d, l)?
+                };
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
-                    "not graded" | "not sized" => status,
+                    "not graded" | "not sized" | "no call" => status.clone(),
                     _ => format!("\"{status}\""),
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
                 // mutation: the range says what it is.
-                let note = if withheld {
+                let note = if withheld && !taf1 {
                     None
                 } else {
                     repeats::clinical_text(l)?.or(repeats::penetrance_text(l)?)
@@ -254,15 +276,22 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     cell(val(l, "repeat_count"))
                 };
                 let mut r = vec![cell(val(l, "locus")), cell(&s(&count)), shown];
-                r.extend(row(l, &["normal_max", "pathologic_min", "ci", "sizing"]));
+                if taf1 {
+                    r.extend([".".to_owned(), ".".to_owned()]);
+                } else {
+                    r.extend(row(l, &["normal_max", "pathologic_min"]));
+                }
+                r.extend(row(l, &["ci", "sizing"]));
                 r.push(if truthy(zone) {
                     format!("{} ({})", text(val(l, "zone_label")), text(zone))
                 } else {
                     ".".into()
                 });
                 rows.push(r);
-                gauge.push((l.clone(), repeats::status(l)?));
-                penetrance.push(val(l, "penetrance").clone());
+                if !taf1 {
+                    gauge.push((l.clone(), status));
+                    penetrance.push(val(l, "penetrance").clone());
+                }
             }
             out.fact("Loci tested", cell(val(d, "records")));
             out.fact(
@@ -288,9 +317,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 &[
                     "Locus",
                     "Repeats",
-                    "Stranger status",
-                    "Normal up to",
-                    "Stranger upper cutoff",
+                    "Report interpretation",
+                    "Catalog normal max",
+                    "Catalog upper cutoff",
                     "95% interval",
                     "Sizing",
                     "Intermediate zone",
@@ -410,7 +439,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 );
             }
             out.lines = lpa::lines(&sec)?;
-            out.attention = string(d, "flag") == "high";
+            out.attention = og_summary::lpa::evidence(d).has_signal();
             let mut widget = widgets::lpa(d);
             // The whisker's label says what the interval covers (step 46's
             // message); person.js reads it, a widget without it keeps "95%
@@ -554,6 +583,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let clinical = repeats::clinical_status(l)?;
             if clinical == "not_graded"
                 || clinical == "normal"
+                || string(l, "sizing") == "no_call"
                 || repeats::withheld_in_saved_summary(expansions, l)?
                 || benign_rfc1(l)
             {
@@ -568,7 +598,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 .filter(|s| s.contains("full"))
                 .or_else(|| flags.find(|s| s.contains("full")));
             let what = match full.or(first) {
-                Some("pre_mutation") => "premutation range".to_owned(),
+                Some("pre_mutation") => "catalog intermediate size band".to_owned(),
                 Some("full_mutation") => "full-mutation range".to_owned(),
                 Some(s) => s.replace('_', " "),
                 None => format!("{} range", text_or(val(l, "zone_label"), "intermediate")),
@@ -594,7 +624,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let next = if act {
                 "See a clinical geneticist."
             } else {
-                "It may grow when passed on; worth a word with a genetic counsellor."
+                "Clinical meaning depends on the locus and the quality of the repeat estimate. A genetic counsellor can help interpret the result."
             };
             let sizing = val(l, "allele_sizing");
             // A count Stranger reads as a full mutation can sit in a range of
@@ -699,14 +729,15 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
         );
     }
     let lp = data(summary, "lpa");
-    if string(lp, "flag") == "high" {
+    let lpa_evidence = og_summary::lpa::evidence(lp);
+    if lpa_evidence.has_signal() {
         found.push(
             Finding::new(
                 Level::Review,
                 "lpa",
                 &["lpa"],
-                "Lp(a) likely high",
-                "The KIV-2 count suggests a high Lp(a); one blood measurement settles it.",
+                "Genetic finding associated with higher Lp(a)",
+                lpa_evidence.message(),
             )
             .gene(&s("LPA"))
             .evidence_fields(lp, &[("KIV-2 repeats", "kiv2_copies"), ("Class", "class")]),
@@ -1305,6 +1336,65 @@ mod tests {
     }
 
     #[test]
+    fn old_prnp_and_zfhx3_flags_use_review_and_request_original_evidence() {
+        for (gene, counts, grade, note) in [
+            ("PRNP", "4/5", "full_mutation", "four octapeptides"),
+            ("PRNP", "4/9", "full_mutation", "four octapeptides"),
+            (
+                "ZFHX3",
+                "21/44",
+                "pre_mutation",
+                "reported in people with SCA4",
+            ),
+        ] {
+            let summary = parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"loci": [{{"locus": "{gene}",
+                    "repeat_count": "{counts}", "status": "{grade}", "sizing": "sized"}}]}}}}"#
+            ));
+            let found = findings_of(&summary);
+            assert_eq!(found.len(), 1, "{gene}: {counts}");
+            assert_eq!(found[0].level, Level::Review);
+            assert!(found[0].text.contains(note));
+            assert!(found[0].text.contains("Refresh this summary"));
+            assert!(!found[0].text.contains("premutation"));
+            assert!(!found[0].text.contains("full-mutation"));
+        }
+    }
+
+    #[test]
+    fn taf1_reference_repeat_and_nearby_mobile_element_do_not_form_a_disease_finding() {
+        let expansion = r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+            "loci": [{"locus": "TAF1", "repeat_count": "40", "status": "full_mutation", "sizing": "sized"}],
+            "flagged": [{"locus": "TAF1", "repeat_count": "40", "status": "full_mutation"}]}}"#;
+        let insertion = r#""mei": {"state": "ok", "data": {"sites": [{"gene": "TAF1", "element": "SVA",
+            "condition": "XDP", "inheritance": "XL", "status": "seen", "mean_depth": "45", "call": "SVA chrX:71440512"}]}}"#;
+        for summary in [parse(expansion), parse(&format!("{expansion},{insertion}"))] {
+            assert!(findings_of(&summary).is_empty());
+            let table = card("expansions", &summary).unwrap().table.unwrap();
+            let first = &list(val(&table, "rows"))[0];
+            assert_eq!(text(&list(first)[1]), "40");
+            let interpretation = text(&list(first)[2]);
+            assert!(interpretation.contains("reference repeat only"));
+            assert!(interpretation.contains("outside the disease-associated TAF1 SVA"));
+            assert!(!interpretation.contains("full_mutation"));
+            let lines = repeats::text(&summary).unwrap().join("\n");
+            assert!(lines.contains("reference repeat only"));
+            assert!(!lines.contains("Repeat results to review"));
+            assert!(!lines.contains("full_mutation"));
+        }
+        let summary = parse(&format!("{expansion},{insertion}"));
+        let table = card("mei", &summary).unwrap().table.unwrap();
+        let row = &list(val(&table, "rows"))[0];
+        assert_eq!(text(&list(row)[4]), mei::TAF1_CANDIDATE);
+        assert!(
+            mei::lines(&summary.section("mei"))
+                .unwrap()
+                .iter()
+                .any(|line| line.contains(mei::TAF1_CANDIDATE))
+        );
+    }
+
+    #[test]
     fn lrp12_saved_repeat_flags_prompt_refresh_without_a_clinical_grade() {
         for (count, raw) in [
             ("20/49", "pre_mutation"),
@@ -1330,6 +1420,32 @@ mod tests {
             assert!(shown.contains("clinical significance uncertain"));
             assert!(shown.contains("Refresh this summary"));
         }
+    }
+
+    #[test]
+    fn live_uses_clinical_repeat_notes_and_does_not_reuse_unqualified_flags() {
+        for name in ["C9ORF72", "ATXN8OS"] {
+            let saved = parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"loci": [{{"locus": "{name}",
+                    "repeat_count": "12/40", "sizing": "sized", "status": "full_mutation"}}]}}}}"#
+            ));
+            let findings = findings_of(&saved);
+            assert_eq!(findings.len(), 1);
+            assert_eq!(findings[0].level, Level::Review);
+            assert!(findings[0].text.contains("Refresh the repeat section"));
+        }
+        let no_call = parse(
+            r#""expansions": {"state": "ok", "data": {"loci": [
+            {"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"}]}}"#,
+        );
+        assert!(findings_of(&no_call).is_empty());
+        let catalog_only = parse(
+            r#""expansions": {"state": "ok", "data": {"loci": [
+            {"locus": "TBP", "repeat_count": "20/44", "sizing": "sized", "status": "pre_mutation"}]}}"#,
+        );
+        let findings = findings_of(&catalog_only);
+        assert!(findings[0].text.contains("catalog intermediate size band"));
+        assert!(!findings[0].text.contains("passed on"));
     }
 
     /// Each sized HTT allele is read on its own: in a mixed pair the
