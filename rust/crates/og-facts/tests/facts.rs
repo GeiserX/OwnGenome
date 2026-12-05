@@ -1006,6 +1006,46 @@ fn probable_cyp2d6_requires_verified_saved_evidence() {
 }
 
 #[test]
+fn absent_saved_pypgx_evidence_only_needs_a_summary_refresh_when_the_source_is_current() {
+    let sections = r#""cpic":{"state":"ok","data":{"genes":[
+        {"gene":"CYP2D6","diplotype":"Unknown/Unknown","phenotype":"No Result","status":"not called"}
+    ]}}"#;
+    for (name, quality, needs_rerun) in [
+        ("legacy-source", "ok", true),
+        (
+            "current-source",
+            "ok (defining ALT genotypes verified)",
+            false,
+        ),
+    ] {
+        let dir = folder(name, sections);
+        std::fs::create_dir(dir.join("pypgx")).unwrap();
+        std::fs::write(
+            dir.join(format!("pypgx/{SAMPLE}_pypgx_summary.tsv")),
+            format!("Gene\tDiplotype\tPhenotype\tDefining_filter\tQuality\nCYP2D6\t*4/*5\tPoor Metabolizer\tPASS\t{quality}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join(format!("pypgx/{SAMPLE}_cyp2d6_depth_check.tsv")),
+            "status\tok\n",
+        )
+        .unwrap();
+        let b = build(SAMPLE, &dir, &panels(), &mut genome()).unwrap();
+        assert!(fact(&b, "pgx", "CYP2D6").is_empty());
+        let recovery = b
+            .warnings
+            .iter()
+            .find(|w| w.to_lowercase().contains("regenerate the summary"));
+        assert!(recovery.is_some(), "{name}: {:?}", b.warnings);
+        assert_eq!(
+            recovery.unwrap().contains("Rerun step 32"),
+            needs_rerun,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_reference_without_grch38_names_is_refused() {
     let dir = std::env::temp_dir().join(format!("og-facts-{}-b37", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -2076,6 +2116,22 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             None,
         ),
         (
+            "two-allele-other-run",
+            r#""HLA-B*07:02:01","HLA-B*08:01:01""#,
+            "absent",
+            "",
+            Some("*57:01/*08:01\tyes\tT1K (step 08)"),
+            None,
+        ),
+        (
+            "two-allele-reversed",
+            r#""HLA-B*07:02:01","HLA-B*08:01:01""#,
+            "absent",
+            "",
+            Some("*08:01/*07:02\tyes\tT1K (step 08)"),
+            Some("ref"),
+        ),
+        (
             "legacy-single",
             r#""HLA-B*07:02:01""#,
             "absent",
@@ -2138,7 +2194,9 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
         let saved = match name {
             "corroborated-single"
             | "corroborated-single-other-caller"
-            | "legacy-duplicated-agreement" => live.clone(),
+            | "legacy-duplicated-agreement"
+            | "two-allele-other-run"
+            | "two-allele-reversed" => live.clone(),
             "corroborated-single-other-run" => Some(table(
                 "*57:01/*57:01\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
             )),
@@ -2231,7 +2289,7 @@ fn hla_facts_keep_the_saved_marker_when_only_the_other_alleles_suffix_differs() 
         ("suffix-only", "*08:67", "*57:01/*08:67", true, Some("alt")),
         ("different-optitype", "*08:67", "*57:01/*08:68", true, None),
         ("no-saved-consensus", "*08:67", "*57:01/*08:67", false, None),
-        ("different-step36", "*08:68", "*57:01/*08:68", true, None),
+        ("different-step36", "*08:68", "*57:01/*08:67", true, None),
         ("stale-step36", "*08:67", "*57:01/*08:67", true, None),
         ("held", "*08:67", "*57:01/*08:67", true, None),
         ("suffix-on-marker", "*08:67", "*57:01/*08:67", true, None),

@@ -272,16 +272,14 @@ pub struct MatchedGuidance<'a> {
     pub varying: Vec<&'a Guidance>,
 }
 
-/// The rows naming a particular diplotype, else the unlabeled rows for
-/// the called phenotype exactly.
+/// For each drug and source, prefer entries naming the diplotype.
+/// Otherwise use entries that match the phenotype and name no diplotype.
 fn matching_label<'a>(call: &GeneCall, label: &str, entries: &'a [Guidance]) -> Vec<&'a Guidance> {
-    let by_label: Vec<&Guidance> = entries
+    let exact: BTreeSet<_> = entries
         .iter()
         .filter(|e| e.labels.contains(label))
+        .map(|e| (&e.source, lower(&e.drug)))
         .collect();
-    if !by_label.is_empty() {
-        return by_label;
-    }
     let called: Vec<&str> = call
         .phenotype
         .split(';')
@@ -291,9 +289,11 @@ fn matching_label<'a>(call: &GeneCall, label: &str, entries: &'a [Guidance]) -> 
     entries
         .iter()
         .filter(|e| {
-            e.labels.is_empty()
-                && !e.phenotype.is_empty()
-                && called.contains(&strip(&e.phenotype, None))
+            e.labels.contains(label)
+                || (e.labels.is_empty()
+                    && !e.phenotype.is_empty()
+                    && called.contains(&strip(&e.phenotype, None))
+                    && !exact.contains(&(&e.source, lower(&e.drug))))
         })
         .collect()
 }
@@ -644,6 +644,45 @@ mod tests {
         assert!(lines.contains("Shared adult recommendation."), "{lines}");
         assert!(!lines.contains("pediatric recommendation."), "{lines}");
         assert!(lines.contains("possible diplotypes"), "{lines}");
+    }
+
+    #[test]
+    fn an_exact_match_only_takes_precedence_for_its_own_drug_and_source() {
+        let mut call = GeneCall::single(
+            "CYP2C19".to_owned(),
+            "*1/*17".to_owned(),
+            "Rapid Metabolizer".to_owned(),
+            true,
+        );
+        call.labels.push("*2/*17".to_owned());
+        let row = |drug: &str, source: Source, labels: &[&str], rec: &str| Guidance {
+            drug: drug.to_owned(),
+            source,
+            class: String::new(),
+            population: String::new(),
+            rec: rec.to_owned(),
+            labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+            phenotype: "Rapid Metabolizer".to_owned(),
+        };
+        let entries = [
+            row("voriconazole", Source::Cpic, &[], "shared CPIC guidance"),
+            row(
+                "voriconazole",
+                Source::Dpwg,
+                &["*2/*17"],
+                "specific DPWG guidance",
+            ),
+            row("clopidogrel", Source::Cpic, &[], "general CPIC guidance"),
+            row(
+                "Clopidogrel",
+                Source::Cpic,
+                &["*2/*17"],
+                "specific CPIC guidance",
+            ),
+        ];
+        let matched = matching(&call, &entries);
+        assert_eq!(matched.common, [&entries[0]]);
+        assert_eq!(matched.varying, [&entries[1], &entries[2], &entries[3]]);
     }
 
     #[test]

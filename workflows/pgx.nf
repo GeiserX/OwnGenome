@@ -152,9 +152,11 @@ workflow PGX {
         )
         ch_cyrius_results = CYRIUS.out.cyp2d6_results
         ch_versions       = ch_versions.mix(CYRIUS.out.versions)
-        if (!tools.contains('pypgx')) {
-            ch_depth_check = CYRIUS.out.depth_check
-        }
+        // Prefer PyPGx when it produced a check for this sample.
+        ch_depth_check = ch_depth_check
+            .map { meta, check -> [meta.id, tuple(meta, check)] }
+            .join(CYRIUS.out.depth_check.map { meta, check -> [meta.id, tuple(meta, check)] }, remainder: true)
+            .map { id, pypgx_depth, cyrius_depth -> pypgx_depth ?: cyrius_depth }
     }
 
     //

@@ -219,7 +219,8 @@ fi
 # The same calls from chip-to-vcf have an indexed PASS copy for clinical review.
 awk -F'\t' -v OFS='\t' '!/^#/ { $7 = "." } { print }' "${FIX}/one_sample.vcf" > "${WORK}/unfiltered.vcf"
 run_precheck "${WORK}/unfiltered.vcf"
-if [ "$RC" -eq 0 ] && [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=no_pass' <<<"$OUT" &&
+   [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK preserves the filter requirement for external unfiltered VCFs"
 else
   fail "VCF_PRECHECK on external unfiltered input: rc=${RC}, output: ${OUT}"
@@ -251,7 +252,8 @@ fi
 awk -F'\t' -v OFS='\t' '!/^#/ && ++n == 1 { $7 = "LowQual" } { print }' \
   "${WORK}/array.vcf" > "${WORK}/array-filtered.vcf"
 run_precheck "${WORK}/array-filtered.vcf"
-if [ "$RC" -eq 0 ] && [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=no_pass' <<<"$OUT" &&
+   [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
   pass "VCF_PRECHECK requires explicit opt-in for a tagged VCF with applied filters"
 else
   fail "VCF_PRECHECK on tagged filtered input: rc=${RC}, output: ${OUT}"

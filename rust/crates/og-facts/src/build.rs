@@ -540,7 +540,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
 /// The PGx calls of steps 07, 27, 32 and 36 (summary.json's `cpic` and
 /// `cyp2d6`), with PharmCAT's CPIC and DPWG guidance for the called
 /// diplotype.
-fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
+fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
     let Some(cpic) = section(summary, "cpic") else {
         return;
     };
@@ -651,11 +651,29 @@ fn pgx_facts(ctx: &mut Ctx<'_>, dir: &Path, summary: &Value) {
                     || named.is_none()
                     || named != og_steps::pypgx_summary::cyp2d6_phenotype(called)
                 {
-                    ctx.leave_out(
-                        gene,
-                        gene,
-                        "the saved probable PyPGx call lacks verified CYP2D6 evidence; regenerate the summary",
-                    );
+                    let source = dir.join(format!("pypgx/{sample}_pypgx_summary.tsv"));
+                    let current = source.to_str().is_some_and(|path| {
+                        use og_summary::collect::pgx::{Pypgx, verified_cyp2d6_evidence};
+                        Pypgx::read(path, sample).is_ok_and(|row| {
+                            same_diplotype(&row.cyp2d6, called)
+                                && row.cyp2d6_evidence.is_some_and(|[_, filter, quality]| {
+                                    verified_cyp2d6_evidence(
+                                        row.depth_check
+                                            .as_ref()
+                                            .and_then(|depth| depth.get("status"))
+                                            .map(String::as_str),
+                                        Some(&filter),
+                                        Some(&quality),
+                                    )
+                                })
+                        })
+                    });
+                    let recovery = if current {
+                        "the saved probable PyPGx call lacks verified CYP2D6 evidence. Regenerate the summary"
+                    } else {
+                        "the saved probable PyPGx call lacks verified CYP2D6 evidence. Rerun step 32 with the updated caller, then regenerate the summary"
+                    };
+                    ctx.leave_out(gene, gene, recovery);
                     continue;
                 }
                 diplotype = called.to_owned();
@@ -1116,6 +1134,20 @@ fn hla_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             Some(format!("step 36 withheld the gene ({})", row.reason))
         } else if consensus.is_some() && step36.is_none() && !lone_positive {
             Some("step 36 has no decision for this gene".to_owned())
+        } else if alleles.len() == 2
+            && step36.is_some_and(|row| {
+                row.passed
+                    && !og_steps::pgx_rules::hla_consensus_matches_t1k(
+                        &gene,
+                        &alleles
+                            .iter()
+                            .filter_map(|v| text(v, &[]))
+                            .collect::<Vec<_>>(),
+                        &row.result,
+                    )
+            })
+        {
+            Some("step 36 disagrees with the saved T1K alleles. Regenerate the summary".to_owned())
         } else if optitype.is_some() && !agrees && !suffix_agrees {
             Some(match comparison.and_then(|row| text(row, &["agree"])) {
                 Some("no") => "T1K and OptiType disagree".to_owned(),
@@ -2180,7 +2212,7 @@ pub fn build(
         left_out: Vec::new(),
     };
     clinvar_facts(&mut ctx, sample, dir, &summary, declared == "female");
-    pgx_facts(&mut ctx, dir, &summary);
+    pgx_facts(&mut ctx, sample, dir, &summary);
     hla_facts(&mut ctx, sample, dir, &summary);
     prs_facts(&mut ctx, &summary);
     let apoe = apoe_fact(&mut ctx, &summary);
