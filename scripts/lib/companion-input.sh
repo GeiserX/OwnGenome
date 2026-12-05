@@ -61,10 +61,12 @@ prepare_variant_inputs() {
   CHECKED_INPUT_CONTAINER=$dir_c
   if [ -n "$ref_index" ]; then
     if [ ! -f "$ref_index" ]; then
-      printf 'ERROR: reference index not found: %s\n' "$ref_index" >&2
-      return 1
-    fi
-    if ! ref_index_c=$(cpath "$ref_index" 2>/dev/null); then
+      if [ "$mode" != lookup ]; then
+        printf 'ERROR: reference index not found: %s\n' "$ref_index" >&2
+        return 1
+      fi
+      ref_index_c=
+    elif ! ref_index_c=$(cpath "$ref_index" 2>/dev/null); then
       ref_index_c=/pgp-reference.fai
       ref_mount=(-v "$ref_index:$ref_index_c:ro")
     fi
@@ -83,6 +85,10 @@ prepare_variant_inputs() {
     else
       if [ -z "$vcf_index" ]; then
         printf 'ERROR: companion validation requires the index for %s.\n' "$vcf" >&2
+        return 1
+      fi
+      if [ -z "$ref_index_c" ]; then
+        printf 'ERROR: reference index not found: %s\n' "$ref_index" >&2
         return 1
       fi
       # Stage each pair in a private directory, even when the input names
@@ -107,6 +113,13 @@ prepare_variant_inputs() {
   if [ "$mode" = required ] && [ -z "$CHECKED_GVCF" ]; then
     printf 'ERROR: a validated companion gVCF and index are required for %s. Step 03 writes the gVCF and its index, or record a verified pair (docs/nextflow.md).\n' "$vcf" >&2
     return 1
+  fi
+  if [ -z "$ref_index_c" ]; then
+    # A standalone lookup needs chromosome names and lengths for intake.
+    # Only an actual reference index can be used to check a companion.
+    awk -F '\t' -v OFS='\t' '$1 ~ /^chr/ {print $1, $3}' \
+      "${PGP_ROOT}/assets/ownhealth/grch38_refget.tsv" > "$work/grch38.fai" || return
+    ref_index_c="$dir_c/grch38.fai"
   fi
   "${checker[@]}" normalize "$vcf_c" "$ref_index_c" VCF "$dir_c/normalized/vcf/${vcf##*/}" "$vcf_index_kind" || return
   if [ -f "$work/normalized/vcf/${vcf##*/}" ]; then CHECKED_VCF="$work/normalized/vcf/${vcf##*/}"; fi

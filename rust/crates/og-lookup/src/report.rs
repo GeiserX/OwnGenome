@@ -443,31 +443,29 @@ fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Erro
 
     let mut bounds = Vec::new();
     for r in &gvcf.records {
-        if r.chrom != chrom || r.end < start || r.pos > end {
+        let first = r.pos.max(start);
+        let last = r.end.min(end);
+        if r.chrom != chrom || first > last {
             continue;
         }
-        let evidence = if call_problem(r).is_some() {
-            if r.is_block() || !r.has_alt_call().unwrap_or(false) {
-                continue;
-            }
-            Evidence::HeldAlt
-        } else {
+        let usable = if call_problem(r).is_none() {
             let (bases, _) = r.bases()?;
-            if bases.is_empty()
-                || bases
+            !bases.is_empty()
+                && bases
                     .iter()
-                    .any(|base| matches!(base, None | Some("<*>" | "<NON_REF>" | "*")))
-            {
-                continue;
-            }
-            if r.is_block() {
-                Evidence::Block
-            } else {
-                Evidence::Variant
-            }
+                    .all(|base| !matches!(base, None | Some("<*>" | "<NON_REF>" | "*")))
+        } else {
+            false
         };
-        let first = r.pos.max(start);
-        let after_last = u128::from(r.end.min(end)) + 1;
+        let evidence = match (usable, r.is_block()) {
+            (true, true) => Evidence::Block,
+            (true, false) => Evidence::Variant,
+            // A half call containing a real ALT contradicts reference
+            // coverage even though it cannot establish full coverage.
+            (false, false) if r.has_alt_call().unwrap_or(false) => Evidence::HeldAlt,
+            _ => continue,
+        };
+        let after_last = u128::from(last) + 1;
         let source = evidence as usize;
         bounds.push((u128::from(first), source, 1));
         bounds.push((after_last, source, -1));
@@ -624,6 +622,35 @@ mod tests {
         };
         // 100-104 by the deletion, 101-103 again by the block: 5 bases, not 8.
         assert_eq!(covered(&g, "7", 100, 109).unwrap(), 5);
+    }
+
+    #[test]
+    fn incomplete_alt_masks_a_reference_block_but_not_a_usable_variant() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let mut g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t1/.:30:50"),
+                rec("chr7\t101\t.\tC\t<*>\t0\t.\tEND=103\tGT:GQ:MIN_DP\t0/0:40:28"),
+            ],
+        };
+        assert_eq!(covered(&g, "7", 101, 103).unwrap(), 0);
+        g.records
+            .push(rec("chr7\t102\t.\tG\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"));
+        assert_eq!(covered(&g, "7", 101, 103).unwrap(), 1);
+    }
+
+    #[test]
+    fn reversed_intervals_do_not_subtract_from_valid_coverage() {
+        let rec = |line: &str| Rec::parse(&line.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tA\t<*>\t0\t.\tEND=200\tGT:GQ:MIN_DP\t0/0:40:28"),
+                rec("chr7\t150\t.\tA\t<*>\t0\t.\tEND=121\tGT:GQ:MIN_DP\t0/0:40:28"),
+            ],
+        };
+        assert_eq!(covered(&g, "7", 100, 200).unwrap(), 101);
     }
 
     #[test]

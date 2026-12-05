@@ -51,12 +51,13 @@ if [ "${ARCHAIC_DIR:-}" = none ] || [ ! -s "${DATA}/DONE" ]; then
   exit 0
 fi
 case "$POP" in ALL|AFR|AMR|EAS|EUR|SAS) ;; *) echo "ERROR: ARCHAIC_POP must be ALL, AFR, AMR, EAS, EUR or SAS, got '${POP}'" >&2; exit 2 ;; esac
+[ -f "$VCF" ] || { echo "ERROR: File not found: ${VCF}" >&2; exit 1; }
+[ -f "$GVCF" ] || { echo "ERROR: File not found: ${GVCF}. Step 43 reads the gVCF of step 3 beside the VCF (a variant-only VCF cannot tell a reference match from a site without reads)." >&2; exit 1; }
+[ -f "${REF_FASTA}.fai" ] || { echo "ERROR: File not found: ${REF_FASTA}.fai" >&2; exit 1; }
 mkdir -p "$OUT"
 prepare_variant_inputs "$VCF" "$GVCF" required "$OUT"
 GVCF=$CHECKED_GVCF
 VCF=$CHECKED_VCF
-[ -f "$VCF" ] || { echo "ERROR: File not found: ${VCF}" >&2; exit 1; }
-[ -f "$GVCF" ] || { echo "ERROR: File not found: ${GVCF}. Step 43 reads the gVCF of step 3 beside the VCF (a variant-only VCF cannot tell a reference match from a site without reads)." >&2; exit 1; }
 D=$(cpath "$DATA")
 
 echo "============================================"
