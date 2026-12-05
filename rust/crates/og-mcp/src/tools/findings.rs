@@ -96,6 +96,9 @@ pub struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     pub evidence: Vec<Evidence>,
+    /// Visible evidence entries omitted to keep the response within its size budget.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence_omitted: Option<usize>,
     /// The first sentence of the section's caveat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub caveat_first: Option<String>,
@@ -202,6 +205,21 @@ fn item(row: &FindingView, shown: &[FindingView]) -> Item {
         .take(6)
         .map(|o| clean(&o.id))
         .collect();
+    let mut evidence = Vec::new();
+    let mut budget = RESPONSE_CAP / 4;
+    for (label, value) in &row.evidence {
+        let entry = Evidence {
+            label: clean(label),
+            value: clean(value),
+        };
+        let size = encoded_size(&entry) + 2;
+        if size > budget {
+            break;
+        }
+        evidence.push(entry);
+        budget -= size;
+    }
+    let omitted = row.evidence.len() - evidence.len();
     Item {
         id: clean(&row.id),
         level: level_of(row.level).unwrap_or(Level::Review),
@@ -211,15 +229,8 @@ fn item(row: &FindingView, shown: &[FindingView]) -> Item {
         gene: row.gene.as_deref().map(clean),
         text: clean(&row.text),
         detail: row.detail.as_deref().map(clean),
-        evidence: row
-            .evidence
-            .iter()
-            .take(8)
-            .map(|(l, v)| Evidence {
-                label: clean(l),
-                value: clean(v),
-            })
-            .collect(),
+        evidence,
+        evidence_omitted: (omitted > 0).then_some(omitted),
         caveat_first: row
             .caveat
             .first()
@@ -380,6 +391,33 @@ pub fn run(env: &Env, input: FindingsInput) -> Result<FindingsOutput, ToolError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn oversized_visible_evidence_reports_the_omitted_count() {
+        let row = FindingView {
+            id: "item".to_owned(),
+            level: "review",
+            level_words: "Review",
+            section: "clinvar",
+            title: "Synthetic finding".to_owned(),
+            text: String::new(),
+            gene: None,
+            genes: Vec::new(),
+            detail: None,
+            evidence: (0..24)
+                .map(|index| (format!("Field {index}"), "🧪".repeat(512)))
+                .collect(),
+            caveat: Vec::new(),
+            plan: &[],
+            viewer: None,
+        };
+        let result = serde_json::to_value(item(&row, &[])).unwrap();
+        let kept = result["evidence"].as_array().unwrap();
+        let omitted = result["evidence_omitted"].as_u64().unwrap() as usize;
+        assert!(!kept.is_empty());
+        assert_eq!(kept.len() + omitted, row.evidence.len());
+        assert!(encoded_size(&result) <= RESPONSE_CAP);
+    }
 
     #[test]
     fn first_sentences() {
