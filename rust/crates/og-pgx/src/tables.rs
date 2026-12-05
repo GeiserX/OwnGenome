@@ -79,7 +79,7 @@ pub fn read_pypgx(path: &str) -> Result<HashMap<String, PypgxCall>, PyErr> {
 }
 
 /// The same table, with the verified rs4244285-A dosage step 32 recorded
-/// for a CYP2C19 diplotype held for review.
+/// for CYP2C19.
 ///
 /// The dosage is the `Core_dosage` column: exactly `0`, `1` or `2`, and
 /// blank (or anything else) when step 32 verified none. `Defining_variants`
@@ -99,7 +99,7 @@ pub(crate) fn read_pypgx_with_marker(
         if !gene.is_empty() {
             let get = |k| strip(cell(r, k).unwrap_or(""), None);
             let phenotype = get("Phenotype");
-            if gene == "CYP2C19" && phenotype == crate::report::CYP2C19_REVIEW {
+            if gene == "CYP2C19" {
                 core_dosage = if structured {
                     match get("Core_dosage") {
                         "0" => Some(0),
@@ -107,12 +107,14 @@ pub(crate) fn read_pypgx_with_marker(
                         "2" => Some(2),
                         _ => None,
                     }
-                } else {
+                } else if phenotype == crate::report::CYP2C19_REVIEW {
                     match get("Defining_variants") {
                         "rs4244285-A observed (1 copy)" => Some(1),
                         "rs4244285-A observed (2 copies)" => Some(2),
                         _ => None,
                     }
+                } else {
+                    None
                 };
             }
             out.insert(
@@ -667,9 +669,12 @@ mod tests {
             "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\nCYP2C19\tIndeterminate\t{REVIEW}\n"
         );
         assert_eq!(dosage("short-row.tsv", &short), None);
-        // A diplotype that is not held for review carries no dosage.
+        // Structured dosage also applies to called rows. Legacy evidence
+        // wording is still interpreted only for a row held for review.
         let called = "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\nCYP2C19\t*1/*2\tIntermediate Metabolizer\t\t1\n";
-        assert_eq!(dosage("called.tsv", called), None);
+        assert_eq!(dosage("called.tsv", called), Some(1));
+        let legacy_called = "Gene\tDiplotype\tPhenotype\tDefining_variants\nCYP2C19\t*1/*2\tIntermediate Metabolizer\trs4244285-A observed (1 copy)\n";
+        assert_eq!(dosage("legacy-called.tsv", legacy_called), None);
         // A saved summary without the column keeps the old reading.
         for (i, (evidence, want)) in [
             ("rs4244285-A observed (1 copy)", Some(1)),

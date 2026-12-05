@@ -372,6 +372,18 @@ pub const HEADLINE_KEYS: [&str; 11] = [
     "mito",
 ];
 
+/// Review disease-associated observations that passed the allele filter but
+/// cannot be attributed to the sample. The collector's annotation flag marks
+/// only retained ClinVar pathogenic or likely pathogenic observations.
+pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
+    let unresolved = |row| get(row, "origin_unresolved").is_some_and(truthy);
+    let annotated = get(data, "annotation").and_then(|a| get(a, "variants"));
+    matches!(annotated, Some(Value::Array(rows)) if rows.iter().any(unresolved))
+        || matches!(get(data, "confirmed"), Some(Value::Array(rows)) if rows.iter().any(|row| {
+            unresolved(row) && get_str(row, "filter") == Some("PASS")
+        }))
+}
+
 /// `(text, attention)` of section `key` from its helper, `None` for a key
 /// without one. An error is a summary the helper cannot read.
 fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Malformed> {
@@ -450,14 +462,22 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
         }
         "mito" => {
             let lines = sec::mito::mito_lines(&x)?;
-            let f = lines
-                .iter()
-                .find(|l| l.starts_with("ClinVar pathogenic"))
-                .or(lines.first())
-                .cloned();
+            let review = mito_origin_needs_review(data);
+            let f = if review {
+                Some(
+                    "Disease-associated mitochondrial observations need review because their origin is unresolved."
+                        .into(),
+                )
+            } else {
+                lines
+                    .iter()
+                    .find(|l| l.starts_with("ClinVar pathogenic"))
+                    .or(lines.first())
+                    .cloned()
+            };
             let a = get(data, "annotation").filter(|v| truthy(v));
             let plp = or_zero(a.and_then(|a| get(a, "clinvar_plp")));
-            (f, positive(&plp)?)
+            (f, positive(&plp)? || review)
         }
         _ => return Ok(None),
     }))
