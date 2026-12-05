@@ -192,9 +192,35 @@ if command -v nextflow >/dev/null; then
   NF="${CASE_TMP}/nf"
   rm -rf "$NF" && mkdir -p "$NF"
   V="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+  # The downloaded BAM slice keeps unused decoy dictionary entries from its
+  # original header. This case uses a reduced reference. Re-encode the SAM so
+  # its sequence IDs follow the retained dictionary, preserving every read.
+  SOURCE_BAM="${P}/aligned_longread/${P}_sorted.bam"
+  NF_BAM="${P}/aligned_longread/nf/${P}_sorted.bam"
+  mkdir -p "${GENOME_DIR}/${P}/aligned_longread/nf"
+  if ! sam view -h "$SOURCE_BAM" | awk -F'\t' '
+      NR == FNR { reference[$1] = 1; next }
+      /^@SQ\t/ {
+        for (i = 2; i <= NF; i++)
+          if ($i ~ /^SN:/ && (substr($i, 4) in reference)) print
+        next
+      }
+      !/^@/ && (($3 != "*" && !($3 in reference)) ||
+                ($7 != "*" && $7 != "=" && !($7 in reference))) {
+        print "fixture slice has an alignment outside its reference" > "/dev/stderr"
+        incompatible = 1
+      }
+      { print }
+      END { if (incompatible) exit 1 }
+    ' "$REF.fai" - | in_genome "$SAMTOOLS_IMAGE" samtools view -b -o "$NF_BAM" -; then
+    fail "the HiFi fixture dictionary matches the reduced reference without dropping alignments"
+    finish
+  fi
+  sam index "$NF_BAM"
+  check_eq "the pipeline fixture retains every HiFi alignment" "$(sam view -c "$NF_BAM")" "$(sam view -c "$SOURCE_BAM")"
   {
     echo 'sample,vcf,vcf_index,bam,bam_index,sex'
-    echo "${P},${V},${V}.tbi,${D}/${P}_sorted.bam,${D}/${P}_sorted.bam.bai,male"
+    echo "${P},${V},${V}.tbi,${GENOME_DIR}/${NF_BAM},${GENOME_DIR}/${NF_BAM}.bai,male"
     echo "HG002ill,${V},${V}.tbi,${FIXTURE_DIR}/${SAMPLE}_slice.bam,${FIXTURE_DIR}/${SAMPLE}_slice.bam.bai,male"
   } > "${NF}/samplesheet.csv"
   echo "+ nextflow run main.nf --tools paraphase,html_report --paraphase_regions hba"
