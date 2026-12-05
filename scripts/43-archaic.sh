@@ -51,7 +51,8 @@ if [ "${ARCHAIC_DIR:-}" = none ] || [ ! -s "${DATA}/DONE" ]; then
   exit 0
 fi
 case "$POP" in ALL|AFR|AMR|EAS|EUR|SAS) ;; *) echo "ERROR: ARCHAIC_POP must be ALL, AFR, AMR, EAS, EUR or SAS, got '${POP}'" >&2; exit 2 ;; esac
-prepare_variant_inputs "${S}/vcf/${SAMPLE}.vcf.gz" "$GVCF" required
+mkdir -p "$OUT"
+prepare_variant_inputs "$VCF" "$GVCF" required "$OUT"
 GVCF=$CHECKED_GVCF
 VCF=$CHECKED_VCF
 [ -f "$VCF" ] || { echo "ERROR: File not found: ${VCF}" >&2; exit 1; }
