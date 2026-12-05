@@ -171,6 +171,68 @@ fn a_real_pypgx_call_still_warns() {
     assert_eq!(row(&comp, "CYP2C9").map(|r| r[3].as_str()), Some("No"));
 }
 
+const CORE_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
+
+fn cyp2c19_with_core(marker: &str) -> String {
+    let g = gene("CYP2C19", "*1", "*2", "Intermediate Metabolizer", None);
+    format!(
+        r#"{},"variants":[{{"dbSnpId":"rs4244285","call":"{marker}"}}]}}"#,
+        g.strip_suffix('}').unwrap()
+    )
+}
+
+#[test]
+fn cyp2c19_corroboration_reads_the_nested_gene_and_requires_agreement() {
+    let s = Scratch::new("nested-cyp2c19");
+    let pg = s.put(
+        "pypgx.tsv",
+        &format!("Gene\tDiplotype\tPhenotype\tDefining_variants\nCYP2C19\tIndeterminate\t{CORE_REVIEW}\trs4244285-A observed (1 copy)\n"),
+    );
+    let one = cyp2c19_with_core("G/A");
+    let two = cyp2c19_with_core("A/A");
+    let partial = cyp2c19_with_core("A/.");
+    for (entries, expected) in [
+        (vec![one.clone()], "*1/*2"),
+        (vec![format!(r#""CPIC":{{{one}}}"#)], "*1/*2"),
+        (
+            vec![format!(r#""CPIC":{{{one}}},"DPWG":{{{one}}}"#)],
+            "*1/*2",
+        ),
+        (
+            vec![format!(r#""CPIC":{{{one}}},"DPWG":{{{two}}}"#)],
+            "Indeterminate",
+        ),
+        (
+            vec![format!(r#""CPIC":{{{one}}},"DPWG":{{{partial}}}"#)],
+            "Indeterminate",
+        ),
+    ] {
+        let (rc, _, rows, _) = run(&s, &report(&entries), &["--pypgx", &pg]);
+        assert_eq!(rc, 0, "{entries:?}");
+        assert_eq!(row(&rows, "CYP2C19").unwrap()[1], expected, "{entries:?}");
+    }
+}
+
+#[test]
+fn pypgx_does_not_call_rapid_metabolism_against_a_held_core_result() {
+    let s = Scratch::new("held-cyp2c19-comparison");
+    let rep = report(&[cyp2c19_with_core("A/A")]);
+    let pg = s.put(
+        "pypgx.tsv",
+        "Gene\tDiplotype\tPhenotype\nCYP2C19\t*1/*17\tRapid Metabolizer\n",
+    );
+    let comp = s.0.join("comparison.tsv").to_string_lossy().into_owned();
+    let (rc, rec, _, comparison) = run(&s, &rep, &["--pypgx", &pg, "--comparison", &comp]);
+    assert_eq!(rc, 0, "{rec}");
+    let c = row(&comparison, "CYP2C19").expect("review remains visible in comparison");
+    assert_eq!(&c[2..5], ["*1/*17", "unresolved", "unresolved"], "{c:?}");
+    assert!(
+        rec.contains("excluded from guidance pending confirmation"),
+        "{rec}"
+    );
+    assert!(!rec.contains("pypgx (step 32) called *1/*17"), "{rec}");
+}
+
 /// The phenoconversion column of CYP2D6 and the recommendations text for a
 /// CYP2D6 call and a medication list.
 fn convert(name: &str, cyp2d6: &[&str; 4], meds: &str) -> (String, String) {

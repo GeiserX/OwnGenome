@@ -389,16 +389,16 @@ fn summary_want() -> Vec<Vec<String>> {
         ],
         &[
             "CYP2C19",
-            "*2/*17",
-            "Intermediate Metabolizer",
+            "Indeterminate",
+            "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)",
             "N/A",
             "VCF",
-            "called",
-            "3/3 in the VCF",
+            "no call",
+            "rs4244285-A needs verification",
             "12",
-            "chr10:94781859 G>A GQ 12 AD 26,3,.",
-            "PASS",
-            "low-confidence: check the reads",
+            "chr10:94781859 G>A GT 0/1 AD 26,3,.",
+            "Incomplete, conflicting or low-quality rs4244285 genotype for the caller diplotype *2/*17",
+            "diplotype needs review",
         ],
         &[
             "CYP2C9",
@@ -433,8 +433,7 @@ fn summary_want() -> Vec<Vec<String>> {
         .collect()
 }
 
-const SUMMARY_LOG: &str = "Genes called: 4/7\nWARNING: star alleles resting on a variant below GQ 20, check the reads: \
-                           CYP2C19 *2/*17 (chr10:94781859 G>A GQ 12 AD 26,3,.)\n";
+const SUMMARY_LOG: &str = "Genes called: 3/7\n";
 
 /// A zip file of `(name, content)` members, deflated, as Python's
 /// `zipfile.ZipFile(..., ZIP_DEFLATED)` writes it.
@@ -516,6 +515,75 @@ fn results_zip(path: &Path, genotype: &str, phenotype: &str, cnv: &str) {
             ),
         ],
     );
+}
+
+fn cyp2c19_summary(tmp: &Scratch, vcf: &str, table: String, genotype: &str) -> Vec<String> {
+    let outbase = tmp.0.join("out");
+    let out = tmp.path("cyp2c19.tsv");
+    results_zip(
+        &outbase.join("CYP2C19/results.zip"),
+        genotype,
+        "Intermediate Metabolizer",
+        "Normal",
+    );
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec!["CYP2C19".to_owned()],
+        vcf: fx(vcf),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        gq_floor: 20,
+        pypgx_data: Some(table),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn cyp2c19_observed_alt_is_held_when_allele_definitions_are_unavailable() {
+    let d = Scratch::new("cyp2c19-no-tables");
+    let held = cyp2c19_summary(
+        &d,
+        "summary/clinical-evidence.vcf.gz",
+        d.path("missing-tables"),
+        "*38/*38",
+    );
+    assert_eq!(held[1], "Indeterminate", "{held:?}");
+    assert_eq!(held[6], "rs4244285-A observed (1 copy)");
+    assert!(
+        held[9].contains("allele definitions are unavailable"),
+        "{held:?}"
+    );
+
+    let explained = cyp2c19_summary(
+        &d,
+        "summary/clinical-evidence.vcf.gz",
+        fx("summary"),
+        "*2/*17",
+    );
+    assert_eq!(explained[1], "*2/*17", "{explained:?}");
+}
+
+#[test]
+fn cyp2c19_review_explains_sample_filter_without_changing_dosage_field() {
+    let d = Scratch::new("cyp2c19-sample-ft");
+    let row = cyp2c19_summary(
+        &d,
+        "summary/cyp2c19-filtered.vcf.gz",
+        fx("summary"),
+        "*38/*38",
+    );
+    assert_eq!(row[1], "Indeterminate");
+    assert_eq!(row[6], "rs4244285-A needs verification");
+    assert!(row[9].contains("sample FT LowGQ"), "{row:?}");
 }
 
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";
@@ -659,7 +727,10 @@ fn case14_the_summary_qualifies_cyp2d6_variant_evidence() {
         summary_want(),
         "14 the summary includes the revised CYP2D6 evidence"
     );
-    assert_eq!(so, SUMMARY_LOG, "14 the log names the low-confidence call");
+    assert_eq!(
+        so, SUMMARY_LOG,
+        "14 the log counts calls after the CYP2C19 hold"
+    );
 }
 
 #[test]
