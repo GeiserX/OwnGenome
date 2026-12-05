@@ -22,7 +22,7 @@ use crate::panels::{Carrier, Panels, Site};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
 use og_summary::collect::{
-    acmg::explicit_disease_name,
+    acmg::{Phenotype, explicit_disease_name},
     carrier::{condition_key, matches_condition},
     clinvar::names_dominant_condition,
     phase,
@@ -240,13 +240,19 @@ enum CarrierCondition<'a> {
 /// Use a named panel condition when one matches. ClinVar can also list
 /// related conditions for the same allele. An explicit dominant assertion
 /// takes precedence over the recessive-carrier interpretation.
-fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a> {
+fn carrier_condition<'a>(
+    panel: &Carrier,
+    named: &'a str,
+    phenotype: Option<&Phenotype>,
+) -> CarrierCondition<'a> {
     if panel.inheritance == "AR" && names_dominant_condition(named) {
         return CarrierCondition::Other;
     }
     let mut result = CarrierCondition::Unspecified;
     for label in named.split(" / ").map(str::trim) {
-        if matches_condition(&panel.span.gene, &panel.condition, label) {
+        if matches_condition(&panel.span.gene, &panel.condition, label)
+            || phenotype.is_some_and(|p| p.matches_name(label))
+        {
             return CarrierCondition::Matched(label);
         }
         if explicit_disease_name(&panel.span.gene, label) {
@@ -278,17 +284,14 @@ fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
     if text(&variants[0], &["vrs_id"]) == text(&variants[1], &["vrs_id"]) {
         return None;
     }
+    if text(left, &["category"]) != text(right, &["category"]) {
+        return None;
+    }
     let mut combined = left.clone();
-    let same_dfnb1a = gene == "GJB2"
-        && [left, right].iter().all(|fact| {
-            text(fact, &["condition", "name"])
-                .is_some_and(|name| condition_key(gene, name) == "dfnb1a")
-        })
+    let name = |fact| text(fact, &["condition", "name"]).map(|name| condition_key(gene, name));
+    let same_condition = name(left) == name(right)
         && get(left, &["condition", "inheritance"]) == get(right, &["condition", "inheritance"]);
-    if get(left, &["condition"]) != get(right, &["condition"])
-        && !same_dfnb1a
-        && let Value::Object(fields) = &mut combined
-    {
+    if !same_condition && let Value::Object(fields) = &mut combined {
         fields.shift_remove("condition");
     }
     let weaker_evidence = [
@@ -506,7 +509,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             CarrierCondition::Other
         } else {
             carrier.map_or(CarrierCondition::Other, |c| {
-                carrier_condition(c, named_condition)
+                carrier_condition(c, named_condition, ctx.panels.acmg_phenotypes.get(&gene))
             })
         };
         let matched_condition = match condition {
@@ -514,9 +517,12 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             _ => None,
         };
         let assessment = carrier_row.and_then(|(_, row)| phase::interpretation(row));
-        let genotype_unclear = assessment
+        let phase_unresolved = assessment
             .as_ref()
             .is_some_and(|(meaning, _)| *meaning == phase::UNCLEAR);
+        let assessed_genotype = carrier_row.and_then(|(_, row)| text(row, &["genotype"]));
+        let genotype_unclear =
+            phase_unresolved && (gt_of(zygosity).is_none() || assessed_genotype != Some(zygosity));
         let x_het = in_panel
             && zygosity == "het"
             && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
@@ -668,6 +674,10 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         if genotype_unclear {
             summary_text.push_str(" The carrier assessment could not resolve the genotype.");
+        } else if phase_unresolved {
+            summary_text.push_str(
+                " The carrier assessment could not resolve which copies carry the variants.",
+            );
         }
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
@@ -738,9 +748,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(&mut fact, "sensitivity", sens);
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
-        if category == "monogenic_pathogenic"
+        if matches!(category, "monogenic_pathogenic" | "acmg_sf")
             && ar_het
-            && matched_condition.is_some()
+            && !matches!(condition, CarrierCondition::Other)
             && let Some((assessed_gene, _)) = carrier_row
             && let Some((phase::TWO, witness)) = assessment
             && let [a, b] = witness.as_slice()

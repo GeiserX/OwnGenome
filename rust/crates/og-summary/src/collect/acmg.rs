@@ -873,7 +873,12 @@ impl Phenotype {
         c.ids
             .iter()
             .any(|id| self.ids.iter().any(|key| disease_id(key) == disease_id(id)))
-            || matches_phrase(&words(&c.name), self.phrases.iter().map(String::as_str))
+            || self.matches_name(&c.name)
+    }
+
+    /// Whether a condition label matches one of this phenotype's configured phrases.
+    pub fn matches_name(&self, name: &str) -> bool {
+        matches_phrase(&words(name), self.phrases.iter().map(String::as_str))
     }
 
     /// The mark on a hit of `gene`: every condition ClinVar names for the

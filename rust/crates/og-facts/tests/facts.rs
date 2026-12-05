@@ -1427,10 +1427,14 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
         let (reference, alternate) = snv(pos);
         format!("chr11:{pos} {reference}>{alternate}")
     });
-    for (second_label, same) in [("Beta thalassemia", false), ("Hb SS disease", true)] {
+    for (first_label, second_label, same) in [
+        ("Hb SS disease", "Beta thalassemia", false),
+        ("Hb SS disease", "Hb SS disease", true),
+        ("Sickle cell anemia", "Sickle cell anaemia", true),
+    ] {
         let hits = sites
             .into_iter()
-            .zip(["Hb SS disease", second_label])
+            .zip([first_label, second_label])
             .map(|(pos, label)| {
                 hit("chr11", pos, "HBB", "het", "Pathogenic", 2, None).replace(
                     r#""clinvar_condition":"""#,
@@ -1682,6 +1686,7 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
     for (case, hit_count, assessment, expected_carriers, expected_review) in [
         ("single", 1, "", 1, 0),
         ("trans", 2, trans.as_str(), 0, 1),
+        ("trans-one-unnamed", 2, trans.as_str(), 0, 1),
         ("unphased", 2, unphased.as_str(), 0, 2),
         ("cis-unclear", 2, unclear, 0, 2),
         ("one-trans-hit", 1, trans.as_str(), 0, 1),
@@ -1689,7 +1694,14 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
         let carrier_rows = keys[..hit_count].iter().map(|key| {
             format!(r#"{{"gene":"CFTR","variant":"{key}","genotype":"het","inheritance":"AR"{assessment}}}"#)
         }).collect::<Vec<_>>().join(",");
-        let hits = hits[..hit_count].join(",");
+        let mut case_hits = hits[..hit_count].to_vec();
+        if case == "trans-one-unnamed" {
+            case_hits[1] = case_hits[1].replace(
+                r#""clinvar_condition":"Cystic fibrosis""#,
+                r#""clinvar_condition":"""#,
+            );
+        }
+        let hits = case_hits.join(",");
         let (b, _) = run(
             case,
             &format!(
@@ -1706,16 +1718,25 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
         let reviews = fact(&b, "monogenic_pathogenic", "CFTR");
         assert_eq!(reviews.len(), expected_review, "{case}: {:?}", facts(&b));
         for review in reviews {
+            let combined = matches!(case, "trans" | "trans-one-unnamed");
             assert_eq!(
                 arr(review, "variants").len(),
-                if case == "trans" { 2 } else { 1 },
+                if combined { 2 } else { 1 },
                 "{case}: {review:?}"
             );
             assert_eq!(
                 st(review, &["summary"]).contains("separate copies"),
-                case == "trans",
+                combined,
                 "{case}: {review:?}"
             );
+            if case == "trans-one-unnamed" {
+                assert!(get(review, &["condition"]).is_none());
+            }
+            if case == "cis-unclear" {
+                let variant = &arr(review, "variants")[0];
+                assert_eq!(st(variant, &["genotype", "gt"]), "0/1");
+                assert!(st(review, &["summary"]).contains("could not resolve which copies"));
+            }
             if case == "trans" {
                 assert_eq!(st(review, &["evidence", "level"]), "E2");
                 let native = st(review, &["evidence", "native"]);
@@ -1728,6 +1749,59 @@ fn cftr_export_uses_the_shared_clinical_assessment() {
             );
         }
     }
+}
+
+#[test]
+fn acmg_condition_aliases_keep_carrier_facts_and_verified_trans() {
+    let gaa = hit("chr17", 80_108_000, "GAA", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"Pompe disease""#,
+    );
+    let (b, _) = run(
+        "pompe-carrier",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{gaa}]}}}}"#),
+    );
+    let carriers = fact(&b, "carrier", "GAA");
+    assert_eq!(carriers.len(), 1, "{:?}", facts(&b));
+    assert_eq!(st(carriers[0], &["condition", "name"]), "Pompe disease");
+
+    let sites = [51_936_100, 51_936_104];
+    let keys = sites.map(|pos| {
+        let (r, a) = snv(pos);
+        format!("chr13:{pos} {r}>{a}")
+    });
+    let hits = sites
+        .map(|pos| {
+            hit("chr13", pos, "ATP7B", "het", "Pathogenic", 2, None).replace(
+                r#""clinvar_condition":"""#,
+                r#""clinvar_condition":"Wilson disease""#,
+            )
+        })
+        .join(",");
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"ATP7B","variant":"{key}","genotype":"het","inheritance":"AR",
+                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let (b, _) = run(
+        "atp7b-acmg-trans",
+        &format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+            "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[{rows}]}}}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#,
+        ),
+    );
+    let secondary = fact(&b, "acmg_sf", "ATP7B");
+    assert_eq!(secondary.len(), 1, "{:?}", facts(&b));
+    assert_eq!(arr(secondary[0], "variants").len(), 2);
+    assert_eq!(st(secondary[0], &["condition", "inheritance"]), "AR");
+    assert!(st(secondary[0], &["summary"]).contains("separate copies"));
 }
 
 #[test]
