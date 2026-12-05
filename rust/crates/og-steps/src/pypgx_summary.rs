@@ -306,18 +306,17 @@ fn thiopurine_phenotype(
 const CYP2C19_STAR2_CORE: &str = "10-94781859-G-A";
 const CYP2C19_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
 
-/// Return the ALT observation and its dosage when the passing matching
-/// records agree. Failed records cannot establish or contradict dosage,
-/// but even a failed ALT observation can trigger a request for verification.
+/// Return evidence for a verified dosage or for an ALT that still needs
+/// verification. An absent marker cannot establish zero copies.
 fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Option<usize>)> {
+    let dosage = cyp2c19_verified_dosage(rows, floor);
     let observed = rows
         .iter()
-        .find(|row| row.alt_copies(floor).is_some_and(|copies| copies > 0))
+        .find(|row| {
+            row.alt_copies(floor)
+                .is_some_and(|copies| copies > 0 || dosage == Some(0))
+        })
         .or_else(|| rows.iter().find(|row| row.mentions_alt()))?;
-    let mut known = rows.iter().filter_map(|row| row.alt_copies(floor));
-    let dosage = known
-        .next()
-        .filter(|copies| *copies > 0 && known.all(|other| other == *copies));
     Some((observed, dosage))
 }
 
@@ -344,16 +343,16 @@ fn cyp2c19_core_explained(
     if !is_call(diplotype) {
         return false;
     }
-    diplotype
-        .split('/')
-        .filter(|allele| {
-            variants(strip(allele)).is_some_and(|vs| {
-                vs.iter()
-                    .any(|v| v.trim_start_matches("chr") == CYP2C19_STAR2_CORE)
-            })
+    let Some((first, second)) = diplotype.split_once('/') else {
+        return false;
+    };
+    let mut has_core = |allele| {
+        variants(strip(allele)).map(|vs| {
+            vs.iter()
+                .any(|v| v.trim_start_matches("chr") == CYP2C19_STAR2_CORE)
         })
-        .count()
-        == copies
+    };
+    matches!((has_core(first), has_core(second)), (Some(a), Some(b)) if usize::from(a) + usize::from(b) == copies)
 }
 
 /// `chr22:42128945 C>T` for pypgx's `22-42128945-C-T`.
@@ -1003,13 +1002,25 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         if gene == "CYP2C19"
             && let Some(v) = &mut vcf
         {
-            let rows = v
-                .observations(CYP2C19_STAR2_CORE, false, ObservationSearch::AllMatching)
-                .map_err(|e| Error::io(&e, &a.vcf))?;
-            let marker = cyp2c19_marker(&rows, a.gq_floor);
-            if (!failed || marker.is_some())
-                && let Some(copies) = cyp2c19_verified_dosage(&rows, a.gq_floor)
-            {
+            let rows = match v.observations(
+                CYP2C19_STAR2_CORE,
+                false,
+                ObservationSearch::AllMatching,
+            ) {
+                Ok(rows) => rows,
+                Err(e) if failed => {
+                    let _ = writeln!(
+                        err,
+                        "WARNING: could not query CYP2C19 rs4244285 in {} ({e}); no verified core dosage",
+                        a.vcf
+                    );
+                    Vec::new()
+                }
+                Err(e) => return Err(Error::io(&e, &a.vcf)),
+            };
+            let marker = cyp2c19_marker(&rows, a.gq_floor)
+                .filter(|(_, dosage)| !failed || *dosage != Some(0));
+            if let Some((_, Some(copies))) = marker {
                 core_dosage = copies.to_string();
             }
             if let Some((row, dosage)) = marker
@@ -1021,7 +1032,14 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                     })
                 })
             {
-                let (observation, mut reason) = if let Some(copies) = dosage {
+                let (observation, mut reason) = if dosage == Some(0) {
+                    (
+                        "rs4244285-A absent (0 copies)".to_owned(),
+                        format!(
+                            "Verified rs4244285-A dosage of 0 does not support the caller diplotype {diplotype}"
+                        ),
+                    )
+                } else if let Some(copies) = dosage {
                     (
                         format!(
                             "rs4244285-A observed ({copies} {})",
@@ -1052,19 +1070,22 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 if !matches!(row.site.filter.as_str(), "PASS" | ".") {
                     reason.push_str(&format!(" ({})", row.site.filter));
                 }
-                evidence[0] = observation;
-                evidence[1] = row.site.gq.map(|gq| gq.to_string()).unwrap_or_else(na);
-                evidence[2] = format!("chr10:94781859 G>A GT {} AD {}", row.gt, row.site.ad);
-                evidence[3] = reason;
-                // A marker below the GQ floor keeps its low-confidence flag,
-                // so the reports still list it; the held diplotype and
-                // phenotype carry the review state.
-                evidence[4] = if row.site.gq.is_some_and(|gq| gq < a.gq_floor) {
-                    LOW_GQ
+                if evidence[4] == LOW_GQ {
+                    let _ = write!(evidence[3], "; CYP2C19 review: {reason}");
                 } else {
-                    "diplotype needs review"
+                    evidence[0] = observation;
+                    evidence[1] = row.site.gq.map(|gq| gq.to_string()).unwrap_or_else(na);
+                    evidence[2] = format!("chr10:94781859 G>A GT {} AD {}", row.gt, row.site.ad);
+                    evidence[3] = reason;
+                    // The reports still list a weak marker when the core
+                    // site is itself the low-confidence observation.
+                    evidence[4] = if row.site.gq.is_some_and(|gq| gq < a.gq_floor) {
+                        LOW_GQ
+                    } else {
+                        "diplotype needs review"
+                    }
+                    .to_owned();
                 }
-                .to_owned();
                 if !failed {
                     diplotype = "Indeterminate".to_owned();
                 }

@@ -1,6 +1,6 @@
 use super::clinvar::text_or_null;
 use super::*;
-use crate::widgets;
+use crate::{state::mito_origin_needs_review, widgets};
 use og_render::sections::{
     annotsv, chip, clinvar::D, lpa, mito, mocha, sex_loss, smn1, str as repeats, vntyper,
 };
@@ -381,7 +381,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.attention = num(get(a, "clinvar_plp")).is_some_and(|n| n > 0.0)
                 || array(d, "confirmed")?
                     .iter()
-                    .any(mito::confirmed_sample_call);
+                    .any(mito::confirmed_sample_call)
+                || mito_origin_needs_review(d);
         }
         "lpa" => {
             let sec = summary.section("lpa");
@@ -812,6 +813,63 @@ mod tests {
         let mut found = Vec::new();
         findings(summary, true, &mut found);
         found
+    }
+
+    #[test]
+    fn unresolved_mito_observations_get_review_attention_without_attribution() {
+        const ANNOTATED: &str = r#"{"pos":"3243","ref":"A","alt":"G",
+            "clinvar_significance":"Pathogenic","origin_unresolved":true}"#;
+        const UNCERTAIN: &str = r#"{"pos":"9000","ref":"A","alt":"G",
+            "clinvar_significance":"Uncertain_significance"}"#;
+        let catalog = |filter: &str| {
+            format!(
+                r#"{{"hgvs":"m.3243A>G","gene":"MT-TL1","disease":"Test condition","clinvar_id":"1",
+                    "pmids":"1","note":"Synthetic call","af":"0.6","filter":"{filter}",
+                    "origin_unresolved":true}}"#
+            )
+        };
+        for (label, annotated, catalog, review) in [
+            ("ClinVar P/LP", ANNOTATED, String::new(), true),
+            ("Passing catalog", "", catalog("PASS"), true),
+            ("Failed catalog", "", catalog("base_qual"), false),
+            (
+                "Unresolved allele filter",
+                "",
+                catalog("unresolved_allele_filter"),
+                false,
+            ),
+            ("Uncertain annotation", UNCERTAIN, String::new(), false),
+            ("No retained finding", "", String::new(), false),
+        ] {
+            let raw = format!(
+                r#"{{"state":"ok","data":{{
+                    "contamination_note":"The origin of disease-associated variants is unresolved.",
+                    "annotation":{{"source":"VEP","clinvar_plp":0,"variants":[{annotated}]}},
+                    "confirmed":[{catalog}]
+                }}}}"#
+            );
+            let summary = parse(&format!(r#""mito":{raw}"#));
+            let shown = card("mito", &summary).unwrap();
+            let section = pycompat::json::loads(&raw).unwrap();
+            let (headline, tone) =
+                crate::state::headline("mito", Some(&section), &summary).unwrap();
+            assert_eq!(
+                (shown.attention, tone),
+                (review, if review { "attention" } else { "info" }),
+                "{label}"
+            );
+            assert!(
+                shown
+                    .facts
+                    .contains(&strings(["ClinVar pathogenic or likely pathogenic", "0",]))
+            );
+            assert!(shown.lines.iter().any(|line| {
+                line == "Confirmed disease variants (assets/mito_confirmed.tsv): 0"
+            }));
+            if review {
+                assert!(headline.contains("origin is unresolved"), "{headline}");
+            }
+        }
     }
 
     #[test]

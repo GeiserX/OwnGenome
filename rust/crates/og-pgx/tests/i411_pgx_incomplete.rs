@@ -490,3 +490,38 @@ fn a_pypgx_call_of_an_incomplete_gene_is_shown_with_the_unread_positions() {
     let (_, text, _) = run_with("pypgx", &fixture("exome-cyp2c19-unread.json"), Some(pypgx));
     assert!(text.contains("  WARNING: PharmCAT has a call that rests on positions it never read (rs4244285) for CYP2C19, but pypgx (step 32) called *1/*2 (Intermediate Metabolizer)."), "{text}");
 }
+
+#[test]
+fn a_called_pypgx_dosage_is_reconciled_with_the_pharmcat_marker() {
+    let intermediate = ("*1/*2", "Intermediate Metabolizer");
+    let pypgx = |(diplotype, phenotype), copies| {
+        format!(
+            "Gene\tDiplotype\tPhenotype\tCore_dosage\nCYP2C19\t{diplotype}\t{phenotype}\t{copies}\n"
+        )
+    };
+    for (name, marker, pharmcat, py, copies, expected) in [
+        ("called-conflict", "G/G", NM, intermediate, 1, "not called"),
+        ("called-zero", "G/G", NM, NM, 0, "normal"),
+        (
+            "called-one",
+            "G/A",
+            intermediate,
+            intermediate,
+            1,
+            "non-normal",
+        ),
+        ("called-unread", "./.", NM, NM, 0, "not called"),
+    ] {
+        let variant =
+            format!(r#"{{"dbSnpId": "rs4244285", "call": "{marker}", "alleles": ["*2"]}}"#);
+        let report = one_gene("MATCHER", &[pharmcat], &[READ, &variant]);
+        let (rc, text, table) = run_with(name, &report, Some(&pypgx(py, copies)));
+        assert_eq!(rc, 0, "{text}");
+        assert_eq!(row(&table, "CYP2C19")[3], expected, "{text}");
+        assert_eq!(
+            text.contains("Confirm CYP2C19 with a clinical test"),
+            expected == "not called",
+            "{text}"
+        );
+    }
+}

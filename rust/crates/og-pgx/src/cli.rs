@@ -488,9 +488,10 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
     }
-    if pypgx
-        .get("CYP2C19")
-        .is_some_and(|p| p.phenotype == CYP2C19_REVIEW)
+    if pypgx_core_dosage.is_some()
+        || pypgx
+            .get("CYP2C19")
+            .is_some_and(|p| p.phenotype == CYP2C19_REVIEW)
     {
         let review = || {
             GeneCall::single(

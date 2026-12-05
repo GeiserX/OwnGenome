@@ -394,10 +394,10 @@ fn summary_want() -> Vec<Vec<String>> {
             "N/A",
             "VCF",
             "no call",
-            "rs4244285-A needs verification",
+            "3/3 in the VCF",
             "12",
-            "chr10:94781859 G>A GT 0/1 AD 26,3,.",
-            "Incomplete, conflicting or low-quality rs4244285 genotype for the caller diplotype *2/*17",
+            "chr10:94781859 G>A GQ 12 AD 26,3,.",
+            "PASS; CYP2C19 review: Incomplete, conflicting or low-quality rs4244285 genotype for the caller diplotype *2/*17",
             "low-confidence: check the reads",
         ],
         &[
@@ -445,7 +445,7 @@ fn summary_want() -> Vec<Vec<String>> {
 
 const SUMMARY_LOG: &str = "Genes called: 3/7\n\
     WARNING: star alleles resting on a variant below GQ 20, check the reads: \
-    CYP2C19 Indeterminate (chr10:94781859 G>A GT 0/1 AD 26,3,.)\n";
+    CYP2C19 Indeterminate (chr10:94781859 G>A GQ 12 AD 26,3,.)\n";
 
 /// A zip file of `(name, content)` members, deflated, as Python's
 /// `zipfile.ZipFile(..., ZIP_DEFLATED)` writes it.
@@ -645,6 +645,156 @@ fn cyp2c19_keeps_passing_marker_evidence_when_the_archive_is_missing() {
     assert_eq!(absent[5], "failed");
     assert_eq!(absent[6], "N/A");
     assert_eq!(absent[11], "");
+}
+
+const CYP2C19_VCF_HEADER: &str = "##fileformat=VCFv4.2
+##contig=<ID=chr9,length=138394717>
+##contig=<ID=chr10,length=133797422>
+#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS
+";
+
+#[test]
+fn cyp2c19_retains_low_gq_defining_evidence_when_the_core_marker_disagrees() {
+    let d = Scratch::new("cyp2c19-defining-low-gq");
+    let vcf = d.0.join("defining-low-gq.vcf.gz");
+    let text = format!(
+        "{CYP2C19_VCF_HEADER}\
+         chr10\t94761900\t.\tC\tT\t50\tPASS\t.\tGT:GQ:AD\t0/1:12:13,7\n\
+         chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/1:45:20,19\n"
+    );
+    write_indexed_vcf(&vcf, &text);
+    let row = cyp2c19_summary(&d, &vcf.to_string_lossy(), fx("summary"), Some("*1/*17"));
+    assert_eq!(row[1], "Indeterminate");
+    assert_eq!(row[5], "no call");
+    assert_eq!(
+        &row[6..9],
+        ["1/1 in the VCF", "12", "chr10:94761900 C>T GQ 12 AD 13,7"]
+    );
+    assert!(
+        row[9].ends_with(
+            "CYP2C19 review: rs4244285-A is not accounted for by the caller diplotype *1/*17"
+        ),
+        "{row:?}"
+    );
+    assert_eq!(row[10], og_steps::pypgx_summary::LOW_GQ);
+    assert_eq!(row[11], "1");
+}
+
+#[test]
+fn cyp2c19_checks_verified_zero_and_keeps_missing_or_conflicting_dosage_unverified() {
+    let d = Scratch::new("cyp2c19-verified-zero");
+    let data = d.0.join("pypgx-data");
+    fs::create_dir_all(&data).unwrap();
+    fs::copy(fx("summary/gene-table.csv"), data.join("gene-table.csv")).unwrap();
+    let mut alleles = fs::read_to_string(fx("summary/allele-table.csv")).unwrap();
+    // The CYP2C19 reference allele row from the pinned PyPGx 0.26.0 table.
+    alleles.push_str("CYP2C19,*1,N/A,Normal Function,N/A,N/A,10-94842866-A-G,N/A,FALSE\n");
+    fs::write(data.join("allele-table.csv"), alleles).unwrap();
+    let table = data.to_string_lossy();
+    let vcf = d.0.join("dosage.vcf.gz");
+    let row = |call| cyp2c19_summary(&d, &vcf.to_string_lossy(), table.to_string(), Some(call));
+    let zero = "chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/0:45:39,0\n";
+    let alternate = "chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/1:45:20,19\n";
+
+    write_indexed_vcf(&vcf, &format!("{CYP2C19_VCF_HEADER}{zero}"));
+    let mismatched = row("*1/*2");
+    assert_eq!(mismatched[1], "Indeterminate");
+    assert_eq!(mismatched[5], "no call");
+    assert_eq!(mismatched[6], "rs4244285-A absent (0 copies)");
+    assert!(mismatched[9].contains("Verified rs4244285-A dosage of 0"));
+    assert_eq!(mismatched[11], "0");
+    let reference = row("*1/*1");
+    assert_eq!(reference[1], "*1/*1");
+    assert_eq!(reference[5], "called");
+    assert_eq!(reference[11], "0");
+    assert_eq!(
+        row("*1/*99")[5],
+        "no call",
+        "undefined alleles do not explain verified zero"
+    );
+
+    write_indexed_vcf(&vcf, &format!("{CYP2C19_VCF_HEADER}{zero}{alternate}"));
+    let conflicting = row("*1/*2");
+    assert_eq!(conflicting[5], "no call");
+    assert_eq!(conflicting[6], "rs4244285-A needs verification");
+    assert!(conflicting[11].is_empty());
+
+    write_indexed_vcf(
+        &vcf,
+        &format!(
+            "{CYP2C19_VCF_HEADER}chr10\t94781859\t.\tG\tC\t50\tPASS\t.\tGT:GQ:AD\t0/1:45:20,19\n"
+        ),
+    );
+    let missing = row("*1/*2");
+    assert_eq!(missing[1], "*1/*2");
+    assert_eq!(missing[5], "called");
+    assert!(missing[11].is_empty());
+}
+
+#[test]
+fn cyp2c19_marker_query_error_keeps_the_failed_archive_and_other_gene_rows() {
+    let d = Scratch::new("cyp2c19-missing-archive-marker-error");
+    let vcf = d.0.join("marker-error.vcf.gz");
+    let mut writer = og_io::bgzf::Writer::new(
+        fs::File::create(&vcf).unwrap(),
+        std::num::NonZeroUsize::new(1).unwrap(),
+    )
+    .unwrap();
+    // Keep the header and first record readable. Corrupt only the separate
+    // block that the CYP2C19 query reads, after indexing the valid file.
+    writeln!(
+        writer,
+        "{CYP2C19_VCF_HEADER}chr9\t100\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/1:45:20,19"
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    let marker_offset = usize::try_from(fs::metadata(&vcf).unwrap().len()).unwrap();
+    writeln!(
+        writer,
+        "chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/1:45:20,19"
+    )
+    .unwrap();
+    writer.finish().unwrap();
+    og_io::tabix_write::build(fs::File::open(&vcf).unwrap())
+        .unwrap()
+        .write_tbi(&vcf.with_extension("gz.tbi"), true)
+        .unwrap();
+    let mut bytes = fs::read(&vcf).unwrap();
+    bytes[marker_offset] = 0;
+    fs::write(&vcf, bytes).unwrap();
+
+    let mut reader = og_steps::pypgx_summary::Vcf::open(&vcf.to_string_lossy()).unwrap();
+    assert!(reader.lookup("10-94781859-G-A", false).is_err());
+    let outbase = d.0.join("out");
+    results_zip(
+        &outbase.join("GSTM1/results.zip"),
+        "*0/*0",
+        "Indeterminate",
+        "WholeDel2",
+    );
+    let out = d.path("summary.tsv");
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.to_string_lossy().into_owned(),
+        bam_genes: vec!["GSTM1".to_owned()],
+        vcf_genes: vec!["CYP2C19".to_owned()],
+        vcf: vcf.to_string_lossy().into_owned(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        gq_floor: 20,
+        pypgx_data: Some(fx("summary")),
+    };
+    let mut err = Vec::new();
+    let stdout = og_steps::pypgx_summary::summary(&args, &mut err).unwrap();
+    assert_eq!(stdout, "Genes called: 1/2\n");
+    assert!(String::from_utf8_lossy(&err).contains("WARNING: could not query CYP2C19 rs4244285"));
+    let summary = fs::read_to_string(out).unwrap();
+    let mut rows = summary.lines().skip(1);
+    assert!(rows.next().unwrap().starts_with("GSTM1\t*0/*0\t"));
+    let failed: Vec<_> = rows.next().unwrap().split('\t').collect();
+    assert_eq!(failed[0], "CYP2C19");
+    assert_eq!(failed[1], "FAILED");
+    assert_eq!(failed[5], "failed");
+    assert_eq!(failed[11], "");
 }
 
 /// The NUDT15 rows of pypgx 0.26.0's `allele-table.csv`, as the image
