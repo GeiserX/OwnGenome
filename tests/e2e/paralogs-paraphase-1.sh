@@ -239,10 +239,23 @@ if command -v nextflow >/dev/null; then
   fi
   sam index "$NF_BAM"
   check_eq "the pipeline fixture retains every HiFi alignment" "$(sam view -c "$NF_BAM")" "$(sam view -c "$SOURCE_BAM")"
+  # Give the negative control a synthetic Illumina read group on a contig
+  # from the same reduced reference so it reaches the read-group check.
+  NF_SHORT="${NF_FIXTURE}/illumina.bam"
+  read -r short_chrom short_length _ < "${GENOME_DIR}/${NF_REF}.fai"
+  if ! {
+    printf '@HD\tVN:1.6\tSO:coordinate\n'
+    printf '@SQ\tSN:%s\tLN:%s\n' "$short_chrom" "$short_length"
+    printf '@RG\tID:short\tSM:HG002ill\tPL:ILLUMINA\n'
+    printf 'short\t0\t%s\t1\t60\t1M\t*\t0\t0\tN\tI\tRG:Z:short\n' "$short_chrom"
+  } | in_genome "$SAMTOOLS_IMAGE" samtools view -b -o "$NF_SHORT" - || ! sam index "$NF_SHORT"; then
+    fail "the synthetic Illumina fixture uses the reduced reference"
+    finish
+  fi
   {
     echo 'sample,vcf,vcf_index,bam,bam_index,sex'
     echo "${P},${V},${V}.tbi,${GENOME_DIR}/${NF_BAM},${GENOME_DIR}/${NF_BAM}.bai,male"
-    echo "HG002ill,${V},${V}.tbi,${FIXTURE_DIR}/${SAMPLE}_slice.bam,${FIXTURE_DIR}/${SAMPLE}_slice.bam.bai,male"
+    echo "HG002ill,${V},${V}.tbi,${GENOME_DIR}/${NF_SHORT},${GENOME_DIR}/${NF_SHORT}.bai,male"
   } > "${NF}/samplesheet.csv"
   echo "+ nextflow run main.nf --tools paraphase,html_report --paraphase_regions hba"
   ( cd "$NF" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false -work-dir "${NF}/work" \
