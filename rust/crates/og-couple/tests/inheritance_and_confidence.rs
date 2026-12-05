@@ -163,6 +163,7 @@ fn two_changes_in_a_gene_need_phasing() {
         &plain(&[]),
         true,
     );
+    assert!(rows.contains_key("LDLR"));
     assert!(!cell(&rows, "LDLR", "explanation").contains("phasing"));
 }
 

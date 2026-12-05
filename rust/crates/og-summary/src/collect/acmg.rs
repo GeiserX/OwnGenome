@@ -784,10 +784,14 @@ pub fn words(s: &str) -> String {
         .join(" ")
 }
 
+/// Whether the label names a disease rather than a placeholder or panel term.
+pub fn explicit_disease_name(gene: &str, name: &str) -> bool {
+    let normalized = words(name);
+    !normalized.is_empty() && !PANEL_TERMS.contains(&normalized.as_str()) && !umbrella(gene, name)
+}
+
 pub(super) fn explicit_disease(gene: &str, condition: &Condition) -> bool {
-    !condition.placeholder()
-        && !PANEL_TERMS.contains(&words(&condition.name).as_str())
-        && !umbrella(gene, &condition.name)
+    !condition.placeholder() && explicit_disease_name(gene, &condition.name)
 }
 
 /// ClinVar sometimes qualifies a MONDO identifier with an extra namespace.

@@ -54,7 +54,7 @@
       if (c.closed) { out.push([c.a + ' and ' + c.b + '’s carrier screen stays closed in chapter III. ', false]); return; }
       if (!c.screened) { out.push([c.a + ' and ' + c.b + ' are not screened as a couple yet. ', false]); return; }
       if (c.shared) { out.push([c.a + ' and ' + c.b + ' have findings in the same ' + c.shared + ' gene' + (c.shared > 1 ? 's' : '') + '. Chapter III explains each finding. ', true]); }
-      else { out.push([c.a + ' and ' + c.b + ' have no shared autosomal findings in this screen. ', false]); }
+      else { out.push([c.a + ' and ' + c.b + ' have no shared autosomal findings in the gene table. ', false]); }
       if (c.x_linked) { out.push([c.x_linked + ' X-linked finding' + (c.x_linked > 1 ? 's' : '') + ' in chapter III. ', true]); }
     });
     var flags = (f.relationships || []).filter(function (r) { return r.verdict === 'mismatch' || r.verdict === 'warn'; }).length;

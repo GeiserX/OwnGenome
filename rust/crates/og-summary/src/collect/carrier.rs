@@ -37,13 +37,7 @@ pub fn matches_condition(gene: &str, panel: &str, label: &str) -> bool {
         .split(';')
         .any(|condition| words(condition) == name)
         || match gene {
-            "GJB2" => matches!(
-                name.as_str(),
-                "dfnb1a"
-                    | "autosomal recessive nonsyndromic hearing loss 1a"
-                    | "deafness autosomal recessive 1a"
-                    | "autosomal recessive gjb2 related disorders"
-            ),
+            "GJB2" => is_dfnb1a(&name) || name == "autosomal recessive gjb2 related disorders",
             "DMD" => matches!(
                 name.as_str(),
                 "duchenne muscular dystrophy" | "becker muscular dystrophy" | "dystrophinopathy"
@@ -64,6 +58,16 @@ pub fn matches_condition(gene: &str, panel: &str, label: &str) -> bool {
             ),
             _ => false,
         }
+}
+
+/// Specific names for the same GJB2 recessive condition, after normalization.
+pub(super) fn is_dfnb1a(name: &str) -> bool {
+    matches!(
+        name,
+        "dfnb1a"
+            | "autosomal recessive nonsyndromic hearing loss 1a"
+            | "deafness autosomal recessive 1a"
+    )
 }
 
 impl Carrier {
@@ -274,11 +278,16 @@ mod tests {
         let mut context = Context::production(assets);
         context.source = phase::SourceSites::Supplied;
         context.load_phase(&phase, "S", "phase.tsv").unwrap();
-        let info = "GENEINFO=GJB2:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN=Deafness,_autosomal_recessive_1A";
         let hits = Ok((
             Floor::default(),
-            [("20189400", "A", "T"), ("20189500", "G", "A")]
-                .map(|(pos, reference, alternate)| {
+            [
+                ("20189400", "A", "T", "DFNB1A"),
+                ("20189500", "G", "A", "Deafness,_autosomal_recessive_1A"),
+            ]
+                .map(|(pos, reference, alternate, label)| {
+                    let info = format!(
+                        "GENEINFO=GJB2:1;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts;CLNDN={label}"
+                    );
                     [
                         "chr13",
                         pos,
@@ -287,7 +296,7 @@ mod tests {
                         alternate,
                         ".",
                         "PASS",
-                        info,
+                        &info,
                         "GT:GQ:DP:AD",
                         "0/1:60:30:15,15",
                     ]
