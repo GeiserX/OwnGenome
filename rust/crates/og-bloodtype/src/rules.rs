@@ -1176,7 +1176,11 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         .chain(rep("RHD deleted", 2 - call))
         .collect();
     let c2 = fixed(copies, 2);
-    let basis = format!("{} (RHD copies by read depth {c2})", geno.join("/"));
+    let basis = if pseudogene_unknown {
+        format!("RHD copies by read depth {c2}")
+    } else {
+        format!("{} (RHD copies by read depth {c2})", geno.join("/"))
+    };
     if !hybrid.is_empty() {
         let list: Vec<String> = hybrid.iter().map(i64::to_string).collect();
         return Ok(Row::new(
@@ -1196,7 +1200,7 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         return Ok(Row::new(
             "RhD",
             NOT_DETERMINED,
-            format!("RHD copies by read depth {c2}"),
+            basis,
             NOT_DETERMINED,
             notes_of(&used, extra),
         ));

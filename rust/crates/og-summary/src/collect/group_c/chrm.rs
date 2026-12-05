@@ -203,7 +203,11 @@ fn mito_confirmed(assets: &str) -> Result<Result<Confirmed, String>, String> {
     Ok(Ok((snv, dels)))
 }
 
-fn mito_extended(c: &Ctx<'_>, records: &[Vec<String>], contaminated: bool) -> Result<Obj, String> {
+fn mito_extended(
+    c: &Ctx<'_>,
+    records: &[Vec<String>],
+    origin_unresolved: bool,
+) -> Result<Obj, String> {
     let mut out = Obj::new();
     let (snv, dels) = match mito_confirmed(c.assets)? {
         Ok((snv, dels)) => (Some(snv), dels),
@@ -237,7 +241,7 @@ fn mito_extended(c: &Ctx<'_>, records: &[Vec<String>], contaminated: bool) -> Re
                         .set("pos", Value::Int(py_int(col(k, "pos")?)?))
                         .set("filter", s(filter))
                         .set("af", s(afs.get(i).copied().unwrap_or(".")));
-                    if contaminated {
+                    if origin_unresolved {
                         row.put("origin_unresolved", Value::Bool(true));
                     }
                     confirmed.push(row.val());
@@ -282,7 +286,7 @@ fn mito_extended(c: &Ctx<'_>, records: &[Vec<String>], contaminated: bool) -> Re
                         .set("level_pct", Value::Float(level));
                     if let Some(k) = known {
                         row.put("known", confirmed_fields(k)?.val());
-                        if contaminated {
+                        if origin_unresolved {
                             row.put("origin_unresolved", Value::Bool(true));
                         }
                     }
@@ -500,10 +504,21 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             );
         }
     }
-    let contaminated = c
+    let contamination_note = c
         .find1(format!("mito/{}_haplocheck.txt", c.s()))
-        .and_then(|f| super::tables::haplocheck(&f.path).ok())
-        .is_some_and(|(status, _)| status.eq_ignore_ascii_case("YES"));
+        .and_then(|f| match super::tables::haplocheck(&f.path) {
+            Ok((status, _)) if status.eq_ignore_ascii_case("NO") => None,
+            Ok((status, _)) if status.eq_ignore_ascii_case("YES") => Some(
+                "Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved.",
+            ),
+            Ok(_) => Some(
+                "Haplocheck did not determine the contamination status. The origin of disease-associated variants is unresolved.",
+            ),
+            Err(_) => Some(
+                "The Haplocheck report could not be read. The origin of disease-associated variants is unresolved.",
+            ),
+        });
+    let origin_unresolved = contamination_note.is_some();
     let (mut ann, rows) = mito_annotation(c, &p)?;
     let mut listed = Vec::new();
     let mut plp = 0i128;
@@ -517,7 +532,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         if rejected.contains(&min_allele(pos, rf, al)) {
             continue;
         }
-        plp += i128::from(is_plp && !contaminated);
+        plp += i128::from(is_plp && !origin_unresolved);
         let af = r
             .get("af")
             .flatten()
@@ -533,7 +548,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
                     o.put(k, opt_s(r.get(k).flatten()));
                 }
             }
-            if is_plp && contaminated {
+            if is_plp && origin_unresolved {
                 o.put("origin_unresolved", Value::Bool(true));
             }
             o.put("polyc", Value::Bool(in_polyc(pos, rf, al)));
@@ -548,12 +563,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         ann.put("variants", Value::Array(listed));
         ann.put("clinvar_plp", Value::Int(plp));
     }
-    let mut out = mito_extended(c, &records, contaminated)?;
-    if contaminated {
-        out.put(
-            "contamination_note",
-            s("Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved."),
-        );
+    let mut out = mito_extended(c, &records, origin_unresolved)?;
+    if let Some(note) = contamination_note {
+        out.put("contamination_note", s(note));
     }
     out.put("pass", super::util::count(passed));
     out.put("heteroplasmic", super::util::count(het));
@@ -634,10 +646,7 @@ mod tests {
         let d = crate::testutil::Dir::new("chrm-flags");
         d.put_gz("mito/S_chrM_filtered.vcf.gz", &format!("{head}{vcf_body}"));
         if let Some(check) = check {
-            d.put(
-                "mito/S_haplocheck.txt",
-                format!("\"Sample\"\t\"Contamination Status\"\t\"Contamination Level\"\n\"S\"\t\"{check}\"\t\"0.10\"\n"),
-            );
+            d.put("mito/S_haplocheck.txt", check);
         }
         d.put(
             "mito/S_chrM_annotated.tsv",
@@ -765,11 +774,33 @@ mod tests {
         assert_eq!(at(called, &["af"]), &Value::Float(0.08));
 
         let passing = mixed.replace("SITE|base_qual", "SITE|SITE");
-        for check in [None, Some("NO"), Some("YES")] {
+        for (check, contaminated, unreadable) in [
+            (None, false, false),
+            (
+                Some("Sample\tContamination Status\tContamination Level\nS\tNO\t0.00\n"),
+                false,
+                false,
+            ),
+            (
+                Some("Sample\tContamination Status\tContamination Level\nS\tYES\t0.10\n"),
+                true,
+                false,
+            ),
+            (
+                Some("Sample\tContamination Status\tContamination Level\nS\tND\t.\n"),
+                true,
+                false,
+            ),
+            (Some("Sample\tunexpected column\nS\tYES\n"), true, true),
+        ] {
             let d = section_with_check(HEAD, &passing, annot, check);
             let candidate = &items(at(&d, &["confirmed"]))[0];
             assert_eq!(at(candidate, &["filter"]), &s("PASS"));
-            let contaminated = check == Some("YES");
+            if unreadable {
+                assert!(
+                    matches!(at(&d, &["contamination_note"]), Value::Str(note) if note.contains("could not be read"))
+                );
+            }
             assert_eq!(
                 at(&d, &["annotation", "clinvar_plp"]),
                 &Value::Int(i128::from(!contaminated))
