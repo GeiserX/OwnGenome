@@ -244,6 +244,36 @@ fn dominant_ret_allele_stays_in_review_without_an_open_secondary_finding() {
 }
 
 #[test]
+fn a_grouped_finding_keeps_clinvar_evidence_after_cpsr_evidence() {
+    let mut v = summary(&[], &["APC"]);
+    let mut hit = synthetic_hit("APC", "chr5", 112000000, ["A", "G"], "het");
+    hit["clinvar_condition"] = json!("Synthetic test condition");
+    v["sections"]["clinvar"]["data"]["hits"] = json!([hit]);
+    v["sections"]["clinvar"]["data"]["count"] = json!(1);
+    v["sections"]["cpsr"]["data"]["plp"][0] = json!({
+        "gene": "APC", "variant": "chr5:112000000 A>G", "genotype": "het",
+        "final": "Pathogenic", "authority": "CPSR", "clinvar": "Pathogenic",
+        "cpsr": "Likely pathogenic", "inheritance": "AD"
+    });
+    let g = genome("merged-evidence", &v, SHOWN);
+    let result = structured(
+        &server(&g, &[Kind::Act, Kind::Sensitive]),
+        "og_findings",
+        json!({"gene": "APC"}),
+    );
+    assert_eq!(result["total"], 1, "{result}");
+    let item = &result["items"][0];
+    let evidence = item["evidence"].as_array().unwrap();
+    assert!(
+        evidence
+            .iter()
+            .any(|e| e["value"] == "Synthetic test condition"),
+        "{item}"
+    );
+    assert!(item.get("evidence_omitted").is_none(), "{item}");
+}
+
+#[test]
 fn same_allele_keeps_visible_source_genes() {
     let mut v = summary(&[], &[]);
     let hit = synthetic_hit("BRCA1,NBR2", "chr17", 1234567, ["A", "G"], "het");

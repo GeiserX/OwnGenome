@@ -184,6 +184,8 @@ fn suffix(name: &str) -> Option<char> {
 /// `'HLA-B*57:01:01:02'` cut to `'*57:01'`. An expression suffix stays:
 /// `'HLA-A*02:53:01N'` is `'*02:53N'`, the null allele's two-field name.
 pub fn two_fields(allele: &str, gene: &str) -> String {
+    let allele = bare_hla_name(allele);
+    let gene = bare_hla_name(gene);
     let name = allele.strip_prefix(gene).unwrap_or(allele);
     let name = if name.starts_with('*') {
         name.to_owned()
@@ -294,14 +296,18 @@ impl Allele {
     }
 }
 
+fn bare_hla_name(name: &str) -> &str {
+    let name = strip(name);
+    name.strip_prefix("HLA-").unwrap_or(name)
+}
+
 /// Whether two T1K rows carry the same allele candidates and qualities.
 /// Alleles are unphased, and candidate order within an allele is immaterial.
 pub fn same_t1k_evidence(left: &[Allele], right: &[Allele]) -> bool {
     fn names(name: &str) -> Vec<&str> {
         let mut names: Vec<_> = name
             .split(',')
-            .map(strip)
-            .map(|name| name.strip_prefix("HLA-").unwrap_or(name))
+            .map(bare_hla_name)
             .filter(|name| !name.is_empty())
             .collect();
         names.sort_unstable();
@@ -351,10 +357,14 @@ pub fn read_t1k(path: &str, genes: &[&str]) -> Result<T1k, Error> {
                     .get(i + 2)
                     .and_then(|q| pycompat::num::parse_float(q).ok())
                     .unwrap_or(-1.0);
-                Some(Allele {
-                    name: name.to_owned(),
-                    quality,
-                })
+                let name = name
+                    .split(',')
+                    .map(bare_hla_name)
+                    .filter(|name| !name.is_empty())
+                    .map(|name| format!("HLA-{name}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                Some(Allele { name, quality })
             })
             .collect::<Vec<_>>();
         match out.iter_mut().find(|(g, _)| g == fields[0]) {
@@ -456,6 +466,17 @@ fn match_pair(t1k: &[Vec<String>], ot: &[String]) -> Option<Vec<String>> {
     } else {
         None
     }
+}
+
+/// Whether a step 36 diploid call is compatible with both saved T1K alleles.
+pub fn hla_consensus_matches_t1k(gene: &str, alleles: &[&str], consensus: &str) -> bool {
+    let [first, second] = alleles else {
+        return false;
+    };
+    let pair = [candidates(gene, first), candidates(gene, second)];
+    let calls = consensus.split('/').map(str::to_owned).collect::<Vec<_>>();
+    pharmcat_ambiguity(gene, alleles).is_none()
+        && match_pair(&expressed_pair(&pair), &calls).is_some()
 }
 
 /// Whether the callers agree after removing an expression suffix from
@@ -1319,6 +1340,22 @@ mod tests {
         assert_eq!(row.reason, "T1K and OptiType disagree at two fields");
         let row = hla_row("HLA-A", Some(&t1k), None, true);
         assert_eq!(row.reason, NO_OPTITYPE);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn equivalent_t1k_spellings_give_the_same_passing_call_in_either_order() {
+        let d = tmp("duplicate-spellings");
+        let full = "HLA-A\t2\tHLA-A*02:01:01\t10\t60\tHLA-A*24:02:01\t9\t60\n";
+        let short = full.replace("\tHLA-A*", "\tA*");
+        let ot = read_optitype(&put(&d, "o.tsv", &optitype("A*24:02", "A*02:01"))).unwrap();
+        let expected = read_t1k(&put(&d, "single.tsv", full), &HLA_GENES).unwrap();
+        for rows in [format!("{short}{full}"), format!("{full}{short}")] {
+            let t1k = read_t1k(&put(&d, "duplicate.tsv", &rows), &HLA_GENES).unwrap();
+            let row = hla_row("HLA-A", Some(&t1k), Some(&ot), true);
+            assert_eq!(row.decision, Decision::Passed("*02:01/*24:02".to_owned()));
+            assert_eq!(t1k, expected);
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 
