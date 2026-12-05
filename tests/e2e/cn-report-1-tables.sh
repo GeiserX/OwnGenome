@@ -104,9 +104,9 @@ TSV=$(cat "${C}/couple/couple_${A}_${B}.tsv" 2>/dev/null)
 MD=$(cat "${C}/couple/couple_${A}_${B}.md" 2>/dev/null)
 check "step 39: CNR_A's CYP21A2 deletion is a row of the couple table" \
   has "^CYP21A2	.*one_partner	.*CYP21A2 deletion from depth and PSV sites \(CYP21A2 1 copies, RCCX module total 3 of 4\)" "$TSV"
-check "step 39: the shared-findings section has its heading" has "^## Findings in the same gene in both partners$" "$MD"
+check "step 39: the shared-findings section has its heading" has "^## Shared findings in non-X-linked genes$" "$MD"
 check "step 39: the shared-findings heading names read depth" \
-  has "No listed gene with findings in both partners in the gene table\. See the read-depth candidates below\." "$MD"
+  has "No listed non-X-linked gene has findings in both partners in the gene table\. See the read-depth candidates below\." "$MD"
 check "step 39: CFTRdele2,3 present in both is named" \
   has "^- \*\*CFTR\*\*: ${A}: CFTRdele2,3 present \(read depth, step 35: 1 of 2 copies\); ${B}: CFTRdele2,3 present" "$MD"
 
