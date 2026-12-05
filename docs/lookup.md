@@ -25,13 +25,14 @@ Most questions about a genome are about one variant or one gene, often one a doc
 
 | File | Needed | What it gives |
 |---|---|---|
-| `${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz` (step 3) | yes (else the VCF) | the genotype and available evidence at positions represented in the file |
+| `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` (step 3) | yes | a variant call at a site |
+| `${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz` (step 3) | optional, with the recorded pair and indexes | a variant or a reference genotype at a covered site |
 | `${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz` (step 30) or `_vep.vcf.gz` (step 13) | no | gene, consequence, HGVS, ClinVar, gnomAD of your variants |
 | `${SAMPLE}/summary.json` (`generate-report.sh`) | no | what the reports say |
 | `reference/consumer/23andme_v5_sites_dbsnp<build>.tsv.gz` (`setup.sh --consumer-sites`) | no | the position of 613,971 rsIDs, also where you match the reference |
 | `reference/gencode.v<release>.basic.genes.gtf` (`setup.sh`) | for gene queries | the gene's GRCh38 span |
 
-Without a gVCF the command reads the VCF and says so: a site where you match the reference then reads as a no call.
+Without a recorded, indexed gVCF companion, the command reads the variant VCF and says so. A reference site then reads as a no call. If a recorded pair fails validation, the lookup stops.
 
 How an rsID is found, in this order: the consumer site table, then `assets/traits.tsv` and `assets/bloodtype_markers.tsv`, then the ID column and VEP's `Existing_variation` of the annotated VCF. The annotated VCF only holds variants you carry, so an rsID where you match the reference is found only through the site table. If none of them has it, look the rsID up on [dbSNP](https://www.ncbi.nlm.nih.gov/snp/) and ask for its GRCh38 position instead.
 
@@ -89,7 +90,7 @@ Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the
 
 ## Runtime
 
-One container starts for the whole command, whatever the number of queries. With indexed files a site or a gene takes well under a second inside it: only the region is read. An rsID that is in neither the site table nor the pipeline tables makes the command read the whole annotated VCF once, for all such rsIDs of the command line together, on two cores. A file without a `.tbi` or `.csi` index is streamed whole for each region, with a note: the answer is the same and only the records in the region are kept in memory, but on a whole genome it takes minutes. `bcftools index -t` makes it fast. An index older than its file, as when the file was replaced after the index was built, may lack a chromosome the new file has. So when such an index does not list the queried chromosome, the file is streamed whole, with a note; `bcftools index -f -t` rebuilds the index. An older index that lists the chromosome is still used: a Nextflow output directory often holds an index dated a little before its file, because the small index finishes copying first.
+The lookup answers all queries in one container after checking the indexed inputs. With indexed files a site or a gene takes well under a second inside it: only the region is read. An rsID that is in neither the site table nor the pipeline tables makes the command read the whole annotated VCF once, for all such rsIDs of the command line together, on two cores. A file without a `.tbi` or `.csi` index is streamed whole for each region, with a note: the answer is the same and only the records in the region are kept in memory, but on a whole genome it takes minutes. `bcftools index -t` makes it fast. An index older than its file, as when the file was replaced after the index was built, may lack a chromosome the new file has. So when such an index does not list the queried chromosome, the file is streamed whole, with a note; `bcftools index -f -t` rebuilds the index. An older index that lists the chromosome is still used: a Nextflow output directory often holds an index dated a little before its file, because the small index finishes copying first.
 
 ## Notes
 
