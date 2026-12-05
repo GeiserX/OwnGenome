@@ -43,9 +43,14 @@ if [ "$PANEL" = none ] || [ ! -s "${PANEL}/DONE" ]; then
 fi
 S="${GENOME_DIR}/${SAMPLE}"
 GVCF="${S}/vcf/${SAMPLE}.g.vcf.gz"
+VCF="${S}/vcf/${SAMPLE}.vcf.gz"
 OUTDIR="${S}/ancient"
+for f in "$GVCF" "$REF_FASTA" "${REF_FASTA}.fai"; do
+  [ -f "$f" ] || { echo "ERROR: File not found: ${f}. Step 44 reads the gVCF of step 3 (a variant-only VCF cannot tell a reference match from a site without reads)." >&2; exit 1; }
+done
+[ -f "$VCF" ] || { echo "ERROR: File not found: ${VCF}" >&2; exit 1; }
 mkdir -p "$OUTDIR"
-prepare_variant_inputs "${S}/vcf/${SAMPLE}.vcf.gz" "$GVCF" required "$OUTDIR"
+prepare_variant_inputs "$VCF" "$GVCF" required "$OUTDIR"
 GVCF=$CHECKED_GVCF
 WORK="${OUTDIR}/work"
 RELEASE=$(awk -F'\t' '$1 == "release" {print $2}' "${PANEL}/DONE")
@@ -57,9 +62,6 @@ echo "  Input:  ${GVCF}"
 echo "  Panel:  ${PANEL}"
 echo "  Output: ${OUTDIR}/"
 echo "============================================"
-for f in "$GVCF" "$REF_FASTA" "${REF_FASTA}.fai"; do
-  [ -f "$f" ] || { echo "ERROR: File not found: ${f}. Step 44 reads the gVCF of step 3 (a variant-only VCF cannot tell a reference match from a site without reads)." >&2; exit 1; }
-done
 P=$(cpath "$PANEL")
 W=$(cpath "$WORK")
 O=$(cpath "$OUTDIR")

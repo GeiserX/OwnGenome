@@ -59,9 +59,11 @@ bcftools query -f '%ALT\n' "$IN" | grep -cE '^(<\*>|<NON_REF>|\.)$' || true
 bcftools view --no-version -h "$IN" | grep -vE '^(##(fileformat|FILTER|INFO|FORMAT|ALT|contig)=|#CHROM)' || true
 ```
 
-The first line lists the contigs that hold records. `chr1 chr2 ...` is what the pipeline needs, and `1 2 ...` needs step 2. The second counts reference-only records, and anything above 0 means a gVCF that needs step 3. The third prints the header lines step 4 removes. Those often hold your name, your sample id, a file name or the provider's command lines.
+The first line lists the contigs that hold records. Nextflow accepts `chr1 chr2 ...` and normalizes primary aliases such as `1 2 ...` in an indexed working copy. If both names for a chromosome appear, precheck stops. The second counts reference-only records, and anything above 0 means a gVCF that needs step 3. The third prints the header lines step 4 removes. Those often hold your name, your sample id, a file name or the provider's command lines.
 
-## 2. Rename the contigs (Ensembl names only)
+## 2. Rename contigs manually (optional)
+
+For a separate tool that needs canonical names, you can make your own copy. Check that the proposed map will leave a single name per chromosome.
 
 ```bash
 for c in $(seq 1 22) X Y; do echo "$c chr$c"; done > chr_map.txt
@@ -71,7 +73,7 @@ bcftools index -t "$LABEL.chr.vcf.gz"
 IN="$LABEL.chr.vcf.gz"
 ```
 
-This is the command the pipeline prints when it stops on contig names. The map covers the 25 main contigs. Scaffolds keep their Ensembl names, which no GRCh38 reference here has. The ClinVar screen leaves them out, and nothing else reads them, so dropping them is fine too.
+The map covers the 25 primary chromosomes. Scaffolds keep their Ensembl names, which no GRCh38 reference here has. The ClinVar screen leaves them out, and nothing else reads them, so dropping them is fine too.
 
 ## 3. Remove the reference blocks (gVCF only)
 
