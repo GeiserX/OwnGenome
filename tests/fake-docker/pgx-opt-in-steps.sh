@@ -256,8 +256,22 @@ jq -e '.sections.pharmcat.source == "vcf/sample1.report.json"
        and .sections.cpic.state == "unreadable"
        and (.sections.cpic.note | contains("predates the selected PharmCAT report"))' "$PGX_SUMMARY" > /dev/null \
   || fail "summary did not select the newer Bash report and discard CPIC from before it"
+summary="${G}/sample1/pypgx/sample1_pypgx_summary.tsv"
+mkdir -p "${summary%/*}"
+printf 'Gene\tDiplotype\tPhenotype\tDefining_variants\nCYP2C19\tIndeterminate\tIndeterminate (CYP2C19 rs4244285-A needs diplotype review)\trs4244285-A observed (1 copy)\n' > "$summary"
+touch -t 202601011202 "$summary"
+: > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-bash-newer "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has cpic-bash-newer 'Input: .*vcf/sample1\.report\.json$'
+output_has cpic-bash-newer 'PyPGx summary predates the selected PharmCAT report'
+if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--pypgx'; then
+  fail "step 27 passed an older PyPGx summary into PharmCAT reconciliation"
+fi
+touch -t 202601011204 "$summary"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-current-pypgx "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
+  "step 27 dropped a current PyPGx summary"
 
 printf 'Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*2\tIntermediate Metabolizer\tnon-normal\n' > "$PHENO"
 printf 'CPIC recommendations\n' > "$REC"

@@ -291,6 +291,8 @@ struct Evidence {
     alts: BTreeMap<String, i64>,
     /// Different calls of one ALT disagree about its dosage.
     incompatible: bool,
+    /// Repeated ALT readings do not agree on phase.
+    phase_conflict: bool,
     /// Why the first weak call of a marker ALT is weak.
     alt_weak: Option<String>,
 }
@@ -308,6 +310,13 @@ impl Evidence {
                     self.alts.insert(alt.clone(), copies);
                 }
             }
+        }
+        if let Some(best) = &self.best
+            && best.weight == Weight::Alt
+            && r.weight == Weight::Alt
+            && best.phase != r.phase
+        {
+            self.phase_conflict = true;
         }
         let loser = match &mut self.best {
             Some(b) if r.weight > b.weight => Some(std::mem::replace(b, r)),
@@ -354,7 +363,8 @@ impl Evidence {
             } else {
                 b.weak.clone()
             };
-            site.phase = if b.weight == Weight::Alt && self.alts.len() == 1 {
+            site.phase = if b.weight == Weight::Alt && self.alts.len() == 1 && !self.phase_conflict
+            {
                 b.phase.clone()
             } else {
                 None

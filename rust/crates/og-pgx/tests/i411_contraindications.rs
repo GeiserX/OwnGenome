@@ -73,7 +73,7 @@ fn isolated_heterozygous_hprt1_does_not_trigger_a_deficiency_warning() {
         assert!(warnings(&out).is_empty(), "{gt}: {out:#?}");
         assert!(out.iter().any(|l| l.contains("NOTE:")), "{gt}: {out:#?}");
     }
-    for gt in ["1", "1/1", "1|1"] {
+    for gt in ["1", "1/1", "1|1", "hom"] {
         let out = lines(&[hit("HPRT1", "134499000", "A", gt)]);
         assert_eq!(warnings(&out).len(), 1, "{gt}: {out:#?}");
         assert!(
@@ -85,7 +85,7 @@ fn isolated_heterozygous_hprt1_does_not_trigger_a_deficiency_warning() {
 
 #[test]
 fn both_copies_or_two_variants_in_a_urea_cycle_gene_warn() {
-    for gt in ["1/1", "1|1"] {
+    for gt in ["1/1", "1|1", "hom"] {
         let out = lines(&[hit("ASS1", "40000000", "A", gt)]);
         assert_eq!(warnings(&out).len(), 1, "{gt}: {out:#?}");
         assert!(
