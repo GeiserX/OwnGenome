@@ -18,6 +18,8 @@
 //!   the outputs the collector reads.
 
 use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -1140,6 +1142,22 @@ fn each_multi_snp_rule_prints_its_trait_and_result_in_the_html_report() {
             .find(|r| r["rule"] == rid)
             .unwrap();
         assert_eq!(line["result"], want, "{rid}");
+        if rid == "APOL1" {
+            let (_, html) = reports(&summary(&d));
+            assert!(
+                html.contains("2 G1 copies detected. The combined APOL1 genotype is unresolved."),
+                "two G1 copies with no G2 coverage remain visible as unresolved"
+            );
+            w.dir("S/vcf");
+            let file = std::fs::File::create(w.path("S/vcf/S.g.vcf.gz")).unwrap();
+            let mut gvcf = og_io::bgzf::Writer::new(file, NonZeroUsize::MIN).unwrap();
+            gvcf.write_all(
+                b"##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                  chr22\t36265990\t.\tA\t<NON_REF>\t50\tPASS\tEND=36266010\tGT:GQ:DP\t0/0:50:22\n",
+            )
+            .unwrap();
+            gvcf.finish().unwrap();
+        }
         let (_, html) = reports(&summary(&d));
         assert!(
             html.contains(&e(line["trait"])) && html.contains(&e(want)),
