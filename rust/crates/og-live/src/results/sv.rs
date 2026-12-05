@@ -231,7 +231,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let status = repeats::reading_status(d, l)?;
                 let shown = match status.as_str() {
                     "" => "not graded".to_owned(),
-                    "not graded" | "not sized" => status.clone(),
+                    "not graded" | "not sized" => status,
                     _ => format!("\"{status}\""),
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
@@ -261,7 +261,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     ".".into()
                 });
                 rows.push(r);
-                gauge.push((l.clone(), status));
+                gauge.push((l.clone(), repeats::status(l)?));
                 penetrance.push(val(l, "penetrance").clone());
             }
             out.fact("Loci tested", cell(val(d, "records")));

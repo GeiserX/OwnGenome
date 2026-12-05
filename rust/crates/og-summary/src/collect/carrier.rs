@@ -76,6 +76,8 @@ pub fn condition_key(gene: &str, label: &str) -> String {
     let name = words(label);
     if gene == "GJB2" && is_dfnb1a(&name) {
         "dfnb1a".to_owned()
+    } else if gene == "HBB" && name == "sickle cell anaemia" {
+        "sickle cell anemia".to_owned()
     } else {
         name
     }

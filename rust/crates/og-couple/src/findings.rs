@@ -290,10 +290,11 @@ pub fn clinvar(
             gt
         };
         let allele_count = r[4].split(',').count();
-        if !gt
-            .split(['/', '|'])
-            .all(|a| a == "." || a.parse::<usize>().is_ok_and(|n| n <= allele_count))
-        {
+        if !gt.split(['/', '|']).all(|a| {
+            a == "."
+                || a.parse::<usize>()
+                    .is_ok_and(|n| n <= allele_count && n.to_string() == a)
+        }) {
             return Err(Die::one(format!(
                 "{path}: ClinVar VCF for {sample} not assessed: invalid GT"
             )));
@@ -393,7 +394,9 @@ pub fn clinvar(
                 && matches!(r[6], "PASS" | ".")
                 && sample_field("FT").is_none_or(|ft| matches!(ft, "" | "PASS" | "."))
                 && info_get(r[7], "PGP_PART_OF").is_none()
-                && info_get(r[7], "PGP_ONE_ALLELE").is_none();
+                && info_get(r[7], "PGP_ONE_ALLELE").is_none()
+                // The joined row does not verify that its parts are in cis.
+                && info_get(r[7], "PGP_JOINED_FROM").is_none();
             // VCV 17011 includes both dominant and recessive assertions.
             // A projected recessive name alone cannot resolve p.Arg75Trp.
             let r75w = g == "GJB2"
@@ -808,7 +811,14 @@ fn fmr1(cn: &str, ci: Option<&str>, filter: &str) -> Option<Finding> {
         } else {
             expanded += u8::from(n >= 55);
             unresolved = true;
-            format!("{n} CGG ({}, no usable interval)", band(n))
+            if let Some((lo, hi)) = reported_interval {
+                format!(
+                    "{n} CGG ({}, reported interval {lo}–{hi} conflicts with the estimate)",
+                    band(n)
+                )
+            } else {
+                format!("{n} CGG ({}, no usable interval)", band(n))
+            }
         };
         alleles.push(label);
     }

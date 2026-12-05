@@ -156,15 +156,22 @@ fn a3_only_supported_calls_enable_the_genotype_chart() {
     let cftr = |gt| hit("chr7\t117500000\t.\tA\tG", "CFTR", "Cystic_fibrosis", gt);
     let good = cftr("0/1:60:30");
     let weak = cftr("0/1:12:30");
+    let joined = good.replacen(
+        "GENEINFO=",
+        "PGP_JOINED_FROM=chr7:117500000:A:G|chr7:117500003:T:C;GENEINFO=",
+        1,
+    );
     for (variants, model) in [
         (good.clone(), "ar_het_cross"),
         (weak, "."),
+        (joined, "."),
         (good.clone() + &good, "."),
     ] {
         let (rc, log) = run(&t, &vcf("A", &variants), &vcf("B", &good), &[]);
         assert_eq!(rc, 0, "{log}");
         let rows = by_gene(&t.path("out/couple_A_B.tsv"));
         assert_eq!(cell(&rows, "CFTR", "genotype_model"), model);
+        assert_ne!(cell(&rows, "CFTR", "findings_a"), ".");
         assert!(!cell(&rows, "CFTR", "explanation").contains("affected"));
     }
 
@@ -257,6 +264,7 @@ fn a5_fmr1_reports_repeat_bands_and_transmission_separately() {
             "one of the two expanded maternal alleles",
         ),
         ("30/198:29-31/192-208", "transmission unresolved"),
+        ("30/31:29-31/59-61", "transmission unresolved"),
     ] {
         let mother = format!("A={}", t.put("mother.vcf", &repeats("A", call)));
         let (rc, log) = run(&t, &a, &b, &["--eh", &mother, "--eh", &father]);
@@ -275,6 +283,9 @@ fn a5_fmr1_reports_repeat_bands_and_transmission_separately() {
         }
         if call.contains("198") {
             assert!(finding.contains("unresolved repeat band"));
+        }
+        if call.starts_with("30/31") {
+            assert!(finding.contains("reported interval 59–61 conflicts with the estimate"));
         }
     }
 }
@@ -423,6 +434,17 @@ fn a6_validates_completion_and_chooses_the_named_sample() {
         assert!(rows.contains_key("CFTR"), "{name}: {rows:?}");
         assert!(read(&t.path("out/couple_A_B.md")).contains("| B | 0 / 0 |"));
     }
+
+    let t = Dir::new("gate-a6-other-sample-only");
+    let (rc, log) = run(&t, &vcf("A\tother", &rec), &b, &[]);
+    assert_eq!(rc, 0, "{log}");
+    assert!(!by_gene(&t.path("out/couple_A_B.tsv")).contains_key("CFTR"));
+
+    let padded = rec.replacen("0/0:60:30", "00/00:60:30", 1);
+    let (rc, log) = run(&t, &vcf("A\tother", &padded), &b, &[]);
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("invalid GT"), "{log}");
+    assert!(read(&t.path("out/couple_A_B.tsv")).is_empty());
 }
 
 #[test]
@@ -803,6 +825,19 @@ fn a_zero_findings_pair_can_repeat_and_a_colliding_pair_is_preserved() {
         let (rc, log) = run_pair("A", "couple_carrier", true);
         assert_eq!(rc, 0, "{log}");
     }
+    let blocked = t.path("out/A_couple_carrier.tsv");
+    let extra_copy = read(&t.path("out/couple_carrier_couple_carrier.tsv"));
+    std::fs::remove_file(&blocked).unwrap();
+    std::fs::create_dir(&blocked).unwrap();
+    let (rc, log) = run_pair("A", "couple_carrier", false);
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("A_couple_carrier.tsv"), "{log}");
+    assert!(!read(&t.path("out/couple_A_couple_carrier.md")).is_empty());
+    std::fs::remove_dir(&blocked).unwrap();
+    t.put("out/couple_carrier_couple_carrier.tsv", &extra_copy);
+    let (rc, log) = run_pair("A", "couple_carrier", true);
+    assert_eq!(rc, 0, "{log}");
+
     let (rc, log) = run_pair("A", "B_C", true);
     assert_eq!(rc, 0, "{log}");
     let tsv = t.path("out/couple_A_B_C.tsv");

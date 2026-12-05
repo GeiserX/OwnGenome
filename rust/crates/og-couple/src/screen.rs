@@ -478,17 +478,20 @@ fn discard_reports(out_dir: &Path, couples: &BTreeSet<(String, String)>) -> Resu
     for (a, b) in couples {
         let tsv = out_dir.join(format!("couple_{a}_{b}.tsv"));
         let md = tsv.with_extension("md");
+        let prior_errors = errors.len();
         let mut saved_pair = false;
         let mut discard = Vec::new();
+        let mut discard_md = !a.contains('_') && !b.contains('_');
         // Either underscore can make the same filename name another pair.
         // Resolve both outputs together, including a header-only TSV.
-        if !a.contains('_') && !b.contains('_') {
-            discard.extend([tsv, md]);
+        if discard_md {
+            discard.push(tsv);
         } else {
             match previous_pair(&tsv, &md) {
                 Ok(Some((left, right))) if &left == a && &right == b => {
                     saved_pair = true;
-                    discard.extend([tsv, md]);
+                    discard_md = true;
+                    discard.push(tsv);
                 }
                 Ok(Some(_)) => errors.push(format!("{} belongs to another couple", tsv.display())),
                 Ok(None) => {}
@@ -513,8 +516,12 @@ fn discard_reports(out_dir: &Path, couples: &BTreeSet<(String, String)>) -> Resu
                 )),
             }
         }
-        for path in discard {
-            match std::fs::remove_file(&path) {
+        for path in discard.iter().chain(discard_md.then_some(&md)) {
+            // Keep the pair heading for ownership verification on retry.
+            if path == &md && saved_pair && errors.len() != prior_errors {
+                continue;
+            }
+            match std::fs::remove_file(path) {
                 Ok(()) => removed = true,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => errors.push(format!(
