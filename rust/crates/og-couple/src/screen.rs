@@ -21,10 +21,9 @@
 //!
 //! Without `--par-bed` the PARs are GRCh38's, the rows of `assets/par_grch38.bed`.
 //!
-//! Every couple is computed before anything is written: an input problem in
-//! any couple stops the screen with no table at all, never with the tables
-//! of the couples before it. Exits 1 when no couple could be screened, 2 on
-//! an input problem.
+//! A rerun discards prior outputs for the named pairs before checking the
+//! screen inputs. Every couple is computed before any new report is written.
+//! Exits 1 when no couple could be screened, 2 on an input problem.
 
 use crate::args::{self, Kind, Spec};
 use crate::cn::{self, Intervals};
@@ -33,7 +32,7 @@ use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
 use og_pedigree::Die;
 use std::collections::{BTreeSet, HashMap};
-use std::io::Write;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 const USAGE: &str =
@@ -128,9 +127,6 @@ struct Written {
 
 fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
     let req = |k: &str| a.one(k).unwrap_or_default();
-    let genes_path = req("--genes");
-    let list = CarrierList::read(genes_path)?;
-    let index = GeneIndex::new(&list);
     let pedigree = req("--pedigree");
     let (rows, errors) = og_pedigree::read_pedigree(pedigree)?;
     let mut declared = HashMap::new();
@@ -145,6 +141,58 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
     if !errors.is_empty() || !more.is_empty() {
         return Err(Die::new(errors.into_iter().chain(more).collect()));
     }
+    let sexes: HashMap<String, Option<String>> = members
+        .iter()
+        .map(|(s, m)| (s.clone(), m.sex.clone()))
+        .collect();
+    let couples: BTreeSet<(String, String)> = members
+        .iter()
+        .filter_map(|(s, m)| {
+            let p = m.partner.as_ref()?;
+            Some(if s <= p {
+                (s.clone(), p.clone())
+            } else {
+                (p.clone(), s.clone())
+            })
+        })
+        .collect();
+    if couples.is_empty() {
+        return Err(Die {
+            lines: vec![format!(
+                "{pedigree} marks no two people as partners (the partner column): there is no couple to screen."
+            )],
+            code: 1,
+        });
+    }
+    // couple_<x>_<y> must name one couple: with "_" in the ids, A and B_C
+    // and A_B and C would write the same files.
+    let mut names: HashMap<String, &(String, String)> = HashMap::new();
+    for c in &couples {
+        if let Some(o) = names.insert(format!("couple_{}_{}", c.0, c.1), c) {
+            return Err(Die::one(format!(
+                "{pedigree}: the couples {} + {} and {} + {} would both write couple_{}_{}.tsv: rename a sample",
+                o.0, o.1, c.0, c.1, c.0, c.1
+            )));
+        }
+    }
+    for (a, b) in &couples {
+        for sample in [a, b] {
+            let name = format!("{sample}_couple_carrier");
+            if names.contains_key(&name) {
+                return Err(Die::one(format!(
+                    "{pedigree}: a pair report and {sample}'s partner copy would both write {name}.tsv"
+                )));
+            }
+        }
+    }
+    let out_dir = req("--out-dir");
+    if discard_reports(Path::new(out_dir), &couples)? {
+        said.push(format!(
+            "Discarded previous couple carrier reports in {out_dir} before screening."
+        ));
+    }
+    let list = CarrierList::read(req("--genes"))?;
+    let index = GeneIndex::new(&list);
     let mut inputs: HashMap<&str, Vec<(String, String)>> = HashMap::new();
     for what in INPUTS {
         inputs.insert(what, kv(a.many(&format!("--{what}")), what)?);
@@ -191,41 +239,6 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
         }
     }
     let par = Pars::read(a.one("--par-bed"))?;
-    let sexes: HashMap<String, Option<String>> = members
-        .iter()
-        .map(|(s, m)| (s.clone(), m.sex.clone()))
-        .collect();
-    let couples: BTreeSet<(String, String)> = members
-        .iter()
-        .filter_map(|(s, m)| {
-            let p = m.partner.as_ref()?;
-            Some(if s <= p {
-                (s.clone(), p.clone())
-            } else {
-                (p.clone(), s.clone())
-            })
-        })
-        .collect();
-    if couples.is_empty() {
-        return Err(Die {
-            lines: vec![format!(
-                "{pedigree} marks no two people as partners (the partner column): there is no couple to screen."
-            )],
-            code: 1,
-        });
-    }
-    // couple_<x>_<y> must name one couple: with "_" in the ids, A and B_C
-    // and A_B and C would write the same files.
-    let mut names: HashMap<String, &(String, String)> = HashMap::new();
-    for c in &couples {
-        if let Some(o) = names.insert(format!("couple_{}_{}", c.0, c.1), c) {
-            return Err(Die::one(format!(
-                "{pedigree}: the couples {} + {} and {} + {} would both write couple_{}_{}.tsv: rename a sample",
-                o.0, o.1, c.0, c.1, c.0, c.1
-            )));
-        }
-    }
-    let out_dir = req("--out-dir");
     std::fs::create_dir_all(out_dir)
         .map_err(|e| Die::one(format!("cannot create {out_dir}: {e}")))?;
     let mut done: Vec<Written> = Vec::new();
@@ -262,7 +275,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     "Carrier deletion alleles of {s}: no interval table (step 35)."
                 ));
             }
-            let cv = findings::clinvar(of("clinvar", s).unwrap_or_default(), &list, sex, &par)?;
+            let cv = findings::clinvar(of("clinvar", s).unwrap_or_default(), s, &list, sex, &par)?;
             let mut f = cv.findings;
             let low = f.iter().filter(|x| x.hypomorph.is_none() && x.low).count();
             let mut info = Assessed {
@@ -295,9 +308,24 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                          placed on exons."
                     ));
                 }
+                (Some(_), Some(exons)) if !exons.has_gene_names() => {
+                    info.delly = "not assessed (exon BED lacks gene names)".to_owned();
+                    gaps.push(format!("Deletions of {s}: supply a BED with coding-transcript exon gene names in column four."));
+                }
                 (Some(p), Some(exons)) => {
-                    let (d, skip) = findings::delly(p, &index, exons, sex, &par, benign.as_ref())?;
-                    info.delly = format!("{} over exons of listed genes", d.len());
+                    let (d, skip) =
+                        findings::delly(p, s, &index, exons, sex, &par, benign.as_ref())?;
+                    info.delly = if exons.has_unnamed {
+                        gaps.push(format!(
+                            "Deletions of {s}: exons with missing gene names are unassessed."
+                        ));
+                        format!(
+                            "{} over named exons; exons with missing gene names are unassessed",
+                            d.len()
+                        )
+                    } else {
+                        format!("{} over exons of listed genes", d.len())
+                    };
                     if skip.short > 0 {
                         info.delly +=
                             &format!("; {} shorter than {SV_MIN_SIZE} bp set aside", skip.short);
@@ -345,8 +373,14 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 ));
             }
             if let Some(p) = of("eh", s) {
-                let r = findings::repeats(p, &list)?;
-                info.eh = format!("{} expanded", r.len());
+                let r = findings::repeats(p, s, &list)?;
+                let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
+                let unresolved = r.iter().filter(|f| f.low).count();
+                info.eh = if unresolved == 0 {
+                    format!("{expanded} expanded")
+                } else {
+                    format!("{expanded} expanded, {unresolved} unresolved")
+                };
                 f.extend(r);
             } else {
                 info.eh = "not assessed (no ExpansionHunter, step 09)".to_owned();
@@ -434,6 +468,82 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
     }
     *said = full;
     Ok(())
+}
+
+/// An input failure must leave no previous report that a reader could use
+/// as the result of this screen.
+fn discard_reports(out_dir: &Path, couples: &BTreeSet<(String, String)>) -> Result<bool, Die> {
+    let mut removed = false;
+    let mut errors = Vec::new();
+    for (a, b) in couples {
+        for (name, sample) in [
+            (format!("couple_{a}_{b}.tsv"), None),
+            (format!("couple_{a}_{b}.md"), None),
+            (format!("{a}_couple_carrier.tsv"), Some(a.as_str())),
+            (format!("{b}_couple_carrier.tsv"), Some(b.as_str())),
+        ] {
+            let path = out_dir.join(&name);
+            if name.starts_with("couple_") && name.ends_with("_couple_carrier.tsv") {
+                match report_partners(&path) {
+                    Ok(Some((left, right))) => {
+                        let ours = match sample {
+                            Some(id) => id == left || id == right,
+                            None => a == &left && b == &right,
+                        };
+                        if !ours {
+                            errors.push(format!("{} belongs to another couple", path.display()));
+                            continue;
+                        }
+                    }
+                    Ok(None) => {
+                        errors.push(format!(
+                            "cannot verify ownership of previous report {}; use a separate output directory",
+                            path.display()
+                        ));
+                        continue;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => {
+                        errors.push(format!(
+                            "cannot verify previous report {}: {e}",
+                            path.display()
+                        ));
+                        continue;
+                    }
+                }
+            }
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed = true,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => errors.push(format!(
+                    "cannot discard previous report {}: {e}",
+                    path.display()
+                )),
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(removed)
+    } else {
+        Err(Die::new(errors))
+    }
+}
+
+/// Pair reports and partner copies share a TSV layout. For an ambiguous
+/// filename, the first data row identifies who the existing report covers.
+fn report_partners(path: &Path) -> io::Result<Option<(String, String)>> {
+    let mut lines = BufReader::new(std::fs::File::open(path)?).lines();
+    let (Some(header), Some(row)) = (lines.next().transpose()?, lines.next().transpose()?) else {
+        return Ok(None);
+    };
+    let column = |name| header.split('\t').position(|column| column == name);
+    let (Some(a), Some(b)) = (column("partner_a"), column("partner_b")) else {
+        return Ok(None);
+    };
+    let fields: Vec<_> = row.split('\t').collect();
+    Ok(fields.get(a).zip(fields.get(b)).and_then(|(left, right)| {
+        (!left.is_empty() && !right.is_empty()).then(|| ((*left).to_owned(), (*right).to_owned()))
+    }))
 }
 
 /// Writes `text` to `path` through a temporary file renamed into place.

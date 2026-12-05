@@ -530,3 +530,106 @@ fn the_kiv2_headline_says_the_interval_is_read_sampling() {
         "{txt}"
     );
 }
+
+// --- STRchive associations without a clinical grade -----------------------------------
+
+/// An expansions section whose one locus, `locus`, Stranger flags as a
+/// premutation, with `extra` keys added to the section data.
+fn graded_by_stranger(locus: &str, extra: &str) -> Summary {
+    saved_stranger_row(locus, extra, "")
+}
+
+fn saved_stranger_row(locus: &str, extra: &str, row_extra: &str) -> Summary {
+    let row = format!(
+        r#"{{"locus": "{locus}", "repeat_count": "30", "status": "pre_mutation", "normal_max": "24",
+            "pathologic_min": "270", "support": "SPANNING", "adsp": "8", "ci": "30-30",
+            "sizing": "sized", "allele_sizing": "sized", "zone": "", "zone_label": "",
+            "zone_citation": ""{row_extra}}}"#
+    );
+    summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{row}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": [], "readings": [],
+                "flagged": [{row}], "no_status": 0{extra}}}"#
+        ),
+    ))
+}
+
+const WITHHELD: &str = "not clinically graded (Stranger: pre_mutation)";
+
+#[test]
+fn a_saved_summary_withholds_the_grade_in_every_row() {
+    // An older collector left the grade in place: the flagged list and the
+    // table both withhold it.
+    // Only a boolean true marks a current summary: false or a string reads
+    // as an older one.
+    for marker in [
+        "",
+        r#", "withheld_by_source": false"#,
+        r#", "withheld_by_source": "false""#,
+    ] {
+        let (txt, page) = reports(&graded_by_stranger("DIP2B", marker));
+        assert_eq!(txt.matches(WITHHELD).count(), 2, "{marker} {txt}");
+        assert!(
+            frame(&page, "expansions").contains(&format!("<td>{WITHHELD}</td>")),
+            "{marker} {page}"
+        );
+    }
+}
+
+#[test]
+fn a_current_summary_keeps_another_catalogs_grade() {
+    // The current collector withholds by STRchive source ID, so a grade it
+    // kept comes from another catalog and reads as Stranger gave it.
+    let (txt, page) = reports(&graded_by_stranger(
+        "DIP2B",
+        r#", "withheld_by_source": true"#,
+    ));
+    assert!(!txt.contains("not clinically graded"), "{txt}");
+    assert!(txt.contains("    DIP2B    30  pre_mutation\n"), "{txt}");
+    assert!(!page.contains("not clinically graded"), "{page}");
+    assert!(
+        frame(&page, "expansions").contains("<td>pre_mutation</td>"),
+        "{page}"
+    );
+    // Control: a locus outside the four reads the same either way.
+    let (old, _) = reports(&graded_by_stranger("ATXN2", ""));
+    assert!(!old.contains("not clinically graded"), "{old}");
+}
+
+#[test]
+fn legacy_withholding_takes_precedence_over_a_saved_clinical_grade() {
+    let grade =
+        r#", "clinical_status": "action", "clinical_note": "Confirm the saved clinical grade""#;
+    let (txt, page) = reports(&saved_stranger_row("DIP2B", "", grade));
+    let card = frame(&page, "expansions");
+    for output in [&txt, card] {
+        assert!(output.contains(WITHHELD), "{output}");
+        assert!(
+            !output.contains("expanded repeat for clinical confirmation"),
+            "{output}"
+        );
+        assert!(
+            !output.contains("Confirm the saved clinical grade"),
+            "{output}"
+        );
+    }
+    let (txt, page) = reports(&saved_stranger_row(
+        "DIP2B",
+        r#", "withheld_by_source": true"#,
+        grade,
+    ));
+    for output in [&txt, frame(&page, "expansions")] {
+        assert!(
+            output.contains("expanded repeat for clinical confirmation"),
+            "{output}"
+        );
+        assert!(
+            output.contains("Confirm the saved clinical grade"),
+            "{output}"
+        );
+    }
+}

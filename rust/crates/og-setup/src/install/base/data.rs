@@ -118,6 +118,25 @@ const DATA_FILES: [DataFile; 5] = [
     DataFile::Exons,
 ];
 
+/// Older installations have the same BED path with three columns.
+fn named_exon_bed(path: &Path) -> bool {
+    File::open(path)
+        .ok()
+        .and_then(|file| BufReader::new(file).lines().next()?.ok())
+        .is_some_and(|line| line.split('\t').count() == 4)
+}
+
+fn gtf_attribute<'a>(attrs: &'a str, key: &str) -> Option<&'a str> {
+    attrs.split(';').find_map(|attr| {
+        let (name, value) = attr.trim().split_once(' ')?;
+        if name == key {
+            value.strip_prefix('"')?.strip_suffix('"')
+        } else {
+            None
+        }
+    })
+}
+
 impl DataFile {
     fn name(self) -> &'static str {
         match self {
@@ -163,7 +182,11 @@ impl DataFile {
     }
 
     fn install(self, r: &Run, dest: &Path, err: &mut dyn Write) -> bool {
-        if nonempty(dest) {
+        let installed = || match self {
+            Self::Exons => named_exon_bed(dest),
+            _ => nonempty(dest),
+        };
+        if installed() {
             return true;
         }
         let Some(parent) = dest.parent() else {
@@ -179,7 +202,7 @@ impl DataFile {
                 return false;
             }
         };
-        if nonempty(dest) {
+        if installed() {
             return true;
         }
         let ok = match self {
@@ -191,7 +214,7 @@ impl DataFile {
             Self::Hla => install_hla(r, dest, err),
             Self::Genes | Self::Exons => install_gencode(r, err),
         };
-        ok && nonempty(dest)
+        ok && installed()
     }
 }
 
@@ -354,10 +377,11 @@ fn install_gencode(r: &Run, err: &mut dyn Write) -> bool {
         return false;
     }
     let mut ok = true;
-    for (path, feature) in [(&genes, "gene"), (&exons, "exon")] {
-        if !nonempty(path) {
-            ok &= gencode_table(&gz, path, feature, err);
-        }
+    if !nonempty(&genes) {
+        ok &= gencode_table(&gz, &genes, "gene", err);
+    }
+    if !named_exon_bed(&exons) {
+        ok &= gencode_table(&gz, &exons, "exon", err);
     }
     ok && keep::done_with(r, &[&gz], &mut io::stderr(), err)
 }
@@ -387,12 +411,26 @@ fn gencode_table(gz: &str, dest: &Path, feature: &str, err: &mut dyn Write) -> b
                         .and_then(|s| s.parse::<i64>().ok())
                         .unwrap_or_default()
                 };
-                exons.insert((chrom.to_vec(), number(start) - 1, number(end)));
+                // Keep every exon coordinate for the cDNA reader. Only
+                // basic protein-coding transcripts supply a gene for step 39.
+                let attrs = std::str::from_utf8(cols.nth(3).unwrap_or_default())
+                    .map_err(io::Error::other)?;
+                let gene = if gtf_attribute(attrs, "transcript_type") == Some("protein_coding") {
+                    gtf_attribute(attrs, "gene_name").unwrap_or(".")
+                } else {
+                    "."
+                };
+                exons.insert((
+                    chrom.to_vec(),
+                    number(start) - 1,
+                    number(end),
+                    gene.to_owned(),
+                ));
             }
         }
-        for (chrom, start, end) in exons {
+        for (chrom, start, end, gene) in exons {
             out.write_all(&chrom)?;
-            writeln!(out, "\t{start}\t{end}")?;
+            writeln!(out, "\t{start}\t{end}\t{gene}")?;
         }
         out.flush()?;
         if !nonempty(&tmp) {
@@ -532,7 +570,7 @@ pub(super) fn strchive(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> boo
     let eh_sha = r.version("STRCHIVE_EH_SHA256");
     let loci_sha = r.version("STRCHIVE_LOCI_SHA256");
     let stamp = format!(
-        "release={release} eh={eh_sha} loci={loci_sha} converter=og-str-catalog-1 extra={extra_sha}"
+        "release={release} eh={eh_sha} loci={loci_sha} converter=og-str-catalog-2 extra={extra_sha}"
     );
     if nonempty(Path::new(&catalog))
         && nonempty(Path::new(&ranges))

@@ -9,7 +9,7 @@
 //! section the run did not produce adds no fact; the coverage map says
 //! `not_assessed` for what it would have covered.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -18,9 +18,13 @@ use og_summary::callability::{
 };
 use pycompat::json::{self, Value};
 
-use crate::panels::{Panels, Site};
+use crate::panels::{Carrier, Panels, Site};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
+use og_summary::collect::{
+    acmg::explicit_disease_name, carrier::matches_condition, clinvar::names_dominant_condition,
+    phase,
+};
 use og_summary::secondary_findings;
 
 /// The genome the calls were made on, read for VRS normalisation.
@@ -166,11 +170,13 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn push(&mut self, fact: Value) {
+    fn push(&mut self, fact: Value) -> bool {
         let id = text(&fact, &["id"]).unwrap_or_default().to_owned();
-        if self.ids.insert(id) {
-            self.facts.push(fact);
+        if !self.ids.insert(id) {
+            return false;
         }
+        self.facts.push(fact);
+        true
     }
 
     fn warn(&mut self, w: String) {
@@ -223,8 +229,134 @@ fn gt_of(zygosity: &str) -> Option<&'static str> {
     }
 }
 
+enum CarrierCondition<'a> {
+    Matched(&'a str),
+    Unspecified,
+    Other,
+}
+
+/// Use a named panel condition when one matches. ClinVar can also list
+/// related conditions for the same allele. An explicit dominant assertion
+/// takes precedence over the recessive-carrier interpretation.
+fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a> {
+    if panel.inheritance == "AR" && names_dominant_condition(named) {
+        return CarrierCondition::Other;
+    }
+    let mut result = CarrierCondition::Unspecified;
+    for label in named.split(" / ").map(str::trim) {
+        if matches_condition(&panel.span.gene, &panel.condition, label) {
+            return CarrierCondition::Matched(label);
+        }
+        if explicit_disease_name(&panel.span.gene, label) {
+            result = CarrierCondition::Other;
+        }
+    }
+    result
+}
+
+fn carrier_rows(summary: &Value) -> impl Iterator<Item = &Value> {
+    section(summary, "carrier").into_iter().flat_map(|data| {
+        ["carriers", "hom_or_hemizygous", "uncertain"]
+            .into_iter()
+            .flat_map(move |k| list(data, &[k]))
+    })
+}
+
+fn clinvar_review_stars(stars: i128) -> String {
+    if stars == 1 {
+        "1 star".to_owned()
+    } else {
+        format!("{stars} stars")
+    }
+}
+
+/// Combine two distinct, export-checked variants from a saved trans witness.
+fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
+    let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
+    if text(&variants[0], &["vrs_id"]) == text(&variants[1], &["vrs_id"]) {
+        return None;
+    }
+    let mut combined = left.clone();
+    if get(left, &["condition"]) != get(right, &["condition"])
+        && let Value::Object(fields) = &mut combined
+    {
+        fields.shift_remove("condition");
+    }
+    let weaker_evidence = [
+        text(left, &["evidence", "level"]),
+        text(right, &["evidence", "level"]),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .unwrap_or("E3");
+    let phase_evidence = "The carrier assessment supports variants on separate copies.";
+    let review_stars = [left, right]
+        .map(|fact| int(get(fact, &["evidence", "clinvar_stars"])).map(clinvar_review_stars));
+    let native = match review_stars {
+        [Some(first), Some(second)] => {
+            format!("ClinVar review, variant 1: {first}, variant 2: {second}. {phase_evidence}")
+        }
+        _ => phase_evidence.to_owned(),
+    };
+    let evidence = obj([("level", s(weaker_evidence)), ("native", s(&native))]);
+    put(&mut combined, "variants", Value::Array(variants.into()));
+    put(
+        &mut combined,
+        "summary",
+        s(&format!(
+            "The carrier assessment supports two {gene} variants on separate copies. Confirm both variants and their phase with clinical testing, and review the result with a clinician."
+        )),
+    );
+    put(&mut combined, "evidence", evidence);
+    put(
+        &mut combined,
+        "confidence",
+        obj([
+            ("level", s("medium")),
+            (
+                "basis",
+                s(
+                    "The carrier assessment supports the phase. Confirm the research result clinically.",
+                ),
+            ),
+        ]),
+    );
+    Some(combined)
+}
+
+/// OwnHealth accepts a pair's fact ID only when it derives from a cited allele.
+/// Prefer a free endpoint. If both are assigned, look for a free endpoint
+/// through the earlier pairs before deciding the new pair cannot be represented.
+fn assign_trans_id<'a>(
+    pair: usize,
+    endpoints: &[[&'a str; 2]],
+    assigned: &mut HashMap<&'a str, usize>,
+    reserved: &HashSet<String>,
+    visited: &mut HashSet<&'a str>,
+) -> bool {
+    for id in endpoints[pair] {
+        if !reserved.contains(id) && !assigned.contains_key(id) && visited.insert(id) {
+            assigned.insert(id, pair);
+            return true;
+        }
+    }
+    for id in endpoints[pair] {
+        if reserved.contains(id) || !visited.insert(id) {
+            continue;
+        }
+        if let Some(previous) = assigned.get(id).copied()
+            && assign_trans_id(previous, endpoints, assigned, reserved, visited)
+        {
+            assigned.insert(id, pair);
+            return true;
+        }
+    }
+    false
+}
+
 /// The ClinVar P/LP hits of step 06.
-fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, female: bool) {
+fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
     let Some(data) = section(summary, "clinvar") else {
         return;
     };
@@ -276,6 +408,16 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
     } else {
         HashSet::new()
     };
+    let mut carrier_by_gene = BTreeMap::<&str, BTreeMap<&str, &Value>>::new();
+    for row in carrier_rows(summary) {
+        if let (Some(gene), Some(variant)) = (text(row, &["gene"]), text(row, &["variant"])) {
+            carrier_by_gene
+                .entry(gene)
+                .or_default()
+                .insert(variant, row);
+        }
+    }
+    let mut trans_facts = BTreeMap::<&str, (BTreeMap<String, Value>, BTreeSet<[&str; 2]>)>::new();
     let floor_gq = int(get(data, &["call_floor", "GQ"])).unwrap_or(30);
     let floor_dp = int(get(data, &["call_floor", "DP"])).unwrap_or(10);
     for h in list(data, &["hits"]) {
@@ -342,21 +484,41 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
                 continue;
             }
         };
-        let carrier = ctx.panels.carrier_gene(&gene).cloned();
-        // An X-linked dominant gene (XLD) is never recessive: a woman with
-        // one change can be affected, so she is not "a carrier".
-        let recessive = carrier.as_ref().is_some_and(|c| {
-            c.inheritance == "AR" || (female && matches!(c.inheritance.as_str(), "XL" | "XLR"))
-        });
-        let carrier_het = recessive
-            && !is_primary(&gene)
+        let carrier = ctx.panels.carrier_gene(&gene);
+        let named_condition = text(h, &["clinvar_condition"]).unwrap_or_default();
+        let in_panel = carrier.is_some_and(|c| c.span.holds(chrom, pos));
+        let carrier_row = carrier_by_gene
+            .get_key_value(gene.as_str())
+            .and_then(|(&gene, rows)| Some((gene, *rows.get(at.as_str())?)));
+        let carrier_mismatch = carrier_row
+            .and_then(|(_, row)| get(row, &["carrier_condition_mismatch"]))
+            == Some(&Value::Bool(true));
+        let condition = if carrier_mismatch {
+            CarrierCondition::Other
+        } else {
+            carrier.map_or(CarrierCondition::Other, |c| {
+                carrier_condition(c, named_condition)
+            })
+        };
+        let matched_condition = match condition {
+            CarrierCondition::Matched(name) => Some(name),
+            _ => None,
+        };
+        let assessment = carrier_row.and_then(|(_, row)| phase::interpretation(row));
+        let x_het = in_panel
             && zygosity == "het"
-            && ctx.panels.in_carrier_span(chrom, pos);
+            && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
+        let ar_het =
+            in_panel && zygosity == "het" && carrier.is_some_and(|c| c.inheritance == "AR");
+        let carrier_het = ar_het
+            && !matches!(condition, CarrierCondition::Other)
+            && assessment.is_none()
+            && carrier_row.is_none_or(|(_, row)| text(row, &["genotype"]) == Some("het"))
+            && !is_primary(&gene);
         let key = format!("{chrom}:{pos}:{r}:{a}");
         if let Some((_, kind)) = carrier
-            .as_ref()
             .and_then(|c| c.set_aside.iter().find(|(k, _)| *k == key))
-            .filter(|_| carrier_het && !is_sf(&gene))
+            .filter(|_| in_panel && zygosity == "het" && !is_primary(&gene) && !is_sf(&gene))
         {
             ctx.leave_out(
                 &gene,
@@ -451,26 +613,38 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
             put(&mut variant, "clinvar_variation_id", Value::Int(*id));
         }
         put(&mut variant, "genotype", genotype);
-        let star_text = if stars == 1 {
-            "1 star".to_owned()
-        } else {
-            format!("{stars} stars")
-        };
+        let star_text = clinvar_review_stars(stars);
+        let confirmed = format!(
+            "ClinVar lists a {lower} {gene} variant ({zygosity}), reviewed at {star_text}. Confirm the research result with clinical testing."
+        );
         let summary_text = match category {
-            "carrier" => format!(
-                "Carrier of one {} {gene} variant ({}). Carriers of a recessive condition are usually not affected; \
-                 it matters when a partner is tested.",
-                lower,
-                carrier.as_ref().map_or("", |c| c.condition.as_str())
-            ),
+            "carrier" => match matched_condition {
+                Some(name) => format!(
+                    "ClinVar lists one {lower} {gene} variant for {name}. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
+                ),
+                None => format!(
+                    "{confirmed} This is a possible carrier finding from the recessive panel. The ClinVar condition is unspecified. Ask a genetic counsellor to confirm the condition and what the variant means."
+                ),
+            },
             "acmg_sf" => format!(
                 "{sig} {gene} variant ({zygosity}), a gene on the ACMG secondary-findings list v3.3. ClinVar \
                  review: {star_text}. A result from research-grade sequencing: a clinical test confirms it."
             ),
-            _ => format!(
-                "{sig} {gene} variant ({zygosity}). ClinVar review: {star_text}. A result from research-grade \
-                 sequencing: a clinical test confirms it."
+            _ if x_het => format!(
+                "{confirmed} People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on."
             ),
+            _ if ar_het && carrier_mismatch => format!(
+                "{confirmed} The carrier assessment held this variant for condition review."
+            ),
+            _ if assessment
+                .as_ref()
+                .is_some_and(|(meaning, _)| *meaning == phase::UNPHASED) =>
+            {
+                format!(
+                    "{confirmed} The carrier assessment could not establish which copies carry the variants."
+                )
+            }
+            _ => confirmed,
         };
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),
@@ -479,15 +653,18 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
             ("variants", Value::Array(vec![variant])),
             ("summary", s(&clean_text(&summary_text))),
         ]);
-        let cond = match (&carrier, category) {
-            (Some(c), "carrier" | "monogenic_pathogenic") if !is_primary(&gene) => {
-                let mut o = obj([("name", s(&clean_text(&c.condition)))]);
+        let cond = match (carrier, category, matched_condition) {
+            (Some(c), "carrier" | "monogenic_pathogenic", Some(name)) if !is_primary(&gene) => {
+                let mut o = obj([("name", s(&clean_text(name)))]);
                 if let Some(i) = inheritance(&c.inheritance) {
                     put(&mut o, "inheritance", s(i));
                 }
                 Some(o)
             }
-            (_, "acmg_sf") => ctx
+            (_, "monogenic_pathogenic", _) if !is_primary(&gene) && !named_condition.is_empty() => {
+                Some(obj([("name", s(&clean_text(named_condition)))]))
+            }
+            (_, "acmg_sf", _) => ctx
                 .panels
                 .acmg
                 .iter()
@@ -533,7 +710,84 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value, f
         put(&mut fact, "sensitivity", sens);
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
-        ctx.push(fact);
+        if category == "monogenic_pathogenic"
+            && ar_het
+            && matched_condition.is_some()
+            && let Some((assessed_gene, _)) = carrier_row
+            && let Some((phase::TWO, witness)) = assessment
+            && let [a, b] = witness.as_slice()
+        {
+            let mut keys = [*a, *b];
+            keys.sort_unstable();
+            let (by_allele, witnesses) = trans_facts.entry(assessed_gene).or_default();
+            by_allele.insert(at, fact);
+            witnesses.insert(keys);
+        } else {
+            ctx.push(fact);
+        }
+    }
+    for (gene, (by_allele, witnesses)) in trans_facts {
+        let mut seen = HashSet::new();
+        let mut candidates = Vec::new();
+        let mut endpoints = Vec::new();
+        for [a, b] in witnesses {
+            let (Some(left), Some(right)) = (by_allele.get(a), by_allele.get(b)) else {
+                continue;
+            };
+            let [Some(left_id), Some(right_id)] = [left, right].map(|fact| text(fact, &["id"]))
+            else {
+                continue;
+            };
+            let [Some(left_vrs), Some(right_vrs)] =
+                [left, right].map(|fact| text(list(fact, &["variants"]).first()?, &["vrs_id"]))
+            else {
+                continue;
+            };
+            let mut key = [left_vrs, right_vrs];
+            key.sort_unstable();
+            if seen.insert(key)
+                && let Some(combined) = trans_fact(gene, left, right)
+            {
+                candidates.push(combined);
+                endpoints.push([left_id, right_id]);
+            }
+        }
+
+        let mut assigned = HashMap::new();
+        for index in 0..candidates.len() {
+            assign_trans_id(
+                index,
+                &endpoints,
+                &mut assigned,
+                &ctx.ids,
+                &mut HashSet::new(),
+            );
+        }
+        if assigned.len() < candidates.len() {
+            ctx.warn(format!(
+                "The export lists {} of {} supported phase pairs for {gene}. Review the carrier assessment for the full phase evidence.",
+                assigned.len(),
+                candidates.len()
+            ));
+        }
+        let mut ids = vec![None; candidates.len()];
+        for (id, index) in assigned {
+            ids[index] = Some(id);
+        }
+        let mut paired = HashSet::new();
+        for ((mut fact, ends), id) in candidates.into_iter().zip(endpoints).zip(ids) {
+            if let Some(id) = id {
+                put(&mut fact, "id", s(id));
+                if ctx.push(fact) {
+                    paired.extend(ends.map(str::to_owned));
+                }
+            }
+        }
+        for fact in by_allele.into_values() {
+            if !paired.contains(text(&fact, &["id"]).unwrap_or_default()) {
+                ctx.push(fact);
+            }
+        }
     }
 }
 
@@ -2211,7 +2465,7 @@ pub fn build(
         vcf_only: !reads,
         left_out: Vec::new(),
     };
-    clinvar_facts(&mut ctx, sample, dir, &summary, declared == "female");
+    clinvar_facts(&mut ctx, sample, dir, &summary);
     pgx_facts(&mut ctx, sample, dir, &summary);
     hla_facts(&mut ctx, sample, dir, &summary);
     prs_facts(&mut ctx, &summary);
@@ -2312,4 +2566,41 @@ pub fn build(
         doc,
         warnings: ctx.warnings,
     })
+}
+
+#[cfg(test)]
+mod trans_id_tests {
+    use super::*;
+
+    #[test]
+    fn reassigns_a_cited_id_when_only_an_earlier_pair_has_a_free_endpoint() {
+        let endpoints = [["A", "B"], ["C", "D"], ["A", "C"], ["B", "D"], ["B", "C"]];
+        let mut assigned = HashMap::new();
+        let reserved = HashSet::new();
+        for pair in 0..4 {
+            assert!(assign_trans_id(
+                pair,
+                &endpoints,
+                &mut assigned,
+                &reserved,
+                &mut HashSet::new()
+            ));
+        }
+        assert_eq!(assigned.len(), 4);
+        assert_eq!(assigned.values().copied().collect::<HashSet<_>>().len(), 4);
+        assert!(
+            assigned
+                .iter()
+                .all(|(id, pair)| endpoints[*pair].contains(id))
+        );
+        let before = assigned.clone();
+        assert!(!assign_trans_id(
+            4,
+            &endpoints,
+            &mut assigned,
+            &reserved,
+            &mut HashSet::new()
+        ));
+        assert_eq!(assigned, before);
+    }
 }
