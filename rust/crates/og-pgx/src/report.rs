@@ -286,10 +286,39 @@ fn cyp2c19_core_dosage(gene: &Value) -> Option<RangeInclusive<usize>> {
 
 /// A partial PharmCAT call cannot corroborate an independent dosage.
 pub(crate) fn cyp2c19_core_matches(data: &Value, copies: usize) -> bool {
-    field(data, "genes")
-        .and_then(|genes| field(genes, "CYP2C19"))
-        .and_then(cyp2c19_core_dosage)
-        == Some(copies..=copies)
+    let Some(genes) = field(data, "genes") else {
+        return false;
+    };
+    let mut found = false;
+    let mut matches = true;
+    visit_gene_objects(genes, |name, entry| {
+        if name == "CYP2C19" {
+            found = true;
+            matches &= cyp2c19_core_dosage(entry) == Some(copies..=copies);
+        }
+    });
+    found && matches
+}
+
+fn visit_gene_objects(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
+    let Value::Object(genes) = genes else { return };
+    for (key, value) in genes {
+        let Value::Object(entry) = value else {
+            continue;
+        };
+        if entry.contains_key("sourceDiplotypes")
+            || entry.contains_key("recommendationDiplotypes")
+            || (key == "CYP2C19" && entry.contains_key("variants"))
+        {
+            // PharmCAT 3.x: the key names the gene.
+            visit(key, value);
+        } else {
+            // PharmCAT 2.x: the key names the guidance source.
+            for (gene, value) in entry {
+                visit(gene, value);
+            }
+        }
+    }
 }
 
 /// The pinned PharmCAT 3.4.0 translation lists `*2` as the only named
@@ -405,22 +434,10 @@ pub fn parse_genes(data: &Value) -> Parsed {
     };
     let mut calls = Vec::new();
     match top.get("genes") {
-        Some(Value::Object(genes)) => {
-            for (key, val) in genes {
-                let Value::Object(o) = val else { continue };
-                if o.contains_key("sourceDiplotypes")
-                    || o.contains_key("recommendationDiplotypes")
-                    || (key == "CYP2C19" && o.contains_key("variants"))
-                {
-                    // flat (3.x): the key is the gene
-                    calls.extend(diplotype_call(key.clone(), val));
-                } else {
-                    // nested (2.x): the key is the guidance source
-                    for (gene, g) in o {
-                        calls.extend(diplotype_call(gene.clone(), g));
-                    }
-                }
-            }
+        Some(genes @ Value::Object(_)) => {
+            visit_gene_objects(genes, |name, value| {
+                calls.extend(diplotype_call(name.to_owned(), value));
+            });
         }
         Some(Value::Array(entries)) => {
             for entry in entries {

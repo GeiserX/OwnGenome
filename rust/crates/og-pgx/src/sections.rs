@@ -248,6 +248,7 @@ pub fn compare(calls: &[GeneCall], pypgx: &HashMap<String, PypgxCall>) -> Vec<Co
         let pg_ok = pypgx_called(&pg_dip);
         let (matched, called_by) = match (pc_ok, pg_ok) {
             (false, false) => continue,
+            (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
             (false, true) => ("pypgx only", "pypgx only"),
             (true, false) => ("PharmCAT only", "PharmCAT only"),
             (true, true) if c.is_some_and(|c| matches_call(c, &pg_dip)) => ("Yes", "both"),
@@ -288,10 +289,16 @@ pub fn pypgx_warnings(
         let Some(p) = pypgx.get(&c.gene) else {
             continue;
         };
-        // An unresolved *2 marker is explained in the main CPIC report.
-        if c.phenotype == crate::report::CYP2C19_REVIEW
-            || p.phenotype == crate::report::CYP2C19_REVIEW
-        {
+        if c.phenotype == crate::report::CYP2C19_REVIEW {
+            if pypgx_called(&p.diplotype) && !is_normal(&p.phenotype) {
+                lines.push(
+                    "  NOTE: The PyPGx CYP2C19 call was excluded from guidance pending confirmation."
+                        .to_owned(),
+                );
+            }
+            continue;
+        }
+        if p.phenotype == crate::report::CYP2C19_REVIEW {
             continue;
         }
         if !pypgx_called(&p.diplotype) {
@@ -700,6 +707,10 @@ pub fn hit_genes(geneinfo: Option<&str>) -> BTreeSet<String> {
 /// of the pathogenic allele in that row.
 fn both_copies(genotype: &str) -> bool {
     let gt = genotype.trim();
+    // The ClinVar hits writer uses hom for a complete diploid ALT/ALT call.
+    if gt == "hom" {
+        return true;
+    }
     let gt = gt.strip_prefix(['/', '|']).unwrap_or(gt);
     let mut alleles = gt.split(['/', '|']);
     let Some(first) = alleles.next().and_then(|copy| copy.parse::<usize>().ok()) else {

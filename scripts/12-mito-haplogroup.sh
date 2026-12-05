@@ -37,6 +37,7 @@ if [ -f "$MUTECT2" ]; then
   SOURCE=Mutect2
   echo "Input: Mutect2 chrM calls of step 20 (${MUTECT2})"
   # Split only after recovering the per-ALT filter mask from the raw VCF.
+  # shellcheck disable=SC2016  # The container bash expands $1 and $2.
   run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/scripts/lib/mito-pass-alleles.awk:/mito-pass-alleles.awk:ro" \
     "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
     'gzip -dc "$1" | awk -f /mito-pass-alleles.awk | bcftools norm -m-any -Ou \

@@ -2,7 +2,7 @@
 
 ## What This Does
 
-Finds the copies of Alu, L1 (LINE-1) and SVA elements that the genome carries and the reference does not, and genotypes each one as one or two copies, with MEGAnE ([Kojima et al. 2023](https://pubmed.ncbi.nlm.nih.gov/37169872/), Nat Genet). Then it reads a short catalog of insertions known to cause disease as seen, call filtered out, not seen, or not assessed. Opt-in.
+Finds the copies of Alu, L1 (LINE-1) and SVA elements that the genome carries and the reference does not, and estimates their copy number, keeping calls whose dosage is unresolved, with MEGAnE ([Kojima et al. 2023](https://pubmed.ncbi.nlm.nih.gov/37169872/), Nat Genet). Then it reads a short catalog of insertions known to cause disease and records each site as nearby call (unconfirmed), call filtered out, not seen, or not assessed. Opt-in.
 
 Mobile elements are pieces of DNA that copy themselves into new places. In the 1000 Genomes Project each genome carried a median of about 1,200 insertions that the reference lacks, most of them Alu ([Sudmant et al. 2015](https://pubmed.ncbi.nlm.nih.gov/26432246/)), nearly all common and harmless. A few land in a gene and break it:
 
