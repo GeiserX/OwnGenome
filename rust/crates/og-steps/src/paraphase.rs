@@ -1113,7 +1113,7 @@ mod tests {
                 r#"{"100": "hba_hba1hap1", "010": "hba_hba2hap1", "001": "hba_3p7delhap1"}"#,
                 r#"[]"#,
                 "3p7del",
-                "HBA1 1, HBA2 1, 3.7 kb HBA1/HBA2 hybrid 1",
+                "HBA1 1, HBA2 1, and 3.7 kb HBA1/HBA2 hybrid 1",
             ),
             (
                 "-a/-a",
@@ -1121,7 +1121,7 @@ mod tests {
                 r#"{"001": "hba_3p7delhap1"}"#,
                 r#"["hba_3p7delhap1"]"#,
                 "3p7del",
-                "HBA1 0, HBA2 0, 3.7 kb HBA1/HBA2 hybrid 2",
+                "HBA1 0, HBA2 0, and 3.7 kb HBA1/HBA2 hybrid 2",
             ),
             (
                 "aa/aaa",
@@ -1130,7 +1130,7 @@ mod tests {
                     "001": "hba_3p7duphap1"}"#,
                 r#"["hba_hba1hap1"]"#,
                 "3p7dup",
-                "HBA1 2, HBA2 2, 3.7 kb HBA1/HBA2 hybrid 1",
+                "HBA1 2, HBA2 2, and 3.7 kb HBA1/HBA2 hybrid 1",
             ),
         ] {
             let data = obj(&format!(
