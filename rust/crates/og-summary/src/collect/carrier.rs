@@ -67,7 +67,18 @@ pub(super) fn is_dfnb1a(name: &str) -> bool {
         "dfnb1a"
             | "autosomal recessive nonsyndromic hearing loss 1a"
             | "deafness autosomal recessive 1a"
+            | "nonsyndromic hearing loss recessive dfnb1a"
     )
+}
+
+/// Canonical name used to compare two condition labels for one gene.
+pub fn condition_key(gene: &str, label: &str) -> String {
+    let name = words(label);
+    if gene == "GJB2" && is_dfnb1a(&name) {
+        "dfnb1a".to_owned()
+    } else {
+        name
+    }
 }
 
 impl Carrier {

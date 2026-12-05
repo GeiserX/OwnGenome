@@ -257,7 +257,11 @@ pub fn clinvar(
         aside: Vec::new(),
     };
     let floor = Cell::new(Floor::default());
+    let leading_phase = Cell::new(false);
     let metadata = |line: &str| {
+        if let Some(version) = line.strip_prefix("##fileformat=VCFv4.") {
+            leading_phase.set(version.parse::<u32>().is_ok_and(|minor| minor >= 4));
+        }
         if line.starts_with("##PGP_CALL_FLOOR=") {
             let mut values = floor.get();
             floor_values(line, false, &mut values);
@@ -268,15 +272,23 @@ pub fn clinvar(
         let selected = r[..9].iter().copied().chain([r[column]]);
         let owned: Vec<String> = selected.map(str::to_owned).collect();
         let h = Hit::parse(&owned, floor.get()).map_err(|e| Die::one(format!("{path}: {e}")))?;
-        let gt = r[8]
-            .split(':')
-            .zip(r[column].split(':'))
-            .find_map(|(key, value)| (key == "GT").then_some(value))
-            .ok_or_else(|| {
-                Die::one(format!(
-                    "{path}: ClinVar VCF for {sample} not assessed: missing GT"
-                ))
-            })?;
+        let sample_field = |field: &str| {
+            r[8].split(':')
+                .zip(r[column].split(':'))
+                .find_map(|(key, value)| (key == field).then_some(value))
+        };
+        let gt = sample_field("GT").ok_or_else(|| {
+            Die::one(format!(
+                "{path}: ClinVar VCF for {sample} not assessed: missing GT"
+            ))
+        })?;
+        // VCF 4.4 added a phasing indicator before the first allele. Strip
+        // just that indicator so malformed internal separators still fail.
+        let gt = if leading_phase.get() {
+            gt.strip_prefix(['/', '|']).unwrap_or(gt)
+        } else {
+            gt
+        };
         let allele_count = r[4].split(',').count();
         if !gt
             .split(['/', '|'])
@@ -379,6 +391,7 @@ pub fn clinvar(
                 && h.gq.is_some()
                 && h.dp.is_some()
                 && matches!(r[6], "PASS" | ".")
+                && sample_field("FT").is_none_or(|ft| matches!(ft, "" | "PASS" | "."))
                 && info_get(r[7], "PGP_PART_OF").is_none()
                 && info_get(r[7], "PGP_ONE_ALLELE").is_none();
             // VCV 17011 includes both dominant and recessive assertions.
@@ -428,6 +441,11 @@ impl Exons {
             let e = int(c[2].trim(), path)?;
             if s < 0 || e <= s {
                 return Err(Die::one(format!("{path}: invalid exon span {s}-{e}")));
+            }
+            // The setup BED keeps these coordinates for the cDNA reader.
+            // They are outside the coding-transcript coverage assessment.
+            if c.get(3).is_some_and(|name| name.trim() == "noncoding") {
+                return Ok(());
             }
             let Some(gene) = c
                 .get(3)
@@ -699,23 +717,21 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
         }
         let fmt: Vec<&str> = r[8].split(':').collect();
         let vals: Vec<&str> = r[column].split(':').collect();
-        let Some(cn) = fmt
+        let cn = fmt
             .iter()
             .position(|k| *k == "REPCN")
-            .and_then(|i| vals.get(i))
-        else {
-            return Ok(());
-        };
+            .and_then(|i| vals.get(i));
         if locus == "FMR1" {
             let ci = fmt
                 .iter()
                 .position(|k| *k == "REPCI")
                 .and_then(|i| vals.get(i));
-            if let Some(finding) = fmr1(cn, ci.copied(), r[6]) {
+            if let Some(finding) = fmr1(cn.copied().unwrap_or("."), ci.copied(), r[6]) {
                 out.push(finding);
             }
             return Ok(());
         }
+        let Some(cn) = cn else { return Ok(()) };
         let big: Vec<i64> = cn
             .split('/')
             .filter(|x| is_digits(x))

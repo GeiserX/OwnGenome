@@ -390,7 +390,8 @@ fn without_a_par_file_a_male_call_in_par1_is_one_copy_and_outside_hemizygous() {
 fn a_haploid_call_on_an_autosome_is_one_copy() {
     let t = Dir::new("haploid");
     let a = plain(&[hit("CFTR", "GT:GQ:DP", "0/1:60:30", "Cystic_fibrosis")]);
-    let (rows, _) = screen(&t, "one", &a, &plain(&[hit("CFTR", "GT", "1", "")]), true);
+    let b = plain(&[hit("CFTR", "GT:GQ:DP", "1:60:30", "Cystic_fibrosis")]);
+    let (rows, _) = screen(&t, "one", &a, &b, true);
     assert_eq!(
         cell(&rows, "CFTR", "offspring_risk"),
         "condition-specific review"

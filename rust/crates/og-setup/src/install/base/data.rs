@@ -418,7 +418,7 @@ fn gencode_table(gz: &str, dest: &Path, feature: &str, err: &mut dyn Write) -> b
                 let gene = if gtf_attribute(attrs, "transcript_type") == Some("protein_coding") {
                     gtf_attribute(attrs, "gene_name").unwrap_or(".")
                 } else {
-                    "."
+                    "noncoding"
                 };
                 exons.insert((
                     chrom.to_vec(),
