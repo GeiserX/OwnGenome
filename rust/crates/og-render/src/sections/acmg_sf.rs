@@ -50,10 +50,17 @@ pub fn high_apart(sf: &D<'_>) -> Result<String, Malformed> {
         parts.push(format!("{} of unknown frequency", n.text()?));
     }
     if let Some(n) = sf.opt("high_impact_unverified")? {
-        parts.push(format!(
-            "{} with no GQ, DP or AD to judge the call",
-            n.text()?
-        ));
+        let label = if let Some(apart) = sf.opt("not_reported")?
+            && apart
+                .items()?
+                .iter()
+                .any(|row| row.has("call_evidence") && row.has("call_unverified"))
+        {
+            "with neither genotype quality nor read depth"
+        } else {
+            "with no GQ, DP or AD to judge the call"
+        };
+        parts.push(format!("{} {label}", n.text()?));
     }
     if let Some(n) = sf.opt("high_impact_partial")? {
         parts.push(format!("{} with a partially called genotype", n.text()?));
@@ -309,11 +316,33 @@ pub fn apart_lines(sf: &D<'_>) -> Result<Vec<String>, Malformed> {
                 Some(g) => g.text()?,
                 None => ".".to_owned(),
             };
+            let held = match x.opt("call_evidence")? {
+                Some(held) => Some(held.text()?),
+                None => None,
+            };
             let reason = if let Some(condition) = x.opt("rule_condition")? {
-                condition.text()?
+                let condition = condition.text()?;
+                // A severity reason saved beside a rule condition stays visible.
+                let saved = match x.opt("severity")? {
+                    Some(_) => x.s("reason")?,
+                    None => condition.clone(),
+                };
+                if saved == condition {
+                    condition
+                } else {
+                    format!("{condition}; {saved}")
+                }
+            } else if held.is_some() {
+                // A held call keeps the collector's reason, not a phase fallback.
+                x.s("reason")?
             } else {
                 og_summary::collect::phase::interpretation(x.v)
                     .map_or_else(|| x.s("reason"), |(meaning, _)| Ok(meaning.to_owned()))?
+            };
+            // Keep the confirmation hold beside a distinct interpretation reason.
+            let reason = match held {
+                Some(held) if held != reason => format!("{reason}; {held}"),
+                _ => reason,
             };
             let evidence = super::two_hits::evidence_notes(&x)?;
             let evidence = if evidence.is_empty() {
@@ -413,7 +442,12 @@ fn sf_text(sf: &D<'_>, s: &Summary) -> Result<Vec<String>, Malformed> {
         line += &format!(", {} class 4/5 SV(s)", sf.at("structural")?.len()?);
     }
     if let Some(nr) = sf.opt("not_reported")? {
-        line += &format!(", {} not reported by the gene's rule", nr.len()?);
+        let label = if nr.items()?.iter().any(|row| row.has("call_evidence")) {
+            "listed separately for review"
+        } else {
+            "not reported by the gene's rule"
+        };
+        line += &format!(", {} {label}", nr.len()?);
     }
     let mut w = vec![line];
     for (g, v, z, ev) in rows(sf, consensus_ran(s)?)? {

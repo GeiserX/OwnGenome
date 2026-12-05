@@ -1238,3 +1238,85 @@ fn step_16b_reads_the_genes_not_read_and_both_reports_list_them() {
         );
     }
 }
+
+#[test]
+fn a_held_hom_row_keeps_its_held_reason_in_the_apart_lines() {
+    // Synthetic: a homozygous call held for confirmation is listed with the
+    // collector's reason, not the generic "result unclear" phase text.
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [{"gene": "DEMO", "variant": "chr1:100 C>T", "genotype": "hom",
+            "source": "high_impact", "call_evidence": "No GQ or DP for this call",
+            "reason": "No GQ or DP for this call"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        ["DEMO chr1:100 C>T hom (high_impact): not reported, No GQ or DP for this call"]
+    );
+}
+
+#[test]
+fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason_in_the_apart_lines() {
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [
+            {"gene": "GENEA", "variant": "chr1:100 C>T", "genotype": "unknown",
+             "source": "ClinVar", "rule_condition": "Needs case evidence",
+             "call_evidence": "Held call", "reason": "Needs case evidence"},
+            {"gene": "GENEB", "variant": "chr2:200 G>A", "genotype": "unknown",
+             "source": "ClinVar", "condition_not_acmg": true,
+             "call_evidence": "Held call", "reason": "Outside the counted regions"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "GENEA chr1:100 C>T unknown (ClinVar): not reported, Needs case evidence; Held call",
+            "GENEB chr2:200 G>A unknown (ClinVar): not reported, Outside the counted regions; Held call",
+        ]
+    );
+}
+
+#[test]
+fn a_held_severity_row_gives_both_reasons_in_the_apart_lines() {
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [{"gene": "GENEC", "variant": "chr3:300 G>C", "genotype": "unknown",
+            "source": "ClinVar", "severity": "hypomorph", "call_evidence": "Held call",
+            "reason": "hypomorph allele"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        ["GENEC chr3:300 G>C unknown (ClinVar): not reported, hypomorph allele; Held call"]
+    );
+}
+
+#[test]
+fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
+    // Synthetic: one gene rule carries both a limit and a severity entry.
+    let sfv = pycompat::json::loads(
+        r#"{"not_reported": [
+            {"gene": "GENED", "variant": "chr4:400 C>T", "genotype": "unknown",
+             "source": "ClinVar", "rule_condition": "Needs case evidence",
+             "severity": "hypomorph", "call_evidence": "Held call",
+             "reason": "D1: hypomorph allele"},
+            {"gene": "GENEE", "variant": "chr5:500 C>T", "genotype": "het",
+             "source": "ClinVar", "rule_condition": "Needs case evidence",
+             "severity": "hypomorph", "reason": "E1: hypomorph allele"}]}"#,
+    )
+    .unwrap();
+    let disp = og_render::sections::clinvar::D::new(&sfv, "acmg_sf");
+    let lines = og_render::sections::acmg_sf::apart_lines(&disp).unwrap();
+    assert_eq!(
+        lines,
+        [
+            "GENED chr4:400 C>T unknown (ClinVar): not reported, Needs case evidence; D1: hypomorph allele; Held call",
+            "GENEE chr5:500 C>T het (ClinVar): not reported, Needs case evidence; E1: hypomorph allele",
+        ]
+    );
+}

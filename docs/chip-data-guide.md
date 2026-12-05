@@ -246,7 +246,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 
 | Step | Name | Why It Works | Notes |
 |---|---|---|---|
-| **6** | ClinVar screen | Checks your variants against known pathogenic entries | You'll only find pathogenic variants that happen to be on the chip. Most clinically significant rare variants will be missed. |
+| **6** | ClinVar screen | Checks your variants against known pathogenic entries | Only sites on the chip can match. Any matches need clinical confirmation and appear in Review, outside the confident ClinVar and ACMG counts. |
 | **7** | PharmCAT | Pharmacogenomic star alleles from SNP genotypes | Calls many genes (CYP2B6, CYP4F2, DPYD, NUDT15, TPMT, SLCO1B1, UGT1A1) but **misses key genes** like CYP2C19 and VKORC1 on some chip versions due to missing positions. Expect 888+ missing PGx positions. Always compare with WGS results if available. |
 | **11** | ROH analysis | Runs of homozygosity from SNP genotypes | Works, but requires the `-G30` flag (chip VCFs lack PL tags). Large ROH (>1 MB) are detectable. |
 | **27** | CPIC lookup | Drug-gene recommendations | Works if step 7 (PharmCAT) succeeds. |
@@ -339,6 +339,10 @@ Impute via TOPMed server
 ---
 
 ## Limitations to Keep in Mind
+
+A rare pathogenic allele reported by a chip needs confirmation in a clinical laboratory before it guides care. Weedon and colleagues found a 4.2% positive predictive value for pathogenic BRCA1/BRCA2 chip calls in their UK Biobank comparison. [Weedon et al., BMJ 2021](https://www.bmj.com/content/372/bmj.n214)
+
+The converter writes `##source=OwnGenome-chip-to-vcf`. For older conversions, the pipeline recognizes the converter command header when the file retains it. A VCF with no source tag and no genotype quality or read depth is also shown for confirmation. The original calls remain in the ClinVar hits VCF and TSV. Refresh reports made with earlier versions to see the updated evidence labels.
 
 1. **A clean ClinVar screen does NOT mean you have no pathogenic variants.** The chip only tests ~600K positions out of 3 billion. The vast majority of known pathogenic variants are rare and not on the chip.
 

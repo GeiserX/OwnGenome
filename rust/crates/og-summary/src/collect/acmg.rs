@@ -302,26 +302,15 @@ impl HighRecord {
         Gt::parse(self.genotype.as_bytes()).is_some_and(|gt| gt.is_partial())
     }
 
-    /// The call has nothing to judge it by: no number in GQ or DP, and no
-    /// read total in AD on a call of two numbered alleles. Step 23 writes
-    /// such a call `CALL_CHECK=unknown` (`og vcf csq-rank`, the same rule);
-    /// the card marks it `call_unverified` and does not count it as rare.
-    /// A vendor VCF can carry such calls; DeepVariant writes GQ, DP and AD.
+    /// AD can describe allele balance, but does not replace GQ or DP
+    /// for deciding whether to count a clinical genotype.
     pub fn unverified(&self) -> bool {
-        if self.weak || self.gq.is_some() || self.dp.is_some() {
-            return false;
-        }
-        let alleles = Gt::parse(self.genotype.as_bytes()).and_then(|gt| gt.called_diploid());
-        let depths: Vec<&str> = self.ad.as_deref().unwrap_or("").split(',').collect();
-        let judged = alleles.is_some()
-            && depths.len() > 1
-            && depths.iter().all(|x| isdigit(x))
-            && depths
-                .iter()
-                .filter_map(|x| crate::int(x).ok())
-                .sum::<i128>()
-                != 0;
-        !judged
+        self.gq.is_none() && self.dp.is_none()
+    }
+
+    pub(super) fn call_evidence(&self) -> Option<&'static str> {
+        let array = self.why.iter().any(|why| why == og_clinvar::ARRAY_REVIEW);
+        og_clinvar::unverified_call(array, self.gq.is_some(), self.dp.is_some())
     }
 }
 
@@ -464,6 +453,7 @@ impl ClinicalVcf {
 /// does not start with `##`.
 #[derive(Default)]
 struct HighScan {
+    array: bool,
     header: Vec<String>,
     floor: Option<Result<ClinicalFloor, String>>,
     fmt: Option<Vec<String>>,
@@ -476,6 +466,7 @@ impl HighScan {
     fn line(&mut self, line: &str) {
         if self.floor.is_none() {
             if line.starts_with("##") {
+                self.array |= super::clinvar::array_source(line);
                 self.header.push(line.to_owned());
             } else {
                 self.floor = Some(ClinicalFloor::read(&std::mem::take(&mut self.header)));
@@ -511,7 +502,7 @@ impl HighScan {
         {
             return;
         }
-        if let Err(e) = high_record(fm, line, floor, &mut self.out) {
+        if let Err(e) = high_record(fm, line, floor, self.array, &mut self.out) {
             self.err = Some(e);
         }
     }
@@ -534,6 +525,7 @@ fn high_record(
     fm: &[String],
     line: &str,
     floor: &ClinicalFloor,
+    array: bool,
     out: &mut IndexMap<Key, HighRecord>,
 ) -> Result<(), String> {
     let r: Vec<String> = line.split('\t').map(str::to_owned).collect();
@@ -549,11 +541,14 @@ fn high_record(
         return Ok(());
     }
     let gt = text::gt_of(&r).to_owned();
-    let (weak, why, gq, dp, ad) = if r.len() > 9 {
+    let (weak, mut why, gq, dp, ad) = if r.len() > 9 {
         call_check(&r[8], &r[9], floor)
     } else {
         (false, Vec::new(), None, None, None)
     };
+    if array {
+        why.push(og_clinvar::ARRAY_REVIEW.to_owned());
+    }
     let pos = text::pos(&r)?;
     out.insert(
         (r[0].clone(), pos, r[3].clone(), r[4].clone()),
@@ -977,6 +972,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     // The list was read just above, so its phenotypes read too.
     let pheno = phenotypes(i.assets).unwrap_or_default();
     let mut clinvar: Vec<Cand> = Vec::new();
+    let mut unverified = HashMap::new();
     if let Some(h) = i.hits {
         let (floor, recs) = match h {
             Ok(x) => x,
@@ -984,6 +980,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         };
         for r in recs {
             let row = Hit::parse(r, *floor)?;
+            if let Some(reason) = row.call_evidence {
+                unverified.insert(row.key(), reason);
+            }
             let info = info_map(&r[7]);
             if !info.get("CLNSIG").is_some_and(|significance| {
                 significance
@@ -1003,6 +1002,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 f.insert("significance".into(), Value::Str(row.significance.clone()));
                 f.insert("stars".into(), Value::Int(row.stars.into()));
                 f.insert("low_confidence".into(), Value::Bool(row.low_confidence));
+                if let Some(reason) = row.call_evidence {
+                    f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                }
                 if row.combined_allele != "." {
                     f.insert(
                         "combined_allele".into(),
@@ -1051,7 +1053,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     }),
                     recessive_condition: phenotype
                         .is_some_and(|p| recessive_condition(g, p, conditions)),
-                    apart: review,
+                    apart: review.or_else(|| row.call_evidence.map(str::to_owned)),
                 });
             }
         }
@@ -1086,9 +1088,21 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     Value::Bool(x.frequency != "rare"),
                 );
                 f.insert("weak_call".into(), Value::Bool(x.weak));
+                let key = (ch.clone(), *pos, r.clone(), a.clone());
+                let unverified = x.call_evidence().map(|reason| {
+                    if reason == og_clinvar::ARRAY_REVIEW {
+                        reason
+                    } else {
+                        unverified.get(&key).copied().unwrap_or(reason)
+                    }
+                });
+                if let Some(reason) = unverified {
+                    f.insert("call_evidence".into(), Value::Str(reason.to_owned()));
+                }
                 if x.partial_genotype() {
                     f.insert("partial_genotype".into(), Value::Bool(true));
-                } else if x.unverified() {
+                }
+                if x.unverified() {
                     f.insert("call_unverified".into(), Value::Bool(true));
                 }
                 f.insert(
@@ -1106,7 +1120,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     kind: Kind::High,
                     gene: g.clone(),
                     fields: f,
-                    key: Some((ch.clone(), *pos, r.clone(), a.clone())),
+                    key: Some(key),
                     gq: x.gq,
                     dp: x.dp,
                     ad: x.ad.clone(),
@@ -1115,7 +1129,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     gt: x.genotype.clone(),
                     disease: Disease::default(),
                     recessive_condition: false,
-                    apart: None,
+                    apart: unverified.map(str::to_owned),
                 });
             }
         }
@@ -1130,11 +1144,14 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         _ => None,
     };
     let clinical_high = clinical_vcf.and_then(|c| c.high.as_ref().ok());
-    for x in clinvar
-        .iter_mut()
-        .chain(high.iter_mut())
-        .filter(|x| x.apart.is_none())
-    {
+    for x in clinvar.iter_mut().chain(high.iter_mut()).filter(|x| {
+        // A held call still gets its gene rule's review condition.
+        x.apart.is_none()
+            || matches!(
+                (&x.apart, x.fields.get("call_evidence")),
+                (Some(apart), Some(Value::Str(held))) if apart == held
+            )
+    }) {
         let Some(k) = &x.key else { continue };
         let is_high = x.kind == Kind::High;
         let consequence = if is_high {
@@ -1172,9 +1189,11 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     }
     for x in clinvar.iter_mut().chain(high.iter_mut()) {
         if let Some(s) = x.key.as_ref().and_then(|k| rules[&x.gene].severity.get(k))
-            && s.kind.as_deref() == Some("pseudodeficiency")
+            && let Some(kind @ ("hypomorph" | "pseudodeficiency")) = s.kind.as_deref()
         {
-            x.apart = Some(format!("{}: pseudodeficiency allele", s.name));
+            x.fields
+                .insert("severity".into(), Value::Str(kind.to_owned()));
+            x.apart = Some(format!("{}: {kind} allele", s.name));
         }
     }
     let (svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);
@@ -1236,7 +1255,10 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         let rule = &rules[&x.gene];
         let mut f = x.fields;
         f.insert("genotype".into(), Value::Str(row.genotype.word().into()));
-        if !f.contains_key("rule_condition") {
+        if !f.contains_key("rule_condition")
+            && !f.contains_key("call_evidence")
+            && !f.contains_key("severity")
+        {
             row.record(&mut f);
         }
         let rule_text = if x.recessive_condition {
@@ -1250,7 +1272,15 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             f.insert("severity".into(), Value::Null);
             clinvar_rows.push(Value::Object(f));
         } else {
-            let reason = x.apart.unwrap_or_else(|| {
+            // A condition mismatch names the row before a held call does; a
+            // rule condition, a gate or a severity reason still comes first.
+            let held_only = matches!(
+                (&x.apart, f.get("call_evidence")),
+                (Some(apart), Some(Value::Str(held))) if apart == held
+            );
+            let mismatch = f.get("condition_not_acmg") == Some(&Value::Bool(true));
+            let apart = x.apart.filter(|_| !(held_only && mismatch));
+            let reason = apart.unwrap_or_else(|| {
                 if f.get("condition_not_acmg") == Some(&Value::Bool(true)) {
                     let condition = match f.get("clinvar_condition") {
                         Some(Value::Str(name)) => name.as_str(),
@@ -1324,7 +1354,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 || flag(x, "partial_genotype"))
         })
         .count();
-    let unverified = high_rows
+    let unverified = not_reported
         .iter()
         .filter(|x| flag(x, "call_unverified"))
         .count();
@@ -1891,8 +1921,7 @@ mod tests {
         }
     }
 
-    /// A call with no GQ, DP or AD read total is unverified, as step 23's
-    /// `CALL_CHECK=unknown`; any one of them makes it judged.
+    /// An allele-depth count alone leaves a clinical call unverified.
     #[test]
     fn a_call_with_nothing_to_judge_it_by_is_unverified() {
         assert!(rec("0/1", None, None, None).unverified());
@@ -1901,10 +1930,10 @@ mod tests {
         assert!(rec("1", None, None, Some("3,4")).unverified());
         assert!(!rec("0/1", Some(50), None, None).unverified());
         assert!(!rec("0/1", None, Some(30), None).unverified());
-        assert!(!rec("0|1", None, None, Some("15,15")).unverified());
+        assert!(rec("0|1", None, None, Some("15,15")).unverified());
         let mut w = rec("0/1", None, None, None);
         w.weak = true;
-        assert!(!w.unverified());
+        assert!(w.unverified());
     }
 
     #[test]
