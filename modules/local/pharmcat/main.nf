@@ -54,9 +54,11 @@ process PHARMCAT_PREPROCESS {
     label 'process_low'
 
     input:
-    tuple val(meta), path(vcf), path(vcf_index), path(gvcf), path(gvcf_index)  // gVCF pair or []
-    path(reference)
-    path(reference_fai)  // staged beside the FASTA, so no task builds its own
+    // Keep each input pair together and separate from task-generated files.
+    tuple val(meta), path(vcf, stageAs: 'input-vcf/*'), path(vcf_index, stageAs: 'input-vcf/*'),
+        path(gvcf, stageAs: 'input-gvcf/*'), path(gvcf_index, stageAs: 'input-gvcf/*')  // gVCF pair or []
+    path(reference, stageAs: 'input-reference/*')
+    path(reference_fai, stageAs: 'input-reference/*')
 
     output:
     tuple val(meta), path("*.preprocessed.vcf.bgz"), emit: preprocessed_vcf
@@ -67,8 +69,9 @@ process PHARMCAT_PREPROCESS {
 
     script:
     def pgx_input = "${meta.id}.pgx_regions.vcf.gz"
+    def input_name = (gvcf ?: vcf).toString().tokenize('/').last()
     def expand = gvcf ? """
-    echo "Input: ${gvcf} (reference blocks expanded over PharmCAT's gene regions)"
+    echo "Input: ${input_name} (reference blocks expanded over PharmCAT's gene regions)"
     bcftools view -R /pharmcat/pharmcat_regions.bed -Ov -o gvcf_records.vcf ${gvcf}
     bcftools convert --gvcf2vcf -f ${reference} -R /pharmcat/pharmcat_regions.bed -Ou ${gvcf} \\
         | bcftools view --trim-alt-alleles -i 'GT!="mis"' -Ov \\
@@ -76,7 +79,7 @@ process PHARMCAT_PREPROCESS {
         | bcftools view -Oz -o ${pgx_input} --write-index=tbi
     rm -f gvcf_records.vcf
     """ : """
-    echo "Input: ${vcf} (no gVCF: only explicit genotypes are available)"
+    echo "Input: ${input_name} (no gVCF: only explicit genotypes are available)"
     bcftools view -Ov ${vcf} \\
         | og pgx refblock-fill --input-kind vcf /pharmcat/pharmcat_positions.vcf.bgz ${vcf} \\
         | bcftools view -Oz -o ${pgx_input} --write-index=tbi
