@@ -9,7 +9,7 @@
 //! section the run did not produce adds no fact; the coverage map says
 //! `not_assessed` for what it would have covered.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -22,7 +22,8 @@ use crate::panels::{Carrier, Panels, Site};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
 use og_summary::collect::{
-    acmg::words, carrier::matches_condition, clinvar::names_dominant_condition, phase,
+    acmg::explicit_disease_name, carrier::matches_condition, clinvar::names_dominant_condition,
+    phase,
 };
 use og_summary::secondary_findings;
 
@@ -238,28 +239,17 @@ enum CarrierCondition<'a> {
 /// related conditions for the same allele. An explicit dominant assertion
 /// takes precedence over the recessive-carrier interpretation.
 fn carrier_condition<'a>(panel: &Carrier, named: &'a str) -> CarrierCondition<'a> {
-    if names_dominant_condition(named) {
+    if panel.inheritance == "AR" && names_dominant_condition(named) {
         return CarrierCondition::Other;
     }
-    let gene_name = words(&panel.span.gene);
-    let umbrella = [
-        format!("{gene_name} related disorder"),
-        format!("{gene_name} related disorders"),
-        format!("{gene_name} related condition"),
-        format!("{gene_name} related conditions"),
-    ];
     let mut result = CarrierCondition::Unspecified;
     for label in named.split(" / ").map(str::trim) {
-        let name = words(label);
-        if matches!(name.as_str(), "" | "not provided" | "not specified")
-            || umbrella.contains(&name)
-        {
-            continue;
-        }
         if matches_condition(&panel.span.gene, &panel.condition, label) {
             return CarrierCondition::Matched(label);
         }
-        result = CarrierCondition::Other;
+        if explicit_disease_name(&panel.span.gene, label) {
+            result = CarrierCondition::Other;
+        }
     }
     result
 }
@@ -333,6 +323,36 @@ fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
         ]),
     );
     Some(combined)
+}
+
+/// OwnHealth accepts a pair's fact ID only when it derives from a cited allele.
+/// Prefer a free endpoint. If both are assigned, look for a free endpoint
+/// through the earlier pairs before deciding the new pair cannot be represented.
+fn assign_trans_id<'a>(
+    pair: usize,
+    endpoints: &[[&'a str; 2]],
+    assigned: &mut HashMap<&'a str, usize>,
+    reserved: &HashSet<String>,
+    visited: &mut HashSet<&'a str>,
+) -> bool {
+    for id in endpoints[pair] {
+        if !reserved.contains(id) && !assigned.contains_key(id) && visited.insert(id) {
+            assigned.insert(id, pair);
+            return true;
+        }
+    }
+    for id in endpoints[pair] {
+        if reserved.contains(id) || !visited.insert(id) {
+            continue;
+        }
+        if let Some(previous) = assigned.get(id).copied()
+            && assign_trans_id(previous, endpoints, assigned, reserved, visited)
+        {
+            assigned.insert(id, pair);
+            return true;
+        }
+    }
+    false
 }
 
 /// The ClinVar P/LP hits of step 06.
@@ -707,26 +727,60 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         }
     }
     for (gene, (by_allele, witnesses)) in trans_facts {
-        let mut paired = HashSet::new();
-        let mut used_first = HashSet::new();
+        let mut seen = HashSet::new();
+        let mut candidates = Vec::new();
+        let mut endpoints = Vec::new();
         for [a, b] in witnesses {
             let (Some(left), Some(right)) = (by_allele.get(a), by_allele.get(b)) else {
                 continue;
             };
-            let Some(mut combined) = trans_fact(gene, left, right) else {
+            let [Some(left_id), Some(right_id)] = [left, right].map(|fact| text(fact, &["id"]))
+            else {
                 continue;
             };
-            if !used_first.insert(a) {
-                // The first pair keeps its original fact ID. Another pair
-                // with the same first allele needs its own stable ID.
-                let id = fact_id("monogenic_pathogenic", gene, &format!("{a}/{b}"));
-                put(&mut combined, "id", s(&id));
+            let [Some(left_vrs), Some(right_vrs)] =
+                [left, right].map(|fact| text(list(fact, &["variants"]).first()?, &["vrs_id"]))
+            else {
+                continue;
+            };
+            let mut key = [left_vrs, right_vrs];
+            key.sort_unstable();
+            if seen.insert(key)
+                && let Some(combined) = trans_fact(gene, left, right)
+            {
+                candidates.push(combined);
+                endpoints.push([left_id, right_id]);
             }
-            if ctx.push(combined) {
-                // Compare normalized fact IDs so aliases of either retained
-                // endpoint do not reappear as standalone findings.
-                paired
-                    .extend([left, right].map(|f| text(f, &["id"]).unwrap_or_default().to_owned()));
+        }
+
+        let mut assigned = HashMap::new();
+        for index in 0..candidates.len() {
+            assign_trans_id(
+                index,
+                &endpoints,
+                &mut assigned,
+                &ctx.ids,
+                &mut HashSet::new(),
+            );
+        }
+        if assigned.len() < candidates.len() {
+            ctx.warn(format!(
+                "The export lists {} of {} supported phase pairs for {gene}. Review the carrier assessment for the full phase evidence.",
+                assigned.len(),
+                candidates.len()
+            ));
+        }
+        let mut ids = vec![None; candidates.len()];
+        for (id, index) in assigned {
+            ids[index] = Some(id);
+        }
+        let mut paired = HashSet::new();
+        for ((mut fact, ends), id) in candidates.into_iter().zip(endpoints).zip(ids) {
+            if let Some(id) = id {
+                put(&mut fact, "id", s(id));
+                if ctx.push(fact) {
+                    paired.extend(ends.map(str::to_owned));
+                }
             }
         }
         for fact in by_allele.into_values() {
@@ -2512,4 +2566,41 @@ pub fn build(
         doc,
         warnings: ctx.warnings,
     })
+}
+
+#[cfg(test)]
+mod trans_id_tests {
+    use super::*;
+
+    #[test]
+    fn reassigns_a_cited_id_when_only_an_earlier_pair_has_a_free_endpoint() {
+        let endpoints = [["A", "B"], ["C", "D"], ["A", "C"], ["B", "D"], ["B", "C"]];
+        let mut assigned = HashMap::new();
+        let reserved = HashSet::new();
+        for pair in 0..4 {
+            assert!(assign_trans_id(
+                pair,
+                &endpoints,
+                &mut assigned,
+                &reserved,
+                &mut HashSet::new()
+            ));
+        }
+        assert_eq!(assigned.len(), 4);
+        assert_eq!(assigned.values().copied().collect::<HashSet<_>>().len(), 4);
+        assert!(
+            assigned
+                .iter()
+                .all(|(id, pair)| endpoints[*pair].contains(id))
+        );
+        let before = assigned.clone();
+        assert!(!assign_trans_id(
+            4,
+            &endpoints,
+            &mut assigned,
+            &reserved,
+            &mut HashSet::new()
+        ));
+        assert_eq!(assigned, before);
+    }
 }
