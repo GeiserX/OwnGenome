@@ -118,10 +118,27 @@ pub fn withheld_in_saved_summary(d: &Value, l: &Value) -> Result<bool, Malformed
     )
 }
 
-/// The interpretation of a locus of section `d`, with raw Stranger flags
-/// shown separately.
-pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
+// An older summary cannot establish the original VCF FILTER, even if it
+// preserves the estimate and interval.
+fn lrp12_needs_refresh(l: &Value) -> Result<bool, Malformed> {
+    Ok(text_or_empty(l, "locus")? == "LRP12"
+        && text_or_empty(l, "status")?
+            .split(',')
+            .any(|status| matches!(status, "pre_mutation" | "full_mutation")))
+}
+
+pub fn clinical_status(l: &Value) -> Result<String, Malformed> {
     let stored = text_or_empty(l, "clinical_status")?;
+    if stored.is_empty() && lrp12_needs_refresh(l)? {
+        Ok("uncertain".to_owned())
+    } else {
+        Ok(stored)
+    }
+}
+
+/// The interpretation of a locus, with raw Stranger flags shown separately.
+pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
+    let stored = clinical_status(l)?;
     let clinical = if withheld_in_saved_summary(d, l)? {
         "not clinically graded"
     } else {
@@ -145,7 +162,9 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
 pub fn clinical_text(l: &Value) -> Result<Option<String>, Malformed> {
     let note = text_or_empty(l, "clinical_note")?;
     if note.is_empty() {
-        return Ok(None);
+        return Ok(lrp12_needs_refresh(l)?.then(|| {
+            "LRP12 CGG expansions from 50 repeats have been reported in people with neuromuscular disease (Hobara et al., PMID 39013564, and Naruse et al., PMID 42788121). Refresh this summary from the original repeat calls to assess the evidence. A clinical laboratory can confirm a suspected expansion.".to_owned()
+        }));
     }
     let citation = text_or_empty(l, "clinical_citation")?;
     Ok(Some(if citation.is_empty() {
@@ -206,7 +225,7 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
 fn flagged_label(flagged: &[Value]) -> &'static str {
     if flagged
         .iter()
-        .any(|l| at(l, "clinical_status").ok().flatten().is_some_and(truthy))
+        .any(|l| clinical_status(l).is_ok_and(|status| !status.is_empty()))
     {
         "Repeat results to review"
     } else {
@@ -234,7 +253,7 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
         });
     }
     if let Some(m) = at(l, "normal_max")?.filter(|v| truthy(v)) {
-        let source = if at(l, "clinical_status")?.is_some_and(truthy) {
+        let source = if !clinical_status(l)?.is_empty() {
             "Stranger normal max"
         } else {
             "normal max"
@@ -409,9 +428,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                 "    {} {}  {}",
                 ljust(&py(locus)?, 8),
                 count(full)?,
-                if text_or_empty(full, "clinical_status")?.is_empty()
-                    && !withheld_in_saved_summary(d, full)?
-                {
+                if clinical_status(full)?.is_empty() && !withheld_in_saved_summary(d, full)? {
                     py(need(l, "status", &path)?)?
                 } else {
                     reading_status(d, full)?

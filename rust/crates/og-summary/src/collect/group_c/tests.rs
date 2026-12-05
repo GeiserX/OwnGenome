@@ -310,6 +310,72 @@ fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
 }
 
 #[test]
+fn lrp12_uses_the_published_expansion_range_with_sizing_evidence() {
+    for (n, interval, filter, so, clinical) in [
+        (45, "45-45", "PASS", "SPANNING", ""),
+        (46, "46-46", "PASS", "SPANNING", "uncertain"),
+        (49, "49-49", "PASS", "SPANNING", "uncertain"),
+        (50, "50-50", "PASS", "SPANNING", "action"),
+        (58, "58-60", "PASS", "SPANNING", "action"),
+        (65, "58-72", "PASS", "INREPEAT", "action"),
+        (84, "83-85", "PASS", "SPANNING", "action"),
+        (85, "84-86", "PASS", "SPANNING", "action"),
+        (50, "49-51", "PASS", "SPANNING", "uncertain"),
+        (65, "58-72", "PASS", "FLANKING", "uncertain"),
+        (65, "58-72", "LowDepth", "SPANNING", "uncertain"),
+        (65, "49-72", "PASS", "INREPEAT", "uncertain"),
+    ] {
+        let adsp = 8 * u8::from(so == "SPANNING");
+        let adir = 12 * u8::from(so == "INREPEAT");
+        let raw = match n {
+            ..=45 => "normal",
+            46..=84 => "pre_mutation",
+            _ => "full_mutation",
+        };
+        let d = Dir::new("repeat-policy-lrp12");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr1\t100\t.\tA\t<STR{n}>\t.\t{filter}\tREPID=LRP12;STR_STATUS={raw};STR_NORMAL_MAX=45;STR_PATHOLOGIC_MIN=85;Source=STRchive;SourceId=OPDM1_LRP12\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t0/1:20/{n}:20-20/{interval}:SPANNING/{so}:8/{adsp}:0/0:0/{adir}\n"),
+        );
+        let v = summary(&d, None);
+        let data = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(data, &["loci", "0"]);
+        assert_eq!(text(at(locus, &["status"])), raw);
+        assert_eq!(text(at(locus, &["pathologic_min"])), "85");
+        if n == 84 {
+            assert_eq!(text(at(locus, &["allele_sizing"])), "sized/sized");
+        }
+        if clinical.is_empty() {
+            assert!(
+                matches!(locus, Value::Object(fields) if !fields.contains_key("clinical_status"))
+            );
+        } else {
+            let flagged = at(data, &["flagged", "0"]);
+            for row in [locus, flagged] {
+                assert_eq!(
+                    text(at(row, &["clinical_status"])),
+                    clinical,
+                    "{n}, {interval}, {so}, {filter}"
+                );
+                let note = text(at(row, &["clinical_note"]));
+                if clinical == "action" {
+                    assert!(note.contains("LRP12-related neuromuscular disease"));
+                    if so == "INREPEAT" {
+                        assert!(note.contains("In-repeat reads support at least 58 repeats."));
+                    }
+                } else if n < 50 {
+                    assert!(note.contains("46–49"));
+                } else {
+                    assert!(note.contains("does not resolve"));
+                }
+                let citation = text(at(row, &["clinical_citation"]));
+                assert!(citation.contains("39013564") && citation.contains("42788121"));
+            }
+        }
+    }
+}
+
+#[test]
 fn clinical_repeat_policy_keeps_supported_larger_allele_lower_bounds() {
     for (gene, smaller, larger, interval, quality, status, alleles, note) in [
         (

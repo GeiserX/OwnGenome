@@ -1,17 +1,8 @@
 //! The rules: from the sites to one row per blood group system.
 //!
-//! Phase is read for Duffy only: a GATA box phased with c.125G>A in one
-//! phase set goes on the chromosome the VCF puts it on. Elsewhere two
-//! variants of one system are placed on the chromosomes the common alleles
-//! carry them on, and the note says so.
-//! Confidence: high (every site called or covered by reads), medium (a site
-//! read as reference with no depth to confirm it, or a null row of the
-//! system not determined), low (a site in a region where short reads are
-//! unreliable, named in the note, markers that disagree, a weak call (GQ
-//! under 20 or DP under 8), or an ABO A allele, which is read from the
-//! absence of the O and B variants), not determined. Without a BAM, a
-//! system with no VCF record at any of its sites is not assessed: a VCF
-//! that does not cover the gene would otherwise read as the reference.
+//! Read phase for the Duffy GATA box and for null variants that share a
+//! phase set. Confidence depends on the genotype evidence and the limits
+//! of the assay. BAM depth describes coverage and does not supply a genotype.
 
 use crate::Error;
 use crate::genotypes::{Genotyped, Site, Status};
@@ -348,20 +339,15 @@ fn is_stray(s: &Site) -> bool {
 }
 
 /// Confidence from the sites a call used: low for a caveat, a stray
-/// allele or a weak call, medium for a site read as reference without
-/// depth, else high. Another ALT at a null row's position is not that null
+/// allele or a weak call, else high. Another ALT at a null row's position is not that null
 /// allele and leaves the antigens read, so it is only named in the note.
 fn level_of(used: &[&Site]) -> &'static str {
-    let mut lv = "high";
     for s in used {
         if !s.row.caveat.is_empty() || (is_stray(s) && !s.row.is_null()) || !s.weak.is_empty() {
             return "low";
         }
-        if s.status == Status::Assumed {
-            lv = "medium";
-        }
     }
-    lv
+    "high"
 }
 
 fn notes_of(used: &[&Site], extra: Vec<String>) -> String {
@@ -376,11 +362,6 @@ fn notes_of(used: &[&Site], extra: Vec<String>) -> String {
         if !s.weak.is_empty() {
             out.push(format!("{}: weak call ({})", s.row.hgvs, s.weak));
         }
-    }
-    if used.iter().any(|s| s.status == Status::Assumed) {
-        out.push(
-            "sites with no VCF record read as reference (no BAM depth to confirm them)".to_owned(),
-        );
     }
     out.join("; ")
 }
@@ -448,8 +429,10 @@ fn null_rows<'a>(system: &str, sites: &'a Genotyped) -> Vec<&'a Site> {
 
 /// A system's null rows read together.
 struct NullCopies<'a> {
-    /// Null copies, at most two.
-    n: i64,
+    /// One marker site per established null copy, at most two copies.
+    copies: Vec<&'a Site>,
+    /// More than one null marker is present but their phase does not resolve how many copies.
+    ambiguous_phase: bool,
     /// The null sites with copies.
     found: Vec<&'a Site>,
     /// The null sites not determined.
@@ -464,7 +447,6 @@ fn null_copies<'a>(nulls: &[&'a Site]) -> NullCopies<'a> {
         .copied()
         .filter(|s| s.n.is_some_and(|n| n != 0))
         .collect();
-    let n: i64 = found.iter().filter_map(|s| s.n).sum();
     let mut extra = Vec::new();
     if !found.is_empty() {
         let list: Vec<String> = found
@@ -477,16 +459,38 @@ fn null_copies<'a>(nulls: &[&'a Site]) -> NullCopies<'a> {
             list.join(", ")
         ));
     }
-    if n >= 2 && !found.iter().any(|s| s.n == Some(2)) {
-        extra.push(
-            "two different null alleles, assumed to sit on different chromosomes (phase is not read)"
-                .to_owned(),
-        );
-    }
-    if n > 2 {
-        extra.push(format!(
-            "{n} null copies, more than two chromosomes carry: a rare allele or a misplaced read"
-        ));
+    let mut copies = Vec::new();
+    let mut ambiguous_phase = false;
+    if let Some(s) = found.iter().copied().find(|s| s.n == Some(2)) {
+        copies.extend([s, s]);
+    } else if let Some(&first) = found.first() {
+        copies.push(first);
+        if found.len() > 1 {
+            let mut by_block = HashMap::new();
+            for s in &found {
+                if let Some(p) = &s.phase
+                    && p.alt_on[0] != p.alt_on[1]
+                {
+                    let seen = by_block.entry(&p.block).or_insert([None, None]);
+                    let hap = if p.alt_on[0] { 0 } else { 1 };
+                    if let Some(other) = seen[1 - hap] {
+                        copies = vec![other, *s];
+                        break;
+                    }
+                    seen[hap] = Some(*s);
+                }
+            }
+            if copies.len() == 2 {
+                extra.push("phase places null variants on both chromosomes".to_owned());
+            } else if first.phase.as_ref().is_some_and(|p| {
+                p.alt_on[0] != p.alt_on[1] && found.iter().all(|s| s.phase.as_ref() == Some(p))
+            }) {
+                extra.push("phase places the null variants on the same chromosome".to_owned());
+            } else {
+                ambiguous_phase = true;
+                extra.push("possible loss of the antigen: phase does not resolve whether null variants affect one chromosome or both".to_owned());
+            }
+        }
     }
     if !missing.is_empty() {
         let first: Vec<String> = missing
@@ -503,23 +507,19 @@ fn null_copies<'a>(nulls: &[&'a Site]) -> NullCopies<'a> {
         ));
     }
     NullCopies {
-        n: n.min(2),
+        copies,
+        ambiguous_phase,
         found,
         missing,
         extra,
     }
 }
 
-/// `level_of` the sites used, then medium when a null row was not
-/// determined, and low for two different null alleles (no phase) or more
-/// than two copies.
-fn null_confidence(used: &[&Site], found: &[&Site], missing: &[&Site]) -> &'static str {
+/// Incomplete null evidence lowers confidence if one or both copies could
+/// still express an antigen.
+fn null_confidence(used: &[&Site], nc: &NullCopies<'_>) -> &'static str {
     let conf = level_of(used);
-    let copies: i64 = found.iter().filter_map(|s| s.n).sum();
-    if copies > 2 || (copies == 2 && found.len() > 1) {
-        return "low";
-    }
-    if conf == "high" && !missing.is_empty() {
+    if conf == "high" && nc.copies.len() < 2 && !nc.missing.is_empty() {
         return "medium";
     }
     conf
@@ -580,6 +580,10 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     let (mut used, mut missing): (Vec<&Site>, Vec<&Site>) = (Vec::new(), Vec::new());
     let nulls = null_rows(system, sites);
     let nc = null_copies(&nulls);
+    if nc.ambiguous_phase {
+        return unknown(system, &[], &nc.extra.join("; "));
+    }
+    let n = nc.copies.len();
     // What each null copy silences: one allele at every site, the one of its
     // null_on column first (the chromosome the ISBT table finds it on), else
     // the other.
@@ -589,13 +593,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             left.push((name, site_left(&sites[name], n)));
         }
     }
-    let queue: Vec<&Site> = nc
-        .found
-        .iter()
-        .flat_map(|x| rep("", x.n.unwrap_or(0)).map(move |_| *x))
-        .take(usize::try_from(nc.n).unwrap_or(0))
-        .collect();
-    for x in queue {
+    for &x in &nc.copies {
         let prefer: Vec<&str> = x.row.null_on.split_whitespace().collect();
         for (name, cnt) in &mut left {
             let r = &sites[*name].row;
@@ -617,7 +615,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     }
     // Two null copies silence both chromosomes: a pair site with no call
     // still lacks both antigens.
-    if nc.n >= 2 {
+    if n >= 2 {
         for &name in names {
             if !left.iter().any(|(n, _)| *n == name) {
                 let r = &sites[name].row;
@@ -650,7 +648,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     let mut used_all = used.clone();
     used_all.extend(nulls.iter().copied().filter(|s| s.n.is_some()));
     let conf = if missing.is_empty() {
-        null_confidence(&used_all, &nc.found, &nc.missing)
+        null_confidence(&used_all, &nc)
     } else {
         "low"
     };
@@ -671,7 +669,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     };
     if placed.len() == 1 {
         extra.push(format!(
-            "each null copy is placed with {} first, the alleles the ISBT table finds it with (phase is not read)",
+            "each null copy is placed with {} first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)",
             on(placed[0])
         ));
     } else if !placed.is_empty() {
@@ -680,7 +678,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             .map(|s| format!("{}: {}", s.row.hgvs, on(s)))
             .collect();
         extra.push(format!(
-            "each null copy is placed with the alleles the ISBT table finds it with first ({}; phase is not read)",
+            "each null copy is placed with the alleles the ISBT table finds it with first ({}; phase relative to antigen markers is not read)",
             each.join("; ")
         ));
     }
@@ -690,7 +688,7 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             lacks.extend(l.iter().filter(|(_, c)| *c == 0).map(|(a, _)| a.clone()));
         }
     }
-    if nc.n >= 2 {
+    if n >= 2 {
         let antigen = &nc.found[0].row.ref_means;
         lacks.push(antigen.clone());
         extra.insert(
@@ -698,12 +696,12 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             format!("two null copies: no {system} antigen on the red cells ({antigen}-)"),
         );
     }
-    let geno = if nc.n >= 2 && missing.is_empty() {
+    let geno = if n >= 2 && missing.is_empty() {
         "null/null".to_owned()
     } else {
         genos.join(" ")
     };
-    if !nulls.is_empty() && nc.n < 2 {
+    if !nulls.is_empty() && n < 2 {
         extra.push(NULL_LIMIT.to_owned());
     }
     extra.extend(meaning(system, &lacks, &used));
@@ -730,20 +728,24 @@ fn system_null(ns: &NullSystem, sites: &Genotyped) -> Row {
             &format!("no null row of {} was determined", ns.system),
         );
     }
-    let conf = null_confidence(&used, &nc.found, &nc.missing);
-    let lacks = if nc.n >= 2 {
+    let n = nc.copies.len() as i64;
+    if nc.ambiguous_phase || (n < 2 && !nc.missing.is_empty()) {
+        return unknown(ns.system, &[], &nc.extra.join("; "));
+    }
+    let conf = null_confidence(&used, &nc);
+    let lacks = if n >= 2 {
         vec![nulls[0].row.ref_means.clone()]
     } else {
         Vec::new()
     };
     let mut extra = nc.extra.clone();
-    if nc.n < 2 {
+    if n < 2 {
         extra.push(NULL_LIMIT.to_owned());
     }
-    let geno: Vec<&str> = rep(ns.ok, 2 - nc.n).chain(rep(ns.null, nc.n)).collect();
+    let geno: Vec<&str> = rep(ns.ok, 2 - n).chain(rep(ns.null, n)).collect();
     let row = Row::new(
         ns.system,
-        if nc.n >= 2 { ns.minus } else { ns.plus },
+        if n >= 2 { ns.minus } else { ns.plus },
         geno.join("/"),
         conf,
         notes_of(&used, extra),
@@ -878,9 +880,7 @@ fn system_abo(sites: &Genotyped) -> Row {
                         s1061.row.hgvs, s1061.row.caveat
                     ));
                 }
-                if s1061.status == Status::Assumed {
-                    used.push(s1061);
-                } else if !s1061.weak.is_empty() {
+                if !s1061.weak.is_empty() {
                     // Named here, not through `used`, so the caveat is not
                     // repeated; any A allele already reads low.
                     extra.push(format!("{}: weak call ({})", s1061.row.hgvs, s1061.weak));
@@ -1120,23 +1120,38 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
     };
     let call = engine::cut_copies(copies, cuts);
     let (sd, s609) = (site(sites, "RHD_PSI_DUP"), site(sites, "RHD_PSI_609"));
+    let pseudogene_markers = [sd, s609];
+    let reliable = |s: &Site| s.n.is_some() && s.weak.is_empty() && !is_stray(s);
     let (mut used, mut extra): (Vec<&Site>, Vec<String>) = (Vec::new(), Vec::new());
     let mut n_psi = 0;
+    let mut pseudogene_unknown = false;
     if call == 0 {
         // No RHD left: the pseudogene markers have nothing to say.
-    } else if let (Some(a), Some(b)) = (sd.n, s609.n) {
+    } else if let (Some(a), Some(b)) = (sd.n, s609.n)
+        && pseudogene_markers.into_iter().all(reliable)
+    {
         used.extend([sd, s609]);
         n_psi = a.min(b).min(call);
+        if a != b {
+            pseudogene_unknown = true;
+            extra.push("RHD pseudogene marker dosages disagree".to_owned());
+        }
     } else {
-        let why: Vec<String> = [sd, s609]
+        pseudogene_unknown = true;
+        used.extend(pseudogene_markers.into_iter().filter(|s| s.n.is_some()));
+        let missing: Vec<String> = pseudogene_markers
             .into_iter()
             .filter(|s| s.n.is_none())
             .map(|s| format!("{}: {}", s.row.hgvs, s.status.as_str()))
             .collect();
-        extra.push(format!(
-            "RHD pseudogene (RHD*08N.01) not checked: {}",
-            why.join("; ")
-        ));
+        if missing.is_empty() {
+            extra.push("RHD pseudogene (RHD*08N.01) marker calls are inconclusive".to_owned());
+        } else {
+            extra.push(format!(
+                "RHD pseudogene (RHD*08N.01) not checked: {}",
+                missing.join("; ")
+            ));
+        }
     }
     let exon = |e: i64| exons.iter().find(|(x, _)| *x == e).map(|(_, c)| *c);
     let hybrid: Vec<i64> = RHD_HYBRID_EXONS
@@ -1161,7 +1176,11 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         .chain(rep("RHD deleted", 2 - call))
         .collect();
     let c2 = fixed(copies, 2);
-    let basis = format!("{} (RHD copies by read depth {c2})", geno.join("/"));
+    let basis = if pseudogene_unknown {
+        format!("RHD copies by read depth {c2}")
+    } else {
+        format!("{} (RHD copies by read depth {c2})", geno.join("/"))
+    };
     if !hybrid.is_empty() {
         let list: Vec<String> = hybrid.iter().map(i64::to_string).collect();
         return Ok(Row::new(
@@ -1177,16 +1196,23 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
             ),
         ));
     }
+    if pseudogene_unknown {
+        return Ok(Row::new(
+            "RhD",
+            NOT_DETERMINED,
+            basis,
+            NOT_DETERMINED,
+            notes_of(&used, extra),
+        ));
+    }
     let margin = cuts
         .iter()
         .map(|c| (copies - c).abs())
         .fold(f64::INFINITY, f64::min);
     let mut conf = if !used.is_empty() {
         level_of(&used)
-    } else if call == 0 {
-        "high"
     } else {
-        "medium"
+        "high"
     };
     if margin < 0.2 {
         conf = "low";
@@ -1229,21 +1255,43 @@ fn bombay(rows: &mut [Row]) {
     if rows[h].phenotype != hs.minus {
         return;
     }
-    if rows[se].phenotype == ss.minus {
-        rows[h].phenotype = "H- (Bombay, Oh)".to_owned();
+    let (h_label, abo_label, note) = if rows[se].phenotype == ss.minus {
+        (
+            "H- (Bombay, Oh)",
+            "Oh (Bombay)",
+            "H deficiency prevents red-cell A and B expression even when the ABO genotype encodes those antigens",
+        )
     } else if rows[se].phenotype == ss.plus {
-        rows[h].phenotype = "H- (para-Bombay)".to_owned();
-        rows[h].add_note(
-            "para-Bombay: a working FUT2 makes H in secretions, and red cells carry little or none",
-        );
-    }
-    // No ABO alleles were read: there is nothing for the note to qualify.
-    if rows[abo].phenotype == NOT_ASSESSED || rows[abo].phenotype == NOT_DETERMINED {
-        return;
-    }
-    rows[abo].add_note(
-        "no FUT1 (H-): the red cells carry no H (or very little, para-Bombay), so these ABO alleles make little or no A or B on them and the cells usually group as O",
-    );
+        (
+            "H- (para-Bombay)",
+            "Para-Bombay",
+            "FUT2 can make H in secretions; red cells can carry little or no H, A or B antigen",
+        )
+    } else {
+        (
+            "H-",
+            "H-deficient (Bombay subtype not determined)",
+            "H deficiency affects red-cell A and B expression; secretor status is unresolved",
+        )
+    };
+    let evidence = [
+        rows[h].confidence,
+        rows[se].confidence,
+        rows[abo].confidence,
+    ];
+    let conf = if h_label == "H-" || evidence.contains(&NOT_DETERMINED) {
+        NOT_DETERMINED
+    } else if evidence.contains(&"low") {
+        "low"
+    } else if evidence.contains(&"medium") {
+        "medium"
+    } else {
+        "high"
+    };
+    rows[h].phenotype = h_label.to_owned();
+    rows[abo].phenotype = abo_label.to_owned();
+    rows[abo].confidence = conf;
+    rows[abo].add_note(note);
 }
 
 /// Every site a rule reads by name, missing from the marker table.
@@ -1280,13 +1328,10 @@ fn system_sites<'a>(system: &str, names: Option<&[&str]>, sites: &'a Genotyped) 
     out
 }
 
-/// Without a BAM, a system none of whose sites has a VCF record is not
-/// assessed: the VCF may not cover the gene at all (a file cut to some
-/// chromosomes, a panel, a dropped contig), which reads the same as the
-/// reference everywhere.
+/// A system with neither genotype nor coverage evidence is not assessed.
 fn no_record(system: &str, names: Option<&[&str]>, sites: &Genotyped) -> Option<Row> {
     let used = system_sites(system, names, sites);
-    if used.is_empty() || used.iter().any(|s| s.status != Status::Assumed) {
+    if used.is_empty() || used.iter().any(|s| s.status != Status::Absent) {
         return None;
     }
     let mut chroms: Vec<&str> = Vec::new();
@@ -1298,7 +1343,7 @@ fn no_record(system: &str, names: Option<&[&str]>, sites: &Genotyped) -> Option<
     Some(Row::not_assessed(
         system,
         format!(
-            "no VCF record at any of its {} site{} and no BAM: a VCF that does not cover {} would read as the reference",
+            "no VCF record or BAM depth at any of its {} site{} on {}",
             used.len(),
             if used.len() > 1 { "s" } else { "" },
             chroms.join(", ")
@@ -1432,6 +1477,28 @@ mod tests {
     }
 
     #[test]
+    fn bombay_keeps_the_confidence_limit_of_the_retained_abo_genotype() {
+        let h = null_system("H").unwrap();
+        let secretor = null_system("Secretor").unwrap();
+        for (secretor_phenotype, abo_phenotype) in [
+            (secretor.minus, "Oh (Bombay)"),
+            (secretor.plus, "Para-Bombay"),
+        ] {
+            for confidence in ["low", "medium", "high", NOT_DETERMINED] {
+                let mut rows = [
+                    Row::new("H", h.minus, "h/h", "high", ""),
+                    Row::new("Secretor", secretor_phenotype, ".", "high", ""),
+                    Row::new("ABO", "A", "A1/O.01", confidence, ""),
+                ];
+                bombay(&mut rows);
+                assert_eq!(rows[2].phenotype, abo_phenotype);
+                assert_eq!(rows[2].genotype, "A1/O.01");
+                assert_eq!(rows[2].confidence, confidence);
+            }
+        }
+    }
+
+    #[test]
     fn rhd_confidence_margin_uses_catalog_cutpoints() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let cat = crate::catalog(Some(root.join("bin/cn_loci.tsv").to_str().unwrap())).unwrap();
@@ -1448,8 +1515,8 @@ mod tests {
                 id.to_owned(),
                 Site {
                     row,
-                    status: crate::genotypes::Status::Absent,
-                    n: None,
+                    status: crate::genotypes::Status::Called,
+                    n: Some(0),
                     depth: None,
                     note: String::new(),
                     weak: String::new(),

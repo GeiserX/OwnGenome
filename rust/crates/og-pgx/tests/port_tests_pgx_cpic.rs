@@ -2073,7 +2073,7 @@ fn contraindication_table_has_the_shape_the_reader_reads() {
                         r[0]
                     )
                 || !r[6].starts_with("https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=")
-                || !["any", "biallelic"].contains(&r[7].as_str())
+                || !["any", "biallelic", "hemi_or_homozygous"].contains(&r[7].as_str())
                 || r[2]
                     .split(',')
                     .any(|n| n != n.trim().to_lowercase() || n.is_empty())
