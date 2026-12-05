@@ -192,12 +192,33 @@ if command -v nextflow >/dev/null; then
   NF="${CASE_TMP}/nf"
   rm -rf "$NF" && mkdir -p "$NF"
   V="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-  # The downloaded BAM slice keeps unused decoy dictionary entries from its
-  # original header. This case uses a reduced reference. Re-encode the SAM so
-  # its sequence IDs follow the retained dictionary, preserving every read.
+  # Keep the source BAM's sequence order in the reduced FASTA. For contigs
+  # absent from the BAM, retain the FASTA order after the shared contigs.
+  # Re-encode the SAM after removing unused dictionary entries.
   SOURCE_BAM="${P}/aligned_longread/${P}_sorted.bam"
-  NF_BAM="${P}/aligned_longread/nf/${P}_sorted.bam"
-  mkdir -p "${GENOME_DIR}/${P}/aligned_longread/nf"
+  NF_FIXTURE="${P}/aligned_longread/nf"
+  NF_BAM="${NF_FIXTURE}/${P}_sorted.bam"
+  NF_REF="${NF_FIXTURE}/$(basename "$REF")"
+  mkdir -p "${GENOME_DIR}/${NF_FIXTURE}"
+  if ! sam view -H "$SOURCE_BAM" | awk -F'\t' '
+      FILENAME == ARGV[1] { reference[$1] = 1; order[++n] = $1; next }
+      $1 == "@SQ" {
+        for (i = 2; i <= NF; i++) {
+          if ($i !~ /^SN:/) continue
+          name = substr($i, 4)
+          if (name in reference) {
+            print name
+            delete reference[name]
+          }
+        }
+      }
+      END { for (i = 1; i <= n; i++) if (order[i] in reference) print order[i] }
+    ' "$REF.fai" - > "${GENOME_DIR}/${NF_FIXTURE}/reference-contigs.txt" ||
+    ! sam faidx -r "${NF_FIXTURE}/reference-contigs.txt" -o "$NF_REF" "reference/$(basename "$REF")" ||
+    ! sam faidx "$NF_REF"; then
+    fail "the reduced FASTA follows the HiFi fixture dictionary"
+    finish
+  fi
   if ! sam view -h "$SOURCE_BAM" | awk -F'\t' '
       NR == FNR { reference[$1] = 1; next }
       /^@SQ\t/ {
@@ -212,7 +233,7 @@ if command -v nextflow >/dev/null; then
       }
       { print }
       END { if (incompatible) exit 1 }
-    ' "$REF.fai" - | in_genome "$SAMTOOLS_IMAGE" samtools view -b -o "$NF_BAM" -; then
+    ' "${GENOME_DIR}/${NF_REF}.fai" - | in_genome "$SAMTOOLS_IMAGE" samtools view -b -o "$NF_BAM" -; then
     fail "the HiFi fixture dictionary matches the reduced reference without dropping alignments"
     finish
   fi
@@ -225,7 +246,7 @@ if command -v nextflow >/dev/null; then
   } > "${NF}/samplesheet.csv"
   echo "+ nextflow run main.nf --tools paraphase,html_report --paraphase_regions hba"
   ( cd "$NF" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false -work-dir "${NF}/work" \
-      --input "${NF}/samplesheet.csv" --reference "$REF" --tools paraphase,html_report \
+      --input "${NF}/samplesheet.csv" --reference "${GENOME_DIR}/${NF_REF}" --tools paraphase,html_report \
       --paraphase_regions hba --sex_check warn --outdir "${NF}/out" --max_cpus 4 --max_memory 14.GB ) > "${NF}/run.log" 2>&1
   RC=$?
   grep -vE 'Pulling|Waiting|Verifying|Download complete|Pull complete|Already exists' "${NF}/run.log"

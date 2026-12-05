@@ -123,11 +123,33 @@ OG_GVCF_PANEL_SITES
         cat > prs-reference-alleles.awk <<'OG_PRS_REFERENCE_ALLELES'
 ${reference_alleles}
 OG_PRS_REFERENCE_ALLELES
+        # Read the reference span for each score insertion candidate. Keep the
+        # probe coordinates fixed and let bcftools supply the FASTA bases.
+        awk -F'\\t' -v OFS='\\t' '
+          BEGIN { print "##fileformat=VCFv4.2" }
+          NR == FNR {
+            lengths[\$1] = \$2
+            printf "##contig=<ID=%s,length=%s>\\n", \$1, \$2
+            next
+          }
+          FNR == 1 { print "#CHROM", "POS", "ID", "REF", "ALT", "QUAL", "FILTER", "INFO" }
+          \$5 == 1 && \$2 ~ /^[1-9][0-9]*\$/ && \$3 ~ /^[ACGT]+\$/ && \$4 ~ /^[ACGT]+\$/ {
+            if (length(\$3) == 1 && length(\$4) > 1 && substr(\$4, 1, 1) == \$3) n = length(\$4)
+            else if (length(\$4) == 1 && length(\$3) > 1 && substr(\$3, 1, 1) == \$4) n = length(\$3)
+            else next
+            if (!(\$1 in lengths) || \$2 + n - 1 > lengths[\$1]) next
+            unknown = sprintf("%*s", n, "")
+            gsub(/ /, "N", unknown)
+            print \$1, \$2, ".", unknown, ".", ".", ".", "."
+          }' ${reference_fai} alleles.tsv > reference-probes.vcf
+        bcftools norm --do-not-normalize --check-ref s -f ${reference} -Ou reference-probes.vcf \\
+            | bcftools query -f '%CHROM:%POS-%END\\t%REF\\n' > reference-windows.tsv
         bash gvcf-panel-sites.sh ${reference} sites.tsv ${gvcf} \\
-            | awk -v pairs=alleles.tsv -v with_panel=${with_panel} -f prs-reference-alleles.awk \\
+            | awk -v pairs=alleles.tsv -v reference_windows=reference-windows.tsv \\
+                -v with_panel=${with_panel} -f prs-reference-alleles.awk \\
             | gzip -c > ${meta.id}_score_sites.vcf.gz
     fi
-    rm -f alleles.tsv sites.tsv
+    rm -f alleles.tsv sites.tsv reference-probes.vcf reference-windows.tsv
 
     printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
     """

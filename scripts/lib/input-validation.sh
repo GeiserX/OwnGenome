@@ -5,6 +5,13 @@ set -euo pipefail
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 # Alias only primary chromosomes. Leave non-primary names as supplied.
+canonical_contig_awk='
+function canonical(id) {
+  if (id ~ /^([1-9]|1[0-9]|2[0-2]|X|Y)$/) return "chr" id
+  if (id ~ /^(M|MT|chrMT)$/) return "chrM"
+  return id
+}'
+
 # Use both the header and the actual indexed contigs, even when the index
 # cannot report per-contig counts. Never merge two names into one.
 contig_map() {
@@ -27,15 +34,10 @@ contig_map() {
       fi
     fi
   fi
-  awk -F '\t' -v file="$input" -v kind="$kind" -v schema="$schema" '
+  awk -F '\t' -v file="$input" -v kind="$kind" -v schema="$schema" "$canonical_contig_awk"'
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
       bad = 1
-    }
-    function canonical(id) {
-      if (id ~ /^([1-9]|1[0-9]|2[0-2]|X|Y)$/) return "chr" id
-      if (id ~ /^(M|MT|chrMT)$/) return "chrM"
-      return id
     }
     function register(id, key) {
       key = canonical(id)
@@ -93,8 +95,7 @@ normalize_variant() {
   if [ -s "$work/rename" ]; then
     # bcftools renames CHROM and its declaration, but leaves breakend mates alone.
     bcftools annotate --no-version --rename-chrs "$work/rename" -Ov "$input" |
-      awk -F '\t' -v OFS='\t' '
-        FILENAME == ARGV[1] { rename[$1] = $2; next }
+      awk -F '\t' -v OFS='\t' "$canonical_contig_awk"'
         /^#/ || $5 !~ /[][]/ { print; next }
         {
           n = split($5, alt, ",")
@@ -105,13 +106,12 @@ normalize_variant() {
             if (substr(alt[i], opening, 1) != substr(alt[i], closing, 1)) continue
             chrom = substr(alt[i], opening + 1, closing - opening - 1)
             sub(/:[0-9]+$/, "", chrom)
-            if (chrom in rename)
-              alt[i] = substr(alt[i], 1, opening) rename[chrom] substr(alt[i], opening + 1 + length(chrom))
+            alt[i] = substr(alt[i], 1, opening) canonical(chrom) substr(alt[i], opening + 1 + length(chrom))
           }
           $5 = alt[1]
           for (i = 2; i <= n; i++) $5 = $5 "," alt[i]
           print
-        }' "$work/rename" - |
+        }' |
       bcftools view --no-version -Oz -o "$output"
     bcftools index "--$index_type" "$output"
     printf 'Normalized chromosome aliases in %s\n' "$input" >&2
