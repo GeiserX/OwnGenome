@@ -1,0 +1,1 @@
+- Reject incompatible chromosome lengths during consumer export and require a GRCh38 contig length before projecting a reference block. Combine compatible split SNV genotypes at the same marker and keep incomplete or conflicting calls missing.
