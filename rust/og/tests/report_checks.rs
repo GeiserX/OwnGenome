@@ -1193,13 +1193,25 @@ const VCF_HEAD: &str =
 fn the_clinvar_card_never_shows_green_and_carries_the_cdna_check() {
     let w = Scratch::new("clinvar");
     let d = w.p("clinvar_hom/S");
-    put(
-        &format!("{d}/clinvar/S_clinvar_hits.vcf"),
-        &format!(
-            "{VCF_HEAD}chr1\t20\t2\tT\tG\t50\tPASS\tGENEINFO=GENEB:22;CLNSIG=Pathogenic;\
-             CLNREVSTAT=reviewed_by_expert_panel\tGT\t1/1\n"
-        ),
+    let hits = format!("{d}/clinvar/S_clinvar_hits.vcf");
+    let row = format!(
+        "{VCF_HEAD}chr1\t20\t2\tT\tG\t50\tPASS\tGENEINFO=GENEB:22;CLNSIG=Pathogenic;\
+         CLNREVSTAT=reviewed_by_expert_panel"
     );
+    put(&hits, &format!("{row}\tGT\t1/1\n"));
+    let (_, held_text, held_html) = render(&d);
+    let held_badge = held_html
+        .lines()
+        .find(|line| line.contains("ClinVar matches"))
+        .unwrap_or("");
+    assert!(
+        held_text.contains("Calls needing confirmation, listed separately: 1")
+            && held_text.contains("chr1:20 T>G")
+            && held_badge.contains("badge badge-gray\">0</span>"),
+        "the GT-only hit stays visible for confirmation and carries no confident match"
+    );
+
+    put(&hits, &format!("{row}\tGT:GQ:DP\t1/1:50:30\n"));
     let (_, txt, html) = render(&d);
     let badge_line = html
         .lines()
@@ -1207,7 +1219,7 @@ fn the_clinvar_card_never_shows_green_and_carries_the_cdna_check() {
         .unwrap_or("");
     assert!(
         !badge_line.contains("badge-green") && badge_line.contains("badge-yellow\">1<"),
-        "a homozygous 3-star P/LP hit gets no green badge: {badge_line}"
+        "a supported homozygous 3-star P/LP hit gets a yellow badge: {badge_line}"
     );
     let freq = "a heterozygous hit in a dominant gene as well as a homozygous one: a hit above 1% in gnomAD";
     assert!(

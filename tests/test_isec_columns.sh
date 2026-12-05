@@ -11,6 +11,8 @@
 #   2. a pathogenic allele inside a multiallelic record (GT 1/2) is found;
 #      its split half reads ./1 (the other copy carries another ALT, so it
 #      is not called ref) and prints as "one copy, other copy not called ref";
+#   2b. both GT-only calls remain visible for confirmation and contribute
+#       zero confident hits;
 #   3. a VCF whose FILTER is '.' everywhere gives the same hits, with a notice;
 #   4. a ClinVar file named 1,2,... against chr1,... stops with an error.
 #      A GRCh38 sample VCF using 1,2,... is normalized and gives the same hits;
@@ -167,11 +169,14 @@ if [ "$(printf '%s\n' "$ROWS" | grep -c '<td>het</td>' || true)" -eq 1 ] \
 else
   fail "genotype column wrong: want 1 het row and 1 './1' half-call row"
 fi
-if grep -q 'Pathogenic/Likely Pathogenic hits: 2$' "${GD}/S1/S1_report.txt" 2>/dev/null \
-   && grep -q 'GENEA' "${GD}/S1/S1_report.txt" && grep -q 'GENEB' "${GD}/S1/S1_report.txt"; then
-  pass "text report lists 2 hits with GENEA and GENEB"
+text_report="${GD}/S1/S1_report.txt"
+if grep -qxF '  Pathogenic/Likely Pathogenic hits: 0' "$text_report" \
+   && grep -qxF '  Calls needing confirmation, listed separately: 2' "$text_report" \
+   && grep -qE '^ +GENEA +chr1:10 ' "$text_report" \
+   && grep -qE '^ +GENEB +chr1:20 ' "$text_report"; then
+  pass "text report shows GENEA and GENEB for confirmation and counts zero confident hits"
 else
-  fail "text report does not list 2 hits with genes: $(grep -A4 'ClinVar' "${GD}/S1/S1_report.txt" 2>/dev/null | tr '\n' '|')"
+  fail "text report does not show two calls for confirmation and zero confident hits: $(grep -A4 'ClinVar' "$text_report" 2>/dev/null | tr '\n' '|')"
 fi
 
 # ---- Case 6: alleles the person does not carry are no hits
