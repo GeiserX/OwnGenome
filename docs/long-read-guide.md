@@ -275,6 +275,8 @@ VCF_DIR=vcf_clair3 ./scripts/13-vep-annotation.sh "$SAMPLE"
 SV_VCF="${GENOME_DIR}/${SAMPLE}/sv_sniffles/${SAMPLE}_sv.vcf.gz" ./scripts/05-annotsv.sh "$SAMPLE"
 ```
 
+`COMPANION_GVCF=none` tells step 07 to skip `vcf/${SAMPLE}.g.vcf.gz`. PharmCAT treats positions omitted from the variant VCF as missing. If that path has a verified companion for the same sample and caller run, omit the setting to use its reference calls.
+
 ---
 
 ## Docker Images Used
