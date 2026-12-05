@@ -229,7 +229,7 @@
   Insertions called: 3 (ALU 2, L1 1)
   FKTN SVA (Fukuyama; AR): callable (depth 30, not seen)
   TAF1 SVA (XDP; XL): not assessed (depth 2)
-  Alu, L1 and SVA copies the genome carries and the reference does not, found and genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. Most are common and harmless; the catalog rows are insertions known to cause disease. Not assessed: too few reads in that window to tell. Not seen is not proof of absence: short reads find an SVA's edges, not its body. Call filtered out: MEGAnE called an insertion there but flagged it (LC is low confidence), so it is not a finding, and not proof of absence either. Every call: mei/<sample>_mei.tsv.
+  Alu, L1 and SVA copies the genome carries and the reference does not, found and genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. The catalog names known disease alleles. A nearby call records an insertion in that window. Identifying the catalog allele requires matching the breakpoint and inserted sequence. Not assessed: too few reads in that window to tell. Not seen is not proof of absence: short reads find an SVA's edges, not its body. Call filtered out: MEGAnE called an insertion there but flagged it (LC is low confidence), so it is not a finding, and not proof of absence either. Every call: mei/<sample>_mei.tsv.
 
 ## Repeat Expansions (ExpansionHunter)
 ---
@@ -291,9 +291,9 @@
     chrM:3243 A>G  AF 0.40  ClinVar Pathogenic (criteria; MELAS)  gnomAD AF hom 0, het 0
     chrM:302 A>AC  AF 0.3  not in ClinVar  not in gnomAD  poly-C tract; origin edge
     chrM:500 C>T  AF 0.99  ClinVar Uncertain_significance (.; .)  not in gnomAD  origin edge
-  Confirmed disease variants (assets/mito_confirmed.tsv): 3
+  Confirmed disease variants (assets/mito_confirmed.tsv): 2
     m.3243A>G (MT-TL1)  AF 0.40  filter PASS  MELAS (mitochondrial encephalomyopathy, lactic acidosis and stroke-like episodes); maternally inherited diabetes and deafness; ClinVar 9589; PMID 2102678. Usually heteroplasmic; the level differs between tissues and is often lower in blood than in muscle or urine.
-    m.8344A>G (MT-TK)  AF 0.30  filter weak_evidence  MERRF (myoclonic epilepsy with ragged-red fibres); ClinVar 9579; PMID 2112427. Usually heteroplasmic; the level differs between tissues.
+    m.8344A>G (MT-TK)  AF 0.30  filter weak_evidence  MERRF (myoclonic epilepsy with ragged-red fibres); ClinVar 9579; PMID 2112427. Usually heteroplasmic; the level differs between tissues. Call failed the allele filter.
     m.11778G>A (MT-ND4)  AF 0.99  filter PASS  Leber hereditary optic neuropathy (LHON); ClinVar 9708; PMID 3201231. Usually homoplasmic; not everyone who carries it loses vision.
   Large deletions (eKLIPse): 3, of them 1 named in assets/mito_confirmed.tsv; listed: named ones and any at 1.0% or more
     m.8470_13446del (4977 bp)  level 0.5%  The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome; ClinVar 430680 (m.8483_13459del); PMID 2711184, 2541333, 20301382

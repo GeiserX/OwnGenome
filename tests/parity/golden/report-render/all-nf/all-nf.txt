@@ -152,7 +152,7 @@
 ---
   Insertions called: 0 (none)
   FKTN SVA (F; AR): callable (depth 30, seen)
-  Alu, L1 and SVA copies the genome carries and the reference does not, found and genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. Most are common and harmless; the catalog rows are insertions known to cause disease. Not assessed: too few reads in that window to tell. Not seen is not proof of absence: short reads find an SVA's edges, not its body. Call filtered out: MEGAnE called an insertion there but flagged it (LC is low confidence), so it is not a finding, and not proof of absence either. Every call: mei/<sample>_mei.tsv.
+  Alu, L1 and SVA copies the genome carries and the reference does not, found and genotyped by MEGAnE (Kojima et al. 2023) from short read pairs. The catalog names known disease alleles. A nearby call records an insertion in that window. Identifying the catalog allele requires matching the breakpoint and inserted sequence. Not assessed: too few reads in that window to tell. Not seen is not proof of absence: short reads find an SVA's edges, not its body. Call filtered out: MEGAnE called an insertion there but flagged it (LC is low confidence), so it is not a finding, and not proof of absence either. Every call: mei/<sample>_mei.tsv.
 
 ## Repeat Expansions (ExpansionHunter)
 ---
@@ -188,10 +188,11 @@
 ---
   PASS variants: 1
   Heteroplasmic (AF 0.05 to 0.95, outside the D-loop poly-C tracts): 1
+  Haplocheck has not checked these chrM calls (no mito/<id>_haplocheck.txt; run step 12 after step 20). The origin of disease-associated variants is unresolved.
   Length heteroplasmy in the D-loop poly-C tracts (m.303-315, m.16184-16193; common, usually technical): 0
   ClinVar and gnomAD: not annotated (mito/S_chrM_annotated.tsv is older than the chrM calls: rerun step 20)
-  Confirmed disease variants (assets/mito_confirmed.tsv): 1
-    m.3243A>G (MT-TL1)  AF 0.40  filter PASS  MELAS (mitochondrial encephalomyopathy, lactic acidosis and stroke-like episodes); maternally inherited diabetes and deafness; ClinVar 9589; PMID 2102678. Usually heteroplasmic; the level differs between tissues and is often lower in blood than in muscle or urine.
+  Confirmed disease variants (assets/mito_confirmed.tsv): 0
+    m.3243A>G (MT-TL1)  AF 0.40  filter PASS  MELAS (mitochondrial encephalomyopathy, lactic acidosis and stroke-like episodes); maternally inherited diabetes and deafness; ClinVar 9589; PMID 2102678. Usually heteroplasmic; the level differs between tissues and is often lower in blood than in muscle or urine. Call origin unresolved (possible contamination).
   Large deletions: not looked for (no deletion table (mito/<id>_chrM_deletions.tsv): step 20 ran before it looked for large deletions, eKLIPse wrote no table (see the step's log), or the Nextflow MITO_DELETIONS task failed (see the Nextflow log))
   mtDNA copy number: not counted (no copy-number table (mito/<id>_mtdna_copies.tsv): step 20 ran before it counted mtDNA copies, or the Nextflow MITO_DELETIONS task failed (see the Nextflow log))
   ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.

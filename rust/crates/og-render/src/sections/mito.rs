@@ -14,6 +14,20 @@ use crate::notes::{MITO_COPIES_NOTE, MITO_DELETION_NOTE, MITO_NOTE, MITO_POLYC_N
 use crate::sections::pgx::{items, or_none, or_text, text_of};
 use crate::text;
 
+const UNRESOLVED: &str = "origin unresolved (possible contamination)";
+/// The filter og summary collect gives an ALT whose own `AS_FilterStatus`
+/// entry is unknown (og-summary's `mito::allele_filter`).
+const UNRESOLVED_FILTER: &str = "unresolved_allele_filter";
+
+/// Whether the catalog hit has usable evidence attributable to the sample.
+pub fn confirmed_sample_call(v: &Value) -> bool {
+    let Value::Object(row) = v else {
+        return false;
+    };
+    !row.get("origin_unresolved").is_some_and(truthy)
+        && !matches!(row.get("filter"), Some(Value::Str(filter)) if filter != "PASS")
+}
+
 /// `"."` for a value that is missing, empty or `.`, else its text.
 fn val(x: Option<&Value>) -> Result<String, Malformed> {
     match x {
@@ -56,6 +70,9 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     if g("low_af")?.is_some_and(truthy) {
         flags.push("low AF (<10%)");
     }
+    if g("origin_unresolved")?.is_some_and(truthy) {
+        flags.push(UNRESOLVED);
+    }
     let tail = if flags.is_empty() {
         String::new()
     } else {
@@ -78,6 +95,9 @@ fn annotation<'a>(d: &Section<'a>) -> Result<Option<&'a Value>, Malformed> {
 /// Step 20's lines under the counts, the same in both reports.
 pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let mut lines = Vec::new();
+    if let Some(note) = d.get("contamination_note")?.filter(|v| truthy(v)) {
+        lines.push(py(note)?);
+    }
     if let Some(n) = d.get("heteroplasmic_origin_edge")?.filter(|v| truthy(v)) {
         let regions = match d.get("origin_edge_regions")?.filter(|v| truthy(v)) {
             Some(r) => items(Some(r), "sections.mito.data.origin_edge_regions")?
@@ -169,8 +189,17 @@ fn polyc_text(x: &Value) -> Result<String, Malformed> {
 pub fn mito_confirmed_text(v: &Value) -> Result<String, Malformed> {
     let p = "sections.mito.data.confirmed[]";
     let pmids = text_of(need(v, "pmids", p)?, "a confirmed variant's PubMed ids")?;
+    let uncertainty = if get(v, "origin_unresolved", p)?.is_some_and(truthy) {
+        format!(" Call {UNRESOLVED}.")
+    } else if is_str(get(v, "filter", p)?, UNRESOLVED_FILTER) {
+        " Call has an unresolved allele filter status, so it is not counted.".to_owned()
+    } else if !confirmed_sample_call(v) {
+        " Call failed the allele filter.".to_owned()
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "{} ({})  AF {}  filter {}  {}; ClinVar {}; PMID {}. {}",
+        "{} ({})  AF {}  filter {}  {}; ClinVar {}; PMID {}. {}{uncertainty}",
         py(need(v, "hgvs", p)?)?,
         py(need(v, "gene", p)?)?,
         or_text(get(v, "af", p)?, ".")?,
@@ -228,6 +257,9 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
             pmids.replace(';', ", ")
         );
     }
+    if get(r, "origin_unresolved", p)?.is_some_and(truthy) {
+        out += &format!("  {UNRESOLVED}");
+    }
     Ok(out)
 }
 
@@ -275,7 +307,7 @@ pub fn mito_extended_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         let conf = items(Some(conf), "sections.mito.data.confirmed")?;
         lines.push(format!(
             "Confirmed disease variants (assets/mito_confirmed.tsv): {}",
-            conf.len()
+            conf.iter().filter(|v| confirmed_sample_call(v)).count()
         ));
         for v in conf {
             lines.push(format!("  {}", mito_confirmed_text(v)?));
@@ -392,6 +424,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if !pc.is_empty() {
         caveats.push(MITO_POLYC_NOTE);
     }
+    if let Some(note) = mi.get("contamination_note")?.filter(|v| truthy(v)) {
+        body.push(Line::Note(py(note)?));
+    }
     let variants = get(ma, "variants", ap)?.filter(|v| truthy(v));
     if get(ma, "source", ap)?.is_some_and(truthy) {
         let plp = get(ma, "clinvar_plp", ap)?;
@@ -405,6 +440,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             let has_flags = vs_items.iter().any(|v| {
                 get(v, "origin_edge", vp).ok().flatten().is_some_and(truthy)
                     || get(v, "low_af", vp).ok().flatten().is_some_and(truthy)
+                    || get(v, "origin_unresolved", vp)
+                        .ok()
+                        .flatten()
+                        .is_some_and(truthy)
             });
             let mut rows = Vec::new();
             for v in vs_items {
@@ -438,6 +477,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     }
                     if get(v, "low_af", vp)?.is_some_and(truthy) {
                         flags.push("low AF (<10%)");
+                    }
+                    if get(v, "origin_unresolved", vp)?.is_some_and(truthy) {
+                        flags.push(UNRESOLVED);
                     }
                     row.push(Cell::Text(flags.join("; ")));
                 }
@@ -484,9 +526,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     if let Some(conf) = mi.get("confirmed")? {
         let conf = items(Some(conf), "sections.mito.data.confirmed")?;
+        let confirmed = conf.iter().filter(|v| confirmed_sample_call(v)).count();
         body.push(stat(
             "Confirmed disease variants",
-            count(conf.len().to_string(), !conf.is_empty()),
+            count(confirmed.to_string(), confirmed > 0),
         ));
         for v in conf {
             body.push(Line::Note(mito_confirmed_text(v)?));
@@ -547,4 +590,44 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![card],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn confirmed(filter: &str) -> Value {
+        pycompat::json::loads(&format!(
+            r#"{{"hgvs": "m.3243A>G", "gene": "MT-TL1", "disease": "MELAS", "clinvar_id": "9589", "pmids": "1", "note": "Synthetic.", "af": "0.6", "filter": "{filter}"}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_unresolved_allele_status_is_not_read_as_a_failure() {
+        let unresolved = confirmed(UNRESOLVED_FILTER);
+        assert!(!confirmed_sample_call(&unresolved));
+        let line = mito_confirmed_text(&unresolved).unwrap();
+        assert!(
+            line.ends_with(" Call has an unresolved allele filter status, so it is not counted."),
+            "{line}"
+        );
+        assert!(!line.contains("failed"), "{line}");
+
+        let failed = confirmed("base_qual");
+        assert!(!confirmed_sample_call(&failed));
+        assert!(
+            mito_confirmed_text(&failed)
+                .unwrap()
+                .ends_with(" Call failed the allele filter.")
+        );
+
+        let passed = confirmed("PASS");
+        assert!(confirmed_sample_call(&passed));
+        assert!(
+            mito_confirmed_text(&passed)
+                .unwrap()
+                .ends_with("Synthetic.")
+        );
+    }
 }

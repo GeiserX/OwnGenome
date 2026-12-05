@@ -562,35 +562,38 @@ pub fn haplogroup(c: &Ctx<'_>) -> Out {
         .set("haplogroup", s(if hg.is_empty() { "." } else { &hg }))
         .set("explore", explore("mt", &hg));
     if let Some(hc) = c.find1(format!("mito/{s_}_haplocheck.txt")) {
-        let t = table(&hc.path, false)?;
-        let first: Option<IndexMap<String, String>> = t.rows.first().map(|r| {
-            r.iter()
-                .filter(|(k, _)| !k.is_empty())
-                .map(|(k, v)| {
-                    (
-                        k.trim_matches('"').to_owned(),
-                        v.unwrap_or("").trim_matches('"').to_owned(),
-                    )
-                })
-                .collect()
-        });
-        let Some(first) = first.filter(|m| m.contains_key("Contamination Status")) else {
-            return unreadable(format!(
-                "{} has no Contamination Status column",
-                base(&hc.path)
-            ));
-        };
-        let dot = |k: &str| {
-            first
-                .get(k)
-                .filter(|v| !v.is_empty())
-                .map_or(".", String::as_str)
-                .to_owned()
-        };
-        out.put("contamination_status", s(&dot("Contamination Status")));
-        out.put("contamination_level", s(&dot("Contamination Level")));
+        let (status, level) = haplocheck(&hc.path)?;
+        out.put("contamination_status", s(&status));
+        out.put("contamination_level", s(&level));
     }
     Ok(Some((p, out.val())))
+}
+
+/// Haplocheck's status and level for the mitochondrial sample.
+pub(super) fn haplocheck(path: &str) -> Result<(String, String), String> {
+    let t = table(path, false)?;
+    let first: Option<IndexMap<String, String>> = t.rows.first().map(|r| {
+        r.iter()
+            .filter(|(k, _)| !k.is_empty())
+            .map(|(k, v)| {
+                (
+                    k.trim_matches('"').to_owned(),
+                    v.unwrap_or("").trim_matches('"').to_owned(),
+                )
+            })
+            .collect()
+    });
+    let Some(first) = first.filter(|m| m.contains_key("Contamination Status")) else {
+        return unreadable(format!("{} has no Contamination Status column", base(path)));
+    };
+    let dot = |k: &str| {
+        first
+            .get(k)
+            .filter(|v| !v.is_empty())
+            .map_or(".", String::as_str)
+            .to_owned()
+    };
+    Ok((dot("Contamination Status"), dot("Contamination Level")))
 }
 
 pub fn y_haplogroup(c: &Ctx<'_>) -> Out {
@@ -1406,13 +1409,16 @@ pub fn chip(c: &Ctx<'_>) -> Out {
 
 // --- step 50 --------------------------------------------------------------------
 
-/// Normalize the status used by step 50 before "not assessed".
+/// Put older step 50 statuses in the current report's terms.
 pub fn normalize_mei_site_status(site: &mut Value) {
     if let Value::Object(fields) = site
         && let Some(Value::Str(status)) = fields.get_mut("status")
-        && status == "not callable"
     {
-        *status = "not assessed".into();
+        match status.as_str() {
+            "not callable" => *status = "not assessed".into(),
+            "seen" => *status = "nearby call (unconfirmed)".into(),
+            _ => {}
+        }
     }
 }
 
