@@ -705,6 +705,10 @@ pub fn put_mito_calls(d: &Sample) {
         ),
     );
     d.old(MITO_CALLS);
+    d.put(
+        "mito/S_haplocheck.txt",
+        "Sample\tContamination Status\tContamination Level\nS\tNO\t0.00\n",
+    );
 }
 
 pub fn put_mito_databases(d: &Sample) {

@@ -38,8 +38,12 @@ use pycompat::csv::{Quoting, Reader};
 
 use crate::pgx_rules::{self, CYP2D6_GT_OK, Error, NO_CALL, TextLines, is_call, strip};
 
-/// The summary's columns.
-pub const SUMMARY_HEADER: [&str; 11] = [
+/// The summary's columns. `Core_dosage` comes last, so readers that count
+/// columns keep the first eleven where they were: on the CYP2C19 row it is
+/// the rs4244285-A copy number (`0`, `1` or `2`) that the VCF's passing
+/// genotypes agree on, and it is empty everywhere else and whenever no
+/// dosage was verified. `Defining_variants` is display text only.
+pub const SUMMARY_HEADER: [&str; 12] = [
     "Gene",
     "Diplotype",
     "Phenotype",
@@ -51,6 +55,7 @@ pub const SUMMARY_HEADER: [&str; 11] = [
     "Weakest_variant",
     "Defining_filter",
     "Quality",
+    "Core_dosage",
 ];
 /// The status of a gene the reference cannot hold.
 pub const NOT_CALLABLE: &str = "not callable on this reference";
@@ -241,7 +246,9 @@ impl Observation {
         if a == self.alt && b == self.alt {
             return Some(AltSupport::Homozygous);
         }
-        if !((a == 0 && b == self.alt) || (a == self.alt && b == 0)) {
+        // One copy carries the defining ALT. The other copy may be REF or
+        // another ALT at this position; the phase check decides the rest.
+        if a != self.alt && b != self.alt {
             return None;
         }
         Some(match self.phase_set.filter(|_| self.gt.contains('|')) {
@@ -312,6 +319,21 @@ fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Opt
         .next()
         .filter(|copies| *copies > 0 && known.all(|other| other == *copies));
     Some((observed, dosage))
+}
+
+/// The rs4244285-A copy number for the `Core_dosage` column: what every
+/// passing matching record agrees on. Zero copies count only when no
+/// record, passing or not, names the ALT; anything else is unverified.
+fn cyp2c19_verified_dosage(rows: &[Observation], floor: i64) -> Option<usize> {
+    let mut known = rows.iter().filter_map(|row| row.alt_copies(floor));
+    let copies = known.next()?;
+    if !known.all(|other| other == copies) {
+        return None;
+    }
+    if copies == 0 && rows.iter().any(Observation::mentions_alt) {
+        return None;
+    }
+    Some(copies)
 }
 
 fn cyp2c19_core_explained(
@@ -901,42 +923,49 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         if a.not_callable.iter().any(|g| g == gene) {
             let mut r = head("N/A", "N/A", "N/A", NOT_CALLABLE);
             r.extend(std::iter::repeat_with(na).take(5));
+            r.push(String::new());
             rows.push(r);
             continue;
         }
         let results = Path::new(&a.outbase).join(gene).join("results.zip");
-        if !results.is_file() {
+        let failed = !results.is_file();
+        if failed && gene != "CYP2C19" {
             let mut r = head("FAILED", "N/A", "N/A", "failed");
             r.extend(std::iter::repeat_with(na).take(5));
+            r.push(String::new());
             rows.push(r);
             continue;
         }
-        let (mut diplotype, mut phenotype, mut cnv) = (na(), na(), na());
-        match read_results(&results) {
-            Err(e) => {
-                let _ = writeln!(err, "WARNING: cannot read {gene}'s results.zip: {e}");
-            }
-            Ok(cells) => {
-                let col = |k: &str| cells.iter().find(|(h, _)| h == k).map(|(_, v)| v.clone());
-                diplotype = col("Genotype").filter(|v| !v.is_empty()).unwrap_or_else(na);
-                phenotype = col("Phenotype")
-                    .filter(|v| !v.is_empty())
-                    .unwrap_or_else(na);
-                if no_rule.contains(gene) {
-                    phenotype = "no pypgx phenotype rule".to_owned();
+        let mut diplotype = if failed { "FAILED".to_owned() } else { na() };
+        let (mut phenotype, mut cnv) = (na(), na());
+        if !failed {
+            match read_results(&results) {
+                Err(e) => {
+                    let _ = writeln!(err, "WARNING: cannot read {gene}'s results.zip: {e}");
                 }
-                // Copy number is called from read depth: meaningful only for
-                // the BAM-based genes, pypgx's own value, never a guess.
-                if source == "BAM" {
-                    cnv = col("CNV").unwrap_or_else(|| {
-                        let _ = writeln!(err, "WARNING: {gene} results have no CNV column");
-                        na()
-                    });
+                Ok(cells) => {
+                    let col = |k: &str| cells.iter().find(|(h, _)| h == k).map(|(_, v)| v.clone());
+                    diplotype = col("Genotype").filter(|v| !v.is_empty()).unwrap_or_else(na);
+                    phenotype = col("Phenotype")
+                        .filter(|v| !v.is_empty())
+                        .unwrap_or_else(na);
+                    if no_rule.contains(gene) {
+                        phenotype = "no pypgx phenotype rule".to_owned();
+                    }
+                    // Copy number is called from read depth: meaningful only for
+                    // the BAM-based genes, pypgx's own value, never a guess.
+                    if source == "BAM" {
+                        cnv = col("CNV").unwrap_or_else(|| {
+                            let _ = writeln!(err, "WARNING: {gene} results have no CNV column");
+                            na()
+                        });
+                    }
                 }
             }
         }
-        let mut evidence = match (&tables, &mut vcf) {
-            (Some(t), Some(v)) => defining_evidence(
+        let mut evidence = match (&tables, &mut vcf, failed) {
+            (_, _, true) => std::iter::repeat_with(na).take(5).collect(),
+            (Some(t), Some(v), false) => defining_evidence(
                 &diplotype,
                 |allele| t.core_variants(gene, allele),
                 |variant| {
@@ -970,13 +999,20 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         {
             phenotype = p.to_owned();
         }
+        let mut core_dosage = String::new();
         if gene == "CYP2C19"
             && let Some(v) = &mut vcf
         {
             let rows = v
                 .observations(CYP2C19_STAR2_CORE, false, ObservationSearch::AllMatching)
                 .map_err(|e| Error::io(&e, &a.vcf))?;
-            if let Some((row, dosage)) = cyp2c19_marker(&rows, a.gq_floor)
+            let marker = cyp2c19_marker(&rows, a.gq_floor);
+            if (!failed || marker.is_some())
+                && let Some(copies) = cyp2c19_verified_dosage(&rows, a.gq_floor)
+            {
+                core_dosage = copies.to_string();
+            }
+            if let Some((row, dosage)) = marker
                 && dosage.is_none_or(|copies| {
                     !tables.as_ref().is_some_and(|t| {
                         cyp2c19_core_explained(&diplotype, copies, |allele| {
@@ -1009,6 +1045,10 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                         ),
                     )
                 };
+                if failed {
+                    reason =
+                        "PyPGx produced no results archive to check against rs4244285-A".to_owned();
+                }
                 if !matches!(row.site.filter.as_str(), "PASS" | ".") {
                     reason.push_str(&format!(" ({})", row.site.filter));
                 }
@@ -1016,12 +1056,24 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 evidence[1] = row.site.gq.map(|gq| gq.to_string()).unwrap_or_else(na);
                 evidence[2] = format!("chr10:94781859 G>A GT {} AD {}", row.gt, row.site.ad);
                 evidence[3] = reason;
-                evidence[4] = "diplotype needs review".to_owned();
-                diplotype = "Indeterminate".to_owned();
+                // A marker below the GQ floor keeps its low-confidence flag,
+                // so the reports still list it; the held diplotype and
+                // phenotype carry the review state.
+                evidence[4] = if row.site.gq.is_some_and(|gq| gq < a.gq_floor) {
+                    LOW_GQ
+                } else {
+                    "diplotype needs review"
+                }
+                .to_owned();
+                if !failed {
+                    diplotype = "Indeterminate".to_owned();
+                }
                 phenotype = CYP2C19_REVIEW.to_owned();
             }
         }
-        let status = if is_call(&diplotype) {
+        let status = if failed {
+            "failed"
+        } else if is_call(&diplotype) {
             if gene == "CYP2D6" {
                 phenotype = cyp2d6_evidence(&diplotype, &mut evidence).to_owned();
             }
@@ -1031,6 +1083,7 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
         };
         let mut r = head(&diplotype, &phenotype, &cnv, status);
         r.extend(evidence);
+        r.push(core_dosage);
         rows.push(r);
     }
     let mut w = pycompat::csv::Writer::new(Vec::new(), '\t');
@@ -1247,6 +1300,95 @@ mod tests {
             thiopurine_phenotype("TPMT", "*1/*8", |_| unreachable!()).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn nudt15_phase_accepts_another_alt_on_the_other_copy() {
+        let multi = |gt: &str, ps| {
+            let mut o = alt_observation(gt, ps, Some(40));
+            o.allele_count = 3;
+            o.support(20)
+        };
+        let same = Some(PhaseSet::Explicit(100));
+        assert_eq!(
+            multi("2|1", same),
+            Some(AltSupport::Phased {
+                phase_set: PhaseSet::Explicit(100),
+                first: false
+            })
+        );
+        assert_eq!(
+            multi("1|2", same),
+            Some(AltSupport::Phased {
+                phase_set: PhaseSet::Explicit(100),
+                first: true
+            })
+        );
+        assert_eq!(multi("1/2", same), Some(AltSupport::Heterozygous));
+        assert_eq!(multi("2|2", same), None);
+        assert_eq!(multi("2|0", same), None);
+        let nudt15 = |star3: &str| {
+            thiopurine_phenotype("NUDT15", "*3/*5", |a| {
+                Ok(if a == "*3" {
+                    multi(star3, same)
+                } else {
+                    alt_observation("1|0", same, Some(40)).support(20)
+                })
+            })
+            .unwrap()
+        };
+        assert_eq!(nudt15("2|1"), Some("Poor Metabolizer"));
+        assert_eq!(
+            nudt15("1|2"),
+            Some("Indeterminate (thiopurine diplotype evidence)")
+        );
+    }
+
+    #[test]
+    fn cyp2c19_core_dosage_is_only_what_passing_records_agree_on() {
+        let obs = |gt: &str, gq| alt_observation(gt, None, gq);
+        let failed = |gt: &str| {
+            let mut o = obs(gt, Some(45));
+            o.sample_pass = false;
+            o
+        };
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("0/1", Some(45))], 20),
+            Some(1)
+        );
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("1/1", Some(45))], 20),
+            Some(2)
+        );
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("0/0", Some(45))], 20),
+            Some(0)
+        );
+        assert_eq!(cyp2c19_verified_dosage(&[], 20), None);
+        assert_eq!(cyp2c19_verified_dosage(&[obs("0/1", Some(12))], 20), None);
+        assert_eq!(cyp2c19_verified_dosage(&[obs("1/.", Some(45))], 20), None);
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("0/1", Some(45)), obs("1/1", Some(45))], 20),
+            None
+        );
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("0/0", Some(45)), failed("0/1")], 20),
+            None
+        );
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("0/1", Some(45)), failed("1/1")], 20),
+            Some(1)
+        );
+        for rows in [
+            vec![obs("0/1", Some(45))],
+            vec![obs("1/1", Some(45))],
+            vec![obs("0/1", Some(12))],
+            vec![obs("0/1", Some(45)), obs("1/1", Some(45))],
+            vec![obs("0/1", Some(45)), failed("1/1")],
+        ] {
+            let (_, held) = cyp2c19_marker(&rows, 20).unwrap();
+            assert_eq!(held, cyp2c19_verified_dosage(&rows, 20));
+        }
     }
 
     #[test]

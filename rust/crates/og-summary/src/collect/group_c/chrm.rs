@@ -6,7 +6,9 @@
 //! carries a flag that says why it is less reliable. When step 20 called the
 //! control region again on the rotated chrM (the `##og_shifted_pass=` line
 //! of its calls), no call sits next to a reference end, so none carries the
-//! origin flag.
+//! origin flag. A ClinVar pathogenic call counts as the sample's only when
+//! Haplocheck's report for these calls says `NO`: a missing, stale, positive
+//! or unreadable report leaves its origin unresolved.
 
 use super::util::{Obj, asset_rows, base, cells, lines, opt_s, pairs, round, s, strs, vcf_lines};
 use super::{Ctx, Found, Out};
@@ -416,6 +418,36 @@ fn shifted_pass(path: &str) -> Result<Option<String>, String> {
     Ok(None)
 }
 
+/// Why disease-associated calls cannot be attributed to the sample, or
+/// `None` when Haplocheck's report for these chrM calls says `NO`. Step 20
+/// deletes the report of the calls it replaces, so a missing report, or one
+/// older than the calls, is no evidence: the origin stays unresolved until
+/// step 12 checks the current calls.
+fn contamination_note(c: &Ctx<'_>, vcf: &Found) -> Result<Option<&'static str>, String> {
+    let Some(f) = c.find1(format!("mito/{}_haplocheck.txt", c.s())) else {
+        return Ok(Some(
+            "Haplocheck has not checked these chrM calls (no mito/<id>_haplocheck.txt; run step 12 after step 20). The origin of disease-associated variants is unresolved.",
+        ));
+    };
+    if mtime(&f.path)? < mtime(&vcf.path)? {
+        return Ok(Some(
+            "The Haplocheck report is older than the chrM calls (rerun step 12 after step 20). The origin of disease-associated variants is unresolved.",
+        ));
+    }
+    Ok(match super::tables::haplocheck(&f.path) {
+        Ok((status, _)) if status.eq_ignore_ascii_case("NO") => None,
+        Ok((status, _)) if status.eq_ignore_ascii_case("YES") => Some(
+            "Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved.",
+        ),
+        Ok(_) => Some(
+            "Haplocheck did not determine the contamination status. The origin of disease-associated variants is unresolved.",
+        ),
+        Err(_) => Some(
+            "The Haplocheck report could not be read. The origin of disease-associated variants is unresolved.",
+        ),
+    })
+}
+
 pub fn mito(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("mito/{}_chrM_filtered.vcf.gz", c.s())) else {
         return Ok(None);
@@ -504,20 +536,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             );
         }
     }
-    let contamination_note = c
-        .find1(format!("mito/{}_haplocheck.txt", c.s()))
-        .and_then(|f| match super::tables::haplocheck(&f.path) {
-            Ok((status, _)) if status.eq_ignore_ascii_case("NO") => None,
-            Ok((status, _)) if status.eq_ignore_ascii_case("YES") => Some(
-                "Haplocheck found evidence of mixed mitochondrial lineages. The origin of disease-associated variants is unresolved.",
-            ),
-            Ok(_) => Some(
-                "Haplocheck did not determine the contamination status. The origin of disease-associated variants is unresolved.",
-            ),
-            Err(_) => Some(
-                "The Haplocheck report could not be read. The origin of disease-associated variants is unresolved.",
-            ),
-        });
+    let contamination_note = contamination_note(c, &p)?;
     let origin_unresolved = contamination_note.is_some();
     let (mut ann, rows) = mito_annotation(c, &p)?;
     let mut listed = Vec::new();
@@ -632,9 +651,12 @@ mod tests {
         section_with(HEAD, vcf_body, annot_body)
     }
 
-    /// [`section`] with the VCF header `head`.
+    const CHECK_NO: &str = "Sample\tContamination Status\tContamination Level\nS\tNO\t0.00\n";
+
+    /// [`section`] with the VCF header `head`, and a current Haplocheck
+    /// report that found no contamination.
     fn section_with(head: &str, vcf_body: &str, annot_body: &str) -> Value {
-        section_with_check(head, vcf_body, annot_body, None)
+        section_with_check(head, vcf_body, annot_body, Some(CHECK_NO))
     }
 
     fn section_with_check(
@@ -643,10 +665,33 @@ mod tests {
         annot_body: &str,
         check: Option<&str>,
     ) -> Value {
+        section_with_check_at(head, vcf_body, annot_body, check, false)
+    }
+
+    /// The section with Haplocheck's report `check`, an hour older than the
+    /// chrM calls when `stale`.
+    fn section_with_check_at(
+        head: &str,
+        vcf_body: &str,
+        annot_body: &str,
+        check: Option<&str>,
+        stale: bool,
+    ) -> Value {
         let d = crate::testutil::Dir::new("chrm-flags");
         d.put_gz("mito/S_chrM_filtered.vcf.gz", &format!("{head}{vcf_body}"));
         if let Some(check) = check {
             d.put("mito/S_haplocheck.txt", check);
+            if stale {
+                let vcf = d.0.join("mito/S_chrM_filtered.vcf.gz");
+                let then = std::fs::metadata(&vcf).unwrap().modified().unwrap()
+                    - std::time::Duration::from_secs(3600);
+                std::fs::File::options()
+                    .write(true)
+                    .open(d.0.join("mito/S_haplocheck.txt"))
+                    .unwrap()
+                    .set_modified(then)
+                    .unwrap();
+            }
         }
         d.put(
             "mito/S_chrM_annotated.tsv",
@@ -775,12 +820,9 @@ mod tests {
 
         let passing = mixed.replace("SITE|base_qual", "SITE|SITE");
         for (check, contaminated, unreadable) in [
-            (None, false, false),
-            (
-                Some("Sample\tContamination Status\tContamination Level\nS\tNO\t0.00\n"),
-                false,
-                false,
-            ),
+            // No report for these calls is no evidence of a single origin.
+            (None, true, false),
+            (Some(CHECK_NO), false, false),
             (
                 Some("Sample\tContamination Status\tContamination Level\nS\tYES\t0.10\n"),
                 true,
@@ -810,6 +852,35 @@ mod tests {
                 let listed = &items(at(&d, &["annotation", "variants"]))[0];
                 assert_eq!(at(listed, &["origin_unresolved"]), &Value::Bool(true));
             }
+        }
+    }
+
+    #[test]
+    fn a_missing_or_stale_haplocheck_report_withholds_attribution() {
+        let calls = "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.6\n";
+        let annot = "chrM\t3243\tA\tG\tPASS\t0.6\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0\n";
+        let t = Value::Bool(true);
+        for (check, stale, why) in [
+            (None, false, "has not checked these chrM calls"),
+            (Some(CHECK_NO), true, "older than the chrM calls"),
+        ] {
+            let d = section_with_check_at(HEAD, calls, annot, check, stale);
+            assert!(
+                matches!(at(&d, &["contamination_note"]), Value::Str(n) if n.contains(why) && n.contains("unresolved")),
+                "{d:?}"
+            );
+            assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(0));
+            let listed = &items(at(&d, &["annotation", "variants"]))[0];
+            assert_eq!(at(listed, &["origin_unresolved"]), &t);
+            let candidate = &items(at(&d, &["confirmed"]))[0];
+            assert_eq!(at(candidate, &["origin_unresolved"]), &t);
+        }
+        // A current report that says NO attributes the call to the sample.
+        let d = section_with_check_at(HEAD, calls, annot, Some(CHECK_NO), false);
+        assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
+        match &d {
+            Value::Object(m) => assert!(!m.contains_key("contamination_note")),
+            _ => panic!("not an object"),
         }
     }
 

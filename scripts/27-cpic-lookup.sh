@@ -116,13 +116,30 @@ fi
 # summary is compared with PharmCAT here rather than in step 32: run-all.sh
 # starts steps 07 and 32 side by side, so step 32 could read a missing or
 # previous-run report, while this step runs after both.
+#
+# The summary is current when neither input step 32 read (the BAM, and the
+# VCF step 07 reads too) changed after it was written. In the documented
+# order (32, 36, 07, 27) it is older than the PharmCAT report and current.
+# A stale summary stops the step instead of being left out: without it the
+# CYP2C19 review hold it carries would not apply, and a normal CYP2C19
+# result could get drug guidance it should not.
 PYPGX_SUMMARY="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv"
 PYPGX_ARGS=()
+PYPGX_NEWER_INPUT=""
+for f in "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"; do
+  if [ -f "$PYPGX_SUMMARY" ] && [ "$f" -nt "$PYPGX_SUMMARY" ]; then
+    PYPGX_NEWER_INPUT="$f"
+    break
+  fi
+done
 rm -f "$COMPARISON"
 if [ ! -f "$PYPGX_SUMMARY" ]; then
   echo "pypgx summary not found (step 32 not run): no PharmCAT/pypgx comparison."
-elif [ "$PYPGX_SUMMARY" -ot "$PHARMCAT_JSON" ]; then
-  echo "WARNING: PyPGx summary predates the selected PharmCAT report. Rerun step 32 before comparing their calls." >&2
+elif [ -n "$PYPGX_NEWER_INPUT" ]; then
+  rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv"
+  echo "ERROR: the PyPGx summary ${PYPGX_SUMMARY} is older than its input ${PYPGX_NEWER_INPUT}." >&2
+  echo "  Run step 32 again, then step 27. If step 36 ran, run steps 36 and 07 again between them." >&2
+  exit 1
 else
   echo "pypgx summary: ${PYPGX_SUMMARY} (comparison: ${COMPARISON})"
   PYPGX_ARGS=(--pypgx "$(cpath "$PYPGX_SUMMARY")" --comparison "$(cpath "$COMPARISON")")
