@@ -124,7 +124,8 @@ fn panel_condition(g: &Gene, f: &Finding) -> bool {
             ("CFTR", "Cystic fibrosis", Inheritance::Ar) => (&[], &["OMIM:219700"]),
             _ => return false,
         };
-    aliases.contains(&name.as_str()) || c.ids.iter().any(|id| ids.contains(&id.as_str()))
+    aliases.contains(&name.as_str())
+        || (name.is_empty() && c.ids.iter().any(|id| ids.contains(&id.as_str())))
 }
 
 /// Exactly one supported allele per parent avoids a point estimate when

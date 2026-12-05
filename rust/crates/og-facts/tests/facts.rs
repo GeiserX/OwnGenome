@@ -1280,6 +1280,74 @@ fn saved_carrier_mismatch_remains_for_review_for_a_supported_alias() {
 }
 
 #[test]
+fn unresolved_carrier_genotype_does_not_export_a_resolved_site_call() {
+    let pos = 117_300_004;
+    let (reference, alternate) = snv(pos);
+    let record = hit("chr7", pos, "CFTR", "het", "Pathogenic", 2, None);
+    let (built, _) = run(
+        "carrier-call-conflict",
+        &format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}},
+        "carrier":{{"state":"ok","data":{{"uncertain":[
+          {{"gene":"CFTR","variant":"chr7:{pos} {reference}>{alternate}","genotype":"unknown",
+           "clinical_assessment":{{"version":4,"outcome":"unclear","witness":[]}}}}
+        ]}}}}"#,
+        ),
+    );
+    let rows = fact(&built, "monogenic_pathogenic", "CFTR");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let variant = &arr(rows[0], "variants")[0];
+    assert_eq!(st(variant, &["genotype", "zygosity"]), "unknown");
+    assert!(get(variant, &["genotype", "gt"]).is_none());
+    assert_eq!(st(rows[0], &["confidence", "level"]), "medium");
+    assert!(st(rows[0], &["confidence", "basis"]).contains("observed site call was het"));
+    assert!(st(rows[0], &["summary"]).contains("could not resolve the genotype"));
+}
+
+#[test]
+fn an_x_linked_secondary_finding_keeps_the_health_guidance() {
+    let pos = 38_340_000;
+    let (reference, alternate) = snv(pos);
+    let record = hit("chrX", pos, "OTC", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"Ornithine transcarbamylase deficiency""#,
+    );
+    let sections = format!(
+        r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}},
+        "clinical":{{"state":"ok","data":{{"acmg_sf":{{"clinvar_hits":[
+          {{"gene":"OTC","variant":"chrX:{pos} {reference}>{alternate}"}}
+        ]}}}}}}"#,
+    );
+    let (built, _) = run("xl-acmg", &sections);
+    let rows = fact(&built, "acmg_sf", "OTC");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let summary = st(rows[0], &["summary"]);
+    assert!(
+        summary.contains("can have signs") && summary.contains("passed on"),
+        "{summary}"
+    );
+}
+
+#[test]
+fn a_named_hit_outside_the_panel_does_not_inherit_the_panel_mode() {
+    let record = hit("chr13", 20_200_000, "GJB2", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"Deafness, autosomal recessive 1A""#,
+    );
+    let (built, _) = run(
+        "outside-carrier-span",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+    );
+    let rows = fact(&built, "monogenic_pathogenic", "GJB2");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(
+        st(rows[0], &["condition", "name"]),
+        "Deafness, autosomal recessive 1A"
+    );
+    assert!(get(rows[0], &["condition", "inheritance"]).is_none());
+}
+
+#[test]
 fn legacy_no_condition_keeps_a_possible_carrier_fact_without_a_disease_label() {
     let cftr = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None)
         .replace(r#","clinvar_condition":"Cystic fibrosis""#, "");
@@ -1390,6 +1458,54 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
             ),
         );
         let facts = fact(&b, "monogenic_pathogenic", "HBB");
+        assert_eq!(facts.len(), 1, "{facts:?}");
+        assert_eq!(arr(facts[0], "variants").len(), 2);
+        assert!(st(facts[0], &["summary"]).contains("separate copies"));
+        assert_eq!(get(facts[0], &["condition"]).is_some(), same, "{facts:?}");
+    }
+}
+
+#[test]
+fn proven_gjb2_trans_keeps_equivalent_dfnb1a_names() {
+    let sites = [20_189_400, 20_189_404];
+    let keys = sites.map(|pos| {
+        let (reference, alternate) = snv(pos);
+        format!("chr13:{pos} {reference}>{alternate}")
+    });
+    for (second_label, same) in [
+        ("Autosomal recessive GJB2-related disorders", false),
+        ("DFNB1A", true),
+    ] {
+        let hits = sites
+            .into_iter()
+            .zip(["Deafness, autosomal recessive 1A", second_label])
+            .map(|(pos, label)| {
+                hit("chr13", pos, "GJB2", "het", "Pathogenic", 2, None).replace(
+                    r#""clinvar_condition":"""#,
+                    &format!(r#""clinvar_condition":"{label}""#),
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let rows = keys
+            .iter()
+            .map(|key| {
+                format!(
+                    r#"{{"gene":"GJB2","variant":"{key}","genotype":"het",
+                    "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                    keys[0], keys[1]
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let (b, _) = run(
+            second_label,
+            &format!(
+                r#""clinvar":{{"state":"ok","data":{{"hits":[{hits}]}}}},
+                "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+            ),
+        );
+        let facts = fact(&b, "monogenic_pathogenic", "GJB2");
         assert_eq!(facts.len(), 1, "{facts:?}");
         assert_eq!(arr(facts[0], "variants").len(), 2);
         assert!(st(facts[0], &["summary"]).contains("separate copies"));

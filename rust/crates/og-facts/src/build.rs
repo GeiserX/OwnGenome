@@ -22,7 +22,9 @@ use crate::panels::{Carrier, Panels, Site};
 use crate::rules::{MAX_TEXT, clean_text, drug_ok, fact_id, gene_ok, hex, sha256_hex, term_ok};
 use crate::vrs::{self, Bases};
 use og_summary::collect::{
-    acmg::explicit_disease_name, carrier::matches_condition, clinvar::names_dominant_condition,
+    acmg::explicit_disease_name,
+    carrier::{condition_key, matches_condition},
+    clinvar::names_dominant_condition,
     phase,
 };
 use og_summary::secondary_findings;
@@ -277,7 +279,14 @@ fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
         return None;
     }
     let mut combined = left.clone();
+    let same_dfnb1a = gene == "GJB2"
+        && [left, right].iter().all(|fact| {
+            text(fact, &["condition", "name"])
+                .is_some_and(|name| condition_key(gene, name) == "dfnb1a")
+        })
+        && get(left, &["condition", "inheritance"]) == get(right, &["condition", "inheritance"]);
     if get(left, &["condition"]) != get(right, &["condition"])
+        && !same_dfnb1a
         && let Value::Object(fields) = &mut combined
     {
         fields.shift_remove("condition");
@@ -505,6 +514,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             _ => None,
         };
         let assessment = carrier_row.and_then(|(_, row)| phase::interpretation(row));
+        let genotype_unclear = assessment
+            .as_ref()
+            .is_some_and(|(meaning, _)| *meaning == phase::UNCLEAR);
         let x_het = in_panel
             && zygosity == "het"
             && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
@@ -554,6 +566,12 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
         let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
         let (conf, basis) = match (dp, gq) {
+            _ if genotype_unclear => (
+                "medium",
+                format!(
+                    "The observed site call was {zygosity}. The carrier assessment could not resolve the genotype."
+                ),
+            ),
             _ if ctx.vcf_only => (
                 "medium",
                 "a call from a VCF given as input; the reads were not checked here".to_owned(),
@@ -574,14 +592,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             ("call_state", s("alt")),
             (
                 "zygosity",
-                s(if gt_of(zygosity).is_some() {
+                s(if !genotype_unclear && gt_of(zygosity).is_some() {
                     zygosity
                 } else {
                     "unknown"
                 }),
             ),
         ]);
-        if let Some(g) = gt_of(zygosity) {
+        if !genotype_unclear && let Some(g) = gt_of(zygosity) {
             put(&mut genotype, "gt", s(g));
         }
         if let Some(d) = dp {
@@ -614,10 +632,15 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         }
         put(&mut variant, "genotype", genotype);
         let star_text = clinvar_review_stars(stars);
+        let call_label = if genotype_unclear {
+            format!("observed site call: {zygosity}")
+        } else {
+            zygosity.to_owned()
+        };
         let confirmed = format!(
-            "ClinVar lists a {lower} {gene} variant ({zygosity}), reviewed at {star_text}. Confirm the research result with clinical testing."
+            "ClinVar lists a {lower} {gene} variant ({call_label}), reviewed at {star_text}. Confirm the research result with clinical testing."
         );
-        let summary_text = match category {
+        let mut summary_text = match category {
             "carrier" => match matched_condition {
                 Some(name) => format!(
                     "ClinVar lists one {lower} {gene} variant for {name}. Ask a genetic counsellor about reproductive risk and whether testing a partner would help."
@@ -627,11 +650,8 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 ),
             },
             "acmg_sf" => format!(
-                "{sig} {gene} variant ({zygosity}), a gene on the ACMG secondary-findings list v3.3. ClinVar \
+                "{sig} {gene} variant ({call_label}), a gene on the ACMG secondary-findings list v3.3. ClinVar \
                  review: {star_text}. A result from research-grade sequencing: a clinical test confirms it."
-            ),
-            _ if x_het => format!(
-                "{confirmed} People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on."
             ),
             _ if ar_het && carrier_mismatch => format!(
                 "{confirmed} The carrier assessment held this variant for condition review."
@@ -646,6 +666,12 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             }
             _ => confirmed,
         };
+        if genotype_unclear {
+            summary_text.push_str(" The carrier assessment could not resolve the genotype.");
+        }
+        if x_het {
+            summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
+        }
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),
             ("category", s(category)),
@@ -654,7 +680,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             ("summary", s(&clean_text(&summary_text))),
         ]);
         let cond = match (carrier, category, matched_condition) {
-            (Some(c), "carrier" | "monogenic_pathogenic", Some(name)) if !is_primary(&gene) => {
+            (Some(c), "carrier" | "monogenic_pathogenic", Some(name))
+                if in_panel && !is_primary(&gene) =>
+            {
                 let mut o = obj([("name", s(&clean_text(name)))]);
                 if let Some(i) = inheritance(&c.inheritance) {
                     put(&mut o, "inheritance", s(i));

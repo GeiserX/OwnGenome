@@ -1227,7 +1227,10 @@ fn read_depth_alleles_add_a_shared_risk() {
 fn a_half_call_is_one_copy() {
     let f = Fixture::new();
     let t = Dir::new("half");
-    let v = t.put("half.vcf", &format!("{HEAD}{}", f.hit("CFTR", "./1", 0)));
+    let half = f
+        .hit("CFTR", "./1", 0)
+        .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let v = t.put("half.vcf", &format!("{HEAD}{half}"));
     let none = t.put("none.vcf", HEAD);
     let ped = t.put("pedigree.tsv", PED);
     let (ca, cb) = (format!("A={v}"), format!("B={none}"));
@@ -1279,6 +1282,31 @@ fn a_half_call_is_one_copy() {
         cell(&r, "CFTR", "offspring_risk"),
         "condition-specific review"
     );
+    assert_eq!(cell(&r, "CFTR", "genotype_model"), ".");
+    let diploid = t.put(
+        "diploid.vcf",
+        &format!("{HEAD}{}", half.replace("./1", "0/1")),
+    );
+    let control_a = format!("A={diploid}");
+    let control_b = format!("B={diploid}");
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--clinvar",
+            &control_a,
+            "--clinvar",
+            &control_b,
+            "--out-dir",
+            &out2,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let r = by_gene(&format!("{out2}/couple_A_B.tsv"));
+    assert_eq!(cell(&r, "CFTR", "genotype_model"), "ar_het_cross");
 }
 
 #[test]

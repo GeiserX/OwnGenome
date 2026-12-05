@@ -476,42 +476,44 @@ fn discard_reports(out_dir: &Path, couples: &BTreeSet<(String, String)>) -> Resu
     let mut removed = false;
     let mut errors = Vec::new();
     for (a, b) in couples {
-        for (name, sample) in [
-            (format!("couple_{a}_{b}.tsv"), None),
-            (format!("couple_{a}_{b}.md"), None),
-            (format!("{a}_couple_carrier.tsv"), Some(a.as_str())),
-            (format!("{b}_couple_carrier.tsv"), Some(b.as_str())),
-        ] {
-            let path = out_dir.join(&name);
-            if name.starts_with("couple_") && name.ends_with("_couple_carrier.tsv") {
-                match report_partners(&path) {
-                    Ok(Some((left, right))) => {
-                        let ours = match sample {
-                            Some(id) => id == left || id == right,
-                            None => a == &left && b == &right,
-                        };
-                        if !ours {
-                            errors.push(format!("{} belongs to another couple", path.display()));
-                            continue;
-                        }
-                    }
-                    Ok(None) => {
-                        errors.push(format!(
-                            "cannot verify ownership of previous report {}; use a separate output directory",
-                            path.display()
-                        ));
-                        continue;
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                    Err(e) => {
-                        errors.push(format!(
-                            "cannot verify previous report {}: {e}",
-                            path.display()
-                        ));
-                        continue;
-                    }
+        let tsv = out_dir.join(format!("couple_{a}_{b}.tsv"));
+        let md = tsv.with_extension("md");
+        let mut saved_pair = false;
+        let mut discard = Vec::new();
+        // Either underscore can make the same filename name another pair.
+        // Resolve both outputs together, including a header-only TSV.
+        if !a.contains('_') && !b.contains('_') {
+            discard.extend([tsv, md]);
+        } else {
+            match previous_pair(&tsv, &md) {
+                Ok(Some((left, right))) if &left == a && &right == b => {
+                    saved_pair = true;
+                    discard.extend([tsv, md]);
                 }
+                Ok(Some(_)) => errors.push(format!("{} belongs to another couple", tsv.display())),
+                Ok(None) => {}
+                Err(e) => errors.push(format!(
+                    "cannot verify previous report {}: {e}",
+                    tsv.display()
+                )),
             }
+        }
+        for sample in [a, b] {
+            let path = out_dir.join(format!("{sample}_couple_carrier.tsv"));
+            if !sample.starts_with("couple_") {
+                discard.push(path);
+                continue;
+            }
+            match owns_partner_copy(&path, sample, saved_pair) {
+                Ok(true) => discard.push(path),
+                Ok(false) => errors.push(format!("{} belongs to another couple", path.display())),
+                Err(e) => errors.push(format!(
+                    "cannot verify previous report {}: {e}",
+                    path.display()
+                )),
+            }
+        }
+        for path in discard {
             match std::fs::remove_file(&path) {
                 Ok(()) => removed = true,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -529,21 +531,89 @@ fn discard_reports(out_dir: &Path, couples: &BTreeSet<(String, String)>) -> Resu
     }
 }
 
-/// Pair reports and partner copies share a TSV layout. For an ambiguous
-/// filename, the first data row identifies who the existing report covers.
-fn report_partners(path: &Path) -> io::Result<Option<(String, String)>> {
-    let mut lines = BufReader::new(std::fs::File::open(path)?).lines();
-    let (Some(header), Some(row)) = (lines.next().transpose()?, lines.next().transpose()?) else {
-        return Ok(None);
+/// A pair's Markdown heading identifies it even if the TSV has no findings.
+fn previous_pair(tsv: &Path, md: &Path) -> io::Result<Option<(String, String)>> {
+    let table = if tsv.try_exists()? {
+        report_partners(tsv)?
+    } else {
+        None
     };
+    let heading = if md.try_exists()? {
+        let heading = BufReader::new(std::fs::File::open(md)?)
+            .lines()
+            .next()
+            .transpose()?
+            .and_then(|line| {
+                let (a, b) = line
+                    .strip_prefix("# Couple carrier screen: ")?
+                    .split_once(" and ")?;
+                (!a.is_empty() && !b.is_empty()).then(|| (a.to_owned(), b.to_owned()))
+            });
+        if heading.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "missing couple report heading",
+            ));
+        }
+        heading
+    } else {
+        None
+    };
+    if table.is_some() && heading.is_some() && table != heading {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "pair reports disagree about ownership",
+        ));
+    }
+    let owner = heading.or(table);
+    if owner.is_none() && tsv.try_exists()? {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "header-only TSV has no pair report heading",
+        ));
+    }
+    Ok(owner)
+}
+
+fn owns_partner_copy(path: &Path, sample: &str, saved_pair: bool) -> io::Result<bool> {
+    if !path.try_exists()? {
+        return Ok(true);
+    }
+    // A Markdown report at this basename makes the TSV a pair report,
+    // even when the pair has no findings.
+    if path.with_extension("md").try_exists()? {
+        return Ok(false);
+    }
+    match report_partners(path)? {
+        Some((left, right)) => Ok(sample == left || sample == right),
+        None if saved_pair => Ok(true),
+        None => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "header-only TSV has no pair report heading",
+        )),
+    }
+}
+
+/// Pair reports and partner copies share a TSV layout. A data row, if
+/// present, identifies who the report covers.
+fn report_partners(path: &Path) -> io::Result<Option<(String, String)>> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "missing report partner columns");
+    let mut lines = BufReader::new(std::fs::File::open(path)?).lines();
+    let header = lines.next().transpose()?.ok_or_else(invalid)?;
     let column = |name| header.split('\t').position(|column| column == name);
     let (Some(a), Some(b)) = (column("partner_a"), column("partner_b")) else {
+        return Err(invalid());
+    };
+    let Some(row) = lines.next().transpose()? else {
         return Ok(None);
     };
     let fields: Vec<_> = row.split('\t').collect();
-    Ok(fields.get(a).zip(fields.get(b)).and_then(|(left, right)| {
-        (!left.is_empty() && !right.is_empty()).then(|| ((*left).to_owned(), (*right).to_owned()))
-    }))
+    let (left, right) = fields
+        .get(a)
+        .zip(fields.get(b))
+        .filter(|(left, right)| !left.is_empty() && !right.is_empty())
+        .ok_or_else(invalid)?;
+    Ok(Some(((*left).to_owned(), (*right).to_owned())))
 }
 
 /// Writes `text` to `path` through a temporary file renamed into place.
