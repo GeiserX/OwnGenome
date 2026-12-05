@@ -122,14 +122,17 @@ pub fn withheld_in_saved_summary(d: &Value, l: &Value) -> Result<bool, Malformed
 /// shown separately.
 pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
     let stored = text_or_empty(l, "clinical_status")?;
-    let clinical = match stored.as_str() {
-        "" if withheld_in_saved_summary(d, l)? => "not clinically graded",
-        "review" => "clinical follow-up",
-        "uncertain" => "clinical significance uncertain",
-        "intermediate" => "intermediate range",
-        "not_graded" => "not clinically graded",
-        "action" => "expanded repeat for clinical confirmation",
-        _ => return status(l),
+    let clinical = if withheld_in_saved_summary(d, l)? {
+        "not clinically graded"
+    } else {
+        match stored.as_str() {
+            "review" => "clinical follow-up",
+            "uncertain" => "clinical significance uncertain",
+            "intermediate" => "intermediate range",
+            "not_graded" => "not clinically graded",
+            "action" => "expanded repeat for clinical confirmation",
+            _ => return status(l),
+        }
     };
     let raw = text_or_empty(l, "status")?;
     if raw.is_empty() {
@@ -214,7 +217,7 @@ fn flagged_label(flagged: &[Value]) -> &'static str {
 /// What the report says beside a locus: sizing, the catalog's normal
 /// maximum, an intermediate range, a range of reduced penetrance, no
 /// thresholds, the motif count.
-pub fn notes(l: &Value) -> Result<String, Malformed> {
+pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
     let mut out = Vec::new();
     if let Some(Value::Str(z)) = at(l, "sizing")?
         && let Some(t) = sizing_text(z)
@@ -254,7 +257,12 @@ pub fn notes(l: &Value) -> Result<String, Malformed> {
             py(need(l, "penetrance_citation", &path)?)?
         ));
     }
-    if let Some(note) = clinical_text(l)? {
+    let clinical = if withheld_in_saved_summary(d, l)? {
+        None
+    } else {
+        clinical_text(l)?
+    };
+    if let Some(note) = clinical {
         out.push(note);
     } else if let Some(n) = at(l, "not_graded")?.filter(|v| truthy(v)) {
         out.push(format!("no thresholds in the catalog ({})", py(n)?));
@@ -275,7 +283,7 @@ pub fn rows(d: &Value) -> Result<Vec<[String; 4]>, Malformed> {
             py(need(l, "locus", &format!("{PATH}.loci[]"))?)?,
             count(l)?,
             reading_status(d, l)?,
-            notes(l)?,
+            notes(d, l)?,
         ]);
     }
     let mut out = Vec::new();
@@ -409,7 +417,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
                     reading_status(d, full)?
                 }
             ));
-            if let Some(note) = clinical_text(full)? {
+            if !withheld_in_saved_summary(d, full)?
+                && let Some(note) = clinical_text(full)?
+            {
                 w.push(format!("      {note}"));
             }
             if let Some(p) = penetrance_text(full)? {
