@@ -258,7 +258,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
                 // mutation: the range says what it is.
-                let note = if withheld {
+                let note = if withheld && !taf1 {
                     None
                 } else {
                     repeats::clinical_text(l)?.or(repeats::penetrance_text(l)?)
