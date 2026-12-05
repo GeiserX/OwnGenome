@@ -402,18 +402,26 @@ pub fn clinvar(
 
 /// Coding-transcript exons grouped by chromosome and gene, in BED coordinates.
 type ExonSpans = (Vec<i64>, Vec<i64>);
-pub struct Exons(HashMap<String, HashMap<String, ExonSpans>>);
+pub struct Exons {
+    spans: HashMap<String, HashMap<String, ExonSpans>>,
+    pub has_unnamed: bool,
+}
 
 impl Exons {
     pub fn read(path: &str) -> Result<Exons, Die> {
         let mut by: HashMap<(String, String), Vec<(i64, i64)>> = HashMap::new();
+        let mut has_unnamed = false;
         each_line(path, Utf8::Replace, |line| {
-            let c: Vec<&str> = line.split('\t').collect();
-            if c.len() < 4
+            if line.trim().is_empty()
                 || line.starts_with('#')
-                || line.starts_with("track")
-                || matches!(c[3], "." | "")
+                || line.starts_with("track ")
+                || line.starts_with("browser ")
             {
+                return Ok(());
+            }
+            let c: Vec<&str> = line.split('\t').collect();
+            if c.len() < 3 {
+                has_unnamed = true;
                 return Ok(());
             }
             let s = int(c[1].trim(), path)?;
@@ -421,7 +429,15 @@ impl Exons {
             if s < 0 || e <= s {
                 return Err(Die::one(format!("{path}: invalid exon span {s}-{e}")));
             }
-            by.entry((plain_chrom(c[0]).to_owned(), c[3].to_owned()))
+            let Some(gene) = c
+                .get(3)
+                .map(|name| name.trim())
+                .filter(|name| !matches!(*name, "." | ""))
+            else {
+                has_unnamed = true;
+                return Ok(());
+            };
+            by.entry((plain_chrom(c[0]).to_owned(), gene.to_owned()))
                 .or_default()
                 .push((s, e));
             Ok(())
@@ -441,16 +457,22 @@ impl Exons {
                 .or_default()
                 .insert(gene, m.into_iter().unzip());
         }
-        Ok(Exons(merged))
+        Ok(Exons {
+            spans: merged,
+            has_unnamed,
+        })
     }
 
     pub fn has_gene_names(&self) -> bool {
-        !self.0.is_empty()
+        !self.spans.is_empty()
     }
 
     /// How many merged exons for this gene overlap the half-open [s0, e0).
     pub fn hit(&self, chrom: &str, gene: &str, s0: i64, e0: i64) -> usize {
-        let Some((starts, ends)) = self.0.get(plain_chrom(chrom)).and_then(|by| by.get(gene))
+        let Some((starts, ends)) = self
+            .spans
+            .get(plain_chrom(chrom))
+            .and_then(|by| by.get(gene))
         else {
             return 0;
         };
@@ -1025,7 +1047,10 @@ mod tests {
             "1".to_owned(),
             HashMap::from([("GENE".to_owned(), (vec![10, 50], vec![20, 60]))]),
         );
-        let e = Exons(m);
+        let e = Exons {
+            spans: m,
+            has_unnamed: false,
+        };
         assert_eq!(e.hit("chr1", "GENE", 0, 100), 2);
         assert_eq!(e.hit("chr1", "GENE", 20, 50), 0);
         assert_eq!(e.hit("chr1", "GENE", 19, 51), 2);

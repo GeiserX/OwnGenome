@@ -32,7 +32,7 @@ use crate::list::{CarrierList, GeneIndex};
 use crate::prose::{self, Assessed, Outcome, Report};
 use og_pedigree::Die;
 use std::collections::{BTreeSet, HashMap};
-use std::io::Write;
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 const USAGE: &str =
@@ -175,6 +175,16 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
             )));
         }
     }
+    for (a, b) in &couples {
+        for sample in [a, b] {
+            let name = format!("{sample}_couple_carrier");
+            if names.contains_key(&name) {
+                return Err(Die::one(format!(
+                    "{pedigree}: a pair report and {sample}'s partner copy would both write {name}.tsv"
+                )));
+            }
+        }
+    }
     let out_dir = req("--out-dir");
     if discard_reports(Path::new(out_dir), &couples)? {
         said.push(format!(
@@ -305,7 +315,17 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 (Some(p), Some(exons)) => {
                     let (d, skip) =
                         findings::delly(p, s, &index, exons, sex, &par, benign.as_ref())?;
-                    info.delly = format!("{} over exons of listed genes", d.len());
+                    info.delly = if exons.has_unnamed {
+                        gaps.push(format!(
+                            "Deletions of {s}: exons with missing gene names are unassessed."
+                        ));
+                        format!(
+                            "{} over named exons; exons with missing gene names are unassessed",
+                            d.len()
+                        )
+                    } else {
+                        format!("{} over exons of listed genes", d.len())
+                    };
                     if skip.short > 0 {
                         info.delly +=
                             &format!("; {} shorter than {SV_MIN_SIZE} bp set aside", skip.short);
@@ -454,27 +474,76 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
 /// as the result of this screen.
 fn discard_reports(out_dir: &Path, couples: &BTreeSet<(String, String)>) -> Result<bool, Die> {
     let mut removed = false;
+    let mut errors = Vec::new();
     for (a, b) in couples {
-        for name in [
-            format!("couple_{a}_{b}.tsv"),
-            format!("couple_{a}_{b}.md"),
-            format!("{a}_couple_carrier.tsv"),
-            format!("{b}_couple_carrier.tsv"),
+        for (name, sample) in [
+            (format!("couple_{a}_{b}.tsv"), None),
+            (format!("couple_{a}_{b}.md"), None),
+            (format!("{a}_couple_carrier.tsv"), Some(a.as_str())),
+            (format!("{b}_couple_carrier.tsv"), Some(b.as_str())),
         ] {
-            let path = out_dir.join(name);
+            let path = out_dir.join(&name);
+            if name.starts_with("couple_") && name.ends_with("_couple_carrier.tsv") {
+                match report_partners(&path) {
+                    Ok(Some((left, right))) => {
+                        let ours = match sample {
+                            Some(id) => id == left || id == right,
+                            None => a == &left && b == &right,
+                        };
+                        if !ours {
+                            errors.push(format!("{} belongs to another couple", path.display()));
+                            continue;
+                        }
+                    }
+                    Ok(None) => {
+                        errors.push(format!(
+                            "cannot verify ownership of previous report {}; use a separate output directory",
+                            path.display()
+                        ));
+                        continue;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                    Err(e) => {
+                        errors.push(format!(
+                            "cannot verify previous report {}: {e}",
+                            path.display()
+                        ));
+                        continue;
+                    }
+                }
+            }
             match std::fs::remove_file(&path) {
                 Ok(()) => removed = true,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => {
-                    return Err(Die::one(format!(
-                        "cannot discard previous report {}: {e}",
-                        path.display()
-                    )));
-                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => errors.push(format!(
+                    "cannot discard previous report {}: {e}",
+                    path.display()
+                )),
             }
         }
     }
-    Ok(removed)
+    if errors.is_empty() {
+        Ok(removed)
+    } else {
+        Err(Die::new(errors))
+    }
+}
+
+/// Pair reports and partner copies share a TSV layout. For an ambiguous
+/// filename, the first data row identifies who the existing report covers.
+fn report_partners(path: &Path) -> io::Result<Option<(String, String)>> {
+    let mut lines = BufReader::new(std::fs::File::open(path)?).lines();
+    let (Some(header), Some(row)) = (lines.next().transpose()?, lines.next().transpose()?) else {
+        return Ok(None);
+    };
+    let column = |name| header.split('\t').position(|column| column == name);
+    let (Some(a), Some(b)) = (column("partner_a"), column("partner_b")) else {
+        return Ok(None);
+    };
+    let fields: Vec<_> = row.split('\t').collect();
+    Ok(fields.get(a).zip(fields.get(b)).and_then(|(left, right)| {
+        (!left.is_empty() && !right.is_empty()).then(|| ((*left).to_owned(), (*right).to_owned()))
+    }))
 }
 
 /// Writes `text` to `path` through a temporary file renamed into place.

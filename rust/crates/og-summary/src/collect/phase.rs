@@ -84,7 +84,14 @@ impl Disease {
         let matched: BTreeSet<_> = named
             .iter()
             .filter(|c| matches(c))
-            .map(|c| super::acmg::words(&c.name))
+            .map(|c| {
+                let name = super::acmg::words(&c.name);
+                if gene == "GJB2" && super::carrier::is_dfnb1a(&name) {
+                    "dfnb1a".to_owned()
+                } else {
+                    name
+                }
+            })
             .filter(|name| !name.is_empty())
             .collect();
         let mismatch = !named.is_empty() && !conditions.iter().any(matches);
