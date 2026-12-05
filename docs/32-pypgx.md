@@ -177,7 +177,8 @@ All output is written to `${GENOME_DIR}/${SAMPLE}/pypgx/`.
 | Min_GQ | The lowest GQ among those variants in the VCF |
 | Weakest_variant | That variant with its GQ and AD, for example `chr10:94781859 G>A GQ 12 AD 26,3` |
 | Defining_filter | `PASS` when every defining variant is in the VCF with FILTER `PASS`; otherwise the ones that are not PASS (`RefCall`, `LowQual`..., or `no filter` for FILTER `.`) or not in the VCF, and any star allele pypgx's table lacks (`not in pypgx's table: *99`). For CYP2D6 an ALT listed in the VCF must also occur in the sample's complete GT, and the sample's FT must not mark a failed genotype. A reference-allele prediction lacks that evidence and is flagged separately. |
-| Quality | `low-confidence: check the reads` when a defining variant has a GQ below the floor, `GQ not in the VCF: check the reads` when one has no GQ, `ok` otherwise, `N/A` without defining variants. CYP2D6 uses `ok (defining ALT genotypes verified)` when all defining ALTs in the genotype passed these checks. |
+| Quality | `low-confidence: check the reads` when a defining variant has a GQ below the floor, `GQ not in the VCF: check the reads` when one has no GQ, `ok` otherwise, `N/A` without defining variants. CYP2D6 uses `ok (defining ALT genotypes verified)` when all defining ALTs in the genotype passed these checks. A CYP2C19 row held for diplotype review keeps the low-confidence label when the marker GQ is below the floor. |
+| Core_dosage | Verified rs4244285-A dosage for CYP2C19, as `0`, `1` or `2`. The value is blank when dosage could not be established and for other genes. |
 
 A Diplotype of `Indeterminate` is no call, in any case and also as one allele (`*1/Indeterminate`): step 36 counts it neither as agreeing nor as disagreeing with Cyrius, and step 27 gives it no comparison match. Step 27 can raise a clinical-confirmation warning for CYP2C19 when the review phenotype flags an unexplained rs4244285-A. Ordinary no-calls do not trigger that warning.
 
@@ -187,7 +188,7 @@ A star allele can rest on a single heterozygous variant called with a low genoty
 
 For the reported TPMT `*8/*8` and NUDT15 `*3/*5` diplotypes, the summary uses CPIC's 2025 thiopurine update when the defining calls support the diplotype. TPMT needs a homozygous defining ALT. NUDT15 needs both defining ALTs on opposite haplotypes in the same VCF phase set. Two phased calls with no PS field share the implicit set defined by VCF. A missing value in an explicit PS field provides no phase-set evidence. Both require passing calls at the genotype quality floor. Without that evidence, the phenotype is indeterminate. [CPIC thiopurine update, Table 1](https://doi.org/10.1002/cpt.70209)
 
-CYP2C19 `*2` now has rs4244285-A as its only core variant. If the current PyPGx definitions do not account for the passing ALT dosage in the called diplotype, the summary holds the result for review and shows the original genotype evidence. A single marker cannot resolve the complete diplotype or assign a drug recommendation. [ClinPGx definition update](https://blog.clinpgx.org/cyp2c19-2-core-allele-definition-update/)
+CYP2C19 `*2` now has rs4244285-A as its only core variant. If the current PyPGx definitions do not account for the passing ALT dosage in the called diplotype, the summary holds the result for review and shows the original genotype evidence. The check still reads the marker when the PyPGx archive is missing. The caller result stays `FAILED` and the summary shows any observed ALT that needs review. A single marker cannot resolve the complete diplotype or assign a drug recommendation. [ClinPGx definition update](https://blog.clinpgx.org/cyp2c19-2-core-allele-definition-update/)
 
 ### In the reports
 

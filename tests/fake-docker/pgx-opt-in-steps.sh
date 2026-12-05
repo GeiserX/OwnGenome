@@ -259,14 +259,37 @@ jq -e '.sections.pharmcat.source == "vcf/sample1.report.json"
 summary="${G}/sample1/pypgx/sample1_pypgx_summary.tsv"
 mkdir -p "${summary%/*}"
 printf 'Gene\tDiplotype\tPhenotype\tDefining_variants\nCYP2C19\tIndeterminate\tIndeterminate (CYP2C19 rs4244285-A needs diplotype review)\trs4244285-A observed (1 copy)\n' > "$summary"
+# The documented order 32, 36, 07, 27 leaves the summary older than the
+# report. With step 32's BAM and VCF unchanged since, it is current: step 27
+# passes it, and with it the CYP2C19 review hold.
+BAM="${G}/sample1/aligned/sample1_sorted.bam"
+VCF="${G}/sample1/vcf/sample1.vcf.gz"
+touch -t 202601011100 "$BAM" "$VCF"
 touch -t 202601011202 "$summary"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-bash-newer "${SCRIPTS}/27-cpic-lookup.sh" sample1
 output_has cpic-bash-newer 'Input: .*vcf/sample1\.report\.json$'
-output_has cpic-bash-newer 'PyPGx summary predates the selected PharmCAT report'
-if grep 'og pgx cpic-report' "$FAKE_DOCKER_LOG" | grep -q -- '--pypgx'; then
-  fail "step 27 passed an older PyPGx summary into PharmCAT reconciliation"
-fi
+docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
+  "step 27 dropped a PyPGx summary made from unchanged inputs before the PharmCAT report"
+# A BAM or VCF newer than the summary makes it stale. Step 27 stops before
+# the parser and removes its earlier CYP2C19 result (here a normal one),
+# so no result is left without the summary's review hold.
+for input in "$VCF" "$BAM"; do
+  name="cpic-stale-pypgx-${input##*.}"
+  printf 'Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*1\tNormal Metabolizer\tnormal\n' > "$PHENO"
+  printf 'CPIC recommendations\n' > "$REC"
+  touch -t 202601011203 "$input"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+  output_has "$name" "PyPGx summary .* is older than its input ${input}"
+  output_has "$name" 'Run step 32 again'
+  if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
+    fail "step 27 ran the parser with a PyPGx summary older than ${input}"
+  fi
+  [ ! -e "$PHENO" ] && [ ! -e "$REC" ] \
+    || fail "step 27 left an earlier CYP2C19 result after refusing a PyPGx summary older than ${input}"
+  touch -t 202601011100 "$input"
+done
 touch -t 202601011204 "$summary"
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 cpic-current-pypgx "${SCRIPTS}/27-cpic-lookup.sh" sample1

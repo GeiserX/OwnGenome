@@ -265,6 +265,11 @@ pub(crate) const CYP2C19_REVIEW: &str =
 /// PharmCAT lists the bases read at a variant even if its allele matcher
 /// could not name a diplotype. This is review evidence only. The JSON
 /// carries no GQ and cannot independently establish the full haplotypes.
+///
+/// A complete diploid call counts its A copies whatever the other called
+/// base is (PharmCAT 3.4.0 reports `A/C` as readily as `A/G`). A call with
+/// one base missing (`.` or blank) gives the range `1..=2`, which can never
+/// equal an exact dosage.
 fn cyp2c19_core_dosage(gene: &Value) -> Option<RangeInclusive<usize>> {
     let mut core = list(gene, "variants")
         .iter()
@@ -276,12 +281,49 @@ fn cyp2c19_core_dosage(gene: &Value) -> Option<RangeInclusive<usize>> {
     let Some(Value::Str(call)) = field(v, "call") else {
         return None;
     };
-    match call.split_once(['/', '|']) {
-        Some(("A", "G") | ("G", "A")) => Some(1..=1),
-        Some(("A", "A")) => Some(2..=2),
-        Some(("A", ".") | (".", "A")) => Some(1..=2),
-        _ => None,
+    let (first, second) = call.split_once(['/', '|'])?;
+    if second.contains(['/', '|']) {
+        return None;
     }
+    let bases = [first, second];
+    let copies = bases.iter().filter(|b| **b == "A").count();
+    let missing = bases.iter().filter(|b| matches!(**b, "" | ".")).count();
+    match (copies, missing) {
+        (0, _) => None,
+        (copies, 0) => Some(copies..=copies),
+        _ => Some(1..=2),
+    }
+}
+
+/// The rs4244285-A evidence of every CYP2C19 entry of a report together.
+#[derive(Debug, Clone, PartialEq)]
+enum CoreEvidence {
+    /// No entry reports an A copy.
+    Absent,
+    /// The entries that report A copies agree on this dosage.
+    Dosage(RangeInclusive<usize>),
+    /// Two entries report different dosages.
+    Conflict,
+}
+
+/// One source of a report can list CYP2C19 without the position read while
+/// another lists it with an A. The A belongs to the sample, not to the
+/// source, so every CYP2C19 entry is checked against it.
+fn cyp2c19_report_evidence(genes: &Value) -> CoreEvidence {
+    let mut evidence = CoreEvidence::Absent;
+    visit_gene_entries(genes, |name, entry| {
+        if name != "CYP2C19" {
+            return;
+        }
+        if let Some(dosage) = cyp2c19_core_dosage(entry) {
+            evidence = match &evidence {
+                CoreEvidence::Absent => CoreEvidence::Dosage(dosage),
+                CoreEvidence::Dosage(d) if *d == dosage => CoreEvidence::Dosage(dosage),
+                _ => CoreEvidence::Conflict,
+            };
+        }
+    });
+    evidence
 }
 
 /// A partial PharmCAT call cannot corroborate an independent dosage.
@@ -291,13 +333,34 @@ pub(crate) fn cyp2c19_core_matches(data: &Value, copies: usize) -> bool {
     };
     let mut found = false;
     let mut matches = true;
-    visit_gene_objects(genes, |name, entry| {
+    visit_gene_entries(genes, |name, entry| {
         if name == "CYP2C19" {
             found = true;
             matches &= cyp2c19_core_dosage(entry) == Some(copies..=copies);
         }
     });
     found && matches
+}
+
+/// The gene name of an entry of a `genes` list: `geneSymbol`, else `gene`.
+fn listed_gene_name(entry: &Value) -> String {
+    field(entry, "geneSymbol")
+        .or_else(|| field(entry, "gene"))
+        .map_or_else(|| "Unknown".to_owned(), text)
+}
+
+/// Each gene entry of a `genes` section, in any layout [`parse_genes`]
+/// reads gene objects from: a map (3.x or 2.x) or a list.
+fn visit_gene_entries(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
+    match genes {
+        Value::Object(_) => visit_gene_objects(genes, visit),
+        Value::Array(entries) => {
+            for entry in entries.iter().filter(|e| matches!(e, Value::Object(_))) {
+                visit(&listed_gene_name(entry), entry);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn visit_gene_objects(genes: &Value, mut visit: impl FnMut(&str, &Value)) {
@@ -346,8 +409,11 @@ fn explains_cyp2c19_core(dip: &Value, label: &str, dosage: &RangeInclusive<usize
         && dosage.contains(&names.into_iter().filter(|name| *name == "*2").count())
 }
 
-/// The call of a gene object with a diplotype array, else `None`.
-fn diplotype_call(name: String, g: &Value) -> Option<GeneCall> {
+/// The call of a gene object with a diplotype array, else `None`. A
+/// CYP2C19 entry is held for review when the report's rs4244285-A
+/// evidence conflicts, or when one of its diplotypes does not account for
+/// that evidence.
+fn diplotype_call(name: String, g: &Value, core: &CoreEvidence) -> Option<GeneCall> {
     if !matches!(g, Value::Object(_)) {
         return None;
     }
@@ -359,11 +425,16 @@ fn diplotype_call(name: String, g: &Value) -> Option<GeneCall> {
     };
     let parsed: Vec<(String, String, bool)> = dips.iter().map(|d| one_diplotype(d)).collect();
     if name == "CYP2C19"
-        && let Some(dosage) = cyp2c19_core_dosage(g)
-        && (parsed.is_empty()
-            || dips.iter().zip(&parsed).any(|(dip, (label, _, called))| {
-                !called || !explains_cyp2c19_core(dip, label, &dosage)
-            }))
+        && match core {
+            CoreEvidence::Absent => false,
+            CoreEvidence::Conflict => true,
+            CoreEvidence::Dosage(dosage) => {
+                parsed.is_empty()
+                    || dips.iter().zip(&parsed).any(|(dip, (label, _, called))| {
+                        !called || !explains_cyp2c19_core(dip, label, dosage)
+                    })
+            }
+        }
     {
         return Some(GeneCall::single(
             name,
@@ -433,20 +504,20 @@ pub fn parse_genes(data: &Value) -> Parsed {
         return Parsed::UnknownFormat;
     };
     let mut calls = Vec::new();
+    let core = top
+        .get("genes")
+        .map_or(CoreEvidence::Absent, cyp2c19_report_evidence);
     match top.get("genes") {
         Some(genes @ Value::Object(_)) => {
             visit_gene_objects(genes, |name, value| {
-                calls.extend(diplotype_call(name.to_owned(), value));
+                calls.extend(diplotype_call(name.to_owned(), value, &core));
             });
         }
         Some(Value::Array(entries)) => {
             for entry in entries {
                 let Value::Object(o) = entry else { continue };
-                let name = o
-                    .get("geneSymbol")
-                    .or_else(|| o.get("gene"))
-                    .map_or_else(|| "Unknown".to_owned(), text);
-                if let Some(c) = diplotype_call(name.clone(), entry) {
+                let name = listed_gene_name(entry);
+                if let Some(c) = diplotype_call(name.clone(), entry, &core) {
                     calls.push(c);
                     continue;
                 }
@@ -475,10 +546,16 @@ pub fn parse_genes(data: &Value) -> Parsed {
             _ => return Parsed::UnknownFormat,
         },
     }
+    // The first entry of a gene stands for it, unless a later CYP2C19 entry
+    // holds the gene for review: an entry without the position read must
+    // not hide another entry's unexplained A.
+    let review = |c: &GeneCall| c.gene == "CYP2C19" && !c.called && c.phenotype == CYP2C19_REVIEW;
     let mut out: Vec<GeneCall> = Vec::with_capacity(calls.len());
     for c in calls {
-        if !out.iter().any(|o| o.gene == c.gene) {
-            out.push(c);
+        match out.iter_mut().find(|o| o.gene == c.gene) {
+            None => out.push(c),
+            Some(o) if review(&c) && !review(o) => *o = c,
+            Some(_) => {}
         }
     }
     if out.is_empty() {
@@ -647,6 +724,166 @@ mod tests {
         ] {
             assert_eq!(score(&loads(v).unwrap()), want, "{v}");
         }
+    }
+
+    /// A CYP2C19 entry with one diplotype and, when `call` is given, the
+    /// rs4244285 position read as `call`.
+    fn cyp2c19(a1: &str, a2: &str, call: Option<&str>) -> String {
+        let one = dip(a1, a2, "Some Metabolizer");
+        match call {
+            None => one,
+            Some(call) => format!(
+                r#"{}, "variants": [{{"dbSnpId": "rs4244285", "call": "{call}", "alleles": ["*2"]}}]}}"#,
+                &one[..one.len() - 1]
+            ),
+        }
+    }
+
+    fn cyp2c19_call(json: &str) -> GeneCall {
+        let c = calls(json);
+        let mut c = c.into_iter().filter(|c| c.gene == "CYP2C19");
+        let one = c.next().unwrap();
+        assert!(c.next().is_none());
+        one
+    }
+
+    fn held(c: &GeneCall) -> bool {
+        !c.called && c.phenotype == CYP2C19_REVIEW
+    }
+
+    #[test]
+    fn rs4244285_a_counts_whatever_the_other_called_base_is() {
+        for (call, star2) in [
+            ("A/C", "*17"),
+            ("C/A", "*17"),
+            ("A|T", "*17"),
+            ("A/G", "*17"),
+            ("A/A", "*2"),
+            ("A/.", "*17"),
+            ("A/", "*17"),
+        ] {
+            let flat = format!(
+                r#"{{"genes": {{"CYP2C19": {}}}}}"#,
+                cyp2c19("*1", star2, Some(call))
+            );
+            assert!(held(&cyp2c19_call(&flat)), "{call} with *1/{star2}");
+        }
+        for (call, a1, a2) in [
+            ("A/C", "*2", "*17"),
+            ("T|A", "*1", "*2"),
+            ("A/A", "*2", "*2"),
+            ("G/G", "*1", "*17"),
+            ("C/T", "*1", "*17"),
+            ("./.", "*1", "*17"),
+            // A partial call is review evidence of one or two copies.
+            ("A/.", "*1", "*2"),
+            (".|A", "*2", "*2"),
+        ] {
+            let flat = format!(
+                r#"{{"genes": {{"CYP2C19": {}}}}}"#,
+                cyp2c19(a1, a2, Some(call))
+            );
+            let c = cyp2c19_call(&flat);
+            assert!(
+                c.called && c.diplotype == format!("{a1}/{a2}"),
+                "{call} with {a1}/{a2}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_complete_call_corroborates_an_exact_dosage() {
+        let flat = |call: &str| {
+            loads(&format!(
+                r#"{{"genes": {{"CYP2C19": {}}}}}"#,
+                cyp2c19("*1", "*2", Some(call))
+            ))
+            .unwrap()
+        };
+        assert!(cyp2c19_core_matches(&flat("A/C"), 1));
+        assert!(cyp2c19_core_matches(&flat("G|A"), 1));
+        assert!(cyp2c19_core_matches(&flat("A/A"), 2));
+        assert!(!cyp2c19_core_matches(&flat("A/C"), 2));
+        for partial in ["A/.", "./A", "A/", "A"] {
+            for copies in [1, 2] {
+                assert!(
+                    !cyp2c19_core_matches(&flat(partial), copies),
+                    "{partial} {copies}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_listed_cyp2c19_entry_corroborates_like_a_mapped_one() {
+        let one = cyp2c19("*1", "*2", Some("G/A"));
+        let listed = format!(
+            r#"{{"genes": [{}, "geneSymbol": "CYP2C19"}}]}}"#,
+            &one[..one.len() - 1]
+        );
+        let c = cyp2c19_call(&listed);
+        assert!(c.called && c.diplotype == "*1/*2", "{c:?}");
+        let data = loads(&listed).unwrap();
+        assert!(cyp2c19_core_matches(&data, 1));
+        assert!(!cyp2c19_core_matches(&data, 2));
+        // `gene` names an entry without `geneSymbol`.
+        let by_gene = listed.replace("geneSymbol", "gene");
+        assert!(cyp2c19_core_matches(&loads(&by_gene).unwrap(), 1));
+        // A listed entry with a partial call corroborates nothing.
+        let partial = listed.replace("G/A", "A/.");
+        assert!(!cyp2c19_core_matches(&loads(&partial).unwrap(), 1));
+        // Control: another gene's entry is not CYP2C19's.
+        let other = listed.replace("CYP2C19", "CYP2C9");
+        assert!(!cyp2c19_core_matches(&loads(&other).unwrap(), 1));
+    }
+
+    #[test]
+    fn a_source_without_the_position_cannot_hide_an_unexplained_a() {
+        let nested = |cpic: &str, dpwg: &str| {
+            format!(
+                r#"{{"genes": {{"CPIC": {{"CYP2C19": {cpic}}}, "DPWG": {{"CYP2C19": {dpwg}}}}}}}"#
+            )
+        };
+        let unread = cyp2c19("*1", "*17", None);
+        let unexplained = cyp2c19("*1", "*17", Some("G/A"));
+        assert!(held(&cyp2c19_call(&nested(&unread, &unexplained))));
+        assert!(held(&cyp2c19_call(&nested(&unexplained, &unread))));
+        // The A is the sample's: it holds a source that names another
+        // diplotype even when the source reading it explains it.
+        let explained = cyp2c19("*1", "*2", Some("G/A"));
+        assert!(held(&cyp2c19_call(&nested(&unread, &explained))));
+        // Sources that report different dosages are held.
+        let two = cyp2c19("*2", "*2", Some("A/A"));
+        let one = cyp2c19("*1", "*2", Some("G/A"));
+        assert!(held(&cyp2c19_call(&nested(&one, &two))));
+        // The same in a list.
+        let entry = |e: &str| format!(r#"{}, "gene": "CYP2C19"}}"#, &e[..e.len() - 1]);
+        let listed = format!(
+            r#"{{"genes": [{}, {}]}}"#,
+            entry(&unread),
+            entry(&unexplained)
+        );
+        assert!(held(&cyp2c19_call(&listed)));
+        // Without a reason for review the first source still stands.
+        let c = cyp2c19_call(&nested(&explained, &cyp2c19("*1", "*2", None)));
+        assert!(c.called && c.diplotype == "*1/*2", "{c:?}");
+        let c = cyp2c19_call(&nested(
+            &cyp2c19("*1", "*1", None),
+            &cyp2c19("*1", "*17", None),
+        ));
+        assert_eq!(c.diplotype, "*1/*1");
+        // A later held entry replaces an accepted first one, in its place.
+        let mixed = format!(
+            r#"{{"genes": {{"CPIC": {{"CYP2C19": {}, "CYP2D6": {}}}, "DPWG": {{"CYP2C19": {unexplained}}}}}}}"#,
+            cyp2c19("*1", "*2", None),
+            dip("*1", "*1", "Normal Metabolizer")
+        );
+        let c = calls(&mixed);
+        assert_eq!(
+            c.iter().map(|c| c.gene.as_str()).collect::<Vec<_>>(),
+            ["CYP2C19", "CYP2D6"]
+        );
+        assert!(held(&c[0]));
     }
 
     #[test]

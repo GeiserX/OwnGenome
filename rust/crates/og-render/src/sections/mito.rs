@@ -15,6 +15,9 @@ use crate::sections::pgx::{items, or_none, or_text, text_of};
 use crate::text;
 
 const UNRESOLVED: &str = "origin unresolved (possible contamination)";
+/// The filter og summary collect gives an ALT whose own `AS_FilterStatus`
+/// entry is unknown (og-summary's `mito::allele_filter`).
+const UNRESOLVED_FILTER: &str = "unresolved_allele_filter";
 
 /// Whether the catalog hit has usable evidence attributable to the sample.
 pub fn confirmed_sample_call(v: &Value) -> bool {
@@ -188,6 +191,8 @@ pub fn mito_confirmed_text(v: &Value) -> Result<String, Malformed> {
     let pmids = text_of(need(v, "pmids", p)?, "a confirmed variant's PubMed ids")?;
     let uncertainty = if get(v, "origin_unresolved", p)?.is_some_and(truthy) {
         format!(" Call {UNRESOLVED}.")
+    } else if is_str(get(v, "filter", p)?, UNRESOLVED_FILTER) {
+        " Call has an unresolved allele filter status, so it is not counted.".to_owned()
     } else if !confirmed_sample_call(v) {
         " Call failed the allele filter.".to_owned()
     } else {
@@ -585,4 +590,44 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![card],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn confirmed(filter: &str) -> Value {
+        pycompat::json::loads(&format!(
+            r#"{{"hgvs": "m.3243A>G", "gene": "MT-TL1", "disease": "MELAS", "clinvar_id": "9589", "pmids": "1", "note": "Synthetic.", "af": "0.6", "filter": "{filter}"}}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_unresolved_allele_status_is_not_read_as_a_failure() {
+        let unresolved = confirmed(UNRESOLVED_FILTER);
+        assert!(!confirmed_sample_call(&unresolved));
+        let line = mito_confirmed_text(&unresolved).unwrap();
+        assert!(
+            line.ends_with(" Call has an unresolved allele filter status, so it is not counted."),
+            "{line}"
+        );
+        assert!(!line.contains("failed"), "{line}");
+
+        let failed = confirmed("base_qual");
+        assert!(!confirmed_sample_call(&failed));
+        assert!(
+            mito_confirmed_text(&failed)
+                .unwrap()
+                .ends_with(" Call failed the allele filter.")
+        );
+
+        let passed = confirmed("PASS");
+        assert!(confirmed_sample_call(&passed));
+        assert!(
+            mito_confirmed_text(&passed)
+                .unwrap()
+                .ends_with("Synthetic.")
+        );
+    }
 }
