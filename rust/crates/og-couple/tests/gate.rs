@@ -687,3 +687,129 @@ fn a_blocked_removal_still_invalidates_independent_reports() {
         );
     }
 }
+
+#[test]
+fn vcf_44_allows_a_leading_phase_separator_but_not_an_empty_allele() {
+    let t = Dir::new("gate-leading-phase");
+    let allele = hit(
+        "chr7\t117300004\t.\tT\tA",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/1:60:30",
+    );
+    let old = vcf("A", &allele.replace("0/1", "|0/1"));
+    let phased = old.replace("VCFv4.2", "VCFv4.4");
+    let b = vcf("B", &allele);
+    let (rc, log) = run(&t, &old, &b, &[]);
+    assert_eq!(rc, 2, "{log}");
+    let (rc, log) = run(&t, &phased.replace("|0/1", "|0//1"), &b, &[]);
+    assert_eq!(rc, 2, "{log}");
+    let (rc, log) = run(&t, &phased, &b, &[]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert_eq!(cell(&rows, "CFTR", "genotype_model"), "ar_het_cross");
+}
+
+#[test]
+fn failed_sample_filter_keeps_the_finding_out_of_the_model() {
+    let t = Dir::new("gate-sample-filter");
+    let allele = hit(
+        "chr7\t117300004\t.\tT\tA",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/1:60:30",
+    );
+    let b = vcf("B", &allele);
+    for (filter, model) in [
+        ("PASS", "ar_het_cross"),
+        (".", "ar_het_cross"),
+        ("LowQual", "."),
+    ] {
+        let with_filter = allele.replace(
+            "GT:GQ:DP\t0/1:60:30",
+            &format!("GT:GQ:DP:FT\t0/1:60:30:{filter}"),
+        );
+        let (rc, log) = run(&t, &vcf("A", &with_filter), &b, &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(cell(&rows, "CFTR", "genotype_model"), model, "{filter}");
+        assert!(cell(&rows, "CFTR", "findings_a").contains("117300004"));
+    }
+}
+
+#[test]
+fn an_id_cannot_model_a_conflicting_disease_name() {
+    let t = Dir::new("gate-name-id-conflict");
+    let make = |condition| hit("chr13\t20189500\t.\tAG\tA", "GJB2", condition, "0/1:60:30");
+    let known = make("Deafness,_autosomal_recessive_1A;CLNDISDB=OMIM:220290");
+    let conflict = make("Palmoplantar_keratoderma_with_deafness;CLNDISDB=OMIM:220290");
+    for (allele, model) in [(&known, "ar_het_cross"), (&conflict, ".")] {
+        let (rc, log) = run(&t, &vcf("A", allele), &vcf("B", &known), &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert_eq!(cell(&rows, "GJB2", "genotype_model"), model);
+    }
+}
+
+#[test]
+fn fmr1_interval_without_an_estimate_stays_visible() {
+    let t = Dir::new("gate-fmr1-interval-only");
+    let (lower, upper) = (59, 61);
+    let genotype = "0/1";
+    let rows = format!(
+        "chrX\t147912051\t.\tC\t<STR>\t.\tPASS\tVARID=FMR1\tGT:REPCI\t{genotype}:{lower}-{upper}\n"
+    );
+    let eh = format!("A={}", t.put("interval.vcf", &vcf("A", &rows)));
+    let (rc, log) = run(&t, &vcf("A", ""), &vcf("B", ""), &["--eh", &eh]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(cell(&rows, "FMR1", "findings_a").contains("59–61"));
+    assert!(cell(&rows, "FMR1", "offspring_risk").contains("unresolved"));
+}
+
+#[test]
+fn a_zero_findings_pair_can_repeat_and_a_colliding_pair_is_preserved() {
+    let t = Dir::new("gate-pair-ownership");
+    let genes = repo("assets/carrier_genes.tsv");
+    let out = t.path("out");
+    let run_pair = |left: &str, right: &str, valid: bool| {
+        let ped = t.put("pair.tsv", &format!(
+            "sample\tsex\tfather\tmother\tpartner\n{left}\tfemale\t.\t.\t{right}\n{right}\tmale\t.\t.\t{left}\n"
+        ));
+        let left_vcf = if valid {
+            vcf(left, "")
+        } else {
+            "bad VCF\n".to_owned()
+        };
+        let a = format!("{left}={}", t.put("left.vcf", &left_vcf));
+        let b = format!("{right}={}", t.put("right.vcf", &vcf(right, "")));
+        og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &genes,
+                "--out-dir",
+                &out,
+                "--clinvar",
+                &a,
+                "--clinvar",
+                &b,
+            ],
+        )
+    };
+    for _ in 0..2 {
+        let (rc, log) = run_pair("A", "couple_carrier", true);
+        assert_eq!(rc, 0, "{log}");
+    }
+    let (rc, log) = run_pair("A", "B_C", true);
+    assert_eq!(rc, 0, "{log}");
+    let tsv = t.path("out/couple_A_B_C.tsv");
+    let md = t.path("out/couple_A_B_C.md");
+    let prior = [read(&tsv), read(&md)];
+    let (rc, log) = run_pair("A_B", "C", false);
+    assert_eq!(rc, 2, "{log}");
+    assert_eq!([read(&tsv), read(&md)], prior);
+    assert!(log.contains("belongs to another couple"), "{log}");
+}

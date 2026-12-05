@@ -84,14 +84,7 @@ impl Disease {
         let matched: BTreeSet<_> = named
             .iter()
             .filter(|c| matches(c))
-            .map(|c| {
-                let name = super::acmg::words(&c.name);
-                if gene == "GJB2" && super::carrier::is_dfnb1a(&name) {
-                    "dfnb1a".to_owned()
-                } else {
-                    name
-                }
-            })
+            .map(|c| super::carrier::condition_key(gene, &c.name))
             .filter(|name| !name.is_empty())
             .collect();
         let mismatch = !named.is_empty() && !conditions.iter().any(matches);
@@ -1434,6 +1427,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_gjb2_panel_name_shares_the_specific_dfnb1a_identity() {
+        let disease = |name: &str| {
+            Disease::of(
+                "GJB2",
+                &[Condition {
+                    name: name.to_owned(),
+                    ids: Vec::new(),
+                }],
+                |_| true,
+            )
+        };
+        let panel = disease("Nonsyndromic hearing loss, recessive (DFNB1A)");
+        assert!(panel.shares_name(&disease("Deafness, autosomal recessive 1A")));
+        assert!(!panel.shares_name(&disease("Autosomal recessive GJB2-related disorders")));
     }
 
     #[test]

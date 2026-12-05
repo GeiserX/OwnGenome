@@ -68,11 +68,17 @@ fn supported_expansions(locus: &Value) -> usize {
     let Ok(min) = string(locus, "pathologic_min").parse::<u64>() else {
         return 0;
     };
+    let intervals: Vec<_> = string(locus, "ci").split('/').collect();
     string(locus, "repeat_count")
         .split('/')
-        .zip(string(locus, "ci").split('/'))
         .zip(string(locus, "allele_sizing").split('/'))
-        .filter(|&((count, ci), sizing)| {
+        .enumerate()
+        .filter(|&(i, (count, sizing))| {
+            let ci = if intervals.len() == 1 {
+                intervals[0]
+            } else {
+                intervals.get(i).copied().unwrap_or("")
+            };
             matches!(sizing, "sized" | "in_repeat")
                 && count.parse::<u64>().is_ok_and(|n| n >= min)
                 && ci
@@ -217,8 +223,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 outside += usize::from(flagged);
                 let zone = val(l, "zone");
                 let clinical = string(l, "clinical_status");
+                let withheld = repeats::withheld_in_saved_summary(d, l)?;
                 out.attention |= !benign_rfc1(l)
-                    && !repeats::withheld_in_saved_summary(d, l)?
+                    && !withheld
                     && clinical != "not_graded"
                     && (flagged || truthy(zone) || !matches!(clinical, "" | "normal"));
                 let status = repeats::reading_status(d, l)?;
@@ -229,7 +236,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 };
                 // Stranger reads a count of reduced penetrance as a plain full
                 // mutation: the range says what it is.
-                let shown = match repeats::clinical_text(l)?.or(repeats::penetrance_text(l)?) {
+                let note = if withheld {
+                    None
+                } else {
+                    repeats::clinical_text(l)?.or(repeats::penetrance_text(l)?)
+                };
+                let shown = match note {
                     Some(p) => format!("{shown}; {p}"),
                     None if benign_rfc1(l) => {
                         "Motif evidence does not support the RFC1 size flag".to_owned()
@@ -1080,6 +1092,19 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_repeat_interval_supports_each_sized_allele() {
+        let count = 400;
+        let summary = parse(&format!(
+            r#""expansions":{{"state":"ok","data":{{"loci":[
+              {{"locus":"FXN","repeat_count":"{count}/{count}","ci":"{count}-{count}",
+               "allele_sizing":"sized/sized","pathologic_min":"66"}}
+            ]}}}}"#
+        ));
+        let loci = array(summary.section("expansions").data, "loci").unwrap();
+        assert_eq!(supported_expansions(&loci[0]), 2);
+    }
+
+    #[test]
     fn normal_repeat_clinical_status_does_not_raise_attention() {
         let count = 30;
         for (clinical, expected) in [("normal", false), ("review", true)] {
@@ -1140,6 +1165,14 @@ mod tests {
             r#", "withheld_by_source": true"#,
         );
         assert!(findings_of(&current_dmd).is_empty());
+        let legacy = repeat(
+            "DIP2B",
+            r#", "clinical_note": "Confirm the saved clinical grade.""#,
+        );
+        let table = card("expansions", &legacy).unwrap().table.unwrap();
+        assert!(!format!("{table:?}").contains("Confirm the saved clinical grade"));
+        let table = card("expansions", &current_dmd).unwrap().table.unwrap();
+        assert!(format!("{table:?}").contains("Disease link refuted"));
         let fxn = findings_of(&repeat("FXN", ""));
         assert_eq!(fxn.len(), 1);
         assert!(matches!(fxn[0].level, Level::Review));

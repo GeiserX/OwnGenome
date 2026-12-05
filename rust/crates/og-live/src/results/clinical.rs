@@ -629,6 +629,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 ("Stars", "stars"),
                 ("Inheritance", "inheritance"),
             ];
+            const DMD_FOLLOW_UP: &str = "Ask a clinician about confirmation, cardiac assessment and how the variant can be passed on.";
             let result = carrier::interpretation(c);
             let name = text_or(condition, &g);
             let (level, title, lede) = if let Some((meaning, _)) = &result {
@@ -640,11 +641,16 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 } else {
                     Level::Review
                 };
-                (
-                    level,
-                    format!("{g}: {meaning}"),
-                    format!("{name}: {meaning}."),
-                )
+                let lede = if g == "DMD"
+                    && gt == "het"
+                    && *meaning == og_summary::collect::phase::UNCLEAR
+                    && matches!(str_val(val(c, "inheritance")), "XL" | "XLR")
+                {
+                    format!("{name}: {meaning}. {DMD_FOLLOW_UP}")
+                } else {
+                    format!("{name}: {meaning}.")
+                };
+                (level, format!("{g}: {meaning}"), lede)
             } else {
                 let of = || {
                     format!(
@@ -687,7 +693,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                     )
                 } else if matches!(str_val(val(c, "inheritance")), "XL" | "XLR") {
                     let follow_up = if g == "DMD" {
-                        "Ask a clinician about confirmation, cardiac assessment and how the variant can be passed on."
+                        DMD_FOLLOW_UP
                     } else {
                         "Ask a clinician about confirmation, health implications and how the variant can be passed on."
                     };
@@ -835,6 +841,23 @@ mod tests {
             .iter()
             .map(|e| list(e).iter().map(text).collect::<Vec<_>>().join(": "))
             .collect()
+    }
+
+    #[test]
+    fn an_unclear_dmd_carrier_keeps_the_cardiac_follow_up() {
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"uncertain":[
+              {"gene":"DMD","variant":"chrX:32000001 A>C","genotype":"het",
+               "inheritance":"XL","condition":"Duchenne muscular dystrophy",
+               "clinical_assessment":{"version":4,"outcome":"unclear","witness":[]}}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].text.contains("result unclear"));
+        assert!(found[0].text.contains("cardiac assessment"));
+        assert!(matches!(found[0].level, Level::Review));
     }
 
     #[test]
