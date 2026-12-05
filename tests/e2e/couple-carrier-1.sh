@@ -104,6 +104,7 @@ in_genome "$BCFTOOLS_IMAGE" sh -c "set -e
     bcftools sort -Oz -o \"\${f}.gz\" \"\$f\"; bcftools index -f -t \"\${f}.gz\"; rm -f \"\$f\"
   done"
 check_eq "the partner's VCF holds her two SNVs" "$(vcf_count PARTNER/vcf/PARTNER.vcf.gz)" 2
+bind_fixture_pair PARTNER "This case generates the synthetic variant calls and matching gVCF together."
 # One heterozygous deletion over three VDR exons: chr12:47855001-47858000
 printf '##fileformat=VCFv4.2\n##source=Synthetic_e2e_couple\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPARTNER\nchr12\t47855000\tDEL00000001\tN\t<DEL>\t60\tPASS\tPRECISE;SVTYPE=DEL;END=47858000\tGT:FT\t0/1:PASS\n' \
   | gzip -n > "${C}/PARTNER/delly/PARTNER_sv.vcf.gz"

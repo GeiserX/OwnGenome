@@ -201,23 +201,24 @@ check "nothing was phased or reported after the stop" \
 # clinvar: with it and the partners HG003 and HG004 the trio run would also
 # run the couple carrier screen, which case couple-carrier-1 covers.
 NF_TOOLS=(--tools roh)
-# samplesheet_row SAMPLE [GVCF]: the sample as a VCF row with its gVCF.
+# samplesheet_row SAMPLE [GVCF VCF]: an indexed VCF row with its companion.
 samplesheet_row() {
-  local g=${2:-${F}/$1/vcf/$1.g.vcf.gz}
-  printf '%s,%s,%s,%s,%s,%s\n' "$1" "${F}/$1/vcf/$1.vcf.gz" "${F}/$1/vcf/$1.vcf.gz.tbi" "$g" "${g}.tbi" "${SEX[$1]}"
+  local g=${2:-${F}/$1/vcf/$1.g.vcf.gz} v=${3:-${F}/$1/vcf/$1.vcf.gz}
+  printf '%s,%s,%s,%s,%s,%s\n' "$1" "$v" "${v}.tbi" "$g" "${g}.tbi" "${SEX[$1]}"
 }
 
-# nf_family NAME PEDIGREE [HG004_GVCF]: the trio as VCF rows with their gVCFs.
+# nf_family NAME PEDIGREE [HG004_GVCF HG004_VCF]: the trio and its companions.
 nf_family() {
-  local name=$1 ped=$2 hg004=${3:-${F}/HG004/vcf/HG004.g.vcf.gz} dir="${CASE_TMP}/$1" s g
+  local name=$1 ped=$2 hg004_gvcf=${3:-${F}/HG004/vcf/HG004.g.vcf.gz}
+  local hg004_vcf=${4:-${F}/HG004/vcf/HG004.vcf.gz} dir="${CASE_TMP}/$1"
   rm -rf "$dir"
   mkdir -p "$dir"
-  echo 'sample,vcf,vcf_index,gvcf,gvcf_index,sex' > "${dir}/samplesheet.csv"
-  for s in HG002 HG003 HG004; do
-    g="${F}/${s}/vcf/${s}.g.vcf.gz"
-    [ "$s" = HG004 ] && g=$hg004
-    samplesheet_row "$s" "$g" >> "${dir}/samplesheet.csv"
-  done
+  {
+    echo 'sample,vcf,vcf_index,gvcf,gvcf_index,sex'
+    samplesheet_row HG002
+    samplesheet_row HG003
+    samplesheet_row HG004 "$hg004_gvcf" "$hg004_vcf"
+  } > "${dir}/samplesheet.csv"
   OUT="${dir}/out"
   echo "+ nextflow run main.nf (${name}) --pedigree ${ped##*/}"
   ( cd "$dir" && nextflow run "${REPO}/main.nf" -profile docker -ansi-log false \
@@ -271,9 +272,9 @@ check "the failed FAMILY_CHECK task's error names a pair that disagrees (${FC_ER
   has "$PAIR_MSG" "$(cat "$FC_ERR" 2>/dev/null)"
 check "no report and no phasing after the stop" test ! -e "${OUT}/family/family_report.md" -a ! -e "${OUT}/family/family.phased.vcf.gz"
 
-# A planted de novo: a site HG002 inherited from HG004 (HG002 0/1, HG003 0/0,
-# HG004 0/1, all with GQ 30 or more), made a reference block in a copy of
-# HG004's gVCF.
+# A planted de novo: turn a site inherited from HG004 (child 0/1 and other
+# parent 0/0, all with GQ at least 30) into a reference block in her gVCF and
+# remove the same alternate call from the paired variant-only VCF.
 SITE=$(bcf query -s HG002,HG003,HG004 -i 'TYPE="snp"' -f '%CHROM\t%POS[\t%GT\t%GQ]\n' -r chr20 trio/family.vcf.gz 2>/dev/null \
   | awk -F'\t' '$3 == "0/1" && $5 == "0/0" && $7 == "0/1" && $4 >= 30 && $6 >= 30 && $8 >= 30 {print $1 "\t" $2; exit}')
 read -r P_CHR P_POS <<< "${SITE:-none 0}"
@@ -281,15 +282,20 @@ check "a site HG002 inherited from HG004 to plant at (${P_CHR}:${P_POS})" test "
 # shellcheck disable=SC2016  # awk program
 check_eq "it is not a de novo candidate of the clean run" \
   "$(awk_count "${NF}/de_novo.tsv" -F'\t' -v c="$P_CHR" -v p="$P_POS" '$2 == c && $3 == p')" 0
-mkdir -p "${F}/planted"
+PLANTED=planted/HG004/vcf
+mkdir -p "${F}/${PLANTED}" "${F}/planted/reference"
+cp "${F}/reference/${REF_NAME}.fasta.fai" "${F}/planted/reference/"
 gzip -dc "${F}/HG004/vcf/HG004.g.vcf.gz" | awk -F'\t' -v OFS='\t' -v c="$P_CHR" -v p="$P_POS" '
   !/^#/ && $1 == c && $2 == p { print $1, $2, ".", $4, "<*>", "0", ".", "END=" p, "GT:GQ:MIN_DP:PL", "0/0:50:30:0,90,990"; n++; next }
   { print }
-  END { if (n != 1) exit 1 }' > "${F}/planted/HG004.g.vcf"
+  END { if (n != 1) exit 1 }' > "${F}/${PLANTED}/HG004.g.vcf"
 check "HG004's record at the site became a reference block" test "$?" -eq 0
-bcf view -Oz -o planted/HG004.g.vcf.gz planted/HG004.g.vcf
-bcf index -t planted/HG004.g.vcf.gz
-nf_family planted "${F}/pedigree.tsv" "${F}/planted/HG004.g.vcf.gz"
+bcf view -Oz -o "${PLANTED}/HG004.g.vcf.gz" "${PLANTED}/HG004.g.vcf"
+bcf index -t "${PLANTED}/HG004.g.vcf.gz"
+bcf view -e "CHROM=\"${P_CHR}\" && POS=${P_POS}" -Oz -o "${PLANTED}/HG004.vcf.gz" HG004/vcf/HG004.vcf.gz
+bcf index -t "${PLANTED}/HG004.vcf.gz"
+GENOME_DIR="${F}/planted" bind_fixture_pair HG004 "This case plants the same change in both members of the synthetic call pair."
+nf_family planted "${F}/pedigree.tsv" "${F}/${PLANTED}/HG004.g.vcf.gz" "${F}/${PLANTED}/HG004.vcf.gz"
 check_eq "pipeline, the planted trio: exit" "$RC" 0
 DN=$(awk -F'\t' -v c="$P_CHR" -v p="$P_POS" '$1 == "HG002" && $2 == c && $3 == p' "${OUT}/family/de_novo.tsv" 2>/dev/null)
 echo "${DN:-no row}"

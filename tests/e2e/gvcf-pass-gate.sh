@@ -161,8 +161,8 @@ if ! tar -C "$INPUT" -cf - . \
       bcftools view -Oz -o calls.g.vcf.gz calls.g.vcf
       bcftools index -t calls.g.vcf.gz
       bash gvcf-panel-sites.sh ref-c.fa boundaries.tsv calls.g.vcf.gz > eligible.vcf
-      printf "POS\t"
-      bcftools query -f "%POS," eligible.vcf; printf "\n"
+      positions=$(bcftools query -f "%POS\n" eligible.vcf | paste -sd , -)
+      printf "POS\t%s\n" "$positions"
       LC_ALL=C sort -u -k1,1 -k2,2n -k5,5 -k3,3 -k4,4 primary-pairs.tsv extra-pairs.tsv > all-pairs.tsv
       awk -v pairs=primary-pairs.tsv -f prs-reference-alleles.awk eligible.vcf | sed "s/^/RAW\t/"
       awk -v pairs=all-pairs.tsv -v with_panel=1 -f prs-reference-alleles.awk eligible.vcf | sed "s/^/PANEL\t/"
@@ -171,7 +171,7 @@ if ! tar -C "$INPUT" -cf - . \
   fail "shared PRS and imputation site extraction completed"
 else
   check_eq "reference blocks meet both floors, including their endpoints" \
-    "$(awk -F'\t' '$1 == "POS" {print $2}' "$GATE_LOG")" '10,11,12,22,23,24,26,30,31,32,33,'
+    "$(awk -F'\t' '$1 == "POS" {print $2}' "$GATE_LOG")" '10,11,12,22,23,24,26,30,31,32,33'
   for target in RAW PANEL; do
     awk -F'\t' -v target="$target" '$1 == target {sub(/^[^\t]*\t/, ""); print}' "$GATE_LOG" > "${INPUT}/${target}.vcf"
   done
