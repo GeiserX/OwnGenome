@@ -4,8 +4,8 @@ Every failure encountered during pipeline development (Mar 2026), documented so 
 
 ## Caller settings for joint calls and bounded regions
 
-- GLnexus uses an assay-specific preset. Nextflow can choose from its own family calls. For preexisting family gVCFs, choose the preset from the input assay.
-- Octopus reads zero-based half-open regions. Convert the 1-based inclusive `INTERVALS` through the same parser regardless of sex.
+- GLnexus applied the whole-genome preset to exome and targeted-capture family gVCFs. Both entry points hard-coded `DeepVariantWGS`. Nextflow now selects the preset for whole-genome runs and exome runs with a capture BED when it calls every family member. For preexisting family gVCFs, select the preset from the input assay.
+- Octopus skipped the first base of each bounded interval for female samples and samples without a sex setting. The launcher passed 1-based inclusive bounds to Octopus, which expects zero-based half-open regions. The launcher now converts `INTERVALS` through the same parser for every sex.
 
 ## MCP findings and the live journal
 
