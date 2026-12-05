@@ -50,7 +50,7 @@ MEDICATIONS=/path/to/medications.txt ./scripts/27-cpic-lookup.sh your_name
 
 The comparison used to be written by step 32. It moved here because `run-all.sh` starts steps 7 and 32 side by side, so step 32 could read a missing or previous-run PharmCAT report; step 27 runs after both.
 
-The CPIC lookup flags CYP2C19 for diplotype review when the PharmCAT diplotype leaves an observed rs4244285-A unexplained, even if it has a non-normal phenotype. PyPGx evidence of the unexplained marker also holds the PharmCAT result for review unless PharmCAT reports the same verified dosage and its diplotype accounts for it. Confirm the diplotype with a clinical CYP2C19 test before making decisions about clopidogrel or other CYP2C19 medicines. The native PharmCAT files retain their pinned annotations. [ClinPGx definition update](https://blog.clinpgx.org/cyp2c19-2-core-allele-definition-update/)
+The CPIC lookup flags CYP2C19 for diplotype review when the PharmCAT diplotype conflicts with the rs4244285-A dosage or the reported marker genotype is partial. If a PyPGx row records a verified dosage, including zero, the lookup keeps a called, unambiguous PharmCAT result only when the marker dosage matches and the diplotype accounts for it. A PyPGx review flag without verified dosage also holds the result. Confirm the diplotype with a clinical CYP2C19 test before making decisions about clopidogrel or other CYP2C19 medicines. The native PharmCAT files retain their pinned annotations. [ClinPGx definition update](https://blog.clinpgx.org/cyp2c19-2-core-allele-definition-update/)
 
 ## Output
 
