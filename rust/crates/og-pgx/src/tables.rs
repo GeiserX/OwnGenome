@@ -78,12 +78,20 @@ pub fn read_pypgx(path: &str) -> Result<HashMap<String, PypgxCall>, PyErr> {
     read_pypgx_with_marker(path).map(|(calls, _)| calls)
 }
 
-/// The same table, with the verified rs4244285-A dosage if step 32
-/// recorded it in the evidence column for a diplotype held for review.
+/// The same table, with the verified rs4244285-A dosage step 32 recorded
+/// for a CYP2C19 diplotype held for review.
+///
+/// The dosage is the `Core_dosage` column: exactly `0`, `1` or `2`, and
+/// blank (or anything else) when step 32 verified none. `Defining_variants`
+/// is display text; it is read only for a saved summary that predates the
+/// `Core_dosage` column.
 pub(crate) fn read_pypgx_with_marker(
     path: &str,
 ) -> Result<(HashMap<String, PypgxCall>, Option<usize>), PyErr> {
-    let (_, rows) = dict_rows(&read_text(path)?)?;
+    let (header, rows) = dict_rows(&read_text(path)?)?;
+    let structured = header
+        .as_ref()
+        .is_some_and(|h| h.iter().any(|name| name == "Core_dosage"));
     let mut out = HashMap::new();
     let mut core_dosage = None;
     for r in &rows {
@@ -92,10 +100,19 @@ pub(crate) fn read_pypgx_with_marker(
             let get = |k| strip(cell(r, k).unwrap_or(""), None);
             let phenotype = get("Phenotype");
             if gene == "CYP2C19" && phenotype == crate::report::CYP2C19_REVIEW {
-                core_dosage = match get("Defining_variants") {
-                    "rs4244285-A observed (1 copy)" => Some(1),
-                    "rs4244285-A observed (2 copies)" => Some(2),
-                    _ => None,
+                core_dosage = if structured {
+                    match get("Core_dosage") {
+                        "0" => Some(0),
+                        "1" => Some(1),
+                        "2" => Some(2),
+                        _ => None,
+                    }
+                } else {
+                    match get("Defining_variants") {
+                        "rs4244285-A observed (1 copy)" => Some(1),
+                        "rs4244285-A observed (2 copies)" => Some(2),
+                        _ => None,
+                    }
                 };
             }
             out.insert(
@@ -610,6 +627,71 @@ mod tests {
         ] {
             assert!(!pypgx_called(d), "{d}");
         }
+    }
+
+    #[test]
+    fn the_core_dosage_column_is_the_only_dosage_when_present() {
+        const REVIEW: &str = crate::report::CYP2C19_REVIEW;
+        let dosage = |name: &str, body: &str| read_pypgx_with_marker(&tmp(name, body)).unwrap().1;
+        let structured = |cell: &str, evidence: &str| {
+            format!(
+                "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\nCYP2D6\t*1/*1\tNormal Metabolizer\t\t\nCYP2C19\tIndeterminate\t{REVIEW}\t{evidence}\t{cell}\n"
+            )
+        };
+        for (i, (cell, want)) in [
+            ("0", Some(0)),
+            ("1", Some(1)),
+            ("2", Some(2)),
+            (" 1 ", Some(1)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let body = structured(cell, "rs4244285-A needs verification");
+            assert_eq!(dosage(&format!("dose-{i}.tsv"), &body), want, "{cell:?}");
+        }
+        // Blank is no verified dosage, and any other text is none either:
+        // the evidence wording never stands in for the column.
+        for (i, cell) in ["", "3", "01", "+1", "1.0", "one", "-1"]
+            .into_iter()
+            .enumerate()
+        {
+            let body = structured(cell, "rs4244285-A observed (1 copy)");
+            assert_eq!(dosage(&format!("nodose-{i}.tsv"), &body), None, "{cell:?}");
+        }
+        // The column wins over a different wording of the evidence.
+        let body = structured("1", "rs4244285-A observed (2 copies)");
+        assert_eq!(dosage("column-wins.tsv", &body), Some(1));
+        // A short row has no dosage.
+        let short = format!(
+            "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\nCYP2C19\tIndeterminate\t{REVIEW}\n"
+        );
+        assert_eq!(dosage("short-row.tsv", &short), None);
+        // A diplotype that is not held for review carries no dosage.
+        let called = "Gene\tDiplotype\tPhenotype\tDefining_variants\tCore_dosage\nCYP2C19\t*1/*2\tIntermediate Metabolizer\t\t1\n";
+        assert_eq!(dosage("called.tsv", called), None);
+        // A saved summary without the column keeps the old reading.
+        for (i, (evidence, want)) in [
+            ("rs4244285-A observed (1 copy)", Some(1)),
+            ("rs4244285-A observed (2 copies)", Some(2)),
+            ("rs4244285-A needs verification", None),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let body = format!(
+                "Gene\tDiplotype\tPhenotype\tDefining_variants\nCYP2C19\tIndeterminate\t{REVIEW}\t{evidence}\n"
+            );
+            assert_eq!(
+                dosage(&format!("legacy-{i}.tsv"), &body),
+                want,
+                "{evidence}"
+            );
+        }
+        // The calls themselves read the same either way.
+        let (calls, _) = read_pypgx_with_marker(&tmp("calls.tsv", &structured("1", ""))).unwrap();
+        assert_eq!(calls["CYP2C19"].phenotype, REVIEW);
+        assert_eq!(calls["CYP2D6"].diplotype, "*1/*1");
     }
 
     #[test]

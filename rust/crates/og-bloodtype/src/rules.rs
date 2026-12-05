@@ -1274,11 +1274,19 @@ fn bombay(rows: &mut [Row]) {
             "H deficiency affects red-cell A and B expression; secretor status is unresolved",
         )
     };
-    let conf = match (rows[h].confidence, rows[se].confidence) {
-        _ if h_label == "H-" => NOT_DETERMINED,
-        ("low", _) | (_, "low") => "low",
-        ("medium", _) | (_, "medium") => "medium",
-        _ => "high",
+    let evidence = [
+        rows[h].confidence,
+        rows[se].confidence,
+        rows[abo].confidence,
+    ];
+    let conf = if h_label == "H-" || evidence.contains(&NOT_DETERMINED) {
+        NOT_DETERMINED
+    } else if evidence.contains(&"low") {
+        "low"
+    } else if evidence.contains(&"medium") {
+        "medium"
+    } else {
+        "high"
     };
     rows[h].phenotype = h_label.to_owned();
     rows[abo].phenotype = abo_label.to_owned();
@@ -1466,6 +1474,28 @@ mod tests {
     #[test]
     fn join_skips_empty_parts() {
         assert_eq!(join_parts(["", "a", "", "b"]), "a; b");
+    }
+
+    #[test]
+    fn bombay_keeps_the_confidence_limit_of_the_retained_abo_genotype() {
+        let h = null_system("H").unwrap();
+        let secretor = null_system("Secretor").unwrap();
+        for (secretor_phenotype, abo_phenotype) in [
+            (secretor.minus, "Oh (Bombay)"),
+            (secretor.plus, "Para-Bombay"),
+        ] {
+            for confidence in ["low", "medium", "high", NOT_DETERMINED] {
+                let mut rows = [
+                    Row::new("H", h.minus, "h/h", "high", ""),
+                    Row::new("Secretor", secretor_phenotype, ".", "high", ""),
+                    Row::new("ABO", "A", "A1/O.01", confidence, ""),
+                ];
+                bombay(&mut rows);
+                assert_eq!(rows[2].phenotype, abo_phenotype);
+                assert_eq!(rows[2].genotype, "A1/O.01");
+                assert_eq!(rows[2].confidence, confidence);
+            }
+        }
     }
 
     #[test]
