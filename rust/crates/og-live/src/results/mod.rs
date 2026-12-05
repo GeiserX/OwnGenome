@@ -1041,6 +1041,9 @@ fn merge_secondary(winner: &mut Finding, other: Finding) {
                             push_evidence_unique(&mut winner.evidence, k, v)
                         }
                         "Call" => push_evidence_unique(&mut winner.evidence, "Carrier call", v),
+                        "Interpretation" => {
+                            push_evidence_unique(&mut winner.evidence, "Carrier interpretation", v)
+                        }
                         "ClinVar condition" => push_evidence_unique(&mut winner.evidence, k, v),
                         _ => {}
                     }
@@ -2147,5 +2150,36 @@ mod step_tests {
         assert!(names_dominant_condition(&Value::Str(
             "Semi-dominant X".into()
         )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn merged_clinvar_finding_retains_the_carrier_interpretation() {
+        let condition = "Synthetic ClinVar condition";
+        let explanation = "result unclear; confirm with clinical testing";
+        let mut clinvar = Finding::new(Level::Review, "clinvar", &["clinvar"], "ClinVar", "")
+            .evidence("ClinVar condition", &s(condition));
+        let carrier = Finding::new(Level::Carrier, "carrier-list", &["carrier"], "Carrier", "")
+            .evidence("Interpretation", &s(explanation));
+
+        merge_secondary(&mut clinvar, carrier);
+
+        assert_eq!(clinvar.level, Level::Review);
+        assert!(
+            clinvar
+                .evidence
+                .iter()
+                .filter_map(evidence_label_value)
+                .eq([
+                    ("ClinVar condition", condition),
+                    ("Carrier interpretation", explanation),
+                ]),
+            "{:?}",
+            clinvar.evidence
+        );
     }
 }

@@ -2143,7 +2143,7 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             "corroborated-single-other-run",
             r#""HLA-B*57:01:01""#,
             "present",
-            "yes",
+            "yes:*57:01/*57:01",
             Some(
                 "*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
             ),
@@ -2153,9 +2153,9 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             "corroborated-single-other-caller",
             r#""HLA-B*57:01:01""#,
             "present",
-            "yes",
+            "yes:*07:02/*07:02",
             Some(
-                "*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
+                "*57:01/*57:01\tyes\tT1K and OptiType (step 08), which agree at two fields; OptiType called two copies of T1K's one reported allele",
             ),
             None,
         ),
@@ -2211,14 +2211,7 @@ fn hla_facts_follow_the_second_caller_and_the_step36_decision() {
             let pair = step36
                 .and_then(|r| r.split_once('\t'))
                 .map_or("", |(result, _)| result);
-            let pair = if matches!(
-                name,
-                "corroborated-single-other-run" | "corroborated-single-other-caller"
-            ) {
-                "*57:01/*57:01"
-            } else {
-                pair
-            };
+            let (optitype, pair) = optitype.split_once(':').unwrap_or((optitype, pair));
             format!(
                 r#","optitype":{{"genes":[{{"gene":"HLA-B","agree":"{optitype}","optitype":"{pair}"}}]}}"#
             )
@@ -2443,7 +2436,7 @@ fn hla_facts_withhold_conflicting_rows_even_with_legacy_passed_consensus() {
         r#"{"gene":"HLA-B","alleles":["HLA-B*07:02:01","HLA-B*08:01:01"],"quality":["60","60"]}"#,
         r#"{"gene":"HLA-B","alleles":["HLA-B*57:01:01","HLA-B*08:01:01"],"quality":["60","60"]}"#,
     ];
-    let consensus = "Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t*57:01/*08:01\tyes\tT1K (step 08)\tT1K\n";
+    let consensus = "Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t*07:02/*08:01\tyes\tT1K (step 08)\tT1K\n";
     let sections = format!(
         r#""hla":{{"state":"ok","data":{{"loci":[{},{}],
         "derived":{{"alleles":[{{"allele":"B*57:01","kind":"drug","state":"absent"}}]}},
