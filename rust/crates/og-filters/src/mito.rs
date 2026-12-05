@@ -483,15 +483,24 @@ pub fn decide(
         };
         if let (Some(rb), Some(ab)) = (one(&r.ref_), one(&r.alt)) {
             let Some((name, function)) = a.snv.get(&(r.pos, rb, ab)) else {
-                let at_named = named.contains(&r.pos) || a.other.contains(&r.pos);
-                // An unresolved status may hide a real change: still held.
-                if at_named
-                    && (r.filter == "PASS" || r.filter == UNRESOLVED_FILTER)
-                    && r.af.is_none_or(|af| af.is_nan() || af >= min_af)
-                {
-                    held.push(Held::UnnamedChange { shown });
-                    conflicts.push(r.pos..=r.pos);
+                if !named.contains(&r.pos) && !a.other.contains(&r.pos) {
+                    continue;
                 }
+                let reason = match r.filter.as_str() {
+                    "PASS" | UNRESOLVED_FILTER
+                        if r.af.is_none_or(|af| af.is_nan() || af >= min_af) =>
+                    {
+                        Held::UnnamedChange { shown }
+                    }
+                    "PASS" | UNRESOLVED_FILTER => continue,
+                    _ => Held::Filtered {
+                        name: "unnamed MT-RNR1 change".to_owned(),
+                        shown,
+                        filter: r.filter.clone(),
+                    },
+                };
+                held.push(reason);
+                conflicts.push(r.pos..=r.pos);
                 continue;
             };
             let (name, shown) = (name.clone(), shown);
@@ -928,6 +937,34 @@ mod tests {
         );
         let (call, _) = decide(&recs, 1, &a, MIN_AF, Some(&depth), MIN_DEPTH);
         assert_eq!(call.as_deref(), Some("m.1555A>G"));
+    }
+
+    #[test]
+    fn a_failed_unnamed_alt_blocks_reference_and_conflicting_calls() {
+        let a = alleles();
+        let depth = [827, 961, 1095, 1555]
+            .into_iter()
+            .map(|p| (p, 500))
+            .collect();
+        let mut recs =
+            read_one("chrM\t1555\t.\tA\tC\t50\tPASS\tAS_FilterStatus=base_qual\tGT:AF\t0/1:0.6");
+        let (call, lines) = decide(&recs, 1, &a, MIN_AF, Some(&depth), MIN_DEPTH);
+        assert_eq!(call, None, "{lines:?}");
+        assert!(lines.iter().any(|line| {
+            line == "held back: unnamed MT-RNR1 change (chrM:1555 A>C AF 0.600) is filtered (base_qual)"
+        }), "{lines:?}");
+
+        recs.push(rec(827, "A", "G", Some(0.9)));
+        let (call, lines) = decide(&recs, 2, &a, MIN_AF, Some(&depth), MIN_DEPTH);
+        assert_eq!(call, None, "{lines:?}");
+
+        recs.push(rec(1555, "A", "G", Some(0.4)));
+        let (call, lines) = decide(&recs, 2, &a, MIN_AF, Some(&depth), MIN_DEPTH);
+        assert_eq!(call, None, "{lines:?}");
+
+        recs.push(rec(1095, "T", "C", Some(0.9)));
+        let (call, lines) = decide(&recs, 3, &a, MIN_AF, Some(&depth), MIN_DEPTH);
+        assert_eq!(call.as_deref(), Some("m.1095T>C"), "{lines:?}");
     }
 
     #[test]
