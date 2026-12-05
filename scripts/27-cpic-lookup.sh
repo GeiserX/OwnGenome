@@ -119,11 +119,13 @@ fi
 PYPGX_SUMMARY="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv"
 PYPGX_ARGS=()
 rm -f "$COMPARISON"
-if [ -f "$PYPGX_SUMMARY" ]; then
+if [ ! -f "$PYPGX_SUMMARY" ]; then
+  echo "pypgx summary not found (step 32 not run): no PharmCAT/pypgx comparison."
+elif [ "$PYPGX_SUMMARY" -ot "$PHARMCAT_JSON" ]; then
+  echo "WARNING: PyPGx summary predates the selected PharmCAT report. Rerun step 32 before comparing their calls." >&2
+else
   echo "pypgx summary: ${PYPGX_SUMMARY} (comparison: ${COMPARISON})"
   PYPGX_ARGS=(--pypgx "$(cpath "$PYPGX_SUMMARY")" --comparison "$(cpath "$COMPARISON")")
-else
-  echo "pypgx summary not found (step 32 not run): no PharmCAT/pypgx comparison."
 fi
 
 # Step 36: what the BAM-based callers gave PharmCAT, and what they held back.
