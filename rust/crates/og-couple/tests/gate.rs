@@ -122,6 +122,25 @@ fn a2_a_nested_exon_belongs_only_to_its_named_gene() {
             assert!(rows.contains_key("SLC18A3"));
         }
     }
+    let partial = t.put(
+        "partial.bed",
+        "chr10\t49611000\t49611100\tSLC18A3\nchr10\t49640000\t49640100\t.\n",
+    );
+    let delly = format!("A={}", t.put("delly.vcf", &vcf("A", host)));
+    let (rc, log) = run(&t, &a, &b, &["--delly", &delly, "--exons", &partial]);
+    assert_eq!(rc, 0, "{log}");
+    let report = read(&t.path("out/couple_A_B.md"));
+    assert!(
+        report.contains("exons with missing gene names are unassessed"),
+        "{report}"
+    );
+    assert!(!report.contains("0 over exons of listed genes"), "{report}");
+
+    let delly = format!("A={}", t.put("delly.vcf", &vcf("A", nested)));
+    let (rc, log) = run(&t, &a, &b, &["--delly", &delly, "--exons", &partial]);
+    assert_eq!(rc, 0, "{log}");
+    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+    assert!(cell(&rows, "SLC18A3", "findings_a").contains("Delly candidate"));
     let legacy = t.put("legacy.bed", "chr10\t49611000\t49611100\n");
     let delly = format!("A={}", t.put("delly.vcf", &vcf("A", nested)));
     let (rc, log) = run(&t, &a, &b, &["--delly", &delly, "--exons", &legacy]);
@@ -392,12 +411,18 @@ fn a6_validates_completion_and_chooses_the_named_sample() {
         }
         assert!(read(&t.path("out/couple_A_B.tsv")).is_empty());
     }
-    let t = Dir::new("gate-a6-valid");
-    let (rc, log) = run(&t, &vcf("other\tA", &rec), &b, &[]);
-    assert_eq!(rc, 0, "{log}");
-    let rows = by_gene(&t.path("out/couple_A_B.tsv"));
-    assert!(rows.contains_key("CFTR"));
-    assert!(read(&t.path("out/couple_A_B.md")).contains("| B | 0 / 0 |"));
+    let reversed = rec.replace("0/0:60:30\t0/1:60:30", "0/1:60:30\t0/0:60:30");
+    for (name, samples, record) in [
+        ("a-first", "A\tother", &reversed),
+        ("a-second", "other\tA", &rec),
+    ] {
+        let t = Dir::new(&format!("gate-a6-valid-{name}"));
+        let (rc, log) = run(&t, &vcf(samples, record), &b, &[]);
+        assert_eq!(rc, 0, "{log}");
+        let rows = by_gene(&t.path("out/couple_A_B.tsv"));
+        assert!(rows.contains_key("CFTR"), "{name}: {rows:?}");
+        assert!(read(&t.path("out/couple_A_B.md")).contains("| B | 0 / 0 |"));
+    }
 }
 
 #[test]
@@ -559,4 +584,106 @@ fn failed_direct_rerun_removes_prior_outputs_for_the_pair() {
         log.contains("Discarded previous couple carrier reports"),
         "{log}"
     );
+}
+
+#[test]
+fn cleanup_preserves_an_unrelated_pair_report_with_a_partner_copy_name() {
+    let t = Dir::new("gate-colliding-copy");
+    let old_ped = t.put(
+        "prior.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\t.\tcouple_carrier\ncouple_carrier\tmale\t.\t.\tA\n",
+    );
+    let out = t.path("out");
+    let genes = repo("assets/carrier_genes.tsv");
+    let record = hit(
+        "chr7\t117300004\t.\tT\tA",
+        "CFTR",
+        "Cystic_fibrosis",
+        "0/1:60:30",
+    );
+    let a = format!("A={}", t.put("a.vcf", &vcf("A", &record)));
+    let b = format!(
+        "couple_carrier={}",
+        t.put("partner.vcf", &vcf("couple_carrier", ""))
+    );
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &old_ped,
+            "--genes",
+            &genes,
+            "--out-dir",
+            &out,
+            "--clinvar",
+            &a,
+            "--clinvar",
+            &b,
+        ],
+    );
+    assert_eq!(rc, 0, "{log}");
+    let existing = t.path("out/couple_A_couple_carrier.tsv");
+    let prior = read(&existing);
+    assert!(prior.contains("CFTR"), "{prior}");
+
+    let pedigree = t.put(
+        "next.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nB\tfemale\t.\t.\tcouple_A\ncouple_A\tmale\t.\t.\tB\n",
+    );
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &pedigree,
+            "--genes",
+            &genes,
+            "--out-dir",
+            &out,
+        ],
+    );
+    assert_eq!(
+        std::fs::read_to_string(&existing).ok().as_deref(),
+        Some(prior.as_str()),
+        "{log}"
+    );
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("belongs to another couple"), "{log}");
+}
+
+#[test]
+fn a_blocked_removal_still_invalidates_independent_reports() {
+    let t = Dir::new("gate-partial-cleanup");
+    let (rc, log) = run(&t, &vcf("A", ""), &vcf("B", ""), &[]);
+    assert_eq!(rc, 0, "{log}");
+    let blocked = t.path("out/couple_A_B.md");
+    std::fs::remove_file(&blocked).unwrap();
+    std::fs::create_dir(&blocked).unwrap();
+    t.put("out/couple_C_D.tsv", "old couple table");
+    let ped = t.put(
+        "two-pairs.tsv",
+        "sample\tsex\tfather\tmother\tpartner\nA\tfemale\t.\t.\tB\nB\tmale\t.\t.\tA\nC\tfemale\t.\t.\tD\nD\tmale\t.\t.\tC\n",
+    );
+    let (rc, log) = og(
+        "screen",
+        &[
+            "--pedigree",
+            &ped,
+            "--genes",
+            &repo("assets/carrier_genes.tsv"),
+            "--out-dir",
+            &t.path("out"),
+        ],
+    );
+    assert_eq!(rc, 2, "{log}");
+    assert!(log.contains("couple_A_B.md"), "{log}");
+    for old in [
+        "A_couple_carrier.tsv",
+        "B_couple_carrier.tsv",
+        "couple_C_D.tsv",
+    ] {
+        assert!(
+            !std::path::Path::new(&t.path(&format!("out/{old}"))).exists(),
+            "{old} survived"
+        );
+    }
 }

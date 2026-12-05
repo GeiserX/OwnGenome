@@ -1295,6 +1295,39 @@ fn legacy_no_condition_keeps_a_possible_carrier_fact_without_a_disease_label() {
 }
 
 #[test]
+fn a_generic_clinvar_label_keeps_the_condition_unspecified() {
+    let record = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"Cystic fibrosis""#,
+        r#""clinvar_condition":"See cases""#,
+    );
+    let (built, _) = run(
+        "generic-carrier-label",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+    );
+    let carriers = fact(&built, "carrier", "CFTR");
+    assert_eq!(carriers.len(), 1, "{:?}", facts(&built));
+    assert!(get(carriers[0], &["condition"]).is_none());
+    assert!(st(carriers[0], &["summary"]).contains("condition is unspecified"));
+    assert!(fact(&built, "monogenic_pathogenic", "CFTR").is_empty());
+}
+
+#[test]
+fn an_exact_dominant_x_linked_condition_keeps_its_inheritance() {
+    let record = hit("chrX", 48_801_373, "HDAC6", "het", "Pathogenic", 2, None).replace(
+        r#""clinvar_condition":"""#,
+        r#""clinvar_condition":"X-linked dominant chondrodysplasia, Chassaing-Lacombe type""#,
+    );
+    let (built, _) = run(
+        "xld-hdac6",
+        &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{record}]}}}}"#),
+    );
+    let personal = fact(&built, "monogenic_pathogenic", "HDAC6");
+    assert_eq!(personal.len(), 1, "{:?}", facts(&built));
+    assert_eq!(st(personal[0], &["condition", "inheritance"]), "XL");
+    assert!(fact(&built, "carrier", "HDAC6").is_empty());
+}
+
+#[test]
 fn x_linked_dmd_heterozygote_has_a_personal_health_fact() {
     let dmd = hit("chrX", 32_000_001, "DMD", "het", "Pathogenic", 2, None).replace(
         r#""clinvar_condition":"""#,
@@ -1394,13 +1427,9 @@ fn equivalent_first_alleles_do_not_hide_a_distinct_witness_endpoint() {
     });
     assert_eq!(vrs_ids[0], vrs_ids[1]);
 
-    for (name, other, standalone) in [
-        (
-            "different-endpoint",
-            (117_300_008, "T", "A"),
-            Some(117_300_008),
-        ),
-        ("equivalent-endpoint", (117_300_004, "TA", "AA"), None),
+    for (name, other, distinct) in [
+        ("different-endpoint", (117_300_008, "T", "A"), true),
+        ("equivalent-endpoint", (117_300_004, "TA", "AA"), false),
     ] {
         let alleles = [first, equivalent_first, second, other];
         let keys = alleles.map(|(pos, r, a)| format!("chr7:{pos} {r}>{a}"));
@@ -1422,7 +1451,7 @@ fn equivalent_first_alleles_do_not_hide_a_distinct_witness_endpoint() {
             ),
         );
         let calls = fact(&built, "monogenic_pathogenic", "CFTR");
-        let mut positions: Vec<_> = calls
+        let positions: Vec<_> = calls
             .iter()
             .map(|call| {
                 arr(call, "variants")
@@ -1431,18 +1460,19 @@ fn equivalent_first_alleles_do_not_hide_a_distinct_witness_endpoint() {
                     .collect::<Vec<_>>()
             })
             .collect();
-        positions.sort_by_key(Vec::len);
-        let mut expected = Vec::new();
-        if let Some(pos) = standalone {
-            expected.push(vec![Value::Int(pos)]);
-        }
-        expected.push(vec![
+        let mut expected = vec![vec![
             Value::Int(i128::from(first.0)),
             Value::Int(i128::from(second.0)),
-        ]);
+        ]];
+        if distinct {
+            expected.push(vec![
+                Value::Int(i128::from(equivalent_first.0)),
+                Value::Int(i128::from(other.0)),
+            ]);
+        }
         assert_eq!(
             positions, expected,
-            "{name}: keep the original pair and any distinct endpoint"
+            "{name}: distinct normalized pairs survive"
         );
     }
 }
@@ -1496,6 +1526,19 @@ fn each_proven_trans_pair_uses_the_surviving_facts_for_its_gene() {
             })
             .collect::<Vec<_>>();
         assert_eq!(pairs, expected, "{calls:?}");
+        for call in &calls {
+            assert!(
+                arr(call, "variants").iter().any(|variant| {
+                    let id = og_facts::rules::fact_id(
+                        "monogenic_pathogenic",
+                        "CFTR",
+                        st(variant, &["vrs_id"]),
+                    );
+                    st(call, &["id"]) == id
+                }),
+                "OwnHealth requires an ID derived from a cited VRS allele: {call:?}"
+            );
+        }
         if calls.len() == 2 {
             assert_ne!(st(calls[0], &["id"]), st(calls[1], &["id"]));
         }
