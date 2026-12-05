@@ -317,11 +317,14 @@ pub fn done_with_keep(
     }
     let mut ok = true;
     for &f in files {
-        if !exists(f) {
+        let (part, sum) = (format!("{f}.part"), format!("{f}.checksum"));
+        if [f, part.as_str(), sum.as_str()].into_iter().all(|path| {
+            std::fs::symlink_metadata(path)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        }) {
             ok = true;
             continue;
         }
-        let (part, sum) = (format!("{f}.part"), format!("{f}.checksum"));
         ok = rm_rf(&[f, &part, &sum], err);
         if ok {
             let _ = writeln!(
