@@ -26,6 +26,12 @@ docker_log_has '^run .* bash /pgp-input-validation.sh normalize .*/vcf/sample1.v
 docker_log_has '^run .* chr22 chrX( |$)' "step 14 did not prepare chrX"
 docker_log_has '^run .*bcftools view -f PASS,\. -r ' "step 14 does not select PASS records per chromosome in one bcftools view"
 
+missing_sites="${GENOME_DIR}/missing-panel-sites.tsv"
+: > "$FAKE_DOCKER_LOG"
+IMPUTATION_SITES="$missing_sites" run_expect 1 imputation-missing-sites "${SCRIPTS}/14-imputation-prep.sh" sample1
+output_has imputation-missing-sites 'IMPUTATION_SITES needs.*missing-panel-sites.tsv'
+if grep -q '^run ' "$FAKE_DOCKER_LOG"; then fail "step 14 ran container validation before checking the panel sites"; fi
+
 printf 'chr1\t20\n' > "${GENOME_DIR}/panel-sites.tsv"
 IMPUTATION_SITES="${GENOME_DIR}/panel-sites.tsv" run_expect 1 imputation-no-companion "${SCRIPTS}/14-imputation-prep.sh" sample1
 output_has imputation-no-companion 'a validated companion gVCF and index are required.*Step 03 writes the gVCF'
@@ -36,13 +42,43 @@ if [ "$(id -u)" -ne 0 ]; then
   vcf_dir="${GENOME_DIR}/sample1/vcf"
   mkdir -p "$lookup_tmp"
   : > "$FAKE_DOCKER_LOG"
+  trap 'chmod u+w "$vcf_dir"' EXIT
   chmod a-w "$vcf_dir"
+  run_expect 0 imputation-read-only "${SCRIPTS}/14-imputation-prep.sh" sample1
   TMPDIR="$lookup_tmp" run_rc lookup-read-only "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
   chmod u+w "$vcf_dir"
+  trap - EXIT
   expect_rc lookup-read-only 0
   docker_log_has ' lookup query ' "lookup did not query the read-only callset"
   [ -z "$(find "$lookup_tmp" -mindepth 1 -print)" ] || fail "lookup left validation scratch behind"
 fi
+
+external_ref="${CASE_WORK}/lookup-reference"
+mkdir -p "$external_ref"
+cp "${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta.fai" "$external_ref/"
+: > "$FAKE_DOCKER_LOG"
+REF_DIR="$external_ref" run_expect 0 lookup-external-reference "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
+docker_log_has ':/pgp-reference[.]fai:ro .*normalize .* /pgp-reference[.]fai VCF ' \
+  'lookup validation did not mount the external reference index'
+
+index="${GENOME_DIR}/sample1/vcf/sample1.vcf.gz.tbi"
+mv "$index" "${CASE_WORK}/saved-call-index"
+: > "$FAKE_DOCKER_LOG"
+run_rc lookup-unindexed "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
+mv "${CASE_WORK}/saved-call-index" "$index"
+expect_rc lookup-unindexed 0
+docker_log_has ' lookup query .*sample1[.]vcf[.]gz' 'lookup did not stream the unindexed variant callset'
+if grep -q 'pgp-input-validation.sh normalize' "$FAKE_DOCKER_LOG"; then fail 'lookup tried to normalize an unindexed VCF'; fi
+
+companion="${GENOME_DIR}/sample1/vcf/sample1.g.vcf.gz"
+printf 'synthetic companion\n' > "$companion"
+printf 'synthetic CSI\n' > "${companion}.csi"
+printf 'synthetic pair record\n' > "${companion}.pair.tsv"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 lookup-csi "${SCRIPTS}/owngenome-lookup.sh" sample1 chr1:100
+docker_log_has ' check-pair .*raw/gvcf/sample1[.]g[.]vcf[.]gz[.]csi ' 'lookup validation did not use the companion CSI index'
+docker_log_has ' lookup query .*raw/gvcf/sample1[.]g[.]vcf[.]gz' 'lookup did not query the verified companion'
+rm -f "$companion" "${companion}.csi" "${companion}.pair.tsv"
 
 # --- benchmark: one normalisation per caller --------------------------------------------
 S="${GENOME_DIR}/sample1"

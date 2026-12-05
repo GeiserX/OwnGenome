@@ -433,37 +433,60 @@ fn site(a: &Ask, out: &mut String) -> Result<(), Error> {
     Ok(())
 }
 
-/// The union of spans with a complete, usable genotype, so overlapping
-/// records (a deletion and the reference block after it) count once.
+/// Count intervals covered by a usable variant or an uncontradicted reference block.
 fn covered(gvcf: &Region, chrom: &str, start: u64, end: u64) -> Result<u64, Error> {
-    let mut spans = Vec::new();
+    enum Evidence {
+        Variant,
+        Block,
+        HeldAlt,
+    }
+
+    let mut bounds = Vec::new();
     for r in &gvcf.records {
-        if r.chrom != chrom || r.end < start || r.pos > end || call_problem(r).is_some() {
+        if r.chrom != chrom || r.end < start || r.pos > end {
             continue;
         }
-        let (bases, _) = r.bases()?;
-        if !bases.is_empty()
-            && bases
-                .iter()
-                .all(|base| !matches!(base, None | Some("<*>" | "<NON_REF>" | "*")))
-        {
-            let (b, e) = (r.pos.max(start), r.end.min(end));
-            if b <= e {
-                spans.push((b, e));
+        let evidence = if call_problem(r).is_some() {
+            if r.is_block() || !r.has_alt_call().unwrap_or(false) {
+                continue;
             }
-        }
+            Evidence::HeldAlt
+        } else {
+            let (bases, _) = r.bases()?;
+            if bases.is_empty()
+                || bases
+                    .iter()
+                    .any(|base| matches!(base, None | Some("<*>" | "<NON_REF>" | "*")))
+            {
+                continue;
+            }
+            if r.is_block() {
+                Evidence::Block
+            } else {
+                Evidence::Variant
+            }
+        };
+        let first = r.pos.max(start);
+        let after_last = u128::from(r.end.min(end)) + 1;
+        let source = evidence as usize;
+        bounds.push((u128::from(first), source, 1));
+        bounds.push((after_last, source, -1));
     }
-    spans.sort_unstable();
+    bounds.sort_unstable();
+    let mut active = [0_i64; 3];
     let mut total = 0;
-    let mut reach = 0; // the last base counted so far
-    for (b, e) in spans {
-        let b = b.max(reach + 1);
-        if b <= e {
-            total += e - b + 1;
-            reach = e;
+    let mut previous = u128::from(start);
+    for (position, source, change) in bounds {
+        // As in a site query, a held ALT masks a reference block. A
+        // separate usable variant can still support a call at that position.
+        let [variants, blocks, held_alts] = active;
+        if variants > 0 || (blocks > 0 && held_alts == 0) {
+            total += position - previous;
         }
+        active[source] += change;
+        previous = position;
     }
-    Ok(total)
+    u64::try_from(total).map_err(|_| Error::other("genotype coverage exceeds the coordinate limit"))
 }
 
 fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
@@ -750,7 +773,10 @@ mod tests {
                 lines[0], "genotype: no usable call (genotype quality below 20; VCF GT 0/1)",
                 "{filter}"
             );
+            assert_eq!(covered(&held, "7", 100, 105).unwrap(), 0, "{filter}");
         }
+        assert_eq!(covered(&g_refcall, "7", 100, 105).unwrap(), 3);
+        assert_eq!(covered(&g_lowqual, "7", 100, 105).unwrap(), 3);
 
         // Passing called variant wins over an earlier filtered called variant.
         let g_pass_over_filt = Region {
@@ -766,6 +792,7 @@ mod tests {
             lines[0],
             "genotype: this position lies inside the variant called at chr7:100 ACGTA>AC, genotype ACGTA/AC (heterozygous)"
         );
+        assert_eq!(covered(&g_pass_over_filt, "7", 100, 105).unwrap(), 5);
     }
 
     #[test]

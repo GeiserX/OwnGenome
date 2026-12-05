@@ -137,14 +137,20 @@ cat > "${INPUT}/primary-pairs.tsv" <<'EOF'
 chr1	2	C	T	1
 chr1	8	T	C	1
 chr1	10	C	T	1
+chr1	11	CC	C	1
+chr1	11	C	CC	1
 chr1	12	G	A	1
 chr1	22	C	A	1
 chr1	23	C	T	1
 chr1	26	C	T	1
 chr1	30	C		1
 chr1	31	G		1
+chr1	31	C	CA	1
 chr1	32	A	T	1
+chr1	32	CG	C	1
 chr1	33	G	A	0
+chr1	33	C	CT	0
+chr1	33	G	GT	1
 EOF
 cat > "${INPUT}/extra-pairs.tsv" <<'EOF'
 chr1	10	C	T	0
@@ -153,6 +159,12 @@ chr1	10	C	G	1
 chr1	12	C	A	1
 EOF
 
+# The reference is all C. The pairs at 11 match a reference deletion
+# in either orientation, while the longer alleles at 31 and 32 do not.
+awk '!/^>/ {sequence=sequence $0}
+     END {for (p in probes) print "chr1:" p "-" (p+1) "\t" substr(sequence,p,2)}
+     BEGIN {probes[11]; probes[31]; probes[32]; probes[33]}' \
+  "${INPUT}/ref-c.fa" > "${INPUT}/reference-windows.tsv"
 GATE_LOG="${CASE_TMP}/reference-blocks.log"
 # shellcheck disable=SC2016  # variables in the command belong to the container
 if ! tar -C "$INPUT" -cf - . \
@@ -164,8 +176,8 @@ if ! tar -C "$INPUT" -cf - . \
       positions=$(bcftools query -f "%POS\n" eligible.vcf | paste -sd , -)
       printf "POS\t%s\n" "$positions"
       LC_ALL=C sort -u -k1,1 -k2,2n -k5,5 -k3,3 -k4,4 primary-pairs.tsv extra-pairs.tsv > all-pairs.tsv
-      awk -v pairs=primary-pairs.tsv -f prs-reference-alleles.awk eligible.vcf | sed "s/^/RAW\t/"
-      awk -v pairs=all-pairs.tsv -v with_panel=1 -f prs-reference-alleles.awk eligible.vcf | sed "s/^/PANEL\t/"
+      awk -v pairs=primary-pairs.tsv -v reference_windows=reference-windows.tsv -f prs-reference-alleles.awk eligible.vcf | sed "s/^/RAW\t/"
+      awk -v pairs=all-pairs.tsv -v reference_windows=reference-windows.tsv -v with_panel=1 -f prs-reference-alleles.awk eligible.vcf | sed "s/^/PANEL\t/"
     ' > "$GATE_LOG" 2>&1; then
   cat "$GATE_LOG"
   fail "shared PRS and imputation site extraction completed"
@@ -176,10 +188,10 @@ else
     awk -F'\t' -v target="$target" '$1 == target {sub(/^[^\t]*\t/, ""); print}' "$GATE_LOG" > "${INPUT}/${target}.vcf"
   done
   formats() { awk -F'\t' '!/^#/ {print $2 ":" $4 ":" $5 ":" $10}' "$1" | paste -sd, -; }
-  check_eq "forward and flipped pairs, a real variant, phased and haploid calls, and a REF-only match" \
-    "$(formats "${INPUT}/RAW.vcf")" '10:C:T:0/0,12:C:T:0/0,22:C:T:0/1:19:1,23:C:T:0,26:C:T:0|0,30:C:.:0/0:50:20'
+  check_eq "forward and flipped pairs, a real variant, phased and haploid calls, a REF-only match, and forward and reverse insertion pairs" \
+    "$(formats "${INPUT}/RAW.vcf")" '10:C:T:0/0,12:C:T:0/0,22:C:T:0/1:19:1,23:C:T:0,26:C:T:0|0,30:C:.:0/0:50:20,31:C:CA:0/0,32:C:CG:0/0,33:C:CT:0/0'
   check_eq "panel pair survives competition and a mismatched panel REF cannot seed a variant" \
-    "$(formats "${INPUT}/PANEL.vcf")" '10:C:T:0/0,10:C:A:0/0,10:C:G:0/0,12:C:A:0/0,12:C:T:0/0,22:C:T:0/1:19:1,23:C:T:0,26:C:T:0|0'
+    "$(formats "${INPUT}/PANEL.vcf")" '10:C:T:0/0,10:C:A:0/0,10:C:G:0/0,12:C:A:0/0,12:C:T:0/0,22:C:T:0/1:19:1,23:C:T:0,26:C:T:0|0,31:C:CA:0/0,32:C:CG:0/0,33:C:CT:0/0'
 
   PLINK_LOG="${CASE_TMP}/competition.log"
   # shellcheck disable=SC2016  # variables in the command belong to the container
