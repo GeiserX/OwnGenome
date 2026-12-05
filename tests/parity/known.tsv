@@ -572,3 +572,16 @@ report-render	c-nf	c-nf.txt	a single T1K allele leaves the second allele unresol
 report-render	c-nf	c-nf.html	a single T1K allele leaves the second allele unresolved
 report-render	all-nf	all-nf.txt	a single T1K allele leaves the second allele unresolved
 report-render	all-nf	all-nf.html	a single T1K allele leaves the second allele unresolved
+bloodtype	bombay-null-null	stdout	ABO confidence also reflects the underlying genotype evidence.
+bloodtype	bombay-null-null	t.tsv	ABO confidence also reflects the underlying genotype evidence.
+bloodtype	indexed-bombay	stdout	ABO confidence also reflects the underlying genotype evidence.
+bloodtype	indexed-bombay	t.tsv	ABO confidence also reflects the underlying genotype evidence.
+summary-collect	c-nf	nf.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
+summary-collect	c-bad2	bad2.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
+summary-collect	all-nf	all-nf.json	A current Haplocheck result is required to attribute mitochondrial findings to the sample.
+report-render	c-nf	c-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	c-nf	c-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.

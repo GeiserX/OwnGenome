@@ -48,7 +48,11 @@ echo "=== Blood groups (predicted from the genome): ${SAMPLE} ==="
 for f in "$VCF" "$REF_FASTA" "${REF_FASTA}.fai"; do
   [ -f "$f" ] || { echo "ERROR: File not found: ${f}" >&2; exit 1; }
 done
-if [ -z "${2:-}" ] && [ -f "$GVCF" ]; then
+if [ -z "${2:-}" ] && [ -f "$GVCF" ] && [ ! -f "${VCF}.tbi" ] && [ ! -f "${VCF}.csi" ]; then
+  # The companion's pair check needs the VCF's index. Without one, the VCF
+  # is read from the start below, as it is without a companion.
+  echo "NOTICE: ${VCF} has no index, so the companion ${GVCF} is not used."
+elif [ -z "${2:-}" ] && [ -f "$GVCF" ]; then
   # shellcheck source=lib/companion-input.sh
   . "$(dirname "$0")/lib/companion-input.sh"
   trap cleanup_input_validation EXIT
