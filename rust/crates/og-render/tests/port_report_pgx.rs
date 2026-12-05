@@ -830,6 +830,11 @@ fn a_confirmed_variant_shows_with_its_level_in_the_summary_and_both_reports() {
         None,
         None,
     );
+    fs::write(
+        d.join("mito/S3243_haplocheck.txt"),
+        "Sample\tContamination Status\tContamination Level\nS3243\tNO\t0.00\n",
+    )
+    .unwrap();
     let json = collect("S3243", &d);
     let data = mito_data(&json);
     let Value::Array(conf) = at(&data, &["confirmed"]) else {
