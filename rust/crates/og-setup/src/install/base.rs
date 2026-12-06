@@ -188,6 +188,7 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
             &format!("{retry} --everything \"{g}\""),
         );
     }
+    let mut clinical_incomplete = false;
     if !base {
         phase(
             out,
@@ -203,7 +204,7 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
         }
         phase(out, "Phase 6: Clinical reference data");
         if clinical {
-            super::clinical::clinical_data(r, &mut missing, out, err);
+            clinical_incomplete = super::clinical::clinical_data(r, &mut missing, out, err) != 0;
         } else {
             let _ = writeln!(
                 out,
@@ -211,7 +212,19 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
             );
         }
     }
-    summary(g, &refdir, &cv, counts, &missing, base, out)
+    let mode = if base {
+        SummaryMode::Base
+    } else {
+        SummaryMode::Full {
+            clinical_incomplete,
+        }
+    };
+    summary(g, &refdir, &cv, counts, &missing, mode, out)
+}
+
+enum SummaryMode {
+    Base,
+    Full { clinical_incomplete: bool },
 }
 
 fn summary(
@@ -220,18 +233,30 @@ fn summary(
     clinvar: &str,
     counts: PullCounts,
     missing: &Missing,
-    base: bool,
+    mode: SummaryMode,
     out: &mut dyn Write,
 ) -> u8 {
     let _ = writeln!(out, "\n{RULE}");
     let n = missing.len();
-    if n == 0 {
+    let (base, clinical_incomplete) = match mode {
+        SummaryMode::Base => (true, false),
+        SummaryMode::Full {
+            clinical_incomplete,
+        } => (false, clinical_incomplete),
+    };
+    let partial = n != 0 || clinical_incomplete;
+    if !partial {
         let title = if base {
             "Base setup complete!"
         } else {
             "Setup complete!"
         };
         let _ = writeln!(out, "  {title}");
+    } else if n == 0 {
+        let _ = writeln!(
+            out,
+            "  Setup finished: core ready, clinical download cleanup pending"
+        );
     } else {
         let plural = if n == 1 { "" } else { "s" };
         let _ = writeln!(
@@ -252,14 +277,19 @@ fn summary(
             out,
             "\nNext steps:\n  1. Place your FASTQ/BAM/VCF in: {genome}/<sample_name>/\n  2. Run: export GENOME_DIR={genome}\n  3. Run: ./scripts/validate-setup.sh <sample_name>\n  4. Run: ./scripts/run-all.sh <sample_name> <male|female>"
         );
-        if n != 0 {
+        if partial {
+            let retry = if n == 0 {
+                "Fix the download cleanup problem and run setup again."
+            } else {
+                "Run the retry commands above, or this setup again."
+            };
             let _ = writeln!(
                 out,
-                "\nSetup exits with status {SETUP_PARTIAL_EXIT}: a partial setup. Run the retry commands above, or this setup again."
+                "\nSetup exits with status {SETUP_PARTIAL_EXIT}: a partial setup. {retry}"
             );
         }
     }
-    if n == 0 { 0 } else { SETUP_PARTIAL_EXIT }
+    if partial { SETUP_PARTIAL_EXIT } else { 0 }
 }
 
 fn everything(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
@@ -530,5 +560,34 @@ fn container(r: &Run, rw: &str, args: &[&str], out: &mut dyn Write, err: &mut dy
             let _ = writeln!(err, "{e}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_setup_reports_cleanup_failure_without_missing_data() {
+        let mut output = Vec::new();
+        let status = summary(
+            "genome",
+            "genome/reference",
+            "genome/clinvar",
+            PullCounts::default(),
+            &Missing::default(),
+            SummaryMode::Full {
+                clinical_incomplete: true,
+            },
+            &mut output,
+        );
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(status, SETUP_PARTIAL_EXIT, "{output}");
+        assert!(
+            output.contains("clinical download cleanup pending"),
+            "{output}"
+        );
+        assert!(!output.contains("missing"), "{output}");
+        assert!(!output.contains("Setup complete!"), "{output}");
     }
 }
