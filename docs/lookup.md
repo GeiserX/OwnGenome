@@ -5,7 +5,7 @@
 Answers "what is my genotype at rs4988235?", "what do I have at chr2:135851076?" or "what do I carry in CFTR?" from the files the pipeline already wrote. You do not open a VCF by hand.
 
 - **A site** (an rsID or a GRCh38 position): your genotype from the gVCF of [step 3](03-variant-calling.md), its read depth and genotype quality, and, when you carry a variant there, its gene, consequence, ClinVar significance and gnomAD frequency from the annotated VCF of [step 13](13-vep-annotation.md).
-- **A gene**: the variants listed for it in the selected file, with the same details, and how many of the gene's bases have a usable genotype call.
+- **A gene**: variants from the annotated VCF when available, with the same details. Otherwise, lookup lists variants from the selected gVCF or variant VCF and omits consequence, ClinVar and gnomAD annotations. Lookup counts usable genotypes across the gene from the selected gVCF or variant VCF.
 - Both end with what the reports already say about the gene or the rsID: PharmCAT and CPIC, the ClinVar screen, the couple carrier screen, the traits panel and every other section of `summary.json` that names it. A ClinVar hit names its rsIDs when step 13 ran (VEP's `Existing_variation`), so an rsID query finds the hit too.
 - To find which sections name a gene or rsID without reading the genome, use the list the HTML report closes with, or the search box on the live site. Both come from `<sample>_search_index.json` ([HTML report](24-html-report.md)), built with the same rule as the "in the reports" part here, so the two find the same sections. The index also holds the genes of steps 23 and 31 from their tables, which `summary.json` only counts.
 
@@ -84,7 +84,7 @@ How to read the genotype line:
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
-For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. Where a partial alternate call overlaps a passing reference block, the overlapped bases are excluded from the count. The variant list reflects the selected file and its filters and annotations.
+For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
 
