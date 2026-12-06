@@ -433,17 +433,20 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             continue;
         }
         let rule_condition = str_val(val(row, "rule_condition"));
-        // A saved row whose mismatch reason is only the hold reads as held.
         let saved = str_val(val(row, "reason"));
-        let reason_is_hold = matches!(
-            get(row, "call_evidence"),
-            Some(Value::Str(held)) if held.trim_end_matches('.') == saved.trim_end_matches('.')
-        );
+        let held = match get(row, "call_evidence") {
+            Some(Value::Str(held)) => Some(held.as_str()),
+            _ => None,
+        };
+        let reason_is_hold =
+            held.is_some_and(|held| held.trim_end_matches('.') == saved.trim_end_matches('.'));
         let reason = if !rule_condition.is_empty() {
             Some(rule_condition)
-        } else if truthy(val(row, "condition_not_acmg")) && !reason_is_hold {
-            Some(str_val(val(row, "reason"))).filter(|text| !text.is_empty())
-        } else if let Some(Value::Str(reason)) = get(row, "call_evidence") {
+        } else if !reason_is_hold
+            && (truthy(val(row, "condition_not_acmg")) || (held.is_some() && !saved.is_empty()))
+        {
+            Some(saved).filter(|text| !text.is_empty())
+        } else if let Some(reason) = held {
             let gene = val(row, "gene");
             let g = text_or_null(gene);
             let variant = text_or_null(val(row, "variant"));
@@ -468,12 +471,7 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let g = text_or_null(gene);
             let variant = text_or_null(val(row, "variant"));
             let mut text = format!("{g} {variant}: {}.", meaning.trim_end_matches('.'));
-            // A rule or mismatch reason leads; a held call stays visible.
-            let held = match get(row, "call_evidence") {
-                Some(Value::Str(held)) => Some(held),
-                _ => None,
-            };
-            // A saved row whose reason already is the hold says it once.
+            // Keep the confirmation hold beside a distinct gene-rule reason.
             if let Some(held) =
                 held.filter(|held| held.trim_end_matches('.') != meaning.trim_end_matches('.'))
             {
@@ -590,6 +588,7 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         let other_pathogenic_call = rows.iter().any(|other| {
             val(other, "gene") == gene
                 && val(other, "variant") != variant
+                && !matches!(get(other, "call_evidence"), Some(Value::Str(_)))
                 && is_pathogenic_class(str_val(val(other, "final")))
         });
         if heterozygous && !other_pathogenic_call {
