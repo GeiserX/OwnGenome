@@ -222,7 +222,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                             ],
                         );
                         let held = str_val(val(c, "call_evidence"));
-                        let meaning = carrier::interpretation(c).map(|(meaning, _)| meaning);
+                        let meaning = carrier_interpretation(c).map(|(meaning, _)| meaning);
                         let mut result = match (meaning, held) {
                             (Some(meaning), "") => meaning.to_owned(),
                             (None, "") => ".".to_owned(),
@@ -677,6 +677,20 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     finding
 }
 
+fn definitive_carrier_assessment(meaning: &str) -> bool {
+    matches!(
+        meaning,
+        og_summary::collect::phase::TWO | og_summary::collect::phase::HEMI
+    )
+}
+
+fn carrier_interpretation(row: &Value) -> Option<(&'static str, Vec<&str>)> {
+    carrier::interpretation(row).filter(|(meaning, _)| {
+        !matches!(get(row, "call_evidence"), Some(Value::Str(_)))
+            || !definitive_carrier_assessment(meaning)
+    })
+}
+
 fn is_dominant_carrier_only(c: &Value) -> bool {
     let gt = text_or(val(c, "genotype"), "");
     if matches!(gt.as_str(), "hom" | "hemizygous") {
@@ -721,13 +735,10 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 ("Inheritance", "inheritance"),
             ];
             const DMD_FOLLOW_UP: &str = "Ask a clinician about confirmation, cardiac assessment and how the variant can be passed on.";
-            let result = carrier::interpretation(c);
+            let result = carrier_interpretation(c);
             let name = text_or(condition, &g);
             let (level, title, lede) = if let Some((meaning, _)) = &result {
-                let level = if matches!(
-                    *meaning,
-                    og_summary::collect::phase::TWO | og_summary::collect::phase::HEMI
-                ) {
+                let level = if definitive_carrier_assessment(meaning) {
                     Level::Act
                 } else {
                     Level::Review
@@ -1008,6 +1019,69 @@ mod tests {
                 format!("{mismatch}."),
             ]
         );
+    }
+
+    #[test]
+    fn held_saved_carrier_assessments_withhold_definitive_wording() {
+        use og_summary::collect::phase::{HEMI, TWO};
+
+        let hold = "Confirm the synthetic call";
+        let (mismatch, _) =
+            carrier::interpretation(&obj([("carrier_condition_mismatch", Value::Bool(true))]))
+                .unwrap();
+        let summary = parse(&format!(
+            r#""carrier":{{"state":"ok","data":{{"uncertain":[
+              {{"gene":"DEMO","variant":"chr1:110 A>G","genotype":"het","call_evidence":"{hold}",
+                "clinical_assessment":{{"version":7,"outcome":"trans",
+                    "witness":["chr1:110 A>G","chr1:111 C>T"]}}}},
+              {{"gene":"ABCD1","variant":"chrX:120 A>G","genotype":"hemi","call_evidence":"{hold}",
+                "clinical_assessment":{{"version":4,"outcome":"hemi","witness":["chrX:120 A>G"]}}}},
+              {{"gene":"DEMO","variant":"chr1:115 A>C","genotype":"hom","call_evidence":"{hold}",
+                "carrier_condition_mismatch":true,
+                "clinical_assessment":{{"version":4,"outcome":"hom","witness":["chr1:115 A>C"]}}}},
+              {{"gene":"DEMO","variant":"chr1:116 A>G","genotype":"hom",
+                "clinical_assessment":{{"version":4,"outcome":"hom","witness":["chr1:116 A>G"]}}}},
+              {{"gene":"ABCD1","variant":"chrX:121 C>T","genotype":"hemi",
+                "clinical_assessment":{{"version":4,"outcome":"hemi","witness":["chrX:121 C>T"]}}}}
+            ]}}}}"#
+        ));
+        let mut found = Vec::new();
+        family_findings(&summary, &mut found);
+        assert_eq!(found.len(), 5);
+        for (finding, definitive) in found[..2].iter().zip([TWO, HEMI]) {
+            assert_eq!(finding.level, Level::Review);
+            assert!(finding.text.contains(hold));
+            assert!(!finding.title.contains(definitive));
+            assert!(!finding.text.contains(definitive));
+            let evidence = evidence_of(finding);
+            assert!(evidence.contains(&format!("Call: {hold}")));
+            assert!(
+                !evidence
+                    .iter()
+                    .any(|line| line.starts_with("Interpretation:"))
+            );
+            assert!(
+                !evidence
+                    .iter()
+                    .any(|line| line.starts_with("Supporting variants:"))
+            );
+        }
+        assert_eq!(found[2].level, Level::Review);
+        let evidence = evidence_of(&found[2]);
+        assert!(evidence.contains(&format!("Call: {hold}")));
+        assert!(evidence.contains(&format!("Interpretation: {mismatch}")));
+        for (finding, definitive) in found[3..].iter().zip([TWO, HEMI]) {
+            assert_eq!(finding.level, Level::Act);
+            assert!(finding.text.contains(definitive));
+        }
+
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let interpretations: Vec<_> = rows(val(&table, "rows"))
+            .iter()
+            .map(|row| str_val(&list(row)[7]))
+            .collect();
+        let both = format!("{mismatch}. {hold}");
+        assert_eq!(interpretations, [hold, hold, &both, TWO, HEMI]);
     }
 
     #[test]

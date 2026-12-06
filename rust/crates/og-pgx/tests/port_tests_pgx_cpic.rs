@@ -267,8 +267,13 @@ fn run_report(work: &Scratch, name: &str, data: &Value, o: &Opts) -> Report {
         opt("--contraindications", c.clone());
     }
     if let Some(h) = &o.hits {
-        fs::write(p("clinvar_hits.tsv"), h).unwrap();
-        opt("--clinvar-hits", p("clinvar_hits.tsv"));
+        let path = if h.starts_with("##fileformat=VCF") {
+            p(&format!("{name}_clinvar_hits.vcf"))
+        } else {
+            p("clinvar_hits.tsv")
+        };
+        fs::write(&path, h).unwrap();
+        opt("--clinvar-hits", path);
     }
     let comp = p("comparison.tsv");
     if let Some(rows) = &o.pypgx {

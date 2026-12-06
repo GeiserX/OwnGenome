@@ -415,6 +415,43 @@ fn a_prediction_and_its_combined_clinvar_allele_cannot_supply_two_hits() {
 }
 
 #[test]
+fn only_an_independent_held_alternate_can_demote_a_supported_joined_pair() {
+    let joined = hit(WHOLE, "MUTYH", "0/1", None, JOINED);
+    let other = hit((201, "T", "C"), "MUTYH", "0/1", None, "");
+    let expected_variants = ["chr1:101 GCCAT>ACCATGGG", "chr1:201 T>C"];
+    for (site, shares_sequence) in [(PART1, true), ((301, "A", "G"), false)] {
+        let mut held = hit(site, "MUTYH", "0/1", None, ";PGP_OWNGENOME_ARRAY");
+        held[0] = "1".into();
+        let v = tier(vec![joined.clone(), other.clone(), held], none());
+        let (reported, review) = mutyh(&v);
+        let held = review
+            .iter()
+            .find(|m| m.contains_key("call_evidence"))
+            .expect("the held call remains visible for review");
+        assert!(s(held, "reason").contains("Genotyping array call"));
+        assert_eq!(reported.len(), usize::from(shares_sequence), "{v:?}");
+        if let Some(whole) = reported.first() {
+            assert_eq!(s(whole, "variant"), expected_variants[0]);
+            let Value::Object(assessment) = &whole["clinical_assessment"] else {
+                panic!("{whole:?}");
+            };
+            assert_eq!(s(assessment, "outcome"), "unphased");
+            assert_eq!(
+                assessment["witness"],
+                Value::Array(expected_variants.map(|key| Value::Str(key.into())).to_vec())
+            );
+        } else {
+            assert!(
+                review
+                    .iter()
+                    .any(|row| s(row, "variant") == expected_variants[0]
+                        && s(row, "reason") == og_summary::collect::phase::UNCLEAR)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_phased_combined_allele_can_pair_with_an_independent_variant() {
     let v = tier(
         vec![
