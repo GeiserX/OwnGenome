@@ -212,6 +212,15 @@ impl Comparison {
 /// beside the diplotypes so a gene pypgx has no phenotype rule for (step 32
 /// writes `no pypgx phenotype rule`) still shows the phenotype PharmCAT gave.
 pub fn compare(calls: &[GeneCall], pypgx: &HashMap<String, PypgxCall>) -> Vec<Comparison> {
+    compare_with_core_hold(calls, pypgx, None)
+}
+
+/// When reconciliation holds two source calls, display both for review.
+pub(crate) fn compare_with_core_hold(
+    calls: &[GeneCall],
+    pypgx: &HashMap<String, PypgxCall>,
+    held_call: Option<&GeneCall>,
+) -> Vec<Comparison> {
     let genes: BTreeSet<&str> = calls
         .iter()
         .map(|c| c.gene.as_str())
@@ -219,7 +228,8 @@ pub fn compare(calls: &[GeneCall], pypgx: &HashMap<String, PypgxCall>) -> Vec<Co
         .collect();
     let mut rows = Vec::new();
     for gene in genes {
-        let c = calls.iter().find(|c| c.gene == gene);
+        let held_call = held_call.filter(|call| call.gene == gene);
+        let c = held_call.or_else(|| calls.iter().find(|c| c.gene == gene));
         let pc_ok = c.is_some_and(|c| c.called && !c.ambiguous());
         let pc_dip = match c {
             Some(c) if c.ambiguous() => {
@@ -237,7 +247,7 @@ pub fn compare(calls: &[GeneCall], pypgx: &HashMap<String, PypgxCall>) -> Vec<Co
         let pg_core_unresolved = gene == "CYP2C19"
             && (pg_phen == crate::report::CYP2C19_REVIEW
                 || (pc_core_unresolved && is_normal(&pg_phen)));
-        let (pg_dip, pg_phen) = if pg_core_unresolved {
+        let (pg_dip, pg_phen) = if pg_core_unresolved && held_call.is_none() {
             (
                 "Indeterminate".to_owned(),
                 crate::report::CYP2C19_REVIEW.to_owned(),
@@ -247,6 +257,7 @@ pub fn compare(calls: &[GeneCall], pypgx: &HashMap<String, PypgxCall>) -> Vec<Co
         };
         let pg_ok = pypgx_called(&pg_dip);
         let (matched, called_by) = match (pc_ok, pg_ok) {
+            (true, true) if held_call.is_some() => ("unresolved", "unresolved"),
             (false, false) => continue,
             (false, true) if pc_core_unresolved => ("unresolved", "unresolved"),
             (false, true) => ("pypgx only", "pypgx only"),
