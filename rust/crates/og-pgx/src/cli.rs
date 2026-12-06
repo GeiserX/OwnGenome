@@ -6,14 +6,14 @@ use crate::report::{
     CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, parse_genes, related_drugs, text,
 };
 use crate::sections::{
-    NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare, consensus_lines,
+    NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
     contraindication_lines, fallback_lines, phenoconversion, pypgx_warnings, stale_lines,
     unconfirm_outside,
 };
 use crate::status::Status;
 use crate::tables::{
-    Medication, read_clinvar_hits, read_consensus, read_contraindications, read_inhibitors,
-    read_medications, read_pypgx_with_marker,
+    Medication, pypgx_called, read_clinvar_hits, read_consensus, read_contraindications,
+    read_inhibitors, read_medications, read_pypgx_with_marker,
 };
 use og_io::AtomicFile;
 use pycompat::csv::Writer;
@@ -488,6 +488,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             }
         }
     }
+    let mut held_comparison_call = None;
     if pypgx_core_dosage.is_some()
         || pypgx
             .get("CYP2C19")
@@ -509,7 +510,17 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                     && !call.ambiguous()
                     && pypgx_core_dosage
                         .is_some_and(|copies| cyp2c19_core_matches(&data, copies)) => {}
-            Some(call) => *call = review(),
+            Some(call) => {
+                let source = std::mem::replace(call, review());
+                if source.called
+                    && !source.ambiguous()
+                    && pypgx
+                        .get("CYP2C19")
+                        .is_some_and(|p| pypgx_called(&p.diplotype))
+                {
+                    held_comparison_call = Some(source);
+                }
+            }
             None => calls.push(review()),
         }
     }
@@ -861,7 +872,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
                 return write_failed(path, &e);
             }
         } else {
-            let rows = compare(&calls, &pypgx);
+            let rows = compare_with_core_hold(&calls, &pypgx, held_comparison_call.as_ref());
             let head = [
                 "Gene",
                 "PharmCAT_diplotype",
