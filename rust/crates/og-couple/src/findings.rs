@@ -11,7 +11,7 @@ use og_steps::sv::{
 };
 use og_summary::collect::clinvar::{Condition, Floor, Hit, floor_values};
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// A structural variant is 50 bp or longer. A shorter Delly deletion is
@@ -83,7 +83,7 @@ pub struct Finding {
     pub fmr1_repeat: Option<usize>,
     /// Expanded FMR1 alleles whose interval lies in the premutation band.
     pub fmr1_premutations: u8,
-    /// Two complete diploid alleles, or a complete non-PAR male X call.
+    /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
 }
 
@@ -256,6 +256,7 @@ pub fn clinvar(
         total: 0,
         aside: Vec::new(),
     };
+    let mut held_genes = HashSet::new();
     let floor = Cell::new(Floor::default());
     let array = Cell::new(false);
     let leading_phase = Cell::new(false);
@@ -328,6 +329,9 @@ pub fn clinvar(
         };
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
+            if h.call_evidence.is_some() {
+                held_genes.insert(gene.name.as_str());
+            }
             // A ClinVar classification describes the sequence change. Short
             // reads cannot place it on the sole CYP21A2 copy of a chromosome.
             if g == "CYP21A2" && cyp21a2_q318x(&h) {
@@ -428,6 +432,13 @@ pub fn clinvar(
         Ok(())
     };
     sample_vcf(path, sample, false, metadata, record)?;
+    // A held alternate can leave the supported genotype insufficient for
+    // a transmission model, even though the supported finding still counts.
+    for finding in &mut out.findings {
+        if held_genes.contains(finding.gene.as_str()) {
+            finding.modelable_gt = false;
+        }
+    }
     Ok(out)
 }
 

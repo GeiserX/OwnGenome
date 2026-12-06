@@ -463,6 +463,51 @@ fn an_array_match_alone_does_not_supply_a_partner_carrier_call() {
 }
 
 #[test]
+fn a_same_gene_hold_blocks_the_model_without_hiding_supported_findings() {
+    let t = Dir::new("same-gene-hold");
+    let confirmed = hit("CFTR", "GT:GQ:DP", "0/1:60:35", "Cystic_fibrosis");
+    let alternate = confirmed.replacen("\t9001\tA\tG\t", "\t9002\tA\tT\t", 1);
+    let array = alternate.replacen(";CLNSIG=", ";PGP_OWNGENOME_ARRAY;CLNSIG=", 1);
+    let missing_quality = alternate.replace("GT:GQ:DP\t0/1:60:35", "GT\t0/1");
+    let other_gene = hit("GJB2", "GT", "0/1", "");
+    let b = plain(std::slice::from_ref(&confirmed));
+    for (label, a, model, odds, hold) in [
+        (
+            "other-gene",
+            format!("{HEAD}{confirmed}{other_gene}"),
+            "ar_het_cross",
+            "1 in 4 inherit both changes (conditional)",
+            "in GJB2: No genotype quality or read depth. Confirm with clinical testing",
+        ),
+        (
+            "same-gene-array",
+            format!("{HEAD}{array}{confirmed}"),
+            ".",
+            "condition-specific review",
+            "A>T het in CFTR: Genotyping array call. Confirm with clinical testing",
+        ),
+        (
+            "same-gene-missing-quality",
+            format!("{HEAD}{confirmed}{missing_quality}"),
+            ".",
+            "condition-specific review",
+            "A>T het in CFTR: No genotype quality or read depth. Confirm with clinical testing",
+        ),
+    ] {
+        let (rows, report) = screen(&t, label, &a, &b, true);
+        assert_eq!(cell(&rows, "CFTR", "result"), "shared", "{label}");
+        for partner in ["findings_a", "findings_b"] {
+            let finding = cell(&rows, "CFTR", partner);
+            assert!(finding.contains("ClinVar 9001"), "{label}: {finding}");
+            assert!(!finding.contains("A>T"), "{label}: {finding}");
+        }
+        assert!(report.contains(hold), "{label}: {report}");
+        assert_eq!(cell(&rows, "CFTR", "genotype_model"), model, "{label}");
+        assert_eq!(cell(&rows, "CFTR", "offspring_risk"), odds, "{label}");
+    }
+}
+
+#[test]
 fn a_call_below_the_floor_is_marked_low_confidence_and_still_counts() {
     let t = Dir::new("low");
     let weak = format!(

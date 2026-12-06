@@ -231,9 +231,9 @@ impl Carrier {
                     && !call.disease.mismatch
                     && row.genotype == Genotype::Het
                     && matches!(row.decision, None | Some(Decision::Unphased(_)))
-                    && held_alternates
-                        .iter()
-                        .any(|key| !same_allele(key, call.key))
+                    && held_alternates.iter().any(|key| {
+                        !same_allele(key, call.key) && !combined.shares_call_sequence(key, call.key)
+                    })
                 {
                     // A distinct held allele needs confirmation before this can be called carrier-only.
                     row.decision = Some(Decision::Unclear);

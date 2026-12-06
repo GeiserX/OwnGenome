@@ -745,6 +745,11 @@ impl CombinedAlleles {
         Some((contig.into(), pos, reference.into(), alternate.into()))
     }
 
+    /// Compare raw VCF call keys using the same normalization as phase assessment.
+    pub(super) fn shares_call_sequence(&self, a: &VKey, b: &VKey) -> bool {
+        self.shares_sequence(&key(a), &key(b))
+    }
+
     fn shares_sequence(&self, a: &VKey, b: &VKey) -> bool {
         let (parts_a, parts_b) = (self.parts.get(a), self.parts.get(b));
         parts_a.is_some_and(|parts| parts.contains(b))
