@@ -156,7 +156,7 @@
     <li><a href="#ch-medicines">Medicines</a>
       <ol>
         <li><a href="#pharmcat"><span class="dot dot-ok" title="Complete"></span>PharmCAT</a></li>
-        <li><a href="#cpic"><span class="dot dot-stale" title="Stale"></span>CPIC recommendations</a></li>
+        <li><a href="#cpic"><span class="dot dot-failed" title="Failed"></span>CPIC recommendations</a></li>
         <li><a href="#cyp2d6"><span class="dot dot-ok" title="Complete"></span>pypgx, Cyrius and CYP2D6</a></li>
         <li><a href="#hla"><span class="dot dot-missing" title="Not run"></span>HLA typing</a></li>
       </ol>
@@ -424,17 +424,10 @@
   <section class="sec" id="cpic">
   <div class="card">
     <h2>CPIC Drug Recommendations</h2>
-    <p class="sec-meta">Step 27 &middot; <span class="badge badge-yellow">Stale</span> &middot; file date 2019-06-01 12:30 UTC &middot; <a class="anchor" href="#cpic">link to this section</a></p>
-    <p class="caveat">CPIC recommendations follow the phenotype PharmCAT called. They are guidance for prescribers, not a prescription. A gene that was not called has no recommendation here, and that is not the same as a typical response.</p>
-    <div class="stale">STALE: from an earlier run (2019-06-01 12:30 UTC); step 27 was skipped in the run of 2020-01-01 00:00 UTC</div>
-    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-yellow">Stale</span></span></div>
-    <div class="stat"><span class="label">Genes with a non-normal phenotype</span><span class="value">0</span></div>
-    <div class="stat"><span class="label">Genes with more than one possible result</span><span class="value">0</span></div>
-    <div class="stat"><span class="label">Genes not called</span><span class="value">1</span></div>
-    <div class="stat"><span class="label">Genes called without a function phenotype (no drug guidance)</span><span class="value">0</span></div>
-    <div class="stat"><span class="label">Tip</span><span class="value"><span style="font-weight:normal;font-size:13px">Recommendations per gene: cpic/S_cpic_recommendations.txt</span></span></div>
+    <p class="sec-meta">Step 27 &middot; <span class="badge badge-red">Failed</span> &middot; <a class="anchor" href="#cpic">link to this section</a></p>
+    <div class="stale">could not be read: CPIC output predates the selected PharmCAT report. Run step 27 again.</div>
+    <div class="stat"><span class="label">Status</span><span class="value"><span class="badge badge-gray">Unreadable</span></span></div>
   </div>
-    <p class="files">Files of this step, beside this report: <a href="cpic/S_cpic_recommendations.txt">CPIC recommendations per gene (text)</a></p>
   </section>
   <section class="sec full-width" id="cyp2d6">
   <div class="card">
@@ -456,8 +449,7 @@
   <div class="card">
     <h2>CYP2D6 Across Callers</h2>
     <p class="caveat">CYP2D6 sits beside its look-alike CYP2D7, and short reads often cannot tell them apart, so pypgx, Cyrius and step 36 can disagree or give no call. A disagreement or a missing call means the gene was not read reliably here; a clinical CYP2D6 test settles it.</p>
-    <div class="stale">CPIC drug-gene recommendations: STALE: from an earlier run (2019-06-01 12:30 UTC); step 27 was skipped in the run of 2020-01-01 00:00 UTC</div>
-    <div class="stat"><span class="label">PharmCAT (step 36&#x27;s call)</span><span class="value">not called</span></div>
+    <div class="stat"><span class="label">PharmCAT (step 36&#x27;s call)</span><span class="value">not run</span></div>
     <div class="stat"><span class="label">pypgx</span><span class="value">*1/*2</span></div>
     <div class="stat"><span class="label">Cyrius</span><span class="value">*1/*2 (not usable: Filter LowQ)</span></div>
     <div class="stat"><span class="label">pypgx and Cyrius agree</span><span class="value"><span class="badge badge-gray">fewer than two usable calls</span></span></div>
@@ -590,7 +582,6 @@
       <li><strong>BTD</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a>, <a href="#clinical-filter">Clinical variant filter</a></li>
       <li><strong>CFTR</strong>: <a href="#clinvar">ClinVar screen</a>, <a href="#carrier-list">Carrier list</a></li>
       <li><strong>CFTR_DEL</strong>: <a href="#paralogs">SMN1/SMN2 copy number (Parascopy, short reads)</a></li>
-      <li><strong>CYP2D6</strong>: <a href="#cpic">CPIC drug-gene recommendations (stale)</a></li>
       <li><strong>DUP1</strong>: <a href="#paralogs">SMN1/SMN2 copy number (Parascopy, short reads)</a></li>
       <li><strong>G1</strong>: <a href="#slivar">Variant prioritization (slivar)</a></li>
       <li><strong>G10</strong>: <a href="#slivar">Variant prioritization (slivar)</a></li>

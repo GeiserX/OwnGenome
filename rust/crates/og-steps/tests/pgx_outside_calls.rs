@@ -685,6 +685,42 @@ fn cyp2c19_partial_reference_at_the_matching_marker_triggers_review() {
 }
 
 #[test]
+fn cyp2c19_low_gq_partial_marker_holds_only_valid_passing_evidence() {
+    let d = Scratch::new("cyp2c19-low-gq-partial");
+    let vcf = d.0.join("low-gq-partial.vcf.gz");
+    for (gt, gq, filter, ft, held) in [
+        ("0/.", "12", "PASS", "PASS", true),
+        (".|0", ".", "PASS", ".", true),
+        ("0/0", "12", "PASS", "PASS", false),
+        ("0/./0", "12", "PASS", "PASS", false),
+        ("3/.", "12", "PASS", "PASS", false),
+        ("0/.", "12", "LowQual", "PASS", false),
+        ("0/.", "12", "PASS", "LowGQ", false),
+    ] {
+        let text = format!(
+            "{CYP2C19_VCF_HEADER}chr10\t94781859\t.\tG\tA\t50\t{filter}\t.\tGT:GQ:AD:FT\t{gt}:{gq}:39,0:{ft}\n"
+        );
+        write_indexed_vcf(&vcf, &text);
+        let row = cyp2c19_summary(&d, &vcf.to_string_lossy(), fx("summary"), Some("*1/*2"));
+        assert_eq!(row[11], "", "{gt} GQ {gq} {filter} FT {ft}: {row:?}");
+        let review = row[2].contains("rs4244285-A needs diplotype review");
+        assert_eq!(review, held, "{gt} GQ {gq} {filter} FT {ft}: {row:?}");
+        if held {
+            assert_eq!(
+                (row[1].as_str(), row[5].as_str()),
+                ("Indeterminate", "no call")
+            );
+            assert!(row[9].contains("Incomplete, conflicting or low-quality rs4244285 genotype"));
+            if gq == "12" {
+                assert_eq!(row[10], og_steps::pypgx_summary::LOW_GQ);
+            }
+        } else {
+            assert_eq!((row[1].as_str(), row[5].as_str()), ("*1/*2", "called"));
+        }
+    }
+}
+
+#[test]
 fn cyp2c19_verified_dosage_respects_passing_partial_calls() {
     let d = Scratch::new("cyp2c19-partial-conflict");
     let vcf = d.0.join("partial-conflict.vcf.gz");
@@ -787,8 +823,8 @@ fn cyp2c19_checks_verified_zero_and_keeps_missing_or_conflicting_dosage_unverifi
 }
 
 #[test]
-fn cyp2c19_marker_query_error_keeps_the_failed_archive_and_other_gene_rows() {
-    let d = Scratch::new("cyp2c19-missing-archive-marker-error");
+fn cyp2c19_marker_query_error_keeps_summary_in_both_archive_states() {
+    let d = Scratch::new("cyp2c19-marker-error");
     let vcf = d.0.join("marker-error.vcf.gz");
     let mut writer = og_io::bgzf::Writer::new(
         fs::File::create(&vcf).unwrap(),
@@ -838,18 +874,33 @@ fn cyp2c19_marker_query_error_keeps_the_failed_archive_and_other_gene_rows() {
         gq_floor: 20,
         pypgx_data: Some(fx("summary")),
     };
-    let mut err = Vec::new();
-    let stdout = og_steps::pypgx_summary::summary(&args, &mut err).unwrap();
-    assert_eq!(stdout, "Genes called: 1/2\n");
-    assert!(String::from_utf8_lossy(&err).contains("WARNING: could not query CYP2C19 rs4244285"));
-    let summary = fs::read_to_string(out).unwrap();
-    let mut rows = summary.lines().skip(1);
-    assert!(rows.next().unwrap().starts_with("GSTM1\t*0/*0\t"));
-    let failed: Vec<_> = rows.next().unwrap().split('\t').collect();
-    assert_eq!(failed[0], "CYP2C19");
-    assert_eq!(failed[1], "FAILED");
-    assert_eq!(failed[5], "failed");
-    assert_eq!(failed[11], "");
+    for (archive, want_count, want_diplotype, want_status) in [
+        (false, "Genes called: 1/2\n", "FAILED", "failed"),
+        (true, "Genes called: 2/2\n", "*1/*1", "called"),
+    ] {
+        if archive {
+            results_zip(
+                &outbase.join("CYP2C19/results.zip"),
+                "*1/*1",
+                "Normal Metabolizer",
+                "Normal",
+            );
+        }
+        let mut err = Vec::new();
+        let stdout = og_steps::pypgx_summary::summary(&args, &mut err).unwrap();
+        assert_eq!(stdout, want_count);
+        assert!(
+            String::from_utf8_lossy(&err).contains("WARNING: could not query CYP2C19 rs4244285")
+        );
+        let summary = fs::read_to_string(&out).unwrap();
+        let mut rows = summary.lines().skip(1);
+        assert!(rows.next().unwrap().starts_with("GSTM1\t*0/*0\t"));
+        let cyp2c19: Vec<_> = rows.next().unwrap().split('\t').collect();
+        assert_eq!(
+            (cyp2c19[0], cyp2c19[1], cyp2c19[5], cyp2c19[11]),
+            ("CYP2C19", want_diplotype, want_status, "")
+        );
+    }
 }
 
 /// The NUDT15 rows of pypgx 0.26.0's `allele-table.csv`, as the image

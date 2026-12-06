@@ -12981,26 +12981,11 @@
   "cpic": {
    "title": "CPIC drug-gene recommendations",
    "step": "27",
-   "state": "stale",
-   "source": "cpic/S_phenotypes.tsv",
-   "file_date": "2019-06-01 12:30 UTC",
-   "note": "from an earlier run (2019-06-01 12:30 UTC); step 27 was not run in the run of 2020-01-01 00:00 UTC",
-   "data": {
-    "genes": [
-     {
-      "gene": "CYP2D6",
-      "diplotype": "*4/*4",
-      "phenotype": "Poor",
-      "status": "not called"
-     }
-    ],
-    "non_normal": 0,
-    "ambiguous": 0,
-    "not_called": 1,
-    "unclassified": 0,
-    "parse_failed": false,
-    "warnings": []
-   }
+   "state": "unreadable",
+   "source": null,
+   "file_date": null,
+   "note": "CPIC output predates the selected PharmCAT report. Run step 27 again.",
+   "data": {}
   },
   "pypgx": {
    "title": "pypgx",
@@ -14421,7 +14406,7 @@
  },
  "cyp2d6": {
   "calls": {
-   "PharmCAT": "not called",
+   "PharmCAT": null,
    "pypgx": "*1/*2",
    "Cyrius": "*1/*2 (not usable: Filter LowQ)"
   },

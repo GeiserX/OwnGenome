@@ -228,7 +228,9 @@ pub(crate) fn compare_with_core_hold(
         .collect();
     let mut rows = Vec::new();
     for gene in genes {
-        let held_call = held_call.filter(|call| call.gene == gene);
+        let pg = pypgx.get(gene);
+        let held_call = held_call
+            .filter(|call| call.gene == gene && pg.is_some_and(|p| pypgx_called(&p.diplotype)));
         let c = held_call.or_else(|| calls.iter().find(|c| c.gene == gene));
         let pc_ok = c.is_some_and(|c| c.called && !c.ambiguous());
         let pc_dip = match c {
@@ -238,7 +240,7 @@ pub(crate) fn compare_with_core_hold(
             Some(c) => c.diplotype.clone(),
             None => "Not called".to_owned(),
         };
-        let (pg_dip, pg_phen) = match pypgx.get(gene) {
+        let (pg_dip, pg_phen) = match pg {
             Some(p) if !p.diplotype.is_empty() => (p.diplotype.clone(), p.phenotype.clone()),
             Some(p) => ("Not called".to_owned(), p.phenotype.clone()),
             None => ("Not called".to_owned(), String::new()),

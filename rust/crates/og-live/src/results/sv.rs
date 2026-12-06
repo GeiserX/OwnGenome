@@ -340,6 +340,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             if let Some(n) = get(a, "clinvar_plp") {
                 out.fact("ClinVar pathogenic or likely pathogenic", cell(n));
             }
+            let unresolved_filter = get(a, "clinvar_plp_unresolved_filter")
+                .filter(|n| num(Some(n)).is_some_and(|n| n > 0.0));
+            if let Some(n) = unresolved_filter {
+                out.fact(mito::UNRESOLVED_PLP_LABEL, cell(n));
+            }
             let sites = array(d, "heteroplasmic_sites")?;
             let flagged = |x: &Value, key: &str| truthy(val(x, key));
             let has_flags = sites
@@ -382,7 +387,8 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 || array(d, "confirmed")?
                     .iter()
                     .any(mito::confirmed_sample_call)
-                || mito_origin_needs_review(d);
+                || mito_origin_needs_review(d)
+                || unresolved_filter.is_some();
         }
         "lpa" => {
             let sec = summary.section("lpa");
@@ -870,6 +876,58 @@ mod tests {
                 assert!(headline.contains("origin is unresolved"), "{headline}");
             }
         }
+    }
+
+    fn mito_review_card(fields: &str) -> (Adapter, (String, &'static str)) {
+        let raw = format!(r#"{{"state":"ok","data":{{{fields}}}}}"#);
+        let summary = parse(&format!(r#""mito":{raw}"#));
+        let shown = card("mito", &summary).unwrap();
+        let section = pycompat::json::loads(&raw).unwrap();
+        let headline = crate::state::headline("mito", Some(&section), &summary).unwrap();
+        (shown, headline)
+    }
+
+    #[test]
+    fn mito_review_includes_catalog_deletions_with_unresolved_origin() {
+        let (shown, (headline, tone)) = mito_review_card(
+            r#""deletions":{"total":1,"list_floor_pct":1.0,"listed":[{
+                "bkp5":8469,"bkp3":13447,"length":4977,"level_pct":0.4,
+                "known":{"disease":"Test condition","clinvar_id":"1","hgvs":"m.8470_13446del","pmids":"1"},
+                "origin_unresolved":true
+            }]}"#,
+        );
+        assert_eq!((shown.attention, tone), (true, "attention"));
+        assert!(headline.contains("origin is unresolved"), "{headline}");
+
+        let (shown, (_, tone)) = mito_review_card(
+            r#""deletions":{"total":1,"list_floor_pct":1.0,"listed":[{
+                "bkp5":1000,"bkp3":2000,"length":999,"level_pct":1.4
+            }]}"#,
+        );
+        assert_eq!((shown.attention, tone), (false, "info"));
+    }
+
+    #[test]
+    fn mito_review_includes_clinvar_observations_with_unresolved_filters() {
+        let (shown, (headline, tone)) = mito_review_card(
+            r#""annotation":{"source":"VEP","clinvar_plp":0,"clinvar_plp_unresolved_filter":1,
+                "variants":[{"pos":"3243","ref":"A","alt":"G","clinvar_significance":"Pathogenic",
+                             "filter":"unresolved_allele_filter"}]}"#,
+        );
+        assert_eq!((shown.attention, tone), (true, "attention"));
+        assert!(
+            headline.contains("allele filters are unresolved"),
+            "{headline}"
+        );
+        assert!(
+            shown
+                .facts
+                .contains(&strings(["ClinVar pathogenic or likely pathogenic", "0",]))
+        );
+        assert!(shown.facts.contains(&strings([
+            "ClinVar P/LP observations with unresolved allele filters",
+            "1",
+        ])));
     }
 
     #[test]

@@ -67,6 +67,13 @@ if [ -n "$CONFLICT" ]; then
   printf '  %s\n' "$PHARMCAT_JSON" "$CONFLICT" >&2
   exit 1
 fi
+VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
+if [[ -f "$VCF" && "$VCF" -nt "$PHARMCAT_JSON" ]]; then
+  rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
+  echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} is older than its input VCF ${VCF}." >&2
+  echo "  Run step 07 again before step 27. If steps 32 or 36 need a refresh, run them first." >&2
+  exit 1
+fi
 mkdir -p "$OUTDIR"
 
 echo "============================================"
@@ -126,7 +133,7 @@ fi
 PYPGX_SUMMARY="${GENOME_DIR}/${SAMPLE}/pypgx/${SAMPLE}_pypgx_summary.tsv"
 PYPGX_ARGS=()
 PYPGX_NEWER_INPUT=""
-for f in "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"; do
+for f in "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" "$VCF"; do
   if [ -f "$PYPGX_SUMMARY" ] && [ "$f" -nt "$PYPGX_SUMMARY" ]; then
     PYPGX_NEWER_INPUT="$f"
     break

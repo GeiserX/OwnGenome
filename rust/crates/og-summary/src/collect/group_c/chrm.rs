@@ -13,7 +13,7 @@
 use super::util::{Obj, asset_rows, base, cells, lines, opt_s, pairs, round, s, strs, vcf_lines};
 use super::{Ctx, Found, Out};
 use crate::collect::sections::py_error;
-use crate::mito::allele_filter;
+use crate::mito::{UNRESOLVED_ALLELE_FILTER, allele_filter};
 use indexmap::IndexMap;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::json::Value;
@@ -331,7 +331,7 @@ fn mtime(p: &str) -> Result<f64, String> {
     pycompat::mtime::mtime(p).map_err(|e| super::util::os_note(&crate::os_error(&e, p)))
 }
 
-/// The annotation table's sources and its PASS rows, or a note.
+/// The annotation table's sources and rows eligible to retain, or a note.
 fn mito_annotation(c: &Ctx<'_>, vcf: &Found) -> Result<(Obj, Vec<DictRow>), String> {
     let Some(p) = c.find1(format!("mito/{}_chrM_annotated.tsv", c.s())) else {
         return Ok((
@@ -374,7 +374,12 @@ fn mito_annotation(c: &Ctx<'_>, vcf: &Found) -> Result<(Obj, Vec<DictRow>), Stri
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| py_error(e.exception(), &e.to_string()))?
         .into_iter()
-        .filter(|r| r.get("filter").flatten() == Some("PASS"))
+        .filter(|r| {
+            matches!(
+                r.get("filter").flatten(),
+                Some("PASS" | UNRESOLVED_ALLELE_FILTER)
+            )
+        })
         .collect();
     let src = |k: &str| opt_s(sources.get(k).map(String::as_str));
     Ok((
@@ -460,22 +465,27 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     let (mut passed, mut het, mut het_edge, mut het_low) = (0usize, 0usize, 0usize, 0usize);
     let (mut polyc, mut sites) = (Vec::new(), Vec::new());
     let mut rejected = HashSet::new();
+    let mut unresolved_filters = HashSet::new();
     for r in &records {
         if r.len() < 8 || r[6] != "PASS" {
             continue;
         }
         let alts = r[4].split(',');
         let n_alt = alts.clone().count();
-        let (passing_alts, failed_alts): (Vec<_>, Vec<_>) = alts
+        let (passing_alts, nonpassing_alts): (Vec<_>, Vec<_>) = alts
             .enumerate()
-            .partition(|(i, _)| allele_filter(&r[6], &r[7], *i, n_alt) == "PASS");
-        if !failed_alts.is_empty() {
+            .map(|(i, alt)| (i, alt, allele_filter(&r[6], &r[7], i, n_alt)))
+            .partition(|(_, _, filter)| *filter == "PASS");
+        if !nonpassing_alts.is_empty() {
             let pos = py_int(Some(&r[1]))?;
-            rejected.extend(
-                failed_alts
-                    .iter()
-                    .map(|(_, alt)| min_allele(pos, &r[3], alt)),
-            );
+            for (_, alt, filter) in nonpassing_alts {
+                let set = if filter == UNRESOLVED_ALLELE_FILTER {
+                    &mut unresolved_filters
+                } else {
+                    &mut rejected
+                };
+                set.insert(min_allele(pos, &r[3], alt));
+            }
         }
         if passing_alts.is_empty() || r.len() < 10 {
             continue;
@@ -493,7 +503,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         let fractions: Vec<_> = val[i].split(',').collect();
         let afs: Result<Vec<f64>, _> = passing_alts
             .iter()
-            .filter_map(|(i, _)| fractions.get(*i).copied())
+            .filter_map(|(i, _, _)| fractions.get(*i).copied())
             .filter(|x| !matches!(*x, "" | "."))
             .map(pycompat::num::parse_float)
             .collect();
@@ -506,10 +516,10 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         let pos = py_int(Some(&r[1]))?;
         let alt = passing_alts
             .iter()
-            .map(|(_, a)| *a)
+            .map(|(_, a, _)| *a)
             .collect::<Vec<_>>()
             .join(",");
-        if passing_alts.iter().any(|(_, a)| in_polyc(pos, &r[3], a)) {
+        if passing_alts.iter().any(|(_, a, _)| in_polyc(pos, &r[3], a)) {
             polyc.push(
                 Obj::new()
                     .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
@@ -519,7 +529,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         } else {
             // Flagged calls stay counted: the flags say why one is less
             // reliable, they never hide it.
-            let at_edge = passing_alts.iter().any(|(_, a)| edge(pos, &r[3], a));
+            let at_edge = passing_alts.iter().any(|(_, a, _)| edge(pos, &r[3], a));
             let low = low_af(af);
             het += 1;
             het_edge += usize::from(at_edge);
@@ -541,6 +551,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     let (mut ann, rows) = mito_annotation(c, &p)?;
     let mut listed = Vec::new();
     let mut plp = 0i128;
+    let mut unresolved_plp = 0i128;
     for r in &rows {
         let terms = clinvar_terms(r.get("clinvar_significance").flatten());
         let is_plp = terms.iter().any(|t| CLINVAR_PLP.contains(t));
@@ -548,10 +559,20 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         let rf = col(r, "ref")?.unwrap_or("");
         let al = col(r, "alt")?.unwrap_or("");
         // Older annotation tables assigned site PASS to every ALT.
-        if rejected.contains(&min_allele(pos, rf, al)) {
+        let key = min_allele(pos, rf, al);
+        if rejected.contains(&key) {
             continue;
         }
-        plp += i128::from(is_plp && !origin_unresolved);
+        let filter_unresolved = unresolved_filters.contains(&key)
+            || r.get("filter").flatten() == Some(UNRESOLVED_ALLELE_FILTER);
+        if filter_unresolved {
+            if !is_plp {
+                continue;
+            }
+            unresolved_plp += 1;
+        } else {
+            plp += i128::from(is_plp && !origin_unresolved);
+        }
         let af = r
             .get("af")
             .flatten()
@@ -567,6 +588,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
                     o.put(k, opt_s(r.get(k).flatten()));
                 }
             }
+            if filter_unresolved {
+                o.put("filter", s(UNRESOLVED_ALLELE_FILTER));
+            }
             if is_plp && origin_unresolved {
                 o.put("origin_unresolved", Value::Bool(true));
             }
@@ -581,6 +605,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     if ann.0.contains_key("source") {
         ann.put("variants", Value::Array(listed));
         ann.put("clinvar_plp", Value::Int(plp));
+        if unresolved_plp > 0 {
+            ann.put("clinvar_plp_unresolved_filter", Value::Int(unresolved_plp));
+        }
     }
     let mut out = mito_extended(c, &records, origin_unresolved)?;
     if let Some(note) = contamination_note {
@@ -852,6 +879,31 @@ mod tests {
                 let listed = &items(at(&d, &["annotation", "variants"]))[0];
                 assert_eq!(at(listed, &["origin_unresolved"]), &Value::Bool(true));
             }
+        }
+    }
+
+    #[test]
+    fn mito_review_retains_unresolved_plp_from_current_and_legacy_annotations() {
+        let calls = "chrM\t3243\t.\tA\tC,G\t50\tPASS\tAS_FilterStatus=base_qual|.\tGT:AF\t1/2:0.20,0.60\n\
+                     chrM\t5000\t.\tC\tT\t50\tPASS\tAS_FilterStatus=SITE\tGT:AF\t0/1:0.30\n";
+        for filter in ["unresolved_allele_filter", "PASS"] {
+            let annot = format!(
+                "chrM\t3243\tA\tC\tPASS\t0.20\t9\tPathogenic\t.\t.\t.\t.\t.\n\
+                 chrM\t3243\tA\tG\t{filter}\t0.60\t8\tPathogenic\t.\t.\t.\t.\t.\n\
+                 chrM\t5000\tC\tT\tPASS\t0.30\t7\tLikely_pathogenic\t.\t.\t.\t.\t.\n"
+            );
+            let d = section(calls, &annot);
+            let listed = items(at(&d, &["annotation", "variants"]));
+            assert_eq!(listed.len(), 2, "{filter}: {listed:?}");
+            assert_eq!(at(&listed[0], &["alt"]), &s("G"));
+            assert_eq!(at(&listed[0], &["filter"]), &s("unresolved_allele_filter"));
+            assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
+            assert_eq!(
+                at(&d, &["annotation", "clinvar_plp_unresolved_filter"]),
+                &Value::Int(1)
+            );
+            assert_eq!(at(&d, &["pass"]), &Value::Int(1));
+            assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(1));
         }
     }
 

@@ -899,6 +899,46 @@ fn mito_reports_show_polyc_and_annotation_status() {
 }
 
 #[test]
+fn mito_review_reports_unresolved_plp_separately_from_attributed_counts() {
+    let d = Sample::new("report-mito-unresolved-allele-filter", "S");
+    d.gzip(
+        MITO_CALLS,
+        &format!(
+            "{VCF}chrM\t3243\t.\tA\tC,G\t.\tPASS\tAS_FilterStatus=base_qual|.\tGT:AF\t1/2:0.10,0.30\n"
+        ),
+    );
+    d.old(MITO_CALLS);
+    d.put(
+        "mito/S_haplocheck.txt",
+        "Sample\tContamination Status\tContamination Level\nS\tNO\t0.00\n",
+    );
+    put_mito_databases(&d);
+    annotate_mito(&d, true);
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "ClinVar pathogenic or likely pathogenic: 0",
+                "ClinVar P/LP observations with unresolved allele filters: 1",
+                "Confirmed disease variants (assets/mito_confirmed.tsv): 0",
+            ],
+        );
+        let annotated = txt
+            .lines()
+            .find(|line| line.contains("chrM:3243 A>G"))
+            .unwrap();
+        has(annotated, &["unresolved allele filter"]);
+        has(
+            html,
+            &[
+                "ClinVar P/LP observations with unresolved allele filters",
+                "<td>unresolved allele filter</td>",
+            ],
+        );
+    });
+}
+
+#[test]
 fn parascopy_catalog_reports_call_readings_and_unresolved_regions() {
     let d = Sample::new("report-parascopy-catalog", "S");
     put_parascopy_catalog(&d);

@@ -3,6 +3,7 @@
 //! variants of assets/mito_confirmed.tsv, eKLIPse's large deletions and the
 //! mtDNA copies per cell.
 
+use og_summary::mito::UNRESOLVED_ALLELE_FILTER;
 use pycompat::json::Value;
 
 use crate::html;
@@ -15,9 +16,8 @@ use crate::sections::pgx::{items, or_none, or_text, text_of};
 use crate::text;
 
 const UNRESOLVED: &str = "origin unresolved (possible contamination)";
-/// The filter og summary collect gives an ALT whose own `AS_FilterStatus`
-/// entry is unknown (og-summary's `mito::allele_filter`).
-const UNRESOLVED_FILTER: &str = "unresolved_allele_filter";
+const UNRESOLVED_FILTER_TEXT: &str = "unresolved allele filter";
+pub const UNRESOLVED_PLP_LABEL: &str = "ClinVar P/LP observations with unresolved allele filters";
 
 /// Whether the catalog hit has usable evidence attributable to the sample.
 pub fn confirmed_sample_call(v: &Value) -> bool {
@@ -72,6 +72,9 @@ pub fn mito_variant_text(v: &Value) -> Result<String, Malformed> {
     }
     if g("origin_unresolved")?.is_some_and(truthy) {
         flags.push(UNRESOLVED);
+    }
+    if is_str(g("filter")?, UNRESOLVED_ALLELE_FILTER) {
+        flags.push(UNRESOLVED_FILTER_TEXT);
     }
     let tail = if flags.is_empty() {
         String::new()
@@ -158,6 +161,9 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
                 "ClinVar pathogenic or likely pathogenic: {}",
                 get(a, "clinvar_plp", ap)?.map_or(Ok("0".into()), py)?
             ));
+            if let Some(n) = get(a, "clinvar_plp_unresolved_filter", ap)?.filter(|v| truthy(v)) {
+                lines.push(format!("{UNRESOLVED_PLP_LABEL}: {}", py(n)?));
+            }
             let vs = get(a, "variants", ap)?.filter(|v| truthy(v));
             if vs.is_some() {
                 lines.push(
@@ -191,7 +197,7 @@ pub fn mito_confirmed_text(v: &Value) -> Result<String, Malformed> {
     let pmids = text_of(need(v, "pmids", p)?, "a confirmed variant's PubMed ids")?;
     let uncertainty = if get(v, "origin_unresolved", p)?.is_some_and(truthy) {
         format!(" Call {UNRESOLVED}.")
-    } else if is_str(get(v, "filter", p)?, UNRESOLVED_FILTER) {
+    } else if is_str(get(v, "filter", p)?, UNRESOLVED_ALLELE_FILTER) {
         " Call has an unresolved allele filter status, so it is not counted.".to_owned()
     } else if !confirmed_sample_call(v) {
         " Call failed the allele filter.".to_owned()
@@ -434,6 +440,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             "ClinVar pathogenic or likely pathogenic",
             count(plp.map_or(Ok("0".into()), py)?, plp.is_some_and(truthy)),
         ));
+        if let Some(n) = get(ma, "clinvar_plp_unresolved_filter", ap)?.filter(|v| truthy(v)) {
+            body.push(stat(UNRESOLVED_PLP_LABEL, count(py(n)?, true)));
+        }
         if let Some(vs) = variants {
             let vp = "sections.mito.data.annotation.variants[]";
             let vs_items = items(Some(vs), ap)?;
@@ -444,6 +453,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                         .ok()
                         .flatten()
                         .is_some_and(truthy)
+                    || is_str(
+                        get(v, "filter", vp).ok().flatten(),
+                        UNRESOLVED_ALLELE_FILTER,
+                    )
             });
             let mut rows = Vec::new();
             for v in vs_items {
@@ -480,6 +493,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     }
                     if get(v, "origin_unresolved", vp)?.is_some_and(truthy) {
                         flags.push(UNRESOLVED);
+                    }
+                    if is_str(get(v, "filter", vp)?, UNRESOLVED_ALLELE_FILTER) {
+                        flags.push(UNRESOLVED_FILTER_TEXT);
                     }
                     row.push(Cell::Text(flags.join("; ")));
                 }
@@ -605,7 +621,7 @@ mod tests {
 
     #[test]
     fn an_unresolved_allele_status_is_not_read_as_a_failure() {
-        let unresolved = confirmed(UNRESOLVED_FILTER);
+        let unresolved = confirmed(UNRESOLVED_ALLELE_FILTER);
         assert!(!confirmed_sample_call(&unresolved));
         let line = mito_confirmed_text(&unresolved).unwrap();
         assert!(
