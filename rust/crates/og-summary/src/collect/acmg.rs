@@ -38,7 +38,7 @@ use super::clinvar::{
     COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, obj, opt_int,
     opt_s,
 };
-use super::phase::{self, Call, Context, Disease, Genotype, Quality, Rule as PhaseRule};
+use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule as PhaseRule};
 use super::text::{self, digits, format_map, gt_field, info_map};
 use super::two_hits::{DeletionInputs, locus_records};
 use indexmap::IndexMap;
@@ -1215,11 +1215,20 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             phase::CombinedAlleles::from_hits(hits)
         });
     let mut by_gene = IndexMap::<(&str, bool), Vec<usize>>::new();
+    let mut held_alternates = HashMap::<&str, Vec<&Key>>::new();
     for (i, x) in clinvar.iter().enumerate() {
         by_gene
             .entry((&x.gene, x.recessive_condition))
             .or_default()
             .push(i);
+        if x.fields.contains_key("call_evidence")
+            && !x.fields.contains_key("severity")
+            && !x.disease.mismatch
+            && phase::has_alt(&x.gt)
+            && let Some(key) = &x.key
+        {
+            held_alternates.entry(&x.gene).or_default().push(key);
+        }
     }
     let mut rows = Vec::new();
     for ((gene, recessive), indexes) in by_gene {
@@ -1252,7 +1261,20 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 }
             })
             .collect();
-        let result = phase::evaluate(gene, &calls, &evidence, context, mode, &combined);
+        let mut result = phase::evaluate(gene, &calls, &evidence, context, mode, &combined);
+        if let Some(held) = held_alternates.get(gene) {
+            for (call, row) in calls.iter().zip(&mut result.rows) {
+                if !call.excluded
+                    && !call.disease.mismatch
+                    && row.genotype == Genotype::Het
+                    && !matches!(row.decision, Some(Decision::Definitive(_)))
+                    && held.iter().any(|key| *key != call.key)
+                {
+                    row.decision = Some(Decision::Unclear);
+                    row.report = false;
+                }
+            }
+        }
         rows.extend(indexes.into_iter().zip(result.rows));
     }
     rows.sort_by_key(|(i, _)| *i);
