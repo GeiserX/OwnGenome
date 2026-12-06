@@ -214,6 +214,40 @@ fn cyp2c19_corroboration_reads_the_nested_gene_and_requires_agreement() {
 }
 
 #[test]
+fn a_core_dosage_conflict_keeps_both_source_diplotypes_in_the_comparison() {
+    let s = Scratch::new("cyp2c19-source-comparison");
+    let rep = report(&[cyp2c19_with_core("G/A")]);
+    let pg = s.put(
+        "pypgx.tsv",
+        "Gene\tDiplotype\tPhenotype\tCore_dosage\nCYP2C19\t*1/*1\tNormal Metabolizer\t0\n",
+    );
+    let comp = s.0.join("comparison.tsv").to_string_lossy().into_owned();
+    let (rc, rec, rows, comparison) = run(&s, &rep, &["--pypgx", &pg, "--comparison", &comp]);
+    assert_eq!(rc, 0, "{rec}");
+    assert_eq!(
+        row(&rows, "CYP2C19").unwrap(),
+        &["CYP2C19", "Indeterminate", CORE_REVIEW, "not called"]
+    );
+    assert!(
+        rec.contains("Confirm CYP2C19 with a clinical test")
+            && rec.contains("No gene with a non-normal phenotype."),
+        "{rec}"
+    );
+    assert_eq!(
+        row(&comparison, "CYP2C19").expect("both source calls are available for review"),
+        &[
+            "CYP2C19",
+            "*1/*2",
+            "*1/*1",
+            "unresolved",
+            "unresolved",
+            "Intermediate Metabolizer",
+            "Normal Metabolizer",
+        ]
+    );
+}
+
+#[test]
 fn pypgx_does_not_call_rapid_metabolism_against_a_held_core_result() {
     let s = Scratch::new("held-cyp2c19-comparison");
     let rep = report(&[cyp2c19_with_core("A/A")]);

@@ -631,6 +631,21 @@ fn cyp2c19_keeps_passing_marker_evidence_when_the_archive_is_missing() {
     assert_eq!(row[6], "rs4244285-A observed (1 copy)");
     assert_eq!(row[11], "1");
 
+    let zero = d.0.join("verified-zero.vcf.gz");
+    write_indexed_vcf(
+        &zero,
+        &format!(
+            "{CYP2C19_VCF_HEADER}chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/0:45:39,0\n"
+        ),
+    );
+    let reference = cyp2c19_summary(&d, &zero.to_string_lossy(), fx("summary"), None);
+    assert_eq!(reference[1], "FAILED");
+    assert_eq!(reference[5], "failed");
+    assert_eq!(reference[11], "0");
+    assert_eq!(reference[6], "rs4244285-A absent (0 copies)");
+    assert!(reference[2].contains("rs4244285-A needs diplotype review"));
+    assert!(reference[9].contains("no results archive"));
+
     let without_a = d.0.join("no-marker-alt.vcf.gz");
     write_indexed_vcf(
         &without_a,
@@ -652,6 +667,46 @@ const CYP2C19_VCF_HEADER: &str = "##fileformat=VCFv4.2
 ##contig=<ID=chr10,length=133797422>
 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS
 ";
+
+#[test]
+fn cyp2c19_partial_reference_at_the_matching_marker_triggers_review() {
+    let d = Scratch::new("cyp2c19-partial-reference");
+    let vcf = d.0.join("partial-reference.vcf.gz");
+    let text = format!(
+        "{CYP2C19_VCF_HEADER}chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t0/.:45:39,0\n"
+    );
+    write_indexed_vcf(&vcf, &text);
+    let row = cyp2c19_summary(&d, &vcf.to_string_lossy(), fx("summary"), Some("*1/*2"));
+    assert_eq!(row[1], "Indeterminate");
+    assert_eq!(row[5], "no call");
+    assert_eq!(row[6], "rs4244285-A needs verification");
+    assert!(row[8].contains("GT 0/."), "{row:?}");
+    assert_eq!(row[11], "");
+}
+
+#[test]
+fn cyp2c19_verified_dosage_respects_passing_partial_calls() {
+    let d = Scratch::new("cyp2c19-partial-conflict");
+    let vcf = d.0.join("partial-conflict.vcf.gz");
+    let row = || cyp2c19_summary(&d, &vcf.to_string_lossy(), fx("summary"), Some("*2/*2"));
+    let records = format!(
+        "{CYP2C19_VCF_HEADER}chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t1/1:45:0,39\n"
+    );
+    for (gt, gq, expected) in [("0/.", 45, ""), ("./1", 45, "2"), ("0/.", 12, "2")] {
+        let text =
+            format!("{records}chr10\t94781859\t.\tG\tA\t50\tPASS\t.\tGT:GQ:AD\t{gt}:{gq}:20,19\n");
+        write_indexed_vcf(&vcf, &text);
+        let result = row();
+        assert_eq!(result[11], expected, "{gt} at GQ {gq}: {result:?}");
+        if expected.is_empty() {
+            assert_eq!(result[1], "Indeterminate");
+            assert_eq!(result[5], "no call");
+        } else {
+            assert_eq!(result[1], "*2/*2");
+            assert_eq!(result[5], "called");
+        }
+    }
+}
 
 #[test]
 fn cyp2c19_retains_low_gq_defining_evidence_when_the_core_marker_disagrees() {
