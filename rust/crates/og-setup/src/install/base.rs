@@ -3,6 +3,7 @@
 mod clinvar;
 mod data;
 
+use super::clinical::{self, ClinicalStatus};
 use super::{
     DEFAULT_RUN, Missing, Ported, Run, SETUP_PARTIAL_EXIT, annotation, command_v, keep, panels,
     run_module, shell_quote, small,
@@ -188,7 +189,7 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
             &format!("{retry} --everything \"{g}\""),
         );
     }
-    let mut clinical_incomplete = false;
+    let mut clinical_status = ClinicalStatus::Ready;
     if !base {
         phase(
             out,
@@ -204,7 +205,7 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
         }
         phase(out, "Phase 6: Clinical reference data");
         if clinical {
-            clinical_incomplete = super::clinical::clinical_data(r, &mut missing, out, err) != 0;
+            clinical_status = clinical::clinical_status(r, &mut missing, out, err);
         } else {
             let _ = writeln!(
                 out,
@@ -215,16 +216,14 @@ fn full(r: &Run, clinical: bool, out: &mut dyn Write, err: &mut dyn Write) -> u8
     let mode = if base {
         SummaryMode::Base
     } else {
-        SummaryMode::Full {
-            clinical_incomplete,
-        }
+        SummaryMode::Full(clinical_status)
     };
     summary(g, &refdir, &cv, counts, &missing, mode, out)
 }
 
 enum SummaryMode {
     Base,
-    Full { clinical_incomplete: bool },
+    Full(ClinicalStatus),
 }
 
 fn summary(
@@ -238,13 +237,11 @@ fn summary(
 ) -> u8 {
     let _ = writeln!(out, "\n{RULE}");
     let n = missing.len();
-    let (base, clinical_incomplete) = match mode {
-        SummaryMode::Base => (true, false),
-        SummaryMode::Full {
-            clinical_incomplete,
-        } => (false, clinical_incomplete),
+    let (base, clinical) = match mode {
+        SummaryMode::Base => (true, ClinicalStatus::Ready),
+        SummaryMode::Full(status) => (false, status),
     };
-    let partial = n != 0 || clinical_incomplete;
+    let partial = n != 0 || clinical != ClinicalStatus::Ready;
     if !partial {
         let title = if base {
             "Base setup complete!"
@@ -253,10 +250,12 @@ fn summary(
         };
         let _ = writeln!(out, "  {title}");
     } else if n == 0 {
-        let _ = writeln!(
-            out,
-            "  Setup finished: core ready, clinical download cleanup pending"
-        );
+        let clinical_title = if clinical == ClinicalStatus::CleanupPending {
+            "clinical download cleanup pending"
+        } else {
+            "clinical data setup incomplete"
+        };
+        let _ = writeln!(out, "  Setup finished: core ready, {clinical_title}");
     } else {
         let plural = if n == 1 { "" } else { "s" };
         let _ = writeln!(
@@ -278,10 +277,12 @@ fn summary(
             "\nNext steps:\n  1. Place your FASTQ/BAM/VCF in: {genome}/<sample_name>/\n  2. Run: export GENOME_DIR={genome}\n  3. Run: ./scripts/validate-setup.sh <sample_name>\n  4. Run: ./scripts/run-all.sh <sample_name> <male|female>"
         );
         if partial {
-            let retry = if n == 0 {
+            let retry = if n != 0 {
+                "Run the retry commands above, or this setup again."
+            } else if clinical == ClinicalStatus::CleanupPending {
                 "Fix the download cleanup problem and run setup again."
             } else {
-                "Run the retry commands above, or this setup again."
+                "Check the clinical data warnings above and run setup again."
             };
             let _ = writeln!(
                 out,
@@ -576,9 +577,7 @@ mod tests {
             "genome/clinvar",
             PullCounts::default(),
             &Missing::default(),
-            SummaryMode::Full {
-                clinical_incomplete: true,
-            },
+            SummaryMode::Full(ClinicalStatus::CleanupPending),
             &mut output,
         );
         let output = String::from_utf8(output).unwrap();

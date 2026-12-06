@@ -35,6 +35,12 @@ if [ "$#" -eq 5 ] && [ "$2 $3 $4" = 'bcftools view -h' ]; then
   . "${CASE_WORK}/host-path.sh"
   gzip -dc "$(host_path "$5")" | awk '/^#/'
 else
+  if [ "${TEST_ROH_LOCK:-}" = true ] && [[ "$*" == *"bcftools roh --AF-file "* ]]; then
+    if flock -nx "${GENOME_DIR}/roh_af" true; then
+      echo 'ROH used a panel without keeping setup out' >&2
+      exit 1
+    fi
+  fi
   exec "${CASE_WORK}/hook-outputs" "$@"
 fi
 HOOK
@@ -112,6 +118,9 @@ PANEL=${ROH_AF_PANEL_URL##*/}
 mkdir -p "${GENOME_DIR}/roh_af" "${GENOME_DIR}/sample1/ancestry"
 printf 'panel\n' > "${GENOME_DIR}/roh_af/${PANEL}"
 printf 'index\n' > "${GENOME_DIR}/roh_af/${PANEL}.tbi"
+TEST_ROH_LOCK=true FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-roh-header" run_expect 0 roh-panel-lock "${SCRIPTS}/11-roh-analysis.sh" sample1
+output_has roh-panel-lock 'Allele frequencies: global'
+flock -nx "${GENOME_DIR}/roh_af" true || fail "step 11 kept the panel locked after it exited"
 printf 'probability_EUR\t0.9\n' > "${GENOME_DIR}/sample1/ancestry/sample1_ancestry.tsv"
 OLD_ROH=("${ROH_VCF%.vcf.gz}_roh.txt" "${ROH_VCF%.vcf.gz}_roh_summary.txt"
          "${ROH_VCF%.vcf.gz}_roh_af.tsv.gz" "${ROH_VCF%.vcf.gz}_roh_af.tsv.gz.tbi")
