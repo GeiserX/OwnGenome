@@ -322,14 +322,34 @@ fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
             read(&t.path("out/couple_A_B.md")),
         )
     };
-    for opts in [&[][..], &["--cyp21a2", duplicated.as_str()][..]] {
-        let (rows, report) = result(&a, opts);
+    let array = a.replacen("#CHROM", "##source=OwnGenome-chip-to-vcf\n#CHROM", 1);
+    let no_quality = a.replace("GT:GQ:DP\t0/1:60:40", "GT\t0/1");
+    for (clinvar, opts, hold) in [
+        (&a, &[][..], ""),
+        (&a, &["--cyp21a2", duplicated.as_str()][..], ""),
+        (
+            &array,
+            &[][..],
+            ". Genotyping array call. Confirm with clinical testing",
+        ),
+        (
+            &no_quality,
+            &[][..],
+            ". No genotype quality or read depth. Confirm with clinical testing",
+        ),
+    ] {
+        let (rows, report) = result(clinvar, opts);
         assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner");
         assert_eq!(cell(&rows, "CYP21A2", "genotype_model"), ".");
         assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".");
         assert!(cell(&rows, "CYP21A2", "findings_b").contains("32040390"));
-        assert!(report.contains("Q318X"));
-        assert!(report.contains("Carrier status requires CYP21A2 copy assignment"));
+        let note = format!("Carrier status requires CYP21A2 copy assignment{hold}.");
+        assert!(
+            report
+                .lines()
+                .any(|line| line.contains("Q318X") && line.ends_with(&note)),
+            "Expected {note:?} in {report}"
+        );
         if !opts.is_empty() {
             assert!(report.contains("5 RCCX modules (4 expected)"));
         }

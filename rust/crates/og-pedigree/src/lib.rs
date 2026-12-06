@@ -562,9 +562,11 @@ pub fn family_rows(
             )));
         }
         for r in &rs {
-            if ["sample", "father", "mother", "partner"]
-                .iter()
-                .any(|k| r.field(k) == name)
+            if r.field("sample") == name
+                || ["father", "mother", "partner"].iter().any(|k| {
+                    let relative = r.field(k);
+                    relative == name && !missing(Some(relative))
+                })
             {
                 return Err(Die::one(format!(
                     "{path} line {}: the family name '{name}' is also a person's name; its folder would be the \

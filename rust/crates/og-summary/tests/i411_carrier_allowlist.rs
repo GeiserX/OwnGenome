@@ -924,52 +924,131 @@ fn a_held_alternate_keeps_a_sound_recessive_call_at_review() {
 }
 
 #[test]
-fn a_held_alternate_keeps_supported_secondary_findings_in_review() {
-    for (gene, first, second, single) in [
-        (
-            "BRCA1",
-            ("chr17", 110, "A", "G"),
-            ("chr17", 120, "C", "T"),
-            true,
-        ),
-        ("MUTYH", A, C, false),
-    ] {
-        let supported = call(first, gene, "0/1", ".", "");
-        let collect = |second| {
-            acmg_sf(&Inputs {
-                assets: ASSETS,
-                hits: Some(&Ok((Floor::default(), vec![supported.clone(), second]))),
-                clinical: None,
-                deletions: &evidence(Locus::Ordinary),
-            })
-            .unwrap()
-        };
-
-        let mixed = collect(row(second, gene, "GT:AD", "0/1:15,15", ""));
-        let data = object(&mixed);
-        assert_eq!(
-            data["clinvar_hits"],
-            Value::Array(Vec::new()),
-            "{gene}: {data:?}"
+fn held_duplicate_carrier_observations_do_not_count_as_a_second_allele() {
+    let gene = "MUTYH";
+    let supported = call(A, gene, "0/1", ".", "");
+    for site in [A, ("1", A.1, A.2, A.3)] {
+        let held = row(site, gene, "GT", "0/1", "");
+        let c = Carrier::read(
+            ASSETS,
+            &Ok((Floor::default(), vec![supported.clone(), held])),
+            &evidence(Locus::Ordinary),
+        )
+        .unwrap()
+        .to_json();
+        let card = object(&c);
+        assert!(
+            matches!(&card["carriers"], Value::Array(rows)
+            if rows.len() == 1 && object(&rows[0]).get("call_evidence").is_none()),
+            "{card:?}"
         );
-        let Value::Array(not_reported) = &data["not_reported"] else {
-            panic!("missing review rows for {gene}");
-        };
-        assert_eq!(not_reported.len(), 2, "{not_reported:?}");
-        assert_eq!(
-            object(&not_reported[0])["reason"],
-            Value::Str(og_summary::collect::phase::UNCLEAR.into())
+        assert!(
+            matches!(&card["uncertain"], Value::Array(rows)
+            if rows.len() == 1 && object(&rows[0]).get("call_evidence").is_some()),
+            "{card:?}"
         );
-        assert!(object(&not_reported[0]).get("call_evidence").is_none());
-        assert!(object(&not_reported[1]).get("call_evidence").is_some());
-
-        let control = collect(row(second, gene, "GT:AD", "0/0:30,0", ""));
-        let data = object(&control);
-        if single {
-            assert!(matches!(&data["clinvar_hits"], Value::Array(rows) if rows.len() == 1));
-        } else {
-            assert!(matches!(&data["not_reported"], Value::Array(rows)
-                if object(&rows[0]).get("interpretation").is_none()));
-        }
     }
+}
+
+#[test]
+fn held_condition_mismatch_does_not_demote_a_supported_carrier() {
+    let gene = "MUTYH";
+    let named = ";CLNDN=MUTYH-associated_polyposis";
+    let supported = call(A, gene, "0/1", ".", named);
+    let collect = |condition| {
+        let held = row(C, gene, "GT", "0/1", condition);
+        Carrier::read(
+            ASSETS,
+            &Ok((Floor::default(), vec![supported.clone(), held])),
+            &evidence(Locus::Ordinary),
+        )
+        .unwrap()
+        .to_json()
+    };
+    let mismatch = collect(";CLNDN=Unrelated_cardiomyopathy");
+    let card = object(&mismatch);
+    assert!(
+        matches!(&card["carriers"], Value::Array(rows) if rows.len() == 1),
+        "{card:?}"
+    );
+    assert!(
+        matches!(&card["uncertain"], Value::Array(rows)
+            if rows.len() == 1
+                && object(&rows[0]).get("call_evidence").is_some()
+                && object(&rows[0]).get("carrier_condition_mismatch") == Some(&Value::Bool(true))
+        ),
+        "{card:?}"
+    );
+
+    let compatible = collect(named);
+    let card = object(&compatible);
+    assert_eq!(card["carriers"], Value::Array(Vec::new()), "{card:?}");
+    assert!(
+        matches!(&card["uncertain"], Value::Array(rows)
+            if rows.len() == 2
+                && object(&rows[0]).get("interpretation") == Some(&Value::Str(og_summary::collect::phase::UNCLEAR.into()))
+                && object(&rows[1]).get("call_evidence").is_some()
+        ),
+        "{card:?}"
+    );
+}
+
+#[test]
+fn a_held_alternate_keeps_recessive_secondary_findings_in_review() {
+    let gene = "MUTYH";
+    let supported = call(A, gene, "0/1", ".", "");
+    let collect = |second| {
+        acmg_sf(&Inputs {
+            assets: ASSETS,
+            hits: Some(&Ok((Floor::default(), vec![supported.clone(), second]))),
+            clinical: None,
+            deletions: &evidence(Locus::Ordinary),
+        })
+        .unwrap()
+    };
+
+    let mixed = collect(row(C, gene, "GT:AD", "0/1:15,15", ""));
+    let data = object(&mixed);
+    assert_eq!(data["clinvar_hits"], Value::Array(Vec::new()), "{data:?}");
+    let Value::Array(not_reported) = &data["not_reported"] else {
+        panic!("missing review rows for {gene}");
+    };
+    assert_eq!(not_reported.len(), 2, "{not_reported:?}");
+    assert_eq!(
+        object(&not_reported[0])["reason"],
+        Value::Str(og_summary::collect::phase::UNCLEAR.into())
+    );
+    assert!(object(&not_reported[0]).get("call_evidence").is_none());
+    assert!(object(&not_reported[1]).get("call_evidence").is_some());
+
+    let control = collect(row(C, gene, "GT:AD", "0/0:30,0", ""));
+    assert!(
+        matches!(&object(&control)["not_reported"], Value::Array(rows)
+        if object(&rows[0]).get("interpretation").is_none())
+    );
+}
+
+#[test]
+fn a_held_alternate_leaves_a_supported_dominant_secondary_finding_reportable() {
+    let gene = "BRCA1";
+    let supported = call(("chr17", 110, "A", "G"), gene, "0/1", ".", "");
+    let held = row(("chr17", 120, "C", "T"), gene, "GT", "0/1", "");
+    let data = acmg_sf(&Inputs {
+        assets: ASSETS,
+        hits: Some(&Ok((Floor::default(), vec![supported, held]))),
+        clinical: None,
+        deletions: &evidence(Locus::Ordinary),
+    })
+    .unwrap();
+    let data = object(&data);
+    assert!(
+        matches!(&data["clinvar_hits"], Value::Array(rows)
+        if rows.len() == 1 && object(&rows[0]).get("interpretation").is_none()),
+        "{data:?}"
+    );
+    assert!(
+        matches!(&data["not_reported"], Value::Array(rows)
+        if rows.len() == 1 && object(&rows[0]).get("call_evidence").is_some()),
+        "{data:?}"
+    );
 }

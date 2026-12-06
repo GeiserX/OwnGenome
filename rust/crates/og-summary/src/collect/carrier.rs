@@ -1,6 +1,6 @@
 //! The sample's ClinVar carrier findings and their shared genotype assessment.
 
-use super::acmg::words;
+use super::acmg::{same_allele, words};
 use super::assets::carrier_genes;
 use super::clinvar::{
     Floor, Hit, HitRecords, VarKey, condition_fields, names_dominant_condition, obj, opt_int,
@@ -218,21 +218,25 @@ impl Carrier {
                 Rule::Single
             };
             let mut result = phase::evaluate(gene, &calls, &evidence, context, rule, &combined);
-            let has_held_alt = indexes.iter().any(|&i| {
-                let raw = &items[i];
-                raw.unverified && !raw.aside && phase::has_alt(&raw.gt)
-            });
-            if has_held_alt {
-                for (&i, row) in indexes.iter().zip(&mut result.rows) {
-                    let raw = &items[i];
-                    if !raw.aside
-                        && !raw.unverified
-                        && row.genotype == Genotype::Het
-                        && matches!(row.decision, None | Some(Decision::Unphased(_)))
-                    {
-                        // The held call needs confirmation before this can be called carrier-only.
-                        row.decision = Some(Decision::Unclear);
-                    }
+            let held_alternates: Vec<_> = indexes
+                .iter()
+                .map(|&i| &items[i])
+                .filter(|raw| {
+                    raw.unverified && !raw.aside && !raw.disease.mismatch && phase::has_alt(&raw.gt)
+                })
+                .map(|raw| &raw.key)
+                .collect();
+            for (call, row) in calls.iter().zip(&mut result.rows) {
+                if !call.excluded
+                    && !call.disease.mismatch
+                    && row.genotype == Genotype::Het
+                    && matches!(row.decision, None | Some(Decision::Unphased(_)))
+                    && held_alternates
+                        .iter()
+                        .any(|key| !same_allele(key, call.key))
+                {
+                    // A distinct held allele needs confirmation before this can be called carrier-only.
+                    row.decision = Some(Decision::Unclear);
                 }
             }
             rows.extend(indexes.iter().copied().zip(result.rows));
