@@ -913,7 +913,7 @@ pub fn fetch(r: &Fetch, knobs: &Knobs, err: &mut dyn Write) -> Result<Done, ()> 
 /// Holds DEST's lock: the hidden file `.NAME.lock` beside it, kept (it is
 /// empty), as removing it would let a third fetch lock another file. In a
 /// folder this user cannot write there is no lock (and nothing to publish).
-fn lock(dest: &Path, label: &str, err: &mut dyn Write) -> Result<Option<File>, ()> {
+pub(crate) fn lock(dest: &Path, label: &str, err: &mut dyn Write) -> Result<Option<File>, ()> {
     let name = dest
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
