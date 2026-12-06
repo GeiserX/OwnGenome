@@ -15,11 +15,12 @@
 //! helpers above as og runs them: step 13 installs its cache at run time
 //! through install_vep_cache, and a full setup's bash calls all three.
 
-use super::keep::{self, Check, exists, is_file};
+use super::keep::{self, exists, is_file};
 use super::{Missing, Ported, Run, Vars, shell_quote};
 use crate::disk;
 use crate::fetch::{self, Sources};
 use crate::lock;
+use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -182,26 +183,29 @@ fn untar(
     archive: &str,
     dir: &str,
     held: &lock::Lock,
+    archive_lock: Option<&File>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> bool {
     let _ = out.flush();
-    // Give tar the lock on fd 3 while keeping its stdin closed off. The
-    // lock survives SIGKILL of og until tar and its readers close this fd.
-    let status = held.duplicate().and_then(|file| {
-        crate::child::status_with_stdin(
-            Command::new("sh").args([
-                "-c",
-                "exec 3<&0; exec tar \"$@\" </dev/null",
-                "tar",
-                "xzf",
-                archive,
-                "-C",
-                dir,
-            ]),
-            Stdio::from(file),
-        )
-    });
+    let status = (|| {
+        let mut command = Command::new("sh");
+        // Give tar the setup lock on fd 3 and inherit the archive lock on
+        // its own fd. Both locks survive a killed installer until tar exits.
+        command.args([
+            "-c",
+            "exec 3<&0; exec tar \"$@\" </dev/null",
+            "tar",
+            "xzf",
+            archive,
+            "-C",
+            dir,
+        ]);
+        let child_lock = archive_lock
+            .map(|lock| rustix::io::fcntl_dupfd_cloexec(lock, 4))
+            .transpose()?;
+        crate::child::status_with_fd(&mut command, Stdio::from(held.duplicate()?), child_lock)
+    })();
     match status {
         Ok(s) => s.success(),
         Err(e) => {
@@ -236,36 +240,74 @@ fn base(p: &str) -> &str {
     p.rsplit('/').next().unwrap_or(p)
 }
 
-fn clean_archive(r: &Run, archive: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
+/// Take the archive lock before adoption or verification. Keep it until
+/// extraction and any cleanup by the installer that publishes the result.
+#[allow(clippy::too_many_arguments)]
+fn fetch_archive(
+    r: &Run,
+    dir: &str,
+    archive: &str,
+    url: &str,
+    kind: &str,
+    value: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<Option<File>, ()> {
     let path = Path::new(archive);
-    if r.vars.nonempty("SETUP_KEEP_DOWNLOADS") != Some("false")
-        || path.parent().is_some_and(|parent| {
-            !parent.as_os_str().is_empty() && matches!(parent.try_exists(), Ok(false))
-        })
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+        && !keep::mkdir_p(&parent.to_string_lossy(), err)
     {
-        return true;
+        return Err(());
     }
-    let cleaned = match fetch::lock(path, base(archive), err) {
-        Ok(Some(_held)) => keep::done_with(r, &[archive], out, err),
-        // Fetch can read a kept archive from a read-only location. Cleanup
-        // must never delete one without the same lock.
-        Ok(None) => keep::download_is_absent(archive),
-        Err(()) => false,
-    };
-    if cleaned {
-        return true;
+    let held = fetch::lock(path, base(archive), err)?;
+    let legacy = format!("{dir}/{}", base(archive));
+    if held.is_some() && fetch::resolved(Path::new(&legacy)) != fetch::resolved(path) {
+        keep::adopt_with(
+            &legacy,
+            archive,
+            true,
+            true,
+            &|file| {
+                r.fetch_using(
+                    url,
+                    Path::new(file),
+                    kind,
+                    value,
+                    &mut std::io::sink(),
+                    fetch::fetch_under_lock,
+                )
+            },
+            out,
+            err,
+        );
     }
-    let _ = writeln!(
-        err,
-        "WARN: clinical data is installed, but cleanup of {archive} is pending. Resolve the downloads folder error and rerun the same setup command."
-    );
-    false
+    r.fetch_using(url, path, kind, value, err, fetch::fetch_under_lock)
+        .then_some(held)
+        .ok_or(())
 }
 
-fn retry_archive_cleanup(r: &Run, row: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
-    r.vars.nonempty("SETUP_KEEP_DOWNLOADS") != Some("false")
-        || source_field(r, row, "path", err)
-            .is_some_and(|archive| clean_archive(r, &archive, out, err))
+fn clean_archive(
+    r: &Run,
+    archive: &str,
+    held: Option<&File>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> bool {
+    if r.vars.nonempty("SETUP_KEEP_DOWNLOADS") != Some("false") {
+        return true;
+    }
+    let cleaned = if held.is_some() {
+        keep::done_with(r, &[archive], out, err)
+    } else {
+        keep::download_is_absent(archive)
+    };
+    if !cleaned {
+        let _ = writeln!(
+            err,
+            "WARN: clinical data is installed, but cleanup of {archive} is pending. Once installs using this downloads folder finish, remove {archive} and its .part and .checksum files if present."
+        );
+    }
+    cleaned
 }
 
 /// install_vep_cache with its download given: URL to TARBALL, checked
@@ -285,7 +327,7 @@ pub fn install_cache_from(
     let fin = format!("{dir}/homo_sapiens/{rel}_GRCh38");
     if is_file(&format!("{fin}/info.txt")) {
         let _ = writeln!(out, "[OK] VEP {rel} cache already present.");
-        return clean_archive(r, tarball, out, err);
+        return true;
     }
     if exists(&fin) {
         let _ = writeln!(
@@ -299,24 +341,6 @@ pub fn install_cache_from(
     if !keep::mkdir_p(&stage_parent, err) {
         return false;
     }
-    let check = Check {
-        url,
-        sum: Some(("sum", sums)),
-    };
-    keep::adopt(
-        r,
-        &format!("{dir}/{}", base(tarball)),
-        tarball,
-        Some(&check),
-        out,
-        err,
-    );
-    // fetch uses a kept tarball that matches its CHECKSUMS line with no
-    // download (it reads that small list first), so an install stopped
-    // during extraction unpacks it again.
-    if !r.fetch(url, Path::new(tarball), "sum", sums, err) {
-        return false;
-    }
     // Serialize staging cleanup and atomic publication so a concurrent setup
     // or step 13 cannot delete a live stage or race on the final directory.
     let Some(held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
@@ -324,7 +348,7 @@ pub fn install_cache_from(
     };
     if is_file(&format!("{fin}/info.txt")) {
         let _ = writeln!(out, "[OK] VEP {rel} cache already present.");
-        return clean_archive(r, tarball, out, err);
+        return true;
     }
     if exists(&fin) {
         let _ = writeln!(
@@ -334,6 +358,11 @@ pub fn install_cache_from(
         let _ = writeln!(err, "  Remove it and run again.");
         return false;
     }
+    // Verify a kept tarball against its CHECKSUMS line without
+    // downloading it again after a stopped extraction.
+    let Ok(archive_lock) = fetch_archive(r, dir, tarball, url, "sum", sums, out, err) else {
+        return false;
+    };
     let _ = writeln!(out, "  Extracting {}...", base(tarball));
     clear_staging(dir, err);
     clear_staging(&stage_parent, err);
@@ -341,7 +370,9 @@ pub fn install_cache_from(
         return false;
     };
     let unpacked = format!("{tmp}/homo_sapiens/{rel}_GRCh38");
-    if !untar(tarball, &tmp, &held, out, err) || !is_file(&format!("{unpacked}/info.txt")) {
+    if !untar(tarball, &tmp, &held, archive_lock.as_ref(), out, err)
+        || !is_file(&format!("{unpacked}/info.txt"))
+    {
         keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
@@ -354,8 +385,7 @@ pub fn install_cache_from(
         return false;
     }
     keep::rm_rf(&[&tmp], err);
-    drop(held);
-    clean_archive(r, tarball, out, err)
+    clean_archive(r, tarball, archive_lock.as_ref(), out, err)
 }
 
 /// install_pcgr_bundle DIR: the PCGR/CPSR bundle PCGR_DATA_BUNDLE, checked
@@ -367,7 +397,7 @@ pub fn install_pcgr_bundle(r: &Run, dir: &str, out: &mut dyn Write, err: &mut dy
     let dest = format!("{dir}/{bundle}");
     if pcgr_bundle_ready(&dest) {
         let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
-        return retry_archive_cleanup(r, "pcgr_bundle", out, err);
+        return true;
     }
     if exists(&dest) {
         let _ = writeln!(
@@ -412,7 +442,7 @@ pub fn install_bundle_from(
     let dest = format!("{dir}/{bundle}");
     if pcgr_bundle_ready(&dest) {
         let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
-        return clean_archive(r, tarball, out, err);
+        return true;
     }
     if exists(&dest) {
         let _ = writeln!(
@@ -424,27 +454,12 @@ pub fn install_bundle_from(
     if !keep::mkdir_p(dir, err) {
         return false;
     }
-    let check = Check {
-        url,
-        sum: Some(("sha256", sha256)),
-    };
-    keep::adopt(
-        r,
-        &format!("{dir}/{}", base(tarball)),
-        tarball,
-        Some(&check),
-        out,
-        err,
-    );
-    if !r.fetch(url, Path::new(tarball), "sha256", sha256, err) {
-        return false;
-    }
     let Some(held) = hold(&Path::new(dir).join(".setup.lock"), out, err) else {
         return false;
     };
     if pcgr_bundle_ready(&dest) {
         let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle already present.");
-        return clean_archive(r, tarball, out, err);
+        return true;
     }
     if exists(&dest) {
         let _ = writeln!(
@@ -453,11 +468,14 @@ pub fn install_bundle_from(
         );
         return false;
     }
+    let Ok(archive_lock) = fetch_archive(r, dir, tarball, url, "sha256", sha256, out, err) else {
+        return false;
+    };
     clear_staging(dir, err);
     let Some(tmp) = staging(dir, err) else {
         return false;
     };
-    if !untar(tarball, &tmp, &held, out, err) || !pcgr_bundle_ready(&tmp) {
+    if !untar(tarball, &tmp, &held, archive_lock.as_ref(), out, err) || !pcgr_bundle_ready(&tmp) {
         keep::rm_rf(&[&tmp], err);
         let _ = writeln!(
             err,
@@ -469,9 +487,8 @@ pub fn install_bundle_from(
         keep::rm_rf(&[&tmp], err);
         return false;
     }
-    drop(held);
     let _ = writeln!(out, "[OK] PCGR/CPSR {bundle} bundle installed.");
-    clean_archive(r, tarball, out, err)
+    clean_archive(r, tarball, archive_lock.as_ref(), out, err)
 }
 
 /// install_vep_cache_opt_in: `setup.sh --vep-cache`, the cache of
@@ -482,7 +499,7 @@ pub fn vep_cache_opt_in(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
     let fin = format!("{dir}/homo_sapiens/{rel}_GRCh38");
     if is_file(&format!("{fin}/info.txt")) {
         let _ = writeln!(out, "[OK] VEP {rel} cache already present: {fin}");
-        return u8::from(!retry_archive_cleanup(r, "vep_cache", out, err));
+        return 0;
     }
     let archive = source_field(r, "vep_cache", "path", err).unwrap_or_default();
     if !disk_ok(r, &dir, 56, &format!("VEP {rel} cache"), &archive, out) {
@@ -534,7 +551,6 @@ pub fn clinical_data(
             let dest = format!("{g}/pcgr_data/{bundle}");
             if pcgr_bundle_ready(&dest) {
                 let _ = writeln!(out, "[OK] PCGR/CPSR bundle already present.");
-                rc |= u8::from(!retry_archive_cleanup(r, "pcgr_bundle", out, err));
                 continue;
             }
             let archive = source_field(r, "pcgr_bundle", "path", err).unwrap_or_default();
@@ -563,11 +579,6 @@ pub fn clinical_data(
         let info = format!("{dir}/homo_sapiens/{rel}_GRCh38/info.txt");
         if is_file(&info) {
             let _ = writeln!(out, "[OK] VEP {rel} cache already present.");
-            if r.vars.nonempty("SETUP_KEEP_DOWNLOADS") == Some("false") {
-                let clean = vep_cache_row(r, rel, err)
-                    .is_some_and(|row| retry_archive_cleanup(r, row, out, err));
-                rc |= u8::from(!clean);
-            }
             continue;
         }
         let peak = if rel == pcgr_vep { 52 } else { 56 };

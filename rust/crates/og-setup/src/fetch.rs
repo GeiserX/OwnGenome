@@ -663,6 +663,21 @@ pub enum Done {
 /// The error carries nothing: every failure is written to .err. first.
 #[allow(clippy::result_unit_err)]
 pub fn fetch(r: &Fetch, knobs: &Knobs, err: &mut dyn Write) -> Result<Done, ()> {
+    fetch_impl(r, knobs, err, false)
+}
+
+/// Fetch while the caller holds the destination lock across other work.
+/// The same read-only fallback as [`lock`] applies when the lock cannot be created.
+pub(crate) fn fetch_under_lock(r: &Fetch, knobs: &Knobs, err: &mut dyn Write) -> Result<Done, ()> {
+    fetch_impl(r, knobs, err, true)
+}
+
+fn fetch_impl(
+    r: &Fetch,
+    knobs: &Knobs,
+    err: &mut dyn Write,
+    already_locked: bool,
+) -> Result<Done, ()> {
     let name = url_name(r.url);
     let label = r.source.unwrap_or(name);
     let mut want = r.want.to_owned();
@@ -678,7 +693,7 @@ pub fn fetch(r: &Fetch, knobs: &Knobs, err: &mut dyn Write) -> Result<Done, ()> 
     }
     // The downloads folder may be shared: one fetch of a file at a time, from
     // the check of what is there to the rename of what was checked.
-    let _lock = if r.on_wrong == OnWrong::Refuse {
+    let _lock = if !already_locked && r.on_wrong == OnWrong::Refuse {
         match lock(r.dest, label, err) {
             Ok(l) => l,
             Err(()) => return Err(()),
