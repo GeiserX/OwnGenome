@@ -102,7 +102,7 @@
     DMPK     not in output -
     HTT      17/20      normal,normal  normal max 26
     FMR1     58         clinical significance uncertain (Stranger: premutation)  low confidence (fewer than 2 spanning reads, or the interval reaches the disease range), interval 55-60; Stranger normal max 44; The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test. (https://doi.org/10.1038/s41436-021-01115-y); FMR1 motif count: interrupted: AGG
-    C9ORF72  .          -  no call
+    C9ORF72  .          no call  no call
     ATXN1    30/37      clinical significance uncertain (Stranger: normal)  size not determined (flanking reads only), interval 30-30/35-40; Stranger normal max 35; The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test. (https://www.ncbi.nlm.nih.gov/books/NBK1184/)
     CFTR_T   5/7        -
     CFTR_TG  11/12      -

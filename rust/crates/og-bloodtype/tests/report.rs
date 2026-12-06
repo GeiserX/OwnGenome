@@ -849,6 +849,27 @@ fn duffy_weak_marker_follows_phase_or_reports_alternatives() {
 }
 
 #[test]
+fn an_unphased_fy125_prefers_fyb_gata_consistent_with_the_other_markers() {
+    let d = dir("duffy-partial-phase");
+    for (gata, weak) in [("0|1:7", "1|0:7"), ("1|0:7", "0|1:7")] {
+        let t = run(
+            &d,
+            &[
+                recf("FY_125", "GT:PS", "0/1:."),
+                recf("FY_GATA", "GT:PS", gata),
+                recf("FY_265", "GT:PS", weak),
+            ],
+            None,
+        );
+        let r = &t["Duffy"];
+        assert_eq!(r[..3], ["Fy(a+b-)", "FY*A weak/FY*B GATA", "medium"]);
+        assert!(r[3].contains("without shared phase the primary prediction puts it on Fyb"));
+        assert!(r[3].contains("primary phase could give Fy(a+wb-)"));
+        assert!(r[3].contains("possible alternative: Fy(a-b+w) (FY*A GATA/FY*X)"));
+    }
+}
+
+#[test]
 fn a_subtype_distinguishes_a2_from_c1061delc_on_the_o_chromosome() {
     let d = dir("a2-or-o0122");
     let abo = |subgroup: &str| {
