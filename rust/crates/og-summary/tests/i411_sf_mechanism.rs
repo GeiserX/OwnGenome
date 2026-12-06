@@ -102,6 +102,10 @@ fn hit(at: (&str, i128), gene: &str) -> Vec<String> {
 
 /// The tier from step 06 `hits` and the clinical VCF (`None`: no VCF).
 fn tier(hits: Vec<Vec<String>>, records: Option<&[String]>) -> Value {
+    tier_with_assets(ASSETS, hits, records)
+}
+
+fn tier_with_assets(assets: &str, hits: Vec<Vec<String>>, records: Option<&[String]>) -> Value {
     let h: Result<HitRecords, String> = Ok((Floor::default(), hits));
     let c = records.map(clinical);
     let d = DeletionInputs {
@@ -109,7 +113,7 @@ fn tier(hits: Vec<Vec<String>>, records: Option<&[String]>) -> Value {
         step35: Ok(None),
     };
     acmg_sf(&Inputs {
-        assets: ASSETS,
+        assets,
         hits: Some(&h),
         clinical: c.as_ref(),
         deletions: &d,
@@ -395,4 +399,80 @@ fn a_held_lmna_call_keeps_its_rule_condition_and_its_hold() {
     assert_eq!(review.len(), 1, "{v:?}");
     assert!(review[0].contains_key("call_evidence"), "{v:?}");
     assert!(s(review[0], "rule_condition").contains("cardiac"), "{v:?}");
+}
+
+fn held_hit(at: (&str, i128), gene: &str) -> Vec<String> {
+    let mut held = hit(at, gene);
+    held[8] = "GT".into();
+    held[9] = "0/1".into();
+    held
+}
+
+#[test]
+fn held_ttn_outside_high_psi_regions_cannot_hide_a_supported_finding() {
+    let gene = "TTN";
+    let v = tier(
+        vec![hit(TTN_A, gene), held_hit(TTN_LOW, gene)],
+        Some(&[stop(TTN_A, gene)]),
+    );
+    assert_eq!(of(&v, "clinvar_hits", gene).len(), 1, "{v:?}");
+    let apart = of(&v, "not_reported", gene);
+    assert_eq!(apart.len(), 1, "{v:?}");
+    assert!(apart[0].contains_key("call_evidence"));
+    assert!(s(apart[0], "reason").contains("outside"));
+}
+
+#[test]
+fn only_a_gene_rule_eligible_held_call_can_interrupt_recessive_review() {
+    // Use the shipped TTN region rule in a synthetic recessive panel to
+    // exercise eligibility independently of the actual dominant TTN rule.
+    let dir = std::env::temp_dir().join(format!(
+        "og-i411-sf-gate-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let table = std::fs::read_to_string(format!("{ASSETS}/acmg_sf.tsv")).unwrap();
+    let recessive = table.replacen(
+        "TTN\tHGNC:12403\tAD\tany\t",
+        "TTN\tHGNC:12403\tAR\tbiallelic\t",
+        1,
+    );
+    assert_ne!(table, recessive);
+    std::fs::write(dir.join("acmg_sf.tsv"), recessive).unwrap();
+
+    let gene = "TTN";
+    let cases = [
+        (TTN_LOW, false, "outside"),
+        (TTN_M, false, "not known here"),
+        (TTN_M, true, "No genotype quality or read depth"),
+    ];
+    let results = cases.map(|(site, truncating, reason)| {
+        let supported = [TTN_A, ("chr2", TTN_A.1 + 100)];
+        let mut records = supported.map(|at| stop(at, gene)).to_vec();
+        if truncating {
+            records.push(stop(site, gene));
+        }
+        let mut hits = supported.map(|at| hit(at, gene)).to_vec();
+        hits.push(held_hit(site, gene));
+        let v = tier_with_assets(dir.to_str().unwrap(), hits, Some(&records));
+        (truncating, reason, v)
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    for (eligible, held_reason, v) in results {
+        let reported = of(&v, "clinvar_hits", gene);
+        let apart = of(&v, "not_reported", gene);
+        assert_eq!(reported.len(), if eligible { 0 } else { 2 }, "{v:?}");
+        assert_eq!(apart.len(), if eligible { 3 } else { 1 }, "{v:?}");
+        let held = apart
+            .iter()
+            .find(|row| row.contains_key("call_evidence"))
+            .unwrap();
+        assert!(s(held, "reason").contains(held_reason), "{held:?}");
+        if eligible {
+            assert_eq!(s(apart[0], "reason"), og_summary::collect::phase::UNCLEAR);
+            assert_eq!(s(apart[1], "reason"), og_summary::collect::phase::UNCLEAR);
+        }
+    }
 }

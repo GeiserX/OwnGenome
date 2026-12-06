@@ -331,10 +331,15 @@ pub fn clinvar(
             // A ClinVar classification describes the sequence change. Short
             // reads cannot place it on the sole CYP21A2 copy of a chromosome.
             if g == "CYP21A2" && cyp21a2_q318x(&h) {
-                out.aside.push(format!(
+                let mut note = format!(
                     "{variant} in CYP21A2 (Q318X), {}. Carrier status requires CYP21A2 copy assignment",
                     h.significance
-                ));
+                );
+                if let Some(reason) = h.call_evidence {
+                    note.push_str(". ");
+                    note.push_str(reason);
+                }
+                out.aside.push(note);
                 continue;
             }
             if let Some(reason) = h.call_evidence {
