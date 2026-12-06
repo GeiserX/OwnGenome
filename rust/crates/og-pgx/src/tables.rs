@@ -10,6 +10,7 @@ use og_vcf::Gt;
 use pycompat::csv::{DictReader, DictRow, Quoting};
 use pycompat::text::{lower, split, strip};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 /// The header (`None` for an empty input) and rows of a TSV text.
 fn dict_rows(text: &str) -> Result<(Option<Vec<String>>, Vec<DictRow>), PyErr> {
@@ -524,28 +525,33 @@ pub(crate) fn clinical_clinvar_hits(
             }
         };
         let samples: Vec<_> = header.split('\t').skip(9).collect();
-        let column = match samples.as_slice() {
-            // Older step 06 outputs may use the caller's name for the sole sample.
-            [only] if !only.is_empty() => Some(9),
-            _ => {
-                let mut matches = samples
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, name)| **name == sample);
-                let column = matches.next().map(|(i, _)| 9 + i);
-                if matches.next().is_some() {
-                    return Err(PyErr::value(format!(
-                        "{path}: sample {sample:?} appears more than once in the VCF header"
-                    )));
-                }
-                column
-            }
+        let mut matches = samples
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| **name == sample);
+        let column = matches.next().map(|(i, _)| 9 + i);
+        if matches.next().is_some() {
+            return Err(PyErr::value(format!(
+                "{path}: sample {sample:?} appears more than once in the VCF header"
+            )));
         }
-        .ok_or_else(|| {
-            PyErr::value(format!(
-                "{path}: sample {sample:?} is absent from the VCF header"
-            ))
-        })?;
+        let column = column
+            .or_else(|| {
+                // Step 06 and Nextflow use the pipeline label in the filename
+                // and preserve the caller's sample name. The exact basename
+                // identifies a legacy alias only for a sole nonempty sample.
+                let [only] = samples.as_slice() else {
+                    return None;
+                };
+                let basename = Path::new(path).file_name().and_then(|name| name.to_str());
+                let expected = format!("{sample}_clinvar_hits.vcf");
+                (!only.is_empty() && basename == Some(expected.as_str())).then_some(9)
+            })
+            .ok_or_else(|| {
+                PyErr::value(format!(
+                    "{path}: sample {sample:?} is absent from the VCF header"
+                ))
+            })?;
         lines
             .filter_map(|line| {
                 let f: Vec<_> = line.split('\t').collect();

@@ -480,6 +480,58 @@ fn an_unsplit_clinvar_record_cannot_warn_for_an_uncarried_alt() {
 }
 
 #[test]
+fn clinvar_hits_sample_must_match_the_header_or_step_06_basename() {
+    let s = Scratch::new("clinvar-hits-sample");
+    let rep = report(&[gene(
+        "CYP2D6",
+        "*1",
+        "*1",
+        "Normal Metabolizer",
+        Some("2.0"),
+    )]);
+    let table = format!("{ASSETS}pgx_contraindications.tsv");
+    let absent = "sample \"S\" is absent from the VCF header";
+    let duplicate = "sample \"S\" appears more than once in the VCF header";
+    let single = "0/1:60:30";
+    let multiple = "0/1:60:30\t0/0:60:30";
+    fs::create_dir_all(s.0.join("S/clinvar")).unwrap();
+    for (path, names, genotypes, error) in [
+        ("OTHER_clinvar_hits.vcf", "OTHER", single, Some(absent)),
+        ("hits.vcf", "OTHER", single, Some(absent)),
+        ("OTHER_S_clinvar_hits.vcf", "OTHER", single, Some(absent)),
+        ("hits.vcf", "S", single, None),
+        ("S/clinvar/S_clinvar_hits.vcf", "CALLER", single, None),
+        ("S_clinvar_hits.vcf", "CALLER", single, None),
+        ("S_clinvar_hits.vcf", "OTHER\tTHIRD", multiple, Some(absent)),
+        ("S_clinvar_hits.vcf", "S\tS", multiple, Some(duplicate)),
+        ("S_clinvar_hits.vcf", "", single, Some(absent)),
+    ] {
+        let hits = s.put(
+            path,
+            &format!(
+                "##fileformat=VCFv4.3\n\
+                 #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{names}\n\
+                 chr15\t89300100\t.\tC\tT\t.\tPASS\tGENEINFO=POLG:5428;CLNSIG=Likely_pathogenic\tGT:GQ:DP\t{genotypes}\n"
+            ),
+        );
+        let (rc, rec, _, _) = run(
+            &s,
+            &rep,
+            &["--contraindications", &table, "--clinvar-hits", &hits],
+        );
+        let warning = rec.contains("WARNING: valproic acid -- POLG chr15:89300100 C>T");
+        assert_eq!(rc, 0, "{path}, {names:?}: {rec}");
+        if let Some(error) = error {
+            assert!(rec.contains(error), "{path}, {names:?}: {rec}");
+            assert!(rec.contains("Not checked:"), "{path}, {names:?}: {rec}");
+            assert!(!warning, "{path}, {names:?}: {rec}");
+        } else {
+            assert!(warning, "{path}, {names:?}: {rec}");
+        }
+    }
+}
+
+#[test]
 fn a_combinations_second_drug_is_on_the_list() {
     let want = "  WARNING: valproic acid -- POLG chr15:89300000 C>T, genotype 0/1, ClinVar Likely_pathogenic; ON THE MEDICATION LIST.";
     let rec = contra("contra", "lamotrigine/valproate 100/500 mg\n");

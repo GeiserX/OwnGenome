@@ -531,18 +531,24 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         .as_ref()
         .and_then(|r| r.steps.get("23"))
         .map(String::as_str);
-    // A clinical VCF older than this run, with step 23 not ok in it, is an
-    // earlier run's: the card says so, as the clinical section goes stale.
-    let earlier_mtime = match (&folder.run, &clinical_vcf_at) {
-        (Some(run), Some((p, _))) if step23 != Some("ok") => run
-            .started_epoch
-            .zip(pycompat::mtime::mtime(p).ok())
-            .filter(|&(started, m)| super::model::is_stale(m, started))
-            .map(|(_, m)| m),
-        _ => None,
+    // Match the section's stale rule for evidence reused by another step.
+    let earlier_mtime = |step: &str, path: &str| {
+        let run = folder.run.as_ref()?;
+        let started = run.started_epoch?;
+        if run.steps.get(step).is_some_and(|status| status == "ok") {
+            return None;
+        }
+        pycompat::mtime::mtime(path)
+            .ok()
+            .filter(|&mtime| super::model::is_stale(mtime, started))
     };
-    let earlier = earlier_mtime.is_some();
-    let earlier_vcf = earlier_mtime.and_then(super::time::utc_minute);
+    let earlier_clinical = clinical_vcf_at
+        .as_ref()
+        .and_then(|(path, _)| earlier_mtime("23", path));
+    let earlier_vcf = earlier_clinical.and_then(super::time::utc_minute);
+    let cpsr_hits = hits
+        .as_ref()
+        .filter(|hits| earlier_mtime("06", &hits.path).is_none());
     let acmg_sf: Read = match (hide, &hits) {
         (false, Some(h)) => AcmgCard::read_with_context(
             &acmg_card::Inputs {
@@ -583,11 +589,12 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             s: &s,
             index,
             find: &find,
+            cpsr_hits,
         },
         &hits,
         clinical_vcf
             .as_ref()
-            .filter(|_| !earlier)
+            .filter(|_| earlier_clinical.is_none())
             .and_then(|vcf| vcf.as_ref().ok()),
         &deletions,
         hide,
@@ -627,6 +634,7 @@ struct RestCtx<'a> {
     s: &'a str,
     index: &'a FolderIndex,
     find: &'a Find<'a>,
+    cpsr_hits: Option<&'a HitsVcf>,
 }
 
 /// The seven sections read on the calling thread, in order.
@@ -643,6 +651,7 @@ fn read_rest(
         s,
         index,
         find,
+        cpsr_hits,
     } = ctx;
     let one = |p: String| find(&[p]);
     let carrier = match hits {
@@ -667,14 +676,14 @@ fn read_rest(
         "cpsr/*.cpsr.*.classification.tsv.gz".to_owned(),
     ]);
     let cpsr = read_at(tsv.clone().or_else(|| html.clone()), |_| {
-        let floor = match hits {
+        let floor = match cpsr_hits {
             None => Ok(Floor::default()),
             Some(h) => h.read.as_ref().map(|(f, _)| *f).map_err(Clone::clone),
         };
         let primary_vcf = find(&[format!("vcf/{s}.vcf.gz"), format!("vcf/{s}.vcf")]);
         let array = match primary_vcf {
             Some((path, _)) => has_array_header(&path),
-            None => hits.as_ref().is_some_and(|h| has_array_header(&h.path)),
+            None => cpsr_hits.is_some_and(|h| has_array_header(&h.path)),
         };
         Cpsr::read_with_call_evidence(
             &cpsr::Inputs {
@@ -684,7 +693,7 @@ fn read_rest(
                 floor,
                 cdna: one(format!("cpsr/{s}_cpsr_cdna_check.tsv")).map(|(p, _)| p),
             },
-            hits.as_ref(),
+            cpsr_hits,
             clinical,
             array,
         )
@@ -883,6 +892,7 @@ fn pharmcat_at(index: &FolderIndex, input: &Input) -> Result<Option<PharmcatFile
 mod tests {
     use super::*;
     use crate::testutil::Dir;
+    use pycompat::json::Value;
     use std::time::{Duration, UNIX_EPOCH};
 
     fn dated(dir: &Dir, rel: &str, text: &str, seconds: u64) -> String {
@@ -907,10 +917,27 @@ mod tests {
         }
     }
 
+    fn cpsr_call_quality(summary: &Summary) -> (Value, Option<Value>) {
+        let section = summary
+            .sections
+            .iter()
+            .find(|s| s.spec.key == "cpsr")
+            .unwrap();
+        let Some(Data::Cpsr(cpsr)) = &section.data else {
+            panic!("expected CPSR data")
+        };
+        let comparison = cpsr.table.as_ref().unwrap().compare.as_ref().unwrap();
+        let [Value::Object(row)] = comparison.plp.as_slice() else {
+            panic!("expected a CPSR finding")
+        };
+        (
+            row["low_confidence"].clone(),
+            row.get("call_evidence").cloned(),
+        )
+    }
+
     #[test]
     fn cpsr_uses_current_call_evidence_when_the_clinical_vcf_is_earlier() {
-        use pycompat::json::Value;
-
         let dir = Dir::new("cpsr-clinical-freshness");
         let mut input = input(&dir);
         input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
@@ -931,25 +958,7 @@ mod tests {
             "VAR_ID\tSYMBOL\tCLASSIFICATION\tDP_CONTROL\n13_32340300_G_A\tBRCA2\tPathogenic\t30\n",
             started + 1,
         );
-        let quality = || {
-            let summary = collect(&input).unwrap();
-            let section = summary
-                .sections
-                .iter()
-                .find(|s| s.spec.key == "cpsr")
-                .unwrap();
-            let Some(Data::Cpsr(cpsr)) = &section.data else {
-                panic!("expected CPSR data")
-            };
-            let comparison = cpsr.table.as_ref().unwrap().compare.as_ref().unwrap();
-            let [Value::Object(row)] = comparison.plp.as_slice() else {
-                panic!("expected a CPSR finding")
-            };
-            (
-                row["low_confidence"].clone(),
-                row.get("call_evidence").cloned(),
-            )
-        };
+        let quality = || cpsr_call_quality(&collect(&input).unwrap());
         let held = (
             Value::Bool(true),
             Some(Value::Str(og_clinvar::MISSING_READ_QUALITY.to_owned())),
@@ -969,6 +978,54 @@ mod tests {
         let hit = hit.replace("0/1:40:30:15,15", "0/1:.:.:15,15");
         dated(&dir, hits, &format!("{header}{hit}"), started + 1);
         assert_eq!(quality(), held);
+    }
+
+    #[test]
+    fn cpsr_uses_current_or_completed_clinvar_hits() {
+        use super::super::model::State;
+
+        let dir = Dir::new("cpsr-clinvar-freshness");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        let started = 1_762_000_000;
+        let hits = "clinvar/S_clinvar_hits.vcf";
+        let hit = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchr13\t32340300\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675\tGT:GQ:DP:AD\t0/1:.:.:15,15\n";
+        dated(&dir, hits, hit, started - 1);
+        dated(
+            &dir,
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tDP_CONTROL\n13_32340300_G_A\tBRCA2\tPathogenic\t30\n",
+            started + 1,
+        );
+        let record_run = |result: &str| {
+            dated(
+                &dir,
+                "logs/run_status.tsv",
+                &format!("meta\tstarted_epoch\t{started}\nstep\t06\t{result}\n"),
+                started + 1,
+            );
+        };
+        let status = || {
+            let summary = collect(&input).unwrap();
+            let clinvar = summary
+                .sections
+                .iter()
+                .find(|s| s.spec.key == "clinvar")
+                .unwrap();
+            (clinvar.state, cpsr_call_quality(&summary))
+        };
+        let held = (
+            Value::Bool(true),
+            Some(Value::Str(og_clinvar::MISSING_READ_QUALITY.to_owned())),
+        );
+        assert_eq!(status(), (State::Ok, held.clone()));
+        record_run("failed (exit 1)");
+        assert_eq!(status(), (State::Stale, (Value::Bool(false), None)));
+        record_run("ok");
+        assert_eq!(status(), (State::Ok, held.clone()));
+        record_run("failed (exit 1)");
+        dated(&dir, hits, hit, started);
+        assert_eq!(status(), (State::Ok, held));
     }
 
     #[test]

@@ -1282,7 +1282,9 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     && !call.disease.mismatch
                     && row.genotype == Genotype::Het
                     && !matches!(row.decision, Some(Decision::Definitive(_)))
-                    && held.iter().any(|key| !same_allele(key, call.key))
+                    && held.iter().any(|key| {
+                        !same_allele(key, call.key) && !combined.shares_call_sequence(key, call.key)
+                    })
                 {
                     row.decision = Some(Decision::Unclear);
                     row.report = false;
