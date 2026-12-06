@@ -223,11 +223,8 @@ impl Observation {
             .any(|a| a.parse::<usize>().ok() == Some(self.alt))
     }
 
-    fn diploid_gt(&self, floor: i64) -> Option<(Option<usize>, Option<usize>)> {
-        if self.site.filter != "PASS"
-            || !self.sample_pass
-            || self.site.gq.is_none_or(|gq| gq < floor)
-        {
+    fn site_diploid_gt(&self) -> Option<(Option<usize>, Option<usize>)> {
+        if self.site.filter != "PASS" || !self.sample_pass {
             return None;
         }
         let allele = |a: &str| {
@@ -242,6 +239,16 @@ impl Observation {
         };
         let (a, b) = self.gt.split_once(['/', '|'])?;
         Some((allele(a)?, allele(b)?))
+    }
+
+    fn meets_gq_floor(&self, floor: i64) -> bool {
+        self.site.gq.is_some_and(|gq| gq >= floor)
+    }
+
+    fn diploid_gt(&self, floor: i64) -> Option<(Option<usize>, Option<usize>)> {
+        self.meets_gq_floor(floor)
+            .then(|| self.site_diploid_gt())
+            .flatten()
     }
 
     fn diploid(&self, floor: i64) -> Option<(usize, usize)> {
@@ -327,8 +334,8 @@ fn thiopurine_phenotype(
 const CYP2C19_STAR2_CORE: &str = "10-94781859-G-A";
 const CYP2C19_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
 
-/// Return evidence for a verified dosage, an observed ALT, or a passing
-/// genotype with an unknown allele at the matching marker.
+/// Return evidence for a verified dosage, an observed ALT, or an
+/// incomplete diploid GT at the matching marker with passing filters.
 fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Option<usize>)> {
     let dosage = cyp2c19_verified_dosage(rows, floor);
     let observed = rows
@@ -339,9 +346,11 @@ fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Opt
         })
         .or_else(|| rows.iter().find(|row| row.mentions_alt()))
         .or_else(|| {
-            rows.iter().find(|row| {
-                row.diploid_gt(floor)
-                    .is_some_and(|(a, b)| a.is_none() || b.is_none())
+            rows.iter().find(|row| match row.site_diploid_gt() {
+                Some((Some(_), None) | (None, Some(_))) => true,
+                // A fully missing GT keeps the existing quality requirement.
+                Some((None, None)) => row.meets_gq_floor(floor),
+                _ => false,
             })
         })?;
     Some((observed, dosage))
@@ -1036,7 +1045,7 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 ObservationSearch::AllMatching,
             ) {
                 Ok(rows) => rows,
-                Err(e) if failed => {
+                Err(e) => {
                     let _ = writeln!(
                         err,
                         "WARNING: could not query CYP2C19 rs4244285 in {} ({e}); no verified core dosage",
@@ -1044,7 +1053,6 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                     );
                     Vec::new()
                 }
-                Err(e) => return Err(Error::io(&e, &a.vcf)),
             };
             let marker = cyp2c19_marker(&rows, a.gq_floor);
             if let Some((_, Some(copies))) = marker {

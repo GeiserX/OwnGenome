@@ -19,7 +19,7 @@ use crate::runs::{self, Run};
 use crate::server::{AccessLog, Config};
 use indexmap::IndexMap;
 use jiff::tz::TimeZone;
-use og_render::model::{Malformed, Summary};
+use og_render::model::{Malformed, Summary, num};
 use og_render::sections::clinvar::D;
 use og_runlog::files;
 use og_runlog::state::{Inputs, RunState, State, StepState, trace_files};
@@ -372,16 +372,17 @@ pub const HEADLINE_KEYS: [&str; 11] = [
     "mito",
 ];
 
-/// Review disease-associated observations that passed the allele filter but
-/// cannot be attributed to the sample. The collector's annotation flag marks
-/// only retained ClinVar pathogenic or likely pathogenic observations.
+/// Review disease-associated observations whose origin is unresolved.
+/// The collector marks retained ClinVar P/LP rows and catalog-matching deletions.
 pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
     let unresolved = |row| get(row, "origin_unresolved").is_some_and(truthy);
     let annotated = get(data, "annotation").and_then(|a| get(a, "variants"));
+    let deletions = get(data, "deletions").and_then(|d| get(d, "listed"));
     matches!(annotated, Some(Value::Array(rows)) if rows.iter().any(unresolved))
         || matches!(get(data, "confirmed"), Some(Value::Array(rows)) if rows.iter().any(|row| {
             unresolved(row) && get_str(row, "filter") == Some("PASS")
         }))
+        || matches!(deletions, Some(Value::Array(rows)) if rows.iter().any(unresolved))
 }
 
 /// `(text, attention)` of section `key` from its helper, `None` for a key
@@ -462,12 +463,18 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
         }
         "mito" => {
             let lines = sec::mito::mito_lines(&x)?;
-            let review = mito_origin_needs_review(data);
-            let f = if review {
+            let a = get(data, "annotation").filter(|v| truthy(v));
+            let plp = or_zero(a.and_then(|a| get(a, "clinvar_plp")));
+            let origin_review = mito_origin_needs_review(data);
+            let filter_review = num(a.and_then(|a| get(a, "clinvar_plp_unresolved_filter")))
+                .is_some_and(|n| n > 0.0);
+            let f = if origin_review {
                 Some(
                     "Disease-associated mitochondrial observations need review because their origin is unresolved."
                         .into(),
                 )
+            } else if filter_review {
+                Some("ClinVar P/LP observations need review because their allele filters are unresolved.".into())
             } else {
                 lines
                     .iter()
@@ -475,9 +482,7 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
                     .or(lines.first())
                     .cloned()
             };
-            let a = get(data, "annotation").filter(|v| truthy(v));
-            let plp = or_zero(a.and_then(|a| get(a, "clinvar_plp")));
-            (f, positive(&plp)? || review)
+            (f, positive(&plp)? || origin_review || filter_review)
         }
         _ => return Ok(None),
     }))

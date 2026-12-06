@@ -296,6 +296,39 @@ run_expect 0 cpic-current-pypgx "${SCRIPTS}/27-cpic-lookup.sh" sample1
 docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
   "step 27 dropped a current PyPGx summary"
 
+# A replaced VCF invalidates an older PharmCAT report even without step 36
+# and regardless of whether step 32 just refreshed the comparison inputs.
+COMPARISON="${summary%/*}/sample1_pharmcat_comparison.tsv"
+mv -f "$summary" "$summary.saved"
+touch -t 202601011206 "$VCF"
+for mode in absent refreshed; do
+  if [ "$mode" = refreshed ]; then
+    mv -f "$summary.saved" "$summary"
+    touch -t 202601011207 "$summary"
+  fi
+  name="cpic-stale-pharmcat-$mode"
+  printf 'earlier CPIC output\n' > "$PHENO"
+  printf 'earlier recommendations\n' > "$REC"
+  printf 'earlier comparison\n' > "$COMPARISON"
+  : > "$FAKE_DOCKER_LOG"
+  run_expect 1 "$name" "${SCRIPTS}/27-cpic-lookup.sh" sample1
+  output_has "$name" 'PharmCAT report .* is older than its input VCF'
+  output_has "$name" 'Run step 07 again before step 27'
+  if grep -q 'og pgx cpic-report' "$FAKE_DOCKER_LOG"; then
+    fail "step 27 ran the parser with a PharmCAT report from before the VCF"
+  fi
+  [ ! -e "$PHENO" ] && [ ! -e "$REC" ] && [ ! -e "$COMPARISON" ] \
+    || fail "step 27 left an earlier CPIC result or comparison after refusing stale PharmCAT"
+done
+touch -t 202601011208 "$BASH_JSON"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 cpic-fresh-pharmcat "${SCRIPTS}/27-cpic-lookup.sh" sample1
+docker_log_has 'og pgx cpic-report .*--pypgx /genome/sample1/pypgx/sample1_pypgx_summary.tsv' \
+  "step 27 did not resume with a fresh report and a current PyPGx summary"
+touch -t 202601011100 "$VCF"
+touch -t 202601011203 "$BASH_JSON"
+touch -t 202601011204 "$summary"
+
 printf 'Gene\tDiplotype\tPhenotype\tStatus\nCYP2C19\t*1/*2\tIntermediate Metabolizer\tnon-normal\n' > "$PHENO"
 printf 'CPIC recommendations\n' > "$REC"
 touch -t 202601011204 "$PHENO" "$REC"

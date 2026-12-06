@@ -23,6 +23,9 @@ use pycompat::fmt::{repr as float_repr, round};
 use std::collections::HashMap;
 use std::io::Write;
 
+/// The annotation status for an ALT whose own Mutect2 filter cannot be read.
+pub const UNRESOLVED_ALLELE_FILTER: &str = "unresolved_allele_filter";
+
 /// Site FILTER is authoritative for a failed site. On a passing Mutect2
 /// site, the raw pipe-delimited AS_FilterStatus can still fail individual ALTs.
 pub(crate) fn allele_filter<'a>(site: &'a str, info: &'a str, alt: usize, n: usize) -> &'a str {
@@ -37,12 +40,12 @@ pub(crate) fn allele_filter<'a>(site: &'a str, info: &'a str, alt: usize, n: usi
     };
     let mut filters = raw.split('|');
     if filters.clone().count() != n {
-        return "unresolved_allele_filter";
+        return UNRESOLVED_ALLELE_FILTER;
     }
     match filters.nth(alt) {
         Some("SITE" | "PASS") => "PASS",
         Some(status) if !status.is_empty() && status != "." => status,
-        _ => "unresolved_allele_filter",
+        _ => UNRESOLVED_ALLELE_FILTER,
     }
 }
 

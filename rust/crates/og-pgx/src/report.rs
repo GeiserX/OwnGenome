@@ -262,6 +262,15 @@ pub fn unread_positions(g: &Value) -> Vec<String> {
 pub(crate) const CYP2C19_REVIEW: &str =
     "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
 
+pub(crate) fn cyp2c19_review_call() -> GeneCall {
+    GeneCall::single(
+        "CYP2C19".to_owned(),
+        "Indeterminate".to_owned(),
+        CYP2C19_REVIEW.to_owned(),
+        false,
+    )
+}
+
 /// PharmCAT lists the bases read at a variant even if its allele matcher
 /// could not name a diplotype. This is review evidence only. The JSON
 /// carries no GQ and cannot independently establish the full haplotypes.
@@ -417,6 +426,7 @@ fn diplotype_call(
     g: &Value,
     core: &CoreEvidence,
     allow_scalar: bool,
+    held_call: &mut Option<GeneCall>,
 ) -> Option<GeneCall> {
     if !matches!(g, Value::Object(_)) {
         return None;
@@ -436,7 +446,7 @@ fn diplotype_call(
             parsed.push((label, phenotype, called));
         }
     }
-    if name == "CYP2C19"
+    let needs_review = name == "CYP2C19"
         && match core {
             CoreEvidence::Absent => false,
             CoreEvidence::Conflict => true,
@@ -450,15 +460,27 @@ fn diplotype_call(
                                 || !explains_cyp2c19_core(dips.get(index).copied(), label, dosage)
                         })
             }
+        };
+
+    let source = build_gene_call(name, g, &dips, parsed);
+    if needs_review {
+        // Keep the first held source that named a diplotype, even if an
+        // earlier entry supplied only marker evidence.
+        if held_call.is_none() {
+            *held_call = source.filter(|call| call.called && !call.ambiguous());
         }
-    {
-        return Some(GeneCall::single(
-            name,
-            "Indeterminate".to_owned(),
-            CYP2C19_REVIEW.to_owned(),
-            false,
-        ));
+        Some(cyp2c19_review_call())
+    } else {
+        source
     }
+}
+
+fn build_gene_call(
+    name: String,
+    g: &Value,
+    dips: &[&Value],
+    parsed: Vec<(String, String, bool)>,
+) -> Option<GeneCall> {
     let (first_label, first_phenotype, called) = parsed.first()?.clone();
     if dips.is_empty() {
         return Some(GeneCall::single(name, first_label, first_phenotype, called));
@@ -519,25 +541,36 @@ pub enum Parsed {
 
 /// The gene calls of a report.
 pub fn parse_genes(data: &Value) -> Parsed {
+    parse_genes_with_core_hold(data).0
+}
+
+/// The reconciled calls and, when available, the source CYP2C19 diplotype
+/// that PharmCAT's own marker evidence held for review.
+pub(crate) fn parse_genes_with_core_hold(data: &Value) -> (Parsed, Option<GeneCall>) {
     let Value::Object(top) = data else {
-        return Parsed::UnknownFormat;
+        return (Parsed::UnknownFormat, None);
     };
     let mut calls = Vec::new();
+    let mut held_call = None;
     let core = top
         .get("genes")
         .map_or(CoreEvidence::Absent, cyp2c19_report_evidence);
     match top.get("genes") {
         Some(genes @ Value::Object(_)) => {
             visit_gene_objects(genes, |name, value| {
-                calls.extend(diplotype_call(name.to_owned(), value, &core, false));
+                calls.extend(diplotype_call(
+                    name.to_owned(),
+                    value,
+                    &core,
+                    false,
+                    &mut held_call,
+                ));
             });
         }
         Some(Value::Array(entries)) => {
-            calls.extend(
-                entries.iter().filter_map(|entry| {
-                    diplotype_call(listed_gene_name(entry), entry, &core, true)
-                }),
-            );
+            calls.extend(entries.iter().filter_map(|entry| {
+                diplotype_call(listed_gene_name(entry), entry, &core, true, &mut held_call)
+            }));
         }
         _ => match top.get("geneResults") {
             Some(Value::Array(results)) => {
@@ -553,7 +586,7 @@ pub fn parse_genes(data: &Value) -> Parsed {
                     ));
                 }
             }
-            _ => return Parsed::UnknownFormat,
+            _ => return (Parsed::UnknownFormat, None),
         },
     }
     // The first entry of a gene stands for it, unless a later CYP2C19 entry
@@ -568,11 +601,12 @@ pub fn parse_genes(data: &Value) -> Parsed {
             Some(_) => {}
         }
     }
-    if out.is_empty() {
+    let parsed = if out.is_empty() {
         Parsed::Empty
     } else {
         Parsed::Ok(out)
-    }
+    };
+    (parsed, held_call)
 }
 
 /// `{gene: [drug]}` from each gene's `relatedDrugs` (PharmCAT's gene-drug

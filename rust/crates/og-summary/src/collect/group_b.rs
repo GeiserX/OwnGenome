@@ -18,12 +18,14 @@ use super::clinical::{Clinical, Slivar};
 use super::clinvar::{ClinVar, Floor, HitsVcf};
 use super::cpsr::{self, Cpsr};
 use super::model::{Section, Spec, Summary};
-use super::pgx::{Cpic, Cyp2d6, Cyrius, PharmCat, Pypgx};
+use super::pgx::{Cpic, Cyp2d6, Cyrius, PgxFileStamp, PharmCat, Pypgx, read_pharmcat_report};
 use super::phase::{Context, Scope};
 use super::scan::FolderIndex;
 use super::sections::{Data, SampleQc};
 use super::two_hits::{self, DeletionInputs};
 use super::{Folder, Input, Read, read_at, with_mtime};
+use std::fs;
+use std::io::ErrorKind;
 
 /// The sections `og summary collect --only b` reads, in summary.json's order.
 pub const GROUP_B: [Spec; 10] = [
@@ -641,40 +643,7 @@ fn read_rest(
         Some(h) => Carrier::read_with_context(&input.assets, &h.read, deletions, context)
             .and_then(|c| with_mtime(&h.path, h.rel.clone(), Data::Carrier(c))),
     };
-    let pharmcat_file = pharmcat_at(index, input, s);
-    let pharmcat = pharmcat_file.as_ref().map_err(Clone::clone).and_then(|at| {
-        let Some(file) = at else { return Ok(None) };
-        let data = PharmCat::read(&file.path)?;
-        file.check_unchanged()?;
-        with_mtime(&file.path, file.rel.clone(), Data::PharmCat(data))
-    });
-    let cpic = read_at(one(format!("cpic/{s}_phenotypes.tsv")), |p| {
-        let chosen = pharmcat_file.as_ref().map_err(Clone::clone)?;
-        if let Some(file) = chosen
-            && file.mixed_layouts
-        {
-            let recommendations = crate::join(
-                super::text::dirname(p),
-                &format!("{}_cpic_recommendations.txt", input.sample),
-            );
-            for output in [p, recommendations.as_str()] {
-                if index.is_file(output) && file_mtime(output)? < file.modified {
-                    return Err(OLD_CPIC_OUTPUT.into());
-                }
-            }
-            // Do not import guidance from earlier files after a malformed
-            // replacement report has been selected.
-            pharmcat.as_ref().map_err(Clone::clone)?;
-        }
-        let cpic = Cpic::read_with_index(p, &input.sample, index)?;
-        if let Some(file) = chosen {
-            file.check_unchanged()?;
-        }
-        Ok(Data::Cpic(cpic))
-    });
-    let pypgx = read_at(one(format!("pypgx/{s}_pypgx_summary.tsv")), |p| {
-        Pypgx::read_with_index(p, &input.sample, index).map(Data::Pypgx)
-    });
+    let [pharmcat, cpic, pypgx] = read_pgx(input, s, index, find);
     let cyrius = read_at(
         find(&[
             format!("cyrius/{s}_cyp2d6.tsv"),
@@ -723,81 +692,166 @@ fn read_rest(
     [carrier, pharmcat, cpic, pypgx, cyrius, cpsr, slivar]
 }
 
-const OLD_CPIC_OUTPUT: &str =
-    "CPIC output predates the selected PharmCAT report. Run step 27 again.";
+fn read_pgx(input: &Input, s: &str, index: &FolderIndex, find: &Find<'_>) -> [Read; 3] {
+    let chosen = pharmcat_at(index, input);
+    let pharmcat = chosen.as_ref().map_err(Clone::clone).and_then(|file| {
+        let Some(file) = file else { return Ok(None) };
+        let data = PharmCat::from_bytes(&file.path, file.read_bytes()?)?;
+        Ok(Some((
+            file.rel.clone(),
+            file.stamp.mtime(),
+            Data::PharmCat(data),
+        )))
+    });
+    let mut cpic = (|| {
+        let Some((path, rel)) = find(&[format!("cpic/{s}_phenotypes.tsv")]) else {
+            return Ok(None);
+        };
+        let file = chosen.as_ref().map_err(Clone::clone)?;
+        if file.as_ref().is_some_and(|file| file.mixed_layouts) {
+            // A malformed winner in a mixed layout cannot identify the
+            // report that produced earlier guidance.
+            pharmcat.as_ref().map_err(Clone::clone)?;
+        }
+        let report_mtime = file.as_ref().map(|file| file.stamp.mtime_ns());
+        let (data, stamp) = Cpic::read_with_index(&path, &input.sample, index, report_mtime)?;
+        Ok(Some((rel, stamp.mtime(), Data::Cpic(data))))
+    })();
+    let mut pypgx = (|| {
+        let Some((path, rel)) = find(&[format!("pypgx/{s}_pypgx_summary.tsv")]) else {
+            return Ok(None);
+        };
+        let report_mtime = match (&chosen, &pharmcat) {
+            (Ok(Some(file)), Ok(Some(_))) => Some(file.stamp.mtime_ns()),
+            _ => None,
+        };
+        let (data, stamp) = Pypgx::read_with_index(&path, &input.sample, index, report_mtime)?;
+        Ok(Some((rel, stamp.mtime(), Data::Pypgx(data))))
+    })();
+    let has_comparison =
+        matches!(&pypgx, Ok(Some((_, _, Data::Pypgx(data)))) if data.comparison.is_some());
+    if (matches!(&cpic, Ok(Some(_))) || has_comparison)
+        && let Ok(file) = &chosen
+        && let Err(why) = check_selected_report(index, input, file.as_ref())
+    {
+        if matches!(&cpic, Ok(Some(_))) {
+            cpic = Err(why);
+        }
+        if let Ok(Some((_, _, Data::Pypgx(data)))) = &mut pypgx {
+            data.comparison = None;
+        }
+    }
+    [pharmcat, cpic, pypgx]
+}
+
 const CHANGED_PHARMCAT_REPORT: &str =
     "The selected PharmCAT report changed while the summary was being read. Run step 27 again.";
 
 struct PharmcatFile {
     path: String,
     rel: String,
-    modified: i128,
+    stamp: PgxFileStamp,
     mixed_layouts: bool,
 }
 
 impl PharmcatFile {
-    fn check_unchanged(&self) -> Result<(), String> {
-        if file_mtime(&self.path).ok() == Some(self.modified) {
-            Ok(())
-        } else {
-            Err(CHANGED_PHARMCAT_REPORT.into())
+    fn read_bytes(&self) -> Result<Vec<u8>, String> {
+        let (raw, stamp) = read_pharmcat_report(&self.path)?;
+        if stamp != self.stamp {
+            return Err(CHANGED_PHARMCAT_REPORT.into());
         }
+        Ok(raw)
     }
 }
 
-fn file_mtime(path: &str) -> Result<i128, String> {
-    pycompat::mtime::mtime_ns(path).map_err(|e| format!("{}: {e}", crate::basename(path)))
-}
-
-/// Like the Bash CPIC script, choose the newest report across both layouts.
-/// An equal timestamp can only be resolved if the reports are identical.
-fn pharmcat_at(
+fn check_selected_report(
     index: &FolderIndex,
     input: &Input,
-    s: &str,
-) -> Result<Option<PharmcatFile>, String> {
-    let [nextflow, bash] = ["pharmcat", "vcf"].map(|dir| {
-        [
-            format!("{dir}/{s}.report.json"),
-            format!("{dir}/*.report.json"),
-            format!("{dir}/*_pharmcat.json"),
-        ]
-        .iter()
-        .flat_map(|pattern| index.all(pattern))
-        .collect::<Vec<_>>()
-    });
-    let mixed_layouts = !nextflow.is_empty() && !bash.is_empty();
-    let mut seen = std::collections::HashSet::new();
+    original: Option<&PharmcatFile>,
+) -> Result<(), String> {
+    match (original, pharmcat_at(index, input)) {
+        (None, Ok(None)) => Ok(()),
+        (Some(old), Ok(Some(new))) if old.rel == new.rel && old.stamp == new.stamp => Ok(()),
+        (_, Err(why)) => Err(format!("{CHANGED_PHARMCAT_REPORT} {why}")),
+        _ => Err(CHANGED_PHARMCAT_REPORT.into()),
+    }
+}
+
+/// Scan the two report directories again when checking the winner. The
+/// collection index predates files another process publishes during the read.
+/// Like the Bash CPIC script, select the newest report, considering exact
+/// and alternate sample names in both layouts. Equal times require equal bytes.
+fn pharmcat_at(index: &FolderIndex, input: &Input) -> Result<Option<PharmcatFile>, String> {
+    let preferred = format!("{}.report.json", input.sample);
     let mut reports = Vec::new();
-    for rel in nextflow
-        .into_iter()
-        .chain(bash)
-        .filter(|rel| seen.insert(*rel))
-    {
-        let path = crate::join(&input.sample_dir, rel);
-        if !index.allows(&path) {
+    let mut layouts = 0;
+    for dir in ["pharmcat", "vcf"] {
+        let folder = crate::join(&input.sample_dir, dir);
+        if !index.allows(&folder) {
             continue;
         }
-        reports.push(PharmcatFile {
-            modified: file_mtime(&path)?,
-            path,
-            rel: rel.to_owned(),
-            mixed_layouts,
-        });
+        let entries = match fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                continue;
+            }
+            Err(e) => return Err(format!("{dir}: {e}")),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let name = entry.map_err(|e| format!("{dir}: {e}"))?.file_name();
+            let Ok(name) = name.into_string() else {
+                continue;
+            };
+            let rank = if name == preferred {
+                0
+            } else if name.starts_with('.') {
+                continue;
+            } else if name.ends_with(".report.json") {
+                1
+            } else if name.ends_with("_pharmcat.json") {
+                2
+            } else {
+                continue;
+            };
+            names.push((rank, name));
+        }
+        names.sort_unstable();
+        let before = reports.len();
+        for (_, name) in names {
+            let rel = format!("{dir}/{name}");
+            let path = crate::join(&input.sample_dir, &rel);
+            if !index.allows(&path) {
+                continue;
+            }
+            let meta = match fs::metadata(&path) {
+                Ok(meta) if meta.is_file() => meta,
+                Ok(_) => continue,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(format!("{rel}: {e}")),
+            };
+            reports.push(PharmcatFile {
+                stamp: PgxFileStamp::from_metadata(&meta),
+                path,
+                rel,
+                mixed_layouts: false,
+            });
+        }
+        layouts += usize::from(reports.len() != before);
     }
-    reports.sort_by_key(|f| std::cmp::Reverse(f.modified));
+    reports.sort_by_key(|f| std::cmp::Reverse(f.stamp.mtime_ns()));
     let mut reports = reports.into_iter();
-    let Some(newest) = reports.next() else {
+    let Some(mut newest) = reports.next() else {
         return Ok(None);
     };
+    newest.mixed_layouts = layouts == 2;
     let mut tied = reports
-        .take_while(|f| f.modified == newest.modified)
+        .take_while(|file| file.stamp.mtime_ns() == newest.stamp.mtime_ns())
         .peekable();
     if tied.peek().is_some() {
-        let read = |f: &PharmcatFile| std::fs::read(&f.path).map_err(|e| format!("{}: {e}", f.rel));
-        let expected = read(&newest)?;
+        let expected = newest.read_bytes()?;
         for file in tied {
-            if read(&file)? != expected {
+            if file.read_bytes()? != expected {
                 return Err(format!(
                     "Conflicting PharmCAT reports have the same newest modification time: {} and {}. Run step 07 again.",
                     newest.rel, file.rel
@@ -811,26 +865,160 @@ fn pharmcat_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::Dir;
     use std::time::{Duration, UNIX_EPOCH};
+
+    fn dated(dir: &Dir, rel: &str, text: &str, seconds: u64) -> String {
+        let path = dir.put(rel, text);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+        path
+    }
+
+    fn input(dir: &Dir) -> Input {
+        Input {
+            sample: "S".into(),
+            sample_dir: dir.0.display().to_string(),
+            declared_sex: None,
+            assets: String::new(),
+            group: super::super::Group::B,
+            tables: String::new(),
+        }
+    }
 
     #[test]
     fn cpic_rejects_a_pharmcat_report_changed_after_selection() {
-        let dir = crate::testutil::Dir::new("pharmcat-changed-after-selection");
-        let rel = "synthetic.report.json";
-        let path = dir.put(rel, r#"{"pharmcatVersion":"3.4.0"}"#);
-        let file = PharmcatFile {
-            path: path.clone(),
-            rel: rel.to_owned(),
-            modified: file_mtime(&path).unwrap(),
-            mixed_layouts: true,
+        let dir = Dir::new("pharmcat-changed-after-selection");
+        let input = input(&dir);
+        let rel = "vcf/S.report.json";
+        let report = r#"{"pharmcatVersion":"3.4.0"}"#;
+        let path = dated(&dir, rel, report, 10);
+        let index = FolderIndex::walk(&dir.0);
+        let selected = pharmcat_at(&index, &input).unwrap().unwrap();
+        assert!(check_selected_report(&index, &input, Some(&selected)).is_ok());
+        let replacement = dated(&dir, "restored.json", report, 10);
+        fs::rename(replacement, path).unwrap();
+        assert_eq!(selected.read_bytes().unwrap_err(), CHANGED_PHARMCAT_REPORT);
+        assert_eq!(
+            check_selected_report(&index, &input, Some(&selected)).unwrap_err(),
+            CHANGED_PHARMCAT_REPORT
+        );
+    }
+
+    #[test]
+    fn recheck_sees_a_newer_report_absent_from_the_collection_index() {
+        let dir = Dir::new("pharmcat-new-winner");
+        let input = input(&dir);
+        let old = r#"{"pharmcatVersion":"3.4.0"}"#;
+        let new = r#"{"pharmcatVersion":"3.5.0"}"#;
+        dated(&dir, "vcf/S.report.json", old, 10);
+        let index = FolderIndex::walk(&dir.0);
+        let selected = pharmcat_at(&index, &input).unwrap().unwrap();
+        dated(&dir, "pharmcat/S.report.json", old, 9);
+        assert!(check_selected_report(&index, &input, Some(&selected)).is_ok());
+        dated(&dir, "pharmcat/S.report.json", new, 10);
+        assert!(
+            check_selected_report(&index, &input, Some(&selected))
+                .unwrap_err()
+                .contains("Conflicting PharmCAT reports")
+        );
+        dated(&dir, "pharmcat/S.report.json", new, 11);
+        assert_eq!(
+            check_selected_report(&index, &input, Some(&selected)).unwrap_err(),
+            CHANGED_PHARMCAT_REPORT
+        );
+    }
+
+    fn collect_pgx(dir: &Dir) -> [Read; 3] {
+        let input = input(dir);
+        let index = FolderIndex::walk(&dir.0);
+        let find = |patterns: &[String]| {
+            index
+                .first(patterns)
+                .map(|rel| (dir.path(rel), rel.to_owned()))
         };
-        assert_eq!(file.check_unchanged(), Ok(()));
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .unwrap()
-            .set_modified(UNIX_EPOCH + Duration::from_secs(1_762_000_000))
-            .unwrap();
-        assert_eq!(file.check_unchanged().unwrap_err(), CHANGED_PHARMCAT_REPORT);
+        read_pgx(&input, "S", &index, &find)
+    }
+
+    const PHARM: &str = "pharmcat/S.report.json";
+    const PHEN: &str = "cpic/S_phenotypes.tsv";
+    const REC: &str = "cpic/S_cpic_recommendations.txt";
+    const PYPGX: &str = "pypgx/S_pypgx_summary.tsv";
+    const COMP: &str = "pypgx/S_pharmcat_comparison.tsv";
+    const REPORT: &str = r#"{"pharmcatVersion":"synthetic"}"#;
+    const ROWS: &str = "Gene\tDiplotype\tPhenotype\tStatus\nCYP2D6\t*1/*1\tNormal\tnormal\n";
+
+    #[test]
+    fn cpic_checks_the_age_of_each_output_with_even_one_report_layout() {
+        let dir = Dir::new("cpic-output-freshness");
+        dated(&dir, PHARM, REPORT, 11);
+        dated(&dir, PHEN, ROWS, 10);
+        dated(&dir, REC, "WARNING: valid example\n", 11);
+        let [_, pheno_stale, _] = collect_pgx(&dir);
+        assert!(pheno_stale.unwrap_err().contains("CPIC output predates"));
+
+        dated(&dir, PHEN, ROWS, 11);
+        dated(&dir, REC, "WARNING: earlier example\n", 10);
+        let [_, rec_stale, _] = collect_pgx(&dir);
+        assert!(rec_stale.unwrap_err().contains("CPIC output predates"));
+
+        dated(&dir, REC, "WARNING: valid example\n", 11);
+        let [_, good, _] = collect_pgx(&dir);
+        let Some((_, mtime, Data::Cpic(good))) = good.unwrap() else {
+            panic!("expected fresh CPIC data");
+        };
+        assert_eq!(mtime, 11.0);
+        assert_eq!(good.warnings, ["valid example"]);
+    }
+
+    fn pypgx_comparison(dir: &Dir) -> Pypgx {
+        let [_, _, pypgx] = collect_pgx(dir);
+        let Some((_, _, Data::Pypgx(data))) = pypgx.unwrap() else {
+            panic!("expected PyPGx data");
+        };
+        assert_eq!(data.genes_called, 1);
+        data
+    }
+
+    #[test]
+    fn comparison_uses_both_baselines_and_counts_exact_unresolved_rows() {
+        let dir = Dir::new("pharmcat-pypgx-comparison");
+        dated(&dir, PHARM, REPORT, 10);
+        dated(&dir, PYPGX, ROWS, 11);
+        let match_rows = "Match\nNo\nYes\npypgx only\nPharmCAT only\nunresolved\nunresolved\nUnresolved\nunresolved \n";
+        dated(&dir, COMP, match_rows, 11);
+        let pypgx = pypgx_comparison(&dir);
+        assert_eq!(pypgx.comparison, Some([1, 2, 1]));
+        let pycompat::json::Value::Object(data) = pypgx.to_json() else {
+            unreachable!()
+        };
+        let pycompat::json::Value::Object(comparison) = &data["comparison"] else {
+            unreachable!()
+        };
+        assert_eq!(comparison["unresolved"], pycompat::json::Value::Int(2));
+
+        // The report can be older than the sidecar while PyPGx has moved on.
+        dated(&dir, PYPGX, ROWS, 12);
+        assert_eq!(pypgx_comparison(&dir).comparison, None);
+        dated(&dir, PYPGX, ROWS, 11);
+        dated(&dir, "vcf/S_pharmcat.json", REPORT, 12);
+        assert_eq!(pypgx_comparison(&dir).comparison, None);
+
+        // A PyPGx-only folder still imports step 32; public readers without
+        // a report-selection context retain the legacy sidecar behavior.
+        fs::remove_file(dir.path(PHARM)).unwrap();
+        fs::remove_file(dir.path("vcf/S_pharmcat.json")).unwrap();
+        assert_eq!(pypgx_comparison(&dir).comparison, None);
+        assert_eq!(
+            Pypgx::read(&dir.path(PYPGX), "S").unwrap().comparison,
+            Some([1, 2, 1])
+        );
+        fs::remove_file(dir.path(PYPGX)).unwrap();
+        dated(&dir, PHARM, REPORT, 10);
+        assert!(matches!(collect_pgx(&dir)[2], Ok(None)));
     }
 }

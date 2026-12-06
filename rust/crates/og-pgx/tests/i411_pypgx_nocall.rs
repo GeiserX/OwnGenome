@@ -256,15 +256,80 @@ fn pypgx_does_not_call_rapid_metabolism_against_a_held_core_result() {
         "Gene\tDiplotype\tPhenotype\nCYP2C19\t*1/*17\tRapid Metabolizer\n",
     );
     let comp = s.0.join("comparison.tsv").to_string_lossy().into_owned();
-    let (rc, rec, _, comparison) = run(&s, &rep, &["--pypgx", &pg, "--comparison", &comp]);
+    let (rc, rec, rows, comparison) = run(&s, &rep, &["--pypgx", &pg, "--comparison", &comp]);
     assert_eq!(rc, 0, "{rec}");
+    assert_eq!(
+        row(&rows, "CYP2C19").unwrap(),
+        &["CYP2C19", "Indeterminate", CORE_REVIEW, "not called"]
+    );
     let c = row(&comparison, "CYP2C19").expect("review remains visible in comparison");
-    assert_eq!(&c[2..5], ["*1/*17", "unresolved", "unresolved"], "{c:?}");
+    assert_eq!(
+        &c[1..],
+        [
+            "*1/*2",
+            "*1/*17",
+            "unresolved",
+            "unresolved",
+            "Intermediate Metabolizer",
+            "Rapid Metabolizer",
+        ]
+    );
     assert!(
         rec.contains("excluded from guidance pending confirmation"),
         "{rec}"
     );
     assert!(!rec.contains("pypgx (step 32) called *1/*17"), "{rec}");
+}
+
+#[test]
+fn matching_diplotypes_stay_unresolved_when_pharmcat_holds_its_call() {
+    let s = Scratch::new("held-cyp2c19-matching");
+    let held = cyp2c19_with_core("A/A");
+    let corroborated = cyp2c19_with_core("G/A");
+    let earlier = gene("CYP2C19", "*2", "*2", "Poor Metabolizer", None);
+    let object = held.split_once(':').unwrap().1.strip_suffix('}').unwrap();
+    let listed = format!(r#"{{"genes":[{object},"geneSymbol":"CYP2C19"}}]}}"#);
+    let scalar = r#"{"genes":[{"gene":"CYP2C19","diplotype":"*1/*2",
+        "phenotype":"Intermediate Metabolizer","variants":[{"dbSnpId":"rs4244285","call":"A/A"}]}]}"#;
+    let legacy = r#"{"geneResults":[{"gene":"CYP2C19","diplotype":"*1/*2",
+        "phenotype":"Intermediate Metabolizer"}]}"#;
+    let pg = s.put(
+        "pypgx.tsv",
+        "Gene\tDiplotype\tPhenotype\nCYP2C19\t*1/*2\tIntermediate Metabolizer\n",
+    );
+    let comp = s.0.join("comparison.tsv").to_string_lossy().into_owned();
+    for (layout, rep, expected) in [
+        ("flat", report(std::slice::from_ref(&held)), "unresolved"),
+        (
+            "nested with an earlier accepted source",
+            report(&[format!(r#""CPIC":{{{earlier}}},"DPWG":{{{held}}}"#)]),
+            "unresolved",
+        ),
+        ("list", listed, "unresolved"),
+        ("scalar list", scalar.to_owned(), "unresolved"),
+        ("corroborated", report(&[corroborated]), "Yes"),
+        ("legacy", legacy.to_owned(), "Yes"),
+    ] {
+        let (rc, rec, rows, comparison) = run(&s, &rep, &["--pypgx", &pg, "--comparison", &comp]);
+        assert_eq!(rc, 0, "{layout}: {rec}");
+        let c = row(&comparison, "CYP2C19").unwrap();
+        let called_by = if expected == "Yes" {
+            "both"
+        } else {
+            "unresolved"
+        };
+        let status = if expected == "Yes" {
+            "non-normal"
+        } else {
+            "not called"
+        };
+        assert_eq!(
+            &c[1..5],
+            ["*1/*2", "*1/*2", expected, called_by],
+            "{layout}"
+        );
+        assert_eq!(row(&rows, "CYP2C19").unwrap()[3], status, "{layout}");
+    }
 }
 
 /// The phenoconversion column of CYP2D6 and the recommendations text for a
