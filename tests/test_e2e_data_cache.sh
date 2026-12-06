@@ -177,6 +177,29 @@ elif pgrep -P "$kp" > /dev/null 2>&1 || kill -0 "$kp" 2> /dev/null; then
   echo "FAIL: kill_tree left the parent or its child running"; failed=1
 else echo "PASS: kill_tree stops the parent first, so it starts nothing after its child is stopped"; fi
 
+# --- within: the watchdog finishes cleanup after stopping the job ------------
+fn=$(sed -n '/^within() {/,/^}/p' "$RUN")
+[ -n "$fn" ] || { echo "FAIL: no within function in e2e-run.sh"; exit 1; }
+if (
+  eval "$fn"
+  owner=$BASHPID
+  # shellcheck disable=SC2329 # called by within, which is loaded above
+  kill_tree() {
+    if [ "$BASHPID" = "$owner" ]; then
+      : > "${KT}/watchdog-cancelled"
+    fi
+    kill -TERM "$1" 2> /dev/null || true
+    if [ "$BASHPID" != "$owner" ]; then
+      sleep 0.1
+      : > "${KT}/cleanup-finished"
+    fi
+  }
+  rc=0
+  within 0 sleep 30 || rc=$?
+  [ "$rc" = 124 ] && [ -f "${KT}/cleanup-finished" ] && [ ! -f "${KT}/watchdog-cancelled" ]
+); then echo "PASS: within waits for the timeout cleanup to finish"
+else echo "FAIL: within cancelled its watchdog before timeout cleanup finished"; failed=1; fi
+
 # --- free-disk: a cleanup that fails is named in the summary -----------------
 # The action's script, run as GitHub runs a composite bash step, with sudo,
 # docker and df faked on PATH: sudo fails for the planted path, docker's prune
