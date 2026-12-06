@@ -207,8 +207,10 @@
         component ? 'Component lengths. SCA8 ranges use combined CTA + CTG lengths.' :
         thresholds ? 'scale 0 to ' + max : 'No Stranger thresholds for this locus. Scale 0 to ' + max + '.']
         .filter(Boolean).join(' · ');
-      var quiet = ['', 'normal', 'no call', 'not sized', 'not clinically graded', 'within the usual combined size range'];
-      var flagged = quiet.indexOf((l.status || '').split(' (Stranger:')[0]) < 0;
+      var quiet = ['', 'normal', 'no call', 'not sized', 'not clinically graded',
+        'within the usual size range', 'within the usual combined size range'];
+      var reading = (l.status || '').split(' (Stranger:')[0];
+      var flagged = reading.split(',').some(function (token) { return quiet.indexOf(token.trim()) < 0; });
       add(box, wrow(whead(l.locus, (l.repeat_count || '.') + ' repeats', st), trackOf(max, parts), legend, flagged ? 'w-attn' : ''));
     });
     add(box, el('p', { 'class': 'w-key dim' }, 'Tick: an allele’s repeat count; line: its 95% interval; hollow: not sized ' +
