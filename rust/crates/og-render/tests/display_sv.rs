@@ -564,6 +564,73 @@ fn the_kiv2_headline_says_the_interval_is_read_sampling() {
     );
 }
 
+/// A step 09 summary with the given saved repeat rows.
+fn repeat_loci(rows: &[&str]) -> Summary {
+    summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": {}, "loci": [{}], "stranger": true}}"#,
+            rows.len(),
+            rows.join(", ")
+        ),
+    ))
+}
+
+#[test]
+fn repeat_status_shows_a_no_call_without_a_stranger_grade() {
+    let (txt, page) = reports(&repeat_loci(&[
+        r#"{"locus": "HTT", "sizing": "no_call", "repeat_count": ".", "status": ""}"#,
+        r#"{"locus": "MUC1", "sizing": "no_call", "repeat_count": ".", "not_graded": "reference >300 bp"}"#,
+        r#"{"locus": "ATXN2", "sizing": "no_call", "repeat_count": ".", "status": "normal"}"#,
+    ]));
+    let card = frame(&page, "expansions");
+    for locus in ["HTT", "MUC1", "ATXN2"] {
+        assert!(
+            txt.lines().any(|line| line
+                .split_whitespace()
+                .take(4)
+                .eq([locus, ".", "no", "call"])),
+            "{locus}: {txt}"
+        );
+        assert!(
+            card.contains(&format!("<td>{locus}</td><td>.</td><td>no call</td>")),
+            "{locus}: {card}"
+        );
+    }
+}
+
+#[test]
+fn repeat_status_reserves_combined_normal_size_for_atxn8os() {
+    let (txt, page) = reports(&repeat_loci(&[
+        r#"{"locus": "ATXN8OS", "sizing": "sized", "repeat_count": "19", "clinical_status": "normal"}"#,
+        r#"{"locus": "ATXN2", "sizing": "sized", "repeat_count": "22", "clinical_status": "normal", "status": "normal"}"#,
+    ]));
+    let card = frame(&page, "expansions");
+    for (locus, count, status) in [
+        ("ATXN8OS", "19", "within the usual combined size range"),
+        (
+            "ATXN2",
+            "22",
+            "within the usual size range (Stranger: normal)",
+        ),
+    ] {
+        assert!(
+            txt.lines().any(|line| {
+                line.trim_start().starts_with(locus) && line.trim_end().ends_with(status)
+            }),
+            "{locus}: {txt}"
+        );
+        assert!(
+            card.contains(&format!(
+                "<td>{locus}</td><td>{count}</td><td>{status}</td>"
+            )),
+            "{locus}: {card}"
+        );
+    }
+}
+
 // --- STRchive associations without a clinical grade -----------------------------------
 
 /// An expansions section whose one locus, `locus`, Stranger flags as a

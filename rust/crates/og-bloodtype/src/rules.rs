@@ -1004,8 +1004,7 @@ fn system_duffy(sites: &Genotyped) -> Row {
     }
     let sites = [s125, sg, s265];
     let mut predictions = Vec::new();
-    // Start with the promoter and weak marker on Fyb when phase is unavailable.
-    // Enumerating both orientations covers distinct phase sets and homozygotes.
+    // Enumerate compatible orientations for distinct phase sets and homozygotes.
     for mask in 0..8 {
         let alleles = std::array::from_fn(|i| match sites[i].n {
             Some(1) => {
@@ -1016,28 +1015,46 @@ fn system_duffy(sites: &Genotyped) -> Row {
             _ => [false; 2],
         });
         if duffy_orientation(sites, alleles) {
-            let prediction = duffy_prediction(alleles);
+            let gata_on_fyb =
+                (s125.n == Some(1) && sg.n == Some(1)).then_some(alleles[0] == alleles[1]);
+            let prediction = (duffy_prediction(alleles), gata_on_fyb);
             if !predictions.contains(&prediction) {
                 predictions.push(prediction);
             }
         }
     }
-    let mut predictions = predictions.into_iter();
-    let (mut phenotype, genotype) = predictions.next().expect("a Duffy orientation exists");
-    let alternatives: Vec<String> = predictions.map(|(p, g)| format!("{p} ({g})")).collect();
+    // Prefer the conventional Fyb promoter orientation among compatible predictions.
+    let primary = predictions
+        .iter()
+        .position(|(_, gata_on_fyb)| *gata_on_fyb == Some(true))
+        .unwrap_or(0);
+    let ((mut phenotype, genotype), gata_on_fyb) = predictions.remove(primary);
+    let alternatives: Vec<String> = predictions
+        .into_iter()
+        .map(|((p, g), _)| format!("{p} ({g})"))
+        .collect();
     let mut extra = Vec::new();
     if sg.n.is_some_and(|n| n != 0) {
         let promoter = "c.-67T>C (GATA box) stops Duffy expression on red cells only";
-        extra.push(match (&s125.phase, &sg.phase) {
-            (Some(p), Some(q)) if s125.n == Some(1) && sg.n == Some(1) && p.block == q.block => {
-                let antigen = if p.alt_on == q.alt_on { "Fyb" } else { "Fya" };
-                format!("{promoter}; the VCF's phase puts it on the {antigen} chromosome")
+        if let Some(gata_on_fyb) = gata_on_fyb {
+            let antigen = if gata_on_fyb { "Fyb" } else { "Fya" };
+            if matches!((&s125.phase, &sg.phase), (Some(p), Some(q)) if p.block == q.block) {
+                extra.push(format!(
+                    "{promoter}; the VCF's phase puts it on the {antigen} chromosome"
+                ));
+            } else {
+                let allele = if genotype.split('/').any(|allele| allele == "FY*B GATA") {
+                    " (FY*02N.01)"
+                } else {
+                    ""
+                };
+                extra.push(format!(
+                    "{promoter}; without shared phase the primary prediction puts it on {antigen}{allele}"
+                ));
             }
-            _ if s125.n == Some(1) && sg.n == Some(1) => {
-                format!("{promoter}; without shared phase the primary prediction puts it on Fyb (FY*02N.01)")
-            }
-            _ => promoter.to_owned(),
-        });
+        } else {
+            extra.push(promoter.to_owned());
+        }
     }
     if !alternatives.is_empty() {
         extra.push(format!(
