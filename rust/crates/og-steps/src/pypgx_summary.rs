@@ -223,22 +223,43 @@ impl Observation {
             .any(|a| a.parse::<usize>().ok() == Some(self.alt))
     }
 
-    fn diploid(&self, floor: i64) -> Option<(usize, usize)> {
+    fn diploid_gt(&self, floor: i64) -> Option<(Option<usize>, Option<usize>)> {
         if self.site.filter != "PASS"
             || !self.sample_pass
             || self.site.gq.is_none_or(|gq| gq < floor)
         {
             return None;
         }
+        let allele = |a: &str| {
+            if a == "." {
+                Some(None)
+            } else {
+                a.parse::<usize>()
+                    .ok()
+                    .filter(|&i| i < self.allele_count)
+                    .map(Some)
+            }
+        };
         let (a, b) = self.gt.split_once(['/', '|'])?;
-        let a = a.parse::<usize>().ok()?;
-        let b = b.parse::<usize>().ok()?;
-        (a < self.allele_count && b < self.allele_count).then_some((a, b))
+        Some((allele(a)?, allele(b)?))
+    }
+
+    fn diploid(&self, floor: i64) -> Option<(usize, usize)> {
+        let (a, b) = self.diploid_gt(floor)?;
+        Some((a?, b?))
     }
 
     fn alt_copies(&self, floor: i64) -> Option<usize> {
         let (a, b) = self.diploid(floor)?;
         Some(usize::from(a == self.alt) + usize::from(b == self.alt))
+    }
+
+    fn alt_dosage_bounds(&self, floor: i64) -> Option<std::ops::RangeInclusive<usize>> {
+        let (a, b) = self.diploid_gt(floor)?;
+        let alleles = [a, b];
+        let known_alt = alleles.into_iter().filter(|a| *a == Some(self.alt)).count();
+        let unknown = alleles.into_iter().filter(Option::is_none).count();
+        Some(known_alt..=known_alt + unknown)
     }
 
     fn support(&self, floor: i64) -> Option<AltSupport> {
@@ -306,8 +327,8 @@ fn thiopurine_phenotype(
 const CYP2C19_STAR2_CORE: &str = "10-94781859-G-A";
 const CYP2C19_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
 
-/// Return evidence for a verified dosage or for an ALT that still needs
-/// verification. An absent marker cannot establish zero copies.
+/// Return evidence for a verified dosage, an observed ALT, or a passing
+/// genotype with an unknown allele at the matching marker.
 fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Option<usize>)> {
     let dosage = cyp2c19_verified_dosage(rows, floor);
     let observed = rows
@@ -316,20 +337,27 @@ fn cyp2c19_marker(rows: &[Observation], floor: i64) -> Option<(&Observation, Opt
             row.alt_copies(floor)
                 .is_some_and(|copies| copies > 0 || dosage == Some(0))
         })
-        .or_else(|| rows.iter().find(|row| row.mentions_alt()))?;
+        .or_else(|| rows.iter().find(|row| row.mentions_alt()))
+        .or_else(|| {
+            rows.iter().find(|row| {
+                row.diploid_gt(floor)
+                    .is_some_and(|(a, b)| a.is_none() || b.is_none())
+            })
+        })?;
     Some((observed, dosage))
 }
 
-/// The rs4244285-A copy number for the `Core_dosage` column: what every
-/// passing matching record agrees on. Zero copies count only when no
-/// record, passing or not, names the ALT; anything else is unverified.
+/// A complete passing GT establishes the rs4244285-A copy number. Known
+/// alleles on each passing matching record must permit that number. Zero
+/// additionally requires that no matching record names the ALT.
 fn cyp2c19_verified_dosage(rows: &[Observation], floor: i64) -> Option<usize> {
-    let mut known = rows.iter().filter_map(|row| row.alt_copies(floor));
-    let copies = known.next()?;
-    if !known.all(|other| other == copies) {
-        return None;
-    }
-    if copies == 0 && rows.iter().any(Observation::mentions_alt) {
+    let copies = rows.iter().find_map(|row| row.alt_copies(floor))?;
+    if rows
+        .iter()
+        .filter_map(|row| row.alt_dosage_bounds(floor))
+        .any(|bounds| !bounds.contains(&copies))
+        || (copies == 0 && rows.iter().any(Observation::mentions_alt))
+    {
         return None;
     }
     Some(copies)
@@ -1018,8 +1046,7 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
                 }
                 Err(e) => return Err(Error::io(&e, &a.vcf)),
             };
-            let marker = cyp2c19_marker(&rows, a.gq_floor)
-                .filter(|(_, dosage)| !failed || *dosage != Some(0));
+            let marker = cyp2c19_marker(&rows, a.gq_floor);
             if let Some((_, Some(copies))) = marker {
                 core_dosage = copies.to_string();
             }
@@ -1395,6 +1422,14 @@ mod tests {
         assert_eq!(
             cyp2c19_verified_dosage(&[obs("0/0", Some(45)), failed("0/1")], 20),
             None
+        );
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("0/0", Some(45)), obs("./1", Some(12))], 20),
+            None
+        );
+        assert_eq!(
+            cyp2c19_verified_dosage(&[obs("0/0", Some(45)), obs("0/.", Some(45))], 20),
+            Some(0)
         );
         assert_eq!(
             cyp2c19_verified_dosage(&[obs("0/1", Some(45)), failed("1/1")], 20),
