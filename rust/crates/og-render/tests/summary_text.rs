@@ -719,7 +719,7 @@ fn stranger_reports_distinguish_fresh_outdated_and_stale_results() {
     d.date(STRANGER, STARTED - 120);
     with_reports(&d, |txt, html| {
         let html = card(html, "Repeat Expansions");
-        has(txt, &["rerun step 9b"]);
+        has(txt, &["Stranger grades are omitted.", "Rerun step 9b."]);
         has(html, &["rerun step 9b"]);
         assert!(!txt.contains("did not run"));
         assert!(!html.contains("not run"));
