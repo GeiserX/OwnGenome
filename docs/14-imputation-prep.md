@@ -6,7 +6,7 @@ Prepares a WGS VCF for submission to the Michigan Imputation Server (MIS) or TOP
 ## Why
 Imputation servers statistically infer missing genotypes using large reference panels. For WGS data, imputation is primarily useful for **phasing** (determining which alleles are on the same chromosome) rather than filling in missing variants. Phased data is what haplotype-level analyses need.
 
-Polygenic scores do not need it. Step 25 can use a verified gVCF to include covered reference sites that pass the genotype checks. The report gives each score's total variant count and any available matched count. `Variants_Matched` is `NA` when every score falls below the 75% match threshold. What a percentile needs is the ancestry reference panel (`setup.sh --ancestry-panel`, [step 26](26-ancestry.md)), not imputation. Use this step to phase the genome or to merge it with other samples.
+Polygenic scores do not need it. Step 25 can use a verified gVCF to include covered reference sites that pass the genotype checks. The report gives each score's total variant count and any available matched count. When there are no score positions to match, Step 25 reports `Variants_Matched` as `0`. When pgsc_calc drops every score at its 75% match threshold, `Variants_Matched` is `NA`. What a percentile needs is the ancestry reference panel (`setup.sh --ancestry-panel`, [step 26](26-ancestry.md)), not imputation. Use this step to phase the genome or to merge it with other samples.
 
 ## Tool
 - **bcftools** (samtools/bcftools) — for VCF filtering, splitting, and indexing
