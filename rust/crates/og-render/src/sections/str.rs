@@ -89,12 +89,12 @@ pub fn count(l: &Value) -> Result<String, Malformed> {
     Ok(out.join("/"))
 }
 
-/// Stranger's status, never `normal` for a locus that was not sized.
+/// The sizing outcome takes precedence over Stranger's status for a no-call.
 pub fn status(l: &Value) -> Result<String, Malformed> {
-    let st = at(l, "status")?.filter(|v| truthy(v));
-    if st.is_some() && is_str(at(l, "sizing")?, "no_call") {
+    if is_str(at(l, "sizing")?, "no_call") {
         return Ok("no call".to_owned());
     }
+    let st = at(l, "status")?.filter(|v| truthy(v));
     if st.is_none() && at(l, "not_graded")?.is_some_and(truthy) {
         return Ok("not graded".to_owned());
     }
@@ -181,7 +181,10 @@ pub fn reading_status(d: &Value, l: &Value) -> Result<String, Malformed> {
         "not clinically graded"
     } else {
         match stored.as_str() {
-            "normal" => "within the usual combined size range",
+            "normal" if is_str(at(l, "locus")?, "ATXN8OS") => {
+                "within the usual combined size range"
+            }
+            "normal" => "within the usual size range",
             "review" => "clinical follow-up",
             "uncertain" => "clinical significance uncertain",
             "intermediate" => "intermediate range",
