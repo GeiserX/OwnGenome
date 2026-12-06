@@ -924,6 +924,28 @@ workflow {
     // Step 11's allele-frequency panel (ROH): the file setup.sh installs under
     // roh_af/ with its .tbi beside it. Without it bcftools roh uses 0.4 at
     // every site.
+    // run-all may already hold a shared lock on this directory. Reuse that
+    // lease rather than queuing behind a writer while it waits for run-all.
+    def roh_panel = params.roh_af_panel ? file(params.roh_af_panel) : null
+    def roh_lease = null
+    if (tools_list.contains('roh') && roh_panel instanceof java.nio.file.Path
+        && roh_panel.fileSystem.provider().scheme == 'file'
+        && java.nio.file.Files.isDirectory(roh_panel.parent)) {
+        def roh_dir = roh_panel.parent.toRealPath()
+        if ((roh_panel.parent.fileName?.toString() == 'roh_af' || roh_dir.fileName?.toString() == 'roh_af')
+            && System.getenv('OWNGENOME_ROH_LOCK_DIR') != roh_dir.toString()) {
+            // Keep stdin open in the driver. It closes on completion or
+            // when the driver exits, even for a detached nextflow run.
+            def og = System.getenv('OG') ?: "${projectDir}/bin/og"
+            roh_lease = ['bash', '-c',
+                'exec 9<"$1" && "$2" setup lock-roh "$1" <&9 >&2 && echo locked && { read -r || true; }',
+                'roh', roh_dir.toString(), og.toString()].execute()
+            roh_lease.consumeProcessErrorStream(System.err)
+            if (roh_lease.inputStream.withReader { it.readLine() } != 'locked') {
+                error "Could not lock the ROH panel directory ${roh_dir}"
+            }
+        }
+    }
     ch_roh_af_panel = Channel.value(params.roh_af_panel
         ? [file(params.roh_af_panel, checkIfExists: true), file("${params.roh_af_panel}.tbi", checkIfExists: true)]
         : [[], []])
@@ -1652,6 +1674,7 @@ workflow {
         .collect { d -> file("${params.outdir}/${d}") }
     def index_skip  = workflow.workDir.toAbsolutePath().normalize().toString() + '/'
     run_info.onComplete {
+        roh_lease?.outputStream?.close()
         if (standalone_report) {
             def stamp = java.time.Instant.now().toString()
             report_destinations.values().each { sample ->

@@ -61,7 +61,13 @@ HAS_PL=$(grep -c '##FORMAT=<ID=PL' <<< "$VCF_HEADER" || true)
 # way. Without the panel: 0.4 at every site, whatever the record's INFO says.
 AF_DESC="0.4 at every site (--AF-dflt 0.4)"
 AF_LINE=""
-if [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
+ROH_LOCKED=false
+if [ -d "${PANEL%/*}" ]; then
+  exec 9<"${PANEL%/*}"
+  og_setup lock-roh "${PANEL%/*}" <&9 >&2
+  ROH_LOCKED=true
+fi
+if "$ROH_LOCKED" && [ -s "$PANEL" ] && [ -s "${PANEL}.tbi" ]; then
   GROUP=$( [ ! -s "$ANCESTRY" ] || awk -F'\t' '$1 ~ /^probability_(AFR|AMR|EAS|EUR|SAS)$/ && $2 + 0 >= 0.8 {print substr($1, 13), $2}' "$ANCESTRY")
   if [ -z "$GROUP" ]; then
     ROH_FLAGS=(--AF-file "/genome/roh_af/${PANEL##*/}")
@@ -103,6 +109,7 @@ run_in \
   -v "${GENOME_DIR}/${SAMPLE}/vcf:/data" \
   "${BCFTOOLS_IMAGE}" \
   bash -euo pipefail -c "bcftools view -f PASS,. -Ou /data/${SAMPLE}.vcf.gz | bcftools roh ${ROH_FLAGS[*]} -o /data/${SAMPLE}_roh.txt -"
+if "$ROH_LOCKED"; then exec 9<&-; fi
 rm -f "$GROUP_AF" "${GROUP_AF}.tbi"
 # The table names the frequencies it was found with, when they came from the
 # panel (bcftools roh's own header gives its command line).

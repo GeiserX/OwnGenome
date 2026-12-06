@@ -1570,6 +1570,7 @@ pub fn literal_pins(s: &Sources) -> Vec<(String, String)> {
 const USAGE: &str =
     "usage: og setup fetch URL DEST [md5|sha256|sum|gzip-ends|crc32c VALUE|CHECKSUM_URL]
        og setup fetch --get URL OUT|-
+       og setup fetch --cleanup FILE...
        og setup fetch --source ID [--part P] [--root DIR]
        og setup source ID [--part P] [--root DIR] path|url|check|value|bytes
        og setup path [--root DIR]
@@ -1657,6 +1658,19 @@ pub fn flag(args: &mut Vec<String>, name: &str) -> bool {
 
 /// `og setup fetch`.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    // The Bash done_with helper shares the Rust fetch lock. Cleanup paths
+    // are literal arguments and do not use download retry settings.
+    if let [mode, files @ ..] = args
+        && mode == "--cleanup"
+    {
+        let files: Vec<_> = files.iter().map(String::as_str).collect();
+        return u8::from(!crate::install::keep::done_with_keep(
+            Some("false"),
+            &files,
+            out,
+            err,
+        ));
+    }
     let mut a = args.to_vec();
     let knobs = match Knobs::from_env() {
         Ok(k) => k,

@@ -505,6 +505,11 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
                 .ok()
         })
         .flatten();
+    // Reclaim first because the public panel may link into a stage
+    // left by a run that stopped early.
+    if guard.is_some() {
+        reclaim_roh_stages(Path::new(&dir));
+    }
     let stale = guard.is_some() && !(nonempty(dest) && sha256(dest) == digest);
     // The index of a panel about to be replaced goes first. When it cannot,
     // setup says that step 11 still reads it, not that step 11 uses AF 0.4.
@@ -518,9 +523,6 @@ fn roh_panel(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> bool {
         );
         return false;
     }
-    // A stage left by a run that stopped early goes first, also when the
-    // index below is kept.
-    reclaim_roh_stages(Path::new(&dir));
     // htslib looks for PANEL.csi, then for PANEL with .csi in place of its
     // last extension, before PANEL.tbi, and setup makes only the .tbi. When
     // a .csi stays, the .tbi goes: without it step 11 reads no index at all.
@@ -624,7 +626,10 @@ fn roh_stamp(digest: &str, tbi: &str) -> String {
 /// Both must be plain files: reading a FIFO would wait for a writer, with
 /// the roh_af/ lock held.
 fn roh_index_checked(index: &str, stamp: &str, digest: &str) -> bool {
-    if !keep::is_file(index) || !keep::is_file(stamp) {
+    if ![index, stamp]
+        .iter()
+        .all(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+    {
         return false;
     }
     let tbi = sha256(Path::new(index));
@@ -1129,15 +1134,33 @@ while [ $# -gt 0 ]; do
   esac
 done
 shift
+genome=$(cd "{g}" && pwd -P)
 args=()
 for a in "$@"; do
-  case "$a" in /genome*) args+=("{g}${{a#/genome}}") ;; *) args+=("$a") ;; esac
+  case "$a" in
+    /genome|/genome/*)
+      p="$genome${{a#/genome}}"
+      if [ -L "$p" ]; then
+        case "$(realpath "$p" 2>/dev/null)" in
+          "$genome"/*) ;;
+          *) p="$genome/.unmounted" ;;
+        esac
+      fi
+      args+=("$p") ;;
+    *) args+=("$a") ;;
+  esac
 done
+cmp() {{
+  echo 'cmp public panel' >> "{calls}"
+  command cmp "$@"
+}}
+export -f cmp
 export PATH="{bin}:$PATH"
 exec "${{args[@]}}"
 "#,
                 g = genome.display(),
                 bin = bin.display(),
+                calls = d.join("calls").display(),
             ),
         )
         .unwrap();
@@ -1164,12 +1187,14 @@ exec "${{args[@]}}"
         let stamp = roh.join("roh_af_test.tsv.gz.tbi.checked");
         let csi = roh.join("roh_af_test.tsv.gz.csi");
         let engine = engine(&d.0, &genome);
+        let source = d.0.join("roh_af_test.tsv.gz");
+        fs::copy(&panel, &source).unwrap();
         let vars = Vars::from_map(BTreeMap::from([
             ("CONTAINER_ENGINE".into(), engine.display().to_string()),
             ("GATK_IMAGE".into(), "example/gatk:test".into()),
             (
                 "ROH_AF_PANEL_URL".into(),
-                "https://example.invalid/roh_af_test.tsv.gz".into(),
+                format!("file://{}", source.display()),
             ),
             ("ROH_AF_PANEL_SHA256".into(), sha256(&panel)),
         ]));
@@ -1240,6 +1265,37 @@ exec "${{args[@]}}"
         assert_eq!(stages(), [".roh-index.og-old-backup"]);
         fs::remove_dir(roh.join(".roh-index.og-old-backup")).unwrap();
 
+        // A matching panel symlink may name a target in an abandoned
+        // stage. Reclaiming that stage must send setup through fetch again.
+        let abandoned = roh.join(".roh-index.og-ORPHAN");
+        fs::create_dir(&abandoned).unwrap();
+        fs::rename(&panel, abandoned.join("panel")).unwrap();
+        std::os::unix::fs::symlink(".roh-index.og-ORPHAN/panel", &panel).unwrap();
+        let (ok, out) = run(None, "");
+        assert!(
+            fs::symlink_metadata(&panel).is_ok_and(|m| m.is_file()),
+            "reclaim must refetch the panel it removed: {out}"
+        );
+        rebuilt(ok, &out);
+
+        // Matching bytes behind a symlink are not a reusable public index
+        // or record. Replace the link and leave its target alone.
+        for sidecar in [&index, &stamp] {
+            let outside = d.0.join(sidecar.file_name().unwrap());
+            let bytes = fs::read(sidecar).unwrap();
+            fs::write(&outside, &bytes).unwrap();
+            fs::remove_file(sidecar).unwrap();
+            std::os::unix::fs::symlink(&outside, sidecar).unwrap();
+            let (ok, out) = run(None, "");
+            assert!(
+                fs::symlink_metadata(sidecar).is_ok_and(|m| m.is_file()),
+                "symlink remained at {}: {out}",
+                sidecar.display(),
+            );
+            assert_eq!(fs::read(&outside).unwrap(), bytes, "{out}");
+            rebuilt(ok, &out);
+        }
+
         // An index changed after setup recorded it is built again, also one
         // that loads and lists a name: only the recorded index is trusted.
         let (ok, out) = run(Some("OTHER chr9"), "");
@@ -1308,6 +1364,29 @@ exec "${{args[@]}}"
         fs::remove_file(&stamp).unwrap();
         let (ok, out) = run(None, "");
         rebuilt(ok, &out);
+        assert!(
+            calls().contains("cmp public panel"),
+            "the mounted panel was accepted without comparing bytes: {}",
+            calls()
+        );
+
+        // The host can read this target, but it is outside the engine's
+        // mounted genome tree. Staging succeeds and public validation fails.
+        fs::remove_file(&panel).unwrap();
+        std::os::unix::fs::symlink("../../roh_af_test.tsv.gz", &panel).unwrap();
+        assert_eq!(fs::read(&panel).unwrap(), bytes);
+        fs::remove_file(&stamp).unwrap();
+        let (ok, out) = run(None, "");
+        assert!(!ok, "an unmounted public panel was accepted: {out}");
+        assert!(calls().contains("tabix -f -s1 -b2 -e2 "), "{}", calls());
+        assert!(
+            !calls().contains("cmp public panel"),
+            "the engine compared an unmounted panel: {}",
+            calls()
+        );
+        assert!(!index.exists() && !stamp.exists(), "{out}");
+        assert!(stages().is_empty(), "{out}");
+
         fs::remove_file(&panel).unwrap();
         fs::write(&panel, &bytes).unwrap();
 

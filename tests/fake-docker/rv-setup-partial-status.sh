@@ -251,6 +251,31 @@ output_has empty-pcgr '^      retry: .* --clinical-data '
 output_lacks empty-pcgr 'PCGR/CPSR bundle already present'
 [ ! -e "$G/pcgr_data/${PCGR_DATA_BUNDLE}/data/grch38" ] || fail 'og overlaid an incomplete PCGR bundle'
 
+# A PCGR bundle can become ready after an unsuccessful disk check. The run
+# still exits 3 even with no missing items, and has no cleanup to perform.
+G="${CASE_WORK}/pcgr-disk-failure"
+seed_parity "$G"
+bundle="$G/pcgr_data/${PCGR_DATA_BUNDLE}"
+rmdir "$bundle/data/grch38" "$bundle/data" "$bundle"
+mkdir -p "${CASE_WORK}/pcgr-bin"
+cat > "${CASE_WORK}/pcgr-bin/df" <<'DF'
+#!/usr/bin/env bash
+set -eu
+if [ "$2" = "${PCGR_FIXTURE_BUNDLE%/*}" ]; then
+  mkdir -p "$PCGR_FIXTURE_BUNDLE/data/grch38"
+  exit 1
+fi
+exec "$REAL_DF" "$@"
+DF
+chmod +x "${CASE_WORK}/pcgr-bin/df"
+run_expect 3 pcgr_disk_failure env PATH="${CASE_WORK}/pcgr-bin:$PATH" \
+  PCGR_FIXTURE_BUNDLE="$bundle" REAL_DF="$(command -v df)" "$SETUP" "$G"
+output_has pcgr_disk_failure 'Cannot read free space for PCGR/CPSR bundle'
+output_has pcgr_disk_failure '^  Setup finished: core ready, clinical data setup incomplete$'
+output_has pcgr_disk_failure 'Setup exits with status 3: a partial setup'
+output_lacks pcgr_disk_failure 'cleanup pending|Fix the download cleanup problem|Setup complete|^Missing \('
+[ -d "$bundle/data/grch38" ] || fail 'the failed disk check did not publish the synthetic PCGR bundle'
+
 # Run a fresh VEP extraction through the default entry point. A Bash writer
 # would trip the hook in common.sh, or pass a stage outside homo_sapiens.
 G="${CASE_WORK}/rust-vep"

@@ -521,14 +521,11 @@ source_of() {
 # deletes the kept downloads later. With SETUP_KEEP_DOWNLOADS=false
 # (setup.sh --no-keep-downloads) remove each download and its companion
 # files, even when only the partial download or checksum is still present.
+# Use the same destination lock as fetch, including for the absence check.
 done_with() {
   [ "${SETUP_KEEP_DOWNLOADS:-true}" = false ] || return 0
-  local f
-  for f in "$@"; do
-    [[ -e $f || -L $f || -e ${f}.part || -L ${f}.part ||
-       -e ${f}.checksum || -L ${f}.checksum ]] || continue
-    rm -rf -- "$f" "${f}.part" "${f}.checksum" && echo "  Deleted the raw download ${f} (SETUP_KEEP_DOWNLOADS=false)."
-  done
+  [ "$#" -gt 0 ] || return 0
+  og_setup fetch --cleanup "$@"
 }
 
 # --- Pinned data files ----------------------------------------------------------

@@ -169,17 +169,38 @@ pub(crate) fn scores_guard(dir: &Path, out: &mut dyn Write) -> io::Result<File> 
 pub(crate) fn directory_guard(dir: &Path, label: &Path, out: &mut dyn Write) -> io::Result<File> {
     on_signals()?;
     let file = File::open(dir)?;
-    lock_directory(&file, label, out)?;
+    lock_directory(&file, label, out, false)?;
     Ok(file)
 }
 
-fn lock_directory(fd: impl AsFd, label: &Path, out: &mut dyn Write) -> io::Result<()> {
-    match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+fn lock_directory(
+    fd: impl AsFd,
+    label: &Path,
+    out: &mut dyn Write,
+    shared: bool,
+) -> io::Result<()> {
+    let (try_lock, wait_lock) = if shared {
+        (
+            FlockOperation::NonBlockingLockShared,
+            FlockOperation::LockShared,
+        )
+    } else {
+        (
+            FlockOperation::NonBlockingLockExclusive,
+            FlockOperation::LockExclusive,
+        )
+    };
+    match flock(&fd, try_lock) {
         Ok(()) => return Ok(()),
         Err(Errno::WOULDBLOCK) => {
+            let holder = if label.file_name().is_some_and(|name| name == "roh_af") {
+                "process"
+            } else {
+                "installer"
+            };
             let _ = writeln!(
                 out,
-                "  Waiting for {} (held by another installer)...",
+                "  Waiting for {} (held by another {holder})...",
                 label.display()
             );
             let _ = out.flush();
@@ -187,7 +208,7 @@ fn lock_directory(fd: impl AsFd, label: &Path, out: &mut dyn Write) -> io::Resul
         Err(e) => return Err(e.into()),
     }
     loop {
-        match flock(&fd, FlockOperation::LockExclusive) {
+        match flock(&fd, wait_lock) {
             Err(Errno::INTR) => continue,
             result => return result.map_err(Into::into),
         }
@@ -201,10 +222,31 @@ pub fn scores_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write
         let _ = writeln!(err, "Usage: og setup lock-scores DIR <&FD");
         return 2;
     };
-    match lock_directory(io::stdin(), &Path::new(dir).join(".setup-scores.lock"), out) {
+    match lock_directory(
+        io::stdin(),
+        &Path::new(dir).join(".setup-scores.lock"),
+        out,
+        false,
+    ) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(err, "ERROR: cannot lock annotation scores in {dir}: {e}");
+            1
+        }
+    }
+}
+
+/// Hold a shared lock on the already-open ROH panel directory. The host
+/// reader retains its descriptor through the last use of the panel.
+pub fn roh_lock_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+    let [dir] = args else {
+        let _ = writeln!(err, "Usage: og setup lock-roh DIR <&FD");
+        return 2;
+    };
+    match lock_directory(io::stdin(), Path::new(dir), out, true) {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(err, "ERROR: cannot lock the ROH panel directory {dir}: {e}");
             1
         }
     }

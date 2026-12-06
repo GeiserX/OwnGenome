@@ -648,7 +648,22 @@ arg --cytoband "$(data_file cytoband || true)"; ! GEX=$(data_file gencode_exons)
 # Step 20's annotation of the chrM calls (MITO_VARIANTS_ANNOTATE): ClinVar with its index, and gnomAD's chrM sites.
 MC="${G}/clinvar/clinvar_chr.vcf.gz"; if [ -s "$MC" ] && [ -s "${MC}.tbi" ]; then NF+=(--mito_clinvar "$MC"); fi; arg --gnomad_mito "${G}/gnomad_mito/${GNOMAD_MITO_URL##*/}"
 # Step 11's allele-frequency panel (ROH), with its .tbi: without both, bcftools roh uses 0.4 at every site.
-RAF="${G}/roh_af/${ROH_AF_PANEL_URL##*/}"; if [ -s "$RAF" ] && [ -s "${RAF}.tbi" ]; then NF+=(--roh_af_panel "$RAF"); fi
+RAF="${G}/roh_af/${ROH_AF_PANEL_URL##*/}"
+ROH_LOCK_DIR=""
+ROH_OVERRIDE=false
+for a in "${NFO[@]}"; do
+  case "$a" in --roh_af_panel|--roh_af_panel=*) ROH_OVERRIDE=true ;; esac
+done
+if [[ " ${SEL[*]} " == *" roh "* ]] && ! "$ROH_OVERRIDE" && [ -d "${RAF%/*}" ]; then
+  exec 9<"${RAF%/*}"
+  og_setup lock-roh "${RAF%/*}" <&9 >&2
+  if [ -s "$RAF" ] && [ -s "${RAF}.tbi" ]; then
+    ROH_LOCK_DIR=$(cd "${RAF%/*}" && pwd -P)
+    NF+=(--roh_af_panel "$RAF")
+  else
+    exec 9<&-
+  fi
+fi
 [ -z "${INTERVALS:-}" ] || NF+=(--intervals "$INTERVALS")
 # The CPUs and RAM the tasks get: the host's, or the container engine's when docker info reports less. Docker Desktop
 # and colima run the containers in a VM, often smaller than the host; Nextflow books the host's RAM by default, and
@@ -792,8 +807,9 @@ FT="${S}/nextflow/failed_tasks.tsv" PT="${S}/nextflow/process_status.tsv"; rm -f
 rm -f "${S}/facts/${SAMPLE}_genome_facts.json"
 # Until the driver logs its resolved --max_time, use the default task time plus the margin.
 rc=0
-OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
+OWNGENOME_ROH_LOCK_DIR="$ROH_LOCK_DIR" OWNGENOME_DEFER_SECONDARY_FINDINGS=true run_nextflow "${S}/nextflow" "$((172800 + STALL_GRACE_SECONDS))" "$NF_OUTDIR" "$SAMPLE" "$STALL_GRACE_SECONDS" run "${PGP_ROOT}/main.nf" -profile docker "${resume[@]}" -w "$WD" --input "$SHEET" --reference "$REF_FASTA" \
   --outdir "$G" --tools "$(IFS=,; echo "${SEL[*]}")" "${NF[@]}" ${NFO[@]+"${NFO[@]}"} || rc=$?
+if [ -n "$ROH_LOCK_DIR" ]; then exec 9<&-; fi
 if "$NEXTFLOW_OUTPUTS_UNSAFE"; then exit "$rc"; fi
 if [ "$rc" -eq 0 ] && [ -n "$recovery" ]; then
   if ! pipeline_finished_without_failures "${S}/nextflow"; then
