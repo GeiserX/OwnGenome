@@ -228,7 +228,7 @@ impl Carrier {
                     if !raw.aside
                         && !raw.unverified
                         && row.genotype == Genotype::Het
-                        && row.decision.is_none()
+                        && matches!(row.decision, None | Some(Decision::Unphased(_)))
                     {
                         // The held call needs confirmation before this can be called carrier-only.
                         row.decision = Some(Decision::Unclear);

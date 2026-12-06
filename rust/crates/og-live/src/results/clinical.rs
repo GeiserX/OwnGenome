@@ -221,8 +221,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                                 "condition",
                             ],
                         );
-                        let mut result = carrier::interpretation(c)
-                            .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned());
+                        let held = str_val(val(c, "call_evidence"));
+                        let mut result = if held.is_empty() {
+                            carrier::interpretation(c)
+                                .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned())
+                        } else {
+                            held.to_owned()
+                        };
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
                             result.push_str(&format!(" ({notes})"));
@@ -501,18 +506,18 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
             let gene = val(x, "gene");
             let g = text_or_null(gene);
             let variant = text_or_null(val(x, "variant"));
-            found.push(
-                Finding::new(
-                    Level::Review,
-                    "cpsr",
-                    &["cpsr-array", &g, &variant],
-                    format!("Unconfirmed CPSR match in {g}"),
-                    format!("{g} {variant}. {reason}."),
-                )
-                .gene(gene)
-                .variant(VariantKey::parse(&variant))
-                .evidence("Call", &s(reason)),
-            );
+            let mut finding = Finding::new(
+                Level::Review,
+                "cpsr",
+                &["cpsr-array", &g, &variant],
+                format!("Unconfirmed CPSR match in {g}"),
+                format!("{g} {variant}. {reason}."),
+            )
+            .gene(gene)
+            .variant(VariantKey::parse(&variant))
+            .evidence("Call", &s(reason));
+            finding.close_with_act = true;
+            found.push(finding);
             continue;
         }
         add_row(found, "cpsr", Level::Review, || {
@@ -585,13 +590,15 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         description.push_str(" This call needs confirmation.");
         (Level::Review, format!("CPSR call for review ({gene_name})"))
     } else if recessive {
-        let other_pathogenic_call = rows.iter().any(|other| {
+        let mut other_pathogenic_calls = rows.iter().filter(|other| {
             val(other, "gene") == gene
                 && val(other, "variant") != variant
-                && !matches!(get(other, "call_evidence"), Some(Value::Str(_)))
                 && is_pathogenic_class(str_val(val(other, "final")))
         });
-        if heterozygous && !other_pathogenic_call {
+        let held_partner = other_pathogenic_calls
+            .clone()
+            .any(|other| matches!(get(other, "call_evidence"), Some(Value::Str(_))));
+        if heterozygous && other_pathogenic_calls.next().is_none() {
             description.push_str(
                 " CPSR found one heterozygous variant of this class in this recessive gene. \
                  This is compatible with carrier status.",
@@ -601,8 +608,15 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
                 format!("Possible carrier finding ({gene_name})"),
             )
         } else {
-            description
-                .push_str(" The genotype and phase need review for this recessive condition.");
+            if heterozygous && held_partner {
+                description.push_str(concat!(
+                    " Another variant of this class in the same gene needs confirmation.",
+                    " Review the combined genotype after confirmation."
+                ));
+            } else {
+                description
+                    .push_str(" The genotype and phase need review for this recessive condition.");
+            }
             (
                 Level::Review,
                 format!("CPSR recessive finding ({gene_name})"),
@@ -928,6 +942,22 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn the_carrier_card_shows_the_confirmation_hold_in_its_table() {
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{
+                "carriers":[{"gene":"DEMO","variant":"chr1:110 A>G","genotype":"het",
+                    "clinical_assessment":{"version":4,"outcome":"unclear","witness":[]}}],
+                "uncertain":[{"gene":"DEMO","variant":"chr1:120 A>T","genotype":"het",
+                    "call_evidence":"Confirm the synthetic call"}]
+            }}"#,
+        );
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let items = rows(val(&table, "rows"));
+        assert_eq!(list(&items[0])[7], s(og_summary::collect::phase::UNCLEAR));
+        assert_eq!(list(&items[1])[7], s("Confirm the synthetic call"));
     }
 
     #[test]
