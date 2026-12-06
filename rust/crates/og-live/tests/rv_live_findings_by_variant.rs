@@ -1308,7 +1308,7 @@ fn two_long_alleles_that_share_a_32_bit_digest_stay_two_findings() {
 }
 
 #[test]
-fn a_held_cpsr_match_keeps_a_sound_recessive_call_at_review() {
+fn a_held_cpsr_match_preserves_the_supported_carrier_call() {
     // Synthetic recessive gene: one sound het call and one held array call.
     let doc = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
@@ -1320,16 +1320,16 @@ fn a_held_cpsr_match_keeps_a_sound_recessive_call_at_review() {
     );
     let findings = list(field(&doc, "findings"));
     assert_eq!(findings.len(), 2, "{findings:?}");
-    assert!(findings.iter().all(|f| text(field(f, "level")) == "review"));
-    let titles: Vec<&str> = findings.iter().map(|f| text(field(f, "title"))).collect();
-    assert!(
-        titles.contains(&"CPSR recessive finding (DEMO)"),
-        "{titles:?}"
-    );
-    assert!(
-        titles.contains(&"Unconfirmed CPSR match in DEMO"),
-        "{titles:?}"
-    );
+    for (title, level) in [
+        ("Possible carrier finding (DEMO)", "carrier"),
+        ("Unconfirmed CPSR match in DEMO", "review"),
+    ] {
+        let finding = findings
+            .iter()
+            .find(|f| text(field(f, "title")) == title)
+            .unwrap_or_else(|| panic!("{title}: {findings:?}"));
+        assert_eq!(text(field(finding, "level")), level, "{finding:?}");
+    }
 
     let single = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
@@ -1350,7 +1350,8 @@ fn a_held_cpsr_match_keeps_a_sound_recessive_call_at_review() {
           {"gene": "DEMO", "variant": "13:200 A>G", "final": "Pathogenic", "clinvar": "Pathogenic",
            "genotype": "het", "inheritance": "AR", "low_confidence": false},
           {"gene": "DEMO", "variant": "13:300 C>T", "final": "Pathogenic", "clinvar": "Pathogenic",
-           "genotype": "het", "inheritance": "AR", "low_confidence": false}]}}}}"#,
+           "genotype": "het", "inheritance": "AR", "low_confidence": false,
+           "call_evidence": null}]}}}}"#,
     );
     let findings = list(field(&doc, "findings"));
     assert!(
@@ -1363,8 +1364,8 @@ fn a_held_cpsr_match_keeps_a_sound_recessive_call_at_review() {
 
 #[test]
 fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason() {
-    // Synthetic rows: a gene-rule review condition and a hard rule exclusion
-    // with a condition mismatch, both on calls held for confirmation.
+    // Held synthetic calls with a review condition, an exclusion with a
+    // condition mismatch, and an exclusion with no other evidence fields.
     let doc = build_from(
         r#"{"sections": {"clinical": {"state": "ok", "data": {"acmg_sf": {
           "version": "ACMG SF v3.3", "genes_on_list": 84, "high_impact_checked": false,
@@ -1376,12 +1377,17 @@ fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason() {
             {"gene": "GENEB", "variant": "chr2:200 G>A", "genotype": "unknown",
              "source": "ClinVar", "condition_not_acmg": true,
              "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
-             "reason": "Outside the counted regions"}]}}}}}"#,
+             "reason": "Outside the counted regions"},
+            {"gene": "GENEC", "variant": "chr3:300 A>G", "genotype": "unknown",
+             "source": "ClinVar",
+             "call_evidence": "No genotype quality or read depth. Confirm with clinical testing",
+             "reason": "Outside the counted transcript segment"}]}}}}}"#,
     );
     let findings = list(field(&doc, "findings"));
     for (gene, lead) in [
         ("GENEA", "Needs case evidence"),
         ("GENEB", "Outside the counted regions"),
+        ("GENEC", "Outside the counted transcript segment"),
     ] {
         let f = findings
             .iter()
@@ -1390,7 +1396,11 @@ fn a_held_call_stays_visible_beside_a_rule_or_mismatch_reason() {
         assert_eq!(text(field(f, "level")), "review", "{f:?}");
         let body = text(field(f, "text"));
         assert!(body.contains(lead), "{body}");
-        assert!(body.contains("Confirm with clinical testing"), "{body}");
+        assert_eq!(
+            body.matches("Confirm with clinical testing").count(),
+            1,
+            "{body}"
+        );
         assert!(
             evidence_pairs(f)
                 .iter()
