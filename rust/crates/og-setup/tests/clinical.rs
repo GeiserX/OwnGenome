@@ -510,6 +510,82 @@ fn clinical_lock_serializes_cleanup_against_live_stage() {
     let _ = fs::remove_dir_all(&d);
 }
 
+#[test]
+fn ready_cache_waits_before_cleaning_another_fetchs_partial_file() {
+    use std::io::{self, Write};
+    use std::sync::mpsc::{self, Sender};
+    use std::time::Duration;
+
+    struct WaitNotice {
+        output: Vec<u8>,
+        signal: Option<Sender<()>>,
+    }
+
+    impl Write for WaitNotice {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.output.extend_from_slice(bytes);
+            if String::from_utf8_lossy(&self.output).contains("waiting for it.")
+                && let Some(signal) = self.signal.take()
+            {
+                let _ = signal.send(());
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let d = scratch("archive-cleanup-lock");
+    let genome = d.join("g");
+    let downloads = d.join("downloads");
+    let cache = genome.join("vep_cache/homo_sapiens/116_GRCh38");
+    fs::create_dir_all(&cache).unwrap();
+    fs::create_dir_all(&downloads).unwrap();
+    fs::write(cache.join("info.txt"), b"installed").unwrap();
+    let archive = downloads.join("fixture.tar.gz");
+    let partial = downloads.join("fixture.tar.gz.part");
+    fs::write(&partial, b"unfinished archive").unwrap();
+
+    let held = fs::File::create(downloads.join(".fixture.tar.gz.lock")).unwrap();
+    held.lock().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let r = run_for(&genome, &downloads, false);
+        let mut err = WaitNotice {
+            output: Vec::new(),
+            signal: Some(sender),
+        };
+        clinical::install_cache_from(
+            &r,
+            &genome.join("vep_cache").to_string_lossy(),
+            "116",
+            "file://unused",
+            &archive.to_string_lossy(),
+            &archive.to_string_lossy(),
+            &mut Vec::new(),
+            &mut err,
+        )
+    });
+    let waited = receiver.recv_timeout(Duration::from_secs(5)).is_ok();
+    let partial_while_locked = fs::read(&partial).ok();
+    drop(held);
+    assert!(worker.join().unwrap());
+    let cleaned = !partial.exists();
+    fs::remove_dir_all(&d).unwrap();
+
+    assert!(waited, "cleanup never waited for the active archive lock");
+    assert_eq!(
+        partial_while_locked.as_deref(),
+        Some(&b"unfinished archive"[..])
+    );
+    assert!(
+        cleaned,
+        "cleanup did not finish after release of the archive lock"
+    );
+}
+
 /// An empty pcgr_data/<bundle>/data (without data/grch38) must NOT count as
 /// installed: install_pcgr_bundle refuses it with a recovery message without
 /// downloading, and clinical_data exits 1 and records it as missing.
@@ -931,4 +1007,57 @@ exit 1
         clean,
         "the waiting preflight did not reclaim the stopped stage"
     );
+}
+
+#[test]
+fn ready_clinical_data_cleanup_failure_is_not_a_missing_item() {
+    let d = scratch("installed-clinical-cleanup");
+    let genome = d.join("g");
+    let downloads = d.join("downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    let r = run_for(&genome, &downloads, false);
+    for rel in [
+        r.version("VEP_CACHE_RELEASE"),
+        r.version("PCGR_VEP_CACHE_RELEASE"),
+    ] {
+        let cache = genome.join(format!("vep_cache/homo_sapiens/{rel}_GRCh38"));
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(cache.join("info.txt"), b"installed").unwrap();
+    }
+    let bundle = r.version("PCGR_DATA_BUNDLE");
+    fs::create_dir_all(genome.join(format!("pcgr_data/{bundle}/data/grch38"))).unwrap();
+    let archive = clinical::source_field(&r, "vep_cache", "path", &mut Vec::new()).unwrap();
+    let lock_name = format!(
+        ".{}.lock",
+        Path::new(&archive).file_name().unwrap().to_string_lossy()
+    );
+    let unusable_lock = downloads.join(lock_name);
+    let partial = PathBuf::from(format!("{archive}.part"));
+    fs::create_dir(&unusable_lock).unwrap();
+    fs::write(&partial, b"download fixture").unwrap();
+
+    let mut missing = og_setup::install::Missing::default();
+    let mut err = Vec::new();
+    assert_eq!(
+        clinical::clinical_data(&r, &mut missing, &mut Vec::new(), &mut err),
+        1
+    );
+    assert!(
+        missing.is_empty(),
+        "cleanup failure counted as missing data"
+    );
+    assert!(String::from_utf8_lossy(&err).contains("clinical data is installed, but cleanup"));
+    assert!(
+        partial.is_file(),
+        "cleanup bypassed an unusable archive lock"
+    );
+
+    fs::remove_dir(&unusable_lock).unwrap();
+    assert_eq!(
+        clinical::clinical_data(&r, &mut missing, &mut Vec::new(), &mut Vec::new()),
+        0
+    );
+    assert!(missing.is_empty());
+    assert!(!partial.exists(), "retry did not clean the download");
+    fs::remove_dir_all(&d).unwrap();
 }

@@ -451,11 +451,29 @@ mod tests {
             );
             panic!("the capture returned before shutdown");
         }
-        let dir = std::env::temp_dir().join(format!("og-child-detached-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        use std::os::unix::fs::DirBuilderExt;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        struct Scratch(PathBuf);
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("og-child-detached-{}-{nonce}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+        let scratch = Scratch(dir);
+        let dir = &scratch.0;
         let mut command = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", THIS_TEST, "--nocapture"])
-            .env(ROLE, &dir)
+            .env(ROLE, dir)
             .spawn()
             .unwrap();
         let until = Instant::now() + Duration::from_secs(5);
@@ -489,7 +507,6 @@ mod tests {
         if let Some(pid) = escaped {
             let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
         }
-        let _ = std::fs::remove_dir_all(dir);
         assert!(escaped.is_some(), "the detached process did not start");
         assert_eq!(status.and_then(|status| status.code()), Some(143));
     }

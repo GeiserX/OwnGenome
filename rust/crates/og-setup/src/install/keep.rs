@@ -305,6 +305,14 @@ pub fn done_with(r: &Run, files: &[&str], out: &mut dyn Write, err: &mut dyn Wri
     done_with_keep(r.vars.nonempty("SETUP_KEEP_DOWNLOADS"), files, out, err)
 }
 
+pub(super) fn download_is_absent(archive: &str) -> bool {
+    let absent = |path: &str| {
+        std::fs::symlink_metadata(path)
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    };
+    absent(archive) && absent(&format!("{archive}.part")) && absent(&format!("{archive}.checksum"))
+}
+
 /// [`done_with`] with SETUP_KEEP_DOWNLOADS given (`None` when unset or empty).
 pub fn done_with_keep(
     keep: Option<&str>,
@@ -317,14 +325,11 @@ pub fn done_with_keep(
     }
     let mut ok = true;
     for &f in files {
-        let (part, sum) = (format!("{f}.part"), format!("{f}.checksum"));
-        if [f, part.as_str(), sum.as_str()].into_iter().all(|path| {
-            std::fs::symlink_metadata(path)
-                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-        }) {
+        if download_is_absent(f) {
             ok = true;
             continue;
         }
+        let (part, sum) = (format!("{f}.part"), format!("{f}.checksum"));
         ok = rm_rf(&[f, &part, &sum], err);
         if ok {
             let _ = writeln!(
