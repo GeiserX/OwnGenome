@@ -425,6 +425,13 @@ fn is_reference_placeholder(alt: &[u8]) -> bool {
     SYMBOLIC.iter().any(|s| alt.eq_ignore_ascii_case(s))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PhaseSet {
+    Implicit,
+    Explicit(i32),
+    Unknown,
+}
+
 /// One parsed gVCF record.
 struct Rec<'a> {
     pos: i64,
@@ -456,6 +463,21 @@ impl Rec<'_> {
     /// The GT value: `.` when the record has none.
     fn gt(&self) -> Option<&[u8]> {
         self.format(b"GT")
+    }
+
+    fn phase_set(&self) -> PhaseSet {
+        // A phased GT without the PS subfield belongs to the implicit set.
+        // A declared PS with no valid value does not identify a set.
+        let declared = self
+            .sample
+            .is_some_and(|(fmt, _)| fmt.split(|&c| c == b':').any(|key| key == b"PS"));
+        if !declared {
+            return PhaseSet::Implicit;
+        }
+        self.format(b"PS")
+            .and_then(|ps| std::str::from_utf8(ps).ok()?.parse::<i32>().ok())
+            .filter(|&ps| ps >= 0)
+            .map_or(PhaseSet::Unknown, PhaseSet::Explicit)
     }
 
     /// Why a reference answer from this record is not confident: a FILTER
@@ -647,7 +669,7 @@ fn call_from_split_records<'a>(
 
     let mut seen = FxHashSet::default();
     let mut ploidy = 0;
-    let mut phased_alt = [false; 2];
+    let mut phased_alt = [None; 2];
     let mut out = [ref38; 2];
     let mut n_alt = 0;
     for r in records {
@@ -692,12 +714,21 @@ fn call_from_split_records<'a>(
             return Ok(Call::No(Why::Unreadable));
         }
         ploidy = n;
-        let phased = gt.contains(&b'|');
+        let phase_set = gt.contains(&b'|').then(|| r.phase_set());
         for (copy, allele) in alleles().enumerate() {
             if allele != Some(alt_index) {
                 continue;
             }
-            if n_alt == ploidy || (phased && std::mem::replace(&mut phased_alt[copy], true)) {
+            if n_alt == ploidy {
+                return Ok(Call::No(Why::Unreadable));
+            }
+            // At most two ALT copies can be emitted, so a single previous
+            // phase set per slot suffices. An unknown PS cannot establish
+            // that two overlapping copies are in distinct sets.
+            if let Some(set) = phase_set
+                && let Some(previous) = phased_alt[copy].replace(set)
+                && (previous == set || previous == PhaseSet::Unknown || set == PhaseSet::Unknown)
+            {
                 return Ok(Call::No(Why::Unreadable));
             }
             out[n_alt] = alt;
@@ -1797,6 +1828,34 @@ mod tests {
             let text = format!("{HEAD}\tS\n{rows}");
             let (calls, _) = run_text(&format!("split-{i}"), &text, "S").expect("export");
             assert_eq!(call(&calls, "rs101"), expected, "{rows}");
+        }
+    }
+
+    #[test]
+    fn split_copy_occupancy_respects_phase_sets() {
+        let snv = |alt, sample| format!("chr20\t100\t.\tA\t{alt}\t30\tPASS\t.\t{sample}\n");
+        for (i, (c, g, expected)) in [
+            ("GT:PS\t1|0:90", "GT:PS\t1|0:95", "CG"),
+            ("GT:PS\t1|0:90", "GT:PS\t1|0:090", "--"),
+            ("GT:PS\t1|0:90", "GT:PS\t0|1:90", "CG"),
+            ("GT\t1|0", "GT\t1|0", "--"),
+            ("GT\t1|0", "GT:PS\t1|0:0", "CG"),
+            ("GT:PS\t1|0:0", "GT:PS\t1|0:2147483647", "CG"),
+            ("GT:PS\t1|0:90", "GT:PS\t1|0:2147483648", "--"),
+            ("GT:PS\t1|0:90", "GT:PS\t1|0:-1", "--"),
+            ("GT:PS\t1|0:90", "GT:PS\t1|0:bogus", "--"),
+            ("GT:PS\t1|0:.", "GT:PS\t1|0:90", "--"),
+            ("GT:PS\t1|0", "GT:PS\t1|0:90", "--"),
+            ("GT:PS\t1|0:90", "GT:PS\t0|1:.", "CG"),
+            ("GT:PS\t1|0:90", "GT:PS\t1/0:90", "CG"),
+            ("GT:PS\t1|1:90", "GT:PS\t1|0:95", "--"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = format!("{HEAD}\tS\n{}{}", snv("C", c), snv("G", g));
+            let (calls, _) = run_text(&format!("split-phase-set-{i}"), &text, "S").expect("export");
+            assert_eq!(call(&calls, "rs101"), expected, "{c} + {g}");
         }
     }
 
