@@ -631,6 +631,57 @@ fn repeat_status_reserves_combined_normal_size_for_atxn8os() {
     }
 }
 
+fn check_sca8_without_stranger_grades(stranger_outdated: bool, warning: &str, badge: &str) {
+    let (txt, page) = reports(&summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 2, "stranger": false, "stranger_outdated": {stranger_outdated},
+                "loci": [{{"locus": "ATXN8OS_CTA", "repeat_count": "10/10", "sizing": "sized"}},
+                         {{"locus": "ATXN8OS", "repeat_count": "15/20", "sizing": "sized",
+                           "clinical_status": "normal", "status": ""}}]}}"#
+        ),
+    )));
+    assert!(txt.contains(warning), "{txt}");
+    assert!(txt.contains("repeat count, interpretation, notes"), "{txt}");
+    let usual = "within the usual combined size range";
+    assert!(
+        txt.lines()
+            .any(|l| l.trim_start().starts_with("ATXN8OS ") && l.ends_with(usual)),
+        "{txt}"
+    );
+    let card = frame(&page, "expansions");
+    assert!(
+        card.contains("<span class=\"label\">Stranger grades</span>"),
+        "{card}"
+    );
+    assert!(card.contains(&format!(">{}</span>", e(badge))), "{card}");
+    assert!(card.contains("<th>Interpretation</th>"), "{card}");
+    assert!(
+        card.contains(&format!("<td>ATXN8OS</td><td>15/20</td><td>{usual}</td>")),
+        "{card}"
+    );
+}
+
+#[test]
+fn repeat_sca8_interpretation_is_visible_when_stranger_did_not_run() {
+    check_sca8_without_stranger_grades(
+        false,
+        "Stranger (step 9b) did not run. No Stranger grades are available.",
+        "not run",
+    );
+}
+
+#[test]
+fn repeat_sca8_interpretation_is_visible_when_stranger_is_stale() {
+    check_sca8_without_stranger_grades(
+        true,
+        "Stranger's result is older than ExpansionHunter's. Stranger grades are omitted. Rerun step 9b.",
+        "older than ExpansionHunter's result: rerun step 9b",
+    );
+}
+
 // --- STRchive associations without a clinical grade -----------------------------------
 
 /// An expansions section whose one locus, `locus`, Stranger flags as a

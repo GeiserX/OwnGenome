@@ -457,17 +457,16 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let g = |k: &str| get(d, k, PATH);
     w.push(format!("  Loci in output: {}", py(sec.need("records")?)?));
     let flagged = shown_flags(d)?;
-    if g("stranger_outdated")?.is_some_and(truthy) {
+    let stranger_outdated = g("stranger_outdated")?.is_some_and(truthy);
+    let stranger = g("stranger")?.is_some_and(truthy);
+    if stranger_outdated {
         w.push(
-            "  Stranger's result is older than ExpansionHunter's: rerun step 9b. No locus is \
-             marked as normal or expanded."
+            "  Stranger's result is older than ExpansionHunter's. Stranger grades are omitted. \
+             Rerun step 9b."
                 .to_owned(),
         );
-    } else if !g("stranger")?.is_some_and(truthy) {
-        w.push(
-            "  Stranger (step 9b) did not run: no locus is marked as normal or expanded."
-                .to_owned(),
-        );
+    } else if !stranger {
+        w.push("  Stranger (step 9b) did not run. No Stranger grades are available.".to_owned());
     } else if !flagged.is_empty() {
         w.push(format!("  {}: {}", flagged_label(&flagged), flagged.len()));
         let loci = list(d, "loci")?;
@@ -527,9 +526,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             py(need(r, "source", &path)?)?
         ));
     }
-    if g("stranger")?.is_some_and(truthy)
-        && let Some(n) = g("no_status")?.filter(|v| truthy(v))
-    {
+    if stranger && let Some(n) = g("no_status")?.filter(|v| truthy(v)) {
         w.push(format!(
             "  Loci without a Stranger status (not in its catalog): {}",
             py(n)?
@@ -550,7 +547,14 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     let rows = rows(d)?;
     if !rows.is_empty() {
-        w.push("  Every locus (key loci first): repeat count, Stranger status, notes".to_owned());
+        let status_heading = if stranger && !stranger_outdated {
+            "Stranger status"
+        } else {
+            "interpretation"
+        };
+        w.push(format!(
+            "  Every locus (key loci first): repeat count, {status_heading}, notes"
+        ));
         for [locus, count, status, notes] in &rows {
             let status = if status.is_empty() { "-" } else { status };
             let tail = if notes.is_empty() {
@@ -588,24 +592,31 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let d = sec.data;
         let g = |k: &str| get(d, k, PATH);
         let flagged = shown_flags(d)?;
-        let label = flagged_label(&flagged).to_owned();
-        body.push(if g("stranger_outdated")?.is_some_and(truthy) {
+        let stranger_outdated = g("stranger_outdated")?.is_some_and(truthy);
+        let stranger = g("stranger")?.is_some_and(truthy);
+        body.push(if stranger_outdated {
             Line::Stat(
-                label,
+                "Stranger grades".to_owned(),
                 Inline::Badge(
                     "older than ExpansionHunter's result: rerun step 9b".to_owned(),
                     Colour::Yellow,
                 ),
             )
-        } else if !g("stranger")?.is_some_and(truthy) {
-            Line::Stat(label, Inline::Badge("not run".to_owned(), Colour::Gray))
+        } else if !stranger {
+            Line::Stat(
+                "Stranger grades".to_owned(),
+                Inline::Badge("not run".to_owned(), Colour::Gray),
+            )
         } else {
             let colour = if flagged.is_empty() {
                 Colour::Gray
             } else {
                 Colour::Yellow
             };
-            Line::Stat(label, Inline::Badge(flagged.len().to_string(), colour))
+            Line::Stat(
+                flagged_label(&flagged).to_owned(),
+                Inline::Badge(flagged.len().to_string(), colour),
+            )
         });
         if let Some(u) = g("unsized")?.filter(|v| truthy(v)) {
             body.push(Line::Stat(
@@ -667,8 +678,13 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         }
         let rows = rows(d)?;
         if !rows.is_empty() {
+            let status_heading = if stranger && !stranger_outdated {
+                "Stranger"
+            } else {
+                "Interpretation"
+            };
             body.push(Line::Table(Table {
-                head: ["Locus", "Repeat Count", "Stranger", "Notes"]
+                head: ["Locus", "Repeat Count", status_heading, "Notes"]
                     .map(str::to_owned)
                     .to_vec(),
                 rows: rows
