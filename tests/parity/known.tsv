@@ -573,6 +573,67 @@ report-render	c-nf	c-nf.html	a single T1K allele leaves the second allele unreso
 report-render	all-nf	all-nf.txt	a single T1K allele leaves the second allele unresolved
 report-render	all-nf	all-nf.html	a single T1K allele leaves the second allele unresolved
 
+# Repeat no-call labels in synthetic reports.
+report-render	c-full	c-full.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	c-float-nan	c-float-nan.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	c-float-inf	c-float-inf.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	c-float--inf	c-float--inf.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	all	all.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	all-history	all-history.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	all-inf	all-inf.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	all-inf	all-inf.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-full	a-full.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-full	a-full.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-stale	a-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-stale	a-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-failed	a-failed.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-failed	a-failed.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-unreadable	a-unreadable.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-unreadable	a-unreadable.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-missing	a-missing.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-missing	a-missing.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-partial	a-partial.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-partial	a-partial.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-escape	a-escape.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-escape	a-escape.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-painting	a-painting.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-painting	a-painting.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-no-painting	a-no-painting.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-no-painting	a-no-painting.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-prs-raw	a-prs-raw.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-prs-raw	a-prs-raw.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-prs-sex	a-prs-sex.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-prs-sex	a-prs-sex.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-y-calls	a-y-calls.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-y-calls	a-y-calls.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-since	a-since.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-since	a-since.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	a-numbers	a-numbers.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-detected	s-sexloss-detected.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-odd	s-sexloss-odd.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-failed	s-sexloss-failed.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-consumer-reasons	s-consumer-reasons.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-consumer-stale	s-consumer-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-consumer-stale	s-consumer-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sv-stale	s-sv-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sv-stale	s-sv-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sv-mixed	s-sv-mixed.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	s-sv-mixed	s-sv-mixed.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	m-genome-ok	m-genome-ok.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	m-genome-ok	m-genome-ok.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	m-genome-stale	m-genome-stale.html	Show no call for an unresolved repeat genotype in the Stranger status column.
+report-render	m-genome-stale	m-genome-stale.txt	Show no call for an unresolved repeat genotype in the Stranger status column.
+
 # Intentional Duffy and Lp(a) science review expectations.
 report-render	all-bad	all-bad.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
 report-render	c-bad1	c-bad1.txt	Lp(a) reports show the rs3798220 genotype and the population caveat; the marker alone gives no high result.
