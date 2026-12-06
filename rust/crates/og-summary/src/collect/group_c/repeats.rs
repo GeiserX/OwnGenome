@@ -618,6 +618,30 @@ fn sized_pair(counts: &[&str], intervals: &[String], sizing: &[Sizing]) -> Optio
     Some([estimate(a, a_ci)?, estimate(b, b_ci)?])
 }
 
+/// The GRCh38 SCA8 tracts in STRchive v2.28.0 and ExpansionHunter 5.0.0.
+fn sca8_component_matches_catalog(
+    variant: &str,
+    chrom: &str,
+    pos: &str,
+    end: Option<&str>,
+    motif: Option<&str>,
+) -> bool {
+    // ExpansionHunter writes the catalog start as POS (the 1-based left
+    // anchor), the catalog end as END, and the reference-oriented unit as RU.
+    // STRchive extends the CTG interval by one base compared with bundled EH.
+    matches!(chrom, "chr13" | "13")
+        && matches!(
+            (variant, pos, end, motif),
+            ("ATXN8OS_CTA", "70139353", Some("70139383"), Some("CTA"))
+                | (
+                    "ATXN8OS",
+                    "70139383",
+                    Some("70139428" | "70139429"),
+                    Some("CTG")
+                )
+        )
+}
+
 /// SCA8 ranges use CTA + CTG on each allele. ExpansionHunter emits unphased
 /// genotypes, so pairing is only determined if one tract has equal counts.
 fn sca8_interpretation(cta: Option<RepeatPair>, ctg: Option<RepeatPair>) -> (&'static str, String) {
@@ -737,6 +761,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
     );
     let mut tested = 0;
     let (mut sca8_cta, mut sca8_ctg) = (Vec::new(), Vec::new());
+    let mut sca8_identity_verified = true;
     for r in &records {
         if r.len() < 10 {
             continue;
@@ -881,8 +906,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         }
         let abnormal = status.iter().any(|x| *x != "normal");
         if matches!(rep.as_str(), "ATXN8OS_CTA" | "ATXN8OS") {
-            let measured = if (lid == rep || lid == "ATXN8OS")
-                && matches!(r[0].as_str(), "chr13" | "13")
+            let valid_identity = (lid == rep || lid == "ATXN8OS")
+                && sca8_component_matches_catalog(&rep, &r[0], &r[1], get("END"), get("RU"));
+            sca8_identity_verified &= valid_identity;
+            let measured = if valid_identity
                 && r[6] == "PASS"
                 && called
                 && sources.iter().all(|so| so == "SPANNING")
@@ -1034,8 +1061,15 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         if !called {
             continue;
         }
-        let (mut status, note) = sca8_interpretation(cta, ctg);
-        if status == "not_graded" && abnormal {
+        let (mut status, note) = if sca8_identity_verified {
+            sca8_interpretation(cta, ctg)
+        } else {
+            (
+                "not_graded",
+                "Could not verify the SCA8 CTA and CTG component coordinates and repeat motifs against the GRCh38 catalog.".to_owned(),
+            )
+        };
+        if sca8_identity_verified && status == "not_graded" && abnormal {
             status = "uncertain";
         }
         let item = &mut loci[i].json;
