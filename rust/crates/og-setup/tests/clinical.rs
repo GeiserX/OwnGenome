@@ -31,6 +31,10 @@ fn scratch(name: &str) -> PathBuf {
 
 /// The text of shell function NAME in scripts/lib/common.sh.
 fn run_for(genome: &Path, downloads: &Path, keep_downloads: bool) -> Run {
+    run_for_in(&root(), genome, downloads, keep_downloads)
+}
+
+fn run_for_in(root: &Path, genome: &Path, downloads: &Path, keep_downloads: bool) -> Run {
     let mut m = BTreeMap::new();
     m.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
     m.insert(
@@ -41,7 +45,7 @@ fn run_for(genome: &Path, downloads: &Path, keep_downloads: bool) -> Run {
     m.insert("FETCH_WAIT".to_owned(), "0".to_owned());
     let mut err = Vec::new();
     Run::new(
-        &root(),
+        root,
         Vars::from_map(m),
         "./scripts/setup.sh",
         &genome.to_string_lossy(),
@@ -217,34 +221,6 @@ fn a_tarball_of_another_layout_is_refused() {
         );
         let _ = fs::remove_dir_all(&d);
     }
-}
-
-#[test]
-fn an_existing_cache_retries_pending_archive_cleanup() {
-    let d = scratch("retry-cleanup");
-    let g = d.join("g");
-    let dir = g.join("vep_cache");
-    let info = dir.join("homo_sapiens/116_GRCh38/info.txt");
-    fs::create_dir_all(info.parent().unwrap()).unwrap();
-    fs::write(&info, "cache").unwrap();
-    let dl = d.join("downloads");
-    fs::create_dir_all(&dl).unwrap();
-    let archive = dl.join("cache.tar.gz");
-    let checksum = dl.join("cache.tar.gz.checksum");
-    fs::write(&checksum, "left after earlier cleanup").unwrap();
-    let r = run_for(&g, &dl, false);
-    assert!(clinical::install_cache_from(
-        &r,
-        dir.to_str().unwrap(),
-        "116",
-        "unused",
-        archive.to_str().unwrap(),
-        "unused",
-        &mut Vec::new(),
-        &mut Vec::new()
-    ));
-    assert!(info.exists());
-    assert!(!checksum.exists());
 }
 
 /// A cache folder there without info.txt stops with bash's message, before
@@ -510,79 +486,256 @@ fn clinical_lock_serializes_cleanup_against_live_stage() {
     let _ = fs::remove_dir_all(&d);
 }
 
-#[test]
-fn ready_cache_waits_before_cleaning_another_fetchs_partial_file() {
-    use std::io::{self, Write};
-    use std::sync::mpsc::{self, Sender};
-    use std::time::Duration;
-
-    struct WaitNotice {
-        output: Vec<u8>,
-        signal: Option<Sender<()>>,
-    }
-
-    impl Write for WaitNotice {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.output.extend_from_slice(bytes);
-            if String::from_utf8_lossy(&self.output).contains("waiting for it.")
-                && let Some(signal) = self.signal.take()
-            {
-                let _ = signal.send(());
-            }
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let d = scratch("archive-cleanup-lock");
-    let genome = d.join("g");
+fn shared_archive_install(d: &Path, genome: &str, pcgr: bool, keep_downloads: bool) -> bool {
+    let genome = d.join(genome);
     let downloads = d.join("downloads");
-    let cache = genome.join("vep_cache/homo_sapiens/116_GRCh38");
-    fs::create_dir_all(&cache).unwrap();
-    fs::create_dir_all(&downloads).unwrap();
-    fs::write(cache.join("info.txt"), b"installed").unwrap();
+    let r = run_for_in(d, &genome, &downloads, keep_downloads);
     let archive = downloads.join("fixture.tar.gz");
-    let partial = downloads.join("fixture.tar.gz.part");
-    fs::write(&partial, b"unfinished archive").unwrap();
-
-    let held = fs::File::create(downloads.join(".fixture.tar.gz.lock")).unwrap();
-    held.lock().unwrap();
-    let (sender, receiver) = mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        let r = run_for(&genome, &downloads, false);
-        let mut err = WaitNotice {
-            output: Vec::new(),
-            signal: Some(sender),
-        };
+    let url = format!("file://{}/unavailable/fixture.tar.gz", d.display());
+    let mut out = std::io::stdout();
+    let mut err = std::io::stderr();
+    if pcgr {
+        let sha = fs::read_to_string(d.join("sha256")).unwrap();
+        clinical::install_bundle_from(
+            &r,
+            &genome.join("pcgr_data").to_string_lossy(),
+            "20260620",
+            &url,
+            &archive.to_string_lossy(),
+            &sha,
+            &mut out,
+            &mut err,
+        )
+    } else {
         clinical::install_cache_from(
             &r,
             &genome.join("vep_cache").to_string_lossy(),
             "116",
-            "file://unused",
+            &url,
             &archive.to_string_lossy(),
-            &archive.to_string_lossy(),
-            &mut Vec::new(),
+            &format!("file://{}/CHECKSUMS", d.display()),
+            &mut out,
             &mut err,
         )
+    }
+}
+
+#[test]
+fn ready_install_leaves_vep_archive_of_live_extractor_alone() {
+    ready_install_leaves_archive_of_live_extractor_alone(
+        "ready_install_leaves_vep_archive_of_live_extractor_alone",
+        false,
+        "vep_cache/homo_sapiens/116_GRCh38/info.txt",
+    );
+}
+
+#[test]
+fn ready_install_leaves_pcgr_archive_of_live_extractor_alone() {
+    ready_install_leaves_archive_of_live_extractor_alone(
+        "ready_install_leaves_pcgr_archive_of_live_extractor_alone",
+        true,
+        "pcgr_data/20260620/data/grch38/fixture.txt",
+    );
+}
+
+fn ready_install_leaves_archive_of_live_extractor_alone(test: &str, pcgr: bool, output: &str) {
+    use std::time::{Duration, Instant};
+
+    if let Some(d) = std::env::var_os("OG_CLINICAL_TEST_FIXTURE") {
+        let ok = shared_archive_install(Path::new(&d), "new", pcgr, !pcgr);
+        std::process::exit(i32::from(!ok));
+    }
+
+    let kind = if pcgr { "pcgr" } else { "vep" };
+    let d = scratch(test);
+    let src = d.join("src");
+    let data = src.join(if pcgr {
+        "data/grch38/fixture.txt"
+    } else {
+        "homo_sapiens/116_GRCh38/info.txt"
     });
-    let waited = receiver.recv_timeout(Duration::from_secs(5)).is_ok();
-    let partial_while_locked = fs::read(&partial).ok();
-    drop(held);
-    assert!(worker.join().unwrap());
-    let cleaned = !partial.exists();
+    fs::create_dir_all(data.parent().unwrap()).unwrap();
+    fs::write(&data, b"synthetic cache").unwrap();
+    let already = d.join("already").join(output);
+    fs::create_dir_all(already.parent().unwrap()).unwrap();
+    fs::write(&already, b"already installed").unwrap();
+    let downloads = d.join("downloads");
+    fs::create_dir_all(&downloads).unwrap();
+    let archive = downloads.join("fixture.tar.gz");
+    tgz(
+        &src,
+        &[if pcgr { "data" } else { "homo_sapiens" }],
+        &archive,
+    );
+    fs::write(
+        d.join("CHECKSUMS"),
+        format!(
+            "{} 1 fixture.tar.gz\n",
+            digest(Kind::Sum, &archive).unwrap()
+        ),
+    )
+    .unwrap();
+    fs::write(d.join("sha256"), digest(Kind::Sha256, &archive).unwrap()).unwrap();
+
+    fixture_tool(
+        &d,
+        "tar",
+        r#"#!/bin/sh
+set -eu
+d=$OG_CLINICAL_TEST_FIXTURE
+: > "$d/extracting"
+i=0
+while [ ! -f "$d/release" ] && [ "$i" -lt 200 ]; do
+    i=$((i + 1))
+    sleep 0.05
+done
+[ -f "$d/release" ] || exit 1
+exec /usr/bin/tar "$@"
+"#,
+    );
+    let mut installer = clinical_child(test, &d).spawn().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while !d.join("extracting").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let extracting = d.join("extracting").exists();
+    let lock = fs::File::options()
+        .write(true)
+        .open(downloads.join(".fixture.tar.gz.lock"))
+        .unwrap();
+    let lock_held = match lock.try_lock() {
+        Ok(()) => {
+            lock.unlock().unwrap();
+            false
+        }
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(e) => panic!("{e}"),
+    };
+    let other = d.join("other");
+    fs::create_dir_all(other.join("downloads")).unwrap();
+    fs::copy(&archive, other.join("downloads/fixture.tar.gz")).unwrap();
+    for filename in ["CHECKSUMS", "sha256"] {
+        fs::copy(d.join(filename), other.join(filename)).unwrap();
+    }
+    let independent = shared_archive_install(&other, "new", pcgr, true);
+    let part = downloads.join("fixture.tar.gz.part");
+    fs::write(&part, b"synthetic partial").unwrap();
+    let ready = shared_archive_install(&d, "already", pcgr, false);
+    let preserved = archive.is_file() && part.is_file();
+    fs::write(d.join("release"), "").unwrap();
+    let installed = installer.wait().unwrap().success();
+    let contents = fs::read(d.join("new").join(output));
+    let still_kept = archive.is_file() && part.is_file();
+    let removed = !archive.exists() && !part.exists();
     fs::remove_dir_all(&d).unwrap();
 
-    assert!(waited, "cleanup never waited for the active archive lock");
-    assert_eq!(
-        partial_while_locked.as_deref(),
-        Some(&b"unfinished archive"[..])
+    assert!(extracting, "{kind}: tar never reached the open boundary");
+    assert!(ready && preserved, "{kind}: ready run removed shared input");
+    assert!(installed, "{kind}: fresh installer failed");
+    assert!(
+        independent,
+        "{kind}: a different downloads directory failed"
     );
     assert!(
-        cleaned,
-        "cleanup did not finish after release of the archive lock"
+        lock_held,
+        "{kind}: archive lock was released before tar opened"
+    );
+    assert_eq!(contents.unwrap(), b"synthetic cache", "{kind}");
+    if pcgr {
+        assert!(removed, "{kind}: the publisher did not clean its archive");
+    } else {
+        assert!(still_kept, "{kind}: the publisher did not keep its archive");
+    }
+}
+
+#[test]
+fn a_downloads_alias_does_not_adopt_an_archive_from_itself() {
+    let d = scratch("downloads-alias");
+    let genome = d.join("new");
+    let cache = genome.join("vep_cache");
+    fs::create_dir_all(&cache).unwrap();
+    let downloads = d.join("downloads");
+    std::os::unix::fs::symlink(&cache, &downloads).unwrap();
+    let (url, _) = served_cache(&d, "fixture.tar.gz", "116_GRCh38", false);
+    fs::rename(
+        url.strip_prefix("file://").unwrap(),
+        downloads.join("fixture.tar.gz"),
+    )
+    .unwrap();
+
+    let installed = shared_archive_install(&d, "new", false, true);
+    let kept = downloads.join("fixture.tar.gz").is_file();
+    let ready = cache.join("homo_sapiens/116_GRCh38/info.txt").is_file();
+    fs::remove_dir_all(&d).unwrap();
+    assert!(installed && kept && ready, "adoption deleted its own input");
+}
+
+#[test]
+fn a_read_only_download_is_installed_and_cleanup_failure_is_reported() {
+    use std::os::unix::process::CommandExt;
+
+    const NAME: &str = "a_read_only_download_is_installed_and_cleanup_failure_is_reported";
+    if let Some(d) = std::env::var_os("OG_CLINICAL_TEST_FIXTURE") {
+        let ok = shared_archive_install(Path::new(&d), "new", false, false);
+        std::process::exit(i32::from(!ok));
+    }
+
+    let d = scratch("archive-read-only");
+    let downloads = d.join("downloads");
+    let genome = d.join("new");
+    fs::create_dir_all(&downloads).unwrap();
+    fs::create_dir_all(&genome).unwrap();
+    let (url, _) = served_cache(&d, "fixture.tar.gz", "116_GRCh38", false);
+    let archive = downloads.join("fixture.tar.gz");
+    fs::rename(url.strip_prefix("file://").unwrap(), &archive).unwrap();
+
+    for (path, mode) in [
+        (d.clone(), 0o755),
+        (downloads.clone(), 0o555),
+        (genome.clone(), 0o777),
+        (archive.clone(), 0o444),
+        (d.join("CHECKSUMS"), 0o444),
+    ] {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    let unprivileged = rustix::process::geteuid().is_root();
+    let exe = std::env::current_exe().unwrap();
+    let exe = if unprivileged {
+        // A root-only build directory must not prevent the child from
+        // starting under the unprivileged UID used to prove read-only I/O.
+        let accessible = d.join("clinical-test");
+        fs::copy(&exe, &accessible).unwrap();
+        fs::set_permissions(&accessible, fs::Permissions::from_mode(0o755)).unwrap();
+        accessible
+    } else {
+        exe
+    };
+    let mut child = Command::new(exe);
+    child
+        .args(["--exact", NAME])
+        .env("OG_CLINICAL_TEST_FIXTURE", &d)
+        .current_dir(&d);
+    if unprivileged {
+        child.uid(65534).gid(65534);
+    }
+    let result = child.output().unwrap();
+    let ready = genome
+        .join("vep_cache/homo_sapiens/116_GRCh38/info.txt")
+        .is_file();
+    let kept = archive.is_file();
+    fs::set_permissions(&downloads, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_dir_all(d).unwrap();
+
+    assert!(ready && kept, "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(result.status.code(), Some(1));
+    let warning = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        warning.contains("clinical data is installed, but cleanup"),
+        "{warning}"
+    );
+    assert!(
+        warning.contains("Once installs using this downloads folder finish"),
+        "{warning}"
     );
 }
 
@@ -979,6 +1132,18 @@ exit 1
     }
     installer.kill().unwrap();
     installer.wait().unwrap();
+    let archive_lock = fs::File::options()
+        .write(true)
+        .open(d.join("dl/.vep116.tar.gz.lock"))
+        .unwrap();
+    let archive_lock_held = match archive_lock.try_lock() {
+        Ok(()) => {
+            archive_lock.unlock().unwrap();
+            false
+        }
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(e) => panic!("{e}"),
+    };
     let stage = PathBuf::from(
         fs::read_to_string(stage)
             .expect("tar never started")
@@ -1004,13 +1169,21 @@ exit 1
     assert!(result.success(), "{result:?}");
     assert!(wrote, "the orphaned extractor could not finish its write");
     assert!(
+        archive_lock_held,
+        "the orphaned extractor lost its archive lock"
+    );
+    assert!(
+        archive_lock.try_lock().is_ok(),
+        "archive lock leaked after tar exited"
+    );
+    assert!(
         clean,
         "the waiting preflight did not reclaim the stopped stage"
     );
 }
 
 #[test]
-fn ready_clinical_data_cleanup_failure_is_not_a_missing_item() {
+fn ready_clinical_data_does_not_open_archive_cleanup_locks() {
     let d = scratch("installed-clinical-cleanup");
     let genome = d.join("g");
     let downloads = d.join("downloads");
@@ -1038,26 +1211,13 @@ fn ready_clinical_data_cleanup_failure_is_not_a_missing_item() {
 
     let mut missing = og_setup::install::Missing::default();
     let mut err = Vec::new();
+    assert_eq!(clinical::vep_cache_opt_in(&r, &mut Vec::new(), &mut err), 0);
     assert_eq!(
         clinical::clinical_data(&r, &mut missing, &mut Vec::new(), &mut err),
-        1
-    );
-    assert!(
-        missing.is_empty(),
-        "cleanup failure counted as missing data"
-    );
-    assert!(String::from_utf8_lossy(&err).contains("clinical data is installed, but cleanup"));
-    assert!(
-        partial.is_file(),
-        "cleanup bypassed an unusable archive lock"
-    );
-
-    fs::remove_dir(&unusable_lock).unwrap();
-    assert_eq!(
-        clinical::clinical_data(&r, &mut missing, &mut Vec::new(), &mut Vec::new()),
         0
     );
     assert!(missing.is_empty());
-    assert!(!partial.exists(), "retry did not clean the download");
+    assert!(err.is_empty(), "{}", String::from_utf8_lossy(&err));
+    assert_eq!(fs::read(&partial).unwrap(), b"download fixture");
     fs::remove_dir_all(&d).unwrap();
 }
