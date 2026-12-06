@@ -357,3 +357,28 @@ fn the_veil_keeps_cpsr_review_content_closed_with_act() {
     assert_eq!(field(&overview, &["act_gate_count"]), &Value::Int(1));
     assert!(!matches!(field(&overview, &["lead_closed"]), Value::Str(t) if t.contains("TESTCPSR")));
 }
+
+#[test]
+fn a_held_cpsr_match_alone_counts_toward_the_act_gate() {
+    let summary = r#"{"sections":{"cpsr":{"state":"ok","data":{"plp":[
+        {"gene":"TESTCPSR","variant":"chr2:110 A>G","final":"Pathogenic",
+         "inheritance":"AD","genotype":"het","call_evidence":"Confirm the synthetic call"}
+    ]}}}}"#;
+    let doc = results(summary, &[]);
+    let Value::Array(found) = field(&doc, &["findings"]) else {
+        panic!("missing findings");
+    };
+    assert_eq!(found.len(), 1);
+    let row = &found[0];
+    assert_eq!(field(row, &["level"]), &Value::Str("review".into()));
+    assert_eq!(field(row, &["close_with_act"]), &Value::Bool(true));
+    let Value::Str(id) = field(row, &["id"]) else {
+        panic!("missing id");
+    };
+    assert_eq!(
+        field(&doc, &["veil", "findings", id]),
+        &Value::Str(id.clone())
+    );
+    let overview = results(summary, &["--overview"]);
+    assert_eq!(field(&overview, &["act_gate_count"]), &Value::Int(1));
+}

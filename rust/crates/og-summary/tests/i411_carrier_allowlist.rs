@@ -866,7 +866,7 @@ fn a_held_alternate_keeps_a_sound_recessive_call_at_review() {
         .unwrap()
         .to_json()
     };
-    let mixed = collect(vec![sound.clone(), held]);
+    let mixed = collect(vec![sound.clone(), held.clone()]);
     let mixed = object(&mixed);
     assert_eq!(mixed["carriers"], Value::Array(Vec::new()));
     let Value::Array(uncertain) = &mixed["uncertain"] else {
@@ -896,10 +896,80 @@ fn a_held_alternate_keeps_a_sound_recessive_call_at_review() {
     assert_eq!(carriers.len(), 1, "{carriers:?}");
     assert!(object(&carriers[0]).get("interpretation").is_none());
 
+    let mixed_pair = collect(vec![
+        sound.clone(),
+        call(INSIDE, gene, "0/1", ".", ""),
+        held,
+    ]);
+    let mixed_pair = object(&mixed_pair);
+    assert_eq!(mixed_pair["carriers"], Value::Array(Vec::new()));
+    let Value::Array(uncertain) = &mixed_pair["uncertain"] else {
+        panic!("expected review rows: {mixed_pair:?}");
+    };
+    assert_eq!(uncertain.len(), 3, "{uncertain:?}");
+    for supported in &uncertain[..2] {
+        assert_eq!(
+            object(supported)["interpretation"],
+            Value::Str(og_summary::collect::phase::UNCLEAR.into())
+        );
+    }
+    assert!(object(&uncertain[2]).get("call_evidence").is_some());
+
     let supported = collect(vec![sound, call(C, gene, "0/1", ".", "")]);
     let words = words(&supported, gene, &["carriers", "uncertain"]);
     assert!(
         words.iter().any(|row| row.contains("phase not determined")),
         "{words:?}"
     );
+}
+
+#[test]
+fn a_held_alternate_keeps_supported_secondary_findings_in_review() {
+    for (gene, first, second, single) in [
+        (
+            "BRCA1",
+            ("chr17", 110, "A", "G"),
+            ("chr17", 120, "C", "T"),
+            true,
+        ),
+        ("MUTYH", A, C, false),
+    ] {
+        let supported = call(first, gene, "0/1", ".", "");
+        let collect = |second| {
+            acmg_sf(&Inputs {
+                assets: ASSETS,
+                hits: Some(&Ok((Floor::default(), vec![supported.clone(), second]))),
+                clinical: None,
+                deletions: &evidence(Locus::Ordinary),
+            })
+            .unwrap()
+        };
+
+        let mixed = collect(row(second, gene, "GT:AD", "0/1:15,15", ""));
+        let data = object(&mixed);
+        assert_eq!(
+            data["clinvar_hits"],
+            Value::Array(Vec::new()),
+            "{gene}: {data:?}"
+        );
+        let Value::Array(not_reported) = &data["not_reported"] else {
+            panic!("missing review rows for {gene}");
+        };
+        assert_eq!(not_reported.len(), 2, "{not_reported:?}");
+        assert_eq!(
+            object(&not_reported[0])["reason"],
+            Value::Str(og_summary::collect::phase::UNCLEAR.into())
+        );
+        assert!(object(&not_reported[0]).get("call_evidence").is_none());
+        assert!(object(&not_reported[1]).get("call_evidence").is_some());
+
+        let control = collect(row(second, gene, "GT:AD", "0/0:30,0", ""));
+        let data = object(&control);
+        if single {
+            assert!(matches!(&data["clinvar_hits"], Value::Array(rows) if rows.len() == 1));
+        } else {
+            assert!(matches!(&data["not_reported"], Value::Array(rows)
+                if object(&rows[0]).get("interpretation").is_none()));
+        }
+    }
 }
