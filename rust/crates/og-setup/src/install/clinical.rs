@@ -237,12 +237,27 @@ fn base(p: &str) -> &str {
 }
 
 fn clean_archive(r: &Run, archive: &str, out: &mut dyn Write, err: &mut dyn Write) -> bool {
-    if keep::done_with(r, &[archive], out, err) {
+    let path = Path::new(archive);
+    if r.vars.nonempty("SETUP_KEEP_DOWNLOADS") != Some("false")
+        || path.parent().is_some_and(|parent| {
+            !parent.as_os_str().is_empty() && matches!(parent.try_exists(), Ok(false))
+        })
+    {
+        return true;
+    }
+    let cleaned = match fetch::lock(path, base(archive), err) {
+        Ok(Some(_held)) => keep::done_with(r, &[archive], out, err),
+        // Fetch can read a kept archive from a read-only location. Cleanup
+        // must never delete one without the same lock.
+        Ok(None) => keep::download_is_absent(archive),
+        Err(()) => false,
+    };
+    if cleaned {
         return true;
     }
     let _ = writeln!(
         err,
-        "WARN: clinical data is installed, but cleanup of {archive} is pending. Fix the downloads folder permissions and rerun the same setup command."
+        "WARN: clinical data is installed, but cleanup of {archive} is pending. Resolve the downloads folder error and rerun the same setup command."
     );
     false
 }
@@ -478,10 +493,12 @@ pub fn vep_cache_opt_in(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8
         "Installing the VEP {rel} cache: ~26 GB download, ~30 GB unpacked, both on disk until it ends."
     );
     if !install_vep_cache(r, &dir, &rel, out, err) {
-        let _ = writeln!(
-            out,
-            "[WARN] Could not install the VEP {rel} cache. Run this command again: the download resumes."
-        );
+        if !is_file(&format!("{fin}/info.txt")) {
+            let _ = writeln!(
+                out,
+                "[WARN] Could not install the VEP {rel} cache. Run this command again: the download resumes."
+            );
+        }
         return 1;
     }
     let _ = writeln!(out, "[OK] VEP {rel} cache: {fin}");
@@ -525,10 +542,12 @@ pub fn clinical_data(
             if exists(&dest) || disk_ok(r, &pdir, 15, "PCGR/CPSR bundle", &archive, out) {
                 if !install_pcgr_bundle(r, &pdir, out, err) {
                     rc = 1;
-                    let _ = writeln!(
-                        out,
-                        "[WARN] Could not install PCGR/CPSR. Step 17 needs it; run: ./scripts/setup.sh --clinical-data \"{g}\""
-                    );
+                    if !pcgr_bundle_ready(&dest) {
+                        let _ = writeln!(
+                            out,
+                            "[WARN] Could not install PCGR/CPSR. Step 17 needs it; run: ./scripts/setup.sh --clinical-data \"{g}\""
+                        );
+                    }
                 }
             } else {
                 rc = 1;
@@ -557,15 +576,17 @@ pub fn clinical_data(
         if disk_ok(r, &dir, peak, &format!("VEP {rel} cache"), &archive, out) {
             if !install_vep_cache(r, &dir, rel, out, err) {
                 rc = 1;
-                let _ = writeln!(
-                    out,
-                    "[WARN] Could not install VEP {rel}. Run: ./scripts/setup.sh --clinical-data \"{g}\" (interrupted downloads resume)."
-                );
-                if rel == vep {
+                if !is_file(&info) {
                     let _ = writeln!(
                         out,
-                        "  To retry only this cache: ./scripts/setup.sh --vep-cache \"{g}\""
+                        "[WARN] Could not install VEP {rel}. Run: ./scripts/setup.sh --clinical-data \"{g}\" (interrupted downloads resume)."
                     );
+                    if rel == vep {
+                        let _ = writeln!(
+                            out,
+                            "  To retry only this cache: ./scripts/setup.sh --vep-cache \"{g}\""
+                        );
+                    }
                 }
             }
         } else {
