@@ -333,6 +333,11 @@ fn same_chrom(a: &str, b: &str) -> bool {
     a.strip_prefix("chr").unwrap_or(a) == b.strip_prefix("chr").unwrap_or(b)
 }
 
+/// Compare the same allele across annotations using either chromosome spelling.
+pub(super) fn same_allele(a: &Key, b: &Key) -> bool {
+    same_chrom(&a.0, &b.0) && a.1 == b.1 && a.2 == b.2 && a.3 == b.3
+}
+
 /// Whether a candidate meets its gene's mechanism (`lof`) and footnote
 /// (`limit`). `Err` excludes it, and `Ok(Some)` gives a condition still
 /// needed for an ACMG finding. `high` says the candidate
@@ -601,6 +606,15 @@ struct Cand {
     disease: Disease,
     recessive_condition: bool,
     apart: Option<String>,
+}
+
+impl Cand {
+    fn held_only(&self) -> bool {
+        matches!(
+            (&self.apart, self.fields.get("call_evidence")),
+            (Some(apart), Some(Value::Str(held))) if apart == held
+        )
+    }
 }
 
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
@@ -1153,14 +1167,12 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         _ => None,
     };
     let clinical_high = clinical_vcf.and_then(|c| c.high.as_ref().ok());
-    for x in clinvar.iter_mut().chain(high.iter_mut()).filter(|x| {
-        // A held call still gets its gene rule's review condition.
-        x.apart.is_none()
-            || matches!(
-                (&x.apart, x.fields.get("call_evidence")),
-                (Some(apart), Some(Value::Str(held))) if apart == held
-            )
-    }) {
+    // A held call still gets its gene rule's review condition.
+    for x in clinvar
+        .iter_mut()
+        .chain(high.iter_mut())
+        .filter(|x| x.apart.is_none() || x.held_only())
+    {
         let Some(k) = &x.key else { continue };
         let is_high = x.kind == Kind::High;
         let consequence = if is_high {
@@ -1221,11 +1233,11 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             .entry((&x.gene, x.recessive_condition))
             .or_default()
             .push(i);
-        if x.fields.contains_key("call_evidence")
-            && !x.fields.contains_key("severity")
+        if x.held_only()
             && !x.disease.mismatch
             && phase::has_alt(&x.gt)
             && let Some(key) = &x.key
+            && !rules[&x.gene].severity.contains_key(key)
         {
             held_alternates.entry(&x.gene).or_default().push(key);
         }
@@ -1262,13 +1274,15 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             })
             .collect();
         let mut result = phase::evaluate(gene, &calls, &evidence, context, mode, &combined);
-        if let Some(held) = held_alternates.get(gene) {
+        if mode == PhaseRule::Recessive
+            && let Some(held) = held_alternates.get(gene)
+        {
             for (call, row) in calls.iter().zip(&mut result.rows) {
                 if !call.excluded
                     && !call.disease.mismatch
                     && row.genotype == Genotype::Het
                     && !matches!(row.decision, Some(Decision::Definitive(_)))
-                    && held.iter().any(|key| *key != call.key)
+                    && held.iter().any(|key| !same_allele(key, call.key))
                 {
                     row.decision = Some(Decision::Unclear);
                     row.report = false;
@@ -1284,6 +1298,7 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
     let mut not_reported = Vec::new();
     for (x, (_, row)) in clinvar.into_iter().zip(rows) {
         let rule = &rules[&x.gene];
+        let held_only = x.held_only();
         let mut f = x.fields;
         f.insert("genotype".into(), Value::Str(row.genotype.word().into()));
         if !f.contains_key("rule_condition")
@@ -1305,10 +1320,6 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         } else {
             // A condition mismatch names the row before a held call does; a
             // rule condition, a gate or a severity reason still comes first.
-            let held_only = matches!(
-                (&x.apart, f.get("call_evidence")),
-                (Some(apart), Some(Value::Str(held))) if apart == held
-            );
             let mismatch = f.get("condition_not_acmg") == Some(&Value::Bool(true));
             let apart = x.apart.filter(|_| !(held_only && mismatch));
             let reason = apart.unwrap_or_else(|| {

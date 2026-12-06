@@ -222,11 +222,16 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                             ],
                         );
                         let held = str_val(val(c, "call_evidence"));
-                        let mut result = if held.is_empty() {
-                            carrier::interpretation(c)
-                                .map_or_else(|| ".".to_owned(), |(meaning, _)| meaning.to_owned())
-                        } else {
-                            held.to_owned()
+                        let meaning = carrier::interpretation(c).map(|(meaning, _)| meaning);
+                        let mut result = match (meaning, held) {
+                            (Some(meaning), "") => meaning.to_owned(),
+                            (None, "") => ".".to_owned(),
+                            (Some(meaning), held)
+                                if meaning.trim_end_matches('.') != held.trim_end_matches('.') =>
+                            {
+                                format!("{}. {held}", meaning.trim_end_matches('.'))
+                            }
+                            (_, held) => held.to_owned(),
                         };
                         let notes = two_hits::evidence_notes(&D::new(c, "carrier"))?;
                         if !notes.is_empty() {
@@ -502,24 +507,6 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
     let cpsr_rows = rows(val(data(summary, "cpsr"), "plp"));
     for x in cpsr_rows {
-        if let Some(Value::Str(reason)) = get(x, "call_evidence") {
-            let gene = val(x, "gene");
-            let g = text_or_null(gene);
-            let variant = text_or_null(val(x, "variant"));
-            let mut finding = Finding::new(
-                Level::Review,
-                "cpsr",
-                &["cpsr-array", &g, &variant],
-                format!("Unconfirmed CPSR match in {g}"),
-                format!("{g} {variant}. {reason}."),
-            )
-            .gene(gene)
-            .variant(VariantKey::parse(&variant))
-            .evidence("Call", &s(reason));
-            finding.close_with_act = true;
-            found.push(finding);
-            continue;
-        }
         add_row(found, "cpsr", Level::Review, || {
             object_row(x)?;
             Ok(Some(cpsr_finding(x, cpsr_rows)))
@@ -554,6 +541,8 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
+    const COMPARE_CLASSES: &str = "Compare the classifications before drawing a conclusion.";
+
     let gene = val(row, "gene");
     let variant = val(row, "variant");
     let gene_name = text_or_null(gene);
@@ -573,15 +562,30 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     let low_confidence = truthy(val(row, "low_confidence"));
     let flagged_reads = str_val(val(val(row, "cdna"), "check")) == "flagged";
     let authority = str_val(val(row, "authority"));
-    let mut description = if authority.is_empty() {
+    let held = match get(row, "call_evidence") {
+        Some(Value::Str(reason)) => Some(reason.as_str()),
+        _ => None,
+    };
+    let mut description = if let Some(reason) = held {
+        format!(
+            "{gene_name} {variant_label}. {}.",
+            reason.trim_end_matches('.')
+        )
+    } else if authority.is_empty() {
         format!("CPSR reports {gene_name} as {final_class}.")
     } else {
         format!(
             "CPSR reports {gene_name} as {final_class}, with {authority} as the classification source."
         )
     };
-    let (level, title) = if disagreement || !final_plp {
-        description.push_str(" Compare the classifications before drawing a conclusion.");
+    let (level, title) = if held.is_some() {
+        (
+            Level::Review,
+            format!("Unconfirmed CPSR match in {gene_name}"),
+        )
+    } else if disagreement || !final_plp {
+        description.push(' ');
+        description.push_str(COMPARE_CLASSES);
         (
             Level::Review,
             format!("CPSR classification review ({gene_name})"),
@@ -629,16 +633,21 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         );
         (Level::Act, format!("Cancer predisposition ({gene_name})"))
     };
+    let (key, detail) = if held.is_some() {
+        ("cpsr-array", String::new())
+    } else {
+        ("cpsr", format!("{gene_name} {variant_label}"))
+    };
     let mut finding = Finding::new(
         level,
         "cpsr",
-        &["cpsr", &gene_name, &variant_label],
+        &[key, &gene_name, &variant_label],
         title,
         description,
     )
     .gene(gene)
     .variant(VariantKey::parse(&variant_label))
-    .detail(format!("{gene_name} {variant_label}"))
+    .detail(detail)
     .evidence_fields(
         row,
         &[
@@ -652,12 +661,18 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     )
     .evidence(
         "Call",
-        &if low_confidence {
+        &if let Some(reason) = held {
+            s(reason)
+        } else if low_confidence {
             s("low confidence")
         } else {
             Value::Null
         },
     );
+    // The comparison stays with the evidence when another source presents the allele.
+    if held.is_some() && disagreement {
+        finding = finding.evidence("CPSR classification conflict", &s(COMPARE_CLASSES));
+    }
     finding.close_with_act = true;
     finding
 }
@@ -961,6 +976,41 @@ mod tests {
     }
 
     #[test]
+    fn held_clinical_carrier_table_keeps_mismatch_and_hold_once() {
+        let (mismatch, _) =
+            carrier::interpretation(&obj([("carrier_condition_mismatch", Value::Bool(true))]))
+                .unwrap();
+        let summary = parse(&format!(
+            r#""carrier":{{"state":"ok","data":{{
+                "carriers":[
+                    {{"variant":"chr1:110 A>G","carrier_condition_mismatch":true}},
+                    {{"variant":"chr1:111 A>G"}}
+                ],
+                "uncertain":[
+                    {{"variant":"chr1:120 A>T","carrier_condition_mismatch":true,
+                      "call_evidence":"Confirm the synthetic call"}},
+                    {{"variant":"chr1:121 A>T","carrier_condition_mismatch":true,
+                      "call_evidence":"{mismatch}."}}
+                ]
+            }}}}"#
+        ));
+        let table = card("carrier-list", &summary).unwrap().table.unwrap();
+        let interpretations: Vec<_> = rows(val(&table, "rows"))
+            .iter()
+            .map(|row| str_val(&list(row)[7]))
+            .collect();
+        assert_eq!(
+            interpretations,
+            [
+                mismatch.to_owned(),
+                ".".to_owned(),
+                format!("{mismatch}. Confirm the synthetic call"),
+                format!("{mismatch}."),
+            ]
+        );
+    }
+
+    #[test]
     fn couple_card_withholds_stale_assessments_and_keeps_current_evidence() {
         let summary = parse(
             r#""couple":{"state":"ok","data":{"partner":"B","shared":[
@@ -1025,6 +1075,96 @@ mod tests {
                 .any(|line| line.contains("VUS"))
         );
         assert!(found[4].level == Level::Act);
+    }
+
+    #[test]
+    fn held_clinical_cpsr_conflict_keeps_evidence_after_merging() {
+        let summary = parse(
+            r#""cpsr":{"state":"ok","data":{"plp":[{
+                "gene":"DEMO","variant":"chr1:120 A>G","final":"Pathogenic",
+                "authority":"ClinVar","clinvar":"Pathogenic","cpsr":"Benign",
+                "genotype":"het","inheritance":"AD","low_confidence":true,
+                "call_evidence":"Confirm the synthetic call"
+            }]}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 1);
+        let held = found.pop().unwrap();
+        assert_eq!(held.level, Level::Review);
+        assert_eq!(held.title, "Unconfirmed CPSR match in DEMO");
+        assert!(held.close_with_act);
+        assert!(held.text.contains("Confirm the synthetic call"));
+        let evidence = evidence_of(&held);
+        for expected in [
+            "Class: Pathogenic",
+            "Classification source: ClinVar",
+            "ClinVar: Pathogenic",
+            "CPSR's own class: Benign",
+            "Genotype: het",
+            "Inheritance: AD",
+            "Call: Confirm the synthetic call",
+            "CPSR classification conflict: Compare the classifications before drawing a conclusion.",
+        ] {
+            assert_eq!(
+                evidence
+                    .iter()
+                    .filter(|line| line.as_str() == expected)
+                    .count(),
+                1,
+                "{expected}: {evidence:?}"
+            );
+        }
+
+        let independent = Finding::new(
+            Level::Act,
+            "clinvar",
+            &["independent"],
+            "Supported variant",
+            "",
+        )
+        .variant(VariantKey::parse("chr1:120 A>G"));
+        let merged = resolve_group(
+            &summary,
+            None,
+            vec![independent, held],
+            &mut HashSet::new(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(merged.level, Level::Act);
+        assert!(merged.close_with_act);
+        let evidence = evidence_of(&merged);
+        for expected in [
+            "CPSR's own class: Benign",
+            "CPSR call: Confirm the synthetic call",
+            "CPSR classification conflict: Compare the classifications before drawing a conclusion.",
+        ] {
+            assert_eq!(
+                evidence
+                    .iter()
+                    .filter(|line| line.as_str() == expected)
+                    .count(),
+                1,
+                "{expected}: {evidence:?}"
+            );
+        }
+        let mut repeated = Vec::new();
+        clinical_findings(&summary, &mut repeated);
+        clinical_findings(&summary, &mut repeated);
+        let repeated = resolve_group(&summary, None, repeated, &mut HashSet::new(), true).unwrap();
+        let comparison = "CPSR classification conflict: Compare the classifications before drawing a conclusion.";
+        let evidence = evidence_of(&repeated);
+        assert_eq!(
+            evidence
+                .iter()
+                .filter(|line| line
+                    .contains("Compare the classifications before drawing a conclusion."))
+                .count(),
+            1,
+            "{evidence:?}"
+        );
+        assert!(evidence.iter().any(|line| line == comparison));
     }
 
     /// A ClinVar hit in BRCA1 on the SF card: one ClinVar P/LP hit whose
