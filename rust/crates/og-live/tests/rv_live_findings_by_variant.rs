@@ -1308,7 +1308,7 @@ fn two_long_alleles_that_share_a_32_bit_digest_stay_two_findings() {
 }
 
 #[test]
-fn a_held_cpsr_match_preserves_the_supported_carrier_call() {
+fn a_held_cpsr_match_keeps_the_supported_heterozygote_under_review() {
     // Synthetic recessive gene: one sound het call and one held array call.
     let doc = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
@@ -1321,7 +1321,7 @@ fn a_held_cpsr_match_preserves_the_supported_carrier_call() {
     let findings = list(field(&doc, "findings"));
     assert_eq!(findings.len(), 2, "{findings:?}");
     for (title, level) in [
-        ("Possible carrier finding (DEMO)", "carrier"),
+        ("CPSR recessive finding (DEMO)", "review"),
         ("Unconfirmed CPSR match in DEMO", "review"),
     ] {
         let finding = findings
@@ -1330,6 +1330,14 @@ fn a_held_cpsr_match_preserves_the_supported_carrier_call() {
             .unwrap_or_else(|| panic!("{title}: {findings:?}"));
         assert_eq!(text(field(finding, "level")), level, "{finding:?}");
     }
+    let supported = findings
+        .iter()
+        .find(|f| text(field(f, "title")) == "CPSR recessive finding (DEMO)")
+        .unwrap();
+    assert!(
+        text(field(supported, "text")).contains("needs confirmation"),
+        "{supported:?}"
+    );
 
     let single = build_from(
         r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
