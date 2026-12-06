@@ -9,9 +9,10 @@
 //! pipeline) is in the group too. On SIGINT, SIGTERM or SIGHUP no new child
 //! starts, every group gets the signal, and the locks go once every child
 //! has been reaped and every group is empty. After 30 seconds og sends
-//! SIGKILL to groups still present. It reaps orphaned descendants it has
-//! adopted, for example as PID 1 in a container. If a process is still
-//! alive after SIGKILL, setup keeps the locks until it exits.
+//! SIGKILL to groups still present. On Linux, setup registers as a child
+//! subreaper before starting groups, so it can reap its orphans when the
+//! container has a separate init. If a process is still alive after
+//! SIGKILL, setup keeps the locks until it exits.
 //! A registered container can keep writing after its engine CLI exits.
 //! og keeps the locks until the engine confirms the container is gone.
 //! A process that leaves its group (setsid) is outside this supervision,
@@ -28,6 +29,7 @@
 
 use std::ffi::OsString;
 use std::io::{self, Read};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,6 +70,13 @@ static GROUPS: AtomicBool = AtomicBool::new(false);
 /// the terminal, which reaches only og's own group, still reaches every
 /// child: og forwards it ([`stop_all`]).
 pub(crate) fn own_groups() {
+    #[cfg(target_os = "linux")]
+    {
+        // Orphans need to reach setup even when its namespace has a
+        // separate init. An unreaped zombie still occupies its group.
+        // If the sandbox denies prctl, keep the same group checks.
+        let _ = rustix::process::set_child_subreaper(Some(rustix::process::getpid()));
+    }
     GROUPS.store(true, Ordering::SeqCst);
 }
 
@@ -77,9 +86,11 @@ fn pid_of(p: u32) -> Option<rustix::process::Pid> {
         .and_then(rustix::process::Pid::from_raw)
 }
 
-/// Whether a process is still in group G.
+/// The group is empty only when the kernel reports it no longer exists.
 fn group_alive(g: u32) -> bool {
-    pid_of(g).is_some_and(|p| rustix::process::test_kill_process_group(p).is_ok())
+    pid_of(g).is_some_and(|p| {
+        rustix::process::test_kill_process_group(p) != Err(rustix::io::Errno::SRCH)
+    })
 }
 /// Notified each time a child leaves the list.
 static LEFT: Condvar = Condvar::new();
@@ -167,6 +178,14 @@ pub fn spawn_piped(cmd: &mut Command) -> io::Result<(Child, Ticket)> {
 }
 
 fn start(cmd: &mut Command, container: Option<Container>) -> io::Result<(Child, Ticket)> {
+    start_with_fd(cmd, container, None)
+}
+
+fn start_with_fd(
+    cmd: &mut Command,
+    container: Option<Container>,
+    inherited: Option<OwnedFd>,
+) -> io::Result<(Child, Ticket)> {
     let mut r = running();
     if r.stopping {
         drop(r);
@@ -176,7 +195,15 @@ fn start(cmd: &mut Command, container: Option<Container>) -> io::Result<(Child, 
     if grouped {
         cmd.process_group(0);
     }
-    let child = cmd.spawn()?;
+    let child = {
+        // Drop the inheritable duplicate before the spawn mutex releases.
+        // The caller's original descriptor stays CLOEXEC.
+        let child_fd = inherited;
+        if let Some(fd) = &child_fd {
+            rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::empty())?;
+        }
+        cmd.spawn()?
+    };
     let pid = child.id();
     r.pids.push(pid);
     if grouped {
@@ -196,7 +223,17 @@ pub fn status(cmd: &mut Command) -> io::Result<ExitStatus> {
 
 /// Start a command with caller-supplied stdin and wait for it.
 pub(crate) fn status_with_stdin(cmd: &mut Command, stdin: Stdio) -> io::Result<ExitStatus> {
-    let (mut child, ticket) = start(cmd.stdin(stdin), None)?;
+    status_with_fd(cmd, stdin, None)
+}
+
+/// Wait for a child with caller-supplied stdin and a reserved CLOEXEC
+/// descriptor inherited at its existing number. Stdout and stderr are intact.
+pub(crate) fn status_with_fd(
+    cmd: &mut Command,
+    stdin: Stdio,
+    inherited: Option<OwnedFd>,
+) -> io::Result<ExitStatus> {
+    let (mut child, ticket) = start_with_fd(cmd.stdin(stdin), None, inherited)?;
     ticket.wait(&mut child)
 }
 
@@ -335,12 +372,17 @@ fn stop_container(container: &Container) {
 // The signal watcher cannot use spawn/status once the managed children are
 // stopping. Bound each cleanup call in case the engine stops responding.
 fn container_command(container: &Container, args: &[&str]) -> io::Result<Output> {
-    let mut child = Command::new(&container.engine)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    let mut child = {
+        // Cleanup bypasses child registration, but shares the spawn
+        // mutex so it cannot inherit another child's archive lock.
+        let _guard = running();
+        Command::new(&container.engine)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?
+    };
     let end = Instant::now() + Duration::from_secs(10);
     while child.try_wait()?.is_none() {
         if Instant::now() >= end {
@@ -509,6 +551,71 @@ mod tests {
         }
         assert!(escaped.is_some(), "the detached process did not start");
         assert_eq!(status.and_then(|status| status.code()), Some(143));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn setup_reaps_orphans_instead_of_waiting_for_init() {
+        use rustix::process::{Signal, WaitOptions, getpid, set_child_subreaper, waitpid};
+
+        const TEST: &str = "child::tests::setup_reaps_orphans_instead_of_waiting_for_init";
+        const ROLE: &str = "OG_CHILD_TEST_ORPHAN_ROLE";
+        let command = |role: &str| {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", TEST, "--nocapture"]).env(ROLE, role);
+            cmd
+        };
+        match std::env::var(ROLE).as_deref() {
+            Ok("setup") => {
+                own_groups();
+                let (mut child, ticket) = spawn(
+                    Command::new("sh")
+                        .args([
+                            "-c",
+                            "job=$(sh -c 'sleep 10 > /dev/null 2>&1 & echo $!'); \
+                             echo \"$job\"; exec sleep 10",
+                        ])
+                        .stdout(Stdio::piped()),
+                )
+                .unwrap();
+                let group = child.id();
+                // The command substitution has exited, leaving the job
+                // orphaned while the managed group leader is still alive.
+                let mut pid = String::new();
+                std::io::BufReader::new(child.stdout.take().unwrap())
+                    .read_line(&mut pid)
+                    .unwrap();
+                let job = pid_of(pid.trim().parse().unwrap()).unwrap();
+                assert!(rustix::process::test_kill_process(job).is_ok());
+                std::thread::spawn(move || ticket.wait(&mut child).unwrap());
+                stop_all(Signal::KILL.as_raw());
+                assert!(!group_alive(group));
+            }
+            Ok("init") => {
+                // Act like a container init that does not reap descendants
+                // while setup is waiting for its process group.
+                set_child_subreaper(Some(getpid())).unwrap();
+                let mut setup = command("setup").spawn().unwrap();
+                let until = Instant::now() + Duration::from_secs(5);
+                let status = loop {
+                    if let Some(status) = setup.try_wait().unwrap() {
+                        break Some(status);
+                    }
+                    if Instant::now() >= until {
+                        setup.kill().unwrap();
+                        setup.wait().unwrap();
+                        break None;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                };
+                while let Ok(Some(_)) = waitpid(None, WaitOptions::empty()) {}
+                assert!(
+                    status.is_some_and(|status| status.success()),
+                    "setup did not finish while its group had an unreaped orphan: {status:?}"
+                );
+            }
+            _ => assert!(command("init").status().unwrap().success()),
+        }
     }
 
     fn wait_for(what: &str, limit: Duration, mut done: impl FnMut() -> bool) {

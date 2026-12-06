@@ -1068,7 +1068,8 @@ mod tests {
     /// lists NAME, and returns records that are not on NAME. MODE "fail"
     /// makes the build write PARTIAL and exit 1, "bad" writes PARTIAL and
     /// exits 0, and "empty" builds an index that lists the panel's names
-    /// but returns no records.
+    /// but returns no records. MODE "wrong-sequence" lists chr9 and returns
+    /// a chr1 record from the staged index.
     fn engine(d: &Path, genome: &Path) -> PathBuf {
         let bin = d.join("bin");
         fs::create_dir_all(&bin).unwrap();
@@ -1090,6 +1091,7 @@ case "$1" in
     case "$(cat "{mode}" 2>/dev/null)" in
       fail) printf PARTIAL > "$p.tbi"; exit 1 ;;
       bad) printf PARTIAL > "$p.tbi"; exit 0 ;;
+      wrong-sequence) printf 'OTHER chr9' > "$p.tbi"; exit 0 ;;
     esac
     printf 'TBI %s' "$(cksum < "$p")" > "$p.tbi" ;;
   -l)
@@ -1310,9 +1312,9 @@ exec "${{args[@]}}"
         fs::write(&panel, &bytes).unwrap();
 
         // A build that fails, that exits 0 with a bad index, or whose index
-        // lists the panel's names but finds no records, leaves no index, no
-        // record and no stage: step 11 then says it has no panel.
-        for mode in ["fail", "bad", "empty"] {
+        // lists names but finds no records or records on another sequence,
+        // leaves no index, record or stage. Step 11 then has no panel.
+        for mode in ["fail", "bad", "empty", "wrong-sequence"] {
             let _ = fs::remove_file(&stamp);
             let (ok, out) = run(Some("PARTIAL"), mode);
             assert!(!ok, "{mode}: {out}");
