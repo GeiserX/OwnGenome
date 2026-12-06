@@ -314,7 +314,7 @@ fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
     };
     let duplicated = format!("A={}", t.put("duplicated.tsv", &table(5, 2)));
     let ordinary = format!("A={}", t.put("ordinary.tsv", &table(4, 1)));
-    let result = |a, opts: &[&str]| {
+    let result = |a: &str, opts: &[&str]| {
         let (rc, log) = run(&t, a, &b, opts);
         assert_eq!(rc, 0, "{log}");
         (
@@ -360,10 +360,31 @@ fn cyp21a2_q318x_clinvar_signal_needs_copy_assignment() {
     assert_eq!(cell(&rows, "CYP21A2", "genotype_model"), ".");
     assert!(cell(&rows, "CYP21A2", "findings_a").contains("PSV sites"));
 
-    let independently_positive = vcf("A", &(q318x + &independent_a));
-    let (rows, _) = result(&independently_positive, &["--cyp21a2", &duplicated]);
-    assert!(cell(&rows, "CYP21A2", "findings_a").contains("32040380"));
-    assert!(!cell(&rows, "CYP21A2", "findings_a").contains("32040421"));
+    let held_q318x = q318x.replacen(";CLNSIG=", ";PGP_OWNGENOME_ARRAY;CLNSIG=", 1);
+    for (row, model, risk, hold) in [
+        (
+            &q318x,
+            "ar_het_cross",
+            "1 in 4 inherit both changes (conditional)",
+            "",
+        ),
+        (
+            &held_q318x,
+            ".",
+            "condition-specific review",
+            ". Genotyping array call. Confirm with clinical testing",
+        ),
+    ] {
+        let independently_positive = vcf("A", &format!("{row}{independent_a}"));
+        let (rows, report) = result(&independently_positive, &["--cyp21a2", &duplicated]);
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
+        assert!(cell(&rows, "CYP21A2", "findings_a").contains("32040380"));
+        assert!(!cell(&rows, "CYP21A2", "findings_a").contains("32040421"));
+        assert_eq!(cell(&rows, "CYP21A2", "genotype_model"), model, "{hold}");
+        assert_eq!(cell(&rows, "CYP21A2", "offspring_risk"), risk, "{hold}");
+        let note = format!("Carrier status requires CYP21A2 copy assignment{hold}.");
+        assert!(report.contains(&note), "{report}");
+    }
 }
 
 #[test]

@@ -533,14 +533,16 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         .map(String::as_str);
     // A clinical VCF older than this run, with step 23 not ok in it, is an
     // earlier run's: the card says so, as the clinical section goes stale.
-    let earlier_vcf = match (&folder.run, &clinical_vcf_at) {
+    let earlier_mtime = match (&folder.run, &clinical_vcf_at) {
         (Some(run), Some((p, _))) if step23 != Some("ok") => run
             .started_epoch
             .zip(pycompat::mtime::mtime(p).ok())
             .filter(|&(started, m)| super::model::is_stale(m, started))
-            .and_then(|(_, m)| super::time::utc_minute(m)),
+            .map(|(_, m)| m),
         _ => None,
     };
+    let earlier = earlier_mtime.is_some();
+    let earlier_vcf = earlier_mtime.and_then(super::time::utc_minute);
     let acmg_sf: Read = match (hide, &hits) {
         (false, Some(h)) => AcmgCard::read_with_context(
             &acmg_card::Inputs {
@@ -583,7 +585,10 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             find: &find,
         },
         &hits,
-        clinical_vcf.as_ref().and_then(|vcf| vcf.as_ref().ok()),
+        clinical_vcf
+            .as_ref()
+            .filter(|_| !earlier)
+            .and_then(|vcf| vcf.as_ref().ok()),
         &deletions,
         hide,
         &context,
@@ -900,6 +905,70 @@ mod tests {
             group: super::super::Group::B,
             tables: String::new(),
         }
+    }
+
+    #[test]
+    fn cpsr_uses_current_call_evidence_when_the_clinical_vcf_is_earlier() {
+        use pycompat::json::Value;
+
+        let dir = Dir::new("cpsr-clinical-freshness");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        let started = 1_762_000_000;
+        let clinical = "clinical/S_clinical.vcf.gz";
+        let hits = "clinvar/S_clinvar_hits.vcf";
+        let run = "logs/run_status.tsv";
+        let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let hit = "chr13\t32340300\t.\tG\tA\t50\tPASS\tGENEINFO=BRCA2:675\tGT:GQ:DP:AD\t0/1:40:30:15,15\n";
+        let unverified = format!(
+            "##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Format: Allele|Consequence|IMPACT|SYMBOL|Feature|CANONICAL|MANE_SELECT\">\n{header}chr13\t32340300\t.\tG\tA\t50\tPASS\tCSQ=A|stop_gained|HIGH|BRCA2|T1|YES|NM_1\tGT\t0/1\n"
+        );
+        dated(&dir, clinical, &unverified, started - 1);
+        dated(&dir, hits, &format!("{header}{hit}"), started + 1);
+        dated(
+            &dir,
+            "cpsr/S.cpsr.grch38.classification.tsv.gz",
+            "VAR_ID\tSYMBOL\tCLASSIFICATION\tDP_CONTROL\n13_32340300_G_A\tBRCA2\tPathogenic\t30\n",
+            started + 1,
+        );
+        let quality = || {
+            let summary = collect(&input).unwrap();
+            let section = summary
+                .sections
+                .iter()
+                .find(|s| s.spec.key == "cpsr")
+                .unwrap();
+            let Some(Data::Cpsr(cpsr)) = &section.data else {
+                panic!("expected CPSR data")
+            };
+            let comparison = cpsr.table.as_ref().unwrap().compare.as_ref().unwrap();
+            let [Value::Object(row)] = comparison.plp.as_slice() else {
+                panic!("expected a CPSR finding")
+            };
+            (
+                row["low_confidence"].clone(),
+                row.get("call_evidence").cloned(),
+            )
+        };
+        let held = (
+            Value::Bool(true),
+            Some(Value::Str(og_clinvar::MISSING_READ_QUALITY.to_owned())),
+        );
+        // Saved folders without run status still use their readable evidence.
+        assert_eq!(quality(), held);
+        dated(
+            &dir,
+            run,
+            &format!("meta\tstarted_epoch\t{started}\nstep\t06\tok\nstep\t23\tfailed (exit 1)\n"),
+            started + 1,
+        );
+        assert_eq!(quality(), (Value::Bool(false), None));
+        dated(&dir, clinical, &unverified, started + 1);
+        assert_eq!(quality(), held);
+        dated(&dir, clinical, &unverified, started - 1);
+        let hit = hit.replace("0/1:40:30:15,15", "0/1:.:.:15,15");
+        dated(&dir, hits, &format!("{header}{hit}"), started + 1);
+        assert_eq!(quality(), held);
     }
 
     #[test]

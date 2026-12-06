@@ -951,6 +951,71 @@ fn held_duplicate_carrier_observations_do_not_count_as_a_second_allele() {
 }
 
 #[test]
+fn held_observations_sharing_combined_allele_sequence_do_not_demote_a_carrier() {
+    let gene = "MUTYH";
+    let component = ("1", A.1, A.2, A.3);
+    let whole = ("1", A.1, "AG", "TA");
+    let whole_chr = ("chr1", whole.1, whole.2, whole.3);
+    let joined = ";PGP_JOINED_FROM=chr1:45331560:A:T|chr1:45331561:G:A";
+    let part_of = ";PGP_PART_OF=chr1:45331560:AG:TA";
+    let collect = |supported, held| {
+        Carrier::read(
+            ASSETS,
+            &Ok((Floor::default(), vec![supported, held])),
+            &evidence(Locus::Ordinary),
+        )
+        .unwrap()
+        .to_json()
+    };
+    for (tag, supported, held) in [
+        (
+            "held composite",
+            call(component, gene, "0/1", ".", ""),
+            row(whole, gene, "GT", "0/1", joined),
+        ),
+        (
+            "held component, different chromosome spelling",
+            call(whole_chr, gene, "0/1", ".", joined),
+            row(component, gene, "GT", "0/1", ""),
+        ),
+        (
+            "component provenance, different chromosome spelling",
+            call(A, gene, "0/1", ".", part_of),
+            row(whole, gene, "GT", "0/1", ""),
+        ),
+    ] {
+        let c = collect(supported, held);
+        let card = object(&c);
+        assert!(
+            matches!(&card["carriers"], Value::Array(rows)
+            if rows.len() == 1 && object(&rows[0]).get("interpretation").is_none()),
+            "{tag}: {card:?}"
+        );
+        assert!(
+            matches!(&card["uncertain"], Value::Array(rows)
+            if rows.len() == 1 && object(&rows[0]).get("call_evidence").is_some()),
+            "{tag}: {card:?}"
+        );
+    }
+
+    // Neither close positions nor similar sequence establish shared provenance.
+    let independent = collect(
+        call(A, gene, "0/1", ".", ""),
+        row(whole, gene, "GT", "0/1", ""),
+    );
+    let card = object(&independent);
+    assert_eq!(card["carriers"], Value::Array(Vec::new()), "{card:?}");
+    assert!(
+        matches!(&card["uncertain"], Value::Array(rows)
+        if rows.len() == 2
+            && object(&rows[0]).get("interpretation")
+                == Some(&Value::Str(og_summary::collect::phase::UNCLEAR.into()))
+            && object(&rows[1]).get("call_evidence").is_some()),
+        "{card:?}"
+    );
+}
+
+#[test]
 fn held_condition_mismatch_does_not_demote_a_supported_carrier() {
     let gene = "MUTYH";
     let named = ";CLNDN=MUTYH-associated_polyposis";
