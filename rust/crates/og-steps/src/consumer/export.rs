@@ -421,6 +421,10 @@ fn int(s: &[u8]) -> Option<i64> {
     i64::try_from(v).ok()
 }
 
+fn is_reference_placeholder(alt: &[u8]) -> bool {
+    SYMBOLIC.iter().any(|s| alt.eq_ignore_ascii_case(s))
+}
+
 /// One parsed gVCF record.
 struct Rec<'a> {
     pos: i64,
@@ -435,8 +439,7 @@ struct Rec<'a> {
 
 impl Rec<'_> {
     fn is_block(&self) -> bool {
-        self.alts()
-            .all(|a| SYMBOLIC.iter().any(|s| a.eq_ignore_ascii_case(s)))
+        self.alts().all(is_reference_placeholder)
     }
 
     fn alts(&self) -> impl Iterator<Item = &[u8]> {
@@ -624,16 +627,13 @@ fn call_from_record(r: &Rec, pos: i64, ref38: u8, tally: &mut Tally) -> Result<C
 /// Recombine the ALT dosages of split biallelic SNV records. Each row can
 /// establish copies of its own ALT only: 0 may stand for another row's ALT.
 fn call_from_split_records<'a>(
-    records: impl Iterator<Item = Result<Rec<'a>, String>>,
+    records: impl Iterator<Item = Result<Rec<'a>, String>> + Clone,
     ref38: u8,
     tally: &mut Tally,
 ) -> Result<Call, String> {
-    let mut seen = FxHashSet::default();
-    let mut ploidy = 0;
-    let mut phased_alt = [false; 2];
-    let mut out = [ref38; 2];
-    let mut n_alt = 0;
-    for r in records {
+    // Count the site once after comparing all its REF alleles, even if
+    // another field makes the genotype unreadable.
+    for r in records.clone() {
         let r = r?;
         let Some(&reference) = r.ref_.first() else {
             return Err("a record with an empty REF".into());
@@ -642,9 +642,25 @@ fn call_from_split_records<'a>(
             tally.reference_mismatch += 1;
             return Ok(Call::No(Why::RefMismatch));
         }
-        let [alt] = r.alts else {
+    }
+    tally.reference_checked += 1;
+
+    let mut seen = FxHashSet::default();
+    let mut ploidy = 0;
+    let mut phased_alt = [false; 2];
+    let mut out = [ref38; 2];
+    let mut n_alt = 0;
+    for r in records {
+        let r = r?;
+        let mut concrete = r
+            .alts()
+            .enumerate()
+            .filter(|(_, alt)| !is_reference_placeholder(alt));
+        let (Some((index, [alt])), None) = (concrete.next(), concrete.next()) else {
             return Ok(Call::No(Why::Unreadable));
         };
+        // GT still numbers every ALT column entry, including placeholders.
+        let alt_index = index as i64 + 1;
         let alt = alt.to_ascii_uppercase();
         if r.ref_.len() != 1
             || !matches!(alt, b'A' | b'C' | b'G' | b'T')
@@ -657,32 +673,37 @@ fn call_from_split_records<'a>(
         if gt_parts(gt).any(|i| matches!(i, b"." | b"")) {
             return Ok(Call::No(Why::NoCallInGvcf));
         }
+        let alleles = || gt_parts(gt).map(int);
+        if alleles().any(|i| i != Some(0) && i != Some(alt_index)) {
+            return Ok(Call::No(Why::Unreadable));
+        }
+        let has_alt = alleles().any(|i| i == Some(alt_index));
+        if has_alt && !matches!(r.filter, b"PASS" | b".") {
+            return Ok(Call::No(Why::Filtered));
+        }
+        if !has_alt && r.weak_reference() {
+            return Ok(Call::No(Why::WeakReference));
+        }
         let n = gt_parts(gt).count();
-        if !(1..=out.len()).contains(&n) || (ploidy != 0 && ploidy != n) {
+        if n > out.len() {
+            return Ok(bases(out, n));
+        }
+        if ploidy != 0 && ploidy != n {
             return Ok(Call::No(Why::Unreadable));
         }
         ploidy = n;
-        if gt_parts(gt).all(|i| i == b"0") && r.weak_reference() {
-            return Ok(Call::No(Why::WeakReference));
-        }
-        for (copy, allele) in gt_parts(gt).enumerate() {
-            match allele {
-                b"0" => (),
-                b"1" if n_alt < ploidy => {
-                    if !matches!(r.filter, b"PASS" | b".") {
-                        return Ok(Call::No(Why::Filtered));
-                    }
-                    if gt.contains(&b'|') && std::mem::replace(&mut phased_alt[copy], true) {
-                        return Ok(Call::No(Why::Unreadable));
-                    }
-                    out[n_alt] = alt;
-                    n_alt += 1;
-                }
-                _ => return Ok(Call::No(Why::Unreadable)),
+        let phased = gt.contains(&b'|');
+        for (copy, allele) in alleles().enumerate() {
+            if allele != Some(alt_index) {
+                continue;
             }
+            if n_alt == ploidy || (phased && std::mem::replace(&mut phased_alt[copy], true)) {
+                return Ok(Call::No(Why::Unreadable));
+            }
+            out[n_alt] = alt;
+            n_alt += 1;
         }
     }
-    tally.reference_checked += 1;
     Ok(bases(out, ploidy))
 }
 
@@ -1777,6 +1798,66 @@ mod tests {
             let (calls, _) = run_text(&format!("split-{i}"), &text, "S").expect("export");
             assert_eq!(call(&calls, "rs101"), expected, "{rows}");
         }
+    }
+
+    #[test]
+    fn split_placeholders_keep_the_original_alt_indexes() {
+        let snv = |alt, gt| format!("chr20\t100\t.\tA\t{alt}\t30\tPASS\t.\tGT\t{gt}\n");
+        for (i, (rows, expected)) in [
+            (snv("C,<*>", "1/0") + &snv("G,<*>", "0/1"), "CG"),
+            (snv("<*>,C", "2|0") + &snv("<NON_REF>,G", "0|2"), "CG"),
+            (snv("<*>,C", "1/0") + &snv("G,<*>", "0/1"), "--"),
+            (snv("C,<*>", "1/3") + &snv("G,<*>", "0/1"), "--"),
+            (snv("C,<*>,T", "1/0") + &snv("G,<*>", "0/1"), "--"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let text = format!("{HEAD}\tS\n{rows}");
+            let (calls, _) =
+                run_text(&format!("split-placeholder-{i}"), &text, "S").expect("export");
+            assert_eq!(call(&calls, "rs101"), expected, "{rows}");
+        }
+    }
+
+    #[test]
+    fn split_triploid_calls_stop_the_export() {
+        let text = format!(
+            "{HEAD}\tS\n\
+             chr20\t100\t.\tA\tC\t30\tPASS\t.\tGT\t0/1/1\n\
+             chr20\t100\t.\tA\tG\t30\tPASS\t.\tGT\t0/1/1\n"
+        );
+        let e = run_text("split-triploid", &text, "S").unwrap_err();
+        assert_eq!(e.code, 1);
+        assert!(
+            e.msg
+                .contains("rs101 at chr20:100: a genotype of 3 alleles"),
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn split_sites_count_reference_checks_even_when_calls_are_withheld() {
+        let text = format!(
+            "{HEAD}\tS\n\
+             chr20\t100\t.\tA\tC\t30\tPASS\t.\tGT:GQ\t0/0:3\n\
+             chr20\t100\t.\tA\tG\t30\tPASS\t.\tGT\t0/1\n\
+             chr20\t150\t.\tC\tA\t30\tLowQual\t.\tGT\t0/1\n\
+             chr20\t150\t.\tC\tT\t30\tPASS\t.\tGT\t0/0\n\
+             chr20\t160\t.\tG\tA\t30\tPASS\t.\tGT\t1/0\n\
+             chr20\t160\t.\tG\tT\t30\tPASS\t.\tGT\t0/1\n\
+             chr20\t170\t.\tT\tC\t30\tPASS\t.\tGT\t1|0\n\
+             chr20\t170\t.\tT\tG\t30\tPASS\t.\tGT\t1|0\n"
+        );
+        let (calls, tsv) = run_text("split-reference-count", &text, "S").expect("export");
+        for id in ["rs101", "rs102", "rs104"] {
+            assert_eq!(call(&calls, id), "--", "{id}");
+        }
+        assert_eq!(call(&calls, "rs103"), "AT");
+        assert!(
+            tsv.lines().any(|line| line == "reference_checked\t4"),
+            "{tsv}"
+        );
     }
 
     #[test]
