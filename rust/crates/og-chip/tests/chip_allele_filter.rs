@@ -1,0 +1,111 @@
+//! FilterMutectCalls passes a multi-allelic site when any one of its
+//! alleles passes, and writes each allele's own result in
+//! `INFO/AS_FilterStatus`. Step 49 splits the site into one line per
+//! allele, so each line carried the site's PASS.
+//!
+//! Before the fix, an allele that FilterMutectCalls rejected (here for
+//! strand bias) read `chip` when its site passed because of the other
+//! allele.
+
+use indexmap::IndexMap;
+use og_chip::report::{GeneModel, classify};
+use og_chip::table::Row;
+
+fn genes() -> IndexMap<String, GeneModel> {
+    let mut g = IndexMap::new();
+    g.insert(
+        "G".to_owned(),
+        GeneModel {
+            tx: "T".into(),
+            chrom: "chr2".into(),
+            strand: "-".into(),
+            exons: vec![(100, 200, 1)],
+        },
+    );
+    g
+}
+
+fn table() -> Vec<Row> {
+    vec![Row {
+        gene: "G".into(),
+        truncating: "none".into(),
+        missense: "R882".into(),
+        note: "n".into(),
+        pmids: "123456".into(),
+    }]
+}
+
+/// One line of the calls table: a hotspot change with 15 of 100 reads,
+/// then the site's `AS_FilterStatus` and bcftools norm's `OG_SPLIT` tag.
+fn call(alt: &str, aa: &str, as_status: &str, split: &str) -> Vec<String> {
+    [
+        "chr2",
+        "150",
+        "C",
+        alt,
+        "PASS",
+        &format!("missense|G|T|pc|-|{aa}|x"),
+        "85,15",
+        "0.150",
+        "100",
+        as_status,
+        split,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+fn status(c: Vec<String>) -> (String, String, String) {
+    let r = classify(&[c], &table(), &genes(), "calls.tsv").unwrap();
+    (r[0][12].clone(), r[0][11].clone(), r[0][14].clone())
+}
+
+#[test]
+fn red_first_a_rejected_allele_of_a_passing_site_is_filtered() {
+    // Site C>T,A: FilterMutectCalls rejected T for strand bias and weak
+    // evidence, and passed A, so the site reads PASS.
+    let as_status = "strand_bias,weak_evidence|SITE";
+    let (st, flt, note) = status(call("T", "882R>882H", as_status, "chr2|150|C|T,A|1"));
+    assert_eq!(st, "filtered", "{note}");
+    assert_eq!(flt, "strand_bias;weak_evidence");
+    assert!(note.contains("strand_bias;weak_evidence"), "{note}");
+    // The allele that passed is still counted.
+    let (st, flt, _) = status(call("A", "882R>882C", as_status, "chr2|150|C|T,A|2"));
+    assert_eq!((st.as_str(), flt.as_str()), ("chip", "PASS"));
+}
+
+#[test]
+fn a_biallelic_site_reads_its_one_entry() {
+    assert_eq!(status(call("T", "882R>882H", "SITE", ".")).0, "chip");
+    assert_eq!(
+        status(call("T", "882R>882H", "strand_bias", ".")).0,
+        "filtered"
+    );
+}
+
+#[test]
+fn an_allele_with_no_entry_of_its_own_is_not_counted() {
+    // Two entries and no allele index: which one is this allele's is not
+    // known, so it is not counted.
+    assert_eq!(
+        status(call("T", "882R>882H", "SITE|strand_bias", ".")).0,
+        "filtered"
+    );
+    assert_eq!(
+        status(call(
+            "T",
+            "882R>882H",
+            "SITE|strand_bias",
+            "chr2|150|C|T,A|3"
+        ))
+        .0,
+        "filtered"
+    );
+}
+
+#[test]
+fn calls_without_the_allele_columns_read_as_before() {
+    let mut c = call("T", "882R>882H", "", "");
+    c.truncate(9);
+    assert_eq!(status(c).0, "chip");
+}

@@ -3,8 +3,9 @@
 //! read-support limit.
 //!
 //! Inputs, written by bcftools (`scripts/49-chip.sh`, `CHIP_ANNOTATE`):
-//! - calls: `CHROM POS REF ALT FILTER BCSQ AD AF DP`, one ALT per line,
-//!   annotated by `bcftools csq --local-csq`;
+//! - calls: `CHROM POS REF ALT FILTER BCSQ AD AF DP AS_FilterStatus
+//!   OG_SPLIT`, one ALT per line, annotated by `bcftools csq --local-csq`
+//!   (the last two columns may be missing, see [`allele_filter`]);
 //! - depth: `CHROM POS DP` from `bcftools mpileup` over the BED; a base with
 //!   no line has depth 0.
 //!
@@ -12,7 +13,8 @@
 //! - `likely_germline`: VAF [`GERMLINE_VAF`] or more (an inherited variant
 //!   sits near 50% or 100%, and a tumour-only call cannot tell it from a
 //!   large clone);
-//! - `filtered`: FilterMutectCalls did not pass it;
+//! - `filtered`: FilterMutectCalls did not pass it, or did not pass this
+//!   allele of a multi-allelic site ([`allele_filter`]);
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
 //! - `chip`: in the table's classes. The note says it is a possible finding,
@@ -409,11 +411,46 @@ fn float_int(x: f64, what: &str) -> Result<i128, Error> {
     }
 }
 
+/// The FILTER of one allele of a call. FilterMutectCalls passes a
+/// multi-allelic site when any one of its alleles passes, and writes each
+/// allele's own result in `INFO/AS_FilterStatus`: `|` between alleles, `,`
+/// between the filters of one allele, `SITE` for an allele that failed no
+/// allele filter. Step 49 splits the site into one line per allele (`bcftools
+/// norm -m -any`), so every line carries the site's PASS; `--old-rec-tag
+/// OG_SPLIT` names the allele's index, the last `|` field. A passing site
+/// gives an allele its own entry: `SITE` keeps the site's FILTER, a filter
+/// list replaces it, and an allele whose entry cannot be found (no index on a
+/// split site, or an index past the list) reads as not passed. Without the
+/// status (`""` or `.`) the site's FILTER stands.
+pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
+    if (flt != "PASS" && flt != ".") || as_status.is_empty() || as_status == "." {
+        return flt.to_owned();
+    }
+    let entries: Vec<&str> = as_status.split('|').collect();
+    let index = if split.is_empty() || split == "." {
+        (entries.len() == 1).then_some(1)
+    } else {
+        split
+            .rsplit('|')
+            .next()
+            .and_then(|i| i.parse::<usize>().ok())
+    };
+    match index
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| entries.get(i))
+    {
+        Some(&"SITE") => flt.to_owned(),
+        Some(e) if !e.is_empty() && *e != "." => e.replace(',', ";"),
+        _ => "allele_status_unknown".to_owned(),
+    }
+}
+
 /// One row of the calls table, in [`OUT_COLUMNS`] order.
 pub type OutRow = [String; 15];
 
-/// The rows of the calls (`CHROM POS REF ALT FILTER BCSQ AD AF DP`), in
-/// input order: one per call that changes a protein of a table gene.
+/// The rows of the calls (`CHROM POS REF ALT FILTER BCSQ AD AF DP`, then
+/// optionally `AS_FilterStatus OG_SPLIT`), in input order: one per call that
+/// changes a protein of a table gene.
 pub fn classify(
     calls: &[Vec<String>],
     table: &[Row],
@@ -424,8 +461,9 @@ pub fn classify(
     let mut out = Vec::new();
     for c in calls {
         let field = |i: usize| c.get(i).map_or("", String::as_str);
-        let (chrom, pos, flt, ad, af, dp) =
-            (field(0), field(1), field(4), field(6), field(7), field(8));
+        let (chrom, pos, ad, af, dp) = (field(0), field(1), field(6), field(7), field(8));
+        let flt = allele_filter(field(4), field(9), field(10));
+        let flt = flt.as_str();
         for (g, info) in genes {
             let Some(row) = rows.get(g.as_str()) else {
                 continue;
