@@ -55,7 +55,7 @@ With `run-all.sh`: `TOOLS=...,viral`; a run lists step 47 only when `TOOLS` name
 
 ## How it works
 
-1. The reads with the unmapped flag (`samtools view -f 4`), which includes a read unmapped beside a mapped mate, and the reads mapped to chrEBV, the EBV genome the GRCh38 analysis set carries. `samtools fastq` leaves out secondary and supplementary records, so each read is realigned once.
+1. The reads with the unmapped flag (`samtools view -f 4`), which includes a read unmapped beside a mapped mate, and the reads mapped to chrEBV, the EBV genome the GRCh38 analysis set carries. `samtools fastq` leaves out secondary and supplementary records, so each read is realigned once. Neither set takes a read the sequencer marked QC-failed (flag 0x200): FASTQ keeps no flag, so the realignment would count it as an ordinary read.
 2. minimap2 aligns them to the viral genomes as single reads (`--frag=no`, so two mates that sit next to each other in the FASTQ are not paired), with no secondary alignments.
 3. `samtools coverage` gives each viral genome's length and its aligned records, `samtools depth -aa` the depth at every base, zero included, and `samtools view -F 4` the alignments themselves.
 4. `samtools coverage` over the sample's BAM gives the human depth: chr1 to chr22, over the bases with at least one read. Both coverages count duplicates and leave out unmapped, secondary and QC-failed reads, so the two depths are measured the same way.

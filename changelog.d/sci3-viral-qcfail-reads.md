@@ -1,0 +1,1 @@
+- Step 47 (viral DNA) no longer takes QC-failed reads (SAM flag 0x200) into the viral realignment, in the bash step and in the Nextflow VIRAL_READS process. FASTQ keeps no flag, so these reads used to count as viral evidence while the human depth left them out.
