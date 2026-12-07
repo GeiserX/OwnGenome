@@ -702,6 +702,39 @@ fn sf_deletions_and_btd_severity() {
     assert!(!og_render::model::truthy(at(btd[0], &["severity"])));
 }
 
+/// A screen that ran and found nothing says what it checked and that no
+/// finding is not a negative result; the HTML card no longer disappears. A
+/// person who opted out of secondary findings gets no empty card.
+#[test]
+fn an_empty_sf_and_carrier_result_says_it_is_no_negative() {
+    let t = Dir::new("sf-empty");
+    let d = sample(&t, "empty", &[], None);
+    let sfv = sf(&t, &d);
+    assert!(list(at(&sfv, &["clinvar_hits"])).is_empty(), "{sfv:?}");
+    assert!(list(at(&sfv, &["not_reported"])).is_empty(), "{sfv:?}");
+    let mut v = collect(&d);
+    let (text, html) = reports(&v);
+    assert!(
+        html.contains("No variant to report or review in the 84 genes of the list, for what was checked: ClinVar P/LP variants"),
+        "{html}"
+    );
+    for report in [&text, &html] {
+        assert!(
+            report.contains(
+                "No finding here does not rule out a disease-causing variant in these genes"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains("No finding does not rule out being a carrier"),
+            "{report}"
+        );
+    }
+    set(&mut v, &["secondary_findings"], Value::Bool(false));
+    let (_, html) = reports(&v);
+    assert!(!html.contains("No variant to report or review"), "{html}");
+}
+
 /// test_acmg_sf_rules.py check 7 (the one-sample part).
 #[test]
 fn the_carrier_list_of_one_sample_sets_aside_a_pseudodeficiency_allele() {

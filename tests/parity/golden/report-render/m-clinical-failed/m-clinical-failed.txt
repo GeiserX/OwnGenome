@@ -38,7 +38,7 @@
     GLA chrX:101398000 C>T unknown (ClinVar): not reported, No genotype quality or read depth. Confirm with clinical testing
     MYBPC3 chr11:47332000 G>A het (HIGH impact): not reported, No genotype quality or read depth. Confirm with clinical testing
     MSH2 DEL chr2:47386000-47388000 . (AnnotSV): not reported, Population evidence for a comparable structural variant is incomplete. Review the breakpoints and coding effect.
-    A list to review with a clinician, not a diagnosis. Each gene's ACMG SF v3.3 reporting rule (assets/acmg_sf.tsv) is applied: one variant in a dominant gene; two in a recessive gene such as MUTYH, BTD or ATP7B, even when their phase is unknown; HFE only as homozygous p.C282Y. A variant the rule does not report is listed apart with the reason. A rare HIGH-impact record is not a ClinVar classification.
+    A list to review with a clinician, not a diagnosis. Each gene's ACMG SF v3.3 reporting rule (assets/acmg_sf.tsv) is applied: one variant in a dominant gene; two in a recessive gene such as MUTYH, BTD or ATP7B, even when their phase is unknown; HFE only as homozygous p.C282Y. A variant the rule does not report is listed apart with the reason. A rare HIGH-impact record is not a ClinVar classification. No finding here does not rule out a disease-causing variant in these genes: a variant not yet classified in ClinVar, a copy-number change, a repeat expansion or a change in a region short reads map poorly can be missed.
 
 ## Cancer Predisposition Screening (CPSR)
 ---

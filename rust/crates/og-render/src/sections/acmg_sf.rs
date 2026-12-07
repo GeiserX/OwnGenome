@@ -557,8 +557,28 @@ fn counts_card(d: &D<'_>) -> Result<Card, Malformed> {
     })
 }
 
-/// The SF card, when the tier lists anything or says why it could not.
-fn sf_card(sf: &D<'_>, consensus: bool) -> Result<Option<Card>, Malformed> {
+/// What a checked tier with nothing to list looked at, so an empty card
+/// reads as a scoped result, not as a clean bill of health.
+fn empty_text(sf: &D<'_>) -> Result<String, Malformed> {
+    let mut checked = vec!["ClinVar P/LP variants"];
+    if sf.flag("high_impact_checked")? {
+        checked.push("rare HIGH-impact predictions");
+    }
+    if sf.flag("structural_checked")? {
+        checked.push("class 4/5 structural variants in the genes whose rule takes them");
+    }
+    Ok(format!(
+        "No variant to report or review in the {} genes of the list, for what was checked: {}. \
+         This does not rule out a disease-causing variant: the card's note says what can be missed.",
+        sf.s_or("genes_on_list", "?")?,
+        checked.join(", ")
+    ))
+}
+
+/// The SF card, when the tier lists anything, says why it could not, or
+/// was checked and found nothing. `opted_out`: the person chose not to see
+/// secondary findings, so an empty tier says nothing.
+fn sf_card(sf: &D<'_>, consensus: bool, opted_out: bool) -> Result<Option<Card>, Malformed> {
     let shown = sf.at("clinvar_hits")?.truthy()
         || sf.at("high_impact")?.truthy()
         || sf.flag("structural")?
@@ -568,7 +588,16 @@ fn sf_card(sf: &D<'_>, consensus: bool) -> Result<Option<Card>, Malformed> {
         || sf.flag("high_impact_note")?
         || clinvar_only(sf)?;
     if !shown {
-        return Ok(None);
+        if opted_out || !sf.flag("clinvar_checked")? {
+            return Ok(None);
+        }
+        return Ok(Some(Card {
+            title: format!("Secondary-Findings Genes ({})", sf.s("version")?),
+            full: true,
+            caveats: vec![ACMG_NOTE],
+            body: vec![Line::Para(empty_text(sf)?)],
+            ..Card::default()
+        }));
     }
     let mut cells = Vec::new();
     for (g, v, z, ev) in rows(sf, consensus)? {
@@ -618,14 +647,15 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let sec = s.section("clinical");
     let d = D::of(&sec);
     let mut cards = vec![html::card(&sec, counts_card(&d)?)?];
+    let opted_out = og_summary::secondary_findings::filtered(s.root());
     // The same card the text report shows: the clinical section's while it
     // ran and holds one, else the one built from step 6 alone.
     if let Some(alone) = standalone(s)? {
-        if let Some(card) = sf_card(&D::of(&alone), consensus_ran(s)?)? {
+        if let Some(card) = sf_card(&D::of(&alone), consensus_ran(s)?, opted_out)? {
             cards.push(html::card(&alone, card)?);
         }
     } else if let Some(sf) = d.opt("acmg_sf")?
-        && let Some(card) = sf_card(&sf, consensus_ran(s)?)?
+        && let Some(card) = sf_card(&sf, consensus_ran(s)?, opted_out)?
     {
         cards.push(html::card(&sec, card)?);
     }
