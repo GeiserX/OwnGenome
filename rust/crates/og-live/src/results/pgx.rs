@@ -61,11 +61,12 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     rows,
                 );
             }
-            out.lines.extend(
-                array(d, "warnings")?
-                    .iter()
-                    .map(|w| format!("WARNING: {}", text(w))),
-            );
+            let warnings = array(d, "warnings")?;
+            out.lines
+                .extend(warnings.iter().map(|w| format!("WARNING: {}", text(w))));
+            // A warning can stand on a normal or uncalled gene, or on a
+            // gene PharmCAT does not call (a drug contraindication).
+            out.attention |= !warnings.is_empty();
         }
         "cyp2d6" => {
             let d = summary.get("cyp2d6").unwrap_or(&Value::Null);
@@ -146,6 +147,28 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
 }
 
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
+    // The report's warnings name no gene field, so one finding lists them.
+    let warnings = rows(val(data(summary, "cpic"), "warnings"));
+    if !warnings.is_empty() {
+        let n = warnings.len();
+        let (title, these) = if n == 1 {
+            (
+                "1 medicine warning in the CPIC report".to_owned(),
+                "this warning",
+            )
+        } else {
+            (
+                format!("{n} medicine warnings in the CPIC report"),
+                "these warnings",
+            )
+        };
+        let finding = warnings.iter().fold(
+            Finding::new(Level::Medicine, "cpic", &["pgx", "cpic-warnings"], title,
+                format!("The CPIC report gives {these}, whatever the gene results above say. Read them with whoever prescribes; some ask for clinical confirmation first.")),
+            |f, w| f.evidence("Warning", w),
+        );
+        found.push(finding);
+    }
     for g in rows(val(data(summary, "cpic"), "genes")) {
         add_row(found, "cpic", Level::Review, || {
             object_row(g)?;
@@ -173,6 +196,39 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drug warning on otherwise normal genes flags the card and gives a
+    /// Medicine finding; no warning gives neither.
+    #[test]
+    fn cpic_warnings_set_attention_and_give_a_medicine_finding() {
+        let warning = "valproic acid -- POLG chr15:89300000 C>T, genotype 0/1, ClinVar Pathogenic.";
+        let summary = |warnings: &str| {
+            Summary::parse(&format!(
+                r#"{{"sections":{{"cpic":{{"state":"ok","data":{{"non_normal":0,"ambiguous":0,
+                "not_called":0,"incomplete":0,"warnings":[{warnings}],
+                "genes":[{{"gene":"CYP2C19","diplotype":"*1/*1","status":"normal",
+                "phenotype":"Normal Metabolizer"}}]}}}}}}}}"#
+            ))
+            .expect("summary")
+        };
+        let with = summary(&format!("\"{warning}\""));
+        let out = card("cpic", &with).expect("CPIC card");
+        assert!(out.attention);
+        assert!(out.lines.contains(&format!("WARNING: {warning}")));
+        let mut found = Vec::new();
+        findings(&with, &mut found);
+        assert_eq!(found.len(), 1, "one finding lists the warnings");
+        let f = &found[0];
+        assert_eq!(f.level, Level::Medicine);
+        assert_eq!(f.title, "1 medicine warning in the CPIC report");
+        assert_eq!(f.evidence, [strings(["Warning", warning])]);
+
+        let without = summary("");
+        assert!(!card("cpic", &without).expect("CPIC card").attention);
+        let mut found = Vec::new();
+        findings(&without, &mut found);
+        assert!(found.is_empty());
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {

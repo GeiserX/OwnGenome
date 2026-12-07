@@ -1,0 +1,1 @@
+- The live site's CPIC card is now flagged when step 27 gave a warning, such as a drug contraindication from a disease variant or a phenoconversion warning, and the Medicines section lists the warnings as one finding. Before, with every gene normal, the section said there was no finding.
