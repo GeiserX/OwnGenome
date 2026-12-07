@@ -231,6 +231,32 @@ fn both_partners_in_one_x_linked_recessive_gene_give_the_daughters_risk() {
     );
 }
 
+/// Females with one changed copy can have signs of some X-linked
+/// "recessive" conditions (OTC, DMD, ABCD1, F8, F9): the mother herself, or
+/// a daughter of either partner.
+#[test]
+fn an_x_linked_recessive_line_says_females_with_one_copy_can_have_signs() {
+    const SIGNS: &str = "Females with one changed copy can have signs of some X-linked conditions; ask a clinician about health implications for carriers.";
+    let t = Dir::new("xl-signs");
+    let otc = |gt: &str| {
+        plain(&[hit(
+            "OTC",
+            "GT:GQ:DP",
+            gt,
+            "Ornithine_transcarbamylase_deficiency",
+        )])
+    };
+    // A is female, B male.
+    let (rows, md) = screen(&t, "mother", &otc("0/1:60:30"), &plain(&[]), true);
+    let why = cell(&rows, "OTC", "explanation");
+    assert!(why.contains(SIGNS), "{why}");
+    assert!(md.contains(SIGNS), "the report says it too");
+    let (rows, _) = screen(&t, "father", &plain(&[]), &otc("1:60:30"), true);
+    let why = cell(&rows, "OTC", "explanation");
+    assert!(why.contains("Every daughter inherits it."), "{why}");
+    assert!(why.contains(SIGNS), "{why}");
+}
+
 #[test]
 fn two_couples_with_one_file_name_are_refused() {
     let t = Dir::new("collide");
