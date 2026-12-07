@@ -467,23 +467,29 @@ const GRCH37_LENGTHS: [(&str, u64); 24] = [
     ("Y", 59_373_566),
 ];
 
+/// Whether `text` names GRCh37 or hg19 (and not, say, `hg191`).
+fn names_grch37(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    ["grch37", "hg19"].iter().any(|b| {
+        lower
+            .match_indices(b)
+            .any(|(i, m)| !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
 /// The header-only build check of a streamed file, the part of the intake
 /// check (`scripts/lib/input-validation.sh`) that needs no index. A primary
-/// chromosome declared with its GRCh37 length, or a `##reference` or
-/// `##assembly` line that names GRCh37 or hg19, is refused. `Ok(true)` when
-/// every primary chromosome that declares a length has GRCh38's, and one
-/// does; else the build is not verified (no length, or a length of neither
-/// build, as a test slice has).
+/// chromosome declared with its GRCh37 length, a `##contig` line whose
+/// `assembly` names GRCh37 or hg19, or a `##reference` or `##assembly` line
+/// that names one, is refused. `Ok(true)` when every primary chromosome that
+/// declares a length has GRCh38's, and one does; else the build is not
+/// verified (no length, or a length of neither build, as a test slice has).
 fn check_build(path: &str, header: &[String]) -> Result<bool, Error> {
     let (mut grch38, mut other) = (false, false);
     for line in header {
         let lower = line.to_ascii_lowercase();
         if (lower.starts_with("##reference=") || lower.starts_with("##assembly="))
-            && ["grch37", "hg19"].iter().any(|b| {
-                lower
-                    .match_indices(b)
-                    .any(|(i, m)| !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()))
-            })
+            && names_grch37(line)
         {
             return Err(Error::other(format!(
                 "{path} names another build ({line}); lookup reads GRCh38 positions"
@@ -497,6 +503,11 @@ fn check_build(path: &str, header: &[String]) -> Result<bool, Error> {
             body.split(',')
                 .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('='))
         };
+        if field("assembly").is_some_and(names_grch37) {
+            return Err(Error::other(format!(
+                "{path} names another build ({line}); lookup reads GRCh38 positions"
+            )));
+        }
         let (Some(id), Some(Ok(length))) = (field("ID"), field("length").map(str::parse::<u64>))
         else {
             continue;
@@ -520,14 +531,24 @@ fn check_build(path: &str, header: &[String]) -> Result<bool, Error> {
 }
 
 /// Streams the whole file (plain, gzip or BGZF on several cores). Its
-/// header must not name another build; `note` is told when it declares no
-/// length to check the build by.
+/// header must not name another build, which is checked before any record
+/// is read; `note` is told when it declares no length to check the build by.
 fn read_stream(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, Error> {
     let file = og_io::bgzf::open(path, og_io::bgzf::workers()).map_err(|e| Error::io(&e, path))?;
     let mut lines = Lines::new(file, Utf8::Replace);
     let mut header = Vec::new();
     let mut records = Vec::new();
     let mut line = String::new();
+    let mut checked = false;
+    let mut check = |header: &[String]| -> Result<(), Error> {
+        if !check_build(path, header)? {
+            let _ = writeln!(
+                note,
+                "NOTE: the header of {path} does not give GRCh38's chromosome lengths, so its build is not verified; lookup reads its positions as GRCh38."
+            );
+        }
+        Ok(())
+    };
     while lines
         .read_line(&mut line)
         .map_err(|e| Error::io(&e, path))?
@@ -535,17 +556,20 @@ fn read_stream(path: &str, span: Span, note: &mut dyn Write) -> Result<Region, E
         let l = line.strip_suffix('\n').unwrap_or(&line);
         if l.starts_with("##") {
             header.push(l.to_owned());
-        } else if !l.starts_with('#')
+            continue;
+        }
+        if !checked {
+            check(&header)?;
+            checked = true;
+        }
+        if !l.starts_with('#')
             && let Some(r) = region_line(l, span)?
         {
             records.push(r);
         }
     }
-    if !check_build(path, &header)? {
-        let _ = writeln!(
-            note,
-            "NOTE: the header of {path} does not give GRCh38's chromosome lengths, so its build is not verified; lookup reads its positions as GRCh38."
-        );
+    if !checked {
+        check(&header)?;
     }
     let csq = Csq::from_header(header.iter().map(String::as_str));
     Ok(Region { csq, records })
@@ -628,6 +652,45 @@ mod tests {
             "##reference=file:///ref/hg19.fa\n##contig=<ID=chr1>\n",
         );
         assert!(got.is_err(), "a declared hg19 reference must be refused");
+        let (got, _) = streamed("contig-assembly", "##contig=<ID=chr1,assembly=GRCh37>\n");
+        let Err(e) = got else {
+            panic!("a contig declared on GRCh37 must be refused")
+        };
+        assert!(e.msg.contains("another build"), "{}", e.msg);
+        // The header is refused before any record is read: a BGZF file
+        // whose record block is cut off fails on its header, not on the
+        // broken block.
+        let dir = std::env::temp_dir().join(format!(
+            "og-lookup-build-{}-before-records",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("calls.vcf.gz");
+        let mut w = og_io::bgzf::Writer::new(Vec::new(), og_io::bgzf::workers()).unwrap();
+        w.write_all(
+            b"##fileformat=VCFv4.2\n##contig=<ID=chr1,assembly=hg19>\n\
+              #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+        )
+        .unwrap();
+        let mut bytes = w.finish().unwrap();
+        // Drop the end-of-file block and start a record block that ends early.
+        bytes.truncate(bytes.len() - 28);
+        bytes.extend_from_slice(&[0x1f, 0x8b, 0x08, 0x04, 0, 0, 0, 0, 0, 0xff, 6, 0]);
+        std::fs::write(&path, bytes).unwrap();
+        let span = Span {
+            chrom: "1",
+            start: 1000,
+            end: 1000,
+        };
+        let got = read(path.to_str().unwrap(), span, &mut Vec::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Err(e) = got else {
+            panic!("a contig declared on hg19 must be refused")
+        };
+        assert!(e.msg.contains("another build"), "{}", e.msg);
+        // GRCh38 named on a contig is not mistaken for GRCh37.
+        let (got, _) = streamed("contig-grch38", "##contig=<ID=chr1,assembly=GRCh38>\n");
+        assert_eq!(got.unwrap().records.len(), 1);
 
         let (got, note) = streamed("grch38", "##contig=<ID=chr1,length=248956422>\n");
         assert_eq!(got.unwrap().records.len(), 1);

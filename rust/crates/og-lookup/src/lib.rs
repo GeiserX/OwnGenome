@@ -375,7 +375,7 @@ fn run_report(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         Err(e) => return fail(err, &e),
     };
     let query = a.get("--query").unwrap_or_default();
-    match answer(query, &row, &inp, &summary, &mut io::sink()) {
+    match answer(query, &row, &inp, &summary, err) {
         Ok(text) => write_out(out, err, &text, 0),
         Err((text, e)) => {
             let rc = write_out(out, err, &text, 0);

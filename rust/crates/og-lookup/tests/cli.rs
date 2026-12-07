@@ -46,7 +46,11 @@ fn report(
     ];
     a.extend_from_slice(files);
     let (rc, out, err) = og(&a);
-    assert!(err.is_empty() || rc != 0, "stderr: {err}");
+    // A successful answer writes only notes (how a file was read) to stderr.
+    assert!(
+        rc != 0 || err.lines().all(|l| l.starts_with("NOTE: ")),
+        "stderr: {err}"
+    );
     (rc, out)
 }
 
@@ -400,4 +404,52 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     assert!(!out.contains("Cardiomyopathy"));
     assert!(out.contains("Breast cancer"));
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn report_tells_stderr_when_a_streamed_file_cannot_show_its_build() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-report-build-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gvcf = dir.join("S.g.vcf");
+    let run = |header: &str| {
+        std::fs::write(
+            &gvcf,
+            format!(
+                "##fileformat=VCFv4.2\n{header}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+                 chr1\t1000\t.\tA\tG\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50\n"
+            ),
+        )
+        .unwrap();
+        og(&[
+            "report",
+            "--query",
+            "chr1:1000",
+            "--kind",
+            "site",
+            "--chrom",
+            "chr1",
+            "--start",
+            "1000",
+            "--end",
+            "1000",
+            "--gvcf",
+            gvcf.to_str().unwrap(),
+        ])
+    };
+    // No build information: the answer, labelled GRCh38, and the note.
+    let (rc, out, err) = run("##contig=<ID=chr1>\n");
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("(GRCh38"), "{out}");
+    assert!(out.contains("A/G"), "{out}");
+    assert!(err.contains("its build is not verified"), "{err}");
+    // GRCh38's length: no build note.
+    let (rc, _, err) = run("##contig=<ID=chr1,length=248956422>\n");
+    assert_eq!(rc, 0, "{err}");
+    assert!(!err.contains("not verified"), "{err}");
+    // A contig declared on GRCh37: refused, no genotype printed.
+    let (rc, out, err) = run("##contig=<ID=chr1,assembly=GRCh37>\n");
+    assert_ne!(rc, 0);
+    assert!(!out.contains("A/G"), "{out}");
+    assert!(err.contains("another build"), "{err}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
