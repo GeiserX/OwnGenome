@@ -14,7 +14,7 @@
 # diagnosis (docs/51-mocha.md).
 #
 # Input:  vcf/<sample>.vcf.gz with .tbi, with GT, AD, DP and GQ (DeepVariant
-#         writes all four); reference/mocha-<MOCHA_PANEL_VERSION>/ (setup.sh
+#         writes all four), of a whole genome (an exome stops the step); reference/mocha-<MOCHA_PANEL_VERSION>/ (setup.sh
 #         --mocha-data; MOCHA_DATA overrides, inside GENOME_DIR), whose
 #         cnps.bed (the panel's common germline CNVs) is MoChA's --cnp list
 #         MOCHA_PHASED_VCF=<file inside GENOME_DIR>: a VCF already phased (GT
@@ -49,6 +49,23 @@ case "$DATA" in /*) ;; *) DATA="${GENOME_DIR}/${DATA}" ;; esac
 MHC=chr6:27518932-33480487 KIR=chr19:54071493-54992731
 
 echo "=== Mosaic chromosomal alterations (MoChA): ${SAMPLE} ==="
+# A whole genome only, as the Nextflow WES workflow leaves step 51 out:
+# MoChA's WGS model does not allow for the reference-allele bias of exome
+# capture, and an exome has too few heterozygous sites for small cell
+# fractions (MoChA's README), yet it can pass the report's depth and phase
+# checks.
+EXOME=""
+if [ "${MODEL_TYPE:-}" = WES ]; then
+  EXOME="MODEL_TYPE=WES"
+elif [ -n "${CAPTURE_BED:-}" ]; then
+  EXOME="CAPTURE_BED is set"
+elif [ -f "${S}/run_manifest.tsv" ] && grep -q "^run	model_type	WES$" "${S}/run_manifest.tsv"; then
+  EXOME="${S}/run_manifest.tsv records model_type WES"
+fi
+if [ -n "$EXOME" ]; then
+  echo "ERROR: MoChA reads a whole genome only; an exome VCF is not supported (${EXOME})." >&2
+  exit 2
+fi
 for f in "$VCF" "${VCF}.tbi"; do [ -f "$f" ] || { echo "ERROR: File not found: ${f}" >&2; exit 1; }; done
 if [ "$PHASING" = beagle ] && { [ ! -s "${DATA}/DONE" ] || [ ! -f "${DATA}/cnps.bed" ]; }; then
   echo "ERROR: MoChA's phasing panel not found or older than its CNV list: ${DATA}/DONE and cnps.bed (run: ./scripts/setup.sh --mocha-data ${GENOME_DIR})" >&2
