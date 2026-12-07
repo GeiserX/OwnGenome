@@ -73,6 +73,16 @@ aligned() { grep -q 'minimap2 -t' "$FAKE_DOCKER_LOG"; }
 : > "$FAKE_DOCKER_LOG"
 run_expect 0 trim-1 "${SCRIPTS}/01b-fastp-qc.sh" s1
 fastp_ran || fail "step 01b did not run fastp on the first run"
+# 5' quality trimming moves where a read starts, so copies of one fragment
+# can escape samtools markdup: fastp trims the 3' end and adapters only.
+grep ' fastp ' "$FAKE_DOCKER_LOG" | grep -q -- '--cut_tail' || fail "step 01b no longer trims 3' quality"
+if grep ' fastp ' "$FAKE_DOCKER_LOG" | grep -q -- '--cut_front'; then
+  fail "step 01b trims 5' quality (--cut_front), which hides duplicates from duplicate marking"
+fi
+grep -q -- '--cut_tail' "${REPO_ROOT}/modules/local/fastp/main.nf" || fail "the fastp module no longer trims 3' quality"
+if grep -q -- '--cut_front' "${REPO_ROOT}/modules/local/fastp/main.nf"; then
+  fail "the fastp module trims 5' quality (--cut_front)"
+fi
 [ -s "$STAMP" ] || fail "step 01b wrote no ${STAMP}"
 [ "$(wc -l < "$STAMP" | tr -d ' ')" = 2 ] || fail "${STAMP} does not hold one line for R1 and one for R2"
 [ "$(cut -f1 "$STAMP" | paste -sd, -)" = "s1_R1.fastq.gz,s1_R2.fastq.gz" ] || fail "${STAMP} names '$(cut -f1 "$STAMP" | paste -sd, -)'"

@@ -51,7 +51,7 @@ SKIP_TRIM=true ./scripts/run-all.sh <sample_name> <sex>
 
 When skipped, the alignment step reads raw FASTQs directly (existing behavior).
 
-Trimming writes a second, trimmed FASTQ pair to `fastq_trimmed/`, nearly as large as the original (about 60-90 GB for 30X WGS), and step 2 then aligns the trimmed pair. Make room for both, or delete the trimmed pair once the BAM exists. Through `run-all.sh` the trimmed pair stays in the pipeline's work folder (`<sample>/nextflow/work/`) and only fastp's reports go to `fastq_trimmed/`; `SKIP_TRIM=true` becomes `--skip_trim true`. Whether trimming changes DeepVariant's calls on this data has not been measured; `SKIP_TRIM=true` keeps the raw reads.
+Trimming writes a second, trimmed FASTQ pair to `fastq_trimmed/`, nearly as large as the original (about 60-90 GB for 30X WGS), and step 2 then aligns the trimmed pair. Make room for both, or delete the trimmed pair once the BAM exists. Through `run-all.sh` the trimmed pair stays in the pipeline's work folder (`<sample>/nextflow/work/`) and only fastp's reports go to `fastq_trimmed/`; `SKIP_TRIM=true` becomes `--skip_trim true`. Whether trimming changes DeepVariant's calls on this data has not been measured; `SKIP_TRIM=true` keeps the raw reads. Quality trimming cuts the 3' end only. Trimming the 5' end (fastp's `--cut_front`) moves where a read starts, so two copies of one fragment can start at different positions and escape step 2's duplicate marking, which groups reads by their start; fastp's README warns about this.
 
 ## What Happens Inside
 
@@ -61,7 +61,7 @@ fastp \
   -o trimmed_R1.fastq.gz -O trimmed_R2.fastq.gz \
   --detect_adapter_for_pe \       # PE overlap-based adapter detection
   --qualified_quality_phred 20 \  # Bases below Q20 are "unqualified"
-  --cut_front --cut_tail \        # Sliding window trim from both ends
+  --cut_tail \                    # Sliding window trim from the 3' end
   --cut_mean_quality 20 \         # Window mean quality threshold
   --length_required 36 \          # Discard reads < 36bp
   -g \                            # PolyG tail trimming (NovaSeq/NextSeq)
