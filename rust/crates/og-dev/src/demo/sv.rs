@@ -54,7 +54,7 @@ fn sv_records(rng: &mut Rng, n: i64, caller: &str, pass_rate: f64) -> Vec<Sv> {
 /// Manta's, Delly's and SURVIVOR's VCFs, CNVpytor's calls and step 05's
 /// checked AnnotSV table: none of class 4 or 5, as in most genomes, but
 /// DEMO-003's class 4 deletion over an invented gene and his planted class
-/// 5 deletion over the planted ClinVar hit.
+/// 5 deletion in the planted gene, clear of its ClinVar hit.
 pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
     let s = &ctx.sample;
     let head = ctx.vcf_header(&[
@@ -169,7 +169,7 @@ pub fn structural(ctx: &Ctx, rng: &mut Rng) -> Result<(), String> {
         ));
     }
     if ctx.has("act") {
-        // The class 5 deletion over the planted ClinVar hit: a result to act on.
+        // The class 5 deletion in the planted gene, clear of its ClinVar hit: a result to act on.
         let (c, a, b) = PLANTED.sv;
         text.push_str(&row(
             format!("{c}_{a}_{b}_DEL_1"),
