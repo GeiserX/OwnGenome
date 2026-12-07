@@ -32,6 +32,10 @@ const LRP12_CITATION: &str = "Hobara et al., PMID 39013564, and Naruse et al., P
 const PRNP_CITATION: &str = "https://www.vallabhminikel.org/publications/goldman-vallabh-2022-genetic-counseling-for-prion-disease.pdf";
 const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
+const FXN_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1281/";
+/// Friedreich ataxia needs a disease-causing change on both copies of FXN.
+const FXN_RECESSIVE: &str = "Friedreich ataxia is autosomal recessive: one expanded allele is a carrier result unless the other copy is also expanded or carries another disease-causing change.";
+const FXN_BIALLELIC: &str = "Both copies are in the size range that causes Friedreich ataxia. Confirm with a clinical test.";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
 const CFTR_SOURCE: &str = "Deignan et al. 2020, PMID 32404922";
@@ -373,6 +377,21 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "The estimate suggests five or more additional octapeptides relative to the four-unit reference tract, but the evidence does not resolve the insertion. Confirm the repeat sequence and size with a clinical PRNP test.",
             PRNP_CITATION,
         ),
+        "FXN" if (34..=43).contains(&n) => (
+            "intermediate",
+            "34–43 GAA repeats are mutable normal: they do not cause Friedreich ataxia, but can expand when passed on.",
+            FXN_CITATION,
+        ),
+        "FXN" if (44..=65).contains(&n) => (
+            "uncertain",
+            "44–65 GAA repeats are borderline: the smallest size that causes Friedreich ataxia is not known.",
+            FXN_CITATION,
+        ),
+        "FXN" if n >= 66 => (
+            "review",
+            "66 or more GAA repeats is the size range that causes Friedreich ataxia when both copies carry a disease-causing change.",
+            FXN_CITATION,
+        ),
         "ZFHX3" if (27..=41).contains(&n) => (
             "intermediate",
             "The estimate is in the catalog's intermediate ZFHX3 size band. The clinical significance depends on the repeat sequence and clinical context.",
@@ -445,6 +464,11 @@ fn higher_range(locus: &str, lower: i128) -> Option<ClinicalBand> {
             9,
             "This is at least five additional octapeptides relative to the four-unit reference tract, excluding the adjacent nonapeptide. Insertions of this size are associated with inherited prion disease. Confirm the repeat sequence and size with a clinical PRNP test.",
             PRNP_CITATION,
+        ),
+        "FXN" => (
+            66,
+            "This allele is in the size range that causes Friedreich ataxia when both copies carry a disease-causing change.",
+            FXN_CITATION,
         ),
         "ZFHX3" => (
             46,
@@ -565,11 +589,30 @@ fn apply_clinical_policy(
         notes.push("An 11/11 result is biallelic and merits clinical confirmation.");
     }
     notes.extend(higher_notes.iter().map(String::as_str));
-    let status = if higher_notes.is_empty() {
+    let mut status = if higher_notes.is_empty() {
         most_severe?.status
     } else {
         "action"
     };
+    // Friedreich ataxia is recessive: one supported expansion is not an
+    // affected genotype, so it stays a review result.
+    if locus == "FXN" {
+        if allele_status.iter().filter(|s| **s == "action").count() >= 2 {
+            notes.push(FXN_BIALLELIC);
+        } else {
+            for s in &mut allele_status {
+                if *s == "action" {
+                    *s = "review";
+                }
+            }
+            if status == "action" {
+                status = "review";
+            }
+            if alleles.iter().any(|a| str_int(a).is_some_and(|n| n >= 44)) {
+                notes.push(FXN_RECESSIVE);
+            }
+        }
+    }
     item.put("clinical_status", s(status));
     item.put("clinical_allele_status", s(&allele_status.join("/")));
     item.put("clinical_note", s(&notes.join(" ")));
@@ -865,6 +908,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .set("zone", s(""))
             .set("zone_label", s(""))
             .set("zone_citation", s(""));
+        // Stranger copies the catalog's inheritance (AD, AR, XR, AD/AR ...).
+        if let Some(mode) = get("InheritanceMode").filter(|m| *m != ".") {
+            item.put("inheritance", s(mode));
+        }
         let sized: Vec<i128> = counts
             .iter()
             .zip(&sizing)
@@ -968,6 +1015,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
                     | "LRP12"
                     | "PRNP"
                     | "ZFHX3"
+                    | "FXN"
             ) {
                 // Stranger's raw cutoff can differ between catalogs. The
                 // clinical rules compare the interval with their own boundaries.

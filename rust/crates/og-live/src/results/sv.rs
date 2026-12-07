@@ -616,7 +616,15 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let locus = val(l, "locus");
             let name = text(locus);
-            let recessive = matches!(name.as_str(), "RFC1" | "FXN") && full.is_some();
+            // The catalog's inheritance decides; a summary without it knows
+            // RFC1 and FXN only.
+            let inheritance = string(l, "inheritance");
+            let recessive = full.is_some()
+                && if inheritance.is_empty() {
+                    matches!(name.as_str(), "RFC1" | "FXN")
+                } else {
+                    inheritance.split('/').all(|m| m.trim() == "AR")
+                };
             let expansion_count = if recessive {
                 supported_expansions(l)
             } else {
@@ -1273,6 +1281,34 @@ mod tests {
         assert!(get(&list(val(widget, "loci"))[0], "penetrance").is_none());
         let found = findings_of(&summary);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    #[test]
+    fn the_catalog_inheritance_decides_whether_one_expansion_is_enough() {
+        let repeat = |inheritance: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "CSTB", "repeat_count": "2/35", "status": "full_mutation",
+                    "normal_max": "3", "pathologic_min": "30", "ci": "2-2/34-36",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{inheritance}}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let ar = findings_of(&repeat(r#", "inheritance": "AR""#));
+        assert_eq!(ar.len(), 1);
+        assert!(matches!(ar[0].level, Level::Review), "{:?}", ar[0].level);
+        assert!(
+            ar[0].text.contains("one expansion-sized allele"),
+            "{}",
+            ar[0].text
+        );
+        assert!(ar[0].text.contains("both copies"), "{}", ar[0].text);
+        // A dominant locus, or a summary without the field, keeps Stranger's reading.
+        for inheritance in [r#", "inheritance": "AD""#, ""] {
+            let found = findings_of(&repeat(inheritance));
+            assert_eq!(found.len(), 1);
+            assert!(matches!(found[0].level, Level::Act), "{inheritance}");
+        }
     }
 
     #[test]

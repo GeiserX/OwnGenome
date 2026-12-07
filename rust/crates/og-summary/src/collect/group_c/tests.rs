@@ -310,6 +310,56 @@ fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
 }
 
 #[test]
+fn one_fxn_expansion_is_a_carrier_result_and_two_need_confirmation() {
+    for (counts, interval, status, alleles, note) in [
+        (
+            "9/80",
+            "9-9/78-82",
+            "review",
+            "unclassified/review",
+            "autosomal recessive: one expanded allele is a carrier result",
+        ),
+        (
+            "80/90",
+            "78-82/88-92",
+            "action",
+            "action/action",
+            "Both copies are in the size range that causes Friedreich ataxia",
+        ),
+        (
+            "9/50",
+            "9-9/49-51",
+            "uncertain",
+            "unclassified/uncertain",
+            "borderline",
+        ),
+    ] {
+        let d = Dir::new("repeat-fxn-recessive");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chr9\t69037286\t.\tA\t<STR80>\t.\tPASS\tREPID=FXN;STR_STATUS=normal,full_mutation;STR_NORMAL_MAX=33;STR_PATHOLOGIC_MIN=56;InheritanceMode=AR\tGT:REPCN:REPCI:SO:ADSP\t1/2:{counts}:{interval}:SPANNING/SPANNING:8/8\n"),
+        );
+        let v = summary(&d, None);
+        let data = at(&v, &["sections", "expansions", "data"]);
+        let locus = at(data, &["loci", "0"]);
+        assert_eq!(text(at(locus, &["inheritance"])), "AR", "{counts}");
+        assert_eq!(text(at(locus, &["clinical_status"])), status, "{counts}");
+        assert_eq!(
+            text(at(locus, &["clinical_allele_status"])),
+            alleles,
+            "{counts}"
+        );
+        assert!(
+            text(at(locus, &["clinical_note"])).contains(note),
+            "{counts}: {locus:?}"
+        );
+        assert!(text(at(locus, &["clinical_citation"])).contains("NBK1281"));
+        // Stranger's own grade stays as it wrote it.
+        assert_eq!(text(at(locus, &["status"])), "normal,full_mutation");
+    }
+}
+
+#[test]
 fn prnp_grade_requires_evidence_for_additional_octapeptides() {
     for (n, ci, filter, support, spanning, in_repeat, motif, expected) in [
         (

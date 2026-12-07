@@ -328,6 +328,57 @@ fn an_htt_count_of_reduced_penetrance_says_so() {
     assert!(!page.contains("reduced penetrance"), "{page}");
 }
 
+/// An expansions section with one flagged recessive-locus row, `extra`
+/// keys added (an invented count, kept apart from any real genotype).
+fn recessive_locus(locus: &str, extra: &str) -> Summary {
+    let row = format!(
+        r#"{{"locus": "{locus}", "repeat_count": "2/35", "status": "full_mutation", "normal_max": "3",
+            "pathologic_min": "30", "support": "SPANNING/SPANNING", "adsp": "9/8", "ci": "2-2/34-36",
+            "sizing": "sized", "allele_sizing": "sized/sized", "zone": "", "zone_label": "",
+            "zone_citation": ""{extra}}}"#
+    );
+    summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{row}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": [], "readings": [],
+                "flagged": [{row}], "no_status": 0, "withheld_by_source": true}}"#
+        ),
+    ))
+}
+
+const RECESSIVE_LINE: &str = "Autosomal recessive: one expanded allele is a carrier result unless \
+     the other copy is also expanded or carries another disease-causing change.";
+
+#[test]
+fn one_expanded_allele_of_a_recessive_locus_reads_as_a_carrier_result() {
+    for (locus, extra, said) in [
+        ("CSTB", r#", "inheritance": "AR""#, true),
+        // A saved summary without the inheritance knows RFC1 and FXN.
+        ("FXN", "", true),
+        ("CSTB", r#", "inheritance": "AD""#, false),
+        ("CSTB", r#", "inheritance": "AD/AR""#, false),
+    ] {
+        let (txt, page) = reports(&recessive_locus(locus, extra));
+        let card = frame(&page, "expansions");
+        assert_eq!(
+            txt.contains(&format!("      {RECESSIVE_LINE}\n")),
+            said,
+            "{locus}{extra}\n{txt}"
+        );
+        assert_eq!(
+            card.contains(&format!(
+                "<p class=\"note\">{locus} {}</p>",
+                e(RECESSIVE_LINE)
+            )),
+            said,
+            "{locus}{extra}\n{card}"
+        );
+    }
+}
+
 /// The invented counts of a mixed HTT pair: one allele in the range of
 /// reduced penetrance, the other above it, a full mutation.
 const MIXED: &str = "38/42";

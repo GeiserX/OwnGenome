@@ -265,6 +265,29 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
     }))
 }
 
+/// Stranger grades a locus by its longest allele, so one expanded allele of
+/// a recessive locus reads as a full mutation. A locus the catalog marks
+/// autosomal recessive (`inheritance`; RFC1 and FXN in a summary without
+/// it) says so, unless a clinical reading already speaks for it.
+pub fn recessive_text(l: &Value) -> Result<Option<&'static str>, Malformed> {
+    if !clinical_status(l)?.is_empty()
+        || !text_or_empty(l, "status")?
+            .split(',')
+            .any(|s| s == "full_mutation")
+    {
+        return Ok(None);
+    }
+    let inheritance = text_or_empty(l, "inheritance")?;
+    let recessive = if inheritance.is_empty() {
+        matches!(text_or_empty(l, "locus")?.as_str(), "RFC1" | "FXN")
+    } else {
+        inheritance.split('/').all(|m| m.trim() == "AR")
+    };
+    Ok(recessive.then_some(
+        "Autosomal recessive: one expanded allele is a carrier result unless the other copy is also expanded or carries another disease-causing change.",
+    ))
+}
+
 fn shown_flags(d: &Value) -> Result<Vec<&Value>, Malformed> {
     let mut shown = Vec::new();
     for row in list(d, "flagged")? {
@@ -340,6 +363,9 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
         out.push(note);
     } else if let Some(n) = at(l, "not_graded")?.filter(|v| truthy(v)) {
         out.push(format!("no thresholds in the catalog ({})", py(n)?));
+    }
+    if let Some(r) = recessive_text(l)? {
+        out.push(r.to_owned());
     }
     if let Some(m) = at(l, "motif")?.filter(|v| truthy(v)) {
         let locus = py(need(l, "locus", &format!("{PATH}.loci[]"))?)?;
@@ -491,6 +517,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             }
             if let Some(p) = penetrance_text(full)? {
                 w.push(format!("      {p}"));
+            }
+            if let Some(r) = recessive_text(full)? {
+                w.push(format!("      {r}"));
             }
             if let Some(m) = get(l, "rfc1_motif", &path)?.filter(|v| truthy(v)) {
                 w.push(format!("      {}", rfc1_text(m)?));
@@ -667,6 +696,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             let full = full_row(loci, l, locus);
             if let Some(p) = penetrance_text(full)? {
                 body.push(Line::Note(format!("{} {p}", py(locus)?)));
+            }
+            if let Some(r) = recessive_text(full)? {
+                body.push(Line::Note(format!("{} {r}", py(locus)?)));
             }
             if let Some(m) = get(l, "rfc1_motif", &path)?.filter(|v| truthy(v)) {
                 body.push(Line::Note(rfc1_text(m)?));
