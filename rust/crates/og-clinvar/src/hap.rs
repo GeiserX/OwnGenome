@@ -6,6 +6,10 @@
 //! both), or unphased with the same GT, `0/1` and `1/0` being one het call.
 //! A phased missing allele counts as "no ALT here" (`1|.` matches `1|0`);
 //! an unphased one gives no signature, and nor does a GT with no ALT.
+//! A record with per-allele phase sets (FORMAT/PSL, VCF 4.4 and later) is
+//! read as unphased: its `|` holds only within each allele's own set, and
+//! two records can name different sets, so their ALTs may sit on different
+//! copies ([`unphased_by_psl`]).
 //!
 //! A combined record is only as sure as its weakest part: [`weakest`] gives
 //! the GQ and the DP it carries, so `og clinvar hits` and the reports judge
@@ -105,6 +109,29 @@ pub fn weakest(a: Option<&[u8]>, b: Option<&[u8]>, declared: Declared) -> Option
     }
 }
 
+/// Whether the record gives per-allele phase sets (a FORMAT/PSL value
+/// other than missing). The join does not read them, so such a record's
+/// `|` does not say which copy its ALT shares with another record's.
+pub fn unphased_by_psl(fmt: &[u8], smp: &[u8]) -> bool {
+    format_value(fmt, smp, b"PSL", false)
+        .is_some_and(|v| split(v, b',').iter().any(|s| !s.is_empty() && *s != b"."))
+}
+
+/// The GT a hit's combined-allele note reads its phase from: the GT, with
+/// `|` written `/` when the record gives per-allele phase sets
+/// ([`unphased_by_psl`]), so the note says the parts may sit on different
+/// haplotypes, as it does for an unphased call.
+pub fn note_gt(fmt: &[u8], smp: &[u8]) -> Vec<u8> {
+    let gt = gt_of(fmt, smp);
+    if unphased_by_psl(fmt, smp) {
+        gt.iter()
+            .map(|&c| if c == b'|' { b'/' } else { c })
+            .collect()
+    } else {
+        gt.to_vec()
+    }
+}
+
 impl Hap {
     /// The signature of a record's FORMAT and sample columns.
     pub fn of(fmt: &[u8], smp: &[u8]) -> Option<Hap> {
@@ -116,6 +143,13 @@ impl Hap {
         if gt.contains(&b'|') {
             if gt.contains(&b'/') {
                 return None;
+            }
+            if unphased_by_psl(fmt, smp) {
+                let gt: Vec<u8> = gt
+                    .iter()
+                    .map(|&c| if c == b'|' { b'/' } else { c })
+                    .collect();
+                return Hap::of(b"GT", &gt);
             }
             let mut alleles = Vec::with_capacity(gt.len());
             for (i, a) in split(gt, b'|').into_iter().enumerate() {
@@ -215,6 +249,27 @@ mod tests {
         ] {
             assert_eq!(sig(f, s), None, "{f} {s}");
         }
+    }
+
+    #[test]
+    fn per_allele_phase_sets_read_as_unphased() {
+        // Two 0|1 calls whose ALTs sit in different per-allele sets: no
+        // shared phased signature, the unphased het each GT allows.
+        let het = Some(Hap::Unphased(b"0/1".to_vec()));
+        assert_eq!(sig("GT:PSL", "0|1:.,7"), het);
+        assert_eq!(sig("GT:PSL", "0|1:.,8"), het);
+        assert_eq!(sig("GT:PS:PSL", "1|0:7:7,."), het);
+        assert_eq!(
+            sig("GT:PSL", "1|1:7,7"),
+            Some(Hap::Unphased(b"1/1".to_vec()))
+        );
+        // A missing allele unphased gives no signature, as `./1` does.
+        assert_eq!(sig("GT:PSL", ".|1:.,7"), None);
+        // A PSL of missing values only gives no sets: the GT is read as is.
+        assert_eq!(sig("GT:PSL", "0|1:.,."), sig("GT", "0|1"));
+        assert_eq!(note_gt(b"GT:PSL", b"0|1:.,7"), b"0/1");
+        assert_eq!(note_gt(b"GT:PS", b"0|1:7"), b"0|1");
+        assert_eq!(note_gt(b"GT:PSL", b"0|1:.,."), b"0|1");
     }
 
     #[test]
