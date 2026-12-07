@@ -48,6 +48,8 @@ DIR=changelog.d
 # Paths whose change needs no fragment, as one extended regular expression.
 NOT_USER_FACING='^(\.github/|scripts/ci/|tests/|rust/crates/[^/]+/tests/|changelog\.d/|\.beads/|\.agents/|\.claude/|\.codex/)|^(CHANGELOG\.md|AGENTS\.md|CLAUDE\.md|ROADMAP\.md|renovate\.json|\.coderabbit\.yaml|\.ghost-portfolio\.yml|\.gitattributes|\.gitignore|\.gitleaksignore|\.nf-core\.yml|\.shellcheckrc)$'
 
+RELEASE_METADATA='^(UPGRADING[.]md|nextflow[.]config|rust/Cargo[.](toml|lock))$'
+
 die() { echo "ERROR: $*" >&2; exit 1; }
 g() { git -C "$ROOT" "$@"; }
 indent() { local l; while IFS= read -r l; do printf '  %s\n' "$l"; done; }
@@ -89,20 +91,22 @@ lint() {
 
 # A release can include a feature from the same branch. Its fragment must
 # have been committed and then joined in full into this release entry.
+# Print their join commits, or fail if a body is missing.
 joined_branch_fragments() {
-  local base=$1 version=$2 release fragment deleted body found=0
+  local base=$1 version=$2 release fragment deleted body added
   release=$(awk -v heading="## $version" '
     $0 == heading { in_release=1; next }
     in_release && /^## / { exit }
     in_release { print }
   ' "$ROOT/CHANGELOG.md")
+  added=$(g log --full-history -c --format= --name-only --diff-filter=A "$base..HEAD" -- "$DIR/" | sort -u) || return 1
   while IFS= read -r fragment; do
     case "$fragment" in
       "$DIR/README.md") continue ;;
       "$DIR/"*.md) ;;
       *) continue ;;
     esac
-    deleted=$(g log --no-merges -1 --format=%H --diff-filter=D "$base..HEAD" -- "$fragment")
+    deleted=$(g log --full-history --topo-order -c --no-patch -1 --format=%H --diff-filter=D "$base..HEAD" -- "$fragment") || return 1
     [ -n "$deleted" ] || return 1
     body=$(g show "$deleted^:$fragment" | awk '
       /[^[:space:]]/ { if (!first) first=NR; last=NR }
@@ -111,9 +115,20 @@ joined_branch_fragments() {
     ') || return 1
     [ -n "$body" ] || return 1
     [[ $'\n'$release$'\n' == *$'\n'"$body"$'\n'* ]] || return 1
-    found=1
-  done < <(g log --no-merges --format= --name-only --diff-filter=A "$base..HEAD" -- "$DIR/" | sort -u)
-  [ "$found" = 1 ]
+    printf '%s\n' "$deleted"
+  done <<< "$added"
+}
+
+release_notes_cover_changes() {
+  local base=$1 version=$2 user=$3 joins last_join
+  joins=$(joined_branch_fragments "$base" "$version") || return 1
+  if [ -n "$joins" ]; then
+    # Use a verified branch fragment's join, not a later deletion of a base
+    # fragment or GitHub's synthetic merge of the already-joined release.
+    last_join=$(g rev-list --topo-order "$base..HEAD" | grep -xF -- "$joins" | sed -n '1p') || return 1
+    user=$(g diff --name-only "$last_join" HEAD) || return 1
+  fi
+  ! grep -qvE "$NOT_USER_FACING|$RELEASE_METADATA|^$" <<< "$user"
 }
 
 # check_base BASE: what HEAD changes since BASE needs a fragment, or a way out.
@@ -141,8 +156,7 @@ check_base() {
     grep -qxF nextflow.config <<< "$user" &&
     version=$(bash "$(dirname "$0")/check-release.sh" --repo "$ROOT" declared 2>/dev/null) &&
     grep -qxF "+## ${version#OK: declared version }" < <(g diff -U0 "$BASE" HEAD -- CHANGELOG.md); then
-    if ! grep -qvxE 'UPGRADING[.]md|nextflow[.]config|rust/Cargo[.](toml|lock)' <<< "$user" ||
-      joined_branch_fragments "$BASE" "${version#OK: declared version }"; then
+    if release_notes_cover_changes "$BASE" "${version#OK: declared version }" "$user"; then
       echo "OK: release metadata changed and the release entry joins the fragments"
       return 0
     fi
