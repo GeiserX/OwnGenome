@@ -60,6 +60,62 @@ fn repeat_flags(status: &str) -> impl Iterator<Item = &str> {
         .filter(|x| !x.is_empty() && *x != "normal")
 }
 
+/// GRCh38 PAR1 and PAR2 (assets/par_grch38.bed), 1-based and inclusive.
+const PAR: [(&str, u64, u64); 4] = [
+    ("X", 10_001, 2_781_479),
+    ("X", 155_701_383, 156_030_895),
+    ("Y", 10_001, 2_781_479),
+    ("Y", 56_887_903, 57_217_415),
+];
+
+/// The sample has one X and one Y: the sex check reads XY copy numbers with
+/// no sex-chromosome aneuploidy, or, without a sex check, the declared sex is
+/// male.
+fn one_x_copy(summary: &Summary) -> bool {
+    let sex = summary.section("sex_check").data;
+    match string(sex, "inferred_sex") {
+        "male" => !truthy(val(sex, "karyotype")),
+        "" | "unknown" => {
+            let run = summary.get("run").unwrap_or(&Value::Null);
+            string(run, "declared_sex") == "male"
+        }
+        _ => false,
+    }
+}
+
+/// An event `chrX:start-end` (or `X:start-end`) wholly on chrX or chrY
+/// outside the pseudoautosomal regions.
+fn outside_par_on_x_or_y(sv: &str) -> bool {
+    let Some((chrom, span)) = sv.split_once(':') else {
+        return false;
+    };
+    let chrom = chrom.strip_prefix("chr").unwrap_or(chrom);
+    if !matches!(chrom, "X" | "Y") {
+        return false;
+    }
+    let Some((start, end)) = span.split_once('-') else {
+        return false;
+    };
+    let (Ok(start), Ok(end)) = (
+        start.replace(',', "").trim().parse::<u64>(),
+        end.replace(',', "").trim().parse::<u64>(),
+    ) else {
+        return false;
+    };
+    !PAR.iter()
+        .any(|&(c, lo, hi)| c == chrom && start <= hi && end >= lo)
+}
+
+/// CNVpytor writes its genotype with two-copy rules on every chromosome. On
+/// a chromosome with one copy, say what the depth means instead.
+fn one_copy_genotype(gt: &str) -> String {
+    match gt {
+        "1/1" | "1|1" => format!("no copy left (one-copy chromosome; CNVpytor wrote {gt})"),
+        "./1" | ".|1" => format!("gain (one-copy chromosome; CNVpytor wrote {gt})"),
+        _ => format!("{gt} (CNVpytor's two-copy notation on a one-copy chromosome)"),
+    }
+}
+
 fn benign_rfc1(locus: &Value) -> bool {
     string(locus, "locus") == "RFC1"
         && string(val(locus, "rfc1_motif"), "verdict") == "benign_motif"
@@ -556,6 +612,11 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 && matches!(str_val(gt), "" | "." | "./." | ".|.");
             let genotype = if depth_only {
                 s("unresolved (read-depth evidence)")
+            } else if str_val(val(x, "caller")) == "cnvpytor"
+                && one_x_copy(summary)
+                && outside_par_on_x_or_y(str_val(val(x, "sv")))
+            {
+                s(&one_copy_genotype(str_val(gt)))
             } else {
                 gt.clone()
             };
@@ -1094,6 +1155,49 @@ mod tests {
                 .any(|e| e.contains("unresolved (read-depth evidence)"))
         );
         assert_eq!(found[1].level, Level::Act);
+    }
+
+    #[test]
+    fn cnvpytor_genotypes_on_a_one_copy_chromosome_say_what_the_depth_means() {
+        let rows = r#""annotsv": {"state": "ok", "data": {"count": 4, "consensus": null, "rows": [
+            {"type": "DEL", "sv": "chrX:31000000-31200000", "acmg_class": "5",
+             "genes": ["G1"], "caller": "cnvpytor", "support": 1, "gt": "1/1"},
+            {"type": "DUP", "sv": "chrX:40000000-40200000", "acmg_class": "5",
+             "genes": ["G2"], "caller": "cnvpytor", "support": 1, "gt": "./1"},
+            {"type": "DEL", "sv": "chrX:1000000-1200000", "acmg_class": "5",
+             "genes": ["G3"], "caller": "cnvpytor", "support": 1, "gt": "1/1"},
+            {"type": "DEL", "sv": "chr7:1000000-1200000", "acmg_class": "5",
+             "genes": ["G4"], "caller": "cnvpytor", "support": 1, "gt": "1/1"}]}}"#;
+        let with_sex = |root: &str, sex: &str| {
+            Summary::parse(&format!(r#"{{{root}"sections": {{{sex}{rows}}}}}"#)).unwrap()
+        };
+        let with = |root: &str| with_sex(root, "");
+        let genotype = |summary: &Summary, i: usize| {
+            evidence_of(&findings_of(summary)[i])
+                .into_iter()
+                .find(|e| e.starts_with("Genotype"))
+                .unwrap()
+        };
+        let male = with(r#""run": {"declared_sex": "male"}, "#);
+        assert!(genotype(&male, 0).contains("no copy left (one-copy chromosome; CNVpytor wrote 1/1)"));
+        assert!(genotype(&male, 1).contains("gain (one-copy chromosome; CNVpytor wrote ./1)"));
+        // PAR1 has two copies in a man, and an autosome is unchanged.
+        assert_eq!(genotype(&male, 2), "Genotype: 1/1");
+        assert_eq!(genotype(&male, 3), "Genotype: 1/1");
+        // The policy is unchanged: complete loss of a class 5 region stays Act.
+        assert_eq!(findings_of(&male)[0].level, Level::Act);
+        let female = with(r#""run": {"declared_sex": "female"}, "#);
+        assert_eq!(genotype(&female, 0), "Genotype: 1/1");
+        // The sex check outranks the declared sex, and an XXY karyotype has two X.
+        let sex = |inferred: &str, karyotype: &str| {
+            format!(
+                r#""sex_check": {{"state": "ok", "data": {{"inferred_sex": "{inferred}", "karyotype": {karyotype}}}}}, "#
+            )
+        };
+        let checked = with_sex(r#""run": {"declared_sex": "female"}, "#, &sex("male", "null"));
+        assert!(genotype(&checked, 0).contains("no copy left"));
+        let xxy = with_sex(r#""run": {"declared_sex": "male"}, "#, &sex("male", r#""47,XXY""#));
+        assert_eq!(genotype(&xxy, 0), "Genotype: 1/1");
     }
 
     /// A legacy row (no per-record evidence, no "no frequency data" marker)

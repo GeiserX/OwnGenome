@@ -1,0 +1,1 @@
+- Stop the live site from showing a CNVpytor 1/1 or ./1 genotype on a one-copy X or Y (outside the pseudoautosomal regions) as if it were a two-copy call: the card now says what the depth means there, such as "no copy left" for a 1/1 deletion on a male X.
