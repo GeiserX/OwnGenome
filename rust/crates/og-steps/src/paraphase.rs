@@ -232,11 +232,7 @@ pub fn load_genes(path: &str) -> Result<Genes, Error> {
 /// `/pgp-bin/.og/...` beside `/pgp-assets` does not count: the step passes
 /// `--genes`).
 fn default_genes() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .map(|d| d.join("assets").join("paraphase_genes.tsv"))
-        .find(|p| p.is_file())
+    og_io::assets::beside_exe("paraphase_genes.tsv").map(|a| a.join("paraphase_genes.tsv"))
 }
 
 // --- reading Paraphase's JSON ----------------------------------------------------

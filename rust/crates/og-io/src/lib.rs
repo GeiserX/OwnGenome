@@ -17,6 +17,7 @@
 //! - [`zip`]: a zip read as Python's `zipfile` reads it, each member
 //!   streamed out with its CRC-32 checked.
 
+pub mod assets;
 pub mod bgzf;
 pub mod tabix;
 pub mod tabix_write;

@@ -1,6 +1,6 @@
 [package]
 name = "og-io"
-description = "Input and output as OwnGenome's Python tools do it: plain, gzip or BGZF in (BGZF on many cores), universal newlines, atomic writes, zips read as zipfile reads them"
+description = "Input and output as OwnGenome's Python tools do it: plain, gzip or BGZF in (BGZF on many cores), universal newlines, atomic writes, zips read as zipfile reads them, and the assets folder beside og"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
