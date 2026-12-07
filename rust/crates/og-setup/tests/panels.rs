@@ -82,6 +82,24 @@ fn panel_stamps_keep_the_published_format() {
         stamp,
         "data=v1 regions=all bcftools=bcf picard=picard masks=masks code=code"
     );
+    assert_eq!(
+        p::archaic_legacy(&stamp),
+        "data=v1 regions=all bcftools=bcf picard=picard masks=masks \
+         code=6bdc4c99a8d80d96179551e37022a3cd5324f650577b9fd64e27d84383e0f1d7"
+    );
+    // The sha256 of the five pins, one per line, newline last.
+    assert_eq!(
+        p::archaic_masks(["s1", "s2", "1:a 2:b", "1:c", "1:d"]),
+        "80445e03bdbf0073828b7cf8fa3ff58c6db89723fb8a229228d77c7fd9af9e32"
+    );
+    assert_eq!(
+        p::fine_maps_stamp("9a9a", "chr21 chr22 "),
+        "map=9a9a chroms=chr21 chr22"
+    );
+    assert_eq!(
+        p::ancient_done("v66.p1", 3, "2026-11-28"),
+        "release\tv66.p1\nsites_grch38\t2\nbuilt\t2026-11-28\n"
+    );
 }
 
 #[test]
