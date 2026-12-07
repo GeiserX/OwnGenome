@@ -127,7 +127,7 @@ After FilterMutectCalls, each variant gets a FILTER status:
 |---|---|
 | `PASS` | Passed all filters -- candidate somatic variant |
 | `germline` | Likely germline (high gnomAD AF or high allele fraction) |
-| `normal_artifact` | Matches a Panel of Normals entry (technical artifact) |
+| `panel_of_normals` | Matches a Panel of Normals entry (technical artifact); only when a panel of normals is installed |
 | `weak_evidence` | Low quality scores / insufficient reads supporting the variant |
 | `strand_bias` | Variant reads come overwhelmingly from one strand (artifact signal) |
 | `contamination` | Possible sample contamination |

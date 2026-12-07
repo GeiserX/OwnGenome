@@ -155,9 +155,10 @@ pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vi
     gets is old shared ancestry, not gene flow (Africans get some too). Every segment: \
     archaic/<sample>_archaic_segments.tsv; docs/43-archaic.md says where the numbers end.";
 pub const CHIP_NOTE: &str = "Clonal haematopoiesis is common with age and most people with it never get a blood \
-    cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published \
-    classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left \
-    out as possibly inherited. docs/49-chip.md says how to read it.";
+    cancer: a call here is not a diagnosis. A call is a change in a narrow set of the best-known \
+    classes in 13 CHIP genes (for example DNMT3A missense only at R882, and no TET2 missense), \
+    found by Mutect2 without a matched normal; many changes the large CHIP studies count are \
+    left out. One at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.";
 pub const LOCITYPER_NOTE: &str = "A second opinion beside the primary caller, never the call itself. Locityper (Prodanov \
     et al. 2025, Nat Genet, PMID 41107551) picks the two haplotypes of the HPRC pangenome \
     panel that best explain the reads at each locus; it names haplotypes of panel people \
