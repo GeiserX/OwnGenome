@@ -207,12 +207,39 @@ check_alignment() {
   else
     : > "$work/dict"
   fi
-  awk -F '\t' -v file="$input" '
+  # The masked and the default GRCh38 share every contig name and length, and
+  # minimap2 and BWA write no M5, so only the aligner's @PG command line shows
+  # which one a BAM was aligned to (as og-setup's check_bam_masked_reference).
+  awk -F '\t' -v file="$input" -v reference="${reference##*/}" -v q="'" '
     function error(message) {
       print "ERROR: " file ": " message > "/dev/stderr"
       bad = 1
     }
+    function tag(t,   i, v) {
+      v = ""
+      for (i = 2; i <= NF; i++) if (index($i, t ":") == 1) v = substr($i, length(t) + 2)
+      return v
+    }
     FILENAME == ARGV[1] { length_bp[$1] = $2; order[$1] = FNR; next }
+    FILENAME == ARGV[3] && $1 == "@PG" {
+      id = tag("ID"); pn = tag("PN"); cl = tag("CL")
+      # samtools merge writes ID:minimap2.1, a second merge minimap2.1.1.
+      while (id ~ /\.[0-9]+$/) sub(/\.[0-9]+$/, "", id)
+      if (id !~ /^(minimap2|bwa-mem2|bwa)$/ && pn !~ /^(minimap2|bwa-mem2|bwa)$/) next
+      if (cl == "") next
+      masked = 0
+      nw = split(cl, w, " ")
+      for (i = 1; i <= nw; i++) {
+        x = w[i]
+        gsub("^[\"" q "]+|[\"" q "]+$", "", x)
+        if (x ~ /^[-@]/ || x ~ /\.(fastq|fq|bam|cram|sam)(\.gz|\.bz2)?$/) continue
+        sub(/.*\//, "", x)
+        if (index(x, "_maskedGRC")) masked = 1
+      }
+      if (masked) pg_masked = 1
+      else pg_default = 1
+      next
+    }
     $1 != "@SQ" { next }
     {
       name = len = md5 = ""
@@ -234,8 +261,23 @@ check_alignment() {
         last = order[name]
       if (md5 != "" && md5 != reference_md5[name])
         error("sequence " name " has M5 " md5 " but the reference has " reference_md5[name])
+      if (md5 == "" || md5 != reference_md5[name]) unproven = 1
     }
-    END { if (!n) error("no @SQ sequences in the alignment header"); exit bad }' \
+    END {
+      if (!n) error("no @SQ sequences in the alignment header")
+      want = index(reference, "_maskedGRC.") > 0
+      if (pg_default && pg_masked)
+        error("its aligner @PG lines name both the masked and the default reference (reads merged from the two): realign it to one (docs/realignment.md#the-masked-reference)")
+      else if (!unproven) {
+        # Every @SQ M5 matches the reference: the bases are proven.
+      } else if (want && pg_default)
+        error("the reference " reference " is the masked one, but this BAM was aligned to the default one (its aligner @PG line names no _maskedGRC file): realign it (docs/realignment.md#the-masked-reference)")
+      else if (!want && pg_masked)
+        error("this BAM was aligned to the masked reference (its aligner @PG line names a _maskedGRC file), but the reference is " reference ": use the masked reference (docs/realignment.md#the-masked-reference)")
+      else if (want && !pg_masked)
+        print "WARNING: " file ": no minimap2 or BWA @PG line with a command line, so the header cannot show it was aligned to the masked reference " reference ". If it was aligned to the default reference, realign it (docs/realignment.md#the-masked-reference)." > "/dev/stderr"
+      exit bad
+    }' \
     "$fai" "$work/dict" "$work/alignment"
 }
 
