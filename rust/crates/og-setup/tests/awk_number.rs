@@ -86,9 +86,11 @@ fn archaic_indels_are_widened_from_their_position() {
     let segdups = "585\tchr20\t1000\t2000\tx\n585\tchr21\t1\t2\tx\n";
     let indels = "100\tA\tAT\n7\tACG\tA,AC\n12ab\tA\tAT\n\tA\tAT\nx\tA\tAT\n\r100\tA\tAT\n";
     let got = String::from_utf8(archaic_exclude(segdups, indels, "20")).unwrap();
+    // "\r100" reads 0: only blanks and tabs come before the number.
     assert_eq!(
         got,
         "20\t0\t7\n\
+         20\t0\t7\n\
          20\t0\t7\n\
          20\t1\t15\n\
          20\t6\t19\n\

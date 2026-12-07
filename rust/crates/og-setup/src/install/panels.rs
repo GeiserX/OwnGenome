@@ -854,9 +854,7 @@ pub fn plink_mem_mb(meminfo: Option<&str>, memsize: Option<&str>) -> String {
                 .into_iter()
                 .filter(|l| l.starts_with("MemTotal:"))
                 .map(|l| {
-                    let kb = awk_fields(l)
-                        .get(1)
-                        .map_or(0.0, |x| awk_num(x));
+                    let kb = awk_fields(l).get(1).map_or(0.0, |x| awk_num(x));
                     format!("{}", (kb * 3.0 / 4.0 / 1024.0).trunc() as i64)
                 })
                 .collect();
