@@ -129,6 +129,12 @@ printf '%s\n' "$VEP_FIELDS" | awk -F'\t' '$2 == "CLIN_SIG" {f = 1} END {exit !f}
 # absent from exomes rare. og vcf csq-rank applies the rule, the same as
 # step 23; this only names the fields.
 has_csq() { printf '%s\n' "$VEP_FIELDS" | awk -F'\t' -v f="$1" '$2 == f {x = 1} END {exit !x}'; }
+# ClinVar tier source, as step 23: step 6's hits (the current ClinVar file),
+# else ClinVar_CLNSIG (step 13's --custom ClinVar file), else VEP's cached
+# CLIN_SIG, which is frozen at the cache release.
+CLINVAR_HITS="${SAMPLE_DIR}/clinvar/${SAMPLE}_clinvar_hits.vcf"
+HAS_HITS=0; [ -f "$CLINVAR_HITS" ] && HAS_HITS=1
+HAS_CUSTOM=0; has_csq ClinVar_CLNSIG && HAS_CUSTOM=1
 FREQ_NAME=""
 if has_csq MAX_AF; then
   FREQ_NAME="MAX_AF"
@@ -158,7 +164,16 @@ if [ "$HAS_VCFANNO" -eq 1 ]; then
   grep -q 'ID=SpliceAI_indel,' <<< "$INFO_HEADER" && HAS_SPLICEAI_INDEL=1
 fi
 
-echo "  VEP CSQ fields: frequency=${FREQ_NAME:-none}, ClinVar=$([ "$HAS_CLINVAR" -eq 1 ] && echo 'yes' || echo 'no')"
+if [ "$HAS_HITS" -eq 1 ]; then
+  CLINVAR_PLAN="step 6 hits"
+elif [ "$HAS_CUSTOM" -eq 1 ]; then
+  CLINVAR_PLAN="ClinVar_CLNSIG from step 13's --custom ClinVar file"
+elif [ "$HAS_CLINVAR" -eq 1 ]; then
+  CLINVAR_PLAN="VEP's cached CLIN_SIG (run step 6 to use the current ClinVar file)"
+else
+  CLINVAR_PLAN="none (run step 6)"
+fi
+echo "  VEP CSQ fields: frequency=${FREQ_NAME:-none}; ClinVar tier: ${CLINVAR_PLAN}"
 if [ -z "$FREQ_NAME" ]; then
   echo "  NOTICE: no MAX_AF, gnomADe_AF or gnomADg_AF in the VEP output: the rare tiers are not filtered by frequency."
 fi
@@ -296,17 +311,66 @@ if [ -n "$FREQ_NAME" ]; then
 fi
 
 # --- Filter 3: clinvar_pathogenic ---
+# Source order as step 23: step 6's hits, else ClinVar_CLNSIG, else CLIN_SIG.
 CLINVAR_COUNT=0
 CLINVAR_FILE=""
-if [ "$HAS_CLINVAR" -eq 1 ]; then
-  echo "  [c] clinvar_pathogenic: ClinVar pathogenic/likely_pathogenic..."
-  # Ranked too, so the TSVs show its frequency tier and MANE consequence.
+CLINVAR_UNRANKED="${OUTDIR}/${SAMPLE}_clinvar_unranked.vcf"
+rm -f "${CLINVAR_UNRANKED:?}"
+if [ "$HAS_HITS" -eq 1 ]; then
+  echo "  [c] clinvar_pathogenic: the step 6 ClinVar hits..."
+  # A VEP record counts when its CHROM, POS, REF and ALT are a hit's, or the
+  # parts of a combined hit (PGP_JOINED_FROM), as in step 23.
+  ALLELES="${OUTDIR}/${SAMPLE}_clinvar_alleles.tsv"
+  TARGETS="${OUTDIR}/${SAMPLE}_clinvar_targets.tsv"
+  awk -F'\t' 'BEGIN {OFS = "\t"} !/^#/ {
+      na = split($5, alt, ",")
+      for (i = 1; i <= na; i++) print $1, $2, $4, alt[i]
+      n = split($8, kv, ";")
+      for (i = 1; i <= n; i++) {
+        if (kv[i] !~ /^PGP_JOINED_FROM=/) continue
+        np = split(substr(kv[i], 17), part, "|")
+        for (j = 1; j <= np; j++) {
+          # CHROM:POS:REF:ALT, read from the right (a contig name may hold ":")
+          m = split(part[j], f, ":")
+          if (m < 4) continue
+          chrom = f[1]
+          for (k = 2; k <= m - 3; k++) chrom = chrom ":" f[k]
+          print chrom, f[m - 2], f[m - 1], f[m]
+        }
+      }
+    }' "$CLINVAR_HITS" | sort -u > "$ALLELES"
+  cut -f1,2 "$ALLELES" | sort -u > "$TARGETS"
+  if [ -s "$TARGETS" ]; then
+    run_in --cpus 2 --memory 4g "${BCFTOOLS_IMAGE}" \
+      bcftools view -f PASS -T "${S}/${SAMPLE}_clinvar_targets.tsv" "${CONTAINER_INPUT}" \
+      | awk -F'\t' 'NR == FNR {want[$0] = 1; next} /^#/ {print; next} {
+          n = split($5, alt, ",")
+          for (i = 1; i <= n; i++) if (($1 "\t" $2 "\t" $4 "\t" alt[i]) in want) {print; next}
+        }' "$ALLELES" - > "$CLINVAR_UNRANKED"
+  else
+    echo "      Step 6 found no ClinVar hit."
+  fi
+  rm -f "${TARGETS:?}" "${ALLELES:?}"
+elif [ "$HAS_CUSTOM" -eq 1 ]; then
+  echo "  [c] clinvar_pathogenic: ClinVar_CLNSIG pathogenic/likely pathogenic (step 13's --custom ClinVar file)..."
+  run_in --cpus 2 --memory 4g \
+    "${BCFTOOLS_IMAGE}" \
+    bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
+      bcftools +split-vep - -c ClinVar_CLNSIG \
+        -i 'ClinVar_CLNSIG~\"athogenic\" && ClinVar_CLNSIG!~\"onflicting\"'" > "$CLINVAR_UNRANKED"
+elif [ "$HAS_CLINVAR" -eq 1 ]; then
+  echo "  [c] clinvar_pathogenic: VEP CLIN_SIG pathogenic/likely pathogenic (VEP's cached ClinVar; run step 6 for the current file)..."
   run_in --cpus 2 --memory 4g \
     "${BCFTOOLS_IMAGE}" \
     bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
       bcftools +split-vep - -c CLIN_SIG \
-        -i 'CLIN_SIG~\"pathogenic\" && CLIN_SIG!~\"conflicting\"'" \
-    | rank all \
+        -i 'CLIN_SIG~\"pathogenic\" && CLIN_SIG!~\"conflicting\"'" > "$CLINVAR_UNRANKED"
+else
+  echo "  [c] clinvar_pathogenic: skipped (no step 6 hits, no ClinVar_CLNSIG and no CLIN_SIG in the VEP output)"
+fi
+if [ -s "$CLINVAR_UNRANKED" ]; then
+  # Ranked too, so the TSVs show its frequency tier and MANE consequence.
+  rank all < "$CLINVAR_UNRANKED" \
     | run_in -i --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
       bcftools view -Oz -o "/genome/${SAMPLE}/slivar/${SAMPLE}_clinvar_path.vcf.gz"
   run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
@@ -318,9 +382,8 @@ if [ "$HAS_CLINVAR" -eq 1 ]; then
     bcftools view -H "/genome/${SAMPLE}/slivar/${SAMPLE}_clinvar_path.vcf.gz" 2>/dev/null | wc -l || echo 0)
   echo "      Found: ${CLINVAR_COUNT} variants"
   CLINVAR_FILE="/genome/${SAMPLE}/slivar/${SAMPLE}_clinvar_path.vcf.gz"
-else
-  echo "  [c] clinvar_pathogenic: skipped (CLIN_SIG not in VEP annotations)"
 fi
+rm -f "${CLINVAR_UNRANKED:?}"
 
 # Merge all tiers into a single prioritized VCF
 echo ""
