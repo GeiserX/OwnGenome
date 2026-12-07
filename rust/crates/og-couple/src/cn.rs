@@ -5,6 +5,7 @@
 use crate::files::{each_line, each_record, info_get, int, is_digits};
 use crate::findings::Finding;
 use crate::list::CarrierList;
+use crate::prose::panel_condition;
 use og_io::Utf8;
 use og_pedigree::Die;
 use std::collections::HashMap;
@@ -220,7 +221,10 @@ pub fn lines(
 /// count: one has a present allele and the other a present allele or a
 /// finding in the same gene. The gene table leaves these alleles out, so
 /// without this a couple who both carry CFTRdele2,3 would read as sharing
-/// nothing. A gene the list leaves out is no shared risk here either.
+/// nothing. A gene the list leaves out is no shared risk here either. A
+/// finding counts only when it names the list's condition for its gene, as
+/// in the gene table: a dominant GJB2 allele is no DFNB1 allele, so a pair
+/// that rests on such a finding is held for condition-specific review.
 pub fn shared(
     a: &str,
     b: &str,
@@ -237,6 +241,7 @@ pub fn shared(
         }
         let mut have: HashMap<&str, String> = HashMap::new();
         let mut by_depth = false;
+        let mut counts = 0;
         for s in [a, b] {
             let iv = intervals.get(s).unwrap_or(&empty);
             let mut parts: Vec<String> = loci
@@ -248,19 +253,30 @@ pub fn shared(
                 })
                 .collect();
             by_depth |= !parts.is_empty();
-            parts.extend(
-                found
-                    .get(s)
-                    .into_iter()
-                    .flatten()
-                    .filter(|f| genes.contains(&f.gene.as_str()))
-                    .map(|f| f.text.clone()),
-            );
+            let mut matched = !parts.is_empty();
+            for f in found
+                .get(s)
+                .into_iter()
+                .flatten()
+                .filter(|f| genes.contains(&f.gene.as_str()))
+            {
+                matched |= list.get(&f.gene).is_some_and(|g| panel_condition(g, f));
+                parts.push(f.text.clone());
+            }
+            counts += usize::from(matched);
             if !parts.is_empty() {
                 have.insert(s, parts.join("; "));
             }
         }
-        if have.len() == 2 && by_depth {
+        if have.len() == 2 && by_depth && counts < 2 {
+            out.push(format!(
+                "**{label}**: {a}: {}; {b}: {}. Condition-specific review: a finding in {label} here does not name \
+                 the recessive condition the list gives for its gene, so it may not combine with the read-depth allele \
+                 in a child. A clinical review of the finding, and a clinical test of the read-depth allele, have \
+                 to come before any chance for a child.",
+                have[a], have[b]
+            ));
+        } else if have.len() == 2 && by_depth {
             out.push(format!(
                 "**{label}**: {a}: {}; {b}: {}. Both partners may carry a change in {label}: the gene table does not \
                  count read-depth alleles, so a clinical test has to confirm them before the chance for a child can \

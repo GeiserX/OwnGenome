@@ -1,0 +1,1 @@
+- The couple report's read-depth shared-risk lines now check a finding's condition, as the gene table does: a GJB2 finding named for the dominant keratitis-ichthyosis-deafness syndrome no longer reads as a possible DFNB1 shared risk beside a partner's del(GJB6-D13S1830), and such a pair is held for condition-specific review.

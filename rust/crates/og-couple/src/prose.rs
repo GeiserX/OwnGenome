@@ -94,7 +94,7 @@ fn two_copies(f: &[&Finding]) -> bool {
 
 /// The panel supplies a mode for its named disease. Match the complete
 /// disease name or an explicitly curated alias/identifier for that pair.
-fn panel_condition(g: &Gene, f: &Finding) -> bool {
+pub(crate) fn panel_condition(g: &Gene, f: &Finding) -> bool {
     let Some(c) = &f.condition else { return false };
     let name = words(&c.name);
     if !name.is_empty() && !g.condition.contains("; and ") && name == words(&g.condition) {
