@@ -96,7 +96,7 @@ The cost is time. With 8 shards DeepVariant 1.10 took 8 h 50 min to 13 h 30 min 
 ### FreeBayes: caveats
 
 - **Single-threaded.** FreeBayes does not support multi-threading. Full-genome calling on 30X data takes 8-20+ hours. Use the `INTERVALS` variable to restrict to a chromosome or region for faster results.
-- **Requires post-filtering.** Raw FreeBayes output includes many low-quality calls. Always filter to PASS variants or apply quality thresholds (`QUAL > 20`, `DP > 10`) before downstream analysis.
+- **Requires post-filtering.** Raw FreeBayes output includes many low-quality calls, and every record has FILTER `.`, so a PASS-only filter keeps none of them. Apply quality thresholds (`QUAL > 20`, `DP > 10`) before downstream analysis. Steps 23 and 31 stop on a VCF with no PASS record unless `ALLOW_UNFILTERED=1` is set.
 - **Highest false positive rate.** Among the three callers, FreeBayes has the lowest precision. Its extra sensitivity comes at the cost of more false positives, particularly for indels.
 
 ### Key tradeoffs

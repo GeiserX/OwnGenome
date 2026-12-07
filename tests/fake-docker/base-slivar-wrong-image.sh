@@ -2,8 +2,8 @@
 # Step 31 when the slivar image cannot run (a wrong image name): the step
 # must exit non-zero, not report "no compound heterozygote candidates".
 # The hook fails every run of the slivar image like a missing image does,
-# answers `bcftools +split-vep -l` with a CSQ field list, and creates the
-# files the other bcftools calls write.
+# answers the FILTER check with a PASS record and `bcftools +split-vep -l`
+# with a CSQ field list, and creates the files the other bcftools calls write.
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -23,6 +23,7 @@ case "$1" in
     exit 125 ;;
 esac
 case " $* " in
+  *OwnGenome-chip-to-vcf*) echo "1 0 0 0"; exit 0 ;;
   *" +split-vep -l "*) printf 'Allele\nConsequence\nIMPACT\nSYMBOL\nCLIN_SIG\n' ;;
 esac
 exec "${CASE_WORK:?}/hook-outputs" "$@"

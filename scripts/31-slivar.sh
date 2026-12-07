@@ -105,6 +105,10 @@ elif [ ! -f "${INPUT}.tbi" ] || [ "$INPUT" -nt "${INPUT}.tbi" ]; then
 else
   echo "  VCF already compressed and indexed."
 fi
+# The PASS-only tiers read PASS_FILTER: PASS, or '.,PASS' for an array export
+# or with ALLOW_UNFILTERED=1. Raw caller output with no PASS record stops here
+# instead of giving zero in every tier.
+pass_filter_for "$INPUT" || exit 1
 
 # ── Step 2: Detect available annotation fields ────────────────────────
 echo ""
@@ -179,7 +183,7 @@ rank() {
 }
 S="/genome/${SAMPLE}/slivar"
 RANKED="${S}/${SAMPLE}_ranked.vcf.gz"
-run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools view -f PASS "${CONTAINER_INPUT}" \
+run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools view -f "$PASS_FILTER" "${CONTAINER_INPUT}" \
   | rank noncommon \
   | run_in -i --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools view -Oz -o "$RANKED"
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" bcftools index -f -t "$RANKED"
@@ -303,7 +307,7 @@ if [ "$HAS_CLINVAR" -eq 1 ]; then
   # Ranked too, so the TSVs show its frequency tier and MANE consequence.
   run_in --cpus 2 --memory 4g \
     "${BCFTOOLS_IMAGE}" \
-    bash -o pipefail -c "bcftools view -f PASS ${CONTAINER_INPUT} | \
+    bash -o pipefail -c "bcftools view -f ${PASS_FILTER} ${CONTAINER_INPUT} | \
       bcftools +split-vep - -c CLIN_SIG \
         -i 'CLIN_SIG~\"pathogenic\" && CLIN_SIG!~\"conflicting\"'" \
     | rank all \

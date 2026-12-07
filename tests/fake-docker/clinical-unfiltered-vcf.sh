@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Steps 23 and 31 on a VEP VCF with no PASS record. Raw GATK HaplotypeCaller
+# and FreeBayes calls carry FILTER '.', and the PASS-only tiers would report
+# zero findings and exit 0. The steps must stop with a message instead, read
+# '.' as PASS with ALLOW_UNFILTERED=1 or for an array export of chip-to-vcf,
+# and keep reading PASS only when the VCF has a PASS record.
+# The hook answers the FILTER check with FILTER_ANSWER ("PASS DOT OTHER
+# CHIP": 1 when a record of that kind exists, CHIP 1 for the chip-to-vcf
+# header), `bcftools +split-vep -l` with a CSQ field list, and creates the
+# files the other calls write.
+# shellcheck source=../../scripts/ci/fake-docker/lib.sh
+. "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+
+export GENOME_DIR="${CASE_WORK}/genome"
+seed_reference "$GENOME_DIR"
+mkdir -p "${GENOME_DIR}/sample1/vep"
+printf '##fileformat=VCFv4.2\n' | gzip -c > "${GENOME_DIR}/sample1/vep/sample1_vep.vcf.gz"
+: > "${GENOME_DIR}/sample1/vep/sample1_vep.vcf.gz.tbi"
+use_output_hook
+
+cat > "${CASE_WORK}/filter-hook" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+case " $* " in
+  *OwnGenome-chip-to-vcf*) echo "${FILTER_ANSWER:?}"; exit 0 ;;
+  *" +split-vep -l "*) printf '0\tAllele\n1\tConsequence\n2\tIMPACT\n3\tSYMBOL\n4\tCLIN_SIG\n5\tMAX_AF\n' ;;
+esac
+exec "${CASE_WORK:?}/hook-outputs" "$@"
+HOOK
+chmod +x "${CASE_WORK}/filter-hook"
+export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/filter-hook"
+
+# no_tier_ran NAME: no tier read the VCF after the refusal. The fake docker
+# logs the arguments shell-quoted, so ',' can show as '\,'.
+no_tier_ran() {
+  if grep -qE 'bcftools view -f [.,\\]*PASS (-T |/genome)' "$FAKE_DOCKER_LOG"; then
+    fail "$1 read the VCF's tiers after it found no PASS record"
+  fi
+}
+
+for step in 23-clinical-filter 31-slivar; do
+  # Unfiltered calls, no opt-in: refused, nothing read.
+  : > "$FAKE_DOCKER_LOG"
+  export FILTER_ANSWER="0 1 0 0"
+  run_rc "${step}-dot" "${SCRIPTS}/${step}.sh" sample1
+  expect_rc "${step}-dot" 1
+  output_has "${step}-dot" "has no PASS record: its calls are unfiltered \(FILTER '\.'\)"
+  output_has "${step}-dot" 'ALLOW_UNFILTERED=1'
+  no_tier_ran "$step"
+
+  # Every record failed a filter: refused too.
+  : > "$FAKE_DOCKER_LOG"
+  export FILTER_ANSWER="0 0 1 0"
+  run_rc "${step}-failed" "${SCRIPTS}/${step}.sh" sample1
+  expect_rc "${step}-failed" 1
+  output_has "${step}-failed" 'every record failed a filter'
+  no_tier_ran "$step"
+
+  # A non-chip VCF with the opt-in: '.' read as PASS, with a warning.
+  : > "$FAKE_DOCKER_LOG"
+  export FILTER_ANSWER="0 1 0 0"
+  ALLOW_UNFILTERED=1 run_rc "${step}-optin" "${SCRIPTS}/${step}.sh" sample1
+  output_has "${step}-optin" "ALLOW_UNFILTERED is set, so FILTER '\.' \(unfiltered\) records are read as PASS"
+  docker_log_has 'bcftools view -f \.\\?,PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read '.,PASS' with ALLOW_UNFILTERED=1"
+
+  # An array export of chip-to-vcf: '.' read as PASS without the opt-in.
+  : > "$FAKE_DOCKER_LOG"
+  export FILTER_ANSWER="0 1 0 1"
+  run_rc "${step}-chip" "${SCRIPTS}/${step}.sh" sample1
+  output_has "${step}-chip" 'is an array export'
+  docker_log_has 'bcftools view -f \.\\?,PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read '.,PASS' for a chip-to-vcf export"
+
+  # A VCF with a PASS record: PASS only, as before.
+  : > "$FAKE_DOCKER_LOG"
+  export FILTER_ANSWER="1 0 0 0"
+  run_rc "${step}-pass" "${SCRIPTS}/${step}.sh" sample1
+  output_lacks "${step}-pass" 'no PASS record'
+  docker_log_has 'bcftools view -f PASS /genome/sample1/vep/sample1_vep\.vcf\.gz' "${step} did not read PASS records"
+  if grep -qE 'view -f \.\\?,PASS' "$FAKE_DOCKER_LOG"; then fail "${step} read '.' records of a VCF that has PASS records"; fi
+done

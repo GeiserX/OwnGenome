@@ -31,6 +31,8 @@ export GENOME_DIR=/path/to/your/data
 
 ## Filter Tiers
 
+The tiers read PASS records only, and a VCF with no PASS record stops the step as it stops [step 23](23-clinical-filter.md): raw GATK HaplotypeCaller or FreeBayes calls (FILTER `.`) need filtering first, or `ALLOW_UNFILTERED=1`.
+
 "Rare" is the rule step 23 uses (`og vcf csq-rank`): VEP's `MAX_AF` (highest frequency in any 1000 Genomes or gnomAD exome/genome population) below 1%; without `MAX_AF`, the values of `gnomADe_AF` and `gnomADg_AF` below 1%. Exome frequency alone would call a variant that is common in genomes but absent from exomes rare. A variant with no frequency value at all is not rare: VEP found no gnomAD allele that matches it, which happens to common indels written differently from gnomAD. HIGH and MODERATE variants of unknown frequency go into their own tier, `freq_unknown`. With none of these fields the tiers are not filtered by frequency and the step prints a notice.
 
 The tiers take the impact of the most severe consequence over every transcript (`bcftools +split-vep -s worst`). Step 23 ranks on the MANE Select transcript instead; the TSVs here show that consequence beside the worst one.

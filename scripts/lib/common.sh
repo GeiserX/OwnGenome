@@ -412,6 +412,62 @@ wrote_vcf() {
   [[ "$first" == "##fileformat=VCF"* ]]
 }
 
+# pass_filter_for VCF: sets PASS_FILTER to the bcftools -f list a step's
+# PASS-only tiers read from VCF (a host path), or stops the step. A VCF with a
+# PASS record, or with no record, reads PASS. A VCF with no PASS record would
+# give zero in every tier, so it reads ".,PASS" only for an array export of
+# scripts/chip-to-vcf.sh (header ##source=OwnGenome-chip-to-vcf, every FILTER
+# '.') or when ALLOW_UNFILTERED is 1 or true (Nextflow's --allow_unfiltered);
+# any other VCF without a PASS record (raw GATK HaplotypeCaller or FreeBayes
+# calls write '.') stops the step with exit 1. Needs BCFTOOLS_IMAGE.
+# shellcheck disable=SC2034  # PASS_FILTER is read by the step that calls this
+pass_filter_for() {
+  local vcf=$1 counts n_pass n_dot n_other chip
+  # Each check stops at its first record; a VCF with PASS records is read
+  # only up to the first one.
+  # shellcheck disable=SC2016  # the container's sh expands $1, $p and the rest
+  counts=$(run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE:?}" sh -c '
+    p=$(bcftools view -H -f PASS "$1" | head -n 1 | wc -l)
+    d=0 o=0 c=0
+    if [ "$p" -eq 0 ]; then
+      d=$(bcftools view -H -f . "$1" | head -n 1 | wc -l)
+      o=$(bcftools view -H -e "FILTER=\"PASS\" || FILTER=\".\"" "$1" | head -n 1 | wc -l)
+      if bcftools view -h "$1" | grep -Fxq "##source=OwnGenome-chip-to-vcf"; then c=1; fi
+    fi
+    echo $p $d $o $c' _ "$(cpath "$vcf")") || counts=""
+  read -r n_pass n_dot n_other chip <<<"$counts" || true
+  if ! [[ "${n_pass:-} ${n_dot:-} ${n_other:-} ${chip:-}" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [01]$ ]]; then
+    echo "ERROR: could not read the FILTER column of ${vcf} (got '${counts}')." >&2
+    return 1
+  fi
+  PASS_FILTER=PASS
+  if [ "$n_pass" -gt 0 ] || { [ "$n_dot" -eq 0 ] && [ "$n_other" -eq 0 ]; }; then
+    return 0
+  fi
+  case "${ALLOW_UNFILTERED:-}" in
+    1|true)
+      if [ "$n_dot" -gt 0 ]; then
+        PASS_FILTER=".,PASS"
+        echo "WARNING: ${vcf} has no PASS record; ALLOW_UNFILTERED is set, so FILTER '.' (unfiltered) records are read as PASS." >&2
+        return 0
+      fi ;;
+  esac
+  if [ "$n_dot" -gt 0 ] && [ "$n_other" -eq 0 ] && [ "$chip" -eq 1 ]; then
+    PASS_FILTER=".,PASS"
+    echo "NOTICE: ${vcf} is an array export (FILTER '.' throughout); its calls are read as PASS for review. Confirm any finding in a clinical lab."
+    return 0
+  fi
+  if [ "$n_dot" -gt 0 ]; then
+    echo "ERROR: ${vcf} has no PASS record: its calls are unfiltered (FILTER '.'), as raw GATK HaplotypeCaller and FreeBayes calls are." >&2
+    echo "  This step reads PASS records only, so it would report zero findings." >&2
+    echo "  Filter the calls with your caller's recommended filters and run step 13 again," >&2
+    echo "  or set ALLOW_UNFILTERED=1 to read FILTER '.' as PASS (no quality filter is then applied)." >&2
+  else
+    echo "ERROR: ${vcf} has no PASS record: every record failed a filter, so this step would report zero findings." >&2
+  fi
+  return 1
+}
+
 # vcf_header_samples: the sample names of the VCF header on stdin, one per
 # line: the #CHROM columns after FORMAT. Nothing for a sites-only VCF. The
 # pipeline analyses one sample per run (VCF_PRECHECK applies the same rule).
