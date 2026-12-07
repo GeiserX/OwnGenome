@@ -809,6 +809,12 @@ fn disease_id(id: &str) -> &str {
         .map_or(id, |_| &id["MONDO:".len()..])
 }
 
+/// The review note of a mismatch repair allele that ClinVar names only for
+/// CMMRD: the recessive rule does not count it, but it is kept for review.
+const LYNCH_REVIEW: &str = "ClinVar names only constitutional mismatch repair deficiency (CMMRD), \
+     which needs two variants; one variant may still matter for Lynch syndrome, so a clinician \
+     should check its classification for Lynch syndrome";
+
 /// ClinGen SF v3.3 lists a recessive condition as well as a dominant one
 /// for these genes. A call restricted to the recessive condition needs two
 /// alleles. Keep an independently matched dominant condition eligible.
@@ -1323,6 +1329,14 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
             // A condition mismatch names the row before a held call does; a
             // rule condition, a gate or a severity reason still comes first.
             let mismatch = f.get("condition_not_acmg") == Some(&Value::Bool(true));
+            // ClinVar names only CMMRD, the two-copy form of Lynch syndrome.
+            // One allele is not counted, but it may matter for Lynch syndrome.
+            let lynch = x.recessive_condition
+                && matches!(x.gene.as_str(), "MLH1" | "MSH2" | "MSH6" | "PMS2")
+                && row.genotype != Genotype::Reference
+                && x.apart.is_none()
+                && !mismatch
+                && !f.contains_key("rule_condition");
             let apart = x.apart.filter(|_| !(held_only && mismatch));
             let reason = apart.unwrap_or_else(|| {
                 if f.get("condition_not_acmg") == Some(&Value::Bool(true)) {
@@ -1340,6 +1354,15 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                     )
                 }
             });
+            let reason = if lynch {
+                f.insert("rule_condition".into(), Value::Str(LYNCH_REVIEW.into()));
+                row.decision.as_ref().map_or_else(
+                    || LYNCH_REVIEW.to_owned(),
+                    |decision| format!("{LYNCH_REVIEW}; {}", decision.message()),
+                )
+            } else {
+                reason
+            };
             f.insert("source".into(), Value::Str(x.kind.source().into()));
             f.insert("reason".into(), Value::Str(reason));
             not_reported.push(Value::Object(f));
@@ -1637,6 +1660,38 @@ mod tests {
         assert_eq!(seen.len(), 84);
         assert_eq!(seen.len(), rules.len());
         assert!(rules.keys().all(|gene| seen.contains(gene.as_str())));
+    }
+
+    #[test]
+    fn one_mmr_allele_named_only_for_cmmrd_is_kept_for_lynch_review() {
+        let cmmrd = "mismatch repair cancer syndrome 1";
+        for (gene, condition, id) in [
+            ("MLH1", cmmrd, "MONDO:0010159"),
+            ("MSH2", cmmrd, "MONDO:0010159"),
+            ("MSH6", cmmrd, "MONDO:0010159"),
+            ("PMS2", cmmrd, "MONDO:0010159"),
+            ("MSH6", "Mismatch repair cancer syndrome 3", "OMIM:619097"),
+        ] {
+            let card = sf_case(SF_CASE_ASSETS, gene, condition, Some(id), false, None);
+            let Value::Object(fields) = card else {
+                panic!("{gene}")
+            };
+            assert_eq!(fields["clinvar_hits"], Value::Array(Vec::new()), "{gene}");
+            let Value::Array(apart) = &fields["not_reported"] else {
+                panic!("{gene}")
+            };
+            let [Value::Object(row)] = apart.as_slice() else {
+                panic!("{gene}: {apart:?}")
+            };
+            let Some(Value::Str(condition)) = row.get("rule_condition") else {
+                panic!("{gene}: {row:?}")
+            };
+            assert!(condition.contains("Lynch syndrome"), "{gene}: {condition}");
+            let Some(Value::Str(reason)) = row.get("reason") else {
+                panic!("{gene}: {row:?}")
+            };
+            assert!(reason.contains("Lynch syndrome"), "{gene}: {reason}");
+        }
     }
 
     #[test]

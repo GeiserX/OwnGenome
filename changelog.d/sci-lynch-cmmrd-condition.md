@@ -1,0 +1,1 @@
+- A single MLH1, MSH2, MSH6 or PMS2 variant that ClinVar names only for CMMRD is no longer listed apart as needing two variants; it is kept for review with a note that it may still matter for Lynch syndrome.
