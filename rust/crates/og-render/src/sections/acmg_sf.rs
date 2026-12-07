@@ -77,7 +77,12 @@ pub fn high_apart(sf: &D<'_>) -> Result<String, Malformed> {
 pub fn high_marks(x: &D<'_>, lead: &str) -> Result<String, Malformed> {
     let mut marks = Vec::new();
     if x.flag("frequency_unknown")? {
-        marks.push("frequency unknown, not counted as rare".to_owned());
+        // VEP has no frequency for an allele gnomAD lacks: such a record
+        // can be very rare or private, or an artefact.
+        marks.push(
+            "no population frequency from VEP (may be very rare or private, or an artefact), not counted as rare"
+                .to_owned(),
+        );
     }
     if x.flag("weak_call")? {
         marks.push(format!(
@@ -505,7 +510,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     }
     if d.has("frequency_unknown") {
         w.push(format!(
-            "  Frequency unknown (not counted as rare): {}",
+            "  No population frequency (may be very rare; not counted as rare): {}",
             d.s("frequency_unknown")?
         ));
     }
@@ -543,7 +548,7 @@ fn counts_card(d: &D<'_>) -> Result<Card, Malformed> {
     }
     if d.has("frequency_unknown") {
         body.push(stat(
-            "Frequency unknown (not rare)".to_owned(),
+            "No population frequency (may be very rare; not counted as rare)".to_owned(),
             d.s("frequency_unknown")?,
         ));
     }
@@ -639,6 +644,20 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 mod tests {
     use super::*;
     use pycompat::json::loads;
+
+    #[test]
+    fn no_population_frequency_is_never_called_not_rare() {
+        // VEP gives no frequency to an allele gnomAD lacks, so the tier
+        // holds the rarest and private alleles too.
+        let record = loads(r#"{"frequency_unknown": true}"#).unwrap();
+        let mark = high_marks(&D::new(&record, "test"), "; ").unwrap();
+        assert!(mark.contains("may be very rare"), "{mark}");
+        let counts = loads(r#"{"variants": 3, "frequency_unknown": 2}"#).unwrap();
+        let card = counts_card(&D::new(&counts, "test")).unwrap();
+        let text = format!("{:?}", card.body);
+        assert!(!text.contains("(not rare)"), "{text}");
+        assert!(text.contains("may be very rare"), "{text}");
+    }
 
     #[test]
     fn headline_holds_the_same_clinvar_rows_as_the_report_table() {

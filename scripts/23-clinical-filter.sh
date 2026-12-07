@@ -453,7 +453,7 @@ echo "  Total clinically interesting variants: ${TOTAL_COUNT}"
 echo "    HIGH impact (LoF):           ${HIGH_COUNT}"
 echo "    Rare MODERATE impact:        ${MODERATE_COUNT}"
 [ -n "$FREQ_NAME" ] && \
-echo "    Frequency unknown (not rare): ${FREQ_UNKNOWN_COUNT}"
+echo "    No population frequency (may be very rare; not counted as rare): ${FREQ_UNKNOWN_COUNT}"
 echo "    ClinVar pathogenic/LP:       ${CLINVAR_COUNT} (${CLINVAR_SOURCE})"
 { [ "$HAS_CADD" -eq 1 ] || [ "$HAS_CADD_INDEL" -eq 1 ]; } && \
 echo "    High CADD non-coding:        ${CADD_COUNT}"
