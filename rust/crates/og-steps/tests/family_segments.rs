@@ -506,3 +506,136 @@ fn trio_duo_no_par_and_report() {
     }
     fs::remove_dir_all(d).unwrap();
 }
+
+/// A family where the father's parents are sequenced, but some stretches
+/// have too few sites that tell the grandparents' copies apart. chr1: 400
+/// sites that tell them apart (1 to 11 Mb), 100 where both grandparents are
+/// 0/1 and only the father's own sites tell (20 to 22.5 Mb), 400 more that
+/// tell them apart (30 to 40 Mb). chr2: 100 sites where only the father's
+/// own sites tell, and a single site in the middle that tells the
+/// grandparents apart.
+fn sparse_grandparent_vcf(path: &Path) -> String {
+    let mut out = String::from(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length=248956422>\n\
+         ##contig=<ID=chr2,length=242193529>\n\
+         #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tgpa\tgma\tdad\tmum\tkid\n",
+    );
+    let mut site = |chrom: &str, pos: i64, told: bool| {
+        let (gpa, gma) = if told { ("0/0", "1/1") } else { ("0/1", "0/1") };
+        let g = [gpa, gma, "0/1", "0/0", "0/0"].map(|g| format!("{g}:50:30"));
+        out += &format!(
+            "{chrom}\t{pos}\t.\tA\tG\t50\tPASS\t.\tGT:GQ:DP\t{}\n",
+            g.join("\t")
+        );
+    };
+    for (lo, n, told) in [
+        (1_000_000, 400, true),
+        (20_000_000, 100, false),
+        (30_000_000, 400, true),
+    ] {
+        for i in 0..n {
+            site("chr1", lo + i * 25_000, told);
+        }
+    }
+    for i in 0..100 {
+        site("chr2", 1_000_000 + i * 25_000, i == 50);
+    }
+    fs::write(path, out).unwrap();
+    path.display().to_string()
+}
+
+/// Where the grandparents' sites are too few for a segment, the father's
+/// own sites still map the stretch to him: a gap in the middle of chr1, and
+/// all of chr2, whose single grandparent site is smoothed away. A
+/// grandparent row and a parent row never overlap.
+#[test]
+fn sparse_grandparent_sites_keep_the_parent_stretch() {
+    let d = scratch("sparse");
+    let members = members_tsv(&d.join("members.tsv"), true);
+    let vcf = sparse_grandparent_vcf(&d.join("family.vcf"));
+    let out = d.join("seg");
+    let rc = family(&[
+        "segments",
+        "--members",
+        &members,
+        "--vcf",
+        &vcf,
+        "--out-dir",
+        out.to_str().unwrap(),
+    ]);
+    assert_eq!(rc, 0, "og family segments exits 0");
+    let rows = read_tsv(&out.join("kid_segments.tsv"));
+    let got = |chrom: &str| -> Vec<(String, i64, i64, i64, String)> {
+        pick(&rows, "paternal", chrom)
+            .iter()
+            .map(|r| {
+                (
+                    r["ancestor"].clone(),
+                    n(r, "start"),
+                    n(r, "end"),
+                    n(r, "sites"),
+                    r["basis"].clone(),
+                )
+            })
+            .collect()
+    };
+    let gp = "parent and grandparents".to_owned();
+    assert_eq!(
+        got("chr1"),
+        [
+            ("gpa".to_owned(), 1_000_000, 10_975_000, 400, gp.clone()),
+            (
+                ".".to_owned(),
+                20_000_000,
+                22_475_000,
+                100,
+                "parent".to_owned()
+            ),
+            ("gpa".to_owned(), 30_000_000, 39_975_000, 400, gp),
+        ],
+        "chr1: the parent row fills only the gap between the grandparent rows"
+    );
+    assert_eq!(
+        got("chr2"),
+        [(
+            ".".to_owned(),
+            1_000_000,
+            3_475_000,
+            100,
+            "parent".to_owned()
+        )],
+        "chr2: one grandparent site does not erase the father's stretch"
+    );
+
+    let rel = d.join("relationships.tsv");
+    fs::write(
+        &rel,
+        "sample_a\tsample_b\tdeclared\texpected_relatedness\trelatedness\tibs0_rate\tsites\tverdict\treason\n",
+    )
+    .unwrap();
+    let rep = d.join("report");
+    let rc = family(&[
+        "report",
+        "--members",
+        &members,
+        "--relationships",
+        rel.to_str().unwrap(),
+        "--vcf",
+        &vcf,
+        "--out-dir",
+        rep.to_str().unwrap(),
+    ]);
+    assert_eq!(rc, 0, "og family report exits 0");
+    let md = fs::read_to_string(rep.join("family_report.md")).unwrap();
+    let line = md
+        .lines()
+        .find(|x| x.starts_with("- kid: from the father (dad)"))
+        .unwrap_or_default();
+    assert!(
+        line.contains("told apart as the copy from gpa;")
+            && line.contains("0 crossovers")
+            && line.contains("2 of these stretches"),
+        "the report names only real grandparents and counts the parent-only stretches: {line}"
+    );
+    fs::remove_dir_all(d).unwrap();
+}
