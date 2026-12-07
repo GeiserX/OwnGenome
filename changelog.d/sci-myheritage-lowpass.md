@@ -1,0 +1,1 @@
+- The vendor and chip guides now say that MyHeritage processes kits from January 2026 with about 2x whole genome sequencing: their raw data file is likely mostly imputed, and their CRAM is not a 30x input.
