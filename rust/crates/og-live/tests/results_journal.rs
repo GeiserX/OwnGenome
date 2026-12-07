@@ -469,7 +469,7 @@ fn lead_puts_data_quality_first_and_names_the_findings_for_a_doctor() {
         concat!(
             "Read the data-quality section first: Another person's DNA may be mixed in. ",
             "Of everything this genome was screened for, three findings should go to a doctor: ",
-            "Cancer predisposition (GENEA), LOCUS1 repeat in the full-mutation range and ",
+            "CPSR P/LP variant (GENEA), LOCUS1 repeat in the full-mutation range and ",
             "GENED: two pathogenic alleles. ",
             "One medicine result bears on how drugs work (GENEE): tell whoever prescribes. ",
             "A carrier of Invented condition carrier: carriers are not affected; ",

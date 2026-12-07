@@ -538,6 +538,32 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
 }
 
+/// The genes ACMG SF v3.3 Table 1 lists for a cancer phenotype (Lee et
+/// al., Genet Med 2025, doi:10.1016/j.gim.2025.101454). CPSR's panel 0 also
+/// holds genes of other conditions (on the ACMG list: ENG, GLA, HNF1A and
+/// TGFBR1), so a CPSR P/LP call is titled a cancer predisposition only in
+/// these genes.
+const ACMG_CANCER_GENES: [&str; 28] = [
+    "APC", "BMPR1A", "BRCA1", "BRCA2", "MAX", "MEN1", "MLH1", "MSH2", "MSH6", "MUTYH", "NF2",
+    "PALB2", "PMS2", "PTEN", "RB1", "RET", "SDHAF2", "SDHB", "SDHC", "SDHD", "SMAD4", "STK11",
+    "TMEM127", "TP53", "TSC1", "TSC2", "VHL", "WT1",
+];
+
+/// The disease ACMG SF lists `gene` for: the `phenotype` column of
+/// `assets/acmg_sf.tsv`.
+fn acmg_phenotype(gene: &str) -> Option<&'static str> {
+    const ACMG: &str = include_str!("../../../../../assets/acmg_sf.tsv");
+    let mut lines = ACMG.lines().filter(|l| !l.starts_with('#'));
+    let column = lines.next()?.split('\t').position(|c| c == "phenotype")?;
+    lines.find_map(|line| {
+        let cells: Vec<&str> = line.split('\t').collect();
+        (cells.first()?.eq_ignore_ascii_case(gene))
+            .then(|| cells.get(column).copied())
+            .flatten()
+            .filter(|p| !matches!(*p, "" | "."))
+    })
+}
+
 fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     use og_summary::collect::cpsr::{classifications_disagree, is_pathogenic_class};
 
@@ -626,12 +652,33 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
                 format!("CPSR recessive finding ({gene_name})"),
             )
         }
-    } else {
+    } else if ACMG_CANCER_GENES
+        .iter()
+        .any(|g| g.eq_ignore_ascii_case(&gene_name))
+    {
         description.push_str(
             " This is a variant classification. Personal cancer risk depends on the \
              associated condition, the genotype, and other clinical evidence.",
         );
         (Level::Act, format!("Cancer predisposition ({gene_name})"))
+    } else if let Some(condition) = acmg_phenotype(&gene_name) {
+        description.push_str(&format!(
+            " ACMG lists {gene_name} for {condition}, not for a cancer predisposition. This is \
+             a variant classification. Personal risk depends on that condition, the genotype, \
+             and other clinical evidence."
+        ));
+        (
+            Level::Act,
+            format!("CPSR P/LP variant for {condition} ({gene_name})"),
+        )
+    } else {
+        description.push_str(
+            " This is a variant classification. CPSR's exploratory panel also lists genes of \
+             conditions other than cancer, so check which condition the classification is \
+             for. Personal risk depends on that condition, the genotype, and other clinical \
+             evidence.",
+        );
+        (Level::Act, format!("CPSR P/LP variant ({gene_name})"))
     };
     let (key, detail) = if held.is_some() {
         ("cpsr-array", String::new())
@@ -1107,6 +1154,51 @@ mod tests {
         assert_eq!(
             list(&items[2])[3],
             s("expanded allele transmission, conditional")
+        );
+    }
+
+    #[test]
+    fn cpsr_names_cancer_only_for_a_cancer_predisposition_gene() {
+        let summary = parse(
+            r#""cpsr":{"state":"ok","data":{"plp":[
+              {"gene":"GLA","variant":"X:101398000 C>T","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"hemizygous","inheritance":"XL"},
+              {"gene":"BRCA1","variant":"17:43045000 C>T","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"},
+              {"gene":"GENEX","variant":"1:100 C>T","final":"Pathogenic","authority":"ClinVar",
+               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"}
+            ]}}"#,
+        );
+        let mut found = Vec::new();
+        clinical_findings(&summary, &mut found);
+        assert_eq!(found.len(), 3);
+        let gla = found.iter().find(|f| f.title.contains("GLA")).unwrap();
+        assert!(
+            !gla.title.to_lowercase().contains("cancer"),
+            "{}",
+            gla.title
+        );
+        assert!(
+            !gla.text.to_lowercase().contains("cancer risk"),
+            "{}",
+            gla.text
+        );
+        assert_eq!(gla.title, "CPSR P/LP variant for Fabry disease (GLA)");
+        assert!(
+            gla.text.contains("ACMG lists GLA for Fabry disease"),
+            "{}",
+            gla.text
+        );
+        let brca1 = found.iter().find(|f| f.title.contains("BRCA1")).unwrap();
+        assert_eq!(brca1.title, "Cancer predisposition (BRCA1)");
+        // A gene off the ACMG list: CPSR's panel 0 also holds genes of other
+        // conditions, so the title does not assert cancer.
+        let other = found.iter().find(|f| f.title.contains("GENEX")).unwrap();
+        assert_eq!(other.title, "CPSR P/LP variant (GENEX)");
+        assert!(
+            other.text.contains("check which condition"),
+            "{}",
+            other.text
         );
     }
 
