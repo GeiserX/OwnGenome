@@ -24,6 +24,13 @@
 //! `u = (alt - ref)² / n` has mean `φ + 4 (n - 1) d²`, `φ` the library's
 //! spread at that depth, which chr1-22 measure:
 //! `d² = (mean u on chrX - mean u on chr1-22) / (4 (mean n - 1))`.
+//! The same shift has other causes: one X lost and the other copied
+//! (copy-neutral) in a share `f` moves it by `d = f / 2`, and an extra X by
+//! `d = f / (2 (2 + f))`. Allele fractions alone cannot tell these apart,
+//! and each reads `d` as a different share. When depth does not show a
+//! loss, a shift counts only when the smallest of these readings, the
+//! copy-neutral `2d`, has its low end above [`FLOOR`], and the call is
+//! `imbalance`: copy state unresolved.
 //!
 //! **Uncertainty**, as a 95% range: each median's standard error
 //! (`1.2533 × 1.4826 × MAD / √blocks`) and each mean's (from the sample
@@ -631,6 +638,9 @@ pub struct Af {
     pub loss: f64,
     pub low: f64,
     pub high: f64,
+    /// The low end of the copy-neutral reading, `2d`: the smallest share
+    /// any copy state reads the shift as.
+    pub neutral_low: f64,
 }
 
 /// `max(v, 0.0)` as Python takes it: `v` unless `0.0 > v` (so NaN and -0.0 stay).
@@ -692,6 +702,7 @@ pub fn af_estimate(path: &str) -> Result<Result<Af, String>, ReadError> {
         loss: af_loss(d2),
         low: af_loss(d2 - Z95 * se),
         high: af_loss(d2 + Z95 * se),
+        neutral_low: 2.0 * py_max0(d2 - Z95 * se).sqrt(),
     }))
 }
 
@@ -744,7 +755,7 @@ pub fn estimate(
     set("mosaic_chrom", format!("chr{chrom}"));
     set("mosaic_depth_ratio_expected", fmt::fixed(sex.expected(), 1));
     let mut why: Vec<String> = Vec::new();
-    let (mut dep_lo, mut dep_hi, mut af_lo) = (None, None, None);
+    let (mut dep_lo, mut dep_hi, mut af_lo, mut af_neutral_lo) = (None, None, None, None);
     match regions.filter(|p| !p.is_empty()) {
         None => why.push(
             "no mosdepth windows (step 16b's <sample>.regions.bed.gz): depth not read".to_owned(),
@@ -775,6 +786,7 @@ pub fn estimate(
                     set("mosaic_loss_af_low", fmt3(a.low));
                     set("mosaic_loss_af_high", fmt3(a.high));
                     af_lo = Some(a.low);
+                    af_neutral_lo = Some(a.neutral_low);
                 }
                 Ok(Err(reason)) => why.push(format!("allele fractions not estimated: {reason}")),
                 Err(e) => why.push(format!(
@@ -812,15 +824,30 @@ pub fn estimate(
             ),
         );
         "detected"
+    } else if af_neutral_lo.is_some_and(|l| l > FLOOR) {
+        // One X lost, one X lost and the other copied, and an extra X all
+        // shift the allele fractions; without depth that shows which, the
+        // copy state is unresolved, and the call rests on the smallest
+        // reading, the copy-neutral one.
+        why.insert(
+            0,
+            format!(
+                "chrX allele fractions are shifted beyond {floor} of the cells under every copy state, \
+                 but its depth does not show a loss: copy state unresolved (one X lost, one X lost and \
+                 the other copied (copy-neutral), or an extra X in a share of the cells)"
+            ),
+        );
+        "imbalance"
     } else if af_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,
             format!(
-                "chrX allele fractions are shifted beyond {floor} but its depth is not: in a share of \
-                 the cells one X was lost and the other copied (copy-neutral), or the depth cannot tell"
+                "chrX allele fractions are shifted, but read as copy-neutral (one X lost and the other \
+                 copied) the low end of the 95% range is not above {floor}, and its depth does not show \
+                 a loss; below that nothing can be told at 30x"
             ),
         );
-        "detected"
+        "not_detected"
     } else {
         why.insert(
             0,

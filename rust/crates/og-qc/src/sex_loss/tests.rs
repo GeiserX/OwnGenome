@@ -327,9 +327,58 @@ fn a_woman_reads_from_depth_and_from_allele_fractions() {
         Some(&reg),
         Some(&d.put("fcn.vcf", &vcf(d30, 0.0, 4))),
     );
-    assert_eq!(r.get("mosaic_call"), "detected");
+    assert_eq!(r.get("mosaic_call"), "imbalance");
     assert!(r.get("mosaic_reason").contains("copy-neutral"));
     assert!(r.near("mosaic_loss_depth", 0.0, 0.05), "{r:?}");
+}
+
+#[test]
+fn an_allele_shift_without_a_depth_loss_leaves_the_copy_state_unresolved() {
+    let d = Dir::new("cnloh");
+    let reg = d.put("f.bed", &regions(WOMAN));
+    // One X lost and the other copied in 20% of the cells, at two-copy
+    // depth: the allele fraction moves by d = f / 2 = 0.10. Read as one X
+    // lost that is 33%; the call is no loss, only a shift whose copy state
+    // the depth does not resolve.
+    let r = run(
+        &table("female", "female"),
+        Some(&reg),
+        Some(&d.put("cn20.vcf", &vcf(0.10, 0.0, 7))),
+    );
+    assert!(r.near("mosaic_loss_depth", 0.0, 0.05), "{r:?}");
+    assert!(r.near("mosaic_loss_af", 1.0 / 3.0, 0.06), "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "imbalance", "{r:?}");
+    assert!(
+        r.get("mosaic_reason").contains("copy state unresolved"),
+        "{r:?}"
+    );
+
+    // d = 0.05 at two-copy depth: 18% read as one X lost, 10% read as
+    // copy-neutral. The copy-neutral reading's low end is not above the
+    // floor, so nothing is called.
+    let r = run(
+        &table("female", "female"),
+        Some(&reg),
+        Some(&d.put("cn10.vcf", &vcf(0.05, 0.0, 8))),
+    );
+    assert!(r.num("mosaic_loss_af_low") > 0.10, "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "not_detected", "{r:?}");
+    assert!(r.get("mosaic_reason").contains("copy-neutral"), "{r:?}");
+
+    // 47,XXX with no depth to read: allele fractions at 1/3 and 2/3
+    // (d = 1/6) read as one X lost in half the cells. With no depth the
+    // copy state is unresolved, never a loss.
+    let r = run(
+        &table("female", "female"),
+        None,
+        Some(&d.put("xxx.vcf", &vcf(1.0 / 6.0, 0.0, 9))),
+    );
+    assert!(r.near("mosaic_loss_af", 0.5, 0.05), "{r:?}");
+    assert_eq!(r.get("mosaic_call"), "imbalance", "{r:?}");
+    assert!(
+        r.get("mosaic_reason").contains("no mosdepth windows"),
+        "{r:?}"
+    );
 }
 
 #[test]
@@ -545,13 +594,18 @@ fn the_estimates_match_cpython_to_the_last_bit() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        af,
-        Af {
-            sites: 600,
-            loss: 0.2994563206373466,
-            low: 0.27000043512692595,
-            high: 0.3250477022498521,
-        }
+        (af.sites, af.loss, af.low, af.high),
+        (
+            600,
+            0.2994563206373466,
+            0.27000043512692595,
+            0.3250477022498521
+        )
+    );
+    // The copy-neutral reading of the same low end: 2d = f / (2 - f).
+    assert!(
+        (af.neutral_low - af.low / (2.0 - af.low)).abs() < 1e-12,
+        "{af:?}"
     );
     let dep = depth_estimate(&d.put("depth.bed", &drift_regions(1.13)), Sex::Male)
         .unwrap()

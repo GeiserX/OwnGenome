@@ -793,3 +793,13 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+qc-sex-loss	copy-neutral	female.tsv	an allele-fraction shift without a depth loss is called imbalance, copy state unresolved, and counts only when its copy-neutral reading (2d) clears the floor
+qc-sex-loss	copy-neutral	stdout	an allele-fraction shift without a depth loss is called imbalance, copy state unresolved, and counts only when its copy-neutral reading (2d) clears the floor
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	the chrX allele-fraction line gives the share read as one X lost and read as copy-neutral (2d)
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	the chrX allele-fraction line gives the share read as one X lost and read as copy-neutral (2d)
+summary-collect	all-bad	all-bad.json	mosaic_call may also be imbalance
+report-render	all-bad	all-bad.html	mosaic_call may also be imbalance
+report-render	all-bad	all-bad.txt	mosaic_call may also be imbalance
+summary-collect	bad-a	bad-a.json	mosaic_call may also be imbalance
+report-render	bad-a	bad-a.html	mosaic_call may also be imbalance
+report-render	bad-a	bad-a.txt	mosaic_call may also be imbalance
