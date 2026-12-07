@@ -1,0 +1,1 @@
+- An empty or cut conflicting-records table from step 06 (no header line, or another one) now reads "not checked: the table is empty or has no header line" in the reports and the live page, never as a checked list with zero records.

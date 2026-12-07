@@ -597,14 +597,21 @@ fn deep_intronic(path: &str, hide: bool) -> Result<Value, String> {
 /// `<s>_clinvar_conflicting.tsv`: the conflicting records the sample carries
 /// that some labs call pathogenic. A first line `# not checked: ...` (no
 /// subset was installed) gives `checked` false with that note and a null
-/// count, so it never reads as zero records.
+/// count, so it never reads as zero records. So does a table without the
+/// header line both producers write (an empty or cut copy): zero rows
+/// there are no evidence of zero records.
 fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
     let lines = text::lines(path).map_err(|e| e.unreadable(path))?;
+    let header = lines.iter().find(|l| !l.starts_with('#'));
     let note = lines
         .first()
         .and_then(|l| l.strip_prefix("# "))
         .filter(|n| n.starts_with("not checked"))
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .or_else(|| {
+            (header.map(String::as_str) != Some(og_clinvar::conflicting::COLUMNS))
+                .then(|| "not checked: the table is empty or has no header line".to_owned())
+        });
     let body = lines
         .iter()
         .filter(|l| !l.starts_with('#'))
@@ -717,6 +724,27 @@ mod conflicting_tests {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
+    }
+
+    #[test]
+    fn an_empty_or_headerless_table_is_never_zero() {
+        for (name, body) in [
+            ("zero-byte.tsv", String::new()),
+            ("no-header.tsv", "chr22\t100\tC\tT\n".to_owned()),
+            ("cut-header.tsv", "chrom\tpos\tref\n".to_owned()),
+        ] {
+            let p = write(name, &body);
+            let Value::Object(v) = conflicting(&p, false).unwrap() else {
+                panic!("not an object")
+            };
+            assert_eq!(v["checked"], Value::Bool(false), "{name}");
+            assert_eq!(v["count"], Value::Null, "{name}");
+            assert_eq!(
+                v["note"],
+                Value::Str("not checked: the table is empty or has no header line".into()),
+                "{name}"
+            );
+        }
     }
 
     #[test]
