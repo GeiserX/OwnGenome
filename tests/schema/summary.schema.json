@@ -2359,6 +2359,12 @@
            "items": {
             "type": "string"
            }
+          },
+          "no_y_chromosome": {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
           }
          }
         }

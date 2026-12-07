@@ -118,9 +118,10 @@ expected() {
     !/^#/ && $1 != "gene" && $7 == "." && ($4 == "." || share[$1] < 0.9 || (($1 in worst) && worst[$1] < 0.9)) {n++}
     END {print n + 0}' <(gzip -dc "$1") <(if [ -n "$exons" ] && [ -s "$exons" ]; then gzip -dc "$exons"; fi) "$REAL"
 }
-# listed SUMMARY_JSON: the section's state and its count of genes not read with no owner
+# listed SUMMARY_JSON: the section's state and its count of genes not read with no owner,
+# with the chrY genes a sample with no Y leaves out of the count (no_y_chromosome)
 listed() {
-  jq -r '.sections.callability | "\(.state) \(.data.not_read // [] | length)"' "$1" 2>&1
+  jq -r '.sections.callability | "\(.state) \((.data.not_read // [] | length) + (.data.no_y_chromosome // [] | length))"' "$1" 2>&1
 }
 B_T="${GENOME_DIR}/${SAMPLE}/mosdepth/${SAMPLE}_callability.bed.gz"
 check "bash: step 16b wrote the per-gene table" test -s "$B_T"
