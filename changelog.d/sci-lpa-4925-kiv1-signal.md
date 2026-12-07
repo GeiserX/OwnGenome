@@ -1,0 +1,1 @@
+- A `present` or `uncertain` LPA KIV-2 4925G>A reading (step 46) now says that its reads are pooled over the six KIV-2 copies and the near-identical KIV-1 copy, so a KIV-1 copy can give the same signal, and that this pooled reading has not been checked against KIV-2-specific typing.

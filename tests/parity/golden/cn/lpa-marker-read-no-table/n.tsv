@@ -7,4 +7,4 @@ depth	273
 fraction	0.0256
 copies	.
 kiv2_copies	.
-message	LPA KIV-2 4925G>A (a splice variant that lowers the Lp(a) made from its chromosome, Coassin 2017): present, 7 of 273 reads at its seven GRCh38 copies carry it. Carriers had a lower Lp(a) than non-carriers with the same number of repeats, most of all with few repeats. A short-read fraction cannot say which chromosome or which repeat carries it, so it cannot say whether it sits on the small or the large isoform.
+message	LPA KIV-2 4925G>A (a splice variant that lowers the Lp(a) made from its chromosome, Coassin 2017): present, 7 of 273 reads at its seven GRCh38 copies carry it. Carriers had a lower Lp(a) than non-carriers with the same number of repeats, most of all with few repeats. A short-read fraction cannot say which chromosome or which repeat carries it, so it cannot say whether it sits on the small or the large isoform. The reads are pooled over six KIV-2 copies and the near-identical KIV-1 copy, so a KIV-1 copy can give the same signal; this pooled reading has not been checked against KIV-2-specific typing.

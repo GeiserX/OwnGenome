@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# The KIV-2 4925G>A present and uncertain messages say the reads pool the KIV-1 copy.
+cn	marker-lpa29-kiv-present	n.tsv	a present 4925G>A reading says a KIV-1 copy can give the same pooled signal and that the rule is not checked against KIV-2-specific typing
+cn	marker-lpa29-kiv-present	stdout	a present 4925G>A reading says a KIV-1 copy can give the same pooled signal and that the rule is not checked against KIV-2-specific typing
+cn	lpa-marker-read-no-table	n.tsv	a present 4925G>A reading says a KIV-1 copy can give the same pooled signal and that the rule is not checked against KIV-2-specific typing
+cn	lpa-marker-read-no-table	stdout	a present 4925G>A reading says a KIV-1 copy can give the same pooled signal and that the rule is not checked against KIV-2-specific typing

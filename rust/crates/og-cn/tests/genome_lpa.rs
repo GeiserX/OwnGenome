@@ -465,6 +465,13 @@ fn kiv2_4925_present_reads_copies_and_the_same_table_through_call() {
         "0.05 x 40"
     );
     assert!(g(&t, "message").contains("cannot say which chromosome or which repeat"));
+    // The pooled signal's origin: one of the seven copies is KIV-1's.
+    assert!(
+        g(&t, "message").ends_with(og_cn::markers::KIV1_POOLED)
+            && g(&t, "message").contains("a KIV-1 copy can give the same signal"),
+        "{}",
+        g(&t, "message")
+    );
     assert_eq!(
         read(&n).lines().take(3).collect::<Vec<_>>(),
         [
@@ -577,6 +584,10 @@ fn kiv2_4925_statuses_and_what_is_not_counted() {
     let (_, t, _) = after(&w, "ref", 100, 0, "");
     assert_eq!((g(&t, "status"), g(&t, "copies")), ("not seen", "."));
     assert!(g(&t, "message").contains("not proof of absence"));
+    assert!(
+        !g(&t, "message").contains("KIV-1 copy"),
+        "not seen carries no KIV-1 caveat"
+    );
     let (_, t, _) = after(&w, "unc", 100, 0, "chr6\t160640667\tN\t3\tTTT\tIII\n");
     assert_eq!((g(&t, "status"), g(&t, "alt_reads")), ("uncertain", "3"));
     let (_, t, _) = after(&w, "thin", 10, 1, "");

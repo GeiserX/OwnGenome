@@ -194,6 +194,10 @@ fn copies_of(a: &Reading, copies: Option<f64>) -> String {
 
 const NULL_LIMIT: &str = "A short-read fraction cannot say which chromosome or which repeat carries it, so it cannot say whether it sits on the small or the large isoform.";
 
+/// Where a pooled signal can come from: one of the seven copies is KIV-1's,
+/// and the pooled rule has not been checked against KIV-2-specific typing.
+pub const KIV1_POOLED: &str = "The reads are pooled over six KIV-2 copies and the near-identical KIV-1 copy, so a KIV-1 copy can give the same signal; this pooled reading has not been checked against KIV-2-specific typing.";
+
 /// The KIV-2 4925G>A table: the reading beside step 46's count.
 /// `kiv2_copies` is the count as its table prints it (`.` without one);
 /// `why_not` is the reason the reads cannot be trusted (the aligner left
@@ -236,9 +240,17 @@ pub fn null_allele(
             Status::Present => {
                 s += " Carriers had a lower Lp(a) than non-carriers with the same number of repeats, most of all with few repeats. ";
                 s += NULL_LIMIT;
+                s.push(' ');
+                s += KIV1_POOLED;
             }
             Status::NotSeen => {
                 s += " Not seen in the reads is not proof of absence: one carrying repeat among many gives few reads, and a short-read fraction never says which chromosome or repeat holds a variant."
+            }
+            Status::Uncertain => {
+                s.push(' ');
+                s += NULL_LIMIT;
+                s.push(' ');
+                s += KIV1_POOLED;
             }
             _ => {
                 s.push(' ');
