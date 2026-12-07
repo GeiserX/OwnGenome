@@ -123,6 +123,16 @@ fn the_outer_pair_still_joins_without_a_call_between() {
         ]),
     );
     assert_eq!(got, [OUTER]);
+    // Nor does a call not made at a record with no ALT.
+    let got = joined(
+        "nocall-noalt",
+        &vcf(&[
+            (4, "T", "A", hom.0, hom.1),
+            (5, "G", ".", "GT:GQ:DP", "./.:60:40"),
+            (6, "T", "G", hom.0, hom.1),
+        ]),
+    );
+    assert_eq!(got, [OUTER]);
 }
 
 #[test]
@@ -136,6 +146,7 @@ fn a_call_between_that_may_share_a_copy_stops_the_pair() {
         ),
         ("half", ("GT:GQ:DP", "./1:60:40"), "a half call"),
         ("hom", ("GT:GQ:DP", "1/1:60:40"), "a homozygous call"),
+        ("no-call", ("GT:GQ:DP", "./.:60:40"), "a call not made"),
     ] {
         let got = joined(
             tag,
@@ -174,6 +185,11 @@ fn phase_decides_whether_a_call_between_counts() {
         ("other-ps", mid("0|1:60:40:9"), false),
         // A missing allele on the pair's haplotype may be an ALT.
         ("missing", mid(".|1:60:40:7"), false),
+        // So it may with no ALT digit anywhere in the call.
+        ("missing-ref", mid(".|0:60:40:7"), false),
+        // A missing allele on the other haplotype leaves the pair's copy
+        // at the reference.
+        ("missing-other", mid("0|.:60:40:7"), true),
     ] {
         let got = joined(
             tag,

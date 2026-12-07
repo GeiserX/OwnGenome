@@ -150,6 +150,25 @@ fn call_end(pos: i64, ref_: &[u8], alt: &[u8], info: &[u8]) -> i64 {
         .fold(by_ref, i64::max)
 }
 
+/// The signature of a call between two parts. A phased call with no ALT
+/// digit (`.|0`) has none from [`Hap::of`]; it keeps its phase set here, so
+/// a missing allele on the other haplotype does not stop the pair. Without a
+/// whole-number PS it has none, and may share any copy.
+fn mid_hap(fmt: &[u8], smp: &[u8], gt: &[u8]) -> Option<Hap> {
+    Hap::of(fmt, smp).or_else(|| {
+        let alleles = split(gt, b'|');
+        let ps = metric(fmt, smp, b"PS")?;
+        (alleles.len() > 1
+            && alleles
+                .iter()
+                .all(|a| *a == b"." || (!a.is_empty() && a.iter().all(u8::is_ascii_digit))))
+        .then(|| Hap::Phased {
+            ps: ps.to_vec(),
+            alleles: gt.to_vec(),
+        })
+    })
+}
+
 /// Whether a call with signature `mid` and GT `gt` may carry its ALT on a
 /// copy that the pair with signature `pair` carries its ALTs on. Only a
 /// call phased in the pair's phase set, with every ALT on a haplotype where
@@ -419,9 +438,15 @@ pub fn join(
         };
         // Any call with an ALT allele, joinable or not (a `*` or symbolic
         // ALT, or an unphased missing allele such as `./1`), can change the
-        // bases between two parts.
+        // bases between two parts. So can a missing allele (`.|0`, `./.`)
+        // where the record has an ALT: VCF's `.` is a call not made, so that
+        // copy may hold the ALT.
         let mid_gt = gt_of(f[8], f[9]);
-        let carries = mid_gt.iter().any(|c| (b'1'..=b'9').contains(c));
+        let missing = !matches!(alt, b"" | b".")
+            && mid_gt
+                .split(|&c| c == b'/' || c == b'|')
+                .any(|a| a == b".");
+        let carries = missing || mid_gt.iter().any(|c| (b'1'..=b'9').contains(c));
         // A call whose phase sets are a per-allele list (PSL) has no phase
         // this reads: it may share a copy with any pair, and it is no part.
         let psl = has_phase_set_list(f[8], f[9]);
@@ -430,7 +455,7 @@ pub fn join(
             calls.push(Call {
                 pos,
                 end: call_end(pos, ref_, alt, nth(&f, 8)),
-                hap: if psl { None } else { Hap::of(f[8], f[9]) },
+                hap: if psl { None } else { mid_hap(f[8], f[9], mid_gt) },
                 gt: mid_gt.to_vec(),
             });
         }
