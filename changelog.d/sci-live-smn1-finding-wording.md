@@ -1,0 +1,1 @@
+- The live site's one-copy SMN1 finding is now titled "Possible spinal muscular atrophy carrier pattern (SMN1)". It no longer says "not affected": it says a short-read estimate is not a diagnosis, that about 2-5% of people with the condition also have one copy plus a small variant, and that a clinical SMN1 copy-number test (MLPA or qPCR) confirms it.

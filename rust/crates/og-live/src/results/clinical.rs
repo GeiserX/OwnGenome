@@ -714,6 +714,18 @@ fn is_x_dominant(c: &Value) -> bool {
     str_val(val(c, "dominant")) == "XLD" || str_val(val(c, "inheritance")) == "XLD"
 }
 
+/// The title of the finding for one estimated SMN1 copy.
+const SMN1_ONE_COPY_TITLE: &str = "Possible spinal muscular atrophy carrier pattern (SMN1)";
+
+/// The text of that finding. One copy from short reads is an estimate, and
+/// a few people with spinal muscular atrophy have one copy plus a small
+/// variant in it (GeneReviews NBK1352), so it does not say "not affected"
+/// and it asks for a clinical copy-number test.
+const SMN1_ONE_COPY_TEXT: &str = "One SMN1 copy is estimated where most people have two. This pattern is \
+     seen in carriers of spinal muscular atrophy, but a short-read estimate is not a diagnosis: about 2-5% \
+     of people with the condition also have one copy, with a small variant in it. Confirm with a clinical \
+     SMN1 copy-number test (MLPA or qPCR).";
+
 pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
     let car = data(summary, "carrier");
     let paired: Vec<_> = two_hit_genes(car).collect();
@@ -931,9 +943,18 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                 "Parascopy",
             )
         };
-        Ok(one.then(|| Finding::new(Level::Carrier, "paralogs", &["smn1"], "Spinal muscular atrophy carrier (SMN1)",
-            "One copy of SMN1 where most people have two: a carrier of spinal muscular atrophy, not affected.")
-            .gene(&s("SMN1")).evidence("SMN1 copies", &s("1")).evidence("Called by", &s(by))))
+        Ok(one.then(|| {
+            Finding::new(
+                Level::Carrier,
+                "paralogs",
+                &["smn1"],
+                SMN1_ONE_COPY_TITLE,
+                SMN1_ONE_COPY_TEXT,
+            )
+            .gene(&s("SMN1"))
+            .evidence("SMN1 copies", &s("1"))
+            .evidence("Called by", &s(by))
+        }))
     });
 }
 
@@ -968,6 +989,34 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn one_smn1_copy_is_a_possible_carrier_pattern_to_confirm() {
+        for paralogs in [
+            r#""paralogs":{"state":"ok","data":{"genes":[{"gene":"SMN1","copy_number":"1","status":"called"}]}}"#,
+            r#""paralogs":{"state":"ok","data":{"genes":[]}},"parascopy":{"state":"ok","data":{"smn1":{"cn":1}}}"#,
+        ] {
+            let mut found = Vec::new();
+            family_findings(&parse(paralogs), &mut found);
+            let smn1: Vec<_> = found.iter().filter(|f| f.id == "smn1").collect();
+            assert_eq!(smn1.len(), 1, "{paralogs}");
+            let f = smn1[0];
+            assert!(
+                f.title
+                    .starts_with("Possible spinal muscular atrophy carrier pattern"),
+                "{}",
+                f.title
+            );
+            assert!(!f.text.contains("not affected"), "{}", f.text);
+            assert!(f.text.contains("not a diagnosis"), "{}", f.text);
+            assert!(
+                f.text
+                    .contains("Confirm with a clinical SMN1 copy-number test (MLPA or qPCR)"),
+                "{}",
+                f.text
+            );
+        }
     }
 
     #[test]
