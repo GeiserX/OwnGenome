@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Step 03 with MODEL_TYPE=WES calls an exome on its capture regions, as the
+# Nextflow route does with --capture_bed:
+#   CAPTURE_BED set     the BED is mounted read-only and passed to --regions
+#                       (a .bed.gz keeps its suffix, which DeepVariant reads)
+#   CAPTURE_BED unset   the whole BAM is called, with a warning
+#   with INTERVALS      refused (exit 2): both set the regions
+#   missing BED         refused (exit 1) before DeepVariant runs
+#   MODEL_TYPE=WGS      CAPTURE_BED is not read
+# shellcheck source=../../scripts/ci/fake-docker/lib.sh
+. "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
+
+export GENOME_DIR="${CASE_WORK}/genome"
+seed_reference "$GENOME_DIR"
+seed_sample "$GENOME_DIR" sample1
+
+use_output_hook
+cat > "${CASE_WORK}/tools-hook" <<'HOOK'
+#!/usr/bin/env bash
+set -euo pipefail
+. "${CASE_WORK:?}/host-path.sh"
+shift   # the image
+args=" $* "
+eq() { sed -n "s/.* --$1=\([^ ]*\) .*/\1/p" <<<"$args"; }
+bgzf() {
+  mkdir -p "$(dirname "$1")"
+  { printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\n' | gzip -c
+    printf '\x1f\x8b\x08\x04\x00\x00\x00\x00\x00\xff\x06\x00\x42\x43\x02\x00\x1b\x00\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00'; } > "$1"
+  printf 'TBI\001' > "${1}.tbi"
+}
+case "$args" in
+  *"/opt/deepvariant/bin/run_deepvariant "*)
+    bgzf "$(host_path "$(eq output_vcf)")"
+    bgzf "$(host_path "$(eq output_gvcf)")" ;;
+  *" bcftools stats "*)
+    printf 'SN\t0\tnumber of records:\t1\n' ;;
+  *) exec "${CASE_WORK}/hook-outputs" image "$@" ;;
+esac
+HOOK
+chmod +x "${CASE_WORK}/tools-hook"
+export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/tools-hook"
+
+dv_line() { awk '/run_deepvariant/' "$FAKE_DOCKER_LOG" | tail -n 1; }
+BED="${GENOME_DIR}/reference/capture_regions.bed"
+printf 'chr1\t1000\t2000\n' > "$BED"
+
+# --- WES with a capture BED: called on its regions --------------------------------
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wes-bed env MODEL_TYPE=WES CAPTURE_BED="$BED" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+L=$(dv_line)
+for want in '--model_type=WES ' '--regions /pgp/capture.bed ' "${BED}:/pgp/capture.bed:ro "; do
+  grep -qF -- "$want" <<<"$L" || fail "WES with CAPTURE_BED: DeepVariant call lacks '${want}': ${L}"
+done
+output_lacks wes-bed 'WARNING'
+
+# --- a bgzipped BED keeps its suffix --------------------------------------------
+gzip -c "$BED" > "${BED}.gz"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wes-bedgz env MODEL_TYPE=WES CAPTURE_BED="${BED}.gz" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+L=$(dv_line)
+grep -qF -- '--regions /pgp/capture.bed.gz ' <<<"$L" || fail "a .bed.gz is not passed as one: ${L}"
+
+# --- WES without a BED: the whole BAM, with a warning ----------------------------
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wes-nobed env MODEL_TYPE=WES "${SCRIPTS}/03-deepvariant.sh" sample1 female
+L=$(dv_line)
+if grep -q -- '--regions' <<<"$L"; then fail "WES without CAPTURE_BED got --regions: ${L}"; fi
+output_has wes-nobed 'WARNING: MODEL_TYPE=WES without CAPTURE_BED'
+
+# --- refused: INTERVALS with CAPTURE_BED, a missing BED --------------------------
+: > "$FAKE_DOCKER_LOG"
+run_expect 2 wes-both env MODEL_TYPE=WES CAPTURE_BED="$BED" INTERVALS=chr1:1-5000 "${SCRIPTS}/03-deepvariant.sh" sample1 female
+output_has wes-both 'INTERVALS and CAPTURE_BED both set'
+run_expect 1 wes-missing env MODEL_TYPE=WES CAPTURE_BED="${GENOME_DIR}/reference/none.bed" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+output_has wes-missing 'CAPTURE_BED not found'
+[ -z "$(dv_line)" ] || fail "DeepVariant ran after a refused CAPTURE_BED: $(dv_line)"
+
+# --- a whole genome does not read CAPTURE_BED ------------------------------------
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 wgs-bed env CAPTURE_BED="$BED" "${SCRIPTS}/03-deepvariant.sh" sample1 female
+L=$(dv_line)
+if grep -q -- '--regions' <<<"$L"; then fail "WGS read CAPTURE_BED: ${L}"; fi
