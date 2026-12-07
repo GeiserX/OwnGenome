@@ -2390,3 +2390,24 @@ fn secondary_findings_opt_out_keeps_pgx_and_filters_result_counts() {
     assert!(!json.contains("MYH7"));
     assert!(!json.contains("ACMG SF"));
 }
+
+#[test]
+fn parascopy_summary_names_the_model_population() {
+    let d = Sample::new("parascopy-model", "S");
+    let rows = format!("{SMN_ELSEWHERE}{SMN_EXON_7}").replace('\n', "\tAFR\n");
+    d.put(
+        SMN,
+        format!("{}{rows}", SMN_HEADER.replace('\n', "\tmodel_population\n")),
+    );
+    let summary = d.collect();
+    expect(data(&summary, "parascopy"), "population", r#""AFR""#);
+    expect(data(&summary, "parascopy"), "smn1.cn", "2");
+
+    // A table from before step 35 named its model: no population key.
+    d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
+    let summary = d.collect();
+    let Value::Object(p) = data(&summary, "parascopy") else {
+        panic!("parascopy data is not an object")
+    };
+    assert!(p.get("population").is_none());
+}

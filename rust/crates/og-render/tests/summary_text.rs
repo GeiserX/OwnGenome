@@ -1769,3 +1769,30 @@ fn rendering_an_opted_out_report_requires_a_filtered_summary_and_marks_the_outpu
         assert!(!report.contains(hidden), "{hidden}");
     }
 }
+
+#[test]
+fn parascopy_reports_name_the_model_population() {
+    let d = Sample::new("report-parascopy-model", "S");
+    let rows = format!("{SMN_ELSEWHERE}{SMN_EXON_7}").replace('\n', "\tAFR\n");
+    d.put(
+        SMN,
+        format!("{}{rows}", SMN_HEADER.replace('\n', "\tmodel_population\n")),
+    );
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "  SMN1 copies: 2 (quality 33, filter PASS)\n  Parascopy model: AFR (African), from 1000 Genomes samples.",
+                "found none reliable at SMN1 in African samples",
+                "confirm it clinically (MLPA or qPCR)",
+            ],
+        );
+        has(
+            card(html, "SMN1/SMN2 Copy Number (Parascopy)"),
+            &[">Parascopy model<", "AFR (African), from 1000 Genomes samples"],
+        );
+    });
+    // A table from before step 35 named its model: no model line.
+    d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
+    with_reports(&d, |txt, _| assert!(!txt.contains("  Parascopy model: ")));
+}

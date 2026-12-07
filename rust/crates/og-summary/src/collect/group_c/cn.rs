@@ -323,6 +323,17 @@ fn has_all(cols: &[String], need: &[&str]) -> bool {
     need.iter().all(|k| cols.iter().any(|c| c == k))
 }
 
+/// The 1000 Genomes population of the Parascopy model step 35 ran, from the
+/// table's `model_population` column; `None` for a table written before
+/// step 35 recorded it.
+fn model_population(rows: &[DictRow]) -> Option<String> {
+    rows.iter()
+        .filter_map(|r| r.get("model_population").flatten())
+        .map(str::trim)
+        .find(|v| !v.is_empty() && *v != ".")
+        .map(str::to_owned)
+}
+
 /// The first `agCN_filter` that starts with "not assessed".
 fn not_assessed(rows: &[DictRow]) -> Result<Option<String>, String> {
     for r in rows {
@@ -366,6 +377,7 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
     else {
         return Ok(None);
     };
+    let mut population = None;
     let (smn1, smn2, reading, nrows) = match &smn {
         Some(f) => {
             let t = table(&f.path, false)?;
@@ -375,6 +387,7 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
                     base(&f.path)
                 ));
             }
+            population = model_population(&t.rows);
             let smn1 = parascopy_cn_at(&t.rows, SMN1_EXON7.0, SMN1_EXON7.1);
             let smn2 = parascopy_cn_at(&t.rows, SMN2_EXON7.0, SMN2_EXON7.1);
             let reading = match not_assessed(&t.rows)? {
@@ -417,7 +430,11 @@ pub fn parascopy(c: &Ctx<'_>) -> Out {
             Ok(Value::Null)
         }
     };
-    let data = Obj::new()
+    let mut data = Obj::new();
+    if let Some(pop) = &population {
+        data = data.set("population", s(pop));
+    }
+    let data = data
         .set("smn1", smn1.json())
         .set(
             "smn2",

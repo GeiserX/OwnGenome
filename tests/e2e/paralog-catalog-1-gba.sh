@@ -101,8 +101,8 @@ parascopy depth -i /genome/${P}/aligned/${P}_sorted.bam::${P} -f /genome/referen
 parascopy cn-using /genome/reference/parascopy-${PARASCOPY_DATA_VERSION}/models_GRCh38_1KGP/EUR/SMN1.gz -i /genome/${P}/aligned/${P}_sorted.bam::${P} \
   -f /genome/reference/$(basename "$REF") -t /genome/reference/parascopy-${PARASCOPY_DATA_VERSION}/homology_table/GRCh38.bed.gz -d depth -o out -@ 2
 {
-  printf 'chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\n'
-  gzip -dc out/res.samples.bed.gz | awk -F'\t' -v OFS='\t' '!/^#/ {print \$1, \$2, \$3, \$4, \$6, \$7, \$8, \$9, \$10, \$11, \$13}'
+  printf 'chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\tmodel_population\n'
+  gzip -dc out/res.samples.bed.gz | awk -F'\t' -v OFS='\t' '!/^#/ {print \$1, \$2, \$3, \$4, \$6, \$7, \$8, \$9, \$10, \$11, \$13, "EUR"}'
 } > smn.tsv
 SH
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "${GENOME_DIR}:/genome" -w "/genome/${P}/main_smn" \

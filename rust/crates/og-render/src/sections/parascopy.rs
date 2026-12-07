@@ -31,6 +31,9 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         "SMN1 copies: {}",
         dot(smn1, "text", &format!("{PATH}.smn1"))?
     )];
+    if let Some(pop) = d.get("population")?.filter(|v| truthy(v)) {
+        out.push(model_line(&py(pop)?));
+    }
     if let Some(mk) = d.get("smn1_marker")?.filter(|v| truthy(v)) {
         let path = format!("{PATH}.smn1_marker");
         let rsid = match get(mk, "rsid", &path)?.filter(|v| truthy(v)) {
@@ -65,6 +68,24 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     out.push(cyp21a2_line(d.get("cyp21a2")?)?);
     out.extend(dosage_lines(d.get("dosage")?)?);
     Ok(out)
+}
+
+/// The Parascopy model step 35 ran, and what it means for the SMN1 count.
+/// Its psCN rests on sites that tell SMN1 from SMN2 in the model's
+/// population; Prodanov and Bansal 2022 found none reliable at SMN1 in the
+/// African samples of 1000 Genomes.
+fn model_line(pop: &str) -> String {
+    let name = match pop {
+        "AFR" => " (African)",
+        "AMR" => " (admixed American)",
+        "EAS" => " (East Asian)",
+        "EUR" => " (European)",
+        "SAS" => " (South Asian)",
+        _ => "",
+    };
+    format!(
+        "Parascopy model: {pop}{name}, from 1000 Genomes samples. Which copy is SMN1 rests on sites whose reliability differs by ancestry, and the method's authors found none reliable at SMN1 in African samples. When the sample's ancestry is not the model's, treat the SMN1 count as uncertain and confirm it clinically (MLPA or qPCR)"
+    )
 }
 
 /// The other loci of the catalog (`d.get("loci") or []`).

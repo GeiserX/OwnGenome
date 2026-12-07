@@ -182,7 +182,9 @@ mkdir -p "$WORK"
 run_in --cpus "${THREADS}" --memory 8g "${PARASCOPY_IMAGE}" \
   parascopy depth -i "$(cpath "$BAM")::${SAMPLE}" -f "$REF_FASTA_C" "${BACKGROUND[@]}" \
     -o "$(cpath "${OUTDIR}/depth.part")" -@ "${THREADS}"
-header() { printf 'chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\n'; }
+# model_population: the 1000 Genomes population of the model that ran, so the
+# reports can name it (psCN rests on sites whose reliability differs by ancestry).
+header() { printf 'chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\tmodel_population\n'; }
 TABLES=()
 # shellcheck disable=SC2086  # one word per row, checked above
 for spec in $SPECS; do
@@ -220,7 +222,7 @@ for spec in $SPECS; do
     if {
       header
       gzip -dc "${WORK}/${name}/res.samples.bed.gz" \
-        | awk -F'\t' -v OFS='\t' '!/^#/ {print $1, $2, $3, $4, $6, $7, $8, $9, $10, $11, $13}'
+        | awk -F'\t' -v OFS='\t' -v pop="$POP" '!/^#/ {print $1, $2, $3, $4, $6, $7, $8, $9, $10, $11, $13, pop}'
     } > "$out"; then
       continue
     fi
@@ -235,8 +237,8 @@ for spec in $SPECS; do
   chrom=${region%%:*} span=${region#*:}
   {
     header
-    printf '%s\t%s\t%s\t%s\tnot assessed: %s\t.\t.\tnot assessed: %s\t.\t.\t.\n' \
-      "$chrom" "$((${span%-*} - 1))" "${span#*-}" "${model%.gz}" "$reason" "$reason"
+    printf '%s\t%s\t%s\t%s\tnot assessed: %s\t.\t.\tnot assessed: %s\t.\t.\t.\t%s\n' \
+      "$chrom" "$((${span%-*} - 1))" "${span#*-}" "${model%.gz}" "$reason" "$reason" "$POP"
   } > "$out"
 done
 # A table of a row no longer in the catalog would read as this run's result,

@@ -116,7 +116,7 @@ process PARASCOPY {
     models=${parascopy_data}/models_GRCh38_1KGP/${params.parascopy_population}
     [ -d "\$models" ] || { echo "ERROR: no Parascopy models \$models (populations: AFR AMR EAS EUR SAS)" >&2; exit 1; }
     parascopy depth -i ${bam}::${meta.id} -f ${reference} ${background} -o depth -@ ${task.cpus}
-    header() { printf 'chrom\\tstart\\tend\\tlocus\\tagCN_filter\\tagCN\\tagCN_qual\\tpsCN_filter\\tpsCN\\tpsCN_qual\\thomologous_regions\\n'; }
+    header() { printf 'chrom\\tstart\\tend\\tlocus\\tagCN_filter\\tagCN\\tagCN_qual\\tpsCN_filter\\tpsCN\\tpsCN_qual\\thomologous_regions\\tmodel_population\\n'; }
     mkdir -p ${meta.id}_parascopy
     loci='${loci}'  # model|region|table per row; quoted, as | would start a pipe
     for spec in \$loci; do
@@ -139,7 +139,7 @@ process PARASCOPY {
             if {
                 header
                 gzip -dc ${meta.id}_parascopy/\$name/res.samples.bed.gz \\
-                    | awk -F'\\t' -v OFS='\\t' '!/^#/ {print \$1, \$2, \$3, \$4, \$6, \$7, \$8, \$9, \$10, \$11, \$13}'
+                    | awk -F'\\t' -v OFS='\\t' -v pop=${params.parascopy_population} '!/^#/ {print \$1, \$2, \$3, \$4, \$6, \$7, \$8, \$9, \$10, \$11, \$13, pop}'
             } > "\$out"; then
                 continue
             fi
@@ -150,8 +150,8 @@ process PARASCOPY {
         echo "WARNING: \$model: not assessed: \$reason" >&2
         rm -rf ${meta.id}_parascopy/\$name
         chrom=\${region%%:*} span=\${region#*:}
-        { header; printf '%s\\t%s\\t%s\\t%s\\t%s\\t.\\t.\\t%s\\t.\\t.\\t.\\n' "\$chrom" "\$((\${span%-*} - 1))" "\${span#*-}" \\
-            "\${model%.gz}" "not assessed: \$reason" "not assessed: \$reason"; } > "\$out"
+        { header; printf '%s\\t%s\\t%s\\t%s\\t%s\\t.\\t.\\t%s\\t.\\t.\\t.\\t%s\\n' "\$chrom" "\$((\${span%-*} - 1))" "\${span#*-}" \\
+            "\${model%.gz}" "not assessed: \$reason" "not assessed: \$reason" ${params.parascopy_population}; } > "\$out"
     done
     rm -rf depth
     # end of the paralog loci
@@ -251,7 +251,7 @@ process PARASCOPY {
     mkdir -p ${meta.id}_parascopy
     loci='${loci}'  # model|region|table per row; quoted, as | would start a pipe
     for spec in \$loci; do
-        printf 'chrom\\tstart\\tend\\tlocus\\tagCN_filter\\tagCN\\tagCN_qual\\tpsCN_filter\\tpsCN\\tpsCN_qual\\thomologous_regions\\n' \\
+        printf 'chrom\\tstart\\tend\\tlocus\\tagCN_filter\\tagCN\\tagCN_qual\\tpsCN_filter\\tpsCN\\tpsCN_qual\\thomologous_regions\\tmodel_population\\n' \\
             > ${meta.id}_\${spec##*|}_copy_number.tsv
     done
     printf 'metric\\tvalue\\nstatus\\tnot assessed\\nalpha_globin_genes\\t.\\nestimate\\t.\\nhba2_depth\\t0\\nhba1_depth\\t0\\nflank_left_depth\\t0\\nflank_right_depth\\t0\\nmapq0_share\\t0\\nmessage\\tstub\\n' \\

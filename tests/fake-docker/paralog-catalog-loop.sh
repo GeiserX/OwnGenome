@@ -100,14 +100,19 @@ for t in smn gba pms2; do
 done
 [ "$(awk -F'\t' 'NR == 2 {print $4 "/" $6}' "${OUT}/sample1_gba_copy_number.tsv")" = GBA/4 ] \
   || fail "the GBA table does not carry Parascopy's row: $(cat "${OUT}/sample1_gba_copy_number.tsv")"
-[ "$(head -n 1 "${OUT}/sample1_smn_copy_number.tsv")" = "$(printf 'chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions')" ] \
+[ "$(head -n 1 "${OUT}/sample1_smn_copy_number.tsv")" = "$(printf 'chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_qual\tpsCN_filter\tpsCN\tpsCN_qual\thomologous_regions\tmodel_population')" ] \
   || fail "the SMN table header changed: $(head -n 1 "${OUT}/sample1_smn_copy_number.tsv")"
+pop_of() { awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "model_population") c = i} NR == 2 {print $c}' "$1"; }
+[ "$(pop_of "${OUT}/sample1_smn_copy_number.tsv")" = EUR ] \
+  || fail "the SMN table does not name the EUR model: $(cat "${OUT}/sample1_smn_copy_number.tsv")"
 
 # --- another population -----------------------------------------------------------
 : > "$FAKE_DOCKER_LOG"
 PARALOG_LOCI="$L" PARASCOPY_POPULATION=AFR run_expect 0 afr "${SCRIPTS}/35-paralogs.sh" sample1
 want="${M}/AFR/SMN1.gz ${M}/AFR/GBA.gz ${M}/AFR/PMS2.gz "
 [ "$(call_models)" = "$want" ] || fail "AFR cn-using models: '$(call_models)', want '${want}'"
+[ "$(pop_of "${OUT}/sample1_smn_copy_number.tsv")" = AFR ] \
+  || fail "the SMN table does not name the AFR model: $(cat "${OUT}/sample1_smn_copy_number.tsv")"
 
 # --- a region without reads: not assessed, no call --------------------------------
 : > "$FAKE_DOCKER_LOG"
@@ -128,6 +133,8 @@ case "$(na "${OUT}/sample1_pms2_copy_number.tsv")" in
   "not assessed: no model PMS2.gz in the installed Parascopy data"*) ;;
   *) fail "the PMS2 table does not name the missing model: $(cat "${OUT}/sample1_pms2_copy_number.tsv")" ;;
 esac
+[ "$(pop_of "${OUT}/sample1_pms2_copy_number.tsv")" = EUR ] \
+  || fail "the not-assessed PMS2 table does not name the model population: $(cat "${OUT}/sample1_pms2_copy_number.tsv")"
 case "$(na "${OUT}/sample1_gba_copy_number.tsv")" in
   "not assessed: parascopy cn-using failed"*) ;;
   *) fail "the GBA table does not say Parascopy failed: $(cat "${OUT}/sample1_gba_copy_number.tsv")" ;;
