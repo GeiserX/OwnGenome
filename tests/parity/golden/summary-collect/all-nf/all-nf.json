@@ -13575,14 +13575,14 @@
       "repeat": "promoter TA repeat",
       "source": "Gammal et al. 2016, PMID 26417955",
       "status": "read",
-      "genotype": "*28/TA9",
+      "genotype": "TA7/TA9",
       "ta_units": [
        8,
        10
       ],
       "pharmcat": ".",
       "agreement": "not_compared",
-      "reading": "*28/TA9 (TA7/TA9, 8/10 TA units as ExpansionHunter counts them): a TA length outside TA5 to TA8 is not a named allele here, so its function is not read and it is not compared with PharmCAT (step 7)."
+      "reading": "TA7/TA9 (8/10 TA units as ExpansionHunter counts them): a TA length outside TA5 to TA8 is not a named allele here, so its function is not read and it is not compared with PharmCAT (step 7)."
      },
      {
       "locus": "SLC6A4",

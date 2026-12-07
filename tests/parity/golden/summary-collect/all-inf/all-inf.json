@@ -506,14 +506,14 @@
       "repeat": "promoter TA repeat",
       "source": "Gammal et al. 2016, PMID 26417955",
       "status": "read",
-      "genotype": "*1/*28",
+      "genotype": "TA6/TA7",
       "ta_units": [
        7,
        8
       ],
       "pharmcat": ".",
       "agreement": "not_compared",
-      "reading": "*1/*28 (TA6/TA7, 7/8 TA units as ExpansionHunter counts them): 1 decreased-function allele (*28 and *37 are decreased function). Not compared with PharmCAT (no unambiguous UGT1A1 call from step 27)."
+      "reading": "TA6/TA7 (*1/*28 at the promoter, 7/8 TA units as ExpansionHunter counts them): 1 decreased-function allele (*28 and *37 are decreased function). The repeat does not read coding alleles such as *6, so it does not tell *1 from *6 on a TA6 copy. Not compared with PharmCAT (no unambiguous UGT1A1 call from step 27)."
      },
      {
       "locus": "SLC6A4",

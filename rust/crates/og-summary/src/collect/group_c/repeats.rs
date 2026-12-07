@@ -1490,13 +1490,15 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
             ),
         );
     };
-    let names: Vec<String> = cn
+    // The genotype is the TA length of each copy. The repeat is only the
+    // promoter: a TA6 copy can still carry a coding allele such as *6
+    // (rs4148323), so a star name is the promoter allele, not the haplotype.
+    let names: Vec<Option<&str>> = cn.iter().map(|n| ugt1a1_name(*n)).collect();
+    let dec = names
         .iter()
-        .map(|n| ugt1a1_name(*n).map_or_else(|| format!("TA{}", n - 1), str::to_owned))
-        .collect();
-    let genotype = names.join("/");
-    let dec = names.iter().filter(|n| *n == "*28" || *n == "*37").count();
-    let ta = cn
+        .filter(|n| matches!(n, Some("*28" | "*37")))
+        .count();
+    let genotype = cn
         .iter()
         .map(|n| format!("TA{}", n - 1))
         .collect::<Vec<_>>()
@@ -1508,18 +1510,19 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
             "ta_units",
             Value::Array(cn.iter().map(|v| Value::Int(*v)).collect()),
         );
-    let mut reading = format!(
-        "{genotype} ({ta}, {}/{} TA units as ExpansionHunter counts them): ",
-        cn[0], cn[1]
-    );
-    if !cn.iter().all(|n| ugt1a1_name(*n).is_some()) {
-        reading += "a TA length outside TA5 to TA8 is not a named allele here, so its function is not read and it is not compared with PharmCAT (step 7).";
+    let units = format!("{}/{} TA units as ExpansionHunter counts them", cn[0], cn[1]);
+    if names.iter().any(Option::is_none) {
+        let reading = format!(
+            "{genotype} ({units}): a TA length outside TA5 to TA8 is not a named allele here, so its function is not read and it is not compared with PharmCAT (step 7)."
+        );
         return out
             .set("pharmcat", s("."))
             .set("agreement", s("not_compared"))
             .set("reading", s(&reading))
             .val();
     }
+    let stars = names.iter().flatten().copied().collect::<Vec<_>>().join("/");
+    let mut reading = format!("{genotype} ({stars} at the promoter, {units}): ");
     reading += &if dec == 0 {
         "no decreased-function TA allele.".to_owned()
     } else {
@@ -1528,6 +1531,7 @@ fn ugt1a1(c: &Ctx<'_>, by: &IndexMap<String, Sized>, cpic: State) -> Value {
             if dec > 1 { "s" } else { "" }
         )
     };
+    reading += " The repeat does not read coding alleles such as *6, so it does not tell *1 from *6 on a TA6 copy.";
     let (mut pc, mut agreement) = (".".to_owned(), "not_compared");
     let readable = !matches!(cpic, State::Failed | State::Unreadable);
     let row = c

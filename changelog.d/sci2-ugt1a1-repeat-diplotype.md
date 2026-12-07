@@ -1,0 +1,1 @@
+- Stop naming the UGT1A1 promoter TA repeat as a whole-gene star diplotype such as `*1/*28`: the genotype now gives the TA lengths (such as TA6/TA7), the star names are called promoter alleles, and the reading says the repeat does not read coding alleles such as `*6`, so a TA6 copy is not proof of `*1`.
