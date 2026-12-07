@@ -23,26 +23,29 @@ pub enum Missing {
 
 const TOOLS_START: &str = "def known_tools = [";
 
-static QUOTED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"'([^'\n]*)'").expect("a valid pattern"));
 static SWITCHES_START: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^SWITCHES=\(").expect("a valid pattern"));
+    LazyLock::new(|| Regex::new(r"(?m)^[ \t]*SWITCHES=\(").expect("a valid pattern"));
 
 /// Every single-quoted name between `def known_tools = [` and the first `]`
-/// after it. Every quoted name is kept, whatever its characters, so a name
-/// a check does not expect is reported rather than dropped.
+/// after it: the text between each odd quote and the next one. Every name
+/// is kept, whatever its characters, so a name a check does not expect is
+/// reported rather than dropped. A quote that is never closed keeps the
+/// text after it as a name too, so a typo there is reported, not lost.
 pub fn known_tools(main_nf: &str) -> Result<BTreeSet<String>, Missing> {
     let start = main_nf.find(TOOLS_START).ok_or(Missing::Start)?;
     let rest = &main_nf[start + TOOLS_START.len()..];
     let end = rest.find(']').ok_or(Missing::End)?;
-    Ok(QUOTED
-        .captures_iter(&rest[..end])
-        .map(|c| c[1].to_owned())
+    Ok(rest[..end]
+        .split('\'')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
         .collect())
 }
 
-/// The words between `SWITCHES=(` at the start of a line and the first `)`
-/// after it.
+/// The words between `SWITCHES=(` at the start of a line (after blanks,
+/// as Bash allows) and the first `)` after it. A commented-out assignment
+/// is not the list.
 pub fn switches(run_all: &str) -> Result<BTreeSet<String>, Missing> {
     let start = SWITCHES_START.find(run_all).ok_or(Missing::Start)?;
     let rest = &run_all[start.end()..];
@@ -65,6 +68,8 @@ mod tests {
         assert_eq!(known_tools("def known_tools = []"), Ok(set(&[])));
         assert_eq!(known_tools("def tools = ['vep']"), Err(Missing::Start));
         assert_eq!(known_tools("def known_tools = ['vep'"), Err(Missing::End));
+        let typo = "def known_tools = [\n    'vep',\n    'typo\n]";
+        assert_eq!(known_tools(typo), Ok(set(&["vep", "typo\n"])));
     }
 
     #[test]
@@ -73,7 +78,8 @@ mod tests {
             "# SWITCHES=(COMMENT)\nSWITCHES=(A B\n  C)\nfor v in \"${SWITCHES[@]}\"; do :; done\n";
         assert_eq!(switches(sh), Ok(set(&["A", "B", "C"])));
         assert_eq!(switches("SWITCHES=()\n"), Ok(set(&[])));
-        assert_eq!(switches("  SWITCHES=(A)\n"), Err(Missing::Start));
+        assert_eq!(switches("  SWITCHES=(A)\n"), Ok(set(&["A"])));
+        assert_eq!(switches("# SWITCHES=(A)\n"), Err(Missing::Start));
         assert_eq!(switches("SWITCHES=(A B\n"), Err(Missing::End));
     }
 
