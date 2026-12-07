@@ -119,7 +119,7 @@
     chr15:23000001-50000000  27.0MB (1.5 MB in a band left out)
   F_ROH: 1.0000 (34.0 MB in runs of 5 MB or more); nearest: no band (one chromosome holds most of the runs)
   ** chr15 carries 27.0 MB, more than 50% of the length in runs of 5 MB or more: both copies may come from one parent (uniparental isodisomy) **
-  No listed imprinting-disorder region overlaps the flagged runs on chr15 (assets/imprinted_regions.tsv); a recessive variant in the run, if there is one, would be homozygous
+  The summary lists no imprinted region on chr15 (assets/imprinted_regions.tsv names whole chromosomes, not exact spans); a recessive variant in the run, if there is one, would read homozygous (check copy number: a deletion of one copy reads the same)
   Long runs concentrated on one chromosome, with few elsewhere, are the sign of isodisomy: both copies of that chromosome from one parent. They can also be chance in a child of related parents. Which parent gave both copies cannot be told without the parents' samples, and a heterodisomy (two different copies from one parent) leaves no runs at all. The parents' genotypes confirm a UPD. Where an imprinted region is listed, a methylation test of that region tests for its imprinting disorder; on its own it does not prove a UPD (docs/11-roh-analysis.md).
   F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more.
   Left out in centromere and heterochromatin bands: 46.5 MB
