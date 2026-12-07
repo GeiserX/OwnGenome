@@ -1,0 +1,1 @@
+- Blood groups: a multi-base marker (a deletion null such as Vel's SMIM1 c.64_80del) is now read as a reference call when two or more adjacent 0/0 gVCF blocks together cover its whole REF span, as DeepVariant writes them where the GQ bin changes. Before, the marker stayed unread and the whole Vel, Langereis, Junior, H or secretor row could be "not determined".
