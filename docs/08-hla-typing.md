@@ -128,11 +128,12 @@ The report (step 24 and the text report) lists each T1K row and then derives thr
 | Line | Rule |
 |---|---|
 | DQ2.5 | a DQA1\*05 allele and a DQB1\*02 allele. "Likely cis" when DRB1\*03 is present (the two usually sit together on that haplotype), "possible trans" when it is not, "phase unknown" when DRB1 has no confident call |
-| DQ2.2 | DQA1\*02:01 and DQB1\*02:02 |
+| DQ2.2 | a DQA1\*02 allele and a DQB1\*02 allele (usually DQA1\*02:01 with DQB1\*02:02, in cis or trans) |
 | DQ8 | a DQA1\*03 allele and DQB1\*03:02 |
 | DQB1\*02 copies | how many DQB1 alleles are DQB1\*02: 0, 1 or 2 when both copies are resolved. With one reported allele, the dose is undetermined |
+| DQA1\*05 copies | the same count for DQA1\*05, the other half of DQ2.5. DQA1\*05 alone is common and carries little risk without DQB1\*02 |
 
-The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disease to the DQA1\*05/DQB1\*02 heterodimer in cis or trans, and Karell 2003 (Hum Immunol, PMID 12651074), which names DQ8 as DQA1\*03-DQB1\*03:02 and found that 57 of the 61 patients with neither DQ2.5 nor DQ8 carried one half of DQ2.5, such as the DQB1\*02 of DQ2.2. Each line reads present, absent or uncertain (only some of T1K's tied candidates fit). When DQA1 or DQB1 is missing or low confidence (a quality of 0 or below), the line says "not determined" and why.
+The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disease to the DQA1\*05/DQB1\*02 heterodimer in cis or trans, and Karell 2003 (Hum Immunol, PMID 12651074), which names DQ8 as DQA1\*03-DQB1\*03:02 and found that 57 of the 61 patients with neither DQ2.5 nor DQ8 carried one half of DQ2.5, either DQA1\*05 or DQB1\*02. The DQ2.2 rule follows the UK NEQAS and BSHI coeliac guideline (Pritchard 2024, Int J Immunogenet, doi:10.1111/iji.12649), which defines DQ2.2 as DQA1\*02 with DQB1\*02. Each line reads present, absent or uncertain (only some of T1K's tied candidates fit). When DQA1 or DQB1 is missing or low confidence (a quality of 0 or below), the line says "not determined" and why.
 
 **Alleles present or absent.** `bin/hla_alleles.tsv` lists each allele with what it is associated with and the primary paper (PubMed id and citation). An allele group matches at a field boundary: `B*27` matches `B*27:05:02`, `B*57:01` matches `B*57:01:01`. The table sits in `bin/` because the report containers mount only that folder.
 

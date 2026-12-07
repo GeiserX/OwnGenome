@@ -229,6 +229,7 @@
     HLA-A    A*02:01 (quality inf) / A*01:01 (quality inf)
   Coeliac DQ: not determined (HLA-DQA1 not typed; HLA-DQB1 not typed)
   DQB1*02 copies: not determined
+  DQA1*05 copies: not determined (the other half of DQ2.5; common, and low risk without DQB1*02)
   A*31:01 absent: carbamazepine hypersensitivity reactions in Europeans (McCormack 2011, N Engl J Med)
   B*15:02 not determined (HLA-B not typed): carbamazepine Stevens-Johnson syndrome in Han Chinese (Chung 2004, Nature)
   B*57:01 not determined (HLA-B not typed): abacavir hypersensitivity; flucloxacillin liver injury (Mallal 2008, N Engl J Med; Daly 2009, Nat Genet)

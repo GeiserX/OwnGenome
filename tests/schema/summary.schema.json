@@ -1346,6 +1346,19 @@
                 2,
                 null
                ]
+              },
+              "dqa1_05_dose": {
+               "type": [
+                "integer",
+                "null"
+               ],
+               "minimum": 0,
+               "enum": [
+                0,
+                1,
+                2,
+                null
+               ]
               }
              }
             },

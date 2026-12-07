@@ -298,6 +298,7 @@ fn the_coeliac_dq_types_and_the_dqb1_02_dose_follow_the_alleles() {
         ("absent", "absent")
     );
     assert_eq!(at(&c, &["dqb1_02_dose"]), &Value::Int(1));
+    assert_eq!(at(&c, &["dqa1_05_dose"]), &Value::Int(1));
     assert_eq!(schema_errors(&cis), Vec::<String>::new());
     let trans = coeliac(&hla_summary(
         &work,
@@ -328,6 +329,45 @@ fn the_coeliac_dq_types_and_the_dqb1_02_dose_follow_the_alleles() {
         ("absent", "present", "absent")
     );
     assert_eq!(at(&dq22, &["dq2_5_phase"]), &Value::Null);
+    // DQ2.2 is DQA1*02 with any DQB1*02, not only DQB1*02:02.
+    let dq22b = coeliac(&hla_summary(
+        &work,
+        "dq22b",
+        &[
+            ("HLA-DQA1", "DQA1*02:01:01", 40, Some(("DQA1*01:02:01", 40))),
+            ("HLA-DQB1", "DQB1*02:01:01", 40, Some(("DQB1*06:02:01", 40))),
+        ],
+    ));
+    assert_eq!(
+        (s(at(&dq22b, &["dq2_5"])), s(at(&dq22b, &["dq2_2"]))),
+        ("absent", "present")
+    );
+    // The alpha half of DQ2.5 alone: every named type is absent, so the
+    // DQA1*05 dose is the only line that shows it.
+    let half = hla_summary(
+        &work,
+        "half",
+        &[
+            ("HLA-DQA1", "DQA1*05:05:01", 40, Some(("DQA1*01:02:01", 40))),
+            ("HLA-DQB1", "DQB1*03:01:01", 40, Some(("DQB1*06:02:01", 40))),
+        ],
+    );
+    let h = coeliac(&half);
+    assert_eq!(
+        (
+            s(at(&h, &["dq2_5"])),
+            s(at(&h, &["dq2_2"])),
+            s(at(&h, &["dq8"]))
+        ),
+        ("absent", "absent", "absent")
+    );
+    assert_eq!(at(&h, &["dqb1_02_dose"]), &Value::Int(0));
+    assert_eq!(at(&h, &["dqa1_05_dose"]), &Value::Int(1));
+    assert_eq!(schema_errors(&half), Vec::<String>::new());
+    let (txt, page) = reports(&half);
+    let w = "DQA1*05 copies: 1 (the other half of DQ2.5; common, and low risk without DQB1*02)";
+    assert!(txt.contains(w), "{txt}");
+    assert!(page.contains(&og_render::escape::e(w).into_owned()));
     let dq8 = coeliac(&hla_summary(
         &work,
         "dq8",
@@ -382,6 +422,7 @@ fn the_coeliac_dq_types_and_the_dqb1_02_dose_follow_the_alleles() {
         "T1K's single allele requires an explicit unknown dose"
     );
     assert_eq!(s(at(&hom, &["reason"])), "HLA-DQA1 not typed");
+    assert_eq!(at(&hom, &["dqa1_05_dose"]), &Value::Null);
     let _ = fs::remove_dir_all(work);
 }
 
@@ -478,6 +519,7 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let want = [
         "Coeliac DQ: DQ2.5 present, phase unknown (HLA-DRB1 not typed); DQ2.2 absent; DQ8 absent",
         "DQB1*02 copies: 1",
+        "DQA1*05 copies: 1 (the other half of DQ2.5; common, and low risk without DQB1*02)",
         "B*57:01 present: abacavir hypersensitivity; flucloxacillin liver injury",
         "C*06:02 not determined (HLA-C not typed)",
     ];

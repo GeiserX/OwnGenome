@@ -98,7 +98,7 @@ fn rank(state: &Value) -> u8 {
 }
 
 /// The derived HLA lines both reports print: the coeliac DQ line, the
-/// DQB1*02 dose and the allele table, present ones first.
+/// DQB1*02 and DQA1*05 doses and the allele table, present ones first.
 pub fn hla_derived_lines(d: Option<&Value>) -> Result<Vec<String>, Malformed> {
     let Some(d) = d.filter(|v| truthy(v)) else {
         return Ok(Vec::new());
@@ -131,6 +131,16 @@ pub fn hla_derived_lines(d: Option<&Value>) -> Result<Vec<String>, Malformed> {
         Some(v) => py(v)?,
     };
     out.push(format!("DQB1*02 copies: {dose}"));
+    // A summary written before the DQA1*05 dose existed has no such key.
+    if let Some(v) = get(c, "dqa1_05_dose", cp)? {
+        let dose = match v {
+            Value::Null => "not determined".to_owned(),
+            v => py(v)?,
+        };
+        out.push(format!(
+            "DQA1*05 copies: {dose} (the other half of DQ2.5; common, and low risk without DQB1*02)"
+        ));
+    }
     let mut alleles: Vec<&Value> = items(
         get(d, "alleles", p)?.filter(|v| truthy(v)),
         "sections.hla.data.derived.alleles",

@@ -312,6 +312,7 @@
     HLA-DRB1 DRB1*04:01 (quality 40) / DRB1*07:01 (quality 40)
   Coeliac DQ: not determined (HLA-DQA1 low confidence)
   DQB1*02 copies: not determined
+  DQA1*05 copies: not determined (the other half of DQ2.5; common, and low risk without DQB1*02)
   DRB1*04:01 present: rheumatoid arthritis, shared epitope allele (Gregersen 1987, Arthritis Rheum)
   DQB1*06:02 uncertain: narcolepsy with cataplexy (Mignot 2001, Am J Hum Genet)
   DRB1*15:01 absent: multiple sclerosis (Barcellos 2003, Am J Hum Genet)

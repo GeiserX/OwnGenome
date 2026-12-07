@@ -209,8 +209,8 @@ fn both(a: Match, b: Match) -> &'static str {
     }
 }
 
-/// The DQ haplotypes, the DQB1*02 dose and each table allele present or
-/// absent.
+/// The DQ haplotypes, the DQB1*02 and DQA1*05 doses and each table allele
+/// present or absent.
 fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Result<Value, String> {
     let mut by: indexmap::IndexMap<&str, &Locus> = indexmap::IndexMap::new();
     for l in loci {
@@ -244,13 +244,20 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         .set("dq2_5", Value::Null)
         .set("dq2_5_phase", Value::Null)
         .set("dq2_2", Value::Null)
-        .set("dq8", Value::Null)
-        .set("dqb1_02_dose", Value::Null);
-    if let Some(dqb) = dqb.filter(|l| l.alleles.len() == 2) {
-        let m: Vec<Match> = dqb.alleles.iter().map(|a| matches(a, "DQB1*02")).collect();
-        if !m.contains(&Match::Mixed) {
-            let n = m.iter().filter(|x| **x == Match::Yes).count();
-            co.put("dqb1_02_dose", count(n));
+        .set("dq8", Value::Null);
+    // The copies of each half of DQ2.5. A DQ2/DQ8-negative coeliac patient
+    // almost always carries one half (Karell 2003), so both doses are shown.
+    for (l, group, key) in [
+        (dqb, "DQB1*02", "dqb1_02_dose"),
+        (dqa, "DQA1*05", "dqa1_05_dose"),
+    ] {
+        co.put(key, Value::Null);
+        if let Some(l) = l.filter(|l| l.alleles.len() == 2) {
+            let m: Vec<Match> = l.alleles.iter().map(|a| matches(a, group)).collect();
+            if !m.contains(&Match::Mixed) {
+                let n = m.iter().filter(|x| **x == Match::Yes).count();
+                co.put(key, count(n));
+            }
         }
     }
     if let (Some(dqa), Some(dqb)) = (dqa, dqb) {
@@ -260,7 +267,7 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         co.put("dq2_5", s(dq25));
         co.put(
             "dq2_2",
-            s(both(carries(dqa, "DQA1*02:01"), carries(dqb, "DQB1*02:02"))),
+            s(both(carries(dqa, "DQA1*02"), carries(dqb, "DQB1*02"))),
         );
         co.put(
             "dq8",

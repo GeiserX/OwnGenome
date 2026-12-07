@@ -13589,7 +13589,8 @@
       "dq2_5_phase": "likely cis (DRB1*03 present)",
       "dq2_2": "present",
       "dq8": "absent",
-      "dqb1_02_dose": 2
+      "dqb1_02_dose": 2,
+      "dqa1_05_dose": 1
      },
      "alleles": [
       {
