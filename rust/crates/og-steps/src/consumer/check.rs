@@ -7,9 +7,9 @@ use rustc_hash::FxHashSet;
 
 use super::{Args, Usage, chrom_index, head, py_repr, py_repr_list, zip};
 
-pub const HEADER_23ANDME: &str = "# rsid\tchromosome\tposition\tgenotype";
-pub const HEADER_ANCESTRY: &str = "rsid\tchromosome\tposition\tallele1\tallele2";
-pub const ANCESTRY_FIRST: &str = "#AncestryDNA raw data download";
+pub(crate) const HEADER_23ANDME: &str = "# rsid\tchromosome\tposition\tgenotype";
+pub(crate) const HEADER_ANCESTRY: &str = "rsid\tchromosome\tposition\tallele1\tallele2";
+pub(crate) const ANCESTRY_FIRST: &str = "#AncestryDNA raw data download";
 
 /// The two layouts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,7 +129,7 @@ enum Part {
 
 /// The strict reader, fed one line at a time, so a file is checked as it is
 /// written and never held whole. [`check_text`] feeds it a whole text.
-pub struct Checker<'p> {
+pub(crate) struct Checker<'p> {
     path: &'p str,
     layout: Layout,
     /// Lines fed so far.
@@ -325,7 +325,7 @@ impl<'p> Checker<'p> {
 }
 
 /// Every problem of `data` read as `layout`; `path` names it in each one.
-pub fn check_text(path: &str, data: &[u8], layout: Layout) -> Vec<String> {
+pub(crate) fn check_text(path: &str, data: &[u8], layout: Layout) -> Vec<String> {
     let mut c = Checker::new(path, layout, memchr::memchr_iter(b'\n', data).count() + 1);
     data.split_inclusive(|&b| b == b'\n')
         .for_each(|l| c.line(l));
