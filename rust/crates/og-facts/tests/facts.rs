@@ -3174,3 +3174,36 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+/// GQ and DP do not say whether reads came from the gene or from a
+/// near-identical copy. A hit in a gene the coverage map marks paralog
+/// (PMS2 here: step 16b could not read it, reasons segdup) stays at medium
+/// confidence and says why; a hit in a gene without one stays high.
+#[test]
+fn a_hit_in_a_paralog_gene_is_never_high_confidence() {
+    let brca2 = hit("chr13", 32_320_000, "BRCA2", "het", "Pathogenic", 2, None);
+    let pms2 = hit("chr7", 5_990_000, "PMS2", "het", "Pathogenic", 2, None);
+    let sections = full_sections().replacen(&brca2, &format!("{brca2},{pms2}"), 1);
+    let (b, _) = run("paralog-confidence", &sections);
+    let f = facts(&b)
+        .iter()
+        .find(|f| st(f, &["gene"]) == "PMS2")
+        .expect("a PMS2 fact");
+    assert_eq!(st(f, &["confidence", "level"]), "medium");
+    let basis = st(f, &["confidence", "basis"]);
+    assert!(
+        basis.starts_with("GQ 60, DP 35; PMS2 has a near-identical copy elsewhere"),
+        "{basis}"
+    );
+    assert!(
+        st(f, &["summary"]).contains("PMS2 has a near-identical copy elsewhere in the genome"),
+        "{}",
+        st(f, &["summary"])
+    );
+    let control = facts(&b)
+        .iter()
+        .find(|f| st(f, &["gene"]) == "BRCA2")
+        .expect("a BRCA2 fact");
+    assert_eq!(st(control, &["confidence", "level"]), "high");
+    assert_eq!(st(control, &["confidence", "basis"]), "GQ 60, DP 35");
+}

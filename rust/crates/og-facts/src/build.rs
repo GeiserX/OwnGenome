@@ -372,6 +372,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
     let Some(data) = section(summary, "clinvar") else {
         return;
     };
+    let paralog = paralog_genes(summary);
     // ClinVar VariationIDs, from the hits table (its clinvar_id column).
     let mut variation: BTreeMap<String, i128> = BTreeMap::new();
     let table = dir.join(format!("clinvar/{sample}_clinvar_hits.tsv"));
@@ -578,7 +579,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
         let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
-        let (conf, basis) = match (dp, gq) {
+        let (conf, mut basis) = match (dp, gq) {
             _ if genotype_unclear => (
                 "medium",
                 format!(
@@ -600,6 +601,19 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 "medium",
                 "no depth or genotype quality on the call".to_owned(),
             ),
+        };
+        // GQ and DP do not measure whether a read belongs to this gene or to
+        // a near-identical copy: a gene the coverage map marks paralog keeps
+        // its call at medium, with the reason. The check is per gene, as the
+        // callability catalogue measures it, not per position.
+        let paralog_gene = paralog.contains(&gene);
+        let conf = if paralog_gene {
+            basis.push_str(&format!(
+                "; {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position)"
+            ));
+            "medium"
+        } else {
+            conf
         };
         let mut genotype = obj([
             ("call_state", s("alt")),
@@ -688,6 +702,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         }
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
+        }
+        if paralog_gene {
+            summary_text.push_str(&format!(" {gene} has a near-identical copy elsewhere in the genome. Short reads can place a variant in the wrong copy, so confirm it with a clinical test that tells the copies apart."));
         }
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),
@@ -1997,6 +2014,28 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
     Some(format!("{prefix}{caller}{suffix}"))
 }
 
+/// True when a callability entry's reasons name a near-identical copy
+/// elsewhere in the genome (the coverage map's `paralog`).
+fn paralog_reasons(e: &Value) -> bool {
+    list(e, &["reasons"]).iter().any(|r| {
+        matches!(r, Value::Str(t) if matches!(t.as_str(), "segdup" | "collapsed" | "false_duplication"))
+    })
+}
+
+/// The genes the coverage map marks `paralog`: step 16b could not read them
+/// and their callability entry names a near-identical copy.
+fn paralog_genes(summary: &Value) -> HashSet<String> {
+    let Some(c) = section(summary, "callability") else {
+        return HashSet::new();
+    };
+    list(c, &["not_read"])
+        .iter()
+        .chain(list(c, &["not_read_owned"]))
+        .filter(|e| number(get(e, &["share"])).is_some() && paralog_reasons(e))
+        .filter_map(|e| text(e, &["gene"]).map(str::to_owned))
+        .collect()
+}
+
 /// The callability catalogue's verdict on a gene short reads did not read.
 fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
     let share = number(get(e, &["share"]));
@@ -2024,10 +2063,7 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64) -> Value {
             Some("not on the reference this run used".to_owned()),
         );
     };
-    let reason = if reasons
-        .iter()
-        .any(|r| matches!(*r, "segdup" | "collapsed" | "false_duplication"))
-    {
+    let reason = if paralog_reasons(e) {
         "paralog"
     } else if reasons.contains(&"ALT-only") {
         "other"
