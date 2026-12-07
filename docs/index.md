@@ -139,7 +139,7 @@ graph LR
 
 ## Support this project
 
-OwnGenome is free. [Support this project](support.md) lists the ways to help: a star, direct sponsorship, and affiliate links to a sequencing vendor (10% off a 30X WGS kit) and to hosting.
+OwnGenome is free. [Support this project](support.md) lists the ways to help: a star, direct sponsorship, and offers from a sequencing vendor (10% off a 30X WGS kit) and from hosting providers.
 
 ## License
 
