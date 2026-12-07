@@ -14944,7 +14944,8 @@
      },
      {
       "variant": "chrM:16189 T>C",
-      "af": 0.5
+      "af": 0.5,
+      "substitution": true
      }
     ],
     "polyc_tracts": [

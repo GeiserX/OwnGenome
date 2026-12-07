@@ -520,12 +520,19 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             .collect::<Vec<_>>()
             .join(",");
         if passing_alts.iter().any(|(_, a, _)| in_polyc(pos, &r[3], a)) {
-            polyc.push(
-                Obj::new()
-                    .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
-                    .set("af", round(af, 3))
-                    .val(),
-            );
+            let mut entry = Obj::new()
+                .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
+                .set("af", round(af, 3));
+            // A base change inside the tract (m.16189T>C) is not a length
+            // variant: it is listed with the tract calls, as artefact-prone,
+            // and named for what it is.
+            if passing_alts
+                .iter()
+                .all(|(_, a, _)| n_chars(a) == n_chars(&r[3]))
+            {
+                entry.put("substitution", Value::Bool(true));
+            }
+            polyc.push(entry.val());
         } else {
             // Flagged calls stay counted: the flags say why one is less
             // reliable, they never hide it.
