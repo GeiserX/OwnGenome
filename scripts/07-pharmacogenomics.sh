@@ -104,9 +104,9 @@ run_in \
 # wrote its chrM calls, og pgx mito-merge adds an MT-RNR1 line to a copy
 # of step 36's calls: a PASS allele PharmCAT names at AF 0.05 or more,
 # heteroplasmic included (CPIC sets no safe heteroplasmy level; the log gives
-# the AF), or Reference when there is none and the BAM has 20 reads or more
+# the AF), or Reference when there is none and the BAM has 59 reads or more
 # (samtools depth, MAPQ and base quality 20) at every position PharmCAT names
-# an allele at; no line, with the reason in the log, for a named allele below
+# an allele at (a normal-risk allele needs the same depth at the others); no line, with the reason in the log, for a named allele below
 # AF 0.05 (when no other is called) or filtered, or a position without that
 # depth (the PHARMCAT module does the same).
 OUTSIDE="${GENOME_DIR}/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv"
@@ -123,7 +123,7 @@ if [ -s "$MITO" ]; then
   if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then
     BAM_C="/genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
   else
-    echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be a named allele, not Reference."
+    echo "No BAM (aligned/${SAMPLE}_sorted.bam with .bai): MT-RNR1 can be an increased-risk named allele, not a normal-risk one or Reference."
   fi
   # shellcheck disable=SC2016  # $1 and $@ belong to the inner bash
   run_in \

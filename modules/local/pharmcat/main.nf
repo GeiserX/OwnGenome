@@ -33,8 +33,9 @@
     an MT-RNR1 line to a copy of the outside calls: a PASS allele PharmCAT
     names at AF 0.05 or more, heteroplasmic included (CPIC sets no safe
     heteroplasmy level; the log gives the AF), or Reference when there is
-    none and the BAM has 20 reads or more (samtools depth, MAPQ and base
-    quality 20) at every position PharmCAT names an allele at; no line, with
+    none and the BAM has 59 reads or more (samtools depth, MAPQ and base
+    quality 20) at every position PharmCAT names an allele at (a normal-risk
+    allele needs the same depth at the others); no line, with
     the reason in the task log, for a named allele below AF 0.05 (when no
     other is called) or filtered, or a position without that depth.
 
@@ -154,7 +155,7 @@ process PHARMCAT {
             samtools depth -a -Q 20 -q 20 -r chrM:648-1601 ${bam_file} > mtrnr1.depth
             MERGE+=(--depth mtrnr1.depth)
         else
-            echo "No BAM: MT-RNR1 can be a named allele, not Reference."
+            echo "No BAM: MT-RNR1 can be an increased-risk named allele, not a normal-risk one or Reference."
         fi
         og pgx mito-merge --jar /pharmcat/pharmcat.jar "\${MERGE[@]}" --out ${meta.id}.pharmcat_outside_calls.tsv
         OUTSIDE=${meta.id}.pharmcat_outside_calls.tsv FROM="PGX_CONSENSUS, and MT-RNR1 from MITO_VARIANTS"

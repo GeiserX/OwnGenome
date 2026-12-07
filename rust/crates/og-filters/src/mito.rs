@@ -1,5 +1,5 @@
 //! `og pgx mito-merge --jar pharmcat.jar --mito chrM.vcf.gz [--outside F]
-//! [--depth F] [--min-af 0.05] [--min-depth 20] --out F`: an MT-RNR1
+//! [--depth F] [--min-af 0.05] [--min-depth 59] --out F`: an MT-RNR1
 //! outside call for PharmCAT from the chrM calls (replaces
 //! `bin/pgx_mito_merge.py`).
 //!
@@ -17,7 +17,9 @@
 //! called and not called absent either: it holds `Reference` back, not a
 //! named allele at the floor, and the log names it. One such allele is the
 //! call; of several, the one PharmCAT ranks highest (increased risk, then
-//! uncertain, then normal).
+//! uncertain, then normal). A normal-risk or uncertain-risk allele is passed
+//! only when `--depth` shows `--min-depth` reads at the other named
+//! positions: it does not rule out an increased-risk allele there.
 //! With none, `Reference`, but only when `--depth` shows `--min-depth`
 //! reads or more at every named position. Anything else that makes the answer
 //! unsure holds every call back, with a line saying why ([`Held`]).
@@ -54,7 +56,13 @@ use crate::args::{self, ArgError, Spec};
 pub const MIN_AF: f64 = 0.05;
 /// The AF the log calls homoplasmic; below it, heteroplasmic.
 pub const HOMOPLASMIC: f64 = 0.95;
-pub const MIN_DEPTH: i128 = 20;
+/// The read depth `Reference` and a normal-risk or uncertain-risk allele
+/// need at every other named position: the lowest depth at which a change
+/// at the floor (AF 0.05) leaves at least one read 95% of the time
+/// (1 - 0.95^59 = 0.952). With fewer reads a caller can miss it for want of
+/// a single read. This is a lower bound: a caller needs more than one read,
+/// so the real detection limit at this depth is above AF 0.05.
+pub const MIN_DEPTH: i128 = 59;
 const GENE: &str = "MT-RNR1";
 const RESOURCE: &str = "org/pharmgkb/pharmcat/phenotype/MT_RNR1.json";
 const CHROMS: [&str; 4] = ["chrM", "MT", "M", "chrMT"];
@@ -582,6 +590,21 @@ pub fn decide(
     }
     if let Some(best) = best {
         let best = calls.remove(best);
+        // A normal-risk or uncertain-risk allele says nothing about the
+        // increased-risk positions: like Reference, it needs them read.
+        if best.rank != Rank::Increased {
+            let seen = format!(
+                "{} is called ({}; {})",
+                best.name, best.shown, best.function
+            );
+            if let Err(why) = covered(a, depth, min_depth, Some(best.pos)) {
+                lines.push(format!(
+                    "{seen}, but {why}: not passed, {GENE} stays No Result"
+                ));
+                lines.extend(held.iter().map(|h| format!("not passed: {h}")));
+                return (None, lines);
+            }
+        }
         let mut line = format!(
             "{GENE} {} passed to PharmCAT as an outside call ({}, {}; {})",
             best.name,
@@ -613,13 +636,42 @@ pub fn decide(
         ));
         return (None, lines);
     }
-    let Some(depth) = depth else {
-        lines.push(format!(
-            "no named {GENE} allele is called, but there is no read depth to show its positions were covered (no BAM): Reference not passed, {GENE} stays No Result"
-        ));
-        return (None, lines);
+    let (positions, lowest) = match covered(a, depth, min_depth, None) {
+        Ok(read) => read,
+        Err(why) => {
+            lines.push(format!(
+                "no named {GENE} allele is called, but {why}: Reference not passed, {GENE} stays No Result"
+            ));
+            return (None, lines);
+        }
     };
-    let positions: BTreeSet<i128> = named.iter().chain(&a.other).copied().collect();
+    lines.push(format!(
+        "{GENE} Reference passed to PharmCAT as an outside call: none of PharmCAT's {} named single-base alleles is called, and all {positions} named positions have depth {min_depth} or more (lowest {lowest}); {n_pass} PASS chrM records read",
+        a.snv.len(),
+    ));
+    (Some("Reference".to_owned()), lines)
+}
+
+/// Whether every named MT-RNR1 position but `skip` has `min_depth` reads:
+/// the number of positions checked and the lowest depth, or why not.
+fn covered(
+    a: &Alleles,
+    depth: Option<&HashMap<i128, i128>>,
+    min_depth: i128,
+    skip: Option<i128>,
+) -> Result<(usize, i128), String> {
+    let Some(depth) = depth else {
+        return Err(
+            "there is no read depth to show its positions were covered (no BAM)".to_owned(),
+        );
+    };
+    let positions: BTreeSet<i128> = a
+        .snv
+        .keys()
+        .map(|k| k.0)
+        .chain(a.other.iter().copied())
+        .filter(|p| Some(*p) != skip)
+        .collect();
     let at = |p: &i128| depth.get(p).copied().unwrap_or(0);
     let low: Vec<(i128, i128)> = positions
         .iter()
@@ -636,20 +688,13 @@ pub fn decide(
         if low.len() > 5 {
             shown.push_str(", ...");
         }
-        lines.push(format!(
-            "no named {GENE} allele is called, but {} of its {} positions have depth below {min_depth} ({shown}): Reference not passed, {GENE} stays No Result",
+        return Err(format!(
+            "{} of its {} positions have depth below {min_depth} ({shown})",
             low.len(),
             positions.len()
         ));
-        return (None, lines);
     }
-    let lowest = positions.iter().map(at).min().unwrap_or(0);
-    lines.push(format!(
-        "{GENE} Reference passed to PharmCAT as an outside call: none of PharmCAT's {} named single-base alleles is called, and all {} named positions have depth {min_depth} or more (lowest {lowest}); {n_pass} PASS chrM records read",
-        a.snv.len(),
-        positions.len()
-    ));
-    (Some("Reference".to_owned()), lines)
+    Ok((positions.len(), positions.iter().map(at).min().unwrap_or(0)))
 }
 
 /// The options of one run.
@@ -836,6 +881,57 @@ mod tests {
         assert!(lines[0].contains("1 of its 4 positions have depth below 20 (chrM:961 depth 19)"));
         let (call, _) = decide(&r, 1, &a, MIN_AF, None, 20);
         assert_eq!(call, None);
+    }
+
+    #[test]
+    fn a_normal_risk_allele_needs_the_increased_risk_positions_read() {
+        let a = alleles();
+        let r = [rec(827, "A", "G", Some(1.0))];
+        let mut d: HashMap<i128, i128> = [827, 961, 1095, 1555]
+            .into_iter()
+            .map(|p| (p, 500))
+            .collect();
+        let (call, lines) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        assert_eq!(call.as_deref(), Some("m.827A>G"), "{lines:?}");
+        // m.827A>G is normal risk: it does not rule out m.1555A>G.
+        d.insert(1555, 0);
+        let (call, lines) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        assert_eq!(call, None, "{lines:?}");
+        assert!(
+            lines[0].starts_with("m.827A>G is called (chrM:827 A>G AF 1.000; Normal risk), but 1 of its 3 positions have depth below"),
+            "{lines:?}"
+        );
+        // Its own position needs no depth: the record is the evidence.
+        d.insert(1555, 500);
+        d.remove(&827);
+        let (call, _) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        assert_eq!(call.as_deref(), Some("m.827A>G"));
+        let (call, lines) = decide(&r, 1, &a, MIN_AF, None, MIN_DEPTH);
+        assert_eq!(call, None, "{lines:?}");
+        // An increased-risk allele needs no depth elsewhere.
+        let r = [rec(1555, "A", "G", Some(1.0))];
+        let (call, _) = decide(&r, 1, &a, MIN_AF, None, MIN_DEPTH);
+        assert_eq!(call.as_deref(), Some("m.1555A>G"));
+    }
+
+    #[test]
+    fn reference_needs_the_depth_that_samples_a_change_at_the_floor() {
+        // The floor is the lowest depth at which a change at AF 0.05 leaves
+        // a read 95% of the time.
+        let miss = |n: i128| (1.0 - MIN_AF).powi(i32::try_from(n).unwrap());
+        assert!(miss(MIN_DEPTH) <= 0.05 && miss(MIN_DEPTH - 1) > 0.05);
+        let a = alleles();
+        let r = [rec(263, "A", "G", Some(1.0))];
+        // At 20 reads a 5% change leaves no read 36% of the time.
+        let d: HashMap<i128, i128> = [827, 961, 1095, 1555]
+            .into_iter()
+            .map(|p| (p, 20))
+            .collect();
+        let (call, lines) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        assert_eq!(call, None, "{lines:?}");
+        let d: HashMap<i128, i128> = d.into_keys().map(|p| (p, MIN_DEPTH)).collect();
+        let (call, _) = decide(&r, 1, &a, MIN_AF, Some(&d), MIN_DEPTH);
+        assert_eq!(call.as_deref(), Some("Reference"));
     }
 
     #[test]

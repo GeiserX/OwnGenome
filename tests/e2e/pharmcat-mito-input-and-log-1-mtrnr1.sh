@@ -124,9 +124,9 @@ check "MTHOM: amikacin is one of them" has $'^drug\tamikacin\t' "$R"
 R=$(mt "${G}/MTREF/vcf/MTREF.report.json")
 echo "MTREF MT-RNR1: ${R}"
 check "MTREF: the merge passed Reference, every named position covered" \
-  has '^pgx_mito_merge: MT-RNR1 Reference passed to PharmCAT as an outside call: .* named positions have depth 20 or more' "${LOGS[MTREF]}"
+  has '^pgx_mito_merge: MT-RNR1 Reference passed to PharmCAT as an outside call: .* named positions have depth 59 or more' "${LOGS[MTREF]}"
 check "MTHOM (no BAM): the step says Reference would need one" \
-  has '^No BAM \(aligned/MTHOM_sorted\.bam with \.bai\): MT-RNR1 can be a named allele, not Reference\.' "${LOGS[MTHOM]}"
+  has '^No BAM \(aligned/MTHOM_sorted\.bam with \.bai\): MT-RNR1 can be an increased-risk named allele, not a normal-risk one or Reference\.' "${LOGS[MTHOM]}"
 check_eq "MTREF: PharmCAT reports MT-RNR1 Reference as an outside call" "$(head -n 1 <<< "$R")" $'OUTSIDE\tReference'
 
 R=$(mt "${G}/MTHET/vcf/MTHET.report.json")

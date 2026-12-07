@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+pgx-mito-merge	reference	out.tsv	Reference needs 59 reads at every named MT-RNR1 position (a change at AF 0.05 leaves a read 95% of the time); this case has 30
+pgx-mito-merge	reference	stdout	Reference needs 59 reads at every named MT-RNR1 position; the log names the positions below it
+pgx-mito-merge	low-depth	stdout	the MT-RNR1 depth floor is 59 reads, so the log names every position below it
