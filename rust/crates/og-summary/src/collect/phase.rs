@@ -1036,12 +1036,13 @@ pub(super) fn evaluate(
         .map(|(i, c)| {
             let reference = !has_alt(c.gt) && !conflicts[i];
             let has_independent_pair = alternate_candidates.iter().any(|&j| independent(i, j));
-            let hemi = rule == Rule::Hemizygous
-                && matches!(
-                    Gt::parse(c.gt.as_bytes()).as_ref().and_then(indexed_dosage),
-                    Some(HAPLOID_ALT | 2)
-                )
-                && supported(c.quality, 2)
+            // A verified ALT on the one measured non-PAR X is hemizygous in
+            // every gene: the genotype does not depend on the gene's report
+            // rule, which then decides whether it is reported.
+            let hemi = matches!(
+                Gt::parse(c.gt.as_bytes()).as_ref().and_then(indexed_dosage),
+                Some(HAPLOID_ALT | 2)
+            ) && supported(c.quality, 2)
                 && non_par_x_with_copies(&keys[i], ctx, 1.0)
                 && !conflicts[i]
                 && !disputed[i]
@@ -1197,7 +1198,7 @@ pub fn interpretation(value: &Value) -> Option<(&'static str, Vec<&str>)> {
             }
             "hemi"
                 if witness.len() == 1
-                    && get("gene") == Some("ABCD1")
+                    && witness_site(witness[0]).is_some_and(|(contig, _)| contig == "X")
                     && get("variant") == Some(witness[0])
                     && get("genotype") == Some("hemi") =>
             {
@@ -1309,6 +1310,96 @@ mod tests {
         )
         .unwrap();
         assert_eq!(interpretation(&old_reason), Some((UNCLEAR, Vec::new())));
+    }
+
+    #[test]
+    fn every_x_linked_gene_reads_a_verified_single_x_call_as_hemizygous() {
+        let disease = Disease::default();
+        let combined = CombinedAlleles::default();
+        let ctx_for = |key: &VKey, dosage: u8, x_copies: f64| Context {
+            source: SourceSites::Verified(BTreeMap::from([(key.clone(), dosage)])),
+            copies: (Some(x_copies), None),
+            par_x: Some(vec![(10_000, 2_781_479), (155_701_382, 156_030_895)]),
+            evidence: Evidence {
+                tracked: true,
+                ..Evidence::default()
+            },
+            ..Context::default()
+        };
+        fn call<'a>(key: &'a VKey, gt: &'a str, ad: &'a str, disease: &'a Disease) -> Call<'a> {
+            Call {
+                key,
+                gt,
+                quality: Quality {
+                    gq: Some(60),
+                    dp: Some(35),
+                    ad: Some(ad),
+                    ..Quality::default()
+                },
+                disease,
+                excluded: false,
+                predicted: false,
+                specific: false,
+            }
+        }
+        // GLA and OTC (ACMG SF, Single) and DMD (carrier list, Single) in a
+        // male: a verified ALT on the one measured X is hemizygous.
+        for (gene, pos) in [
+            ("GLA", 101_398_000),
+            ("OTC", 38_400_000),
+            ("DMD", 31_500_000),
+        ] {
+            let key = ("X".to_owned(), pos, "C".to_owned(), "T".to_owned());
+            for (gt, dosage) in [("1", HAPLOID_ALT), ("1/1", 2)] {
+                let calls = [call(&key, gt, "0,35", &disease)];
+                let ctx = ctx_for(&key, dosage, 1.0);
+                let result = evaluate(gene, &calls, &[], &ctx, Rule::Single, &combined);
+                assert!(result.rows[0].report, "{gene} {gt}");
+                assert_eq!(result.rows[0].genotype.word(), "hemi", "{gene} {gt}");
+                assert_eq!(
+                    result.rows[0].decision,
+                    Some(Decision::Definitive(Witness::Hemi(label(&key)))),
+                    "{gene} {gt}"
+                );
+            }
+            // A heterozygous female stays heterozygous.
+            let calls = [call(&key, "0/1", "17,18", &disease)];
+            let result = evaluate(
+                gene,
+                &calls,
+                &[],
+                &ctx_for(&key, 1, 2.0),
+                Rule::Single,
+                &combined,
+            );
+            assert_eq!(result.rows[0].genotype.word(), "het", "{gene} female");
+            // A 0/1 on one measured X is no hemizygous call.
+            let result = evaluate(
+                gene,
+                &calls,
+                &[],
+                &ctx_for(&key, 1, 1.0),
+                Rule::Single,
+                &combined,
+            );
+            assert_ne!(result.rows[0].genotype.word(), "hemi", "{gene} one-X 0/1");
+        }
+        // A saved hemizygous witness decodes for any gene on X, and not
+        // for a witness off X.
+        let saved = |gene: &str, variant: &str| {
+            pycompat::json::loads(&format!(
+                r#"{{"gene":"{gene}","variant":"{variant}","genotype":"hemi","clinical_assessment":{{"version":4,"outcome":"hemi","witness":["{variant}"]}}}}"#
+            ))
+            .unwrap()
+        };
+        assert_eq!(
+            interpretation(&saved("GLA", "chrX:101398000 C>T")),
+            Some((HEMI, vec!["chrX:101398000 C>T"]))
+        );
+        assert_eq!(
+            interpretation(&saved("GENE7", "chr7:1000 C>T")),
+            Some((UNCLEAR, Vec::new()))
+        );
     }
 
     #[test]
