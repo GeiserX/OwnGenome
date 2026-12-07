@@ -1,0 +1,3 @@
+
+# Intentional pgx-parse expectation after the HLA-A fallback drug list change.
+pgx-parse	outside-calls	out/OUTSIDE_CALLS_cpic_recommendations.txt	the HLA-A fallback drug list names carbamazepine only: CPIC bases its oxcarbazepine advice on HLA-B*15:02, not HLA-A*31:01

@@ -32,7 +32,7 @@ Calls From Other Tools (outside calls, step 36):
   HLA-B    *08:01/*57:01            passed to PharmCAT from T1K (step 08); PharmCAT reports it as an outside call.
            HLA-B*57:01:01 (quality 60)
   HLA-A    indeterminate            not passed to PharmCAT: T1K gives an allele quality 0.
-           No drug guidance is given for HLA-A here. Drugs affected by HLA-A: carbamazepine, oxcarbazepine.
+           No drug guidance is given for HLA-A here. Drugs affected by HLA-A: carbamazepine.
   WARNING: PharmCAT's report has the outside call CYP2D6 *1/*4, which the consensus does not pass on: the report is older than step 36's last run.
            Rerun step 07, then this step. No drug guidance is given for CYP2D6 here. Drugs affected by CYP2D6: codeine.
 
