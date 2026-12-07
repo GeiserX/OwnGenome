@@ -1,0 +1,1 @@
+- The chip guide no longer says arrays test common SNPs only: it says their rare clinical probes are often wrong, moves the ClinVar screen to "Works with Limitations" with the false-positive rates from Weedon et al. 2021, and lowers the carrier and imputed ClinVar ratings.
