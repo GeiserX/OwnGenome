@@ -6,6 +6,9 @@
 //! both), or unphased with the same GT, `0/1` and `1/0` being one het call.
 //! A phased missing allele counts as "no ALT here" (`1|.` matches `1|0`);
 //! an unphased one gives no signature, and nor does a GT with no ALT.
+//! A complete hom alt part (`1/1`, `1|1`, every allele the same ALT, none
+//! missing) carries its ALT on every copy, so it is one allele with a part
+//! of the same ploidy on whatever copies that part names ([`Hap::joins`]).
 //!
 //! A combined record is only as sure as its weakest part: [`weakest`] gives
 //! the GQ and the DP it carries, so `og clinvar hits` and the reports judge
@@ -142,6 +145,52 @@ impl Hap {
         Some(Hap::Unphased(gt.to_vec()))
     }
 
+    /// The alleles of the signature and the separator between them.
+    fn alleles(&self) -> (&[u8], u8) {
+        match self {
+            Hap::Phased { alleles, .. } => (alleles, b'|'),
+            Hap::Unphased(gt) => (gt, b'/'),
+        }
+    }
+
+    /// The number of copies the GT names.
+    fn ploidy(&self) -> usize {
+        let (a, sep) = self.alleles();
+        split(a, sep).len()
+    }
+
+    /// The hom alt of the signature, every copy the same ALT and none
+    /// missing (a phased missing allele is written `0`), as `1/1`; else none.
+    fn hom_alt(&self) -> Option<Vec<u8>> {
+        let (a, sep) = self.alleles();
+        let a = split(a, sep);
+        let hom = a.len() >= 2
+            && is_digits(a[0])
+            && a[0].iter().any(|&c| c != b'0')
+            && a.iter().all(|x| *x == a[0]);
+        hom.then(|| a.join(&b'/'))
+    }
+
+    /// The signature of the combined allele of two parts with these
+    /// signatures, or none when they cannot be one allele: equal signatures
+    /// give their own; a hom alt part and a part of the same ploidy give the
+    /// other part's, phase set included, since the hom ALT sits on every copy
+    /// (two hom alts give the hom, unphased, as no phase set is needed).
+    pub fn joins(&self, other: &Hap) -> Option<Hap> {
+        if self == other {
+            return Some(self.clone());
+        }
+        if self.ploidy() != other.ploidy() {
+            return None;
+        }
+        match (self.hom_alt(), other.hom_alt()) {
+            (Some(h), Some(_)) => Some(Hap::Unphased(h)),
+            (Some(_), None) => Some(other.clone()),
+            (None, Some(_)) => Some(self.clone()),
+            (None, None) => None,
+        }
+    }
+
     /// The GT of the record joining parts with GTs `g1` and `g2`: the
     /// signature's alleles, with `.` on a haplotype where either part is
     /// missing (not called there, or the other ALT of a split record).
@@ -242,6 +291,33 @@ mod tests {
             p.format_columns(b"0|1", None, Some(b"0")),
             (b"GT:DP".to_vec(), b"0|1:0".to_vec())
         );
+    }
+
+    #[test]
+    fn a_hom_alt_part_joins_any_part_of_its_ploidy() {
+        let j = |a: (&str, &str), b: (&str, &str)| {
+            sig(a.0, a.1).unwrap().joins(&sig(b.0, b.1).unwrap())
+        };
+        let het = Some(Hap::Unphased(b"0/1".to_vec()));
+        assert_eq!(j(("GT", "1/1"), ("GT", "0/1")), het);
+        assert_eq!(j(("GT", "1/0"), ("GT", "1/1")), het);
+        assert_eq!(j(("GT", "0/1"), ("GT", "0/1")), het);
+        assert_eq!(j(("GT", "1|1"), ("GT:PS", "0|1:7")), sig("GT:PS", "0|1:7"));
+        assert_eq!(
+            j(("GT:PS", "1|0:7"), ("GT:PS", "1|1:8")),
+            sig("GT:PS", "1|0:7")
+        );
+        assert_eq!(j(("GT", "1/1"), ("GT:PS", ".|1:7")), sig("GT:PS", "0|1:7"));
+        assert_eq!(
+            j(("GT:PS", "1|1:7"), ("GT", "1/1")),
+            Some(Hap::Unphased(b"1/1".to_vec()))
+        );
+        // Not one allele: opposite copies, another ploidy, two hets of
+        // which one is phased, a phased half call is no hom.
+        assert_eq!(j(("GT:PS", "0|1:7"), ("GT:PS", "1|0:7")), None);
+        assert_eq!(j(("GT", "1/1"), ("GT", "1")), None);
+        assert_eq!(j(("GT", "0/1"), ("GT:PS", "0|1:7")), None);
+        assert_eq!(j(("GT:PS", "1|.:7"), ("GT:PS", "0|1:7")), None);
     }
 
     #[test]
