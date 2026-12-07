@@ -828,5 +828,9 @@ fn an_unreadable_vcf_header_counts_as_a_failure() {
         "{out}"
     );
     assert_eq!(failures, 1, "{out}");
+    assert!(
+        !out.contains("Path C"),
+        "an unreadable VCF must not be offered a run: {out}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }

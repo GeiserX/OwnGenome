@@ -3068,12 +3068,15 @@ impl Check {
         let mut vcf_header = None;
         // The VCF's build failed: the suggestion below names the fix, not a run.
         let mut vcf_wrong_build = false;
+        // The VCF's header could not be read: no run is suggested either.
+        let mut vcf_unreadable = false;
         if has_vcf && engine && !vcf_outside {
             let vc = format!("/genome/{sm}/vcf/{sm}.vcf.gz");
             let (rc, h) = self.run_in(&[&bcftools, "bcftools", "view", "-h", &vc]);
             if rc == 0 {
                 vcf_header = Some(h);
             } else {
+                vcf_unreadable = true;
                 r.fail("Could not read the VCF header (bcftools view -h failed): the VCF is unreadable or not a VCF");
                 if is_symlink(&vcf) {
                     r.say("       The VCF is a symbolic link. The containers see GENOME_DIR as /genome, so a link with an");
@@ -3191,6 +3194,8 @@ impl Check {
             ));
         } else if has_vcf && vcf_outside {
             r.info("Suggested: none yet. Move the VCF into the sample folder (see the [FAIL] above), then run this check again.");
+        } else if has_vcf && vcf_unreadable {
+            r.info("Suggested: none yet. Fix the VCF so its header can be read (see the [FAIL] above), then run this check again.");
         } else if has_vcf && vcf_wrong_build {
             r.info("Suggested: none yet. The VCF is not on GRCh38, so the pipeline cannot use it.");
             r.say("       Get a GRCh38 VCF from your provider, or start from the FASTQ (docs/vendor-guide.md, Genome Build).");
