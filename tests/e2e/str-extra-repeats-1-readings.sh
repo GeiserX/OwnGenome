@@ -9,10 +9,10 @@
 #        units, no R117H copy (a made-up step 42 traits row), PharmCAT *1/*28
 #        (a made-up step 27 table)
 #        -> the two CFTR records named CFTR_TG and CFTR_T, TG11/TG12 5T/7T with
-#           the 5T line, UGT1A1 *1/*28 that agrees with PharmCAT, and the
+#           the 5T line, UGT1A1 TA6/TA7 that agrees with PharmCAT, and the
 #           5-HTTLPR not-tested line
 #   SXB  TG11-7T on both copies, UGT1A1 7 units on both (the red control)
-#        -> TG11-7T/TG11-7T, no 5T line, UGT1A1 *1/*1
+#        -> TG11-7T/TG11-7T, no 5T line, UGT1A1 TA6/TA6
 # The reference is made up: chr7 and chr2 are N except a window around each
 # tract, the GRCh38 tract at its GRCh38 place (CFTR TG11 T7, UGT1A1 A(TA)6TAA).
 # The catalog is the asset itself, copied under GENOME_DIR (setup.sh's
@@ -69,14 +69,14 @@ check "SXA: and CFTR_T" has '^    CFTR_T +(5/7|7/5)' "$A"
 check "SXA: CFTR TG11/TG12 5T/7T" has 'CFTR intron 9 \(legacy IVS8\) TG and poly-T tract: TG11/TG12 5T/7T$' "$A"
 check "SXA: the 5T line, TG12-5T/TG11-7T among the pairings, no R117H copy" \
   has '^    5T: 1 copy with the 5T poly-T tract, TG11 or TG12 on the 5T copy.*TG12-5T/TG11-7T.*No R117H copy' "$A"
-check "SXA: UGT1A1 *1/*28 (TA6/TA7), the same as PharmCAT" \
-  has 'UGT1A1 promoter TA repeat: \*1/\*28$' "$A"
+check "SXA: UGT1A1 TA6/TA7 (*1/*28 at the promoter), the same as PharmCAT" \
+  has 'UGT1A1 promoter TA repeat: TA6/TA7$' "$A"
 check "SXA: and the agreement with PharmCAT" has 'PharmCAT \(step 7\) called \*1/\*28: the same number' "$A"
 check "SXA: the 5-HTTLPR line" has 'SLC6A4 5-HTTLPR promoter length polymorphism: not tested' "$A"
 check "SXA: the HTML report has the 5T line" has '5T: 1 copy with the 5T poly-T tract' "$AH"
 check "SXB (red control): TG11-7T/TG11-7T" has 'TG and poly-T tract: TG11-7T/TG11-7T$' "$B"
 check "SXB (red control): no 5T line" lacks '5T: [0-9] cop' "$B"
-check "SXB: UGT1A1 *1/*1, not compared without a PharmCAT call" has 'UGT1A1 promoter TA repeat: \*1/\*1$' "$B"
+check "SXB: UGT1A1 TA6/TA6, never a *1/*1 diplotype, not compared without a PharmCAT call" has 'UGT1A1 promoter TA repeat: TA6/TA6$' "$B"
 
 in_genome "$SAMTOOLS_IMAGE" rm -rf SXA SXB reference-str-readings reference-str-readings.json
 finish
