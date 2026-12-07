@@ -296,6 +296,59 @@ fn mito_shows_origin_edge_and_low_af_flags_in_text_html_and_chart() {
 }
 
 #[test]
+fn mito_flags_calls_at_artifact_prone_sites_in_text_html_and_chart() {
+    let s = summary(
+        r#""mito": {"state": "ok", "source": "mito/TEST_chrM_filtered.vcf.gz", "data": {
+            "pass": 30, "heteroplasmic": 2, "heteroplasmy_floor": 0.05,
+            "heteroplasmic_origin_edge": 0, "heteroplasmic_low_af": 0,
+            "heteroplasmic_artifact_prone": 1,
+            "artifact_prone_sites": ["m.301", "m.302", "m.310", "m.316", "m.3107", "m.16182"],
+            "origin_edge_regions": ["m.1-500", "m.16000-16569"],
+            "low_af_ceiling": 0.1,
+            "polyc_heteroplasmic": [], "polyc_tracts": ["m.303-315", "m.16184-16193"],
+            "heteroplasmic_sites": [
+                {"pos": 16182, "ref": "A", "alt": "C", "af": 0.3, "origin_edge": false, "low_af": false, "artifact_prone": true},
+                {"pos": 11778, "ref": "G", "alt": "A", "af": 0.42, "origin_edge": false, "low_af": false}
+            ],
+            "annotation": {
+                "source": "mito/TEST_chrM_annotated.tsv", "clinvar": "2026-11-01", "gnomad": "v3.1",
+                "clinvar_plp": 0,
+                "variants": [
+                    {"pos": "16182", "ref": "A", "alt": "C", "af": "0.3", "clinvar_significance": ".", "clinvar_review": ".", "clinvar_condition": ".", "gnomad_af_hom": ".", "gnomad_af_het": ".", "polyc": false, "origin_edge": false, "low_af": false, "artifact_prone": true}
+                ]
+            }
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(
+            out.contains(
+                "Flagged at artifact-prone sites (m.301, m.302, m.310, m.316, m.3107, m.16182"
+            ),
+            "{out}"
+        );
+        assert!(out.contains("artifact-prone site"), "{out}");
+    }
+    assert!(txt.contains("chrM:16182 A>C  AF 0.3"), "{txt}");
+    let specs = charts::build(&s).expect("charts");
+    let mito = specs.iter().find(|c| c.id == "mito").expect("mito chart");
+    let art = mito
+        .marks
+        .iter()
+        .find(|m| m.pos == Some(16182))
+        .expect("m.16182");
+    assert_eq!(art.tone, Tone::Muted, "{art:?}");
+    assert!(art.detail.contains("artifact-prone site"), "{art:?}");
+    let clean = mito
+        .marks
+        .iter()
+        .find(|m| m.pos == Some(11778))
+        .expect("m.11778");
+    assert_eq!(clean.tone, Tone::Attention, "{clean:?}");
+}
+
+#[test]
 fn ancestry_fine_uses_own_method_headings_not_admixture_or_rfmix() {
     let s = summary(
         r#""ancestry_fine": {"state": "ok", "source": "ancestry_fine/TEST_ancestry_fine.tsv", "data": {

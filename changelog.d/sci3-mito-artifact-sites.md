@@ -1,0 +1,1 @@
+- The chrM section flags a heteroplasmic call at one of the six artifact-prone sites (m.301, m.302, m.310, m.316, m.3107, m.16182) that GATK's mitochondria pipeline and gnomAD filter, and counts such calls apart; the call stays listed and counted.

@@ -157,6 +157,8 @@ PASS alone does not make a call reliable, so `summary.json` flags two kinds of h
 
 Each entry of `heteroplasmic_sites` carries both flags, and `heteroplasmic_origin_edge` and `heteroplasmic_low_af` count the flagged ones beside the `heteroplasmic` total. The rows of the annotation list carry the same two flags, so a ClinVar class on a flagged call reads as a class on a less reliable call. On those rows `origin_edge` is set for any listed call, homoplasmic or not, and `low_af` only for a heteroplasmic one. A flag never removes a call: the ClinVar pathogenic count and the confirmed variants still name it. A PASS m.3243A>G at AF 0.07 carries `low_af` and stays in both.
 
+A third flag, `artifact_prone`, is set only when true: the call's reference bases, anchor base included, overlap m.301, m.302, m.310, m.316, m.3107 or m.16182. At these six sites the sequence context makes real variants hard to tell from technical artifacts, and GATK's mitochondria pipeline and gnomAD filter every call there ([Laricchia et al. 2022](https://doi.org/10.1101/gr.276013.121)). Step 20 does not mask them, so `summary.json` flags such a heteroplasmic call, counts these calls in `heteroplasmic_artifact_prone` and names the sites in `artifact_prone_sites`. The call stays counted, like the other flags.
+
 Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193), one C more or less, are found in most people and often read as a mix of lengths. The reports list them as "length heteroplasmy in the D-loop poly-C tracts" and leave them out of the heteroplasmic count. A call counts as in a tract when the bases it changes (an indel: the bases after its anchor base) overlap one.
 
 ## Runtime

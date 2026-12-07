@@ -29,6 +29,11 @@ const ORIGIN_EDGE: [(i128, i128); 2] = [(1, 500), (16000, 16569)];
 /// the chrM calls it merges: the control region came from Mutect2 on chrM
 /// rotated by 8000 bp, where the origin lies mid-sequence.
 const SHIFTED_MARK: &str = "##og_shifted_pass=";
+/// The rCRS positions where sequence context makes real variants hard to
+/// tell from technical artifacts. GATK's mitochondria pipeline and gnomAD
+/// filter every call that overlaps one (Laricchia et al. 2022). A call there
+/// stays counted and carries a flag.
+const ARTIFACT_PRONE: [i128; 6] = [301, 302, 310, 316, 3107, 16182];
 const MITO_ANNOT_COLS: [&str; 13] = [
     "chrom",
     "pos",
@@ -101,6 +106,15 @@ pub fn in_polyc(pos: i128, r: &str, a: &str) -> bool {
 pub fn at_origin_edge(pos: i128, r: &str, a: &str) -> bool {
     let (pos, r, a) = min_allele(pos, r, a);
     overlaps(&ORIGIN_EDGE, pos, &r, &a)
+}
+
+/// Whether the record overlaps an artifact-prone site (`ARTIFACT_PRONE`),
+/// as GATK's site mask reads it: the trimmed reference bases, anchor
+/// included.
+pub fn artifact_prone(pos: i128, r: &str, a: &str) -> bool {
+    let (pos, r, _) = min_allele(pos, r, a);
+    let end = pos + n_chars(&r) - 1;
+    ARTIFACT_PRONE.iter().any(|x| (pos..=end).contains(x))
 }
 
 fn low_af(af: f64) -> bool {
@@ -463,6 +477,7 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     // After the shifted pass no call sits next to a reference end.
     let edge = |pos: i128, r: &str, a: &str| shifted.is_none() && at_origin_edge(pos, r, a);
     let (mut passed, mut het, mut het_edge, mut het_low) = (0usize, 0usize, 0usize, 0usize);
+    let mut het_artifact = 0usize;
     let (mut polyc, mut sites) = (Vec::new(), Vec::new());
     let mut rejected = HashSet::new();
     let mut unresolved_filters = HashSet::new();
@@ -531,19 +546,25 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             // reliable, they never hide it.
             let at_edge = passing_alts.iter().any(|(_, a, _)| edge(pos, &r[3], a));
             let low = low_af(af);
+            let artifact = passing_alts
+                .iter()
+                .any(|(_, a, _)| artifact_prone(pos, &r[3], a));
             het += 1;
             het_edge += usize::from(at_edge);
             het_low += usize::from(low);
-            sites.push(
-                Obj::new()
-                    .set("pos", Value::Int(pos))
-                    .set("ref", s(&r[3]))
-                    .set("alt", s(&alt))
-                    .set("af", round(af, 3))
-                    .set("origin_edge", Value::Bool(at_edge))
-                    .set("low_af", Value::Bool(low))
-                    .val(),
-            );
+            het_artifact += usize::from(artifact);
+            let mut site = Obj::new()
+                .set("pos", Value::Int(pos))
+                .set("ref", s(&r[3]))
+                .set("alt", s(&alt))
+                .set("af", round(af, 3))
+                .set("origin_edge", Value::Bool(at_edge))
+                .set("low_af", Value::Bool(low));
+            // Only when set, so a summary without such a call reads as before.
+            if artifact {
+                site.put("artifact_prone", Value::Bool(true));
+            }
+            sites.push(site.val());
         }
     }
     let contamination_note = contamination_note(c, &p)?;
@@ -599,6 +620,9 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             // Low level only when heteroplasmic: a homoplasmic or absent AF
             // is not a low-level call.
             o.put("low_af", Value::Bool(het_row && af.is_some_and(low_af)));
+            if artifact_prone(pos, rf, al) {
+                o.put("artifact_prone", Value::Bool(true));
+            }
             listed.push(o.val());
         }
     }
@@ -630,6 +654,16 @@ pub fn mito(c: &Ctx<'_>) -> Out {
         strs(ORIGIN_EDGE.iter().map(|(a, b)| format!("m.{a}-{b}"))),
     );
     out.put("low_af_ceiling", Value::Float(LOW_AF));
+    if het_artifact > 0 {
+        out.put(
+            "heteroplasmic_artifact_prone",
+            super::util::count(het_artifact),
+        );
+        out.put(
+            "artifact_prone_sites",
+            strs(ARTIFACT_PRONE.iter().map(|x| format!("m.{x}"))),
+        );
+    }
     // Only when the pass ran, so a summary without it reads as before.
     if let Some(v) = shifted {
         out.put("shifted_pass", s(&v));
@@ -934,6 +968,40 @@ mod tests {
             Value::Object(m) => assert!(!m.contains_key("contamination_note")),
             _ => panic!("not an object"),
         }
+    }
+
+    #[test]
+    fn artifact_prone_sites_are_flagged_and_stay_counted() {
+        let body = "chrM\t302\t.\tA\tC\t50\tPASS\t.\tGT:AF\t0/1:0.20\n\
+             chrM\t8000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n\
+             chrM\t16182\t.\tA\tC\t50\tPASS\t.\tGT:AF\t0/1:0.30\n";
+        let annot = "chrM\t16182\tA\tC\tPASS\t0.30\t.\t.\t.\t.\t.\t.\t.\n";
+        // After the shifted pass the origin flag is off, so this flag is
+        // the only one these calls carry.
+        let head = format!(
+            "##fileformat=VCFv4.2\n{SHIFTED_MARK}chrM:16025-16569 and chrM:1-575 from the rotated chrM\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        );
+        let d = section_with(&head, body, annot);
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(3));
+        assert_eq!(at(&d, &["heteroplasmic_artifact_prone"]), &Value::Int(2));
+        assert_eq!(
+            at(&d, &["artifact_prone_sites"]),
+            &strs(["m.301", "m.302", "m.310", "m.316", "m.3107", "m.16182"])
+        );
+        let sites = items(at(&d, &["heteroplasmic_sites"]));
+        let flagged: Vec<bool> = sites
+            .iter()
+            .map(|x| matches!(x, Value::Object(m) if m.get("artifact_prone") == Some(&Value::Bool(true))))
+            .collect();
+        assert_eq!(flagged, [true, false, true]);
+        let v = &items(at(&d, &["annotation", "variants"]))[0];
+        assert_eq!(at(v, &["artifact_prone"]), &Value::Bool(true));
+        // GATK's mask reads the reference bases, anchor included.
+        assert!(artifact_prone(302, "A", "AC"));
+        assert!(artifact_prone(3105, "ACN", "A"));
+        assert!(!artifact_prone(317, "C", "T"));
+        assert!(!artifact_prone(16181, "C", "T"));
     }
 
     #[test]
