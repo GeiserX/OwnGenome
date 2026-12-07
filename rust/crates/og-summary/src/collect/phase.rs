@@ -14,6 +14,11 @@ pub const HEMI: &str = "one changed copy on the only X chromosome";
 pub const UNPHASED: &str =
     "two variants found, phase not determined; confirm with clinical testing";
 pub const UNCLEAR: &str = "result unclear; confirm with clinical testing";
+/// The note on a pair the reads place in trans whose ClinVar conditions
+/// share no name: the phase is known, the shared condition is not.
+pub const TRANS_OTHER_CONDITIONS: &str = "the reads place these two variants on different \
+     copies (in trans), but ClinVar names different conditions for them, so they are not \
+     counted as two pathogenic alleles for one condition";
 const VERSION: i128 = 4;
 const INDEPENDENT_PAIR_VERSION: i128 = 6;
 const READ_BACKED_INDEPENDENT_PAIR_VERSION: i128 = 7;
@@ -960,6 +965,7 @@ pub(super) fn evaluate(
             }
         }
     }
+    let mut trans_other = vec![false; calls.len()];
     for (_, _, a, b) in direct {
         if rule == Rule::SpecificHomozygous
             || disputed[a]
@@ -974,7 +980,11 @@ pub(super) fn evaluate(
         let b_rows = &annotations[&keys[b]];
         for &i in a_rows.iter().filter(|&&i| eligible[i]) {
             for &j in b_rows.iter().filter(|&&j| eligible[j]) {
-                if calls[i].disease.shares_name(calls[j].disease) {
+                if !calls[i].disease.shares_name(calls[j].disease) {
+                    // The reads still place the two on different copies.
+                    trans_other[i] = true;
+                    trans_other[j] = true;
+                } else {
                     // Row B. Select a matching pair after checking every annotation.
                     let mut witness = [label(calls[i].key), label(calls[j].key)];
                     witness.sort();
@@ -1099,7 +1109,7 @@ pub(super) fn evaluate(
                     || matches!(decision, Some(Decision::Definitive(_)))
                     || (rule != Rule::SpecificHomozygous
                         && matches!(decision, Some(Decision::Unphased(_)))));
-            let evidence_notes =
+            let mut evidence_notes =
                 if matches!(decision, Some(Decision::Unphased(_) | Decision::Unclear))
                     && known[i].is_some_and(|copies| copies > 0)
                     && !c.predicted
@@ -1110,6 +1120,9 @@ pub(super) fn evaluate(
                 } else {
                     Vec::new()
                 };
+            if trans_other[i] && matches!(decision, Some(Decision::Unphased(_))) {
+                evidence_notes.insert(0, TRANS_OTHER_CONDITIONS.to_owned());
+            }
             Row {
                 genotype,
                 decision,
@@ -1525,6 +1538,63 @@ mod tests {
                 assert_eq!(same_copy.rows[i].decision, Some(Decision::Unclear));
                 assert!(!same_copy.rows[i].report);
             }
+        }
+    }
+
+    #[test]
+    fn a_read_backed_trans_pair_with_different_conditions_keeps_its_phase() {
+        // HbS (sickle cell) read-phased in trans with a beta-thalassemia allele.
+        let keys = [
+            ("11".to_owned(), 5_227_002, "T".to_owned(), "A".to_owned()),
+            ("11".to_owned(), 5_226_700, "C".to_owned(), "T".to_owned()),
+        ];
+        let sickle = Disease {
+            matched: BTreeSet::from(["sickle cell disease".to_owned()]),
+            mismatch: false,
+        };
+        let thalassemia = Disease {
+            matched: BTreeSet::from(["beta thalassemia".to_owned()]),
+            mismatch: false,
+        };
+        let calls = [(&keys[0], &sickle), (&keys[1], &thalassemia)].map(|(key, disease)| Call {
+            key,
+            gt: "0/1",
+            quality: Quality {
+                gq: Some(60),
+                dp: Some(35),
+                ad: Some("17,18"),
+                ..Quality::default()
+            },
+            disease,
+            excluded: false,
+            specific: false,
+            predicted: false,
+        });
+        let assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets");
+        let mut ctx = Context::production(assets);
+        ctx.source = SourceSites::Verified(keys.iter().cloned().map(|k| (k, 1)).collect());
+        ctx.phase = vec![ReadPair {
+            gene: "HBB".into(),
+            a: keys[0].clone(),
+            b: keys[1].clone(),
+            link: PhaseLink::Trans,
+        }];
+        let assessment = evaluate(
+            "HBB",
+            &calls,
+            &[],
+            &ctx,
+            Rule::Recessive,
+            &CombinedAlleles::default(),
+        );
+        for row in &assessment.rows {
+            // Not counted as two pathogenic alleles for one condition...
+            assert!(matches!(row.decision, Some(Decision::Unphased(_))));
+            // ...but the measured phase is not lost.
+            assert_eq!(
+                row.evidence_notes.first().map(String::as_str),
+                Some(TRANS_OTHER_CONDITIONS)
+            );
         }
     }
 
