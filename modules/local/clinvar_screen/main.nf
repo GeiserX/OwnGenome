@@ -183,7 +183,7 @@ process CLINVAR_SCREEN {
         CALLED=\$(bcftools view -H -i 'GT~"[0-9]"' ${meta.id}_pass.vcf.gz | wc -l | tr -d ' ')
     fi
     if [ "\${CALLED}" -eq 0 ]; then
-        echo "ERROR: ${vcf} has no called genotype at ClinVar's positions (no GT, or GT ./. throughout)." >&2
+        echo "ERROR: ${vcf} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
         echo "The ClinVar screen cannot tell which alleles this sample carries, so it stops instead of reporting zero hits." >&2
         echo "Use a VCF with this sample's genotype calls." >&2
         exit 1

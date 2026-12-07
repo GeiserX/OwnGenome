@@ -7,6 +7,10 @@
 #   - modules/local/clinvar_screen/main.nf, its check run as bash with a fake
 #     bcftools that answers from small files.
 # A VCF with a called genotype (0/0 counts) goes on in both.
+# A rerun that stops this way removes the hits an earlier screen left, so the
+# summary reads the screen as not done, never as that earlier answer (with
+# bin/og, as the Guard fake-docker job builds it, og summary collect checks
+# that the ClinVar section is not read).
 # shellcheck source=../../scripts/ci/fake-docker/lib.sh
 . "${REPO_ROOT:?}/scripts/ci/fake-docker/lib.sh"
 
@@ -34,14 +38,35 @@ HOOK
 chmod +x "${CASE_WORK}/hook-step06"
 export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/hook-step06"
 HITS="${GENOME_DIR}/sample1/clinvar/sample1_clinvar_hits.vcf"
-MSG="has no called genotype at ClinVar's positions"
+MSG="has no called genotype on the contigs it shares with ClinVar"
 
-# --- scripts/06: no called genotype --------------------------------------------
+# --- scripts/06: no called genotype, on a rerun --------------------------------
+# What an earlier, complete screen of sample1 left: one pathogenic hit.
+OUT="${GENOME_DIR}/sample1/clinvar"
+mkdir -p "$OUT"
+printf '##fileformat=VCFv4.2\n##INFO=<ID=CLNSIG,Number=.,Type=String,Description="sig">\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample1\nchr1\t100\t.\tA\tG\t50\tPASS\tCLNSIG=Pathogenic\tGT\t0/1\n' > "$HITS"
+for f in clinvar_hits.tsv clinvar_conflicting.tsv clinvar_cdna_check.tsv clinvar_deep_intronic.tsv clinvar_cdna_scan.tsv; do
+  printf 'old\n' > "${OUT}/sample1_${f}"
+done
 : > "$FAKE_DOCKER_LOG"
 CALLED_ANSWER=0 run_rc step06-none "${SCRIPTS}/06-clinvar-screen.sh" sample1
 output_has step06-none "$MSG"
+output_has step06-none "this sample is not assessed"
 expect_rc step06-none 1
-[ ! -e "$HITS" ] || fail "step 06 wrote a hits file for a VCF with no called genotype"
+[ ! -e "$HITS" ] || fail "step 06 left a hits file for a VCF with no called genotype"
+for f in clinvar_hits.tsv clinvar_conflicting.tsv clinvar_cdna_check.tsv clinvar_deep_intronic.tsv clinvar_cdna_scan.tsv; do
+  [ ! -e "${OUT}/sample1_${f}" ] || fail "step 06 left the earlier screen's ${f}"
+done
+# The summary of the sample folder now: the ClinVar screen is not read.
+if "${REPO_ROOT}/bin/og" version > /dev/null 2>&1; then
+  "${REPO_ROOT}/bin/og" summary collect --sample sample1 --sample-dir "${GENOME_DIR}/sample1" \
+    --only b --out "${CASE_WORK}/summary-b.json" > /dev/null 2>&1 || fail "og summary collect failed"
+  state=$(tr -d ' \n' < "${CASE_WORK}/summary-b.json" | sed -n 's/.*"clinvar":{[^{}]*"state":"\([a-z_]*\)".*/\1/p' || true)
+  [ -n "$state" ] || fail "the summary has no ClinVar section state"
+  [ "$state" != ok ] || fail "the summary reads the earlier ClinVar screen as this run's (state ok)"
+else
+  echo "og is not built here: the summary check is skipped (the Guard fake-docker job builds it)"
+fi
 if awk '/^run / && /bcftools annotate / && /pair-logic exact/ { f = 1 } END { exit !f }' "$FAKE_DOCKER_LOG"; then
   fail "step 06 matched ClinVar alleles after it found no called genotype"
 fi

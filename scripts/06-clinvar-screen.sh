@@ -243,9 +243,11 @@ if [ "$PASS_COUNT" -eq 0 ]; then
   exit 1
 fi
 # The hits need genotype calls: a record counts when its GT holds an allele
-# index (0/0, ./1 and a haploid 1 do; ./. and . do not). With none, every
-# ClinVar allele would read as not carried and the screen would report zero
-# hits, so it stops. A sites-only VCF (no sample or no GT) has none.
+# index (0/0, ./1 and a haploid 1 do; ./. and . do not). The check runs on the
+# records of the contigs the VCF shares with ClinVar, before any position is
+# matched. With none, every ClinVar allele would read as not carried and the
+# screen would report zero hits, so it stops. A sites-only VCF (no sample or
+# no GT) has none.
 # shellcheck disable=SC2016  # the container's bash expands $1 and $h
 CALLED=$(bcftools_run bash -o pipefail -c '
   h=$(bcftools view -h "$1")
@@ -255,8 +257,13 @@ CALLED=$(bcftools_run bash -o pipefail -c '
     echo 0
   fi' _ "$(cpath "$PASS_VCF")" | tr -d ' ')
 if [ "$CALLED" -eq 0 ]; then
-  echo "ERROR: ${VCF} has no called genotype at ClinVar's positions (no GT, or GT ./. throughout)." >&2
+  # An earlier run's results would read as this sample's current screen:
+  # the reports take the hits file as assessed. They go, so the screen reads
+  # as not done (not assessed), never as the old answer.
+  rm -f "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$DEEP_TSV" "$SCAN_TSV"
+  echo "ERROR: ${VCF} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
   echo "  The ClinVar screen cannot tell which alleles this sample carries, so it stops instead of reporting zero hits." >&2
+  echo "  The results of an earlier screen of ${SAMPLE} were removed: this sample is not assessed." >&2
   echo "  Use a VCF with this sample's genotype calls." >&2
   exit 1
 fi
