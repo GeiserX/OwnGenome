@@ -7,8 +7,11 @@
     TelomereHunter, viral DNA in the unmapped reads), or weigh a locus's
     depth against a background spread over it (Cyrius, Parascopy,
     Locityper, MEGAnE), or read variants spread over it (ROH, archaic
-    segments, MoChA) have no input to read, and their results would look
-    like answers. Cyrius, Locityper and MEGAnE are whole-genome tools by
+    segments, MoChA, the fine-grained and ancient ancestry projections)
+    have no input to read, and their results would look like answers.
+    PyPGx calls copy number from depth with its whole-genome model (no
+    capture BED, no targeted normalization), and reads a defining site the
+    capture missed as reference. Cyrius, Locityper and MEGAnE are whole-genome tools by
     their own documentation; Parascopy's background windows lie across
     GRCh38. They are not run, and the run log says "not run: exome"
     (main.nf). survivor_merge goes with them when CNVpytor was one of its
@@ -22,7 +25,7 @@
 // The --tools names a whole genome runs and an exome does not
 def exome_skipped_tools() {
     return ['cnvpytor', 'roh', 'telomere_hunter', 'archaic', 'mocha', 'viral',
-            'cyrius', 'parascopy', 'locityper', 'mei']
+            'cyrius', 'parascopy', 'locityper', 'mei', 'pypgx', 'ancestry_fine', 'ancient']
 }
 
 // The names of TOOLS (a --tools list) this run does not run because it is an exome

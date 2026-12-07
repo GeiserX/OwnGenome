@@ -43,7 +43,7 @@ NOT_RUN='skipped (not run: exome)'
 mapfile -t LIST < <(awk '/^def exome_skipped_tools\(\)/ {f = 1; next} f && /^}/ {exit} f' "${REPO_ROOT}/workflows/exome.nf" \
   | grep -oE "'[a-z0-9_]+'" | tr -d "'")
 declare -A STEP=([cnvpytor]=18 [roh]=11 [telomere_hunter]=10 [archaic]=43 [mocha]=51 [viral]=47 [cyrius]=21
-  [parascopy]=35 [locityper]=53 [mei]=50)
+  [parascopy]=35 [locityper]=53 [mei]=50 [pypgx]=32 [ancestry_fine]=26b [ancient]=44)
 [ "${#LIST[@]}" -ge "${#STEP[@]}" ] || fail "read ${#LIST[@]} names from exome_skipped_tools() of workflows/exome.nf: ${LIST[*]}"
 for t in "${LIST[@]}"; do [ -n "${STEP[$t]:-}" ] || fail "workflows/exome.nf leaves out '${t}': add its step number to STEP here"; done
 for t in "${!STEP[@]}"; do [[ " ${LIST[*]} " == *" ${t} "* ]] || fail "workflows/exome.nf no longer lists '${t}': update STEP and this case"; done

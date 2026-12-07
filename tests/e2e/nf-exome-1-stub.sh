@@ -33,7 +33,7 @@ printf 'chr1\t1000\t2000\tEXON1\nchr2\t5000\t5300\tEXON2\n' > "$BED"
 NOCHR="${CASE_TMP}/capture_nochr.bed"
 printf '1\t1000\t2000\tEXON1\n2\t5000\t5300\tEXON2\n' > "$NOCHR"
 gzip -c "$NOCHR" > "${NOCHR}.gz"
-WES_TOOLS=mosdepth,manta,delly,survivor_merge,sample_qc,hla_typing,cnvpytor,roh,telomere_hunter,archaic,mocha,viral,mito_variants,cyrius,parascopy,locityper,mei
+WES_TOOLS=mosdepth,manta,delly,survivor_merge,sample_qc,hla_typing,cnvpytor,roh,telomere_hunter,archaic,mocha,viral,mito_variants,cyrius,parascopy,locityper,mei,pypgx,ancestry_fine,ancient
 # stub_run NAME [ARGS...]: one stub run in its own launch directory; sets RC, LOG and DIR
 stub_run() {
   local name=$1
@@ -80,7 +80,7 @@ check "WES: the log says which steps are not run: exome" test -n "$L"
 # a step main.nf drops some other way, or one the list names that main.nf keeps, shows here.
 EXOME_LIST=$(awk '/^def exome_skipped_tools\(\)/ {f = 1; next} f && /^}/ {exit} f' "${REPO}/workflows/exome.nf" \
   | grep -oE "'[a-z0-9_]+'" | tr -d "'" | sort | tr '\n' ' ')
-for t in cnvpytor roh telomere_hunter archaic mocha viral cyrius parascopy locityper mei; do
+for t in cnvpytor roh telomere_hunter archaic mocha viral cyrius parascopy locityper mei pypgx ancestry_fine ancient; do
   check "WES: the not-run line names ${t}" has "[ ,]${t}([,.]|\$)" "$L"
   check "WES: exome_skipped_tools() lists ${t}" has "(^| )${t} " "$EXOME_LIST"
 done
@@ -88,7 +88,7 @@ DROPPED=$(sed -e 's/.*not run: exome: //' -e 's/\. These steps.*//' <<< "$L" | t
 check_eq "WES: the steps left out are exactly exome_skipped_tools() of workflows/exome.nf" "$DROPPED" "$EXOME_LIST"
 check "WES: survivor_merge keeps Manta and Delly, so it is not named" lacks 'survivor_merge' "$L"
 for p in CNVPYTOR ROH TELOMERE_HUNTER ARCHAIC_GENOTYPES MOCHA_PREP VIRAL_READS MITO_DELETIONS INDEXCOV \
-         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH; do
+         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH PYPGX ANCESTRY_FINE_GENOTYPE ANCIENT_GENO; do
   check "WES: no ${p} task" test -z "$(grep -E "(^|[ :>])${p} " "${DIR}/run.log")"
 done
 check "WES: MITO_VARIANTS still runs" test -n "$(grep -E '[ :>]MITO_VARIANTS ' "${DIR}/run.log")"
@@ -119,7 +119,7 @@ QC_SH=$(task_sh 'sex_check_reason')
 check "WGS: SAMPLE_QC gets mosdepth's regions" test -n "$QC_SH" -a -e "$(dirname "${QC_SH:-/x}")/ex1.regions.bed.gz"
 check "WGS: no not-run line" test -z "$(exome_line)"
 for p in CNVPYTOR ROH TELOMERE_HUNTER ARCHAIC_GENOTYPES MOCHA_PREP VIRAL_READS MITO_DELETIONS \
-         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH; do
+         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH PYPGX ANCESTRY_FINE_GENOTYPE ANCIENT_GENO; do
   check "WGS: ${p} runs" test -n "$(grep -E "[ :>]${p} " "${DIR}/run.log")"
 done
 
