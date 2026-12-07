@@ -325,8 +325,8 @@
 ---
   [New since 2021-01-01 00:00 UTC]
   DNMT3A R882H: VAF 0.05 (3 of 60 reads), .
-  Read-support limit: at a VAF of about 10%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base (median gene depth 33x). The caller and its filters can miss more. No call here does not rule out CHIP.
-  Share of each gene's coding bases assessable at the stated VAF: DNMT3A 60%, TET2 90%, ASXL1 0%, JAK2 55%, TP53 40%, SRSF2 65%.
+  Read-support limit: at a VAF of about 10%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base and splice site (CDS plus 10 bp; median gene depth 33x). The caller and its filters can miss more. No call here does not rule out CHIP.
+  Share of each gene's coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: DNMT3A 60%, TET2 90%, ASXL1 0%, JAK2 55%, TP53 40%, SRSF2 65%.
   No read-support limit for the whole gene (too shallow or not on the reference): ASXL1, SRSF2.
   1 other protein changes listed, not counted: chip/S_chip.tsv.
   Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.

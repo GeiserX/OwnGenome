@@ -276,3 +276,22 @@ fn red_first_a_base_two_genes_share_is_read_for_both() {
     assert_eq!(r.cell("TET2", "detection_limit_vaf"), lim33);
     assert_eq!(r.cell("TET2", "callable_fraction"), "1.000");
 }
+
+/// The depth rows cover the calling BED: each coding exon padded by 10
+/// bases for the splice sites. The sentence says so, not "coding bases".
+#[test]
+fn the_sentence_names_the_splice_sites_in_the_counted_bases() {
+    let mut depth = even("chr2", 1000, 1500, 30);
+    depth.extend(even("chr4", 5000, 5250, 60));
+    let r = report(
+        "padded",
+        &[("chr2", 1000, 1500, "DNMT3A"), ("chr4", 5000, 5500, "TET2")],
+        &depth,
+    );
+    for want in [
+        "Read-support limit (median 30x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp):",
+        "the share of each one's coding bases and splice sites read deep enough for that VAF",
+    ] {
+        assert!(r.stdout.contains(want), "{want:?} not in {}", r.stdout);
+    }
+}
