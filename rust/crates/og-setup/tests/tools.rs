@@ -1,12 +1,8 @@
-//! The installers of install/tools.rs against the bash they replace: the
-//! pins and container scripts og holds against setup.sh's text, the awk
-//! programs of `--locityper-data` against awk itself, the engine memory
-//! check of `--megane-kmers` against docker's and podman's `info`, and
-//! whole runs of setup.sh's bash next to og's on the paths a test machine
+//! The installers of install/tools.rs: the awk programs of
+//! `--locityper-data` against awk itself, the engine memory check of
+//! `--megane-kmers` against docker's and podman's `info`, and whole runs of
+//! og's installers through a fake engine or git on the paths a test machine
 //! cannot reach (an engine too small, a PyPGx tag at another commit).
-//!
-//! The bash side runs from this checkout; each test that reads setup.sh's
-//! text says so and goes once setup.sh is a wrapper.
 
 use og_setup::install::{self, Run, Vars, tools};
 use std::collections::BTreeMap;
@@ -229,7 +225,7 @@ fn the_engine_memory_is_read_from_docker_and_from_podman() {
     assert_eq!(tools::engine_mem_gb(&|_: &str| None), None);
 }
 
-/// A container engine for the bash-and-og runs: `info --format` answers as
+/// A container engine for the whole runs: `info --format` answers as
 /// docker (FIELD .MemTotal) or podman (.Host.MemTotal) with BYTES; every
 /// other call succeeds and prints nothing; each call is logged to LOG.
 fn stub_engine(dir: &Path, name: &str, field: &str, bytes: &str) -> PathBuf {
@@ -250,7 +246,7 @@ fn stub_engine(dir: &Path, name: &str, field: &str, bytes: &str) -> PathBuf {
     path
 }
 
-/// The environment both sides start with.
+/// The environment a run starts with.
 fn base_env(g: &Path, extra: &[(&str, String)]) -> BTreeMap<String, String> {
     let mut m = BTreeMap::new();
     m.insert("PATH".to_owned(), std::env::var("PATH").unwrap_or_default());
@@ -265,7 +261,7 @@ fn base_env(g: &Path, extra: &[(&str, String)]) -> BTreeMap<String, String> {
     m
 }
 
-/// setup.sh's bash on FLAG G: exit code, stdout, stderr.
+/// og's installer KEY on G: exit code, stdout, stderr.
 fn og_side(key: &str, g: &Path, env: &BTreeMap<String, String>) -> (u8, String, String) {
     og_side_in(&root(), key, g, env)
 }
@@ -319,31 +315,24 @@ fn an_engine_too_small_for_megane_is_refused_with_a_diagnostic() {
     ] {
         let d = scratch(&format!("megane-{engine}"));
         let stub = stub_engine(&d, engine, field, "2147483648");
-        let mut sides = Vec::new();
-        for side in ["first", "og"] {
-            let g = d.join(side);
-            tiny_reference(&g);
-            let env = base_env(
-                &g,
-                &[("CONTAINER_ENGINE", stub.to_string_lossy().into_owned())],
-            );
-            let got = og_side("megane-kmers", &g, &env);
-            let g_s = g.to_string_lossy().into_owned();
-            sides.push((got.0, got.1.replace(&g_s, "G"), got.2.replace(&g_s, "G")));
-            assert!(
-                !g.join("reference/megane").exists(),
-                "{engine} {side}: the refusal made reference/megane"
-            );
-        }
-        assert_eq!(sides[0], sides[1], "{engine}: first fixture, og second");
-        assert_eq!(sides[1].0, 1, "{engine}");
+        let g = d.join("og");
+        tiny_reference(&g);
+        let env = base_env(
+            &g,
+            &[("CONTAINER_ENGINE", stub.to_string_lossy().into_owned())],
+        );
+        let (code, out, _) = og_side("megane-kmers", &g, &env);
+        assert!(
+            !g.join("reference/megane").exists(),
+            "{engine}: the refusal made reference/megane"
+        );
+        assert_eq!(code, 1, "{engine}");
         let stub_s = stub.to_string_lossy().into_owned();
         assert!(
-            sides[1].1.contains(&format!(
+            out.contains(&format!(
                 "[WARN] MEGAnE's k-mer set needs about 6 GB of RAM and {stub_s} has 2 GB."
             )),
-            "{engine}: {}",
-            sides[1].1
+            "{engine}: {out}"
         );
         let _ = fs::remove_dir_all(&d);
     }
@@ -385,29 +374,15 @@ fn pin(k: &str) -> String {
     og_setup::fetch::versions_pins(&t).get(k).cloned().unwrap()
 }
 
-/// Both sides of `--pypgx-data` on their own G with a fake git cloning
-/// COMMIT; each side's (code, stdout, stderr) with G masked, then G.
-fn pypgx_both(
-    d: &Path,
-    commit: &str,
-    seed: &dyn Fn(&Path),
-) -> Vec<((u8, String, String), PathBuf)> {
+/// `--pypgx-data` on a G seeded by SEED, with a fake git cloning COMMIT:
+/// (code, stdout, stderr), then G.
+fn pypgx(d: &Path, commit: &str, seed: &dyn Fn(&Path)) -> ((u8, String, String), PathBuf) {
     let path = fake_git(d, commit);
-    ["first", "og"]
-        .iter()
-        .map(|side| {
-            let g = d.join(side);
-            fs::create_dir_all(&g).unwrap();
-            seed(&g);
-            let env = base_env(&g, &[("PATH", path.clone())]);
-            let got = og_side("pypgx-data", &g, &env);
-            let g_s = g.to_string_lossy().into_owned();
-            (
-                (got.0, got.1.replace(&g_s, "G"), got.2.replace(&g_s, "G")),
-                g,
-            )
-        })
-        .collect()
+    let g = d.join("og");
+    fs::create_dir_all(&g).unwrap();
+    seed(&g);
+    let env = base_env(&g, &[("PATH", path)]);
+    (og_side("pypgx-data", &g, &env), g)
 }
 
 fn leftovers(g: &Path) -> Vec<String> {
@@ -424,10 +399,8 @@ fn leftovers(g: &Path) -> Vec<String> {
 #[test]
 fn a_pypgx_tag_at_another_commit_is_refused_with_a_diagnostic() {
     let d = scratch("pypgx-wrong");
-    let sides = pypgx_both(&d, "0000000000000000000000000000000000000000", &|_| {});
-    assert_eq!(sides[0].0, sides[1].0, "first fixture, og second");
-    let (code, _, err) = &sides[1].0;
-    assert_eq!(*code, 1);
+    let ((code, _, err), g) = pypgx(&d, "0000000000000000000000000000000000000000", &|_| {});
+    assert_eq!(code, 1);
     assert!(
         err.contains(&format!(
             "ERROR: PyPGx bundle tag {} differs from its pinned commit.",
@@ -435,10 +408,8 @@ fn a_pypgx_tag_at_another_commit_is_refused_with_a_diagnostic() {
         )),
         "{err}"
     );
-    for (_, g) in &sides {
-        assert!(!g.join("reference/pypgx-bundle").exists());
-        assert!(leftovers(g).is_empty(), "{:?}", leftovers(g));
-    }
+    assert!(!g.join("reference/pypgx-bundle").exists());
+    assert!(leftovers(&g).is_empty(), "{:?}", leftovers(&g));
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -446,14 +417,11 @@ fn a_pypgx_tag_at_another_commit_is_refused_with_a_diagnostic() {
 fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
     let commit = pin("PYPGX_BUNDLE_COMMIT");
     let d = scratch("pypgx-right");
-    let sides = pypgx_both(&d, &commit, &|_| {});
-    assert_eq!(sides[0].0, sides[1].0, "first fixture, og second");
-    assert_eq!(sides[1].0.0, 0);
-    for (_, g) in &sides {
-        let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
-        assert_eq!(c.trim_end(), commit);
-        assert!(leftovers(g).is_empty(), "{:?}", leftovers(g));
-    }
+    let (got, g) = pypgx(&d, &commit, &|_| {});
+    assert_eq!(got.0, 0, "{got:?}");
+    let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
+    assert_eq!(c.trim_end(), commit);
+    assert!(leftovers(&g).is_empty(), "{:?}", leftovers(&g));
     let _ = fs::remove_dir_all(&d);
 
     // A bundle there at the pin: kept, nothing said. One at another
@@ -468,13 +436,10 @@ fn the_pinned_pypgx_tag_installs_once_and_another_bundle_is_left_alone() {
             fs::create_dir_all(&b).unwrap();
             fs::write(b.join("commit"), format!("{there}\n")).unwrap();
         };
-        let sides = pypgx_both(&d, &commit, &seed);
-        assert_eq!(sides[0].0, sides[1].0, "first fixture, og second ({there})");
-        assert_eq!(sides[1].0.0, want_code);
-        for (_, g) in &sides {
-            let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
-            assert_eq!(c.trim_end(), there);
-        }
+        let (got, g) = pypgx(&d, &commit, &seed);
+        assert_eq!(got.0, want_code, "{there}: {got:?}");
+        let c = fs::read_to_string(g.join("reference/pypgx-bundle/commit")).unwrap();
+        assert_eq!(c.trim_end(), there);
         let _ = fs::remove_dir_all(&d);
     }
 }
@@ -765,10 +730,9 @@ impl Side {
     }
 }
 
-/// FLAG (setup.sh) or KEY (og) of ROOT on SIDE's G with SIDE's engine:
-/// what it said and the engine calls it made, with G named G.
+/// og's installer for FLAG, with ROOT's versions.env, on SIDE's G with
+/// SIDE's engine: what it said and the engine calls it made, with G named G.
 fn run_on(
-    _entry: &str,
     root: &Path,
     flag: &str,
     side: &Side,
@@ -790,12 +754,11 @@ fn no_container_ran(calls: &[String]) -> bool {
 }
 
 /// The Locityper database, built from a tiny reference with the panel read
-/// through the fake engine: bash and og leave the same tree, byte for byte
-/// (DONE and counts.stamp included), say the same things and make the same
-/// container calls. Each then finds its own database and the other side's
-/// already built, and once DONE is gone each rebuilds on the other side's
-/// tree from its k-mer counts and saved panel, running neither jellyfish
-/// nor the panel read again.
+/// through the fake engine: the [OK] line, the container calls and the
+/// files the table names. A rerun finds it built and changes nothing, and
+/// once DONE is gone a rebuild from its k-mer counts and saved panel,
+/// running neither jellyfish nor the panel read again, leaves the same
+/// tree byte for byte (DONE and counts.stamp included).
 #[test]
 fn a_locityper_database_is_built_stamped_and_reused() {
     let d = scratch("locityper");
@@ -808,38 +771,29 @@ fn a_locityper_database_is_built_stamped_and_reused() {
     )
     .unwrap();
     let extra = [("LOCITYPER_LOCI", loci.to_string_lossy().into_owned())];
-    let first = Side::new(&d, "first", false);
     let og = Side::new(&d, "og", false);
 
-    let a = run_on("first", &sr, "--locityper-data", &first, &extra);
-    let b = run_on("og", &sr, "--locityper-data", &og, &extra);
-    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
-    assert_eq!(a.0.0, 0, "{:?}", a.0);
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &extra);
+    assert_eq!(got.0, 0, "{got:?}");
     assert!(
-        a.0.1
+        got.1
             .contains("[OK] Locityper's database (step 53, 2 loci, panel "),
         "{}",
-        a.0.1
+        got.1
     );
-    assert_eq!(a.1, b.1, "the engine calls, first fixture, og second");
     for want in ["jellyfish count", "tabix -h", "locityper target"] {
-        assert!(
-            a.1.iter().any(|c| c.contains(want)),
-            "no {want} call: {:?}",
-            a.1
-        );
+        assert!(c.iter().any(|x| x.contains(want)), "no {want} call: {c:?}");
     }
-    let version = pin("LOCITYPER_PANEL_VERSION");
-    let dir = |side: &Side| side.g.join(format!("reference/locityper-{version}"));
+    let dir = og.g.join(format!(
+        "reference/locityper-{}",
+        pin("LOCITYPER_PANEL_VERSION")
+    ));
     for stamp in ["DONE", "counts.stamp"] {
-        let expected = fs::read(dir(&first).join(stamp)).unwrap();
-        let installed = fs::read(dir(&og).join(stamp)).unwrap();
-        assert_eq!(installed, expected, "{stamp} differs from bash");
+        assert!(dir.join(stamp).is_file(), "no {stamp}");
     }
-    let (ta, tb) = (tree_of(&first), tree_of(&og));
-    assert_eq!(ta, tb, "the trees, first fixture, og second");
+    let built = tree_of(&og);
     let installed_paths = ["DONE", "counts.jf", "loci.bed", "db"]
-        .map(|name| dir(&og).join(name).to_string_lossy().into_owned());
+        .map(|name| dir.join(name).to_string_lossy().into_owned());
     assert_eq!(table_paths("--locityper-data", &og.g), installed_paths);
     for path in installed_paths {
         assert!(
@@ -848,159 +802,82 @@ fn a_locityper_database_is_built_stamped_and_reused() {
         );
     }
 
-    // A second run on each side's own tree, then on the other side's.
-    for (who, side) in [
-        ("first", &first),
-        ("og", &og),
-        ("first", &og),
-        ("og", &first),
-    ] {
-        let (got, c) = run_on(who, &sr, "--locityper-data", side, &extra);
-        assert_eq!(got.0, 0, "{who} on {}: {got:?}", side.g.display());
-        assert!(
-            got.1
-                .contains("[OK] Locityper's database (step 53, 2 loci) already built: "),
-            "{who}: {}",
-            got.1
-        );
-        assert!(
-            no_container_ran(&c),
-            "{who} ran a container on a built database: {c:?}"
-        );
-    }
-    assert_eq!(tree_of(&first), ta, "a rerun changed bash's tree");
-    assert_eq!(tree_of(&og), tb, "a rerun changed og's tree");
-
-    // DONE gone: each rebuilds the other's tree, from the counts and the
-    // saved panel the other side left.
-    for s in [&first, &og] {
-        fs::remove_file(dir(s).join("DONE")).unwrap();
-    }
-    let a2 = run_on("og", &sr, "--locityper-data", &first, &extra);
-    let b2 = run_on("first", &sr, "--locityper-data", &og, &extra);
-    assert_eq!(a2.0, b2.0, "og on bash's tree first, bash on og's second");
-    assert_eq!(a2.1, b2.1, "the engine calls, og on bash's tree first");
-    assert_eq!(a2.0.0, 0, "{:?}", a2.0);
+    // A second run finds the database built.
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &extra);
+    assert_eq!(got.0, 0, "{got:?}");
     assert!(
-        a2.0.1.contains("sha256 matches); not read again."),
+        got.1
+            .contains("[OK] Locityper's database (step 53, 2 loci) already built: "),
         "{}",
-        a2.0.1
+        got.1
     );
     assert!(
-        !a2.1
-            .iter()
-            .any(|c| c.contains("jellyfish") || c.contains("tabix -h")),
-        "the rebuild counted k-mers or read the panel again: {:?}",
-        a2.1
+        no_container_ran(&c),
+        "a container ran on a built database: {c:?}"
+    );
+    assert_eq!(tree_of(&og), built, "a rerun changed the tree");
+
+    // DONE gone: a rebuild from the counts and the saved panel.
+    fs::remove_file(dir.join("DONE")).unwrap();
+    let (got, c) = run_on(&sr, "--locityper-data", &og, &extra);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(
+        got.1.contains("sha256 matches); not read again."),
+        "{}",
+        got.1
     );
     assert!(
-        a2.1.iter().any(|c| c.contains("locityper target")),
-        "{:?}",
-        a2.1
+        !c.iter()
+            .any(|x| x.contains("jellyfish") || x.contains("tabix -h")),
+        "the rebuild counted k-mers or read the panel again: {c:?}"
     );
-    assert_eq!(
-        tree_of(&first),
-        ta,
-        "og's rebuild of bash's tree differs from bash's build"
-    );
-    assert_eq!(
-        tree_of(&og),
-        tb,
-        "bash's rebuild of og's tree differs from og's build"
-    );
+    assert!(c.iter().any(|x| x.contains("locityper target")), "{c:?}");
+    assert_eq!(tree_of(&og), built, "the rebuild differs from the build");
     let _ = fs::remove_dir_all(&d);
 }
 
-/// jellyfish that exits 0 and writes no counts: bash and og stop the same
-/// way, with mv's own message.
+/// jellyfish that exits 0 and writes no counts: the install stops with
+/// mv's own message.
 #[test]
-fn counts_jellyfish_did_not_write_stop_both_sides_alike() {
+fn counts_jellyfish_did_not_write_stop_the_install() {
     let d = scratch("locityper-empty");
     let fixture = d.join("fixture");
     let sr = standin_root(&d, &fixture);
     let loci = d.join("loci.bed");
     fs::write(&loci, "chr1\t0\t2\tL1\n").unwrap();
     let extra = [("LOCITYPER_LOCI", loci.to_string_lossy().into_owned())];
-    let first = Side::new(&d, "first", true);
     let og = Side::new(&d, "og", true);
-    let a = run_on("first", &sr, "--locityper-data", &first, &extra);
-    let b = run_on("og", &sr, "--locityper-data", &og, &extra);
-    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
-    assert_ne!(a.0.0, 0);
+    let (got, _) = run_on(&sr, "--locityper-data", &og, &extra);
+    assert_ne!(got.0, 0);
     assert!(
         // The host's mv words it: coreutils `cannot stat 'X'`, BSD `rename X to Y`.
-        a.0.2.starts_with("mv: ") && a.0.2.contains("/counts.jf.part"),
+        got.2.starts_with("mv: ") && got.2.contains("/counts.jf.part"),
         "{:?}",
-        a.0.2
-    );
-    assert_eq!(a.1, b.1, "the engine calls, first fixture, og second");
-    assert_eq!(
-        tree_of(&first),
-        tree_of(&og),
-        "the trees, first fixture, og second"
+        got.2
     );
     let _ = fs::remove_dir_all(&d);
 }
 
-/// The BWA index through the fake engine: the same tree, messages and
-/// calls on both sides, the table's five files there, and a rerun that
-/// finds it.
+/// The BWA index through the fake engine: built, the table's five files
+/// there, and a rerun that finds it.
 #[test]
 fn a_bwa_index_is_built_and_found() {
     let d = scratch("bwa");
-    let first = Side::new(&d, "first", false);
     let og = Side::new(&d, "og", false);
-    let a = run_on("first", &root(), "--bwa-index", &first, &[]);
-    let b = run_on("og", &root(), "--bwa-index", &og, &[]);
-    // The stage's random name, as ab.sh masks it.
-    let stage = |v: Vec<String>| -> Vec<String> {
-        v.into_iter()
-            .map(|l| {
-                let mut out = String::new();
-                let mut rest = l.as_str();
-                while let Some(i) = rest.find(".bwa-index.") {
-                    let j = i + ".bwa-index.".len();
-                    out.push_str(&rest[..j]);
-                    out.push_str("STAGE");
-                    rest = &rest[(j + 6).min(rest.len())..];
-                }
-                out.push_str(rest);
-                out
-            })
-            .collect()
-    };
-    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
-    assert_eq!(a.0.0, 0, "{:?}", a.0);
-    assert_eq!(
-        stage(a.1.clone()),
-        stage(b.1.clone()),
-        "the engine calls, first fixture"
-    );
+    let (got, c) = run_on(&root(), "--bwa-index", &og, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(c.iter().any(|x| x.contains(" bwa index -p ")), "{c:?}");
+    for f in table_paths("--bwa-index", &og.g) {
+        assert!(Path::new(&f).exists(), "{f} is not there after the install");
+    }
+    let (got, c) = run_on(&root(), "--bwa-index", &og, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
     assert!(
-        a.1.iter().any(|c| c.contains(" bwa index -p ")),
-        "{:?}",
-        a.1
+        got.1.contains("[OK] Classic BWA index already present: "),
+        "{}",
+        got.1
     );
-    assert_eq!(
-        tree_of(&first),
-        tree_of(&og),
-        "the trees, first fixture, og second"
-    );
-    for s in [&first, &og] {
-        for f in table_paths("--bwa-index", &s.g) {
-            assert!(Path::new(&f).exists(), "{f} is not there after the install");
-        }
-    }
-    for (who, side) in [("first", &og), ("og", &first)] {
-        let (got, c) = run_on(who, &root(), "--bwa-index", side, &[]);
-        assert_eq!(got.0, 0, "{who}: {got:?}");
-        assert!(
-            got.1.contains("[OK] Classic BWA index already present: "),
-            "{who}: {}",
-            got.1
-        );
-        assert!(no_container_ran(&c), "{c:?}");
-    }
+    assert!(no_container_ran(&c), "{c:?}");
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -1024,7 +901,7 @@ fn the_bwa_index_publishes_sa_last_and_refuses_directory_targets() {
     fs::create_dir_all(with("pac")).unwrap();
     fs::write(with("pac").join("keep"), "user data").unwrap();
     fs::write(with("sa"), "original sa").unwrap();
-    let (got, calls) = run_on("blocked", &root(), "--bwa-index", &s, &[]);
+    let (got, calls) = run_on(&root(), "--bwa-index", &s, &[]);
     assert_eq!(got.0, 1, "{got:?}");
     assert!(got.2.contains(".pac is a directory"), "{got:?}");
     assert!(no_container_ran(&calls), "{calls:?}");
@@ -1039,44 +916,31 @@ fn the_bwa_index_publishes_sa_last_and_refuses_directory_targets() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// Cyrius through the fake engine's pip: the same tree, messages and calls
-/// on both sides, INSTALLED where the table says, and a rerun that finds it.
+/// Cyrius through the fake engine's pip: installed, INSTALLED where the
+/// table says, and a rerun that finds it.
 #[test]
 fn cyrius_is_installed_and_found() {
     let d = scratch("cyrius");
-    let first = Side::new(&d, "first", false);
     let og = Side::new(&d, "og", false);
-    let a = run_on("first", &root(), "--cyrius", &first, &[]);
-    let b = run_on("og", &root(), "--cyrius", &og, &[]);
-    assert_eq!(a.0, b.0, "what each said, first fixture, og second");
-    assert_eq!(a.0.0, 0, "{:?}", a.0);
-    assert_eq!(a.1, b.1, "the engine calls, first fixture, og second");
-    assert!(a.1.iter().any(|c| c.contains(" pip install ")), "{:?}", a.1);
+    let (got, c) = run_on(&root(), "--cyrius", &og, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(c.iter().any(|x| x.contains(" pip install ")), "{c:?}");
+    let paths = table_paths("--cyrius", &og.g);
     assert_eq!(
-        tree_of(&first),
-        tree_of(&og),
-        "the trees, first fixture, og second"
+        paths,
+        [format!(
+            "{}/tools/cyrius-{}/INSTALLED",
+            og.g.display(),
+            pin("CYRIUS_VERSION")
+        )]
     );
-    for s in [&first, &og] {
-        let paths = table_paths("--cyrius", &s.g);
-        assert_eq!(
-            paths,
-            [format!(
-                "{}/tools/cyrius-{}/INSTALLED",
-                s.g.display(),
-                pin("CYRIUS_VERSION")
-            )]
-        );
-        for f in paths {
-            assert!(Path::new(&f).exists(), "{f} is not there after the install");
-        }
+    for f in paths {
+        assert!(Path::new(&f).exists(), "{f} is not there after the install");
     }
-    for (who, side) in [("first", &og), ("og", &first)] {
-        let (got, c) = run_on(who, &root(), "--cyrius", side, &[]);
-        assert_eq!(got.0, 0, "{who}: {got:?}");
-        assert!(got.1.contains(") already installed: "), "{who}: {}", got.1);
-        assert!(no_container_ran(&c), "{c:?}");
-    }
+    let (got, c) = run_on(&root(), "--cyrius", &og, &[]);
+    assert_eq!(got.0, 0, "{got:?}");
+    assert!(got.1.contains(") already installed: "), "{}", got.1);
+    assert!(no_container_ran(&c), "{c:?}");
     let _ = fs::remove_dir_all(&d);
 }
 
@@ -1145,12 +1009,11 @@ fn the_built_installers_name_the_files_they_write() {
         .map(|e| format!("{reference}.{e}"))
         .collect();
     assert_eq!(table_paths("--bwa-index", g), bwa);
-    // --pypgx-data: the bundle a run at the pinned tag leaves, on both sides.
+    // --pypgx-data: the bundle a run at the pinned tag leaves.
     let d = scratch("pypgx-table");
-    for ((code, _, err), g) in pypgx_both(&d, &pin("PYPGX_BUNDLE_COMMIT"), &|_| {}) {
-        assert_eq!(code, 0, "{err}");
-        for f in table_paths("--pypgx-data", &g) {
-            assert!(Path::new(&f).exists(), "{f} is not there after the install");
-        }
+    let ((code, _, err), g) = pypgx(&d, &pin("PYPGX_BUNDLE_COMMIT"), &|_| {});
+    assert_eq!(code, 0, "{err}");
+    for f in table_paths("--pypgx-data", &g) {
+        assert!(Path::new(&f).exists(), "{f} is not there after the install");
     }
 }
