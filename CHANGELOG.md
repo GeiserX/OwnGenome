@@ -27,6 +27,10 @@ Each release's changes, one `## X.Y.Z` entry per release (a date may follow the 
 
 ### Every change
 
+- `og mei report` now writes "copy number unclear (1 or 2)" in a catalog row's call when MEGAnE gives a passing insertion `CN=1.5`, its value for one or two copies it cannot tell apart. The `copies` column keeps 1.5 as it is, and whole copy numbers read as before.
+- Keep the ROH panel and index available while a run reads them. Rebuild symlinked index files and check records, wait for active fetches before deleting downloads, and report installation and cleanup failures separately.
+- Count visits to the hosted documentation with self-hosted Umami.
+- The README shows the OwnDataClub member badge, linking to the project page on owndata.club.
 - On a phone, wide tables in the HTML report, such as ClinVar Hits, no longer squeeze each column to one character per line. Headings and values stay whole, and the table scrolls sideways inside its card (#698).
 - Keep setup locks held until managed processes exit. Reap and remove child PIDs under the same lock so shutdown cannot signal a PID already returned to the kernel.
 - Name installer containers and remove them from the container engine when setup receives a shutdown signal.
