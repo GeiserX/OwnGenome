@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	c-nf	nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G
+summary-collect	all-nf	all-nf.json	the Lp(a) section writes risk_alleles null, not 0, when rs10455872 was not called: 0 is a called genotype with no G

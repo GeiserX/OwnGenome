@@ -1,0 +1,1 @@
+- `summary.json`: the Lp(a) section's `risk_alleles` is null when rs10455872 was not read (no step 42 table, or the marker not called). It used to read 0, which is the count for a called genotype with no G copy.
