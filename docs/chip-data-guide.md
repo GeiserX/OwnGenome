@@ -8,7 +8,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 |---|---|---|
 | **Positions tested** | ~3 billion (entire genome) | ~600,000-700,000 (preselected SNPs) |
 | **Coverage** | 100% of sequenceable genome | ~0.02% |
-| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs only |
+| **Can detect** | SNPs, indels, SVs, CNVs, repeats, mito | Common SNPs and a few selected indels |
 | **Cannot detect** | — | Rare variants, most indels, SVs, STR expansions, CNVs. A chip tests a few indels, written as I/D calls, but `chip-to-vcf.sh` cannot convert them ([indel probes](#indel-probes-are-not-assessed)) |
 | **Raw data format** | FASTQ (reads) or BAM (aligned reads) | Text file of genotypes (no reads) |
 | **Typical file size** | 60-120 GB | 10-30 MB |
@@ -230,7 +230,7 @@ The VCF identifies the converter in its header and leaves both nuclear and mitoc
 
 #### Indel probes are not assessed
 
-23andMe and AncestryDNA test some short insertions and deletions and write the call as I and D letters (`II`, `DI`, `DD`), not as bases. Some of them are clinically important, such as the BRCA1 and BRCA2 founder deletions and CFTR p.Phe508del. The letters do not say which bases were inserted or deleted, or whether I or D is the reference state of that probe, so `chip-to-vcf.sh` cannot put them in the VCF. It writes every I/D row to `raw/${SAMPLE}_unsupported_indels.tsv` (rsid, chromosome, position, call), prints a warning with their count, and the summary says how many were not assessed. No later step sees these calls: a clean ClinVar screen of the chip VCF says nothing about them. Read them in the vendor's own report, or confirm with a clinical test.
+23andMe and AncestryDNA test some short insertions and deletions and write the call as I and D letters (`II`, `DI`, `DD`), not as bases. Some of them are clinically important, such as the BRCA1 and BRCA2 founder deletions and CFTR p.Phe508del. The letters do not say which bases were inserted or deleted, or whether I or D is the reference state of that probe, so `chip-to-vcf.sh` cannot put them in the VCF. It writes every I/D row to `raw/${SAMPLE}_unsupported_indels.tsv` with the vendor's own rsid, chromosome, position and call (an MT probe keeps the vendor's position), prints a warning with their count, and the summary says how many were not assessed. No later step sees these calls: a clean ClinVar screen of the chip VCF says nothing about them. Read them in the vendor's own report, or confirm with a clinical test.
 
 ### Optional: Imputation
 
