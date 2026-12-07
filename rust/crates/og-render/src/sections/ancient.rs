@@ -6,7 +6,8 @@ use pycompat::json::Value;
 
 use crate::escape::e;
 use crate::model::{
-    Card, Cell, HtmlPart, Layout, Line, Malformed, State, Summary, Table, get, py, truthy,
+    Card, Cell, Colour, HtmlPart, Inline, Layout, Line, Malformed, State, Summary, Table, get, py,
+    truthy,
 };
 use crate::notes::ANCIENT_NOTE;
 use crate::sections::ancestry::{Align, get_text, need_align, need_text};
@@ -22,6 +23,31 @@ fn nearest(d: &Value) -> Result<Vec<&Value>, Malformed> {
         Some(Value::Array(a)) => Ok(a.iter().take(10).collect()),
         Some(_) => Err(Malformed(format!("{PATH}.nearest is not a list"))),
     }
+}
+
+/// The fewest of the panel's sites an ancient person must cover to be
+/// projected (`MIN_ANCIENT_SNPS` in og ancient).
+const MIN_SITES: i64 = 100_000;
+
+/// The line under the site count, as og ancient report writes it: too few
+/// of the panel's sites for a precise placement, or no count to check.
+pub fn site_warning(sites_used: &str) -> Option<String> {
+    match sites_used.parse::<i64>() {
+        Ok(n) if n >= MIN_SITES => None,
+        Ok(n) => Some(format!(
+            "WARNING: only {n} sites used, fewer than the 100,000 an ancient person needs here: \
+             the placement is imprecise and the nearest groups can change, so do not read the \
+             ranking closely."
+        )),
+        Err(_) => Some(
+            "Sites used: unknown, so the precision of the placement is not checked.".to_owned(),
+        ),
+    }
+}
+
+/// [`site_warning`] of the summary's site count.
+pub fn site_line(d: &Value) -> Result<Option<String>, Malformed> {
+    Ok(site_warning(&get_text(d, "sites_used", ".", PATH)?))
 }
 
 /// Step 44's lines, the same in both reports: what the PCA was built from,
@@ -41,6 +67,9 @@ pub fn lines(d: &Value) -> Result<Vec<String>, Malformed> {
         ),
         "Nearest ancient groups:".to_owned(),
     ];
+    if let Some(w) = site_line(d)? {
+        out.insert(1, w);
+    }
     for r in nearest(d)? {
         let n = |k: &str| need_text(r, k, ROW);
         out.push(format!(
@@ -105,17 +134,24 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     .collect::<Result<Vec<_>, Malformed>>()?,
             );
         }
-        c.body = vec![
-            Line::Para(first),
-            Line::Table(Table {
-                head: ["#", "Ancient group", "Dates", "Country", "Place", "People"]
-                    .map(str::to_owned)
-                    .to_vec(),
-                rows,
-                layout: Layout::RowLines,
-                ..Table::default()
-            }),
-        ];
+        c.body = vec![Line::Para(first)];
+        if let Some(w) = site_line(d)? {
+            c.body.push(match w.strip_prefix("WARNING: ") {
+                Some(w) => Line::Stat(
+                    "Warning".to_owned(),
+                    Inline::Badge(w.to_owned(), Colour::Yellow),
+                ),
+                None => Line::Note(w),
+            });
+        }
+        c.body.extend([Line::Table(Table {
+            head: ["#", "Ancient group", "Dates", "Country", "Place", "People"]
+                .map(str::to_owned)
+                .to_vec(),
+            rows,
+            layout: Layout::RowLines,
+            ..Table::default()
+        })]);
         if let Some(svg) = get(d, "plot_svg", PATH)?.filter(|v| truthy(v)) {
             c.body.push(Line::Raw(format!(
                 "    <img alt=\"PC1 against PC2: present-day West Eurasians in grey, ancient people \
