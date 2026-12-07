@@ -1,0 +1,1 @@
+- Step 27 now gives the CPIC warfarin rule for a CYP4F2 \*3 carrier that PharmCAT called. PharmCAT gives CYP4F2 no phenotype, so a called \*1/\*3 or \*3/\*3 was listed without a drug list, while an uncalled CYP4F2 with the same variant got a warning. A WARNING under the called gene now names the \*3 copies, read from rs2108622 or else from the diplotype, with the rule.
