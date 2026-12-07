@@ -100,6 +100,12 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
         );
     }
     let hits = array(d, "hits")?;
+    if hits.len() > HITS_SHOWN {
+        out.lines.push(format!(
+            "The table lists the first {HITS_SHOWN} hits, best-reviewed first; {} more are in clinvar/<sample>_clinvar_hits.tsv.",
+            hits.len() - HITS_SHOWN
+        ));
+    }
     let mut table = Vec::new();
     let mut viewer = Vec::new();
     for h in hits.iter().take(HITS_SHOWN) {
@@ -148,10 +154,8 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
 
 pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) {
     let shown = if page { HITS_SHOWN } else { usize::MAX };
-    for h in rows(val(data(summary, "clinvar"), "hits"))
-        .iter()
-        .take(shown)
-    {
+    let hits = rows(val(data(summary, "clinvar"), "hits"));
+    for h in hits.iter().take(shown) {
         add_row(found, "clinvar", Level::Review, || {
             object_row(h)?;
             let gene = val(h, "gene");
@@ -213,6 +217,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             finding.af = val(h, "af").clone();
             Ok(Some(finding))
         });
+    }
+    if hits.len() > shown {
+        let more = hits.len() - shown;
+        found.push(Finding::new(
+            Level::Review,
+            "clinvar",
+            &["clinvar", "more"],
+            format!("{more} more ClinVar hits are not listed here"),
+            format!(
+                "This page lists the first {shown} ClinVar hits, best-reviewed first. The other {more} are in clinvar/<sample>_clinvar_hits.tsv. A hit with fewer stars is still a ClinVar Pathogenic or Likely pathogenic classification, so read them too."
+            ),
+        ));
     }
 }
 
@@ -311,6 +327,64 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn hits_past_the_first_50_are_counted_on_the_card_and_the_page() {
+        let hits: Vec<String> = (1..=52)
+            .map(|i| {
+                format!(
+                    r#"{{"chrom":"chrX","pos":{i},"ref":"C","alt":"T","genotype":"het","gene":"GENE{i}",
+                       "significance":"Pathogenic","stars":0,"low_confidence":false}}"#
+                )
+            })
+            .collect();
+        let summary = Summary::parse(&format!(
+            r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{
+              "count":52, "by_stars":{{}}, "low_confidence":0, "hits":[{}]}}}}}}}}"#,
+            hits.join(",")
+        ))
+        .unwrap();
+        let shown = card(&summary).unwrap();
+        assert!(
+            shown.lines.contains(
+                &"The table lists the first 50 hits, best-reviewed first; 2 more are in clinvar/<sample>_clinvar_hits.tsv."
+                    .to_owned()
+            ),
+            "{:?}",
+            shown.lines
+        );
+        let mut page = Vec::new();
+        findings(&summary, true, &mut page);
+        assert_eq!(page.len(), 51);
+        let last = page.last().unwrap();
+        assert_eq!(last.title, "2 more ClinVar hits are not listed here");
+        assert!(
+            last.text.contains("clinvar/<sample>_clinvar_hits.tsv"),
+            "{}",
+            last.text
+        );
+        // The full list (no page limit) has every hit and no such row.
+        let mut all = Vec::new();
+        findings(&summary, false, &mut all);
+        assert_eq!(all.len(), 52);
+        assert!(all.iter().all(|f| !f.title.contains("not listed here")));
+        // 50 hits or fewer: no line and no row.
+        let mut few = Vec::new();
+        findings(&summary_with_hits(&hits[..50]), true, &mut few);
+        assert_eq!(few.len(), 50);
+        let shown = card(&summary_with_hits(&hits[..50])).unwrap();
+        assert!(!shown.lines.iter().any(|l| l.contains("more are in")));
+    }
+
+    fn summary_with_hits(hits: &[String]) -> Summary {
+        Summary::parse(&format!(
+            r#"{{"sections":{{"clinvar":{{"state":"ok","data":{{
+              "count":{}, "by_stars":{{}}, "low_confidence":0, "hits":[{}]}}}}}}}}"#,
+            hits.len(),
+            hits.join(",")
+        ))
+        .unwrap()
     }
 
     #[test]

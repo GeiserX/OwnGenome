@@ -1,0 +1,1 @@
+- When step 06 finds more than 50 ClinVar hits, the text report, the live ClinVar card and the live page now say how many hits past the first 50 they left out and that all of them are in `clinvar/<sample>_clinvar_hits.tsv`; before, the list stopped at 50 with no word of the rest.

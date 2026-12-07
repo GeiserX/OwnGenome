@@ -274,6 +274,15 @@ pub fn combined_cell(h: &D<'_>) -> Result<String, Malformed> {
     }
 }
 
+/// The line under a hit list cut at [`HITS_SHOWN`]: how many hits it left
+/// out and where they all are.
+pub fn hits_past_cap(total: usize) -> String {
+    format!(
+        "... and {} more in clinvar/<sample>_clinvar_hits.tsv",
+        total.saturating_sub(HITS_SHOWN)
+    )
+}
+
 /// A hit's gnomAD allele frequency, `""` for a summary written before the
 /// field.
 pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
@@ -619,6 +628,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if h.has("cdna") {
                 w.push(format!("               reads: {}", cdna::cdna_text(h)?));
             }
+        }
+        if hits.len() > HITS_SHOWN {
+            w.push(format!("    {}", hits_past_cap(hits.len())));
         }
         let extra = cdna::construct_past_cap(&hits, HITS_SHOWN)?;
         if !extra.is_empty() {

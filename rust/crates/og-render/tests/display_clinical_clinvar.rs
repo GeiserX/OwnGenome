@@ -325,3 +325,38 @@ fn saved_callability_cutoff_accepts_supported_precision_and_rejects_extra_digits
         );
     }
 }
+
+#[test]
+fn a_hit_list_cut_at_50_says_how_many_more_and_where() {
+    let hits = |n: usize| -> String {
+        (1..=n)
+            .map(|i| {
+                format!(
+                    r#"{{"chrom": "chrX", "pos": {i}, "ref": "C", "alt": "T", "genotype": "het",
+                      "gene": "GENE{i}", "significance": "Pathogenic",
+                      "review_status": "no assertion criteria provided", "stars": 0}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let section = |n: usize| {
+        format!(
+            r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+                "count": {n}, "by_stars": {{"4": 0, "3": 0, "2": 0, "1": 0, "0": {n}}},
+                "hits": [{}]}}}}"#,
+            hits(n)
+        )
+    };
+    let [text, html] = reports(&section(53));
+    assert!(
+        text.contains("    ... and 3 more in clinvar/<sample>_clinvar_hits.tsv"),
+        "{text}"
+    );
+    assert!(html.contains("50 of 53"), "{html}");
+    let [text, _] = reports(&section(50));
+    assert!(
+        !text.contains("more in clinvar/<sample>_clinvar_hits.tsv"),
+        "{text}"
+    );
+}
