@@ -239,24 +239,58 @@ fn smn1_marker_statuses_and_the_smn1_pscn() {
         "copies = fraction x agCN"
     );
     assert_eq!(g(&t, "smn1_pscn"), "2 (quality 30, filter PASS)");
+    // The pooled reads keep their counts, but they cannot say whether SMN1
+    // carries the marker: a G on SMN2 alone reads present. Luo's higher
+    // risk holds only for an SMN1-specific result.
+    let msg = g(&t, "message");
     assert!(
-        g(&t, "message").contains("higher chance")
-            && g(&t, "message").contains("does not prove 2+0"),
-        "{t:?}"
+        msg.contains("5 of 40") || msg.contains("10 of 40"),
+        "the pooled counts stay: {msg}"
     );
-    // Luo's figures come from an SMN1-specific assay; a pooled read says so.
     assert!(
-        g(&t, "message").contains("this pooled reading of SMN1 and SMN2 is not that assay"),
-        "{t:?}"
+        msg.contains("these pooled reads do not resolve whether SMN1 carries the marker")
+            && msg.contains("a G on SMN2 alone gives this reading")
+            && msg.contains("does not say whether the chance of 2+0 is higher or lower")
+            && msg.contains("An SMN1-specific test can")
+            && msg.contains("does not prove 2+0"),
+        "{msg}"
+    );
+    assert!(
+        !msg.contains("this marker goes with a higher chance"),
+        "no direction from pooled reads: {msg}"
     );
     let (_, t) = read_marker(&w, &pileup(&w, 20, 0, ""), &s);
+    let msg = g(&t, "message");
     assert!(
         g(&t, "status") == "not seen"
             && g(&t, "copies") == "."
-            && g(&t, "message").contains("lower")
-            && g(&t, "message").contains("this pooled reading of SMN1 and SMN2 is not that assay"),
+            && msg.contains("these pooled reads do not resolve whether SMN1 carries the marker")
+            && msg.contains("not seen allows one read with G"),
         "{t:?}"
     );
+    assert!(
+        !msg.contains("the chance of 2+0 is lower than for a two-copy result alone"),
+        "no direction from pooled reads: {msg}"
+    );
+    // The summary rebuilds the message from a stored table: the psCN text
+    // gives the resolved count back, and a status reads back.
+    assert_eq!(
+        og_cn::smn::pscn_of_text("2 (quality 30, filter PASS)"),
+        Some(2)
+    );
+    assert_eq!(
+        og_cn::smn::pscn_of_text("2 (quality 12, filter PASS), not resolved"),
+        None
+    );
+    assert_eq!(
+        og_cn::smn::pscn_of_text("not read (no SMN table from step 35)"),
+        None
+    );
+    assert_eq!(
+        og_cn::markers::Status::parse("not seen"),
+        Some(og_cn::markers::Status::NotSeen)
+    );
+    assert_eq!(og_cn::markers::Status::parse("maybe"), None);
     let (_, t) = read_marker(&w, &pileup(&w, 20, 0, "chr5\t70952074\tN\t2\tGG\t.\n"), &s);
     assert_eq!(g(&t, "status"), "uncertain");
     let (_, t) = read_marker(&w, &pileup(&w, 3, 1, ""), &s);

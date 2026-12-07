@@ -21,6 +21,46 @@ fn dot(v: &Value, key: &str, path: &str) -> Result<String, Malformed> {
     get(v, key, path)?.map_or(Ok(".".to_owned()), py)
 }
 
+/// Words of an SMN1 marker message that an older step 35 wrote: they gave
+/// this person a risk direction from reads that pool SMN1 and SMN2.
+const LEGACY_SMN1_DIRECTION: [&str; 2] = [
+    "this marker goes with a higher chance",
+    "and no marker, the chance of 2+0 is lower",
+];
+
+/// The SMN1 marker's message. A summary written before the message stopped
+/// reading a risk direction from the pooled reads is read again from its
+/// stored counts, with today's wording.
+fn marker_message(
+    mk: &Value,
+    smn1: &Value,
+    d: &Section<'_>,
+    path: &str,
+) -> Result<String, Malformed> {
+    let msg = dot(mk, "message", path)?;
+    if !LEGACY_SMN1_DIRECTION.iter().any(|w| msg.contains(w)) {
+        return Ok(msg);
+    }
+    let text = |v: Option<&Value>| -> Result<String, Malformed> {
+        match v {
+            None | Some(Value::Null) => Ok(String::new()),
+            Some(v) => py(v),
+        }
+    };
+    let field = |k: &str| get(mk, k, path).and_then(text);
+    let rebuilt = og_summary::collect::group_c::smn1_marker_message(
+        &field("status")?,
+        &field("alt_reads")?,
+        &field("depth")?,
+        &field("copies")?,
+        &text(d.get("agcn")?)?,
+        &text(get(smn1, "text", &format!("{PATH}.smn1"))?)?,
+    );
+    Ok(rebuilt.unwrap_or_else(|| {
+        "not assessed: an older step 35 wrote this reading with a risk direction that reads pooling SMN1 and SMN2 cannot give; run step 35 again.".to_owned()
+    }))
+}
+
 /// Step 35's lines, the same in both reports (the HTML card splits each at
 /// its first `": "` into a label and a value).
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
@@ -43,7 +83,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         ));
         out.push(format!(
             "SMN1 marker reading: {}",
-            dot(mk, "message", &path)?
+            marker_message(mk, smn1, d, &path)?
         ));
         out.push(format!("SMN1 marker caveat: {SMN1_MARKER_CAVEAT}"));
     }

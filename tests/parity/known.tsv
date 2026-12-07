@@ -793,9 +793,122 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
-cn	smn-smn-present-smn2	m.tsv	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
-cn	smn-smn-present-smn2	stdout	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
-cn	smn-smn-notseen-smn2	m.tsv	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
-cn	smn-smn-notseen-smn2	stdout	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
-cn	py311-smn-present	m.tsv	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
-cn	py311-smn-present	stdout	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
+cn	smn-smn-present-smn2	m.tsv	The SMN1 marker message keeps the pooled counts, says the SMN1 marker status is not resolved, and gives Luo 2014's higher or lower risk only for an SMN1-specific result.
+cn	smn-smn-present-smn2	stdout	The SMN1 marker message keeps the pooled counts, says the SMN1 marker status is not resolved, and gives Luo 2014's higher or lower risk only for an SMN1-specific result.
+cn	smn-smn-notseen-smn2	m.tsv	The SMN1 marker message keeps the pooled counts, says the SMN1 marker status is not resolved, and gives Luo 2014's higher or lower risk only for an SMN1-specific result.
+cn	smn-smn-notseen-smn2	stdout	The SMN1 marker message keeps the pooled counts, says the SMN1 marker status is not resolved, and gives Luo 2014's higher or lower risk only for an SMN1-specific result.
+cn	py311-smn-present	m.tsv	The SMN1 marker message keeps the pooled counts, says the SMN1 marker status is not resolved, and gives Luo 2014's higher or lower risk only for an SMN1-specific result.
+cn	py311-smn-present	stdout	The SMN1 marker message keeps the pooled counts, says the SMN1 marker status is not resolved, and gives Luo 2014's higher or lower risk only for an SMN1-specific result.
+report-render	a-escape	a-escape.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-escape	a-escape.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-failed	a-failed.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-failed	a-failed.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-full	a-full.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-full	a-full.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-missing	a-missing.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-missing	a-missing.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-no-painting	a-no-painting.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-no-painting	a-no-painting.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-numbers	a-numbers.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-painting	a-painting.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-painting	a-painting.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-partial	a-partial.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-partial	a-partial.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-prs-raw	a-prs-raw.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-prs-raw	a-prs-raw.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-prs-sex	a-prs-sex.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-prs-sex	a-prs-sex.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-since	a-since.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-since	a-since.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-stale	a-stale.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-stale	a-stale.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-unreadable	a-unreadable.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-unreadable	a-unreadable.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-y-calls	a-y-calls.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	a-y-calls	a-y-calls.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	all-history	all-history.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	all-nf	all-nf.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	all-nf	all-nf.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	all	all.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	c-float--inf	c-float--inf.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	c-float-inf	c-float-inf.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	c-float-nan	c-float-nan.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	c-full	c-full.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	c-nf	c-nf.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	c-nf	c-nf.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-full	cb-full.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-full	cb-full.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-nf	cb-nf.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-nf	cb-nf.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-nfbad	cb-nfbad.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-nfbad	cb-nfbad.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-no-assets	cb-no-assets.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-no-assets	cb-no-assets.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-notbi	cb-notbi.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-notbi	cb-notbi.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-quoted-interval	cb-quoted-interval.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-quoted-interval	cb-quoted-interval.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-quoted-smn	cb-quoted-smn.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-quoted-smn	cb-quoted-smn.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-unicode-contig	cb-unicode-contig.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	cb-unicode-contig	cb-unicode-contig.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-escape	m-clinical-escape.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-escape	m-clinical-escape.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-failed	m-clinical-failed.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-failed	m-clinical-failed.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-stale	m-clinical-stale.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-stale	m-clinical-stale.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-unreadable	m-clinical-unreadable.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinical-unreadable	m-clinical-unreadable.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinvar-many	m-clinvar-many.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinvar-many	m-clinvar-many.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinvar-none	m-clinvar-none.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-clinvar-none	m-clinvar-none.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-couple-empty	m-couple-empty.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-couple-empty	m-couple-empty.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-couple	m-couple.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-couple	m-couple.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-cpsr-none	m-cpsr-none.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-cpsr-none	m-cpsr-none.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-cpsr-noown	m-cpsr-noown.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-cpsr-noown	m-cpsr-noown.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-genome-ok	m-genome-ok.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-genome-ok	m-genome-ok.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-sf-notes	m-sf-notes.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-sf-notes	m-sf-notes.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-since-clinical	m-since-clinical.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-since-clinical	m-since-clinical.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-slivar-phase	m-slivar-phase.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-slivar-phase	m-slivar-phase.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-slivar-unphased	m-slivar-unphased.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	m-slivar-unphased	m-slivar-unphased.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-consumer-reasons	s-consumer-reasons.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-consumer-stale	s-consumer-stale.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-consumer-stale	s-consumer-stale.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-detected	s-sexloss-detected.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-failed	s-sexloss-failed.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-odd	s-sexloss-odd.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sv-mixed	s-sv-mixed.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sv-mixed	s-sv-mixed.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sv-stale	s-sv-stale.html	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+report-render	s-sv-stale	s-sv-stale.txt	The SMN1 marker caveat says only an SMN1-specific result raises the chance of 2+0, and the marker message is rebuilt from the stored counts.
+summary-collect	all-history	all-history.json	The SMN1 marker message is rebuilt from the stored counts and psCN with today's wording, not copied from the table.
+summary-collect	all	all.json	The SMN1 marker message is rebuilt from the stored counts and psCN with today's wording, not copied from the table.
+summary-collect	c-float--inf	float--inf.json	The SMN1 marker message is rebuilt from the stored counts and psCN with today's wording, not copied from the table.
+summary-collect	c-float-inf	float-inf.json	The SMN1 marker message is rebuilt from the stored counts and psCN with today's wording, not copied from the table.
+summary-collect	c-float-nan	float-nan.json	The SMN1 marker message is rebuilt from the stored counts and psCN with today's wording, not copied from the table.
+summary-collect	c-full	full.json	The SMN1 marker message is rebuilt from the stored counts and psCN with today's wording, not copied from the table.

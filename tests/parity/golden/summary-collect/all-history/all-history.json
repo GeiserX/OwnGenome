@@ -13274,7 +13274,7 @@
      "depth": "31",
      "fraction": "0.000",
      "copies": "0",
-     "message": "no read carries the G"
+     "message": "SMN1 g.27134T>G (rs143838139): not seen, 0 of 31 reads carry G at the SMN1 and SMN2 copies of the site together. The reads cannot tell whether a G sits on SMN1 or SMN2. SMN1 copy number: not recorded with the marker reading; the marker refines the carrier risk of a two-copy result only. This marker does not prove 2+0, and its absence does not rule 2+0 out."
     },
     "rows": 2,
     "hba": {

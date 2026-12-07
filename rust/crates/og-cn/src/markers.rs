@@ -115,6 +115,19 @@ impl Status {
             Status::NotAssessed => "not assessed",
         }
     }
+
+    /// The status [`Status::as_str`] wrote, or `None` for any other text.
+    pub fn parse(text: &str) -> Option<Status> {
+        [
+            Status::Present,
+            Status::NotSeen,
+            Status::Uncertain,
+            Status::TooLittleDepth,
+            Status::NotAssessed,
+        ]
+        .into_iter()
+        .find(|s| s.as_str() == text)
+    }
 }
 
 /// Reads with the reference base, with the marker's base, and others.
@@ -276,11 +289,6 @@ pub fn mapq0_why_not(share: f64, floor: f64) -> Option<String> {
 pub const SMN1_NOT_PROOF: &str =
     "This marker does not prove 2+0, and its absence does not rule 2+0 out.";
 
-/// Luo 2014's figures come from an SMN1-specific assay; this reading pools
-/// the SMN1 and SMN2 copies of the site, so the figures do not transfer as
-/// they stand.
-pub const LUO_ASSAY: &str = "Luo's figures come from an assay specific to SMN1 in African Americans; this pooled reading of SMN1 and SMN2 is not that assay, so the figures show the direction only.";
-
 /// Step 35's SMN1 marker table: the marker's reading beside the SMN1 psCN
 /// of the SMN table (`smn`, read by [`crate::smn::read`]).
 pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(String, String)> {
@@ -288,42 +296,15 @@ pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(St
     let a = assess(m, counts);
     let copies = copies_of(&a, smn.agcn.map(|v| v as f64));
     let st = a.status.as_str();
-    let head = if a.status == Status::NotAssessed {
-        format!(
-            "{} ({}): not assessed, the reads at the marker could not be read.",
-            m.name, m.dbsnp.0
-        )
-    } else {
-        let mut s = format!(
-            "{} ({}): {st}, {} of {} reads carry G at the SMN1 and SMN2 copies of the site together",
-            m.name, m.dbsnp.0, a.alt_reads, a.depth
-        );
-        if copies != "." {
-            s += &format!(
-                " (about {copies} of the {} SMN1 and SMN2 copies)",
-                smn.agcn.expect("copies need the agCN")
-            );
-        }
-        if a.status == Status::TooLittleDepth {
-            s += &format!(", under the {} reads a reading needs", m.min_depth);
-        }
-        s + ". The reads cannot tell whether a G sits on SMN1 or SMN2."
-    };
-    let body = match smn.pscn {
-        Some(2) => match a.status {
-            Status::Present => format!(" With two SMN1 copies, this marker goes with a higher chance that both sit on one chromosome (2+0, a silent carrier): in Luo 2014 it raised the residual carrier risk of a two-copy result (in African Americans from about 1 in 121 to 1 in 34); the figures depend on ancestry. {LUO_ASSAY}"),
-            Status::NotSeen => format!(" With two SMN1 copies and no marker, the chance of 2+0 is lower than for a two-copy result alone (in Luo 2014, in African Americans, about 1 in 396 against 1 in 121), not zero; the figures depend on ancestry. {LUO_ASSAY}"),
-            _ => " With two SMN1 copies the marker would refine the chance of 2+0; here it gives no reading.".to_owned(),
-        },
-        Some(ps) => format!(
-            " SMN1 has {ps} cop{} here; the marker refines the carrier risk of a two-copy result only.",
-            if ps == 1 { "y" } else { "ies" }
-        ),
-        None => format!(
-            " SMN1 copy number: {}; the marker refines the carrier risk of a two-copy result only.",
-            smn.text
-        ),
-    };
+    let message = smn1_message(
+        a.status,
+        &a.alt_reads,
+        &a.depth,
+        &copies,
+        smn.agcn,
+        smn.pscn,
+        &smn.text,
+    );
     rows(&[
         ("marker", m.name.to_owned()),
         ("rsid", m.dbsnp.0.to_owned()),
@@ -334,8 +315,71 @@ pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(St
         ("copies", copies),
         ("smn1_pscn", smn.text.clone()),
         ("agcn", crate::d(smn.agcn)),
-        ("message", format!("{head}{body} {SMN1_NOT_PROOF}")),
+        ("message", message),
     ])
+}
+
+/// The message of the SMN1 marker table, from the reading and the SMN1
+/// psCN (`pscn` when resolved, `pscn_text` as the table prints it). The
+/// summary rebuilds it from a stored table the same way, so a table from an
+/// older step 35 reads with today's wording.
+///
+/// The reads pool the SMN1 and SMN2 copies of the site, so they cannot say
+/// whether SMN1 carries the marker: a G on SMN2 alone reads `present`, and
+/// `not seen` allows one read with G. Luo 2014 typed the marker on SMN1
+/// alone, so its higher or lower risk holds only for an SMN1-specific
+/// result; the message says so and gives no direction for this person.
+pub fn smn1_message(
+    status: Status,
+    alt_reads: &str,
+    depth: &str,
+    copies: &str,
+    agcn: Option<i64>,
+    pscn: Option<i64>,
+    pscn_text: &str,
+) -> String {
+    let m = &SMN1_27134;
+    let head = if status == Status::NotAssessed {
+        format!(
+            "{} ({}): not assessed, the reads at the marker could not be read.",
+            m.name, m.dbsnp.0
+        )
+    } else {
+        let mut s = format!(
+            "{} ({}): {}, {alt_reads} of {depth} reads carry G at the SMN1 and SMN2 copies of the site together",
+            m.name,
+            m.dbsnp.0,
+            status.as_str()
+        );
+        if let (false, Some(agcn)) = (copies == ".", agcn) {
+            s += &format!(" (about {copies} of the {agcn} SMN1 and SMN2 copies)");
+        }
+        if status == Status::TooLittleDepth {
+            s += &format!(", under the {} reads a reading needs", m.min_depth);
+        }
+        s + ". The reads cannot tell whether a G sits on SMN1 or SMN2."
+    };
+    let body = match pscn {
+        Some(2) => match status {
+            Status::Present | Status::NotSeen => format!(
+                " With two SMN1 copies, these pooled reads do not resolve whether SMN1 carries the marker: {}. So this reading does not say whether the chance of 2+0 is higher or lower. An SMN1-specific test can: in Luo 2014, where the marker was typed on SMN1 alone, finding it raised the residual carrier risk of a two-copy result (in African Americans from about 1 in 121 to 1 in 34) and not finding it lowered it (to about 1 in 396), not to zero; the figures depend on ancestry.",
+                if status == Status::Present {
+                    "a G on SMN2 alone gives this reading"
+                } else {
+                    "not seen allows one read with G, and the reads cannot place a G on SMN1 or SMN2"
+                }
+            ),
+            _ => " With two SMN1 copies the marker would refine the chance of 2+0; here it gives no reading.".to_owned(),
+        },
+        Some(ps) => format!(
+            " SMN1 has {ps} cop{} here; the marker refines the carrier risk of a two-copy result only.",
+            if ps == 1 { "y" } else { "ies" }
+        ),
+        None => format!(
+            " SMN1 copy number: {pscn_text}; the marker refines the carrier risk of a two-copy result only."
+        ),
+    };
+    format!("{head}{body} {SMN1_NOT_PROOF}")
 }
 
 fn rows(r: &[(&str, String)]) -> Vec<(String, String)> {

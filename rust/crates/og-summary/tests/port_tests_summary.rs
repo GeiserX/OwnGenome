@@ -707,7 +707,9 @@ fn paralog_counts_keep_the_exon_side_quality_and_not_assessed_state() {
     let summary = d.collect();
     let p = data(&summary, "parascopy");
     expect(section(&summary, "parascopy"), "state", r#""ok""#);
-    assert!(string(p, "reading").starts_with("two SMN1 copies: not a carrier"));
+    assert!(string(p, "reading").starts_with(
+        "two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result"
+    ));
     assert!(string(p, "reading").contains("2+0"));
     expect(section(&summary, "parascopy"), "step", r#""35""#);
     expect(p, "smn1.cn", "2");
@@ -716,6 +718,19 @@ fn paralog_counts_keep_the_exon_side_quality_and_not_assessed_state() {
     expect(p, "agcn_qual", r#""60""#);
     expect(p, "hba.alpha_globin_genes", r#""4""#);
     expect(p, "smn1_marker.status", r#""present""#);
+    // put_parascopy's marker table is an older step 35's: its message gave a
+    // higher risk of 2+0 from the pooled reads. The summary reads it again
+    // from the stored counts and psCN.
+    let msg = string(p, "smn1_marker.message");
+    assert!(msg.contains("present, 5 of 40 reads carry G"), "{msg}");
+    assert!(
+        msg.contains("these pooled reads do not resolve whether SMN1 carries the marker"),
+        "{msg}"
+    );
+    assert!(
+        !msg.contains("this marker goes with a higher chance"),
+        "{msg}"
+    );
 
     d.put(SMN, format!("{SMN_HEADER}{SMN_CARRIER}"));
     let summary = d.collect();

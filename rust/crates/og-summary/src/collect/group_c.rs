@@ -14,6 +14,7 @@
 
 mod chrm;
 mod cn;
+pub use cn::smn1_marker_message;
 mod hla;
 pub use hla::saved_t1k_rows_conflict;
 mod repeats;

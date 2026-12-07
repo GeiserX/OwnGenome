@@ -1064,7 +1064,7 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
                 "  Reading: two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result; small variants inside SMN1 and both copies on one chromosome (2+0, a silent carrier) are not assessed\n",
                 &format!("{after_cn}not assessed\n"),
                 "step 35 wrote no S_smn1_marker.tsv",
-                "SMN1 marker caveat: The marker raises the chance that two SMN1 copies sit on one",
+                "SMN1 marker caveat: Found on SMN1 by a test specific to SMN1, the marker raises",
                 "HBA1/HBA2 copy number (alpha-thalassaemia deletions): neither step 35's read-depth count",
             ],
         );
@@ -1084,8 +1084,26 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
             ],
         );
     });
+    // put_parascopy writes a marker table of an older step 35, whose message
+    // gave a higher risk of 2+0 from the pooled reads. The report reads it
+    // again from its counts: the counts stay, the direction is conditional.
     put_parascopy(&d);
     with_reports(&d, |txt, html| {
+        for report in [txt, html] {
+            assert!(
+                !report.contains("this marker goes with a higher chance"),
+                "{report}"
+            );
+            has(
+                report,
+                &[
+                    "5 of 40 reads carry G at the SMN1 and SMN2 copies of the site together",
+                    "these pooled reads do not resolve whether SMN1 carries the marker",
+                    "a G on SMN2 alone gives this reading",
+                    "An SMN1-specific test can",
+                ],
+            );
+        }
         let caveat = og_render::sections::smn1::SMN1_MARKER_CAVEAT;
         has(
             txt,
