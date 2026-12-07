@@ -26,9 +26,9 @@ og-bloodtype.workspace = true
 # og live serve: the summary the step headlines read while summary.json is
 # older than the steps that are done (og summary collect, in-process).
 og-summary.workspace = true
-# og live serve: the password hash (PBKDF2-SHA256), the session ids and
-# HTTPS (--tls-cert), with ring as its only crypto, built from source.
-sha2 = "0.11"
+# og live serve: sha2 for the password hash (PBKDF2-SHA256), the session
+# ids and the content hashes; rustls with ring for HTTPS (--tls-cert).
+sha2.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The ingest port's state folder: files opened relative to it, never
 # through a symlink, and the account the server runs as.
@@ -36,9 +36,9 @@ rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
 regex.workspace = true
-# tests/port_viewer.rs: the synthetic BAM and VCFs (BGZF), and the page in Chrome.
+# The tests: the synthetic BAM and VCFs (BGZF), and the pages in Chrome.
 flate2.workspace = true
-og-browser = { path = "../og-browser" }
+og-browser.workspace = true
 
 [lints]
 workspace = true

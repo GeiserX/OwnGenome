@@ -22,9 +22,9 @@ og-browser.workspace = true
 flate2.workspace = true
 indexmap.workspace = true
 png = "0.18"
-sha2 = "0.11"
+sha2.workspace = true
 serde = { version = "1", default-features = false }
-serde_json = "1"
+serde_json.workspace = true
 rustix.workspace = true
 fancy-regex = "=0.16.2"
 regex-syntax = "=0.8.11"
