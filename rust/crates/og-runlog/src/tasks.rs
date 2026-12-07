@@ -11,15 +11,15 @@ use std::path::Path;
 /// Processes that run once per run with a tag that is not a sample id (the
 /// reference basename, the score set): never a sample's task, even when
 /// the tag equals the id.
-pub const SHARED_PROCESSES: [&str; 2] = ["MINIMAP2_INDEX", "PRS_PREPARE"];
+pub(crate) const SHARED_PROCESSES: [&str; 2] = ["MINIMAP2_INDEX", "PRS_PREPARE"];
 
 /// A task status that means it ended well.
-pub fn done_ok(s: &str) -> bool {
+pub(crate) fn done_ok(s: &str) -> bool {
     matches!(s, "COMPLETED" | "CACHED")
 }
 
 /// A task status that means it ended badly.
-pub fn done_bad(s: &str) -> bool {
+pub(crate) fn done_bad(s: &str) -> bool {
     matches!(s, "FAILED" | "ABORTED")
 }
 
@@ -221,7 +221,7 @@ fn merge_observations(old: &Task, mut new: Task) -> Task {
 
 /// Reconcile trace and weblog observations of the same execution, then
 /// take the latest attempt of each task. Task IDs can be reused.
-pub fn latest_tasks(trace: Vec<Task>, events: Vec<Task>) -> Vec<Task> {
+pub(crate) fn latest_tasks(trace: Vec<Task>, events: Vec<Task>) -> Vec<Task> {
     let mut by_id: IndexMap<(String, String), Vec<Task>> = IndexMap::new();
     for t in trace.into_iter().chain(events) {
         let versions = by_id.entry((t.name.clone(), t.id.clone())).or_default();

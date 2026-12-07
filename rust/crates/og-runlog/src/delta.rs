@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 /// Percentile points a PRS must move to count as a change.
-pub const PRS_BAND: f64 = 5.0;
+pub(crate) const PRS_BAND: f64 = 5.0;
 
 /// The changed inputs that can explain a change in a section: an input
 /// whose name contains one of these (case-insensitive). The pipeline
@@ -728,7 +728,7 @@ fn utc14(v: Option<&Value>) -> String {
 /// when it checked an earlier run (the sample's `run_manifest.tsv` was
 /// written after it, so its "newer than the run used" may be what this run
 /// used).
-pub fn read_recheck(path: &Path) -> Option<Obj> {
+pub(crate) fn read_recheck(path: &Path) -> Option<Obj> {
     read_recheck_where(path, |_| true)
 }
 
@@ -864,7 +864,7 @@ fn field<'a>(d: &'a Obj, k: &str) -> &'a Value {
 }
 
 /// The text delta.
-pub fn render_text(d: &Obj) -> String {
+pub(crate) fn render_text(d: &Obj) -> String {
     let sample = st(field(d, "sample"));
     let mut w = vec![
         format!("What changed since the previous run: {sample}"),
@@ -929,7 +929,7 @@ pub fn render_text(d: &Obj) -> String {
 }
 
 /// The HTML delta (dark page, one table).
-pub fn render_html(d: &Obj) -> String {
+pub(crate) fn render_html(d: &Obj) -> String {
     let e = |t: &str| html_escape(t).into_owned();
     let sample = st(field(d, "sample"));
     let mut body = vec![format!(

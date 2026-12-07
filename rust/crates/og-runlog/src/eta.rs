@@ -41,9 +41,9 @@ pub const HISTORY_COLUMNS: [&str; 13] = [
     "box_cpus",
 ];
 /// The runs per step the range looks back on.
-pub const LAST_RUNS: usize = 5;
+pub(crate) const LAST_RUNS: usize = 5;
 /// The threads the catalogue's hours were measured on.
-pub const DOCS_THREADS: f64 = 16.0;
+pub(crate) const DOCS_THREADS: f64 = 16.0;
 
 /// Planted mistakes for the red controls of the live site's tests
 /// (`og-live/tests/ops*.rs`). With the cargo feature
@@ -219,7 +219,7 @@ fn finished(ts: &[&TraceTask]) -> bool {
 
 /// `fmt()` of the history: a float to 3 decimals, trailing zeros and point
 /// dropped (correctly rounded, as Python's `.3f`).
-pub fn fmt_float(v: f64) -> String {
+pub(crate) fn fmt_float(v: f64) -> String {
     let s = pycompat::fmt::fixed(v, 3);
     if s.contains('.') {
         s.trim_end_matches('0').trim_end_matches('.').to_owned()
@@ -457,7 +457,7 @@ fn num(v: &str) -> Option<f64> {
 
 /// The catalogue's hours were measured on 16 threads: fewer cores scale
 /// them up, more never scale them below that.
-pub fn docs_scale(cores: usize) -> f64 {
+pub(crate) fn docs_scale(cores: usize) -> f64 {
     let threads = if fault::on("eta-docs-threads-8") {
         8.0
     } else {

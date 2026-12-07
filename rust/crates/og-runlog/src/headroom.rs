@@ -19,7 +19,7 @@ use pycompat::json::Value;
 use pycompat::value::{py_repr, py_str, truthy};
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_WARN_PERCENT: f64 = 90.0;
+pub(crate) const DEFAULT_WARN_PERCENT: f64 = 90.0;
 /// The exits conf/base.config's errorStrategy retries: usually killed for
 /// memory or time, plus JVM -XX:+ExitOnOutOfMemoryError (3).
 pub const MEMORY_EXITS: [&str; 7] = ["143", "137", "104", "134", "139", "247", "3"];
