@@ -1,0 +1,1 @@
+- Internal: the Nextflow workflows read the --tools list through one helper instead of parsing it again at each step, the ancient-population processes share the report-only retry rule block with the other report-only steps, and the PGx workflow drops a duplicate name for the ClinVar screen output. Which steps run and what they produce are unchanged.
