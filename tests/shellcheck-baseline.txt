@@ -101,9 +101,9 @@ tests/e2e/family-joint-1.sh	SC2016	check_ge "HG002 sites with the father's allel
 tests/e2e/family-joint-1.sh	SC2016	check_ge "HG002 sites with the mother's allele known" "$(icount '$9 != "."')" 500
 tests/e2e/family-joint-1.sh	SC2016	check_ge "chrX outside the PARs: alleles from the mother" "$(icount '$1 == "chrX" && $10 == "genotype" && $9 != "."')" 20
 tests/e2e/family-joint-1.sh	SC2329	between() { [ -n "$1" ] && awk -v x="$1" -v lo="$2" -v hi="$3" 'BEGIN { exit !(x + 0 >= lo && x + 0 <= hi) }'; }
-tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	bash -c 'grep -qF "A null allele lowers the Lp(a) made from the copies it sits on" "$1" && grep -qF "A null allele lowers the Lp(a) made from the copies it sits on" "$2"' _ \
-tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	bash -c 'grep -qF "KIV-2 4925G&gt;A null allele (rs1484919544): not seen, 0 of" "$1" && grep -qF "KIV-2 4925G>A null allele (rs1484919544): not seen, 0 of" "$2"' _ \
-tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	bash -c 'sed -n "/KIV-2 repeats (both chromosomes)/,/rs10455872/p" "$1" | grep -qF "KIV-2 4925G>A null allele (rs1484919544): present"' _ "${G}/${P}/${P}_report.txt"
+tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	bash -c 'grep -qF "This splice variant lowers, but does not abolish, the Lp(a) made from the copies that carry it" "$1" && grep -qF "This splice variant lowers, but does not abolish, the Lp(a) made from the copies that carry it" "$2"' _ \
+tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	bash -c 'grep -qF "KIV-2 4925G&gt;A splice variant (rs1484919544): not seen, 0 of" "$1" && grep -qF "KIV-2 4925G>A splice variant (rs1484919544): not seen, 0 of" "$2"' _ \
+tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	bash -c 'sed -n "/KIV-2 repeats (both chromosomes)/,/rs10455872/p" "$1" | grep -qF "KIV-2 4925G>A splice variant (rs1484919544): present"' _ "${G}/${P}/${P}_report.txt"
 tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	check "control: the planted and the reference tables differ" bash -c '! cmp -s "$1" "$2"' _ \
 tests/e2e/genotype-rules-2-lpa-null.sh	SC2016	check "unmodified: the count's message is the count's alone" bash -c '! grep -q 4925G "$1"' _ "${G}/${U}/lpa/${U}_lpa_kiv2.tsv"
 tests/e2e/genotype-rules-2-lpa-null.sh	SC2329	fetch_reads() {

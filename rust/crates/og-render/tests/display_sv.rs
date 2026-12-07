@@ -496,6 +496,35 @@ fn lpa_summary(message: &str) -> Summary {
 }
 
 #[test]
+fn kiv2_4925_is_named_a_splice_variant_not_a_null_allele() {
+    let s = summary(&section(
+        "lpa",
+        "Lp(a): LPA KIV-2 repeat count and risk variants",
+        "46",
+        r#"{"status": "estimated", "kiv2_copies": "29.4", "ci95_low": "23.8", "ci95_high": "35.8",
+            "class": "typical", "message": "ok", "advice": "a blood test measures Lp(a)",
+            "null_allele": {"status": "present", "alt_reads": "4", "depth": "200", "copies": ".",
+                            "rsid": "rs1484919544", "message": "m"},
+            "variants": [], "flag": "", "flag_text": "no genetic sign of a high Lp(a)"}"#,
+    ));
+    let (txt, page) = reports(&s);
+    for rendered in [txt.as_str(), frame(&page, "lpa")] {
+        assert!(
+            rendered.contains("KIV-2 4925G&gt;A splice variant (rs1484919544): present")
+                || rendered.contains("KIV-2 4925G>A splice variant (rs1484919544): present"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains(
+                "lowers, but does not abolish, the Lp(a) made from the copies that carry it"
+            ),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("null allele"), "{rendered}");
+    }
+}
+
+#[test]
 fn a_saved_c_only_lpa_marker_appears_without_a_high_result() {
     let s = summary(&section(
         "lpa",
