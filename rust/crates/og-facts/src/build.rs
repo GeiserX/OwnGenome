@@ -212,6 +212,37 @@ impl Ctx<'_> {
 }
 
 /// The schema's `inheritance` for a table's value, when it has one.
+/// CYP21A2 Q318X (c.955C>T) as step 35's GRCh38 copy-number catalog defines
+/// it, the site og couple sets aside too. Q318X often sits on a chromosome
+/// with a duplicated CYP21A2 copy beside a working one, and short reads
+/// cannot place it on a copy.
+fn cyp21a2_q318x(chrom: &str, pos: u64, r: &str, a: &str) -> bool {
+    static SITE: std::sync::LazyLock<(String, og_cn::catalog::PsvSite)> =
+        std::sync::LazyLock::new(|| {
+            let row = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../bin/cn_loci.tsv"
+            ))
+            .lines()
+            .find(|row| row.starts_with("CYP21A2\t"))
+            .expect("the bundled copy-number catalog contains CYP21A2");
+            let locus = og_cn::catalog::parse_row(&row.split('\t').collect::<Vec<_>>())
+                .expect("the bundled CYP21A2 catalog row is valid");
+            let site = locus
+                .psv
+                .into_iter()
+                .find(|site| site.name == "PSV_Q318X")
+                .expect("CYP21A2 defines the Q318X PSV");
+            (locus.chrom, site)
+        });
+    let (site_chrom, site) = &*SITE;
+    let plain = |c: &str| c.strip_prefix("chr").unwrap_or(c).to_owned();
+    plain(chrom) == plain(site_chrom)
+        && i64::try_from(pos).ok() == Some(site.gene_pos + 1)
+        && r.as_bytes().eq_ignore_ascii_case(&site.gene)
+        && a.as_bytes().eq_ignore_ascii_case(&site.pseudo)
+}
+
 fn inheritance(t: &str) -> Option<&'static str> {
     match t {
         "AD" => Some("AD"),
@@ -473,6 +504,14 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 &locus,
                 &format!("{sig} {at}"),
                 &format!("no HGNC gene symbol ({gene:?})"),
+            );
+            continue;
+        }
+        if genes.contains(&"CYP21A2") && cyp21a2_q318x(chrom, pos, r, a) {
+            ctx.leave_out(
+                "CYP21A2",
+                &format!("{sig} CYP21A2 {at} (Q318X)"),
+                "carrier status requires CYP21A2 copy assignment: Q318X often sits on a chromosome with a duplicated, working CYP21A2 copy, and short reads cannot place it on one copy",
             );
             continue;
         }

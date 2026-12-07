@@ -2349,6 +2349,45 @@ fn a_left_out_hit_makes_a_not_assessed_gene_partial() {
     assert!(note.contains("4.2") && note.contains("left out"), "{note}");
 }
 
+/// CYP21A2 Q318X (c.955C>T, chr6:32040421 C>T) often sits on a chromosome
+/// with a duplicated, working CYP21A2 copy, and short reads cannot place it
+/// on one copy. The export leaves it out with the reason and marks the gene
+/// partial, as og couple sets it aside; another CYP21A2 hit is unchanged.
+#[test]
+fn cyp21a2_q318x_is_left_out_until_copy_assignment() {
+    let pos = 32_040_421;
+    let q318x = format!(
+        r#"{{"stars":2,"chrom":"chr6","pos":{pos},"ref":"C","alt":"T","genotype":"het","gene":"CYP21A2",
+        "significance":"Pathogenic","dp":35,"gq":60,"low_confidence":false,"rsids":["rs7755898"],
+        "clinvar_condition":"Congenital adrenal hyperplasia due to 21-hydroxylase deficiency"}}"#
+    );
+    let other = hit("chr6", 32_040_001, "CYP21A2", "het", "Pathogenic", 2, None);
+    let sections =
+        full_sections().replacen("\"hits\":[", &format!("\"hits\":[{q318x},{other},"), 1);
+    let dir = folder("cyp21a2-q318x", &sections);
+    let mut g = genome();
+    g.0.insert(("chr6".to_owned(), pos - 1), b'C');
+    let b = build(SAMPLE, &dir, &panels(), &mut g).expect("builds");
+    let at_q318x =
+        |f: &&Value| get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(pos.into()));
+    let cyp: Vec<&Value> = facts(&b)
+        .iter()
+        .filter(|f| st(f, &["gene"]) == "CYP21A2")
+        .collect();
+    assert!(!cyp.iter().any(at_q318x), "Q318X is never a fact: {cyp:?}");
+    assert_eq!(cyp.len(), 1, "the other CYP21A2 hit stays: {cyp:?}");
+    assert!(
+        b.warnings
+            .iter()
+            .any(|w| w.contains("32040421") && w.contains("CYP21A2 copy assignment")),
+        "{:?}",
+        b.warnings
+    );
+    let row = coverage(&b, "CYP21A2")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(st(row, &["note"]).contains("copy assignment"), "{row:?}");
+}
+
 #[test]
 fn a_sample_name_longer_than_ownhealth_holds_is_refused() {
     let long = "S".repeat(65);
