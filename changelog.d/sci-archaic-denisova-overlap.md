@@ -1,0 +1,1 @@
+- The archaic ancestry guide now says that a Denisovan segment touching a Neanderthal one is left out whole, so its Denisovan-only part is in neither total.

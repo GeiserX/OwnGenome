@@ -33,7 +33,7 @@ So the frequency IBDmix uses at a site is (the stand-ins' ALT count + yours) / 2
 
 - IBDmix with the options of Chen et al.: LOD 4 (`-d 4`), minor allele count 1 (`-m 1`), archaic error 0.01 (`-a`), modern error 0.002 (`-e`), `-c 2`
 - Segments with LOD 4 or more and 50 kb or longer, the cutoffs of the paper
-- **Neanderthal**: the union of the segments against Altai and against Vindija. **Denisovan**: the segments against the Denisovan that overlap no Neanderthal segment, because the Neanderthal and Denisovan genomes share much of their sequence.
+- **Neanderthal**: the union of the segments against Altai and against Vindija. **Denisovan**: the merged segments against the Denisovan that share no base with a Neanderthal segment, because the Neanderthal and Denisovan genomes share much of their sequence. A Denisovan segment that shares even one base with a Neanderthal segment is left out whole, its Denisovan-only part included. The Neanderthal segment keeps its own ends and adds Denisova to its `matched` column, so the shared stretch counts as Neanderthal. A Denisovan segment that only meets a Neanderthal one end to end is kept. So the Denisovan share and segment count leave out any Denisovan match that touches a Neanderthal match, and that sequence is in neither total.
 - The share is the segment length over the analysed span: from the first to the last site read on each autosome the VCF has calls on. A site is read when the VCF has a usable call there, or when a confident reference block of the gVCF covers it (see Input).
 
 ## Docker Image
