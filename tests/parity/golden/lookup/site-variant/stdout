@@ -1,6 +1,7 @@
 == rs1001: chr7:250 (GRCh38; from ann.vcf)
   genotype: C/T (heterozygous; REF C, ALT T)
   evidence: depth 33, genotype quality 40, QUAL 42.5
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chr7:250 C>T C/T (heterozygous)
     gene: GENEA
     consequence: missense_variant, splice_region_variant

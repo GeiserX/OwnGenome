@@ -2,6 +2,7 @@
   genotype: no usable call (genotype quality below 20; VCF GT 0/1)
   evidence: depth 4, genotype quality 5, QUAL 3.1
   filter: RefCall (the caller did not pass this call; read it as uncertain)
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chr7:600 G>A G/A (heterozygous)
     ClinVar CLNSIG: Uncertain significance
     ClinVar CLNDN: not provided

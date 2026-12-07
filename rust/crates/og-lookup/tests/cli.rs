@@ -321,6 +321,41 @@ fn query_answers_every_query_and_says_how_it_read() {
 }
 
 #[test]
+fn a_site_names_its_strand_and_warns_at_an_a_t_site() {
+    let dir = std::env::temp_dir().join(format!("og-lookup-strand-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gvcf = dir.join("S.g.vcf");
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    std::fs::write(
+        &gvcf,
+        format!(
+            "{header}chr1\t101\t.\tA\tT,<NON_REF>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n\
+             chr1\t102\t.\tA\tC,<NON_REF>\t50\tPASS\t.\tGT:GQ:DP\t0/1:50:30\n"
+        ),
+    )
+    .unwrap();
+    let (rc, out, err) = og(&[
+        "query",
+        "--gvcf",
+        gvcf.to_str().unwrap(),
+        "chr1:101",
+        "chr1:102",
+    ]);
+    std::fs::remove_dir_all(&dir).ok();
+    assert_eq!(rc, 0, "{err}");
+    let (at, ac) = out.split_once("== chr1:102").unwrap();
+    for site in [at, ac] {
+        assert!(
+            site.contains("strand: bases are on the GRCh38 forward (+) strand"),
+            "{out}"
+        );
+    }
+    // A>T is its own complement: the letters cannot orient a paper's alleles.
+    assert!(at.contains("palindromic site (A/T or C/G)"), "{out}");
+    assert!(!ac.contains("palindromic"), "{out}");
+}
+
+#[test]
 fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     let dir = std::env::temp_dir().join(format!("og-lookup-opt-out-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("vcf")).unwrap();

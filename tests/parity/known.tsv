@@ -793,3 +793,26 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+lookup	site-block-no-ref	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-block-ref	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-block-start	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-broken-summary	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-crlf	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-csi	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-filtered	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-half-block	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-half-call	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-hemizygous	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-hemizygous-block	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-in-deletion	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-indexed	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-mt	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-no-annotation	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-no-call-block	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-no-record	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-no-summary	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-phased-multiallelic	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup	site-variant	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup-query	indexed	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup-query	no-annotation	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
+lookup-query	plain	stdout	a site answer names the strand of its bases (GRCh38 forward, as dbSNP) and warns at an A/T or C/G site; the oracle printed no strand
