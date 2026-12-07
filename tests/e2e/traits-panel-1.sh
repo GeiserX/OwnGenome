@@ -69,14 +69,15 @@ IN=$(awk -F'\t' '$6 == "in"' "${CASE_TMP}/where.tsv" | wc -l | tr -d ' ')
 check_ge "table positions inside the fixture's slices" "$IN" 2
 status_of() { awk -F'\t' -v r="$1" '$1 == r { print $7 }' "$OUT"; }
 geno_of()   { awk -F'\t' -v r="$1" '$1 == r { print $6 }' "$OUT"; }
-# What step 42 should make of the gVCF's call at a position: low_gq below GQ
-# 20 or with a FILTER other than PASS, . or RefCall, else called. A missing
-# GQ (.) stays readable.
+# What step 42 should make of the gVCF's call at a position: not_covered at
+# an explicit DP or MIN_DP of 0, low_gq below GQ 20 or with a FILTER other
+# than PASS, . or RefCall, else called. A missing GQ or depth (.) stays readable.
 GENOS="${G}/${SAMPLE}/traits/${SAMPLE}_traits_genotypes.tsv"
-check "the genotypes table has the GQ and FILTER columns" \
-  test "$(awk -F'\t' 'NF != 7' "$GENOS" | wc -l | tr -d ' ')" -eq 0 -a -s "$GENOS"
+check "the genotypes table has the GQ, FILTER, DP and MIN_DP columns" \
+  test "$(awk -F'\t' 'NF != 9' "$GENOS" | wc -l | tr -d ' ')" -eq 0 -a -s "$GENOS"
 want_status() {
   awk -F'\t' -v c="$1" -v p="$2" '$1 == c && $2 == p && length($4) <= 1 {
+      if (($8 ~ /^[0-9.]+$/ && $8 + 0 == 0) || ($9 ~ /^[0-9.]+$/ && $9 + 0 == 0)) { print "not_covered (depth 0)"; exit }
       weak = ($7 != "." && $7 != "PASS" && $7 != "RefCall") || ($6 ~ /^[0-9]+(\.[0-9]+)?$/ && $6 + 0 < 20)
       print (weak ? "low_gq" : "called") " (GQ " $6 ", FILTER " $7 ")"; exit }' "$GENOS"
 }

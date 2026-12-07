@@ -624,7 +624,7 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
         let c: Vec<_> = line.split('\t').collect();
         if c.len() < 5 {
             return Err(format!(
-                "{path}:{n}: {} columns, expected CHROM POS REF ALT GENOTYPE [GQ [FILTER]]",
+                "{path}:{n}: {} columns, expected CHROM POS REF ALT GENOTYPE [GQ [FILTER [DP [MIN_DP]]]]",
                 c.len()
             ));
         }
@@ -640,6 +640,16 @@ fn read_genotypes(path: &str, sites: &[&Site]) -> Result<Genotypes> {
                     s.row["rsid"], c[0], c[1], c[2], s.row["ref"]
                 ));
             }
+        }
+        // An explicit depth of 0 (FORMAT/DP, or a reference block's
+        // MIN_DP) means no read was seen: the position reads not_covered,
+        // as if it had no record. A missing depth stays readable.
+        if c.iter()
+            .skip(7)
+            .take(2)
+            .any(|d| d.parse::<f64>().is_ok_and(|v| v == 0.0))
+        {
+            continue;
         }
         let mut al: Vec<_> = c[4].split(['/', '|']).map(str::to_owned).collect();
         let snv = al.iter().all(|a| a.chars().count() == 1);
@@ -1767,6 +1777,56 @@ mod tests {
         assert_eq!(
             phase_vcf(&path, "S", &rules, &genotypes(r, &[1, 2])).unwrap(),
             0
+        );
+    }
+    /// A record with an explicit depth of 0 (FORMAT/DP, or the MIN_DP of a
+    /// reference block) holds no read, so its position reads not_covered,
+    /// even without a GQ. A missing depth stays readable.
+    #[test]
+    fn zero_depth_records_at_rule_sites_are_not_covered() {
+        let (rows, rules) = assets();
+        let apoe = rules.iter().find(|r| r.id == "APOE").unwrap();
+        let sites: Vec<&Site> = rows
+            .iter()
+            .chain(rules.iter().flat_map(|r| &r.sites))
+            .collect();
+        let scratch = Scratch::new();
+        let read = |text: &str| {
+            let path = scratch.put("g", text);
+            rule_line(apoe, &read_genotypes(&path, &sites).unwrap(), None)
+        };
+        // Two reference blocks with no GQ give e3/e3; the depth decides.
+        let blocks = |dp: &str, min_dp: &str| {
+            format!(
+                "chr19\t44908684\tT\t.\tT/T\t.\t.\t{dp}\t{min_dp}\nchr19\t44908822\tC\t.\tC/C\t.\t.\t.\t12\n"
+            )
+        };
+        for (dp, min_dp, status, result) in [
+            (".", "0", "not_covered", "."),
+            ("0", ".", "not_covered", "."),
+            ("0", "0", "not_covered", "."),
+            ("0.0", "12", "not_covered", "."),
+            (".", "12", "called", "e3/e3"),
+            ("15", ".", "called", "e3/e3"),
+            (".", ".", "called", "e3/e3"),
+        ] {
+            let line = read(&blocks(dp, min_dp));
+            assert_eq!(line["status"], status, "DP {dp}, MIN_DP {min_dp}");
+            assert_eq!(line["result"], result, "DP {dp}, MIN_DP {min_dp}");
+        }
+        // A site call with DP 0 is not read either; the older 7-column
+        // genotypes file (no depth columns) still reads.
+        let line = read(
+            "chr19\t44908684\tT\tC\tT/C\t.\tPASS\t0\t.\nchr19\t44908822\tC\tT\tC/T\t50\tPASS\t30\t.\n",
+        );
+        assert_eq!(
+            (&line["status"][..], &line["result"][..]),
+            ("not_covered", ".")
+        );
+        let line = read("chr19\t44908684\tT\t.\tT/T\t.\t.\nchr19\t44908822\tC\t.\tC/C\t.\t.\n");
+        assert_eq!(
+            (&line["status"][..], &line["result"][..]),
+            ("called", "e3/e3")
         );
     }
     /// The call floor (decision D10): a site whose GQ is below 20, or whose
