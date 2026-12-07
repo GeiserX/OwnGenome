@@ -80,7 +80,7 @@ Common results and what they mean:
 - `*1/*2` -- Normal metabolizer (*2 is also functional)
 - `*1/*4` -- Intermediate metabolizer (*4 is non-functional)
 - `*4/*4` -- Poor metabolizer (no functional copies)
-- `*1/*1xN` -- Ultrarapid metabolizer (gene duplication, N extra copies)
+- `*1/*1x2` -- Ultrarapid metabolizer (gene duplication: `x2` means two copies of `*1` on that chromosome, so three functional copies in all; a literal `xN` means the number of copies is not known)
 - `*5/*5` -- Poor metabolizer (whole gene deletion)
 
 Look up your specific diplotype at [PharmGKB CYP2D6](https://www.pharmgkb.org/gene/PA128) for the corresponding metabolizer phenotype and drug implications.
