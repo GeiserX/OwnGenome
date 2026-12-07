@@ -41,6 +41,10 @@ pub const SHIFT: u64 = 8000;
 pub const CONTROL: (u64, u64) = (16025, 575);
 /// The header key of the line a merged VCF carries.
 pub const MARK: &str = "##og_shifted_pass=";
+/// The INFO flag on a linear-pass call that the merge keeps in the control
+/// region (where a dropped rotated call crossed the origin): it was called on
+/// the linear reference, so its edge caveat still holds.
+pub const LINEAR_PASS: &str = "OG_LINEAR_PASS";
 /// Bases per line of the rotated FASTA.
 const LINE: usize = 60;
 
@@ -487,7 +491,7 @@ fn merge(linear_path: &Path, shifted_path: &Path) -> Result<(Vec<u8>, Counts), S
                 *s <= r && r <= *last
             })
         {
-            records.push((pos, line.clone()));
+            records.push((pos, with_flag(&cols, LINEAR_PASS)));
             counts.kept_for_crossing += 1;
         }
     }
@@ -504,6 +508,16 @@ fn merge(linear_path: &Path, shifted_path: &Path) -> Result<(Vec<u8>, Counts), S
             text.push(b'\n');
         }
     }
+    if counts.kept_for_crossing > 0 {
+        text.extend_from_slice(
+            format!(
+                "##INFO=<ID={LINEAR_PASS},Number=0,Type=Flag,Description=\"Called on the linear \
+                 chrM and kept by og vcf shift-back where a rotated call across the origin was \
+                 dropped\">\n"
+            )
+            .as_bytes(),
+        );
+    }
     let (a, b) = CONTROL;
     text.extend_from_slice(
         format!(
@@ -519,6 +533,26 @@ fn merge(linear_path: &Path, shifted_path: &Path) -> Result<(Vec<u8>, Counts), S
         text.push(b'\n');
     }
     Ok((text, counts))
+}
+
+/// The record with `flag` added to its INFO column.
+fn with_flag(cols: &[&[u8]], flag: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, c) in cols.iter().enumerate() {
+        if i > 0 {
+            out.push(b'\t');
+        }
+        if i == 7 {
+            if !matches!(*c, b"" | b".") {
+                out.extend_from_slice(c);
+                out.push(b';');
+            }
+            out.extend_from_slice(flag.as_bytes());
+        } else {
+            out.extend_from_slice(c);
+        }
+    }
+    out
 }
 
 /// Writes `text` to `out` as BGZF, and its `.tbi` beside it.
@@ -963,7 +997,8 @@ mod tests {
         assert_eq!(
             records(&out),
             [
-                rec(1, "GA", "A", "PASS", "0/1:0.2:.:."),
+                // The kept linear call is tagged: its edge caveat stays.
+                rec(1, "GA", "A", "PASS", "0/1:0.2:.:.").replace("DP=900", "DP=900;OG_LINEAR_PASS"),
                 rec(3243, "A", "G", "PASS", "0/1:0.3:.:."),
                 rec(16569, "C", "T", "PASS", "0/1:0.35:.:."),
             ]
@@ -974,6 +1009,11 @@ mod tests {
             "og vcf shift-back: 1 control-region calls from the rotated pass, 1 calls of the linear \
              pass outside it, 1 rotated calls across the origin dropped, 1 linear calls kept at \
              the positions they cover\n"
+        );
+        let meta = read_vcf(&out).unwrap().meta;
+        assert!(
+            meta.iter()
+                .any(|l| l.starts_with(b"##INFO=<ID=OG_LINEAR_PASS,Number=0,Type=Flag,"))
         );
     }
 

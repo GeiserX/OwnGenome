@@ -29,6 +29,9 @@ const ORIGIN_EDGE: [(i128, i128); 2] = [(1, 500), (16000, 16569)];
 /// the chrM calls it merges: the control region came from Mutect2 on chrM
 /// rotated by 8000 bp, where the origin lies mid-sequence.
 const SHIFTED_MARK: &str = "##og_shifted_pass=";
+/// The INFO flag (og-vcf's `shift::LINEAR_PASS`) on a linear-pass call that
+/// shift-back keeps in the control region: its edge caveat still holds.
+const LINEAR_PASS: &str = "OG_LINEAR_PASS";
 const MITO_ANNOT_COLS: [&str; 13] = [
     "chrom",
     "pos",
@@ -460,8 +463,21 @@ pub fn mito(c: &Ctx<'_>) -> Out {
     let mut records = Vec::new();
     vcf_lines(&p.path, |l| records.push(cells(l)))?;
     let shifted = shifted_pass(&p.path)?;
-    // After the shifted pass no call sits next to a reference end.
-    let edge = |pos: i128, r: &str, a: &str| shifted.is_none() && at_origin_edge(pos, r, a);
+    // After the shifted pass no call sits next to a reference end, except a
+    // linear-pass call the merge kept where a rotated call crossed the origin.
+    let linear_kept: HashSet<i128> = records
+        .iter()
+        .filter(|r| {
+            r.len() > 7
+                && r[7]
+                    .split(';')
+                    .any(|k| k == LINEAR_PASS)
+        })
+        .filter_map(|r| r[1].parse().ok())
+        .collect();
+    let edge = |pos: i128, r: &str, a: &str| {
+        (shifted.is_none() || linear_kept.contains(&pos)) && at_origin_edge(pos, r, a)
+    };
     let (mut passed, mut het, mut het_edge, mut het_low) = (0usize, 0usize, 0usize, 0usize);
     let (mut polyc, mut sites) = (Vec::new(), Vec::new());
     let mut rejected = HashSet::new();
@@ -816,6 +832,28 @@ mod tests {
             Value::Object(m) => assert!(!m.contains_key("shifted_pass")),
             _ => panic!("not an object"),
         }
+    }
+
+    #[test]
+    fn a_linear_call_kept_by_the_shifted_merge_keeps_its_origin_flag() {
+        // shift-back keeps a linear call where a rotated call across the
+        // origin was dropped; that call never had the rotated alignment.
+        let body = "chrM\t16\t.\tA\tT\t50\tPASS\tOG_LINEAR_PASS\tGT:AF\t0/1:0.12\n\
+             chrM\t16050\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.30\n";
+        let annot = "chrM\t16\tA\tT\tPASS\t0.12\t5\tPathogenic\t.\t.\t.\t.\t.\n";
+        let mark = "chrM:16025-16569 and chrM:1-575 from the rotated chrM";
+        let head = format!(
+            "##fileformat=VCFv4.2\n{SHIFTED_MARK}{mark}\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n"
+        );
+        let d = section_with(&head, body, annot);
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(2));
+        assert_eq!(at(&d, &["heteroplasmic_origin_edge"]), &Value::Int(1));
+        let sites = items(at(&d, &["heteroplasmic_sites"]));
+        assert_eq!(at(&sites[0], &["origin_edge"]), &Value::Bool(true));
+        assert_eq!(at(&sites[1], &["origin_edge"]), &Value::Bool(false));
+        let v = &items(at(&d, &["annotation", "variants"]))[0];
+        assert_eq!(at(v, &["origin_edge"]), &Value::Bool(true));
     }
 
     #[test]
