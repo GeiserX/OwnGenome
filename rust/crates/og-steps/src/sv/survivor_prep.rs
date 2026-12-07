@@ -20,7 +20,12 @@
 //!   [`MAX_EVAL`] or its share of MAPQ 0 reads (`pytorQ0`) is not below
 //!   [`MAX_Q0`]: the rule step 05's `og sv add-callers` applies to the same
 //!   calls. A missing or unreadable value is no evidence, so the call does
-//!   not vote.
+//!   not vote;
+//! - for `--caller cnvpytor`, half or more of its bases are reference gaps
+//!   (`pytorPN`), it touches a masked reference band, or it has no
+//!   `pytorPN`: step 05's region rule ([`super::cnvpytor_exclusion`]), since
+//!   read depth there says little. The sample's sex is not known here, so
+//!   that rule's female chrY part does not apply.
 //!
 //! The kept records are written as plain text with one sample column named
 //! after the caller: SURVIVOR names its output columns after the input
@@ -35,7 +40,7 @@ use std::io::{self, BufRead, BufWriter, Write};
 use og_filters::args::{self, ArgError, Spec};
 
 use super::add_callers::{MAX_EVAL, MAX_Q0};
-use super::{first_gt, info_value};
+use super::{Sex, cnvpytor_exclusion, first_gt, info_value};
 
 const USAGE: &str = "usage: og sv survivor-prep --caller NAME IN.vcf[.gz]|- OUT.vcf|-
 ";
@@ -61,6 +66,9 @@ pub enum NoVote {
     Reference,
     /// A CNVpytor call that fails the quality rule.
     Quality,
+    /// A CNVpytor call over reference gaps or a masked band, or without
+    /// the gap fraction to tell.
+    Region,
 }
 
 /// Whether the genotype calls an allele (`0`, `1`, ...) but no ALT: `0/0`,
@@ -115,6 +123,23 @@ pub fn verdict(fields: &[&str], cnvpytor: bool) -> Option<NoVote> {
         if !ok {
             return Some(NoVote::Quality);
         }
+        let pn = info_number(info, "pytorPN");
+        let start = fields[1].parse::<i128>().unwrap_or(0);
+        let end = info_value(info, "END")
+            .parse::<i128>()
+            .ok()
+            .or_else(|| {
+                info_value(info, "SVLEN")
+                    .parse::<i128>()
+                    .ok()
+                    .map(|l| start + l.abs())
+            })
+            .unwrap_or(start);
+        if pn.is_nan()
+            || cnvpytor_exclusion(fields[0], start, end, Some(pn), Sex::Unknown).is_some()
+        {
+            return Some(NoVote::Region);
+        }
     }
     None
 }
@@ -128,6 +153,7 @@ pub struct Counts {
     pub sample_filter: usize,
     pub reference: usize,
     pub quality: usize,
+    pub region: usize,
 }
 
 impl fmt::Display for Counts {
@@ -139,6 +165,13 @@ impl fmt::Display for Counts {
         )?;
         if self.quality > 0 {
             write!(f, ", {} below CNVpytor's quality rule", self.quality)?;
+        }
+        if self.region > 0 {
+            write!(
+                f,
+                ", {} on reference gaps or a masked band, or without gap data (pytorPN)",
+                self.region
+            )?;
         }
         Ok(())
     }
@@ -205,6 +238,7 @@ pub fn prep(
             Some(NoVote::SampleFilter) => c.sample_filter += 1,
             Some(NoVote::Reference) => c.reference += 1,
             Some(NoVote::Quality) => c.quality += 1,
+            Some(NoVote::Region) => c.region += 1,
             None => {
                 c.kept += 1;
                 let site = f[..8].join("\t");

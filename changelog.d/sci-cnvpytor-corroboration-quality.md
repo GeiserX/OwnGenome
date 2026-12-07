@@ -1,0 +1,1 @@
+- Step 22's SV consensus no longer counts a CNVpytor call as a second caller when half or more of its bases are reference gaps (`pytorPN`), when it touches a masked reference band, or when it has no `pytorPN`. Step 05 already set these calls aside; now a Manta call beside one no longer reads as "2 callers".

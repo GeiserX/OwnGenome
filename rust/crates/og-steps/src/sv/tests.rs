@@ -1093,6 +1093,39 @@ fn cnvpytor_votes_by_its_quality_rule() {
     );
 }
 
+/// A CNVpytor call that passes the e-value and q0 rule still gives no vote
+/// over reference gaps (pytorPN 0.5 or more), on a masked band, or without
+/// pytorPN: step 05's region rule.
+#[test]
+fn cnvpytor_votes_only_outside_gaps_and_masked_bands() {
+    let good = "pytorP1=1e-08;pytorQ0=0.01";
+    let input = [
+        SV_HEAD.to_owned(),
+        sv_rec("CLEAN", "PASS", &format!("{good};pytorPN=0"), "GT", "./."),
+        sv_rec("GAPS", "PASS", &format!("{good};pytorPN=0.8"), "GT", "./."),
+        sv_rec("NO_PN", "PASS", good, "GT", "./."),
+        // chr20's masked band starts at 25.7 Mb.
+        format!(
+            "chr20\t26000000\tMASKED\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=26010000;{good};pytorPN=0\tGT\t./.\n"
+        ),
+    ]
+    .concat();
+    let (out, c) = prep_text(&input, "cnvpytor");
+    assert_eq!(ids(&out), ["CLEAN"]);
+    assert_eq!((c.kept, c.quality, c.region), (1, 0, 3));
+    assert!(
+        c.to_string()
+            .ends_with("3 on reference gaps or a masked band, or without gap data (pytorPN)"),
+        "{c}"
+    );
+    let gaps = sv_rec("GAPS", "PASS", &format!("{good};pytorPN=0.8"), "GT", "./.");
+    let f: Vec<&str> = gaps.trim_end().split('\t').collect();
+    assert_eq!(survivor_prep::verdict(&f, true), Some(NoVote::Region));
+    // Another caller's records keep their vote.
+    let (_, c) = prep_text(&input, "delly");
+    assert_eq!(c.kept, 4);
+}
+
 #[test]
 fn a_header_without_gt_or_samples_does_not_stop_it() {
     // Sites only and no GT declared: SURVIVOR still gets a GT column.
