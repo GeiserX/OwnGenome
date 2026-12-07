@@ -560,6 +560,19 @@ fn s02_nothing_planted() {
         r.cf("RhCE").as_str(),
         "low",
     );
+    c.eq(
+        "RhCE C-: the note says partial C from an RHD-CE-D hybrid is not assessed",
+        has(&r.note("RhCE"), "RHD*DIIIa-CE(4-7)-D"),
+        true,
+    );
+    c.eq(
+        "RhCE C+: no partial C note",
+        has(
+            &run(&[vl("RHCE_307", "0/1")], &rhd(2.0)).note("RhCE"),
+            "RHD*DIIIa-CE(4-7)-D",
+        ),
+        false,
+    );
     c.eq("Kell high", r.cf("Kell").as_str(), "high");
     let nobam = T(report(&[], NO_BAM));
     c.eq(
