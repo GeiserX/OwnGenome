@@ -24,8 +24,10 @@ Whole genome sequencing (WGS) analysis pipeline for consumer hardware. Takes raw
 # Shell unit tests (Guard unit-tests job runs every tests/test_*.sh)
 for t in tests/test_*.sh; do bash "$t"; done
 
-# ShellCheck: CI checks every tracked shell script against tests/shellcheck-baseline.txt;
-# never add new entries to the baseline.
+# Lint: CI checks every tracked *.sh and every tracked file with a sh or
+# bash shebang (bin/og, scripts/ci/fake-docker/*, tests/e2e/bin/docker...);
+# a finding not in tests/shellcheck-baseline.txt fails. This command covers
+# the *.sh files only and also prints the findings the baseline lists.
 git ls-files -z '*.sh' | xargs -0 shellcheck
 
 # Changelog fragments (add changelog.d/<branch>.md with one `- ` bullet; never edit CHANGELOG.md)
@@ -75,7 +77,7 @@ owngenome/
   .github/workflows/
     lint.yml                   # ShellCheck, actionlint, promtool, gitleaks, markdown-links, data-sources
     personal-data.yml          # Personal-data scan of every tracked text file
-    guard.yml                  # image checks, fake-docker, helper binaries, unit-tests, rust, chrome, og-musl, parity; ci-ok
+    guard.yml                  # image variables, image tags (check-images.sh), coupled versions, mito workdir, fake-docker suite, helper binaries, og, unit tests, Rust, Chrome, og-musl, parity; ci-ok sums them up
     rust.yml                   # og in the five task images on amd64 and arm64 (QEMU), fetch smoke
     container-test.yml         # Runs each changed image on the fixture (tests/smoke/commands.tsv); container-ok
     e2e.yml                    # Real tools on a small fixture
@@ -97,12 +99,13 @@ owngenome/
 ```
 User's FASTQ/BAM/VCF
   ├─ Step 2: minimap2 alignment (FASTQ -> BAM)
-  ├─ Step 3: DeepVariant variant calling (BAM -> VCF + gVCF)
-  ├─ Core VCF-dependent steps: 6, 7, 11, 13, 14, 17, 25, 26, 26b
-  ├─ Core BAM-dependent steps: 4, 8, 9, 9b, 10, 15, 16, 16b, 18, 19, 20, 21, 32, 33, 35, 35b, 37
+  ├─ Step 3: DeepVariant variant calling (BAM -> VCF)
+  ├─ VCF-dependent steps: 6, 7, 11, 13, 14, 17, 25, 26
+  ├─ BAM-dependent steps: 4, 8, 9, 10, 15, 16, 18, 19, 20, 21, 35, 37 (37 reads step 16's sex)
   ├─ Step 12: step 20's Mutect2 chrM calls, else the VCF's chrM records
-  ├─ Post-analysis: 5 (Manta SV), 22 (SV merge), 23 (clinical filter), 24 (report), 27 (CPIC), 28 (MultiQC), 30, 31, 36
-  └─ Opt-in steps 38–53 (family, couple, consumer export, bloodtype, traits, archaic, ancient, Y-STR, LPA, viral, Exomiser, CHIP, MEI, MoChA, VNtyper, Locityper): see docs/pipeline-overview.md
+  ├─ Post-VCF-analysis: 22 (SV merge), 23 (clinical filter), 24 (report), 27 (CPIC)
+  ├─ Both: 5 (needs Manta VCF from step 4)
+  └─ Opt-in steps 38 to 53: see docs/pipeline-overview.md
 ```
 
 ## Key Rules
