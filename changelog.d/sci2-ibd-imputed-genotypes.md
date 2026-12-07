@@ -1,0 +1,1 @@
+- The shared-segment check of step 38 no longer gives a relatedness or degree for a pair called in both members at under 80% of the markers before phasing: Beagle filled in the rest from the panel, so the stretches were mostly imputed.

@@ -503,3 +503,89 @@ fn a_missing_input_file_stops_with_one_error_line_naming_it() {
         fs::remove_dir_all(d).unwrap();
     }
 }
+
+/// The genotypes as called before Beagle (`<chrom>.in.vcf.gz` of the
+/// `--observed` folder): every member called at every marker, but C only at
+/// the markers `c_called` keeps; the rest `./.`, which Beagle fills.
+fn write_observed(
+    d: &Path,
+    chrom: &str,
+    (first, last): (i64, i64),
+    c_called: &dyn Fn(i64) -> bool,
+) {
+    fs::create_dir_all(d.join("observed")).unwrap();
+    let mut vcf = format!(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{}\n",
+        SAMPLES.join("\t")
+    );
+    for i in first..=last {
+        let gts: Vec<&str> = SAMPLES
+            .iter()
+            .map(|s| {
+                if *s == "C" && !c_called(i) {
+                    "./."
+                } else {
+                    ["0/0", "0/1", "1/1"][usize::from(dos1(s, i))]
+                }
+            })
+            .collect();
+        vcf += &format!(
+            "{chrom}\t{}\t.\tA\tG\t.\tPASS\t.\tGT\t{}\n",
+            i * MB,
+            gts.join("\t")
+        );
+    }
+    gz(&d.join(format!("observed/{chrom}.in.vcf.gz")), &vcf);
+}
+
+/// A member called at few markers: Beagle fills the rest, and the stretches
+/// hap-ibd finds over them are no evidence. Each pair of that member is not
+/// assessed; the pairs of the members called everywhere keep their degree.
+#[test]
+fn a_pair_called_at_few_markers_is_not_assessed() {
+    let d = scratch("observed");
+    write_chrom(&d, "chr1", &SAMPLES, (1, 99), &CHR1, 100, &dos1);
+    // C called at one marker in ten
+    write_observed(&d, "chr1", (1, 99), &|i| i % 10 == 0);
+    let mut a = args(&d, &["chr1"], PEDIGREE, None);
+    let at = a.iter().position(|x| x == "--out-dir").unwrap();
+    a.splice(
+        at..at,
+        [
+            "--observed".to_owned(),
+            d.join("observed").display().to_string(),
+        ],
+    );
+    assert_eq!(og_steps::family::cli(&a), 0, "exit 0");
+    let (_, pairs) = table(&d.join("out/ibd_pairs.tsv"));
+    let p = by_pair(&pairs);
+    let f = |r: &Row| [r["relatedness"].clone(), r["degree"].clone()];
+    assert_eq!(
+        f(get(&p, "A", "C")),
+        [
+            ".".to_owned(),
+            "not assessed: 9.1% of the markers had a call in both before phasing (80% needed)"
+                .to_owned()
+        ],
+        "A and C: C called at 9 of 99 markers"
+    );
+    assert!(get(&p, "B", "C")["degree"].starts_with("not assessed"));
+    assert_eq!(
+        f(get(&p, "A", "B")),
+        ["0.500".to_owned(), "first degree (parent-child)".to_owned()],
+        "A and B, both called everywhere, keep their degree"
+    );
+    let md = fs::read_to_string(d.join("out/ibd_report.md")).unwrap();
+    assert!(
+        md.contains("is not assessed: its estimate would rest on the filled genotypes"),
+        "{md}"
+    );
+    // the same files called everywhere: A and C are full siblings again
+    write_observed(&d, "chr1", (1, 99), &|_| true);
+    assert_eq!(og_steps::family::cli(&a), 0, "exit 0");
+    let (_, pairs) = table(&d.join("out/ibd_pairs.tsv"));
+    assert_eq!(
+        by_pair(&pairs)[&("A".to_owned(), "C".to_owned())]["degree"],
+        "first degree (full siblings)"
+    );
+}

@@ -35,13 +35,14 @@ use super::{Result, write_file};
 
 pub const SPEC: Spec = Spec {
     prog: "og family ibd",
-    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD --out-dir OUT_DIR\n",
+    usage: "usage: og family ibd [-h] --pedigree PEDIGREE --chroms CHROMS --maps MAPS --phased PHASED --ibd IBD [--observed OBSERVED] --out-dir OUT_DIR\n",
     options: &[
         ("--pedigree", Kind::One),
         ("--chroms", Kind::One),
         ("--maps", Kind::One),
         ("--phased", Kind::One),
         ("--ibd", Kind::One),
+        ("--observed", Kind::One),
         ("--out-dir", Kind::One),
     ],
     required: &[
@@ -56,6 +57,11 @@ pub const SPEC: Spec = Spec {
 
 const PAIR_COLUMNS: &str = "sample_a\tsample_b\tdeclared\texpected_relatedness\tsegments\tshared_cm\tibd2_cm\tlongest_cm\tanalysed_cm\tshared_fraction\trelatedness\tdegree\n";
 const SEGMENT_COLUMNS: &str = "sample_a\tsample_b\tchrom\tstart\tend\tcm\tibd2_cm\n";
+/// A pair is measured only when at least this share of the markers had a
+/// call in both members before Beagle phased them: Beagle fills a missing
+/// genotype at a marker it keeps (impute=false only stops it adding
+/// markers), and hap-ibd would read the filled ones as evidence.
+const OBSERVED_MIN: f64 = 0.80;
 /// hap-ibd's default min-output: shorter segments are not reported.
 const MIN_OUTPUT_CM: f64 = 2.0;
 /// Opposite homozygotes allowed between two stretches that are joined.
@@ -435,6 +441,9 @@ struct Stretch {
     cm2: f64,
 }
 
+/// Per pair (in name order), the markers with a call in both.
+type Called = HashMap<(String, String), usize>;
+
 /// What the chromosomes give: their names, each one's analysed cM, the
 /// members, and each pair's stretches in chromosome order.
 struct Found {
@@ -442,6 +451,9 @@ struct Found {
     glen: Vec<f64>,
     samples: Vec<String>,
     by_pair: HashMap<(String, String), Vec<Stretch>>,
+    /// With --observed: the markers before phasing, and per pair (in name
+    /// order) the markers with a call in both.
+    observed: Option<(usize, Called)>,
 }
 
 /// Reads the chromosomes one at a time and keeps only their stretches.
@@ -467,11 +479,13 @@ fn find(a: &Args) -> std::result::Result<Found, Die> {
         chroms.push(c.to_owned());
         Ok(())
     })?;
+    let observed_dir = a.one("--observed").map(str::to_owned);
     let mut found = Found {
         chroms: Vec::new(),
         glen: Vec::new(),
         samples: Vec::new(),
         by_pair: HashMap::new(),
+        observed: observed_dir.as_ref().map(|_| (0, HashMap::new())),
     };
     let mut first: Option<Vec<String>> = None;
     for (ci, c) in chroms.iter().enumerate() {
@@ -491,6 +505,24 @@ fn find(a: &Args) -> std::result::Result<Found, Die> {
         }
         if ph.pos.is_empty() {
             return Err(Die::one(format!("{c}.vcf.gz has no marker")));
+        }
+        // the genotypes as called, before Beagle filled the missing ones
+        if let (Some(dir), Some((markers, both))) = (&observed_dir, &mut found.observed) {
+            let ob = Phased::read(&join(dir, &format!("{c}.in.vcf.gz")), c)?;
+            *markers += ob.pos.len();
+            for (i, x) in ob.samples.iter().enumerate() {
+                for (j, y) in ob.samples.iter().enumerate() {
+                    if x >= y {
+                        continue;
+                    }
+                    let n = ob.dos[i]
+                        .iter()
+                        .zip(&ob.dos[j])
+                        .filter(|(p, q)| **p >= 0 && **q >= 0)
+                        .count();
+                    *both.entry((x.clone(), y.clone())).or_default() += n;
+                }
+            }
         }
         let (p0, p1) = (ph.pos[0], ph.pos[ph.pos.len() - 1]);
         found.glen.push(m.at(p1) - m.at(p0));
@@ -606,15 +638,29 @@ pub fn run(a: &Args) -> Result<()> {
             let frac2 = if total > 0.0 { both / total } else { 0.0 };
             let rel = 2.0 * ((frac - frac2) / 4.0 + frac2 / 2.0);
             let (d, e) = declared.pair(&mut kin, x, y);
-            let deg = degree(rel, frac2, n);
+            // too few markers called in both: the stretches rest on Beagle's fill
+            let thin = found.observed.as_ref().and_then(|(markers, called)| {
+                let k = called.get(&(x.clone(), y.clone())).copied().unwrap_or(0);
+                let share = if *markers > 0 { k as f64 / *markers as f64 } else { 0.0 };
+                (share < OBSERVED_MIN).then(|| {
+                    format!(
+                        "not assessed: {}% of the markers had a call in both before phasing ({}% needed)",
+                        fixed(100.0 * share, 1),
+                        fixed(100.0 * OBSERVED_MIN, 0)
+                    )
+                })
+            });
+            let (deg, rel_text) = match thin {
+                Some(why) => (why, ".".to_owned()),
+                None => (degree(rel, frac2, n), fixed(rel, 3)),
+            };
             pair_out.push_str(&format!(
-                "{x}\t{y}\t{d}\t{e}\t{n}\t{}\t{}\t{}\t{}\t{}\t{}\t{deg}\n",
+                "{x}\t{y}\t{d}\t{e}\t{n}\t{}\t{}\t{}\t{}\t{}\t{rel_text}\t{deg}\n",
                 fixed(shared, 2),
                 fixed(both, 2),
                 fixed(longest, 2),
                 fixed(total, 2),
                 fixed(frac, 4),
-                fixed(rel, 3)
             ));
             table.push_str(&format!(
                 "| {x} and {y} | {d} | {} cM | {}% | {} cM | {n} | {} cM | {deg} |\n",
@@ -654,6 +700,14 @@ pub fn run(a: &Args) -> Result<()> {
              a copy never are bar a genotype error. A parent and child share one copy along the whole \
              genome; full siblings share both copies over about a quarter of it.\n",
         );
+        if found.observed.is_some() {
+            md.push_str(&format!(
+                "\nBeagle fills a genotype the joint call left missing, and hap-ibd reads the filled ones as \
+                 evidence. A pair with a call in both members at fewer than {}% of the markers before \
+                 phasing is not assessed: its estimate would rest on the filled genotypes.\n",
+                fixed(100.0 * OBSERVED_MIN, 0)
+            ));
+        }
     }
 
     let out = Path::new(a.one("--out-dir").unwrap_or_default());
