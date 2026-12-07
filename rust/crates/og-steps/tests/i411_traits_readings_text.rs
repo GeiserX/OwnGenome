@@ -17,7 +17,8 @@
 //!    assay of Powe 2013 reads the types differently (Denburg 2016);
 //! 5. the APOE rule says its odds ratios are of clinic and autopsy studies,
 //!    with their age and sex limits, and the HFE rule cites the cohorts its
-//!    penetrance comes from;
+//!    penetrance comes from, and H63D without C282Y reads as a common
+//!    variant, not a carrier result (EASL 2022, ACG 2019);
 //! 6. `og traits table` on synthetic genotypes: the -22018 tag reads its
 //!    "only when -13910 has no genotype" hint whether or not -13910 is
 //!    covered, and the e1/e4 and e1/e2 pairs read e1 on both site rows;
@@ -307,6 +308,44 @@ fn apoe_and_hfe_rules_name_the_limits_of_their_numbers() {
         assert!(rule[6].contains(want), "{want}: {}", rule[6]);
     }
     for p in ["8696333", "18199861", "19554541", "11812557"] {
+        assert!(rule[7].split(',').any(|x| x == p), "{p}: {}", rule[7]);
+    }
+}
+
+#[test]
+fn h63d_without_c282y_is_not_a_carrier_reading() {
+    let text = read("assets/genotype_rules.tsv");
+    let hfe = rule_lines(&text, "HFE");
+    let reading = |pair: &str| -> String {
+        hfe.iter()
+            .find(|c| c[0] == "combination" && c[2] == pair)
+            .unwrap_or_else(|| panic!("no HFE {pair} line"))[4]
+            .clone()
+    };
+    for pair in ["wt/H63D", "H63D/H63D"] {
+        let r = reading(pair);
+        assert!(!r.contains("carrier"), "{pair}: {r}");
+        assert!(!r.contains("leads to iron overload"), "{pair}: {r}");
+        assert!(r.contains("slightly shift iron measures"), "{pair}: {r}");
+    }
+    assert!(
+        reading("wt/H63D").contains("does not by itself cause haemochromatosis"),
+        "{}",
+        reading("wt/H63D")
+    );
+    assert!(
+        reading("H63D/H63D").contains("not by itself a haemochromatosis genotype"),
+        "{}",
+        reading("H63D/H63D")
+    );
+    // C282Y keeps its carrier reading.
+    assert!(reading("wt/C282Y").contains("carrier"));
+    let rule = hfe.iter().find(|c| c[0] == "rule").unwrap();
+    for want in ["EASL 2022", "ACG 2019"] {
+        assert!(rule[6].contains(want), "{want}: {}", rule[6]);
+    }
+    // EASL 2022 (J Hepatol) and ACG 2019 (Am J Gastroenterol) guidelines.
+    for p in ["35662478", "31335359"] {
         assert!(rule[7].split(',').any(|x| x == p), "{p}: {}", rule[7]);
     }
 }

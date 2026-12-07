@@ -793,3 +793,24 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+traits	apoe-00	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-01	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-02	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-10	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-11	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-12	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-20	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-21	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	apoe-22	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	duplicate	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	empty	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	half	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	missing	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	other	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	phase-empty	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	phase-phased	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	phase-split	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	reference	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	shared-vocabulary	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	single	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
+traits	triple	rules-out.tsv	The HFE rule note says H63D without C282Y does not by itself cause haemochromatosis (EASL 2022, ACG 2019) and cites both guidelines.
