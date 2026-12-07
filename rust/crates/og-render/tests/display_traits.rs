@@ -80,6 +80,18 @@ fn blood_groups_display_the_supplied_notes() {
 }
 
 #[test]
+fn the_abo_tile_carries_a_low_confidence() {
+    // Every ABO call with an A allele is low: the tile, apart from the
+    // table's Confidence column, says so; a high RhD tile stays bare.
+    let data = r#"{"abo": "A1", "rhd": "D+", "systems": [
+        {"system": "ABO", "phenotype": "A1", "genotype": "A1/O.01", "confidence": "low", "note": "."},
+        {"system": "RhD", "phenotype": "D+", "genotype": "RHD/RHD", "confidence": "high", "note": "."}]}"#;
+    let [_, html] = reports("bloodtype", data);
+    assert!(html.contains("A1 (low confidence)"), "{html}");
+    assert!(!html.contains("D+ (high confidence)"), "{html}");
+}
+
+#[test]
 fn blood_group_reports_show_both_possible_weak_duffy_phenotypes() {
     let data = r#"{"systems": [
         {"system": "Duffy", "phenotype": "Fy(a+b-)", "genotype": "FY*A weak/FY*B GATA",
