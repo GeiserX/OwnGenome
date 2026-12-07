@@ -62,9 +62,9 @@ pub const NOT_CALLABLE: &str = "not callable on this reference";
 /// The quality flag of a call resting on a variant below the GQ floor.
 pub const LOW_GQ: &str = "low-confidence: check the reads";
 /// The quality flag of a call resting on a variant the VCF gives no GQ.
-pub const NO_GQ: &str = "GQ not in the VCF: check the reads";
+pub(crate) const NO_GQ: &str = "GQ not in the VCF: check the reads";
 /// The GQ below which a defining variant flags the call.
-pub const DEFAULT_GQ_FLOOR: i64 = 20;
+pub(crate) const DEFAULT_GQ_FLOOR: i64 = 20;
 
 /// The cells pandas' `read_csv` reads as missing (pandas 2.3, the pypgx
 /// 0.26.0 image).
@@ -82,7 +82,7 @@ fn pandas_na(s: &str) -> bool {
 /// The star alleles of a pypgx diplotype, each once: `*2x2/*4` gives `*2`,
 /// `*4` (a copy count is not an allele), `*36+*10/*4` gives `*36`, `*10`,
 /// `*4`; a no-call gives none.
-pub fn star_alleles(diplotype: &str) -> Vec<String> {
+pub(crate) fn star_alleles(diplotype: &str) -> Vec<String> {
     let d = strip(diplotype);
     if NO_CALL.contains(&pycompat::text::lower(d).as_str()) || !d.contains('/') {
         return Vec::new();
@@ -407,7 +407,7 @@ fn variant_name(v: &str) -> String {
 /// variants pypgx defines it by, empty for one defined by none (`*1`, a
 /// deletion), `None` for one pypgx's table lacks. `lookup(variant)`: the
 /// VCF's record there, `None` when it has none.
-pub fn defining_evidence(
+pub(crate) fn defining_evidence(
     diplotype: &str,
     mut variants_of: impl FnMut(&str) -> Option<Vec<String>>,
     mut lookup: impl FnMut(&str) -> Result<Option<Site>, Error>,
