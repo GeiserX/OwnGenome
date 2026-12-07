@@ -158,10 +158,10 @@ fn without_a_gvcf_a_site_with_no_record_is_unknown() {
 #[test]
 fn only_a_confident_reference_block_reads_as_the_reference() {
     let d = dir("confident");
-    table(&d, "chr22", (1..=12).map(|i| i * 1000));
+    table(&d, "chr22", (1..=13).map(|i| i * 1000));
     let gvcf = [
         block("chr22", 1000, 1000, ".", "GT:GQ:MIN_DP", "0/0:20:10"), // reference
-        block("chr22", 2000, 2000, "PASS", "GT", "0|0"),              // reference, phased, no GQ
+        block("chr22", 2000, 2000, "PASS", "GT", "0|0"),              // no GQ
         block("chr22", 3000, 3000, ".", "GT:GQ:MIN_DP", "0/0:0:10"),  // GQ 0
         block("chr22", 4000, 4000, ".", "GT:GQ:MIN_DP", "0/0:30:0"),  // no reads
         block("chr22", 5000, 5000, ".", "GT:GQ:DP", "0/0:30:0"),      // no reads (DP)
@@ -171,6 +171,7 @@ fn only_a_confident_reference_block_reads_as_the_reference() {
         block("chr22", 9000, 9000, ".", "GT:GQ:MIN_DP", "0:20:10"),   // haploid reference
         // 10000 is in no record; 11000 is a VCF call outside every block.
         block("chr22", 12000, 12000, ".", "GT:GQ:MIN_DP", "0/0:.:."), // missing values
+        block("chr22", 13000, 13000, "PASS", "GT:GQ:MIN_DP", "0|0:19:2"), // GQ under 20
     ]
     .concat();
     let vcf = "chr22\t11000\t.\tA\tG\t50\tPASS\t.\tGT\t1/1\n";
@@ -179,7 +180,7 @@ fn only_a_confident_reference_block_reads_as_the_reference() {
     let got: Vec<(i64, String)> = codes(&d, "chr22").into_iter().collect();
     let want: Vec<(i64, String)> = [
         (1000, "0"),
-        (2000, "0"),
+        (2000, "9"),
         (3000, "9"),
         (4000, "9"),
         (5000, "9"),
@@ -189,12 +190,13 @@ fn only_a_confident_reference_block_reads_as_the_reference() {
         (9000, "0"),
         (10000, "9"),
         (11000, "2"),
-        (12000, "0"),
+        (12000, "9"),
+        (13000, "9"),
     ]
     .map(|(p, c)| (p, c.to_owned()))
     .to_vec();
     assert_eq!(got, want);
-    assert_eq!(spans(&d), [["chr22", "1000", "12000", "5", "1", "0"]]);
+    assert_eq!(spans(&d), [["chr22", "1000", "11000", "3", "1", "0"]]);
     let _ = std::fs::remove_dir_all(&d);
 }
 
