@@ -112,6 +112,23 @@ fn an_exome_reads_the_on_target_mean_depth() {
 }
 
 #[test]
+fn an_exome_counts_its_targets_on_contigs_with_no_reads() {
+    // mosdepth writes a target on a contig with no reads to regions.bed.gz
+    // with depth 0 but leaves its bases out of `total_region`: chr21's
+    // 1,250,000 target bases here. The capture mean is over both targets.
+    let d = folder("wes-empty-contig", SUMMARY, "run\tmodel_type\tWES\n");
+    d.put(
+        "coverage/S.regions.bed.gz",
+        "chr20\t0\t1250000\t99.00\nchr21\t0\t1250000\t0.00\n",
+    );
+    assert_eq!(mean_depth(&d), Value::Float(49.5));
+    // Every target on a contig with reads: the summary's mean stands.
+    let d = folder("wes-all-read", SUMMARY, "run\tmodel_type\tWES\n");
+    d.put("coverage/S.regions.bed.gz", "chr20\t0\t1250000\t99.00\n");
+    assert_eq!(mean_depth(&d), Value::Float(99.0));
+}
+
+#[test]
 fn an_exome_without_the_manifest_row_reads_the_on_target_mean_depth() {
     // The paths that write no model_type row: run-all.sh rewrites the run
     // manifest with bin/write_manifest.sh, as does a re-render with
