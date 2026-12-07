@@ -1,0 +1,1 @@
+- The Quality Control caveat no longer says the gene callability card lists the genes that get far fewer reads. It says the card checks only a catalog of hard-to-read genes (assets/callability_genes.tsv), so a gene missing from the card was not necessarily read well.
