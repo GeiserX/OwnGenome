@@ -1,0 +1,1 @@
+- Make the live site follow the motif count for every motif-dependent repeat locus, not only RFC1: a benign motif no longer reads as an expansion to act on, and an unresolved or unchecked motif is said on the card and keeps the call at review.

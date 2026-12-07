@@ -2,7 +2,8 @@ use super::clinvar::text_or_null;
 use super::*;
 use crate::{state::mito_origin_needs_review, widgets};
 use og_render::sections::{
-    annotsv, chip, clinvar::D, lpa, mei, mito, mocha, sex_loss, smn1, str as repeats, vntyper,
+    annotsv, chip, clinvar::D, lpa, mei, mito, mocha, rfc1::motif_text, sex_loss, smn1,
+    str as repeats, vntyper,
 };
 use pycompat::fmt::fixed;
 
@@ -60,9 +61,31 @@ fn repeat_flags(status: &str) -> impl Iterator<Item = &str> {
         .filter(|x| !x.is_empty() && *x != "normal")
 }
 
-fn benign_rfc1(locus: &Value) -> bool {
-    string(locus, "locus") == "RFC1"
-        && string(val(locus, "rfc1_motif"), "verdict") == "benign_motif"
+/// The motif count of a motif-dependent locus: RFC1's under `rfc1_motif`,
+/// any other locus's (FAME, SCA31, SCA37 and the like) under `motif`.
+fn motif_of(locus: &Value) -> &Value {
+    if string(locus, "locus") == "RFC1" {
+        val(locus, "rfc1_motif")
+    } else {
+        val(locus, "motif")
+    }
+}
+
+/// Reads found only the reference or a known benign motif, so the size flag
+/// is not a disease expansion.
+fn benign_motif(locus: &Value) -> bool {
+    string(motif_of(locus), "verdict") == "benign_motif"
+}
+
+/// A motif-dependent locus other than RFC1 whose motif count did not find the
+/// pathogenic motif and did not rule it out. Its size alone does not make an
+/// act result.
+fn unresolved_motif(locus: &Value) -> bool {
+    string(locus, "locus") != "RFC1"
+        && matches!(
+            string(val(locus, "motif"), "verdict"),
+            "uncertain_motif" | "not_resolved" | "not_checked"
+        )
 }
 
 /// Count independently supported expansion-sized alleles. An estimated lower
@@ -242,7 +265,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let withheld = repeats::withheld_in_saved_summary(d, l)?;
                 let no_call = string(l, "sizing") == "no_call";
                 out.attention |= !no_call
-                    && !benign_rfc1(l)
+                    && !benign_motif(l)
                     && !withheld
                     && !matches!(clinical.as_str(), "normal" | "not_graded")
                     && (flagged || truthy(zone) || !clinical.is_empty());
@@ -265,9 +288,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 };
                 let shown = match note {
                     Some(p) => format!("{shown}; {p}"),
-                    None if benign_rfc1(l) => {
-                        "Motif evidence does not support the RFC1 size flag".to_owned()
-                    }
+                    None if benign_motif(l) => format!(
+                        "Motif evidence does not support the {} size flag",
+                        text(val(l, "locus"))
+                    ),
                     None => shown,
                 };
                 let count = if matches!(val(l, "repeat_count"), Value::Str(_)) {
@@ -288,6 +312,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     ".".into()
                 });
                 rows.push(r);
+                let motif = motif_of(l);
+                if string(l, "locus") != "RFC1" && truthy(motif) {
+                    out.lines.push(motif_text(&text(val(l, "locus")), motif)?);
+                }
                 if !taf1 {
                     gauge.push((l.clone(), status));
                     penetrance.push(val(l, "penetrance").clone());
@@ -591,7 +619,7 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 || clinical == "normal"
                 || string(l, "sizing") == "no_call"
                 || repeats::withheld_in_saved_summary(expansions, l)?
-                || benign_rfc1(l)
+                || benign_motif(l)
             {
                 return Ok(None);
             }
@@ -624,9 +652,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let needs_second = recessive && expansion_count < 2;
             let note = repeats::clinical_text(l)?;
+            // The pathogenic motif, not the size, makes these loci disease
+            // alleles: without it found the result stays one to review.
+            let motif_open = unresolved_motif(l);
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
-                && !needs_second;
+                && !needs_second
+                && !motif_open;
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -682,6 +714,11 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         ),
                     ),
                 }
+            };
+            let said = if motif_open {
+                format!("{said} {}", motif_text(&name, motif_of(l))?)
+            } else {
+                said
             };
             Ok(Some(
                 Finding::new(
@@ -1302,6 +1339,45 @@ mod tests {
             ));
             assert_eq!(card("expansions", &summary).unwrap().attention, expected);
         }
+    }
+
+    #[test]
+    fn a_motif_dependent_locus_follows_its_motif_count() {
+        // SAMD12 (FAME1) is a disease allele only with the inserted TTTCA
+        // motif: a long reference-motif repeat is a common benign allele.
+        let samd12 = |verdict: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "SAMD12", "repeat_count": "9/700", "status": "full_mutation",
+                    "normal_max": "100", "pathologic_min": "440", "ci": "9-9/700-700",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": "",
+                    "motif": {{"verdict": "{verdict}", "note": "motif note {verdict}"}}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let benign = samd12("benign_motif");
+        assert!(findings_of(&benign).is_empty());
+        let shown = card("expansions", &benign).unwrap();
+        assert!(!shown.attention);
+        assert!(format!("{:?}", shown.table).contains("Motif evidence does not support the SAMD12 size flag"));
+        assert!(
+            shown.lines.iter().any(|l| l == "SAMD12 motif count: benign_motif: motif note benign_motif"),
+            "{:?}",
+            shown.lines
+        );
+        for verdict in ["uncertain_motif", "not_resolved", "not_checked"] {
+            let found = findings_of(&samd12(verdict));
+            assert_eq!(found.len(), 1, "{verdict}");
+            assert!(matches!(found[0].level, Level::Review), "{verdict}");
+            assert!(
+                found[0].text.contains(&format!("SAMD12 motif count: {verdict}: motif note {verdict}")),
+                "{}",
+                found[0].text
+            );
+        }
+        let found = findings_of(&samd12("pathogenic_motif"));
+        assert_eq!(found.len(), 1);
+        assert!(matches!(found[0].level, Level::Act));
     }
 
     #[test]
