@@ -125,7 +125,10 @@ pub fn pull_only(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     }
     let _ = writeln!(out, "[OK] Docker is running.");
     let _ = writeln!(out);
-    let _ = writeln!(out, "=== Docker Images (~10-15 GB total) ===");
+    let _ = writeln!(
+        out,
+        "=== Docker Images (~18 GB download, ~65 GB on disk) ==="
+    );
     let list = match images::pipeline_images(&r.root) {
         Ok(l) => l,
         Err(m) => {
