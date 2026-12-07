@@ -39,14 +39,14 @@ fn read_support_line(d: &Section<'_>, shares_present: bool) -> Result<String, Ma
                 .ok_or_else(|| Malformed(format!("{PATH}.median_limit is not a number")))?;
             if shares_present {
                 return Ok(format!(
-                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base (median gene depth {}x). The caller and its filters can miss more. No call here does not rule out CHIP.",
+                    "Read-support limit: at a VAF of about {}%, a clone in the median CHIP gene has enough reads with the change 8 times in 10, calculated from the depth at each coding base and splice site (CDS plus 10 bp; median gene depth {}x). The caller and its filters can miss more. No call here does not rule out CHIP.",
                     pycompat::fmt::fixed(pct * 100.0, 0),
                     whole(d.need("median_depth")?, "median_depth")?
                 ));
             }
             Ok(format!(
                 "Detection limit: a clone of VAF about {}% or more is found 8 times in 10 at this depth \
-                 (median {}x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are \
+                 (median {}x over the genes' coding exons and their splice sites, CDS plus 10 bp). CHIP starts at a VAF of 2%: smaller clones are \
                  likely missed, so no call does not rule one out.",
                 pycompat::fmt::fixed(pct * 100.0, 0),
                 whole(d.need("median_depth")?, "median_depth")?
@@ -100,7 +100,7 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
     out.push(read_support_line(d, !shares.is_empty())?);
     if !shares.is_empty() {
         out.push(format!(
-            "Share of each gene's coding bases assessable at the stated VAF: {}.",
+            "Share of each gene's coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: {}.",
             shares.join(", ")
         ));
     }

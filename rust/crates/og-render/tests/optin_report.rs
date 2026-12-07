@@ -79,7 +79,7 @@ fn the_chip_limit_sentence() {
     assert_eq!(
         chip::limit_line(&s.section("chip")).unwrap(),
         "Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth \
-         (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are \
+         (median 30x over the genes' coding exons and their splice sites, CDS plus 10 bp). CHIP starts at a VAF of 2%: smaller clones are \
          likely missed, so no call does not rule one out."
     );
     let none = parse(&chip_summary(
@@ -89,6 +89,22 @@ fn the_chip_limit_sentence() {
         chip::limit_line(&none.section("chip")).unwrap(),
         "No CHIP gene has the depth to find a clone: no result either way."
     );
+}
+
+/// With the shares, the limit and the share line name the splice sites the
+/// counted bases include.
+#[test]
+fn the_chip_shares_name_the_splice_sites() {
+    let data = r#"{"calls": [], "other": 0, "median_depth": 30.0, "median_limit": 0.14,
+      "genes": [{"gene": "DNMT3A", "assessable_fraction": "0.985"}], "not_covered": []}"#;
+    let s = parse(&chip_summary(data));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
+    for want in [
+        "calculated from the depth at each coding base and splice site (CDS plus 10 bp; median gene depth 30x)",
+        "Share of each gene's coding bases and splice sites (CDS plus 10 bp) assessable at the stated VAF: DNMT3A",
+    ] {
+        assert!(lines.contains(want), "{want} not in {lines}");
+    }
 }
 
 #[test]

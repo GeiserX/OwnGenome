@@ -835,14 +835,14 @@ pub fn summary_line(depth: &[DepthRow]) -> String {
         String::new()
     } else {
         format!(
-            " Too few reads for any limit in {} gene{}; the share of each one's coding bases read deep enough for that VAF: {}.",
+            " Too few reads for any limit in {} gene{}; the share of each one's coding bases and splice sites read deep enough for that VAF: {}.",
             short.len(),
             if short.len() == 1 { "" } else { "s" },
             short.join(", ")
         )
     };
     format!(
-        "Read-support limit (median {}x over the CHIP genes' coding exons): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted base by base. Mutect2 and its filters call fewer than that.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
+        "Read-support limit (median {}x over the CHIP genes' coding exons and their splice sites, CDS plus 10 bp): in the median CHIP gene, a clone with a VAF of about {}% or more shows at least {MIN_ALT_READS} reads with the change {} times in 10, counted base by base. Mutect2 and its filters call fewer than that.{short} CHIP starts at a VAF of {}%, so smaller clones are likely missed: no call here does not rule one out. Not a diagnosis.",
         fixed(med, 0),
         fixed(lim * 100.0, 0),
         (DETECT_POWER * 10.0) as i64,

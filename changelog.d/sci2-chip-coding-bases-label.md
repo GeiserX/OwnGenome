@@ -1,0 +1,1 @@
+- CHIP (step 49): the read-support sentences in `og chip report`, the reports and `docs/49-chip.md` now say the counted bases are the coding exons and their splice sites (CDS plus 10 bp), the region Mutect2 calls in. They used to call them coding bases only.
