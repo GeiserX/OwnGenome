@@ -602,6 +602,39 @@ fn repeat_status_shows_a_no_call_without_a_stranger_grade() {
 }
 
 #[test]
+fn an_unsized_pair_of_normal_alleles_reads_as_not_sized() {
+    // Two ALT alleles give one Stranger status each, joined with a comma.
+    // The counts are invented and kept apart from the gene names.
+    let (htt, fmr1) = (["HTT", "17/20"], ["FMR1", "29/31"]);
+    let rows: Vec<String> = [htt, fmr1]
+        .iter()
+        .map(|[l, c]| {
+            format!(
+                r#"{{"locus": "{l}", "repeat_count": "{c}", "status": "normal,normal",
+                    "sizing": "flanking_only", "allele_sizing": "sized/flanking_only"}}"#
+            )
+        })
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let (txt, page) = reports(&repeat_loci(&rows));
+    let card = frame(&page, "expansions");
+    assert!(!txt.contains("normal,normal"), "{txt}");
+    assert!(!card.contains("normal,normal"), "{card}");
+    for [locus, _] in [htt, fmr1] {
+        assert!(
+            txt.lines().any(|line| line.trim_start().starts_with(locus)
+                && line.contains(" not sized ")),
+            "{locus}: {txt}"
+        );
+        assert!(
+            card.contains(&format!("<td>{locus}</td>"))
+                && card.matches("<td>not sized</td>").count() == 2,
+            "{locus}: {card}"
+        );
+    }
+}
+
+#[test]
 fn repeat_status_reserves_combined_normal_size_for_atxn8os() {
     let (txt, page) = reports(&repeat_loci(&[
         r#"{"locus": "ATXN8OS", "sizing": "sized", "repeat_count": "19", "clinical_status": "normal"}"#,
