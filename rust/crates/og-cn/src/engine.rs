@@ -535,6 +535,18 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
     } else {
         Finding::None
     };
+    // Q318X alone, with the other sites above the usual count, fits Q318X
+    // on a duplicated CYP21A2 beside a functional copy as well as a
+    // conversion: the reading says unresolved (the finding stays).
+    let beside_duplicate = finding == Finding::Conversion
+        && q318x_beside_duplicate(
+            &b.sites
+                .iter()
+                .map(|s| (s.name.as_str(), s.estimate))
+                .collect::<Vec<_>>(),
+            &conv_names,
+            usual,
+        );
     b.copies = Some(copies);
     b.finding = Some(finding);
     let sites = conv_names
@@ -549,10 +561,46 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         })
         .collect::<Vec<_>>()
         .join(", ");
-    b.reading = row
-        .reading_word(finding.as_str())
-        .replace("{sites}", &sites);
+    let word = match row.readings.get(Q318X_BESIDE_DUPLICATE) {
+        Some(_) if beside_duplicate => Q318X_BESIDE_DUPLICATE,
+        _ => finding.as_str(),
+    };
+    b.reading = row.reading_word(word).replace("{sites}", &sites);
     b
+}
+
+/// The catalog's reading key for [`q318x_beside_duplicate`].
+pub const Q318X_BESIDE_DUPLICATE: &str = "conversion_q318x_beside_duplicate";
+
+/// Whether a CYP21A2 conversion is Q318X alone with the other sites read
+/// above the `usual` gene count (the median of their estimates rounds
+/// higher). Q318X often sits on a chromosome with a duplicated CYP21A2,
+/// beside a functional copy (Kleinle et al. 2009, PMID 19773403), which is
+/// not a carrier allele; depth and site counts cannot tell that from a
+/// conversion of a chromosome's only copy, whatever the module total.
+/// `sites` are each site's name and estimate (`None` when not read),
+/// `low` the low sites. The couple screen applies the same rule.
+pub fn q318x_beside_duplicate(sites: &[(&str, Option<f64>)], low: &[String], usual: i64) -> bool {
+    let is_q318x = |n: &str| n == "PSV_Q318X" || n == "Q318X";
+    if !matches!(low, [only] if is_q318x(only)) {
+        return false;
+    }
+    let mut others: Vec<f64> = sites
+        .iter()
+        .filter(|(n, _)| !is_q318x(n))
+        .filter_map(|(_, e)| *e)
+        .collect();
+    if others.is_empty() {
+        return false;
+    }
+    others.sort_by(f64::total_cmp);
+    let mid = others.len() / 2;
+    let median = if others.len() % 2 == 1 {
+        others[mid]
+    } else {
+        (others[mid - 1] + others[mid]) / 2.0
+    };
+    round_i(median) > usual
 }
 
 #[cfg(test)]

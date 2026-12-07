@@ -486,6 +486,57 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
     assert!(!report.contains("CYP21A2 carrier status unresolved"));
 }
 
+/// og-cn's rule: Q318X low alone with the other five sites at more than two
+/// CYP21A2 copies is unresolved at four RCCX modules as at five; Q318X low
+/// with the other sites at two stays a finding.
+#[test]
+fn q318x_beside_extra_cyp21a2_copies_is_unresolved_at_four_modules() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-q318x-four");
+    let table = |modules: u32, others: u32, q318x: u32| {
+        let mut s = format!(
+            "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t{q318x}\nmodule_total\t{modules}\n\
+             expected_total\t4\nfinding\tconversion\nconversion_sites\tPSV_Q318X\n"
+        );
+        for site in ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"] {
+            let c = if site == "Q318X" { q318x } else { others };
+            let g = 15 * c;
+            let p = 15 * (modules - c);
+            s += &format!(
+                "psv_PSV_{site}\t{g} gene, {p} pseudogene, 0 other reads; copies {c} ({c}.00); ratio 1.00\n"
+            );
+        }
+        s
+    };
+    let four = t.put("four.tsv", &table(4, 3, 2));
+    let five = t.put("five.tsv", &table(5, 3, 2));
+    let carrier = t.put("carrier.tsv", &table(4, 2, 1));
+    let b = format!("B={carrier}");
+    for (name, path) in [("four", &four), ("five", &five)] {
+        let a = format!("A={path}");
+        let (rc, log, rows, report) =
+            empty_screen(&f, &t, name, &["--cyp21a2", &a, "--cyp21a2", &b]);
+        assert_eq!(rc, 0, "{log}");
+        assert_eq!(cell(&rows, "CYP21A2", "result"), "one_partner", "{name}");
+        assert_eq!(cell(&rows, "CYP21A2", "findings_a"), ".", "{name}");
+        assert!(cell(&rows, "CYP21A2", "findings_b").contains("Q318X"));
+        assert!(
+            report.contains("CYP21A2 carrier status unresolved"),
+            "{name}"
+        );
+        assert!(
+            report.contains("more than two CYP21A2 copies at the other sites"),
+            "{name}"
+        );
+    }
+    let a = format!("A={carrier}");
+    let (rc, log, rows, report) =
+        empty_screen(&f, &t, "carriers", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&rows, "CYP21A2", "result"), "shared");
+    assert!(!report.contains("CYP21A2 carrier status unresolved"));
+}
+
 #[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();

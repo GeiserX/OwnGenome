@@ -1997,3 +1997,42 @@ fn the_cyp21a2_mapq0_guard() {
         ("called", "none", "0.100", ".")
     );
 }
+
+/// Q318X low alone, with the other five sites at three gene copies: Q318X
+/// may sit beside a functional CYP21A2 on a duplicated chromosome, so the
+/// reading is unresolved at four modules and at five (the finding stays
+/// conversion). Q318X low with the other sites at two keeps the carrier
+/// pattern.
+#[test]
+fn a_q318x_deficit_beside_extra_cyp21a2_copies_reads_unresolved() {
+    let r = cyp_row();
+    let dup: Vec<(&str, f64)> = CYP_SITES
+        .iter()
+        .map(|n| (*n, if *n == "PSV_Q318X" { 2.0 } else { 3.0 }))
+        .collect();
+    for total in [4.0, 5.0] {
+        let (bed, pile) = cyp_fixture(&r, total, &dup);
+        let b = cyp_call(&bed, &pile, 0.1);
+        assert_eq!(
+            (b.v("finding"), b.conversion_sites(), b.total()),
+            (Some("conversion"), vec!["PSV_Q318X"], Some(total as i64)),
+            "{b:?}"
+        );
+        let reading = b.v("reading").unwrap_or_default();
+        assert!(
+            reading.contains("carrier status unresolved")
+                && reading.contains("beside a functional CYP21A2 copy")
+                && !reading.contains("a carrier pattern for 21-hydroxylase deficiency"),
+            "module total {total}: {reading}"
+        );
+    }
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[("PSV_Q318X", 1.0)]);
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert_eq!(b.conversion_sites(), vec!["PSV_Q318X"], "{b:?}");
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(
+        reading.contains("a carrier pattern for 21-hydroxylase deficiency")
+            && !reading.contains("unresolved"),
+        "{reading}"
+    );
+}

@@ -927,6 +927,19 @@ fn py_repr(v: Option<&str>) -> String {
     }
 }
 
+/// The estimate of a CYP21A2 table's `psv_<site>` row (`copies 2 (2.00);
+/// ...`), `None` when the site was not read.
+fn site_estimate(v: &str) -> Option<f64> {
+    v.split_once("copies ")?
+        .1
+        .split_once(" (")?
+        .1
+        .split_once(')')?
+        .0
+        .parse()
+        .ok()
+}
+
 /// What step 35's CYP21A2 table says.
 pub struct Cyp21a2 {
     pub findings: Vec<Finding>,
@@ -936,8 +949,9 @@ pub struct Cyp21a2 {
 
 /// CYP21A2 from depth and PSV sites (step 35's `<id>_cyp21a2_psv.tsv`). A
 /// deletion or a possible conversion is a finding on one copy, on two when
-/// a site has no CYP21A2 copy left. An isolated Q318X deficit with extra
-/// RCCX modules needs copy assignment before it can count.
+/// a site has no CYP21A2 copy left. An isolated Q318X deficit beside more
+/// than two CYP21A2 copies at the other sites (or, in a table without
+/// them, extra RCCX modules) needs copy assignment before it can count.
 pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
     let t = cyp21a2_table(path)?;
     let get = |k: &str| t.get(k).map_or(".", String::as_str);
@@ -987,14 +1001,39 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             .is_some_and(|(total, expected)| expected > 0 && total > expected);
         // Q318X can sit beside a functional copy on a duplicated chromosome
         // (Kleinle et al., PMID 19773403). Short reads do not allocate copies.
-        if kind == Some("conversion")
-            && extra_modules
-            && matches!(sites.trim(), "PSV_Q318X" | "Q318X")
-        {
+        // og-cn's rule reads the other sites' copies, whatever the module
+        // total; a table without them falls back to extra modules.
+        let low: Vec<String> = sites
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !matches!(*s, "" | "."))
+            .map(str::to_owned)
+            .collect();
+        let site_estimates: Vec<(&str, Option<f64>)> = t
+            .iter()
+            .filter_map(|(k, v)| Some((k.strip_prefix("psv_")?, site_estimate(v))))
+            .collect();
+        let others_read = site_estimates
+            .iter()
+            .any(|(n, e)| !matches!(*n, "PSV_Q318X" | "Q318X") && e.is_some());
+        let usual = get("expected_total")
+            .parse::<i64>()
+            .map_or(2, |e| e.div_euclid(2));
+        let beside_duplicate = if others_read {
+            og_cn::engine::q318x_beside_duplicate(&site_estimates, &low, usual)
+        } else {
+            extra_modules && matches!(sites.trim(), "PSV_Q318X" | "Q318X")
+        };
+        if kind == Some("conversion") && beside_duplicate {
             let mut gap = format!(
-                "CYP21A2 carrier status unresolved: a Q318X PSV deficit with {} RCCX modules ({} expected) can occur when a functional CYP21A2 copy shares the same chromosome.",
+                "CYP21A2 carrier status unresolved: a Q318X PSV deficit with {} RCCX modules ({} expected){} can occur when a functional CYP21A2 copy shares the same chromosome.",
                 get("module_total"),
-                get("expected_total")
+                get("expected_total"),
+                if others_read {
+                    " and more than two CYP21A2 copies at the other sites"
+                } else {
+                    ""
+                }
             );
             let site = get("psv_PSV_Q318X");
             if !matches!(site, "" | ".") {
