@@ -535,7 +535,15 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             && carrier.is_some_and(|c| matches!(c.inheritance.as_str(), "XL" | "XLR" | "XLD"));
         let ar_het =
             in_panel && zygosity == "het" && carrier.is_some_and(|c| c.inheritance == "AR");
+        // Step 06's cDNA read check: a flag says the reads may come from
+        // spliced cDNA or a lab construct, not the person's germline, so the
+        // call is low confidence and never a carrier or phase-pair fact. A
+        // known construct site alone is only a note: a real carrier is
+        // possible there.
+        let cdna_flagged = text(h, &["cdna", "check"]) == Some("flagged");
+        let construct = text(h, &["cdna", "construct"]).filter(|c| !c.is_empty());
         let carrier_het = ar_het
+            && !cdna_flagged
             && !matches!(condition, CarrierCondition::Other)
             && assessment.is_none()
             && carrier_row.is_none_or(|(_, row)| text(row, &["genotype"]) == Some("het"))
@@ -578,7 +586,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         };
         let (dp, gq) = (int(get(h, &["dp"])), int(get(h, &["gq"])));
         let low = get(h, &["low_confidence"]) == Some(&Value::Bool(true));
-        let (conf, basis) = match (dp, gq) {
+        let (mut conf, mut basis) = match (dp, gq) {
             _ if genotype_unclear => (
                 "medium",
                 format!(
@@ -601,6 +609,18 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 "no depth or genotype quality on the call".to_owned(),
             ),
         };
+        if cdna_flagged {
+            conf = "low";
+            basis = format!(
+                "{basis}; the cDNA read check flagged it: {}",
+                text(h, &["cdna", "note"])
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or("possible cDNA/transgene contamination: check the reads")
+            );
+        }
+        if let Some(c) = construct {
+            basis = format!("{basis}; a known lab-construct site ({c}): check the reads");
+        }
         let mut genotype = obj([
             ("call_state", s("alt")),
             (
@@ -686,6 +706,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 " The carrier assessment could not resolve which copies carry the variants.",
             );
         }
+        if cdna_flagged {
+            summary_text.push_str(" The cDNA read check flagged it: the reads may come from contaminating DNA, not from this genome. Check the reads before reading anything into it.");
+        }
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
         }
@@ -736,7 +759,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(
             &mut fact,
             "confidence",
-            obj([("level", s(conf)), ("basis", s(&basis))]),
+            obj([("level", s(conf)), ("basis", s(&clean_text(&basis)))]),
         );
         let sens = match &group {
             Some(g) => obj([
@@ -757,6 +780,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
         if matches!(category, "monogenic_pathogenic" | "acmg_sf")
             && ar_het
+            && !cdna_flagged
             && !matches!(condition, CarrierCondition::Other)
             && let Some((assessed_gene, _)) = carrier_row
             && let Some((phase::TWO, witness)) = assessment

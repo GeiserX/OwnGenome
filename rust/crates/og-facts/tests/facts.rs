@@ -353,6 +353,64 @@ fn clinvar_hits_are_carrier_acmg_sf_or_monogenic() {
     );
 }
 
+/// Step 06's cDNA read check flags a hit whose reads may come from spliced
+/// cDNA or a lab construct. Such a hit is low confidence, says why, and is
+/// never a carrier fact. A known construct site alone is only a note.
+#[test]
+fn a_hit_the_cdna_check_flags_is_low_and_never_a_carrier_fact() {
+    let clean = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
+    let with_cdna = |cdna: &str| {
+        let h = clean.replacen(
+            "\"clinvar_condition\"",
+            &format!("\"cdna\":{cdna},\"clinvar_condition\""),
+            1,
+        );
+        full_sections().replacen(&clean, &h, 1)
+    };
+    let at = |b: &Built| -> Value {
+        facts(b)
+            .iter()
+            .find(|f| {
+                st(f, &["gene"]) == "CFTR"
+                    && get(&arr(f, "variants")[0], &["pos"]) == Some(&Value::Int(117_300_000))
+            })
+            .cloned()
+            .expect("the CFTR het fact")
+    };
+
+    let flagged = with_cdna(
+        r#"{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads","construct":null}"#,
+    );
+    let (b, _) = run("cdna-flagged", &flagged);
+    let f = at(&b);
+    assert_eq!(
+        st(&f, &["category"]),
+        "monogenic_pathogenic",
+        "never a carrier fact"
+    );
+    assert!(fact(&b, "carrier", "CFTR").is_empty());
+    assert_eq!(st(&f, &["confidence", "level"]), "low");
+    assert!(
+        st(&f, &["confidence", "basis"])
+            .contains("the cDNA read check flagged it: possible cDNA/transgene contamination"),
+        "{}",
+        st(&f, &["confidence", "basis"])
+    );
+    assert!(st(&f, &["summary"]).contains("The cDNA read check flagged it"));
+
+    // A clear check at a known construct site stays a carrier, with a note.
+    let construct = with_cdna(r#"{"check":"clear","note":"","construct":"CFTR test site"}"#);
+    let (b, _) = run("cdna-construct", &construct);
+    let f = at(&b);
+    assert_eq!(st(&f, &["category"]), "carrier");
+    assert_eq!(st(&f, &["confidence", "level"]), "high");
+    assert!(
+        st(&f, &["confidence", "basis"]).contains("a known lab-construct site (CFTR test site)"),
+        "{}",
+        st(&f, &["confidence", "basis"])
+    );
+}
+
 #[test]
 fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     let het = hit("chr7", 117_300_000, "CFTR", "het", "Pathogenic", 3, None);
