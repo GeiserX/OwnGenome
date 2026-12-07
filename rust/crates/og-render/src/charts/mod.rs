@@ -37,6 +37,11 @@
 //! no outside reference: colours are presentation attributes, links are
 //! `<a href="#anchor">` inside the page and each mark carries a `<title>` and
 //! `data-mark="<id>"`.
+//!
+//! The last line is [`crate::render`]'s count of the sections by state. A
+//! section whose state cannot be read counts as `unreadable` and never fails
+//! the verb: once the charts file is written, `og report charts` exits 0, as
+//! `og report render` does on the same summary.
 
 mod build;
 mod svg;
@@ -46,7 +51,7 @@ use std::io::Write;
 use indexmap::IndexMap;
 use pycompat::json::{Dump, Value, dumps};
 
-use crate::model::{Malformed, Summary, need, py};
+use crate::model::{Malformed, Summary};
 
 pub use build::build;
 pub use svg::draw;
@@ -355,23 +360,10 @@ fn parse(args: &[String]) -> Result<(String, Option<String>), String> {
     Ok((summary.ok_or("give --summary")?, out))
 }
 
-/// `Sections: missing 28, ok 20`: the sections counted by state, as `og
-/// report render` ends (and `bin/render_report.py` ended).
-fn state_counts(s: &Summary) -> Result<String, Malformed> {
-    let Some(Value::Object(secs)) = s.get("sections") else {
-        return Err(Malformed("summary.sections is not an object".into()));
-    };
-    let mut counts: Vec<(String, usize)> = Vec::new();
-    for (key, sec) in secs {
-        let state = py(need(sec, "state", &format!("sections.{key}"))?)?;
-        match counts.iter_mut().find(|(k, _)| *k == state) {
-            Some((_, n)) => *n += 1,
-            None => counts.push((state, 1)),
-        }
-    }
-    counts.sort();
-    let parts: Vec<String> = counts.iter().map(|(k, n)| format!("{k} {n}")).collect();
-    Ok(format!("Sections: {}", parts.join(", ")))
+/// `Sections: missing 28, ok 20`: the sections counted by state, the line
+/// `og report render` ends with ([`crate::render`] counts them).
+fn state_counts(s: &Summary) -> String {
+    crate::render::state_counts(s)
 }
 
 fn write(path: &str, body: &str) -> std::io::Result<()> {
@@ -406,7 +398,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
             let body = dumps(&v, &opts).map_err(|e| format!("{path}: {e:?}"))? + "\n";
             write(dest, &body).map_err(|e| format!("{dest}: {e}"))?;
         }
-        state_counts(&s).map_err(|e| format!("{path}: {e}"))
+        Ok(state_counts(&s))
     };
     match run() {
         Ok(line) => {

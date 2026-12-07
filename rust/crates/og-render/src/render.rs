@@ -98,8 +98,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
 /// `Sections: missing 28, ok 20`: the sections counted by state, by name.
 /// The reports and side files are written by then and this line is a log,
 /// so it never fails: a section with no state to read (not an object)
-/// counts as unreadable, and sections that are not an object say so.
-fn state_counts(s: &Summary) -> String {
+/// counts as unreadable, and sections that are not an object say so. `og
+/// report charts` ends with the same line.
+pub(crate) fn state_counts(s: &Summary) -> String {
     let mut counts: Vec<(String, usize)> = Vec::new();
     let Some(Value::Object(secs)) = s.get("sections") else {
         return "Sections: none readable (summary.sections is not an object)".to_owned();
