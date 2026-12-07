@@ -1043,3 +1043,57 @@ fn comment_only_scoring_file_does_not_report_negative_total() {
     assert_eq!(rows[0][4], "0", "Variants_Total must not be negative");
     assert_eq!(rows[0][5], "0.0", "Matched_Pct must not be negative");
 }
+
+/// Step 26's table from og prs table on the panel results of [`results`]
+/// (pgsc_calc's own vote: EUR, not low-confidence) and these genotypes.
+fn ancestry_for(d: &Dir, gts: &[&str]) -> String {
+    let pgs = two_scores(d);
+    results(d, "adj", true);
+    let (res, out, anc) = (d.path("adj"), d.path("out.tsv"), d.path("anc.tsv"));
+    let t = target(d, "target.vcf.gz", gts);
+    let (code, _, stderr) = run(
+        cli,
+        &[
+            "--sample",
+            "S",
+            "--sampleset",
+            "sample",
+            "--input-kind",
+            "vcf",
+            "--results",
+            &res,
+            "--scores",
+            &pgs,
+            "--panel",
+            "p",
+            "--target",
+            &t,
+            "--out",
+            &out,
+            "--ancestry-out",
+            &anc,
+        ],
+    );
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    std::fs::read_to_string(&anc).unwrap()
+}
+
+/// A variant-only input lacks the panel sites where the sample is
+/// homozygous reference, so its projection is biased: the table marks the
+/// label low-confidence and says variants_only, which step 11 (ROH) reads
+/// to keep the global allele frequencies. The PCs and probabilities stay.
+/// A chip-shaped input (mostly 0/0 calls) keeps pgsc_calc's own flag.
+#[test]
+fn a_variant_only_ancestry_table_is_flagged() {
+    let d = Dir::new("prs-ancestry-variants-only");
+    let t = ancestry_for(&d, &["0/1", "1/1", "0|1", "1/1"]);
+    assert!(t.contains("population\tEUR\n"), "{t}");
+    assert!(t.contains("population_low_confidence\tTrue\n"), "{t}");
+    assert!(t.contains("variants_only\tTrue\n"), "{t}");
+    assert!(t.contains("probability_EUR\t0.95\n"), "{t}");
+    assert!(t.contains("PC1\t0.012\n"), "{t}");
+    let d = Dir::new("prs-ancestry-chip");
+    let t = ancestry_for(&d, &["0/0", "0/0", "0/1", "0/0", "1/1", "0/0", "0/0"]);
+    assert!(t.contains("population_low_confidence\tFalse\n"), "{t}");
+    assert!(!t.contains("variants_only"), "{t}");
+}

@@ -670,10 +670,22 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
     if let Some(p) = pops {
         let val = |k: &str| shown(p.get(k), "");
         ancestry.push(("population".to_owned(), val("MostSimilarPop")));
+        // A variant-only input lacks the panel sites where the sample is
+        // homozygous reference, and which sites are missing depends on the
+        // sample's genotypes, so the projection is biased: the label is
+        // low-confidence, and variants_only tells step 11 (ROH) not to pick
+        // an allele-frequency group from it.
         ancestry.push((
             "population_low_confidence".to_owned(),
-            val("MostSimilarPop_LowConfidence"),
+            if variants_only {
+                "True".to_owned()
+            } else {
+                val("MostSimilarPop_LowConfidence")
+            },
         ));
+        if variants_only {
+            ancestry.push(("variants_only".to_owned(), "True".to_owned()));
+        }
         let keys: Vec<&str> = p.iter().map(|(k, _)| k).collect();
         let mut rf: Vec<&str> = keys
             .iter()
