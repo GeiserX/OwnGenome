@@ -988,6 +988,9 @@
               "null"
              ]
             },
+            "numt": {
+             "type": "string"
+            },
             "clinvar_plp": {
              "type": "integer",
              "minimum": 0

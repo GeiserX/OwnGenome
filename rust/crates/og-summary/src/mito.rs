@@ -105,6 +105,33 @@ pub type Allele = (i128, String, String);
 pub const NUMT_DEFAULT: &str = "# numt\tNuMT filter used a default depth\tno median autosomal depth \
 was given, so it ran at depth 0 and marked no call as a possible NuMT";
 
+/// The `# numt` line when NuMTFilterTool ran at a median autosomal depth
+/// under 1 (`depth` as its command line gives it): it marked nothing.
+pub fn numt_zero(depth: &str) -> String {
+    format!(
+        "# numt\tNuMT filter ran at depth {depth}\tthe median autosomal depth was {depth} (an exome \
+         has depth only inside its capture), so it marked no call as a possible NuMT"
+    )
+}
+
+/// The `--autosomal-coverage` NuMTFilterTool ran with, from the
+/// `##GATKCommandLine` header GATK writes into its VCF.
+fn numt_depth(path: &str) -> Result<Option<String>, String> {
+    for line in text_lines(path)? {
+        let line = line.map_err(|e| format!("{path}: {e}"))?;
+        if !line.starts_with('#') {
+            break;
+        }
+        if line.starts_with("##GATKCommandLine=<ID=NuMTFilterTool,") {
+            let mut words = line.split([' ', '"']);
+            if words.any(|w| w == "--autosomal-coverage") {
+                return Ok(words.next().map(str::to_owned));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// GRCh38's chrM, the rCRS (NC_012920.1, MD5
 /// c68f52674c9fb33aef52dcf399755519): base `p` at index `p - 1`.
 const RCRS: &str = concat!(
@@ -533,6 +560,10 @@ pub fn annotate(
     }
     if numt_default {
         head.push(NUMT_DEFAULT.to_owned());
+    } else if let Some(depth) = numt_depth(vcf)?
+        && pycompat::num::parse_float(&depth).is_ok_and(|d| d < 1.0)
+    {
+        head.push(numt_zero(&depth));
     }
     let recs = vcf_records(vcf)?;
     let mut cv = ByAllele::new();

@@ -382,13 +382,15 @@ fn mito_annotation(c: &Ctx<'_>, vcf: &Found) -> Result<(Obj, Vec<DictRow>), Stri
         })
         .collect();
     let src = |k: &str| opt_s(sources.get(k).map(String::as_str));
-    Ok((
-        Obj::new()
-            .set("source", s(&p.rel))
-            .set("clinvar", src("clinvar"))
-            .set("gnomad", src("gnomad")),
-        rows,
-    ))
+    let mut annotation = Obj::new()
+        .set("source", s(&p.rel))
+        .set("clinvar", src("clinvar"))
+        .set("gnomad", src("gnomad"));
+    // The NuMT filter marked nothing (no or zero autosomal depth).
+    if let Some(numt) = sources.get("numt") {
+        annotation.put("numt", s(numt));
+    }
+    Ok((annotation, rows))
 }
 
 fn clinvar_terms(sig: Option<&str>) -> Vec<&str> {
@@ -750,6 +752,24 @@ mod tests {
             Value::Array(a) => a,
             _ => panic!("not an array: {v:?}"),
         }
+    }
+
+    /// The annotation table's `# numt` line reaches the summary; without it
+    /// there is no `numt` key.
+    #[test]
+    fn an_inactive_numt_filter_reaches_the_summary() {
+        let call = "chrM\t8000\t.\tC\tT\t50\tPASS\t.\tGT:AF\t0/1:0.40\n";
+        let d = section(call, &format!("{}\n", crate::mito::NUMT_DEFAULT));
+        assert_eq!(
+            at(&d, &["annotation", "numt"]),
+            &s("NuMT filter used a default depth (no median autosomal depth was given, so it \
+                ran at depth 0 and marked no call as a possible NuMT)")
+        );
+        let d = section(call, "");
+        let Value::Object(a) = at(&d, &["annotation"]) else {
+            panic!("annotation is not an object")
+        };
+        assert!(!a.contains_key("numt"));
     }
 
     #[test]

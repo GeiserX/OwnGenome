@@ -943,6 +943,33 @@ fn mito_reports_show_polyc_and_annotation_status() {
     });
 }
 
+/// An annotation table whose NuMT filter marked nothing says so in both
+/// reports, beside the annotation; a table without the line says nothing.
+#[test]
+fn mito_reports_warn_when_the_numt_filter_marked_nothing() {
+    let d = Sample::new("report-mito-numt", "S");
+    put_mito_calls(&d);
+    put_mito_databases(&d);
+    annotate_mito(&d, true);
+    let warning = "NuMT filter: NuMT filter used a default depth";
+    with_reports(&d, |txt, html| {
+        assert!(!txt.contains(warning) && !html.contains(warning));
+    });
+    let path = d.path(MITO_ANNOTATION);
+    let table = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("{}\n{table}", og_summary::mito::NUMT_DEFAULT)).unwrap();
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                warning,
+                "low-level heteroplasmy here can come from nuclear copies of mtDNA",
+            ],
+        );
+        has(html, &[warning]);
+    });
+}
+
 #[test]
 fn mito_review_reports_unresolved_plp_separately_from_attributed_counts() {
     let d = Sample::new("report-mito-unresolved-allele-filter", "S");
