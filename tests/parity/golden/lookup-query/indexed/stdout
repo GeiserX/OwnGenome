@@ -1,6 +1,7 @@
 == rs3003: chrM:73 (GRCh38; from the consumer site table (dbSNP positions))
   genotype: G/G (homozygous; REF A, ALT G)
   evidence: depth 900, QUAL 60
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chrM:73 A>G G/G (homozygous)
     gene: MT-RNR1
     consequence: non_coding_transcript_exon_variant
@@ -13,6 +14,7 @@
 == chrX:1000: chrX:1000 (GRCh38; from position as given)
   genotype: A (hemizygous; REF G, ALT A)
   evidence: depth 12, QUAL 44
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chrX:1000 G>A A (hemizygous)
     gene: GENEX
     consequence: synonymous_variant
@@ -36,6 +38,7 @@
 == rs4005: chrX:1000 (GRCh38; from the annotated VCF (a variant called in this sample))
   genotype: A (hemizygous; REF G, ALT A)
   evidence: depth 12, QUAL 44
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chrX:1000 G>A A (hemizygous)
     gene: GENEX
     consequence: synonymous_variant
@@ -47,6 +50,7 @@
 == rs2003: chr7:660 (GRCh38; from the annotated VCF (a variant called in this sample))
   genotype: C|G (heterozygous; REF A, ALT C,G)
   evidence: depth 18, genotype quality 20, QUAL 30
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chr7:660 A>C,G C|G (heterozygous)
     gene: GENEA
     consequence: stop_gained
