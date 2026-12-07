@@ -1,0 +1,1 @@
+- Step 36 now reads a CYP2D6 tandem written `*36x2+*10` (pypgx) and `*36+*36+*10` (Cyrius) as the same diplotype, instead of a disagreement.
