@@ -45,7 +45,7 @@ process PRS_PREPARE {
     val(score_set)       // with_x: keep the chrX rows; autosomes: drop them
     path(scoring_dir)
     path(labels)
-    path(reference)      // read only with --prs_keep_ambiguous (the strand check)
+    path(reference)      // indel anchors; with --prs_keep_ambiguous the strand check too
     path(reference_fai)  // staged beside the FASTA
 
     output:
@@ -57,7 +57,7 @@ process PRS_PREPARE {
 
     script:
     def keep_x = score_set == 'with_x' ? '--keep-x' : ''
-    def keep_amb = params.prs_keep_ambiguous.toString() == 'true' ? "--keep-ambiguous --reference ${reference}" : ''
+    def keep_amb = params.prs_keep_ambiguous.toString() == 'true' ? "--keep-ambiguous --reference ${reference}" : "--reference ${reference}"
     def academic = params.pgs_academic.toString() == 'true' ? '--academic' : ''
     """
     og prs format --scores ${scoring_dir} --labels ${labels} --out pgs --alleles score_alleles.tsv --allele-pairs ${keep_x} ${keep_amb} ${academic}
