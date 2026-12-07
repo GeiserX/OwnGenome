@@ -1,0 +1,1 @@
+- Step 23's deleterious missense tier now needs a missense consequence on the ranked transcript, and the summary shows `AM_CLASS` only beside one. A REVEL or AlphaMissense score from another transcript was shown as if it described the synonymous or intronic transcript in the row.

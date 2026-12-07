@@ -66,7 +66,7 @@ CADD PHRED >= 20 for variants that are not HIGH or MODERATE on the ranked transc
 A SpliceAI delta score >= 0.2 for any gene of the value. SpliceAI writes one entry per gene, joined by commas; every entry is tested.
 
 ### Rare deleterious missense (step 30)
-REVEL >= 0.644 (ClinGen's PP3 Supporting threshold) or AlphaMissense >= 0.564 (AlphaMissense's own likely_pathogenic class boundary, not an ACMG evidence level).
+REVEL >= 0.644 (ClinGen's PP3 Supporting threshold) or AlphaMissense >= 0.564 (AlphaMissense's own likely_pathogenic class boundary, not an ACMG evidence level), with a missense consequence on the ranked transcript. Both tools score an amino acid change in one transcript, and step 30 keeps the highest score over all of them without the transcript it came from. So a variant that is missense only on a transcript other than the ranked one is not in this tier, and the summary's `AM_CLASS` is `.` on every row whose ranked consequence is not missense.
 
 ## Output
 

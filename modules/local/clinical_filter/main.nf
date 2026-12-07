@@ -177,8 +177,10 @@ process CLINICAL_FILTER {
     MISSENSE_FILTER=""
     has_info REVEL && MISSENSE_FILTER="INFO/REVEL>=0.644"
     has_info AM_pathogenicity && MISSENSE_FILTER="\${MISSENSE_FILTER:+\${MISSENSE_FILTER} || }INFO/AM_pathogenicity>=0.564"
+    # The ranked transcript must be missense too: step 30 keeps the highest
+    # score over all transcripts, as scripts/23.
     if [ -n "\${MISSENSE_FILTER}" ]; then
-        bcftools view -i "\${MISSENSE_FILTER}" rare_pass.vcf.gz -Oz -o ${meta.id}_missense_deleterious.vcf.gz
+        bcftools view -i "INFO/PGP_CSQ~\\"missense_variant\\" && (\${MISSENSE_FILTER})" rare_pass.vcf.gz -Oz -o ${meta.id}_missense_deleterious.vcf.gz
         bcftools index -t ${meta.id}_missense_deleterious.vcf.gz
         MERGE_FILES="\${MERGE_FILES} ${meta.id}_missense_deleterious.vcf.gz"
     fi
@@ -202,7 +204,7 @@ process CLINICAL_FILTER {
         printf 'CHROM\\tPOS\\tREF\\tALT\\tGT\\tIMPACT\\tGENE\\tConsequence\\tMAX_AF\\tCADD_PHRED\\tREVEL\\tAM_CLASS\\tTRANSCRIPT\\tWORST_IMPACT\\tWORST_Consequence\\tFREQ_TIER\\tGQ\\tDP\\tAD\\tCALL_CHECK\\tCALL_WHY\\n'
         bcftools +split-vep ${meta.id}_clinical.vcf.gz -s worst \\
             -f "%CHROM\\t%POS\\t%REF\\t%ALT[\\t%GT]\\t%INFO/PGP_IMPACT\\t%INFO/PGP_GENE\\t%INFO/PGP_CSQ\\t\${COL_FREQ}\\t\${COL_CADD}\\t\${COL_REVEL}\\t\${COL_AM}\\t%INFO/PGP_TX\\t%IMPACT\\t%Consequence\\t%INFO/PGP_FREQ[\\t\${COL_GQ}\\t\${COL_DP}\\t\${COL_AD}]\\t%INFO/PGP_CALL\\t%INFO/PGP_CALL_WHY\\n" \\
-            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$7 == "" {\$7 = "."} {print}'
+            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$7 == "" {\$7 = "."} \$8 !~ /missense_variant/ {\$12 = "."} {print}'
     } > ${meta.id}_clinical_summary.tsv
 
     # Clean up intermediate tier files
