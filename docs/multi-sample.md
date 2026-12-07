@@ -82,7 +82,7 @@ It reads the `family.vcf.gz` and `pedigree.tsv` the earlier run left in `$GENOME
    De novo candidates (`de_novo.tsv`, a child allele neither parent has) are called only when both parents are sequenced. On chrX and chrY outside the pseudoautosomal regions a son's candidate needs only the parent who passes that chromosome on: the mother for his X, the father for his Y. The other parent may have no call there. A candidate is `pass` when all of these hold; otherwise it is `low`:
 
    - GQ 20 or more and depth 10 or more in the child and in each parent who passes the site on (both parents, except on a son's X and Y);
-   - in each such parent, fewer than 2 reads and under 5% of the reads on the new allele (the parent's `AD`; a parent with no `AD` is not checked). A parent called homozygous reference with reads on the new allele can be mosaic for it;
+   - in each such parent, fewer than 2 reads and under 5% of the reads on the new allele (the parent's `AD`). A parent called homozygous reference with reads on the new allele can be mosaic for it. GLnexus often writes a parent called from a reference block with no `AD`, or with zero counts. When a parent's `AD` is missing, has no count for the new allele, or holds fewer than 10 reads, its reads are not checked: the candidate can still be `pass`, its `parent_reads` column says `not_checked` (else `checked`), and `family_report.md` says how many `pass` candidates were not checked;
    - when the child is heterozygous, 25% to 75% of the child's reads on the new allele.
 
    Most candidates of a whole genome are genotype errors: confirm one that matters by another method.

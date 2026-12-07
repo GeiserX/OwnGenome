@@ -793,3 +793,16 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+family	report-trio	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-trio-gz-no-par	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-low	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-phased	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-duo	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-daughter-x	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-3gen	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-3gen-duo	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-bench	out/de_novo.tsv	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-trio	stdout	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-trio	out/family_report.md	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-trio-gz-no-par	stdout	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.
+family	report-trio-gz-no-par	out/family_report.md	De novo rows gain parent_reads: not_checked when a transmitting parent's AD is missing, has no count for the new allele, or holds fewer than 10 reads; the report counts such pass rows.

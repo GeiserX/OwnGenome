@@ -1,0 +1,1 @@
+- `de_novo.tsv` gains a `parent_reads` column: `not_checked` when a parent's `AD` is missing, has no count for the new allele, or holds fewer than 10 reads, so the parent's reads on the new allele were never checked; `family_report.md` counts such `pass` candidates. A `.` in a parent's `AD` is no longer read as zero reads.

@@ -610,3 +610,84 @@ fn a_parents_reads_on_the_new_allele_keep_it_out_of_pass() {
         "two reads on the new ALT of a 1/2 in the mother: not pass"
     );
 }
+
+/// The de novo rows at `chrom:pos`, as (parent_reads, quality).
+fn parent_reads_at(out: &Path, chrom: &str, pos: i64) -> Vec<(String, String)> {
+    read_tsv(&out.join("de_novo.tsv"))
+        .into_iter()
+        .filter(|r| r["chrom"] == chrom && r["pos"] == pos.to_string())
+        .map(|r| (r["parent_reads"].clone(), r["quality"].clone()))
+        .collect()
+}
+
+#[test]
+fn a_parent_without_usable_ad_is_marked_not_checked() {
+    let d = scratch("parent-no-ad");
+    let m = members(&d, "female");
+    let kid = "0/1:15,15:30:99";
+    let vcf = joint_vcf(
+        &d,
+        &[
+            // no AD in the father (a reference block)
+            ("chr2", 6_000_000, "A", "G", [kid, "0/0:.:30:40", GOOD_REF]),
+            // no count for the new allele
+            (
+                "chr2",
+                6_000_100,
+                "A",
+                "G",
+                [kid, "0/0:30,.:30:40", GOOD_REF],
+            ),
+            // zero counts
+            (
+                "chr2",
+                6_000_200,
+                "A",
+                "G",
+                [kid, "0/0:0,0:30:40", GOOD_REF],
+            ),
+            // fewer than 10 reads in AD
+            (
+                "chr2",
+                6_000_300,
+                "A",
+                "G",
+                [kid, "0/0:8,0:30:40", GOOD_REF],
+            ),
+            // a 1/2 child; the mother's AD has no entry for the new T
+            (
+                "chr2",
+                6_000_400,
+                "C",
+                "A,T",
+                ["1/2:0,15,15:30:99", "0/1:15,15,0:30:99", "0/0:30,0:30:40"],
+            ),
+            // a usable count in both parents
+            (
+                "chr2",
+                6_000_500,
+                "A",
+                "G",
+                [kid, "0/0:30,0:30:40", GOOD_REF],
+            ),
+        ],
+    );
+    let out = report(&d, &m, &vcf, None);
+    let not_checked = vec![("not_checked".to_owned(), "pass".to_owned())];
+    for p in [6_000_000, 6_000_100, 6_000_200, 6_000_300, 6_000_400] {
+        assert_eq!(parent_reads_at(&out, "chr2", p), not_checked, "chr2:{p}");
+    }
+    assert_eq!(
+        parent_reads_at(&out, "chr2", 6_000_500),
+        vec![("checked".to_owned(), "pass".to_owned())]
+    );
+    let md = fs::read_to_string(out.join("family_report.md")).unwrap();
+    assert!(
+        md.contains(
+            "For 5 of these 6 a parent's reads on the new allele were not checked: its `AD` is \
+             missing, has no count for the new allele, or holds fewer than 10 reads \
+             (`parent_reads` is `not_checked`), so a parent mosaic for it is not ruled out."
+        ),
+        "{md}"
+    );
+}

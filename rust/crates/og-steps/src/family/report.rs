@@ -579,17 +579,15 @@ fn de_novo_row(
             None => Ok(None),
         }
     }
-    /// The AD counts of a sample, `None` when it has none.
+    /// The AD counts of a sample, `None` when it has none; a `.` count is
+    /// `None` too.
     fn reads(
         calls: &mut Calls<'_>,
         format: &[u8],
         col: usize,
-    ) -> std::result::Result<Option<Vec<i128>>, Die> {
-        Ok(field(calls, format, col, b"AD")?.map(|ad| {
-            ad.split(|&c| c == b',')
-                .map(|x| to_int(Some(x)).unwrap_or(0))
-                .collect()
-        }))
+    ) -> std::result::Result<Option<Vec<Option<i128>>>, Die> {
+        Ok(field(calls, format, col, b"AD")?
+            .map(|ad| ad.split(|&c| c == b',').map(|x| to_int(Some(x))).collect()))
     }
     let three = [ch.col, ch.fcol, ch.mcol];
     // the child and the parents who pass this site on
@@ -602,6 +600,7 @@ fn de_novo_row(
     }
     let mut ab = None;
     if let Some(n) = reads(calls, format, ch.col)? {
+        let n: Vec<i128> = n.into_iter().map(|v| v.unwrap_or(0)).collect();
         let tot: i128 = n.iter().sum();
         if tot != 0 {
             ab = n.get(novel[0] as usize).map(|&v| v as f64 / tot as f64);
@@ -615,19 +614,29 @@ fn de_novo_row(
         good = false;
     }
     // a parent called without the new allele whose reads still show it
-    // (a mosaic parent, or a missed call): not a clean de novo
+    // (a mosaic parent, or a missed call): not a clean de novo.
+    // The check needs, in each such parent, a count for every new allele
+    // over at least MIN_DP reads. A parent GLnexus called from a reference
+    // block often has no AD, or zero counts: its reads were not checked.
+    let mut checked = true;
     for k in (1..3).filter(|&k| counts[k]) {
-        if let Some(n) = reads(calls, format, three[k])? {
-            let alt: i128 = novel
-                .iter()
-                .map(|&a| n.get(a as usize).copied().unwrap_or(0))
-                .sum();
-            let tot: i128 = n.iter().sum();
-            if alt >= PARENT_ALT_READS
-                || (tot > 0 && alt as f64 / tot as f64 >= PARENT_ALT_FRACTION)
-            {
-                good = false;
+        let Some(n) = reads(calls, format, three[k])? else {
+            checked = false;
+            continue;
+        };
+        let mut alt: i128 = 0;
+        for &a in novel {
+            match n.get(a as usize).copied().flatten() {
+                Some(v) => alt += v,
+                None => checked = false,
             }
+        }
+        let tot: i128 = n.iter().flatten().sum();
+        if tot < MIN_DP {
+            checked = false;
+        }
+        if alt >= PARENT_ALT_READS || (tot > 0 && alt as f64 / tot as f64 >= PARENT_ALT_FRACTION) {
+            good = false;
         }
     }
     let mut alts = Vec::new();
@@ -653,6 +662,7 @@ fn de_novo_row(
         s_int(gq[1]),
         s_int(dp[2]),
         s_int(gq[2]),
+        if checked { "checked" } else { "not_checked" }.to_owned(),
         if good { "pass" } else { "low" }.to_owned(),
     ])
 }
@@ -822,7 +832,7 @@ pub fn run(a: &Args) -> Result<()> {
 
     // Every output is complete: write them.
     let mut dn = String::from(
-        "child\tchrom\tpos\tref\talt\tchild_gt\tfather_gt\tmother_gt\tchild_dp\tchild_gq\tchild_ab\tfather_dp\tfather_gq\tmother_dp\tmother_gq\tquality\n",
+        "child\tchrom\tpos\tref\talt\tchild_gt\tfather_gt\tmother_gt\tchild_dp\tchild_gq\tchild_ab\tfather_dp\tfather_gq\tmother_dp\tmother_gq\tparent_reads\tquality\n",
     );
     for ch in &children {
         for row in &ch.de_novo {
@@ -1034,6 +1044,21 @@ fn markdown(
                 .iter()
                 .filter(|r| r.last().is_some_and(|q| q == "pass"))
                 .count();
+            // pass rows whose parents' reads on the new allele were not checked
+            let unread = ch
+                .de_novo
+                .iter()
+                .filter(|r| r[r.len() - 1] == "pass" && r[r.len() - 2] == "not_checked")
+                .count();
+            let unread = if unread > 0 {
+                format!(
+                    " For {unread} of these {good} a parent's reads on the new allele were not checked: \
+                     its `AD` is missing, has no count for the new allele, or holds fewer than {MIN_DP} \
+                     reads (`parent_reads` is `not_checked`), so a parent mosaic for it is not ruled out."
+                )
+            } else {
+                String::new()
+            };
             l.extend([
                 String::new(),
                 format!(
@@ -1041,7 +1066,7 @@ fn markdown(
                      depth >= {MIN_DP} in the child and in each parent who passes the site on (on a son's X \
                      outside the pseudoautosomal regions the mother, on his Y the father), fewer than \
                      {PARENT_ALT_READS} reads and under {}% of the reads on the new allele in each such \
-                     parent and, for a heterozygous call, an allele balance of {} to {} (`de_novo.tsv`). \
+                     parent and, for a heterozygous call, an allele balance of {} to {} (`de_novo.tsv`).{unread} \
                      Most candidates of a genome are genotype errors; a candidate that matters needs \
                      confirming by another method.",
                     ch.de_novo.len(),
