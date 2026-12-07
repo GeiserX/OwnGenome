@@ -1,0 +1,1 @@
+- Docs: the PRS note in `CLAUDE.md` now says that chrX rows are scored when the sex is given and dropped only without it. It used to say every score is autosomes only.
