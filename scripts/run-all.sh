@@ -297,17 +297,9 @@ if [ "$SF" = false ]; then
     save_secondary_findings_setting "$SF_DIR" false "$SF_EXPLICIT"
   fi
 fi
-# The ClinVar files are shared by every sample of GENOME_DIR. bin/og recheck --refresh-clinvar holds this
-# lock while it replaces them; the run holds it shared on fd 7 until it ends, so a run waits for a refresh going on
-# and a refresh refuses while a run goes on. Without flock (macOS: brew install flock) nothing waits here.
-CVLOCK="${G}/clinvar/.refresh.lock"
-if [ -d "${G}/clinvar" ] && command -v flock >/dev/null 2>&1; then
-  [ -e "$CVLOCK" ] || : 2>/dev/null >> "$CVLOCK" || true
-  if [ -r "$CVLOCK" ]; then
-    exec 7<"$CVLOCK"
-    flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${CVLOCK} to end ..."; flock -s 7; }
-  fi
-fi
+# The ClinVar files are shared by every sample of GENOME_DIR. The run holds the ClinVar refresh lock shared
+# on fd 7 until it ends.
+clinvar_read_lock "$G"
 require_clinvar_ready "$G" || exit 1
 java_major=$(java -version 2>&1 | awk -F'"' '/version "/ {split($2, v, "."); print (v[1] == 1 ? v[2] : v[1]); exit}') || true
 if ! command -v nextflow >/dev/null 2>&1 || [[ ! "${java_major:-}" =~ ^[0-9]+$ ]] || [ "$java_major" -lt 17 ]; then

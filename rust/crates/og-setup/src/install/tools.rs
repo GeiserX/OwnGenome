@@ -1210,42 +1210,6 @@ pub fn megane_kmers(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 
 // --- --locityper-data ---------------------------------------------------------------
 
-/// awk's number of a string: its leading numeric part ("12ab" is 12), 0
-/// when it has none.
-pub fn awk_num(s: &str) -> f64 {
-    let t = s.trim_start_matches([' ', '\t', '\n']);
-    let b = t.as_bytes();
-    let mut i = 0;
-    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
-        i += 1;
-    }
-    let digits_from = |mut j: usize| {
-        while j < b.len() && b[j].is_ascii_digit() {
-            j += 1;
-        }
-        j
-    };
-    let int_end = digits_from(i);
-    let mut end = int_end;
-    if end < b.len() && b[end] == b'.' {
-        end = digits_from(end + 1);
-    }
-    if end == i || (end == i + 1 && b.get(i) == Some(&b'.')) {
-        return 0.0;
-    }
-    if end < b.len() && (b[end] == b'e' || b[end] == b'E') {
-        let mut k = end + 1;
-        if k < b.len() && (b[k] == b'+' || b[k] == b'-') {
-            k += 1;
-        }
-        let k2 = digits_from(k);
-        if k2 > k {
-            end = k2;
-        }
-    }
-    t[..end].parse().unwrap_or(0.0)
-}
-
 /// The records of TEXT as awk reads them: split at '\n', a last line with
 /// no newline still a record.
 fn records(text: &str) -> Vec<&str> {
@@ -1277,9 +1241,9 @@ pub fn bad_locus(fai: &str, loci: &str, name: &str) -> Option<String> {
             || !whole(f[1])
             || !whole(f[2])
             || f[3].is_empty()
-            || awk_num(f[1]) >= awk_num(f[2])
+            || keep::awk_number(f[1].as_bytes()) >= keep::awk_number(f[2].as_bytes())
             || !len.contains_key(f[0])
-            || awk_num(f[2]) > awk_num(len[f[0]]);
+            || keep::awk_number(f[2].as_bytes()) > keep::awk_number(len[f[0]].as_bytes());
         if bad {
             return Some(format!("{name}:{}", i + 1));
         }
@@ -1306,7 +1270,7 @@ pub fn kept_loci(loci: &str) -> Vec<String> {
 pub fn jellyfish_size(fai: &str) -> String {
     let n: f64 = records(fai)
         .iter()
-        .map(|r| r.split_whitespace().nth(1).map_or(0.0, awk_num))
+        .map(|r| r.split_whitespace().nth(1).map_or(0.0, |x| keep::awk_number(x.as_bytes())))
         .sum();
     let n = if n < 10_000_000.0 { 10_000_000.0 } else { n };
     format!("{n:.0}")
@@ -1320,8 +1284,8 @@ pub fn panel_regions(loci: &[String]) -> String {
         .iter()
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            let s = (awk_num(f.get(1).unwrap_or(&"")) - 250_000.0).max(0.0);
-            let e = awk_num(f.get(2).unwrap_or(&"")) + 250_000.0;
+            let s = (keep::awk_number(f.get(1).unwrap_or(&"").as_bytes()) - 250_000.0).max(0.0);
+            let e = keep::awk_number(f.get(2).unwrap_or(&"").as_bytes()) + 250_000.0;
             ((*f.first().unwrap_or(&"")).to_owned(), s, e)
         })
         .collect();
@@ -1867,16 +1831,6 @@ mod tests {
         assert_eq!(strip_ext("/g/ref.fasta"), "/g/ref");
         assert_eq!(strip_dir("/g/reference/x", "/g"), "reference/x");
         assert_eq!(strip_dir("/other/x", "/g"), "/other/x");
-    }
-
-    #[test]
-    fn awk_reads_the_leading_number() {
-        assert_eq!(awk_num("248956422"), 248_956_422.0);
-        assert_eq!(awk_num("12ab"), 12.0);
-        assert_eq!(awk_num("ab"), 0.0);
-        assert_eq!(awk_num(""), 0.0);
-        assert_eq!(awk_num("1e3x"), 1000.0);
-        assert_eq!(awk_num("."), 0.0);
     }
 
     #[test]

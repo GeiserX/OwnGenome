@@ -371,3 +371,54 @@ pub(super) fn done_with_under_lock(f: &str, out: &mut dyn Write, err: &mut dyn W
     }
     ok
 }
+
+/// A field as awk reads it as a number (`$x + 0`): the longest leading
+/// decimal number after blanks (sign, digits, a point, an exponent), 0
+/// when there is none. Like gawk, no hexadecimal and no bare inf or nan.
+/// Every og setup installer that reads a field as awk would reads it here.
+pub fn awk_number(s: &[u8]) -> f64 {
+    let mut i = 0;
+    while i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let start = i;
+    if i < s.len() && matches!(s[i], b'+' | b'-') {
+        i += 1;
+    }
+    let int_start = i;
+    while i < s.len() && s[i].is_ascii_digit() {
+        i += 1;
+    }
+    let mut digits = i - int_start;
+    if i < s.len() && s[i] == b'.' {
+        let f = i + 1;
+        let mut j = f;
+        while j < s.len() && s[j].is_ascii_digit() {
+            j += 1;
+        }
+        digits += j - f;
+        if digits > 0 {
+            i = j;
+        }
+    }
+    if digits == 0 {
+        return 0.0;
+    }
+    if i < s.len() && matches!(s[i], b'e' | b'E') {
+        let mut j = i + 1;
+        if j < s.len() && matches!(s[j], b'+' | b'-') {
+            j += 1;
+        }
+        let e = j;
+        while j < s.len() && s[j].is_ascii_digit() {
+            j += 1;
+        }
+        if j > e {
+            i = j;
+        }
+    }
+    std::str::from_utf8(&s[start..i])
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(0.0)
+}

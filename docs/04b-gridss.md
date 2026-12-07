@@ -49,7 +49,7 @@ GRIDSS=true ./scripts/run-all.sh <sample_name> <male|female>
 
 With `GRIDSS=true` and no classic BWA index, the step fails and the run's final table lists it as failed.
 
-Before it starts, the step reads Docker's memory limit (`docker info`). Below 32 GB it prints `SKIPPED` with the amount and exits without running GRIDSS, which otherwise fails late without a clear message. `GRIDSS_MIN_MEM_GB` changes the threshold if you want to try with less. `THREADS` (default 8) sets GRIDSS's `-t` and the container's CPUs.
+Before it starts, the step reads the memory limit of Docker or Podman (`docker info`, or `podman info` when `CONTAINER_ENGINE=podman`). Below 32 GB it prints `SKIPPED` with the amount and exits without running GRIDSS, which otherwise fails late without a clear message. `GRIDSS_MIN_MEM_GB` changes the threshold if you want to try with less. `THREADS` (default 8) sets GRIDSS's `-t` and the container's CPUs.
 
 ## Prerequisites
 

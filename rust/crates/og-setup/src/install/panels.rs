@@ -856,8 +856,7 @@ pub fn plink_mem_mb(meminfo: Option<&str>, memsize: Option<&str>) -> String {
                 .map(|l| {
                     let kb = awk_fields(l)
                         .get(1)
-                        .and_then(|x| awk_number(x))
-                        .unwrap_or(0.0);
+                        .map_or(0.0, |x| keep::awk_number(x.as_bytes()));
                     format!("{}", (kb * 3.0 / 4.0 / 1024.0).trunc() as i64)
                 })
                 .collect();
@@ -875,18 +874,6 @@ pub fn plink_mem_mb(meminfo: Option<&str>, memsize: Option<&str>) -> String {
         Ok(n) if n <= 8000 => n.to_string(),
         _ => s("8000"),
     }
-}
-
-/// awk's numeric value of a field: its leading number.
-fn awk_number(x: &str) -> Option<f64> {
-    let t = x.trim_start_matches([' ', '\t']);
-    let end = t
-        .char_indices()
-        .take_while(|&(i, c)| c.is_ascii_digit() || c == '.' || (i == 0 && (c == '-' || c == '+')))
-        .map(|(i, c)| i + c.len_utf8())
-        .last()
-        .unwrap_or(0);
-    t[..end].parse().ok().or(Some(0.0))
 }
 
 /// The panel's common biallelic SNVs from plink2's .pvar files: chrN,
@@ -983,7 +970,7 @@ pub fn archaic_exclude(segdups: &str, indels: &str, c: &str) -> Vec<u8> {
         for a in get(2).split(',') {
             n = n.max(a.chars().count());
         }
-        let pos = awk_number(get(0)).unwrap_or(0.0);
+        let pos = keep::awk_number(get(0).as_bytes());
         let start = (pos - 6.0).max(0.0);
         let end = pos + 5.0 + n as f64;
         let (a, b) = (awk_num_text(start), awk_num_text(end));

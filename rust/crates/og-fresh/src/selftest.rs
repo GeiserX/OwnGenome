@@ -320,25 +320,30 @@ pub fn pgx_rows(answers: Vec<(&'static str, Option<Body>)>) -> (Vec<(String, Str
     let scratch = Scratch::new().expect("a private scratch folder");
     let d = scratch.path();
     let versions = d.join("versions.env");
-    let _ = std::fs::write(&versions, "PYPGX_BUNDLE_VERSION=\"0.26.0\"\n");
-    let _ = std::fs::create_dir(d.join("assets"));
-    let _ = std::fs::write(
+    std::fs::write(&versions, "PYPGX_BUNDLE_VERSION=\"0.26.0\"\n")
+        .expect("self-test fixture");
+    std::fs::create_dir(d.join("assets"))
+        .expect("self-test fixture");
+    std::fs::write(
         d.join("assets/pgx_contraindications.tsv"),
         "# a comment\nGene\tDrug\tNames\tCPIC_level\tNote\tPair_source\tLabel_source\tReport_if\n\
          POLG\tvalproic acid\tvalproic\tA\tn\thttps://api.cpicpgx.org/v1/pair_view?genesymbol=eq.POLG\t\
          https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=08a65cf4-7749-4ceb-6895-8f4805e2b01f\tany\n",
-    );
-    let _ = std::fs::write(
+    )
+        .expect("self-test fixture");
+    std::fs::write(
         d.join("assets/pgx_inhibitors.tsv"),
         "Drug\tGene\tStrength\tActivity_score_factor\tClass_source\tRule_source\n\
          bupropion\tCYP2D6\tstrong\t0\tx\tx\n\
          lopinavir\tCYP3A4\tstrong\t-\tx\t-\n",
-    );
-    let _ = std::fs::write(
+    )
+        .expect("self-test fixture");
+    std::fs::write(
         d.join("assets/pgx_genes.tsv"),
         "gene\tmode\tcallable_without_alt\talt_contig\tsecond_caller\tpharmcat_outside_call\n\
          CYP2D6\tbam\tyes\t.\tcyrius\tyes\nCYP2C9\tvcf\tyes\t.\tpharmcat\tno\n",
-    );
+    )
+        .expect("self-test fixture");
     let pins = Pins::parse("PYPGX_BUNDLE_VERSION=\"0.26.0\"\n");
     let reg = FakeRegistry {
         tags: |_| vec![],
@@ -1029,19 +1034,21 @@ pub fn run(out: &mut dyn Write) -> u8 {
         d.join("data-sources.tsv"),
         d.join("out.md"),
     );
-    let _ = std::fs::write(
+    std::fs::write(
         &ve,
         "SAMTOOLS_IMAGE=\"staphb/samtools:1.20\"\n\
          BOGUS_IMAGE=\"quay.io/biocontainers/pgp-freshness-no-such-image:1.0--h0_0\"\n\
          BADTAG_IMAGE=\"staphb/samtools:0.0.0-pgp-no-such-tag\"\n",
-    );
-    let _ = std::fs::write(
+    )
+        .expect("self-test fixture");
+    std::fs::write(
         &se,
         format!(
             "{}\nclinvar\tsetup\t06\tclinvar/clinvar.vcf.gz\t\thttps://ftp.ncbi.nlm.nih.gov/pub/clinvar/vcf_GRCh38/pgp-no-such-file.vcf.gz\t\t\t\t\t-\n",
             og_setup::fetch::COLUMNS.join("\t")
         ),
-    );
+    )
+        .expect("self-test fixture");
     let args: Vec<String> = [
         "--versions",
         &ve.to_string_lossy(),

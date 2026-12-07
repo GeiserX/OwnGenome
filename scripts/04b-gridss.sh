@@ -99,18 +99,20 @@ if have_output "$RAW"; then
 fi
 
 # GRIDSS fails without a clear message when its JVM cannot get the memory
-# (docs/lessons-learned.md). Docker's own limit is what counts, so the step is
-# skipped, with the reason, when Docker has less than GRIDSS_MIN_MEM_GB (32).
+# (docs/lessons-learned.md). The engine's own limit is what counts, so the step
+# is skipped, with the reason, when Docker or Podman has less than
+# GRIDSS_MIN_MEM_GB (32). container_memory_bytes reads either engine.
 GRIDSS_MIN_MEM_GB=${GRIDSS_MIN_MEM_GB:-32}
-DOCKER_MEM=$("$CONTAINER_ENGINE" info --format '{{.MemTotal}}' 2>/dev/null || true)
-if [[ "$DOCKER_MEM" =~ ^[0-9]+$ ]]; then
-  if [ $((DOCKER_MEM / 1000000000)) -lt "$GRIDSS_MIN_MEM_GB" ]; then
-    echo "SKIPPED: Docker has $((DOCKER_MEM / 1000000000)) GB of memory; GRIDSS needs ${GRIDSS_MIN_MEM_GB} GB."
-    echo "  Give Docker more memory, or set GRIDSS_MIN_MEM_GB to try with less."
+ENGINE_NAME=Docker
+[ "${CONTAINER_ENGINE##*/}" != podman ] || ENGINE_NAME=Podman
+if ENGINE_MEM=$(container_memory_bytes "$CONTAINER_ENGINE"); then
+  if [ $((ENGINE_MEM / 1000000000)) -lt "$GRIDSS_MIN_MEM_GB" ]; then
+    echo "SKIPPED: ${ENGINE_NAME} has $((ENGINE_MEM / 1000000000)) GB of memory; GRIDSS needs ${GRIDSS_MIN_MEM_GB} GB."
+    echo "  Give ${ENGINE_NAME} more memory, or set GRIDSS_MIN_MEM_GB to try with less."
     exit 0
   fi
 else
-  echo "WARNING: could not read Docker's memory limit; GRIDSS needs ${GRIDSS_MIN_MEM_GB} GB."
+  echo "WARNING: could not read ${ENGINE_NAME}'s memory limit; GRIDSS needs ${GRIDSS_MIN_MEM_GB} GB."
 fi
 
 mkdir -p "$OUTPUT_DIR"

@@ -81,6 +81,23 @@ require_clinvar_ready() {
   fi
 }
 
+# clinvar_read_lock GENOME_DIR: hold GENOME_DIR/clinvar/.refresh.lock shared on
+# fd 7 until the calling script ends. bin/og recheck --refresh-clinvar holds it
+# while it replaces the ClinVar files every sample shares, so the caller waits
+# for a refresh going on and a refresh refuses while the caller reads. Without
+# flock (macOS: brew install flock) nothing waits here. Call it from the
+# script's own shell, not from $(...) or a pipeline: fd 7 must stay open.
+clinvar_read_lock() {
+  local lock="$1/clinvar/.refresh.lock"
+  if [ -d "$1/clinvar" ] && command -v flock >/dev/null 2>&1; then
+    [ -e "$lock" ] || : 2>/dev/null >> "$lock" || true
+    if [ -r "$lock" ]; then
+      exec 7<"$lock"
+      flock -s -n 7 || { echo "Waiting for the ClinVar refresh that holds ${lock} to end ..."; flock -s 7; }
+    fi
+  fi
+}
+
 # The marker survives argument expansion, even when the caller masks the
 # status of $(cpath ...). run_in rejects it before starting an engine.
 CPATH_ERROR=$'\x1fowngenome:cpath-error\x1f'
