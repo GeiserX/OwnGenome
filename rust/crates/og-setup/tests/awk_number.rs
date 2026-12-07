@@ -106,7 +106,10 @@ fn locus_checks_read_fai_lengths_and_bed_coordinates() {
         Some("l.bed:2")
     );
     // A length with text after it reads as its leading number.
-    assert_eq!(bad_locus("chr1\t100x\n", "chr1\t1\t100\tA\n", "l.bed"), None);
+    assert_eq!(
+        bad_locus("chr1\t100x\n", "chr1\t1\t100\tA\n", "l.bed"),
+        None
+    );
     assert_eq!(
         bad_locus("chr1\tx\n", "chr1\t1\t100\tA\n", "l.bed").as_deref(),
         Some("l.bed:1")
@@ -119,7 +122,10 @@ fn the_jellyfish_size_sums_the_fai_lengths() {
         jellyfish_size("chr1\t248956422\t6\t60\t61\nchr2\t242193529\t1\t60\t61\n"),
         "491149951"
     );
-    assert_eq!(jellyfish_size("chr1\t1000\nchr2\t12ab\nchr3\tx\n"), "10000000");
+    assert_eq!(
+        jellyfish_size("chr1\t1000\nchr2\t12ab\nchr3\tx\n"),
+        "10000000"
+    );
     assert_eq!(jellyfish_size(""), "10000000");
 }
 

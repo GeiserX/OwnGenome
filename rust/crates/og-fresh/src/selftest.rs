@@ -320,10 +320,8 @@ pub fn pgx_rows(answers: Vec<(&'static str, Option<Body>)>) -> (Vec<(String, Str
     let scratch = Scratch::new().expect("a private scratch folder");
     let d = scratch.path();
     let versions = d.join("versions.env");
-    std::fs::write(&versions, "PYPGX_BUNDLE_VERSION=\"0.26.0\"\n")
-        .expect("self-test fixture");
-    std::fs::create_dir(d.join("assets"))
-        .expect("self-test fixture");
+    std::fs::write(&versions, "PYPGX_BUNDLE_VERSION=\"0.26.0\"\n").expect("self-test fixture");
+    std::fs::create_dir(d.join("assets")).expect("self-test fixture");
     std::fs::write(
         d.join("assets/pgx_contraindications.tsv"),
         "# a comment\nGene\tDrug\tNames\tCPIC_level\tNote\tPair_source\tLabel_source\tReport_if\n\
@@ -337,13 +335,13 @@ pub fn pgx_rows(answers: Vec<(&'static str, Option<Body>)>) -> (Vec<(String, Str
          bupropion\tCYP2D6\tstrong\t0\tx\tx\n\
          lopinavir\tCYP3A4\tstrong\t-\tx\t-\n",
     )
-        .expect("self-test fixture");
+    .expect("self-test fixture");
     std::fs::write(
         d.join("assets/pgx_genes.tsv"),
         "gene\tmode\tcallable_without_alt\talt_contig\tsecond_caller\tpharmcat_outside_call\n\
          CYP2D6\tbam\tyes\t.\tcyrius\tyes\nCYP2C9\tvcf\tyes\t.\tpharmcat\tno\n",
     )
-        .expect("self-test fixture");
+    .expect("self-test fixture");
     let pins = Pins::parse("PYPGX_BUNDLE_VERSION=\"0.26.0\"\n");
     let reg = FakeRegistry {
         tags: |_| vec![],
@@ -1040,7 +1038,7 @@ pub fn run(out: &mut dyn Write) -> u8 {
          BOGUS_IMAGE=\"quay.io/biocontainers/pgp-freshness-no-such-image:1.0--h0_0\"\n\
          BADTAG_IMAGE=\"staphb/samtools:0.0.0-pgp-no-such-tag\"\n",
     )
-        .expect("self-test fixture");
+    .expect("self-test fixture");
     std::fs::write(
         &se,
         format!(

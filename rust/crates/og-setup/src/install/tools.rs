@@ -1270,7 +1270,11 @@ pub fn kept_loci(loci: &str) -> Vec<String> {
 pub fn jellyfish_size(fai: &str) -> String {
     let n: f64 = records(fai)
         .iter()
-        .map(|r| r.split_whitespace().nth(1).map_or(0.0, |x| keep::awk_number(x.as_bytes())))
+        .map(|r| {
+            r.split_whitespace()
+                .nth(1)
+                .map_or(0.0, |x| keep::awk_number(x.as_bytes()))
+        })
         .sum();
     let n = if n < 10_000_000.0 { 10_000_000.0 } else { n };
     format!("{n:.0}")
