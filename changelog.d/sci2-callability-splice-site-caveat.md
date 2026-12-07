@@ -1,0 +1,1 @@
+- The gene callability section says that a coding exon passes on the same 90% share as a gene, so up to a tenth of its bases, the two splice-site bases at each end included, can have fewer reads: a gene read there is not a check of each base.
