@@ -1114,6 +1114,73 @@ fn a_header_without_gt_or_samples_does_not_stop_it() {
     assert!(out.ends_with("\tCN\t3\n"), "{out}");
 }
 
+/// Step 05's read-depth rule for long Delly DEL/DUP calls: a PASS call
+/// whose RDCN does not show the change does not vote in step 22 either.
+#[test]
+fn a_delly_call_whose_depth_does_not_show_it_gives_no_vote() {
+    let rec = |id: &str, chrom: &str, kind: &str, end: i64, rdcn: &str| {
+        format!(
+            "{chrom}\t1000\t{id}\tN\t<{kind}>\t60\tPASS\tSVTYPE={kind};END={end}\tGT:FT:RDCN\t0/1:PASS:{rdcn}\n"
+        )
+    };
+    let input = [
+        SV_HEAD.to_owned(),
+        rec("DEL_CN2", "chr20", "DEL", 6000, "2"),
+        rec("DEL_CN1", "chr20", "DEL", 6000, "1"),
+        rec("DEL_SHORT_CN2", "chr20", "DEL", 1900, "2"),
+        rec("DUP_CN2", "chr20", "DUP", 6000, "2"),
+        rec("DUP_CN3", "chr20", "DUP", 6000, "3"),
+        rec("X_DEL_CN1", "chrX", "DEL", 50_000_000, "1"),
+        "chr20\t1000\tDEL_NO_RDCN\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=6000\tGT\t0/1\n".to_owned(),
+    ]
+    .concat();
+    let depth = |sex| survivor_prep::DellyDepth {
+        sex,
+        ..Default::default()
+    };
+    let run = |caller: &str, d: &survivor_prep::DellyDepth| {
+        let mut out = Vec::new();
+        let c = survivor_prep::prep_with(input.as_bytes(), "in.vcf", caller, d, &mut out).unwrap();
+        (ids(&String::from_utf8(out).unwrap()), c)
+    };
+    let (kept, c) = run("delly", &depth(super::Sex::Unknown));
+    // chrX outside the PARs with no sex: 1 copy is a plausible normal.
+    // A record without RDCN is read as before.
+    assert_eq!(
+        kept,
+        [
+            "DEL_CN1",
+            "DEL_SHORT_CN2",
+            "DUP_CN3",
+            "X_DEL_CN1",
+            "DEL_NO_RDCN"
+        ]
+    );
+    assert_eq!((c.kept, c.depth), (5, 2));
+    assert!(c.to_string().contains("2 longer than 1000 bp"), "{c}");
+    // On a male, 1 copy of chrX outside the PARs is the normal: no change.
+    let (kept, _) = run("delly", &depth(super::Sex::Male));
+    assert!(!kept.contains(&"X_DEL_CN1".to_owned()), "{kept:?}");
+    // The rule is Delly's: Manta's records keep their vote.
+    let (_, c) = run("manta", &depth(super::Sex::Unknown));
+    assert_eq!((c.kept, c.depth), (7, 0));
+}
+
+#[test]
+fn a_long_delly_deletion_at_normal_depth_does_not_vote_by_default() {
+    // Before the depth rule, this PASS 0/1 call of 5 kb with 2 copies by
+    // depth on an autosome voted and made a Manta call read "2 callers".
+    let input = [
+        SV_HEAD.to_owned(),
+        sv_rec("DEPTH2", "PASS", "", "GT:RDCN", "0/1:2"),
+        sv_rec("DEPTH1", "PASS", "", "GT:RDCN", "0/1:1"),
+    ]
+    .concat();
+    let (out, c) = prep_text(&input, "delly");
+    assert_eq!(ids(&out), ["DEPTH1"]);
+    assert_eq!(c.depth, 1);
+}
+
 #[test]
 fn survivor_prep_cli_writes_the_file_and_refuses_bad_input() {
     let d = scratch("svprep");

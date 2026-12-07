@@ -146,12 +146,16 @@ workflow SV {
     //
     ch_merged_sv = Channel.empty()
     if (selected_tools().contains('survivor_merge')) {
+        // Manta votes with the duphold-filtered calls when duphold ran, the
+        // list ANNOTSV annotates
+        def ch_manta_votes = selected_tools().contains('duphold') ? ch_duphold_vcf : ch_manta_vcf
         SURVIVOR_PREP(
             Channel.empty().mix(
-                ch_manta_vcf.map    { meta, vcf -> [meta, 'manta', vcf] },
+                ch_manta_votes.map  { meta, vcf -> [meta, 'manta', vcf] },
                 ch_delly_vcf.map    { meta, vcf -> [meta, 'delly', vcf] },
                 ch_cnvpytor_vcf.map { meta, vcf -> [meta, 'cnvpytor', vcf] }
-            )
+            ),
+            Channel.value(file("${projectDir}/assets/par_grch38.bed", checkIfExists: true))
         )
         // Each sample goes on once every selected caller has given its VCF
         def sv_callers = ['manta', 'delly', 'cnvpytor'].findAll { c -> selected_tools().contains(c) }

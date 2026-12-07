@@ -20,7 +20,11 @@
 //!   [`MAX_EVAL`] or its share of MAPQ 0 reads (`pytorQ0`) is not below
 //!   [`MAX_Q0`]: the rule step 05's `og sv add-callers` applies to the same
 //!   calls. A missing or unreadable value is no evidence, so the call does
-//!   not vote.
+//!   not vote;
+//! - for `--caller delly`, a DEL or DUP longer than [`DEPTH_MIN_SIZE`] bp
+//!   whose read depth (FORMAT `RDCN`) does not show the change, step 05's
+//!   rule ([`depth_contradicts`]), with the normal copies on chrX and chrY
+//!   set by `--sex` and `--par-bed` as there.
 //!
 //! The kept records are written as plain text with one sample column named
 //! after the caller: SURVIVOR names its output columns after the input
@@ -34,16 +38,22 @@ use std::io::{self, BufRead, BufWriter, Write};
 
 use og_filters::args::{self, ArgError, Spec};
 
-use super::add_callers::{MAX_EVAL, MAX_Q0};
-use super::{first_gt, info_value};
+use og_pedigree::Par;
 
-const USAGE: &str = "usage: og sv survivor-prep --caller NAME IN.vcf[.gz]|- OUT.vcf|-
+use super::add_callers::{MAX_EVAL, MAX_Q0};
+use super::{
+    DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, delly_par, depth_contradicts, first_gt, info_value,
+};
+
+const USAGE: &str =
+    "usage: og sv survivor-prep --caller NAME [--sex male|female] [--par-bed PAR.bed]
+       IN.vcf[.gz]|- OUT.vcf|-
 ";
 
 const SPEC: Spec = Spec {
     prog: "og sv survivor-prep",
     usage: USAGE,
-    options: &["--caller"],
+    options: &["--caller", "--sex", "--par-bed"],
     positionals: &["IN", "OUT"],
     required: &["--caller"],
 };
@@ -61,6 +71,60 @@ pub enum NoVote {
     Reference,
     /// A CNVpytor call that fails the quality rule.
     Quality,
+    /// A long Delly DEL or DUP whose read depth does not show the change.
+    Depth,
+}
+
+/// What step 05's read-depth rule for Delly needs: the sample's sex and
+/// the pseudoautosomal regions.
+#[derive(Debug, Clone)]
+pub struct DellyDepth {
+    pub sex: Sex,
+    pub par: Par,
+}
+
+impl Default for DellyDepth {
+    fn default() -> DellyDepth {
+        DellyDepth {
+            sex: Sex::Unknown,
+            par: Par::default(),
+        }
+    }
+}
+
+/// Whether a Delly record is a DEL or DUP of more than [`DEPTH_MIN_SIZE`]
+/// bp whose RDCN does not show the change ([`depth_contradicts`], as step
+/// 05's `og sv add-callers` reads it). Another type, or a POS or END that
+/// is not a whole number, is not checked.
+pub fn delly_depth_contradicts(fields: &[&str], d: &DellyDepth) -> bool {
+    let info = fields[7];
+    let t = info_value(info, "SVTYPE");
+    let kind = if t.starts_with("DUP") || fields[4].starts_with("<DUP") {
+        SvKind::Dup
+    } else if t == "DEL" || fields[4] == "<DEL>" {
+        SvKind::Del
+    } else {
+        return false;
+    };
+    let int = |v: &str| {
+        pycompat::num::parse_int(v)
+            .ok()
+            .and_then(|v| i64::try_from(v).ok())
+    };
+    let (Some(s), Some(e)) = (int(fields[1]), int(info_value(info, "END"))) else {
+        return false;
+    };
+    let (keys, vals): (Vec<&str>, Vec<&str>) = if fields.len() > 9 {
+        (
+            fields[8].split(':').collect(),
+            fields[9].split(':').collect(),
+        )
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let rdcn = Rdcn::from_format(&keys, &vals);
+    let in_par = delly_par(fields[0], s, e, |chrom, pos| d.par.contains(chrom, pos));
+    depth_contradicts(kind, fields[0], e - s, rdcn, d.sex, in_par)
 }
 
 /// Whether the genotype calls an allele (`0`, `1`, ...) but no ALT: `0/0`,
@@ -128,6 +192,7 @@ pub struct Counts {
     pub sample_filter: usize,
     pub reference: usize,
     pub quality: usize,
+    pub depth: usize,
 }
 
 impl fmt::Display for Counts {
@@ -140,6 +205,13 @@ impl fmt::Display for Counts {
         if self.quality > 0 {
             write!(f, ", {} below CNVpytor's quality rule", self.quality)?;
         }
+        if self.depth > 0 {
+            write!(
+                f,
+                ", {} longer than {DEPTH_MIN_SIZE} bp whose read depth (RDCN) does not show the change",
+                self.depth
+            )?;
+        }
         Ok(())
     }
 }
@@ -150,6 +222,7 @@ pub enum Error {
     Read(String, io::Error),
     Write(String, io::Error),
     Short(String, usize),
+    Par(String),
 }
 
 impl fmt::Display for Error {
@@ -158,20 +231,34 @@ impl fmt::Display for Error {
             Error::Read(p, e) => write!(f, "cannot read {p}: {e}"),
             Error::Write(p, e) => write!(f, "cannot write {p}: {e}"),
             Error::Short(p, n) => write!(f, "{p} line {n}: a record needs at least 8 columns"),
+            Error::Par(m) => write!(f, "{m}"),
         }
     }
 }
 
 /// Reads `input` (named `path`, for messages) and writes the records that
-/// vote to `out`, with one sample column named `caller`.
+/// vote to `out`, with one sample column named `caller`; Delly's depth rule
+/// with no sex and no PAR file.
 pub fn prep(
     input: impl BufRead,
     path: &str,
     caller: &str,
     out: &mut impl Write,
 ) -> Result<Counts, Error> {
+    prep_with(input, path, caller, &DellyDepth::default(), out)
+}
+
+/// [`prep`] with the sex and PARs of Delly's depth rule.
+pub fn prep_with(
+    input: impl BufRead,
+    path: &str,
+    caller: &str,
+    depth: &DellyDepth,
+    out: &mut impl Write,
+) -> Result<Counts, Error> {
     let w = |e| Error::Write("the output".to_owned(), e);
     let cnvpytor = caller == "cnvpytor";
+    let delly = caller == "delly";
     let mut c = Counts::default();
     let mut sites = false;
     let mut has_gt = false;
@@ -200,11 +287,14 @@ pub fn prep(
             return Err(Error::Short(path.to_owned(), i + 1));
         }
         c.records += 1;
-        match verdict(&f, cnvpytor) {
+        let why = verdict(&f, cnvpytor)
+            .or_else(|| (delly && delly_depth_contradicts(&f, depth)).then_some(NoVote::Depth));
+        match why {
             Some(NoVote::Filter) => c.filter += 1,
             Some(NoVote::SampleFilter) => c.sample_filter += 1,
             Some(NoVote::Reference) => c.reference += 1,
             Some(NoVote::Quality) => c.quality += 1,
+            Some(NoVote::Depth) => c.depth += 1,
             None => {
                 c.kept += 1;
                 let site = f[..8].join("\t");
@@ -221,17 +311,23 @@ pub fn prep(
 }
 
 /// Runs the verb on files: `out_path` `-` is stdout.
-fn run(input: &str, out_path: &str, caller: &str, stdout: &mut dyn Write) -> Result<Counts, Error> {
+fn run(
+    input: &str,
+    out_path: &str,
+    caller: &str,
+    depth: &DellyDepth,
+    stdout: &mut dyn Write,
+) -> Result<Counts, Error> {
     let reader = og_io::open(input).map_err(|e| Error::Read(input.to_owned(), e))?;
     if out_path == "-" {
         let mut w = BufWriter::new(stdout);
-        return prep(reader, input, caller, &mut w);
+        return prep_with(reader, input, caller, depth, &mut w);
     }
     // Written beside the target and renamed, so a failed run leaves no
     // half file for SURVIVOR to read.
     let mut file =
         og_io::AtomicFile::create(out_path).map_err(|e| Error::Write(out_path.to_owned(), e))?;
-    let c = prep(reader, input, caller, &mut file)?;
+    let c = prep_with(reader, input, caller, depth, &mut file)?;
     file.commit()
         .map_err(|e| Error::Write(out_path.to_owned(), e))?;
     Ok(c)
@@ -259,7 +355,26 @@ pub fn cli(argv: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
         );
         return 2;
     }
-    match run(&p.pos[0], &p.pos[1], caller, out) {
+    let sex = match p.get("--sex").unwrap_or("") {
+        "unknown" => Some(Sex::Unknown),
+        s => Sex::parse(s),
+    };
+    let Some(sex) = sex else {
+        let _ = writeln!(
+            err,
+            "{USAGE}og sv survivor-prep: error: argument --sex: male, female or unknown, got {:?}",
+            p.get("--sex").unwrap_or("")
+        );
+        return 2;
+    };
+    let par = match Par::read(p.get("--par-bed")) {
+        Ok(par) => par,
+        Err(d) => {
+            let _ = writeln!(err, "ERROR: {}", Error::Par(d.lines.join("\n")));
+            return 1;
+        }
+    };
+    match run(&p.pos[0], &p.pos[1], caller, &DellyDepth { sex, par }, out) {
         Ok(c) => {
             let _ = writeln!(err, "og sv survivor-prep {caller}: {c}");
             0
