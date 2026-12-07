@@ -21,13 +21,17 @@ pub const LPA_NULL_CAVEAT: &str = "A null allele lowers the Lp(a) made from the 
 
 /// What step 46's message says its 95% interval covers, as the label the
 /// count is shown with: read sampling only (no catalog error term), or read
-/// sampling plus the error measured against assembled genomes. `None` for
+/// sampling plus the error measured against assembled genomes, with where
+/// that error was measured. `None` for
 /// a message from before step 46 said it, which keeps its old label.
 pub fn interval_label(message: &str) -> Option<&'static str> {
     if message.contains("(95% interval for read sampling,") {
         Some("95% interval for read sampling only")
     } else if message.contains("read sampling plus the error measured against assembled genomes") {
-        Some("95% interval for read sampling and the error measured against assembled genomes")
+        Some(
+            "95% interval for read sampling and the error measured against assembled genomes \
+             on BWA-MEM alignments of 30x PCR-free reads, not on minimap2 alignments",
+        )
     } else {
         None
     }
