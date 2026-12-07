@@ -39,6 +39,7 @@ use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use og_ancestry::archaic::cli;
+use og_dev::fixture::PyRandom;
 use pycompat::json::Value;
 
 const TABLE_HEADER: &str = "chrom\tpos\tref\talt\tAltai\tVindija\tDenisova\tAF_ALL\tAF_AFR\tAF_AMR\tAF_EAS\tAF_EUR\tAF_SAS";
@@ -964,83 +965,6 @@ fn the_report_merges_segments_and_both_reports_read_it() {
     let nowhere = archaic_section(&d.join("nowhere"));
     assert_eq!(field(&nowhere, "state"), &Value::Str("missing".into()));
     assert_eq!(field(&nowhere, "data"), &Value::Object(Default::default()));
-}
-
-/// Python's `random.Random(seed)` for a small seed: MT19937 seeded by
-/// `init_by_array([seed])`, and `random()` from two draws. The IBDmix
-/// fixture below is the one the Python test drew.
-struct PyRandom {
-    mt: [u32; 624],
-    i: usize,
-}
-
-impl PyRandom {
-    fn new(seed: u32) -> PyRandom {
-        let mut mt = [0u32; 624];
-        mt[0] = 19_650_218;
-        for i in 1..624 {
-            mt[i] = 1_812_433_253u32
-                .wrapping_mul(mt[i - 1] ^ (mt[i - 1] >> 30))
-                .wrapping_add(i as u32);
-        }
-        let key = [seed];
-        let (mut i, mut j) = (1usize, 0usize);
-        for _ in 0..624 {
-            mt[i] = (mt[i] ^ (mt[i - 1] ^ (mt[i - 1] >> 30)).wrapping_mul(1_664_525))
-                .wrapping_add(key[j])
-                .wrapping_add(j as u32);
-            i += 1;
-            j += 1;
-            if i >= 624 {
-                mt[0] = mt[623];
-                i = 1;
-            }
-            if j >= key.len() {
-                j = 0;
-            }
-        }
-        for _ in 0..623 {
-            mt[i] = (mt[i] ^ (mt[i - 1] ^ (mt[i - 1] >> 30)).wrapping_mul(1_566_083_941))
-                .wrapping_sub(i as u32);
-            i += 1;
-            if i >= 624 {
-                mt[0] = mt[623];
-                i = 1;
-            }
-        }
-        mt[0] = 0x8000_0000;
-        PyRandom { mt, i: 624 }
-    }
-
-    fn next_u32(&mut self) -> u32 {
-        if self.i >= 624 {
-            for k in 0..624 {
-                let y = (self.mt[k] & 0x8000_0000) | (self.mt[(k + 1) % 624] & 0x7fff_ffff);
-                let mut v = self.mt[(k + 397) % 624] ^ (y >> 1);
-                if y & 1 == 1 {
-                    v ^= 0x9908_b0df;
-                }
-                self.mt[k] = v;
-            }
-            self.i = 0;
-        }
-        let mut y = self.mt[self.i];
-        self.i += 1;
-        y ^= y >> 11;
-        y ^= (y << 7) & 0x9d2c_5680;
-        y ^= (y << 15) & 0xefc6_0000;
-        y ^ (y >> 18)
-    }
-
-    fn random(&mut self) -> f64 {
-        let a = f64::from(self.next_u32() >> 5);
-        let b = f64::from(self.next_u32() >> 6);
-        (a * 67_108_864.0 + b) / 9_007_199_254_740_992.0
-    }
-
-    fn uniform(&mut self, a: f64, b: f64) -> f64 {
-        a + (b - a) * self.random()
-    }
 }
 
 #[test]
