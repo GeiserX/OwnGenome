@@ -72,11 +72,13 @@ Not measured here; the end test does not run vcfanno. An estimate is 5-15 minute
 | Field | Source | Description |
 |---|---|---|
 | `CADD_PHRED` | CADD v1.7 | PHRED-scaled deleteriousness score (higher = more deleterious) |
-| `CADD_PHRED_indel` | CADD v1.7 | CADD score for indels specifically |
-| `SpliceAI` | SpliceAI | Splice impact prediction (delta scores for AG/AL/DG/DL) |
+| `CADD_PHRED_indel` | CADD v1.7 | CADD score for indels, only for the indels in gnomAD v4.0 genomes (CADD's pre-scored indel file) |
+| `SpliceAI` | SpliceAI | Splice impact prediction (delta scores for AG/AL/DG/DL); pre-scored only for single-base changes, 1-base insertions and 1-4-base deletions within genes |
 | `REVEL` | REVEL v1.3 | Ensemble missense pathogenicity score (0-1) |
 | `AM_pathogenicity` | AlphaMissense | Structure-informed missense pathogenicity (0-1) |
 | `AM_class` | AlphaMissense | Classification: benign, ambiguous, or likely_pathogenic |
+
+A missing score means the variant was not scored, not that it is benign. A new or private indel, often exactly the rare kind worth a look, has no `CADD_PHRED_indel` when gnomAD v4.0 genomes do not hold it, and no `SpliceAI` when it is longer than those pre-scored sizes; REVEL and AlphaMissense score missense changes only. The CADD conditions of step 23's high-CADD list and step 31's deleterious tier need a score, so such an indel does not pass them, and no report counts it as unscored.
 
 ## Interpretation
 

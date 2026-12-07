@@ -1,0 +1,1 @@
+- The vcfanno docs now say that CADD indel scores exist only for indels in gnomAD v4.0 genomes and SpliceAI's only for short indels, so a new indel is unscored, not benign, and skips the CADD conditions of steps 23 and 31.
