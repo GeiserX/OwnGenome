@@ -4,7 +4,7 @@
 ##INFO=<ID=END,Number=1,Type=Integer,Description="End">
 ##INFO=<ID=SVTYPE,Number=1,Type=String,Description="Type">
 ##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">
-##svcallers_added="Callers beside manta: delly: 6 PASS DEL/DUP calls, 6 added, and 3 PASS calls longer than 1000 bp set aside because read depth (RDCN) does not show the change"
+##svcallers_added="Callers beside manta: delly: 5 PASS DEL/DUP calls, 5 added, and 4 PASS calls longer than 1000 bp set aside because read depth (RDCN) does not show the change"
 ##INFO=<ID=SVLEN,Number=.,Type=Integer,Description="Difference in length between REF and ALT alleles">
 ##INFO=<ID=IMPRECISE,Number=0,Type=Flag,Description="Imprecise structural variation">
 ##INFO=<ID=CIPOS,Number=2,Type=Integer,Description="Confidence interval around POS">
@@ -19,4 +19,3 @@ chr20	1000000	MantaDEL:1	N	<DEL>	500	PASS	END=1100000;SVTYPE=DEL;SVLEN=-100000;S
 chr20	3000000	MantaINV:2	N	<INV>	500	PASS	END=4000000;SVTYPE=INV;SVLEN=1000000;INV3;SVCALLER=manta	GT	0/1
 chrX	1000000	DEL_par1	N	<DEL>	60	PASS	END=1500000;SVTYPE=DEL;IMPRECISE;SVCALLER=delly	GT:RDCN	0/1:1
 chrX	50000000	DEL_x1	N	<DEL>	60	PASS	END=51000000;SVTYPE=DEL;IMPRECISE;SVCALLER=delly	GT:RDCN	0/1:1
-chrX	60000000	DUP_x2	N	<DUP>	60	PASS	END=60500000;SVTYPE=DUP;IMPRECISE;SVCALLER=delly	GT:RDCN	0/1:2

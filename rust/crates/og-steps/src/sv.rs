@@ -111,11 +111,40 @@ impl Rdcn {
     }
 }
 
+/// The number of alleles of a called GT (`1` is haploid, `0/1` diploid),
+/// or `None` for an empty or partly missing one.
+pub fn gt_ploidy(gt: &str) -> Option<usize> {
+    let alleles: Vec<&str> = gt.split(['/', '|']).collect();
+    alleles
+        .iter()
+        .all(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(alleles.len())
+}
+
+/// The (lowest, highest) plausible normal copies of a region for the depth
+/// rule of [`depth_contradicts`]. With no sex, outside the PARs on chrX or
+/// chrY, the call's GT says which baseline Delly used: it genotypes and
+/// scales RDCN with the same ploidy, so a haploid GT means 1 and a diploid
+/// GT 2. Without a GT both are plausible.
+pub fn normal_copies(chrom: &str, sex: Sex, in_par: bool, gt: &str) -> (u64, u64) {
+    let sex_chrom = (chrom_key(chrom).eq_ignore_ascii_case("X") || is_y(chrom)) && !in_par;
+    match (sex_chrom, sex) {
+        (true, Sex::Male) => (1, 1),
+        (true, Sex::Unknown) => match gt_ploidy(gt) {
+            Some(1) => (1, 1),
+            Some(2) => (2, 2),
+            _ => (1, 2),
+        },
+        _ => (2, 2),
+    }
+}
+
 /// Whether a Delly DEL or DUP of `len` bp has a read depth that does not
 /// show the change: not below the normal copies for a DEL, not above them
 /// for a DUP. The normal is 1 on a male's chrX or chrY when both breakpoints
-/// are outside the PARs and 2 elsewhere. With no sex, either 1 or 2 is
-/// plausible if both breakpoints are outside the PARs. An RDCN cannot
+/// are outside the PARs and 2 elsewhere. With no sex and both breakpoints
+/// outside the PARs, it is the ploidy of the call's GT (`gt`), and either
+/// 1 or 2 when the GT says neither ([`normal_copies`]). An RDCN cannot
 /// support a chrY call with a female sex declaration. A call of
 /// [`DEPTH_MIN_SIZE`] bp or less, or with no RDCN field, is never
 /// contradicted. [`Rdcn::NoEvidence`] always contradicts a longer call.
@@ -126,6 +155,7 @@ pub fn depth_contradicts(
     rdcn: Rdcn,
     sex: Sex,
     in_par: bool,
+    gt: &str,
 ) -> bool {
     if len <= DEPTH_MIN_SIZE {
         return false;
@@ -138,12 +168,7 @@ pub fn depth_contradicts(
     if is_y(chrom) && sex == Sex::Female {
         return true;
     }
-    let sex_chrom = (chrom_key(chrom).eq_ignore_ascii_case("X") || is_y(chrom)) && !in_par;
-    let (low, high) = match (sex_chrom, sex) {
-        (true, Sex::Male) => (1, 1),
-        (true, Sex::Unknown) => (1, 2),
-        _ => (2, 2),
-    };
+    let (low, high) = normal_copies(chrom, sex, in_par, gt);
     if kind == SvKind::Del {
         cn >= high
     } else {

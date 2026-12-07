@@ -571,7 +571,7 @@ const ROWS7: [R7; 19] = [
         "DELLY1", "20", 43000000, 43300000, "DEL", 4, "delly", "G11", "GT:RDCN", "0/1:1",
     ),
     (
-        "XDUP", "X", 50000000, 50300000, "DUP", 4, "delly", "G12", "GT:RDCN", "0/1:2",
+        "XDUP", "X", 50000000, 50300000, "DUP", 4, "delly", "G12", "GT:RDCN", "1:2",
     ),
     (
         "NODEPTH", "20", 44000000, 44300000, "DEL", 4, "manta", "G13", "GT", "0/1",
@@ -785,7 +785,7 @@ fn region_rules_and_the_depth_check() {
     assert_eq!(
         c("XDUP", "Depth_support"),
         "yes",
-        "a chrX duplication with RDCN 2 counts when the sex is not given"
+        "a haploid chrX duplication with RDCN 2 counts when the sex is not given"
     );
     assert_eq!(
         (c("NODEPTH", "Depth_support"), c("NODEPTH", "ACMG_class")),
@@ -897,9 +897,11 @@ fn delly_depth_by_sex_and_par() {
             Sex::Female,
             [yes, no, no, yes, yes, no, no, no, no, yes, yes, no],
         ),
+        // With no sex the GT's ploidy is the baseline: these diploid GTs
+        // (Delly scaled RDCN by 2) make RDCN 2 a normal count.
         (
             Sex::Unknown,
-            [yes, yes, no, yes, yes, yes, yes, no, yes, yes, yes, no],
+            [yes, no, no, yes, yes, yes, no, no, no, yes, yes, no],
         ),
     ] {
         let o = Opts {
@@ -915,7 +917,7 @@ fn delly_depth_by_sex_and_par() {
             .collect();
         assert_eq!(
             got, want,
-            "sex {sex:?}: chrX and chrY RDCN against 1 copy (male), 2 (female), either (not given); \
+            "sex {sex:?}: chrX and chrY RDCN against 1 copy (male), 2 (female), the GT's ploidy (not given); \
              either breakpoint in PAR, up to its last base, gives 2 copies; RDCN 1000000 is a gain ({ids:?})"
         );
     }

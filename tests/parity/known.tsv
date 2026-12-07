@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+sv-add-callers	rdcn-no-sex	stdout	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain
+sv-add-callers	rdcn-no-sex	stderr	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain
+sv-postfilter	rules	out.tsv	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain
+sv-postfilter	rules	stderr	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain
+sv-postfilter	no-rules	out.tsv	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain
+sv-postfilter	no-rules	stderr	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain
+sv-postfilter	sex-none	out.tsv	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain
+sv-postfilter	sex-none	stderr	With no sex, Delly's GT ploidy sets the RDCN baseline: a diploid GT's RDCN 2 on chrX or chrY is no gain

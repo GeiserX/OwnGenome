@@ -65,7 +65,7 @@ use pycompat::fmt::{general, percent};
 
 use super::{
     CnvExclusion, DEPTH_MIN_SIZE, Rdcn, Sex, SvKind, chrom_key, cnvpytor_exclusion, delly_par,
-    depth_contradicts, info_value, sample_call_holds,
+    depth_contradicts, info_value, normal_copies, sample_call_holds,
 };
 
 const USAGE: &str = "usage: og sv postfilter --class45 CLASS45.tsv [--genes GENES.bed]
@@ -785,7 +785,25 @@ fn depth_support(
             (start, end)
         };
         let in_par = delly_par(chrom, pos, end, |chr, offset| par.contains(chr, offset));
-        let no = depth_contradicts(kind, chrom, len, Rdcn::Copies(n), sex, in_par);
+        let gt = fmt.get("GT").copied().unwrap_or_default();
+        let (low, high) = normal_copies(chrom, sex, in_par, gt);
+        let between = if kind == SvKind::Del {
+            low <= n && n < high
+        } else {
+            low < n && n <= high
+        };
+        if low != high && between {
+            // With no sex and no GT, 1 and 2 copies are both normal here:
+            // the value shows the change against one and not the other.
+            return (
+                "not checked",
+                format!(
+                    "Delly RDCN {}: with no sex and no GT, 1 or 2 copies may be normal here",
+                    general(v, 6)
+                ),
+            );
+        }
+        let no = depth_contradicts(kind, chrom, len, Rdcn::Copies(n), sex, in_par, gt);
         return (
             if no { "no" } else { "yes" },
             format!("Delly RDCN {}", general(v, 6)),

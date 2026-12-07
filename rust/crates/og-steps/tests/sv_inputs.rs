@@ -821,8 +821,8 @@ fn add_callers_checks_delly_read_depth() {
         "no sex: the chrX deletion with RDCN 1 is added: {ids:?}"
     );
     assert!(
-        has(&ids, "DUP_x2"),
-        "no sex: the chrX duplication with RDCN 2 is added: {ids:?}"
+        !has(&ids, "DUP_x2"),
+        "no sex: the chrX duplication Delly genotyped diploid (0/1) with RDCN 2, its normal, is set aside: {ids:?}"
     );
 
     let (ids, out, note) = added(Sex::Male, Some(&par));

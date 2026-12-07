@@ -43,10 +43,14 @@ fn ids(vcf: &str) -> Vec<String> {
 
 #[test]
 fn the_depth_rule_by_sex_and_par() {
-    let del =
-        |cn, sex, par| depth_contradicts(SvKind::Del, "chrX", 5000, Rdcn::Copies(cn), sex, par);
-    let dup =
-        |cn, sex, par| depth_contradicts(SvKind::Dup, "chrX", 5000, Rdcn::Copies(cn), sex, par);
+    let del_gt = |cn, sex, par, gt| {
+        depth_contradicts(SvKind::Del, "chrX", 5000, Rdcn::Copies(cn), sex, par, gt)
+    };
+    let dup_gt = |cn, sex, par, gt| {
+        depth_contradicts(SvKind::Dup, "chrX", 5000, Rdcn::Copies(cn), sex, par, gt)
+    };
+    let del = |cn, sex, par| del_gt(cn, sex, par, "./.");
+    let dup = |cn, sex, par| dup_gt(cn, sex, par, "./.");
     // Red-first control: one copy is a male's normal on chrX outside the PARs.
     assert!(
         del(1, Sex::Male, false),
@@ -64,6 +68,17 @@ fn the_depth_rule_by_sex_and_par() {
     assert!(dup(2, Sex::Female, false));
     assert!(!dup(2, Sex::Unknown, false));
     assert!(dup(1, Sex::Unknown, false));
+    // With no sex, Delly's GT says the baseline it scaled RDCN by: a
+    // haploid call at RDCN 1 is normal depth, a diploid one at 1 a loss.
+    assert!(del_gt(1, Sex::Unknown, false, "1"));
+    assert!(!del_gt(0, Sex::Unknown, false, "1"));
+    assert!(!del_gt(1, Sex::Unknown, false, "0/1"));
+    assert!(dup_gt(2, Sex::Unknown, false, "0/1"));
+    assert!(!dup_gt(2, Sex::Unknown, false, "1"));
+    assert!(
+        !del_gt(1, Sex::Unknown, true, "1"),
+        "inside the PAR, 2 copies"
+    );
     // Autosomes, short calls, no field, no evidence.
     assert!(depth_contradicts(
         SvKind::Del,
@@ -71,7 +86,8 @@ fn the_depth_rule_by_sex_and_par() {
         5000,
         Rdcn::Copies(2),
         Sex::Male,
-        false
+        false,
+        "0/1"
     ));
     assert!(!depth_contradicts(
         SvKind::Del,
@@ -79,7 +95,8 @@ fn the_depth_rule_by_sex_and_par() {
         5000,
         Rdcn::Copies(1),
         Sex::Male,
-        false
+        false,
+        "0/1"
     ));
     assert!(!depth_contradicts(
         SvKind::Del,
@@ -87,7 +104,8 @@ fn the_depth_rule_by_sex_and_par() {
         1000,
         Rdcn::Copies(2),
         Sex::Male,
-        false
+        false,
+        "0/1"
     ));
     assert!(!depth_contradicts(
         SvKind::Del,
@@ -95,7 +113,8 @@ fn the_depth_rule_by_sex_and_par() {
         5000,
         Rdcn::Absent,
         Sex::Male,
-        false
+        false,
+        "0/1"
     ));
     assert!(depth_contradicts(
         SvKind::Del,
@@ -103,7 +122,8 @@ fn the_depth_rule_by_sex_and_par() {
         5000,
         Rdcn::NoEvidence,
         Sex::Male,
-        false
+        false,
+        "0/1"
     ));
 }
 
@@ -260,6 +280,64 @@ fn delly_admission_uses_sample_ft_and_both_par_breakpoints() {
             .any(|id| matches!(id.as_str(), "FAILED_FT" | "NEUTRAL_DUP" | "NON_PAR_DEL"))
     );
     assert!(vcf.contains("\tGT:RDCN\t0|1:1\n"), "{vcf}");
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn with_no_sex_a_delly_haploid_call_is_judged_against_one_copy() {
+    let d = scratch("delly-haploid");
+    let mut o = opts(&put(&d, "base.vcf", HEAD));
+    o.sex = Sex::Unknown;
+    o.delly = Some(put(
+        &d,
+        "delly.vcf",
+        &format!(
+            "{HEAD}chrX\t50000000\tHAP_NORMAL\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=50005000\tGT:RDCN\t1:1\n\
+             chrX\t51000000\tHAP_LOSS\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=51005000\tGT:RDCN\t1:0\n\
+             chrX\t52000000\tDIP_LOSS\tN\t<DEL>\t60\tPASS\tSVTYPE=DEL;END=52005000\tGT:RDCN\t0/1:1\n\
+             chrX\t53000000\tDIP_NEUTRAL\tN\t<DUP>\t60\tPASS\tSVTYPE=DUP;END=53005000\tGT:RDCN\t0/1:2\n\
+             chrX\t54000000\tHAP_GAIN\tN\t<DUP>\t60\tPASS\tSVTYPE=DUP;END=54005000\tGT:RDCN\t1:2\n"
+        ),
+    ));
+    let (vcf, _) = add_callers::run_text(&o).unwrap();
+    assert_eq!(
+        ids(&vcf),
+        ["HAP_LOSS", "DIP_LOSS", "HAP_GAIN"],
+        "RDCN at the baseline of the call's own GT shows no change: {vcf}"
+    );
+    assert!(
+        vcf.contains("\tGT:RDCN\t1:0\n"),
+        "the haploid GT stays: {vcf}"
+    );
+    // Step 05's table: the same rule, and a value that shows the change
+    // against one baseline but not the other is not checked without a GT.
+    let x = |id: &str, t: &str, fmt: &str, s: &str| {
+        c45_row(id, 50_000_000, 50_005_000, t, "delly", fmt, s).replacen("a\t20\t", "a\tX\t", 1)
+    };
+    let rows = postfilter_rows(
+        &d,
+        &[
+            x("HAP_NORMAL", "DEL", "GT:RDCN", "1:1"),
+            x("DIP_LOSS", "DEL", "GT:RDCN", "0/1:1"),
+            x("NO_GT", "DEL", "RDCN", "1"),
+            x("NO_GT_LOSS", "DEL", "RDCN", "0"),
+        ]
+        .concat(),
+        None,
+    );
+    let got: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|r| (r["ID"].as_str(), r["Depth_support"].as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("HAP_NORMAL", "no"),
+            ("DIP_LOSS", "yes"),
+            ("NO_GT", "not checked"),
+            ("NO_GT_LOSS", "yes")
+        ]
+    );
     std::fs::remove_dir_all(d).unwrap();
 }
 

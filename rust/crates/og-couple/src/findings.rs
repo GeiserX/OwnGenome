@@ -691,6 +691,7 @@ pub fn delly(
             Rdcn::from_format(&fmt, &vals),
             sv_sex(sex),
             depth_in_par,
+            gt,
         ) {
             skip.no_loss += usize::from(over_exon(chrom, pos, end));
             return Ok(());

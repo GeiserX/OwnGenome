@@ -523,7 +523,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             };
             let rdcn = Rdcn::from_format(&keys, &vals);
             let in_par = delly_par(f[0], s, e, |chrom, pos| par.contains(chrom, pos));
-            if depth_contradicts(kind, f[0], e - s, rdcn, o.sex, in_par) {
+            if depth_contradicts(kind, f[0], e - s, rdcn, o.sex, in_par, first_gt(f)) {
                 no_depth += 1;
                 return false;
             }
