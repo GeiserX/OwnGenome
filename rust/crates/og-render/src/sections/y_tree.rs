@@ -13,7 +13,7 @@ const PATH: &str = "sections.y_tree.data";
 const ROW: &str = "sections.y_tree.data.path[]";
 
 /// The two lists of ancestral calls a reader should see, with their labels.
-const ANCESTRAL: [(&str, &str); 2] = [
+pub const ANCESTRAL: [(&str, &str); 2] = [
     (
         "Ancestral inside the terminal branch",
         "ancestral_in_terminal",

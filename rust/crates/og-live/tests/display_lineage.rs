@@ -187,3 +187,42 @@ fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
     assert!(!mito.contains(r#""Flags""#), "{mito}");
     assert!(mito.contains(r#"["m.11778G>A", "42.0%"]"#), "{mito}");
 }
+
+#[test]
+fn live_y_card_names_the_ancestral_snps_and_the_ancient_table_its_group_sizes() {
+    let card = card_json(
+        r#""y_tree": {"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {
+            "haplogroup": "R-Z1", "level": "3", "tree": "YFull YTree v14.06.0",
+            "path_derived": "9", "path_ancestral": "2", "path_no_call": "0",
+            "ancestral_in_terminal": "Z1b", "outvoted_ancestral": "M2c",
+            "snps_called": "600", "min_depth": "10", "explore": [],
+            "path": [
+                {"Level": "2", "Branch": "R-M2", "Derived": "4", "Ancestral": "1", "No_call": "0", "Ancestral_SNPs": "M2c"},
+                {"Level": "3", "Branch": "R-Z1", "Derived": "5", "Ancestral": "1", "No_call": "0", "Ancestral_SNPs": "Z1b"}
+            ]
+        }}"#,
+        "y-chromosome",
+    );
+    for want in [
+        "Ancestral inside the terminal branch",
+        "Z1b",
+        "Ancestral on the path, outvoted by the SNPs below it",
+        "M2c",
+        "Ancestral SNPs",
+    ] {
+        assert!(card.contains(want), "missing {want} in {card}");
+    }
+
+    let card = card_json(
+        r#""ancient": {"state": "ok", "source": "ancient/TEST_ancient.tsv", "data": {
+            "nearest": [
+                {"rank": "1", "group": "Group_A", "dates": "3000-2500 BCE", "country": "Nowhere", "locality": ".", "n": "1", "distance": "0.01"},
+                {"rank": "2", "group": "Group_B", "dates": "2000-1500 BCE", "country": "Nowhere", "locality": ".", "n": "24", "distance": "0.02"}
+            ],
+            "sites_used": 1000, "panel_sites": 2000, "plot_svg": ""
+        }}"#,
+        "ancient",
+    );
+    assert!(card.contains("People"), "missing the People column in {card}");
+    assert!(card.contains("\"24\""), "missing a group size in {card}");
+}
