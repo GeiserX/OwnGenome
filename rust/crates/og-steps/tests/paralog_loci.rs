@@ -406,6 +406,26 @@ fn the_catalog_and_its_controls() {
 }
 
 #[test]
+fn the_c4_reading_claims_no_c4a_count() {
+    // The C4 count is C4A and C4B together (psCN not reliable), so its
+    // reading must not tie a C4A-specific risk to it.
+    let f = fix();
+    let rows = table_rows(&f.catalog);
+    let c4 = rows.iter().find(|r| r["table"] == "c4").expect("a C4 row");
+    let reading = &c4["reading"];
+    assert_eq!(c4["pscn_reliable"], "no");
+    assert!(
+        reading.contains("cannot tell C4A from C4B")
+            && !reading.contains("more C4A copies go with"),
+        "{reading}"
+    );
+    assert!(
+        reading.contains("lupus") && c4["source"].contains("PMID 32499649"),
+        "{reading}"
+    );
+}
+
+#[test]
 fn one_owner_per_locus() {
     let f = fix();
     let rows = table_rows(&f.catalog);

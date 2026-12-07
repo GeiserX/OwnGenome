@@ -1,0 +1,1 @@
+- The C4 paralog reading no longer ties a lupus or schizophrenia risk to "more C4A copies": the count is C4A and C4B together and cannot tell them apart, so the reading now says so and points to the published allele-level findings instead.
