@@ -63,7 +63,7 @@ The same impacts with no frequency value. Their own tier, not rare (see above).
 CADD PHRED >= 20 for variants that are not HIGH or MODERATE on the ranked transcript. Rare or of unknown frequency.
 
 ### Rare cryptic splice (step 30)
-A SpliceAI delta score >= 0.2 for any gene of the value. SpliceAI writes one entry per gene, joined by commas; every entry is tested.
+A SpliceAI delta score >= 0.2 for any gene of the value. SpliceAI writes one entry per gene, joined by commas; every entry for the variant's own allele (the entry's `ALLELE` is the record's ALT) is tested. A score file with several ALTs in one record can bring the entries of the other alleles too, and those do not count.
 
 ### Rare deleterious missense (step 30)
 REVEL >= 0.644 (ClinGen's PP3 Supporting threshold) or AlphaMissense >= 0.564 (AlphaMissense's own likely_pathogenic class boundary, not an ACMG evidence level).
