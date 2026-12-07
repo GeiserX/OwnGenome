@@ -1,0 +1,1 @@
+- The live site now lists a sex-chromosome karyotype named from chrX and chrY depth (such as 47,XXY or 45,X) as a result worth a look, one per source, worded as a clue to confirm with a karyotype or a chromosomal microarray. Before, it showed only in the Quality control card, and the page lead could say nothing needed attention.

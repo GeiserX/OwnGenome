@@ -178,6 +178,53 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
             "The sex the reads show differs from the one declared: a swapped or mislabelled sample, or a real sex-chromosome difference.")
             .evidence_fields(d, &[("Declared", "declared_sex"), ("From the reads", "inferred_sex")]));
     }
+    // A sex-chromosome karyotype named from depth (indexcov, step 16;
+    // somalier, step 33): the QC card flags it, and so must the findings, or
+    // the lead says nothing needs a look. A clue to confirm, never a
+    // diagnosis: a mixed sample, a swap or a mosaic can give the same numbers.
+    for (key, step, copies) in [
+        (
+            "sex_check",
+            "indexcov, step 16",
+            [
+                ("chrX copy number", "cn_chrX"),
+                ("chrY copy number", "cn_chrY"),
+            ],
+        ),
+        (
+            "sample_qc",
+            "somalier, step 33",
+            [
+                ("chrX depth over the autosomes", "x_depth_ratio"),
+                ("chrY depth over the autosomes", "y_depth_ratio"),
+            ],
+        ),
+    ] {
+        let section = summary.section(key);
+        if !section.state.ran() {
+            continue;
+        }
+        add_row(found, "qc", Level::Review, || {
+            let Some(k) = section.get("karyotype")?.filter(|v| truthy(v)) else {
+                return Ok(None);
+            };
+            let k = text(k);
+            Ok(Some(
+                Finding::new(
+                    Level::Review,
+                    "qc",
+                    &["karyotype", key],
+                    format!("Sex-chromosome copy number suggests {k}"),
+                    format!(
+                        "The depth of chrX and chrY in the reads ({step}) suggests {k}. It is a clue, not a diagnosis: confirm with a karyotype or a chromosomal microarray before acting on it."
+                    ),
+                )
+                .detail(og_render::notes::KARYOTYPE_NOTE)
+                .evidence("Karyotype named", &Value::Str(k))
+                .evidence_fields(section.data, &copies),
+            ))
+        });
+    }
     if string(d, "contamination") == "warn" {
         add_row(found, "qc", Level::Review, || {
             Ok(Some(
@@ -320,6 +367,62 @@ S\tS\t-9\t-9\t1\t-9\t-9\t30.0\t5000\t6000\t4000\t0.010\t15.0\t39\t0\t0\t39\t14.0
         let mut found = Vec::new();
         findings(summary, &mut found);
         found.into_iter().map(|f| (f.id, f.title)).collect()
+    }
+
+    #[test]
+    fn live_qc_names_a_depth_karyotype_as_a_finding_to_confirm() {
+        // 47,XXY from indexcov with declared and measured sex agreeing: one
+        // Review finding that asks for confirmation, not a diagnosis.
+        let summary = Summary::parse(
+            r#"{"sections":{
+                "sex_check":{"state":"ok","data":{"inferred_sex":"male","cn_chrX":"1.98","cn_chrY":"0.97","karyotype":"47,XXY"}},
+                "sample_qc":{"state":"ok","data":{"sex_check":"ok","contamination":"ok","inferred_sex":"male"}}
+            }}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, &mut found);
+        assert_eq!(
+            found.len(),
+            1,
+            "{:?}",
+            found.iter().map(|f| &f.title).collect::<Vec<_>>()
+        );
+        let f = &found[0];
+        assert_eq!(f.level, Level::Review);
+        assert_eq!(f.title, "Sex-chromosome copy number suggests 47,XXY");
+        assert!(
+            f.text
+                .contains("confirm with a karyotype or a chromosomal microarray"),
+            "{}",
+            f.text
+        );
+        assert!(!f.text.contains("Klinefelter"), "{}", f.text);
+        assert_eq!(f.detail.as_deref(), Some(og_render::notes::KARYOTYPE_NOTE));
+        assert!(
+            f.evidence.contains(&strings(["chrX copy number", "1.98"])),
+            "{:?}",
+            f.evidence
+        );
+
+        // Both steps name one: one finding each, with ids of their own.
+        let summary = Summary::parse(
+            r#"{"sections":{
+                "sex_check":{"state":"ok","data":{"karyotype":"45,X"}},
+                "sample_qc":{"state":"ok","data":{"karyotype":"45,X","x_depth_ratio":"0.49","y_depth_ratio":"0.00"}}
+            }}"#,
+        )
+        .unwrap();
+        let t = titles(&summary);
+        assert_eq!(t.len(), 2, "{t:?}");
+        assert_ne!(t[0].0, t[1].0, "{t:?}");
+
+        // 46,XX and 46,XY name no karyotype: no finding.
+        let summary = Summary::parse(
+            r#"{"sections":{"sex_check":{"state":"ok","data":{"inferred_sex":"female","cn_chrX":"2.01","cn_chrY":"0.00"}}}}"#,
+        )
+        .unwrap();
+        assert!(titles(&summary).is_empty());
     }
 
     #[test]
