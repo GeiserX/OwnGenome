@@ -1,0 +1,1 @@
+- Live site: a CPIC gene marked `incomplete` (its call rests on allele-defining positions PharmCAT never read) is now a "Worth a look" finding that names the positions. Before, it had no finding of its own whenever another CPIC gene had one.
