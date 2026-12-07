@@ -241,13 +241,14 @@ esac
 # equal letters on MT, on Y, and (for a male) on X outside the pseudoautosomal
 # regions become one letter, which bcftools writes as a haploid call; two
 # different letters there are a no-call, as step 40 writes them. Without a sex
-# X stays as the file gives it, and the log says so. Only base letters are
-# rewritten: an I/D indel probe row is left as it is.
-# The pseudoautosomal regions (PARs) are two copies in everyone, and GRCh37
-# holds their sequence on both X and Y: PAR1 is X:60,001-2,699,520 and
-# Y:10,001-2,649,520, PAR2 X:154,931,044-155,260,560 and Y:59,034,050-
-# 59,363,566. A row on a Y PAR is read at its X position, as AncestryDNA writes
-# its PAR rows. A PAR row with one letter (a vendor that writes a male's X or
+# X outside the PARs stays as the file gives it, and the log says so (the PAR
+# rules below still apply). Only base letters are rewritten: an I/D indel
+# probe row is left as it is.
+# The pseudoautosomal regions (PARs) are two copies in typical XX and XY
+# samples, and GRCh37 holds their sequence on both X and Y: PAR1 is
+# X:60,001-2,699,520 and Y:10,001-2,649,520, PAR2 X:154,931,044-155,260,560
+# and Y:59,034,050-59,363,566. A row on a Y PAR is read at its X position, as
+# AncestryDNA writes its PAR rows. A PAR row with one letter (a vendor that writes a male's X or
 # Y as one copy) cannot say which two bases the person has there, so it is a
 # no-call (not assessed), never a one-copy call. When the file also has the X
 # row of that locus, one row is kept: the call when the other row is a
@@ -305,7 +306,7 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
     printf "  Haploid sites (MT, Y%s): %d two-letter call(s) written as one copy, %d with two different letters made no-calls\n", (sex == "male" ? ", X outside the PARs" : ""), one, mixed > "/dev/stderr"
     if (moved) printf "  Y pseudoautosomal rows: %d read at their X positions; %d also on X: %d with the same call kept once, %d with one row a no-call kept the call, %d with two different calls made a no-call\n", moved, both, same, one_called, differ > "/dev/stderr"
     if (one_letter_par) printf "  Pseudoautosomal rows with one letter: %d made no-calls (two copies there, and one letter does not say which two)\n", one_letter_par > "/dev/stderr"
-    if (sex == "") print "  Sex not given: X calls are kept as the file gives them (pass male or female as the third argument)" > "/dev/stderr"
+    if (sex == "") print "  Sex not given: X calls outside the PARs are kept as the file gives them (pass male or female as the third argument); X PAR calls can still change (joined with their Y rows, or a no-call)" > "/dev/stderr"
     if (female_y) {
       printf "WARNING: %d call(s) on Y outside the pseudoautosomal regions in a sample given as female.\n", female_y > "/dev/stderr"
       print "  A female has no copy of Y there, so these calls are written as no-calls (not assessed)." > "/dev/stderr"
