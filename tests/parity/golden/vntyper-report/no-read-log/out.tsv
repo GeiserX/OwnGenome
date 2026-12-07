@@ -11,4 +11,4 @@ vntr_uncovered_pct	.
 coverage_qc	.
 sensitivity	.
 message	The BAM has no read in the MUC1 region (chr1:155,184,000-155,194,000), so VNtyper had nothing to read.
-advice	A negative here lowers the chance of the frameshifts VNtyper looks for; it does not rule ADTKD-MUC1 out. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).
+advice	This run did not assess the MUC1 VNTR, so it gives no evidence either way about the frameshifts VNtyper looks for. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).
