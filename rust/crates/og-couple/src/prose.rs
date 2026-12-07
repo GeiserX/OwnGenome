@@ -263,6 +263,10 @@ fn xld_lines(
     }
 }
 
+/// Heterozygous females can have signs of some X-linked "recessive"
+/// conditions (OTC, DMD, ABCD1, F8, F9): skewed X inactivation.
+const XL_FEMALE_SIGNS: &str = "Females with one changed copy can have signs of some X-linked conditions; ask a clinician about health implications for carriers.";
+
 /// One partner's lines for a supported X-linked recessive condition.
 fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) {
     match sex {
@@ -276,14 +280,14 @@ fn xlr_lines(g: &Gene, who: &str, sex: Option<&str>, f: &[&Finding]) -> (String,
         Some("female") => (
             format!("{who}: each child 1 in 2 to inherit"),
             format!(
-                "{who} has a change in {} on one X chromosome. Each child has a 1 in 2 chance of inheriting it. Sons who inherit it can develop {}.",
+                "{who} has a change in {} on one X chromosome. Each child has a 1 in 2 chance of inheriting it. Sons who inherit it can develop {}. {XL_FEMALE_SIGNS}",
                 g.name, g.condition
             ),
         ),
         Some("male") => (
             format!("{who}: every daughter inherits"),
             format!(
-                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y.",
+                "{who} has a change in {} on his X chromosome. Every daughter inherits it. Sons inherit the paternal Y. {XL_FEMALE_SIGNS}",
                 g.name
             ),
         ),
