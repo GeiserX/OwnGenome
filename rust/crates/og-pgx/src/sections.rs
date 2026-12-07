@@ -495,6 +495,9 @@ pub fn cyp2d6_band(score: f64) -> &'static str {
     }
 }
 
+/// The scope line of every medication screen that names a drug.
+pub const CYP3A_MODERATE_NOT_CHECKED: &str = "  Moderate CYP3A inhibitors (such as fluconazole, diltiazem, verapamil and erythromycin) are not in the table: CYP3A4 and CYP3A5 were checked for strong inhibitors only.";
+
 /// The Phenoconverted_phenotype column of each gene the list touches, and
 /// the section's lines.
 pub struct Phenoconversion {
@@ -675,12 +678,18 @@ pub fn phenoconversion(
             ));
         }
     }
+    // The table holds strong CYP3A inhibitors only (the FDA gives no
+    // separate CYP3A5 strength): say so, so silence on CYP3A4 and CYP3A5
+    // for a drug such as fluconazole is not read as no effect.
+    if !names.is_empty() {
+        lines.push(CYP3A_MODERATE_NOT_CHECKED.to_owned());
+    }
     if !unknown.is_empty() {
         lines.push(format!(
             "  Not in the inhibitor table: {}.",
             unknown.join(", ")
         ));
-        lines.push("  These were not checked. A drug missing from the table (a brand name, a weak inhibitor)".to_owned());
+        lines.push("  These were not checked. A drug missing from the table (a brand name, a weak inhibitor, a moderate CYP3A inhibitor)".to_owned());
         lines.push(format!(
             "  can still change the activity of {}.",
             PHENOCONVERSION_GENES.join(", ")
