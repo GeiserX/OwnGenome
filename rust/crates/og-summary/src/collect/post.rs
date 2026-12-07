@@ -404,7 +404,7 @@ fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
         let withheld = match field("prs", "scores") {
             Some(Value::Array(rows)) => rows
                 .iter()
-                .any(|r| at(Some(r), "percentile_note").is_some_and(truthy)),
+                .any(|r| is(at(Some(r), "percentile_note"), crate::prs::WITHHELD)),
             _ => false,
         };
         out.push(if withheld {

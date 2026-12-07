@@ -37,7 +37,7 @@ mod alleles;
 mod labels;
 mod score;
 
-pub use labels::{Eval, Labels};
+pub use labels::{Eval, Labels, Locus, locus};
 pub use score::{Ambiguous, Summary, pgs_id_of};
 
 use alleles::Alleles;
@@ -54,6 +54,9 @@ pub const CHRX_FILE: &str = "chrx_rows.tsv";
 pub const SCORE_NOTES_FILE: &str = "score_notes.tsv";
 /// Beside the scores: per score its PGS Catalog evaluations.
 pub const EVALS_FILE: &str = "score_evaluations.tsv";
+/// Beside the scores, only when the list names any: per score the loci it
+/// cannot do without (the list's `required` column), one per row.
+pub const REQUIRED_FILE: &str = "score_required.tsv";
 
 const USAGE: &str = "usage: og prs format --scores DIR [--ids A,B] [--labels TSV] --out DIR --alleles F\n                     [--keep-x] [--keep-ambiguous --reference FASTA] [--academic] [--allele-pairs]\n";
 
@@ -382,6 +385,26 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
         }
     }
     write(EVALS_FILE, text)?;
+    let mut text = String::from("pgs_id\tlocus\tchrom\tpos\n");
+    let mut any = false;
+    for (s, _) in &done {
+        for l in labels.required(&s.pid) {
+            any = true;
+            text += &format!("{}\t{}\t{}\t{}\n", s.pid, l.name, l.chrom, l.pos);
+        }
+    }
+    if any {
+        write(REQUIRED_FILE, text)?;
+    } else {
+        // A file left from an earlier run must not name loci this run did not ask for.
+        let p = a.out.join(REQUIRED_FILE);
+        match fs::remove_file(&p) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", p.display()));
+            }
+            _ => {}
+        }
+    }
 
     let fail = |e: io::Error| format!("{}: {e}", a.alleles.display());
     let mut f = AtomicFile::create(&a.alleles).map_err(fail)?;

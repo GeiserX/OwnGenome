@@ -2,11 +2,15 @@
 //! sex it applies to and its PGS Catalog evaluations.
 //!
 //! The file is tab separated with a header row (`pgs_id trait_reported
-//! applies_to ppm_id ancestry effect licence`, the last five optional); lines
-//! that start with `#` are comments. `licence` is `author` (the PGS Catalog's
-//! default terms: use as the authors allow) or `academic-research` (free for
-//! academic research use only); `og prs format` scores an
-//! `academic-research` score only with `--academic`. It is read as Python's
+//! applies_to ppm_id ancestry effect licence required`, the last six
+//! optional); lines that start with `#` are comments. `licence` is `author`
+//! (the PGS Catalog's default terms: use as the authors allow) or
+//! `academic-research` (free for academic research use only); `og prs format`
+//! scores an `academic-research` score only with `--academic`. `required`
+//! names the loci a score cannot do without, as `name@chrom:pos` (GRCh38)
+//! entries separated by `;`: without a call at each of them the sum is not
+//! the published model, and `og prs table` withholds its percentile and
+//! effect. It is read as Python's
 //! `csv.DictReader` reads it, so quoting and short rows behave as they did.
 
 use og_io::{Lines, Utf8};
@@ -36,12 +40,23 @@ pub struct Eval {
     pub ppm: String,
 }
 
+/// A locus a score cannot do without: its name and GRCh38 position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Locus {
+    /// The rsID or other name the reports print.
+    pub name: String,
+    /// The chromosome without `chr`.
+    pub chrom: String,
+    pub pos: u64,
+}
+
 /// What the score list says about each PGS id.
 #[derive(Debug, Default)]
 pub struct Labels {
     traits: HashMap<String, String>,
     applies: HashMap<String, String>,
     evals: HashMap<String, Vec<Eval>>,
+    required: HashMap<String, Vec<Locus>>,
     /// The `academic-research` ids, in the list's order.
     academic: Vec<String>,
 }
@@ -66,6 +81,11 @@ impl Labels {
     /// The evaluations, in the list's order; empty when it names none.
     pub fn evals(&self, pid: &str) -> &[Eval] {
         self.evals.get(pid).map_or(&[], Vec::as_slice)
+    }
+
+    /// The loci the score cannot do without; empty when the list names none.
+    pub fn required(&self, pid: &str) -> &[Locus] {
+        self.required.get(pid).map_or(&[], Vec::as_slice)
     }
 
     /// Whether the list marks the score free for academic research use only.
@@ -133,6 +153,17 @@ impl Labels {
             if licence == ACADEMIC && !out.academic.iter().any(|a| a == pid) {
                 out.academic.push(pid.to_owned());
             }
+            let loci = entries(r, "required")
+                .into_iter()
+                .map(|e| {
+                    locus(e).ok_or_else(|| {
+                        format!("{name}: required of {pid} has '{e}', expected name@chrom:pos")
+                    })
+                })
+                .collect::<Result<Vec<Locus>, String>>()?;
+            if !loci.is_empty() {
+                out.required.insert(pid.to_owned(), loci);
+            }
         }
         for r in &rows {
             read_evals(r, name, &mut out.evals)?;
@@ -152,6 +183,22 @@ impl Labels {
 /// `r.get(key) or ""`.
 fn cell<'a>(r: &'a DictRow, key: &str) -> &'a str {
     r.get(key).flatten().unwrap_or("")
+}
+
+/// `rs429358@19:44908684` as a [`Locus`]; `None` when it is not one.
+pub fn locus(e: &str) -> Option<Locus> {
+    let (name, at) = e.split_once('@')?;
+    let (chrom, pos) = at.rsplit_once(':')?;
+    let chrom = chrom.strip_prefix("chr").unwrap_or(chrom);
+    let pos: u64 = pos.parse().ok().filter(|p| *p > 0)?;
+    if name.is_empty() || chrom.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    Some(Locus {
+        name: name.to_owned(),
+        chrom: chrom.to_owned(),
+        pos,
+    })
 }
 
 /// A `;` list of a row: its stripped entries, or none for a blank cell.
@@ -375,5 +422,55 @@ mod tests {
             Some("latin1.tsv: not UTF-8 at byte 30")
         );
         std::fs::remove_dir_all(&dir).expect("clean");
+    }
+
+    #[test]
+    fn reads_the_required_loci_and_refuses_a_malformed_one() {
+        let head = "pgs_id\ttrait_reported\trequired\n";
+        let l = parse(&format!(
+            "{head}PGS1\tA\trs1@chr19:100; rs2@19:200\nPGS2\tB\t\n"
+        ))
+        .expect("parse");
+        assert_eq!(
+            l.required("PGS1"),
+            [
+                Locus {
+                    name: "rs1".into(),
+                    chrom: "19".into(),
+                    pos: 100
+                },
+                Locus {
+                    name: "rs2".into(),
+                    chrom: "19".into(),
+                    pos: 200
+                },
+            ]
+        );
+        assert!(l.required("PGS2").is_empty());
+        for bad in ["rs1", "rs1@19", "rs1@19:x", "@19:5", "rs1@19:0"] {
+            assert_eq!(
+                parse(&format!("{head}PGS1\tA\t{bad}\n")).err().as_deref(),
+                Some(
+                    format!("list.tsv: required of PGS1 has '{bad}', expected name@chrom:pos")
+                        .as_str()
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn the_shipped_list_requires_the_apoe_sites_of_the_alzheimer_score() {
+        let p =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/pgs_scores.tsv");
+        let l = Labels::read(&p).expect("the shipped list");
+        let names: Vec<(&str, &str, u64)> = l
+            .required("PGS000334")
+            .iter()
+            .map(|x| (x.name.as_str(), x.chrom.as_str(), x.pos))
+            .collect();
+        assert_eq!(
+            names,
+            [("rs429358", "19", 44_908_684), ("rs7412", "19", 44_908_822)]
+        );
     }
 }

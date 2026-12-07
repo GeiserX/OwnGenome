@@ -19,6 +19,11 @@
 //! - A score matched against genotypes that list variants only loses its
 //!   percentile (see [`Genotypes`]): every site such an input leaves out
 //!   adds nothing to the sum, so the sum leans away from the panel's sums.
+//! - A score whose list names loci it cannot do without (`required`, such as
+//!   the two APOE sites of the Alzheimer's score) loses its percentile and
+//!   effect when any of them has no called genotype in the genotypes
+//!   pgsc_calc scored or no match in its logs (see [`missing_loci`]): the
+//!   sum without them is not the published model.
 //! - A sample whose two most probable panel groups each have a random-forest
 //!   probability of at least [`MIXED_MIN`] sits between them (see [`mixed`]):
 //!   stdout names both groups, because each percentile ranks the sample
@@ -32,7 +37,7 @@
 
 use crate::args::{self, Kind, Opt};
 use crate::{basename, finish, float, is_file, join, text_lines, trunc, write_file};
-use og_steps::prs::{CHRX_FILE, EVALS_FILE, Eval, Labels, SCORE_NOTES_FILE};
+use og_steps::prs::{CHRX_FILE, EVALS_FILE, Eval, Labels, Locus, REQUIRED_FILE, SCORE_NOTES_FILE};
 use pycompat::csv::{DictReader, DictRow, Quoting, Reader};
 use pycompat::fmt::{fixed, general};
 use pycompat::text::{is_space, isdigit};
@@ -64,6 +69,9 @@ pub const EFFECT_COLUMNS: [&str; 2] = ["Evaluated_In", "Effect"];
 pub const NOTE_COLUMN: &str = "Percentile_Note";
 /// The note of a percentile withheld for an input that lists variants only.
 pub const WITHHELD: &str = "percentile withheld: the input lists variants only";
+/// The start of the note of a percentile withheld because a locus the score
+/// cannot do without was not genotyped; the loci follow.
+pub const WITHHELD_LOCI: &str = "percentile withheld: no genotype at";
 
 /// The random-forest probability each of the two most probable panel groups
 /// reaches when the sample sits between them (see [`mixed`]). pgsc_calc
@@ -122,6 +130,8 @@ pub struct Inputs<'a> {
     pub panel: bool,
     /// The genotypes pgsc_calc scored, when the caller gave them.
     pub genotypes: Option<Genotypes>,
+    /// The file those genotypes came from (`--target`).
+    pub target: Option<&'a str>,
 }
 
 /// One row of the table: the 16 cells of [`COLUMNS`] with
@@ -199,6 +209,167 @@ impl Genotypes {
     pub fn lists_reference(&self) -> bool {
         self.called > 0 && self.hom_ref.saturating_mul(5) >= self.called
     }
+}
+
+/// The loci each score cannot do without, from og prs format's
+/// [`REQUIRED_FILE`]; empty when the file is not there.
+fn required(scores: &str) -> Result<BTreeMap<String, Vec<Locus>>, String> {
+    let p = join(scores, REQUIRED_FILE);
+    let mut out: BTreeMap<String, Vec<Locus>> = BTreeMap::new();
+    if !is_file(&p) {
+        return Ok(out);
+    }
+    each_row(&p, '\t', |r| {
+        let e = format!(
+            "{}@{}:{}",
+            get(&r, "locus"),
+            get(&r, "chrom"),
+            get(&r, "pos")
+        );
+        let l = og_steps::prs::locus(&e)
+            .ok_or_else(|| format!("{REQUIRED_FILE}: '{e}' is not a locus"))?;
+        out.entry(get(&r, "pgs_id").to_owned()).or_default().push(l);
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// The positions among `want` (chromosome without `chr`, position) where the
+/// first sample of the VCF at `path` has a genotype whose every allele is
+/// called.
+fn called_at(path: &str, want: &HashSet<(String, u64)>) -> Result<HashSet<(String, u64)>, String> {
+    let mut got = HashSet::new();
+    let mut lines = text_lines(path)?;
+    let mut line = String::new();
+    while lines
+        .read_line(&mut line)
+        .map_err(|e| format!("{path}: {e}"))?
+    {
+        if line.starts_with('#') {
+            continue;
+        }
+        let f: Vec<&str> = line.trim_end_matches(['\n', '\r']).split('\t').collect();
+        let (Some(chrom), Some(Ok(pos))) = (f.first(), f.get(1).map(|p| p.parse::<u64>())) else {
+            continue;
+        };
+        let key = (chrom.strip_prefix("chr").unwrap_or(chrom).to_owned(), pos);
+        if !want.contains(&key) {
+            continue;
+        }
+        let (Some(format), Some(sample)) = (f.get(8), f.get(9)) else {
+            continue;
+        };
+        let Some(k) = format.split(':').position(|k| k == "GT") else {
+            continue;
+        };
+        let gt = sample.split(':').nth(k).unwrap_or("");
+        if gt.split(['/', '|']).all(|a| !a.is_empty() && a != ".") {
+            got.insert(key);
+        }
+    }
+    Ok(got)
+}
+
+/// A position: the chromosome without `chr`, and the position.
+type Site = (String, u64);
+
+/// Per PGS id, the positions (chromosome without `chr`, position) pgsc_calc's
+/// match logs matched among `want`; nothing when there is no log or a log
+/// lacks the columns.
+fn matched_at(
+    results: &str,
+    sampleset: &str,
+    want: &HashSet<Site>,
+) -> Result<Option<HashMap<String, HashSet<Site>>>, String> {
+    let dir = join(&join(results, sampleset), "match");
+    let mut logs: Vec<String> = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.') && n.ends_with("_log.csv.gz"))
+        .map(|n| format!("{dir}/{n}"))
+        .collect();
+    logs.sort();
+    if logs.is_empty() {
+        return Ok(None);
+    }
+    let one_row = |line: &str| -> Result<Vec<String>, String> {
+        Reader::new(
+            std::iter::once(Ok::<_, io::Error>(line)),
+            ',',
+            Quoting::Minimal,
+        )
+        .next()
+        .transpose()
+        .map(Option::unwrap_or_default)
+        .map_err(|e| e.to_string())
+    };
+    // Most lines name none of the wanted positions; split only those that may.
+    let needles: Vec<String> = want.iter().map(|(_, p)| format!(",{p},")).collect();
+    let mut out: HashMap<String, HashSet<(String, u64)>> = HashMap::new();
+    for p in logs {
+        let mut lines = text_lines(&p)?;
+        let mut line = String::new();
+        lines
+            .read_line(&mut line)
+            .map_err(|e| format!("{p}: {e}"))?;
+        let head = one_row(&line)?;
+        let col = |k: &str| head.iter().rposition(|h| h == k);
+        let (Some(acc), Some(chr), Some(pos), Some(status)) = (
+            col("accession"),
+            col("chr_name"),
+            col("chr_position"),
+            col("match_status"),
+        ) else {
+            return Ok(None);
+        };
+        let need = head.len() - 1;
+        while lines
+            .read_line(&mut line)
+            .map_err(|e| format!("{p}: {e}"))?
+        {
+            if !needles.iter().any(|n| line.contains(n.as_str())) {
+                continue;
+            }
+            let r = one_row(line.trim_end_matches(['\n', '\r']))?;
+            if r.len() <= need || r[status] != "matched" {
+                continue;
+            }
+            let chrom = r[chr].strip_prefix("chr").unwrap_or(&r[chr]);
+            let Ok(at) = r[pos].parse::<u64>() else {
+                continue;
+            };
+            let key = (chrom.to_owned(), at);
+            if want.contains(&key) {
+                out.entry(pgs_id_of(&r[acc])).or_default().insert(key);
+            }
+        }
+    }
+    Ok(Some(out))
+}
+
+/// The loci of `loci` a score's percentile cannot stand without: those with
+/// no called genotype in the target (when there is one) or no match in the
+/// logs (when there are logs). With neither to look in, every locus counts
+/// as missing: nothing shows the score kept them.
+pub fn missing_loci<'l>(
+    pid: &str,
+    loci: &'l [Locus],
+    called: Option<&HashSet<(String, u64)>>,
+    matched: Option<&HashMap<String, HashSet<(String, u64)>>>,
+) -> Vec<&'l Locus> {
+    loci.iter()
+        .filter(|l| {
+            let key = (l.chrom.clone(), l.pos);
+            let in_target = called.map(|c| c.contains(&key));
+            let in_logs = matched.map(|m| m.get(pid).is_some_and(|s| s.contains(&key)));
+            match (in_target, in_logs) {
+                (None, None) => true,
+                (t, m) => t == Some(false) || m == Some(false),
+            }
+        })
+        .collect()
 }
 
 /// The ancestry rows of step 26: (key, value).
@@ -586,6 +757,20 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
     }
     let below = matches!(i.outcome, Outcome::BelowThreshold(_));
     let variants_only = i.genotypes.is_some_and(|g| !g.lists_reference());
+    let required = required(i.scores)?;
+    let want: HashSet<(String, u64)> = required
+        .values()
+        .flatten()
+        .map(|l| (l.chrom.clone(), l.pos))
+        .collect();
+    let (called, logged) = if want.is_empty() || i.outcome != Outcome::Scored {
+        (None, None)
+    } else {
+        (
+            i.target.map(|t| called_at(t, &want)).transpose()?,
+            matched_at(i.results, i.sampleset, &want)?,
+        )
+    };
     let mut rows = Vec::with_capacity(totals.len());
     for (pid, (t, label)) in &totals {
         let m = matched.get(pid).copied().unwrap_or(0);
@@ -606,10 +791,22 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         let p = pct.get(pid).map_or("NA", String::as_str);
         // A percentile the panel gave goes when the genotypes list variants
         // only; the note says why. A score of the other sex has none anyway.
+        let gone = match required.get(pid) {
+            Some(loci) if p != "NA" && !below && check != SEX_NOT_APPLICABLE => {
+                missing_loci(pid, loci, called.as_ref(), logged.as_ref())
+            }
+            _ => Vec::new(),
+        };
         let note = if variants_only && p != "NA" && !below && check != SEX_NOT_APPLICABLE {
-            WITHHELD
+            WITHHELD.to_owned()
+        } else if !gone.is_empty() {
+            let names: Vec<&str> = gone.iter().map(|l| l.name.as_str()).collect();
+            format!(
+                "{WITHHELD_LOCI} {}; the score without them is not the published model",
+                names.join(", ")
+            )
         } else {
-            ""
+            String::new()
         };
         let p = if note.is_empty() { p } else { "NA" };
         let eff = if check == SEX_NOT_APPLICABLE || p == "NA" || below {
@@ -629,7 +826,7 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
             check.to_owned(),
             evaluated_in.join(";"),
             eff,
-            note.to_owned(),
+            note,
             i.input_kind.to_owned(),
         ];
         let head: [String; 8] = if below {
@@ -783,12 +980,14 @@ pub fn cli(argv: &[String], out: &mut impl Write, err: &mut impl Write) -> u8 {
             sex: a.text("--sex"),
             panel: !a.text("--panel").is_empty(),
             genotypes: target.map(Genotypes::read).transpose()?,
+            target,
         };
         let (rows, ancestry) = table(&inputs)?;
         // A score list without evaluations gives the table its older
         // columns; a call without --target, the columns before the note.
         let evaluated = rows.iter().any(|r| !r[12].is_empty());
-        let noted = inputs.genotypes.is_some();
+        // A withheld percentile always says why.
+        let noted = inputs.genotypes.is_some() || rows.iter().any(|r| !r[14].is_empty());
         let keep = |k: usize| match k {
             12 | 13 => evaluated,
             14 => noted,

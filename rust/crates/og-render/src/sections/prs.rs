@@ -68,7 +68,8 @@ fn scores(d: &Value) -> Result<Vec<Value>, Malformed> {
 }
 
 /// The percentile cell: the percentile with its group, the note for a score
-/// of the other sex, or "" when there is none.
+/// of the other sex, the note of a percentile withheld for the score's own
+/// reason, or "" when there is none.
 pub fn percentile(r: &Value) -> Result<String, Malformed> {
     if other_sex(r)? {
         let sex = py_or(on(r, "applies_to")?, "sex")?;
@@ -80,7 +81,7 @@ pub fn percentile(r: &Value) -> Result<String, Malformed> {
             py(p)?,
             py_or(on(r, "group")?, "group unknown")?
         )),
-        None => Ok(String::new()),
+        None => own_note(r),
     }
 }
 
@@ -171,14 +172,29 @@ fn sex_note(rs: &[Value]) -> Result<String, Malformed> {
     ))
 }
 
-/// Whether a score's percentile was withheld (its `percentile_note`).
+/// The `percentile_note` of a percentile withheld for an input that lists
+/// variants only (og prs table's `WITHHELD`).
+const VARIANTS_ONLY: &str = "percentile withheld: the input lists variants only";
+
+/// Whether a score's percentile was withheld for an input that lists
+/// variants only (its `percentile_note`).
 fn withheld(rs: &[Value]) -> Result<bool, Malformed> {
     for r in rs {
-        if on(r, "percentile_note")?.is_some() {
+        if is_str(field(r, "percentile_note")?, VARIANTS_ONLY) {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+/// The `percentile_note` of a percentile withheld for a reason of the score
+/// itself (a locus it cannot do without was not genotyped), or "" for none
+/// or for the variant-only note, which the line under the scores explains.
+fn own_note(r: &Value) -> Result<String, Malformed> {
+    match on(r, "percentile_note")? {
+        Some(n) if !is_str(Some(n), VARIANTS_ONLY) => py(n),
+        _ => Ok(String::new()),
+    }
 }
 
 /// Whether the summary's table names evaluations (its Evaluated_In column).
@@ -292,10 +308,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             need_text(&r, "pgs_id", ROW)?
         );
         let pct = percentile(&r)?;
-        let pct = if other_sex(&r)? {
-            format!("  {pct}")
-        } else if pct.is_empty() {
+        let pct = if pct.is_empty() {
             String::new()
+        } else if other_sex(&r)? || on(&r, "percentile")?.is_none() {
+            format!("  {pct}")
         } else {
             format!("  percentile {pct}")
         };

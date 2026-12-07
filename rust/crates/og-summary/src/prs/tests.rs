@@ -950,6 +950,7 @@ fn reported(tag: &str, people: &[f64], reference: &[f64]) -> Vec<f64> {
                 sex: "",
                 panel: true,
                 genotypes: None,
+                target: None,
             };
             let (rows, _) = table(&inputs).unwrap();
             assert_eq!(rows[0][7], "EUR");
@@ -1037,9 +1038,91 @@ fn comment_only_scoring_file_does_not_report_negative_total() {
         sex: "",
         input_kind: "gVCF",
         genotypes: None,
+        target: None,
     })
     .unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][4], "0", "Variants_Total must not be negative");
     assert_eq!(rows[0][5], "0.0", "Matched_Pct must not be negative");
+}
+
+/// The panel run of [`with_target`] where PGS000001's list names two loci
+/// it cannot do without, at 1:2 and 1:3 of the target.
+fn with_required(d: &Dir, gts: Option<&[&str]>, log: Option<&str>) -> (String, Vec<Vec<String>>) {
+    let pgs = two_scores(d);
+    d.put(
+        "pgs/score_required.tsv",
+        "pgs_id\tlocus\tchrom\tpos\nPGS000001\trsA\t1\t2\nPGS000001\trsB\t1\t3\n",
+    );
+    results(d, "adj", true);
+    if let Some(log) = log {
+        d.put_gz(
+            "adj/sample/match/sample_log.csv.gz",
+            &format!(
+                "row_nr,accession,chr_name,chr_position,effect_allele,other_allele,match_status,dataset\n{log}"
+            ),
+        );
+    }
+    let res = d.path("adj");
+    let t = gts.map(|g| target(d, "target.vcf.gz", g));
+    let mut a = vec!["--results", &res, "--scores", &pgs, "--panel", "p"];
+    if let Some(t) = &t {
+        a.extend(["--target", t.as_str()]);
+    }
+    let (code, stdout, stderr, rows) = go(d, &a);
+    assert_eq!((code, stderr.as_str()), (0, ""));
+    (stdout, rows)
+}
+
+#[test]
+fn a_score_missing_a_required_locus_loses_its_percentile_and_effect() {
+    // rsB (1:3) has no called genotype: the sum is not the published model.
+    let d = Dir::new("prs-required-missing");
+    let (stdout, rows) = with_required(&d, Some(&["0/0", "0/1", "./.", "0/0", "0/0"]), None);
+    assert_eq!(cell(&rows, 1, "Score_SUM"), "1.25");
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert_eq!(cell(&rows, 1, "Effect"), "");
+    let note = format!("{WITHHELD_LOCI} rsB; the score without them is not the published model");
+    assert_eq!(cell(&rows, 1, NOTE_COLUMN), note);
+    assert!(
+        stdout.contains(&format!("matched (75.0%), {note}\n")),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("percentile 94.4"), "{stdout}");
+}
+
+#[test]
+fn a_score_with_its_required_loci_called_keeps_its_percentile() {
+    let d = Dir::new("prs-required-called");
+    let (_, rows) = with_required(&d, Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]), None);
+    assert_eq!(cell(&rows, 1, "Percentile"), "94.4");
+    assert_eq!(cell(&rows, 1, "Effect"), "HR 1.53 (EUR, PPM000591)");
+    assert_eq!(cell(&rows, 1, NOTE_COLUMN), "");
+}
+
+#[test]
+fn a_required_locus_the_match_log_left_out_withholds_the_percentile() {
+    // Called in the target, but pgsc_calc did not match rsA.
+    let d = Dir::new("prs-required-log");
+    let log = "0,PGS000001,1,2,A,G,excluded,sample\n1,PGS000001,1,3,A,G,matched,sample\n";
+    let (_, rows) = with_required(&d, Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]), Some(log));
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert!(cell(&rows, 1, NOTE_COLUMN).contains(" rsA;"), "{rows:?}");
+    // Both matched: the percentile stays.
+    let log = "0,PGS000001,1,2,A,G,matched,sample\n1,PGS000001,1,3,A,G,matched,sample\n";
+    let (_, rows) = with_required(&d, Some(&["0/0", "0/1", "1/1", "0/0", "0/0"]), Some(log));
+    assert_eq!(cell(&rows, 1, "Percentile"), "94.4");
+}
+
+#[test]
+fn required_loci_with_nothing_to_check_them_against_withhold_the_percentile() {
+    // No --target and no match log: nothing shows the score kept them, and
+    // the note column is written so the table says why.
+    let d = Dir::new("prs-required-unchecked");
+    let (_, rows) = with_required(&d, None, None);
+    assert_eq!(cell(&rows, 1, "Percentile"), "NA");
+    assert!(
+        cell(&rows, 1, NOTE_COLUMN).starts_with(&format!("{WITHHELD_LOCI} rsA, rsB;")),
+        "{rows:?}"
+    );
 }
