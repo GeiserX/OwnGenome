@@ -201,7 +201,7 @@ The pypgx section of both reports also lists the genes not assessable on this re
 | Gene | Gene symbol |
 | PharmCAT_diplotype | Diplotype from step 7 |
 | pypgx_diplotype | Diplotype from this step |
-| Match | Yes, No, pypgx only, or PharmCAT only. Allele names are compared after one rename: PharmCAT's `rs9923231 reference (C)` and pypgx's `Reference` are the same allele, and so are `rs9923231 variant (T)` and `rs9923231` |
+| Match | Yes, No, pypgx only, or PharmCAT only. Allele names are compared after one rename: PharmCAT's `rs9923231 reference (C)` and pypgx's `Reference` are the same allele, and so are `rs9923231 variant (T)` and `rs9923231`. For G6PD, pypgx writes a male call as `<allele>/MALE`, where `MALE` marks the one X; it matches PharmCAT's `<allele>` or `<allele>/<allele>` |
 | Called_by | `both` when both tools called the gene (Match is Yes or No), otherwise which tool did. PharmCAT's `Unknown/Unknown` and pypgx's `FAILED`, `N/A` and `Indeterminate` (in any case, or as one allele such as `*1/Indeterminate`) count as no call; a gene neither tool called is left out |
 | PharmCAT_phenotype | PharmCAT's phenotype for the gene, as step 27's phenotypes table shows it |
 | pypgx_phenotype | The Phenotype column of the summary above |
