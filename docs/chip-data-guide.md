@@ -276,7 +276,9 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | **20** | Mito variant calling (Mutect2) | Needs BAM |
 | **21** | CYP2D6 (Cyrius) | Needs BAM |
 | **22** | SV consensus merge | No SV calls |
-| **23** | Clinical filter | Requires VEP-annotated VCF with gnomAD. Limited value on chip data. |
+| **23** | Clinical filter | Requires VEP-annotated VCF with gnomAD. As a bash step it reads only FILTER `PASS` records, and a chip VCF has none, so it finds nothing; under Nextflow it runs, see below. It sees only the chip's sites, so it misses most rare variants. |
+
+**Under Nextflow** (`run-all.sh` or `nextflow run`) the step numbers above are not the whole story. The precheck sees the `##source=OwnGenome-chip-to-vcf` line and sends the VCF to array review. The ClinVar screen runs on the original calls. Clinical filter and slivar, when selected (`run-all.sh` selects them when the VEP cache is there), run on a working copy in which FILTER `.` counts as PASS. PharmCAT and the CPIC lookup do **not** run unless you add `--allow_unfiltered true`, and the log says so. That opt-in accepts drug-response calls from an array that misses defining positions in some genes (step 7's row), so confirm any result in a clinical lab before it changes a prescription ([FILTER=PASS required](nextflow.md#filterpass-required)).
 
 ---
 

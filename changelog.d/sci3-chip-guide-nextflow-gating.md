@@ -1,0 +1,1 @@
+- The chip data guide now says how Nextflow treats a `chip-to-vcf.sh` VCF: the ClinVar screen runs on the original calls, clinical filter and slivar run on a working copy when selected, and PharmCAT and the CPIC lookup run only with `--allow_unfiltered true`. Its clinical filter row no longer says only that the step does not work.
