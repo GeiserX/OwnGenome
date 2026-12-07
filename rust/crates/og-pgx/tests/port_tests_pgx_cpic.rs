@@ -2025,6 +2025,23 @@ fn cyp2c9_and_cyp3a5_inhibitors_give_a_note() {
             && !section(&r.rec).contains("Not in the inhibitor table"),
         "a boosted combination written 'lopinavir/ritonavir' is matched as both drugs"
     );
+    // The strong class is the boosted regimen's, not lopinavir's alone;
+    // ritonavir is a strong CYP3A inhibitor by itself.
+    assert!(
+        section(&r.rec).contains(
+            "on lopinavir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat), ritonavir (strong CYP3A5 inhibitor)"
+        ),
+        "{}",
+        section(&r.rec)
+    );
+    let r = run_report(&work, "PHENOELVITEGRAVIR", &rep, &meds("elvitegravir\n"));
+    assert!(
+        section(&r.rec).contains(
+            "elvitegravir (strong CYP3A inhibitor when boosted with ritonavir or cobicistat)"
+        ) && !section(&r.rec).contains("elvitegravir (strong CYP3A5 inhibitor)"),
+        "elvitegravir alone is no strong CYP3A5 inhibitor: {}",
+        section(&r.rec)
+    );
     let r = run_report(&work, "PHENO2C9NONE", &rep, &meds("paroxetine\n"));
     assert!(
         cell(&r.rows, "CYP2C9", 4) == "-" && cell(&r.rows, "CYP3A5", 4) == "-",
