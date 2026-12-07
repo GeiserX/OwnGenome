@@ -252,8 +252,8 @@ esac
 # Y as one copy) cannot say which two bases the person has there, so it is a
 # no-call (not assessed), never a one-copy call. When the file also has the X
 # row of that locus, one row is kept: the call when the other row is a
-# no-call, the call once when both agree, and a no-call when the two calls
-# differ.
+# no-call ("--", "-" or ".", which bcftools also reads as missing), the call
+# once when both agree, and a no-call when the two calls differ.
 # Y outside the PARs has no copy in a female: a call there for a sample given
 # as female conflicts with the sex given, so it becomes a no-call (not
 # assessed), with a warning.
@@ -267,7 +267,7 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   function bases(g,   a, b) { a = substr(g, 1, 1); b = substr(g, 2, 1); if (b == "") b = a; return a < b ? a b : b a }
   # A PAR genotype: one letter is unresolved, so a no-call.
   function par_gt(g) { return g ~ /^[ACGT]$/ ? "--" : g }
-  function called(g) { return g != "" && g !~ /-/ }
+  function called(g) { return g != "" && g != "." && g !~ /-/ }
   NR == FNR {
     if ($2 == "X") xcall[$3 + 0] = $4
     else if ($2 == "Y" && (to = ypar_to_x($3 + 0))) ycall[to] = $4
