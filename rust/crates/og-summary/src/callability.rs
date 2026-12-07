@@ -126,6 +126,14 @@ impl CallableBases {
         (callable <= total).then_some(Self { callable, total })
     }
 
+    /// The bases of both: a gene's coding exons as one.
+    pub(crate) fn add(self, other: Self) -> Self {
+        Self {
+            callable: self.callable + other.callable,
+            total: self.total + other.total,
+        }
+    }
+
     /// Empty intervals are unread. Widen the products before comparing them.
     pub(crate) fn is_read(self) -> bool {
         self.total != 0

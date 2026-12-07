@@ -1908,6 +1908,30 @@ fn coverage_note_keeps_the_unread_exon_when_present() {
     );
 }
 
+/// On an exome step 16b judges genes on their coding exons: the note says
+/// so, and a gene the exon table lacks is not assessed, not off the
+/// reference.
+#[test]
+fn coverage_note_on_an_exome_names_the_coding_exons() {
+    let sections = full_sections()
+        .replace(
+            r#"{"gene":"OR4F5","reasons":["segdup"],"share":0.0,"status":"not read"}"#,
+            r#"{"gene":"OR4F5","reasons":["segdup"],"share":null,"status":"not assessed on an exome"}"#,
+        )
+        .replace(r#""not_read_owned":[]"#, r#""not_read_owned":[],"on_exons":true"#);
+    let (b, _) = run("exome-coding-exons", &sections);
+    assert_eq!(
+        st(coverage(&b, "PMS2")[0], &["note"]),
+        "81.0% of the gene's coding exons had 10 or more reads of mapping quality 20 or more (segdup)"
+    );
+    let or4f5 = coverage(&b, "OR4F5")[0];
+    assert_eq!(st(or4f5, &["state"]), "not_assessed");
+    assert_eq!(
+        st(or4f5, &["note"]),
+        "not assessed on an exome: step 16b's exon table has no coding exon of this gene"
+    );
+}
+
 #[test]
 fn coverage_note_keeps_unread_exons_without_clinvar() {
     let sections = swap("clinvar", r#""clinvar":{"state":"missing"}"#)

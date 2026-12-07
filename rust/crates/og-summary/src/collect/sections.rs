@@ -283,6 +283,9 @@ pub enum Reading {
     /// table): the gene is not read.
     ExonNotRead(f64),
     NotOnReference,
+    /// An exome, judged on coding exons: the exon table has none of this
+    /// gene, so its capture cannot be judged.
+    NotAssessedExome,
 }
 
 impl Reading {
@@ -292,13 +295,14 @@ impl Reading {
             Reading::NotRead(_) => "not read",
             Reading::ExonNotRead(_) => "exon not read",
             Reading::NotOnReference => "not on this reference",
+            Reading::NotAssessedExome => "not assessed on an exome",
         }
     }
 
     fn share(&self) -> Value {
         match self {
             Reading::Read(s) | Reading::NotRead(s) | Reading::ExonNotRead(s) => Value::Float(*s),
-            Reading::NotOnReference => Value::Null,
+            Reading::NotOnReference | Reading::NotAssessedExome => Value::Null,
         }
     }
 }
@@ -399,6 +403,9 @@ pub struct Callability {
     /// The coding exons of catalog genes step 16b's exon table measured;
     /// `None` when there was no exon table (a folder from before it).
     pub exons_checked: Option<usize>,
+    /// An exome with the exon table: each gene judged on its coding exons,
+    /// not on its body, whose introns a capture leaves out.
+    pub on_exons: bool,
 }
 
 /// The data rows of a mosdepth thresholds table of one depth: the depth,
@@ -455,16 +462,21 @@ struct MeasuredExon {
     counts: CallableBases,
 }
 
+/// Each gene's coding exons as one: their bases and callable bases.
+type ExonSums = HashMap<String, CallableBases>;
+
 /// Read the exon table against the catalog. Keep each gene's least
-/// callable unread exon, using its exon number to break exact ties.
+/// callable unread exon, using its exon number to break exact ties, and
+/// each gene's coding exons summed.
 fn worst_unread_exons(
     catalog: &[CatalogRow],
     table: &str,
-) -> Result<(HashMap<String, MeasuredExon>, usize), String> {
+) -> Result<(HashMap<String, MeasuredExon>, usize, ExonSums), String> {
     let name = basename(table);
     let (_, rows) = thresholds(table)?;
     let genes: std::collections::HashSet<&str> = catalog.iter().map(|r| r.gene.as_str()).collect();
     let mut worst: HashMap<String, MeasuredExon> = HashMap::new();
+    let mut sums: ExonSums = HashMap::new();
     let mut checked = 0;
     for (_, region, counts) in rows {
         let Some((gene, number)) = region
@@ -477,6 +489,9 @@ fn worst_unread_exons(
             continue;
         }
         checked += 1;
+        sums.entry(gene.to_owned())
+            .and_modify(|c| *c = c.add(counts))
+            .or_insert(counts);
         if counts.is_read() {
             continue;
         }
@@ -496,7 +511,7 @@ fn worst_unread_exons(
             );
         }
     }
-    Ok((worst, checked))
+    Ok((worst, checked, sums))
 }
 
 /// One row of `assets/callability_genes.tsv`.
@@ -570,13 +585,18 @@ impl Callability {
     /// the catalog's genes: chrom, start, end, gene, bases at the depth)
     /// read against the catalog.
     pub fn read(catalog: &[CatalogRow], table: &str) -> Result<Callability, String> {
-        Self::read_with_index(catalog, table, &super::scan::FolderIndex::default())
+        Self::read_with_index(catalog, table, &super::scan::FolderIndex::default(), false)
     }
 
+    /// With `exome` (the run is one, [`Coverage::read`]) and step 16b's
+    /// exon table beside the gene table, each gene is judged on its coding
+    /// exons: a capture reads exons, not introns, so on the gene body almost
+    /// every gene would fall short.
     pub(super) fn read_with_index(
         catalog: &[CatalogRow],
         table: &str,
         index: &super::scan::FolderIndex,
+        exome: bool,
     ) -> Result<Callability, String> {
         let name = basename(table);
         let (min_depth, rows) = thresholds(table)?;
@@ -612,13 +632,14 @@ impl Callability {
                 std::path::Path::new(table).with_file_name(format!("{s}_callability_exons.bed.gz"));
             index.is_file(&p).then(|| p.to_string_lossy().into_owned())
         });
-        let (worst, exons_checked) = match &exon_table {
+        let (worst, exons_checked, sums) = match &exon_table {
             Some(p) => {
-                let (w, n) = worst_unread_exons(catalog, p)?;
-                (w, Some(n))
+                let (w, n, sums) = worst_unread_exons(catalog, p)?;
+                (w, Some(n), sums)
             }
-            None => (HashMap::new(), None),
+            None => (HashMap::new(), None, HashMap::new()),
         };
+        let on_exons = exome && exon_table.is_some();
         let mut genes = Vec::with_capacity(catalog.len());
         for r in catalog {
             let (reading, worst_exon) = if r.start == "." || !contigs.contains(r.chrom.as_str()) {
@@ -636,7 +657,13 @@ impl Callability {
                     exon: w.exon.clone(),
                     share: w.counts.summary_share(),
                 });
-                let reading = if !read {
+                let reading = if on_exons {
+                    match sums.get(r.gene.as_str()) {
+                        None => Reading::NotAssessedExome,
+                        Some(c) if worst_exon.is_none() => Reading::Read(c.summary_share()),
+                        Some(c) => Reading::NotRead(c.summary_share()),
+                    }
+                } else if !read {
                     Reading::NotRead(share)
                 } else if worst_exon.is_some() {
                     Reading::ExonNotRead(share)
@@ -667,6 +694,7 @@ impl Callability {
             min_depth,
             genes,
             exons_checked,
+            on_exons,
         })
     }
 
@@ -741,6 +769,9 @@ impl Callability {
         // Only when step 16b measured exons, so a folder from before keeps its summary.
         if let Some(n) = self.exons_checked {
             m.push(("exons_checked", Value::Int(n as i128)));
+        }
+        if self.on_exons {
+            m.push(("on_exons", Value::Bool(true)));
         }
         obj(m)
     }

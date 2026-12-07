@@ -475,6 +475,8 @@ fn read_rest(
         .map(file),
         |p| Coverage::read(p, exome).map(Data::Coverage),
     );
+    // An exome by the manifest or by mosdepth's summary (Coverage::read).
+    let exome = exome || matches!(&coverage, Ok(Some((_, _, Data::Coverage(c)))) if c.on_target);
     let callability = read_at(
         find(&[
             format!("mosdepth/{s}_callability.bed.gz"),
@@ -483,7 +485,7 @@ fn read_rest(
         .map(file),
         |p| {
             let catalog = sections::read_catalog(&input.assets)?;
-            Callability::read_with_index(&catalog, p, index).map(Data::Callability)
+            Callability::read_with_index(&catalog, p, index, exome).map(Data::Callability)
         },
     );
     let sex_check = read_at(
