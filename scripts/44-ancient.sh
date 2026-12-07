@@ -93,7 +93,7 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 1 --memory 2g "$OG_IMAGE" \
 { cat "${PANEL}/moderns.ind"; printf '%s\tU\tPerson\n' "$SAMPLE"; } > "${WORK}/merged.ind"
 
 echo "[3/4] smartpca: the present-day axes, ${SAMPLE} projected (lsqproject)..."
-# The parameters of setup.sh's ancient_smartpca_par: axes from the panel's
+# The parameters of og setup's smartpca_par (rust/crates/og-setup/src/install/panels.rs): axes from the panel's
 # present-day groups, the sample projected, no outlier removal.
 printf '%s\n' "genotypename: ${W}/merged.geno" "snpname: ${P}/moderns.snp" "indivname: ${W}/merged.ind" \
   "poplistname: ${P}/poplist.txt" "evecoutname: ${W}/run.evec" "evaloutname: ${W}/run.eval" "lsqproject: YES" \

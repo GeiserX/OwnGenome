@@ -798,7 +798,7 @@ pub fn utc_day(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// ancient_smartpca_par GENO SNP IND POPLIST OUT, with THREADS.
+/// The smartpca parameter file: GENO SNP IND POPLIST OUT, with THREADS.
 pub fn smartpca_par(
     geno: &str,
     snp: &str,

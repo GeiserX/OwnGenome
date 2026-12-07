@@ -12,7 +12,7 @@
 //! theirs, never copied: the read-depth rule for a long Delly deletion is
 //! `og_steps::sv::depth_contradicts` (step 05), SMN1 at exon 7 is
 //! `og_cn::smn::read` (step 35), the pedigree is `og_pedigree`'s (step 38),
-//! and a ClinVar hit reads as `og_summary`'s `clinvar_row` reads it.
+//! and a ClinVar hit reads as `og_summary::collect::clinvar::Hit` reads it.
 
 mod args;
 mod cn;
