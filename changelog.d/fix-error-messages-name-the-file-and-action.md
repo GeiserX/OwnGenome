@@ -1,0 +1,1 @@
+- `og couple genes` now says "cannot write" instead of "cannot read" when it cannot write its `--out` file. A BAM read error in `og cdna check`, `og comphet phase` or `og str motif` now names the region it was reading.

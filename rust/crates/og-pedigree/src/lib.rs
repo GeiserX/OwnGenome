@@ -61,7 +61,7 @@ impl Die {
         Die::new(vec![line.into()])
     }
 
-    /// A file that cannot be read or written.
+    /// A file that cannot be read.
     pub fn io(path: &str, e: &io::Error) -> Die {
         Die::one(format!("cannot read {path}: {e}"))
     }
