@@ -1211,7 +1211,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 let _ = writeln!(
                     err,
                     "og pgx pypgx-summary: error: argument --gq-floor: invalid int value: {}",
-                    og_filters::py_repr(v)
+                    crate::consumer::py_repr(v)
                 );
                 return 2;
             }

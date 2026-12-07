@@ -1432,7 +1432,7 @@ fn opts(argv: &[String]) -> Result<(Opts, Option<String>), u8> {
     let Some(sex) = Sex::parse(sex) else {
         let e = ArgError::Usage(format!(
             "argument --sex: invalid choice: {} (choose from 'male', 'female', '')",
-            og_filters::py_repr(sex)
+            crate::consumer::py_repr(sex)
         ));
         return Err(args::report(&SPEC, &e));
     };

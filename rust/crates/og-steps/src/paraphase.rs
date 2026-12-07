@@ -171,7 +171,7 @@ pub fn check_bam(path: &str) -> Result<Result<String, String>, Error> {
 pub type Genes = Vec<(String, Vec<(String, String)>)>;
 
 fn list_repr(items: &[&str]) -> String {
-    let inner: Vec<String> = items.iter().map(|s| og_filters::py_repr(s)).collect();
+    let inner: Vec<String> = items.iter().map(|s| crate::consumer::py_repr(s)).collect();
     format!("[{}]", inner.join(", "))
 }
 
@@ -1211,5 +1211,23 @@ mod tests {
     #[test]
     fn check_bam_help_names_the_paraphase_licence() {
         assert!(help(&["check-bam", "--help"]).contains(NOTICE));
+    }
+
+    #[test]
+    fn a_bad_catalog_header_quotes_latin1_controls_as_python() {
+        // Python's repr escapes the C1 controls, NBSP and the soft hyphen.
+        let d = tmp("c1");
+        let p = d.join("genes.tsv");
+        std::fs::write(&p, "re\u{85}gion\tge\u{a0}ne\tfi\u{ad}eld\n").unwrap();
+        let path = p.display().to_string();
+        let err = load_genes(&path).unwrap_err().0;
+        assert_eq!(
+            err,
+            format!(
+                "{path}: header ['re\\x85gion', 'ge\\xa0ne', 'fi\\xadeld'], \
+                 want ['region', 'gene', 'field', 'reading', 'source']"
+            )
+        );
+        let _ = std::fs::remove_dir_all(d);
     }
 }

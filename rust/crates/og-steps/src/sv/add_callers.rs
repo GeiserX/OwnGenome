@@ -183,7 +183,7 @@ impl fmt::Display for Error {
             Error::BadPos(p, n, pos) => write!(
                 f,
                 "{p}: record {n}: POS {} is not a whole number",
-                og_filters::py_repr(pos)
+                crate::consumer::py_repr(pos)
             ),
             Error::Write(e) => write!(f, "cannot write the output: {e}"),
         }
@@ -653,7 +653,7 @@ fn opts(argv: &[String]) -> Result<Opts, u8> {
     let Some(sex) = Sex::parse(sex) else {
         let e = ArgError::Usage(format!(
             "argument --sex: invalid choice: {} (choose from 'male', 'female', '')",
-            og_filters::py_repr(sex)
+            crate::consumer::py_repr(sex)
         ));
         return Err(args::report(&SPEC, &e));
     };

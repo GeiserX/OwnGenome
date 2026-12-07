@@ -1033,8 +1033,8 @@ pub fn outside_calls(
             if dip.is_empty() || dip.contains(['\t', '\n']) {
                 return Err(Error(format!(
                     "refusing to write a malformed call ({}, {})",
-                    og_filters::py_repr(r.gene),
-                    og_filters::py_repr(dip)
+                    crate::consumer::py_repr(r.gene),
+                    crate::consumer::py_repr(dip)
                 )));
             }
             let _ = writeln!(calls, "{}\t{dip}", r.gene);
