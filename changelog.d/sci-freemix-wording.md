@@ -1,0 +1,1 @@
+- The QC guide no longer calls FREEMIX 1-3% usual and below 1% clean; the reports and guide say that DNA from a relative reads lower than it is.
