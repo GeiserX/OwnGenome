@@ -1,0 +1,2 @@
+- `og report charts` no longer exits 1 after it has written the charts file when a section's `state` cannot be read. It counts that section as `unreadable` in its last line and exits 0, as `og report render` does on the same summary.
+- `og facts` writes the facts file through og's shared atomic writer. When it replaces a file with a stricter mode, such as 0400, the new file keeps that mode instead of 0600. When og runs as root and `NXF_OWNER` names a numeric `uid:gid`, the new file goes to that owner, as every other og output does.
