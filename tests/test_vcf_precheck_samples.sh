@@ -270,6 +270,31 @@ else
   fail "VCF_PRECHECK on tagged filtered input: rc=${RC}, output: ${OUT}"
 fi
 
+# FILTER describes site filters, not the assay: a tagged array VCF whose
+# records say PASS stays on the review route and out of PGx without the
+# opt-in. Its copy keeps the FILTER values as given (nothing is relaxed).
+awk -F'\t' -v OFS='\t' '!/^#/ { $7 = "PASS" } { print }' "${WORK}/array.vcf" > "${WORK}/array-pass.vcf"
+awk -F'\t' -v OFS='\t' '!/^#/ && ++n == 1 { $7 = "PASS" } { print }' "${WORK}/array.vcf" > "${WORK}/array-mixed.vcf"
+awk '/^#CHROM/ { print "##PGP_SOURCE=genotyping_array" } !/^##source=/ { print }' \
+  "${WORK}/array-pass.vcf" > "${WORK}/pgp-pass.vcf"
+for case in array-pass array-mixed pgp-pass; do
+  run_precheck "${WORK}/${case}.vcf"
+  copy="${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz"
+  if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=array_review' <<<"$OUT" && [ -f "${copy}.tbi" ] &&
+     diff -q <(gzip -dc "${TASK_DIR}/input.vcf.gz") <(gzip -dc "$copy") >/dev/null; then
+    pass "VCF_PRECHECK keeps a tagged array VCF with PASS records (${case}) out of PGx by default"
+  else
+    fail "VCF_PRECHECK sent tagged array input with PASS records (${case}) past the PGx opt-in: rc=${RC}, output: ${OUT}"
+  fi
+  run_precheck "${WORK}/${case}.vcf" true
+  if [ "$RC" -eq 0 ] && grep -qx 'FILTER_STATUS=pass' <<<"$OUT" &&
+     [ ! -e "${TASK_DIR}/S1.unfiltered_as_pass.vcf.gz" ]; then
+    pass "VCF_PRECHECK uses a tagged array VCF with PASS records (${case}) as given with explicit opt-in"
+  else
+    fail "VCF_PRECHECK on opted-in tagged input with PASS records (${case}): rc=${RC}, output: ${OUT}"
+  fi
+done
+
 # --- FORMAT order: never read a depth value as the genotype -------------------
 # Only the second record is malformed: checking the header or first record
 # alone cannot catch it. Repeated errors must name the first bad record.

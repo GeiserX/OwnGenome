@@ -13,8 +13,11 @@
                      stops the run naming the sample
       unfiltered   — --allow_unfiltered enables the PASS copy for all steps
                      when the VCF has FILTER '.' records
-      array_review — a tagged all-dot chip-to-vcf export gets a PASS copy
-                     for clinical filter and slivar. PGx requires opt-in.
+      array_review — a tagged array VCF (##source=OwnGenome-chip-to-vcf or
+                     ##PGP_SOURCE=genotyping_array): all-dot, or with PASS
+                     records but no --allow_unfiltered. It gets a copy for
+                     clinical filter and slivar. PGx requires opt-in,
+                     whatever the FILTER values say.
     The working copy rewrites FILTER '.' to PASS and preserves other FILTER
     values and the source tag.
     The fallback applies only when the file has no PASS record at all, and
@@ -229,22 +232,44 @@ process VCF_PRECHECK {
     fi
     echo "${meta.id}: gVCF \${GVCF}, reference-block records \${N_BLOCKS}"
 
-    if [ "\${N_PASS}" -gt 0 ]; then
+    # Array provenance, as og_clinvar::array_source reads it. FILTER says
+    # which site filters a record passed, not which assay made the call, so
+    # a tagged array VCF whose records say PASS still needs the opt-in for PGx.
+    ARRAY=0
+    if grep -Fxq -e '##source=OwnGenome-chip-to-vcf' -e '##PGP_SOURCE=genotyping_array' header.txt; then
+        ARRAY=1
+    fi
+
+    if [ "\${N_PASS}" -gt 0 ] && [ "\${ARRAY}" -eq 1 ] && [ "${allow_unfiltered}" != "true" ]; then
+        FILTER_STATUS=array_review
+    elif [ "\${N_PASS}" -gt 0 ]; then
         FILTER_STATUS=pass
     elif [ "\${N_DOT}" -eq 0 ]; then
         FILTER_STATUS=no_pass
     elif [ "${allow_unfiltered}" = "true" ]; then
         FILTER_STATUS=unfiltered
-    elif [ "\${N_OTHER}" -eq 0 ] && grep -Fxq '##source=OwnGenome-chip-to-vcf' header.txt; then
+    elif [ "\${N_OTHER}" -eq 0 ] && [ "\${ARRAY}" -eq 1 ]; then
         FILTER_STATUS=array_review
     else
         FILTER_STATUS=no_pass
     fi
 
+    # The copy relaxes FILTER '.' only when no record says PASS; a tagged
+    # array VCF with PASS records keeps its FILTER values as given.
+    RELAX=0
+    if [ "\${N_PASS}" -eq 0 ]; then
+        RELAX=1
+    fi
+    if [ "\${FILTER_STATUS}" = "array_review" ] && [ "\${RELAX}" -eq 1 ]; then
+        echo "WARNING: ${meta.id} is a genotyping array VCF with no PASS record (array_review: PGx only with --allow_unfiltered), treating FILTER '.' as PASS in the working copy" >&2
+    elif [ "\${FILTER_STATUS}" = "array_review" ]; then
+        echo "WARNING: ${meta.id} is a genotyping array VCF (array_review): FILTER PASS does not enable PGx on array calls without --allow_unfiltered" >&2
+    elif [ "\${FILTER_STATUS}" = "unfiltered" ]; then
+        echo "WARNING: ${meta.id} has no PASS record (unfiltered), treating FILTER '.' as PASS in the working copy" >&2
+    fi
     if [ "\${FILTER_STATUS}" = "unfiltered" ] || [ "\${FILTER_STATUS}" = "array_review" ]; then
-        echo "WARNING: ${meta.id} has no PASS record (\${FILTER_STATUS}), treating FILTER '.' as PASS in the working copy" >&2
         bcftools view "checked/${vcf.name}" \\
-            | awk -F'\\t' -v OFS='\\t' '/^#/ { print; next } \$7 == "." { \$7 = "PASS" } { print }' \\
+            | awk -F'\\t' -v OFS='\\t' -v relax="\${RELAX}" '/^#/ { print; next } relax && \$7 == "." { \$7 = "PASS" } { print }' \\
             | bcftools view -Oz -o ${meta.id}.unfiltered_as_pass.vcf.gz
         bcftools index -t ${meta.id}.unfiltered_as_pass.vcf.gz
     fi

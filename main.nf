@@ -767,7 +767,7 @@ workflow {
     ch_vcf = ch_pgx_vcf.mix(
         ch_vcf_checked.array_review
             .map { id, meta, vcf, idx, status, counts ->
-                log.warn "Sample '${id}': no PASS record in ${vcf.name} (${counts}). " +
+                log.warn "Sample '${id}': ${vcf.name} is a genotyping array VCF (${counts}). " +
                          "Clinical review is available. To include this VCF in PGx, add --allow_unfiltered."
                 [meta, vcf, idx]
             }
