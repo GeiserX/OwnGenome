@@ -43,8 +43,8 @@
 #   low-prevalence one). Step 41 lists first the systems where the genome predicts the person
 #   lacks one.
 # null_on: for a null row of a system with two-allele sites (Kell, Kidd), the antigens the null
-#   allele is found with in the ISBT allele table, first choice first. Phase is not read, so a
-#   null copy is placed on a chromosome that carries them.
+#   allele is found with in the ISBT allele table, first choice first. A null copy is placed on a
+#   chromosome that carries them, unless a shared phase set with the antigen site says which.
 # The RhD depth regions (the RHD gene, its ten exons and two flanks outside the common RHD
 #   deletion) are the RHD row of bin/cn_loci.tsv; step 41 adds them to this table's sites for bedcov.
 # caveat: why a short-read call at that site is less certain (confidence low in the table).

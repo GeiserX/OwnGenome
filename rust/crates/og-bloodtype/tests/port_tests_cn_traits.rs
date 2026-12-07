@@ -1563,6 +1563,54 @@ fn s14_two_null_copies_need_no_pair_site() {
     c.done();
 }
 
+/// SLC14A1 c.342-1G>A is found with Jka (JK*01N.06) and with Jkb
+/// (JK*02N.01). One null copy beside a heterozygous c.838 silences the
+/// antigen on its own chromosome: a shared phase set says which, and the
+/// two phases read opposite phenotypes. Unphased, the row keeps the
+/// table's first choice, names the other phenotype and is not high.
+#[test]
+fn kidd_places_a_null_by_phase() {
+    let mut c = Checks::default();
+    let ps = |name: &str, gt: &str| vl(name, gt).replace("\tGT\t", "\tGT:PS\t");
+    // c.838 A (Jkb) on the second chromosome.
+    let with_jkb = run30(&[ps("JK_838", "0|1:7"), ps("JK_01N06", "0|1:7")]);
+    c.eq(
+        "the null on the Jkb chromosome: Jk(a+b-)",
+        with_jkb.ph("Kidd"),
+        "Jk(a+b-)".to_owned(),
+    );
+    c.eq(
+        "the note says phase placed it",
+        has(
+            &with_jkb.note("Kidd"),
+            "phase places the null copy SLC14A1 c.342-1G>A, c.342-1G>C with Jkb",
+        ),
+        true,
+    );
+    let with_jka = run30(&[ps("JK_838", "0|1:7"), ps("JK_01N06", "1|0:7")]);
+    c.eq(
+        "the null on the Jka chromosome (JK*01N.06/JK*02): Jk(a-b+)",
+        with_jka.ph("Kidd"),
+        "Jk(a-b+)".to_owned(),
+    );
+    // Different phase sets: not resolved.
+    let apart = run30(&[ps("JK_838", "0|1:7"), ps("JK_01N06", "1|0:9")]);
+    let unphased = run30(&[vl("JK_838", "0/1"), vl("JK_01N06", "0/1")]);
+    for (what, t) in [("different phase sets", &apart), ("unphased", &unphased)] {
+        c.eq(
+            &format!("{what}: the table's first choice, not high"),
+            (t.ph("Kidd"), t.cf("Kidd") == "high"),
+            ("Jk(a+b-)".to_owned(), false),
+        );
+        c.eq(
+            &format!("{what}: the note names the other phenotype"),
+            has(&t.note("Kidd"), "the phenotype would be Jk(a-b+)"),
+            true,
+        );
+    }
+    c.done();
+}
+
 // Platelets (HPA) and neutrophils (HNA).
 
 /// (system, chrom, GRCh38 position, REF, ALT, rsid)

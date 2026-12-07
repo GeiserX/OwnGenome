@@ -584,35 +584,82 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
         return unknown(system, &[], &nc.extra.join("; "));
     }
     let n = nc.copies.len();
-    // What each null copy silences: one allele at every site, the one of its
-    // null_on column first (the chromosome the ISBT table finds it on), else
-    // the other.
-    let mut left: Vec<(&str, Left)> = Vec::new();
-    for &name in names {
-        if let Some(n) = sites[name].n {
-            left.push((name, site_left(&sites[name], n)));
-        }
-    }
-    for &x in &nc.copies {
-        let prefer: Vec<&str> = x.row.null_on.split_whitespace().collect();
-        for (name, cnt) in &mut left {
-            let r = &sites[*name].row;
-            let pick = prefer
-                .iter()
-                .find(|a| count(cnt, a) > 0)
-                .map(|a| (*a).to_owned())
-                .or_else(|| {
-                    [&r.ref_means, &r.alt_means]
-                        .into_iter()
-                        .find(|a| count(cnt, a) > 0)
-                        .cloned()
-                })
-                .expect("a site holds two copies, more than the null copies take");
-            if let Some(c) = cnt.iter_mut().rev().find(|(a, _)| *a == pick) {
-                c.1 -= 1;
+    // What each null copy silences: one allele at every site. A shared
+    // phase set with a heterozygous site says which: the allele on the null
+    // copy's chromosome. Without it, the one of its null_on column first
+    // (the chromosome the ISBT table finds it on), else the other. A null
+    // the table finds with both alleles of a heterozygous site, unphased,
+    // could sit with either: `flip` takes the other one, and `unsure` names
+    // the sites where that changes the answer.
+    let allocate = |flip: bool| {
+        let mut left: Vec<(&str, Left)> = Vec::new();
+        let (mut unsure, mut phased) = (Vec::new(), Vec::new());
+        for &name in names {
+            if let Some(n) = sites[name].n {
+                left.push((name, site_left(&sites[name], n)));
             }
         }
-    }
+        for &x in &nc.copies {
+            let prefer: Vec<&str> = x.row.null_on.split_whitespace().collect();
+            for (name, cnt) in &mut left {
+                let s = &sites[*name];
+                let r = &s.row;
+                let by_phase = match (&x.phase, &s.phase) {
+                    (Some(p), Some(q))
+                        if x.n == Some(1)
+                            && s.n == Some(1)
+                            && p.block == q.block
+                            && p.alt_on[0] != p.alt_on[1]
+                            && q.alt_on[0] != q.alt_on[1] =>
+                    {
+                        Some(if p.alt_on == q.alt_on {
+                            r.alt_means.clone()
+                        } else {
+                            r.ref_means.clone()
+                        })
+                    }
+                    _ => None,
+                }
+                .filter(|a| count(cnt, a) > 0);
+                let either = by_phase.is_none()
+                    && [&r.ref_means, &r.alt_means]
+                        .iter()
+                        .all(|a| count(cnt, a) > 0 && prefer.contains(&a.as_str()));
+                let mut pick = by_phase.clone().unwrap_or_else(|| {
+                    prefer
+                        .iter()
+                        .find(|a| count(cnt, a) > 0)
+                        .map(|a| (*a).to_owned())
+                        .or_else(|| {
+                            [&r.ref_means, &r.alt_means]
+                                .into_iter()
+                                .find(|a| count(cnt, a) > 0)
+                                .cloned()
+                        })
+                        .expect("a site holds two copies, more than the null copies take")
+                });
+                if either {
+                    let other = if pick == r.ref_means {
+                        &r.alt_means
+                    } else {
+                        &r.ref_means
+                    };
+                    unsure.push((x.row.hgvs.clone(), pick.clone(), other.clone()));
+                    if flip {
+                        pick = other.clone();
+                    }
+                }
+                if by_phase.is_some() {
+                    phased.push((x.row.hgvs.clone(), pick.clone()));
+                }
+                if let Some(c) = cnt.iter_mut().rev().find(|(a, _)| *a == pick) {
+                    c.1 -= 1;
+                }
+            }
+        }
+        (left, unsure, phased)
+    };
+    let (mut left, unsure, phased) = allocate(false);
     // Two null copies silence both chromosomes: a pair site with no call
     // still lacks both antigens.
     if n >= 2 {
@@ -647,13 +694,53 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
     }
     let mut used_all = used.clone();
     used_all.extend(nulls.iter().copied().filter(|s| s.n.is_some()));
-    let conf = if missing.is_empty() {
+    let mut conf = if missing.is_empty() {
         null_confidence(&used_all, &nc)
     } else {
         "low"
     };
     let mut extra: Vec<String> = missing.iter().map(|s| status_part(s)).collect();
     extra.extend(nc.extra.iter().cloned());
+    for (hgvs, on) in &phased {
+        extra.push(format!("phase places the null copy {hgvs} with {on}"));
+    }
+    // The answer if each unphased null copy sat with the other allele.
+    let other: Vec<String> = if unsure.is_empty() || n >= 2 {
+        Vec::new()
+    } else {
+        let (other_left, _, _) = allocate(true);
+        let other_of = |name: &str| other_left.iter().find(|(n, _)| *n == name).map(|(_, l)| l);
+        names
+            .iter()
+            .map(
+                |&name| match pair_part(name, &sites[name], other_of(name)) {
+                    Some((p, _)) => p,
+                    None => format!(
+                        "{} {NOT_DETERMINED}",
+                        pair(name).expect("a two-allele site").label
+                    ),
+                },
+            )
+            .collect()
+    };
+    if !other.is_empty() && other != parts {
+        let each: Vec<String> = unsure
+            .iter()
+            .map(|(hgvs, on, alt)| {
+                format!("{hgvs} is placed with {on} but is also found with {alt}")
+            })
+            .collect();
+        let alts: Vec<&str> = unsure.iter().map(|(_, _, alt)| alt.as_str()).collect();
+        extra.push(format!(
+            "phase not resolved: {}; placed with {}, the phenotype would be {}",
+            each.join("; "),
+            alts.join(" and "),
+            other.join(" ")
+        ));
+        if conf == "high" {
+            conf = "medium";
+        }
+    }
     let placed: Vec<&Site> = nc
         .found
         .iter()
@@ -667,7 +754,9 @@ fn system_pairs(system: &str, names: &[&str], sites: &Genotyped) -> Row {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    if placed.len() == 1 {
+    if !phased.is_empty() {
+        // Placed by phase: the note above says where.
+    } else if placed.len() == 1 {
         extra.push(format!(
             "each null copy is placed with {} first, the alleles the ISBT table finds it with (phase relative to antigen markers is not read)",
             on(placed[0])
