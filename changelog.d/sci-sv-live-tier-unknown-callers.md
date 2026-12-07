@@ -1,0 +1,1 @@
+- Stop putting a class 5 structural variant in the live page's "act" tier when its caller support is unknown or a single caller: the finding is now a possible change to review, its text names the caller support, and it says the change needs confirmation with another test. Two or more callers keep the act tier.
