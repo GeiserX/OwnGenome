@@ -19,7 +19,7 @@
   Inferred sex: male
   Declared sex: male
   Sex from the reads (somalier): male (declared and measured sex agree)
-  Contamination (VerifyBamID2 FREEMIX): 0.0010 (warning above )
+  Contamination (VerifyBamID2 FREEMIX): 0.0010 (warning above ; a relative's DNA reads lower than it is)
   Mean depth is an average over the genome: some genes get far fewer reads, and the gene callability card lists those. The sex, identity and contamination checks catch a swapped or mixed sample, not every lab error.
 
 ## Variant Calling (DeepVariant)

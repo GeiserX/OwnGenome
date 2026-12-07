@@ -145,7 +145,9 @@ pub fn freemix_text(q: &Section<'_>) -> Result<String, Malformed> {
     let mut result = if warned {
         format!("{freemix} (above {warn}: possible contamination, see docs/33-sample-qc.md{few})")
     } else {
-        format!("{freemix} (warning above {warn}{few})")
+        // VerifyBamID2 models the other person from population allele
+        // frequencies, so DNA from a relative reads lower than it is.
+        format!("{freemix} (warning above {warn}; a relative's DNA reads lower than it is{few})")
     };
     if warned && let Some(reason) = uncertainty {
         result += ". The estimate is uncertain";

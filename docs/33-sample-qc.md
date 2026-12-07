@@ -113,8 +113,8 @@ The HTML report (step 24) shows the inferred sex, FREEMIX and any duplicate in i
 | Sex check `ok` | somalier's sex matches yours | Nothing |
 | Sex check `mismatch` | The reads say the other sex | Check the sample's origin first. A sex-chromosome aneuploidy (47,XXY, 45,X) is the other explanation: the reports name it when the copy numbers say so (below); then `SEX_CHECK=warn` |
 | Sex `unknown` | Fewer than 11 chrX sites have a genotype, or allele balance looks like more than one person | Nothing on a targeted or sliced BAM; on a whole genome, look at FREEMIX |
-| FREEMIX below 0.01 | Clean | Nothing |
-| FREEMIX 0.01 to 0.03 | Trace contamination, usual for a library | Nothing |
+| FREEMIX below 0.01 | Little DNA from an unrelated person; a relative's DNA reads lower than it is (Notes below) | Nothing |
+| FREEMIX 0.01 to 0.03 | A low-level mixture, under the warning threshold (`FREEMIX_WARN`) | Well above 0.02, VerifyBamID's authors advise a closer look: read heterozygous calls and the low-fraction estimates (mosaic loss, CHIP) with care |
 | FREEMIX above 0.03 | About that share of the reads are someone else's | Treat heterozygous calls with care; ask the lab whether it can resequence |
 | `contamination_confidence uncertain` | FREEMIX rests on fewer than 5,000 markers, or VerifyBamID2 skipped its marker check | Read FREEMIX as a rough estimate. Normal on a targeted or sliced BAM; on a whole genome, check the depth |
 | `same_person_as` set | Two samples of the run share their genome (relatedness 0.9 or more) | A duplicate row, a resequenced sample, an identical twin, or a swap |
@@ -141,5 +141,6 @@ Both tools read the BAM only at their sites (17,766 for somalier, 100,000 for Ve
 ## Notes
 - The CI fixture holds only small slices of HG002, with 2 of somalier's chrX sites and 320 of VerifyBamID2's markers: somalier reports `unknown` there, and VerifyBamID2 runs without its marker check. The end-to-end case adds sites at the slice's own chrX calls to show the sex check stop a female-declared HG002, and mixes about 10% of HG001's reads into HG002 to show FREEMIX rise above 0.03.
 - somalier stops with `sequence chr11 not found in fasta` when the reference lacks a contig its sites file names. Every full GRCh38 FASTA has chr1 to chr22, chrX and chrY; for a cut-down reference, give `SOMALIER_SITES` a copy of the sites without the missing contigs, as the end-to-end case does for its 14-contig fixture reference.
+- FREEMIX reads a mixture with a relative's DNA as smaller than it is. VerifyBamID2 models the second person from population allele frequencies, and a parent, child or sibling shares many of the sample's alleles ([Yoon et al., Genome Res 2022](https://doi.org/10.1101/gr.276794.122)). So a FREEMIX under the warning threshold does not rule out a mix-up with a family member's sample.
 - VerifyBamID2's panel is GRCh38 (`b38`); for a GRCh37 BAM the pipeline would need the `b37` files, which it does not install.
 - somalier compares samples only inside one `somalier relate` call: a Nextflow run relates every sample of its samplesheet. To compare samples run at different times with the bash step, run `somalier relate --infer --sites <sites> -o out */qc/somalier/*.somalier` in `SOMALIER_IMAGE` over their `.somalier` files.
