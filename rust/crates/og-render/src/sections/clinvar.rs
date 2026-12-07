@@ -314,6 +314,32 @@ pub fn call_text(h: &D<'_>) -> Result<String, Malformed> {
 pub const CONFIRMATION_COUNT_LABEL: &str =
     "Calls needing confirmation, omitted from the confident count";
 
+/// The label of the counted hits the cDNA read check flagged.
+pub const CDNA_COUNTED_LABEL: &str =
+    "Of these, flagged by the cDNA read check (possible cDNA contamination: check the reads)";
+
+/// How many hits of the P/LP count (above the call floor) the cDNA read
+/// check flagged; none when the check did not run. A flagged hit stays in
+/// the count, so the headline says how many of its calls the reads put in
+/// doubt.
+pub fn counted_cdna_flagged(d: &D<'_>) -> Result<Option<usize>, Malformed> {
+    if !d.has("cdna_flagged") {
+        return Ok(None);
+    }
+    let mut n = 0;
+    for hit in list_or_empty(d, "hits")? {
+        if hit.flag("low_confidence")? {
+            continue;
+        }
+        if let Some(c) = hit.get("cdna")?
+            && c.get("check")?.is_some_and(|w| w.is("flagged"))
+        {
+            n += 1;
+        }
+    }
+    Ok(Some(n))
+}
+
 /// Counts the calls held for confirmation and the calls below the numeric floor.
 /// Retains the saved count when there are no held calls, including older summaries.
 pub fn call_quality_counts(d: &D<'_>) -> Result<(usize, Option<Value>), Malformed> {
@@ -564,6 +590,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         "  Pathogenic/Likely Pathogenic hits: {}",
         d.s("count")?
     ));
+    if let Some(n) = counted_cdna_flagged(&d)?.filter(|&n| n > 0) {
+        w.push(format!("  {CDNA_COUNTED_LABEL}: {n}"));
+    }
     w.extend(floor_lines(&d)?.into_iter().map(|line| format!("  {line}")));
     w.push(format!("  ClinVar file date: {}", clinvar_release(s)?));
     let hits = d.at("hits")?;
@@ -738,6 +767,15 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
             Line::Stat(
                 CONFIRMATION_COUNT_LABEL.to_owned(),
                 Inline::Badge(held.to_string(), Colour::Yellow),
+            ),
+        );
+    }
+    if let Some(n) = counted_cdna_flagged(d)?.filter(|&n| n > 0) {
+        body.insert(
+            1,
+            Line::Stat(
+                CDNA_COUNTED_LABEL.to_owned(),
+                Inline::Badge(n.to_string(), Colour::Red),
             ),
         );
     }

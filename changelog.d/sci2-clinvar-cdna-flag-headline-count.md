@@ -1,0 +1,1 @@
+- The ClinVar headline in both reports and on the live page now says how many of the counted P/LP calls the cDNA read check flagged as possible cDNA contamination ("Of these, flagged by the cDNA read check"). Such a call still counts; before, the headline gave no sign that some of its calls were in doubt, and the live page did not show the flag count at all.

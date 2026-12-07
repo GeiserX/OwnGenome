@@ -72,6 +72,9 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
     let d = sec.data;
     let mut out = Adapter::default();
     out.fact("P/LP matches", default(d, "count", "0"));
+    if let Some(n) = clinvar::counted_cdna_flagged(&D::of(&sec))?.filter(|&n| n > 0) {
+        out.fact(clinvar::CDNA_COUNTED_LABEL, n.to_string());
+    }
     let by = val(d, "by_stars");
     out.fact(
         "By review stars (4/3/2/1/0)",
@@ -311,6 +314,26 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn a_counted_call_the_read_check_flagged_is_named_beside_the_count() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":1, "by_stars":{}, "low_confidence":0, "call_floor":{"GQ":30,"DP":10}, "cdna_flagged":1,
+              "hits":[
+                {"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"het","gene":"GENEA",
+                 "significance":"Pathogenic","stars":2,"gq":50,"dp":30,"low_confidence":false,
+                 "cdna":{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads",
+                         "alt_reads":8,"alt_clipped":8,"ref_reads":6,"ref_clipped":0}}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let facts = card(&summary).unwrap().facts;
+        assert!(
+            facts.contains(&strings([clinvar::CDNA_COUNTED_LABEL, "1"])),
+            "{facts:?}"
+        );
     }
 
     #[test]

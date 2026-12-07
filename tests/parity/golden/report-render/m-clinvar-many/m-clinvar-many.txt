@@ -14,6 +14,7 @@
 ## ClinVar Pathogenic Screen
 ---
   Pathogenic/Likely Pathogenic hits: 30
+  Of these, flagged by the cDNA read check (possible cDNA contamination: check the reads): 7
   Calls needing confirmation, listed separately: 18
   Low-confidence calls (GQ below 20 or DP below 8), listed but not counted above: 12
   ClinVar file date: unknown

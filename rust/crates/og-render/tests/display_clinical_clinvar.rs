@@ -142,6 +142,52 @@ fn the_conflicting_records_get_a_review_list_of_their_own() {
     }
 }
 
+/// A ClinVar section of two counted hits, one flagged by the cDNA read
+/// check, and a flagged hit below the call floor.
+const CDNA_FLAGGED: &str = r#""clinvar": {"title": "ClinVar screen", "state": "ok", "data": {
+            "count": 2, "by_stars": {"4": 0, "3": 0, "2": 2, "1": 0, "0": 0}, "low_confidence": 1,
+            "call_floor": {"GQ": 30, "DP": 10}, "cdna_flagged": 2,
+            "hits": [
+              {"chrom": "chr2", "pos": 47403191, "ref": "C", "alt": "T", "genotype": "het", "gene": "DEMOA",
+               "significance": "Pathogenic", "review_status": "criteria provided, multiple submitters, no conflicts",
+               "stars": 2, "gq": 50, "dp": 30, "low_confidence": false,
+               "cdna": {"check": "flagged", "note": "possible cDNA/transgene contamination: check the reads",
+                        "alt_reads": 8, "alt_clipped": 8, "ref_reads": 6, "ref_clipped": 0}},
+              {"chrom": "chr3", "pos": 100, "ref": "G", "alt": "A", "genotype": "het", "gene": "DEMOB",
+               "significance": "Pathogenic", "review_status": "criteria provided, multiple submitters, no conflicts",
+               "stars": 2, "gq": 50, "dp": 30, "low_confidence": false,
+               "cdna": {"check": "clear", "note": "", "alt_reads": 8, "alt_clipped": 0, "ref_reads": 6, "ref_clipped": 0}},
+              {"chrom": "chr4", "pos": 100, "ref": "G", "alt": "A", "genotype": "het", "gene": "DEMOC",
+               "significance": "Pathogenic", "review_status": "criteria provided, multiple submitters, no conflicts",
+               "stars": 2, "gq": 9, "dp": 4, "low_confidence": true,
+               "cdna": {"check": "flagged", "note": "possible cDNA/transgene contamination: check the reads",
+                        "alt_reads": 3, "alt_clipped": 3, "ref_reads": 1, "ref_clipped": 0}}]}}"#;
+
+/// A hit the cDNA read check flagged stays in the P/LP count; the headline
+/// says how many of the counted calls it flagged (the low-confidence one,
+/// not counted, is left out of that number).
+#[test]
+fn the_headline_says_how_many_counted_calls_the_read_check_flagged() {
+    let [text, html] = reports(CDNA_FLAGGED);
+    assert!(
+        text.contains(
+            "  Pathogenic/Likely Pathogenic hits: 2\n  Of these, flagged by the cDNA read check \
+             (possible cDNA contamination: check the reads): 1\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        html.contains(
+            "Of these, flagged by the cDNA read check (possible cDNA contamination: check the \
+             reads)</span><span class=\"value\"><span class=\"badge badge-red\">1<"
+        ),
+        "{html}"
+    );
+    let none = CDNA_FLAGGED.replace(r#""check": "flagged""#, r#""check": "clear""#);
+    let [text, html] = reports(&none);
+    assert!(!text.contains("Of these, flagged") && !html.contains("Of these, flagged"));
+}
+
 /// `report` without the lines that hold `marks`: what is left must be the
 /// report of the same summary without the list, so the list touches no count.
 fn without(report: &str, marks: &[&str]) -> String {
