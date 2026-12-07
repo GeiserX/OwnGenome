@@ -268,3 +268,24 @@ fn cache_hit_and_a_changed_input() {
     );
     std::fs::remove_dir_all(&cache).unwrap();
 }
+
+/// DEMO-002's file has sites on chr2 only and no run: the map cannot say
+/// there is no long run in the genome, only in what step 11 assessed.
+#[test]
+fn a_partial_roh_file_gives_no_genome_wide_negative() {
+    let (root, assets) = (data(), assets());
+    let m = og_map::build_person(&request(&root, &assets, "DEMO-002", b"")).unwrap();
+    let doc = decode(&og_map::doc::write(&m).unwrap());
+    let Value::Array(genome) = get(&doc, &["text", "genome"]) else {
+        panic!("text.genome is not a list")
+    };
+    let said: String = genome
+        .iter()
+        .map(|p| match get(p, &["t"]) {
+            Value::Str(t) => t.clone(),
+            _ => String::new(),
+        })
+        .collect();
+    assert_ne!(said, "No run of homozygosity of 5 Mb or more.");
+    assert!(said.contains("does not show sites on all 22 autosomes"), "{said}");
+}
