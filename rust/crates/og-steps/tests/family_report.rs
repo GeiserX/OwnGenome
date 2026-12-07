@@ -883,6 +883,87 @@ fn report_alleles_de_novo_compound_het_phase() {
     );
 }
 
+/// A candidate counts for the gene it was selected in (PGP_GENE) and for any
+/// gene where its own consequence is HIGH or MODERATE, never for a gene VEP
+/// names only as upstream, downstream or intronic.
+#[test]
+fn compound_het_pairs_only_in_a_gene_the_allele_qualifies_in() {
+    //             dad      kid      mum
+    let rows: Vec<Site> = vec![
+        ("chr4", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // stop-gain in GA, upstream of GB; from dad
+        ("chr4", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GB; from mum
+        ("chr5", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // stop-gain in GC, missense in GD; from dad
+        ("chr5", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GD; from mum
+        ("chr6", 100, "A", "G", vec!["0/1", "0/1", "0/0"]), // selected in GE (ranked entry intronic); from dad
+        ("chr6", 200, "C", "T", vec!["0/0", "0/1", "0/1"]), // missense in GE; from mum
+    ];
+    let samples = ["dad", "kid", "mum"];
+    let par = par();
+    let d = Tmp::new("report-genes");
+    prepare(&d, TRIO, KDM, &[]);
+    let out = d.j("out");
+    let members = d.j("out/members.tsv");
+    let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+    let rel = d.j("out/relationships.tsv");
+    run(&[
+        "check",
+        "--members",
+        &members,
+        "--pairs",
+        &pairs,
+        "--out",
+        &rel,
+    ]);
+    let vcf = joint(&d.j("family.vcf.gz"), &rows, &samples, false);
+    let cand = write(
+        &d.j("kid_clinical.vcf"),
+        &format!(
+            "{HEAD}#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tkid\n\
+             chr4\t100\t.\tA\tG\t50\tPASS\tCSQ=G|stop_gained|HIGH|GA,G|upstream_gene_variant|MODIFIER|GB;PGP_GENE=GA\tGT\t0/1\n\
+             chr4\t200\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|GB;PGP_GENE=GB\tGT\t0/1\n\
+             chr5\t100\t.\tA\tG\t50\tPASS\tCSQ=G|stop_gained|HIGH|GC,G|missense_variant|MODERATE|GD;PGP_GENE=GC\tGT\t0/1\n\
+             chr5\t200\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|GD;PGP_GENE=GD\tGT\t0/1\n\
+             chr6\t100\t.\tA\tG\t50\tPASS\tCSQ=G|intron_variant|MODIFIER|GE,G|downstream_gene_variant|MODIFIER|GF;PGP_GENE=GE\tGT\t0/1\n\
+             chr6\t200\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|GE,T|downstream_gene_variant|MODIFIER|GF;PGP_GENE=GE\tGT\t0/1\n"
+        ),
+    );
+    let kid_cand = format!("kid={cand}");
+    let (rc, log) = run(&[
+        "report",
+        "--members",
+        &members,
+        "--relationships",
+        &rel,
+        "--vcf",
+        &vcf,
+        "--candidates",
+        &kid_cand,
+        "--par-bed",
+        &par,
+        "--out-dir",
+        &out,
+    ]);
+    assert!(rc == 0, "report runs (exit {rc}): {log}");
+    let ch = tsv(&d.j("out/compound_het.tsv"));
+    let genes: Vec<&str> = ch.iter().map(|r| get(r, "gene")).collect();
+    assert!(
+        !genes.contains(&"GB"),
+        "GB: the stop-gain is only upstream of GB and must not pair there: {ch:?}"
+    );
+    assert!(
+        !genes.contains(&"GF"),
+        "GF: both alleles are only downstream of GF: {ch:?}"
+    );
+    assert!(
+        genes.contains(&"GD"),
+        "GD: a missense in GD on each copy pairs there: {ch:?}"
+    );
+    assert!(
+        genes.contains(&"GE"),
+        "GE: the gene the allele was selected in pairs: {ch:?}"
+    );
+}
+
 /// A daughter's X comes from both parents: an allele the father carries is
 /// not de novo.
 #[test]

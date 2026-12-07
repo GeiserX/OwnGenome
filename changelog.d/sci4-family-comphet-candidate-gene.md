@@ -1,0 +1,1 @@
+- Step 38's compound-het pairs now count a candidate only in the gene step 23 selected it in (`PGP_GENE`) and in genes where VEP gives it a HIGH or MODERATE impact. Before, every gene VEP named for the variant counted, so a stop-gain in one gene that was only upstream of a neighbouring gene could pair with a variant in that neighbour and be listed as both copies of it hit.

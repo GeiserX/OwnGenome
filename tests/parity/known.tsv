@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional family report expectations after the compound-het gene rule: a candidate counts only in the gene step 23 selected it in (PGP_GENE) or a gene where its CSQ impact is HIGH or MODERATE.
+family	report-trio	out/compound_het.tsv	chr2:200 names G3 only with an impact that is neither HIGH nor MODERATE, so the G3 pair is gone
+family	report-trio	out/family_report.md	the pair count drops from 3 to 2 with the G3 pair
+family	report-trio	stdout	the pair count drops from 3 to 2 with the G3 pair

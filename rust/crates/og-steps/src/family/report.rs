@@ -75,12 +75,17 @@ fn is_primary(c: &[u8]) -> bool {
 type Genes = std::rc::Rc<Vec<String>>;
 type CandKey = (Vec<u8>, i64, Vec<u8>, Vec<u8>);
 
-/// `{(chrom, pos, ref, alt): genes}` of a candidate VCF: VEP's CSQ SYMBOL,
-/// else snpEff's ANN gene, else INFO/GENE.
+/// `{(chrom, pos, ref, alt): genes}` of a candidate VCF: the gene step 23
+/// selected the allele in (INFO/PGP_GENE) and VEP's CSQ SYMBOL of each entry
+/// whose IMPACT is HIGH or MODERATE, else snpEff's ANN gene, else INFO/GENE.
+/// A gene VEP names only for an upstream, downstream, intronic or other
+/// low-impact consequence is not one the allele hits, so a pair there would
+/// not be two hits in that gene. A CSQ without an IMPACT column counts every
+/// SYMBOL, as before, unless PGP_GENE names the gene.
 fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, Die> {
     let r = og_io::open(path).map_err(|e| Die::io(path, &e))?;
     let mut lines = og_vcf::Lines::new(r);
-    let (mut symbol, mut ann) = (None::<usize>, false);
+    let (mut symbol, mut impact, mut ann) = (None::<usize>, None::<usize>, false);
     let mut out = HashMap::new();
     let mut number = 0;
     while let Some(line) = lines.next_line().map_err(|e| Die::io(path, &e))? {
@@ -90,9 +95,9 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
                 let rest = &line[k + 8..];
                 let end = rest.iter().position(|&c| c == b'"').unwrap_or(rest.len());
                 if end > 0 {
-                    symbol = rest[..end]
-                        .split(|&c| c == b'|')
-                        .position(|f| f == b"SYMBOL");
+                    let fields = || rest[..end].split(|&c| c == b'|');
+                    symbol = fields().position(|f| f == b"SYMBOL");
+                    impact = fields().position(|f| f == b"IMPACT");
                 }
             }
             continue;
@@ -122,13 +127,21 @@ fn candidate_genes(path: &str) -> std::result::Result<HashMap<CandKey, Genes>, D
                 genes.push(g);
             }
         };
+        let selected = info
+            .get(&b"PGP_GENE"[..])
+            .copied()
+            .filter(|g| !g.is_empty() && *g != b".");
+        if let Some(g) = selected {
+            add(g);
+        }
         if let (Some(si), Some(csq)) = (symbol, info.get(&b"CSQ"[..])) {
             for entry in csq.split(|&b| b == b',') {
-                if let Some(g) = entry
-                    .split(|&b| b == b'|')
-                    .nth(si)
-                    .filter(|g| !g.is_empty())
-                {
+                let f: Vec<&[u8]> = entry.split(|&b| b == b'|').collect();
+                let hits = match impact {
+                    Some(ii) => matches!(f.get(ii), Some(&b"HIGH") | Some(&b"MODERATE")),
+                    None => selected.is_none(),
+                };
+                if let Some(g) = f.get(si).filter(|g| hits && !g.is_empty()) {
                     add(g);
                 }
             }
