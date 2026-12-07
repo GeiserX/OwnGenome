@@ -1,7 +1,7 @@
 # Step 17: Cancer Predisposition Screening with CPSR
 
 ## What This Does
-Screens germline variants against curated cancer predisposition gene panels to identify clinically actionable cancer risk variants. CPSR uses its own panels sourced from Genomics England PanelApp and other curated databases — these are cancer-focused and distinct from the ACMG SF list of secondary findings (which also includes cardiac and metabolic genes not covered by CPSR).
+Screens germline variants against curated cancer predisposition gene panels to identify clinically actionable cancer risk variants. CPSR uses its own panels sourced from Genomics England PanelApp and other curated databases — these are cancer-focused and distinct from the ACMG SF list of secondary findings. By default step 17 also turns on CPSR's secondary findings, which adds the ACMG SF genes outside the cancer panels (such as cardiac and metabolic ones); `CPSR_SECONDARY_FINDINGS=false` turns them off (see Notes).
 
 ## Why
 ClinVar screening (step 6) finds known pathogenic variants, but CPSR applies ACMG/AMP classification criteria to novel or rare variants in cancer predisposition genes — catching variants ClinVar hasn't yet classified.
