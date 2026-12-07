@@ -125,8 +125,8 @@ Output:
 }
 ```
 
-- `run.state` is one of `none`, `running`, `done` or `failed`.
-- `report.state` is one of `missing`, `ready`, `stale` or `unreadable`.
+- `run.state` is one of `none`, `running`, `done`, `failed`, `updating`, `unreadable` or `too_large`.
+- `report.state` is one of `missing`, `ready`, `stale`, `updating`, `unreadable`, `too_large` or `malformed`. `unreadable` means the file is there but the server cannot read it, most often a file permission; trying again does not help. `updating` means it changed while it was read; try again.
 - `settings.secondary_findings` is one of `shown`, `off` or `unknown`.
 - The status level never gives finding counts. Counts are findings data.
 - There are no host paths and no folder names. The sample is the alias.
