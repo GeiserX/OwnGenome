@@ -1220,6 +1220,33 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
         );
         assert!(!txt.contains("no deletion or duplication"));
     });
+    // Half the DAZ copies is the partial AZFc pattern, not a complete
+    // AZFc deletion; none is the complete one.
+    d.put(INTERVALS, format!("{IV_COLS}AZFc_DAZ\tAZFc (DAZ1 to DAZ4 added up, gr/gr and b2/b3 leave two)\tchrY\t23129353\t24907040\tcalled\t2\t4\tdeletion\t2.04\t.\n"));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "chrY:23129354-24907040), 2 of 4 copies; a reduced DAZ count: possibly a partial AZFc deletion (gr/gr or b2/b3), which read depth cannot tell apart; such a partial deletion is a modest risk factor whose effect differs between populations and Y lineages, not a cause of infertility by itself",
+            ],
+        );
+        assert!(!txt.contains("complete AZFc deletion"), "{txt}");
+        has(
+            card(html, "SMN1/SMN2 Copy Number (Parascopy)"),
+            &[
+                "<td>deletion; a reduced DAZ count: possibly a partial AZFc deletion (gr/gr or b2/b3)",
+            ],
+        );
+    });
+    d.put(INTERVALS, format!("{IV_COLS}AZFc_DAZ\tAZFc (DAZ1 to DAZ4 added up, gr/gr and b2/b3 leave two)\tchrY\t23129353\t24907040\tcalled\t0\t4\tdeletion\t0.03\t.\n"));
+    with_reports(&d, |txt, _| {
+        has(
+            txt,
+            &[
+                "), 0 of 4 copies; no DAZ copy: the pattern of a complete AZFc deletion, a known cause of azoospermia or severe oligozoospermia; read depth does not give the breakpoints; unconfirmed\n",
+            ],
+        );
+    });
 }
 
 #[test]

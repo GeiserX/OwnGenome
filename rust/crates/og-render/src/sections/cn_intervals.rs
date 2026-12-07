@@ -74,6 +74,20 @@ pub fn summary(iv: Option<&Value>) -> Result<String, Malformed> {
     Ok(format!("{LABEL}: {rows} rows ({counts}); {end}"))
 }
 
+/// What a DAZ count under four means: the AZFc row adds up the four DAZ
+/// copies, so a complete AZFc deletion leaves none and the partial gr/gr
+/// and b2/b3 deletions leave two (Krausz 2024, PMID 37674303).
+pub fn azfc_reading(locus: &str, change: &str, copies: &str) -> Option<&'static str> {
+    if locus != "AZFc_DAZ" || change != "deletion" {
+        return None;
+    }
+    Some(if copies == "0" {
+        "no DAZ copy: the pattern of a complete AZFc deletion, a known cause of azoospermia or severe oligozoospermia; read depth does not give the breakpoints; unconfirmed"
+    } else {
+        "a reduced DAZ count: possibly a partial AZFc deletion (gr/gr or b2/b3), which read depth cannot tell apart; such a partial deletion is a modest risk factor whose effect differs between populations and Y lineages, not a cause of infertility by itself, and DAZ copy number also varies between Y lineages"
+    })
+}
+
 /// `chrom:start-end` (1-based) of an interval row of the table (BED).
 pub fn place(r: &Value) -> Result<String, Malformed> {
     let at = |k: &str| get(r, k, "an interval row");
@@ -106,14 +120,16 @@ pub fn lines(iv: Option<&Value>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![summary(iv)?];
     for r in changes(iv)? {
         let f = |k: &str| need(r, k, "an interval row").and_then(py);
+        let azfc = azfc_reading(&f("locus")?, &f("change")?, &f("copies")?);
         out.push(format!(
-            "  {}: {} ({}, {}), {} of {} copies",
+            "  {}: {} ({}, {}), {} of {} copies{}",
             capitalize(&f("change")?),
             f("name")?,
             f("locus")?,
             place(r)?,
             f("copies")?,
-            f("expected")?
+            f("expected")?,
+            azfc.map_or_else(String::new, |a| format!("; {a}"))
         ));
     }
     Ok(out)
@@ -135,7 +151,12 @@ pub fn html(iv: Option<&Value>) -> Result<Vec<Line>, Malformed> {
                 Cell::Text(f("locus")?),
                 Cell::Text(place(r)?),
                 Cell::Text(format!("{} of {}", f("copies")?, f("expected")?)),
-                Cell::Text(f("change")?),
+                Cell::Text(
+                    match azfc_reading(&f("locus")?, &f("change")?, &f("copies")?) {
+                        Some(a) => format!("{}; {a}", f("change")?),
+                        None => f("change")?,
+                    },
+                ),
             ]);
         }
         out.push(Line::Table(Table {
