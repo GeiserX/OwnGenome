@@ -1,0 +1,1 @@
+- The Locityper guide now says its genotype quality compares only the panel genotypes Locityper kept: quality 20 means a 1% chance that another panel genotype fits the reads better, not a 1% chance that the call is wrong.
