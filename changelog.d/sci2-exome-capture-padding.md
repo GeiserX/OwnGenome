@@ -1,0 +1,1 @@
+- The WES guide now says that on the Nextflow path the capture BED bounds DeepVariant's calling as given: a position outside it, such as a splice site just past an exon edge in a targets-only BED, is not assessed even where reads cover it. It says how to pass a padded BED.

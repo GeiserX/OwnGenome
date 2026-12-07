@@ -173,7 +173,7 @@ nextflow run main.nf -profile docker \
 
 With `--model_type WES` the pipeline:
 
-- calls with DeepVariant's exome model on the regions of `--capture_bed`. Step 03 with `MODEL_TYPE=WES` calls the whole BAM; the calls inside the capture are the ones to read;
+- calls with DeepVariant's exome model on the regions of `--capture_bed`, as given: the BED bounds calling, and nothing widens it. A position outside the BED has no call and no gVCF reference block even where reads cover it, so it is not assessed: with a BED of the kit's targets only, that can be a splice site 1 or 2 bases past an exon edge. To call the flanks, pass a BED that holds them, such as the kit's padded BED, or the targets widened by 100 bases and merged (`bedtools slop -b 100 -g ref.fa.fai -i targets.bed | bedtools merge`). The same BED sets the on-target depth, which the flanks lower. Step 03 with `MODEL_TYPE=WES` calls the whole BAM; the calls inside the capture are the ones to read;
 - measures coverage over the capture regions, as step 16b with `CAPTURE_BED`;
 - runs Manta with `--exome`;
 - skips indexcov and takes the sex check from somalier (`sample_qc`, step 33). A sex that disagrees with the samplesheet stops the run, as on a whole genome, but DeepVariant does not wait for it;
@@ -248,7 +248,7 @@ These are the PharmCAT 3.4.0 positions that a capture of the coding exons with 5
 | CFTR | rs75039782 (3849+10kbC>T) | deep intron | an ivacaftor-responsive variant | a carrier of this variant reads as having none |
 | F2 | rs1799963 (20210G>A) | 3' UTR, 97 bases after the stop codon | prothrombin 20210A | the gene has no call, unless the kit targets the UTRs |
 
-Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
+Every position of ABCG2, CACNA1S, CYP2C9, CYP4F2, F5, G6PD, NAT2, NUDT15, RYR1, SLCO1B1 and TPMT lies within 50 bases of a coding exon, so a capture reads them where it has depth. On the Nextflow path DeepVariant calls them only if the BED you pass covers them: a BED of the targets only can leave out a position a few bases past an exon edge (see the calling bullet above). CYP2D6, HLA-A, HLA-B and MT-RNR1 do not come from these positions: see [step 7's limitations](07-pharmacogenomics.md#limitations).
 
 Your kit's BED file and the reads at its edges decide the exact list. PharmCAT writes the positions it had no call for to `${SAMPLE}.missing_pgx_var.vcf`. Check that file before you act on a call in one of the genes above, and treat a normal-function call there as unconfirmed. [Step 7's limitations](07-pharmacogenomics.md#limitations) say what the reports show for these genes.
 
