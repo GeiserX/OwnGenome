@@ -3693,6 +3693,68 @@ fn a_rare_apoe_e1_pair_keeps_its_genotype_without_an_effect_size_claim() {
 }
 
 #[test]
+fn lpa_keeps_a_4925_splice_variant_read_without_the_count() {
+    let marker = |status: &str| {
+        format!(
+            r#"{{"marker":"LPA KIV-2 4925G>A","rsid":"rs1484919544","status":"{status}","alt_reads":"9",
+            "depth":"640","fraction":"0.014","copies":".","kiv2_copies":".","message":"."}}"#
+        )
+    };
+    let section = |count: &str, status: &str| {
+        swap(
+            "lpa",
+            &format!(
+                r#""lpa":{{"state":"ok","source":"lpa/x.tsv","data":{{{count},"risk_alleles":0,"variants":[],"null_allele":{}}}}}"#,
+                marker(status)
+            ),
+        )
+    };
+    let shallow = r#""status":"too little depth","kiv2_copies":".""#;
+
+    // Too little depth for the count, no step 42 sites, the splice variant
+    // present: a fact with the reading, and LPA partial, not unassessed.
+    let (b, _) = run("lpa-4925-only", &section(shallow, "present"));
+    let lpa = fact(&b, "risk_marker", "LPA");
+    assert_eq!(lpa.len(), 1, "{:?}", facts(&b));
+    let lpa = lpa[0];
+    assert_eq!(st(lpa, &["value", "kiv2_4925_status"]), "present");
+    let summary = st(lpa, &["summary"]);
+    assert!(
+        summary.contains("KIV-2 4925G>A splice variant present, 9 of 640 reads carry it"),
+        "{summary}"
+    );
+    assert!(summary.contains("KIV-2 count not estimated"), "{summary}");
+    assert!(
+        arr(lpa, "limitations")
+            .iter()
+            .any(|l| matches!(l, Value::Str(t) if t.contains("cannot tell which copy"))),
+        "{lpa:?}"
+    );
+    assert!(
+        arr(get(lpa, &["evidence"]).unwrap(), "pmids").contains(&Value::Int(28444229)),
+        "{lpa:?}"
+    );
+    let row = coverage(&b, "LPA")[0];
+    assert_eq!(st(row, &["state"]), "partial", "{row:?}");
+    assert!(st(row, &["note"]).contains("4925G>A"), "{row:?}");
+
+    // With the count, the reading sits beside it.
+    let low = r#""status":"estimated","kiv2_copies":"15.0","class":"low""#;
+    let (b, _) = run("lpa-4925-low", &section(low, "uncertain"));
+    let lpa = fact(&b, "risk_marker", "LPA")[0];
+    let summary = st(lpa, &["summary"]);
+    assert!(
+        summary.contains("KIV-2 about 15 copies") && summary.contains("splice variant uncertain"),
+        "{summary}"
+    );
+
+    // Not seen is no finding: without the count it stays unassessed.
+    let (b, _) = run("lpa-4925-not-seen", &section(shallow, "not seen"));
+    assert!(fact(&b, "risk_marker", "LPA").is_empty());
+    assert_eq!(st(coverage(&b, "LPA")[0], &["state"]), "not_assessed");
+}
+
+#[test]
 fn an_unconfirmed_outside_call_withdraws_joint_guidance_from_the_other_gene() {
     // The report's phenytoin recommendation names CYP2C9 and its outside
     // HLA-B call together. When step 27 did not confirm that HLA-B call, the
