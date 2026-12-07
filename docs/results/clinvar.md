@@ -17,12 +17,12 @@ The single biggest source of unnecessary anxiety in personal genomics is **VUS �
 
 ## ClinVar Star Ratings
 
-Not all ClinVar classifications are equally reliable. Each entry has a **review status** indicated by stars:
+Not all ClinVar classifications are equally reliable. Each entry has a **review status** indicated by stars. The stars say how the classification was reviewed, not a measured chance that it is right:
 
 | Stars | Review Status | Reliability |
 |---|---|---|
-| 0 | No assertion criteria | Low — submitter did not explain their reasoning |
-| 1 | Single submitter, criteria provided | Moderate — one lab's interpretation |
+| 0 | No assertion criteria provided, no classification provided, or no classification for the individual variant | Low — submitter did not explain their reasoning, or there is no classification |
+| 1 | Criteria provided, single submitter; or criteria provided, conflicting classifications | Moderate — one lab's interpretation. For conflicting classifications the labs disagree, so the class is unresolved (see [conflicting records](#conflicting-records-to-review) below) |
 | 2 | Two or more submitters, no conflict | Good — multiple labs agree |
 | 3 | Expert panel reviewed | High — reviewed by specialists |
 | 4 | Practice guideline | Highest — established clinical standard |
