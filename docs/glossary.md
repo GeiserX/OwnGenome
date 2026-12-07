@@ -6,7 +6,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Allele** — One of the possible versions of a gene or variant at a specific position. You have two alleles at most positions (one from each parent). Example: at a SNP position, the reference allele might be `A` and the alternate allele `G`.
 
-**Allele Frequency (AF)** — How common a variant is in a population. AF=0.01 means 1% of people carry it. Common in gnomAD and ClinVar annotations.
+**Allele Frequency (AF)** — How common a variant is in a population. AF=0.01 means 1% of the copies of that stretch of DNA in the population (alleles, two per person on a non-sex chromosome) carry it. That is about 2% of people with at least one copy, if the population mates at random (Hardy-Weinberg): the share of people is not the AF. Common in gnomAD and ClinVar annotations.
 
 **ALT** — The alternate allele; the version that differs from the reference genome. In a VCF file, `REF=A, ALT=G` means the reference has `A` but this sample has `G`.
 
@@ -46,7 +46,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **FASTQ** — A text-based format for storing raw sequencing reads and their quality scores. Paired-end sequencing produces two files (R1 and R2).
 
-**gnomAD** — Genome Aggregation Database. Contains allele frequencies from ~140,000 exomes and ~76,000 genomes. The standard reference for how common a variant is in healthy populations.
+**gnomAD** — Genome Aggregation Database. Version 4.1, which the pipeline uses, holds allele frequencies from 807,162 people: 730,947 exomes and 76,215 genomes. The standard reference for how common a variant is in healthy populations.
 
 **GRCh37 / hg19** — The older human genome reference assembly (2009). Some vendors still deliver data aligned to this build.
 
