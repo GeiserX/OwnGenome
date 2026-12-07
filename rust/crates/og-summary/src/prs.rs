@@ -11,7 +11,8 @@
 //! - A score for the other sex keeps its sum and loses its percentile: a
 //!   percentile for an organ the person does not have reads as a risk.
 //! - The effect is shown only for the group the sample was placed in, and
-//!   only when the score was evaluated there.
+//!   only when the score was evaluated there. A low-confidence placement or
+//!   one between two groups adds [`EFFECT_PLACEMENT`] to it.
 //! - With a panel, chrX rows the panel run did not match are reported as
 //!   left out.
 //! - pgsc_calc's zero-match and below-threshold exits become rows, not
@@ -70,6 +71,10 @@ pub const WITHHELD: &str = "percentile withheld: the input lists variants only";
 /// flags a placement as low-confidence only when the top probability is under
 /// 0.5, so a sample at 0.55 and 0.45 was placed among one group with no word.
 pub const MIXED_MIN: f64 = 0.2;
+
+/// Added to the effect when the placement is low-confidence or between two
+/// groups: the study's group and PPM stay, but its effect may not fit.
+pub const EFFECT_PLACEMENT: &str = "placement low-confidence: the effect may not apply";
 
 /// Sex_Check of a sex-specific score.
 pub const SEX_APPLIES: &str = "applies";
@@ -585,6 +590,19 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         }
     }
     let below = matches!(i.outcome, Outcome::BelowThreshold(_));
+    // pgsc_calc's low-confidence flag, or two groups at MIXED_MIN or more.
+    let uncertain = pops.as_ref().is_some_and(|p| {
+        let probs: Vec<(String, f64)> = p
+            .iter()
+            .filter_map(|(k, _)| {
+                let g = k.strip_prefix("RF_P_")?;
+                Some((g.to_owned(), float(p.get(k).flatten()?).ok()?))
+            })
+            .collect();
+        let pop = p.get("MostSimilarPop").flatten().unwrap_or("");
+        p.get("MostSimilarPop_LowConfidence").flatten() == Some("True")
+            || mixed(&probs, pop).is_some_and(|(m, _)| m)
+    });
     let variants_only = i.genotypes.is_some_and(|g| !g.lists_reference());
     let mut rows = Vec::with_capacity(totals.len());
     for (pid, (t, label)) in &totals {
@@ -617,7 +635,14 @@ pub fn table(i: &Inputs) -> Result<(Vec<TableRow>, Ancestry), String> {
         } else {
             ev.iter()
                 .find(|e| e.ancestry == g)
-                .map(|e| format!("{} ({}, {})", e.effect, e.ancestry, e.ppm))
+                .map(|e| {
+                    let eff = format!("{} ({}, {})", e.effect, e.ancestry, e.ppm);
+                    if uncertain {
+                        format!("{eff}; {EFFECT_PLACEMENT}")
+                    } else {
+                        eff
+                    }
+                })
                 .unwrap_or_default()
         };
         let evaluated_in: Vec<&str> = ev.iter().map(|e| e.ancestry.as_str()).collect();
