@@ -1068,15 +1068,21 @@ fn read_interval(row: &pycompat::csv::DictRow) -> Result<(&str, i128, i128), Str
     }
 }
 
+/// Why an unassessed sample leaves a gap: MoChA ran, but its sample check
+/// failed, so a mosaic loss or copy-neutral LOH over a site is not ruled out.
+pub(super) const MOSAIC_NOT_ASSESSED: &str = "the opt-in mosaic screen did not assess this sample (see the MoChA section for why), so a mosaic loss or copy-neutral LOH over the site is not ruled out";
+
 pub(super) fn read_mosaic_status(path: &str, checked: &mut EvidenceRows) -> Result<(), String> {
     let rows = checked.table(path, &["metric", "value"], Ok)?;
-    if !rows
+    let status = rows
         .iter()
-        .any(|row| cell(row, "metric") == Some("status") && cell(row, "value") == Some("assessed"))
-    {
-        return Err("missing mosaic copy-number evidence".into());
+        .find(|row| cell(row, "metric") == Some("status"))
+        .and_then(|row| cell(row, "value"));
+    match status {
+        Some("assessed") => Ok(()),
+        Some("not assessed") => Err(MOSAIC_NOT_ASSESSED.into()),
+        _ => Err("missing mosaic copy-number evidence".into()),
     }
-    Ok(())
 }
 
 pub(super) fn read_mosaic_overlaps(
@@ -1099,6 +1105,28 @@ pub(super) fn read_mosaic_overlaps(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unassessed_mosaic_screen_says_so_and_not_that_evidence_is_missing() {
+        let d = std::env::temp_dir().join(format!("og-two-hits-mocha-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("S_mocha_summary.tsv");
+        let read = |body: &str| {
+            std::fs::write(&p, body).unwrap();
+            let mut rows = EvidenceRows::default();
+            read_mosaic_status(&p.to_string_lossy(), &mut rows)
+        };
+        assert_eq!(read("metric\tvalue\nstatus\tassessed\n"), Ok(()));
+        assert_eq!(
+            read("metric\tvalue\nstatus\tnot assessed\nmessage\tchr2 under 0.80 phased\n"),
+            Err(MOSAIC_NOT_ASSESSED.to_owned())
+        );
+        assert_eq!(
+            read("metric\tvalue\ndepth\t30\n"),
+            Err("missing mosaic copy-number evidence".to_owned())
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     fn annotsv(name: &str, body: &str) -> Vec<SvRow> {
         let d = std::env::temp_dir().join(format!("og-two-hits-{name}-{}", std::process::id()));

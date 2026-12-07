@@ -1,0 +1,1 @@
+- When step 51 (MoChA) runs but does not assess the sample, the note on a homozygous or in-trans call left unclear now says that the opt-in mosaic screen did not assess the sample, so a mosaic loss or copy-neutral LOH over the site is not ruled out. It used to say "missing mosaic copy-number evidence", though the file was there.
