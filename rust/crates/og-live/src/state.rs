@@ -385,6 +385,23 @@ pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
         || matches!(deletions, Some(Value::Array(rows)) if rows.iter().any(unresolved))
 }
 
+/// A large deletion that matches a known pathogenic mtDNA deletion, is not of
+/// unresolved origin, and is at or above the listing floor (1% unless the
+/// summary names another). A known deletion below the floor can be the
+/// low-level build-up of ageing tissue, so it raises nothing here.
+pub(crate) fn mito_known_deletion(data: &Value) -> Option<&Value> {
+    let deletions = get(data, "deletions")?;
+    let floor = num(get(deletions, "list_floor_pct")).unwrap_or(1.0);
+    let Some(Value::Array(rows)) = get(deletions, "listed") else {
+        return None;
+    };
+    rows.iter().find(|row| {
+        get(row, "known").is_some_and(truthy)
+            && !get(row, "origin_unresolved").is_some_and(truthy)
+            && num(get(row, "level_pct")).is_some_and(|l| l >= floor)
+    })
+}
+
 /// `(text, attention)` of section `key` from its helper, `None` for a key
 /// without one. An error is a summary the helper cannot read.
 fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Malformed> {
@@ -468,11 +485,22 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
             let origin_review = mito_origin_needs_review(data);
             let filter_review = num(a.and_then(|a| get(a, "clinvar_plp_unresolved_filter")))
                 .is_some_and(|n| n > 0.0);
+            let deletion = mito_known_deletion(data);
             let f = if origin_review {
                 Some(
                     "Disease-associated mitochondrial observations need review because their origin is unresolved."
                         .into(),
                 )
+            } else if let Some(row) = deletion {
+                let known = get(row, "known");
+                let name = known
+                    .and_then(|k| get_str(k, "hgvs"))
+                    .filter(|h| !h.is_empty() && *h != ".")
+                    .unwrap_or("a known pathogenic deletion");
+                let level = num(get(row, "level_pct")).map_or_else(|| ".".to_owned(), |l| format!("{l}"));
+                Some(format!(
+                    "A large mtDNA deletion matches {name} at {level}% of copies; it needs review and clinical confirmation."
+                ))
             } else if filter_review {
                 Some("ClinVar P/LP observations need review because their allele filters are unresolved.".into())
             } else {
@@ -482,7 +510,10 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
                     .or(lines.first())
                     .cloned()
             };
-            (f, positive(&plp)? || origin_review || filter_review)
+            (
+                f,
+                positive(&plp)? || origin_review || deletion.is_some() || filter_review,
+            )
         }
         _ => return Ok(None),
     }))

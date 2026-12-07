@@ -1,6 +1,9 @@
 use super::clinvar::text_or_null;
 use super::*;
-use crate::{state::mito_origin_needs_review, widgets};
+use crate::{
+    state::{mito_known_deletion, mito_origin_needs_review},
+    widgets,
+};
 use og_render::sections::{
     annotsv, chip, clinvar::D, lpa, mei, mito, mocha, sex_loss, smn1, str as repeats, vntyper,
 };
@@ -417,6 +420,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     .iter()
                     .any(mito::confirmed_sample_call)
                 || mito_origin_needs_review(d)
+                || mito_known_deletion(d).is_some()
                 || unresolved_filter.is_some();
         }
         "lpa" => {
@@ -935,6 +939,30 @@ mod tests {
                 "bkp5":1000,"bkp3":2000,"length":999,"level_pct":1.4
             }]}"#,
         );
+        assert_eq!((shown.attention, tone), (false, "info"));
+    }
+
+    #[test]
+    fn a_known_deletion_of_the_sample_raises_review_above_the_list_floor() {
+        // A catalog deletion with a clean Haplocheck is the sample's own: it
+        // gets the same review as one of unresolved origin, from the floor up.
+        let deletion = |level: &str| {
+            mito_review_card(&format!(
+                r#""deletions":{{"total":1,"list_floor_pct":1.0,"listed":[{{
+                    "bkp5":8469,"bkp3":13447,"length":4977,"level_pct":{level},
+                    "known":{{"disease":"Test condition","clinvar_id":"1","hgvs":"m.8470_13446del","pmids":"1"}}
+                }}]}}"#
+            ))
+        };
+        let (shown, (headline, tone)) = deletion("5.0");
+        assert_eq!((shown.attention, tone), (true, "attention"));
+        assert!(
+            headline.contains("m.8470_13446del at 5% of copies")
+                && headline.contains("clinical confirmation"),
+            "{headline}"
+        );
+        // Below the floor a known deletion can be the build-up of ageing tissue.
+        let (shown, (_, tone)) = deletion("0.5");
         assert_eq!((shown.attention, tone), (false, "info"));
     }
 
