@@ -53,7 +53,7 @@ check "the couple table of the two partners is under family_b/" sh -c "ls '${O}/
 check "each partner's copy stays in its own folder" test -e "${O}/stub_bam/couple/stub_bam_couple_carrier.tsv"
 check "nothing is published under family/" test ! -e "${O}/family"
 check "WGS family called in this run uses DeepVariantWGS" \
-  has 'glnexus_cli --config DeepVariantWGS' "$(glnexus_options famb)"
+  has 'glnexus_cli --config DeepVariantWGS_required_dp1\.yml' "$(glnexus_options famb)"
 
 # --- 3. red control: modules that publish to the literal family/ ----------------------------
 RED="${CASE_TMP}/red-tree"
@@ -81,7 +81,7 @@ printf 'chr1\t0\t5\n' > "$BED"
 STUB_TOOLS=sample_qc stub "$REPO" exome --pedigree assets/stub/pedigree.tsv --model_type WES --capture_bed "$BED"
 check_eq "WES family: exit" "$?" 0
 check "WES family called in this run uses DeepVariantWES" \
-  has 'glnexus_cli --config DeepVariantWES' "$(glnexus_options exome)"
+  has 'glnexus_cli --config DeepVariantWES_required_dp1\.yml' "$(glnexus_options exome)"
 
 # One family member supplies a gVCF, and the other is called from a BAM.
 # The run's model alone cannot select the preset for this mixed input.
@@ -127,5 +127,5 @@ check "restricted call error names the required flag" grep -q 'requires --glnexu
 STUB_TOOLS=mosdepth stub "$REPO" targeted --input "$MIXED_SHEET" --pedigree "$MIXED_PED" \
   --intervals chr1:1-5 --glnexus_preset DeepVariantWES
 check_eq "explicit targeted preset: exit" "$?" 0
-check "explicit targeted preset reaches GLnexus" has 'glnexus_cli --config DeepVariantWES' "$(glnexus_options targeted)"
+check "explicit targeted preset reaches GLnexus" has 'glnexus_cli --config DeepVariantWES_required_dp1\.yml' "$(glnexus_options targeted)"
 finish

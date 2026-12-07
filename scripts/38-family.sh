@@ -274,8 +274,12 @@ rm -rf "${OUT}/glnexus_db"
 # --mem-gbytes sizes only GLnexus's RocksDB (block cache and bulk-load write
 # buffers). Leave the rest for the allele and site tables. The quarter rule
 # keeps the database budget at 8 GiB as the default container grows to 32 GiB.
-run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" "$GLNEXUS_IMAGE" \
-  glnexus_cli --config "$GLNEXUS_PRESET" --dir "${OUT_C}/glnexus_db" --threads "$THREADS" \
+# The configuration is the preset with required_dp 1 (assets/glnexus/): a
+# member with no reads at a site is ./., not 0/0. It is passed by its file
+# name from its own folder, so ##GLnexusConfigName is the same as in Nextflow.
+run_in --rw "$OUT" --cpus "$THREADS" --memory "${GLNEXUS_MEM}g" \
+  -v "${PGP_ROOT}/assets/glnexus:/pgp/glnexus:ro" -w /pgp/glnexus "$GLNEXUS_IMAGE" \
+  glnexus_cli --config "${GLNEXUS_PRESET}_required_dp1.yml" --dir "${OUT_C}/glnexus_db" --threads "$THREADS" \
     --mem-gbytes "$((GLNEXUS_MEM / 4 > 1 ? GLNEXUS_MEM / 4 : 1))" "${GVCFS_C[@]}" > "${OUT}/family.bcf.tmp"
 rm -rf "${OUT}/glnexus_db"
 mv -f "${OUT}/family.bcf.tmp" "${OUT}/family.bcf"

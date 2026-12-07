@@ -38,8 +38,16 @@ export FAKE_DOCKER_RUN_HOOK="${CASE_WORK}/glnexus-hook"
 run_expect 2 glnexus-preflight env -u GLNEXUS_MEM "${SCRIPTS}/38-family.sh" family
 output_has glnexus-preflight 'GLnexus.*32 GiB.*reports 17\.18 GB.*GLNEXUS_MEM'
 FAKE_DOCKER_MEM_BYTES=33252012032 run_expect 33 glnexus-default env -u GLNEXUS_MEM "${SCRIPTS}/38-family.sh" family
-docker_log_has '^run image=[^ ]*glnexus.* --memory 32g .* glnexus_cli --config DeepVariantWGS .* --mem-gbytes 8 ' \
+docker_log_has '^run image=[^ ]*glnexus.* --memory 32g .* glnexus_cli --config DeepVariantWGS_required_dp1\.yml .* --mem-gbytes 8 ' \
   "step 38 did not pass the 32 GB default to Docker and the 8 GB budget to GLnexus"
+# The preset with required_dp 1, so a member with no reads at a site is ./.
+# and not 0/0: its folder is mounted and is the working directory.
+docker_log_has "^run image=[^ ]*glnexus.* -v ${REPO_ROOT}/assets/glnexus:/pgp/glnexus:ro -w /pgp/glnexus .* glnexus_cli --config DeepVariantWGS_required_dp1\\.yml " \
+  "step 38 did not hand GLnexus the required_dp 1 configuration"
+for p in WGS WES; do
+  grep -qx '    required_dp: 1' "${REPO_ROOT}/assets/glnexus/DeepVariant${p}_required_dp1.yml" \
+    || fail "assets/glnexus/DeepVariant${p}_required_dp1.yml does not set required_dp: 1"
+done
 : > "$FAKE_DOCKER_LOG"
 FAKE_DOCKER_MEM_BYTES=68719476736 GLNEXUS_MEM=20 run_expect 33 glnexus-custom "${SCRIPTS}/38-family.sh" family
 docker_log_has '^run image=[^ ]*glnexus.* --memory 20g .* glnexus_cli .* --mem-gbytes 5 ' \
@@ -51,7 +59,7 @@ docker_log_has '^run image=[^ ]*glnexus.* --memory 12g .* glnexus_cli .* --mem-g
 
 : > "$FAKE_DOCKER_LOG"
 GLNEXUS_PRESET=DeepVariantWES GLNEXUS_MEM=12 run_expect 33 glnexus-wes "${SCRIPTS}/38-family.sh" family
-docker_log_has ' glnexus_cli --config DeepVariantWES ' "step 38 did not use the exome preset"
+docker_log_has ' glnexus_cli --config DeepVariantWES_required_dp1\.yml ' "step 38 did not use the exome preset"
 
 : > "$FAKE_DOCKER_LOG"
 run_expect 2 glnexus-unknown env -u GLNEXUS_PRESET MODEL_TYPE=WGS "${SCRIPTS}/38-family.sh" family

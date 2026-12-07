@@ -75,7 +75,8 @@ workflow FAMILY {
     FAMILY_PREPARE(ch_pedigree, ch_ids, ch_sexes, ch_files, ch_clinvar_ids)
     // The family's own rows (one family of a families file), for the steps after
     ch_family_ped = FAMILY_PREPARE.out.pedigree
-    GLNEXUS(ch_ids, ch_files, FAMILY_PREPARE.out.members, ch_glnexus_preset)
+    ch_glnexus_config = ch_glnexus_preset.map { p -> file("${projectDir}/assets/glnexus/${p}_required_dp1.yml", checkIfExists: true) }
+    GLNEXUS(ch_ids, ch_files, FAMILY_PREPARE.out.members, ch_glnexus_preset, ch_glnexus_config)
     GLNEXUS_VCF(GLNEXUS.out.bcf)
     FAMILY_RELATE(ch_ids, ch_files, ch_indexes, ch_sites, ch_reference, ch_reference_fai, FAMILY_PREPARE.out.ped)
     FAMILY_CHECK(FAMILY_PREPARE.out.members, FAMILY_RELATE.out.pairs)

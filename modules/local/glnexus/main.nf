@@ -68,8 +68,11 @@ process FAMILY_PREPARE {
     """
 }
 
+// The preset with required_dp 1 (assets/glnexus/): a member with no reads at
+// a site is ./., not 0/0. Passed by its staged file name, as step 38 does, so
+// ##GLnexusConfigName is the same from both entry points.
 def glnexus_config(preset) {
-    return "--config ${preset}"
+    return "--config ${preset}_required_dp1.yml"
 }
 
 process GLNEXUS {
@@ -80,6 +83,7 @@ process GLNEXUS {
     path(gvcfs, stageAs: 'g?/*')
     path(members)        // FAMILY_PREPARE's: the joint call waits for the pedigree check
     val(preset)
+    path(config)         // assets/glnexus/<preset>_required_dp1.yml
 
     output:
     path "family.bcf",   emit: bcf

@@ -128,8 +128,8 @@ export SOMALIER_SITES="$SITES" THREADS=4 GLNEXUS_MEM=8 GLNEXUS_PRESET=DeepVarian
 FAM="${F}/trio"
 run_step 38-family.sh trio "${F}/pedigree.tsv"
 check_step_exit 38-family.sh
-check "step 38 records the WGS preset in the joint VCF" \
-  has '^##GLnexusConfigName=DeepVariantWGS$' "$(bcf view -h trio/family.vcf.gz)"
+check "step 38 records the WGS preset with required_dp 1 in the joint VCF" \
+  has '^##GLnexusConfigName=DeepVariantWGS_required_dp1\.yml$' "$(bcf view -h trio/family.vcf.gz)"
 check_eq "the joint VCF holds the trio" "$(bcf query -l trio/family.vcf.gz 2>/dev/null | tr '\n' ' ')" "HG002 HG003 HG004 "
 check_ge "joint VCF records" "$(vcf_count trio/family.vcf.gz)" 1500
 R="${FAM}/relationships.tsv"
@@ -236,8 +236,8 @@ nf_family clean "${F}/pedigree.tsv"
 check_eq "pipeline, the trio: exit" "$RC" 0
 TRIO_OUT=$OUT
 NF="${OUT}/family"
-check "Nextflow records the WGS preset in the joint VCF" \
-  has '^##GLnexusConfigName=DeepVariantWGS$' "$(gzip -dc "${NF}/family.vcf.gz" | sed -n '/^##GLnexusConfigName=/p')"
+check "Nextflow records the WGS preset with required_dp 1 in the joint VCF" \
+  has '^##GLnexusConfigName=DeepVariantWGS_required_dp1\.yml$' "$(gzip -dc "${NF}/family.vcf.gz" | sed -n '/^##GLnexusConfigName=/p')"
 cmp_items=(relationships.tsv HG002_inheritance.tsv.gz HG002_segments.tsv HG002_dnapainter.csv de_novo.tsv)
 for f in "${cmp_items[@]}"; do
   check "parity: ${f} of step 38 and of the pipeline are the same bytes" cmp -s "${FAM}/${f}" "${NF}/${f}"
@@ -275,24 +275,29 @@ check "no report and no phasing after the stop" test ! -e "${OUT}/family/family_
 # A planted de novo: turn a site inherited from HG004 (child 0/1 and other
 # parent 0/0, all with GQ at least 30) into a reference block in her gVCF and
 # remove the same alternate call from the paired variant-only VCF.
-SITE=$(bcf query -s HG002,HG003,HG004 -i 'TYPE="snp"' -f '%CHROM\t%POS[\t%GT\t%GQ]\n' -r chr20 trio/family.vcf.gz 2>/dev/null \
-  | awk -F'\t' '$3 == "0/1" && $5 == "0/0" && $7 == "0/1" && $4 >= 30 && $6 >= 30 && $8 >= 30 {print $1 "\t" $2; exit}')
-read -r P_CHR P_POS <<< "${SITE:-none 0}"
+# A second such site becomes a block with no reads (MIN_DP=0), as DeepVariant
+# writes over an uncovered stretch: GLnexus must write HG004 ./. there, not
+# 0/0, so the site is no de novo candidate.
+SITES2=$(bcf query -s HG002,HG003,HG004 -i 'TYPE="snp"' -f '%CHROM\t%POS[\t%GT\t%GQ]\n' -r chr20 trio/family.vcf.gz 2>/dev/null \
+  | awk -F'\t' '$3 == "0/1" && $5 == "0/0" && $7 == "0/1" && $4 >= 30 && $6 >= 30 && $8 >= 30 {print $1 "\t" $2; if (++n == 2) exit}')
+read -r P_CHR P_POS Z_CHR Z_POS <<< "$(tr '\n' ' ' <<< "${SITES2:-none 0 none 0}")"
 check "a site HG002 inherited from HG004 to plant at (${P_CHR}:${P_POS})" test "$P_POS" -gt 0
+check "a second one to plant a block with no reads at (${Z_CHR:-none}:${Z_POS:-0})" test "${Z_POS:-0}" -gt 0
 # shellcheck disable=SC2016  # awk program
 check_eq "it is not a de novo candidate of the clean run" \
   "$(awk_count "${NF}/de_novo.tsv" -F'\t' -v c="$P_CHR" -v p="$P_POS" '$2 == c && $3 == p')" 0
 PLANTED=planted/HG004/vcf
 mkdir -p "${F}/${PLANTED}" "${F}/planted/reference"
 cp "${F}/reference/${REF_NAME}.fasta.fai" "${F}/planted/reference/"
-gzip -dc "${F}/HG004/vcf/HG004.g.vcf.gz" | awk -F'\t' -v OFS='\t' -v c="$P_CHR" -v p="$P_POS" '
+gzip -dc "${F}/HG004/vcf/HG004.g.vcf.gz" | awk -F'\t' -v OFS='\t' -v c="$P_CHR" -v p="$P_POS" -v zc="${Z_CHR:-none}" -v zp="${Z_POS:-0}" '
   !/^#/ && $1 == c && $2 == p { print $1, $2, ".", $4, "<*>", "0", ".", "END=" p, "GT:GQ:MIN_DP:PL", "0/0:50:30:0,90,990"; n++; next }
+  !/^#/ && $1 == zc && $2 == zp { print $1, $2, ".", $4, "<*>", "0", ".", "END=" zp, "GT:GQ:MIN_DP:PL", "0/0:1:0:0,0,0"; n++; next }
   { print }
-  END { if (n != 1) exit 1 }' > "${F}/${PLANTED}/HG004.g.vcf"
-check "HG004's record at the site became a reference block" test "$?" -eq 0
+  END { if (n != 2) exit 1 }' > "${F}/${PLANTED}/HG004.g.vcf"
+check "HG004's records at the two sites became reference blocks" test "$?" -eq 0
 bcf view -Oz -o "${PLANTED}/HG004.g.vcf.gz" "${PLANTED}/HG004.g.vcf"
 bcf index -t "${PLANTED}/HG004.g.vcf.gz"
-bcf view -e "CHROM=\"${P_CHR}\" && POS=${P_POS}" -Oz -o "${PLANTED}/HG004.vcf.gz" HG004/vcf/HG004.vcf.gz
+bcf view -e "(CHROM=\"${P_CHR}\" && POS=${P_POS}) || (CHROM=\"${Z_CHR:-none}\" && POS=${Z_POS:-0})" -Oz -o "${PLANTED}/HG004.vcf.gz" HG004/vcf/HG004.vcf.gz
 bcf index -t "${PLANTED}/HG004.vcf.gz"
 GENOME_DIR="${F}/planted" bind_fixture_pair HG004 "This case plants the same change in both members of the synthetic call pair."
 nf_family planted "${F}/pedigree.tsv" "${F}/${PLANTED}/HG004.g.vcf.gz" "${F}/${PLANTED}/HG004.vcf.gz"
@@ -301,6 +306,14 @@ DN=$(awk -F'\t' -v c="$P_CHR" -v p="$P_POS" '$1 == "HG002" && $2 == c && $3 == p
 echo "${DN:-no row}"
 check "the planted site is a de novo candidate of HG002" test -n "$DN"
 check_eq "with both parents homozygous reference" "$(cut -f7,8 <<< "$DN" | cut -d: -f1 | tr '\t' ' ')" "0/0 0/0"
+# shellcheck disable=SC2016  # awk program
+ZGT=$(gzip -dc "${OUT}/family/family.vcf.gz" 2>/dev/null | awk -F'\t' -v c="${Z_CHR:-none}" -v p="${Z_POS:-0}" '
+  /^#CHROM/ { for (i = 10; i <= NF; i++) if ($i == "HG004") k = i; next }
+  !/^#/ && k && $1 == c && $2 == p { split($k, v, ":"); print v[1]; exit }')
+check_eq "HG004 has no genotype at the site her block has no reads for (${Z_CHR:-none}:${Z_POS:-0})" "${ZGT:-no record}" "./."
+# shellcheck disable=SC2016  # awk program
+check_eq "and the site is no de novo candidate of HG002" \
+  "$(awk_count "${OUT}/family/de_novo.tsv" -F'\t' -v c="${Z_CHR:-none}" -v p="${Z_POS:-0}" '$1 == "HG002" && $2 == c && $3 == p')" 0
 
 # --- 5. A single-sample run is what the trio run publishes for the sample --------------------
 # norm DIR: one line per published file (outside pipeline_info), its path and

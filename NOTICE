@@ -49,6 +49,11 @@ assets/carrier_genes.tsv
 assets/chip_genes_grch38.bed
     Gene records of GENCODE release 50, open access, no restriction on use.
 
+assets/glnexus/
+    The DeepVariantWGS and DeepVariantWES presets of GLnexus v1.4.1
+    (src/cli_utils.cc), https://github.com/dnanexus-rnd/GLnexus, Apache
+    License 2.0. Changed: required_dp is 1, not 0.
+
 assets/licences/
     The licence texts of the sources in this list, each under its own terms.
 
