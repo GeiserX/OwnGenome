@@ -71,14 +71,14 @@
       impact: LOW
       gnomAD genomes AF: 1e-05
   in the reports:
-  none of the reports mentions GENEX
+  none of the reports mentions GENEX in the sections that ran; not read: ClinVar screen (step 06, missing)
 
 == GENEX: chrY:900-1100 (GRCh38; GENCODE 50 (GENEX))
   gVCF: 0 of 201 bases have a usable genotype call (0.0%)
   variants called in the gene (annotated VCF):
   - no variants listed in this file
   in the reports:
-  none of the reports mentions GENEX
+  none of the reports mentions GENEX in the sections that ran; not read: ClinVar screen (step 06, missing)
 
 == rs1001: chr7:250 (GRCh38; from the annotated VCF (a variant called in this sample))
   genotype: C/T (heterozygous; REF C, ALT T)
