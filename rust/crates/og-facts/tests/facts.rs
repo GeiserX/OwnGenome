@@ -615,6 +615,96 @@ fn files_and_provenance() {
     assert_eq!(st(&b.doc, &["assay", "type"]), "wgs");
 }
 
+/// A plain-text VCF header naming one sample (og reads plain or gzip).
+fn header(sample: &str) -> String {
+    format!(
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{sample}\n"
+    )
+}
+
+/// The run's folder with a calls VCF and an indexed gVCF of `gvcf_sample`,
+/// and a call-pair record from `record(hashes)`, or none.
+fn paired(name: &str, gvcf_sample: &str, record: Option<&dyn Fn(&[String]) -> String>) -> Built {
+    let dir = folder(name, &full_sections());
+    let calls = header(SAMPLE);
+    let gvcf = header(gvcf_sample);
+    std::fs::write(dir.join(format!("vcf/{SAMPLE}.vcf.gz")), &calls).unwrap();
+    std::fs::write(dir.join(format!("vcf/{SAMPLE}.g.vcf.gz")), &gvcf).unwrap();
+    std::fs::write(
+        dir.join(format!("vcf/{SAMPLE}.g.vcf.gz.tbi")),
+        b"gvcf index",
+    )
+    .unwrap();
+    let hashes = [
+        sha256_hex(calls.as_bytes()),
+        sha256_hex(b"calls index"),
+        sha256_hex(gvcf.as_bytes()),
+        sha256_hex(b"gvcf index"),
+    ];
+    if let Some(r) = record {
+        std::fs::write(
+            dir.join(format!("vcf/{SAMPLE}.g.vcf.gz.pair.tsv")),
+            r(&hashes),
+        )
+        .unwrap();
+    }
+    build(SAMPLE, &dir, &panels(), &mut genome()).expect("builds")
+}
+
+fn pair_record(hashes: &[String]) -> String {
+    format!(
+        "OwnGenome-call-pair-v1\nDeepVariant\nrun-1\nstep 03 wrote both files\n{}\n",
+        hashes.join("\n")
+    )
+}
+
+fn roles(b: &Built) -> Vec<&str> {
+    arr(&b.doc, "files")
+        .iter()
+        .map(|f| st(f, &["role"]))
+        .collect()
+}
+
+#[test]
+fn a_gvcf_is_listed_only_with_a_call_pair_record_that_binds_it() {
+    let b = paired("pair-ok", SAMPLE, Some(&pair_record));
+    assert_eq!(roles(&b), ["calls_vcf", "gvcf"]);
+    assert!(
+        !b.warnings.iter().any(|w| w.contains("companion gVCF")),
+        "{:?}",
+        b.warnings
+    );
+
+    let gone = |b: &Built, why: &str| {
+        assert_eq!(roles(b), ["calls_vcf"]);
+        assert!(
+            b.warnings
+                .iter()
+                .any(|w| w.contains("not listed as the companion gVCF") && w.contains(why)),
+            "{:?}",
+            b.warnings
+        );
+    };
+    gone(
+        &paired("pair-none", SAMPLE, None),
+        "has no call-pair record",
+    );
+    // A record of other files: a gVCF left beside a replaced calls VCF.
+    let stale = |h: &[String]| {
+        let mut h = h.to_vec();
+        h[0] = sha256_hex(b"an earlier calls VCF");
+        pair_record(&h)
+    };
+    gone(
+        &paired("pair-stale", SAMPLE, Some(&stale)),
+        "does not bind these exact",
+    );
+    gone(
+        &paired("pair-sample", "SYN-02", Some(&pair_record)),
+        "name different samples",
+    );
+}
+
 #[test]
 fn the_file_validates_against_ownhealths_schema() {
     let (b, _) = run("schema", &full_sections());

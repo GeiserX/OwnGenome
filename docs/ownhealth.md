@@ -16,13 +16,13 @@ ${GENOME_DIR}/${SAMPLE}/facts/${SAMPLE}_genome_facts.json
 2. Click **Upload**, then **Choose files**, and select these files from the sample folder:
    - `facts/${SAMPLE}_genome_facts.json`
    - `vcf/${SAMPLE}.vcf.gz` and `vcf/${SAMPLE}.vcf.gz.tbi`
-   - optional: `vcf/${SAMPLE}.g.vcf.gz` and `vcf/${SAMPLE}.g.vcf.gz.tbi`
+   - optional: `vcf/${SAMPLE}.g.vcf.gz` and `vcf/${SAMPLE}.g.vcf.gz.tbi`, only when the facts file lists them
 
    **Choose an OwnGenome folder** does the same in one step: pick a folder that holds only these files, and OwnHealth sends every `.json`, `.vcf.gz` and `.tbi` in it.
 3. Wait until the facts file shows **Imported** and the VCF files show **Attached**.
 4. Open **Genome**.
 
-The facts file names each VCF by its SHA-256, and OwnHealth keeps a copy that matches. With the VCF, OwnHealth can answer a variant lookup at any position. With the gVCF too, it can also tell "you match the reference here" from "this position was not read". Without them the import still works, but a lookup can only answer the positions the findings cite.
+The facts file names each VCF by its SHA-256, and OwnHealth keeps a copy that matches. With the VCF, OwnHealth can answer a variant lookup at any position. With the gVCF too, it can also tell "you match the reference here" from "this position was not read". The facts file lists the gVCF only when its call-pair record (`vcf/${SAMPLE}.g.vcf.gz.pair.tsv`, written by step 03, or recorded as [Nextflow](nextflow.md#samplesheet-format) shows) binds the exact VCF, gVCF and index files, and both name the same sample. Otherwise the log says why it was left out, and a gVCF from another run cannot speak for this callset. Without them the import still works, but a lookup can only answer the positions the findings cite.
 
 With secondary findings off, import the newly generated facts JSON on its own. It contains the filtered findings and omits the raw VCF links. A VCF you attach separately still permits raw variant lookups. See [Turn off secondary findings](results/secondary-findings.md#turn-off-secondary-findings).
 

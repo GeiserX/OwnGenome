@@ -1,0 +1,1 @@
+- The OwnHealth file lists the gVCF only when its call-pair record (`<gvcf>.pair.tsv`) binds the exact VCF, gVCF and index files and both name the same sample. A gVCF without that proof, a stale one left beside a replaced VCF, or one of another sample is left out, and the log says why.

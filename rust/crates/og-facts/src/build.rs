@@ -2440,9 +2440,14 @@ fn db_versions(summary: &Value, dir: &Path) -> Value {
     m
 }
 
-/// The calls VCF and gVCF with their tabix indexes, by hash.
-fn files(sample: &str, dir: &Path) -> Result<Vec<Value>, String> {
+/// The calls VCF and gVCF with their tabix indexes, by hash. The gVCF is
+/// listed only beside the calls VCF, when its call-pair record binds these
+/// exact four files and both name the same one sample: OwnHealth reads its
+/// reference blocks as the calls VCF's. Otherwise a warning says why it is
+/// left out.
+fn files(sample: &str, dir: &Path, warnings: &mut Vec<String>) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
+    let mut hashes: Vec<String> = Vec::new();
     for (role, rel) in [
         ("calls_vcf", format!("vcf/{sample}.vcf.gz")),
         ("gvcf", format!("vcf/{sample}.g.vcf.gz")),
@@ -2453,6 +2458,15 @@ fn files(sample: &str, dir: &Path) -> Result<Vec<Value>, String> {
         }
         let (sha, bytes) = file_sha256(&path)?;
         let (isha, _) = file_sha256(&index)?;
+        if role == "gvcf" {
+            let calls = dir.join(format!("vcf/{sample}.vcf.gz"));
+            let bound = [hashes.as_slice(), &[sha.clone(), isha.clone()]].concat();
+            if let Err(why) = verified_pair(dir, &rel, &bound, &calls, &path) {
+                warnings.push(format!("{rel}: not listed as the companion gVCF, {why}"));
+                continue;
+            }
+        }
+        hashes.extend([sha.clone(), isha.clone()]);
         out.push(obj([
             ("role", s(role)),
             ("path", s(&rel)),
@@ -2463,6 +2477,82 @@ fn files(sample: &str, dir: &Path) -> Result<Vec<Value>, String> {
         ]));
     }
     Ok(out)
+}
+
+/// Checks the gVCF's call-pair record (`<gvcf>.pair.tsv`, as step 03 and
+/// `input-validation.sh bind-pair` write it): it must bind the calls VCF,
+/// its index, the gVCF and its index (`hashes`, in that order) byte for
+/// byte, and the two files must name the same one sample.
+fn verified_pair(
+    dir: &Path,
+    gvcf_rel: &str,
+    hashes: &[String],
+    calls: &Path,
+    gvcf: &Path,
+) -> Result<(), String> {
+    let record_rel = format!("{gvcf_rel}.pair.tsv");
+    if hashes.len() != 4 {
+        return Err("the calls VCF and its index are not there to pair it with".into());
+    }
+    let record = std::fs::read_to_string(dir.join(&record_rel))
+        .ok()
+        .filter(|r| !r.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "it has no call-pair record ({record_rel}): step 03 writes one, and docs/nextflow.md says how to record a verified pair"
+            )
+        })?;
+    let lines: Vec<&str> = record.split('\n').collect();
+    let named = |l: &str| !l.trim().is_empty() && !l.contains(['\t', '\r']);
+    let bound = lines.len() == 9
+        && lines[0] == "OwnGenome-call-pair-v1"
+        && lines[1..4].iter().all(|l| named(l))
+        && lines[4..8] == hashes.iter().map(String::as_str).collect::<Vec<_>>()[..]
+        && lines[8].is_empty();
+    if !bound {
+        return Err(format!(
+            "its call-pair record ({record_rel}) does not bind these exact VCF, gVCF and index files"
+        ));
+    }
+    let (a, b) = (one_sample(calls)?, one_sample(gvcf)?);
+    if a != b {
+        return Err(format!(
+            "the calls VCF and the gVCF name different samples ({a} and {b})"
+        ));
+    }
+    Ok(())
+}
+
+/// The one sample a VCF's `#CHROM` line names.
+fn one_sample(path: &Path) -> Result<String, String> {
+    use std::io::BufRead;
+    let name = path.display();
+    let mut input = og_io::open(path).map_err(|e| format!("{name}: {e}"))?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input
+            .read_line(&mut line)
+            .map_err(|e| format!("{name}: {e}"))?
+            == 0
+        {
+            return Err(format!("{name} has no #CHROM header line"));
+        }
+        if let Some(rest) = line.strip_prefix("#CHROM") {
+            let samples: Vec<&str> = rest
+                .trim_end_matches(['\n', '\r'])
+                .split('\t')
+                .skip(9)
+                .collect();
+            return match samples.as_slice() {
+                [one] if !one.is_empty() => Ok((*one).to_owned()),
+                _ => Err(format!("{name} does not hold exactly one sample")),
+            };
+        }
+        if !line.starts_with('#') {
+            return Err(format!("{name} has no #CHROM header line"));
+        }
+    }
 }
 
 /// The facts document of the sample folder `dir`.
@@ -2607,7 +2697,7 @@ pub fn build(
             Value::Array(if hide {
                 Vec::new()
             } else {
-                files(sample, dir)?
+                files(sample, dir, &mut ctx.warnings)?
             }),
         ),
         ("coverage", Value::Array(cover)),
