@@ -1725,15 +1725,14 @@ mod tests {
             }
             reverted.push('\n');
         }
-        let dir = std::env::temp_dir().join(format!("og-sf-clingen-red-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("acmg_sf.tsv"), reverted).unwrap();
+        let dir = crate::testutil::Dir::new("sf-clingen-red");
+        dir.put("acmg_sf.tsv", reverted);
         std::fs::copy(
             format!("{SF_CASE_ASSETS}/par_grch38.bed"),
-            dir.join("par_grch38.bed"),
+            dir.path("par_grch38.bed"),
         )
         .unwrap();
-        let assets = dir.to_str().unwrap();
+        let assets = dir.0.to_str().unwrap();
         for (gene, condition, id, omim, continuing, other) in [
             (
                 "KCNH2",
@@ -1778,7 +1777,6 @@ mod tests {
                 "{gene}: unrelated condition must remain in review"
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -662,82 +662,6 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
     ]))
 }
 
-#[cfg(test)]
-mod conflicting_tests {
-    use super::*;
-
-    fn write(name: &str, body: &str) -> String {
-        let dir =
-            std::env::temp_dir().join(format!("og-summary-conflicting-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(name);
-        std::fs::write(&p, body).unwrap();
-        p.to_string_lossy().into_owned()
-    }
-
-    const HEAD: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\n";
-
-    #[test]
-    fn a_checked_table_lists_its_rows() {
-        let p = write(
-            "checked.tsv",
-            &format!(
-                "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
-            ),
-        );
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
-            panic!("not an object")
-        };
-        assert_eq!(v["checked"], Value::Bool(true));
-        assert_eq!(v["note"], Value::Null);
-        assert_eq!(v["count"], Value::Int(1));
-        let Value::Array(h) = &v["hits"] else {
-            panic!("no hits")
-        };
-        let Value::Object(r) = &h[0] else {
-            panic!("no row")
-        };
-        assert_eq!(r["pos"], Value::Int(100));
-        assert_eq!(r["plp_submissions"], Value::Int(2));
-        assert_eq!(r["stars"], Value::Int(1));
-        assert_eq!(
-            r["clinvar_condition"],
-            Value::Str("Neurofibromatosis, type 2".into())
-        );
-        assert_eq!(
-            r["clinvar_condition_ids"],
-            Value::Array(vec![
-                Value::Str("MONDO:MONDO:0007039".into()),
-                Value::Str("OMIM:101000".into())
-            ])
-        );
-        assert_eq!(r["low_confidence"], Value::Bool(true));
-        let p = write("empty.tsv", HEAD);
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
-            panic!("not an object")
-        };
-        assert_eq!(v["count"], Value::Int(0));
-    }
-
-    #[test]
-    fn a_table_that_was_not_checked_is_never_zero() {
-        let p = write(
-            "skip.tsv",
-            &format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
-        );
-        let Value::Object(v) = conflicting(&p, false).unwrap() else {
-            panic!("not an object")
-        };
-        assert_eq!(v["checked"], Value::Bool(false));
-        assert_eq!(
-            v["note"],
-            Value::Str("not checked: run setup.sh --refresh clinvar".into())
-        );
-        assert_eq!(v["count"], Value::Null);
-        assert_eq!(v["hits"], Value::Array(vec![]));
-    }
-}
-
 // --- gnomAD AF and rsIDs from step 13's VEP output -----------------------------------
 
 /// Where the frequencies came from, or why there are none.
@@ -1078,6 +1002,7 @@ fn frequencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::Dir;
 
     #[test]
     fn floor_takes_the_last_value_of_each_key() {
@@ -1142,5 +1067,69 @@ mod tests {
         assert!(is_rsid("RS9"));
         assert!(!is_rsid("rs"));
         assert!(!is_rsid("COSV1"));
+    }
+
+    const HEAD: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\n";
+
+    #[test]
+    fn a_checked_table_lists_its_rows() {
+        let d = Dir::new("conflicting-checked");
+        let p = d.put(
+            "checked.tsv",
+            &format!(
+                "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        assert_eq!(v["checked"], Value::Bool(true));
+        assert_eq!(v["note"], Value::Null);
+        assert_eq!(v["count"], Value::Int(1));
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let Value::Object(r) = &h[0] else {
+            panic!("no row")
+        };
+        assert_eq!(r["pos"], Value::Int(100));
+        assert_eq!(r["plp_submissions"], Value::Int(2));
+        assert_eq!(r["stars"], Value::Int(1));
+        assert_eq!(
+            r["clinvar_condition"],
+            Value::Str("Neurofibromatosis, type 2".into())
+        );
+        assert_eq!(
+            r["clinvar_condition_ids"],
+            Value::Array(vec![
+                Value::Str("MONDO:MONDO:0007039".into()),
+                Value::Str("OMIM:101000".into())
+            ])
+        );
+        assert_eq!(r["low_confidence"], Value::Bool(true));
+        let p = d.put("empty.tsv", HEAD);
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        assert_eq!(v["count"], Value::Int(0));
+    }
+
+    #[test]
+    fn a_table_that_was_not_checked_is_never_zero() {
+        let d = Dir::new("conflicting-skip");
+        let p = d.put(
+            "skip.tsv",
+            &format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        assert_eq!(v["checked"], Value::Bool(false));
+        assert_eq!(
+            v["note"],
+            Value::Str("not checked: run setup.sh --refresh clinvar".into())
+        );
+        assert_eq!(v["count"], Value::Null);
+        assert_eq!(v["hits"], Value::Array(vec![]));
     }
 }

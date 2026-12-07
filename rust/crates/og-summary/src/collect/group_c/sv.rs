@@ -932,10 +932,10 @@ mod tests {
 
     #[test]
     fn reports_and_two_hit_rules_use_the_original_member_id() {
-        let d = std::env::temp_dir().join(format!("og-summary-sv-support-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let checked = d.join("checked.tsv").to_string_lossy().into_owned();
-        let consensus = d.join("consensus.vcf").to_string_lossy().into_owned();
+        use crate::testutil::Dir;
+        let d = Dir::new("sv-support");
+        let checked = d.path("checked.tsv");
+        let consensus = d.path("consensus.vcf");
         std::fs::write(
             &checked,
             concat!(
@@ -983,6 +983,5 @@ mod tests {
                 None
             ),
         );
-        std::fs::remove_dir_all(d).unwrap();
     }
 }

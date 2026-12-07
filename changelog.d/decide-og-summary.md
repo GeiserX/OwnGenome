@@ -1,0 +1,1 @@
+- Internal: `og summary collect` reads the declared sex from step 33's table and the clock through one helper each, and the ClinVar, ACMG and structural-variant collector tests clean up their scratch folders; every summary stays byte-identical.

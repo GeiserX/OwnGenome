@@ -21,7 +21,7 @@ use super::model::{Section, Spec, Summary};
 use super::pgx::{Cpic, Cyp2d6, Cyrius, PgxFileStamp, PharmCat, Pypgx, read_pharmcat_report};
 use super::phase::{Context, Scope};
 use super::scan::FolderIndex;
-use super::sections::{Data, SampleQc};
+use super::sections::Data;
 use super::two_hits::{self, DeletionInputs};
 use super::{Folder, Input, Read, read_at, with_mtime};
 use std::fs;
@@ -87,27 +87,13 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     let folder = Folder::open(input)?;
     let sections = read(input, &folder);
     let cyp2d6 = cyp2d6(input, &folder.index, &sections);
-    let s = pycompat::mtime::escape(&input.sample);
     // The run block is group a's: the declared sex from the command line,
     // the run status, the manifest or step 33's table, the first that has one.
-    let qc_declared = folder
-        .index
-        .first(&[format!("qc/{s}_sample_qc.tsv")])
-        .and_then(|rel| {
-            let p = crate::join(&input.sample_dir, rel);
-            let rows = super::sections::read_tsv(&p).ok()?;
-            SampleQc::read(&p, &rows)
-                .ok()?
-                .declared_sex()
-                .map(str::to_owned)
-        });
+    let qc_declared = super::qc_table_declared(input, &folder);
     let declared_sex = super::declared(input, &folder, qc_declared.as_deref());
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
     Ok(Summary {
         sample: input.sample.clone(),
-        generated_utc: super::time::utc_minute(now).unwrap_or_default(),
+        generated_utc: super::time::utc_minute(super::now()).unwrap_or_default(),
         run: folder.run,
         manifest: folder.manifest,
         secondary_findings: folder.secondary_findings,
