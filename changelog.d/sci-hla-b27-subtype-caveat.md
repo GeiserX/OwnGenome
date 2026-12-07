@@ -1,0 +1,1 @@
+- The HLA-B\*27 line now names the subtype carried and says that B\*27:06 and B\*27:09 showed little or no association with ankylosing spondylitis in the populations studied.
