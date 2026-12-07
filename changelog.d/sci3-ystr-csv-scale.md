@@ -1,0 +1,1 @@
+- Step 45's `<sample>_y_str.csv` gains a `scale` column (`ftdna` or `reference`, blank without a count), so a count on the reference's scale is no longer indistinguishable from one on FamilyTreeDNA's scale when pasted into a project table.

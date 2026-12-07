@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+y-str-report	calls	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	empty-log	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	log	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	plain-vcf	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
+y-str-report	read-length-250	o.csv	the CSV names each count's scale (ftdna or reference, blank without a count), so a reference-scale count is not read as FamilyTreeDNA's
