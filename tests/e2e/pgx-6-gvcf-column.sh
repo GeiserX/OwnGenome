@@ -63,6 +63,14 @@ HASH=$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) c[$i] = i; next} $c["name"
 OUT=$(cat "${WORK}/${HASH:-none}"*/.command.out 2>/dev/null)
 echo "PHARMCAT_PREPROCESS (${HASH:-no task}): $(head -n 1 <<< "$OUT")"
 check "PharmCAT's input is the gVCF, its reference blocks expanded" has "^Input: ${P}\.g\.vcf\.gz \(reference blocks expanded" "$OUT"
+# The positions PharmCAT could not read: published beside its reports when the
+# preprocessor wrote them (tests/test_pharmcat_missing_sites_publish.sh).
+MISSING=
+for f in "${WORK}/${HASH:-none}"*/"${P}.missing_pgx_var.vcf"; do [ -f "$f" ] && MISSING=$f; done
+if [ -n "$MISSING" ]; then
+  check "the missing-site VCF is published in the sample's pharmcat folder" \
+    cmp -s "$MISSING" "${NF_OUT}/${P}/pharmcat/${P}.missing_pgx_var.vcf"
+fi
 JSON="${NF_OUT}/${P}/pharmcat/${P}.report.json"
 check_pharmcat_called "PHARMCAT genes called" "$JSON"
 check_eq "PRS input (hom-ref sites from the gVCF)" \
