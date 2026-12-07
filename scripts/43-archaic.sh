@@ -135,12 +135,12 @@ else
 fi
 run_in --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
   /pgp-bin/og archaic report --sample "$SAMPLE" --ibdmix-dir "${W}/ibdmix" \
-    --spans "${W}/gt/spans.tsv" --pop "$POP" ${GARG[@]+"${GARG[@]}"} --out-dir "$(cpath "$OUT")"
+    --spans "${W}/gt/spans.tsv" --unread "${W}/gt/unread.tsv" --pop "$POP" ${GARG[@]+"${GARG[@]}"} --out-dir "$(cpath "$OUT")"
 for f in "${OUT}/${SAMPLE}_archaic.tsv" "${OUT}/${SAMPLE}_archaic_segments.tsv"; do
   [ -s "$f" ] || { echo "ERROR: step 43 wrote no ${f}" >&2; exit 1; }
 done
 # The genotype files are large (the stand-ins); IBDmix's raw output stays.
-cp "${WORK}/gt/spans.tsv" "${WORK}/ibdmix/spans.tsv"
+cp "${WORK}/gt/spans.tsv" "${WORK}/gt/unread.tsv" "${WORK}/ibdmix/"
 rm -rf "${WORK}/gt"
 echo ""
 echo "  Summary:  ${OUT}/${SAMPLE}_archaic.tsv and ${SAMPLE}_archaic.txt"

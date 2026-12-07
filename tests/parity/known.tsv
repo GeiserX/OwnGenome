@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+archaic-genotypes	plain	gt/unread.tsv	genotypes lists the runs of unread sites, so report can trim the IBDmix segments to the sites read
+archaic-genotypes	default	gt/unread.tsv	genotypes lists the runs of unread sites, so report can trim the IBDmix segments to the sites read
+archaic-genotypes	afr-one	gt/unread.tsv	genotypes lists the runs of unread sites, so report can trim the IBDmix segments to the sites read
+archaic-genotypes	gvcf	gt/unread.tsv	genotypes lists the runs of unread sites, so report can trim the IBDmix segments to the sites read

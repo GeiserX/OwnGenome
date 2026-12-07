@@ -352,3 +352,116 @@ fn a_gvcf_of_one_sample_only() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// `og archaic report` on hand-written IBDmix output: the summary and
+/// segment rows, and the exit code with stderr.
+fn report(
+    d: &Path,
+    ibdmix: &[(&str, &str)],
+) -> (u8, BTreeMap<String, String>, Vec<String>, String) {
+    let dir = d.join("ibdmix");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["Altai", "Vindija", "Denisova"] {
+        let rows = ibdmix
+            .iter()
+            .filter(|(n, _)| *n == name)
+            .map(|(_, r)| format!("SAMPLE\t22\t{r}\n"))
+            .collect::<String>();
+        std::fs::write(
+            dir.join(format!("chr22.{name}.txt")),
+            format!("ID\tchrom\tstart\tend\tslod\n{rows}"),
+        )
+        .unwrap();
+    }
+    let out = d.join("rep");
+    let args: Vec<String> = [
+        "report",
+        "--sample",
+        "S",
+        "--ibdmix-dir",
+        dir.to_str().unwrap(),
+        "--spans",
+        d.join("gt/spans.tsv").to_str().unwrap(),
+        "--unread",
+        d.join("gt/unread.tsv").to_str().unwrap(),
+        "--out-dir",
+        out.to_str().unwrap(),
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let mut err = Vec::new();
+    let code = cli(&args, &mut Vec::new(), &mut err);
+    let err = String::from_utf8(err).unwrap();
+    if code != 0 {
+        return (code, BTreeMap::new(), Vec::new(), err);
+    }
+    let summary = std::fs::read_to_string(out.join("S_archaic.tsv"))
+        .unwrap()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    let segments = std::fs::read_to_string(out.join("S_archaic_segments.tsv"))
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|l| l.split('\t').take(6).collect::<Vec<_>>().join(" "))
+        .collect();
+    (code, summary, segments, err)
+}
+
+/// IBDmix scores a site not read (9) as 0 and keeps it in a segment, so a
+/// segment can start before the first site read and run to the end of the
+/// chromosome through sites never read. The report trims each segment to
+/// the sites read and the span, so the share cannot pass 100% and a short
+/// run of matches next to a gap does not become a 50 kb segment.
+#[test]
+fn an_unread_flank_cannot_lengthen_a_segment() {
+    let d = dir("unread-flank");
+    // Read: 100,000-130,000 and 200,000-260,000. Not read: the sites
+    // before, between and after.
+    table(&d, "chr22", (10_000..=400_000).step_by(1000));
+    let gvcf = block("chr22", 100_000, 130_000, ".", "GT:GQ:MIN_DP", "0/0:50:30")
+        + &block("chr22", 200_000, 260_000, ".", "GT:GQ:MIN_DP", "0/0:50:30");
+    let (code, err) = run(
+        &d,
+        "chr22\t5000\t.\tC\tT\t50\tPASS\t.\tGT\t0/1\n",
+        Some(&gvcf),
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(spans(&d), [["chr22", "100000", "260000", "92", "0", "0"]]);
+    assert_eq!(
+        std::fs::read_to_string(d.join("gt/unread.tsv")).unwrap(),
+        "chrom\tfirst\tlast\tnext_read\n\
+         chr22\t10000\t99000\t100000\n\
+         chr22\t131000\t199000\t200000\n\
+         chr22\t261000\t400000\t.\n"
+    );
+
+    // A segment from the first table site to the last one, as IBDmix
+    // writes it when the matches sit inside long unread flanks: before the
+    // trim it counted 390 kb over a 160 kb span (243.75%).
+    let (code, summary, segments, err) = report(&d, &[("Altai", "10000\t400000\t30")]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(segments, ["chr22 100000 260001 160001 Neanderthal Altai"]);
+    assert_eq!(summary["analysed_bp"], "160001");
+    assert_eq!(summary["neanderthal_percent"], "100.00");
+
+    // A run of matches up to 130,000 whose segment IBDmix runs through the
+    // unread sites to 200,000 is 31 kb once trimmed, under the cutoff; a
+    // segment wholly in unread sites goes; a segment between read sites
+    // is kept as IBDmix wrote it.
+    let (code, summary, segments, err) = report(
+        &d,
+        &[
+            ("Altai", "100000\t200000\t12"),
+            ("Vindija", "200000\t260000\t8"),
+            ("Denisova", "131000\t200000\t5"),
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(segments, ["chr22 200000 260000 60000 Neanderthal Vindija"]);
+    assert_eq!(summary["denisovan_segments"], "0");
+    let _ = std::fs::remove_dir_all(&d);
+}

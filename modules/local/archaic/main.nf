@@ -51,6 +51,7 @@ process ARCHAIC_GENOTYPES {
     mkdir gt
     printf 'chrom\\tfirst\\tlast\\tsites\\tsites_with_your_alt\\tsites_other_allele\\nchr22\\t1\\t2\\t1\\t0\\t0\\n' > gt/spans.tsv
     printf 'SAMPLE\\n' > gt/samples.txt
+    printf 'chrom\\tfirst\\tlast\\tnext_read\\n' > gt/unread.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -79,7 +80,7 @@ process ARCHAIC_IBDMIX {
     // the same options and per-genome mask (-r) as scripts/43-archaic.sh.
     """
     mkdir ibdmix
-    cp ${gt}/spans.tsv ibdmix/spans.tsv
+    cp ${gt}/spans.tsv ${gt}/unread.tsv ibdmix/
     cleanup() {
         local pids p
         pids=\$(jobs -p)
@@ -126,7 +127,7 @@ process ARCHAIC_IBDMIX {
     stub:
     """
     mkdir ibdmix
-    cp ${gt}/spans.tsv ibdmix/spans.tsv
+    cp ${gt}/spans.tsv ${gt}/unread.tsv ibdmix/
     for a in Altai Vindija Denisova; do printf 'ID\\tchrom\\tstart\\tend\\tslod\\n' > "ibdmix/chr22.\$a.txt"; done
 
     cat <<-END_VERSIONS > versions.yml
@@ -159,7 +160,7 @@ process ARCHAIC_REPORT {
     def genes_arg = genes ? "--genes ${genes}" : ''
     """
     og archaic report --sample ${meta.id} --ibdmix-dir ${ibdmix} --spans ${ibdmix}/spans.tsv \\
-        --pop ${params.archaic_pop} ${genes_arg} --out-dir .
+        --unread ${ibdmix}/unread.tsv --pop ${params.archaic_pop} ${genes_arg} --out-dir .
 
     og_tree=\$(og --tree-hash)
     cat <<-END_VERSIONS > versions.yml
