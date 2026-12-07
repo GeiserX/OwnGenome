@@ -410,6 +410,98 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+/// An ExpansionHunter record with its own FILTER and REPCN:REPCI.
+fn eh_call(locus: &str, filter: &str, cn: &str, ci: &str) -> String {
+    let gt = vec!["1"; cn.split('/').count()].join("/");
+    format!(
+        "chrX\t1\t.\tC\t<STR>\t.\t{filter}\tVARID={locus};REPID={locus}\tGT:REPCN:REPCI\t{gt}:{cn}:{ci}\n"
+    )
+}
+
+/// FXN reads FILTER and REPCI as FMR1 does: a failed call or an interval
+/// that crosses 66 is unresolved, not expanded, and a partner with no FXN
+/// estimate reads "FXN not called", not "0 expanded".
+#[test]
+fn fxn_reads_filter_and_interval_and_says_when_it_was_not_called() {
+    let f = Fixture::new();
+    let t = Dir::new("fxn");
+    let ped = t.put("pedigree.tsv", PED);
+    let a_none = t.put("A_none.vcf", HEAD);
+    let b_none = t.put("B_none.vcf", HEAD);
+    let a_eh = t.put(
+        "A_eh.vcf",
+        &format!(
+            "{}{}",
+            HEAD.replace("\tS\n", "\tA\n"),
+            eh_call("FXN", "PASS", "9/120", "9-9/115-125")
+        ),
+    );
+    let screen = |name: &str, b_record: &str| {
+        let b_eh = t.put(
+            &format!("B_{name}.vcf"),
+            &format!("{HEAD}{}{b_record}", eh("FMR1", &[29])),
+        );
+        let out = t.path(name);
+        let args: Vec<String> = [
+            "--pedigree",
+            &ped,
+            "--genes",
+            &f.genes,
+            "--par-bed",
+            &f.par,
+            "--clinvar",
+            &format!("A={a_none}"),
+            "--clinvar",
+            &format!("B={b_none}"),
+            "--eh",
+            &format!("A={a_eh}"),
+            "--eh",
+            &format!("B={b_eh}"),
+            "--out-dir",
+            &out,
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (rc, log) = og("screen", &args);
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    // A failed call (LowDepth) is unresolved, not a second expanded allele.
+    let (rows, report) = screen(
+        "lowdepth",
+        &eh_call("FXN", "LowDepth", "12/80", "12-12/78-82"),
+    );
+    assert!(cell(&rows, "FXN", "findings_b").contains("FILTER LowDepth"));
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+    // An estimate under 66 whose interval reaches past it is kept, unresolved.
+    let (rows, report) = screen("crossing", &eh_call("FXN", "PASS", "12/60", "12-12/50-78"));
+    assert!(
+        cell(&rows, "FXN", "findings_b").contains("60 GAA (50–78, interval crosses 66)"),
+        "{rows:?}"
+    );
+    assert_eq!(
+        cell(&rows, "FXN", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(report.contains("0 expanded, 1 unresolved"), "{report}");
+    // No FXN record: not called, and listed as not assessed.
+    let (_, report) = screen("uncalled", "");
+    assert!(report.contains("0 expanded; FXN not called"), "{report}");
+    assert!(
+        report.contains("FXN repeat of B: ExpansionHunter wrote no repeat estimate for it."),
+        "{report}"
+    );
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(

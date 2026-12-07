@@ -732,13 +732,24 @@ pub fn delly(
 
 /// FMR1 and FXN alleles in their expanded range (ExpansionHunter).
 pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Finding>, Die> {
+    repeats_called(path, sample, list).map(|(f, _)| f)
+}
+
+/// [`repeats`], with the listed loci that had no record with a repeat
+/// estimate: those were not assessed, which "0 expanded" must not hide.
+pub fn repeats_called(
+    path: &str,
+    sample: &str,
+    list: &CarrierList,
+) -> Result<(Vec<Finding>, Vec<&'static str>), Die> {
     let mut out = Vec::new();
+    let mut called: Vec<&'static str> = Vec::new();
     let record = |r: &[&str], column: usize| {
         let locus = info_get(r[7], "VARID")
             .filter(|v| !v.is_empty())
             .or_else(|| info_get(r[7], "REPID"))
             .unwrap_or("");
-        let Some(&(_, least, unit)) = REPEATS.iter().find(|(l, _, _)| *l == locus) else {
+        let Some(&(name, least, unit)) = REPEATS.iter().find(|(l, _, _)| *l == locus) else {
             return Ok(());
         };
         if !list.contains(locus) {
@@ -750,41 +761,107 @@ pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Findi
             .iter()
             .position(|k| *k == "REPCN")
             .and_then(|i| vals.get(i));
+        if cn.is_some_and(|cn| cn.split('/').any(is_digits)) {
+            called.push(name);
+        }
+        let ci = fmt
+            .iter()
+            .position(|k| *k == "REPCI")
+            .and_then(|i| vals.get(i));
         if locus == "FMR1" {
-            let ci = fmt
-                .iter()
-                .position(|k| *k == "REPCI")
-                .and_then(|i| vals.get(i));
             if let Some(finding) = fmr1(cn.copied().unwrap_or("."), ci.copied(), r[6]) {
                 out.push(finding);
             }
             return Ok(());
         }
         let Some(cn) = cn else { return Ok(()) };
-        let big: Vec<i64> = cn
-            .split('/')
-            .filter(|x| is_digits(x))
-            .filter_map(|x| x.parse().ok())
-            .filter(|&x| x >= least)
-            .collect();
-        if big.is_empty() {
-            return Ok(());
+        if let Some(finding) = fxn(cn, ci.copied(), r[6], least, unit) {
+            out.push(finding);
         }
-        let two = big.len() > 1;
-        let text = format!(
-            "{locus} {unit} repeat {cn}, {} allele{} expanded (66 or more) (ExpansionHunter estimate)",
-            if two { "two" } else { "one" },
-            if two { "s" } else { "" }
-        );
-        out.push(Finding::new(
-            locus,
-            text,
-            u8::try_from(big.len()).unwrap_or(u8::MAX),
-        ));
         Ok(())
     };
     sample_vcf(path, sample, true, |_| {}, record)?;
-    Ok(out)
+    let uncalled = REPEATS
+        .iter()
+        .map(|(l, _, _)| *l)
+        .filter(|l| list.contains(l) && !called.contains(l))
+        .collect();
+    Ok((out, uncalled))
+}
+
+/// Each FXN repeat estimate with its own interval, as [`fmr1`] reads FMR1:
+/// an allele is expanded when its interval lies at `least` (66 GAA) or more;
+/// an estimate or an interval upper bound that reaches 66 with an interval
+/// that crosses it, a FILTER other than PASS, or no usable interval makes
+/// the finding unresolved (`low`), not expanded.
+fn fxn(cn: &str, ci: Option<&str>, filter: &str, least: i64, unit: &str) -> Option<Finding> {
+    let band = |n: i64| {
+        if n >= least {
+            "expanded range"
+        } else {
+            "under the expanded range"
+        }
+    };
+    let estimates: Vec<_> = cn.split('/').collect();
+    let intervals: Vec<_> = ci
+        .unwrap_or("")
+        .split('/')
+        .map(|r| {
+            let (lo, hi) = r.split_once('-')?;
+            let (lo, hi) = (lo.parse::<i64>().ok()?, hi.parse::<i64>().ok()?);
+            (0 <= lo && lo <= hi).then_some((lo, hi))
+        })
+        .collect();
+    let mut expanded = 0u8;
+    let mut candidate = intervals.iter().flatten().any(|&(_, hi)| hi >= least);
+    let mut unresolved = !matches!(filter, "PASS" | ".") || intervals.len() != estimates.len();
+    let mut alleles = Vec::new();
+    for (i, estimate) in estimates.iter().enumerate() {
+        let reported_interval = intervals.get(i).copied().flatten();
+        let Some(n) = estimate.parse::<i64>().ok().filter(|&n| n >= 0) else {
+            unresolved = true;
+            alleles.push(reported_interval.map_or_else(
+                || "unresolved repeat estimate".to_owned(),
+                |(lo, hi)| format!("unresolved repeat estimate ({lo}–{hi} interval)"),
+            ));
+            continue;
+        };
+        candidate |= n >= least;
+        let label = match reported_interval.filter(|&(lo, hi)| lo <= n && n <= hi) {
+            Some((lo, hi)) if band(lo) == band(hi) => {
+                expanded += u8::from(lo >= least);
+                format!("{n} {unit} ({lo}–{hi}, {})", band(n))
+            }
+            Some((lo, hi)) => {
+                unresolved = true;
+                format!("{n} {unit} ({lo}–{hi}, interval crosses {least})")
+            }
+            None => {
+                unresolved = true;
+                match reported_interval {
+                    Some((lo, hi)) => format!(
+                        "{n} {unit} ({}, reported interval {lo}–{hi} conflicts with the estimate)",
+                        band(n)
+                    ),
+                    None => format!("{n} {unit} ({}, no usable interval)", band(n)),
+                }
+            }
+        };
+        alleles.push(label);
+    }
+    if !candidate {
+        return None;
+    }
+    let mut f = Finding::new(
+        "FXN",
+        format!(
+            "FXN {} (ExpansionHunter estimate, FILTER {filter}; expanded is {least} or more)",
+            alleles.join(" / ")
+        ),
+        expanded,
+    );
+    f.low = unresolved;
+    Some(f)
 }
 
 /// Each FMR1 repeat estimate and its own interval, including a repeat

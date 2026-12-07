@@ -464,11 +464,11 @@ couple-screen	smn-unresolved	out/couple_A_B.md	the couple report uses condition-
 couple-screen	x-linked-female-hom	out/A_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
 couple-screen	x-linked-female-hom	out/B_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
 couple-screen	x-linked-female-hom	out/couple_A_B.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
-couple-screen	x-linked-female-hom	out/couple_A_B.md	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
-couple-screen	x-linked-repeats	out/A_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
-couple-screen	x-linked-repeats	out/B_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
-couple-screen	x-linked-repeats	out/couple_A_B.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
-couple-screen	x-linked-repeats	out/couple_A_B.md	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved
+couple-screen	x-linked-female-hom	out/couple_A_B.md	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved FXN reads FILTER and REPCI as FMR1 does: a call without a usable interval is unresolved, and a partner with no FXN estimate reads FXN not called.
+couple-screen	x-linked-repeats	out/A_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved FXN reads FILTER and REPCI as FMR1 does: a call without a usable interval is unresolved, and a partner with no FXN estimate reads FXN not called.
+couple-screen	x-linked-repeats	out/B_couple_carrier.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved FXN reads FILTER and REPCI as FMR1 does: a call without a usable interval is unresolved, and a partner with no FXN estimate reads FXN not called.
+couple-screen	x-linked-repeats	out/couple_A_B.tsv	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved FXN reads FILTER and REPCI as FMR1 does: a call without a usable interval is unresolved, and a partner with no FXN estimate reads FXN not called.
+couple-screen	x-linked-repeats	out/couple_A_B.md	the report preserves repeat evidence and treats an FMR1 estimate without an interval as unresolved FXN reads FILTER and REPCI as FMR1 does: a call without a usable interval is unresolved, and a partner with no FXN estimate reads FXN not called.
 couple-screen	x-linked-repeats	stdout	same-gene findings now call for condition-specific review when a shared transmission model is unsupported
 
 # Intentional blood group expectations after requiring genotype evidence.
