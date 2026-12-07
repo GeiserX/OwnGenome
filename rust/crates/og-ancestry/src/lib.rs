@@ -41,6 +41,7 @@ pub mod project;
 pub mod report;
 pub mod simulate;
 
+use pycompat::text::py_repr as repr;
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -305,35 +306,6 @@ fn int(s: &str) -> Option<i64> {
     pycompat::num::parse_int(s)
         .ok()
         .and_then(|n| i64::try_from(n).ok())
-}
-
-/// Python's `repr()` of a str.
-fn repr(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    out
 }
 
 /// Python's `repr()` of a list of str.

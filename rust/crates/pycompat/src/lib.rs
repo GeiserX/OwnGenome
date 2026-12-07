@@ -8,14 +8,16 @@
 //!
 //! - [`fmt`]: `repr(float)`, the `f`, `e`, `g` and `%` format types, `{:,}`,
 //!   zero padding, `ljust`/`rjust`, `round(x)` and `round(x, n)`.
-//! - [`num`]: `float(str)`, `int(str)`, `math.fsum` and the builtin `sum`.
+//! - [`num`]: `float(str)`, `int(str)`, `math.fsum`, the builtin `sum`
+//!   and `max`/`min` over floats.
 //! - [`json`]: `json.dumps` and a `json.loads` with Python's leniency.
 //! - [`csv`]: `csv.writer`, `csv.reader` and `csv.DictReader` for the
 //!   default dialect.
 //! - [`mtime`]: float mtimes, `glob.glob` in its order, `max()` by mtime and
 //!   `sorted()` of paths.
 //! - [`text`]: `str.split`, `strip`, the Unicode classes, `upper`/`lower`,
-//!   code-point slices and `html.escape`.
+//!   code-point slices, `html.escape`, `repr(str)` and `base64.b64encode`.
+//! - [`path`]: `os.path.basename`, `join` and `normpath` on path strings.
 //! - [`stats`]: `statistics.median`, `fmean` and `variance`.
 //! - [`value`]: `bool()`, `str()`, `repr()` and `d.get(k) or default` over
 //!   JSON values.
@@ -26,6 +28,7 @@ pub mod json;
 #[cfg(unix)]
 pub mod mtime;
 pub mod num;
+pub mod path;
 pub mod stats;
 pub mod text;
 pub mod value;

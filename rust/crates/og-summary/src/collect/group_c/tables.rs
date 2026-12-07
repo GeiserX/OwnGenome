@@ -13,6 +13,7 @@ use super::{Ctx, Found, Others, Out};
 use crate::collect::sections::{num, py_error};
 use indexmap::IndexMap;
 use pycompat::json::Value;
+use pycompat::text::b64encode as b64;
 
 fn unreadable<T>(msg: String) -> Result<T, String> {
     Err(msg)
@@ -54,24 +55,6 @@ fn first_line(path: &str) -> Result<Vec<String>, String> {
         .split('\t')
         .map(str::to_owned)
         .collect())
-}
-
-/// Base64 of a file's bytes (`base64.b64encode`).
-fn b64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for ch in bytes.chunks(3) {
-        let b = [ch[0], *ch.get(1).unwrap_or(&0), *ch.get(2).unwrap_or(&0)];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
-        for i in 0..4 {
-            if i <= ch.len() {
-                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 /// The base64 of a picture under `limit` bytes, else `null`.
@@ -1682,15 +1665,6 @@ mod tests {
                 None
             ]
         );
-    }
-
-    #[test]
-    fn base64_matches_python() {
-        assert_eq!(b64(b""), "");
-        assert_eq!(b64(b"f"), "Zg==");
-        assert_eq!(b64(b"fo"), "Zm8=");
-        assert_eq!(b64(b"foo"), "Zm9v");
-        assert_eq!(b64(b"foob"), "Zm9vYg==");
     }
 
     /// The HHV-6 line of the summary from `og viral report`'s table.

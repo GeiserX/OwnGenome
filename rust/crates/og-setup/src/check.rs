@@ -32,6 +32,7 @@ use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
 use crate::install::keep::{dirname, exists, is_file};
 use crate::install::{Vars, command_v, is_executable, nonempty, sha256};
+use pycompat::path::basename as basename_any;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
@@ -1836,11 +1837,6 @@ fn read_file_word(x: &str) -> bool {
     [".fastq", ".fq", ".bam", ".cram", ".sam"]
         .iter()
         .any(|e| x.ends_with(e))
-}
-
-/// awk's `sub(/.*\//, "", b)`: the text after the last slash.
-fn basename_any(x: &str) -> &str {
-    x.rsplit('/').next().unwrap_or(x)
 }
 
 fn hex(b: &[u8]) -> String {

@@ -21,6 +21,7 @@
 //! byte per member per marker. A missing or damaged input is an `ERROR:`
 //! line and exit 2; each output is written whole or not at all.
 
+use pycompat::path::join_rel as join;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -73,15 +74,6 @@ const DEGREES: [(f64, &str); 5] = [
 
 /// A marker's ALT count: 0, 1 or 2; -1 when the genotype is not two 0/1 alleles.
 type Dosage = i8;
-
-/// `os.path.join(dir, name)` for a plain file name.
-fn join(dir: &str, name: &str) -> String {
-    if dir.is_empty() || dir.ends_with('/') {
-        format!("{dir}{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
-}
 
 /// The text lines of a file, plain or gzip, as Python reads them.
 fn lines(path: &str) -> std::result::Result<Lines<Box<dyn std::io::BufRead>>, Die> {

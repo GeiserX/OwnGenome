@@ -17,6 +17,7 @@
 use crate::panel::{left_out_groups, left_out_text};
 use crate::{Args, COLOURS, ChromKey, Fail, Level, MIN_REFERENCES, Pending, Result, Spec, label};
 use pycompat::fmt::{fixed, ljust, rjust};
+use pycompat::path::normpath;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -517,31 +518,6 @@ pub fn text_block(s: &Summary<'_>) -> String {
     out.join("\n") + "\n"
 }
 
-/// Python's `os.path.normpath` on a POSIX path.
-fn normpath(p: &str) -> String {
-    if p.is_empty() {
-        return ".".into();
-    }
-    let slashes = if p.starts_with("//") && !p.starts_with("///") {
-        2
-    } else {
-        usize::from(p.starts_with('/'))
-    };
-    let mut comps: Vec<&str> = Vec::new();
-    for c in p.split('/') {
-        if c.is_empty() || c == "." {
-            continue;
-        }
-        if c != ".." || (slashes == 0 && comps.is_empty()) || comps.last() == Some(&"..") {
-            comps.push(c);
-        } else if !comps.is_empty() {
-            comps.pop();
-        }
-    }
-    let out = format!("{}{}", "/".repeat(slashes), comps.join("/"));
-    if out.is_empty() { ".".into() } else { out }
-}
-
 /// Python's `os.path.dirname` on a POSIX path.
 fn dirname(p: &str) -> &str {
     let head = &p[..p.rfind('/').map_or(0, |i| i + 1)];
@@ -715,8 +691,6 @@ mod tests {
         assert_eq!(dirname(&normpath("/a/b/model/")), "/a/b");
         assert_eq!(dirname(&normpath("p/./x/../model")), "p");
         assert_eq!(dirname(&normpath("/model")), "/");
-        assert_eq!(normpath("../a//b/"), "../a/b");
-        assert_eq!(normpath("//a"), "//a");
     }
 
     fn sample(d: &Dir) -> (String, String, String) {

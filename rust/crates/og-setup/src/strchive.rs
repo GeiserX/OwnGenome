@@ -96,17 +96,9 @@ fn text<'a>(v: &'a Value, what: &str) -> R<&'a str> {
     }
 }
 
-/// Python truthiness of a JSON value.
+/// Python truthiness of a JSON value, a missing one false.
 fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::Int(0)) => false,
-        Some(Value::Float(f)) => *f != 0.0,
-        Some(Value::Str(s)) => !s.is_empty(),
-        Some(Value::Array(a)) => !a.is_empty(),
-        Some(Value::Object(o)) => !o.is_empty(),
-        Some(_) => true,
-    }
+    v.is_some_and(pycompat::value::truthy)
 }
 
 /// Python's `repr()` of a JSON value as `json.load` returns it.

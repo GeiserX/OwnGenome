@@ -1,4 +1,4 @@
-//! Python's number parsing and float sums.
+//! Python's number parsing, float sums and `max`/`min` over floats.
 
 use std::fmt;
 
@@ -296,6 +296,23 @@ pub fn sum<I: IntoIterator<Item = f64>>(xs: I) -> f64 {
     s
 }
 
+/// Python's `max()` over floats: the first of the largest, NaN kept only
+/// when it comes first.
+pub fn py_max(xs: impl IntoIterator<Item = f64>) -> Option<f64> {
+    xs.into_iter().fold(None, |best, x| match best {
+        Some(b) if x.partial_cmp(&b) != Some(std::cmp::Ordering::Greater) => Some(b),
+        _ => Some(x),
+    })
+}
+
+/// Python's `min()` over floats: the first of the smallest, NaN kept only
+/// when it comes first.
+pub fn py_min(xs: impl IntoIterator<Item = f64>) -> Option<f64> {
+    xs.into_iter().fold(None, |best, x| match best {
+        Some(b) if x.partial_cmp(&b) != Some(std::cmp::Ordering::Less) => Some(b),
+        _ => Some(x),
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,5 +366,19 @@ mod tests {
         assert_eq!(sum([1e100, 1.0, -1e100, 1.0]), 2.0);
         assert!(!sum([-0.0]).is_sign_negative());
         assert_eq!(sum([f64::INFINITY, 1.0]), f64::INFINITY);
+    }
+
+    #[test]
+    fn max_and_min_keep_the_first() {
+        assert_eq!(py_max([0.0, -0.0]).map(f64::to_bits), Some(0f64.to_bits()));
+        assert_eq!(
+            py_max([-0.0, 0.0]).map(f64::to_bits),
+            Some((-0f64).to_bits())
+        );
+        assert_eq!(py_min([1.0, 3.0, 0.5]), Some(0.5));
+        assert_eq!(py_max(std::iter::empty()), None);
+        assert!(py_max([f64::NAN, 0.5]).is_some_and(f64::is_nan));
+        assert_eq!(py_max([0.5, f64::NAN]), Some(0.5));
+        assert!(py_min([f64::NAN, 0.5]).is_some_and(f64::is_nan));
     }
 }

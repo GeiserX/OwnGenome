@@ -20,6 +20,7 @@
 use crate::py_os_error;
 use indexmap::IndexMap;
 use pycompat::json::{self, Dump, Value};
+use pycompat::value::truthy;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Write;
@@ -434,11 +435,6 @@ pub mod comphet {
 /// `x.get(k)`: the value, or JSON null.
 fn get(x: &IndexMap<String, Value>, k: &str) -> Value {
     x.get(k).cloned().unwrap_or(Value::Null)
-}
-
-/// Python's truth of a JSON value.
-fn truthy(v: &Value) -> bool {
-    pycompat::value::truthy(v)
 }
 
 /// The old trimmer used `v or []`: null and every false value are empty.

@@ -361,7 +361,7 @@ fn compile(v: &Value, at: &str, wanted: &mut Vec<(String, String)>) -> Result<No
 }
 
 /// Python's `type(v).__name__`.
-fn type_name(v: &Value) -> &'static str {
+pub(crate) fn type_name(v: &Value) -> &'static str {
     match v {
         Value::Null => "NoneType",
         Value::Bool(_) => "bool",

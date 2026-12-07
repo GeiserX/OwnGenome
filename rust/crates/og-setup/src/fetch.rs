@@ -45,6 +45,7 @@
 use flate2::read::MultiGzDecoder;
 use indexmap::IndexMap;
 use md5::Md5;
+use pycompat::text::b64encode as base64;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::fs::{self, File};
@@ -227,25 +228,6 @@ impl Crc32c {
     pub fn base64(&self) -> String {
         base64(&self.value().to_be_bytes())
     }
-}
-
-fn base64(b: &[u8]) -> String {
-    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for ch in b.chunks(3) {
-        let n = ch.len();
-        let v = (u32::from(ch[0]) << 16)
-            | (u32::from(*ch.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*ch.get(2).unwrap_or(&0));
-        for i in 0..4 {
-            if i <= n {
-                out.push(A[((v >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 /// True when `path` is one or more whole gzip members and nothing else
@@ -1886,13 +1868,6 @@ mod tests {
         c.update(b"123456789");
         assert_eq!(c.value(), 0xe306_9283);
         assert_eq!(base64(&[0xe3, 0x06, 0x92, 0x83]), "4waSgw==");
-    }
-
-    #[test]
-    fn base64_pads() {
-        assert_eq!(base64(b"f"), "Zg==");
-        assert_eq!(base64(b"fo"), "Zm8=");
-        assert_eq!(base64(b"foo"), "Zm9v");
     }
 
     #[test]

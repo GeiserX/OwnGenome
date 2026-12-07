@@ -11,6 +11,8 @@
 //! - [`upper`], [`lower`]: full case mapping, final sigma included.
 //! - [`slice()`]: `s[start:stop]` counted in code points.
 //! - [`html_escape`]: `html.escape(s)` (`quote=True`).
+//! - [`py_repr`]: `repr(s)` of a str, with Python's escapes for ASCII.
+//! - [`b64encode`]: `base64.b64encode(b)` as text.
 
 use std::borrow::Cow;
 
@@ -182,6 +184,59 @@ pub fn html_escape(s: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(out)
+}
+
+/// Python's `repr()` of a str, for messages that quote a path or a value
+/// as Python did: single quotes unless the text holds one and no double.
+/// It escapes the backslash, the quote, the ASCII controls and DEL as
+/// Python does, and passes every other code point through unchanged.
+/// Python also escapes the non-printable code points above U+007F;
+/// [`crate::value::py_repr`] follows Python there.
+pub fn py_repr(s: &str) -> String {
+    let quote = if s.contains('\'') && !s.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push(quote);
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c == quote => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
+                out.push_str(&format!("\\x{:02x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
+}
+
+/// `base64.b64encode(b).decode()`: the standard alphabet of RFC 4648 with
+/// `=` padding.
+pub fn b64encode(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for ch in bytes.chunks(3) {
+        let b = [ch[0], *ch.get(1).unwrap_or(&0), *ch.get(2).unwrap_or(&0)];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= ch.len() {
+                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 // The character classes as CPython 3.15 (Unicode 17.0.0) has them: sorted
@@ -410,5 +465,28 @@ mod tests {
             "&lt;a href=&quot;x&quot;&gt;&#x27;&amp;&#x27;&lt;/a&gt;"
         );
         assert!(matches!(html_escape("plain"), Cow::Borrowed("plain")));
+    }
+
+    #[test]
+    fn repr_quotes_as_python() {
+        assert_eq!(py_repr("a.vcf"), "'a.vcf'");
+        assert_eq!(py_repr("it's"), "\"it's\"");
+        assert_eq!(py_repr("a'\"b"), "'a\\'\"b'");
+        assert_eq!(py_repr("a\tb\\"), "'a\\tb\\\\'");
+        assert_eq!(py_repr("\u{1}\u{7f}"), "'\\x01\\x7f'");
+        // Above U+007F every code point passes through, unlike Python.
+        assert_eq!(py_repr("é\u{85}"), "'é\u{85}'");
+    }
+
+    #[test]
+    fn b64encode_as_python() {
+        assert_eq!(b64encode(b""), "");
+        assert_eq!(b64encode(b"f"), "Zg==");
+        assert_eq!(b64encode(b"fo"), "Zm8=");
+        assert_eq!(b64encode(b"foo"), "Zm9v");
+        assert_eq!(b64encode(b"foob"), "Zm9vYg==");
+        assert_eq!(b64encode(b"og:abc"), "b2c6YWJj");
+        assert_eq!(b64encode(b"\xfb\xff"), "+/8=");
+        assert_eq!(b64encode(&[0xe3, 0x06, 0x92, 0x83]), "4waSgw==");
     }
 }

@@ -21,6 +21,7 @@ pub mod refblock;
 pub mod svlen;
 mod zip;
 
+pub use pycompat::text::py_repr;
 use std::io::{self, BufRead};
 
 /// Text lines as Python reads them: a file with universal newlines (`\n`,
@@ -63,36 +64,6 @@ impl<R: BufRead> TextLines<R> {
     }
 }
 
-/// Python's `repr()` of a str, for messages that quote a path or a value
-/// as Python did: single quotes unless the text holds one and no double.
-pub fn py_repr(s: &str) -> String {
-    let quote = if s.contains('\'') && !s.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(c);
-            }
-            c if (c as u32) < 0x20 || c as u32 == 0x7f => {
-                out.push_str(&format!("\\x{:02x}", c as u32));
-            }
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    out
-}
-
 /// An `OSError` as Python prints it: `[Errno 2] No such file or directory:
 /// 'x.vcf'`. Errors without an errno print as Rust has them.
 pub fn os_error(e: &io::Error, path: &str) -> String {
@@ -117,15 +88,6 @@ pub(crate) fn chars(s: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn repr_quotes_as_python() {
-        assert_eq!(py_repr("a.vcf"), "'a.vcf'");
-        assert_eq!(py_repr("it's"), "\"it's\"");
-        assert_eq!(py_repr("a'\"b"), "'a\\'\"b'");
-        assert_eq!(py_repr("a\tb\\"), "'a\\tb\\\\'");
-        assert_eq!(py_repr("\u{1}"), "'\\x01'");
-    }
 
     #[test]
     fn os_errors_read_as_python_prints_them() {

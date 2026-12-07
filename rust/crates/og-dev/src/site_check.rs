@@ -64,9 +64,11 @@
 //! named reference stays as written, so a link or id that holds one is
 //! reported, never passed in silence.
 
+use crate::schema::type_name;
 use indexmap::IndexMap;
 use pycompat::json::Value;
 use pycompat::text::{lower, split, strip};
+use pycompat::value::truthy;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -861,32 +863,6 @@ fn plugin_opts<'a>(
         Value::Object(o) if canonical_plugin(key) == name => Some(o),
         _ => None,
     })
-}
-
-/// Python's truth value of a TOML value.
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Int(i) => *i != 0,
-        Value::Float(f) => *f != 0.0,
-        Value::Str(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
-}
-
-/// Python's `type(v).__name__`.
-fn type_name(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Int(_) => "int",
-        Value::Float(_) => "float",
-        Value::Str(_) => "str",
-        Value::Array(_) => "list",
-        Value::Object(_) => "dict",
-    }
 }
 
 /// `repr(v)`, recursing into lists and tables so every string inside goes

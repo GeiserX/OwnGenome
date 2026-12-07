@@ -45,6 +45,7 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use og_io::{AtomicFile, Lines, Utf8};
 use pycompat::fmt::{fixed, general, zero_pad};
+use pycompat::path::join_rel as join;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::io::{self, BufRead, Write};
@@ -152,15 +153,6 @@ fn need_float(s: &str) -> Out<f64> {
 fn head80(line: &str) -> String {
     let end = line.char_indices().nth(80).map_or(line.len(), |(i, _)| i);
     repr(&line[..end])
-}
-
-/// `os.path.join(a, b)` for a relative `b`.
-fn join(a: &str, b: &str) -> String {
-    if a.is_empty() || a.ends_with('/') {
-        format!("{a}{b}")
-    } else {
-        format!("{a}/{b}")
-    }
 }
 
 /// `'0/1'`, `'1|1'`, `'0/0'` to 1, 2, 0; a missing, partial or
