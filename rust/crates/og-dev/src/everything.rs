@@ -692,7 +692,12 @@ mod tests {
     #[test]
     fn an_unclosed_tool_name_is_reported() {
         let d = copy("unclosed-tool");
-        edit(&d, "main.nf", "'locityper',\n", "'locityper',\n        'typo\n");
+        edit(
+            &d,
+            "main.nf",
+            "'locityper',\n",
+            "'locityper',\n        'typo\n",
+        );
         assert_fails(&d, "main.nf: tool 'typo");
     }
 
