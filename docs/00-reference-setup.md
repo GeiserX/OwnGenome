@@ -486,6 +486,8 @@ docker run --rm --user root \
 # Creates: .0123, .amb, .ann, .bwt.2bit.64, .pac alongside the FASTA
 ```
 
+Step 02a binds the index to the FASTA it was built from. bwa-mem2 reads the bases from the index files, not from the FASTA, and the BAM header holds only contig names and lengths, so an index built from other bases (the stock and masked GRCh38 have the same contigs) would go unnoticed. When step 02a builds the index it writes the FASTA's md5 beside it, as `<FASTA>.bwa-mem2.md5`, and on every later run it stops if the FASTA's md5 differs. An index you copy in has no such file: step 02a checks that its `.ann` names the FASTA's contigs with the FASTA's lengths, warns that it cannot check the bases, and writes the file. Copy the `.bwa-mem2.md5` along with the five index files when you build the index on another machine with step 02a, or write it there with `md5sum "$REF_FASTA" | cut -d' ' -f1 > "${REF_FASTA}.bwa-mem2.md5"`.
+
 GRIDSS (step 4b) needs the classic BWA index instead (`.amb`, `.ann`, `.bwt`, `.pac`, `.sa`); the two are not interchangeable. Run `./scripts/setup.sh --bwa-index "$GENOME_DIR"` to build it. See [GRIDSS prerequisites](04b-gridss.md#prerequisites).
 
 ### GIAB Truth Set (for hap.py Benchmarking)

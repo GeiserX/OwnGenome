@@ -43,6 +43,11 @@ R1="${SAMPLE_DIR}/${FASTQ_SUBDIR}/${SAMPLE}_R1.fastq.gz"
 R2="${SAMPLE_DIR}/${FASTQ_SUBDIR}/${SAMPLE}_R2.fastq.gz"
 REF="$REF_FASTA"
 BWA_INDEX="${REF}.bwt.2bit.64"
+# The md5 of the FASTA the index was built from. bwa-mem2 mem reads the bases
+# from the index files, not from the FASTA, and its @SQ lines carry names and
+# lengths only, so an index built from other bases under this FASTA's name
+# (the stock and masked GRCh38 have the same contigs) would pass unseen.
+BWA_DIGEST="${REF}.bwa-mem2.md5"
 OUTPUT_DIR="${SAMPLE_DIR}/aligned_bwamem2"
 
 echo "=== BWA-MEM2 Alignment: ${SAMPLE} ==="
@@ -100,10 +105,43 @@ if [ ! -f "$BWA_INDEX" ]; then
     echo "ERROR: bwa-mem2 index failed (exit ${rc})." >&2
     exit "$rc"
   fi
+  rm -f "$BWA_DIGEST"
   for e in "${IDX_EXTS[@]}"; do mv -f "${IDX_TMP}.${e}" "${REF}.${e}"; done
+  _digest md5 "$REF" > "$BWA_DIGEST"
   echo "BWA-MEM2 index built."
 else
-  echo "BWA-MEM2 index found, skipping build."
+  echo "BWA-MEM2 index found: checking it was built from ${REF##*/}..."
+  for e in "${IDX_EXTS[@]}"; do
+    [ -f "${REF}.${e}" ] || { echo "ERROR: BWA-MEM2 index file ${REF}.${e} is missing. Remove the other ${REF##*/}.* index files to rebuild." >&2; exit 1; }
+  done
+  FASTA_MD5=$(_digest md5 "$REF")
+  if [ -f "$BWA_DIGEST" ]; then
+    if [ "$(cat "$BWA_DIGEST")" != "$FASTA_MD5" ]; then
+      echo "ERROR: the BWA-MEM2 index next to ${REF} was built from a different FASTA" >&2
+      echo "  (${BWA_DIGEST##*/} holds md5 $(cat "$BWA_DIGEST"); the FASTA's is ${FASTA_MD5})." >&2
+      echo "  Remove the five ${REF##*/}.{0123,amb,ann,pac,bwt.2bit.64} files and ${BWA_DIGEST##*/} to rebuild (about 90 GB of RAM)," >&2
+      echo "  or copy in the index built from this FASTA, with its ${BWA_DIGEST##*/}." >&2
+      exit 1
+    fi
+  else
+    # An index from before this check, or copied without its md5: its .ann
+    # must name the FASTA's contigs with the FASTA's lengths, in order.
+    if [ ! -f "${REF}.fai" ]; then
+      echo "ERROR: ${BWA_DIGEST} is missing and ${REF}.fai too, so the index cannot be checked against the FASTA." >&2
+      exit 1
+    fi
+    if ! cmp -s <(awk 'NR > 1 && NR % 2 == 0 { name = $2 } NR > 1 && NR % 2 == 1 { print name "\t" $2 }' "${REF}.ann") \
+                <(cut -f 1,2 "${REF}.fai"); then
+      echo "ERROR: the BWA-MEM2 index next to ${REF} names other contigs or lengths than the FASTA: it was built from another reference." >&2
+      echo "  Remove the five ${REF##*/}.{0123,amb,ann,pac,bwt.2bit.64} files to rebuild (about 90 GB of RAM), or copy in the index built from this FASTA." >&2
+      exit 1
+    fi
+    echo "WARNING: no ${BWA_DIGEST##*/} beside the BWA-MEM2 index. Its contig names and lengths match the FASTA," >&2
+    echo "  but the bases cannot be checked (the stock and masked GRCh38 differ in bases only). It is taken as built from" >&2
+    echo "  this FASTA and ${BWA_DIGEST##*/} is written now; if it may come from another FASTA, remove the index files to rebuild." >&2
+    printf '%s\n' "$FASTA_MD5" > "$BWA_DIGEST"
+  fi
+  echo "BWA-MEM2 index matches ${REF##*/} (md5 ${FASTA_MD5})."
 fi
 
 # Step 2: Align with BWA-MEM2, mark duplicates and sort (4-8 hours for 30X WGS).

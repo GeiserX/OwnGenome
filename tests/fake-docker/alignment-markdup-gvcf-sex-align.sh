@@ -182,6 +182,32 @@ output_has bwamem2-oom 'about 90 GB'
 [ ! -e "${IDX}.bwt.2bit.64" ] || fail "the index build was killed and ${IDX}.bwt.2bit.64 exists"
 [ -z "$(leftovers)" ] || fail "temporary files left after the killed index build: $(leftovers)"
 
+# The index is bound to the FASTA it was built from: bwa-mem2 mem reads the
+# bases from the index, and its @SQ lines carry names and lengths only. A
+# build writes the FASTA's md5 beside it; other bases under the same name
+# (same length, as the stock and masked GRCh38) stop the step before it
+# aligns. An index with no md5 is checked by its .ann contigs and lengths.
+DIGEST="${IDX}.bwa-mem2.md5"
+run_expect 0 bwamem2-digest env THREADS=2 "${SCRIPTS}/02a-alignment-bwamem2.sh" sample1
+[ -s "$DIGEST" ] || fail "step 02a wrote no ${DIGEST##*/} with the index it built"
+printf 'N' | dd of="$IDX" bs=1 seek=100 conv=notrunc status=none
+: > "$FAKE_DOCKER_LOG"
+run_rc bwamem2-other-fasta env THREADS=2 "${SCRIPTS}/02a-alignment-bwamem2.sh" sample1
+[ "$RC" -ne 0 ] || fail "step 02a used an index built from other bases of the FASTA"
+output_has bwamem2-other-fasta 'was built from a different FASTA'
+if grep -q 'bwa-mem2 mem' "$FAKE_DOCKER_LOG"; then fail "step 02a aligned with an index built from another FASTA"; fi
+rm -f "$DIGEST"
+printf '248956422 1 11\n0 chr2 (null)\n0 248956422 0\n' > "${IDX}.ann"
+: > "$FAKE_DOCKER_LOG"
+run_rc bwamem2-other-ann env THREADS=2 "${SCRIPTS}/02a-alignment-bwamem2.sh" sample1
+[ "$RC" -ne 0 ] || fail "step 02a used an index whose .ann names other contigs than the FASTA"
+output_has bwamem2-other-ann 'names other contigs or lengths than the FASTA'
+if grep -q 'bwa-mem2 mem' "$FAKE_DOCKER_LOG"; then fail "step 02a aligned with an index of other contigs"; fi
+printf '248956422 1 11\n0 chr1 (null)\n0 248956422 0\n' > "${IDX}.ann"
+run_expect 0 bwamem2-old-index env THREADS=2 "${SCRIPTS}/02a-alignment-bwamem2.sh" sample1
+output_has bwamem2-old-index 'WARNING: no GRCh38_no_alt_analysis_set\.fasta\.bwa-mem2\.md5'
+[ -s "$DIGEST" ] || fail "step 02a did not record the md5 of an index whose contigs match"
+
 # --- step 02b: long reads -------------------------------------------------------
 A="${GENOME_DIR}/sample1/aligned_longread"
 BAM="${A}/sample1_sorted.bam"
