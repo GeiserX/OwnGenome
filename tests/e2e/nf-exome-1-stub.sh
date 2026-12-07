@@ -8,14 +8,15 @@
 #      INDEXCOV does not run and somalier (sample_qc) does, without
 #      mosdepth's regions (the capture regions are not sex-loss windows);
 #      CNVpytor, ROH, TelomereHunter, archaic, MoChA, viral, Cyrius,
-#      Parascopy, Locityper and MEI do not run and the log says
-#      "not run: exome"; mito_variants runs, MITO_DELETIONS (the mtDNA copy
-#      number) does not;
+#      Parascopy, Locityper, MEI and duphold do not run and the log says
+#      "not run: exome"; AnnotSV runs on Manta's calls; mito_variants runs,
+#      MITO_DELETIONS (the mtDNA copy number) does not;
 #      survivor_merge keeps its two callers, Manta and Delly;
 #   2. WES with Manta and CNVpytor as the only callers: survivor_merge goes
 #      with CNVpytor, and the run still starts;
 #   3. the default (WGS): the WGS model, no regions, 500 bp windows, no
-#      --exome, INDEXCOV and the whole-genome steps run;
+#      --exome, INDEXCOV and the whole-genome steps run, and AnnotSV reads
+#      duphold's filtered calls;
 #   4. the stops: WES without --capture_bed, --capture_bed without WES, an
 #      unknown model, WES without sample_qc, WES with --intervals, a capture
 #      BED whose contigs are not the reference's (plain and bgzipped).
@@ -33,7 +34,7 @@ printf 'chr1\t1000\t2000\tEXON1\nchr2\t5000\t5300\tEXON2\n' > "$BED"
 NOCHR="${CASE_TMP}/capture_nochr.bed"
 printf '1\t1000\t2000\tEXON1\n2\t5000\t5300\tEXON2\n' > "$NOCHR"
 gzip -c "$NOCHR" > "${NOCHR}.gz"
-WES_TOOLS=mosdepth,manta,delly,survivor_merge,sample_qc,hla_typing,cnvpytor,roh,telomere_hunter,archaic,mocha,viral,mito_variants,cyrius,parascopy,locityper,mei
+WES_TOOLS=mosdepth,manta,delly,survivor_merge,sample_qc,hla_typing,cnvpytor,roh,telomere_hunter,archaic,mocha,viral,mito_variants,cyrius,parascopy,locityper,mei,duphold,annotsv
 # stub_run NAME [ARGS...]: one stub run in its own launch directory; sets RC, LOG and DIR
 stub_run() {
   local name=$1
@@ -80,7 +81,7 @@ check "WES: the log says which steps are not run: exome" test -n "$L"
 # a step main.nf drops some other way, or one the list names that main.nf keeps, shows here.
 EXOME_LIST=$(awk '/^def exome_skipped_tools\(\)/ {f = 1; next} f && /^}/ {exit} f' "${REPO}/workflows/exome.nf" \
   | grep -oE "'[a-z0-9_]+'" | tr -d "'" | sort | tr '\n' ' ')
-for t in cnvpytor roh telomere_hunter archaic mocha viral cyrius parascopy locityper mei; do
+for t in cnvpytor roh telomere_hunter archaic mocha viral cyrius parascopy locityper mei duphold; do
   check "WES: the not-run line names ${t}" has "[ ,]${t}([,.]|\$)" "$L"
   check "WES: exome_skipped_tools() lists ${t}" has "(^| )${t} " "$EXOME_LIST"
 done
@@ -88,10 +89,15 @@ DROPPED=$(sed -e 's/.*not run: exome: //' -e 's/\. These steps.*//' <<< "$L" | t
 check_eq "WES: the steps left out are exactly exome_skipped_tools() of workflows/exome.nf" "$DROPPED" "$EXOME_LIST"
 check "WES: survivor_merge keeps Manta and Delly, so it is not named" lacks 'survivor_merge' "$L"
 for p in CNVPYTOR ROH TELOMERE_HUNTER ARCHAIC_GENOTYPES MOCHA_PREP VIRAL_READS MITO_DELETIONS INDEXCOV \
-         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH; do
+         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH DUPHOLD DUPHOLD_FILTER; do
   check "WES: no ${p} task" test -z "$(grep -E "(^|[ :>])${p} " "${DIR}/run.log")"
 done
 check "WES: MITO_VARIANTS still runs" test -n "$(grep -E '[ :>]MITO_VARIANTS ' "${DIR}/run.log")"
+# duphold's depth ratios are whole-genome measures: AnnotSV takes Manta's calls as they are.
+AS_SH=$(task_sh 'ex1_sv_annotated.tsv ex1_sv_class4_5.tsv')
+check "WES: ANNOTSV's task ran" test -n "$AS_SH"
+check "WES: ANNOTSV reads Manta's diploidSV.vcf.gz, not a duphold-filtered VCF" \
+  test -n "$AS_SH" -a -e "$(dirname "${AS_SH:-/x}")/diploidSV.vcf.gz" -a ! -e "$(dirname "${AS_SH:-/x}")/ex1_sv_filtered.vcf.gz"
 check "WES: SURVIVOR_MERGE still runs" test -n "$(grep -E '[ :>]SURVIVOR_MERGE ' "${DIR}/run.log")"
 check "WES: the mito line says what is not run" has 'mito_variants: not run: exome: the mtDNA copy number' "$LOG"
 check "WES: no mtDNA copy number is published" test -z "$(find "${DIR}/out/ex1" -name '*_mtdna_copies.tsv' 2>/dev/null)"
@@ -119,9 +125,11 @@ QC_SH=$(task_sh 'sex_check_reason')
 check "WGS: SAMPLE_QC gets mosdepth's regions" test -n "$QC_SH" -a -e "$(dirname "${QC_SH:-/x}")/ex1.regions.bed.gz"
 check "WGS: no not-run line" test -z "$(exome_line)"
 for p in CNVPYTOR ROH TELOMERE_HUNTER ARCHAIC_GENOTYPES MOCHA_PREP VIRAL_READS MITO_DELETIONS \
-         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH; do
+         CYRIUS PARASCOPY LOCITYPER MEI_DEPTH DUPHOLD DUPHOLD_FILTER; do
   check "WGS: ${p} runs" test -n "$(grep -E "[ :>]${p} " "${DIR}/run.log")"
 done
+AS_SH=$(task_sh 'ex1_sv_annotated.tsv ex1_sv_class4_5.tsv')
+check "WGS: ANNOTSV reads the duphold-filtered VCF" test -e "$(dirname "${AS_SH:-/x}")/ex1_sv_filtered.vcf.gz"
 
 # --- 4. the stops ------------------------------------------------------------------------
 stub_run no-bed --model_type WES --tools mosdepth,sample_qc,hla_typing
