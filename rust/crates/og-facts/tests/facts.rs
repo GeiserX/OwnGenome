@@ -852,6 +852,16 @@ fn a_run_from_a_bam_has_reads_and_a_vcf_only_run_is_capped() {
         st(fact(&b, "pgx", "CYP2D6")[0], &["confidence", "level"]),
         "low"
     );
+    // Every other PharmCAT call is capped at medium too: no reads checked
+    // the depth or quality at its defining sites.
+    for gene in ["CYP2C19", "VKORC1"] {
+        let p = fact(&b, "pgx", gene)[0];
+        assert_eq!(st(p, &["confidence", "level"]), "medium", "{gene}: {p:?}");
+        assert!(
+            st(p, &["confidence", "basis"]).contains("VCF given as input"),
+            "{gene}: {p:?}"
+        );
+    }
     assert_eq!(st(coverage(&b, "BRCA1")[0], &["state"]), "not_assessed");
 }
 
