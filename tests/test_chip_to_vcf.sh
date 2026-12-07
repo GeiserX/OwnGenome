@@ -16,7 +16,8 @@
 #      (%TGT and %GT), hom-ALT rows included: a converter that writes a
 #      homozygous ALT call as 0/0, the plink failure the script exists to
 #      avoid, fails here;
-#   6. the build check says these few heterozygous calls are too few to check.
+#   6. the build check says these few calls are too few to check, and reads
+#      the positions as GRCh37 because the header names build 37.
 # Then a cut AncestryDNA file: the script stops with the line number of the
 # damaged row and writes no VCF.
 # Then the genome build, which the script checks instead of trusting the
@@ -158,6 +159,9 @@ chrM:909 A 0"
   if grep -q "Build check: ${hets} heterozygous call(s), fewer than 200" "${WORK}/${name}.log"; then
     pass "${name}: the build check says ${hets} heterozygous calls are too few"
   else fail "${name}: no 'too few to check the build' line for ${hets} heterozygous calls"; fi
+  if grep -q "The header names build 37: the positions are read as GRCh37, unchecked" "${WORK}/${name}.log"; then
+    pass "${name}: the few calls are read as GRCh37 because the header names build 37"
+  else fail "${name}: no line saying the header's build 37 is taken unchecked"; fi
 }
 
 run_fixture ancestrydna ancestrydna.txt auto

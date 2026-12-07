@@ -19,6 +19,17 @@ GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
 
+# CHIP_BUILD=GRCh37 says the positions are on GRCh37. Only a file too small
+# for the build check on the data, whose header names no build, needs it.
+CHIP_BUILD=${CHIP_BUILD:-}
+case "$CHIP_BUILD" in
+  "" | GRCh37 | 37) ;;
+  *)
+    echo "ERROR: CHIP_BUILD=${CHIP_BUILD}: chip-to-vcf.sh reads GRCh37 (build 37) positions only." >&2
+    echo "  Set CHIP_BUILD=GRCh37 or leave it unset. Nothing was converted." >&2
+    exit 1 ;;
+esac
+
 RAW_DIR="${GENOME_DIR}/${SAMPLE}/raw"
 VCF_DIR="${GENOME_DIR}/${SAMPLE}/vcf"
 REF_HG19="${GENOME_DIR}/reference_hg19/human_g1k_v37.fasta"
@@ -83,6 +94,7 @@ case "$FORMAT" in
   myheritage) BUILD_FILE="${RAW_DIR}/MyHeritage_raw_dna_data.csv" ;;
   *) BUILD_FILE="$RAW_TSV" ;;
 esac
+HEADER_37=0
 if [ -f "$BUILD_FILE" ]; then
   # awk reads the file itself: it stops at the first data row, and a writer
   # in front of it (tr, sed) would then die of SIGPIPE on a full-size file
@@ -116,9 +128,15 @@ if [ -f "$BUILD_FILE" ]; then
         if (b[i] + 0 == 37) has37 = 1
         else if (b[i] + 0 && !other) other = b[i] + 0
       }
-      if (other && !has37) { printf "%d\t%d\t%s\n", NR, other, $0; exit }
-    }' "$BUILD_FILE")
-  if [ -n "$HEADER_BUILD" ]; then
+      if (other && !has37) { printf "%d\t%d\t%s\n", NR, other, $0; stop = 1; exit }
+      if (has37) seen37 = 1
+    }
+    # A header that names build 37 and no other build prints 37: the data
+    # check below leans on it when the file is too small to check.
+    END { if (!stop && seen37) print "37" }' "$BUILD_FILE")
+  if [ "$HEADER_BUILD" = 37 ]; then
+    HEADER_37=1
+  elif [ -n "$HEADER_BUILD" ]; then
     IFS=$'\t' read -r hb_line hb_build hb_text <<< "$HEADER_BUILD"
     echo "ERROR: ${BUILD_FILE} line ${hb_line} names genome build ${hb_build}: ${hb_text}" >&2
     echo "  chip-to-vcf.sh reads GRCh37 (build 37) positions only, so it would put every" >&2
@@ -266,21 +284,56 @@ cat "$CONVERT_LOG" >&2
 # from another build (GRCh38, build 36) land on unrelated bases, so about half
 # of their heterozygous calls miss the base. More than 10% of at least 200
 # heterozygous calls missing it stops the conversion, whatever the header
-# says. Fewer than 200 heterozygous calls are too few to tell.
+# says.
+# With fewer than 200 heterozygous calls the homozygous calls decide: at chip
+# sites most people carry the reference allele, so on GRCh37 most homozygous
+# calls are the reference base ("Hom RR"). On another build a call matches an
+# unrelated base, about one time in four. At least half of at least 200
+# homozygous calls on the reference base fit GRCh37; under a third stops the
+# conversion. Anything else leaves the build unchecked: the conversion goes on
+# only when the header names build 37 or CHIP_BUILD=GRCh37 is set.
 BUILD_COUNTS=$(awk -F'\t' '
+  /^Hom RR:/ { rr = $2 + 0 }
   /^Het RA:/ { ra = $2 + 0; r = 1 }
+  /^Hom AA:/ { hh = $2 + 0 }
   /^Het AA:/ { aa = $2 + 0; a = 1 }
-  END { if (r && a) print ra, aa }' "$CONVERT_LOG")
+  END { if (r && a) print ra, aa, rr + 0, hh + 0 }' "$CONVERT_LOG")
 if [ -z "$BUILD_COUNTS" ]; then
   echo "ERROR: bcftools convert printed no Het RA and Het AA counts, so the genome build" >&2
   echo "  of the positions cannot be checked. Nothing was written." >&2
   rm -f "${RAW_DIR}/${SAMPLE}_hg19.vcf.gz"
   exit 1
 fi
-read -r HET_RA HET_AA <<< "$BUILD_COUNTS"
+read -r HET_RA HET_AA HOM_RR HOM_AA <<< "$BUILD_COUNTS"
 HET_ALL=$((HET_RA + HET_AA))
+HOM_ALL=$((HOM_RR + HOM_AA))
 if [ "$HET_ALL" -lt 200 ]; then
-  echo "  Build check: ${HET_ALL} heterozygous call(s), fewer than 200: too few to check the build from the data."
+  if [ "$HOM_ALL" -ge 200 ] && [ $((HOM_RR * 2)) -ge "$HOM_ALL" ]; then
+    echo "  Build check: ${HET_ALL} heterozygous call(s), fewer than 200; ${HOM_RR} of ${HOM_ALL} homozygous calls"
+    echo "  carry the GRCh37 base ($((HOM_RR * 100 / HOM_ALL))%): the positions fit GRCh37."
+  elif [ "$HOM_ALL" -ge 200 ] && [ $((HOM_RR * 3)) -lt "$HOM_ALL" ]; then
+    echo "ERROR: ${HOM_RR} of ${HOM_ALL} homozygous calls carry the GRCh37 base at their position" >&2
+    echo "  ($((HOM_RR * 100 / HOM_ALL))%; on GRCh37 most do, on another build about one in four). The" >&2
+    echo "  positions do not look like GRCh37 (GRCh38 or build 36?), whatever the file says." >&2
+    echo "  Lift the file to GRCh37 or download it again from the vendor. Nothing was written." >&2
+    rm -f "${RAW_DIR}/${SAMPLE}_hg19.vcf.gz"
+    exit 1
+  else
+    echo "  Build check: ${HET_ALL} heterozygous call(s), fewer than 200, and ${HOM_RR} of ${HOM_ALL} homozygous"
+    echo "  call(s) on the GRCh37 base: the data cannot settle the build."
+    if [ "$HEADER_37" = 1 ]; then
+      echo "  The header names build 37: the positions are read as GRCh37, unchecked."
+    elif [ -n "$CHIP_BUILD" ]; then
+      echo "  CHIP_BUILD=${CHIP_BUILD} is set: the positions are read as GRCh37, unchecked."
+    else
+      echo "ERROR: the header names no genome build and the calls are too few to settle it." >&2
+      echo "  Positions from another build would put every genotype at the" >&2
+      echo "  wrong place. If you know the positions are on GRCh37 (build 37, hg19), run again" >&2
+      echo "  with CHIP_BUILD=GRCh37. Nothing was written." >&2
+      rm -f "${RAW_DIR}/${SAMPLE}_hg19.vcf.gz"
+      exit 1
+    fi
+  fi
 elif [ $((HET_AA * 10)) -gt "$HET_ALL" ]; then
   echo "ERROR: ${HET_AA} of ${HET_ALL} heterozygous calls have neither allele equal to the GRCh37" >&2
   echo "  base at their position ($((HET_AA * 100 / HET_ALL))%; on GRCh37 almost none do). The positions are" >&2

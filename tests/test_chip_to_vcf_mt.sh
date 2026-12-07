@@ -208,6 +208,7 @@ g="$WORK/23andme"
 setup_genome "$g"
 mkdir -p "$g/S1/raw"
 {
+  printf '# We are using reference human assembly build 37 (also known as Annotation Release 104).\n'
   printf '# rsid\tchromosome\tposition\tgenotype\n'
   # rCRS to hg19 chrM numbering under the test chain: m.1555 is 1557 there
   # and m.3243 is 3245 (two bases more past the gap at 301-302).
