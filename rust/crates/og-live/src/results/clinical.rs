@@ -809,7 +809,7 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
                         Level::Review,
                         format!("{g}: X-linked finding"),
                         format!(
-                            "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. {follow_up}"
+                            "This sample has one changed copy of {g}. People with one changed copy can have signs of an X-linked condition. A woman with one changed copy gives each son a 1 in 2 chance of inheriting it, and a son who inherits it can be affected. {follow_up}"
                         ),
                     )
                 } else {
