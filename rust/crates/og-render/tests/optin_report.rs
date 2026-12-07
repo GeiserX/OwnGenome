@@ -77,15 +77,28 @@ fn chip_summary(data: &str) -> String {
 fn the_chip_limit_sentence() {
     let s = parse(&chip_summary(CHIP_CALL));
     let lines = chip::lines(&s.section("chip"), "S").unwrap();
-    let want = "Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth \
-         (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are \
-         likely missed, so no call does not rule one out.";
+    let want = "Read-support limit: at a VAF of about 14%, a clone in the median CHIP gene has enough \
+         reads with the change 8 times in 10 at this depth (median 30x over the genes' coding \
+         exons). The caller and its filters can miss more. CHIP starts at a VAF of 2%, so no call \
+         does not rule one out.";
     assert!(lines.iter().any(|l| l == want), "{lines:?}");
     let none = parse(&chip_summary(
         r#"{"calls": [], "median_depth": null, "median_limit": null, "not_covered": []}"#,
     ));
     let lines = chip::lines(&none.section("chip"), "S").unwrap();
-    let want = "No CHIP gene has the depth to find a clone: no result either way.";
+    let want = "No CHIP gene has the depth for a gene-wide read-support limit. No call does not rule \
+         out CHIP.";
+    assert!(lines.iter().any(|l| l == want), "{lines:?}");
+    // A well-covered hotspot can still give a call when no gene has a
+    // gene-wide limit: the line never says there is no result.
+    let called = parse(&chip_summary(
+        r#"{"calls": [{"gene": "DNMT3A", "protein_change": "R882H", "vaf": "0.130", "alt_reads": "6",
+          "depth": "46", "note": "hotspot R882", "status": "chip"}], "median_depth": null,
+          "median_limit": null, "not_covered": []}"#,
+    ));
+    let lines = chip::lines(&called.section("chip"), "S").unwrap();
+    let want = "No CHIP gene has the depth for a gene-wide read-support limit. The call above comes \
+         from a site with enough reads; no call elsewhere does not rule out CHIP.";
     assert!(lines.iter().any(|l| l == want), "{lines:?}");
 }
 
@@ -95,7 +108,7 @@ fn the_chip_lines_show_the_call_the_limit_and_the_uncovered_gene() {
     let lines = chip::lines(&s.section("chip"), "S1").unwrap().join("\n");
     for want in [
         "DNMT3A R882H: VAF 0.130 (6 of 46 reads)",
-        "about 14% or more",
+        "at a VAF of about 14%",
         "JAK2",
     ] {
         assert!(lines.contains(want), "{want} not in {lines}");
