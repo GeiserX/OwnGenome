@@ -72,7 +72,7 @@
   Paralog copy number: not checked (step 35 unreadable, step 35b not run)
 
 ################################################################################
-#  5. ANCESTRY: Where do my ancestors come from?
+#  5. ANCESTRY: Which reference groups do I resemble? Which lineages do I carry?
 ################################################################################
 
 ## Y Placement on the Current Public Tree

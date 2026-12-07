@@ -1446,7 +1446,11 @@ const JOURNAL: [(&str, &str, &str); 10] = [
         "Can I trust this?",
         "This is about the data, not about the person.",
     ),
-    ("origins", "Origins", "Where do my ancestors come from?"),
+    (
+        "origins",
+        "Origins",
+        "Which reference groups do I resemble? Which lineages do I carry?",
+    ),
     (
         "traits",
         "Traits and scores",
@@ -2152,6 +2156,17 @@ mod step_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_origins_chapter_asks_the_report_ancestry_question() {
+        let origins = JOURNAL.iter().find(|c| c.0 == "origins").unwrap();
+        let report = og_render::chapters::CHAPTERS
+            .iter()
+            .find(|c| c.id == "ancestry")
+            .unwrap();
+        assert!(!origins.2.contains("ancestors come from"), "{}", origins.2);
+        assert_eq!(origins.2, report.question);
+    }
 
     #[test]
     fn merged_clinvar_finding_retains_the_carrier_interpretation() {

@@ -163,7 +163,7 @@
 ---
   [could not be read: S_locityper.tsv lacks a row or one of the columns locus, region, status, genotype, haplotype_1, haplotype_2, quality, total_reads, unexplained_reads, weighted_distance, warnings, filter, reason]
 ################################################################################
-#  5. ANCESTRY: Where do my ancestors come from?
+#  5. ANCESTRY: Which reference groups do I resemble? Which lineages do I carry?
 ################################################################################
 
 ## Fine-Grained Ancestry
