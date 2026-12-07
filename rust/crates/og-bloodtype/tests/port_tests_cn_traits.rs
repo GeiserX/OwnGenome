@@ -1947,6 +1947,13 @@ fn s18_hna_1() {
         (ac.ph("HNA-1"), has(&ac.note("HNA-1"), "extra FCGR3B copy")),
         ("HNA-1(a+b+c+)".into(), true),
     );
+    // FCGR3B*01/FCGR3B*01 alone makes no HNA-1b or HNA-1c: the genotype
+    // names the extra *03 copy the phenotype needs.
+    c.eq(
+        "HNA-1c with two FCGR3B*01: the genotype shows the extra *03 copy",
+        ac.gt("HNA-1"),
+        "FCGR3B*01/FCGR3B*01 + FCGR3B*03 (extra copy?)".into(),
+    );
     let nc = run30(&[vl("FCGR3B_233", "./."), vl("FCGR3B_194", "1/1")]);
     c.eq(
         "c.233 with no call: the HNA-1b alleles read *02 or *03, HNA-1c not determined",

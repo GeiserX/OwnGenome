@@ -826,10 +826,16 @@ fn system_hna1(sites: &Genotyped) -> Row {
         .map(|(x, _)| x.to_owned())
         .collect();
     extra.extend(meaning("HNA-1", &lacks, &used));
+    // HNA-1c beyond the HNA-1b alleles: two copies cannot carry it, so the
+    // genotype names the likely extra FCGR3B*03 copy instead of hiding it.
+    let mut genotype = alleles.join("/");
+    for _ in n_c2..n_c.unwrap_or(0) {
+        genotype.push_str(" + FCGR3B*03 (extra copy?)");
+    }
     Row::new(
         "HNA-1",
         format!("HNA-1(a{}b{}{c_txt})", sign(n_a > 0), sign(has_b)),
-        alleles.join("/"),
+        genotype,
         level_of(&used),
         notes_of(&used, extra),
     )

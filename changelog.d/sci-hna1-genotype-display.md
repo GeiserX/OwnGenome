@@ -1,0 +1,1 @@
+- Blood groups: when the marker counts leave an HNA-1c (c.233C>A) copy with no HNA-1b allele to sit on, the HNA-1 genotype now shows the likely extra copy (`FCGR3B*01/FCGR3B*01 + FCGR3B*03 (extra copy?)`). It used to show a two-copy genotype that could not make the HNA-1b and HNA-1c antigens printed beside it.
