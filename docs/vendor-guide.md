@@ -187,7 +187,7 @@ docker run --rm \
   samtools index /genome/${SAMPLE}/aligned/${SAMPLE}_sorted.bam
 ```
 
-**Important:** CRAM decoding needs the reference the CRAM was encoded against, sequence for sequence. The pipeline's own reference (the GRCh38 no-ALT analysis set) decodes reads on chr1-22, X, Y and M of any GRCh38 CRAM, because those sequences are the same in every GRCh38 file, but not reads on ALT, HLA or decoy contigs. For a CRAM from another GRCh38 file, decode it with the provider's reference (point `-T` at it) and then realign: the BAM keeps the provider's contig list, which `validate-setup.sh` refuses ([realignment](realignment.md#from-an-existing-bam)).
+**Important:** CRAM decoding needs the reference the CRAM was encoded against, sequence for sequence. The pipeline's own reference (the GRCh38 no-ALT analysis set) decodes only a CRAM written against an analysis-set FASTA. It is not the same sequence as every GRCh38 file: NCBI hard-masks the chrY pseudoautosomal regions and duplicate centromere copies on chr5, 14, 19, 21 and 22 to N, and `setup.sh --masked-reference` masks more. A CRAM written against another GRCh38 file (GenBank, Ensembl, UCSC `hg38.fa`, or one with ALT, HLA or decoy contigs) fails its checksum on those chromosomes. The `M5` tags in the CRAM header (`samtools view -H`) show which sequences it was written against. For such a CRAM, decode it with the provider's reference (point `-T` at it) and then realign: the BAM keeps the provider's contig list, which `validate-setup.sh` refuses ([realignment](realignment.md#from-an-existing-bam)).
 
 ---
 

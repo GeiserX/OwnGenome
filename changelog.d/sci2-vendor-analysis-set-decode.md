@@ -1,0 +1,1 @@
+- The vendor guide no longer says the pipeline's reference decodes the main chromosomes of any GRCh38 CRAM. The no-ALT analysis set hard-masks parts of chrY and of chr5, 14, 19, 21 and 22, so it decodes only a CRAM written against an analysis-set FASTA; any other CRAM needs the provider's reference.
