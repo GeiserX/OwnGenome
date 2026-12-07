@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	m-mito-ok	m-mito-ok.txt	the mtDNA copies caveat says that in blood platelets add mtDNA without a nucleus, so the number also depends on the mix of cells
+report-render	m-mito-ok	m-mito-ok.html	the mtDNA copies caveat says that in blood platelets add mtDNA without a nucleus, so the number also depends on the mix of cells
