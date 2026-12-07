@@ -276,6 +276,11 @@ pub fn mapq0_why_not(share: f64, floor: f64) -> Option<String> {
 pub const SMN1_NOT_PROOF: &str =
     "This marker does not prove 2+0, and its absence does not rule 2+0 out.";
 
+/// Luo 2014's figures come from an SMN1-specific assay; this reading pools
+/// the SMN1 and SMN2 copies of the site, so the figures do not transfer as
+/// they stand.
+pub const LUO_ASSAY: &str = "Luo's figures come from an assay specific to SMN1 in African Americans; this pooled reading of SMN1 and SMN2 is not that assay, so the figures show the direction only.";
+
 /// Step 35's SMN1 marker table: the marker's reading beside the SMN1 psCN
 /// of the SMN table (`smn`, read by [`crate::smn::read`]).
 pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(String, String)> {
@@ -306,8 +311,8 @@ pub fn smn1_marker(counts: Option<Counts>, smn: &crate::smn::SmnRead) -> Vec<(St
     };
     let body = match smn.pscn {
         Some(2) => match a.status {
-            Status::Present => " With two SMN1 copies, this marker goes with a higher chance that both sit on one chromosome (2+0, a silent carrier): in Luo 2014 it raised the residual carrier risk of a two-copy result (in African Americans from about 1 in 121 to 1 in 34); the figures depend on ancestry.".to_owned(),
-            Status::NotSeen => " With two SMN1 copies and no marker, the chance of 2+0 is lower than for a two-copy result alone (in Luo 2014, in African Americans, about 1 in 396 against 1 in 121), not zero; the figures depend on ancestry.".to_owned(),
+            Status::Present => format!(" With two SMN1 copies, this marker goes with a higher chance that both sit on one chromosome (2+0, a silent carrier): in Luo 2014 it raised the residual carrier risk of a two-copy result (in African Americans from about 1 in 121 to 1 in 34); the figures depend on ancestry. {LUO_ASSAY}"),
+            Status::NotSeen => format!(" With two SMN1 copies and no marker, the chance of 2+0 is lower than for a two-copy result alone (in Luo 2014, in African Americans, about 1 in 396 against 1 in 121), not zero; the figures depend on ancestry. {LUO_ASSAY}"),
             _ => " With two SMN1 copies the marker would refine the chance of 2+0; here it gives no reading.".to_owned(),
         },
         Some(ps) => format!(

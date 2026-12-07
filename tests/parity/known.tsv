@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+cn	smn-smn-present-smn2	m.tsv	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
+cn	smn-smn-present-smn2	stdout	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
+cn	smn-smn-notseen-smn2	m.tsv	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
+cn	smn-smn-notseen-smn2	stdout	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
+cn	py311-smn-present	m.tsv	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.
+cn	py311-smn-present	stdout	The SMN1 marker message says Luo 2014's figures come from an SMN1-specific assay, which this pooled reading is not.

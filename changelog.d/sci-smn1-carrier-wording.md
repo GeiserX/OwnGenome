@@ -1,0 +1,1 @@
+- Step 35's SMN1 reading says "reduced carrier risk by copy number" for two or more copies, not "not a carrier", and names the two things it does not assess: small variants inside SMN1 and all copies on one chromosome (2+0). The SMN1 marker message now says that Luo 2014's figures come from an SMN1-specific assay, which this pooled reading of SMN1 and SMN2 is not.

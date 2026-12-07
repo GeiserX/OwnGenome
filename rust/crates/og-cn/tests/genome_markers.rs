@@ -244,11 +244,17 @@ fn smn1_marker_statuses_and_the_smn1_pscn() {
             && g(&t, "message").contains("does not prove 2+0"),
         "{t:?}"
     );
+    // Luo's figures come from an SMN1-specific assay; a pooled read says so.
+    assert!(
+        g(&t, "message").contains("this pooled reading of SMN1 and SMN2 is not that assay"),
+        "{t:?}"
+    );
     let (_, t) = read_marker(&w, &pileup(&w, 20, 0, ""), &s);
     assert!(
         g(&t, "status") == "not seen"
             && g(&t, "copies") == "."
-            && g(&t, "message").contains("lower"),
+            && g(&t, "message").contains("lower")
+            && g(&t, "message").contains("this pooled reading of SMN1 and SMN2 is not that assay"),
         "{t:?}"
     );
     let (_, t) = read_marker(&w, &pileup(&w, 20, 0, "chr5\t70952074\tN\t2\tGG\t.\n"), &s);

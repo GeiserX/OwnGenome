@@ -217,8 +217,8 @@ pub fn smn_reading(smn1: Option<i128>) -> String {
         }
         Some(0) => "no SMN1 copy: the pattern of spinal muscular atrophy (SMA) itself".into(),
         Some(1) => "one SMN1 copy: the pattern of an SMA carrier".into(),
-        Some(2) => "two SMN1 copies: not a carrier by copy number; a 2+0 carrier (both copies on one chromosome) cannot be ruled out".into(),
-        Some(n) => format!("{n} SMN1 copies: not a carrier by copy number"),
+        Some(2) => "two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result; small variants inside SMN1 and both copies on one chromosome (2+0, a silent carrier) are not assessed".into(),
+        Some(n) => format!("{n} SMN1 copies: reduced carrier risk by copy number, not a non-carrier result; small variants inside SMN1 and all copies on one chromosome ({n}+0) are not assessed"),
     }
 }
 
@@ -781,4 +781,23 @@ pub fn paralogs(c: &Ctx<'_>) -> Out {
         );
     let _ = strs::<[&str; 0], &str>;
     Ok(Some((p, data.val())))
+}
+
+#[cfg(test)]
+mod smn_reading_tests {
+    use super::smn_reading;
+
+    /// Two or more SMN1 copies lower the carrier risk; they do not make a
+    /// non-carrier. Small variants inside SMN1 and the copies' phase stay
+    /// open, at two copies and at three.
+    #[test]
+    fn two_or_more_copies_read_as_reduced_risk_with_what_is_not_assessed() {
+        for (n, phase) in [(2, "2+0"), (3, "3+0"), (4, "4+0")] {
+            let r = smn_reading(Some(n));
+            assert!(!r.contains("not a carrier by copy number"), "{r}");
+            assert!(r.contains("reduced carrier risk by copy number"), "{r}");
+            assert!(r.contains("small variants inside SMN1"), "{r}");
+            assert!(r.contains(phase) && r.contains("not assessed"), "{r}");
+        }
+    }
 }
