@@ -1,0 +1,1 @@
+- The step 23 and step 31 docs now say that "rare" uses VEP's `MAX_AF` over every population group, small and founder groups included. A variant at 1% or more in one such group alone leaves the rare tiers even when it is rare everywhere else, and only the ClinVar tier keeps it.
