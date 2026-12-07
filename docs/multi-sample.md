@@ -236,24 +236,33 @@ PharmCAT results can differ dramatically between partners. Compare the HTML repo
 
 If you have WGS data for a parent and child, you can investigate:
 
-### Inherited vs De Novo Variants
+### Child and One Parent: a Record Comparison
 
-A de novo variant is one that appeared for the first time in the child (not present in either parent). These are rare (~50-100 per genome) and occasionally clinically significant.
+A de novo variant is one that appeared for the first time in the child: neither parent carries it. A child has about 70 of them on average, more with an older father (Jonsson et al. 2017, https://doi.org/10.1038/nature24018), among 4 to 5 million variants. Finding them needs both parents: with both sequenced, [step 38](#family-analysis-step-38-opt-in) calls de novo candidates from a joint call of the trio, with genotype quality and depth checks.
+
+One parent cannot identify de novo variants. The child got half of its genome from the other parent, so most of the child's variants that this parent lacks came from the other parent. The commands below list the child's records that have no matching record in the parent's file. That list is mostly what the child inherited from the parent who was not sequenced, plus calling errors, and only a few true de novo variants. A record missing from the parent's file is not a confirmed reference genotype either: a single-sample VCF has no record where the parent's reads were too few to call.
+
+Both files are first cut to their `PASS` records whose genotype carries the ALT, one ALT per record. Step 03 keeps DeepVariant's `RefCall` records (sites the caller judged reference), and without this cut those would enter the comparison.
 
 ```bash
 source versions.env   # from the repository root
 PARENT="parent_name"
 CHILD="child_name"
+OUT="${CHILD}/vcf/not_in_${PARENT}"   # under GENOME_DIR
+bcf() { docker run --rm -i -v "${GENOME_DIR}:/genome" -w /genome "${BCFTOOLS_IMAGE}" bcftools "$@"; }
+mkdir -p "${GENOME_DIR}/${OUT}"
 
-# Find variants in the child that are NOT in the parent
-docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
-  bcftools isec -C \
-    /genome/${CHILD}/vcf/${CHILD}.vcf.gz \
-    /genome/${PARENT}/vcf/${PARENT}.vcf.gz \
-    -p /genome/${CHILD}/vcf/de_novo_candidates/
+# Each sample's PASS records with the ALT in its genotype, one ALT per record
+for S in $PARENT $CHILD; do
+  bcf norm -m -any -Ou "${S}/vcf/${S}.vcf.gz" |
+    bcf view -f PASS -i 'GT="alt"' -Oz --write-index=tbi -o "${OUT}/${S}.pass_alt.vcf.gz" -
+done
+
+# The child's records that the parent's file does not have
+bcf isec -C "${OUT}/${CHILD}.pass_alt.vcf.gz" "${OUT}/${PARENT}.pass_alt.vcf.gz" -p "${OUT}/isec"
 ```
 
-**Note:** This is a rough screen. With both parents sequenced, [step 38](#family-analysis-step-38-opt-in) calls de novo candidates from a joint call instead. True de novo detection requires **trio analysis** (both parents + child) and careful filtering for sequencing errors. Many variants flagged by `bcftools isec` will be false positives (present in the parent but missed by the variant caller due to low coverage at that position).
+`not_in_<parent>/isec/0000.vcf` holds those records. Read it as the child's variants that this parent's file does not show, not as new mutations. Before you read anything into a record in a gene that matters, look at the parent's reads at that position, and confirm it by another method.
 
 ### Carrier Inheritance Tracing
 
