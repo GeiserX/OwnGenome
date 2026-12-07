@@ -83,6 +83,7 @@ How to read the genotype line:
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
+| `G/G (mtDNA call ...)`, `A/A (mtDNA reference call ...)` | a call on chrM. mtDNA has many copies per cell, so the words homozygous and heterozygous do not apply. The `mtDNA:` line under it says that a germline call does not measure heteroplasmy and can miss a variant carried by a minority of the copies; the mitochondrial analysis of step 20 looks for those |
 
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
