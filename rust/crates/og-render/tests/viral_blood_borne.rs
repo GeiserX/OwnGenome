@@ -51,14 +51,21 @@ fn red_first_an_hiv_row_shows_its_clinical_test_prompt_in_both_reports() {
         page.contains("Ask a doctor for an HIV antigen/antibody test."),
         "the HTML report has no prompt"
     );
+    assert_eq!(txt.matches(HIV_NOTE).count(), 1, "{txt}");
 }
 
 #[test]
-fn a_herpesvirus_row_note_is_not_shown_as_a_prompt() {
+fn a_called_herpesvirus_row_gets_no_clinical_test_prompt() {
     let row = r#"{"virus": "Human gammaherpesvirus 4", "accession": "NC_007605.1", "call": "viral DNA found",
         "reads": "40", "breadth": "0.5000", "relative_depth": "0.010", "copies_per_cell": "0.0200",
-        "human_depth": "30.00", "note": "a herpesvirus note"}"#;
+        "human_depth": "30.00", "note": ""}"#;
     let (txt, page) = both(row);
-    assert!(!txt.contains("a herpesvirus note"), "{txt}");
-    assert!(!page.contains("a herpesvirus note"));
+    assert!(!txt.contains("Ask a doctor"), "{txt}");
+    assert!(!page.contains("Ask a doctor"));
+    let ebv: Vec<&str> = txt
+        .lines()
+        .filter(|l| l.trim_start().starts_with("Human gammaherpesvirus 4:"))
+        .collect();
+    assert_eq!(ebv.len(), 1, "a note line under the EBV row: {ebv:?}");
+    assert!(ebv[0].contains("viral DNA found (40 reads"), "{ebv:?}");
 }
