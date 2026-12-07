@@ -19,6 +19,8 @@
 //! recorded on, frozen in `tests/vectors/run_state_live`.
 //! `og run state` says its one sentence on stderr where the Python said it on
 //! stdout. A case whose answer is missing fails: its input changed.
+//! Where og answers differently from the Python on purpose, [`DELIBERATE`]
+//! names the case and the exact text og writes instead.
 
 use jiff::tz::TimeZone;
 use og_runlog::cli::{Env, run};
@@ -188,6 +190,43 @@ fn mask_generated(text: &str) -> String {
         .join("\n")
 }
 
+/// Where og differs from the Python on purpose: (case, the Python's text,
+/// og's text). Each Python text must be in that answer exactly once.
+///
+/// A step is not done while a process that always follows one of its ended
+/// processes has no task yet in a trace (`og_runlog::state::FOLLOWS`); the
+/// Python called it done. In the eta cases DEEPVARIANT has ended and
+/// VCF_PRECHECK has no trace row, so step 03 still runs and counts toward
+/// the hours left; at 16 cores it is past its usual hours, so the high end
+/// is unknown.
+const DELIBERATE: &[(&str, &str, &str)] = &[
+    (
+        "eta-run-cores4",
+        "\"high_s\": 21168.0,\n  \"unknown_steps\"",
+        "\"high_s\": 137588.0,\n  \"unknown_steps\"",
+    ),
+    ("eta-run-cores4", "(5.9 CPU-hours)", "(38.3 CPU-hours)"),
+    (
+        "eta-run-cores16",
+        "\"high_s\": 5292.0,\n  \"unknown_steps\": [],\n  \"late_steps\": [],\n  \"note\": null,",
+        "\"high_s\": null,\n  \"unknown_steps\": [],\n  \"late_steps\": [\n   \"03\"\n  ],\n  \"note\": \"step 03 is taking longer than usual\",",
+    ),
+];
+
+/// The Python's answer on `case` with og's deliberate changes in.
+fn deliberate(case: &str, oracle: &str) -> String {
+    let mut out = oracle.to_owned();
+    for (_, from, to) in DELIBERATE.iter().filter(|(c, _, _)| *c == case) {
+        assert_eq!(
+            out.matches(from).count(),
+            1,
+            "{case}: the deliberate change {from:?} does not apply once"
+        );
+        out = out.replace(from, to);
+    }
+    out
+}
+
 fn same(what: &str, oracle: &str, new: &str) {
     if oracle != new {
         let at = oracle.lines().zip(new.lines()).position(|(a, b)| a != b);
@@ -289,7 +328,10 @@ fn state_parity_on(label: &str, sample: &str, dir: &Path, extra: &[&str], st: &s
     );
     same(
         "run_state.json",
-        &mask_generated(&fs::read_to_string(&py_out).unwrap()),
+        &deliberate(
+            label,
+            &mask_generated(&fs::read_to_string(&py_out).unwrap()),
+        ),
         &mask_generated(&fs::read_to_string(&og_out).unwrap()),
     );
 }
@@ -493,7 +535,10 @@ fn eta_hours_left_of_a_run_going() {
         assert_eq!(o.code, 0, "{}", o.stderr);
         same(
             "eta JSON with hours left",
-            &frozen(&format!("run-cores{cores}.json")),
+            &deliberate(
+                &format!("eta-run-cores{cores}"),
+                &frozen(&format!("run-cores{cores}.json")),
+            ),
             &o.stdout,
         );
         same(
