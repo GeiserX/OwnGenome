@@ -334,6 +334,41 @@ fn mark_partial(summary: &mut indexmap::IndexMap<String, Value>, scope: &Value) 
         if let Some(text) = text {
             sec.insert("partial".into(), Value::Str(text));
         }
+        if key == "roh" && is(sec.get("state"), "ok") && mark.is_some() {
+            withhold_roh(
+                sec,
+                !matches!(at(Some(scope), "intervals"), None | Some(Value::Null)),
+            );
+        }
+    }
+}
+
+/// ROH of a partial run of this run: the runs it saw stay, but a genome-wide
+/// estimate does not. The relationship band and the UPD flag go; on a run
+/// limited to intervals F_ROH goes too, as its denominator is the whole of
+/// each autosome while the calls cover only the intervals.
+fn withhold_roh(sec: &mut indexmap::IndexMap<String, Value>, intervals: bool) {
+    let Some(Value::Object(data)) = sec.get_mut("data") else {
+        return;
+    };
+    data.insert("relationship".into(), Value::Null);
+    data.insert("upd_flag".into(), Value::Null);
+    if intervals {
+        data.insert("f_roh".into(), Value::Null);
+    }
+    if let Some(Value::Object(scope)) = data.get_mut("scope") {
+        scope.insert("partial".into(), Value::Bool(true));
+        scope.insert(
+            "note".into(),
+            Value::Str(
+                if intervals {
+                    "Interval-restricted run: no genome-wide estimate (no F_ROH, relationship band or UPD flag). The runs listed are those inside the run's intervals."
+                } else {
+                    "Partial run: no genome-wide estimate (no relationship band or UPD flag). F_ROH uses only the listed chromosomes, not callable bases."
+                }
+                .to_owned(),
+            ),
+        );
     }
 }
 

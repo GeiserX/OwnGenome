@@ -1,0 +1,1 @@
+- A run limited to intervals (`--intervals`) or to fewer than 22 autosomes no longer reports a genome-wide ROH result: the ROH section keeps the runs it saw but gives no relationship band or one-chromosome (UPD) flag, and on an interval run no F_ROH, and says why.
