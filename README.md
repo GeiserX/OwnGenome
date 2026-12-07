@@ -107,6 +107,12 @@ This pipeline is for **educational and research purposes only**. It is not a med
 
 Your genome data is sensitive personal information. This pipeline runs locally and no script uploads it. The only exceptions are your choice: step 14 prepares files for an imputation server and step 40 a raw-data file for genealogy services, and sending them there is up to you. Keep your data secure. A neutral sample name removes the metadata that names you; it does not anonymise the data, because genotype files (VCF, gVCF, BAM, CRAM) can identify you and your relatives through genealogy databases. [Before you share outputs](https://geiserx.github.io/OwnGenome/nextflow/#before-you-share-outputs) lists what the outputs carry.
 
+## Support this project
+
+**Disclosure.** The vendor links below are affiliate links. If you buy your sequencing through them, the project gets a commission that pays for its development, and you pay nothing extra.
+
+- [Dante Labs](https://dantelabs.com?via=owngenome): 30X whole genome sequencing. The code `OWNGENOME` takes 10% off your first order.
+
 ## License
 
 [GPL-3.0-or-later](LICENSE). OwnGenome is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. Contributions come in under the same terms ([CONTRIBUTING.md](CONTRIBUTING.md#license)).

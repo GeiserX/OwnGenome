@@ -2,12 +2,14 @@
 
 Your genomics data can come from many different providers. This guide explains what format each vendor delivers, how to get it into the pipeline, and what to watch out for.
 
+**Disclosure.** Some vendor links on this page are affiliate links. If you buy through them, the project gets a commission that helps pay for its development. You pay nothing extra. At Dante Labs, the code `OWNGENOME` also takes 10% off your first order.
+
 ## Quick Reference
 
 | Vendor | Data Type | Typical Format | Genome Build | Pipeline Entry | Price (2025-2026) |
 |---|---|---|---|---|---|
 | Nebula / DNA Complete | 30X WGS | FASTQ + VCF | GRCh38 | Path A or C | $495 (30X) |
-| Dante Labs | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
+| [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
 | Sequencing.com | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $399-799 |
 | Novogene / BGI | 30X WGS | FASTQ | GRCh38 | Path A | $200-400 |
 | Illumina DRAGEN (clinical) | 30X WGS | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 |
@@ -64,7 +66,7 @@ Use Path A (FASTQ) for the most complete analysis, or Path C (VCF) if you only w
 
 ## Dante Labs
 
-Italian company using Illumina NovaSeq. Standard Illumina output.
+[Dante Labs](https://dantelabs.com?via=owngenome) is an Italian company using Illumina NovaSeq. Standard Illumina output.
 
 ### Known Issues
 
