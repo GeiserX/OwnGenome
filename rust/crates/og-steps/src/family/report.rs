@@ -1057,7 +1057,9 @@ fn markdown(
             ]);
         }
         if phased {
-            let votes: u64 = ch.blocks.values().map(|b| b[0].max(b[1])).sum();
+            // WhatsHap writes a child phased by pedigree father's allele
+            // first, so the first haplotype must hold it in every block
+            let votes: u64 = ch.blocks.values().map(|b| b[0]).sum();
             let tot: u64 = ch.blocks.values().map(|b| b[0] + b[1]).sum();
             l.extend([
                 String::new(),

@@ -799,6 +799,34 @@ fn report_alleles_de_novo_compound_het_phase() {
             ),
             "WhatsHap's phase agrees with the genotype origin at both sites: {md}"
         );
+        // the same sites with the mother's allele first: WhatsHap's
+        // paternal|maternal order is reversed, so the phase agrees nowhere
+        let rev_rows: Vec<Site> = vec![
+            ("chr2", 100, "A", "G", vec!["0|1", "0|1", "0|0"]),
+            ("chr2", 200, "C", "T", vec!["0|0", "1|0", "0|1"]),
+        ];
+        let rev = joint(&d.j("reversed.vcf.gz"), &rev_rows, &samples, true);
+        let rev_out = d.j("rev");
+        run(&[
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--phased",
+            &rev,
+            "--par-bed",
+            &par,
+            "--out-dir",
+            &rev_out,
+        ]);
+        let md = read(&d.j("rev/family_report.md"));
+        assert!(
+            md.contains("At 2 of them the genotypes also give the origin, and the phase agrees with it at 0 (0.0%)"),
+            "a phase with the mother's allele first agrees nowhere: {md}"
+        );
 
         // An unsorted joint VCF would split the chromosome map wrongly: it stops, writing nothing
         let bad = joint(
