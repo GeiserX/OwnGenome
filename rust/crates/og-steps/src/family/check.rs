@@ -26,7 +26,10 @@ pub const SPEC: Spec = Spec {
 /// before its relatedness is read as a verdict.
 const MIN_SITES: i128 = 1000;
 /// A parent and child share an allele at every site: the share of sites
-/// where they are opposite homozygotes (IBS0) stays near 0.
+/// where they are opposite homozygotes (IBS0) stays near 0. Full siblings
+/// share no allele by descent at about a quarter of the genome, so they are
+/// opposite homozygotes at a few percent of common sites: a pair declared
+/// one way with the IBS0 of the other is a mismatch, both ways round.
 const PARENT_CHILD_MAX_IBS0: f64 = 0.01;
 
 /// (verdict, reason) for one pair.
@@ -60,6 +63,16 @@ fn verdict(
                 format!(
                     "first degree, but opposite homozygotes at {}% of sites: a parent and \
                      child share an allele at every site (siblings do not)",
+                    fixed(100.0 * ibs0_rate, 1)
+                ),
+            );
+        }
+        if declared == "full siblings" && ibs0_rate <= PARENT_CHILD_MAX_IBS0 {
+            return (
+                "mismatch",
+                format!(
+                    "first degree, but opposite homozygotes at only {}% of sites: the pattern of a \
+                     parent and child, who share an allele at every site (full siblings do not)",
                     fixed(100.0 * ibs0_rate, 1)
                 ),
             );

@@ -492,6 +492,49 @@ fn check_against_somalier() {
     );
 }
 
+/// Two children of the same parents, declared full siblings, whose
+/// somalier row has a parent and child's opposite homozygotes (none): a
+/// parent in a sibling's line of the pedigree, or a swap. Full siblings
+/// with a few percent pass.
+#[test]
+fn check_declared_siblings_with_parent_child_ibs0() {
+    let d = Tmp::new("check-sibs");
+    let ped = "sample\tsex\tfather\tmother\tpartner\n\
+               kid\tmale\tdad\tmum\t.\n\
+               sis\tfemale\tdad\tmum\t.\n\
+               dad\tmale\t.\t.\tmum\n\
+               mum\tfemale\t.\t.\tdad\n";
+    let (rc, out) = prepare(&d, ped, &["kid", "sis"], &[]);
+    assert!(rc == 0, "prepare: two siblings pass (exit {rc}): {out}");
+    let members = d.j("out/members.tsv");
+    let out_tsv = d.j("rel.tsv");
+    let check = |name: &str, ibs0: u32| {
+        let pairs = pairs_file(&d.j(name), &[("kid", "sis", "0.50", ibs0, 12000)]);
+        run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--out",
+            &out_tsv,
+        ])
+    };
+    let (rc, out) = check("sib-ok.tsv", 360);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 0 && get(&rows[0], "declared") == "full siblings" && get(&rows[0], "verdict") == "ok",
+        "check: full siblings with 3% opposite homozygotes pass (exit {rc}): {out} {rows:?}"
+    );
+    let (rc, out) = check("sib-pc.tsv", 0);
+    let rows = tsv(&out_tsv);
+    assert!(
+        rc == 1 && get(&rows[0], "verdict") == "mismatch" && out.contains("full siblings do not"),
+        "check: declared full siblings with no opposite homozygote at 12,000 sites read as parent \
+         and child (exit {rc}): {out} {rows:?}"
+    );
+}
+
 const HEAD: &str = "##fileformat=VCFv4.2\n\
                     ##INFO=<ID=CSQ,Number=.,Type=String,Description=\"Consequence annotations from Ensembl VEP. \
                     Format: Allele|Consequence|IMPACT|SYMBOL\">\n";
