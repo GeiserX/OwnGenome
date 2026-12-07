@@ -46,6 +46,10 @@ pub const FLANK: i64 = 50;
 /// The fetched window around the repeat: unmapped reads placed there count.
 pub const FETCH_PAD: i64 = 1000;
 const MIN_UNITS: i64 = 4;
+/// The mapping quality that places a read at the locus. A read below it
+/// (or at 255, not given) ties its repeat to the locus only through a mate
+/// placed there, and never rescues a mate mapped elsewhere.
+const MIN_ANCHOR_MAPQ: u8 = 20;
 const MIN_READS: usize = 3;
 const PATHOGENIC_SHARE: f64 = 0.2;
 const BENIGN_SHARE: f64 = 0.5;
@@ -252,6 +256,11 @@ fn usable(r: &Record) -> bool {
     r.flags() & (0x400 | 0x100 | 0x800 | 0x200) == 0
 }
 
+/// A mapped read whose position the aligner is confident of.
+fn anchored(r: &Record) -> bool {
+    !r.is_unmapped() && r.mapq() >= MIN_ANCHOR_MAPQ && r.mapq() != 255
+}
+
 /// pysam's `AlignmentFile.mate`: the first read at the mate's position with
 /// the same name and the other of read 1 and read 2; `None` when there is
 /// none. A mate contig past the header has no mate either: htslib answers
@@ -285,7 +294,10 @@ struct Window {
 /// Counts the motifs of the reads `fetch` returned, once per read: the
 /// bases over the repeat for a mapped read, the whole sequence for an
 /// unmapped read and for a mate mapped outside the fetched window
-/// (`mates`, `None` turns the rescue off).
+/// (`mates`, `None` turns the rescue off). A mapped read counts only when
+/// it or its mate in the window is anchored, an unmapped one not when its
+/// mate is in the window unanchored; only an anchored read rescues a mate
+/// mapped elsewhere.
 fn count_motifs(
     reads: impl Iterator<Item = Result<Record, String>>,
     w: &Window,
@@ -302,25 +314,44 @@ fn count_motifs(
             *counts.entry(motif).or_insert(0) += 1;
         }
     };
+    let reads: Vec<Record> = reads
+        .filter_map(|r| r.map(|r| usable(&r).then_some(r)).transpose())
+        .collect::<Result<_, _>>()?;
+    // The mapped reads of the window by name and read 1: whether anchored.
+    let mut placed: HashMap<(Vec<u8>, bool), bool> = HashMap::new();
+    for r in reads.iter().filter(|r| !r.is_unmapped()) {
+        *placed
+            .entry((r.qname().to_vec(), r.is_first_in_template()))
+            .or_insert(false) |= anchored(r);
+    }
     let mut seen: HashSet<(Vec<u8>, bool)> = HashSet::new();
     for r in reads {
-        let r = r?;
-        if !usable(&r) {
-            continue;
-        }
         let read1 = r.is_first_in_template();
         if !seen.insert((r.qname().to_vec(), read1)) {
             continue;
         }
+        let mate_anchored = if r.is_paired() {
+            placed.get(&(r.qname().to_vec(), !read1)).copied()
+        } else {
+            None
+        };
         if r.is_unmapped() {
-            count(&r.seq().as_bytes());
+            // Placed at its mate's position: not when that mate is in the
+            // window without an anchor.
+            if mate_anchored != Some(false) {
+                count(&r.seq().as_bytes());
+            }
+            continue;
+        }
+        let anchor = anchored(&r);
+        if !anchor && mate_anchored != Some(true) {
             continue;
         }
         count(&repeat_bases(&r, w.lo, w.hi, w.softclip));
         let Some(bam) = mates.as_deref_mut() else {
             continue;
         };
-        if !r.is_paired() || r.is_mate_unmapped() {
+        if !anchor || !r.is_paired() || r.is_mate_unmapped() {
             continue;
         }
         let mkey = (r.qname().to_vec(), !read1);

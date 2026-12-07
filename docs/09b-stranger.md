@@ -91,6 +91,8 @@ About a second, measured in three 30-40x WGS runs ([runtime](hardware-requiremen
   | `not_resolved` | fewer than 3 reads carry a run | the motif is not resolved |
   | `not_checked` | no BAM | confirm the flag with repeat-primed PCR |
 
+  A mapped read counts only when it, or its mate in the fetched window, is mapped with MAPQ 20 or more, and only such a read brings in a mate mapped elsewhere. An unmapped read does not count when its mate is in the window below MAPQ 20. A read the aligner could not place confidently does not tie its repeat to RFC1.
+
   A rerun of the script keeps an existing table unless it is `not_checked`, so a BAM added later gets counted.
 
   A benign majority cannot rule out a pathogenic expansion while pathogenic or unknown motif reads remain. For example, 17 AAAAG reads and 3 AAGGG reads give `uncertain_motif`. The note names AAGGG and its 15% share. One or two pathogenic reads among at least three total reads also keep the result uncertain. The 3-read and 20% floors still apply to `pathogenic_motif`. Neither verdict resolves the two alleles or establishes CANVAS. Even at 25% pathogenic reads, confirm the possible expansion with repeat-primed PCR. Benign and pathogenic motifs can come from one interrupted allele, so their shares do not establish a carrier state. An existing completed table is kept on rerun: remove it to recount with this rule.
