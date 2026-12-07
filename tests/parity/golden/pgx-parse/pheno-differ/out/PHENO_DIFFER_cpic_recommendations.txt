@@ -14,6 +14,7 @@ Medications and Phenoconversion (CYP2D6, CYP2C19, CYP2C9, CYP3A4, CYP3A5):
 
   Medication list: pheno-differ.txt (1 line).
   CYP2D6 -- on duloxetine (moderate CYP2D6 inhibitor): not converted, the possible diplotypes convert to different phenotypes.
+  Moderate CYP3A inhibitors (such as fluconazole, diltiazem, verapamil and erythromycin) are not in the table: CYP3A4 and CYP3A5 were checked for strong inhibitors only.
   The genotype phenotype in the table above is unchanged. A phenoconverted phenotype
   holds while the inhibitor is taken. This is an aid for your clinician, not advice.
 
