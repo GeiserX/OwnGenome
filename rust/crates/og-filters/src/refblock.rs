@@ -220,12 +220,41 @@ pub fn block(
     }
 }
 
-/// A record's read depth: FORMAT/MIN_DP (a block's lowest), else FORMAT/DP.
-fn depth_of(min_dp: Option<&str>, dp: Option<&str>) -> Option<i128> {
-    min_dp
-        .or(dp)
-        .filter(|v| !matches!(*v, "." | ""))
-        .and_then(|v| pycompat::num::parse_int(v).ok())
+/// A record's read depth: FORMAT/MIN_DP, the lowest over a block. A
+/// single-site call (no block over more than its own base) without one, such
+/// as a DeepVariant RefCall, gives FORMAT/DP instead; a block over more bases
+/// never does, as its DP need not hold at every base.
+fn depth_of(min_dp: Option<&str>, dp: Option<&str>, single_site: bool) -> Option<i128> {
+    let num = |v: Option<&str>| {
+        v.filter(|v| !matches!(*v, "." | ""))
+            .and_then(|v| pycompat::num::parse_int(v).ok())
+    };
+    num(min_dp).or_else(|| if single_site { num(dp) } else { None })
+}
+
+/// The gVCF's reference blocks over more than one base, per contig: their
+/// span and whether their MIN_DP meets [`MIN_DP`]. The expanded stream
+/// writes one record per base of such a block, with the block's FORMAT and
+/// no END, so a base inside one is judged by the block's MIN_DP alone.
+/// Each contig's blocks are sorted by start once read, beside the running
+/// maximum of their ends, so a lookup walks back only over blocks that can
+/// still reach the position.
+type Blocks = HashMap<String, (Vec<(i128, i128, bool)>, Vec<i128>)>;
+
+/// Whether every multi-base block over `pos` has the depth: `None` when no
+/// such block covers it (a single-site call).
+fn block_depth(blocks: &Blocks, chrom: &str, pos: i128) -> Option<bool> {
+    let (spans, reach) = blocks.get(chrom)?;
+    let mut k = spans.partition_point(|&(start, _, _)| start <= pos);
+    let mut found = None;
+    while k > 0 && reach[k - 1] >= pos {
+        k -= 1;
+        let (_, end, deep) = spans[k];
+        if end >= pos {
+            found = Some(found.unwrap_or(true) && deep);
+        }
+    }
+    found
 }
 
 #[derive(PartialEq, Eq)]
@@ -239,7 +268,9 @@ enum Call {
     Other,
 }
 
-fn call(c: &[&str], min_gq: i128, from_gvcf: bool) -> Call {
+/// `block` is [`block_depth`] at the record's position, for a record of the
+/// expanded stream; `None` reads the record as a single-site call.
+fn call(c: &[&str], min_gq: i128, from_gvcf: bool, block: Option<bool>) -> Call {
     let (Some(keys), Some(vals)) = (c.get(8), c.get(9)) else {
         return Call::Other;
     };
@@ -266,7 +297,11 @@ fn call(c: &[&str], min_gq: i128, from_gvcf: bool) -> Call {
         if weak || (from_gvcf && gq.is_none()) {
             return Call::WeakReference;
         }
-        if from_gvcf && depth_of(min_dp, dp).is_none_or(|d| d < MIN_DP) {
+        let deep = match block {
+            Some(deep) => deep,
+            None => depth_of(min_dp, dp, true).is_some_and(|d| d >= MIN_DP),
+        };
+        if from_gvcf && !deep {
             return Call::ShallowReference;
         }
         return Call::Reference;
@@ -340,8 +375,9 @@ fn scan_calls(
     targets: &Targets,
     min_gq: i128,
     from_gvcf: bool,
-) -> Result<(Vec<String>, Filled, Held), RefblockError> {
+) -> Result<(Vec<String>, Filled, Held, Blocks), RefblockError> {
     let mut order: Vec<String> = Vec::new();
+    let mut blocks = Blocks::new();
     let mut known: HashSet<String> = HashSet::new();
     let mut state: HashMap<(usize, usize), Coverage> = HashMap::new();
     let mut held = Held::new();
@@ -391,8 +427,22 @@ fn scan_calls(
             Some(e) => int_at(path, number, "END", e)?,
             None => pos + i128::try_from(crate::chars(c[3])).unwrap_or(i128::MAX) - 1,
         };
-        if call(&c, min_gq, from_gvcf) == Call::FailedAlternate {
+        if call(&c, min_gq, from_gvcf, None) == Call::FailedAlternate {
             held.entry(chrom.to_owned()).or_default().push((pos, end));
+        }
+        let format_value = |name: &str| {
+            let (keys, vals) = (c.get(8)?, c.get(9)?);
+            keys.split(':')
+                .zip(vals.split(':'))
+                .find_map(|(k, v)| (k == name).then_some(v))
+        };
+        if from_gvcf && end > pos {
+            let deep = depth_of(format_value("MIN_DP"), None, false).is_some_and(|d| d >= MIN_DP);
+            blocks
+                .entry(chrom.to_owned())
+                .or_default()
+                .0
+                .push((pos, end, deep));
         }
         let Some(ci) = targets.index.get(chrom).copied().filter(|_| from_gvcf) else {
             continue;
@@ -413,7 +463,11 @@ fn scan_calls(
         }
         let gt = fmt.get("GT").copied().unwrap_or(".");
         let gq = fmt.get("GQ").and_then(|g| pycompat::num::parse_int(g).ok());
-        let depth = depth_of(fmt.get("MIN_DP").copied(), fmt.get("DP").copied());
+        let depth = depth_of(
+            fmt.get("MIN_DP").copied(),
+            fmt.get("DP").copied(),
+            end == pos,
+        );
         let kind = block(c[4], c[6], gt, gq, depth, min_gq);
         for j in hits {
             let t = &ts[j];
@@ -466,7 +520,17 @@ fn scan_calls(
         }
         *spans = merged;
     }
-    Ok((order, ok, held))
+    for (spans, reach) in blocks.values_mut() {
+        spans.sort_unstable();
+        *reach = spans
+            .iter()
+            .scan(i128::MIN, |m, &(_, end, _)| {
+                *m = (*m).max(end);
+                Some(*m)
+            })
+            .collect();
+    }
+    Ok((order, ok, held, blocks))
 }
 
 /// A 0/0 record to write: its place in the stream, the line and its label
@@ -515,7 +579,7 @@ fn filter(
     mut out: impl Write,
 ) -> Result<(usize, Outcome), RefblockError> {
     let targets = read_positions(positions)?;
-    let (order, ok, held) = scan_calls(calls, &targets, min_gq, from_gvcf)?;
+    let (order, ok, held, blocks) = scan_calls(calls, &targets, min_gq, from_gvcf)?;
     let rank: HashMap<&str, usize> = order
         .iter()
         .enumerate()
@@ -615,7 +679,7 @@ fn filter(
         if i < fills.len() && fills[i].key == key && c.len() < 5 {
             return Err(short(5));
         }
-        let call = call(&c, min_gq, from_gvcf);
+        let call = call(&c, min_gq, from_gvcf, block_depth(&blocks, c[0], key.1));
         if call == Call::FailedAlternate {
             outcome.rejected_alternates += 1;
             // Keep this position occupied even if the expanded stream and
@@ -799,9 +863,13 @@ mod tests {
                 "depth {depth:?}"
             );
         }
-        assert_eq!(depth_of(Some("12"), Some("3")), Some(12));
-        assert_eq!(depth_of(None, Some("3")), Some(3));
-        assert_eq!(depth_of(Some("."), Some("30")), None);
+        // MIN_DP first; DP only for a single-site call without a MIN_DP.
+        assert_eq!(depth_of(Some("12"), Some("3"), true), Some(12));
+        assert_eq!(depth_of(None, Some("3"), true), Some(3));
+        assert_eq!(depth_of(Some("."), Some("30"), true), Some(30));
+        assert_eq!(depth_of(None, Some("30"), false), None);
+        assert_eq!(depth_of(Some("."), Some("30"), false), None);
+        assert_eq!(depth_of(Some("12"), Some("30"), false), Some(12));
     }
 
     #[test]
