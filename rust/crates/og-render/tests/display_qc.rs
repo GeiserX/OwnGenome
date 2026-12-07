@@ -155,3 +155,33 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+/// A loss of one X or of the Y in many cells reads like a loss with age,
+/// but it can be a mosaic present from birth (mosaic Turner syndrome,
+/// 45,X/46,XY). Both reports say so beside the call, and do not promise
+/// that a blood test alone tells the two apart.
+#[test]
+fn a_detected_sex_chromosome_loss_names_constitutional_mosaicism() {
+    for chrom in ["chrX", "chrY"] {
+        for report in reports(
+            "",
+            &format!(
+                r#""mosaic_sex_loss": {{"state": "ok", "data": {{
+                    "call": "detected", "chrom": "{chrom}", "reason": "depth",
+                    "loss_depth": 0.3, "loss_depth_low": 0.2, "loss_depth_high": 0.4,
+                    "depth_ratio": 0.35, "depth_ratio_expected": 0.5}}}}"#
+            ),
+        ) {
+            assert!(report.contains("detected"), "{chrom}");
+            for want in [
+                "present from birth",
+                "45,X/46,XX, mosaic Turner syndrome",
+                "45,X/46,XY",
+                "karyotype",
+                "a second tissue",
+            ] {
+                assert!(report.contains(want), "{chrom}: no {want:?}");
+            }
+        }
+    }
+}

@@ -88,7 +88,11 @@ pub const MOSAIC_NOTE: &str = "Loss of chrY in a share of the blood cells of men
     more common with age. Population studies link loss of Y with smoking and with higher \
     rates of heart disease and some cancers; loss of X is less studied. That is a \
     population-level association, not a diagnosis for one person. Below about 10% of the \
-    cells nothing can be told at 30x (docs/33-sample-qc.md).";
+    cells nothing can be told at 30x (docs/33-sample-qc.md). A loss in many cells, above \
+    all of one X in a woman under 50 or of the Y in a young man, can instead be present \
+    from birth (constitutional mosaicism: 45,X/46,XX, mosaic Turner syndrome, or \
+    45,X/46,XY); the step cannot tell the two apart. A doctor can confirm the 45,X cells \
+    with a karyotype and, if needed, test a second tissue such as skin or cheek cells.";
 pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in trans. cis: one copy carries both \
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
