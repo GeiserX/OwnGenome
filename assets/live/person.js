@@ -437,27 +437,35 @@
     return art;
   }
   // A card's lines. Up to LINES_SHOWN show as they are. A longer list keeps the lines that say something
-  // in view and folds the rest (an allele absent, a call not determined) behind one line that counts them;
-  // every line stays in the page, so a search or a reader still finds it.
+  // in view and folds the rest (an allele absent) behind one line that counts them; every line stays in
+  // the page, so a search or a reader still finds it. A call that was not made (not determined, typed or
+  // called) is a gap, not an absence: it always stays in view.
   var LINES_SHOWN = 6;
-  var QUIET_LINE = /\b(absent|not determined|not typed|not called|not found)\b/i;
+  var QUIET_LINE = /\b(absent|not found)\b/i;
+  var UNASSESSED_LINE = /\b(not determined|not typed|not called)\b/i;
   function lineList(lines) {
     if (!lines || !lines.length) { return null; }
     var keep = lines, rest = [];
     if (lines.length > LINES_SHOWN) {
-      keep = lines.filter(function (l) { return !QUIET_LINE.test(l); });
-      rest = lines.filter(function (l) { return QUIET_LINE.test(l); });
-      if (keep.length > LINES_SHOWN) { rest = keep.slice(LINES_SHOWN).concat(rest); keep = keep.slice(0, LINES_SHOWN); }
+      var said = 0;
+      var open = lines.map(function (l) {
+        if (UNASSESSED_LINE.test(l)) { return true; }
+        if (QUIET_LINE.test(l)) { return false; }
+        said += 1;
+        return said <= LINES_SHOWN;
+      });
+      keep = lines.filter(function (l, i) { return open[i]; });
+      rest = lines.filter(function (l, i) { return !open[i]; });
     }
     var box = el('div', { 'class': 'lines-box' });
     var ul = el('ul', { 'class': 'lines' });
     keep.forEach(function (l) { add(ul, el('li', {}, l)); });
     if (keep.length) { add(box, ul); }
     if (rest.length) {
-      var quiet = rest.filter(function (l) { return QUIET_LINE.test(l); }).length;
+      var quiet = rest.filter(function (l) { return QUIET_LINE.test(l) && !UNASSESSED_LINE.test(l); }).length;
       var d = el('details', { 'class': 'lines-more' });
       add(d, el('summary', {}, (keep.length ? 'The other ' + rest.length + ' of ' + lines.length + ' lines' : 'All ' + lines.length + ' lines') +
-        (quiet === rest.length ? ': absent or not determined' : quiet ? ' (' + quiet + ' absent or not determined)' : '')));
+        (quiet === rest.length ? ': absent or not found' : quiet ? ' (' + quiet + ' absent or not found)' : '')));
       var ul2 = el('ul', { 'class': 'lines' });
       rest.forEach(function (l) { add(ul2, el('li', {}, l)); });
       add(d, ul2);
