@@ -235,6 +235,14 @@ pub fn call_check(
     let dp = digits(f.get("DP").copied());
     let ad = f.get("AD").copied().unwrap_or("");
     let mut why = Vec::new();
+    // FT is the sample's own genotype filter (VCF 4.4 section 1.6.2): a named
+    // filter fails the genotype whatever GQ, DP and AD say; PASS and '.'
+    // leave it to them.
+    if let Some(ft) = f.get("FT").copied()
+        && !matches!(ft, "" | "." | "PASS")
+    {
+        why.push(format!("genotype filter FT {ft}"));
+    }
     if let Some(g) = gq
         && g < floor.call.gq
     {
@@ -1871,6 +1879,23 @@ mod tests {
         let prefixed = call_check("GT:GQ:DP:AD", "/0|1:60:30:29,1", &floor);
         assert!(ordinary.0);
         assert_eq!(ordinary, prefixed);
+    }
+
+    #[test]
+    fn a_failed_sample_genotype_filter_is_a_weak_call() {
+        // A balanced call whose sample FT names a filter is weak, so it stays
+        // out of the counted findings; FT PASS, '.' or absent leave it sound.
+        let f = ClinicalFloor::default();
+        let (weak, why, ..) = call_check("GT:GQ:DP:AD:FT", "0/1:60:30:15,15:StrandBias", &f);
+        assert!(weak);
+        assert_eq!(why, ["genotype filter FT StrandBias"]);
+        for (fmt, sample) in [
+            ("GT:GQ:DP:AD:FT", "0/1:60:30:15,15:PASS"),
+            ("GT:GQ:DP:AD:FT", "0/1:60:30:15,15:."),
+            ("GT:GQ:DP:AD", "0/1:60:30:15,15"),
+        ] {
+            assert!(!call_check(fmt, sample, &f).0, "{sample}");
+        }
     }
 
     #[test]

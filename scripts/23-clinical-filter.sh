@@ -30,7 +30,8 @@
 # CLINICAL_MIN_GQ (default 30, step 6's floor), DP below CLINICAL_MIN_DP
 # (default 10), a heterozygote's alt read fraction outside
 # CLINICAL_HET_AB_MIN..CLINICAL_HET_AB_MAX (0.2..0.8) or a homozygous alt
-# call's below CLINICAL_HOM_AB_MIN (0.8). A call with no GQ, DP or AD to
+# call's below CLINICAL_HOM_AB_MIN (0.8), and whenever the sample's FT names
+# a failed genotype filter (FILTER=PASS does not clear it). A call with no GQ, DP or AD to
 # judge (a GT-only VCF) is marked unknown: it is unverified, and og summary
 # collect does not count it as a rare HIGH-impact call or a secondary
 # finding on its own. Weak and unverified calls stay in the tiers and are

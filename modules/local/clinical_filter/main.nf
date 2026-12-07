@@ -17,7 +17,8 @@
     record on its MANE Select transcript, else the canonical one, else any,
     gives it a frequency tier and checks its genotype call against the floors
     ext.min_gq (30), ext.min_dp (10), ext.het_ab_min and ext.het_ab_max
-    (0.2, 0.8) and ext.hom_ab_min (0.8), as PGP_* INFO tags. The tiers select
+    (0.2, 0.8) and ext.hom_ab_min (0.8), as PGP_* INFO tags; a sample FT
+    that names a failed genotype filter makes the call weak. The tiers select
     on those tags; bcftools view -i reads the INFO-level scores from vcfanno.
     Gene constraint columns are added by the script only (this process gets
     no constraint table).

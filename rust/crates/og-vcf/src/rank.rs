@@ -16,7 +16,10 @@
 //! - **Call.** From the first sample: GQ below `--min-gq`, DP below
 //!   `--min-dp`, an alt read fraction outside `--het-lo`..`--het-hi` on a
 //!   heterozygote or below `--hom-lo` on a homozygous alt call make the call
-//!   `weak` (`PGP_CALL_WHY` gives the reason, e.g. `GQ11,AB0.29`). A partial
+//!   `weak` (`PGP_CALL_WHY` gives the reason, e.g. `GQ11,AB0.29`). A sample
+//!   genotype filter `FT` other than `PASS` or `.` makes the call `weak`
+//!   whatever the metrics say (`FTStrandBias`; the filter names joined by
+//!   `&`): the record's `FILTER=PASS` does not clear it. A partial
 //!   genotype without a weak quality metric remains `unknown`. Other calls
 //!   are `ok` when at least one metric could be judged, else `unknown`.
 //!
@@ -419,7 +422,7 @@ impl Ranker {
             (
                 "PGP_CALL_WHY",
                 ".",
-                "What made the call weak: GQ, DP or alt read fraction AB",
+                "What made the call weak: GQ, DP, alt read fraction AB or a failed sample genotype filter FT",
             ),
         ];
         for (id, number, what) in INFO {
@@ -580,7 +583,8 @@ impl Ranker {
     /// The call check of the first sample; fills `self.why`.
     fn judge(&mut self, format: &[u8], sample: &[u8]) -> &'static str {
         self.why.clear();
-        let (mut gt, mut gq, mut dp, mut ad): (&[u8], &[u8], &[u8], &[u8]) = (b"", b"", b"", b"");
+        let (mut gt, mut gq, mut dp, mut ad, mut ft): (&[u8], &[u8], &[u8], &[u8], &[u8]) =
+            (b"", b"", b"", b"", b"");
         let mut values = split(sample, b':');
         for key in split(format, b':') {
             let v = values.next().unwrap_or(b"");
@@ -589,11 +593,29 @@ impl Ranker {
                 b"GQ" => gq = v,
                 b"DP" => dp = v,
                 b"AD" => ad = v,
+                b"FT" => ft = v,
                 _ => {}
             }
         }
         let f = &self.floors;
         let mut judged = false;
+        // FT is the sample's own genotype filter (VCF 4.4 section 1.6.2):
+        // PASS or '.' (not applied) leave the call to the metrics; any named
+        // filter is a failed genotype, which depth and balance cannot clear.
+        if !matches!(ft, b"" | b"." | b"PASS") {
+            judged = true;
+            let name: Vec<u8> = ft
+                .iter()
+                .map(|&c| {
+                    if matches!(c, b';' | b',' | b'=' | b' ') {
+                        b'&'
+                    } else {
+                        c
+                    }
+                })
+                .collect();
+            push_why(&mut self.why, b"FT", &name);
+        }
         for (name, v, floor) in [(&b"GQ"[..], gq, &f.min_gq), (b"DP", dp, &f.min_dp)] {
             if is_digits(v) {
                 judged = true;
@@ -805,6 +827,46 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
         }
         assert!(out.contains("\t/0|1:60:30:29,1\n"), "{out}");
         assert!(out.contains("\t1/.:60:30:29,1\n"), "{out}");
+    }
+
+    #[test]
+    fn a_failed_sample_genotype_filter_makes_the_call_weak() {
+        // The same balanced call with FT StrandBias, two filters, PASS, '.'
+        // and no FT. Only a named filter fails the genotype.
+        let mut input = HEAD.to_owned();
+        for (i, (fmt, sample)) in [
+            ("GT:GQ:DP:AD:FT", "0/1:60:30:15,15:StrandBias"),
+            ("GT:GQ:DP:AD:FT", "0/1:60:30:15,15:LowGQ;LowDP"),
+            ("GT:GQ:DP:AD:FT", "0/1:60:30:15,15:PASS"),
+            ("GT:GQ:DP:AD:FT", "0/1:60:30:15,15:."),
+            ("GT:GQ:DP:AD", "0/1:60:30:15,15"),
+            ("GT:FT", "0/1:StrandBias"),
+        ]
+        .iter()
+        .enumerate()
+        {
+            input.push_str(&format!(
+                "chr17\t{}\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|BRCA1|ENST1|YES|NM_1|0.0001\t{fmt}\t{sample}\n",
+                i + 1,
+            ));
+        }
+        let out = rank(Keep::All, Floors::default(), &input);
+        let checks: Vec<String> = tags(&out)
+            .into_iter()
+            .map(|(_, t)| t.split(";PGP_CALL=").nth(1).unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            checks,
+            [
+                "weak;PGP_CALL_WHY=FTStrandBias",
+                "weak;PGP_CALL_WHY=FTLowGQ&LowDP",
+                "ok",
+                "ok",
+                "ok",
+                "weak;PGP_CALL_WHY=FTStrandBias",
+            ],
+            "{out}"
+        );
     }
 
     #[test]
