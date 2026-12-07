@@ -58,7 +58,7 @@ order	panel	marker	kind	regions	motif	offset	note
 18	Y-25	DYS447	absent	.	.	.	.
 19	Y-25	DYS437	absent	.	[TCTA]n [TCTG]n [TCTA]n	.	.
 20	Y-25	DYS448	span	chrY:22218923-22218996/6/12.3333/DYS448.1;chrY:22219031-22219078/6/8/DYS448.2	[AGAGAT]n [atagag]2 [agatag]3 [atag]2 agaa [AGAGAT]n	-1	.
-21	Y-25	DYS449	parts	chrY:8349973-8350033/4/15.25/DYS449.1;chrY:8350056-8350139/4/21/DYS449.2	[TTCT]n N22 [TTCT]n N12 [TTCT]n	-7	.
+21	Y-25	DYS449	parts	chrY:8349973-8350033/4/15.25/DYS449.1;chrY:8350056-8350139/4/21/DYS449.2	[TTCT]n N22 [TTCT]n N12 [TTCT]n	-7	the count covers the two TTTC blocks only: a deletion just after the second block, such as the TC deletion of the 28.2 allele (Myres et al. 2009), changes a lab's length count and may not change this one, so a lab's 28.2 can read 29 here
 22	Y-25	DYS464a	multicopy	.	.	.	.
 23	Y-25	DYS464b	multicopy	.	.	.	.
 24	Y-25	DYS464c	multicopy	.	.	.	.
