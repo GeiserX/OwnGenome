@@ -1,0 +1,1 @@
+- Stop calling a base change inside a mitochondrial D-loop poly-C tract (such as m.16189T>C) length heteroplasmy: the reports now mark it as a substitution, and name the list "calls in the D-loop poly-C tracts" when it holds one. It stays out of the heteroplasmy count, as an artefact-prone call.
