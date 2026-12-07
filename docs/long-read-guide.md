@@ -349,10 +349,10 @@ If you have both short-read and long-read data for the same sample, you can run 
 1. **Short-read pipeline:** standard `02-alignment.sh` + `03-deepvariant.sh` + `04-manta.sh`
 2. **Long-read pipeline:** `02b-alignment-longread.sh` + `03e-clair3.sh` + `04c-sniffles2.sh`
 3. **Merge variant calls:**
-   - SNPs/indels: use `benchmark-variants.sh` to compare, then take the intersection for high-confidence calls
+   - SNPs/indels: use `benchmark-variants.sh` to compare. Its `benchmark/isec_*/0002.vcf` and `0003.vcf` hold the calls both pipelines made, and `0000.vcf` and `0001.vcf` hold the calls only one of them made
    - SVs: use `22-survivor-merge.sh` with both Manta and Sniffles2 VCFs for consensus SVs
 
-This is the gold standard approach when both data types are available.
+The calls both pipelines made are a high-precision subset, not a complete or gold-standard callset. Do not drop the calls only one pipeline made: each technology calls true variants the other misses. Long reads reach segmental duplications and repeats where short reads cannot be placed (for example PMS2 and GBA1), and short reads call some homopolymer indels that ONT reads miss. Review each call made by one pipeline only against how well the other technology can read that locus (the GIAB difficult-region stratifications are one guide), and confirm any discordant call that matters for your health, including a genotype that differs between the two, with an independent clinical test.
 
 ---
 

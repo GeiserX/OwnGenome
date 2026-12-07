@@ -1,0 +1,1 @@
+- The long-read guide no longer calls the intersection of short-read and long-read small-variant calls the gold standard. It now says the shared calls are a high-precision subset, and that calls made by only one technology should be reviewed against that locus's callability, not dropped.
