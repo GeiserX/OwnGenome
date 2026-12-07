@@ -1,0 +1,1 @@
+- The OwnHealth guide now says that a ClinVar hit in a gene of monogenic early-onset Alzheimer's disease, frontotemporal dementia or ALS (APP, PSEN1, PSEN2, MAPT, GRN, SOD1, TARDBP, FUS) is not yet locked as a sensitive result: OwnHealth's list of sensitive genes does not hold these genes, so the export marks such a hit with normal sensitivity.
