@@ -108,3 +108,12 @@ fn blocks_split_at_gaps() {
     let b = blocks([1, 2, MAX_GAP + 3, MAX_GAP + 4].into_iter());
     assert_eq!(b, [0..2, 2..4]);
 }
+
+#[test]
+fn uncovered_leaves_out_the_covered_stretches() {
+    let s = [1, 2, 3, 10, 11, 20, 30, 31];
+    let got = uncovered(&s, &[(3, 10), (20, 25)]);
+    assert_eq!(got, [&[1, 2][..], &[11][..], &[30, 31][..]]);
+    assert_eq!(uncovered(&s, &[]), [&s[..]]);
+    assert!(uncovered(&s, &[(0, 100)]).is_empty());
+}
