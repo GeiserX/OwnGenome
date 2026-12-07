@@ -442,6 +442,11 @@ if [ "$HIT_COUNT" -gt 0 ]; then
     | awk -F'\t' '{n[$1]++; line[$1] = line[$1] sprintf("    %s %s:%s %s>%s %s %s [%s]%s%s\n", $7, $2, $3, $4, $5, $6, $8, $9, ($10 != "." && $10 != "" ? " (" $10 ")" : ""), ($13 != "yes" ? "" : ($14 != "." ? " LOW-CONFIDENCE CALL: " $14 : " LOW-CONFIDENCE CALL (GQ " $12 ", DP " $11 "): check the reads")))}
         END {for (s = 4; s >= 0; s--) if (n[s]) printf "  %d star%s: %d\n%s", s, (s == 1 ? "" : "s"), n[s], line[s]}'
 fi
+# CFTR 5T (c.1210-12T[5], ClinVar 242535) is variable-penetrance: its effect
+# depends on the TG repeat on the same copy and on the other copy.
+if awk -F'\t' 'NR > 1 && $7 ~ /(^|\|)CFTR:/ { n = split($6, id, ";"); for (i = 1; i <= n; i++) if (id[i] == "242535") f = 1 } END { exit !f }' "$HITS_TSV"; then
+  echo "NOTE: a hit is CFTR 5T (c.1210-12T[5], ClinVar 242535), a variable-penetrance allele: its effect depends on the TG repeat on the same copy (TG12 or TG13 raise the risk, TG11 less) and on what the other copy carries. Step 09's CFTR TG and poly-T row says which TG sits on the 5T copy when it can be read (STR_EXTRA_LOCI=yes at setup adds the tract)."
+fi
 echo "Records whose REF differs from the reference (REF_MISMATCH): ${REF_MISMATCH}"
 if [ "$REF_MISMATCH" -gt 0 ]; then
   echo "NOTICE: ${REF_MISMATCH} sample records have a REF that is not the reference's (bcftools norm REF_MISMATCH above): they stay as written and cannot match a ClinVar allele there. Check that the VCF was called on this reference."

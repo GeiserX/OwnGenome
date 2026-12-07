@@ -274,6 +274,14 @@ pub fn combined_cell(h: &D<'_>) -> Result<String, Malformed> {
     }
 }
 
+/// A hit's allele note (the CFTR 5T caveat), `""` when it has none.
+pub fn allele_note(h: &D<'_>) -> Result<String, Malformed> {
+    match h.opt("allele_note")? {
+        Some(n) => n.text(),
+        None => Ok(String::new()),
+    }
+}
+
 /// A hit's gnomAD allele frequency, `""` for a summary written before the
 /// field.
 pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
@@ -619,6 +627,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             if h.has("cdna") {
                 w.push(format!("               reads: {}", cdna::cdna_text(h)?));
             }
+            let allele = allele_note(h)?;
+            if !allele.is_empty() {
+                w.push(format!("               note: {allele}"));
+            }
         }
         let extra = cdna::construct_past_cap(&hits, HITS_SHOWN)?;
         if !extra.is_empty() {
@@ -819,6 +831,17 @@ fn hits_card(d: &D<'_>) -> Result<Card, Malformed> {
             layout: Layout::Indented,
         }),
     ];
+    for h in hits.iter().take(HITS_SHOWN) {
+        let note = allele_note(h)?;
+        if !note.is_empty() {
+            body.push(Line::Note(format!(
+                "{} {}:{}: {note}",
+                h.s("gene")?,
+                h.s("chrom")?,
+                h.s("pos")?
+            )));
+        }
+    }
     for h in cdna::construct_past_cap(&hits, HITS_SHOWN)? {
         body.push(Line::Note(format!(
             "Hit at a known lab-construct site past the first 50: {}",

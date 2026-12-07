@@ -75,6 +75,14 @@ pub type HitRecords = (Floor, Vec<Vec<String>>);
 // token keeps HitRecords and all published VCF/TSV fields compatible.
 const ARRAY_ROW: &str = "PGP_OWNGENOME_ARRAY";
 
+/// ClinVar's variation id of the CFTR 5T allele, NM_000492.3(CFTR):c.1210-12T[5].
+pub const CFTR_5T_ID: &str = "242535";
+
+/// What a CFTR 5T hit needs beside its ClinVar classification: its effect
+/// depends on the TG repeat on the same copy and on the other copy
+/// (ACMG CFTR technical standard, Deignan et al. 2020, PMID 32404922).
+pub const CFTR_5T_NOTE: &str = "CFTR 5T (c.1210-12T[5]) is a variable-penetrance allele: its effect depends on the TG repeat on the same copy (TG12 or TG13 raise the risk, TG11 less) and on what the other copy carries. Step 09's CFTR TG and poly-T row says which TG sits on the 5T copy when it can be read; when that row is not sized, or its counts leave the pairing open, the TG on this copy is not known.";
+
 /// The hits VCF, read once: its call floor and its data lines.
 #[derive(Debug, Clone)]
 pub struct HitsVcf {
@@ -170,6 +178,8 @@ pub struct Hit {
     /// carries neither `CLNDN` nor `CLNDISDB` (a hits VCF written before
     /// step 06 kept them, or a hand-built ClinVar file without them).
     pub conditions: Option<Vec<Condition>>,
+    /// A note the allele needs beside its classification ([`CFTR_5T_NOTE`]).
+    pub allele_note: Option<&'static str>,
 }
 
 /// Whether the condition labels ClinVar gives for an allele explicitly name
@@ -336,6 +346,8 @@ impl Hit {
             frequency: None,
             cdna: None,
             conditions: conditions(&info),
+            allele_note: (genes.contains(&"CFTR") && r[2].split(';').any(|id| id == CFTR_5T_ID))
+                .then_some(CFTR_5T_NOTE),
         })
     }
 
@@ -388,6 +400,9 @@ impl Hit {
         put(&mut m, "low_confidence", Value::Bool(self.low_confidence));
         if let Some(evidence) = self.call_evidence {
             put(&mut m, "call_evidence", Value::Str(evidence.to_owned()));
+        }
+        if let Some(note) = self.allele_note {
+            put(&mut m, "allele_note", Value::Str(note.to_owned()));
         }
         if let Some(c) = &self.conditions {
             for (k, v) in condition_fields(c) {
@@ -1078,6 +1093,50 @@ fn frequencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cftr_5t_hit_says_its_effect_depends_on_the_tg_repeat() {
+        // A synthetic hit row: only the ClinVar id and gene matter here.
+        let row = |id: &str, gene: &str| -> Vec<String> {
+            [
+                "chr7",
+                "117548628",
+                id,
+                "ATT",
+                "A",
+                "50",
+                "PASS",
+                &format!(
+                    "GENEINFO={gene}:1080;CLNSIG=Pathogenic/Likely_pathogenic;\
+                     CLNREVSTAT=criteria_provided,_multiple_submitters,_no_conflicts"
+                ),
+                "GT:GQ:DP",
+                "0/1:40:30",
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        };
+        let hit = Hit::parse(&row(CFTR_5T_ID, "CFTR"), Floor::default()).unwrap();
+        assert_eq!(hit.allele_note, Some(CFTR_5T_NOTE));
+        let Value::Object(m) = hit.to_json() else {
+            panic!("a hit is an object")
+        };
+        let Some(Value::Str(note)) = m.get("allele_note") else {
+            panic!("no allele_note on a CFTR 5T hit: {m:?}")
+        };
+        assert!(note.contains("TG repeat on the same copy"), "{note}");
+        assert!(note.contains("variable-penetrance allele"), "{note}");
+        assert!(note.contains("the TG on this copy is not known"), "{note}");
+        // Any other hit, in CFTR or with the id elsewhere, has no note.
+        for (id, gene) in [("7105", "CFTR"), (CFTR_5T_ID, "BRCA2")] {
+            let other = Hit::parse(&row(id, gene), Floor::default()).unwrap();
+            assert_eq!(other.allele_note, None);
+            let Value::Object(m) = other.to_json() else {
+                panic!("a hit is an object")
+            };
+            assert!(!m.contains_key("allele_note"));
+        }
+    }
 
     #[test]
     fn floor_takes_the_last_value_of_each_key() {
