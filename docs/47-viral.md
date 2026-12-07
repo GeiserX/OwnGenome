@@ -91,6 +91,8 @@ The calls:
 - **below threshold**: 1 to 9 counted reads. The note gives the count. Too few to tell the virus from contamination at this depth.
 - **not found**: no counted read. When the genome has aligned records that did not count, the note says how many.
 
+For HBV, HIV-1 and HTLV-1, a row with viral DNA found or a few reads gets a note that asks for a clinical test, and both reports show it beside the table. Unlike the herpesviruses, these viruses do not stay silent in most people, and an infection is treatable and can pass to others. Their DNA can also come from contamination in the lab: [Moustafa et al. 2017](https://doi.org/10.1371/journal.ppat.1006292) traced viral reads to other samples of the same run and to lab vectors. So the note says the DNA is not a diagnosis either way and names the test: HBsAg, anti-HBs and total anti-HBc for HBV, an HIV antigen/antibody test for HIV-1, and an HTLV-1/2 antibody test for HTLV-1.
+
 The 10 reads and 10% are this pipeline's choices, not published values. The 10% is a share of each genome's own length, so the reads it takes grow with the genome. With 150-base reads that do not overlap, 10 reads cover 10% of a genome up to 15 kb: HPV, HBV, HIV-1, the polyomaviruses, parvovirus B19 and TTV need only the 10 reads. Adenovirus 5 (36 kb) needs about 24, and the herpesviruses (125 to 236 kb) about 84 (VZV) to 158 (CMV). On a herpesvirus, "a few reads" can therefore stand for over a hundred reads; its `reads` and `breadth` columns say how many.
 
 The step prints one line per sample: each genome with a call other than not found, with its count when it is below the threshold, or "no reads above the threshold at this depth".
