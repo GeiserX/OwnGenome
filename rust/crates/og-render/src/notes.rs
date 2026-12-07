@@ -267,7 +267,9 @@ pub const ROH_F_NOTE: &str =
     "F_ROH is the share of the autosomes (outside the bands) in runs of 5 MB or more.";
 pub const ROH_BAND_NOTE: &str = "The band is the row of docs/11-roh-analysis.md's table it is nearest to: an average, \
     and neighbouring rows overlap, so it is consistent with that relationship, not a proof \
-    of it.";
+    of it. In an endogamous or founder population, distant shared ancestry also adds long \
+    runs, so F_ROH can be raised without closely related parents: the band compares F_ROH \
+    with a pedigree average and is not a statement about the parents.";
 pub const KARYOTYPE_NOTE: &str = "Named from the copy number of chrX and chrY in the reads. A mixed sample or a sample \
     swap can give the same numbers. A mosaic in about 30 to 70% of the cells gives numbers \
     between whole ones and no name; one in more of the cells can round to a whole number \
