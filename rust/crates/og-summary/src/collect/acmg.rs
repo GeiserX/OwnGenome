@@ -408,6 +408,54 @@ fn gate(
     }
 }
 
+/// Why a predicted loss-of-function call cannot meet its gene's Table 1
+/// rule, so it is listed apart with that reason, not as a prediction
+/// that may count: HFE counts only its
+/// listed variant homozygous, and a recessive gene (or ABCD1 in a person
+/// with two X chromosomes) needs two hits, so one heterozygous call with
+/// no `partner` (another candidate allele or a called deletion of the
+/// gene) cannot be a finding on its own. `None` keeps the call for review.
+fn high_out_of_scope(
+    gene: &str,
+    rule: &Rule,
+    key: &Key,
+    gt: &str,
+    partner: bool,
+    context: &Context,
+) -> Option<String> {
+    let table = &rule.table_text;
+    let one_het = og_clinvar::biallelic_diploid_alt_copies(gt.as_bytes()) == Some(1);
+    match rule.report_if.as_str() {
+        "hom_variant" => {
+            let listed = rule.variants.contains_key(key);
+            let hom = og_clinvar::biallelic_diploid_alt_copies(gt.as_bytes()) == Some(2);
+            (!(listed && hom)).then(|| {
+                let names: Vec<&str> = rule.variants.values().map(|a| a.name.as_str()).collect();
+                format!(
+                    "{gene} is reported only for \"{table}\" (ACMG SF v3.3 Table 1): this predicted \
+                     loss-of-function call is not a homozygous {}",
+                    names.join(" or ")
+                )
+            })
+        }
+        "biallelic" | "hemizygous" if one_het && !partner => {
+            let two_x = context
+                .copies
+                .0
+                .is_some_and(|x| (x - 2.0).abs() <= super::sections::KARYOTYPE_TOL);
+            (rule.report_if == "biallelic" || two_x).then(|| {
+                format!(
+                    "{gene} is reported only for \"{table}\" (ACMG SF v3.3 Table 1): this is one \
+                     heterozygous predicted loss-of-function call, and no other candidate allele \
+                     or called deletion of {gene} was found, so the rule does not report it on \
+                     its own"
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
 /// The clinical VCF read once: its records count and its HIGH-impact
 /// records. An error is the note of a file that cannot be read.
 #[derive(Debug, Clone)]
@@ -1218,6 +1266,16 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
         }
     }
     let (svs, sv_checked, sv_note) = sf_structural(i.deletions, &rules);
+    // Each gene's candidate alleles with an alternate copy called, so a
+    // lone predicted loss-of-function call can be told from one of two.
+    let mut alleles = HashMap::<String, Vec<Key>>::new();
+    for x in clinvar.iter().chain(&high) {
+        if phase::has_alt(&x.gt)
+            && let Some(k) = &x.key
+        {
+            alleles.entry(x.gene.clone()).or_default().push(k.clone());
+        }
+    }
 
     let (evidence, _, _) = locus_records(i.deletions);
     let combined = i
@@ -1355,9 +1413,30 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                 String::from_utf8_lossy(&og_clinvar::zygosity(x.gt.as_bytes())).into_owned(),
             ),
         );
-        let excluded = x.apart.or_else(|| {
-            (!phase::has_alt(&x.gt)).then(|| format!("no alt copy called (GT {})", x.gt))
-        });
+        let excluded = x
+            .apart
+            .or_else(|| {
+                (!phase::has_alt(&x.gt)).then(|| format!("no alt copy called (GT {})", x.gt))
+            })
+            .or_else(|| {
+                let key = x.key.as_ref()?;
+                let others = alleles
+                    .get(&x.gene)
+                    .is_some_and(|ks| ks.iter().any(|k| !same_allele(k, key)));
+                let deletion = svs.iter().any(|sv| sv.gene == x.gene);
+                let why = high_out_of_scope(
+                    &x.gene,
+                    &rules[&x.gene],
+                    key,
+                    &x.gt,
+                    others || deletion,
+                    context,
+                )?;
+                // The gene rule's reason names the row wherever it is shown,
+                // as a structural variant's does.
+                f.insert("rule_condition".into(), Value::Str(why.clone()));
+                Some(why)
+            });
         if let Some(why) = excluded {
             f.insert("source".into(), Value::Str(Kind::High.source().into()));
             f.insert("reason".into(), Value::Str(why));
@@ -1963,6 +2042,143 @@ mod tests {
             dp,
             ad: ad.map(str::to_owned),
         }
+    }
+
+    /// The card of HIGH-impact `calls` (gene, position, GT) and step 06
+    /// `hits`, in a person with `x_copies` X chromosomes.
+    fn high_case(
+        calls: &[(&str, &str, i128, &str)],
+        hits: Vec<Vec<String>>,
+        x_copies: f64,
+    ) -> Value {
+        let high: IndexMap<Key, HighRecord> = calls
+            .iter()
+            .map(|&(gene, chrom, pos, gt)| {
+                let mut r = rec(gt, Some(60), Some(35), Some("17,18"));
+                r.genes.insert(gene.into(), "stop_gained".into());
+                ((chrom.into(), pos, "C".into(), "T".into()), r)
+            })
+            .collect();
+        let held = high.keys().cloned().collect();
+        let clinical = Ok(ClinicalVcf {
+            records: high.len(),
+            high: Ok(high),
+            held,
+        });
+        let hits: Result<HitRecords, String> = Ok((Floor::default(), hits));
+        let mut context = Context::production(SF_CASE_ASSETS);
+        context.copies = (Some(x_copies), Some(2.0 - x_copies));
+        acmg_sf_with_context(
+            &Inputs {
+                assets: SF_CASE_ASSETS,
+                hits: Some(&hits),
+                clinical: Some(&clinical),
+                deletions: &DeletionInputs {
+                    annotsv: Ok(None),
+                    step35: Ok(None),
+                },
+            },
+            &context,
+        )
+        .unwrap()
+    }
+
+    fn genes_in(card: &Value, list: &str) -> Vec<String> {
+        let Value::Object(m) = card else {
+            panic!("{card:?}")
+        };
+        let Some(Value::Array(rows)) = m.get(list) else {
+            panic!("{list}: {card:?}")
+        };
+        rows.iter()
+            .map(|r| match r {
+                Value::Object(o) => match o.get("gene") {
+                    Some(Value::Str(g)) => g.clone(),
+                    g => panic!("{g:?}"),
+                },
+                _ => panic!("{r:?}"),
+            })
+            .collect()
+    }
+
+    /// Table 1 reports HFE only for p.C282Y homozygotes, a recessive gene
+    /// only with two hits and ABCD1 in a female only with two: a lone
+    /// heterozygous prediction there is listed apart with the rule, while
+    /// one that may pair with another allele, a homozygous one, a male's
+    /// ABCD1 call and a dominant gene's call stay for review.
+    #[test]
+    fn a_predicted_loss_of_function_call_follows_its_gene_rule() {
+        let review = |calls: &[(&str, &str, i128, &str)], hits, x| {
+            let card = high_case(calls, hits, x);
+            (
+                genes_in(&card, "high_impact"),
+                genes_in(&card, "not_reported"),
+                card,
+            )
+        };
+        // HFE: never p.C282Y, whatever the genotype.
+        for gt in ["0/1", "1/1"] {
+            let (high, apart, card) = review(&[("HFE", "chr6", 26_093_000, gt)], Vec::new(), 2.0);
+            assert!(high.is_empty(), "{gt}: {card:?}");
+            assert_eq!(apart, ["HFE"], "{card:?}");
+            assert!(
+                format!("{card:?}").contains("not a homozygous p.Cys282Tyr"),
+                "{card:?}"
+            );
+            assert!(
+                format!("{card:?}").contains("rule_condition\": Str(\"HFE is reported only for"),
+                "{card:?}"
+            );
+        }
+        // A lone heterozygous call in a recessive gene, and in a female's ABCD1.
+        for (gene, chrom, pos) in [
+            ("MUTYH", "chr1", 45_331_556),
+            ("ATP7B", "chr13", 51_950_000),
+            ("ABCD1", "chrX", 153_725_000),
+        ] {
+            let (high, apart, card) = review(&[(gene, chrom, pos, "0/1")], Vec::new(), 2.0);
+            assert!(high.is_empty(), "{gene}: {card:?}");
+            assert_eq!(apart, [gene], "{card:?}");
+            assert!(
+                format!("{card:?}").contains("no other candidate allele or called deletion"),
+                "{card:?}"
+            );
+            // Homozygous, it may be both copies: review.
+            let (high, _, card) = review(&[(gene, chrom, pos, "1/1")], Vec::new(), 2.0);
+            assert_eq!(high, [gene], "{card:?}");
+        }
+        // Two predictions in one recessive gene: both stay for review.
+        let (high, _, card) = review(
+            &[
+                ("MUTYH", "chr1", 45_331_556, "0/1"),
+                ("MUTYH", "chr1", 45_332_803, "0/1"),
+            ],
+            Vec::new(),
+            2.0,
+        );
+        assert_eq!(high, ["MUTYH", "MUTYH"], "{card:?}");
+        // A ClinVar allele in the gene may be the other copy.
+        let hit = vec![
+            "chr13".to_owned(),
+            "51960000".to_owned(),
+            ".".into(),
+            "C".into(),
+            "T".into(),
+            ".".into(),
+            "PASS".into(),
+            "GENEINFO=ATP7B:540;CLNSIG=Pathogenic;CLNREVSTAT=reviewed_by_expert_panel;CLNDN=Wilson_disease"
+                .into(),
+            "GT:GQ:DP:AD".into(),
+            "0/1:60:35:17,18".into(),
+        ];
+        let (high, _, card) = review(&[("ATP7B", "chr13", 51_950_000, "0/1")], vec![hit], 2.0);
+        assert_eq!(high, ["ATP7B"], "{card:?}");
+        // One X chromosome: ABCD1's rule counts one copy, so review.
+        let (high, _, card) = review(&[("ABCD1", "chrX", 153_725_000, "0/1")], Vec::new(), 1.0);
+        assert_eq!(high, ["ABCD1"], "{card:?}");
+        // A dominant gene counts one copy.
+        let (high, _, card) = review(&[("BRCA2", "chr13", 32_340_300, "0/1")], Vec::new(), 2.0);
+        assert_eq!(high, ["BRCA2"], "{card:?}");
     }
 
     /// An allele-depth count alone leaves a clinical call unverified.
