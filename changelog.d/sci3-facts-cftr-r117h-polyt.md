@@ -1,0 +1,1 @@
+- The OwnHealth export of a CFTR R117H finding now says its meaning depends on the poly-T tract on the same copy (5T or 7T), which the call does not establish, so its reproductive meaning stays open until a clinical lab tests that tract. The finding keeps its carrier category, genotype and condition.

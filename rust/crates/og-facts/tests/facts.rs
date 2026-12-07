@@ -3174,3 +3174,73 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn cftr_r117h_names_the_poly_t_tract_it_depends_on() {
+    // Public CFTR R117H (VCV7109) and F508del (VCV7105), with synthetic
+    // heterozygous calls.
+    let r117h = r#"{"stars":3,"chrom":"chr7","pos":117530975,"ref":"G","alt":"A",
+        "genotype":"het","gene":"CFTR","significance":"Pathogenic","dp":35,"gq":60,
+        "clinvar_condition":"Cystic fibrosis"}"#;
+    let f508del = r#"{"stars":3,"chrom":"chr7","pos":117559590,"ref":"ATCT","alt":"A",
+        "genotype":"het","gene":"CFTR","significance":"Pathogenic","dp":35,"gq":60,
+        "clinvar_condition":"Cystic fibrosis"}"#;
+    let genome_with_sites = || {
+        let mut g = genome();
+        g.0.insert(("chr7".into(), 117_530_974), b'G');
+        for (i, base) in b"ATCT".iter().enumerate() {
+            g.0.insert(("chr7".into(), 117_559_589 + i as u64), *base);
+        }
+        g
+    };
+    let poly_t = |summary: &str| summary.contains("poly-T tract") && summary.contains("5T");
+
+    // Each alone: R117H stays a carrier finding with its genotype and
+    // condition, and its summary names the poly-T tract; F508del does not.
+    for (name, hit, holds) in [("r117h", r117h, true), ("f508del", f508del, false)] {
+        let dir = folder(
+            &format!("cftr-{name}"),
+            &format!(r#""clinvar":{{"state":"ok","data":{{"hits":[{hit}]}}}}"#),
+        );
+        let b = build(SAMPLE, &dir, &panels(), &mut genome_with_sites()).unwrap();
+        let carriers = fact(&b, "carrier", "CFTR");
+        assert_eq!(carriers.len(), 1, "{name}: {:?}", facts(&b));
+        assert_eq!(st(carriers[0], &["condition", "name"]), "Cystic fibrosis");
+        assert_eq!(
+            st(&arr(carriers[0], "variants")[0], &["genotype", "zygosity"]),
+            "het"
+        );
+        let summary = st(carriers[0], &["summary"]);
+        assert_eq!(poly_t(summary), holds, "{name}: {summary}");
+    }
+
+    // The two in trans: the pair's summary names the poly-T tract too.
+    let keys = ["chr7:117530975 G>A", "chr7:117559590 ATCT>A"];
+    let rows = keys
+        .iter()
+        .map(|key| {
+            format!(
+                r#"{{"gene":"CFTR","variant":"{key}","genotype":"het",
+                "clinical_assessment":{{"version":7,"outcome":"trans","witness":["{}","{}"]}}}}"#,
+                keys[0], keys[1]
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let dir = folder(
+        "cftr-r117h-trans",
+        &format!(
+            r#""clinvar":{{"state":"ok","data":{{"hits":[{r117h},{f508del}]}}}},
+            "carrier":{{"state":"ok","data":{{"carriers":[{rows}]}}}}"#
+        ),
+    );
+    let b = build(SAMPLE, &dir, &panels(), &mut genome_with_sites()).unwrap();
+    let pair = fact(&b, "monogenic_pathogenic", "CFTR");
+    assert_eq!(pair.len(), 1, "{:?}", facts(&b));
+    assert_eq!(arr(pair[0], "variants").len(), 2);
+    let summary = st(pair[0], &["summary"]);
+    assert!(
+        summary.contains("separate copies") && poly_t(summary),
+        "{summary}"
+    );
+}

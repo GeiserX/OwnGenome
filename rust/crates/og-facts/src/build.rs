@@ -278,6 +278,30 @@ fn clinvar_review_stars(stars: i128) -> String {
     }
 }
 
+/// CFTR R117H (c.350G>A, GRCh38 chr7:117530975 G>A). Its effect depends on
+/// the poly-T tract on the same copy of CFTR, which a call of the
+/// substitution does not read (assets/traits.tsv reads it with step 09).
+const CFTR_R117H: (&str, i128, &str, &str) = ("7", 117_530_975, "G", "A");
+
+/// Adds the poly-T caveat to the summary of a fact that holds CFTR R117H.
+fn note_cftr_r117h(fact: &mut Value) {
+    let (chrom, pos, r, a) = CFTR_R117H;
+    let holds = list(fact, &["variants"]).iter().any(|v| {
+        text(v, &["chrom"]).is_some_and(|c| c.strip_prefix("chr").unwrap_or(c) == chrom)
+            && int(get(v, &["pos"])) == Some(pos)
+            && text(v, &["ref"]) == Some(r)
+            && text(v, &["alt"]) == Some(a)
+    });
+    if !holds {
+        return;
+    }
+    let summary = text(fact, &["summary"]).unwrap_or_default();
+    let note = format!(
+        "{summary} What CFTR R117H means depends on the poly-T tract on the same copy: with 5T it is a cystic fibrosis allele of variable penetrance; with 7T it more often gives a milder CFTR-related disorder or none. This result does not establish that tract, so its reproductive meaning stays open until a clinical lab tests the poly-T tract on the R117H copy."
+    );
+    put(fact, "summary", s(&clean_text(&note)));
+}
+
 /// Combine two distinct, export-checked variants from a saved trans witness.
 fn trans_fact(gene: &str, left: &Value, right: &Value) -> Option<Value> {
     let variants = [left, right].map(|f| list(f, &["variants"])[0].clone());
@@ -755,6 +779,7 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         put(&mut fact, "sensitivity", sens);
         put(&mut fact, "confirm_clinically", Value::Bool(true));
         put(&mut fact, "origin", origin(summary, "clinvar", "06"));
+        note_cftr_r117h(&mut fact);
         if matches!(category, "monogenic_pathogenic" | "acmg_sf")
             && ar_het
             && !matches!(condition, CarrierCondition::Other)
@@ -791,8 +816,9 @@ fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
             let mut key = [left_vrs, right_vrs];
             key.sort_unstable();
             if seen.insert(key)
-                && let Some(combined) = trans_fact(gene, left, right)
+                && let Some(mut combined) = trans_fact(gene, left, right)
             {
+                note_cftr_r117h(&mut combined);
                 candidates.push(combined);
                 endpoints.push([left_id, right_id]);
             }
