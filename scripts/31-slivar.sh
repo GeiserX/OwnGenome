@@ -344,7 +344,7 @@ echo "  Total prioritized variants: ${PRIORITIZED_COUNT}"
 
 # Columns both TSVs end with: the frequency fields VEP wrote ('.' for a field
 # it did not), the frequency tier, the transcript set step 23 ranks on and
-# the MANE Select consequence ('.' when the record has no MANE transcript).
+# the MANE consequence ('.' when the record has no MANE transcript).
 EXTRA_HEAD=$'MAX_AF\tgnomADe_AF\tgnomADg_AF\tFREQ_TIER\tTRANSCRIPT\tMANE_Consequence'
 EXTRA_FMT=""
 for f in MAX_AF gnomADe_AF gnomADg_AF; do
@@ -352,8 +352,8 @@ for f in MAX_AF gnomADe_AF gnomADg_AF; do
 done
 EXTRA_FMT+='\t%INFO/PGP_FREQ\t%INFO/PGP_TX\t%INFO/PGP_CSQ'
 # mane_col: the last column (PGP_CSQ) is the MANE consequence only when the
-# column before it says MANE.
-mane_col() { awk -F'\t' 'BEGIN {OFS = "\t"} $(NF - 1) != "MANE" {$NF = "."} {print}'; }
+# column before it says MANE or MANE_PLUS_CLINICAL.
+mane_col() { awk -F'\t' 'BEGIN {OFS = "\t"} $(NF - 1) != "MANE" && $(NF - 1) != "MANE_PLUS_CLINICAL" {$NF = "."} {print}'; }
 
 # ── Step 4: Compound heterozygote detection with slivar ───────────────
 echo ""

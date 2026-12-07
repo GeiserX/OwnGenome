@@ -149,7 +149,7 @@ process SLIVAR_PRIORITIZE {
     # --- Generate summary TSV with optional gnomAD constraint enrichment ---
     # The last six columns as scripts/31: the frequency fields VEP wrote ('.'
     # for one it did not), the tier, the ranked transcript set and the MANE
-    # Select consequence ('.' without a MANE transcript).
+    # consequence ('.' without a MANE transcript).
     EXTRA_FMT=""
     for f in MAX_AF gnomADe_AF gnomADg_AF; do
         if has_csq "\${f}"; then EXTRA_FMT="\${EXTRA_FMT}\\t%\${f}"; else EXTRA_FMT="\${EXTRA_FMT}\\t."; fi
@@ -160,7 +160,7 @@ process SLIVAR_PRIORITIZE {
             ${meta.id}_prioritized.vcf.gz \\
             -f "%CHROM\\t%POS\\t%REF\\t%ALT\\t%IMPACT\\t%SYMBOL\\t%Consequence\\t%Existing_variation[\\t%GT]\${EXTRA_FMT}\\t%INFO/PGP_FREQ\\t%INFO/PGP_TX\\t%INFO/PGP_CSQ\\n" \\
             -s worst -d \\
-            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$(NF - 1) != "MANE" {\$NF = "."} {print}'
+            | awk -F'\\t' 'BEGIN {OFS = "\\t"} \$(NF - 1) != "MANE" && \$(NF - 1) != "MANE_PLUS_CLINICAL" {\$NF = "."} {print}'
     } > ${meta.id}_variants_raw.tsv
 
     if [ "${has_constraint}" = "true" ]; then

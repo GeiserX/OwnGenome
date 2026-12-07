@@ -144,8 +144,8 @@ pub struct CsqEntry {
     pub consequence: String,
 }
 
-/// `csq_rank`: the transcript class (MANE, CANONICAL or ANY), its entries,
-/// and the frequency word (rare, common, unknown, or none when the CSQ has
+/// `csq_rank`: the transcript class (MANE, MANE_PLUS_CLINICAL, CANONICAL or
+/// ANY), its entries, and the frequency word (rare, common, unknown, or none when the CSQ has
 /// no frequency field) from MAX_AF, else gnomADe_AF and gnomADg_AF, over
 /// every entry.
 pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'static str) {
@@ -161,16 +161,38 @@ pub fn csq_rank(fmt: &[String], csq: &str) -> (&'static str, Vec<CsqEntry>, &'st
         .filter(|v| v.len() == fmt.len())
         .collect();
     let get = |v: &[&str], k: &str| ix.get(k).map_or("", |&i| v[i]).to_owned();
+    // MANE Select and MANE Plus Clinical entries: the Plus Clinical
+    // transcript carries clinically relevant exons the Select one can lack.
     let mane: Vec<&Vec<&str>> = entries
         .iter()
-        .filter(|v| !get(v, "MANE_SELECT").is_empty())
+        .filter(|v| !get(v, "MANE_SELECT").is_empty() || !get(v, "MANE_PLUS_CLINICAL").is_empty())
         .collect();
     let canon: Vec<&Vec<&str>> = entries
         .iter()
         .filter(|v| get(v, "CANONICAL") == "YES")
         .collect();
     let (cls, chosen) = if !mane.is_empty() {
-        ("MANE", mane)
+        // Named as og vcf csq-rank names it: by the most severe entry, the
+        // first winning a tie.
+        let severity = |v: &Vec<&str>| match get(v, "IMPACT").as_str() {
+            "HIGH" => 5,
+            "MODERATE" => 4,
+            "LOW" => 3,
+            "MODIFIER" => 2,
+            _ => 1,
+        };
+        let mut top = mane[0];
+        for v in &mane[1..] {
+            if severity(v) > severity(top) {
+                top = v;
+            }
+        }
+        let cls = if get(top, "MANE_SELECT").is_empty() {
+            "MANE_PLUS_CLINICAL"
+        } else {
+            "MANE"
+        };
+        (cls, mane)
     } else if !canon.is_empty() {
         ("CANONICAL", canon)
     } else {
@@ -1862,6 +1884,33 @@ mod tests {
         let (c, e, q) = csq_rank(&f2, "T|HIGH|A|a&b");
         assert_eq!((c, q), ("ANY", "none"));
         assert_eq!(e[0].consequence, "a,b");
+    }
+
+    /// A stop-gain on a MANE Plus Clinical transcript counts as HIGH even
+    /// when the MANE Select consequence is intronic (SCN5A's mutually
+    /// exclusive exons), and the class names the Plus Clinical set.
+    #[test]
+    fn mane_plus_clinical_is_in_the_mane_set() {
+        let f = fmt(
+            "Allele|IMPACT|SYMBOL|Consequence|CANONICAL|MANE_SELECT|MANE_PLUS_CLINICAL|gnomADe_AF",
+        );
+        let (c, e, q) = csq_rank(
+            &f,
+            "T|MODIFIER|SCN5A|intron_variant|YES|NM_1||0.0001,T|HIGH|SCN5A|stop_gained|||NM_2|0.0001,T|HIGH|SCN5A|frameshift_variant||||0.0001",
+        );
+        assert_eq!((c, q), ("MANE_PLUS_CLINICAL", "rare"));
+        let high: Vec<&str> = e
+            .iter()
+            .filter(|x| x.impact == "HIGH")
+            .map(|x| x.consequence.as_str())
+            .collect();
+        assert_eq!(high, ["stop_gained"]);
+        // Equally severe: the Select entry, first, names the class.
+        let (c, _, _) = csq_rank(
+            &f,
+            "T|HIGH|SCN5A|stop_gained|YES|NM_1||,T|HIGH|SCN5A|stop_gained|||NM_2|",
+        );
+        assert_eq!(c, "MANE");
     }
 
     #[test]

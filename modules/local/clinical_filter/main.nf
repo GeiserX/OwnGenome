@@ -14,7 +14,8 @@
     With no frequency field no tier is filtered by frequency (as the script).
 
     og vcf csq-rank (bin/og on the task PATH, what scripts/23 runs) ranks each
-    record on its MANE Select transcript, else the canonical one, else any,
+    record on its MANE transcripts (MANE Select and MANE Plus Clinical), else
+    the canonical one, else any,
     gives it a frequency tier and checks its genotype call against the floors
     ext.min_gq (30), ext.min_dp (10), ext.het_ab_min and ext.het_ab_max
     (0.2, 0.8) and ext.hom_ab_min (0.8), as PGP_* INFO tags. The tiers select

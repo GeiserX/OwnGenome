@@ -3,12 +3,15 @@
 //!
 //! A VCF goes in, the same VCF comes out with seven tags on each record:
 //!
-//! - **Transcript.** The CSQ entry of the MANE Select transcript
-//!   (`MANE_SELECT` set), else of the canonical one (`CANONICAL=YES`), else
-//!   of any transcript; within that set the most severe `IMPACT`, the first
-//!   entry winning a tie. `PGP_IMPACT`, `PGP_CSQ` and `PGP_GENE` are that
-//!   entry's `IMPACT`, `Consequence` and `SYMBOL`; `PGP_TX` names the set
-//!   (`MANE`, `CANONICAL`, `ANY`, or `NONE` without a CSQ).
+//! - **Transcript.** The CSQ entry of a MANE transcript (`MANE_SELECT` or
+//!   `MANE_PLUS_CLINICAL` set), else of the canonical one (`CANONICAL=YES`),
+//!   else of any transcript; within that set the most severe `IMPACT`, the
+//!   first entry winning a tie. `PGP_IMPACT`, `PGP_CSQ` and `PGP_GENE` are
+//!   that entry's `IMPACT`, `Consequence` and `SYMBOL`; `PGP_TX` names the
+//!   set (`MANE`, `MANE_PLUS_CLINICAL` when the entry is a MANE Plus Clinical
+//!   transcript and not the MANE Select one, `CANONICAL`, `ANY`, or `NONE`
+//!   without a CSQ). MANE Plus Clinical transcripts carry clinically
+//!   relevant exons the MANE Select one can lack.
 //! - **Frequency.** `MAX_AF` when the CSQ has that field, else `gnomADe_AF`
 //!   and `gnomADg_AF`; the highest value over every entry (`&`-joined values
 //!   too). `PGP_FREQ` is `rare` (below `--rare-af`), `common`, `unknown` (no
@@ -124,6 +127,7 @@ impl Default for Floors {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TxSet {
     Mane,
+    ManePlusClinical,
     Canonical,
     Any,
     None,
@@ -133,6 +137,7 @@ impl TxSet {
     fn as_str(self) -> &'static str {
         match self {
             TxSet::Mane => "MANE",
+            TxSet::ManePlusClinical => "MANE_PLUS_CLINICAL",
             TxSet::Canonical => "CANONICAL",
             TxSet::Any => "ANY",
             TxSet::None => "NONE",
@@ -245,6 +250,7 @@ struct Layout {
     col: HashMap<Vec<u8>, usize>,
     impact: Option<usize>,
     mane: Option<usize>,
+    mane_plus: Option<usize>,
     canonical: Option<usize>,
     consequence: Option<usize>,
     symbol: Option<usize>,
@@ -289,12 +295,14 @@ impl Layout {
         let get = |n: &[u8]| self.col.get(n).copied();
         self.impact = get(b"IMPACT");
         self.mane = get(b"MANE_SELECT");
+        self.mane_plus = get(b"MANE_PLUS_CLINICAL");
         self.canonical = get(b"CANONICAL");
         self.consequence = get(b"Consequence");
         self.symbol = get(b"SYMBOL");
         self.need = [
             self.impact,
             self.mane,
+            self.mane_plus,
             self.canonical,
             self.consequence,
             self.symbol,
@@ -397,14 +405,14 @@ impl Ranker {
             (
                 "PGP_IMPACT",
                 "1",
-                "IMPACT of the ranked CSQ entry: MANE Select, else canonical, else any transcript",
+                "IMPACT of the ranked CSQ entry: MANE Select or MANE Plus Clinical, else canonical, else any transcript",
             ),
             ("PGP_CSQ", "1", "Consequence of the ranked CSQ entry"),
             ("PGP_GENE", "1", "SYMBOL of the ranked CSQ entry"),
             (
                 "PGP_TX",
                 "1",
-                "Transcript set of the ranked CSQ entry: MANE, CANONICAL or ANY",
+                "Transcript set of the ranked CSQ entry: MANE, MANE_PLUS_CLINICAL, CANONICAL or ANY",
             ),
             (
                 "PGP_FREQ",
@@ -483,8 +491,14 @@ impl Ranker {
         for entry in split(csq, b',') {
             let e = Entry::new(entry, l.need);
             let r = severity(e.get(l.impact));
-            if !e.get(l.mane).is_empty() && r > best_mane {
-                (best_mane, j_mane) = (r, Some(entry));
+            let select = !e.get(l.mane).is_empty();
+            if (select || !e.get(l.mane_plus).is_empty()) && r > best_mane {
+                let set = if select {
+                    TxSet::Mane
+                } else {
+                    TxSet::ManePlusClinical
+                };
+                (best_mane, j_mane) = (r, Some((set, entry)));
             }
             if e.get(l.canonical) == b"YES" && r > best_canon {
                 (best_canon, j_canon) = (r, Some(entry));
@@ -502,7 +516,7 @@ impl Ranker {
             }
         }
         let (tx, ranked) = match (j_mane, j_canon, j_any) {
-            (Some(e), _, _) => (TxSet::Mane, Some(e)),
+            (Some((set, e)), _, _) => (set, Some(e)),
             (None, Some(e), _) => (TxSet::Canonical, Some(e)),
             (None, None, Some(e)) => (TxSet::Any, Some(e)),
             (None, None, None) => (TxSet::None, None),
@@ -847,6 +861,51 @@ chr3\t700\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST8|||0.00
         assert_eq!(out.matches("##INFO=<ID=PGP_").count(), 7);
         // The rest of a record is untouched.
         assert!(out.contains("\tGT:GQ:DP:AD\t0/1:12:.:3,2\n"));
+    }
+
+    /// MANE Plus Clinical transcripts carry clinically relevant exons the
+    /// MANE Select one can lack (SCN5A's mutually exclusive exons): a
+    /// stop-gain on the Plus Clinical transcript outranks an intronic
+    /// consequence on the Select one, and the tag names the Plus Clinical set.
+    #[test]
+    fn mane_plus_clinical_joins_the_mane_set() {
+        let head = HEAD.replace(
+            "MANE_SELECT|MAX_AF",
+            "MANE_SELECT|MANE_PLUS_CLINICAL|MAX_AF",
+        );
+        let body = "chr3\t100\t.\tC\tT\t50\tPASS\tCSQ=T|intron_variant|MODIFIER|SCN5A|ENST1|YES|NM_1||0.0001,T|stop_gained|HIGH|SCN5A|ENST2|||NM_2|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+chr3\t200\t.\tC\tT\t50\tPASS\tCSQ=T|intron_variant|MODIFIER|SCN5A|ENST1|YES|NM_1||,T|stop_gained|HIGH|SCN5A|ENST2|||NM_2|\tGT:GQ:DP:AD\t0/1:50:30:15,15
+chr3\t300\t.\tC\tT\t50\tPASS\tCSQ=T|stop_gained|HIGH|SCN5A|ENST1|YES|NM_1||0.0001,T|stop_gained|HIGH|SCN5A|ENST2|||NM_2|0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+chr3\t400\t.\tC\tT\t50\tPASS\tCSQ=T|missense_variant|MODERATE|SCN5A|ENST1|YES|NM_1||0.0001,T|intron_variant|MODIFIER|SCN5A|ENST2|||NM_2|0.0001,T|stop_gained|HIGH|SCN5A|ENST3||||0.0001\tGT:GQ:DP:AD\t0/1:50:30:15,15
+";
+        let out = rank(Keep::All, Floors::default(), &format!("{head}{body}"));
+        let got = tags(&out);
+        let got: Vec<(&str, &str)> = got.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                // Rare: the Plus Clinical stop-gain reaches the HIGH tier.
+                (
+                    "100",
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE_PLUS_CLINICAL;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+                // Frequency unknown: the same.
+                (
+                    "200",
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE_PLUS_CLINICAL;PGP_FREQ=unknown;PGP_CALL=ok"
+                ),
+                // A tie keeps the first entry, the Select one.
+                (
+                    "300",
+                    "PGP_IMPACT=HIGH;PGP_CSQ=stop_gained;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+                // A minor transcript outside both MANE sets still does not count.
+                (
+                    "400",
+                    "PGP_IMPACT=MODERATE;PGP_CSQ=missense_variant;PGP_GENE=SCN5A;PGP_TX=MANE;PGP_FREQ=rare;PGP_CALL=ok"
+                ),
+            ]
+        );
     }
 
     #[test]

@@ -107,7 +107,7 @@ After annotation, use step 23 (clinical filter) which automatically detects avai
 ## Important Notes
 - A full WGS annotation of the PASS records took 4 h 3 min to 4 h 37 min with 8 forks, peak memory 2.6-3.0 GB, measured in three 30-40x WGS runs ([runtime](hardware-requirements.md#runtime-per-step)). How much reading PASS records only saves depends on the sample's non-PASS share (`variants.total` minus `variants.pass` in `summary.json`) and has not been measured here
 - `--fork` follows `THREADS`; each fork loads its own copy of the cache index
-- `MANE_SELECT` and `CANONICAL` are what step 23 ranks a variant's impact on: the MANE Select transcript first, then the canonical one, then the most severe of all
+- `MANE_SELECT`, `MANE_PLUS_CLINICAL` and `CANONICAL` are what step 23 ranks a variant's impact on: the more severe of the MANE Select and MANE Plus Clinical transcripts first, then the canonical one, then the most severe of all
 - `--everything` replaces individual flags (`--sift b`, `--polyphen b`, `--canonical`, `--af_gnomade`, etc.) with a single comprehensive flag
 - `--dir_cache /opt/vep/.vep`: the cache is mounted there, not in the home directory VEP looks in by default
 - `--fasta`: running `--offline` without a FASTA file disables HGVS notation (`INFO: Disabling --hgvs`), so the script always passes the reference ([`REF_FASTA`](00-reference-setup.md#the-reference-path-on-every-page) is the reference path)

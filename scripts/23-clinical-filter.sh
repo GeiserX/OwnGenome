@@ -22,10 +22,11 @@
 # (step 13 normalises its input for that reason). With no frequency field at
 # all every tier keeps all variants, and the step says so.
 #
-# Impact: og vcf csq-rank ranks each record on its MANE Select transcript,
-# else the canonical one, else any transcript (the most severe IMPACT in that
-# set). A HIGH consequence on another transcript does not make a record HIGH
-# when its MANE Select consequence is intronic; the summary shows both.
+# Impact: og vcf csq-rank ranks each record on its MANE transcripts (MANE
+# Select and MANE Plus Clinical), else the canonical one, else any transcript
+# (the most severe IMPACT in that set). A HIGH consequence on another
+# transcript does not make a record HIGH when its MANE consequence is
+# intronic; the summary shows both.
 # Genotype: the same pass marks a call weak (CALL_CHECK) when GQ is below
 # CLINICAL_MIN_GQ (default 30, step 6's floor), DP below CLINICAL_MIN_DP
 # (default 10), a heterozygote's alt read fraction outside
@@ -215,7 +216,7 @@ tier() {
 # the common ones left out. RARE_FREQ is "rare" for the HIGH and MODERATE
 # tiers: a known frequency below 1%, or any record when the VEP output has no
 # frequency field at all.
-echo "[2] Ranking PASS records on their MANE Select transcript$([ -n "$FREQ_NAME" ] && echo ", leaving out those with ${FREQ_NAME} of 1% or more")..."
+echo "[2] Ranking PASS records on their MANE transcripts$([ -n "$FREQ_NAME" ] && echo ", leaving out those with ${FREQ_NAME} of 1% or more")..."
 rank_vcf "${SAMPLE}_rare_pass.vcf.gz" noncommon -f PASS "${CONTAINER_INPUT}"
 RARE="${C}/${SAMPLE}_rare_pass.vcf.gz"
 RARE_FREQ='(INFO/PGP_FREQ="rare" || INFO/PGP_FREQ="none")'
