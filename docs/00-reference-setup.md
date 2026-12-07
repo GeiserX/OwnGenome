@@ -413,7 +413,7 @@ wget -c -O gnomad_v4.1_constraint.tsv \
   https://storage.googleapis.com/gcp-public-data--gnomad/release/4.1/constraint/gnomad.v4.1.constraint_metrics.tsv
 ```
 
-> **Key metrics:** LOEUF (oe_lof_upper) < 0.35 = constrained for LoF; pLI >= 0.9 = intolerant to LoF; missense Z > 3.09 = constrained for missense.
+> **Key metrics:** LOEUF (`lof.oe_ci.upper`) < 0.6 = constrained for LoF (gnomAD's cutoff for these v4 metrics; < 0.35 was the v2 cutoff); pLI >= 0.9 = intolerant to LoF; missense Z > 3.09 = constrained for missense. LOEUF is continuous: the cutoff is a flag for review, not a class.
 
 ## Ensembl Gene Annotation (Optional, for Step 49, ~110 MB)
 
