@@ -189,6 +189,38 @@ pub fn drug_guidance(data: &Value) -> GuidanceMap {
     out
 }
 
+/// The `highlightedVariants` of the report's CPIC annotations of `drug`
+/// (`rsID:genotype`, such as `rs12777823:G/A` for warfarin), each once, in
+/// the report's order.
+pub fn cpic_highlighted_variants(data: &Value, drug: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(Value::Object(drugs)) = field(data, "drugs") else {
+        return out;
+    };
+    for (src_key, by_drug) in drugs {
+        let (Source::Cpic, Value::Object(by_drug)) = (Source::of(src_key), by_drug) else {
+            continue;
+        };
+        for (drug_name, rep) in by_drug {
+            let name = truthy_field(rep, "name").map_or_else(|| drug_name.clone(), text);
+            if lower(&name) != drug {
+                continue;
+            }
+            for gl in list(rep, "guidelines") {
+                for ann in list(gl, "annotations") {
+                    for v in list(ann, "highlightedVariants") {
+                        let v = text(v);
+                        if !v.is_empty() && !out.contains(&v) {
+                            out.push(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Source) {
     let phen = match truthy_field(ann, "phenotypes") {
         Some(Value::Object(p)) => Some(p),

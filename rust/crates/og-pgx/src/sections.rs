@@ -62,6 +62,48 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
     },
 ];
 
+/// rs12777823 (chr10, near CYP2C18): G is the reference, A the allele the
+/// CPIC warfarin guideline uses for patients of African ancestry.
+const RS12777823: &str = "rs12777823";
+
+/// A NOTE for an rs12777823 A carrier, from the genotype PharmCAT's CPIC
+/// warfarin annotation highlights. CPIC's adjustment is not tied to a gene
+/// phenotype, so it is shown whatever the genes' status; it is a NOTE, not
+/// a WARNING, because it applies to one ancestry and to a dose from CPIC's
+/// algorithm only. G/G, a missing marker or genotypes that disagree give
+/// nothing.
+pub fn rs12777823_lines(data: &Value) -> Vec<String> {
+    let gts: Vec<String> = crate::guidance::cpic_highlighted_variants(data, "warfarin")
+        .iter()
+        .filter_map(|v| v.split_once(':'))
+        .filter(|(id, _)| strip(id, None) == RS12777823)
+        .map(|(_, gt)| strip(gt, None).to_owned())
+        .collect();
+    let [gt] = gts.as_slice() else {
+        return Vec::new();
+    };
+    let alleles: Vec<&str> = gt.split(['/', '|']).collect();
+    if alleles.len() != 2 || alleles.iter().any(|a| !matches!(*a, "A" | "G")) {
+        return Vec::new();
+    }
+    let n = alleles.iter().filter(|a| **a == "A").count();
+    if n == 0 {
+        return Vec::new();
+    }
+    let copies = if n == 1 { "one copy" } else { "two copies" };
+    vec![
+        format!(
+            "  NOTE: rs12777823 {gt} ({copies} of the A allele), from PharmCAT's CPIC warfarin annotation."
+        ),
+        "    Warfarin (CPIC): for patients of African ancestry, CPIC suggests lowering the dose its \
+         pharmacogenetic algorithm calculates by 10-25% for an rs12777823 A carrier, when CYP2C9 \
+         *5, *6, *8 and *11 were tested. It gives no such adjustment for other ancestries. The \
+         dose is for the clinician to set."
+            .to_owned(),
+        format!("    {WARFARIN_GUIDELINE}"),
+    ]
+}
+
 /// The single-position fallback for each [`SINGLE_POSITION`] gene PharmCAT
 /// left without a single result. A variant carrier is a WARNING line, so the
 /// summary and the reports carry it; every line says it is not PharmCAT's

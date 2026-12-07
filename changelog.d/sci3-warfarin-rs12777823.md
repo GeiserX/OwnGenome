@@ -1,0 +1,1 @@
+- Step 27 now shows an rs12777823 A allele that PharmCAT's CPIC warfarin annotation highlights, as a note with CPIC's rule: for patients of African ancestry, a 10-25% lower dose than its algorithm calculates. Before, the genotype was dropped when the warfarin genes were normal.

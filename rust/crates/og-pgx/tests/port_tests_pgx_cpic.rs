@@ -1415,6 +1415,56 @@ fn cyp4f2_and_vkorc1_single_position_fallback() {
     );
 }
 
+/// A report with normal warfarin genes and PharmCAT's CPIC warfarin
+/// annotation highlighting `variant` (`rs12777823:G/A`), or none.
+fn warfarin_report(variant: Option<&str>) -> Value {
+    let mut ann = vec![
+        ("phenotypes", o(vec![("CYP2C9", s("Normal Metabolizer"))])),
+        ("population", s("n/a")),
+    ];
+    if let Some(v) = variant {
+        ann.push(("highlightedVariants", a(vec![s(v)])));
+    }
+    with(
+        genes(vec![("CYP2C9", dip("*1", "*1", "Normal Metabolizer"))]),
+        "drugs",
+        cpic_drugs("warfarin", vec![o(ann)]),
+    )
+}
+
+#[test]
+fn an_rs12777823_a_carrier_gets_the_cpic_warfarin_note() {
+    let work = Scratch::new("rs12777823");
+    for (sample, gt, copies) in [
+        ("RS127HET", "G/A", "one copy"),
+        ("RS127HOM", "A|A", "two copies"),
+    ] {
+        let r = plain(
+            &work,
+            sample,
+            &warfarin_report(Some(&format!("rs12777823:{gt}"))),
+        );
+        assert!(
+            r.rc == 0
+                && r.rec.contains(&format!(
+                    "NOTE: rs12777823 {gt} ({copies} of the A allele), from PharmCAT's CPIC warfarin annotation."
+                ))
+                && r.rec.contains("for patients of African ancestry, CPIC suggests lowering the dose")
+                && r.rec.contains("10-25%")
+                && !r.rec.contains("WARNING: rs12777823"),
+            "rs12777823 {gt} with a normal CYP2C9: a NOTE with CPIC's ancestry scope\n{}",
+            r.rec
+        );
+    }
+    for (sample, variant) in [("RS127REF", Some("rs12777823:G/G")), ("RS127NONE", None)] {
+        let r = plain(&work, sample, &warfarin_report(variant));
+        assert!(
+            r.rc == 0 && !r.rec.contains("rs12777823"),
+            "{variant:?}: no rs12777823 line"
+        );
+    }
+}
+
 // --- 7. MT-RNR1 from step 20's chrM calls next to step 36's consensus ---------------
 
 const CHILD: &str = "OG_PORT_TESTS_PGX_CHILD";

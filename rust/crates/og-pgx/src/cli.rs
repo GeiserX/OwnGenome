@@ -9,7 +9,7 @@ use crate::report::{
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
     contraindication_lines, fallback_lines, hit_genes, is_plp, phenoconversion, pypgx_warnings,
-    stale_lines, unconfirm_outside,
+    rs12777823_lines, stale_lines, unconfirm_outside,
 };
 use crate::status::Status;
 use crate::tables::{
@@ -667,6 +667,11 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             "  No gene with a non-normal phenotype.".to_owned(),
             String::new(),
         ]);
+    }
+    let rs12777823 = rs12777823_lines(&data);
+    if !rs12777823.is_empty() {
+        lines.extend(rs12777823);
+        lines.push(String::new());
     }
     lines.extend(contra);
 
