@@ -10,7 +10,8 @@
 //! - ClinVar hits added, dropped, reclassified, re-starred or with another
 //!   genotype; CPSR counts per class; CPIC calls; pypgx's CYP2D6 call and
 //!   the CYP2D6 consensus; PRS scores added or dropped, and a percentile
-//!   that moved by 5 points or more, or appeared or went away.
+//!   that moved by 5 points or more, appeared or went away, or now ranks
+//!   the score among another reference group.
 //!
 //! Each result change names the changed inputs that feed its section as a
 //! guess ("likely from changed inputs: ..."), or says that the inputs it
@@ -620,21 +621,38 @@ fn diff_prs(p: &Value, c: &Value) -> R<Vec<Obj>> {
             (None, None) => false,
             _ => true,
         };
-        if moved {
+        // Each percentile ranks the score among its reference group: the
+        // same rank among another group is another result.
+        let group = |r: &Value| -> R<String> {
+            Ok(match get_v(r, "group")? {
+                Value::Str(g) => g.clone(),
+                _ => String::new(),
+            })
+        };
+        let (gx, gy) = (group(x)?, group(y)?);
+        let regrouped = gx != gy && (px.is_some() || py.is_some());
+        if moved || regrouped {
             // A percentile of 0 is a value: only a missing one reads "none".
-            let shown = |v: &Value| {
+            // A known group follows its percentile: "80.0 (EUR)".
+            let shown = |v: &Value, g: &str| {
                 if *v == Value::Null {
                     s("none")
-                } else {
+                } else if g.is_empty() {
                     v.clone()
+                } else {
+                    s(format!("{} ({g})", st(v)))
                 }
             };
             out.push(change(
                 s("PRS"),
-                "percentile",
+                if moved {
+                    "percentile"
+                } else {
+                    "reference group"
+                },
                 item,
-                shown(vx),
-                shown(vy),
+                shown(vx, &gx),
+                shown(vy, &gy),
                 None,
             ));
         }
@@ -1142,6 +1160,49 @@ mod tests {
         let none = summary(r#"{"pgs_id":"PGS1","condition":"x"}"#);
         let ch = compare(&none, &Manifest::new(), &b, &Manifest::new()).unwrap();
         assert_eq!(ch[0]["before"], s("none"));
+    }
+
+    #[test]
+    fn a_change_of_reference_group_is_a_change() {
+        let at = |pct: &str, group: &str| {
+            summary(&format!(
+                r#"{{"pgs_id":"PGS1","condition":"x","percentile":"{pct}","group":"{group}"}}"#
+            ))
+        };
+        // The same rank among another group: not the same result.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("80.0", "AMR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0]["kind"], s("reference group"));
+        assert_eq!(ch[0]["before"], s("80.0 (EUR)"));
+        assert_eq!(ch[0]["after"], s("80.0 (AMR)"));
+        // A move past the band names each value's group.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("60.0", "AMR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert_eq!(ch[0]["kind"], s("percentile"));
+        assert_eq!(
+            (&ch[0]["before"], &ch[0]["after"]),
+            (&s("80.0 (EUR)"), &s("60.0 (AMR)"))
+        );
+        // Within one group a small move stays out.
+        let ch = compare(
+            &at("80.0", "EUR"),
+            &Manifest::new(),
+            &at("82.0", "EUR"),
+            &Manifest::new(),
+        )
+        .unwrap();
+        assert!(ch.is_empty());
     }
 
     #[test]

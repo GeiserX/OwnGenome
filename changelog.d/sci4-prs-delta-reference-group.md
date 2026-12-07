@@ -1,0 +1,1 @@
+- Run history (delta report): a polygenic score whose percentile now ranks it among another reference group is reported as a change, even when the number stays the same, and each before and after value names its group (`80.0 (EUR) -> 80.0 (AMR)`).
