@@ -98,7 +98,7 @@ Every file under `assets/` needs a row in [`assets/SOURCES.tsv`](assets/SOURCES.
 
 ## Adding a New Pipeline Step
 
-1. **Choose a step number.** Steps 1-32 are taken. New steps should use 33+.
+1. **Choose a step number.** Steps 1-53 are taken. Use the next free number after the highest `scripts/NN-*.sh` (54 today).
 2. **Verify the Docker image works.** Pull it, run it manually on test data, confirm the output.
 3. **Add the image to [`versions.env`](versions.env)** as `TOOL_IMAGE="name:tag"`. That one line makes `setup.sh` pull it and `validate-setup.sh` check it.
 4. **Create the script** `scripts/NN-tool-name.sh` following the conventions above.
@@ -109,7 +109,7 @@ Every file under `assets/` needs a row in [`assets/SOURCES.tsv`](assets/SOURCES.
    - [`docs/pipeline-overview.md`](docs/pipeline-overview.md): the category table
    - `scripts/run-all.sh`: one entry in its step list (a `plan` call), so a default run passes the module's name in `--tools` (and its database parameter when the data is under `GENOME_DIR`). A bash-only step that a default run should include gets a switch there instead, run after the pipeline
    - [`tests/smoke/commands.tsv`](tests/smoke/commands.tsv): a row for the image, a real command on the fixture and a check on what the tool wrote. [`container-test.yml`](.github/workflows/container-test.yml) fails for an image with no row
-   - `scripts/validate-setup.sh`: only if the step needs reference data to check
+   - `rust/crates/og-setup/src/check.rs` (`og setup check`): only if the step needs reference data to check
    - the chapter page under `docs/results/` (listed in `docs/interpreting-results.md`): add output interpretation
    - `docs/00-reference-setup.md`: if new reference data is needed
    - `CLAUDE.md` — if the architecture tree changes
