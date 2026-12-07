@@ -1,0 +1,1 @@
+- `chip-to-vcf.sh` now writes one record where a chip tests one base with two or more probes. Probes that agree give their genotype with their IDs joined. Probes that disagree give no genotype, so a ClinVar hit no longer stands on one probe while another probe at the same base called the reference. Before, each probe became its own record at the same position.

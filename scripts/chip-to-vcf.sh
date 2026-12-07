@@ -234,6 +234,55 @@ esac
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$CHIP_TSV" > "${CHIP_TSV}.sorted"
 mv -f "${CHIP_TSV}.sorted" "$CHIP_TSV"
 
+# Duplicate probes: a chip can test one base with two or more probes (the
+# 23andMe v5 list has about 2,400 such positions), and bcftools would write
+# each row as its own record. Rows at one position with a single-base call
+# (one or two of A, C, G, T, or a no-call) become one row:
+#   - the called probes agree (allele order and a haploid call against its
+#     homozygous form do not count): their genotype, with their IDs joined
+#     by ";";
+#   - they disagree: no genotype ("--"). A pair where one probe says the
+#     reference and the other an ALT shows a probe failed, and the report
+#     must not show the ALT call alone. A pair on opposite strands counts
+#     as disagreeing too: the vendors report the + strand;
+#   - no probe is called: no genotype, all IDs joined.
+# Other rows (indel probes, D and I) pass through as they are; bcftools
+# skips them.
+LC_ALL=C awk -F'\t' -v OFS='\t' '
+  function norm(g,   a, b) {
+    g = toupper(g)
+    if (g !~ /^[ACGT][ACGT]?$/) return ""
+    a = substr(g, 1, 1); b = (length(g) == 2 ? substr(g, 2, 1) : a)
+    return (a < b ? a b : b a)
+  }
+  function flush(   i, ids, cids, gt, same) {
+    if (n == 1) print row[1]
+    else if (n > 1) {
+      dup++; ids = ""; cids = ""; gt = ""; same = 1
+      for (i = 1; i <= n; i++) {
+        ids = ids (ids == "" ? "" : ";") id[i]
+        if (g[i] == "") continue
+        cids = cids (cids == "" ? "" : ";") id[i]
+        if (gt == "") { gt = geno[i]; first = g[i] } else if (g[i] != first) same = 0
+      }
+      if (gt == "") print ids, chr, pos, "--"
+      else if (same) { agree++; print cids, chr, pos, gt }
+      else { disagree++; print cids, chr, pos, "--" }
+    }
+    n = 0
+  }
+  $2 != chr || $3 != pos { flush(); chr = $2; pos = $3 }
+  {
+    if ($4 ~ /^-+$/) { n++; row[n] = $0; id[n] = $1; g[n] = ""; geno[n] = $4; next }
+    if (norm($4) == "") { print; next }
+    n++; row[n] = $0; id[n] = $1; g[n] = norm($4); geno[n] = $4
+  }
+  END {
+    flush()
+    if (dup) printf "  Duplicate probes: %d position(s) with more than one probe: %d agree (one record, IDs joined), %d disagree (no genotype), %d not called.\n", dup, agree, disagree, dup - agree - disagree > "/dev/stderr"
+  }' "$CHIP_TSV" > "${CHIP_TSV}.dedup"
+mv -f "${CHIP_TSV}.dedup" "$CHIP_TSV"
+
 VARIANT_COUNT=$(grep -c . "$CHIP_TSV" || true)
 echo "Input: ${VARIANT_COUNT} genotyped positions"
 
