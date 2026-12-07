@@ -138,9 +138,27 @@ fn filtered(r: &Rec) -> bool {
     !matches!(r.filter.as_str(), "PASS" | "." | "")
 }
 
+/// The sample's own filter (FORMAT/FT) when it did not pass. FILTER judges
+/// the site; FT judges this genotype and can fail on a passing site.
+fn sample_filter(r: &Rec) -> Option<&str> {
+    r.fmt("FT").filter(|v| !matches!(*v, "PASS" | "." | ""))
+}
+
+/// The flag of a listed variant whose record or genotype failed a filter.
+fn filter_flag(r: &Rec) -> String {
+    let mut flag = String::new();
+    if filtered(r) {
+        flag.push_str(&format!(", filter {}", r.filter));
+    }
+    if let Some(ft) = sample_filter(r) {
+        flag.push_str(&format!(", sample filter FT={ft}"));
+    }
+    flag
+}
+
 /// Evidence that prevents a genotype from being used as a call. A missing
 /// depth or quality field is common in imported genotype files.
-fn call_problem(r: &Rec) -> Option<&'static str> {
+fn call_problem(r: &Rec) -> Option<String> {
     let value = |key| r.fmt(key).and_then(|v| v.parse::<i64>().ok());
     let depth = if r.is_block() {
         value("MIN_DP").or_else(|| value("DP"))
@@ -148,13 +166,13 @@ fn call_problem(r: &Rec) -> Option<&'static str> {
         value("DP")
     };
     if depth == Some(0) {
-        Some("zero read depth")
+        Some("zero read depth".into())
     } else if value("GQ").is_some_and(|gq| gq < 20) {
-        Some("genotype quality below 20")
+        Some("genotype quality below 20".into())
     } else if filtered(r) {
-        Some("record failed the caller's filter")
+        Some("record failed the caller's filter".into())
     } else {
-        None
+        sample_filter(r).map(|ft| format!("sample genotype failed its filter (FT={ft})"))
     }
 }
 
@@ -528,11 +546,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
             }
             let (bases, phased) = r.bases()?;
             let ids = r.ids(&ann.csq).join(",");
-            let flag = if filtered(r) {
-                format!(", filter {}", r.filter)
-            } else {
-                String::new()
-            };
+            let flag = filter_flag(r);
             push(
                 out,
                 format!(
@@ -562,11 +576,7 @@ fn gene(a: &Ask, out: &mut String) -> Result<(), Error> {
                 continue;
             }
             let (bases, phased) = r.bases()?;
-            let flag = if filtered(r) {
-                format!(", filter {}", r.filter)
-            } else {
-                String::new()
-            };
+            let flag = filter_flag(r);
             push(
                 out,
                 format!(
@@ -607,6 +617,38 @@ mod tests {
         assert_eq!(clinvar_text("a , b,c "), "a, b, c");
         assert_eq!(clinvar_text("a, ,b"), "a, , b");
         assert_eq!(clinvar_text(""), "");
+    }
+
+    #[test]
+    fn a_genotype_that_failed_its_own_filter_is_not_a_usable_call() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![rec(
+                "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:FailAB",
+            )],
+        };
+        let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
+        assert_eq!(
+            lines[0],
+            "genotype: no usable call (sample genotype failed its filter (FT=FailAB); VCF GT 0/1)"
+        );
+        assert_eq!(covered(&g, "7", 100, 100).unwrap(), 0);
+        let r = &g.records[0];
+        assert_eq!(filter_flag(r), ", sample filter FT=FailAB");
+        // A passing, missing or empty FT changes nothing.
+        for ft in ["PASS", ".", ""] {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![rec(&format!(
+                    "chr7\t100\t.\tA\tT\t50\tPASS\t.\tGT:DP:GQ:FT\t0/1:30:60:{ft}"
+                ))],
+            };
+            let lines = site_genotype(&g, "7", 100, "A", None).unwrap();
+            assert!(lines[0].starts_with("genotype: A/T"), "{ft}: {lines:?}");
+            assert_eq!(covered(&g, "7", 100, 100).unwrap(), 1);
+            assert_eq!(filter_flag(&g.records[0]), "");
+        }
     }
 
     #[test]
