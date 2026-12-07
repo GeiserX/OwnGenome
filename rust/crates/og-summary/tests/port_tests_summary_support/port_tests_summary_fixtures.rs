@@ -937,7 +937,12 @@ pub fn put_karyotype(d: &Sample, x: f64, y: f64) {
 }
 
 pub fn put_somalier_ratios(d: &Sample, sites: &str, x: f64, y: f64) {
-    d.put(QC, format!("key\tvalue\nsample\tS\ninferred_sex\tunknown\nx_sites\t{sites}\nx_depth_ratio\t{x:.2}\ny_depth_ratio\t{y:.2}\n"));
+    put_somalier_ratios_y(d, sites, "12", x, y);
+}
+
+/// As [`put_somalier_ratios`], with the chrY sites that had reads.
+pub fn put_somalier_ratios_y(d: &Sample, sites: &str, y_sites: &str, x: f64, y: f64) {
+    d.put(QC, format!("key\tvalue\nsample\tS\ninferred_sex\tunknown\nx_sites\t{sites}\nx_depth_ratio\t{x:.2}\ny_sites\t{y_sites}\ny_depth_ratio\t{y:.2}\n"));
 }
 
 pub fn put_acmg_secondary_findings(d: &Sample) {
