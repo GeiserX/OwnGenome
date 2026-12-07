@@ -1112,8 +1112,8 @@ fn only_the_same_deletion_gets_the_common_deletion_name() {
         at(longer, &["near_known"]),
         &Value::Str("m.8483_13459del".into())
     );
-    // Both reports say a near deletion is not the confirmed one, with no
-    // ClinVar record, and name the confirmed ones with theirs.
+    // Both reports say a near deletion's breakpoints do not establish a
+    // match, with no ClinVar ID, and name the confirmed ones with theirs.
     let (txt, page) = reports(&json);
     let near = "m.8420_13496del (5077 bp)";
     for doc in [&txt, &page] {
@@ -1123,14 +1123,94 @@ fn only_the_same_deletion_gets_the_common_deletion_name() {
             .unwrap_or_else(|| panic!("{near} not shown: {doc}"));
         assert!(
             line.contains(
-                "near the confirmed deletion m.8483_13459del, but not the same deletion \
-                 (another length or position): no ClinVar record applies"
+                "near the listed deletion m.8483_13459del, but its reported breakpoints do not \
+                 establish a match to it (another length or position): the catalog assigns it no \
+                 ClinVar ID; confirm the breakpoints"
             ),
             "{line}"
         );
         assert!(!line.contains("ClinVar 430680"), "{line}");
         assert!(doc.contains("ClinVar 430680"), "{doc}");
     }
+    let _ = fs::remove_dir_all(work);
+}
+
+/// A summary written before the junction test may name the common
+/// deletion for a deletion that is not it (5,077 bp, within 50 bp of both
+/// ends). `og report render --summary` on such a saved summary must not
+/// print ClinVar 430680 for it or count it as named; the common deletion
+/// itself keeps its name.
+#[test]
+fn a_saved_summary_names_the_common_deletion_only_for_the_same_deletion() {
+    let work = scratch("deletions-legacy");
+    let d = mito_dir(
+        &work,
+        "Slegacy",
+        &[(73, "A", "G", "1.00")],
+        Some(&[(8469, 13447, 10.2), (8419, 13497, 3.0)]),
+        None,
+    );
+    let mut doc = loads(&collect("Slegacy", &d)).expect("a summary");
+    // What the old collector wrote: the 5,077 bp row with the common
+    // deletion's `known`, copied from the row that is the common deletion.
+    let Value::Object(top) = &mut doc else {
+        panic!()
+    };
+    let Some(Value::Object(sections)) = top.get_mut("sections") else {
+        panic!()
+    };
+    let Some(Value::Object(mito)) = sections.get_mut("mito") else {
+        panic!()
+    };
+    let Some(Value::Object(data)) = mito.get_mut("data") else {
+        panic!()
+    };
+    let Some(Value::Object(dels)) = data.get_mut("deletions") else {
+        panic!()
+    };
+    let Some(Value::Array(listed)) = dels.get_mut("listed") else {
+        panic!()
+    };
+    let known = listed
+        .iter()
+        .find_map(|r| match r {
+            Value::Object(m) if m.get("bkp5") == Some(&Value::Int(8469)) => m.get("known").cloned(),
+            _ => None,
+        })
+        .expect("the common deletion is named");
+    for r in listed.iter_mut() {
+        if let Value::Object(m) = r
+            && m.get("bkp5") == Some(&Value::Int(8419))
+        {
+            m.shift_remove("near_known");
+            m.insert("known".into(), known.clone());
+        }
+    }
+    let (txt, page) = reports(&dumps(&doc, &Dump::default()).expect("json"));
+    let legacy = "m.8420_13496del (5077 bp)";
+    for doc in [&txt, &page] {
+        let line = doc
+            .lines()
+            .find(|l| l.contains(legacy))
+            .unwrap_or_else(|| panic!("{legacy} not shown: {doc}"));
+        assert!(!line.contains("ClinVar 430680"), "{line}");
+        assert!(
+            line.contains("its reported breakpoints do not establish a match to it"),
+            "{line}"
+        );
+        let common = doc
+            .lines()
+            .find(|l| l.contains("m.8470_13446del (4977 bp)"))
+            .expect("the common deletion");
+        assert!(common.contains("ClinVar 430680"), "{common}");
+    }
+    assert!(
+        txt.contains("of them 1 named in assets/mito_confirmed.tsv"),
+        "{txt}"
+    );
+    assert!(page.contains(
+        "Named in the confirmed list</span><span class=\"value\"><span class=\"badge badge-yellow\">1<"
+    ));
     let _ = fs::remove_dir_all(work);
 }
 
