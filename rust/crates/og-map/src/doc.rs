@@ -165,7 +165,12 @@ fn roh_columns(m: &Model) -> (Value, Value, Vec<Piece>, IndexMap<String, Value>)
     for (c, b) in roh::bins(rows, &m.reference, BIN) {
         bins.insert(m.reference.chroms[c].name.to_owned(), ints(b));
     }
-    let genome = if m.roh.layer.state == crate::State::Ok {
+    let genome = if m.roh.layer.state == crate::State::Ok && n_long == 0 && !m.roh.complete {
+        vec![Piece {
+            t: text::ROH_NONE_PARTIAL.to_owned(),
+            b: false,
+        }]
+    } else if m.roh.layer.state == crate::State::Ok {
         text::roh_long(n_long, bp_long)
     } else {
         Vec::new()

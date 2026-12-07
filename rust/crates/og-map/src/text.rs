@@ -29,6 +29,12 @@ fn runs(n: usize) -> String {
     }
 }
 
+/// The sentence for no long run when the file does not show sites on all
+/// 22 autosomes: a statement about what step 11 assessed, not the genome.
+pub const ROH_NONE_PARTIAL: &str = "No run of homozygosity of 5 Mb or more in what step 11 \
+    assessed. Its output does not show sites on all 22 autosomes, so this is not a genome-wide \
+    result.";
+
 /// The genome-level sentence of the long runs: their count and total length.
 pub fn roh_long(n: usize, bp: u64) -> Vec<Piece> {
     if n == 0 {
