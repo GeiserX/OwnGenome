@@ -23,7 +23,7 @@ Pinned in `versions.env`; [Image versions](versions.md) lists the current tags.
 
 The step reads, first match:
 
-1. `${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz`, step 20's Mutect2 calls in mitochondrial mode. Mutect2 reports each allele's fraction. haplocheck reads these fractions to check for contamination. The step keeps the PASS records (possible NuMTs are filtered by step 20) and splits multi-allelic records.
+1. `${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz`, step 20's Mutect2 calls in mitochondrial mode. Mutect2 reports each allele's fraction. haplocheck reads these fractions to check for contamination. The step keeps the PASS records (possible NuMTs are filtered by step 20), splits multi-allelic records, and drops each alternate allele that Mutect2 failed on its own (its `AS_FilterStatus`), so a failed allele at a PASS site does not reach haplogrep3 or haplocheck.
 2. Otherwise the chrM records of `${SAMPLE}/vcf/${SAMPLE}.vcf.gz` (step 03). DeepVariant calls chrM as a diploid nuclear contig, so this is the fallback, and haplocheck does not run on it. Its heterozygous calls carry FORMAT/VAF, which haplogrep3 does not read. Only its homozygous ALT calls contribute variants to the profile.
 
 haplogrep3 classifies with `--hetLevel 0.9` in both the script and Nextflow. For heterozygous calls with FORMAT/AF, it keeps ALT alleles at a fraction of 0.9 or more. Lower fractions do not enter its haplogroup profile. Homozygous ALT calls are kept regardless of AF. The threshold does not change haplocheck's contamination check or step 20's heteroplasmy report.
@@ -43,9 +43,13 @@ SAMPLE=your_sample
 GENOME_DIR=/path/to/your/data
 M=/genome/${SAMPLE}/mito
 
-# PASS records, one allele per record
-docker run --rm --network none -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" bash -c \
-  "bcftools view -f PASS ${M}/${SAMPLE}_chrM_filtered.vcf.gz | bcftools norm -m-any -Oz -o ${M}/${SAMPLE}_chrM_for_haplogroup.vcf.gz"
+# PASS records, one allele per record, without the alleles Mutect2 failed one by one
+# (scripts/lib/mito-pass-alleles.awk reads AS_FilterStatus before the split, as the script does)
+docker run --rm --network none -v "${GENOME_DIR}:/genome" \
+  -v "${PWD}/scripts/lib/mito-pass-alleles.awk:/mito-pass-alleles.awk:ro" "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
+  "gzip -dc ${M}/${SAMPLE}_chrM_filtered.vcf.gz | awk -f /mito-pass-alleles.awk | bcftools norm -m-any -Ou \
+     | bcftools view -i 'INFO/OG_MITO_PASS=1' -Ou \
+     | bcftools annotate -x INFO/OG_MITO_PASS -Oz -o ${M}/${SAMPLE}_chrM_for_haplogroup.vcf.gz"
 
 docker run --rm --network none -v "${GENOME_DIR}:/genome" "${HAPLOGREP3_IMAGE}" \
   haplogrep3 classify --tree phylotree-fu-rcrs@1.2 --hetLevel 0.9 \
