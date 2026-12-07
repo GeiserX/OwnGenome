@@ -264,16 +264,36 @@ fn static_check_reads_a_missing_empty_or_short_list() {
     let no_switches =
         r"found no switchs in scripts/run-all\.sh SWITCHES: the reader no longer matches the code";
     let cases = [
-        (TOOLS, "def tool_names = ['pharmcat']", no_tools, r"tool \S+ .* is gone"),
-        (TOOLS, "def known_tools = []", no_tools, r"tool \S+ .* is gone"),
+        (
+            TOOLS,
+            "def tool_names = ['pharmcat']",
+            no_tools,
+            r"tool \S+ .* is gone",
+        ),
+        (
+            TOOLS,
+            "def known_tools = []",
+            no_tools,
+            r"tool \S+ .* is gone",
+        ),
         (
             TOOLS,
             "def known_tools = ['pharmcat']",
             r"BREAKING: the stable tool cpic \(contract line \d+\) is gone from main\.nf known_tools",
             "found no tools",
         ),
-        (SWITCHES, "SW=(GENOME_DIR)", no_switches, r"switch \S+ .* is gone"),
-        (SWITCHES, "SWITCHES=()", no_switches, r"switch \S+ .* is gone"),
+        (
+            SWITCHES,
+            "SW=(GENOME_DIR)",
+            no_switches,
+            r"switch \S+ .* is gone",
+        ),
+        (
+            SWITCHES,
+            "SWITCHES=()",
+            no_switches,
+            r"switch \S+ .* is gone",
+        ),
         (
             SWITCHES,
             "SWITCHES=(GENOME_DIR)",

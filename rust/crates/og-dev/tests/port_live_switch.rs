@@ -360,6 +360,9 @@ fn a_missing_empty_or_short_known_tools_fails_the_tools_check() {
         assert_eq!(failing(&out), [TOOLS], "{out:?}");
         let why = out.iter().find(|(n, _)| *n == TOOLS).unwrap().1.clone();
         let why = why.unwrap_err();
-        assert!(why.starts_with("differ in ") && why.contains(differ), "{why}");
+        assert!(
+            why.starts_with("differ in ") && why.contains(differ),
+            "{why}"
+        );
     }
 }

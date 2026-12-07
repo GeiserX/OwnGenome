@@ -820,6 +820,9 @@ mod tests {
         // A line bash would expand refuses the file, even for another name.
         fs::write(&env, "A_IMAGE=\"x/a:1\"\nB=\"$A_IMAGE\"\n").unwrap();
         let e = versions_env(&s.0, "A_IMAGE").unwrap_err();
-        assert!(e.contains("versions.env:2: not a NAME=\"value\" line"), "{e}");
+        assert!(
+            e.contains("versions.env:2: not a NAME=\"value\" line"),
+            "{e}"
+        );
     }
 }

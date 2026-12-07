@@ -1095,10 +1095,7 @@ mod tests {
     #[test]
     fn a_versions_env_name_set_twice_is_refused() {
         let d = tree(&[
-            (
-                "versions.env",
-                "A_IMAGE=\"x/a:1\"\nA_IMAGE=\"x/a:2\"\n",
-            ),
+            ("versions.env", "A_IMAGE=\"x/a:1\"\nA_IMAGE=\"x/a:2\"\n"),
             ("scripts/a.sh", "run_in \"${A_IMAGE}\" bcftools view\n"),
         ]);
         let (code, out) = run(&["--list"], &d.0);
