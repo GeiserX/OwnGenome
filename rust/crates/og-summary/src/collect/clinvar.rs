@@ -1076,7 +1076,7 @@ mod tests {
         let d = Dir::new("conflicting-checked");
         let p = d.put(
             "checked.tsv",
-            &format!(
+            format!(
                 "{HEAD}chr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tNeurofibromatosis, type 2\tMONDO:MONDO:0007039,OMIM:101000\t30\t20\tyes\n"
             ),
         );
@@ -1119,7 +1119,7 @@ mod tests {
         let d = Dir::new("conflicting-skip");
         let p = d.put(
             "skip.tsv",
-            &format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
+            format!("# not checked: run setup.sh --refresh clinvar\n{HEAD}"),
         );
         let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")
