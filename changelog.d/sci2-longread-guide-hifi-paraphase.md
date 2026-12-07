@@ -1,0 +1,1 @@
+- The long-read guide lists opt-in step 35b (Paraphase, PacBio HiFi only), which resolves and phases the copies of paralog gene families such as SMN1/SMN2 and HBA1/HBA2. It said the pipeline had no paralog resolution and no phasing, and called Paraphase a tool outside the pipeline.
