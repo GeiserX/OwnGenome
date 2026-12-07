@@ -187,3 +187,30 @@ fn live_mito_table_has_no_flags_column_when_nothing_is_flagged() {
     assert!(!mito.contains(r#""Flags""#), "{mito}");
     assert!(mito.contains(r#"["m.11778G>A", "42.0%"]"#), "{mito}");
 }
+
+#[test]
+fn live_ancestry_fine_card_names_the_group_left_out() {
+    // Oceania has too few unrelated reference people: its ancestry is spread
+    // over the modelled groups, and the card must say so as the reports do.
+    let card = card_json(
+        r#""ancestry_fine": {"state": "ok", "source": "ancestry_fine/TEST_ancestry_fine.tsv", "data": {
+            "continent": [
+                {"code": "EUR", "group": "Europe (continental group)", "fraction": 0.97, "se": null, "low": null, "high": null},
+                {"code": "CSA", "group": "Central and South Asia (continental group)", "fraction": 0.03, "se": null, "low": null, "high": null}
+            ],
+            "region": [],
+            "painting": [],
+            "left_out": [
+                {"code": "OCE", "group": "Oceania (continental group)", "fraction": null, "se": null, "low": null, "high": null}
+            ],
+            "not_painted": [],
+            "min_references": 10
+        }}"#,
+        "ancestry-fine",
+    );
+    assert!(
+        card.contains("Left out of the model: Oceania (continental group)."),
+        "{card}"
+    );
+    assert!(!card.contains(". to ."), "{card}");
+}
