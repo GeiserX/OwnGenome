@@ -10,6 +10,9 @@
 export GENOME_DIR="${CASE_WORK}/genome"
 seed_reference "$GENOME_DIR"
 seed_sample "$GENOME_DIR" sample1
+# GRIDSS needs the classic BWA index; the gate comes after that check.
+REF="${GENOME_DIR}/reference/GRCh38_no_alt_analysis_set.fasta"
+for ext in amb ann bwt pac sa; do : > "${REF}.${ext}"; done
 
 mkdir -p "${CASE_WORK}/engine-bin"
 cat > "${CASE_WORK}/engine-bin/podman" <<'PODMAN'
