@@ -55,7 +55,7 @@
 ---
   Result: possible
   .
-  Variant: 59dupC (Kestrel confidence Low_Precision, . k-mer paths for the variant)
+  Variant: 59dupC (Kestrel confidence Low_Precision, estimated alternate-allele k-mer depth unavailable)
   VNtyper's coverage check: .
   .
   .

@@ -1,0 +1,1 @@
+- The MUC1 VNTR (VNtyper) report names VNtyper's alternate-allele value as an "estimated alternate-allele k-mer depth", not a number of "k-mer paths for the variant", and says "unavailable" when VNtyper gives none.
