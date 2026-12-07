@@ -1,0 +1,1 @@
+- The HiFi (Paraphase) alpha-globin row no longer shows a genotype such as `aaa/-a` when a 3.7 kb and a 4.2 kb rearrangement are both present but Paraphase could not phase them. It now reads `no call`, names both rearrangements and the total copy number, and gives the genotype for each phase: whether a chromosome with one alpha-globin gene can be passed on depends on that phase.

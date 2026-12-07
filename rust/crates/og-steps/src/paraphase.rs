@@ -453,6 +453,12 @@ fn hba_rows(r: &Region) -> Result<Vec<GeneRow>, Error> {
         named.push(format!("{} ({hap})", hba_sv(kind)));
     }
     let mut detail = Vec::new();
+    // A genotype that depends on whether the two rearrangements share a
+    // chromosome, with no phased allele placing them apart: Paraphase gives
+    // its trans genotype whenever it finds no cis link, even when its
+    // allele groups are empty.
+    let unphased = genotype.and_then(|g| hba_unphased(r, g, &names));
+    let genotype = if unphased.is_some() { None } else { genotype };
     match genotype {
         Some(g) => {
             let alpha = g.matches('a').count();
@@ -461,7 +467,13 @@ fn hba_rows(r: &Region) -> Result<Vec<GeneRow>, Error> {
                 detail.push(HBA_LARGE.to_owned());
             }
         }
-        None => detail.push("no genotype: Paraphase could not resolve the alleles".to_owned()),
+        // The total copy number follows: a 3.7 kb haplotype is present.
+        None => detail.push(match unphased {
+            Some((g, cis)) => format!(
+                "no genotype: the phase of the 3.7 kb and 4.2 kb rearrangements was not resolved; Paraphase's {g} assumes they are on different chromosomes, and on one chromosome it would be {cis}"
+            ),
+            None => "no genotype: Paraphase could not resolve the alleles".to_owned(),
+        }),
     }
     let none_named = named.is_empty();
     detail.extend(named);
@@ -500,6 +512,47 @@ fn hba_rows(r: &Region) -> Result<Vec<GeneRow>, Error> {
         detail: detail.clone(),
     };
     Ok(vec![row("HBA1", hba1), row("HBA2", hba2)])
+}
+
+/// For a genotype Paraphase 4.1.0 gives a mixed 3.7 kb and 4.2 kb
+/// rearrangement only when it finds no cis link (`check_two_haps_in_cis`
+/// in its `hba.rs`): `(genotype, the cis genotype)` unless
+/// `alleles_final` puts the two haplotypes on different alleles.
+fn hba_unphased<'g>(r: &Region, g: &'g str, names: &[&str]) -> Option<(&'g str, &'static str)> {
+    let (a, b, cis) = match g {
+        "-a/aaa" => ("4p2del", "3p7dup", "aa/aa"),
+        "aaa/-a" => ("4p2dup", "3p7del", "aa/aa"),
+        "aaa/aaa" => ("4p2dup", "3p7dup", "aaaa/aa"),
+        _ => return None,
+    };
+    if !(names.iter().any(|h| h.contains(a)) && names.iter().any(|h| h.contains(b))) {
+        return None;
+    }
+    let alleles: Vec<Vec<&str>> = match r.rsi_get("alleles_final").ok().flatten() {
+        Some(Value::Array(v)) => v
+            .iter()
+            .map(|al| match al {
+                Value::Array(h) => h
+                    .iter()
+                    .filter_map(|x| match x {
+                        Value::Str(s) => Some(s.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let on = |name: &str| {
+        alleles
+            .iter()
+            .position(|al| al.iter().any(|h| h.contains(name)))
+    };
+    match (on(a), on(b)) {
+        (Some(i), Some(j)) if i != j => None,
+        _ => Some((g, cis)),
+    }
 }
 
 fn rccx_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {

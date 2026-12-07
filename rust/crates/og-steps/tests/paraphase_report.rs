@@ -492,6 +492,77 @@ fn table_reads_each_region() {
 }
 
 #[test]
+fn a_mixed_hba_rearrangement_without_phase_is_no_genotype() {
+    let genes = repo("assets/paraphase_genes.tsv");
+    let row = |tb: &[Vec<String>], gene: &str| {
+        tb.iter()
+            .find(|x| x[0] == "hba" && x[1] == gene)
+            .cloned()
+            .unwrap_or_else(|| panic!("{tb:?}"))
+    };
+    // Paraphase 4.1.0's genotype for each mixed 3.7 kb and 4.2 kb
+    // rearrangement when it finds no cis link, with its cis genotype.
+    for (haps, g, cis) in [
+        (
+            r#"{"1": "hba_hba1hap1", "2": "hba_3p7delhap1", "3": "hba_hba2hap1", "4": "hba_4p2duphap1"}"#,
+            "aaa/-a",
+            "aa/aa",
+        ),
+        (
+            r#"{"1": "hba_hba1hap1", "2": "hba_hba1hap2", "3": "hba_hba2hap1", "4": "hba_4p2delhap1", "5": "hba_3p7duphap1"}"#,
+            "-a/aaa",
+            "aa/aa",
+        ),
+        (
+            r#"{"1": "hba_hba1hap1", "2": "hba_hba1hap2", "3": "hba_hba2hap1", "4": "hba_hba2hap2", "5": "hba_4p2duphap1", "6": "hba_3p7duphap1"}"#,
+            "aaa/aaa",
+            "aaaa/aa",
+        ),
+    ] {
+        let mut data = json(PARAPHASE_JSON);
+        set(&mut data, &["hba", "final_haplotypes"], json(haps));
+        set(&mut data, &["hba", "total_cn"], json("4"));
+        let rsi = format!(r#"{{"genotype": "{g}", "sv_called": {{}}, "alleles_final": []}}"#);
+        set(&mut data, &["hba", "region_specific_info"], json(&rsi));
+        let tb = cn_table(&data, &genes);
+        for gene in ["HBA1", "HBA2"] {
+            let r = row(&tb, gene);
+            assert_eq!(r[3], "no call", "{g}: {r:?}");
+            assert!(
+                r[4].contains("phase of the 3.7 kb and 4.2 kb rearrangements was not resolved")
+                    && r[4].contains(&format!("on one chromosome it would be {cis}"))
+                    && r[4].contains("Paraphase reports 4 total alpha-globin copies")
+                    && !r[4].contains(&format!("genotype {g}")),
+                "{g}: {r:?}"
+            );
+        }
+    }
+    // Phased onto different alleles: the trans genotype stands.
+    let mut data = json(PARAPHASE_JSON);
+    set(
+        &mut data,
+        &["hba", "final_haplotypes"],
+        json(
+            r#"{"1": "hba_hba1hap1", "2": "hba_3p7delhap1", "3": "hba_hba2hap1", "4": "hba_4p2duphap1"}"#,
+        ),
+    );
+    set(
+        &mut data,
+        &["hba", "region_specific_info"],
+        json(
+            r#"{"genotype": "aaa/-a", "sv_called": {}, "alleles_final": [["hba_hba1hap1", "hba_4p2duphap1"], ["hba_3p7delhap1", "hba_hba2hap1"]]}"#,
+        ),
+    );
+    let tb = cn_table(&data, &genes);
+    let r = row(&tb, "HBA1");
+    assert_eq!(r[3], "called", "{r:?}");
+    assert!(
+        r[4].starts_with("genotype aaa/-a (4 alpha-globin genes)"),
+        "{r:?}"
+    );
+}
+
+#[test]
 fn the_region_catalog() {
     let genes = repo("assets/paraphase_genes.tsv");
     let text = std::fs::read_to_string(&genes).unwrap();
