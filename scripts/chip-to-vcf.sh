@@ -247,8 +247,12 @@ esac
 # holds their sequence on both X and Y: PAR1 is X:60,001-2,699,520 and
 # Y:10,001-2,649,520, PAR2 X:154,931,044-155,260,560 and Y:59,034,050-
 # 59,363,566. A row on a Y PAR is read at its X position, as AncestryDNA writes
-# its PAR rows. When the file also has the X row of that locus, one row is
-# kept; if the two calls differ, it becomes a no-call.
+# its PAR rows. A PAR row with one letter (a vendor that writes a male's X or
+# Y as one copy) cannot say which two bases the person has there, so it is a
+# no-call (not assessed), never a one-copy call. When the file also has the X
+# row of that locus, one row is kept: the call when the other row is a
+# no-call, the call once when both agree, and a no-call when the two calls
+# differ.
 # Y outside the PARs has no copy in a female: a call there for a sample given
 # as female conflicts with the sex given, so it becomes a no-call (not
 # assessed), with a warning.
@@ -260,6 +264,9 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   }
   function xpar(p) { return (p >= 60001 && p <= 2699520) || (p >= 154931044 && p <= 155260560) }
   function bases(g,   a, b) { a = substr(g, 1, 1); b = substr(g, 2, 1); if (b == "") b = a; return a < b ? a b : b a }
+  # A PAR genotype: one letter is unresolved, so a no-call.
+  function par_gt(g) { return g ~ /^[ACGT]$/ ? "--" : g }
+  function called(g) { return g != "" && g !~ /-/ }
   NR == FNR {
     if ($2 == "X") xcall[$3 + 0] = $4
     else if ($2 == "Y" && (to = ypar_to_x($3 + 0))) ycall[to] = $4
@@ -269,10 +276,22 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
     p = $3 + 0
     if ($2 == "Y" && (to = ypar_to_x(p))) {
       moved++
-      if (to in xcall) { both++; if (bases(xcall[to]) == bases($4)) same++; next }
+      if ($4 ~ /^[ACGT]$/) one_letter_par++
+      if (to in xcall) next
       $2 = "X"; $3 = to; p = to
-    } else if ($2 == "X" && (p in ycall) && bases($4) != bases(ycall[p])) {
-      $4 = "--"; differ++
+      $4 = par_gt($4)
+    } else if ($2 == "X" && xpar(p)) {
+      if ($4 ~ /^[ACGT]$/) one_letter_par++
+      $4 = par_gt($4)
+      if (p in ycall) {
+        both++
+        yg = par_gt(ycall[p])
+        if (called($4) && called(yg)) {
+          if (bases($4) == bases(yg)) same++
+          else { $4 = "--"; differ++ }
+        } else if (called(yg)) { $4 = yg; one_called++ }
+        else if (called($4)) one_called++
+      }
     }
     if ($2 == "Y" && sex == "female" && $4 ~ /^[ACGT]+$/) { $4 = "--"; female_y++ }
     hap = ($2 == "MT" || $2 == "Y" || ($2 == "X" && sex == "male" && !xpar(p)))
@@ -284,7 +303,8 @@ awk -F'\t' -v OFS='\t' -v sex="$SEX" '
   }
   END {
     printf "  Haploid sites (MT, Y%s): %d two-letter call(s) written as one copy, %d with two different letters made no-calls\n", (sex == "male" ? ", X outside the PARs" : ""), one, mixed > "/dev/stderr"
-    if (moved) printf "  Y pseudoautosomal rows: %d read at their X positions; %d also on X: %d with the same call kept once, %d with another call made a no-call\n", moved, both, same, both - same > "/dev/stderr"
+    if (moved) printf "  Y pseudoautosomal rows: %d read at their X positions; %d also on X: %d with the same call kept once, %d with one row a no-call kept the call, %d with two different calls made a no-call\n", moved, both, same, one_called, differ > "/dev/stderr"
+    if (one_letter_par) printf "  Pseudoautosomal rows with one letter: %d made no-calls (two copies there, and one letter does not say which two)\n", one_letter_par > "/dev/stderr"
     if (sex == "") print "  Sex not given: X calls are kept as the file gives them (pass male or female as the third argument)" > "/dev/stderr"
     if (female_y) {
       printf "WARNING: %d call(s) on Y outside the pseudoautosomal regions in a sample given as female.\n", female_y > "/dev/stderr"

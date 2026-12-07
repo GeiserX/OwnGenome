@@ -190,9 +190,13 @@ run_fixture 23andme 23andme.txt auto
 # female: an X het just outside PAR1 (60000), the same X het on PAR1's first
 # base (60001) and its Y row (10001, the same locus, the same call), a Y PAR
 # het with no X row (10002, read at X:60002), a Y PAR row whose X row has
-# another call (10003 against X:60003), and a hom call on Y just outside PAR1
-# (10000). The X PAR calls stay two copies for both sexes, and the locus is
-# written once. For a male the X het outside the PAR is a no-call and the Y
+# another call (10003 against X:60003), a Y PAR no-call whose X row is a het
+# (10004 against X:60004), an X PAR no-call whose Y row is a het (60005 against
+# Y:10005), a Y PAR row and an X PAR row with one letter (10006, X:60007), and
+# a hom call on Y just outside PAR1 (10000). The X PAR calls stay two copies
+# for both sexes, and the locus is written once: a call beside a no-call is
+# kept, two different calls are a no-call, and a one-letter PAR row is a
+# no-call, never a one-copy call. For a male the X het outside the PAR is a no-call and the Y
 # call one copy; for a female the X het stays and the Y call conflicts with
 # the sex given: a no-call, with a warning.
 setup_genome "${WORK}/par-male" 61000
@@ -200,22 +204,32 @@ setup_genome "${WORK}/par-female" 61000
 par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
   /^>/ { c = substr($1, 2); next } c == "X" { x = x $0 } c == "Y" { y = y $0 }
   END {
-    for (p = 60000; p <= 60003; p++) { b[p] = substr(x, p, 1); n[p] = next_of[b[p]] }
+    for (p = 60000; p <= 60007; p++) { b[p] = substr(x, p, 1); n[p] = next_of[b[p]] }
     yb = substr(y, 10000, 1)
     printf "# rsid\tchromosome\tposition\tgenotype\n"
     printf "rs9300001\tX\t60000\t%s%s\n", b[60000], n[60000]
     printf "rs9300002\tX\t60001\t%s%s\n", b[60001], n[60001]
     printf "rs9300003\tX\t60003\t%s%s\n", b[60003], b[60003]
+    printf "rs9300008\tX\t60004\t%s%s\n", b[60004], n[60004]
+    printf "rs9300009\tX\t60005\t--\n"
+    printf "rs9300010\tX\t60007\t%s\n", n[60007]
     printf "rs9300004\tY\t10000\t%s%s\n", yb, yb
     printf "rs9300005\tY\t10001\t%s%s\n", n[60001], b[60001]
     printf "rs9300006\tY\t10002\t%s%s\n", b[60002], n[60002]
     printf "rs9300007\tY\t10003\t%s%s\n", b[60003], n[60003]
+    printf "rs9300011\tY\t10004\t--\n"
+    printf "rs9300012\tY\t10005\t%s%s\n", b[60005], n[60005]
+    printf "rs9300013\tY\t10006\t%s\n", n[60006]
     printf "WANT male chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
     printf "WANT male chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+    printf "WANT male chrX:60004 %s/%s 0/1\n", b[60004], n[60004]
+    printf "WANT male chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
     printf "WANT male chrY:10000 %s 0\n", yb
     printf "WANT female chrX:60000 %s/%s 0/1\n", b[60000], n[60000]
     printf "WANT female chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
     printf "WANT female chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+    printf "WANT female chrX:60004 %s/%s 0/1\n", b[60004], n[60004]
+    printf "WANT female chrX:60005 %s/%s 0/1\n", b[60005], n[60005]
   }' "${WORK}/par-male/reference_hg19/human_g1k_v37.fasta")
 for par_sex in male female; do
   par_g="${WORK}/par-${par_sex}"
@@ -238,9 +252,12 @@ for par_sex in male female; do
   n_x60001=$(bcf "$par_g" query -r chrX:60001 -f '%POS\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null | grep -c . || true)
   if [ "$n_x60001" -eq 1 ]; then pass "par-${par_sex}: X:60001 and its Y row make one record"
   else fail "par-${par_sex}: ${n_x60001} record(s) at chrX:60001, want 1"; fi
-  if grep -q 'Y pseudoautosomal rows: 3 read at their X positions; 2 also on X: 1 with the same call kept once, 1 with another call made a no-call' "${WORK}/par-${par_sex}.log"; then
+  if grep -q 'Y pseudoautosomal rows: 6 read at their X positions; 4 also on X: 1 with the same call kept once, 2 with one row a no-call kept the call, 1 with two different calls made a no-call' "${WORK}/par-${par_sex}.log"; then
     pass "par-${par_sex}: the log counts the Y PAR rows"
   else fail "par-${par_sex}: no count of the Y PAR rows"; fi
+  if grep -q 'Pseudoautosomal rows with one letter: 2 made no-calls' "${WORK}/par-${par_sex}.log"; then
+    pass "par-${par_sex}: the log counts the one-letter PAR rows made no-calls"
+  else fail "par-${par_sex}: no count of the one-letter PAR rows"; fi
 done
 if grep -q '^WARNING: 1 call(s) on Y outside the pseudoautosomal regions in a sample given as female' "${WORK}/par-female.log"; then
   pass "par-female: a Y call outside the PARs warns that it conflicts with the sex given"
