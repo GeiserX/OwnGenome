@@ -199,6 +199,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
+    let hits_clinvar_date = super::hits_clinvar_date(input, &folder);
     let summary = Summary {
         sample: input.sample.clone(),
         generated_utc: time::utc_minute(now).unwrap_or_default(),
@@ -208,6 +209,7 @@ fn collect_folder(input: &Input, folder: Folder) -> Result<Value, String> {
         declared_sex,
         sections,
         cyp2d6,
+        hits_clinvar_date,
     };
     let mut v = summary.to_json();
     drop(summary);
