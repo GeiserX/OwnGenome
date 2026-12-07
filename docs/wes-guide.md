@@ -264,7 +264,7 @@ With WGS, you check for ~30X mean genome-wide coverage. With WES, the key metric
 | **Fraction of targets at 20X** | >95% | <85% | mosdepth thresholds file |
 | **Fraction of targets at 10X** | >98% | <90% | mosdepth thresholds file |
 | **On-target rate** | >70% | <50% | On-target reads / total reads |
-| **Duplication rate** | <20% | >30% | fastp or Picard MarkDuplicates |
+| **Duplication rate** | <20% | >30% | `samtools flagstat` on the step 2 BAM, whose duplicates `samtools markdup` flagged: the `primary duplicates` count divided by the `primary` count |
 
 Low on-target rates mean the capture was inefficient and many reads are wasted on non-target regions. This does not affect variant calling in captured regions but means you paid for sequencing that produced no usable data.
 

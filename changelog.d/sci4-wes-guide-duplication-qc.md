@@ -1,0 +1,1 @@
+- The WES guide's coverage QC table now measures the duplication rate on the pipeline's own BAM, where `samtools markdup` flagged the duplicates: `samtools flagstat`'s primary duplicates divided by its primary reads. It named Picard MarkDuplicates, which the pipeline does not run, and fastp, whose sequence-based estimate is a different quantity.
