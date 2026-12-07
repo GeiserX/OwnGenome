@@ -197,13 +197,16 @@ echo "[1/2] Aligning long reads with minimap2 (preset: ${MM2_PRESET})..."
 echo "       This takes 1-3 hours for 30X long-read WGS."
 if [[ "$INPUT_RELPATH" == *.bam ]]; then
   # minimap2 reads FASTA/FASTQ only. An unaligned BAM (the usual PacBio HiFi
-  # delivery) is streamed through samtools fastq; -T MM,ML puts the base
+  # delivery) is streamed through samtools fastq; -T MM,ML,MN puts the base
   # modification tags in the read comment and minimap2 -y copies them back.
-  echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML tags kept)."
+  # MN is the read length MM and ML were written for: it lets a reader tell
+  # stale offsets, and modkit needs it to use supplementary records. -Y keeps
+  # every record's full sequence, so the original MN stays true.
+  echo "       Unaligned BAM input: converting to FASTQ on the fly (MM/ML/MN tags kept)."
   run_in \
     --cpus 2 --memory 4g \
     "$SAMTOOLS_IMAGE" \
-    samtools fastq -T MM,ML "/genome/${INPUT_RELPATH}" \
+    samtools fastq -T MM,ML,MN "/genome/${INPUT_RELPATH}" \
   | _align_and_sort - -y
 else
   _align_and_sort "/genome/${INPUT_RELPATH}"
