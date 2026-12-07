@@ -157,7 +157,13 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             out.fact("HHV-6", viral::hhv6_reading(&hhv6, found));
             out.fact("Genomes searched", cell(val(d, "genomes")));
             out.fields_table(
-                &["Virus", "Reads", "Breadth", "Copies per cell", "Call"],
+                &[
+                    "Virus",
+                    "Reads",
+                    "Breadth",
+                    "Copies per diploid genome (depth ratio)",
+                    "Call",
+                ],
                 found,
                 &["virus", "reads", "breadth", "copies_per_cell", "call"],
             );

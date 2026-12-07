@@ -131,6 +131,25 @@ fn the_viral_lines() {
     assert_eq!(lines.last().unwrap(), VIRAL_NOTE);
     let (_, page) = both(&viral_summary(data));
     assert!(frame_of(&page, "viral").contains("HHV-6B"));
+    // Per cell only for an integration; other DNA is a depth ratio per
+    // diploid genome, and the table says so.
+    assert_eq!(
+        lines[1],
+        "HHV-6B: inherited integrated HHV-6 likely (400 reads, 100% of the genome, 1.0000 copies per cell)"
+    );
+    let found = r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 5, "found": [
+      {"virus": "Human gammaherpesvirus 4", "call": "viral DNA found", "reads": "300", "breadth": "0.9000",
+       "relative_depth": "0.010", "copies_per_cell": "0.0200"}]}"#;
+    let s = parse(&viral_summary(found));
+    assert_eq!(
+        viral::lines(&s.section("viral")).unwrap()[1],
+        "Human gammaherpesvirus 4: viral DNA found (300 reads, 90% of the genome, 0.0200 copies per diploid genome, a depth ratio)"
+    );
+    let (_, page) = both(&viral_summary(found));
+    assert!(
+        frame_of(&page, "viral").contains("<th>Copies per diploid genome (depth ratio)</th>"),
+        "{page}"
+    );
 
     // No human depth: the line leaves out copies per cell.
     let nohuman = r#"{"hhv6": "not assessed (no human depth)", "human_depth": ".", "genomes": 5, "found": [
