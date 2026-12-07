@@ -78,7 +78,7 @@ lint() {
     if [ -z "$(tr -d '[:space:]' < "${ROOT}/${f}")" ]; then
       echo "EMPTY: ${f}"; bad=1; continue
     fi
-    if ! sed '/[^[:space:]]/,$!d' "${ROOT}/${f}" | head -n 1 | grep -q '^- '; then
+    if ! sed -n '/[^[:space:]]/{p;q;}' "${ROOT}/${f}" | grep '^- ' > /dev/null; then
       echo "NOT A BULLET: ${f} must start with '- ', as a line under '### Every change' does"; bad=1
     fi
     if grep -n '^#' "${ROOT}/${f}" > /dev/null; then
@@ -172,7 +172,7 @@ check_base() {
     echo "OK: every commit since ${BASE} is from a bot (dependency update), so no fragment is needed"
     return 0
   fi
-  if g log --no-merges --format='%(trailers:key=Changelog,valueonly)' "${BASE}..HEAD" | grep -qix '[[:space:]]*none[[:space:]]*'; then
+  if g log --no-merges --format='%(trailers:key=Changelog,valueonly)' "${BASE}..HEAD" | grep -ix '[[:space:]]*none[[:space:]]*' > /dev/null; then
     echo "OK: a commit since ${BASE} says 'Changelog: none'"
     return 0
   fi

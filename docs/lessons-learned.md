@@ -153,6 +153,13 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 - **Impact:** Once the check is required on `main`, "warning-only" findings still block merges
 - **Fix:** Clear ShellCheck warnings before enabling required status checks, or explicitly relax the workflow instead of assuming warnings are advisory only
 
+### Early grep exits can fail a pipeline
+
+ShellCheck 0.12.0 reports SC2337 when `grep -q` can close a pipe after its
+first match. With `pipefail` set, the producer's SIGPIPE can fail the whole
+pipeline despite the match. For piped input, use `grep ... > /dev/null` so
+`grep` reads to the end and the pipeline still reports producer errors.
+
 ### Protect `main` only after CI is green
 - **Observed:** Required status checks become a trap if you enable branch protection while the default branch or active PR branch is still red
 - **Fix:** Get `Lint` and `Smoke Tests` green first, then enable required checks, block force-pushes, and block deletion

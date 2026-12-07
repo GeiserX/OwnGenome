@@ -116,7 +116,7 @@ load_table() {
 check_coverage() {
   local var
   while read -r var; do
-    printf '%s\n' "${R_VAR[@]}" | grep -qx -- "$var" ||
+    printf '%s\n' "${R_VAR[@]}" | grep -x -- "$var" > /dev/null ||
       TABLE_ERRORS+=("${var} (versions.env) has no row in commands.tsv: add one that runs the tool on the fixture")
   done < <(grep -oE '^[A-Z][A-Z0-9_]*_IMAGE=' "$VERSIONS" | tr -d = | sort -u)
 }

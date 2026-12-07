@@ -49,7 +49,7 @@ notes=$(awk -v h="## ${version}" '
 
 if [ "$minor" = 0 ] && [ "$patch" = 0 ]; then
   section="## Upgrading to ${major}.0"
-  git -C "$ROOT" show "${REF}:UPGRADING.md" 2> /dev/null | grep -qxF "$section" \
+  git -C "$ROOT" show "${REF}:UPGRADING.md" 2> /dev/null | grep -xF "$section" > /dev/null \
     || die "${version} is a major release and UPGRADING.md has no '${section}' section at ${REF}: write what changed and every step to adapt there first"
   notes="Upgrading from $((major - 1)).x? Read [Upgrading to ${major}.0](UPGRADING.md#upgrading-to-${major}0): what changed and every step.
 
