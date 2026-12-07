@@ -420,11 +420,21 @@ fn float_int(x: f64, what: &str) -> Result<i128, Error> {
 /// OG_SPLIT` names the allele's index, the last `|` field. A passing site
 /// gives an allele its own entry: `SITE` keeps the site's FILTER, a filter
 /// list replaces it, and an allele whose entry cannot be found (no index on a
-/// split site, or an index past the list) reads as not passed. Without the
-/// status (`""` or `.`) the site's FILTER stands.
+/// split site, or an index past the list) reads as not passed. A split line
+/// without the status reads as not passed too: its site's PASS may come from
+/// the other allele. A line that was not split and has no status (a calls
+/// table of nine columns, or a VCF without the field) keeps the site's FILTER.
 pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
-    if (flt != "PASS" && flt != ".") || as_status.is_empty() || as_status == "." {
+    let missing = |v: &str| v.is_empty() || v == ".";
+    if flt != "PASS" && flt != "." {
         return flt.to_owned();
+    }
+    if missing(as_status) {
+        return if missing(split) {
+            flt.to_owned()
+        } else {
+            "allele_status_unknown".to_owned()
+        };
     }
     let entries: Vec<&str> = as_status.split('|').collect();
     let index = if split.is_empty() || split == "." {

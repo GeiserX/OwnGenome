@@ -71,7 +71,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 |---|---|
 | `chip` | passed FilterMutectCalls, in the gene's class, VAF from 2% to under 35%, at least 3 reads with the change |
 | `likely_germline` | VAF 35% or more. An inherited variant sits near 50% or 100%, and without a matched normal sample it cannot be told apart from a large clone |
-| `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column. At a site with two or more alternate alleles, FilterMutectCalls passes the site when one allele passes, so each allele is judged by its own entry in `AS_FilterStatus` |
+| `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column. At a site with two or more alternate alleles, FilterMutectCalls passes the site when one allele passes, so each allele is judged by its own entry in `AS_FilterStatus`. An allele of a split site with no entry of its own, or with no `AS_FilterStatus` at all, reads `allele_status_unknown` and is not counted |
 | `low_support` | fewer than 3 reads with the change |
 | `low_vaf` | VAF under 2%, the VAF that defines CHIP (Steensma et al., PMID 25931582). Not counted |
 | `other_change` | a protein change outside the gene's class |

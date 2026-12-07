@@ -104,6 +104,21 @@ fn an_allele_with_no_entry_of_its_own_is_not_counted() {
 }
 
 #[test]
+fn a_split_allele_without_its_status_is_not_counted() {
+    // A split line whose site wrote no AS_FilterStatus: the site's PASS
+    // may have come from the other allele, so this one is held.
+    for missing in [".", ""] {
+        assert_eq!(
+            status(call("T", "882R>882H", missing, "chr2|150|C|T,A|1")).0,
+            "filtered",
+            "status {missing:?}"
+        );
+    }
+    // A line that was not split keeps its site's FILTER.
+    assert_eq!(status(call("T", "882R>882H", ".", ".")).0, "chip");
+}
+
+#[test]
 fn calls_without_the_allele_columns_read_as_before() {
     let mut c = call("T", "882R>882H", "", "");
     c.truncate(9);
