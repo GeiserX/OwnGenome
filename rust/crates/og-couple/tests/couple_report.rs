@@ -487,6 +487,76 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
 }
 
 #[test]
+fn a_two_copy_partner_beside_a_one_copy_partner_is_not_cleared_of_2_plus_0() {
+    let f = Fixture::new();
+    let t = Dir::new("smn20");
+    let (sa, sb) = (
+        t.put("A_smn.tsv", &smn(1, "45")),
+        t.put("B_smn.tsv", &smn(2, "45")),
+    );
+    let mk = t.put(
+        "B_marker.tsv",
+        "metric\tvalue\nmarker\tSMN1_27134\nrsid\trs143838139\nstatus\tpresent\nalt_reads\t5\ndepth\t40\n\
+         fraction\t0.125\ncopies\t0.5\nmessage\tm\n",
+    );
+    let (a, b, m) = (format!("A={sa}"), format!("B={sb}"), format!("B={mk}"));
+    let silent = "B's two SMN1 copies were read by copy number only: a silent carrier (both copies on one \
+                  chromosome, 2+0) is not excluded.";
+    let pooled = "step 35 reads that site on SMN1 and SMN2 together, so the marker neither proves nor rules out \
+                  2+0, and what it means depends on ancestry.";
+
+    // With the marker table: its reading, pooled, beside the 2+0 caveat.
+    let (rc, log, r, md) = empty_screen(
+        &f,
+        &t,
+        "marker",
+        &["--smn", &a, "--smn", &b, "--smn1-marker", &m],
+    );
+    assert_eq!(rc, 0, "{log}");
+    assert_eq!(cell(&r, "SMN1", "result"), "one_partner", "{r:?}");
+    let why = cell(&r, "SMN1", "explanation");
+    assert!(why.contains(silent) && why.contains(pooled), "{why}");
+    assert!(
+        why.contains(
+            "B's g.27134T>G marker present, 5 of 40 reads carry G at SMN1 and SMN2 together;"
+        ),
+        "{why}"
+    );
+    assert!(
+        !why.contains("1 in "),
+        "no point risk from the pooled marker: {why}"
+    );
+    assert!(md.contains(silent), "{md}");
+    assert!(
+        md.contains("| SMN1 2 copies; g.27134T>G marker present, 5 of 40 reads carry G at SMN1 and SMN2 together |"),
+        "{md}"
+    );
+
+    // Without it: the 2+0 caveat still, and the marker not assessed.
+    let (_, _, r, md) = empty_screen(&f, &t, "nomarker", &["--smn", &a, "--smn", &b]);
+    let why = cell(&r, "SMN1", "explanation");
+    assert!(why.contains(silent), "{why}");
+    assert!(
+        why.contains("B's g.27134T>G marker not assessed (step 35's marker table was not passed, --smn1-marker)"),
+        "{why}"
+    );
+    assert!(
+        md.contains("| SMN1 2 copies; g.27134T>G marker not assessed"),
+        "{md}"
+    );
+
+    // Control: two one-copy partners share the finding; no 2+0 sentence.
+    let (_, _, r, _) = empty_screen(
+        &f,
+        &t,
+        "shared",
+        &["--smn", &a, "--smn", &a.replace("A=", "B=")],
+    );
+    assert_eq!(cell(&r, "SMN1", "result"), "shared", "{r:?}");
+    assert!(!cell(&r, "SMN1", "explanation").contains("2+0"), "{r:?}");
+}
+
+#[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();
     let t = Dir::new("smn");
