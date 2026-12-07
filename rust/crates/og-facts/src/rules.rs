@@ -82,13 +82,28 @@ pub fn fact_id(category: &str, gene: &str, key: &str) -> String {
 }
 
 /// An HGNC-shaped symbol: upper-case letters, digits and `-`, at most 20.
+/// HGNC writes a chromosome open reading frame with a lower-case `orf`
+/// (`C9orf72`, `C19orf12`), so `C<chromosome>orf<number>` is one too.
 pub fn gene_ok(g: &str) -> bool {
+    if orf_symbol(g) {
+        return true;
+    }
     let b = g.as_bytes();
     !b.is_empty()
         && b.len() <= 20
         && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit())
         && b.iter()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'-')
+}
+
+/// `C<1-22, X or Y>orf<digits>`, HGNC's open reading frame symbol.
+fn orf_symbol(g: &str) -> bool {
+    let Some((chrom, n)) = g.strip_prefix('C').and_then(|r| r.split_once("orf")) else {
+        return false;
+    };
+    let chrom_ok = matches!(chrom, "X" | "Y")
+        || (chrom.parse::<u8>().is_ok_and(|c| (1..=22).contains(&c)) && !chrom.starts_with('0'));
+    g.len() <= 20 && chrom_ok && !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())
 }
 
 /// A lower-case drug name of at most 60 characters.
@@ -181,6 +196,15 @@ mod tests {
     fn genes_drugs_and_text() {
         assert!(gene_ok("HLA-B") && gene_ok("MT-RNR1") && gene_ok("CYP2D6"));
         assert!(!gene_ok("cyp2d6") && !gene_ok("") && !gene_ok("A GENE"));
+        // HGNC's open reading frame symbols keep a lower-case "orf".
+        for g in ["C9orf72", "C19orf12", "C12orf57", "CXorf56", "C1orf112"] {
+            assert!(gene_ok(g), "{g}");
+        }
+        for g in [
+            "c9orf72", "C9orf", "C23orf1", "C0orf1", "C9orf7a", "Corf1", "C9Orf72",
+        ] {
+            assert!(!gene_ok(g), "{g}");
+        }
         assert!(drug_ok("clopidogrel") && drug_ok("peginterferon alfa-2a"));
         assert!(!drug_ok("Clopidogrel") && !drug_ok(""));
         assert!(text_ok("plain") && !text_ok("bell\x07") && !text_ok(&"x".repeat(2001)));
