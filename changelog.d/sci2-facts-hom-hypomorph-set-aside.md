@@ -1,0 +1,1 @@
+- The OwnHealth file now leaves out a carrier-list hypomorph or pseudodeficiency allele (RBM8A c.-21G>A, BTD p.Asp444His, the GALT Duarte alleles, HEXA p.Arg247Trp and p.Arg249Trp) on both copies too. A homozygous call no longer exports as a high-confidence monogenic finding; its gene is partly assessed, as for one copy.
