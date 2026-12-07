@@ -1,0 +1,1 @@
+- Step 47's guide no longer says that the study it cites read its HCV DNA as an integration: that study proposed one from 18 reads with no read across a human-virus junction. The guide now says that an HCV call is matching sequence, most likely contamination, and shows neither an integration nor an infection.
