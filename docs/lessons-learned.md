@@ -466,12 +466,12 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 
 ### Yleaf downloads the whole hg38 FASTA unless its config names one
 - **Failed:** Yleaf 3.2.1 checks for a full reference before anything else and downloads hg38 when its config file (inside the image, read-only) names none, also for a BAM, whose pileup never needs the sequence. Under `--network none` that fails.
-- **Fix:** step 37 and `Y_HAPLOGROUP` set Yleaf's reference constant to the pipeline's FASTA in a one-line Python launcher before calling Yleaf's `main()`.
+- **Fix:** step 37 and `Y_HAPLOGROUP` pass `--ref-fasta "$REF_FASTA_C"` directly to `Yleaf` (originally set in a one-line Python launcher before calling Yleaf's `main()`).
 
 ### The Yleaf image has no samtools, and Yleaf then hangs instead of failing
 - **Failed:** the image tests of Yleaf ran into their one-hour limit. The Bioconda recipe of Yleaf 3.2.1 lists no samtools, which Yleaf calls for a BAM (`samtools idxstats`, `samtools mpileup`). Yleaf runs each BAM in a `multiprocessing.Pool` worker and stops on the failed call with `SystemExit`; that kills the worker, and `Pool.map` waits for a result that never comes. With a serial pool the same run stops at once with `samtools: command not found`.
 - **Also missing:** the package installs Yleaf's Python code only, without its data folder (marker positions, haplogroup tree): `setup.py` lists no package data. `setup.sh --yleaf-data` installs that folder from the release archive, checked by sha256, and the launcher points Yleaf at it.
-- **Fix:** `bin/yleaf_run.py`: step 37 and the pipeline make the idxstats and the pileup at Yleaf's marker positions in `SAMTOOLS_IMAGE` (with Yleaf's own flags), and run Yleaf on them with its samtools calls served from those files, its reference constant set and its pools replaced by a serial map. The image test checks that the functions and calls the launcher replaces are still in the image.
+- **Fix:** `og y yleaf-positions`, the `SAMTOOLS_IMAGE` pileup, `Yleaf -rp --ref-fasta`, and `og y yleaf-no-reads` (was `bin/yleaf_run.py`): step 37 and the pipeline make the idxstats and the pileup at Yleaf's marker positions in `SAMTOOLS_IMAGE` (with Yleaf's own flags) and pass them to Yleaf directly.
 
 ## Dependency bumps (2026-10)
 
@@ -680,7 +680,7 @@ Most bioinformatics containers name a non-root user of their own, which may not 
 ### A BAM without MAPQ 0 reads could read as a CYP21A2 deletion
 - **Failed:** the CYP21A2 row of `bin/cn_loci.tsv` added up the depth over CYP21A2 and CYP21A1P with no mapping quality check. The two are about 98% alike, so a read that fits both gets MAPQ 0. An aligner that leaves those reads out (novoalign does by default) lowers the module total. On HG002's reads, removing them takes the estimate from 4.22 to 3.81; on a genome whose depth runs lower it rounds to 3, which with a low PSV site reads as the 30 kb chimeric deletion: a false carrier finding for congenital adrenal hyperplasia.
 - **Why:** HBA had the guard (a second `samtools bedcov -Q 1` pass and `mapq0_min`); the CYP21A2 row was added later without it. On HG002's 35x reads, 9.9% of the depth over the two targets comes from MAPQ 0 reads, with BWA-MEM and with minimap2 `-ax sr` alike, so a share near 0 means the aligner dropped them.
-- **Fix:** the row runs both bedcov passes with `mapq0_min` 0.02. Under that share it is not assessed (`low_mapq0_share`), and the table's `message` row, which both reports print, says the BAM has few or no multi-mapping reads there. `tests/test_copy_number.py` and the e2e case `cn-guard-1-mapq0` check it.
+- **Fix:** the row runs both bedcov passes with `mapq0_min` 0.02. Under that share it is not assessed (`low_mapq0_share`), and the table's `message` row, which both reports print, says the BAM has few or no multi-mapping reads there. `rust/crates/og-cn/tests/genome_cn.rs` (was `tests/test_copy_number.py`) and the e2e case `cn-guard-1-mapq0` check it.
 
 ### The KIV-2 count and its 4925G>A reading disagreed at a MAPQ 0 share of 0.1996
 - **Failed:** step 46's count judged the MAPQ 0 share on the raw value, and the 4925G>A reader judged it on the value the count table printed, rounded to three places. At a share of 0.1996 the count said not assessed (under 0.20) while the marker read 0.200 and said present, a reading from the very reads the count had refused.

@@ -6,7 +6,7 @@
 |---|---|---|
 | **Variant Calling** | SNPs, indels, structural variants, copy number variants | 3, 4, 4b, 18, 19 |
 | **Clinical Screening** | Pathogenic variants, carrier status, cancer predisposition (CPSR panels), SMN1/SMN2 copy number and the alpha-globin gene count (opt-in), a couple's shared carrier risk (opt-in), the variants that could explain a list of symptoms (HPO terms, opt-in) | 6, 17, 35, 35b, 39, 48 |
-| **Pharmacogenomics** | Drug-gene interactions (23+ genes, CYP2C19, CYP2D6 SV, DPYD, etc.), with HLA-A/B from T1K (and, with `HLA_QC=true`, only when OptiType agrees) and CYP2D6 only when two callers agree | 7, 21, 27, 32, 36 |
+| **Pharmacogenomics** | Drug-gene interactions (23+ genes, CYP2C19, CYP2D6 SV, DPYD, etc.), with HLA-A/B from T1K (and, with `HLA_QC=true`, only when OptiType agrees) and CYP2D6 only when two callers agree | 7, 8, 21, 27, 32, 36 |
 | **Structural Variants** | Deletions, duplications, inversions, translocations (4 callers + consensus) | 4, 4b, 5, 15, 18, 19, 22 |
 | **Functional Annotation** | Impact prediction for every variant (VEP + CADD, SpliceAI, REVEL, AlphaMissense) | 13, 30 |
 | **Variant Prioritization** | Rare deleterious variants, compound hets, gene constraint filtering | 31 |
@@ -26,6 +26,7 @@
 | **Viral DNA** | Inherited integrated HHV-6 and the DNA of 23 human viruses (herpesviruses, HPV, HBV, HIV-1, polyomaviruses and others) in the reads that do not map to the human genome, with phiX as the lab control (opt-in) | 47 |
 | **Mobile Elements** | Alu, L1 and SVA insertions absent from the reference, including calls with unresolved dosage. Checks three catalog sites (FKTN, TAF1, BBS1) and reports `nearby call (unconfirmed)`, `call filtered out`, `not seen` or `not assessed` (opt-in, requires the BAM) | 50 |
 | **Mosaic Alterations** | Large gains, losses and copy-neutral loss of heterozygosity on chr1 to chr22 in a share of the blood cells, with the cell fraction (opt-in; mosaic loss of Y and X are step 33's) | 51 |
+| **Hard Loci Second Opinion** | Locityper genotypes polymorphic genes (HLA class II, KIR, CYP2D6, FCGR) beside the primary caller (opt-in; needs the BAM) | 53 |
 
 ## Pipeline Overview
 
@@ -172,7 +173,7 @@ These run after the core pipeline completes and combine outputs from earlier ste
 | 50 | [Mobile Element Insertions (Alu, L1, SVA)](50-mei.md) | MEGAnE + samtools + og in `OG_IMAGE` (stock Ubuntu) | `MEGANE_IMAGE` + `SAMTOOLS_IMAGE` + `OG_IMAGE` | Opt-in (`TOOLS=...,mei`, after `setup.sh --megane-kmers`; needs the BAM) |
 | 51 | [Mosaic Chromosomal Alterations](51-mocha.md) | MoChA + Beagle + og in `OG_IMAGE` (stock Ubuntu) | `MOCHA_IMAGE` + `BEAGLE_IMAGE` + `OG_IMAGE` | Opt-in (`TOOLS=...,mocha`, after `setup.sh --mocha-data`) |
 | 52 | [MUC1 VNTR Frameshifts (VNtyper)](52-vntyper.md) | VNtyper | `VNTYPER_IMAGE` | Opt-in (`TOOLS=...,vntyper`; needs the BAM) |
-| 53 | [Hard Loci Second Opinion](53-locityper.md) | Locityper + Python | `LOCITYPER_IMAGE` | Opt-in (`TOOLS=...,locityper`, after `setup.sh --locityper-data`; needs the BAM) |
+| 53 | [Hard Loci Second Opinion](53-locityper.md) | Locityper + og | `LOCITYPER_IMAGE` | Opt-in (`TOOLS=...,locityper`, after `setup.sh --locityper-data`; needs the BAM) |
 
 ### What a default run covers
 
