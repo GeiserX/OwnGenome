@@ -139,7 +139,7 @@ The final class is ClinVar's whenever ClinVar has a trusted record, so the break
 - the P/LP rows whose depth (`DP_CONTROL`) is below step 6's depth floor (DP 10 unless step 6 ran with another), as low-confidence calls. CPSR writes no genotype quality, so only depth is compared;
 - the cDNA read check of the P/LP rows, when step 17 wrote it, and the flagged rows.
 
-The live report shows classification disagreements and low-confidence calls for review. It preserves the reported genotype and mode of inheritance. One heterozygous P/LP variant in a recessive cancer predisposition gene can indicate carrier status. The variant class describes the allele, and personal cancer risk depends on the condition, genotype, and clinical evidence.
+The live report shows classification disagreements and low-confidence calls for review. It preserves the reported genotype and mode of inheritance. One heterozygous P/LP variant in a recessive cancer predisposition gene can indicate carrier status. The variant class describes the allele, and personal cancer risk depends on the condition, genotype, and clinical evidence. Panel 0 also holds genes of conditions other than cancer, such as GLA (Fabry disease), so the live report titles a P/LP call "Cancer predisposition" only in a gene that ACMG SF v3.3 lists for a cancer phenotype. A call in another ACMG gene names that gene's ACMG disease, and a call in any other gene has a neutral title that asks which condition the class is for.
 
 ## Runtime
 17 to 36 minutes per genome, measured in three 30-40x WGS runs ([runtime](hardware-requirements.md#runtime-per-step)); it depends on the variant count.
