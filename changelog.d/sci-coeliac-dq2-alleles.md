@@ -1,0 +1,1 @@
+- The coeliac HLA lines now read DQ2.2 as any DQA1\*02 with any DQB1\*02, as the UK NEQAS and BSHI guideline defines it, so DQA1\*02:01 with DQB1\*02:01 no longer reads "DQ2.2 absent". A new line counts DQA1\*05, the other half of DQ2.5, so a person who carries only that half no longer sees every coeliac line absent.
