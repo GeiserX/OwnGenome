@@ -1,0 +1,1 @@
+- Telomere content (step 10): when no read falls in TelomereHunter's 48-52% GC normalization bins, the reports, the live card and the step's own output now say "not assessed" with the reason. Before, they showed TelomereHunter's placeholder 0 as a telomere content of 0 per million.
