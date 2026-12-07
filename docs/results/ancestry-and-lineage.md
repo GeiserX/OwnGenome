@@ -59,14 +59,14 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 
 **Where to look:** `${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz`
 
-**Key field:** `AF` (allele fraction) indicates heteroplasmy level:
+**Key field:** `AF` (allele fraction) is the share of mtDNA copies that carry the variant in the sample you sequenced. It is a measurement in that tissue, not a clinical verdict:
 
-| AF Level | Meaning |
+| AF in this sample | Meaning |
 |---|---|
-| >0.95 | Homoplasmic — fixed in all mitochondria (haplogroup-defining) |
-| 0.10-0.95 | Heteroplasmic — clinically significant range |
-| 0.03-0.10 | Low-level heteroplasmy — often age-related somatic |
-| <0.03 | Near detection limit |
+| >0.95 | Homoplasmic: in nearly all copies. Most are haplogroup markers, but some pathogenic variants are usually homoplasmic, such as the LHON variants m.11778G>A, m.3460G>A and m.14484T>C, and MT-RNR1 m.1555A>G (hearing loss after aminoglycosides) |
+| 0.10-0.95 | Heteroplasmic: in some copies. Whether a level matters depends on the variant and the tissue, not on this range |
+| 0.05-0.10 | Low-level heteroplasmy: often age-related somatic, and the range where reads from nuclear copies of mtDNA (NUMTs) pass as heteroplasmy. The report flags these calls (`low_af`) |
+| <0.05 | Near the detection limit: the report does not count these calls as heteroplasmy |
 
 **What to expect:**
 - Homoplasmic variants mark your haplogroup. Their number depends on how far your maternal line is from the reference mitochondrial sequence, so it differs a lot between haplogroups.
@@ -74,6 +74,7 @@ GATK Mutect2 in mitochondrial mode detects variants with heteroplasmy fractions 
 - Length variants in the D-loop poly-C tracts (m.303-315 and m.16184-16193) in most samples: the reports list them apart and do not count them as heteroplasmy
 
 **When to investigate further:**
+- A known pathogenic variant at any fraction, homoplasmic ones included: the report lists each call ClinVar classes as anything but benign, whatever its AF
 - Heteroplasmic variant at a known disease position: the report lists each heteroplasmic call, and each call ClinVar classes as anything but benign, with its ClinVar class and gnomAD v3.1 frequency (`mito/<sample>_chrM_annotated.tsv`). [MITOMAP](https://www.mitomap.org/) has the curated status; look it up by hand, as it refuses scripted requests
 - m.3243A>G (MELAS) or m.8344A>G (MERRF) at detectable heteroplasmy levels
 - Any position in MT-ATP6, MT-ND genes with AF >0.10

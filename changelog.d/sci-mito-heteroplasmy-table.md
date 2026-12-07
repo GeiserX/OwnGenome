@@ -1,0 +1,1 @@
+- Stop presenting mtDNA allele fractions as clinical bands in the results guide: the table no longer calls 0.10-0.95 the "clinically significant range" or every homoplasmic call haplogroup-defining, names the usually homoplasmic pathogenic variants (LHON, MT-RNR1 m.1555A>G), and uses the report's own 0.05 and 0.10 cut-offs.
