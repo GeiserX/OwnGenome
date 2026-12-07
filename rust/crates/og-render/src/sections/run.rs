@@ -96,6 +96,29 @@ fn selected_lines(s: &Summary) -> Vec<String> {
         .collect()
 }
 
+/// The caveat when the genotype concordance check of a row's alignment and
+/// VCF (BAM_VCF_IDENTITY, `run bam_vcf_identity` in the manifest) did not
+/// pass as `same`: too few sites could be compared to tell whether both
+/// files come from one person.
+fn identity_line(s: &Summary) -> Result<Option<String>, Malformed> {
+    let rows = s.manifest()?;
+    let Some(status) = run_row(&rows, "bam_vcf_identity").filter(|v| truthy(v)) else {
+        return Ok(None);
+    };
+    if is_str(Some(status), "same") {
+        return Ok(None);
+    }
+    let sites = run_row(&rows, "bam_vcf_identity_sites")
+        .filter(|v| truthy(v))
+        .map_or(Ok("an unknown number of".into()), py)?;
+    Ok(Some(format!(
+        "Alignment and VCF identity unverified: only {sites} sites could be compared, \
+         too few for the genotype concordance check. This report cannot confirm that its \
+         VCF-based results (ClinVar, PharmCAT) and its read-based results (HLA, CYP2D6, \
+         repeats, copy number) come from one person."
+    )))
+}
+
 /// The text report's opening lines, up to the blank line after the rule.
 pub fn text_head(s: &Summary) -> Result<Vec<String>, Malformed> {
     let rule = "=".repeat(80);
@@ -109,6 +132,9 @@ pub fn text_head(s: &Summary) -> Result<Vec<String>, Malformed> {
         w.push(format!("  Latest run-all.sh run: {}", py(t)?));
     }
     if let Some(line) = recheck(s)? {
+        w.push(format!("  {line}"));
+    }
+    if let Some(line) = identity_line(s)? {
         w.push(format!("  {line}"));
     }
     w.extend(
@@ -185,6 +211,12 @@ pub fn html_header(s: &Summary) -> Result<Vec<String>, Malformed> {
     ];
     if let Some(line) = recheck(s)? {
         out.push(format!("  <div class=\"meta\">{}</div>", e(&line)));
+    }
+    if let Some(line) = identity_line(s)? {
+        out.push(format!(
+            "  <div class=\"meta\"><strong>{}</strong></div>",
+            e(&line)
+        ));
     }
     for line in coverage::partial_lines(s)
         .into_iter()

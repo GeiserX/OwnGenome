@@ -86,11 +86,13 @@ process ALIGNMENT_PRECHECK {
 
 /*
  * A samplesheet row that gives an alignment and a VCF: both must be one
- * person. input-validation.sh identity reads up to 2000 of the VCF's
- * autosomal 0/1 and 1/1 SNPs in the alignment. More than 20% of them with
- * another genotype stops the run; fewer than 100 sites with 10 reads cannot
- * tell, and the table says `unverified`. The table is not published: main.nf
- * holds the row's VCF until it is written and warns on `unverified`.
+ * person. input-validation.sh identity, a genotype concordance check, reads
+ * up to 2000 of the VCF's autosomal 0/1 and 1/1 SNPs in the alignment. More
+ * than 20% of them with another genotype stops the run; fewer than 100 sites
+ * with 10 reads cannot tell, and the table says `unverified`. The cutoffs are
+ * pipeline heuristics. main.nf holds the row's VCF until the table is
+ * written, warns on `unverified`, and gives the status and counts to
+ * HTML_REPORT, which writes them to run_manifest.tsv for the report's head.
  */
 process BAM_VCF_IDENTITY {
     tag "$meta.id"

@@ -170,6 +170,10 @@ process HTML_REPORT {
     def tools = (meta.tools ?: []).join(' ').replace("'", "'\\''")
     def run_id = meta.run_id ? "--run-id '${meta.run_id.toString().replace("'", "'\\''")}'" : ''
     def model_type = meta.model_type == 'WES' ? 'WES' : ''
+    // BAM_VCF_IDENTITY's status and counts, for a row with an alignment and
+    // a VCF (main.nf); words and numbers only, from the check's own table
+    def identity_check = meta.bam_vcf_identity ?: [:]
+    def identity_cell = { k -> (identity_check[k] ?: '').toString().replaceAll(/[^A-Za-z0-9_]/, '') }
     """
     ${report_layout(meta)}
     # The release this run is (bash: bin/write_manifest.sh's run pipeline_version row)
@@ -191,6 +195,14 @@ process HTML_REPORT {
     # writes none
     model_type='${model_type}'
     [ -z "\$model_type" ] || printf 'run\\tmodel_type\\t%s\\n' "\$model_type" >> "\$S/run_manifest.tsv"
+    # The genotype concordance check of the row's alignment and VCF, so the
+    # report says when it could not tell whether they are one sample
+    identity='${identity_cell('status')}'
+    if [ -n "\$identity" ]; then
+        printf 'run\\tbam_vcf_identity\\t%s\\n' "\$identity" >> "\$S/run_manifest.tsv"
+        printf 'run\\tbam_vcf_identity_sites\\t%s\\n' '${identity_cell('counted')}' >> "\$S/run_manifest.tsv"
+        printf 'run\\tbam_vcf_identity_discordant\\t%s\\n' '${identity_cell('discordant')}' >> "\$S/run_manifest.tsv"
+    fi
     find layout | sort
 
     og report render \\

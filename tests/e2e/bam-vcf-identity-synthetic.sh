@@ -131,7 +131,7 @@ run 0 ensembl.tsv A.bam A-ensembl.vcf.gz
 [ "$(row ensembl.tsv)" = "$(printf 'same\t300\t0')" ] || { echo "A (named 1) against A: $(row ensembl.tsv)" >&2; exit 1; }
 run 1 other.tsv B.bam A.vcf.gz
 case "$(row other.tsv)" in different*) ;; *) echo "A against B: $(row other.tsv)" >&2; exit 1 ;; esac
-grep -q 'are not the same person' other.tsv.log || { echo "A against B: no error message" >&2; exit 1; }
+grep -q 'fail the genotype concordance check' other.tsv.log || { echo "A against B: no error message" >&2; exit 1; }
 run 0 few.tsv A.bam A-few.vcf.gz
 [ "$(row few.tsv)" = "$(printf 'unverified\t30\t0')" ] || { echo "30 sites: $(row few.tsv)" >&2; exit 1; }
 grep -q 'cannot tell' few.tsv.log || { echo "30 sites: no warning" >&2; exit 1; }

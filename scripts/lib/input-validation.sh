@@ -239,17 +239,18 @@ check_alignment() {
     "$fai" "$work/dict" "$work/alignment"
 }
 
-# identity BAM VCF REFERENCE FAI OUT: is the person of the alignment the
-# person of the VCF? Up to IDENTITY_SITES (default 2000) of the VCF's
+# identity BAM VCF REFERENCE FAI OUT: a genotype concordance check between
+# the alignment and the VCF. Up to IDENTITY_SITES (default 2000) of the VCF's
 # autosomal PASS biallelic SNPs where the sample is 0/1 or 1/1, spread over
 # the file, are read in the alignment (bcftools mpileup, base and mapping
 # quality 20). A site counts when it has IDENTITY_DEPTH (default 10) reads on
 # the two alleles; the reads call it 0/0 under 15% ALT, 1/1 over 85%, else
-# 0/1. More than 20% of the counted sites with another genotype is another
-# person (the same person misses a few; a relative or a stranger misses
-# about half), and stops with exit 1. Fewer than IDENTITY_MIN_SITES (default
-# 100) counted sites cannot tell: the status is `unverified`, exit 0. OUT
-# gets one header and one row: status, counted sites, discordant sites.
+# 0/1. More than 20% of the counted sites with another genotype is taken as
+# two samples and stops with exit 1. Fewer than IDENTITY_MIN_SITES (default
+# 100) counted sites is too few: the status is `unverified`, exit 0. All of
+# these cutoffs are pipeline heuristics. They were not validated on
+# same-person, related and unrelated pairs. OUT gets one header and one row:
+# status, counted sites, discordant sites.
 check_identity() {
   local bam=$1 vcf=$2 reference=$3 fai=$4 out=$5
   local max=${IDENTITY_SITES:-2000} depth=${IDENTITY_DEPTH:-10} min=${IDENTITY_MIN_SITES:-100}
@@ -306,11 +307,11 @@ check_identity() {
       print "status", "counted_sites", "discordant_sites" > out
       print status, counted, discordant > out
       if (status == "different") {
-        printf "ERROR: %s and %s are not the same person: %d of %d of the VCF'"'"'s genotypes read differently in the alignment (more than 20%%). Check the samplesheet row: its alignment and VCF must come from one sample.\n", bam, vcf, discordant, counted > "/dev/stderr"
+        printf "ERROR: %s and %s fail the genotype concordance check: %d of %d of the VCF'"'"'s genotypes read differently in the alignment (more than 20%%, a pipeline heuristic), so they are unlikely to come from one sample. Check the samplesheet row: its alignment and VCF must come from one sample.\n", bam, vcf, discordant, counted > "/dev/stderr"
         exit 1
       }
       if (status == "unverified")
-        printf "WARNING: %s and %s: only %d sites to compare (%d needed), so the check cannot tell whether they are one person.\n", bam, vcf, counted, min > "/dev/stderr"
+        printf "WARNING: %s and %s: only %d sites to compare (%d needed), so the genotype concordance check cannot tell whether they come from one sample. The report says so.\n", bam, vcf, counted, min > "/dev/stderr"
     }' "$work/identity-sites" "$work/identity-reads"
 }
 

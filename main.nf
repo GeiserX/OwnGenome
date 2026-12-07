@@ -695,10 +695,17 @@ workflow {
         def cells = table.readLines()[1].tokenize('\t')
         if (cells[0] == 'unverified') {
             log.warn "Sample '${meta.id}': only ${cells[1]} sites of its VCF could be read in its alignment " +
-                     "(100 needed), so the run cannot tell whether the two files are one person. Check the " +
-                     "samplesheet row."
+                     "(100 needed), so the genotype concordance check cannot tell whether the two files come " +
+                     "from one sample. The report says so. Check the samplesheet row."
         }
         [meta.id]
+    }
+    // The check's status and counts go to the sample's report: HTML_REPORT
+    // writes them to run_manifest.tsv, and the report's head says when the
+    // identity is unverified.
+    ch_identity_status = BAM_VCF_IDENTITY.out.identity.map { meta, table ->
+        def cells = table.readLines()[1].tokenize('\t')
+        [meta.id, [status: cells[0], counted: cells[1], discordant: cells[2]]]
     }
     ch_vcf_given_split = ch_vcf_given.branch { meta, vcf, idx ->
         paired: alignment_vcf_ids.contains(meta.id)
@@ -1612,8 +1619,13 @@ workflow {
         .map { meta, vcf, files -> [meta.id, meta, vcf, files] }
         .join(ch_gvcf.map { meta, gvcf, idx -> [meta.id, [gvcf, idx]] }, remainder: true)
         .filter { items -> items[1] != null }
-        .map { id, meta, vcf, files, gvcf ->
+        // meta.bam_vcf_identity is BAM_VCF_IDENTITY's status and counts, for
+        // a row with an alignment and a VCF: HTML_REPORT records them.
+        .join(ch_identity_status, remainder: true)
+        .filter { items -> items[1] != null }
+        .map { id, meta, vcf, files, gvcf, identity_check ->
             def report_meta = meta + [tools: tools_list, model_type: params.model_type, run_id: report_run_id]
+            if (identity_check) report_meta.bam_vcf_identity = identity_check
             if (!sf_by_sample[id]) report_meta.secondary_findings = false
             gvcf ? [report_meta + [gvcf: gvcf.collect { f -> f.name }], vcf, files + gvcf] : [report_meta, vcf, files]
         }
