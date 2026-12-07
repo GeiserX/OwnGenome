@@ -1,0 +1,1 @@
+- Flag a listed mitochondrial ClinVar call under 5% allele fraction as low AF: the flag was set only from 5% to 10%, so the least reliable pathogenic calls, under the 5% floor of the heteroplasmy count, showed no flag.
