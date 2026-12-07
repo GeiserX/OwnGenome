@@ -119,7 +119,7 @@ fn cli_with_summary(
             return 2;
         }
     };
-    let env_text = match crate::evidence::read_text(&repo.join(ENV)) {
+    let env_text = match crate::output::read_text(&repo.join(ENV)) {
         Ok(t) => t,
         Err(e) => {
             let _ = writeln!(err, "og dev renovate-check: {ENV}: {e}");
@@ -137,7 +137,7 @@ fn cli_with_summary(
     let _ = writeln!(out, "{table}");
     if let Some(path) = summary_path {
         let appended = (|| -> Result<(), String> {
-            let (pending, mut file) = crate::evidence::PendingOutput::new(path)?;
+            let (pending, mut file) = crate::output::PendingOutput::new(path)?;
             match fs::File::open(path) {
                 Ok(mut old) => {
                     std::io::copy(&mut old, &mut file).map_err(|e| e.to_string())?;
@@ -222,7 +222,7 @@ fn glob(repo: &Path, pattern: &str) -> Result<Vec<String>, String> {
 }
 
 fn read_pins(repo: &Path, path: &Path) -> Result<Pins, String> {
-    let text = crate::evidence::read_text(path)?;
+    let text = crate::output::read_text(path)?;
     let mut pins = Pins {
         want: BTreeMap::new(),
         files: HashMap::new(),
@@ -247,7 +247,7 @@ fn read_pins(repo: &Path, path: &Path) -> Result<Pins, String> {
         }
         for f in glob(repo, files).map_err(|e| at(&e))? {
             if !texts.contains_key(&f) {
-                let t = crate::evidence::read_text(&repo.join(&f)).map_err(|e| at(&e))?;
+                let t = crate::output::read_text(&repo.join(&f)).map_err(|e| at(&e))?;
                 texts.insert(f.clone(), t);
             }
             let n = re.find_iter(&texts[&f]).count();
@@ -263,7 +263,7 @@ fn read_pins(repo: &Path, path: &Path) -> Result<Pins, String> {
 /// Every dependency of the log's last `packageFiles with updates` record.
 fn load(log: &str) -> Result<Vec<Dep>, String> {
     let mut files = None;
-    crate::evidence::lines(log, |line| {
+    crate::output::lines(log, |line| {
         let value = match json::loads(std::str::from_utf8(line).expect("strict reader")) {
             Ok(value) => value,
             // TooDeep has a distinct kind. The reader still encodes its two
