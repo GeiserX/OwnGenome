@@ -1,0 +1,1 @@
+- Both reports now say what an AZFc_DAZ deletion means: at 0 DAZ copies the pattern of a complete AZFc deletion; at fewer than 4 a reduced DAZ count, possibly a partial gr/gr or b2/b3 deletion that depth cannot tell apart, a modest population-dependent risk factor and not a cause of infertility by itself.
