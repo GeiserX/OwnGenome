@@ -56,6 +56,7 @@
       if (c.shared) { out.push([c.a + ' and ' + c.b + ' have findings in the same ' + c.shared + ' gene' + (c.shared > 1 ? 's' : '') + '. Chapter III explains each finding. ', true]); }
       else { out.push([c.a + ' and ' + c.b + ' have no shared autosomal findings in the gene table. ', false]); }
       if (c.x_linked) { out.push([c.x_linked + ' X-linked finding' + (c.x_linked > 1 ? 's' : '') + ' in chapter III. ', true]); }
+      if (c.scope_note) { out.push(['Their screen does not show the carrier list’s secondary-findings genes (chapter III). ', false]); }
     });
     var flags = (f.relationships || []).filter(function (r) { return r.verdict === 'mismatch' || r.verdict === 'warn'; }).length;
     var rels = f.relationships || [];
@@ -197,6 +198,8 @@
         ' X-linked, ' + one + ' with findings in one partner. ';
       if (c.report) { add(p, el('a', { href: c.report }, 'What the screen does not see')); }
       add(s, p);
+      // Secondary findings off: the counts leave out the carrier list's ACMG secondary-findings genes.
+      if (c.scope_note) { add(s, el('p', { 'class': 'dim' }, c.scope_note)); }
       rows.filter(function (r) { return r.result === 'shared'; }).forEach(function (r) {
         var box = el('div', { 'class': 'mini', 'data-shared': r.gene });
         add(box, el('h3', { 'class': 'h3' }, (r.condition || r.gene) + ' (' + r.gene + ')'));

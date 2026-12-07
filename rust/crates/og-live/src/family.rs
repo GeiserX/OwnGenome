@@ -514,7 +514,8 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
         .collect();
     let mut couples = Vec::new();
     for (a, b, base) in couple_names(&people) {
-        let rows = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
+        let hide = opted_out.contains(&a) || opted_out.contains(&b);
+        let rows = couple_rows(d, &base, hide)?;
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
         let md = format!("{base}.md");
         couples.push(obj([
@@ -529,6 +530,16 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),
         ]));
+        // The counts leave out the carrier list's secondary-findings genes:
+        // say so, without naming a gene or whose rows were hidden.
+        if hide && let Some(Value::Object(couple)) = couples.last_mut() {
+            couple.insert(
+                "scope_note".into(),
+                s(&og_summary::secondary_findings::carrier_scope_note(
+                    "for at least one of the two",
+                )),
+            );
+        }
     }
     let plan = read_tsv(&d.join("family_plan.tsv"))?
         .iter()

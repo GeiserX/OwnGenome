@@ -117,6 +117,8 @@ The report ends with this list, plus the inputs that were missing for each partn
 - with AnnotSV's benign set, a rare pathogenic deletion that matches a common one;
 - low-level mosaicism, and whether two changes of one person in one gene sit on the same copy.
 
+When either partner turned secondary findings off, the sample report and the live family page hide the carrier list's genes that are also on the ACMG secondary-findings list (such as ATP7B, GAA and OTC), and say how many genes of the list they leave out, without naming them. The couple's counts then do not cover those genes. The decision to show them anyway is open.
+
 A result without shared findings leaves residual risk for the screened conditions.
 
 ## Runtime

@@ -113,6 +113,14 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
+/// With secondary findings off, the list leaves out its ACMG
+/// secondary-findings genes: say so, so an empty list never reads as a
+/// negative for them.
+pub fn scope_note(s: &Summary) -> Option<String> {
+    og_summary::secondary_findings::filtered(s.root())
+        .then(|| og_summary::secondary_findings::carrier_scope_note("for this sample"))
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "carrier", Some(TITLE))? else {
@@ -122,6 +130,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if head.ran {
         let c = D::of(&s.section("carrier"));
         w.extend(lines(&c)?.iter().map(|l| format!("  {l}")));
+        w.extend(scope_note(s).iter().map(|l| format!("  {l}")));
         w.push(format!("  {CARRIER_NOTE}"));
         w.push(String::new());
     }
@@ -135,7 +144,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         return Ok(HtmlPart::default());
     }
     let body = if sec.state.ran() {
-        lines(&D::of(&sec))?.into_iter().map(Line::Para).collect()
+        lines(&D::of(&sec))?
+            .into_iter()
+            .chain(scope_note(s))
+            .map(Line::Para)
+            .collect()
     } else {
         Vec::new()
     };

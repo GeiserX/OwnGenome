@@ -257,6 +257,56 @@ fn a_refused_existing_member_preference_hides_the_family_report() {
 }
 
 #[test]
+fn a_couple_with_secondary_findings_off_says_what_its_counts_leave_out() {
+    // father_a turned secondary findings off: the couple's ATP7B row (an
+    // ACMG secondary-findings gene on the carrier list) is hidden, and the
+    // couple says how many genes of the list it does not show, naming none.
+    let root = genome();
+    let table = root.join("family_a/couple_father_a_mother_a.tsv");
+    let mut rows = fs::read_to_string(&table).unwrap();
+    rows.push_str(
+        "ATP7B\tAR\tACMG\tinvented condition four\tshared\t1 in 4 inherit both changes (conditional)\t\
+         father_a\tinvented finding\tmother_a\tinvented finding\tinvented\tar_both_het\n",
+    );
+    fs::write(&table, rows).unwrap();
+    let before = state(&root, "family_a");
+    let couple = &list(at(&before, &["couples"]))[0];
+    assert_eq!(*at(couple, &["shared"]), Value::Int(2));
+    assert_eq!(*at(couple, &["scope_note"]), Value::Null);
+
+    fs::create_dir_all(root.join("father_a")).unwrap();
+    fs::write(
+        root.join("father_a")
+            .join(og_summary::secondary_findings::PREFERENCE),
+        "false\n",
+    )
+    .unwrap();
+    let after = state(&root, "family_a");
+    let couple = &list(at(&after, &["couples"]))[0];
+    assert_eq!(
+        *at(couple, &["shared"]),
+        Value::Int(1),
+        "the ATP7B row is hidden"
+    );
+    let note = st(at(couple, &["scope_note"]));
+    let hidden = og_summary::secondary_findings::carrier_genes_hidden();
+    assert!(
+        note.contains(&format!(
+            "{hidden} genes of the carrier list are also ACMG secondary-findings genes"
+        )),
+        "{note}"
+    );
+    assert!(note.contains("for at least one of the two"), "{note}");
+    assert!(
+        !note.contains("ATP7B") && !note.contains("father_a"),
+        "{note}"
+    );
+    // The couple with no opt-out keeps no note.
+    let other = &list(at(&after, &["couples"]))[1];
+    assert_eq!(*at(other, &["scope_note"]), Value::Null);
+}
+
+#[test]
 fn family_a_state_is_what_the_steps_wrote() {
     let root = genome();
     let s = state(&root, "family_a");

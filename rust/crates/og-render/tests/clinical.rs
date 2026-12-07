@@ -1320,3 +1320,61 @@ fn a_rule_condition_keeps_a_saved_severity_reason_visible_in_the_apart_lines() {
         ]
     );
 }
+
+/// With secondary findings off, the carrier list leaves out its ACMG
+/// secondary-findings genes (an ATP7B carrier row here). Both reports then
+/// say how many genes of the list are not shown, so an empty list never
+/// reads as a negative for them, and they name no hidden gene or row.
+#[test]
+fn a_carrier_list_with_secondary_findings_off_says_what_it_does_not_show() {
+    let t = Dir::new("carrier-sf-off");
+    let hits = [
+        h("chr7", 117559590, "ATCT", "A", "CFTR", "0/1"),
+        h("chr13", 51944145, "C", "T", "ATP7B", "0/1"),
+    ];
+    let on = sample(&t, "on", &hits, None);
+    let off = sample(&t, "off", &hits, None);
+    t.put(
+        &format!("{off}/{}", og_summary::secondary_findings::PREFERENCE),
+        "false\n",
+    );
+    let genes = |summ: &Value| -> Vec<String> {
+        list(at(summ, &["sections", "carrier", "data", "carriers"]))
+            .iter()
+            .map(|x| s(at(x, &["gene"])).to_owned())
+            .collect()
+    };
+    let hidden = og_summary::secondary_findings::carrier_genes_hidden();
+    assert!(hidden > 0);
+    let note = format!("{hidden} genes of the carrier list are also ACMG secondary-findings genes");
+
+    let summ = collect(&on);
+    assert_eq!(genes(&summ), ["CFTR", "ATP7B"]);
+    let (text, html) = reports(&summ);
+    assert!(!text.contains(&note) && !html.contains(&note));
+
+    let mut summ = collect(&off);
+    assert_eq!(genes(&summ), ["CFTR"], "the opt-out hides the ATP7B row");
+    let (text, html) = reports(&summ);
+    for report in [&text, &html] {
+        assert!(report.contains(&note), "{report}");
+        assert!(report.contains("a missing row for one of them does not mean no change was found"));
+        assert!(!report.contains("ATP7B"), "the note names no hidden gene");
+    }
+    // The couple screen reads the same list: its counts carry the note too.
+    let couple = r#"{"title": "Couple carrier screen", "state": "ok", "data": {
+        "partner": "B", "shared": [], "x_linked": [], "one_partner": 0}}"#;
+    set(
+        &mut summ,
+        &["sections", "couple"],
+        pycompat::json::loads(couple).unwrap(),
+    );
+    let (text, html) = reports(&summ);
+    for report in [&text, &html] {
+        assert!(
+            report.contains("Genes where both carry a change: 0"),
+            "{report}"
+        );
+        assert_eq!(report.matches(&note).count(), 2, "{report}");
+    }
+}

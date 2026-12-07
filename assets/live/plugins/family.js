@@ -76,6 +76,8 @@
         if (c.report) { p.appendChild(link(c.report, 'Report')); }
       }
       box.appendChild(p);
+      // Secondary findings off: the counts leave out the carrier list's ACMG secondary-findings genes.
+      if (c.screened && c.scope_note) { box.appendChild(para(c.scope_note, 'muted')); }
     });
 
     if (f.plan.length) {

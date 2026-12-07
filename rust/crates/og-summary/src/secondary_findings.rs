@@ -63,6 +63,30 @@ pub fn hides(genes: &str) -> bool {
     })
 }
 
+/// How many genes of the carrier list (`assets/carrier_genes.tsv`, which the
+/// couple screen reads too) the opt-out hides. A fact about the list, never
+/// about the sample: it says nothing about which rows were hidden.
+pub fn carrier_genes_hidden() -> usize {
+    CARRIER_SPANS
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split('\t').next())
+        .filter(|gene| *gene != "gene" && hides(gene))
+        .count()
+}
+
+/// The note beside the carrier list and the couple screen of a sample whose
+/// secondary findings are off. It names no gene and counts no hidden row, so
+/// it shows neither this person's nor a partner's withheld findings.
+pub fn carrier_scope_note(whose: &str) -> String {
+    format!(
+        "Secondary findings are off {whose}: {} genes of the carrier list are also ACMG \
+         secondary-findings genes and are not shown here, so a missing row for one of them does not \
+         mean no change was found (docs/results/secondary-findings.md)",
+        carrier_genes_hidden()
+    )
+}
+
 // Prefer the pipeline's GENCODE spans where available. The OwnHealth
 // catalog supplies the remaining spans it knows, without promoter padding.
 const SENSITIVE_SPANS: &str = include_str!("../../../../assets/ownhealth/sensitive_genes.tsv");

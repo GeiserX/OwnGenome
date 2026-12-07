@@ -62,6 +62,11 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if head.ran {
         let d = D::of(&s.section("couple"));
         w.extend(lines(&d)?.iter().map(|l| format!("  {l}")));
+        w.extend(
+            super::carrier::scope_note(s)
+                .iter()
+                .map(|l| format!("  {l}")),
+        );
         w.push(String::new());
     }
     Ok(w)
@@ -75,6 +80,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     }
     let mut body = lines(&D::of(&sec))?;
     body.pop();
+    body.extend(super::carrier::scope_note(s));
     let card = html::card(
         &sec,
         Card {

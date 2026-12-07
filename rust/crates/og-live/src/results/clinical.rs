@@ -272,6 +272,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 );
                 let two = D::new(two, "carrier.two_hits");
                 out.lines = two_hits::lines(Some(&two))?;
+                out.lines.extend(carrier::scope_note(summary));
                 out.attention = !genes.is_empty() || truthy(val(d, "uncertain"));
             }
         }
@@ -321,6 +322,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 ],
                 rows,
             );
+            out.lines.extend(carrier::scope_note(summary));
         }
         "paralogs" => {
             let parascopy = summary.section("parascopy");
