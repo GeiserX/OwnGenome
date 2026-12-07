@@ -271,6 +271,68 @@ fn ret_with_a_listed_men2_condition_remains_eligible() {
     assert!(!sf_row(&v, pos).contains_key("rule_condition"));
 }
 
+/// A CACNA1S hit at a synthetic locus with a synthetic genotype.
+fn cacna1s_hit(pos: i128, conditions: &str) -> Vec<String> {
+    let mut record = hit("chr1", pos, "CACNA1S", conditions);
+    record[7] = record[7].replace("GENEINFO=CACNA1S:1", "GENEINFO=CACNA1S:779");
+    record
+}
+
+#[test]
+fn aggregate_cacna1s_periodic_paralysis_class_is_not_a_malignant_hyperthermia_finding() {
+    // Condition labels as ClinVar lists them for VCV000017625: labs submit
+    // Pathogenic for hypokalemic periodic paralysis, and the one assertion
+    // for malignant hyperthermia alone is uncertain. The VCF class is the
+    // aggregate across both.
+    let pos = 201_060_815;
+    let v = tier(
+        ASSETS,
+        vec![cacna1s_hit(
+            pos,
+            ";CLNDN=Hypokalemic_periodic_paralysis,_type_1|Malignant_hyperthermia,_susceptibility_to,_5\
+             ;CLNDISDB=MONDO:MONDO:0008223,OMIM:170400|MONDO:MONDO:0011163,OMIM:601887",
+        )],
+    );
+    assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+    let m = sf_row(&v, pos);
+    assert_eq!(mark(m), Some(&Value::Bool(false)));
+    let reason = s(m, "rule_condition");
+    assert!(
+        reason.contains("Hypokalemic periodic paralysis"),
+        "{reason}"
+    );
+    assert!(reason.contains("for malignant hyperthermia"), "{reason}");
+    assert_eq!(s(m, "reason"), reason);
+}
+
+#[test]
+fn cacna1s_without_a_specific_condition_needs_review() {
+    let pos = 201_060_816;
+    for conditions in ["", ";CLNDN=CACNA1S-related_disorder|not_provided"] {
+        let v = tier(ASSETS, vec![cacna1s_hit(pos, conditions)]);
+        assert!(rows(&v, "clinvar_hits").is_empty(), "{v:?}");
+        assert!(
+            s(sf_row(&v, pos), "rule_condition").contains("lacks a specific condition"),
+            "{v:?}"
+        );
+    }
+}
+
+#[test]
+fn cacna1s_malignant_hyperthermia_alone_is_still_reported() {
+    let pos = 201_060_817;
+    let v = tier(
+        ASSETS,
+        vec![cacna1s_hit(
+            pos,
+            ";CLNDN=Malignant_hyperthermia,_susceptibility_to,_5|not_provided\
+             ;CLNDISDB=MONDO:MONDO:0011163,OMIM:601887|MedGen:CN517202",
+        )],
+    );
+    assert_eq!(rows(&v, "clinvar_hits").len(), 1, "{v:?}");
+    assert!(!sf_row(&v, pos).contains_key("rule_condition"));
+}
+
 #[test]
 fn brca_expert_class_with_recessive_fanconi_label_remains_reportable() {
     // Synthetic GTs and loci with condition labels from VCV17661 and VCV9325.

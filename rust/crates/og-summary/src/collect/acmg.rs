@@ -905,13 +905,13 @@ impl Phenotype {
     /// The VCF class is aggregated for the variant, with no class attached
     /// to individual conditions. Use the existing phenotype keys and shared
     /// condition IDs so known synonyms do not look like competing diseases.
-    fn ryr1_aggregate_review(&self, conditions: &[Condition]) -> Option<String> {
-        const GENE: &str = "RYR1";
+    fn aggregate_review(&self, gene: &str, conditions: &[Condition]) -> Option<String> {
         let matched: Vec<_> = conditions.iter().filter(|c| self.matches(c)).collect();
         if matched.is_empty() {
-            // RYR1 also causes myopathies. An umbrella condition alone provides
-            // insufficient evidence for an ACMG malignant hyperthermia result.
-            return (!conditions.iter().any(|c| explicit_disease(GENE, c)))
+            // RYR1 also causes myopathies, and CACNA1S periodic paralysis. An
+            // umbrella condition alone provides insufficient evidence for an
+            // ACMG malignant hyperthermia result.
+            return (!conditions.iter().any(|c| explicit_disease(gene, c)))
                 .then(|| format!(
                     "ClinVar's aggregate classification lacks a specific condition for {}. Check the condition-specific classification.",
                     self.name
@@ -920,7 +920,7 @@ impl Phenotype {
         let competing: Vec<_> = conditions
             .iter()
             .filter(|c| {
-                explicit_disease(GENE, c)
+                explicit_disease(gene, c)
                     && !self.matches(c)
                     && !matched
                         .iter()
@@ -937,6 +937,12 @@ impl Phenotype {
         })
     }
 }
+
+/// The genes ACMG lists for malignant hyperthermia. Each also causes other
+/// diseases (RYR1 myopathies, CACNA1S hypokalemic periodic paralysis), so a
+/// ClinVar class aggregated across conditions goes to review unless every
+/// explicit condition is malignant hyperthermia.
+const AGGREGATE_REVIEW: [&str; 2] = ["RYR1", "CACNA1S"];
 
 /// `{gene: phenotype}` of `acmg_sf.tsv`: the genes whose row has keys.
 pub fn phenotypes(assets: &str) -> Result<HashMap<String, Phenotype>, String> {
@@ -1052,11 +1058,12 @@ fn tier(i: &Inputs, context: &Context) -> Result<Result<Value, String>, String> 
                         );
                     }
                 }
-                // An aggregate RYR1 P/LP class can reflect myopathy even
-                // when the same allele is VUS for malignant hyperthermia.
+                // An aggregate RYR1 or CACNA1S P/LP class can reflect
+                // myopathy or periodic paralysis even when the same allele
+                // is VUS for malignant hyperthermia.
                 let review = phenotype
-                    .filter(|_| g == "RYR1")
-                    .and_then(|p| p.ryr1_aggregate_review(conditions));
+                    .filter(|_| AGGREGATE_REVIEW.contains(&g))
+                    .and_then(|p| p.aggregate_review(g, conditions));
                 if let Some(reason) = &review {
                     f.insert("rule_condition".into(), Value::Str(reason.clone()));
                 }
