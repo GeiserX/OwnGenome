@@ -32,8 +32,9 @@ process MITO_EXTRACT_CHRM {
     path(allele_filter)
 
     output:
-    tuple val(meta), path("*_chrM.vcf.gz"), path("*_chrM.vcf.gz.tbi"), emit: chrm_vcf
-    tuple val(meta), path("${meta.id}_chrM.fasta"),                    emit: fasta
+    // Both left out when the chrM calls hold no record (not assessed).
+    tuple val(meta), path("*_chrM.vcf.gz"), path("*_chrM.vcf.gz.tbi"), emit: chrm_vcf, optional: true
+    tuple val(meta), path("${meta.id}_chrM.fasta"),                    emit: fasta, optional: true
     path "versions.yml",                                                emit: versions
 
     when:
@@ -52,12 +53,21 @@ process MITO_EXTRACT_CHRM {
     ${extract}
     bcftools index -t ${meta.id}_chrM.vcf.gz
 
-    read -r LEN OFF LB LW < <(awk -F'\\t' '\$1 == "chrM" { print \$2, \$3, \$4, \$5 }' ${reference_fai}) || true
-    [ -n "\${LEN:-}" ] || { echo "ERROR: no chrM in ${reference_fai}" >&2; exit 1; }
-    { echo ">chrM"; dd if="\$(readlink -f ${reference})" bs=1 skip="\$OFF" count="\$((LEN + (LEN + LB - 1) / LB * (LW - LB)))" status=none; } > chrM_ref.fa
-    bcftools consensus -f chrM_ref.fa -H A -i '${keep}' ${meta.id}_chrM.vcf.gz \
-        | awk -v n="${meta.id}_chrM" 'NR == 1 { print ">" n; next } 1' > ${meta.id}_chrM.fasta
-    rm -f chrM_ref.fa
+    # No chrM record at all cannot tell a match to the reference chrM (the
+    # rCRS) from a chrM that was never called or had no reads (Clair3 calls
+    # only chr1-22, X and Y by default): as in scripts/12-mito-haplogroup.sh,
+    # no haplogroup and no FASTA, so MITO_HAPLOGROUP and HAPLOCHECK do not run.
+    if [ "\$(bcftools view -H ${meta.id}_chrM.vcf.gz | wc -l)" -eq 0 ]; then
+        echo "Haplogroup for ${meta.id}: not assessed. The chrM calls hold no records." >&2
+        rm -f ${meta.id}_chrM.vcf.gz ${meta.id}_chrM.vcf.gz.tbi
+    else
+        read -r LEN OFF LB LW < <(awk -F'\\t' '\$1 == "chrM" { print \$2, \$3, \$4, \$5 }' ${reference_fai}) || true
+        [ -n "\${LEN:-}" ] || { echo "ERROR: no chrM in ${reference_fai}" >&2; exit 1; }
+        { echo ">chrM"; dd if="\$(readlink -f ${reference})" bs=1 skip="\$OFF" count="\$((LEN + (LEN + LB - 1) / LB * (LW - LB)))" status=none; } > chrM_ref.fa
+        bcftools consensus -f chrM_ref.fa -H A -i '${keep}' ${meta.id}_chrM.vcf.gz \
+            | awk -v n="${meta.id}_chrM" 'NR == 1 { print ">" n; next } 1' > ${meta.id}_chrM.fasta
+        rm -f chrM_ref.fa
+    fi
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

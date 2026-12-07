@@ -103,6 +103,13 @@ case "$*" in
   *"beagle "*)
     printf '%s\n' "$@" > "${CASE_WORK}/beagle-args"
     exit 1 ;;
+  *"/mito-pass-alleles.awk"*)
+    # 12-mito-haplogroup.sh's chrM calls ($3), one record: step 12 does not
+    # classify a chrM with none.
+    while [ "$1" != _ ]; do shift; done
+    printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\nchrM\t73\t.\tA\tG\t.\tPASS\t.\n' \
+      | gzip -c > "$(host_path "$3")"
+    exit 0 ;;
 esac
 exec "${CASE_WORK}/hook-outputs" "$@"
 HOOK

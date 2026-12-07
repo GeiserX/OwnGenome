@@ -50,10 +50,10 @@ These steps take a VCF or BAM and work identically regardless of read technology
 | Step | Tool | Notes |
 |---|---|---|
 | 5 | AnnotSV | Takes any SV VCF — point it at Sniffles2 output |
-| 6 | ClinVar Screen | VCF-only, technology-independent |
+| 6 | ClinVar Screen | VCF-only, technology-independent. Clair3 does not call chrM, so mitochondrial variants are not screened (see below) |
 | 7 | PharmCAT | VCF-only — requires VCF + `.tbi` symlinked to `vcf/` (see below) |
 | 11 | ROH Analysis | VCF-only via plink2 |
-| 12 | Mito Haplogroup | VCF-only via haplogrep3 |
+| 12 | Mito Haplogroup | VCF-only via haplogrep3. With a Clair3 VCF the haplogroup is not assessed (see below) |
 | 13 | VEP Annotation | VCF-only |
 | 14 | Imputation Prep | VCF-only |
 | 17 | CPSR | VCF-only |
@@ -63,6 +63,8 @@ These steps take a VCF or BAM and work identically regardless of read technology
 | 25 | PRS | VCF-only via pgsc_calc |
 | 26 | Ancestry | VCF-only via pgsc_calc (with the ancestry panel) |
 | 27 | CPIC Lookup | Reads PharmCAT JSON output |
+
+**chrM is not called on the long-read path.** Step 3e runs Clair3 with its default contigs, chr1-22, chrX and chrY, so `vcf_clair3/<sample>.vcf.gz` has no chrM records. Step 6 then screens no mitochondrial variant (for example MT-RNR1 m.1555A>G, which matters for aminoglycoside antibiotics), and its report does not say so. Step 12 finds no chrM record and reports the haplogroup as not assessed: an empty list cannot tell a match to the reference chrM from a chrM that was never called, so it writes no haplogroup and no mtDNA sequence. This pipeline has no validated long-read chrM caller; for mitochondrial results, use the vendor workflows named above or a short-read run.
 
 ### Needs Long-Read Specific Scripts
 

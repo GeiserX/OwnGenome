@@ -55,6 +55,20 @@ else
   exit 1
 fi
 
+# No chrM record at all cannot tell a sample that matches the reference chrM
+# (the rCRS) at every position from a chrM that was never called or had no
+# reads: Clair3 (step 03e) calls only chr1-22, X and Y by default. haplogrep3
+# would read it as the reference haplogroup, and the FASTA would be the
+# reference, so neither is written.
+CHRM_RECORDS=$(gzip -dc "$CHRM" | awk '!/^#/ { n++ } END { print n + 0 }')
+if [ "$CHRM_RECORDS" -eq 0 ]; then
+  rm -f "${OUTPUT_DIR}/${SAMPLE}_haplogroup.txt"
+  echo "Haplogroup: not assessed. The ${SOURCE} chrM calls hold no records, which cannot tell a match to the reference chrM from a chrM that was not called or had no reads."
+  echo "  A long-read Clair3 VCF (step 03e) has no chrM calls: Clair3 calls only chr1-22, X and Y by default."
+  echo "=== Haplogrep3 complete (not assessed) ==="
+  exit 0
+fi
+
 # Step 2: Run haplogrep3
 # The image has no entrypoint; haplogrep3 is on PATH.
 # Its wrapper starts Java with -Xmx10G whatever the container's memory, and
