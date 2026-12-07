@@ -24,7 +24,8 @@
 //! 100 kb windows, one on each side of the cluster of ClinGen rows the
 //! region belongs to, the nearest that stay clear of all of that and of
 //! every target, within 3 Mb; a side with none (a chromosome end) is left
-//! out.
+//! out. The 1p36 and Xq28 MECP2 rows take two distant windows instead,
+//! clear of the same, since their events often reach past the flanks.
 //!
 //! Every cut set is merged once per chromosome, so a subtraction or a
 //! "clear of the cuts" test is a binary search.
@@ -99,14 +100,26 @@ impl Depth {
     }
 }
 
+/// Where a hand row's controls are.
+enum Controls {
+    /// The two flanks of the region's cluster.
+    Flanks,
+    /// Fixed windows: (name, start, end, label).
+    Fixed(&'static [(&'static str, i64, i64, &'static str)]),
+    /// For each (anchor, label), the first `FLANK` window from `GAP` past
+    /// the anchor that is clear of the cuts and of every target, within
+    /// `SEARCH`. For a region whose events often run past its flanks: a
+    /// control inside the event moves with the target and hides it.
+    Distant(&'static [(i64, &'static str)]),
+}
+
 /// A row the BED lacks.
 struct Hand {
     locus: &'static str,
     chrom: usize,
     /// (label, 0-based start, end); the first label names the row.
     targets: &'static [(&'static str, i64, i64)],
-    /// (name, start, end, label), or `None` for flanks.
-    controls: Option<&'static [(&'static str, i64, i64, &'static str)]>,
+    controls: Controls,
     depth: Depth,
     /// Whether segmental duplications are cut out of the targets.
     cut_segdups: bool,
@@ -125,6 +138,38 @@ const Y_CONTROLS: &[(&str, i64, i64, &str)] = &[
         14_522_572,
         14_845_654,
         "NLGN4Y, single-copy control on Yq",
+    ),
+];
+
+/// 1p36 deletions have no common breakpoint and run from 1.5 Mb to past
+/// 10.5 Mb from the telomere (Heilstedt 2003, PMID 12687501), so a flank
+/// 50 kb past the 6.2 Mb region sits inside the larger ones. Two controls
+/// past 20 Mb: a deletion that reaches one makes the two disagree (not
+/// assessed), never "no change".
+const P36_CONTROLS: &[(i64, &str)] = &[
+    (
+        20_000_000,
+        "control on 1p at 20 Mb, past the reported 1p36 deletions",
+    ),
+    (
+        30_000_000,
+        "control on 1p at 30 Mb, past the reported 1p36 deletions",
+    ),
+];
+
+/// MECP2 duplications are non-recurrent, 0.2 to 4 Mb, and often take in
+/// L1CAM, 50 kb from the critical region (Van Esch 2005, PMID 16080119;
+/// GeneReviews NBK1284), so the flanks share the duplication. One control
+/// on Xp and one on proximal Xq, clear of Xq28, the PARs, the X-transposed
+/// region and the Xp22.31 and Xp11.22 regions.
+const MECP2_CONTROLS: &[(i64, &str)] = &[
+    (
+        40_000_000,
+        "control on Xp at 40 Mb, far from the Xq28 duplications",
+    ),
+    (
+        120_000_000,
+        "control on Xq at 120 Mb, far from the Xq28 duplications",
     ),
 ];
 
@@ -147,7 +192,7 @@ const HAND_ROWS: &[Hand] = &[
             898_702,
             6_229_913,
         )],
-        controls: None,
+        controls: Controls::Distant(P36_CONTROLS),
         depth: Depth::Pooled,
         cut_segdups: true,
         pmids: ".",
@@ -160,7 +205,7 @@ const HAND_ROWS: &[Hand] = &[
             154_008_528,
             154_110_279,
         )],
-        controls: None,
+        controls: Controls::Distant(MECP2_CONTROLS),
         depth: Depth::Pooled,
         cut_segdups: true,
         pmids: ".",
@@ -169,7 +214,7 @@ const HAND_ROWS: &[Hand] = &[
         locus: "GJB6_D13S1830",
         chrom: 12,
         targets: &[("del(GJB6-D13S1830), ClinVar 5546", 20_223_037, 20_531_806)],
-        controls: None,
+        controls: Controls::Flanks,
         depth: Depth::Pooled,
         cut_segdups: true,
         pmids: "11807148",
@@ -182,7 +227,7 @@ const HAND_ROWS: &[Hand] = &[
             117_498_312,
             117_519_392,
         )],
-        controls: None,
+        controls: Controls::Flanks,
         depth: Depth::Pooled,
         cut_segdups: true,
         pmids: ".",
@@ -195,7 +240,7 @@ const HAND_ROWS: &[Hand] = &[
             5_225_254,
             5_225_875,
         )],
-        controls: None,
+        controls: Controls::Flanks,
         depth: Depth::Pooled,
         cut_segdups: true,
         pmids: ".",
@@ -208,7 +253,7 @@ const HAND_ROWS: &[Hand] = &[
             5_225_388,
             5_226_007,
         )],
-        controls: None,
+        controls: Controls::Flanks,
         depth: Depth::Pooled,
         cut_segdups: true,
         pmids: "287080",
@@ -221,7 +266,7 @@ const HAND_ROWS: &[Hand] = &[
             5_219_877,
             5_233_280,
         )],
-        controls: None,
+        controls: Controls::Flanks,
         depth: Depth::Pooled,
         cut_segdups: true,
         pmids: "2307466",
@@ -233,7 +278,7 @@ const HAND_ROWS: &[Hand] = &[
             ("AZFa (USP9Y and DDX3Y)", 12_537_649, 12_860_852),
             ("DDX3Y", 12_904_107, 12_920_478),
         ],
-        controls: Some(Y_CONTROLS),
+        controls: Controls::Fixed(Y_CONTROLS),
         depth: Depth::Pooled,
         cut_segdups: false,
         pmids: "37674303",
@@ -245,7 +290,7 @@ const HAND_ROWS: &[Hand] = &[
             ("AZFb (KDM5D and EIF1AY)", 19_702_297, 19_745_148),
             ("EIF1AY", 20_575_693, 20_593_154),
         ],
-        controls: Some(Y_CONTROLS),
+        controls: Controls::Fixed(Y_CONTROLS),
         depth: Depth::Pooled,
         cut_segdups: false,
         pmids: "37674303",
@@ -263,7 +308,7 @@ const HAND_ROWS: &[Hand] = &[
             ("DAZ3", 24_763_068, 24_813_492),
             ("DAZ4", 24_833_842, 24_907_040),
         ],
-        controls: Some(Y_CONTROLS),
+        controls: Controls::Fixed(Y_CONTROLS),
         depth: Depth::Sum,
         cut_segdups: false,
         pmids: "37674303",
@@ -763,12 +808,29 @@ impl<'a> Builder<'a> {
                 targets.extend(Self::labelled(&segs, name));
             }
             let controls = match h.controls {
-                None => self.flanks(h.chrom, h.targets[0].1, h.targets[h.targets.len() - 1].2)?,
-                Some(c) => c
+                Controls::Flanks => {
+                    self.flanks(h.chrom, h.targets[0].1, h.targets[h.targets.len() - 1].2)?
+                }
+                Controls::Fixed(c) => c
                     .iter()
                     .enumerate()
                     .map(|(i, &(_, s, e, lab))| (format!("c{}", i + 1), s, e, lab.to_owned()))
                     .collect(),
+                Controls::Distant(c) => c
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &(anchor, lab))| {
+                        let (s, e) = flank(h.chrom, anchor, false, &self.flank_cuts[h.chrom])
+                            .ok_or_else(|| {
+                                BuildError::Input(format!(
+                                    "{}: no control clear of the masks within {} Mb of {anchor}",
+                                    h.locus,
+                                    SEARCH / 1_000_000
+                                ))
+                            })?;
+                        Ok((format!("c{}", i + 1), s, e, lab.to_owned()))
+                    })
+                    .collect::<Result<_, BuildError>>()?,
             };
             self.add(h.locus, h.chrom, &targets, &controls, h.depth, h.pmids)?;
         }
@@ -1041,6 +1103,19 @@ mod tests {
             (cell(&x, 7), cell(&x, 13), cell(&x, 14)),
             ("flanks", "8", "1.5")
         );
+        // Two controls each, far outside the events these rows look for.
+        for (l, lo, hi) in [
+            ("1p36_terminal", 0, 20_000_000),
+            ("Xq28_MECP2", 145_000_000, 160_000_000),
+        ] {
+            let ct = cell(&get(l), 4).to_owned();
+            assert_eq!(ct.split(';').count(), 2, "{l}: {ct}");
+            for c in ct.split(';') {
+                let (s, e) = c.split(':').nth(1).unwrap().split_once('-').unwrap();
+                let (s, e): (i64, i64) = (s.parse().unwrap(), e.parse().unwrap());
+                assert!(e <= lo || s >= hi, "{l}: {c}");
+            }
+        }
     }
 
     #[test]
