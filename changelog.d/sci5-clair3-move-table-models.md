@@ -1,0 +1,1 @@
+- The long-read guide now says that Clair3's move-table models (`_with_mv`, which need Dorado's `mv` tags and `--enable_dwell_time`) are not supported: script 2b drops `mv` tags and step 3e uses the standard models.

@@ -316,6 +316,8 @@ dorado demux reads.bam  # if barcoded
 
 Step 3e picks the Clair3 model from the basecaller model (see Step 3 above), so keep the `basecall_model=` that Dorado writes into the BAM, or set `BASECALL_MODEL`. Clair3 has no model for fast basecalls.
 
+Clair3's move-table models (names ending in `_with_mv`, which read the `mv` tags of `dorado basecaller --emit-moves`) are not supported. Script 2b does not carry `mv` tags into the aligned BAM, and step 3e does not pass Clair3's `--enable_dwell_time`. Step 3e uses the standard models, which read the bases only. Do not set `CLAIR3_MODEL` to a `_with_mv` model: the run would not have the move-table input that such a model needs.
+
 ### Read Length Distribution
 
 ONT generates a wide range of read lengths. Very short reads (<1kb) add noise. If your N50 is below 5kb, consider filtering:
