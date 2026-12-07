@@ -491,7 +491,7 @@ jobs:
   e2e-base:
     needs: [e2e-scope, e2e-plan]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' }}
-    name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
+    name: e2e base
     # The E2E legs (base and shards) use OG_HEAVY_RUNNER, not OG_LINUX_RUNNER:
     # they are the biggest share of the CI queue, so our own runners take them
     # while every other job stays on GitHub-hosted runners. Base and shards
@@ -751,11 +751,7 @@ jobs:
           echo "$(wc -l < "$list") cases: $(paste -sd' ' "$list")"
           grep -qx nextflow-from-fastq-2-nextflow "$list" && echo "parity_fastq=true" >> "$GITHUB_OUTPUT"
           grep -qx nextflow-hardening-2-nf "$list" && echo "parity_hardening=true" >> "$GITHUB_OUTPUT"
-          grep -qx mocha-1 "$list" && echo "data_mocha=true" >> "$GITHUB_OUTPUT"
-          grep -qx archaic-ancestry-1 "$list" && echo "data_archaic=true" >> "$GITHUB_OUTPUT"
-          grep -qx bash-step-08-hla "$list" && echo "data_hla=true" >> "$GITHUB_OUTPUT"
-          grep -qx prs-scores-and-run-options-1-strand-sex "$list" && echo "data_pgs=true" >> "$GITHUB_OUTPUT"
-          grep -qxE 'callability-1-catalog|cn-intervals-1-catalog|followups-ci-3-sv-rule-regions|i411-sf-mechanism-1-acmg-lof' "$list" && echo "data_catalogs=true" >> "$GITHUB_OUTPUT"
+          scripts/ci/e2e-run.sh --data-entries "$list" | sed 's/^/data_/; s/$/=true/' >> "$GITHUB_OUTPUT"
           echo "list=${list}" >> "$GITHUB_OUTPUT"
 
       # Before og and the base outputs, so the pulls overlap the wait for
@@ -1222,7 +1218,7 @@ jobs:
   e2e-shards:
     needs: [e2e-scope, e2e-plan, e2e-base]
     if: ${{ !cancelled() && needs.e2e-plan.result == 'success' && needs.e2e-base.result == 'success' }}
-    name: ${{ matrix.job == 'base' && 'e2e base' || format('e2e shard {0}', matrix.job) }}
+    name: e2e shard ${{ matrix.job }}
     # Same variable as e2e-base: a shard checks the base leg's checkout path.
     runs-on: ${{ fromJSON((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'GeiserX')) && vars.OG_HEAVY_RUNNER || '"ubuntu-latest"') }}
     # A traced run is one serial leg of every case: 230 minutes on 2026-11-02

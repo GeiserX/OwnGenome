@@ -2,7 +2,8 @@
 # The data cache entries hla, pgs and catalogs of scripts/ci/e2e-run.sh:
 # --data-check passes a whole entry and fails a changed, missing or partial
 # one (the e2e workflow saves and uses only an entry that passes), and
-# --data-key names the releases; kill_tree stops a parent before its
+# --data-key names the releases; --data-entries gives each case list's
+# entries once; kill_tree stops a parent before its
 # children; a data fill that runs past E2E_DATA_BUDGET stops with its
 # message (a planted slow mirror on 127.0.0.1, the sources blocked); and
 # .github/actions/free-disk names a cleanup that failed in
@@ -69,6 +70,17 @@ if [ -n "$other" ] && [ -n "$pin" ] && [ -n "$gencode" ] \
 else echo "FAIL: the hla key does not match its inputs (${other:-?} ${pin:-?} ${gencode:-?}): ${key}"; failed=1; fi
 if "$RUN" --data-key pgs | grep -qE '^e2e-data-pgs-[0-9a-f]{16}$'; then echo "PASS: the pgs key is a hash"
 else echo "FAIL: the pgs key"; failed=1; fi
+
+# --data-entries: the e2e workflow restores and saves the entries it prints.
+printf '%s\n' consumer-export-1 mocha-1 archaic-ancestry-1 bash-step-08-hla prs-scores-and-run-options-1-strand-sex \
+  callability-1-catalog cn-intervals-1-catalog followups-ci-3-sv-rule-regions i411-sf-mechanism-1-acmg-lof > "${T}/cases.txt"
+got=$("$RUN" --data-entries "${T}/cases.txt" | paste -sd' ' -)
+if [ "$got" = "mocha archaic hla pgs catalogs" ]; then echo "PASS: --data-entries gives each entry of the listed cases once"
+else echo "FAIL: --data-entries gave '${got}'"; failed=1; fi
+echo consumer-export-1 > "${T}/cases.txt"
+got=$("$RUN" --data-entries "${T}/cases.txt")
+if [ -z "$got" ]; then echo "PASS: --data-entries gives nothing for a case that reads no entry"
+else echo "FAIL: --data-entries gave '${got}' for a case that reads no entry"; failed=1; fi
 
 # catalogs: the downloads of the three table builders, each in its folder.
 if "$RUN" --data-key catalogs | grep -qE '^e2e-data-catalogs-[0-9a-f]{16}$'; then echo "PASS: the catalogs key is a hash"
