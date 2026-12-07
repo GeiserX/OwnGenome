@@ -19,7 +19,7 @@ mod assets;
 mod cdp;
 mod serve;
 
-pub use assets::{asset_problems, read_assets};
+pub use assets::{SUPPORT_PAGE, asset_problems, read_assets};
 pub use cdp::{Browser, js_str};
 pub use pycompat::json::Value;
 pub use serve::StaticServer;
