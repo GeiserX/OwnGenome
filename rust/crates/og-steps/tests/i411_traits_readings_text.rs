@@ -459,3 +459,23 @@ fn the_genotype_rules_docs_point_scripts_at_the_g2_result() {
     assert!(result.contains("G2"), "{result}");
     assert!(reading.contains(&result), "{reading}");
 }
+
+/// CFTR R117H: cystic fibrosis and CFTR-related disorders are recessive, so
+/// one R117H copy reads with the need for a disease-causing change on the
+/// other copy, and the note says disease needs that second change whatever
+/// the poly-T tract (Deignan et al. 2020, PMID 32404922).
+#[test]
+fn one_r117h_copy_reads_as_recessive() {
+    let rows = traits();
+    let cftr = row(&rows, "rs78655421");
+    let het = &cftr["het"];
+    assert!(het.contains("recessive"), "{het}");
+    assert!(het.contains("disease-causing CFTR change on each copy"), "{het}");
+    assert!(het.contains("carrier state"), "{het}");
+    let note = &cftr["note"];
+    assert!(!note.contains("not as a carrier result"), "{note}");
+    assert!(
+        note.contains("disease needs a second CF-causing change on the other copy"),
+        "{note}"
+    );
+}
