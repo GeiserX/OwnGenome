@@ -293,3 +293,80 @@ fn a_multi_base_span_needs_the_depth_on_every_block() {
         );
     }
 }
+
+#[test]
+fn a_multi_base_block_needs_its_min_dp_not_its_dp_in_both_paths() {
+    // A block over 94781855-94781865 (rs4244285 inside it) that gives DP
+    // but no MIN_DP: DP need not hold at every base, so the expanded stream
+    // does not take it at rs4244285, though each expanded record carries
+    // it. With MIN_DP 30 as well, the base is kept.
+    let expanded = |format: &str, sample: &str| -> String {
+        (94_781_855..=94_781_865)
+            .map(|p| format!("chr10\t{p}\t.\tG\t.\t0\t.\t.\t{format}\t{sample}\n"))
+            .collect()
+    };
+    for (format, sample, kept) in [
+        ("GT:GQ:DP", "0/0:50:30", false),
+        ("GT:GQ:MIN_DP:DP", "0/0:50:.:30", false),
+        ("GT:GQ:MIN_DP:DP", "0/0:50:30:30", true),
+    ] {
+        let records =
+            format!("chr10\t94781855\t.\tG\t<*>\t0\t.\tEND=94781865\t{format}\t{sample}\n");
+        let r = fill(&records, &expanded(format, sample), MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "{format} {sample}");
+        if !kept {
+            assert!(
+                r.outcome
+                    .shallow_at
+                    .contains(&"CYP2C19 chr10:94781859".to_owned())
+            );
+        }
+    }
+    // The block-fill path: the CYP2C9 deletion at 94942205 (CT) under a
+    // DP-only block is not filled; with MIN_DP it is.
+    let stream: String = (94_942_200..=94_942_210)
+        .map(|p| format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n"))
+        .collect();
+    for (format, sample, filled) in [
+        ("GT:GQ:DP", "0/0:50:30", false),
+        ("GT:GQ:MIN_DP:DP", "0/0:50:30:30", true),
+    ] {
+        let records =
+            format!("chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942210\t{format}\t{sample}\n");
+        let r = fill(&records, &stream, MIN_GQ);
+        assert_eq!(
+            r.outcome.filled == vec!["CYP2C9 chr10:94942205".to_owned()],
+            filled,
+            "{format} {sample}: {:?}",
+            r.outcome.filled
+        );
+    }
+}
+
+#[test]
+fn a_single_site_refcall_without_min_dp_takes_its_dp() {
+    // A DeepVariant RefCall is one site with DP and no MIN_DP value: its DP
+    // is the depth there, in the stream and under a multi-base position.
+    for (sample, kept) in [("0/0:30:25:.", true), ("0/0:30:6:.", false)] {
+        let line = format!("{RS4244285}\t.\tG\t.\t0\tRefCall\t.\tGT:GQ:DP:MIN_DP\t{sample}\n");
+        let r = fill(&line.replace("\tG\t.\t", "\tG\tA,<*>\t"), &line, MIN_GQ);
+        assert_eq!(at_rs4244285(&r.out).is_some(), kept, "RefCall {sample}");
+    }
+    let stream: String = (94_942_200..=94_942_210)
+        .map(|p| format!("chr10\t{p}\t.\tN\t.\t0\t.\t.\tGT:GQ:MIN_DP\t0/0:50:30\n"))
+        .collect();
+    for (dp, filled) in [(25, true), (6, false)] {
+        let records = format!(
+            "chr10\t94942200\t.\tA\t<*>\t0\t.\tEND=94942204\tGT:GQ:MIN_DP\t0/0:50:30\n\
+             chr10\t94942205\t.\tC\t<*>\t0\t.\t.\tGT:GQ:DP:MIN_DP\t0/0:50:{dp}:.\n\
+             chr10\t94942206\t.\tT\t<*>\t0\t.\tEND=94942210\tGT:GQ:MIN_DP\t0/0:50:30\n"
+        );
+        let r = fill(&records, &stream, MIN_GQ);
+        assert_eq!(
+            r.outcome.filled == vec!["CYP2C9 chr10:94942205".to_owned()],
+            filled,
+            "one-site DP {dp}: {:?}",
+            r.outcome.filled
+        );
+    }
+}
