@@ -3,9 +3,10 @@
 # mismatched ClinVar screen:
 #   - a failed first bcftools of a nested pipeline (view | norm when ClinVar
 #     is normalised, view | norm when the sample is filtered, annotate | view
-#     when the hits are written) fails the step and leaves no hits file. The
-#     container's sh has no pipefail, so each pipeline must run in bash with
-#     pipefail;
+#     when the hits are written), or of the probe for PASS records, fails the
+#     step and leaves no hits file. The container's sh has no pipefail, so each
+#     pipeline must run in bash with pipefail; a failed probe read as "no PASS
+#     record" would switch the filter to '.,PASS';
 #   - two samples screened at the same time against a normalised ClinVar
 #     older than its source build it once, and the published VCF and its
 #     .tbi come from that one write (with flock, which every Linux runner
@@ -188,7 +189,8 @@ fi
 for stage in \
   "clinvar-view|^view -T .*/clinvar/clinvar_pathogenic_chr\.vcf\.gz$" \
   "sample-view|^view -f .*/sample1\.vcf\.gz$" \
-  "hits-annotate|^annotate "; do
+  "hits-annotate|^annotate " \
+  "pass-probe|^view -H -f PASS "; do
   name=${stage%%|*}
   rm -rf "${GENOME_DIR}/sample1/clinvar" "$NORM" "${NORM}.tbi"
   : > "$FAKE_TOOL_LOG"
