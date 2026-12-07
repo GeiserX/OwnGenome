@@ -175,6 +175,9 @@ pub fn section(c: &Ctx<'_>) -> Out {
     // chrom -> the bases of its long runs
     let mut per_chrom: indexmap::IndexMap<String, f64> = indexmap::IndexMap::new();
     let (mut assessed, mut observed) = ([false; 22], [false; 22]);
+    // The autosomal ST sites read: one per autosome already makes the scope
+    // complete, so the reports show how many there were.
+    let mut sites = 0usize;
     let mut reader = crate::text_lines(&p.path).map_err(|e| super::util::os_note(&e))?;
     let mut af_used = None;
     let mut line = String::new();
@@ -204,6 +207,7 @@ pub fn section(c: &Ctx<'_>) -> Out {
             && matches!(c[4], "0" | "1")
         {
             assessed[i] = true;
+            sites += 1;
         }
         if c.len() < 6 || c[0] != "RG" {
             continue;
@@ -309,6 +313,7 @@ pub fn section(c: &Ctx<'_>) -> Out {
             .set("autosomes", Value::Array(covered.iter().enumerate()
                 .filter(|(_, yes)| **yes).map(|(i, _)| s(&format!("chr{}", i + 1))).collect()))
             .set("unmasked_bp", Value::Int(denominator))
+            .set("sites", count(sites))
             .set("partial", Value::Bool(!complete))
             .set("note", s(if complete {
                 "Sites on all 22 autosomes; marker presence does not establish callable breadth or copy neutrality."

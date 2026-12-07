@@ -1450,7 +1450,9 @@ fn roh_reports_distinguish_an_upd_hint_from_a_relationship_band() {
                 report,
                 &[
                     &f_roh,
-                    "first cousins once removed (F 1/32)",
+                    // The band says how many sites it was read from: one per
+                    // autosome is enough to set it.
+                    "first cousins once removed (F 1/32) (read from 22 autosomal sites)",
                     "The band is the row",
                 ],
             );

@@ -543,6 +543,7 @@
      "source": "segments_only",
      "autosomes": [],
      "unmasked_bp": 0,
+     "sites": 0,
      "partial": true,
      "note": "Partial or unverified chromosome scope: no relationship band or UPD flag. F_ROH uses only the listed chromosomes, not callable bases."
     }

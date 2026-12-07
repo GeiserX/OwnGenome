@@ -69,8 +69,17 @@ fn items(d: &Section<'_>) -> Result<Vec<Item>, Malformed> {
         } else {
             String::new()
         };
+        // How many autosomal sites the band was read from (summaries from
+        // before have no count).
+        let sites = match scope.map(|sc| get(sc, "sites", &format!("{PATH}.scope"))) {
+            Some(Ok(Some(n))) if num(Some(n)).is_some() => {
+                format!(" (read from {} autosomal sites)", py(n)?)
+            }
+            Some(Err(e)) => return Err(e),
+            _ => String::new(),
+        };
         out.push(Item::Text(format!(
-            "F_ROH: {} ({long} MB in runs of 5 MB or more{over}); nearest: {band}",
+            "F_ROH: {} ({long} MB in runs of 5 MB or more{over}); nearest: {band}{sites}",
             pycompat::fmt::fixed(num(Some(f)).unwrap_or_default(), 4)
         )));
     }

@@ -1,0 +1,1 @@
+- The ROH relationship band now shows how many autosomal sites it was read from (`scope.sites` in `summary.json`, "read from N autosomal sites" in both reports). One site per autosome is enough to set the band, so a sparse input is now visible beside it.
