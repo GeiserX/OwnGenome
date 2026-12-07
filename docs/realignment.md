@@ -42,7 +42,7 @@ Everything made from the BAM: step 02 (alignment) and every step after it. In pr
 
 Two kinds of sample need little or nothing:
 
-- **A sample that starts from a vendor VCF** (no reads). Its positions on chr1-22, X, Y and M are the same on both references, so the analysis steps run on it as before.
+- **A sample that starts from a vendor VCF** (no reads). Its positions on chr1-22, X, Y and M are the same on both references, so the analysis steps run on it as before. What it holds at the HLA genes, CYP2D6, KIR and other loci with ALT copies depends on how the vendor aligned the reads: an ALT-unaware alignment to a reference with ALT contigs leaves little depth there ([measured above](#how-much-depth-alt-contigs-cost)), and a VCF does not show which alignment was used ([Starting from a vendor VCF](vcf-first.md#what-runs-on-a-vcf-alone)).
 - **Chip data** only needs `scripts/chip-to-vcf.sh` once more (seconds), so the VCF header lists the new reference's contigs.
 
 ## What stays
