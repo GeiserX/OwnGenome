@@ -58,6 +58,15 @@ MEGAnE output. [Step 50 benchmark and E2E case](50-mei.md)
 | GIAB v4.2.1 | Tandem repeats | Indel | 0.989010 | 0.977141 | 0.983039 |
 | Q100 v5.0q | All | SV | 0.876108 | 0.231196 | 0.365848 |
 
+DeepVariant's WGS model was trained on reads from several GIAB samples,
+HG002 among them, with chromosomes 20 to 22 held out. The whole-genome
+SNV and indel rows above include chromosomes the model learned from, so
+they can be higher than the accuracy on a genome the model has not seen.
+The hosted chr20 scores below come from a held-out chromosome and are the
+better guide for a new genome. The published comparisons at the end of
+this page are descriptive only: they use other data and other runs.
+[DeepVariant training data](https://github.com/google/deepvariant/blob/r1.10/docs/deepvariant-details-training-data.md)
+
 ## Whole-genome comparison floors
 
 The offline comparison uses 51 floors across the 17 rows scored on
