@@ -1,0 +1,1 @@
+- docs/15-duphold.md no longer says the depth filter works "without losing true calls": it gives duphold's own GIAB HG002 figures for deletions over 300 bp (62.8% of false positives removed, 99.1% of true deletions kept), says the filter can drop a true deletion, and that its effect on this pipeline's Manta calls and on shorter deletions has not been measured.
