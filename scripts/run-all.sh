@@ -426,10 +426,12 @@ if [ -z "$CAT" ] || [ "$CAT" = bundled ]; then CAT="${G}/reference/expansionhunt
   && { { run_in "$EXPANSIONHUNTER_IMAGE" cat /usr/local/share/ExpansionHunter/variant_catalog/grch38/variant_catalog.json > "$CT" \
   && [ -s "$CT" ] && chmod 644 "$CT" && mv "$CT" "$CAT"; } || rm -f "$CT"; }; } || :
 VEPW=$(need "${G}/vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt") SCORES=()
-for s in whole_genome_SNVs.tsv.gz:cadd_snv gnomad.genomes.r4.0.indel.tsv.gz:cadd_indel spliceai_scores.raw.snv.hg38.vcf.gz:spliceai_snv \
-         spliceai_scores.raw.indel.hg38.vcf.gz:spliceai_indel revel_grch38.tsv.gz:revel AlphaMissense_hg38.tsv.gz:alphamissense; do
-  f="${A}/${s%%:*}"; [ -e "${f}.tbi" ] || f=${f/.raw./.masked.}
+# SpliceAI: the masked scores (the ones Illumina recommends for interpretation) win; raw only without them.
+for s in whole_genome_SNVs.tsv.gz:cadd_snv gnomad.genomes.r4.0.indel.tsv.gz:cadd_indel spliceai_scores.masked.snv.hg38.vcf.gz:spliceai_snv \
+         spliceai_scores.masked.indel.hg38.vcf.gz:spliceai_indel revel_grch38.tsv.gz:revel AlphaMissense_hg38.tsv.gz:alphamissense; do
+  f="${A}/${s%%:*}"; [ -e "${f}.tbi" ] || f=${f/.masked./.raw.}
   [ ! -e "${f}.tbi" ] || SCORES+=("--${s#*:}" "$f" "--${s#*:}_index" "${f}.tbi")
+  [[ ! -e "${f}.tbi" || "$f" != *.raw.* ]] || echo "WARNING: using raw SpliceAI scores (${f##*/}); install the masked files for interpretation." >&2
 done
 # In auto mode, use the first match below, or the last run's row while every file it names exists, its BAM is this call's
 # (ALIGN_DIR) and either it starts no earlier in that list or the run that wrote it did not end (so -resume continues it).

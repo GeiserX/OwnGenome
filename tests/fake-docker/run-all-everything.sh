@@ -35,6 +35,8 @@ f() { local p; for p in "$@"; do mkdir -p "$(dirname "${G}/${p}")"; printf 'plac
 f "hla/IPD-IMGT-HLA_${HLA}/hla.dat" "reference/gencode.v${GC}.basic.genes.gtf" "kir/IPD-KIR_${KIR_DB_RELEASE}/kir.dat" \
   "reference/strchive-${STRCHIVE_VERSION}/catalog.json" \
   "vep_cache/homo_sapiens/${VEP_CACHE_RELEASE}_GRCh38/info.txt" "annotations/revel_grch38.tsv.gz" "annotations/revel_grch38.tsv.gz.tbi" \
+  "annotations/spliceai_scores.raw.snv.hg38.vcf.gz" "annotations/spliceai_scores.raw.snv.hg38.vcf.gz.tbi" \
+  "annotations/spliceai_scores.masked.snv.hg38.vcf.gz" "annotations/spliceai_scores.masked.snv.hg38.vcf.gz.tbi" \
   "vep_cache/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt" "pcgr_data/${PCGR_DATA_BUNDLE}/data/README" \
   "reference/cnvpytor/gc_hg38.pytor" "annotsv_annotations/Annotations_Human/Genes/GRCh38/README" "reference/pypgx-bundle/README" \
   "reference/somalier/sites.hg38.vcf.gz" \
@@ -73,6 +75,9 @@ $(diff <(echo "$WANT") <(tools_arg))"
 output_lacks all '^  [0-9]+b? .* skipped '
 has_args --kir true
 has_args --hla_qc true
+# Both SpliceAI sets: the masked scores, the ones for interpretation, are passed.
+has_args --spliceai_snv "${G}/annotations/spliceai_scores.masked.snv.hg38.vcf.gz"
+output_lacks all 'raw SpliceAI'
 has_args --pgs_academic true
 output_has all '^\[Everything\] EVERYTHING=true'
 for s in 04a-tiddit 04b-gridss 14-imputation-prep 29-mutect2-somatic 03a-gatk-haplotypecaller 03b-freebayes \

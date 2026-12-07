@@ -84,21 +84,28 @@ echo "Input VCF (indexed): ${VEP_VCF}"
 # CADD (no chr prefix)
 CADD_SNV="${ANNOT_DIR}/whole_genome_SNVs.tsv.gz"
 CADD_INDEL="${ANNOT_DIR}/gnomad.genomes.r4.0.indel.tsv.gz"
-# SpliceAI (chr prefix). Illumina publishes raw and masked score files; either
-# set works. Raw is used when present and indexed, masked otherwise.
+# SpliceAI (chr prefix). Illumina publishes raw and masked score files and
+# recommends the masked ones for variant interpretation: the raw ones also score
+# a gain at an annotated splice site and a loss at an unannotated one. Masked is
+# used when present and indexed, raw otherwise, with a warning.
 _spliceai_file() {
   local kind="$1" set
-  for set in raw masked; do
+  for set in masked raw; do
     if [ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz" ] && \
        [ -f "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz.tbi" ]; then
       echo "${ANNOT_DIR}/spliceai_scores.${set}.${kind}.hg38.vcf.gz"
       return
     fi
   done
-  echo "${ANNOT_DIR}/spliceai_scores.raw.${kind}.hg38.vcf.gz"
+  echo "${ANNOT_DIR}/spliceai_scores.masked.${kind}.hg38.vcf.gz"
 }
 SPLICEAI_SNV=$(_spliceai_file snv)
 SPLICEAI_INDEL=$(_spliceai_file indel)
+for f in "$SPLICEAI_SNV" "$SPLICEAI_INDEL"; do
+  case "$f" in
+    *.raw.*) echo "WARNING: using raw SpliceAI scores ($(basename "$f")): they also score splice changes the masked files set to 0, so a delta >= 0.2 can be a gain at a normal splice site. Install the masked files for interpretation." >&2 ;;
+  esac
+done
 # REVEL (chr prefix)
 REVEL="${ANNOT_DIR}/revel_grch38.tsv.gz"
 # AlphaMissense (chr prefix)

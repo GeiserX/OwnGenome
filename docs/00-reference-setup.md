@@ -377,7 +377,7 @@ The pipeline uses the **masked** score files. SpliceAI's authors recommend the m
 
 > **License:** The precomputed SpliceAI scores are free for academic and not-for-profit use only; any other use requires a commercial license from Illumina. They are not Apache 2.0. The pipeline does not redistribute them.
 
-Step 30 and `validate-setup.sh` find the masked files under these names. They also accept the raw files (`spliceai_scores.raw.*`) if you already have them; when both sets are present, step 30 uses the raw ones.
+Step 30 and `validate-setup.sh` find the masked files under these names. They also accept the raw files (`spliceai_scores.raw.*`) if you already have them; when both sets are present, step 30 uses the masked ones, and with raw files only it prints a warning. Setup still skips the masked download when the raw file is present: to get the recommended scores, move the raw files out of `annotations/` and run `setup.sh --annotation-scores` again.
 
 > **Alternative source:** Illumina BaseSpace at `https://basespace.illumina.com/s/otSPW8hnhaZR` (requires free account).
 

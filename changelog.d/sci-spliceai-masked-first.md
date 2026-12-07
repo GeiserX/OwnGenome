@@ -1,0 +1,1 @@
+- Step 30 and `run-all.sh` now use SpliceAI's masked scores when both the masked and the raw files are present, and warn when only raw scores are available: raw scores also count a gain at a normal splice site, which step 23's splice tier could list.
