@@ -567,6 +567,18 @@ pub fn phenoconversion(
             lines.push(format!(
                 "  {gene} -- on {on}: not converted, {why}, so there is no genotype phenotype to convert."
             ));
+            // CPIC's strong-inhibitor rule sets the score to 0 whatever the
+            // genotype. Converting an uncalled gene is not decided; say the
+            // rule exists rather than leave "not converted" as the last word.
+            if gene == "CYP2D6" && hits.iter().any(|h| h.2 == Some(0.0)) {
+                lines.push(
+                    "    CPIC's rule for a strong CYP2D6 inhibitor does not use the genotype: while the inhibitor \
+                     is taken, CPIC predicts a poor metabolizer. This report does not apply the rule to a \
+                     gene it did not call; review CYP2D6 drugs (codeine, tramadol, tamoxifen and others) \
+                     with your clinician."
+                        .to_owned(),
+                );
+            }
             continue;
         };
         let drugs = gene_drugs(gene, guidance, related);

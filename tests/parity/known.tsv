@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional pgx-parse expectation after the uncalled CYP2D6 strong-inhibitor note.
+pgx-parse	pheno-not-called	out/PHENO_NOT_CALLED_cpic_recommendations.txt	an uncalled CYP2D6 on a strong inhibitor is still not converted, and a note names CPIC's genotype-free strong-inhibitor rule

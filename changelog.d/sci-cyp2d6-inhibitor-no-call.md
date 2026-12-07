@@ -1,0 +1,1 @@
+- With a medication list, a strong CYP2D6 inhibitor (such as paroxetine or fluoxetine) on a run where CYP2D6 has no call now gets a note in step 27: CPIC's strong-inhibitor rule does not use the genotype and predicts a poor metabolizer while the inhibitor is taken. The gene is still not converted, and docs/27 says so.

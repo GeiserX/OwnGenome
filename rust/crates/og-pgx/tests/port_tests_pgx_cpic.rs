@@ -1813,6 +1813,31 @@ fn a_strong_cyp2d6_inhibitor_phenoconverts_and_cyp2c19_gets_a_note() {
 }
 
 #[test]
+fn an_uncalled_cyp2d6_on_a_strong_inhibitor_names_the_cpic_rule() {
+    // CPIC's strong-inhibitor rule needs no genotype; the gene is not
+    // converted, but the line says the rule exists. A moderate inhibitor
+    // needs a score, so it gets no such note.
+    let work = Scratch::new("pheno-uncalled");
+    let uncalled = genes(vec![("CYP2D6", variants(None, "rs0000002"))]);
+    let note = "CPIC's rule for a strong CYP2D6 inhibitor does not use the genotype: while the \
+                inhibitor is taken, CPIC predicts a poor metabolizer.";
+    let r = run_report(&work, "PHENOUNC", &uncalled, &meds("paroxetine\n"));
+    let sec = section(&r.rec);
+    assert!(
+        r.rc == 0
+            && sec.contains("CYP2D6 -- on paroxetine (strong CYP2D6 inhibitor): not converted")
+            && sec.contains(note)
+            && !sec.contains("WARNING"),
+        "uncalled CYP2D6 on paroxetine: not converted, with CPIC's rule named: {sec}"
+    );
+    let r = run_report(&work, "PHENOUNCMOD", &uncalled, &meds("duloxetine\n"));
+    assert!(
+        !section(&r.rec).contains("CPIC's rule for a strong"),
+        "a moderate inhibitor gets no strong-inhibitor note"
+    );
+}
+
+#[test]
 fn a_moderate_inhibitor_halves_the_activity_score() {
     let work = Scratch::new("phenomod");
     let r = run_report(
