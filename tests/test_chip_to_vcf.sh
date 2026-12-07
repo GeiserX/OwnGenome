@@ -280,20 +280,26 @@ if grep -q 'Input: 6000 genotyped positions' "${WORK}/het-hit.log"; then pass "h
 else fail "het-hit: did not read all 6000 rows"; fi
 
 # --- A reference base that changed between the builds ------------------------
-# GRCh38 chr1 carries another base than GRCh37 at positions 2001-2004 (each
-# GRCh37 base b becomes the next one of A C G T, call it n). A 23andMe file
-# with, at those four sites, the GRCh37 base twice (hom-ref on GRCh37), b and
-# n, n twice, and b with a third base t. Picard lifts the second and third
-# only with RECOVER_SWAPPED_REF_ALT; the first has no ALT to swap and is kept
-# by the second pass as 1/1 on GRCh38; the fourth has no allele equal to the
-# GRCh38 base and stays out, counted. A control site at 2101 is unchanged.
+# GRCh38 carries another base than GRCh37 at chr1 2001-2006 and chrX 2001
+# (each GRCh37 base b becomes the next one of A C G T, call it n; t is the one
+# after n). A 23andMe file with, at those sites: the GRCh37 base twice (hom-ref
+# on GRCh37), b and n, n twice, b with a third base t, a no-call (--), n with
+# t (a multiallelic record that carries the GRCh38 base), and on chrX one
+# GRCh37 base (a haploid reference call). Picard lifts the second and third
+# only with RECOVER_SWAPPED_REF_ALT. The hom-ref and the haploid reference call
+# have no ALT to swap: the second pass keeps them as 1/1 and 1 on GRCh38. The
+# no-call has no genotype to keep and stays out. The third-base het and the
+# multiallelic record are not biallelic SNPs with the GRCh38 base as ALT, so
+# Picard cannot recover them: they stay out as reference mismatches. Each kind
+# has its own count. A control site at 2101 is unchanged.
 refchange_g="${WORK}/refchange"
 setup_genome "$refchange_g"
 awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
   /^>/ { c = substr($1, 2); off = 0; print; next }
   {
     line = $0
-    if (c == "chr1") for (p = 2001; p <= 2004; p++) if (p > off && p <= off + length(line)) {
+    last = c == "chr1" ? 2006 : c == "chrX" ? 2001 : 0
+    for (p = 2001; p <= last; p++) if (p > off && p <= off + length(line)) {
       k = p - off
       line = substr(line, 1, k - 1) next_of[substr(line, k, 1)] substr(line, k + 1)
     }
@@ -303,20 +309,25 @@ awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[
 mv "${refchange_g}/reference/test38.fasta.new" "${refchange_g}/reference/test38.fasta"
 mkdir -p "${refchange_g}/S1/raw"
 refchange_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
-  /^>/ { c = substr($1, 2); next } c == "1" { s = s $0 }
+  /^>/ { c = substr($1, 2); next } c == "1" { s = s $0 } c == "X" { x = x $0 }
   END {
-    for (p = 2001; p <= 2004; p++) { b[p] = substr(s, p, 1); n[p] = next_of[b[p]]; t[p] = next_of[n[p]] }
+    for (p = 2001; p <= 2006; p++) { b[p] = substr(s, p, 1); n[p] = next_of[b[p]]; t[p] = next_of[n[p]] }
     printf "# rsid\tchromosome\tposition\tgenotype\n"
     printf "rs9200001\t1\t2001\t%s%s\n", b[2001], b[2001]
     printf "rs9200002\t1\t2002\t%s%s\n", b[2002], n[2002]
     printf "rs9200003\t1\t2003\t%s%s\n", n[2003], n[2003]
     printf "rs9200004\t1\t2004\t%s%s\n", b[2004], t[2004]
     printf "rs9200005\t1\t2101\t%s%s\n", substr(s, 2101, 1), substr(s, 2101, 1)
+    printf "rs9200006\t1\t2005\t--\n"
+    printf "rs9200007\t1\t2006\t%s%s\n", n[2006], t[2006]
+    xb = substr(x, 2001, 1)
+    printf "rs9200008\tX\t2001\t%s\n", xb
     # what each should be on GRCh38: the GRCh38 base, then GT with its alleles
     printf "WANT chr1:2001 %s %s/%s 1/1\n", n[2001], b[2001], b[2001]
     printf "WANT chr1:2002 %s %s/%s 1/0\n", n[2002], b[2002], n[2002]
     printf "WANT chr1:2003 %s %s/%s 0/0\n", n[2003], n[2003], n[2003]
     printf "WANT chr1:2101 %s %s/%s 0/0\n", substr(s, 2101, 1), substr(s, 2101, 1), substr(s, 2101, 1)
+    printf "WANT chrX:2001 %s %s 1\n", next_of[xb], xb
   }' "${refchange_g}/reference_hg19/human_g1k_v37.fasta")
 grep -v '^WANT' <<<"$refchange_rows" > "${refchange_g}/S1/raw/S1_raw.txt"
 echo "--- refchange: chip-to-vcf.sh S1 23andme"
@@ -329,16 +340,18 @@ else fail "refchange: chip-to-vcf.sh exited ${rc}"; fi
 want=$(sed -n 's/^WANT //p' <<<"$refchange_rows")
 got=$(bcf "$refchange_g" query -f '%CHROM:%POS %REF [%TGT] [%GT]\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null || true)
 if [ "$got" = "$want" ]; then
-  pass "refchange: the GRCh37 hom-ref, het and hom-alt calls at changed bases have their GRCh38 REF and genotype; the third-base het is left out"
+  pass "refchange: the GRCh37 hom-ref, haploid ref, het and hom-alt calls at changed bases have their GRCh38 REF and genotype; the no-call, third-base het and multiallelic record are left out"
 else
   fail "refchange: the records differ (want, then got)"
   printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
 fi
-if grep -q 'GRCh38 reference base differs from GRCh37: 2 call(s) kept with REF and ALT swapped,' "${WORK}/refchange.log" \
-  && grep -q '1 homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1),' "${WORK}/refchange.log" \
-  && grep -q '1 call(s) not resolved and left out' "${WORK}/refchange.log"; then
-  pass "refchange: the summary counts 2 swapped, 1 rescued and 1 unresolved"
-else fail "refchange: the summary does not count 2 swapped, 1 rescued and 1 unresolved"; fi
+if grep -q '  2 biallelic SNP call(s) kept with REF and ALT swapped$' "${WORK}/refchange.log" \
+  && grep -q '  1 diploid homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1)$' "${WORK}/refchange.log" \
+  && grep -q '  1 haploid GRCh37-reference call(s) kept as GRCh38 non-reference (1)$' "${WORK}/refchange.log" \
+  && grep -q '  1 no-call(s) left out (no genotype to keep)$' "${WORK}/refchange.log" \
+  && grep -q '  2 reference mismatch(es) not recovered and left out' "${WORK}/refchange.log"; then
+  pass "refchange: the summary counts 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"
+else fail "refchange: the summary does not count 2 swapped, 1 diploid and 1 haploid rescued, 1 no-call and 2 not recovered"; fi
 
 if [ "$FAILS" -gt 0 ]; then
   echo "test_chip_to_vcf: ${FAILS} check(s) failed"
