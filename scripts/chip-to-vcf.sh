@@ -341,27 +341,61 @@ echo "--- Stage 2: Liftover to GRCh38 (Picard LiftoverVcf, chrM kept in place) -
 # given, and the container's limit also counts the page cache. A 4 GiB heap
 # was measured with byte-identical output. Spill Picard's sort buffer after
 # 50,000 records.
-(
-  liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
-  trap 'rm -rf "$liftover_tmp"' EXIT
-  run_in --cpus 2 --memory 8g \
-    "${PICARD_IMAGE}" \
-    java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar /usr/picard/picard.jar LiftoverVcf \
-      I="/genome/${SAMPLE}/raw/${SAMPLE}_hg19_nuclear.vcf.gz" \
-      O="/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
-      CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
-      R="${REF_FASTA_C}" \
-      REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-      WARN_ON_MISSING_CONTIG=true \
-      MAX_RECORDS_IN_RAM=50000 \
-      TMP_DIR="$(cpath "$liftover_tmp")"
-)
+#
+# Where GRCh38 has another reference base than GRCh37, Picard rejects the
+# record (MismatchedRefAllele) unless RECOVER_SWAPPED_REF_ALT is on. With it,
+# a SNP whose ALT is the GRCh38 base is kept with REF and ALT swapped and its
+# genotype recoded (GRCh37 0/1 stays 0/1, GRCh37 1/1 becomes 0/0). The chip
+# VCF holds GT only, so there is nothing else to recode.
+# A homozygous reference call has no ALT (ALT "."), so Picard cannot swap it:
+# a person homozygous for the GRCh37 base there is homozygous for a non-
+# reference base on GRCh38. Each such rejected record goes through Picard a
+# second time as three copies, one per other base as ALT. Only the copy whose
+# ALT is the GRCh38 base lifts (Picard checks the position, the strand and the
+# base); it comes out as 1/1. The other copies are rejected again. A call whose
+# alleles do not include the GRCh38 base (a het with a third base) stays
+# rejected, and the summary counts it.
+liftover() {
+  (
+    liftover_tmp=$(mktemp -d "${RAW_DIR}/.liftover.XXXXXX")
+    trap 'rm -rf "$liftover_tmp"' EXIT
+    run_in --cpus 2 --memory 8g \
+      "${PICARD_IMAGE}" \
+      java -Xmx4g -XX:+ExitOnOutOfMemoryError -jar /usr/picard/picard.jar LiftoverVcf \
+        I="/genome/${SAMPLE}/raw/${SAMPLE}_${1}.vcf.gz" \
+        O="/genome/${SAMPLE}/raw/${SAMPLE}_${2}.vcf.gz" \
+        CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
+        R="${REF_FASTA_C}" \
+        REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_${3}.vcf.gz" \
+        WARN_ON_MISSING_CONTIG=true \
+        RECOVER_SWAPPED_REF_ALT=true \
+        MAX_RECORDS_IN_RAM=50000 \
+        TMP_DIR="$(cpath "$liftover_tmp")"
+  )
+}
+liftover hg19_nuclear lifted liftover_rejected
+# The copies: a rejected hom-ref record (ALT ".", FILTER MismatchedRefAllele)
+# with a one-base REF, once per other base as ALT, FILTER and INFO cleared.
+# shellcheck disable=SC2016 # awk reads its own fields.
+HOMREF_COPIES='
+  /^#/ { print; next }
+  $5 == "." && $7 ~ /(^|;)MismatchedRefAllele(;|$)/ && $4 ~ /^[ACGT]$/ {
+    n = split("A C G T", b, " ")
+    for (i = 1; i <= n; i++) if (b[i] != $4) { $5 = b[i]; $7 = "."; $8 = "."; print }
+  }'
+# shellcheck disable=SC2016 # The container shell expands the three arguments.
+run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
+  bash -o pipefail -c 'bcftools view "$1" | awk -F "\t" -v OFS="\t" "$3" | bcftools view -Oz -o "$2"' \
+  _ "/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
+  "/genome/${SAMPLE}/raw/${SAMPLE}_homref_copies.vcf.gz" "$HOMREF_COPIES"
+liftover homref_copies homref_rescued homref_unrescued
 
 # The lifted records and chrM in one file, sorted in the GRCh38 contig order.
 # Picard can serialize unfiltered nuclear records as PASS. Restore FILTER '.'
 # for every probe so the mixed output does not hide chrM from PASS-only screens.
 run_in --cpus 2 --memory 2g "${BCFTOOLS_IMAGE}" \
   bcftools concat "/genome/${SAMPLE}/raw/${SAMPLE}_lifted.vcf.gz" \
+    "/genome/${SAMPLE}/raw/${SAMPLE}_homref_rescued.vcf.gz" \
     "/genome/${SAMPLE}/raw/${SAMPLE}_chrM.vcf.gz" \
     -Oz -o "/genome/${SAMPLE}/raw/${SAMPLE}_merged.vcf.gz"
 # shellcheck disable=SC2016 # The container shell expands the two paths.
@@ -386,9 +420,21 @@ run_in "${BCFTOOLS_IMAGE}" \
   bcftools stats "/genome/${SAMPLE}/vcf/${SAMPLE}.vcf.gz" 2>/dev/null | \
   grep "^SN" | sed 's/^SN\t0\t/  /'
 
-REJECTED_COUNT=$(run_in "${BCFTOOLS_IMAGE}" \
-  bcftools view -H "/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" 2>/dev/null | wc -l || echo "0")
-echo "  Liftover rejected: ${REJECTED_COUNT} variants"
+# count_records NAME [bcftools view options]: records of raw/<sample>_NAME.vcf.gz.
+count_records() {
+  local f=$1
+  shift
+  run_in "${BCFTOOLS_IMAGE}" \
+    bcftools view -H "$@" "/genome/${SAMPLE}/raw/${SAMPLE}_${f}.vcf.gz" 2>/dev/null | wc -l | tr -d ' '
+}
+REJECTED_COUNT=$(count_records liftover_rejected)
+SWAPPED_COUNT=$(count_records lifted -i 'INFO/SwappedAlleles=1')
+REFCHANGE_COUNT=$(count_records liftover_rejected -i 'FILTER~"MismatchedRefAllele"')
+RESCUED_COUNT=$(count_records homref_rescued)
+echo "  GRCh38 reference base differs from GRCh37: ${SWAPPED_COUNT} call(s) kept with REF and ALT swapped,"
+echo "    ${RESCUED_COUNT} homozygous GRCh37-reference call(s) kept as GRCh38 non-reference (1/1),"
+echo "    $((REFCHANGE_COUNT - RESCUED_COUNT)) call(s) not resolved and left out (alleles without the GRCh38 base)"
+echo "  Liftover rejected and left out: $((REJECTED_COUNT - RESCUED_COUNT)) variants (in ${SAMPLE}_liftover_rejected.vcf.gz, less the rescued ones)"
 echo "  chrM: ${MT_COUNT} variants kept at their rCRS positions (not lifted)"
 echo ""
 echo "You can now run pipeline steps 6, 7, 11, 25, and 27 on this VCF."

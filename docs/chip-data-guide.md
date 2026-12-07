@@ -201,7 +201,8 @@ docker run --rm --user root \
     CHAIN=/genome/liftover/hg19ToHg38.over.chain.gz \
     R="/genome/${REF_FASTA}" \
     REJECT="/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" \
-    WARN_ON_MISSING_CONTIG=true
+    WARN_ON_MISSING_CONTIG=true \
+    RECOVER_SWAPPED_REF_ALT=true
 
 # The lifted records and chrM in one file, in the GRCh38 contig order
 docker run --rm --user root \
@@ -220,7 +221,9 @@ docker run --rm --user root \
 echo "Done. VCF at: ${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
 ```
 
-**Expected output:** A bgzipped, tabix-indexed VCF on GRCh38 coordinates with ~600,000 SNPs. Some variants (~0.3%) are rejected during liftover; ~900 have swapped REF/ALT between builds.
+**Expected output:** A bgzipped, tabix-indexed VCF on GRCh38 coordinates with ~600,000 SNPs. Some variants (~0.3%) are rejected during liftover; ~900 sit where GRCh38 has another reference base than GRCh37.
+
+At those sites Picard rejects a record unless `RECOVER_SWAPPED_REF_ALT=true`. With it, a call whose ALT is the GRCh38 base is kept with REF and ALT swapped and its genotype recoded. A homozygous call of the GRCh37 base has no ALT to swap: on GRCh38 it is homozygous non-reference. `chip-to-vcf.sh` lifts each such record a second time with every other base as ALT; the copy whose ALT is the GRCh38 base lifts and is kept as 1/1. The manual commands above leave these records in the reject file. A call with neither allele equal to the GRCh38 base stays rejected. The script's summary counts the swapped, the rescued and the unresolved calls.
 
 The VCF identifies the converter in its header and leaves both nuclear and mitochondrial probes unfiltered (FILTER `.`). The ClinVar screen can check both sets of probes. Confirm array findings with clinical testing before using them to make health decisions.
 
