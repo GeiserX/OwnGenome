@@ -1,0 +1,1 @@
+- Lookup now checks the build of a VCF it streams without an index, which skips the launcher's intake check: a header with a GRCh37 chromosome length, or a `##reference` or `##assembly` line naming GRCh37 or hg19, is refused instead of being read at GRCh38 positions, and a header with no GRCh38 lengths gets a "build is not verified" note.
