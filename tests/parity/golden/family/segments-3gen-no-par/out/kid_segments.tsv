@@ -6,3 +6,4 @@ kid	paternal	dad	chr2	1000000	10990000	9990001	1423	0	gma	parent and grandparent
 kid	paternal	dad	chr2	21006000	30996000	9990001	1371	0	gma	parent and grandparents
 kid	maternal	mum	chr2	1000000	10994000	9994001	1895	0	.	parent
 kid	maternal	mum	chr2	21000000	30988000	9988001	1950	0	.	parent
+kid	maternal	mum	chrX	5000000	14990000	9990001	2513	0	.	parent
