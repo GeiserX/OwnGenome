@@ -33,6 +33,7 @@
 ---
   Read: 1  No genotype at the position: 0  Other allele: 0
   x (X rs1): A/A. r (PMID p)
+    n
   Each reading is what the cited studies found on average in the people they studied, not a diagnosis. A row marked ancestry reads differently in other populations; its note says how. Notes per row: traits/S_traits.tsv
   Genotype rules (several sites read together; traits/S_genotype_rules.tsv):
     kidney (APOL1 rs1): G0/G0. r (PMID 1)
