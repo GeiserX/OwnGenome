@@ -1,0 +1,1 @@
+- Stop showing "ClinVar pathogenic or likely pathogenic: 0" for mitochondrial calls when step 20 had no ClinVar file: no lookup ran, so `summary.json` leaves the count out and both reports and the live page say "not assessed (no ClinVar file)".
