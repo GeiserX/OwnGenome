@@ -311,6 +311,21 @@ fn apoe_and_hfe_rules_name_the_limits_of_their_numbers() {
     }
 }
 
+#[test]
+fn the_apol1_rule_names_what_it_does_not_read() {
+    // p.N264K on a G2 copy makes G1/G2 and G2/G2 low-risk (Gupta 2023), and
+    // G1^G+ (S342G without I384M) is another G1 subtype (Kopp 2011): neither
+    // is read, so the rule's note says so beside a high-risk result.
+    let apol1 = rule_lines(&read("assets/genotype_rules.tsv"), "APOL1");
+    let rule = apol1.iter().find(|c| c[0] == "rule").unwrap();
+    for want in ["p.N264K (rs73885316)", "low-risk", "G1^G+", "not read"] {
+        assert!(rule[6].contains(want), "{want}: {}", rule[6]);
+    }
+    for p in ["38036523", "21997394"] {
+        assert!(rule[7].split(',').any(|x| x == p), "{p}: {}", rule[7]);
+    }
+}
+
 /// `og traits table` over the shipped tables and these genotypes; the
 /// traits output as one map per line, keyed by rsid.
 fn table_of(name: &str, genotypes: &str) -> HashMap<String, Vec<String>> {

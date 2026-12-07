@@ -793,3 +793,26 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional traits expectations after the APOL1 rule note names p.N264K and G1^G+ as not read.
+traits	empty	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	reference	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-00	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-01	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-02	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-10	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-11	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-12	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-20	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-21	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	apoe-22	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	other	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	missing	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	duplicate	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	half	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	triple	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	single	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	phase-empty	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	phase-phased	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	phase-split	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)
+traits	shared-vocabulary	rules-out.tsv	the APOL1 rule note says p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read (PMIDs 38036523, 21997394)

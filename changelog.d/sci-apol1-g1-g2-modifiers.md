@@ -1,0 +1,1 @@
+- Traits: the APOL1 rule note now says what it does not read. p.N264K (rs73885316) on a G2 copy makes G1/G2 and G2/G2 low-risk (Gupta 2023), so a high-risk result that includes G2 may not be one. The G1^G+ subtype (S342G without I384M) gives no G1 result.

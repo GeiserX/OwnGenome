@@ -99,7 +99,7 @@ The rules today:
 |---|---|---|---|
 | APOE | rs429358, rs7412 | ε1, ε2, ε3, ε4 | 8346443, 9343467 |
 | TAS2R38 | rs713598 (codon 49), rs1726866 (262), rs10246939 (296) | PAV (taster), AVI (non-taster) | 12595690, 15723792 |
-| APOL1 | rs73885319 (S342G), rs60910145 (I384M) | G0, G1 | 20647424 |
+| APOL1 | rs73885319 (S342G), rs60910145 (I384M) | G0, G1; the protective p.N264K (rs73885316) on G2 and the G1^G+ subtype are not read | 20647424, 38036523, 21997394 |
 | SERPINA1 | rs17580 (S, Glu264Val), rs28929474 (Z, Glu342Lys) | M, S, Z (PiMM to PiZZ) | 14522813 |
 | HFE | rs1800562 (C282Y), rs1799945 (H63D) | wt, C282Y, H63D | 8696333, 18199861, 19554541, 11812557 |
 | GC | rs7041 (Asp432Glu), rs4588 (Thr436Lys) | Gc1F, Gc1S, Gc2 | 24256378, 27250744 |
