@@ -119,13 +119,18 @@ fn run(tag: &str, calls: &[Call], s: &Sample) -> Run {
         ),
     )
     .unwrap();
+    // The same sites on every autosome, so the density is the sample's.
     let sites = s.sites.map_or_else(
         || {
-            format!(
-                "chr20\t1\t{span}\t{}\t{h}\t{}\n",
-                3 * h,
-                if s.phased { h } else { 0 }
-            )
+            (1..=22)
+                .map(|n| {
+                    format!(
+                        "chr{n}\t1\t{span}\t{}\t{h}\t{}\n",
+                        3 * h,
+                        if s.phased { h } else { 0 }
+                    )
+                })
+                .collect()
         },
         str::to_owned,
     );
@@ -363,6 +368,24 @@ fn the_sample_filter() {
         let rep: Vec<&str> = r.rows.iter().map(|x| x["reported"].as_str()).collect();
         assert_eq!(rep, ["no"], "{why}");
     }
+}
+
+#[test]
+fn one_autosome_alone_is_a_partial_assessment() {
+    let one = Sample {
+        sites: Some("chr20\t1\t60000000\t54000\t18000\t18000\n"),
+        ..sample()
+    };
+    let r = run("chr20-only", &[call()], &one);
+    assert_eq!(
+        [r.summary["status"].as_str(), &r.summary["message"]],
+        [
+            "partial",
+            "no heterozygous site on chr1 to chr19, chr21, chr22, so MoChA did not assess these autosomes"
+        ]
+    );
+    // The call on the assessed autosome still stands.
+    assert_eq!(r.rows[0]["reported"], "yes");
 }
 
 #[test]

@@ -229,6 +229,38 @@ fn few_phased(auto: &[&Sites]) -> Option<String> {
     (!few.is_empty()).then(|| few.join(", "))
 }
 
+/// The autosomes with no heterozygous site in the sites table, named the
+/// way the table names them, with runs of three or more as `chr1 to chr19`;
+/// `None` when every one of chr1 to chr22 has one. MoChA follows a
+/// haplotype along heterozygous sites, so it saw nothing on these.
+fn unassessed(auto: &[&Sites]) -> Option<String> {
+    let prefix = if auto.iter().all(|s| s.chrom.starts_with("chr")) {
+        "chr"
+    } else {
+        ""
+    };
+    let seen = |n: u8| {
+        auto.iter()
+            .any(|s| s.hets > 0 && s.chrom.strip_prefix("chr").unwrap_or(&s.chrom) == n.to_string())
+    };
+    let gone: Vec<u8> = (1..=22).filter(|&n| !seen(n)).collect();
+    let mut runs: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < gone.len() {
+        let mut j = i;
+        while j + 1 < gone.len() && gone[j + 1] == gone[j] + 1 {
+            j += 1;
+        }
+        if j - i >= 2 {
+            runs.push(format!("{prefix}{} to {prefix}{}", gone[i], gone[j]));
+        } else {
+            runs.extend((i..=j).map(|k| format!("{prefix}{}", gone[k])));
+        }
+        i = j + 1;
+    }
+    (!runs.is_empty()).then(|| runs.join(", "))
+}
+
 /// The read-sampling floor: 6 / sqrt(D x H); NaN without data.
 fn floor_read(depth: f64, het_per_10mb: f64) -> f64 {
     if !(depth > 0.0 && het_per_10mb > 0.0) {
@@ -425,17 +457,24 @@ pub fn report(
         ]);
     }
     let reported = rows.iter().filter(|r| r[12] == "yes").count();
-    let summary = vec![
-        (
-            "status",
-            if why.is_some() {
-                "not assessed"
-            } else {
-                "assessed"
-            }
-            .to_owned(),
+    // A sample MoChA could assess, but not on every autosome: a sliced or
+    // partial VCF. Its calls stand; a negative covers only the rest.
+    let gaps = if why.is_none() {
+        unassessed(&auto)
+    } else {
+        None
+    };
+    let (status, message) = match (why, gaps) {
+        (Some(w), _) => ("not assessed", w),
+        (None, Some(g)) => (
+            "partial",
+            format!("no heterozygous site on {g}, so MoChA did not assess these autosomes"),
         ),
-        ("message", why.unwrap_or_else(|| ".".into())),
+        (None, None) => ("assessed", ".".into()),
+    };
+    let summary = vec![
+        ("status", status.to_owned()),
+        ("message", message),
         ("depth", fmt(depth, 1)),
         ("het_sites", hets.to_string()),
         ("phased_het_sites", phased.to_string()),
@@ -617,6 +656,66 @@ mod tests {
         assert_eq!(rows[0][12], "yes", "{rows:?}");
         assert_eq!(summary[0].1, "assessed");
         assert_eq!(summary[12], ("floor", "0.050".to_owned()));
+    }
+
+    fn sites_on(names: &[&str], hets: i128) -> Vec<Sites> {
+        names
+            .iter()
+            .map(|c| Sites {
+                chrom: (*c).to_owned(),
+                first: 10001,
+                last: 50_010_001,
+                hets,
+                phased: hets,
+            })
+            .collect()
+    }
+
+    fn summary_for(sites: &[Sites]) -> Report {
+        let d = crate::testutil::Dir::new("mocha-partial");
+        let stats =
+            "sample_id\tcall_rate\tcov_median\tbaf_auto\tn_hets\nS\t0.9981\t31\t0.0124\t60000\n";
+        let c = table(&d, "c.tsv", CALL_HEAD, &NEED_CALLS);
+        let s = table(&d, "s.tsv", stats, &NEED_STATS);
+        report("S", &c, &s, sites, "beagle").unwrap()
+    }
+
+    #[test]
+    fn a_negative_on_one_autosome_is_partial() {
+        let (rows, summary) = summary_for(&sites_on(&["chr22"], 60_000));
+        assert!(rows.is_empty());
+        assert_eq!(summary[0], ("status", "partial".to_owned()));
+        assert_eq!(
+            summary[1].1,
+            "no heterozygous site on chr1 to chr21, so MoChA did not assess these autosomes"
+        );
+    }
+
+    #[test]
+    fn an_autosome_without_a_heterozygous_site_is_named() {
+        let names: Vec<String> = (1..=22)
+            .filter(|n| ![7, 8, 9, 13, 21].contains(n))
+            .map(|n| n.to_string())
+            .collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut sites = sites_on(&refs, 60_000);
+        sites.extend(sites_on(&["21"], 0));
+        let (_, summary) = summary_for(&sites);
+        assert_eq!(summary[0].1, "partial");
+        assert_eq!(
+            summary[1].1,
+            "no heterozygous site on 7 to 9, 13, 21, so MoChA did not assess these autosomes"
+        );
+        let (_, all) = summary_for(&sites_on(
+            &(1..=22)
+                .map(|i| format!("chr{i}"))
+                .collect::<Vec<_>>()
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            60_000,
+        ));
+        assert_eq!((all[0].1.as_str(), all[1].1.as_str()), ("assessed", "."));
     }
 
     /// Red first: a call rate of exactly 0.97 meets MoChA's sample filter.

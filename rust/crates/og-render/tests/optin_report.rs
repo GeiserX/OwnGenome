@@ -275,6 +275,37 @@ fn the_mocha_lines() {
     );
 }
 
+#[test]
+fn a_partial_mocha_run_limits_its_negative_to_the_assessed_autosomes() {
+    let why = "no heterozygous site on chr1 to chr19, chr21, chr22, so MoChA did not assess these autosomes";
+    let lines = mosaic(&mocha_data("partial", why, ""));
+    assert_eq!(lines[1], format!("Partial: {why}"));
+    assert_eq!(
+        lines[2],
+        "No mosaic alteration reported on the assessed autosomes (2 MoChA calls, none kept)."
+    );
+    // Its calls stand.
+    let call = mosaic(&mocha_data("partial", why, CNLOH));
+    assert!(call[2].starts_with("CN-LOH on 20p"), "{call:?}");
+    let json = summary(
+        &[(
+            "mosaic",
+            "Mosaic chromosomal alterations (MoChA)",
+            "51",
+            "ok",
+            &mocha_data("partial", why, ""),
+        )],
+        "",
+    );
+    let (_, page) = both(&json);
+    let card = frame_of(&page, "mosaic-mca");
+    assert!(card.contains(">Partial<") && card.contains(why), "{card}");
+    assert!(
+        card.contains("No mosaic alteration reported on the assessed autosomes."),
+        "{card}"
+    );
+}
+
 // --- step 52, VNtyper ---------------------------------------------------------------
 
 const MUC1: &str = "MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them";

@@ -430,6 +430,7 @@ fn mei_section_and_its_not_assessed_line() {
 // --- step 51, MoChA -----------------------------------------------------------------
 
 const MCA_NOT_ASSESSED: &str = "Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share of the blood cells): step 51 (MoChA) did not assess this sample";
+const MCA_PARTIAL: &str = "Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share of the blood cells): step 51 (MoChA) assessed only some autosomes; its section names the others";
 const MOCHA_CALLS: &str = "chrom\tstart\tend\tlength_mb\tarms\ttype\tcell_fraction\tbdev\trel_cov\tn_hets\tlod_baf_phase\tlod_lrr_baf\treported\treason\n";
 
 fn mocha_summary(status: &str, message: &str, reported: usize, all: usize) -> String {
@@ -504,6 +505,23 @@ fn mosaic_lists_the_reported_call_and_the_not_assessed_line() {
         not_assessed(&s).iter().any(|x| x == MCA_NOT_ASSESSED),
         "not assessed keeps the line"
     );
+
+    // Assessed on some autosomes only: its own line, and the call stands.
+    d.put(
+        "S/mosaic/S_mocha_summary.tsv",
+        &mocha_summary(
+            "partial",
+            "no heterozygous site on chr1 to chr19, chr21, chr22, so MoChA did not assess these autosomes",
+            1,
+            1,
+        ),
+    );
+    fs::write(&calls, format!("{MOCHA_CALLS}{CNLOH}")).unwrap();
+    let s = collect(&d.p("S"), "S");
+    assert_eq!(text(at(data(&s, "mosaic"), &["status"])), "partial");
+    let gaps = not_assessed(&s);
+    assert!(!gaps.iter().any(|x| x == MCA_NOT_ASSESSED), "{gaps:?}");
+    assert!(gaps.iter().any(|x| x == MCA_PARTIAL), "{gaps:?}");
 }
 
 #[test]

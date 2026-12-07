@@ -54,7 +54,7 @@ not() { ! "$@"; }
 # cnp_logged LOG: MoChA's log says it read cnps.bed as --cnp ("Regions to genotype", mocha.c).
 cnp_logged() { grep -Eq '^Regions to genotype: .*cnps\.bed$' "$1" 2>/dev/null; }
 cnp_format() { awk -F'\t' 'NF != 4 || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ || $3 <= $2 || $4 !~ /^(CNV|DEL|DUP)$/ {exit 1}' "$1"; }
-status_ok() { [ "$1" = assessed ] || { [ "$1" = "not assessed" ] && [ -n "$2" ]; }; }
+status_ok() { [ "$1" = assessed ] || { [[ "$1" = "not assessed" || "$1" = partial ]] && [ -n "$2" ]; }; }
 # unpanelled SITES MESSAGE: the sites table has an autosome other than chr20,
 # the cut panel's one chromosome, with heterozygous sites; each such autosome
 # has none phased, and the message names it as "chrN (0 of H)".
@@ -155,7 +155,10 @@ for s in MOSAIC MOSAIC0; do
   check_step_exit "51-mocha.sh ${s}"
   show "$s"
   check_eq "${s}: read as already phased" "$(summ "$s" phasing)" input
-  check_eq "${s}: assessed" "$(summ "$s" status)" assessed
+  # Its sites are on four autosomes, so the other eighteen are named as not assessed.
+  check_eq "${s}: partial, on its four autosomes" "$(summ "$s" status)" partial
+  check "${s}: the message names the autosomes with no heterozygous site" \
+    has 'no heterozygous site on chr1 to chr15, chr17, chr18, chr21,' "$(summ "$s" message)"
 done
 ROW=$(reported MOSAIC)
 check_eq "MOSAIC: exactly one call reported" "$(nrep MOSAIC)" 1

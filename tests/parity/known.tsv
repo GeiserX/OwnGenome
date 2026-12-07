@@ -793,3 +793,17 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+mocha-report	one	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	one	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	under-floor	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	under-floor	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	5x	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	5x	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	filters	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	filters	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	two-samples	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	two-samples	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	crlf	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	crlf	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	sample-not-in-stats	s.tsv	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.
+mocha-report	sample-not-in-stats	stdout	A sample with heterozygous sites on chr20 only is partial: the message names the autosomes MoChA did not assess.

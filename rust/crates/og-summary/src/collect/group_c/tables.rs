@@ -1501,9 +1501,12 @@ pub fn mosaic(c: &Ctx<'_>) -> Out {
         return Ok(None);
     };
     let kv = metric_map(&table(&p.path, false)?, "metric", "value");
-    if !matches!(kv_get(&kv, "status"), Some("assessed" | "not assessed")) {
+    if !matches!(
+        kv_get(&kv, "status"),
+        Some("assessed" | "partial" | "not assessed")
+    ) {
         return unreadable(format!(
-            "{} has no status row (assessed or not assessed)",
+            "{} has no status row (assessed, partial or not assessed)",
             base(&p.path)
         ));
     }

@@ -25,8 +25,25 @@ fn or(d: &Section<'_>, key: &str, default: &str) -> Result<String, Malformed> {
     d.get(key)?.map_or(Ok(default.to_owned()), py)
 }
 
+/// Assessed on every autosome, or on some (`partial`): either way its calls
+/// stand.
 fn assessed(d: &Section<'_>) -> Result<bool, Malformed> {
-    Ok(is_str(d.get("status")?, "assessed"))
+    let s = d.get("status")?;
+    Ok(is_str(s, "assessed") || partial(d)?)
+}
+
+/// Assessed on some autosomes only, so a negative covers only those.
+fn partial(d: &Section<'_>) -> Result<bool, Malformed> {
+    Ok(is_str(d.get("status")?, "partial"))
+}
+
+/// The negative, limited to the assessed autosomes when some were not.
+fn none_reported(d: &Section<'_>) -> Result<&'static str, Malformed> {
+    Ok(if partial(d)? {
+        "No mosaic alteration reported on the assessed autosomes"
+    } else {
+        "No mosaic alteration reported"
+    })
 }
 
 /// Step 51's lines, the same in both reports: the floor, then each call or
@@ -48,6 +65,9 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         or(d, "het_sites", ".")?,
         or(d, "chromosomes", ".")?
     )];
+    if partial(d)? {
+        out.push(format!("Partial: {}", or(d, "message", ".")?));
+    }
     let calls = calls(d)?;
     for x in calls {
         let f = |k: &str| need(x, k, PATH).and_then(py);
@@ -64,7 +84,8 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     }
     if calls.is_empty() {
         out.push(format!(
-            "No mosaic alteration reported ({} MoChA calls, none kept).",
+            "{} ({} MoChA calls, none kept).",
+            none_reported(d)?,
             or(d, "calls_mocha", "0")?
         ));
     }
@@ -132,7 +153,15 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     )?,
                 ]);
             }
-            card.body = vec![
+            card.body = Vec::new();
+            if partial(&d)? {
+                card.body.push(Line::Stat(
+                    "Status".to_owned(),
+                    Inline::Badge("Partial".to_owned(), Colour::Yellow),
+                ));
+                card.body.push(Line::Note(or(&d, "message", ".")?));
+            }
+            card.body.extend([
                 Line::Stat(
                     "Calls reported".to_owned(),
                     Inline::Text(or(&d, "calls_reported", "0")?),
@@ -141,10 +170,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     "Cell-fraction floor".to_owned(),
                     Inline::Text(or(&d, "floor", ".")?),
                 ),
-            ];
+            ]);
             if rows.is_empty() {
                 card.body
-                    .push(Line::Note("No mosaic alteration reported.".to_owned()));
+                    .push(Line::Note(format!("{}.", none_reported(&d)?)));
             } else {
                 card.body.push(Line::Table(Table {
                     head: ["Type", "Arm", "Region", "Mb", "Cell fraction"]

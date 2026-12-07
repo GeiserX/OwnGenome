@@ -132,6 +132,11 @@ no standard caller sees them";
 const MCA_NOT_ASSESSED: &str = "Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share \
 of the blood cells): step 51 (MoChA) did not assess this sample";
 
+/// Added in its place when step 51 assessed only the autosomes with
+/// heterozygous sites (a sliced or partial VCF).
+const MCA_PARTIAL: &str = "Autosomal mosaic chromosomal alterations (large gains, losses and copy-neutral LOH in a share \
+of the blood cells): step 51 (MoChA) assessed only some autosomes; its section names the others";
+
 /// Reads the whole summary of a sample folder, over one walk of the
 /// folder. An error is a run status or a manifest that is there and cannot
 /// be read.
@@ -439,7 +444,9 @@ fn not_assessed(sections: &[Section]) -> Vec<&'static str> {
     if !vntyper_read {
         out.push(VNTYPER_NOT_ASSESSED);
     }
-    if !is(field("mosaic", "status"), "assessed") {
+    if is(field("mosaic", "status"), "partial") {
+        out.push(MCA_PARTIAL);
+    } else if !is(field("mosaic", "status"), "assessed") {
         out.push(MCA_NOT_ASSESSED);
     }
     out

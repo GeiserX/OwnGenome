@@ -1,6 +1,6 @@
 metric	value
-status	assessed
-message	.
+status	partial
+message	no heterozygous site on chr1 to chr19, chr21, chr22, so MoChA did not assess these autosomes
 depth	30.0
 het_sites	18000
 phased_het_sites	18000
