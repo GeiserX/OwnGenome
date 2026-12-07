@@ -6,7 +6,7 @@ Pharmacogenomic star allele calling for 29 genes, 13 of them with structural var
 
 ## Why
 
-PharmCAT (step 7) calls ~23 genes from VCF data alone. This works well for simple SNP-based star alleles but fails for genes with structural variation: CYP2D6, CYP2A6, GSTM1, GSTT1, UGT2B17 and others have common whole-gene deletions, duplications or hybrids that VCF callers cannot represent. CYP2D6 alone affects 25% of all prescribed drugs, and PharmCAT frequently returns "Not called" for it.
+PharmCAT (step 7, version 3.4.0) matches 19 genes from VCF data alone. This works well for simple SNP-based star alleles but fails for genes with structural variation: CYP2D6, CYP2A6, GSTM1, GSTT1, UGT2B17 and others have common whole-gene deletions, duplications or hybrids that VCF callers cannot represent. CYP2D6 alone affects 25% of all prescribed drugs, and PharmCAT does not call it from a VCF at all: it reports CYP2D6 only from an outside call, which step 36 passes when pypgx and Cyrius agree.
 
 Cyrius (step 21) was designed specifically for CYP2D6 but can fail on some WGS samples due to CYP2D7 pseudogene homology. pypgx calls copy number from read depth, a different method; neither tool settles CYP2D6 alone (see Limitations).
 
@@ -131,7 +131,7 @@ CYP2D6 is the most complex pharmacogene. It has a tandemly duplicated pseudogene
 - **Gene duplication (*1x2, *2x2, etc.)**: Extra functional copies. Can produce ultra-rapid metabolizer status.
 - **CYP2D6/CYP2D7 hybrids (*36, *13, etc.)**: Recombination between gene and pseudogene.
 
-pypgx detects these by analyzing read depth across the CYP2D6/CYP2D7 locus. A drop in coverage indicates deletion; elevated coverage indicates duplication. VCF data alone cannot represent these copy number changes, which is why PharmCAT returns "Not called" for CYP2D6 in most WGS samples.
+pypgx detects these by analyzing read depth across the CYP2D6/CYP2D7 locus. A drop in coverage indicates deletion; elevated coverage indicates duplication. VCF data alone cannot represent these copy number changes, which is one reason PharmCAT does not call CYP2D6 from a VCF.
 
 The BAM-based calling uses both `--variants` and `--depth-of-coverage` per the upstream pypgx WGS workflow, combining SNV/haplotype information with read-depth SV detection for the most complete genotype call.
 
