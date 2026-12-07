@@ -63,7 +63,7 @@ printf '1\t1000\t0\t50\t51\n' > "${G}/reference_hg19/human_g1k_v37.fasta.fai"
 mkdir -p "${G}/chip1/raw/liftover_tmp"
 : > "${G}/chip1/raw/liftover_tmp/keep"
 printf 'chain\n' | gzip -c > "${G}/liftover/hg19ToHg38.over.chain.gz"
-printf 'rs1\t1\t100\tAG\n' > "${G}/chip1/raw/chip1_raw.txt"
+printf '# We are using reference human assembly build 37.\nrs1\t1\t100\tAG\n' > "${G}/chip1/raw/chip1_raw.txt"
 
 cat > "${CASE_WORK}/hook" <<'HOOK'
 #!/usr/bin/env bash
