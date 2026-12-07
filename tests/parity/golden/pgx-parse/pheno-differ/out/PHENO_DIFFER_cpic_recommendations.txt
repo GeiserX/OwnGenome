@@ -15,7 +15,10 @@ Medications and Phenoconversion (CYP2D6, CYP2C19, CYP2C9, CYP3A4, CYP3A5):
   Medication list: pheno-differ.txt (1 line).
   CYP2D6 -- on duloxetine (moderate CYP2D6 inhibitor): not converted, the possible diplotypes convert to different phenotypes.
   The genotype phenotype in the table above is unchanged. A phenoconverted phenotype
-  holds while the inhibitor is taken. This is an aid for your clinician, not advice.
+  holds while the inhibitor is taken, and it can last after the last dose: about
+  5 weeks for fluoxetine, by its FDA label. A drug you stopped is not on the list and
+  gets no conversion here: tell your clinician about recent use.
+  This is an aid for your clinician, not advice.
 
 Affected Medications:
 ------------------------------------------------------------------------

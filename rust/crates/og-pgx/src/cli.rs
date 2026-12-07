@@ -636,8 +636,16 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             } else {
                 lines.extend(meds.conversion.lines.iter().cloned());
             }
-            lines.push("  The genotype phenotype in the table above is unchanged. A phenoconverted phenotype".to_owned());
-            lines.push("  holds while the inhibitor is taken. This is an aid for your clinician, not advice.".to_owned());
+            lines.extend(
+                [
+                    "  The genotype phenotype in the table above is unchanged. A phenoconverted phenotype",
+                    "  holds while the inhibitor is taken, and it can last after the last dose: about",
+                    "  5 weeks for fluoxetine, by its FDA label. A drug you stopped is not on the list and",
+                    "  gets no conversion here: tell your clinician about recent use.",
+                    "  This is an aid for your clinician, not advice.",
+                ]
+                .map(str::to_owned),
+            );
         }
     }
     lines.extend([
