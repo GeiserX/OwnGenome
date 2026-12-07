@@ -1,0 +1,1 @@
+- The OwnHealth export of a polygenic score now carries who the score was built for (`applies_to`) and the reports' sex check (`sex_check`), adds a limitation when a score built for one sex is shown with no sex declared, and adds one when its chrX variants were left out, as the reports already say.
