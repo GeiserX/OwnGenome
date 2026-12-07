@@ -3,7 +3,7 @@
 //! counts. Each returns the file it read and its typed data, `None` when
 //! the step wrote nothing, or the note of an unreadable section.
 
-use super::group_c::util::{os_note, table};
+use super::group_c::util::os_note;
 use super::model::{Manifest, RUN_ALL_STEPS, RunStatus, Section, State, is_stale, obj, opt_s};
 pub use crate::callability::OwnerStatus;
 use crate::callability::{CALLABLE_SHARE, CallableBases};
@@ -82,7 +82,18 @@ pub fn num(x: Option<&str>) -> Option<f64> {
 /// The rows of a tab-separated table with a header, as `csv.DictReader`
 /// reads it. An error is the note of the section.
 pub fn read_tsv(path: &str) -> Result<Vec<DictRow>, String> {
-    table(path, false).map(|t| t.rows)
+    let mut lines = text_lines(path).map_err(|e| os_note(&e))?;
+    let iter = std::iter::from_fn(move || {
+        let mut s = String::new();
+        match lines.read_line(&mut s) {
+            Ok(true) => Some(Ok(s)),
+            Ok(false) => None,
+            Err(e) => Some(Err(e)),
+        }
+    });
+    DictReader::new(iter, '\t', Quoting::Minimal)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| py_error(e.exception(), &e.to_string()))
 }
 
 /// The key and value rows of a step's `key\tvalue` table: a row with an
