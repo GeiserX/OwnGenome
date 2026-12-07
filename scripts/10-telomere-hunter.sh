@@ -63,6 +63,11 @@ echo "=== TelomereHunter complete ==="
 SUMMARY="${OUTPUT_DIR}/${SAMPLE}/${SAMPLE}_summary.tsv"
 if [ -f "$SUMMARY" ]; then
   echo "Summary: $SUMMARY"
-  TEL_CONTENT=$(awk -F'\t' 'NR == 1 {for (i = 1; i <= NF; i++) if ($i == "tel_content") c = i; next} NR == 2 && c {print $c}' "$SUMMARY")
+  # TelomereHunter writes 0 when no read falls in its GC normalization bins:
+  # the ratio is undefined then, not zero.
+  TEL_CONTENT=$(awk -F'\t' '
+    NR == 1 {for (i = 1; i <= NF; i++) {if ($i == "tel_content") c = i; if ($i == "total_reads_with_tel_gc") g = i}; next}
+    NR == 2 && g && $g ~ /^[0-9.]+$/ && $g + 0 == 0 {print "not assessed (no reads in the 48-52% GC normalization bins)"; exit}
+    NR == 2 && c {print $c}' "$SUMMARY")
   echo "Telomere content: ${TEL_CONTENT}"
 fi

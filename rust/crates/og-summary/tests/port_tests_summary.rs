@@ -922,6 +922,33 @@ fn telomere_counts_require_enough_reads_at_the_observed_depth() {
     assert!(matches!(telomere, Value::Object(o) if !o.contains_key("low_reads")));
 }
 
+/// TelomereHunter writes tel_content 0 when no read falls in its GC
+/// normalization bins: that ratio is undefined, not a content of zero.
+#[test]
+fn telomere_content_is_not_assessed_without_gc_normalization_reads() {
+    let d = Sample::new("telomere-zero-gc", "S");
+    let head = "PID\tsample\ttotal_reads\tread_lengths\trepeat_threshold_set\trepeat_threshold_used\tintratel_reads\tgc_bins_for_correction\ttotal_reads_with_tel_gc\ttel_content\n";
+    d.put(
+        TELOMERE,
+        format!("{head}S\ttumor\t620000000\t150\tn=7\t10\t4000\t48-52\t0\t0\n"),
+    );
+    let summary = d.collect();
+    let telomere = data(&summary, "telomere");
+    expect(telomere, "tel_content", r#""not assessed""#);
+    assert!(
+        matches!(at(telomere, "content_check"), Value::Str(s) if s.contains("no reads in the 48-52% GC normalization bins"))
+    );
+    // A content of 0 over a positive count stays a number.
+    d.put(
+        TELOMERE,
+        format!("{head}S\ttumor\t620000000\t150\tn=7\t10\t4000\t48-52\t150000000\t0\n"),
+    );
+    let summary = d.collect();
+    let telomere = data(&summary, "telomere");
+    expect(telomere, "tel_content", r#""0""#);
+    assert!(matches!(telomere, Value::Object(o) if !o.contains_key("content_check")));
+}
+
 #[test]
 fn the_readers_agree_on_clinvar_stars() {
     let statuses = [
