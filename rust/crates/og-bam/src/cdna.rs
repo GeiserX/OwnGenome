@@ -164,6 +164,13 @@ impl Exons {
     fn ends(&self, contig: &str) -> &[i64] {
         self.ends.get(contig).map_or(&[], Vec::as_slice)
     }
+
+    /// Whether `from..to` lies within one merged exon region of `contig`.
+    fn one_exon(&self, contig: &str, from: i64, to: i64) -> bool {
+        let regions = self.regions.get(contig).map_or(&[][..], Vec::as_slice);
+        let i = regions.partition_point(|r| r.1 < to);
+        regions.get(i).is_some_and(|r| r.0 <= from && to <= r.1)
+    }
 }
 
 /// The edge within [`EDGE_SLACK`] of `x`, the nearest (the lower one on a tie).
@@ -880,10 +887,26 @@ impl Locus {
     }
 }
 
+/// Whether two junctions of a locus belong to one spliced copy: they share
+/// an exon edge (an exon skip and the junctions it skips), the exon between
+/// them is one exon region (one junction's acceptor and the next one's
+/// donor lie in it), or one read (by name, so either mate) crosses both.
+/// Two junctions of two neighbouring genes are none of these.
+fn linked(ex: &Exons, contig: &str, found: &Junctions, j: (i64, i64), k: (i64, i64)) -> bool {
+    let ((_, a), (d, _)) = if j <= k { (j, k) } else { (k, j) };
+    j.0 == k.0
+        || j.1 == k.1
+        || (a < d && ex.one_exon(contig, a, d))
+        || found[&j]
+            .iter()
+            .any(|(name, _)| found[&k].iter().any(|(other, _)| other == name))
+}
+
 /// The listed loci of one contig, by position: junctions with
 /// [`MIN_READS`] reads, grouped while each donor lies within [`LOCUS_GAP`]
-/// of the group's furthest acceptor, kept with [`MIN_JUNCTIONS`] or more.
-pub fn loci(contig: &str, found: &Junctions) -> Vec<Locus> {
+/// of the group's furthest acceptor, then split into the junctions
+/// [`linked`] to each other, each part kept with [`MIN_JUNCTIONS`] or more.
+pub fn loci(ex: &Exons, contig: &str, found: &Junctions) -> Vec<Locus> {
     let mut kept: Vec<(i64, i64)> = found
         .iter()
         .filter(|(_, k)| k.len() >= MIN_READS)
@@ -900,10 +923,27 @@ pub fn loci(contig: &str, found: &Junctions) -> Vec<Locus> {
             _ => groups.push((vec![(d, a)], a)),
         }
     }
-    groups
+    let mut parts: Vec<Vec<(i64, i64)>> = Vec::new();
+    for (js, _) in groups {
+        // Join each junction to every earlier part it is linked to.
+        let mut split: Vec<Vec<(i64, i64)>> = Vec::new();
+        for j in js {
+            let (joined, rest): (Vec<_>, Vec<_>) = split
+                .into_iter()
+                .partition(|p| p.iter().any(|&k| linked(ex, contig, found, j, k)));
+            let mut part: Vec<(i64, i64)> = joined.into_iter().flatten().collect();
+            part.push(j);
+            part.sort_unstable();
+            split = rest;
+            split.push(part);
+        }
+        split.sort_unstable();
+        parts.extend(split);
+    }
+    parts
         .into_iter()
-        .filter(|(js, _)| js.len() >= MIN_JUNCTIONS)
-        .map(|(js, _)| {
+        .filter(|js| js.len() >= MIN_JUNCTIONS)
+        .map(|js| {
             let reads: FxHashSet<&ReadKey> = js.iter().flat_map(|j| &found[j]).collect();
             Locus {
                 contig: contig.to_owned(),
@@ -951,7 +991,7 @@ pub fn scan(bam: &str, ex: &Exons, workers: usize) -> Result<(Vec<Locus>, usize,
                     let Some(&(tid, name)) = shared.get(i) else {
                         break;
                     };
-                    let got = scan_contig(bam, tid, name, ex).map(|f| loci(name, &f));
+                    let got = scan_contig(bam, tid, name, ex).map(|f| loci(ex, name, &f));
                     let failed = got.is_err();
                     results.lock().expect("no worker panics")[i] = Some(got);
                     if failed {
@@ -1442,7 +1482,7 @@ mod tests {
         let ex = exons_of(&[E1, E2, E3], &format!("scan-{kind}"));
         let mut reads = scan_fixture(kind);
         reads.extend_from_slice(extra);
-        loci("chrT", &found(&ex, &reads))
+        loci(&ex, "chrT", &found(&ex, &reads))
             .iter()
             .map(Locus::cells)
             .collect()
@@ -1608,9 +1648,59 @@ mod tests {
         ] {
             f.insert(j, names.iter().map(|n| key(n)).collect());
         }
-        let got = loci("chrT", &f);
+        let got = loci(&ex, "chrT", &f);
         assert_eq!(got.len(), 1, "the far junction stands alone");
         assert_eq!((got[0].start, got[0].end, got[0].reads), (100, 601, 3));
-        drop(ex);
+    }
+
+    #[test]
+    fn two_lone_junctions_of_neighbouring_genes_are_no_locus() {
+        // Gene A: exons 1000-1200, 2000-2200, 3000-3200. Gene B, 5 kb on:
+        // 8000-8200, 9000-9200, 10000-10200.
+        let ex = exons_of(
+            &[
+                (1000, 1200),
+                (2000, 2200),
+                (3000, 3200),
+                (8000, 8200),
+                (9000, 9200),
+                (10000, 10200),
+            ],
+            "genes",
+        );
+        let key = |n: &str| (n.as_bytes().into(), true);
+        let junctions = |list: &[((i64, i64), [&str; 2])]| {
+            let mut f = Junctions::default();
+            for (j, names) in list {
+                f.insert(*j, names.iter().map(|n| key(n)).collect());
+            }
+            f
+        };
+        // One junction in each gene, separate reads: no locus.
+        let lone = junctions(&[((1200, 2000), ["a", "b"]), ((8200, 9000), ["c", "d"])]);
+        assert_eq!(loci(&ex, "chrT", &lone), vec![]);
+        // Two junctions of one gene, joined by the exon between them: a locus.
+        let one = junctions(&[((1200, 2000), ["a", "b"]), ((2200, 3000), ["c", "d"])]);
+        let got = loci(&ex, "chrT", &one);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].start, got[0].end, got[0].reads), (1200, 3001, 4));
+        // Both genes with two junctions each: two loci, not one.
+        let both = junctions(&[
+            ((1200, 2000), ["a", "b"]),
+            ((2200, 3000), ["c", "d"]),
+            ((8200, 9000), ["e", "f"]),
+            ((9200, 10000), ["g", "h"]),
+        ]);
+        let got = loci(&ex, "chrT", &both);
+        assert_eq!(
+            got.iter().map(|l| (l.start, l.end)).collect::<Vec<_>>(),
+            vec![(1200, 3001), (8200, 10001)]
+        );
+        // An exon skip shares the donor of the junction it skips: a locus.
+        let skip = junctions(&[((1200, 2000), ["a", "b"]), ((1200, 3000), ["c", "d"])]);
+        assert_eq!(loci(&ex, "chrT", &skip).len(), 1);
+        // A read across both junctions links them even with no shared exon.
+        let read = junctions(&[((1200, 2000), ["a", "b"]), ((8200, 9000), ["b", "c"])]);
+        assert_eq!(loci(&ex, "chrT", &read).len(), 1);
     }
 }
