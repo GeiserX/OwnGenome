@@ -609,7 +609,9 @@ fn the_home_headline_counts_a_review_finding_that_asks_a_clinician() {
     for (body, want) in [
         (FOLLOW_UP_RUNS, asks),
         (
-            FOLLOW_UP_RUNS.replace("\"follow_up\": 1", "\"follow_up\": 0").leak() as &'static str,
+            FOLLOW_UP_RUNS
+                .replace("\"follow_up\": 1", "\"follow_up\": 0")
+                .leak() as &'static str,
             plain,
         ),
     ] {
