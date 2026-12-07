@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! og couple screen --pedigree P.tsv --genes assets/carrier_genes.tsv
-//!                  --clinvar ID=HITS.vcf ... [--delly ID=SV.vcf.gz ...]
+//!                  --clinvar ID=HITS.vcf ... [--cdna ID=CDNA_CHECK.tsv ...]
+//!                  [--delly ID=SV.vcf.gz ...]
 //!                  [--eh ID=EH.vcf ...] [--smn ID=SMN.tsv ...]
 //!                  [--exons EXONS.bed] [--benign-sv BENIGN_LOSS.bed]
 //!                  [--cn-intervals ID=CN_INTERVALS.tsv ...] [--cnvpytor ID=CNVS.vcf.gz ...]
@@ -36,7 +37,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 
 const USAGE: &str =
-    "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--delly ID=VCF]
+    "usage: og couple screen --pedigree PEDIGREE --genes GENES [--clinvar ID=VCF] [--cdna ID=TSV] [--delly ID=VCF]
                         [--eh ID=VCF] [--smn ID=TSV] [--cn-intervals ID=TSV] [--cyp21a2 ID=TSV]
                         [--cnvpytor ID=VCF] [--exons BED] [--benign-sv BED] [--par-bed BED]
                         [--declared-sex ID=SEX] --out-dir OUT_DIR
@@ -54,6 +55,7 @@ const SPEC: Spec = Spec {
         ("--smn", Kind::Append),
         ("--cn-intervals", Kind::Append),
         ("--cyp21a2", Kind::Append),
+        ("--cdna", Kind::Append),
         ("--cnvpytor", Kind::Append),
         ("--exons", Kind::One),
         ("--benign-sv", Kind::One),
@@ -65,8 +67,9 @@ const SPEC: Spec = Spec {
 };
 
 /// The per-sample inputs, in the order they are checked.
-const INPUTS: [&str; 7] = [
+const INPUTS: [&str; 8] = [
     "clinvar",
+    "cdna",
     "delly",
     "eh",
     "smn",
@@ -275,8 +278,30 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                     "Carrier deletion alleles of {s}: no interval table (step 35)."
                 ));
             }
-            let cv = findings::clinvar(of("clinvar", s).unwrap_or_default(), s, &list, sex, &par)?;
+            // Step 06's cDNA read check: a flagged hit stays a finding,
+            // marked low-confidence and kept out of the transmission model.
+            let flagged = of("cdna", s)
+                .map(findings::cdna_flagged)
+                .transpose()?
+                .unwrap_or_default();
+            let cv = findings::clinvar(
+                of("clinvar", s).unwrap_or_default(),
+                s,
+                &list,
+                sex,
+                &par,
+                &flagged,
+            )?;
             let mut f = cv.findings;
+            let cdna_marked = f
+                .iter()
+                .filter(|x| x.text.contains(findings::CDNA_FLAG))
+                .count();
+            if cdna_marked > 0 {
+                gaps.push(format!(
+                    "ClinVar hits of {s}: {cdna_marked} flagged by step 06's cDNA read check (possible cDNA/transgene contamination); they are shown but not used for a chance for a child until their reads are checked."
+                ));
+            }
             let low = f.iter().filter(|x| x.hypomorph.is_none() && x.low).count();
             let mut info = Assessed {
                 clinvar: format!(

@@ -1371,6 +1371,77 @@ fn a_half_call_is_one_copy() {
     assert_eq!(cell(&r, "CFTR", "genotype_model"), "ar_het_cross");
 }
 
+/// A hit step 06's cDNA read check flagged stays visible, marked, and is
+/// kept out of the transmission model; the same hit, not flagged, is
+/// modelled.
+#[test]
+fn a_cdna_flagged_hit_is_shown_but_not_modelled() {
+    let f = Fixture::new();
+    let t = Dir::new("cdna");
+    let hit = f
+        .hit("CFTR", "0/1", 0)
+        .replace(";CLNSIG=", ";CLNDN=Cystic_fibrosis;CLNSIG=");
+    let (chrom, pos) = f.mid("CFTR", 0);
+    let v = t.put("hit.vcf", &format!("{HEAD}{hit}"));
+    let ped = t.put("pedigree.tsv", PED);
+    let check = |verdict: &str| {
+        format!(
+            "chrom\tpos\tref\talt\talt_reads\talt_clipped\tref_reads\tref_clipped\tcdna_check\tcdna_note\tconstruct_site\n\
+             {chrom}\t{pos}\tA\tG\t9\t9\t6\t0\t{verdict}\t.\t\n"
+        )
+    };
+    let flagged = t.put("flagged.tsv", &check("flagged"));
+    let clear = t.put("clear.tsv", &check("clear"));
+    let screen = |name: &str, b_check: &str| {
+        let out = t.path(name);
+        let (a, b) = (format!("A={v}"), format!("B={v}"));
+        let (ca, cb) = (format!("A={clear}"), format!("B={b_check}"));
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--par-bed",
+                &f.par,
+                "--clinvar",
+                &a,
+                "--clinvar",
+                &b,
+                "--cdna",
+                &ca,
+                "--cdna",
+                &cb,
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        (
+            by_gene(&format!("{out}/couple_A_B.tsv")),
+            read(&format!("{out}/couple_A_B.md")),
+        )
+    };
+    let (r, md) = screen("flagged", &flagged);
+    assert!(
+        cell(&r, "CFTR", "findings_b").contains("flagged by step 06's cDNA read check"),
+        "{r:?}"
+    );
+    assert!(!cell(&r, "CFTR", "findings_a").contains("cDNA"));
+    assert_eq!(cell(&r, "CFTR", "genotype_model"), ".");
+    assert_eq!(
+        cell(&r, "CFTR", "offspring_risk"),
+        "condition-specific review"
+    );
+    assert!(
+        md.contains("ClinVar hits of B: 1 flagged by step 06's cDNA read check"),
+        "{md}"
+    );
+    let (r, _) = screen("clear", &clear);
+    assert_eq!(cell(&r, "CFTR", "genotype_model"), "ar_het_cross");
+}
+
 #[test]
 fn genes_rebuilds_the_list() {
     let t = Dir::new("genes");

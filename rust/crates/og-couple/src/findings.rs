@@ -242,14 +242,68 @@ pub struct Clinvar {
     pub aside: Vec<String>,
 }
 
+/// The words a finding the cDNA read check flagged carries.
+pub const CDNA_FLAG: &str = ", flagged by step 06's cDNA read check: possible cDNA/transgene contamination, check the reads";
+
+/// A variant of step 06's hits: chromosome, position, ref and alt.
+pub type VariantKey = (String, i128, String, String);
+
+/// The variants step 06's cDNA read check flagged (`cdna_check` is
+/// `flagged`) in `<sample>_clinvar_cdna_check.tsv`.
+pub fn cdna_flagged(path: &str) -> Result<HashSet<VariantKey>, Die> {
+    let mut header: Option<Vec<String>> = None;
+    let mut out = HashSet::new();
+    each_line(path, Utf8::Replace, |line| {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let Some(h) = &header else {
+            header = Some(cells.iter().map(|c| (*c).to_owned()).collect());
+            return Ok(());
+        };
+        let at = |k: &str| {
+            h.iter()
+                .position(|c| c == k)
+                .and_then(|i| cells.get(i).copied())
+        };
+        if at("cdna_check") == Some("flagged")
+            && let (Some(chrom), Some(pos), Some(r), Some(a)) = (
+                at("chrom"),
+                at("pos").and_then(|p| p.parse().ok()),
+                at("ref"),
+                at("alt"),
+            )
+        {
+            out.insert((chrom.to_owned(), pos, r.to_owned(), a.to_owned()));
+        }
+        Ok(())
+    })?;
+    match header {
+        // An empty table holds no flag.
+        None => Ok(out),
+        Some(h)
+            if ["chrom", "pos", "ref", "alt", "cdna_check"]
+                .iter()
+                .all(|c| h.iter().any(|x| x == c)) =>
+        {
+            Ok(out)
+        }
+        _ => Err(Die::one(format!(
+            "{path}: not step 06's cDNA read check (chrom, pos, ref, alt and cdna_check columns)"
+        ))),
+    }
+}
+
 /// Step 06's hits in listed genes. Preserve uncertain and low-function
-/// alleles for review without using them in a transmission model.
+/// alleles for review without using them in a transmission model. A hit
+/// the cDNA read check flagged (`cdna_flagged`) stays a finding, marked
+/// low-confidence and not modelled: its reads may come from contaminating
+/// cDNA or vector DNA, not from the genome.
 pub fn clinvar(
     path: &str,
     sample: &str,
     list: &CarrierList,
     sex: Option<&str>,
     par: &Pars,
+    cdna_flagged: &HashSet<VariantKey>,
 ) -> Result<Clinvar, Die> {
     let mut out = Clinvar {
         findings: Vec::new(),
@@ -322,11 +376,16 @@ pub fn clinvar(
                 Zygosity::Hemizygous => sex == Some("male") && matches!(gt, "1" | "1/1" | "1|1"),
             };
         let variant = format!("{}:{} {}>{}", h.chrom, h.pos, h.reference, h.alt);
-        let low = if h.low_confidence {
+        let flagged =
+            cdna_flagged.contains(&(h.chrom.clone(), h.pos, h.reference.clone(), h.alt.clone()));
+        let mut low = if h.low_confidence {
             format!(", {}", low_text(&h))
         } else {
             String::new()
         };
+        if flagged {
+            low.push_str(CDNA_FLAG);
+        }
         for g in h.gene.split(',') {
             let Some(gene) = list.get(g) else { continue };
             if h.call_evidence.is_some() {
@@ -369,7 +428,7 @@ pub fn clinvar(
                         z.copies(),
                     );
                     f.hypomorph = Some(sev.name.clone());
-                    f.low = h.low_confidence;
+                    f.low = h.low_confidence || flagged;
                     out.findings.push(f);
                 }
                 continue;
@@ -406,8 +465,9 @@ pub fn clinvar(
                 stars_text(h.stars)
             );
             let mut f = Finding::new(g, text, z.copies());
-            f.low = h.low_confidence;
+            f.low = h.low_confidence || flagged;
             f.modelable_gt = modelable_gt
+                && !flagged
                 && h.gq.is_some()
                 && h.dp.is_some()
                 && matches!(r[6], "PASS" | ".")
