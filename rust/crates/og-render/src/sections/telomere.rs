@@ -22,6 +22,15 @@ fn grouped(v: &Value, path: &str) -> Result<String, Malformed> {
     }
 }
 
+/// The content with its unit, or why it was not assessed: TelomereHunter
+/// writes 0 when no read falls in its GC normalization bins.
+pub fn content(d: &Section<'_>) -> Result<String, Malformed> {
+    match d.get("content_check")?.filter(|v| crate::model::truthy(v)) {
+        Some(c) => Ok(format!("not assessed ({})", py(c)?)),
+        None => Ok(format!("{} {TELOMERE_UNIT}", py(d.need("tel_content")?)?)),
+    }
+}
+
 /// The read count under the telomere value, and the warning when it is too
 /// thin, the same in both reports.
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
@@ -67,10 +76,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let mut w = head.lines;
     if head.ran {
         let d = s.section("telomere");
-        w.push(format!(
-            "  Telomere content: {} {TELOMERE_UNIT}",
-            py(d.need("tel_content")?)?
-        ));
+        w.push(format!("  Telomere content: {}", content(&d)?));
         w.extend(lines(&d)?.into_iter().map(|l| format!("  {l}")));
         w.push(format!("  {TELOMERE_NOTE}"));
         w.push(String::new());
@@ -83,7 +89,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let d = s.section("telomere");
     let mut body = vec![Line::Stat(
         "Telomere content".to_owned(),
-        Inline::Text(d.get("tel_content")?.map_or(Ok(".".to_owned()), py)?),
+        Inline::Text(
+            match d.get("content_check")?.filter(|v| crate::model::truthy(v)) {
+                Some(_) => content(&d)?,
+                None => d.get("tel_content")?.map_or(Ok(".".to_owned()), py)?,
+            },
+        ),
     )];
     let mut caveats = Vec::new();
     if d.state.ran() || d.state == crate::model::State::Other {
