@@ -1328,8 +1328,9 @@ impl Check {
     }
 
     /// check_vcf_ref_bases: the REF bases of the VCF's first 1000 records
-    /// against REF_FASTA (bcftools norm -c x).
-    fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) {
+    /// against REF_FASTA (bcftools norm -c x); true when it failed the VCF
+    /// as not GRCh38.
+    fn check_vcf_ref_bases(&self, r: &mut Report, img: &str) -> bool {
         let v = format!("/genome/{0}/vcf/{0}.vcf.gz", self.sample);
         let script = r#"set -e
     bcftools view -h "$1" > /tmp/in.vcf
@@ -1347,7 +1348,7 @@ impl Check {
         ]);
         let counts = if rc == 0 { out } else { String::new() };
         let (n, kept) = vcf_counts(&counts);
-        r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref());
+        r.vcf_ref_bases_verdict(n.as_deref(), kept.as_deref())
     }
 
     /// The whole check; its exit status.
@@ -1865,18 +1866,18 @@ fn vcf_counts(counts: &str) -> (Option<String>, Option<String>) {
 
 impl Report<'_> {
     /// The verdict of check_vcf_ref_bases from N records read and KEPT
-    /// records whose REF matched.
-    pub fn vcf_ref_bases_verdict(&mut self, n: Option<&str>, kept: Option<&str>) {
+    /// records whose REF matched; true when it failed the VCF as not GRCh38.
+    pub fn vcf_ref_bases_verdict(&mut self, n: Option<&str>, kept: Option<&str>) -> bool {
         let (Some(n), Some(kept)) = (n.filter(|x| digits(x)), kept.filter(|x| digits(x))) else {
             self.warn("Could not compare the VCF's REF bases with the reference (bcftools norm failed). Check the build yourself:");
             self.say("       docs/vendor-guide.md, Genome Build.");
-            return;
+            return false;
         };
         let n: i64 = n.parse().unwrap_or(0);
         let kept: i64 = kept.parse().unwrap_or(0);
         if n == 0 {
             self.info("VCF has no records to compare with the reference");
-            return;
+            return false;
         }
         let bad = n - kept;
         if bad == 0 {
@@ -1889,11 +1890,13 @@ impl Report<'_> {
             ));
             self.say("       The pipeline needs GRCh38, and every position would be read on the wrong build. Get a GRCh38");
             self.say("       VCF from your provider, or start from the FASTQ (docs/vendor-guide.md, Genome Build).");
+            return true;
         } else {
             self.warn(&format!(
                 "VCF REF bases differ from the reference in {bad} of the first {n} records"
             ));
         }
+        false
     }
 }
 
@@ -2826,6 +2829,12 @@ impl Check {
 
     // --- 5. Sample Data ---------------------------------------------------------------------
 
+    /// The sample section with the samtools and bcftools IMAGES, without
+    /// the reference index or the free space of the whole check.
+    pub fn sample_files(&self, r: &mut Report, images: (String, String)) {
+        self.sample_data(r, None, None, Some(images));
+    }
+
     fn sample_data(
         &self,
         r: &mut Report,
@@ -2916,6 +2925,12 @@ impl Check {
 
         let vcf = format!("{sd}/vcf/{sm}.vcf.gz");
         let tbi = format!("{vcf}.tbi");
+        // The containers see GENOME_DIR and the sample folder only: a file
+        // that resolves outside them cannot be read by bcftools or any step.
+        // INPUT=fastq or bam does not read the VCF, so it is not judged then.
+        let vcf_read = !matches!(self.vars.nonempty("INPUT"), Some("fastq" | "bam"));
+        let outside = |p: &str| outside_mounts(p, g, &sd).filter(|_| vcf_read);
+        let mut vcf_outside = false;
         if is_file(&vcf) {
             has_vcf = true;
             let size = std::fs::metadata(&vcf).map_or(0, |m| m.len());
@@ -2923,7 +2938,25 @@ impl Check {
                 "VCF file found: {} MB",
                 fixed(size as f64 / 1_048_576.0, 0)
             ));
-            if is_file(&tbi) {
+            if let Some(target) = outside(&vcf) {
+                vcf_outside = true;
+                r.fail(&format!(
+                    "VCF {vcf} points to {target}, outside GENOME_DIR ({g}): the containers see only GENOME_DIR, so no step can read it"
+                ));
+                r.say(&format!(
+                    "       Copy or move the file into {sd}/vcf/, or make a hard link there if it is on the same disk."
+                ));
+            }
+            if is_file(&tbi)
+                && let Some(target) = outside(&tbi)
+            {
+                r.warn(&format!(
+                    "VCF index {tbi} points to {target}, outside GENOME_DIR ({g}): the containers see only GENOME_DIR, so steps that need the index cannot read it"
+                ));
+                r.say(&format!(
+                    "       Copy or move the file into {sd}/vcf/, or make a hard link there if it is on the same disk."
+                ));
+            } else if is_file(&tbi) {
                 r.pass("VCF index (.tbi) present");
             } else {
                 r.warn("VCF index not found. Create it before running VCF-dependent steps:");
@@ -3033,13 +3066,21 @@ impl Check {
         }
 
         let mut vcf_header = None;
-        if has_vcf && engine {
+        // The VCF's build failed: the suggestion below names the fix, not a run.
+        let mut vcf_wrong_build = false;
+        if has_vcf && engine && !vcf_outside {
             let vc = format!("/genome/{sm}/vcf/{sm}.vcf.gz");
             let (rc, h) = self.run_in(&[&bcftools, "bcftools", "view", "-h", &vc]);
             if rc == 0 {
                 vcf_header = Some(h);
             } else {
                 r.fail("Could not read the VCF header (bcftools view -h failed): the VCF is unreadable or not a VCF");
+                if is_symlink(&vcf) {
+                    r.say("       The VCF is a symbolic link. The containers see GENOME_DIR as /genome, so a link with an");
+                    r.say(&format!(
+                        "       absolute path does not resolve there. Copy or move the file into {sd}/vcf/, or use a relative link."
+                    ));
+                }
             }
         }
 
@@ -3059,6 +3100,7 @@ impl Check {
                 r.pass("VCF genome build: GRCh38");
             } else if chr1 == "249250621" {
                 r.fail("VCF genome build: GRCh37/hg19 — not compatible with this pipeline");
+                vcf_wrong_build = true;
             } else {
                 if !chr1.is_empty() {
                     r.warn(&format!("VCF chr1 length ({chr1}) is neither GRCh38's (248956422) nor GRCh37's (249250621)"));
@@ -3069,7 +3111,7 @@ impl Check {
                         "VCF header has no ##contig lines, so it does not show the genome build",
                     );
                 }
-                self.check_vcf_ref_bases(r, &bcftools);
+                vcf_wrong_build = self.check_vcf_ref_bases(r, &bcftools);
             }
 
             // One sample per run: a joint-called VCF holds one column per person.
@@ -3147,6 +3189,12 @@ impl Check {
             r.say(&format!(
                 "       or step by step, starting with:  ./scripts/03-deepvariant.sh {sm}"
             ));
+        } else if has_vcf && vcf_outside {
+            r.info("Suggested: none yet. Move the VCF into the sample folder (see the [FAIL] above), then run this check again.");
+        } else if has_vcf && vcf_wrong_build {
+            r.info("Suggested: none yet. The VCF is not on GRCh38, so the pipeline cannot use it.");
+            r.say("       Get a GRCh38 VCF from your provider, or start from the FASTQ (docs/vendor-guide.md, Genome Build).");
+            r.say("       Then run this check again.");
         } else if has_vcf {
             r.info("Suggested: Path C (VCF already available)");
             r.say(&hint);
@@ -3207,6 +3255,23 @@ impl Check {
             (_, None) => "0".to_owned(),
         }
     }
+}
+
+/// Whether P is itself a symbolic link.
+fn is_symlink(p: &str) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Where P really is, when that is outside GENOME (mounted at /genome) and
+/// outside SAMPLE_DIR (mounted at /genome/SAMPLE): a container cannot read
+/// it. None when it resolves inside either, or cannot be resolved.
+fn outside_mounts(p: &str, genome: &str, sample_dir: &str) -> Option<String> {
+    let target = std::fs::canonicalize(p).ok()?;
+    let inside = [genome, sample_dir]
+        .iter()
+        .filter_map(|d| std::fs::canonicalize(d).ok())
+        .any(|d| target.starts_with(d));
+    (!inside).then(|| target.to_string_lossy().into_owned())
 }
 
 /// `grep -oE '[<,]length=[0-9]+' | cut -d= -f2` of one ##contig line: each

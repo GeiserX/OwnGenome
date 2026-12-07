@@ -653,3 +653,180 @@ fn stale_index_warns_for_raw_byte_filename() {
     );
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A Check of SAMPLE over GENOME whose container engine is a fake that
+/// answers `bcftools view -h /genome/...` with the header lines of the file,
+/// as a container that sees only GENOME at /genome would: a file that
+/// resolves outside GENOME cannot be read. Its output and failure count.
+fn sample_section(genome: &Path, sample: &str, extra: &[(&str, &str)]) -> (String, u32) {
+    let engine = genome.parent().unwrap().join("fake-engine");
+    let g = genome.canonicalize().unwrap();
+    std::fs::write(
+        &engine,
+        format!(
+            r#"#!/usr/bin/env bash
+g='{}'
+while [ $# -gt 0 ] && [ "$1" != bcftools ]; do shift; done
+[ "${{1:-}} ${{2:-}} ${{3:-}}" = "bcftools view -h" ] || exit 1
+f=$(realpath "$g${{4#/genome}}" 2>/dev/null) || exit 1
+case "$f" in "$g"/*) grep '^#' "$f" ;; *) exit 1 ;; esac
+"#,
+            g.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&engine, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut env = BTreeMap::from([
+        ("GENOME_DIR".to_owned(), genome.to_str().unwrap().to_owned()),
+        (
+            "CONTAINER_ENGINE".to_owned(),
+            engine.to_str().unwrap().to_owned(),
+        ),
+    ]);
+    env.extend(
+        extra
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+    );
+    let c = Check::new(&root(), Vars::from_map(env), sample).unwrap();
+    let mut out = Vec::new();
+    let mut r = Report::new(&mut out, Colors::default());
+    c.sample_files(
+        &mut r,
+        ("samtools:test".to_owned(), "bcftools:test".to_owned()),
+    );
+    let failures = r.failures;
+    (String::from_utf8(out).unwrap(), failures)
+}
+
+/// A synthetic one-sample VCF header with chr1 of LENGTH.
+fn vcf_with_chr1(length: &str) -> String {
+    format!(
+        "##fileformat=VCFv4.2\n##contig=<ID=chr1,length={length}>\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tSAMPLE_A\n"
+    )
+}
+
+/// A GRCh37 VCF fails its build check, and the suggestion then names the
+/// fix (a GRCh38 VCF or the FASTQ), never a run of the pipeline. A GRCh38
+/// VCF still gets Path C.
+#[test]
+fn a_grch37_vcf_is_not_suggested_a_run() {
+    let d = scratch("vcf-build");
+    let g = d.join("genome");
+    let vcf_dir = g.join("s1/vcf");
+    std::fs::create_dir_all(&vcf_dir).unwrap();
+    std::fs::write(vcf_dir.join("s1.vcf.gz"), vcf_with_chr1("249250621")).unwrap();
+    std::fs::write(vcf_dir.join("s1.vcf.gz.tbi"), "idx").unwrap();
+
+    let (out, failures) = sample_section(&g, "s1", &[]);
+    assert!(
+        out.contains("[FAIL]  VCF genome build: GRCh37/hg19"),
+        "{out}"
+    );
+    assert_eq!(failures, 1, "{out}");
+    assert!(
+        out.contains("Get a GRCh38 VCF from your provider, or start from the FASTQ"),
+        "{out}"
+    );
+    for run in [
+        "Path C",
+        "Whole pipeline",
+        "run-all.sh",
+        "06-clinvar-screen.sh",
+    ] {
+        assert!(
+            !out.contains(run),
+            "suggests {run:?} on a GRCh37 VCF:\n{out}"
+        );
+    }
+
+    std::fs::write(vcf_dir.join("s1.vcf.gz"), vcf_with_chr1("248956422")).unwrap();
+    let (out, failures) = sample_section(&g, "s1", &[]);
+    assert_eq!(failures, 0, "{out}");
+    assert!(out.contains("[OK]    VCF genome build: GRCh38"), "{out}");
+    assert!(
+        out.contains("Suggested: Path C (VCF already available)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Whole pipeline:  ./scripts/run-all.sh s1"),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A VCF and index linked from outside GENOME_DIR: the check names the
+/// link and the fix (copy, move or hard link the file in) instead of a bare
+/// unreadable header, fails, and suggests no run. A relative link inside
+/// GENOME_DIR is fine, and INPUT=bam does not judge the VCF.
+#[test]
+fn a_vcf_linked_from_outside_genome_dir_is_named() {
+    use std::os::unix::fs::symlink;
+
+    let d = scratch("vcf-link");
+    let g = d.join("genome");
+    let vcf_dir = g.join("s1/vcf");
+    std::fs::create_dir_all(&vcf_dir).unwrap();
+    let elsewhere = d.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("x.vcf.gz"), vcf_with_chr1("248956422")).unwrap();
+    std::fs::write(elsewhere.join("x.vcf.gz.tbi"), "idx").unwrap();
+    symlink(elsewhere.join("x.vcf.gz"), vcf_dir.join("s1.vcf.gz")).unwrap();
+    symlink(
+        elsewhere.join("x.vcf.gz.tbi"),
+        vcf_dir.join("s1.vcf.gz.tbi"),
+    )
+    .unwrap();
+
+    let (out, failures) = sample_section(&g, "s1", &[]);
+    assert!(
+        out.contains("[FAIL]  VCF ") && out.contains("outside GENOME_DIR"),
+        "{out}"
+    );
+    assert!(
+        out.contains("[WARN]  VCF index ") && out.contains("Copy or move the file into"),
+        "{out}"
+    );
+    assert!(!out.contains("VCF index (.tbi) present"), "{out}");
+    assert!(!out.contains("Could not read the VCF header"), "{out}");
+    assert!(!out.contains("Path C"), "{out}");
+    assert_eq!(failures, 1, "{out}");
+
+    // INPUT=bam does not read the VCF, so its place is not judged.
+    let (out, _) = sample_section(&g, "s1", &[("INPUT", "bam")]);
+    assert!(!out.contains("outside GENOME_DIR"), "{out}");
+
+    // A relative link to a file inside GENOME_DIR resolves in the container.
+    std::fs::remove_file(vcf_dir.join("s1.vcf.gz")).unwrap();
+    std::fs::remove_file(vcf_dir.join("s1.vcf.gz.tbi")).unwrap();
+    std::fs::rename(elsewhere.join("x.vcf.gz"), g.join("x.vcf.gz")).unwrap();
+    std::fs::rename(elsewhere.join("x.vcf.gz.tbi"), g.join("x.vcf.gz.tbi")).unwrap();
+    symlink("../../x.vcf.gz", vcf_dir.join("s1.vcf.gz")).unwrap();
+    symlink("../../x.vcf.gz.tbi", vcf_dir.join("s1.vcf.gz.tbi")).unwrap();
+    let (out, failures) = sample_section(&g, "s1", &[]);
+    assert!(!out.contains("outside GENOME_DIR"), "{out}");
+    assert!(out.contains("VCF index (.tbi) present"), "{out}");
+    assert!(out.contains("[OK]    VCF genome build: GRCh38"), "{out}");
+    assert_eq!(failures, 0, "{out}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// An unreadable VCF header is a [FAIL] and counts as one, so the summary
+/// cannot say all critical checks passed.
+#[test]
+fn an_unreadable_vcf_header_counts_as_a_failure() {
+    let d = scratch("vcf-unreadable");
+    let g = d.join("genome");
+    let vcf_dir = g.join("s1/vcf");
+    std::fs::create_dir_all(&vcf_dir).unwrap();
+    // No header lines: the fake bcftools exits 1, as on a file that is not a VCF.
+    std::fs::write(vcf_dir.join("s1.vcf.gz"), "not a vcf\n").unwrap();
+    std::fs::write(vcf_dir.join("s1.vcf.gz.tbi"), "idx").unwrap();
+    let (out, failures) = sample_section(&g, "s1", &[]);
+    assert!(
+        out.contains("[FAIL]  Could not read the VCF header"),
+        "{out}"
+    );
+    assert_eq!(failures, 1, "{out}");
+    let _ = std::fs::remove_dir_all(&d);
+}
