@@ -493,9 +493,9 @@ fn metrics(req: &mut Req<'_>) -> io::Result<()> {
             },
         ) {
             ops::OpsState::Ok(o) => cards.push((name, o)),
-            ops::OpsState::Error(_) => {
+            ops::OpsState::Error(e) => {
                 errors += 1;
-                eprintln!("og live serve: {name}: run health not read");
+                eprintln!("og live serve: {name}: run health not read: {e}");
             }
         }
     }
@@ -609,8 +609,8 @@ fn results(req: &mut Req<'_>, name: &str) -> io::Result<()> {
     let (st, events) = live.base_state(&run);
     let v = live.base_json(&st, events.len());
     let summary = live.summary_with_error(name, &d, &st);
-    let out = run_results(live, &run, summary, get(&v, "steps")).unwrap_or_else(|_| {
-        eprintln!("og live serve: results of {} not built", run.name);
+    let out = run_results(live, &run, summary, get(&v, "steps")).unwrap_or_else(|e| {
+        eprintln!("og live serve: results of {} not built: {e}", run.name);
         note(
             &run.name,
             "The results could not be read; the report and the Progress tab still work.",
