@@ -80,9 +80,11 @@ case "$sub" in
     fi
     exit 0 ;;
   view)
-    if $h; then printf '##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n'; exit 0; fi
+    if $h; then printf '##fileformat=VCFv4.2\n##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tsample\n'; exit 0; fi
     case " ${args} " in *" -H "*) printf 'chr1\t100\t.\tA\tG\t50\tPASS\t.\tGT\t0/1\n'; exit 0 ;; esac ;;
-  query) [ -z "$out" ] || : > "$out"; exit 0 ;;
+  query)
+    case " ${args} " in *" -l "*) echo sample ;; esac
+    [ -z "$out" ] || : > "$out"; exit 0 ;;
 esac
 if [ "$sub" = norm ] && [[ "$out" == *clinvar_pathogenic_chr.norm* ]]; then
   lock="${GENOME_DIR}/clinvar/.norm.lock"

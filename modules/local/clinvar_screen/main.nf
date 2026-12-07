@@ -173,6 +173,21 @@ process CLINVAR_SCREEN {
         echo "ERROR: no records left after the '\${FILTER}' filter on the shared contigs" >&2
         exit 1
     fi
+    # The hits need genotype calls: a record counts when its GT holds an
+    # allele index (0/0, ./1 and a haploid 1 do; ./. and . do not). With none,
+    # every ClinVar allele would read as not carried and the screen would
+    # report zero hits, so it stops (as scripts/06 does).
+    bcftools view -h ${meta.id}_pass.vcf.gz > pass_header.txt
+    CALLED=0
+    if grep -q '^##FORMAT=<ID=GT,' pass_header.txt && [ -n "\$(bcftools query -l ${meta.id}_pass.vcf.gz)" ]; then
+        CALLED=\$(bcftools view -H -i 'GT~"[0-9]"' ${meta.id}_pass.vcf.gz | wc -l | tr -d ' ')
+    fi
+    if [ "\${CALLED}" -eq 0 ]; then
+        echo "ERROR: ${vcf} has no called genotype at ClinVar's positions (no GT, or GT ./. throughout)." >&2
+        echo "The ClinVar screen cannot tell which alleles this sample carries, so it stops instead of reporting zero hits." >&2
+        echo "Use a VCF with this sample's genotype calls." >&2
+        exit 1
+    fi
 
     # Step 2b: the combined alleles. A caller can write one complex allele (a
     # delins) as two records a few bases apart on the same haplotype; matched
