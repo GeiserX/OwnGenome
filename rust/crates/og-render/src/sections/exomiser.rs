@@ -5,20 +5,13 @@ use pycompat::json::Value;
 
 use crate::model::{
     Card, Cell, HtmlPart, Inline, Layout, Line, Malformed, Section, State, Summary, Table, get,
-    is_str, need, py, truthy,
+    is_str, list, need, py, truthy,
 };
 use crate::notes::EXOMISER_NOTE;
+use crate::sections::clinvar::viewer_of;
 use crate::{html, text};
 
 const PATH: &str = "sections.exomiser.data";
-
-fn list<'a>(v: Option<&'a Value>, path: &str) -> Result<&'a [Value], Malformed> {
-    match v {
-        None => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Malformed(format!("{path} is not a list"))),
-    }
-}
 
 /// The terms searched, each with its label when it has one; `.` for none.
 pub fn terms(d: &Section<'_>) -> Result<String, Malformed> {
@@ -36,63 +29,6 @@ pub fn terms(d: &Section<'_>) -> Result<String, Malformed> {
     } else {
         out.join(", ")
     })
-}
-
-/// The loci written in `text` (`chr1:100`, `chr1:5-90`): the span of
-/// every position on the first one's chromosome, as the Viewer cell opens
-/// it; `None` when the text names no locus.
-pub fn locus_span(text: &str) -> Option<(String, u128, u128)> {
-    let b = text.as_bytes();
-    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'.';
-    let digits = |i: usize| b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-    let mut found: Vec<(&str, u128, Option<u128>)> = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        let w = b[i..].iter().take_while(|c| word(**c)).count();
-        let colon = i + w;
-        let n = if w > 0 && colon < b.len() && b[colon] == b':' {
-            digits(colon + 1)
-        } else {
-            0
-        };
-        if n == 0 {
-            i += 1;
-            continue;
-        }
-        let a = colon + 1;
-        let mut end = a + n;
-        let mut second = None;
-        if end < b.len() && b[end] == b'-' {
-            let m = digits(end + 1);
-            if m > 0 {
-                second = text[end + 1..end + 1 + m].parse().ok();
-                end += 1 + m;
-            }
-        }
-        found.push((&text[i..colon], text[a..a + n].parse().ok()?, second));
-        i = end;
-    }
-    let chrom = found.first()?.0;
-    let pos: Vec<u128> = found
-        .iter()
-        .filter(|f| f.0 == chrom)
-        .flat_map(|f| std::iter::once(f.1).chain(f.2))
-        .collect();
-    Some((chrom.to_owned(), *pos.iter().min()?, *pos.iter().max()?))
-}
-
-/// The Viewer cell of a row whose locus is written in its variant text.
-fn viewer_of(text: &str) -> Cell {
-    match locus_span(text) {
-        Some((chrom, start, end)) if start != 0 && !chrom.is_empty() => {
-            Cell::Viewer(Some(if end != start {
-                format!("{chrom}:{start}-{end}")
-            } else {
-                format!("{chrom}:{start}")
-            }))
-        }
-        _ => Cell::Viewer(None),
-    }
 }
 
 fn genes<'a>(d: &Section<'a>) -> Result<&'a [Value], Malformed> {
@@ -198,7 +134,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 ));
                 row.push(Cell::Text(f("acmg")?));
                 row.push(Cell::Text(f("disease")?));
-                row.push(viewer_of(&variant));
+                row.push(viewer_of(&variant)?);
                 rows.push(row);
             }
         }
@@ -246,23 +182,24 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
 
 #[cfg(test)]
 mod tests {
-    use super::locus_span;
+    use super::{Cell, viewer_of};
 
     #[test]
-    fn the_locus_span_reads_every_position_on_the_first_chromosome() {
+    fn the_viewer_cell_spans_every_position_on_the_first_chromosome() {
+        let at = |t: &str| match viewer_of(t).expect("a cell") {
+            Cell::Viewer(at) => at,
+            _ => panic!("not a Viewer cell"),
+        };
         assert_eq!(
-            locus_span("chr10:123256215 T>G"),
-            Some(("chr10".to_owned(), 123_256_215, 123_256_215))
+            at("chr10:123256215 T>G").as_deref(),
+            Some("chr10:123256215")
         );
         assert_eq!(
-            locus_span("chr1:50 A>G + chr1:90 C>T + chr2:5"),
-            Some(("chr1".to_owned(), 50, 90))
+            at("chr1:50 A>G + chr1:90 C>T + chr2:5").as_deref(),
+            Some("chr1:50-90")
         );
-        assert_eq!(
-            locus_span("DEL chr1:5-90"),
-            Some(("chr1".to_owned(), 5, 90))
-        );
-        assert_eq!(locus_span("chr1-1-A-G"), None);
-        assert_eq!(locus_span("no locus: here"), None);
+        assert_eq!(at("DEL chr1:5-90").as_deref(), Some("chr1:5-90"));
+        assert_eq!(at("chr1-1-A-G"), None);
+        assert_eq!(at("no locus: here"), None);
     }
 }

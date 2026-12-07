@@ -5,8 +5,8 @@
 use pycompat::json::Value;
 
 use crate::model::{
-    Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, get, need, num, py,
-    truthy,
+    Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, get, list, need, num,
+    py, truthy,
 };
 use crate::notes::{self, ROH_BAND_NOTE, ROH_F_NOTE, ROH_NOTE, ROH_UPD_NOTE};
 use crate::{html, text};
@@ -24,14 +24,6 @@ pub fn region(r: &Value, path: &str) -> Result<String, Malformed> {
         out += &format!(" ({} MB in a band left out)", py(m)?);
     }
     Ok(out)
-}
-
-fn list<'a>(v: Option<&'a Value>, path: &str) -> Result<&'a [Value], Malformed> {
-    match v {
-        None => Ok(&[]),
-        Some(Value::Array(a)) => Ok(a),
-        Some(_) => Err(Malformed(format!("{path} is not a list"))),
-    }
 }
 
 /// One line of [`lines`]: a sentence, or caveats joined by spaces, which
