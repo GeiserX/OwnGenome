@@ -1,0 +1,1 @@
+- The step 23 and secondary-findings guides now say that a HIGH-impact prediction is listed for review and never supplies an allele of a recessive pair, and name the current `clinical_assessment.outcome: "unphased"` field instead of the removed `"pair": "possibly biallelic"`.
