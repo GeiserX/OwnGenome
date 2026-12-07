@@ -8,7 +8,7 @@ The most common "pathogenic" finding in any genome is **heterozygous carrier sta
 
 - You have ONE copy of a variant that causes disease when BOTH copies are affected
 - For most recessive conditions, heterozygous carriers are **not clinically affected** (though some carrier states confer subtle phenotypic effects — e.g., sickle cell trait, HFE carriers and iron loading)
-- The primary relevance is for **family planning**: if your partner carries the same gene, each child has a 25% chance of being affected
+- The primary relevance is for **family planning**: if both partners carry a pathogenic variant for the same recessive condition, each child has a 25% chance of inheriting both; whether that causes disease depends on the variants and the condition
 - **Note — MUTYH**: Biallelic (homozygous or compound het) MUTYH carriers have a well-established high colorectal cancer risk. For **monoallelic** (single-copy) carriers, the evidence is more nuanced: some meta-analyses show a modest risk increase, but a counseling framework for moderate-penetrance CRC genes (Genetics in Medicine) notes that risk estimates for monoallelic MUTYH are conflicting and that screening recommendations (e.g., earlier colonoscopy) were historically tied to carriers with a CRC family history. Discuss with a genetic counselor, especially if you have a family history of CRC
 - Examples: GJB2 (hearing loss), CFTR (cystic fibrosis), HFE (hemochromatosis)
 
