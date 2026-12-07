@@ -204,9 +204,11 @@ These genes frequently show up in ClinVar carrier screens. Being a carrier is ve
 |---|---|---|
 | CFTR | Cystic fibrosis | 1 in 25 (European) |
 | GJB2 | Hearing loss (DFNB1) | 1 in 30 |
-| HFE | Hemochromatosis | 1 in 10 (H63D), 1 in 150 (C282Y) |
+| HFE | Hemochromatosis | About 1 in 10 (C282Y) and 1 in 4 (H63D), Northern European |
 | MUTYH | Colorectal cancer risk | 1 in 50 |
 | HEXA | Tay-Sachs disease | 1 in 30 (Ashkenazi), 1 in 300 (general) |
+
+The HFE numbers are the share of people with one copy of the variant (Milman et al., Ann Hematol 2004, doi:10.1007/s00277-004-0874-7). Two copies of C282Y is a different number: about 1 in 156 (UK Biobank, Pilling et al., BMJ 2019, doi:10.1136/bmj.k5222) to 1 in 280 (Denmark). Not everyone with two copies develops iron overload: in UK Biobank, 21.7% of the men and 9.8% of the women had a haemochromatosis diagnosis by the end of follow-up. H63D alone rarely causes it (Hanson et al., Am J Epidemiol 2001, doi:10.1093/aje/154.3.193).
 
 Spinal muscular atrophy is not in this table on purpose. Most SMA carriers have one copy of SMN1 instead of two: a copy-number loss, not a small variant. ClinVar screening of a VCF cannot see it, so this check says nothing about SMA carrier status.
 
