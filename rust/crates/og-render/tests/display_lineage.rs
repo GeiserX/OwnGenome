@@ -78,6 +78,44 @@ fn prs_shows_admixture_caveat_between_two_groups() {
 }
 
 #[test]
+fn prs_names_chrx_rows_the_panel_run_left_out() {
+    let s = summary(
+        r#""prs": {"state": "ok", "source": "prs/TEST_prs_summary.tsv", "data": {
+            "adjusted": true,
+            "ancestry": {
+                "population": "EUR", "panel": "1000G+HGDP",
+                "low_confidence": "False", "mixed": "False", "second_population": ""
+            },
+            "scores": [{
+                "condition": "Prostate cancer", "pgs_id": "PGS000662",
+                "score": "0.42", "matched": "261", "total": "269",
+                "chrx": "8 left out (not matched in the panel run)", "ambiguous": "",
+                "applies_to": "male", "sex_check": "",
+                "percentile": "62", "group": "EUR", "evaluated_in": ["EUR"], "effect": "1.5"
+            }, {
+                "condition": "Synthetic trait", "pgs_id": "PGS999999",
+                "score": "0.1", "matched": "98", "total": "100",
+                "chrx": "2 scored, 1 left out (not matched in the panel run)", "ambiguous": "",
+                "applies_to": "both", "sex_check": "",
+                "percentile": "40", "group": "EUR", "evaluated_in": ["EUR"], "effect": "1.1"
+            }]
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(out.contains("not matched in the panel run"), "{out}");
+        assert!(
+            out.contains("the sum and the percentile omit them"),
+            "{out}"
+        );
+        assert!(out.contains("PGS000662 (8 left out)"), "{out}");
+        assert!(out.contains("PGS999999 (2 scored, 1 left out)"), "{out}");
+        assert!(!out.contains("sex was not given"), "{out}");
+    }
+}
+
+#[test]
 fn ystr_shows_ftdna_scale_counts_and_confidence() {
     let s = summary(
         r#""y_str": {"state": "ok", "source": "y_str/TEST_y_str.tsv", "data": {

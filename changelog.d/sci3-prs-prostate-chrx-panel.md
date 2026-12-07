@@ -1,0 +1,1 @@
+- PRS reports (HTML, text and live): when a panel run did not match some or all of a score's chrX rows, as for the prostate cancer score's eight chrX rows, the note under the scores now names the score and the counts and says the sum and the percentile omit those rows. Before, only the summary's ChrX column said so.
