@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 22-survivor-merge.sh — SV consensus: the calls two or more SV callers agree on
-# Usage: ./scripts/22-survivor-merge.sh <sample_name>
+# Usage: ./scripts/22-survivor-merge.sh <sample_name> [male|female]
 #
 # SURVIVOR merge (SURVIVOR_IMAGE) pairs the calls of the callers below when
 # both breakpoints lie within 1,000 bp of each other, the SV type and strands
@@ -28,17 +28,27 @@
 # record whose FILTER or sample FT is not PASS, or whose genotype is reference
 # only (0/0, 0|0, 0, 0/.), and for CNVpytor a call that fails step 05's quality
 # rule (e-val < 0.01, q0 < 0.5). A no-call (./.) and a sites-only record vote.
+# Manta votes with step 15's depth-filtered calls when they exist and are not
+# older than Manta's, the list step 05 annotates. A Delly deletion or
+# duplication longer than 1,000 bp whose read depth (RDCN) does not show the
+# change does not vote, by step 05's rule; the sex (optional second argument)
+# sets the normal copy number of chrX and chrY outside the PARs.
 #
 # SUPP counts callers that agree, not independent proof: Manta and Delly both
 # read split and paired reads, so they share alignment errors. AnnotSV (step 05)
 # annotates the callers' own calls; the reports join SUPP onto them.
 set -euo pipefail
 
-SAMPLE=${1:?Usage: $0 <sample_name>}
+SAMPLE=${1:?Usage: $0 <sample_name> [male|female]}
+SEX=${2:-}
 GENOME_DIR=${GENOME_DIR:?Set GENOME_DIR to your data directory}
 # shellcheck source=lib/common.sh
 . "$(dirname "$0")/lib/common.sh"
 validate_sample "$SAMPLE"
+case "$SEX" in
+  ''|male|female) ;;
+  *) echo "ERROR: sex must be 'male' or 'female' (or left out), got '${SEX}'." >&2; exit 2 ;;
+esac
 require_image SURVIVOR_IMAGE BCFTOOLS_IMAGE
 
 S="${GENOME_DIR}/${SAMPLE}"
@@ -103,9 +113,18 @@ if [ "$CNV_MAKE" = true ]; then
   rm -f "${IN_DIR}/cnvpytor_txt.vcf"
 fi
 
+# Step 15's depth-filtered Manta calls, unless Manta's calls are newer
+MANTA_VCF="${S}/manta/results/variants/diploidSV.vcf.gz"
+FILTERED="${S}/duphold/${SAMPLE}_sv_filtered.vcf.gz"
+if [ -f "$FILTERED" ] && [ -f "${FILTERED}.tbi" ] && ! [ "$MANTA_VCF" -nt "$FILTERED" ]; then
+  MANTA_VCF="$FILTERED"
+elif [ -f "$FILTERED" ]; then
+  echo "NOTE: ${FILTERED#"$S"/} is unfinished or older than Manta's calls; Manta votes without the depth filter."
+fi
+
 # name<TAB>VCF, in the order SUPP_VEC reports them.
 CALLERS=(
-  "manta	${S}/manta/results/variants/diploidSV.vcf.gz"
+  "manta	${MANTA_VCF}"
   "delly	${S}/delly/${SAMPLE}_sv.vcf.gz"
   "cnvpytor	${CNV_VCF}"
   "tiddit	${S}/sv_tiddit/${SAMPLE}_sv.vcf.gz"
@@ -123,8 +142,11 @@ for c in "${CALLERS[@]}"; do
   # sample column named after the caller: SURVIVOR names its output columns
   # after the input samples, and three columns all named after the sample
   # would be one name three times. og prints what it left out.
-  run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
-    /pgp-bin/og sv survivor-prep --caller "$name" "$(cpath "$vcf")" "$(cpath "${IN_DIR}/${name}.vcf")"
+  # Delly's long calls need read depth (RDCN) to agree, as in step 05.
+  run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" \
+    -v "${PGP_ROOT}/assets/par_grch38.bed:/pgp/par_grch38.bed:ro" "$BCFTOOLS_IMAGE" \
+    /pgp-bin/og sv survivor-prep --caller "$name" --sex "${SEX:-unknown}" --par-bed /pgp/par_grch38.bed \
+    "$(cpath "$vcf")" "$(cpath "${IN_DIR}/${name}.vcf")"
   n=$(grep -vc '^#' "${IN_DIR}/${name}.vcf" || true)
   echo "  [OK] ${name}: ${n} calls that vote (${vcf#"$S"/})"
   echo "$(cpath "${IN_DIR}/${name}.vcf")" >> "${IN_DIR}/sv_files.txt"
