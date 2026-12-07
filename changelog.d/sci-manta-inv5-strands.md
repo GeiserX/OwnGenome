@@ -1,0 +1,1 @@
+- Step 22's consensus check now reads a Manta inversion flagged `INV5` as a 5'-to-5' junction (`--`), as Delly's `CT=5to5`. Before, every Manta inversion read `++`, so an `INV5` junction could count as agreement with Delly's other junction (`CT=3to3`) of the same inversion.
