@@ -1709,6 +1709,22 @@ fn proven_hbb_trans_with_disagreeing_labels_does_not_assign_a_condition() {
         assert_eq!(arr(facts[0], "variants").len(), 2);
         assert!(st(facts[0], &["summary"]).contains("separate copies"));
         assert_eq!(get(facts[0], &["condition"]).is_some(), same, "{facts:?}");
+        // Two P/LP variants in trans: the pattern of the condition itself,
+        // which concerns the person's own health, not carrier status.
+        let summary = st(facts[0], &["summary"]);
+        assert!(
+            summary.contains("pattern seen in people who have")
+                && summary.contains("your own health")
+                && !summary.contains("carrier"),
+            "{summary}"
+        );
+        let named = if same {
+            st(facts[0], &["condition", "name"])
+        } else {
+            "the recessive condition"
+        };
+        assert!(summary.contains(named), "{summary}");
+        assert!(!st(facts[0], &["confidence", "basis"]).contains("carrier"));
     }
 }
 
@@ -1763,7 +1779,7 @@ fn a_trans_pair_keeps_the_construct_site_note_of_its_hits() {
     assert_eq!(st(facts[0], &["confidence", "level"]), "medium");
     let basis = st(facts[0], &["confidence", "basis"]);
     assert!(
-        basis.contains("The carrier assessment supports the phase."),
+        basis.contains("The phase assessment supports the phase."),
         "{basis}"
     );
     assert!(
@@ -3847,7 +3863,7 @@ fn a_trans_pair_in_a_paralog_gene_keeps_the_wrong_copy_warning() {
     );
     let basis = st(combined, &["confidence", "basis"]);
     assert!(
-        basis.contains("The carrier assessment supports the phase."),
+        basis.contains("The phase assessment supports the phase."),
         "{basis}"
     );
     assert!(
