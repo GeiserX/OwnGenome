@@ -291,7 +291,7 @@ impl Archive {
         if e.flags & 1 != 0 {
             return Err(bad(format!(
                 "File {} is encrypted, password required for extraction",
-                og_filters::py_repr(&e.name)
+                pycompat::text::py_repr(&e.name)
             )));
         }
         let head = read_at(&mut self.file, e.local, 30)?;
@@ -308,8 +308,8 @@ impl Archive {
         if decode_name(&local_name, e.flags)? != e.name {
             return Err(bad(format!(
                 "File name in directory {} and header {} differ.",
-                og_filters::py_repr(&e.name),
-                og_filters::py_repr(&String::from_utf8_lossy(&local_name))
+                pycompat::text::py_repr(&e.name),
+                pycompat::text::py_repr(&String::from_utf8_lossy(&local_name))
             )));
         }
         let data_at = name_at
@@ -324,7 +324,7 @@ impl Archive {
             m => {
                 return Err(bad(format!(
                     "That compression method is not supported ({m}): {}",
-                    og_filters::py_repr(&e.name)
+                    pycompat::text::py_repr(&e.name)
                 )));
             }
         };
@@ -344,7 +344,7 @@ impl Archive {
                 {
                     return Err(bad(format!(
                         "Error -3 while decompressing data: {err}: {}",
-                        og_filters::py_repr(&e.name)
+                        pycompat::text::py_repr(&e.name)
                     )));
                 }
                 Err(err) => return Err(err.into()),
@@ -354,7 +354,7 @@ impl Archive {
             if n + k as u64 > e.size {
                 return Err(bad(format!(
                     "Bad CRC-32 for file {}",
-                    og_filters::py_repr(&e.name)
+                    pycompat::text::py_repr(&e.name)
                 )));
             }
             crc.update(&buf[..k]);
@@ -364,22 +364,27 @@ impl Archive {
         if n != e.size || crc.sum() != e.crc {
             return Err(bad(format!(
                 "Bad CRC-32 for file {}",
-                og_filters::py_repr(&e.name)
+                pycompat::text::py_repr(&e.name)
             )));
         }
         Ok(n)
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
+/// A zip built by hand for the tests of the crates that read zips. Only
+/// with the `zip-fixture` feature, which no build of `og` turns on.
+#[cfg(any(test, feature = "zip-fixture"))]
+#[doc(hidden)]
+pub mod fixture {
+    use super::{CENTRAL, EOCD, EOCD64, LOCAL, LOCATOR64};
     use flate2::Compression;
+    use flate2::Crc;
     use flate2::write::DeflateEncoder;
+    use std::io::Write;
 
     /// A zip of (name, content, deflate) members, written by hand; `zip64`
     /// adds a ZIP64 end record and stores every offset there.
-    pub(crate) fn build(members: &[(&str, &[u8], bool)], zip64: bool) -> Vec<u8> {
+    pub fn build(members: &[(&str, &[u8], bool)], zip64: bool) -> Vec<u8> {
         let mut out = Vec::new();
         let mut cd = Vec::new();
         for (name, data, deflate) in members {
@@ -444,9 +449,15 @@ pub(crate) mod tests {
         out.extend_from_slice(&[0, 0]);
         out
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::build;
+    use super::*;
 
     fn write_tmp(bytes: &[u8], name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("og-setup-zip-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("og-io-zip-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("a.zip");
         std::fs::write(&p, bytes).unwrap();

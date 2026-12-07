@@ -2,8 +2,8 @@
 //! Stream the ZIP member through the projection and use sort's external
 //! merge so the full table does not have to fit in memory.
 
-use crate::zip::{Archive, ZipError};
 use og_io::AtomicFile;
+use og_io::zip::{Archive, ZipError};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -91,7 +91,7 @@ impl<W: Write> Write for Projection<W> {
 
 fn project(
     mut archive: Archive,
-    entry: &crate::zip::Entry,
+    entry: &og_io::zip::Entry,
     out: impl Write,
 ) -> Result<(), ZipError> {
     let mut projection = Projection {
@@ -169,7 +169,7 @@ pub fn cli(args: &[String], _out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zip::tests::build;
+    use og_io::zip::fixture::build;
     use std::fs;
 
     // First 20 records of REVEL v1.3 (Zenodo 7072866, ODbL 1.0).

@@ -1044,6 +1044,7 @@ name = "og-io"
 version = "1.0.0"
 dependencies = [
  "flate2",
+ "pycompat",
  "zlib-rs",
 ]
 
@@ -1232,7 +1233,6 @@ dependencies = [
  "og-io",
  "og-live",
  "og-pedigree",
- "og-setup",
  "og-vcf",
  "pycompat",
  "rustc-hash",

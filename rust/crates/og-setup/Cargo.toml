@@ -20,6 +20,7 @@ zlib-rs.workspace = true
 indexmap.workspace = true
 
 [dev-dependencies]
+og-io = { workspace = true, features = ["zip-fixture"] }
 # Only for the test that forms() agrees with og str motif's; the library
 # stays free of htslib, so an og built without BAM support can link it.
 og-bam.workspace = true

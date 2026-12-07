@@ -14,10 +14,13 @@
 //!   `.tbi` or `.csi` index, as `tabix FILE seq:beg-end` prints them.
 //! - [`tabix_write`]: `og vcf index`, the `.tbi` htslib 1.24 writes for a
 //!   BGZF VCF.
+//! - [`zip`]: a zip read as Python's `zipfile` reads it, each member
+//!   streamed out with its CRC-32 checked.
 
 pub mod bgzf;
 pub mod tabix;
 pub mod tabix_write;
+pub mod zip;
 
 use flate2::bufread::GzDecoder;
 use std::fs::{self, File};

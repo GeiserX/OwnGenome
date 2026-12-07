@@ -16,8 +16,8 @@
 //! `--rfmix`; RFMix left step 26b when og took over the painting, and the
 //! option went with it.
 
-use crate::zip::{Archive, ZipError};
 use og_io::AtomicFile;
+use og_io::zip::{Archive, ZipError};
 use std::io::Write;
 use std::path::Path;
 
@@ -138,7 +138,7 @@ pub fn cli(args: &[String]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::zip::tests::build;
+    use og_io::zip::fixture::build;
     use std::fs;
     use std::path::PathBuf;
 
