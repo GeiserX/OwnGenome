@@ -113,10 +113,28 @@ case "$BASECALLER" in
     echo "ERROR: BASECALL_MODEL holds characters a basecaller model name never has: '${BASECALLER}'" >&2
     exit 2 ;;
 esac
-if [ "$PLATFORM" = ont ] && [ -z "$BASECALLER" ] && [[ "$REAL_INPUT" == *.bam ]]; then
-  BASECALLER=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
-    /pgp-bin/og longread clair3-model --basecaller-only --bam "/genome/${REAL_INPUT#"${REAL_GENOME}/"}") \
-    || { echo "NOTE: the basecaller model of the unaligned BAM could not be read (see above)." >&2; BASECALLER=""; }
+# An unaligned BAM's read groups say which basecaller made the reads.
+# BASECALL_MODEL may only fill in a header that names none: one that names
+# another model, or several, stops here, so the aligned BAM never carries a
+# model the reads were not basecalled with. Read groups that do not name one
+# model stop too, unless CLAIR3_MODEL forces step 03e's model: the aligned
+# BAM has one read group, so step 03e could no longer see them.
+if [ "$PLATFORM" = ont ] && [[ "$REAL_INPUT" == *.bam ]]; then
+  BC_ARGS=(--basecaller-only --bam "/genome/${REAL_INPUT#"${REAL_GENOME}/"}")
+  [ -z "$BASECALLER" ] || BC_ARGS+=(--basecaller "$BASECALLER")
+  if ! BASECALLER=$(run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$SAMTOOLS_IMAGE" \
+    /pgp-bin/og longread clair3-model "${BC_ARGS[@]}"); then
+    if [ -n "${BASECALL_MODEL:-}" ]; then
+      echo "ERROR: BASECALL_MODEL does not fit the unaligned BAM's read groups (see above)." >&2
+      exit 2
+    fi
+    if [ -z "${CLAIR3_MODEL:-}" ]; then
+      echo "ERROR: the unaligned BAM's read groups do not name one basecaller model (see above). Set BASECALL_MODEL when some name it and the others none, or CLAIR3_MODEL to force one Clair3 model for every read." >&2
+      exit 2
+    fi
+    echo "NOTE: the basecaller model of the unaligned BAM is not known (see above); CLAIR3_MODEL picks step 03e's model." >&2
+    BASECALLER=""
+  fi
   # The header value goes into the minimap2 -R string too: same character rule,
   # but a bad header is not the user's input, so warn and drop it.
   case "$BASECALLER" in
