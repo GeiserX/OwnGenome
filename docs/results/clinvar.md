@@ -69,7 +69,7 @@ ClinVar calls a record conflicting when labs disagree about it. When at least on
 VEP annotates every variant with:
 - **Consequence type:** missense, nonsense, synonymous, splice site, etc.
 - **SIFT score:** Predicts if amino acid change is tolerated (>0.05) or damaging (<0.05)
-- **PolyPhen score:** Predicts if change is benign (<0.15), possibly damaging (0.15-0.85), or probably damaging (>0.85)
+- **PolyPhen score:** Predicts the effect of a missense change. Read the label VEP writes beside the score (`benign`, `possibly_damaging`, `probably_damaging`). VEP uses PolyPhen-2's HumVar model, whose bands are benign (<= 0.446), possibly damaging (> 0.446 to <= 0.908) and probably damaging (> 0.908). Like SIFT, it is supporting evidence at most.
 - **gnomAD frequencies:** How common this variant is in gnomAD's exomes (`gnomADe_AF`) and genomes (`gnomADg_AF`)
 
 ### gnomAD Frequency: Your Best Sanity Check
