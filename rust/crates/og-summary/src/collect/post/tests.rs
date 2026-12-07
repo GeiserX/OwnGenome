@@ -151,6 +151,40 @@ fn withheld_percentiles_are_not_called_a_missing_panel() {
     assert!(!lines.contains(&PRS_WITHHELD.to_owned()), "{lines:?}");
 }
 
+/// A run where pgsc_calc computed no score (og prs table's below-threshold
+/// rows: Score_SUM NA, the match rate in Matched_Pct): the summary keeps
+/// each rate, and Not assessed says no score was computed, not that the
+/// panel was missing and the scores are raw sums.
+#[test]
+fn scores_pgsc_calc_did_not_compute_are_not_called_raw_sums() {
+    let d = Dir::new("post-prs-not-computed");
+    d.put(
+        "S/prs/S_prs_summary.tsv",
+        "Condition\tPGS_ID\tScore_SUM\tVariants_Matched\tVariants_Total\tMatched_Pct\t\
+         Percentile\tAncestry_Group\tChrX\tAmbiguous\tApplies_To\tSex_Check\t\
+         Percentile_Note\tInput\n\
+         CAD\tPGS000018\tNA\tNA\t120\t61.2\tNA\tNA\t0\t0\t\t\t\tvcf\n\
+         T2D\tPGS000014\tNA\t0\t100\t0.0\tNA\tNA\t0\t0\t\t\t\tvcf\n",
+    );
+    let v = summary(&d);
+    for (i, pct) in [(0, "61.2"), (1, "0.0")] {
+        let row = match at(&v, &["sections", "prs", "data", "scores"]) {
+            Value::Array(rows) => rows[i].clone(),
+            other => panic!("{other:?}"),
+        };
+        assert!(matches!(at(&row, &["matched_pct"]), Value::Str(p) if p == pct));
+    }
+    let lines = texts(at(&v, &["not_assessed"]));
+    assert!(lines.contains(&PRS_NOT_COMPUTED.to_owned()), "{lines:?}");
+    assert!(!lines.contains(&PRS_NOT_ADJUSTED.to_owned()), "{lines:?}");
+    // A computed raw sum beside them keeps the no-panel line.
+    let d = Dir::new("post-prs-some-computed");
+    raw_prs(&d, ["", ""]);
+    let lines = texts(at(&summary(&d), &["not_assessed"]));
+    assert!(lines.contains(&PRS_NOT_ADJUSTED.to_owned()), "{lines:?}");
+    assert!(!lines.contains(&PRS_NOT_COMPUTED.to_owned()), "{lines:?}");
+}
+
 #[test]
 fn a_failed_step_says_so_under_not_run() {
     let d = Dir::new("post-failed");
