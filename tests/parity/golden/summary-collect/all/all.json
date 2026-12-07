@@ -13363,7 +13363,7 @@
       "table": "pms2_pms2cl",
       "genes": "PMS2,PMS2CL",
       "tag": "SF",
-      "reading": ".",
+      "reading": "agCN of PMS2 and PMS2CL together, usually 4; under 4 means a deletion in the region, which in PMS2 itself is a cause of Lynch syndrome; which copy lost it is not said",
       "status": "called",
       "cn": null,
       "text": "chr7:5970001-5980000 4 (quality 50, filter PASS); chr7:5980001-5990000 3 (quality 12, filter LowQual)"
