@@ -1,0 +1,1 @@
+- The results guide no longer says annotation tools disagree on 5-10% of variants, a figure with no source. It now gives a published comparison: agreement on 87% of exonic variants but only 65% of loss-of-function variants, and 44% between transcript sets. It tells readers to read the consequence on the MANE Select transcript.
