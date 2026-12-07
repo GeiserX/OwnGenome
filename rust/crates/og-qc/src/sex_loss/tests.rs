@@ -578,3 +578,78 @@ fn a_table_that_is_not_utf8_names_its_own_line() {
         "line 4 is not UTF-8"
     );
 }
+
+#[test]
+fn contamination_leaves_a_shift_inconclusive() {
+    // DNA from another person moves sex-chromosome depth and allele
+    // fractions as a mosaic loss does (an XX sample with 20% XY DNA reads
+    // chrX at 0.9 of two copies). With step 33's contamination row at warn,
+    // or its confidence uncertain, the shift is not called a loss; the
+    // numbers stay.
+    let d = Dir::new("contam");
+    let reg = d.put(
+        "m30.bed",
+        &regions(Genome {
+            y_depth: 10.5,
+            ..MAN
+        }),
+    );
+    let with = |rows: &[(&str, &str)]| {
+        let mut t = table("male", "male");
+        t.extend(rows.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
+        t
+    };
+    let r = run(
+        &with(&[("freemix", "0.1200"), ("contamination", "warn")]),
+        Some(&reg),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+    assert!(
+        r.get("mosaic_reason")
+            .contains("contamination (FREEMIX 0.1200)"),
+        "{r:?}"
+    );
+    assert!(r.near("mosaic_loss_depth", 0.30, 0.03), "{r:?}");
+    let r = run(
+        &with(&[
+            ("freemix", "0.0010"),
+            ("contamination", "ok"),
+            ("contamination_confidence", "uncertain"),
+        ]),
+        Some(&reg),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "not_estimated", "{r:?}");
+    assert!(
+        r.get("mosaic_reason")
+            .contains("the contamination estimate is uncertain"),
+        "{r:?}"
+    );
+    // Control: a clean sample keeps the call.
+    let r = run(
+        &with(&[
+            ("freemix", "0.0010"),
+            ("contamination", "ok"),
+            ("contamination_confidence", "ok"),
+        ]),
+        Some(&reg),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "detected", "{r:?}");
+    // Another person's DNA lowers the share of sex-chromosome reads, so it
+    // cannot make a gain: an extra Y stays a gain.
+    let xyy = d.put(
+        "xyy.bed",
+        &regions(Genome {
+            y_depth: 30.0,
+            ..MAN
+        }),
+    );
+    let r = run(
+        &with(&[("freemix", "0.1200"), ("contamination", "warn")]),
+        Some(&xyy),
+        None,
+    );
+    assert_eq!(r.get("mosaic_call"), "gain", "{r:?}");
+}
