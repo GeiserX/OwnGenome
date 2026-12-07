@@ -379,10 +379,13 @@ fn live_charts_render_after_sign_in() {
     let charts_path = run.join(format!("{}_charts.json", PEOPLE[0]));
     let test_run = scratch.path().join(PEOPLE[0]);
     fs::create_dir(&test_run).unwrap();
-    assert!(!truthy(&og_live::charts::state(&test_run)));
+    assert!(!truthy(&og_live::search::file_state(
+        &test_run,
+        "_charts.json"
+    )));
     let copy = test_run.join(charts_path.file_name().unwrap());
     fs::copy(charts_path, &copy).unwrap();
-    let plugin = og_live::charts::state(&test_run);
+    let plugin = og_live::search::file_state(&test_run, "_charts.json");
     assert_eq!(text(field(&plugin, "file")), Some("DEMO-001_charts.json"));
     let Value::Int(stamp) = field(&plugin, "mtime") else {
         panic!("plugin has no chart mtime")
@@ -392,7 +395,10 @@ fn live_charts_render_after_sign_in() {
         .set_modified(UNIX_EPOCH + Duration::from_nanos(u64::try_from(*stamp + 1000).unwrap()))
         .unwrap();
     assert_eq!(
-        field(&og_live::charts::state(&test_run), "mtime"),
+        field(
+            &og_live::search::file_state(&test_run, "_charts.json"),
+            "mtime"
+        ),
         &Value::Int(*stamp + 1000)
     );
 

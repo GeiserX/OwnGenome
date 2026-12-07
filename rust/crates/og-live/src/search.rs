@@ -7,6 +7,10 @@
 //! `plugins.search` whether it is there and when it was written.
 //! `assets/live/plugins/search.js` filters it in the browser, so a query is
 //! in no request and no log.
+//!
+//! `plugins.charts` comes from the same [`file_state`] logic for step 24's
+//! `<run>_charts.json` (`/runs/<run>/<run>_charts.json`), which
+//! `assets/live/plugins/charts.js` draws.
 
 use pycompat::json::Value;
 use std::collections::HashMap;
@@ -79,12 +83,6 @@ pub(crate) fn filtered_json(body: &[u8]) -> bool {
         .is_ok_and(og_summary::secondary_findings::annotsv_spans_filtered)
 }
 
-/// `plugins.search` of `state.json`: `{file, mtime}` of the run's
-/// `<run>_search_index.json`, or `{}` while there is none.
-pub fn state(run_dir: &Path) -> Value {
-    file_state(run_dir, "_search_index.json")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,9 +103,12 @@ mod tests {
         let d = std::env::temp_dir().join(format!("og-live-search-{}", std::process::id()));
         let run = d.join("S1");
         std::fs::create_dir_all(&run).unwrap();
-        assert_eq!(state(&run), Value::Object(indexmap::IndexMap::new()));
+        assert_eq!(
+            file_state(&run, "_search_index.json"),
+            Value::Object(indexmap::IndexMap::new())
+        );
         std::fs::write(run.join("S1_search_index.json"), "{}").unwrap();
-        let v = state(&run);
+        let v = file_state(&run, "_search_index.json");
         let Value::Object(o) = &v else { panic!() };
         assert_eq!(o["file"], Value::Str("S1_search_index.json".into()));
         assert!(matches!(o["mtime"], Value::Int(n) if n > 0));

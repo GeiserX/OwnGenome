@@ -1699,14 +1699,6 @@ impl Check {
     }
 }
 
-/// `nf_last_work_dir LOG`: the work directory the last
-/// "nextflow.Session - Work-dir: PATH [fs]" line of LOG names, "" when none.
-pub fn nf_last_work_dir(log: &str) -> String {
-    nf_last_work_dir_os(Path::new(log))
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default()
-}
-
 /// Raw-byte Nextflow work-dir extraction (no lossy UTF-8 replacement).
 fn nf_last_work_dir_os(log: &Path) -> Option<PathBuf> {
     let bytes = std::fs::read(log).ok()?;
