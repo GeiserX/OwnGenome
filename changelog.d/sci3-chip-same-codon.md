@@ -1,0 +1,1 @@
+- CHIP (step 49) no longer counts a change that shares its codon with another change that passed the filters. Each record is annotated alone, so two changes on the same reads could show as a hotspot (JAK2 V617F) that the reads do not carry (V617S). Such calls get the new status `same_codon`, are not counted, and their note lists the positions for review.

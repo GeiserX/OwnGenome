@@ -15,6 +15,9 @@
 //! - `filtered`: FilterMutectCalls did not pass it;
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
+//! - `same_codon`: it passed the filters but shares its codon with another
+//!   call that did, so neither record's protein change alone says what the
+//!   reads carry; not counted, listed for review;
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
 //!   inherited heterozygous variant ([`fits_inherited`]);
@@ -327,6 +330,25 @@ pub fn parse_bcsq(field: &str, tx: &str) -> Bcsq {
     Bcsq::default()
 }
 
+/// The codon of transcript `tx` a BCSQ field names: the leading digits of
+/// its amino-acid field, for any consequence (a synonymous change too).
+/// None when the field gives no codon (a splice site, say).
+fn bcsq_codon(field: &str, tx: &str) -> Option<i128> {
+    for entry in field.split(',') {
+        let p: Vec<&str> = entry.split('|').collect();
+        if p.len() < 3
+            || p[2].split('.').next() != Some(tx)
+            || entry.starts_with('@')
+            || entry.starts_with('*')
+        {
+            continue;
+        }
+        let aa = p.get(5).copied().unwrap_or("");
+        return digits(&aa[..digit_run(aa.as_bytes())]).filter(|c| *c > 0);
+    }
+    None
+}
+
 /// The class a change belongs to (`""` when none) and why.
 pub fn in_class(row: &Row, b: &Bcsq, exon: i128, nexons: usize) -> (&'static str, String) {
     let trunc = parse_truncating(&row.truncating).unwrap_or(Truncating::None);
@@ -421,6 +443,29 @@ pub fn classify(
     path: &str,
 ) -> Result<Vec<OutRow>, Error> {
     let rows: HashMap<&str, &Row> = table.iter().map(|r| (r.gene.as_str(), r)).collect();
+    // The positions of the calls that passed the filters, per codon of a
+    // table gene. Mutect2 runs with --max-mnp-distance 0 and bcftools csq
+    // with --local-csq, so two changes in one codon come as two records,
+    // each read as if it were alone; on the same reads they make another
+    // amino acid than either record says.
+    let mut passed: HashMap<(&str, i128), BTreeSet<i128>> = HashMap::new();
+    for c in calls {
+        let field = |i: usize| c.get(i).map_or("", String::as_str);
+        if field(4) != "PASS" && field(4) != "." {
+            continue;
+        }
+        for (g, info) in genes {
+            if rows.contains_key(g.as_str())
+                && info.chrom == field(0)
+                && let Some(codon) = bcsq_codon(field(5), &info.tx)
+            {
+                passed
+                    .entry((g.as_str(), codon))
+                    .or_default()
+                    .insert(int(field(1), path)?);
+            }
+        }
+    }
     let mut out = Vec::new();
     for c in calls {
         let field = |i: usize| c.get(i).map_or("", String::as_str);
@@ -494,6 +539,20 @@ pub fn classify(
                         fixed(v, 3)
                     ),
                 )
+            } else if let Some((n, p)) = bcsq_codon(field(5), &info.tx)
+                .and_then(|n| passed.get(&(g.as_str(), n)).map(|p| (n, p)))
+                .filter(|(_, p)| p.len() > 1)
+            {
+                let p: Vec<String> = p.iter().map(i128::to_string).collect();
+                (
+                    "same_codon",
+                    format!(
+                        "{} changes that passed the filters fall in codon {n} of {g} (positions {}): read alone this one gives {}, but on the same reads they make another amino acid; not counted until the reads show whether they are on the same copy (the PGT and PID fields of the VCF, or the reads in a viewer)",
+                        p.len(),
+                        p.join(", "),
+                        b.change
+                    ),
+                )
             } else if !cls.is_empty() {
                 let mut note = format!("{CHIP_LABEL}: {why}");
                 // The reads the table shows: alt_reads of the depth column.
@@ -528,7 +587,7 @@ pub fn classify(
                 depth,
                 flt.to_owned(),
                 status.to_owned(),
-                cls.to_owned(),
+                if status == "same_codon" { "" } else { cls }.to_owned(),
                 note,
             ]);
             break;
@@ -905,8 +964,17 @@ pub fn report(files: &Files, sample: &str) -> Result<String, Error> {
         .iter()
         .filter(|r| r[12] == "chip" && r[14].contains("also fit an inherited"))
         .count();
-    let other = rows.len() - n;
+    let same = rows.iter().filter(|r| r[12] == "same_codon").count();
+    let other = rows.len() - n - same;
     let s = |k: usize| if k == 1 { "" } else { "s" };
+    let same = if same == 0 {
+        String::new()
+    } else {
+        format!(
+            "{same} change{} in a codon with another change, listed for review; ",
+            s(same)
+        )
+    };
     let fit = if fit == 0 {
         String::new()
     } else {
@@ -916,7 +984,7 @@ pub fn report(files: &Files, sample: &str) -> Result<String, Error> {
         )
     };
     Ok(format!(
-        "{sample}: {n} CHIP call{} in {} genes (possible clonal haematopoiesis, not a diagnosis; {fit}{other} other protein change{} listed, not counted)\n{summary}\n",
+        "{sample}: {n} CHIP call{} in {} genes (possible clonal haematopoiesis, not a diagnosis; {fit}{same}{other} other protein change{} listed, not counted)\n{summary}\n",
         s(n),
         table.len(),
         s(other)

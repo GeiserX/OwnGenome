@@ -793,3 +793,9 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+chip	report-calls	S_chip.tsv	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
+chip	report-calls	stdout	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
+chip	report-table	S_chip.tsv	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
+chip	report-table	stdout	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
+chip	report-overlap	S_chip.tsv	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone
+chip	report-overlap	stdout	two changes that passed the filters in one codon are listed as same_codon for review, not counted from either record alone

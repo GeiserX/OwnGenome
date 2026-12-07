@@ -74,6 +74,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column |
 | `low_support` | fewer than 3 reads with the change |
 | `low_vaf` | VAF under 2%, the VAF that defines CHIP (Steensma et al., PMID 25931582). Not counted |
+| `same_codon` | passed FilterMutectCalls, but another change that passed falls in the same codon. Mutect2 runs with `--max-mnp-distance 0` and `bcftools csq` with `--local-csq`, so each record is annotated as if it were alone. If the two changes sit on the same reads, the codon makes another amino acid than either record says (in JAK2 codon 617, GTC, a G>T change alone gives V617F, but with a T>C change next to it the codon reads TCC, V617S). Not counted; the `note` lists the positions. Check the reads, or the PGT and PID fields of the VCF, to see whether the changes share a copy |
 | `other_change` | a protein change outside the gene's class |
 
 The rules are tested in that order, so a call is `low_vaf` only when it passed the filters and has 3 reads. Synonymous, intronic and UTR changes are left out.

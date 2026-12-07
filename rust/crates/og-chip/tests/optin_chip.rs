@@ -684,3 +684,78 @@ fn prepare_then_report() {
         "a missing calls file: {code} {err}"
     );
 }
+
+/// Two changes in one codon come as two records (Mutect2 runs with
+/// --max-mnp-distance 0, bcftools csq with --local-csq), each annotated as
+/// if it were alone. In JAK2 codon 617 (GTC), G>T at the first base alone
+/// gives V617F; with T>C at the second base on the same reads the codon is
+/// TCC, V617S. Neither record is counted while both passed the filters;
+/// a filtered partner, or a second ALT at the same base, changes nothing.
+#[test]
+fn two_passing_changes_in_one_codon_are_not_counted() {
+    let jak2 = |pos, aa| call("chr9", pos, D, "JAK2", "ENST00000381652", aa);
+    let got = |calls: &[Call<'_>]| -> Vec<(String, String, String)> {
+        rows_of(calls)
+            .unwrap()
+            .iter()
+            .map(|r| {
+                (
+                    r["protein_change"].clone(),
+                    r["status"].clone(),
+                    r["class"].clone(),
+                )
+            })
+            .collect()
+    };
+    let f = jak2(5_073_770, "617V>617F");
+    let a = jak2(5_073_771, "617V>617A");
+    let rows = rows_of(&[jak2(5_073_770, "617V>617F"), jak2(5_073_771, "617V>617A")]).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (
+                r["protein_change"].as_str(),
+                r["status"].as_str(),
+                r["class"].as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [("V617F", "same_codon", ""), ("V617A", "same_codon", "")]
+    );
+    assert!(
+        rows[0]["note"].contains("codon 617 of JAK2 (positions 5073770, 5073771)"),
+        "{}",
+        rows[0]["note"]
+    );
+    // A synonymous partner in the codon counts too: it is not listed, but
+    // it changes the codon the reads carry.
+    let syn = call(
+        "chr9",
+        5_073_772,
+        "synonymous",
+        "JAK2",
+        "ENST00000381652",
+        "617V",
+    );
+    assert_eq!(got(&[f, syn])[0].1, "same_codon");
+    // A partner that did not pass, or another ALT at the same base.
+    let filtered = Call {
+        flt: "weak_evidence",
+        ..a
+    };
+    assert_eq!(
+        got(&[jak2(5_073_770, "617V>617F"), filtered])[0],
+        ("V617F".into(), "chip".into(), "missense".into())
+    );
+    let other_alt = Call {
+        alt: "A",
+        ..jak2(5_073_770, "617V>617I")
+    };
+    assert_eq!(
+        got(&[jak2(5_073_770, "617V>617F"), other_alt])[0],
+        ("V617F".into(), "chip".into(), "missense".into())
+    );
+    // Another codon is not affected.
+    assert_eq!(
+        got(&[jak2(5_073_770, "617V>617F"), jak2(5_073_800, "627L>627P")])[0].1,
+        "chip"
+    );
+}

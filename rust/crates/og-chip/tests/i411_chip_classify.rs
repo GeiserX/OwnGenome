@@ -198,11 +198,11 @@ fn red_first_a_call_that_fits_an_inherited_variant_keeps_chip_with_a_note() {
     let calls = r882("20,10", "0.333", "30")
         + &line(
             "chr2",
-            25_234_374,
-            "missense",
+            25_234_000,
+            "stop_gained",
             "DNMT3A",
             DNMT3A,
-            "882R>882C",
+            "700R>700*",
             ("40,6", "0.130", "46"),
         );
     let (out, rows) = report(&calls);
