@@ -103,7 +103,7 @@ fn an_sf_hit_shows_the_clinvar_condition_and_the_mismatch_mark() {
         "[]",
     );
     let (t, h) = reports(&s);
-    let mark = "ClinVar Pathogenic; ClinVar condition: Hirschsprung disease, not the disease ACMG \
+    let mark = "ClinVar Pathogenic (2 stars); ClinVar condition: Hirschsprung disease, not the disease ACMG \
                 lists RET for (familial medullary thyroid cancer, multiple endocrine neoplasia type \
                 2): check which disease the variant was reported for";
     assert!(t.contains(mark), "{t}");
@@ -127,7 +127,7 @@ fn a_matching_condition_is_shown_without_the_mark() {
     let (t, _) = reports(&s);
     assert!(
         t.contains(
-            "ClinVar Pathogenic; ClinVar condition: Hereditary breast ovarian cancer syndrome"
+            "ClinVar Pathogenic (2 stars); ClinVar condition: Hereditary breast ovarian cancer syndrome"
         ),
         "{t}"
     );
@@ -143,7 +143,7 @@ fn an_sf_hit_without_the_new_keys_prints_as_before() {
     );
     let (t, _) = reports(&s);
     assert!(
-        t.contains("    BRCA1    chr17:43045712 G>A  het  ClinVar Pathogenic\n"),
+        t.contains("    BRCA1    chr17:43045712 G>A  het  ClinVar Pathogenic (2 stars)\n"),
         "{t}"
     );
     assert!(
@@ -206,8 +206,7 @@ fn a_ttn_finding_shows_its_rule_condition() {
         "[]",
     );
     let (t, h) = reports(&s);
-    let shown =
-        "ClinVar Pathogenic; TTN counts only a truncating variant in its exons with high PSI";
+    let shown = "ClinVar Pathogenic (2 stars); TTN counts only a truncating variant in its exons with high PSI";
     assert!(t.contains(shown), "{t}");
     assert!(h.contains(shown), "{h}");
 }

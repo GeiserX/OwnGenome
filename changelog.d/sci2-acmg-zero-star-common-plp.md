@@ -1,0 +1,1 @@
+- Each ClinVar row of the secondary-findings card now shows the record's review stars, in both reports and on the live page. A 0-star record (no assertion criteria) says that no lab review backs its class and asks for the classification to be checked before acting on it. Which rows count is unchanged.

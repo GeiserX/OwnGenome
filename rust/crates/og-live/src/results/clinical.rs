@@ -1412,7 +1412,7 @@ mod tests {
         );
         assert!(
             ev.iter().any(|e| e.starts_with(
-                "Why it is reported: ClinVar Pathogenic; \
+                "Why it is reported: ClinVar Pathogenic (3 stars); \
                 ClinVar condition: Hereditary breast ovarian cancer syndrome"
             )),
             "{ev:?}"

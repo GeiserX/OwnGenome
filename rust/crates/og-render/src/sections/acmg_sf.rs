@@ -121,6 +121,25 @@ fn extra(x: &D<'_>, assessment: bool) -> Result<String, Malformed> {
     Ok(out)
 }
 
+/// The ClinVar review stars of a hit, `""` for a summary written without
+/// them. A 0-star record has no submitter that gave assertion criteria, so
+/// no lab review backs its class.
+fn stars(x: &D<'_>) -> Result<String, Malformed> {
+    let Some(n) = x
+        .get("stars")?
+        .filter(|n| !matches!(n.v, pycompat::json::Value::Null))
+    else {
+        return Ok(String::new());
+    };
+    Ok(match n.text()?.as_str() {
+        "0" => " (0 stars: no assertion criteria, so no lab review backs this class; have the \
+                classification checked before acting on it)"
+            .to_owned(),
+        "1" => " (1 star)".to_owned(),
+        n => format!(" ({n} stars)"),
+    })
+}
+
 /// The condition ClinVar names for a hit, and the mark when it is another
 /// disease than the one ACMG lists the gene for; `""` for a hit with no
 /// named condition.
@@ -248,8 +267,9 @@ pub fn rows(sf: &D<'_>, consensus: bool) -> Result<Vec<Row>, Malformed> {
             x.s("variant")?,
             x.s("genotype")?,
             format!(
-                "ClinVar {}{low}{}{}",
+                "ClinVar {}{}{low}{}{}",
                 x.at("significance")?.string()?,
+                stars(&x)?,
                 condition(&x)?,
                 extra(&x, true)?
             ),
@@ -711,5 +731,42 @@ mod tests {
                 .3
                 .contains("two variants found, phase not determined")
         );
+    }
+
+    #[test]
+    fn a_clinvar_row_shows_its_stars_and_flags_a_zero_star_class() {
+        let sf = loads(
+            r#"{"high_impact":[],"clinvar_hits":[
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic","stars":0},
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic","stars":1},
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic","stars":2},
+                {"gene":"BRCA1","variant":"chr17:43057100 C>T","genotype":"het","significance":"Pathogenic"}
+            ]}"#,
+        )
+        .unwrap();
+        let rows = rows(&D::new(&sf, "test"), false).unwrap();
+        assert!(
+            rows[0].3.starts_with("ClinVar Pathogenic (0 stars: "),
+            "{:?}",
+            rows[0]
+        );
+        assert!(rows[0].3.contains("no assertion criteria"), "{:?}", rows[0]);
+        assert!(rows[0].3.contains("checked before"), "{:?}", rows[0]);
+        assert!(
+            rows[1].3.starts_with("ClinVar Pathogenic (1 star)"),
+            "{:?}",
+            rows[1]
+        );
+        assert!(
+            rows[2].3.starts_with("ClinVar Pathogenic (2 stars)"),
+            "{:?}",
+            rows[2]
+        );
+        for row in &rows[1..] {
+            assert!(!row.3.contains("assertion criteria"), "{row:?}");
+        }
+        // A summary written before the stars were kept shows none.
+        assert!(rows[3].3.starts_with("ClinVar Pathogenic"), "{:?}", rows[3]);
+        assert!(!rows[3].3.contains("star"), "{:?}", rows[3]);
     }
 }
