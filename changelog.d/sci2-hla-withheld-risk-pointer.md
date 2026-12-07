@@ -1,0 +1,1 @@
+- Step 27's "Calls From Other Tools" section now names a CPIC drug-risk HLA allele (HLA-A\*31:01, HLA-B\*15:02, HLA-B\*57:01, HLA-B\*58:01) that T1K alone reported when step 36 withholds the gene, with the drugs it affects, and says to confirm it with clinical HLA typing. The gene stays withheld from PharmCAT.

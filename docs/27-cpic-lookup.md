@@ -89,7 +89,7 @@ Only genes with a non-normal phenotype (point 3 above) appear here, each with th
 
 ### Calls From Other Tools
 
-When step 36 ran, this section lists HLA-A, HLA-B and CYP2D6: passed to PharmCAT (then their drug guidance is in the sections above, as for any gene PharmCAT called) or not, and why. `indeterminate` for CYP2D6 means the callers did not agree, only one ran, or the depth at CYP2D6 could not be trusted: no drug guidance is given for CYP2D6 then, and the drugs it affects are listed so you know what is not covered.
+When step 36 ran, this section lists HLA-A, HLA-B and CYP2D6: passed to PharmCAT (then their drug guidance is in the sections above, as for any gene PharmCAT called) or not, and why. `indeterminate` for CYP2D6 means the callers did not agree, only one ran, or the depth at CYP2D6 could not be trusted: no drug guidance is given for CYP2D6 then, and the drugs it affects are listed so you know what is not covered. When step 36 withholds HLA-A or HLA-B and T1K alone reported HLA-A\*31:01, HLA-B\*15:02, HLA-B\*57:01 or HLA-B\*58:01 with a quality above 0 and no tie, a line names that allele and the drugs CPIC links it to, and says to confirm it with clinical HLA typing. The gene stays withheld.
 
 ### Medications and Phenoconversion
 

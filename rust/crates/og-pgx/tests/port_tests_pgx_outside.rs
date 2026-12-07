@@ -8,7 +8,9 @@
 //! 10. a stale report: PharmCAT's report has outside calls the consensus
 //!     does not pass on (another HLA-B, a CYP2D6 now held back, or no
 //!     readable table at all); they give no drug guidance and the report
-//!     says to rerun step 07.
+//!     says to rerun step 07;
+//! 11. an HLA gene withheld with a lone T1K drug-risk allele: a line names
+//!     the allele and its drugs and asks for clinical typing.
 //!
 //! The consensus tables are the literal text `og pgx outside-calls` writes
 //! for the named fixtures of `tests/fixtures/pgx/`; `og-steps`'s
@@ -256,4 +258,64 @@ fn case10_a_stale_report() {
         gone.contains("Run step 36 again, then steps 07 and 27."),
         "10 with the table missing, the report says to run step 36 again"
     );
+}
+
+/// Case 11: step 36 withholds an HLA gene T1K typed with one allele. A
+/// drug-risk allele T1K reported gets a line that asks for clinical typing
+/// and points to the HLA section; the gene stays withheld.
+#[test]
+fn case11_withheld_hla_names_a_reported_risk_allele() {
+    let one = "T1K reports one allele: homozygous or a missing second copy";
+    let table = |evidence: &str| {
+        format!(
+            "{HEADER}HLA-A\tindeterminate\tno\t{one}\tHLA-A*02:01:01 (quality 60)\n\
+             HLA-B\tindeterminate\tno\t{one}\t{evidence}\n{NO_CYP2D6}"
+        )
+    };
+    let pointer = "T1K reported HLA-B*57:01, which CPIC links to a reaction to abacavir. \
+                   The HLA-B result is withheld for the reason above. \
+                   Confirm with clinical HLA typing before taking these drugs. \
+                   See the HLA Typing section of the report.";
+    let risk = cpic(
+        "11risk",
+        DOCS,
+        None,
+        Table::Text(table("HLA-B*57:01:01 (quality 48)")),
+    );
+    assert!(
+        risk.contains(pointer),
+        "11 the risk allele is named\n{risk}"
+    );
+    assert!(
+        risk.contains("No drug guidance is given for HLA-B here."),
+        "11 HLA-B stays withheld\n{risk}"
+    );
+    assert!(
+        !medications(&risk).contains("  HLA-B -- "),
+        "11 HLA-B gets no drug guidance"
+    );
+    assert!(
+        !risk.contains("T1K reported HLA-A"),
+        "11 an allele with no drug risk gets no line"
+    );
+    for (tag, evidence) in [
+        ("11other", "HLA-B*07:02:01 (quality 48)"),
+        ("11zero", "HLA-B*57:01:01 (quality 0)"),
+        ("11tied", "HLA-B*57:01:01,HLA-B*57:03:01 (quality 48)"),
+        ("11null", "HLA-B*57:01:01N (quality 48)"),
+        (
+            "11optitype",
+            "T1K: HLA-B*57:01:01 (quality 48); OptiType: no call",
+        ),
+    ] {
+        let got = cpic(tag, DOCS, None, Table::Text(table(evidence)));
+        assert!(
+            got.contains("No drug guidance is given for HLA-B here."),
+            "{tag}: HLA-B stays withheld\n{got}"
+        );
+        assert!(
+            !got.contains("T1K reported HLA-B"),
+            "{tag}: no risk line\n{got}"
+        );
+    }
 }

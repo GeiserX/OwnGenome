@@ -412,6 +412,58 @@ pub fn stale_lines(stale: &[&GeneCall], guidance: &GuidanceMap, related: &Relate
     lines
 }
 
+/// The HLA alleles CPIC guidelines tie to a drug reaction, with the drugs.
+const HLA_RISK_ALLELES: [(&str, &str); 4] = [
+    ("HLA-A*31:01", "carbamazepine"),
+    (
+        "HLA-B*15:02",
+        "carbamazepine, oxcarbazepine, phenytoin and fosphenytoin",
+    ),
+    ("HLA-B*57:01", "abacavir"),
+    ("HLA-B*58:01", "allopurinol"),
+];
+
+/// A line for each CPIC drug-risk allele of `gene` that T1K alone reported
+/// in a withheld HLA row's evidence (`NAME (quality Q)` items) with a
+/// quality above 0, one candidate and no expression suffix. The gene stays
+/// withheld; the line asks for clinical typing before the drug.
+fn withheld_hla_risk_lines(gene: &str, evidence: &str) -> Vec<String> {
+    // OptiType's evidence (`T1K: ..; OptiType: ..`) is left to the HLA section.
+    if !gene.starts_with("HLA-") || evidence.starts_with("T1K: ") {
+        return Vec::new();
+    }
+    let mut lines = Vec::new();
+    for item in evidence.split("; ") {
+        let Some((name, rest)) = item.split_once(" (quality ") else {
+            continue;
+        };
+        let quality = rest.strip_suffix(')').and_then(|q| q.parse::<f64>().ok());
+        if !quality.is_some_and(|q| q.is_finite() && q > 0.0)
+            || name.contains(',')
+            || name.ends_with(|c: char| c.is_ascii_alphabetic())
+        {
+            continue;
+        }
+        let name = if name.starts_with("HLA-") {
+            name.to_owned()
+        } else {
+            format!("HLA-{name}")
+        };
+        for (allele, drugs) in HLA_RISK_ALLELES {
+            let matches = name == allele
+                || name
+                    .strip_prefix(allele)
+                    .is_some_and(|tail| tail.starts_with(':'));
+            if allele.starts_with(gene) && allele[gene.len()..].starts_with('*') && matches {
+                lines.push(format!(
+                    "           T1K reported {allele}, which CPIC links to a reaction to {drugs}. The {gene} result is withheld for the reason above. Confirm with clinical HLA typing before taking these drugs. See the HLA Typing section of the report."
+                ));
+            }
+        }
+    }
+    lines
+}
+
 /// What other tools gave PharmCAT and what was held back.
 pub fn consensus_lines(
     rows: &[ConsensusRow],
@@ -453,6 +505,10 @@ pub fn consensus_lines(
             lines.push(format!(
                 "           No drug guidance is given for {gene} here.{}",
                 affected(gene, &names)
+            ));
+            lines.extend(withheld_hla_risk_lines(
+                gene,
+                r.evidence.as_deref().unwrap_or(""),
             ));
         }
     }
