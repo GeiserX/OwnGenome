@@ -27,6 +27,7 @@
 
 use crate::child;
 use crate::components;
+use crate::disk::{SAMPLE_ADVISED_FREE_GB, SAMPLE_MIN_FREE_GB};
 use crate::engine::{Place, RunIn};
 use crate::fetch::{self, Ctx};
 use crate::images::{self, Engine};
@@ -1769,20 +1770,22 @@ fn disk_of_raw(dir: &str) -> Option<(String, Vec<u8>)> {
     Some((kb, mount))
 }
 
-/// check_free FREE_KB MOUNT WHAT: the 200 GB minimum and the 500 GB advice.
+/// check_free FREE_KB MOUNT WHAT: the 200 GB minimum and the 500 GB advice
+/// ([`SAMPLE_MIN_FREE_GB`], [`SAMPLE_ADVISED_FREE_GB`]).
 fn check_free(r: &mut Report, kb: &str, mount: &[u8], what: &str, resume: &str, told: &mut bool) {
     let k: f64 = kb.trim().parse().unwrap_or(0.0);
     let gb: i64 = fixed(k / 1_048_576.0, 0).parse().unwrap_or(0);
-    if gb >= 500 {
+    let (min, advised) = (SAMPLE_MIN_FREE_GB as i64, SAMPLE_ADVISED_FREE_GB as i64);
+    if gb >= advised {
         r.pass_bytes(&format!("{what}: {gb} GB in "), mount);
-    } else if gb >= 200 {
+    } else if gb >= min {
         r.warn(&format!(
-            "{what}: {gb} GB — 500 GB+ recommended for full pipeline per sample"
+            "{what}: {gb} GB — {advised} GB+ recommended for full pipeline per sample"
         ));
     } else if !resume.is_empty() && gb > 0 {
         // A full disk (0 GB) fails even on a resume.
         r.warn(&format!(
-            "{what}: {gb} GB, under the 200 GB minimum, but {resume} exists: a resume of an earlier run."
+            "{what}: {gb} GB, under the {min} GB minimum, but {resume} exists: a resume of an earlier run."
         ));
         if !*told {
             r.say("       -resume reuses every task that finished, so it writes only what the unfinished tasks");
@@ -1793,7 +1796,7 @@ fn check_free(r: &mut Report, kb: &str, mount: &[u8], what: &str, resume: &str, 
         }
     } else {
         r.fail(&format!(
-            "{what}: {gb} GB, under the 200 GB minimum (500 GB+ recommended per sample)."
+            "{what}: {gb} GB, under the {min} GB minimum ({advised} GB+ recommended per sample)."
         ));
     }
 }
@@ -1926,7 +1929,9 @@ fn summary(r: &mut Report, missing_images: usize) {
     }
     if missing_images > 0 {
         r.say("");
-        r.say("  To pull all missing Docker images (~10-15 GB total):");
+        r.say(
+            "  To pull the missing Docker images (the full set: ~18 GB download, ~65 GB on disk):",
+        );
         r.say("    ./scripts/setup.sh --pull-only");
     }
     r.say("");

@@ -51,7 +51,7 @@ The machine needs these before the first command:
 - **bash** 4.4 or later. Linux has it. A Mac ships bash 3.2, so install a newer one with Homebrew.
 - **Java** 17 or later and **Nextflow**, the release that `NEXTFLOW_VERSION` in `versions.env` pins. `run-all.sh` starts the Nextflow pipeline, so a full run needs both.
 - **RAM:** 16 GB at least, 32 GB recommended. A 16 GB machine needs swap for step 25 ([step 25, Memory](https://geiserx.github.io/OwnGenome/25-prs/#memory)).
-- **Disk:** 500 GB free per sample from a BAM, about 700 GB from FASTQ, on the disk that holds `GENOME_DIR` ([disk](https://geiserx.github.io/OwnGenome/hardware-requirements/#disk-space-breakdown)).
+- **Disk:** 500 GB free per sample from a BAM, about 700 GB from FASTQ, on the disk that holds `GENOME_DIR`. A first setup uses about 225 GB of it, and `validate-setup.sh` fails under 200 GB free ([disk](https://geiserx.github.io/OwnGenome/hardware-requirements/#total-disk-requirements)).
 
 [Install the requirements](https://geiserx.github.io/OwnGenome/getting-started/#install-the-requirements) has the commands in order for Linux, an Intel Mac, an Apple Silicon Mac and Windows with WSL2, and one check that all four are in place.
 
