@@ -21,7 +21,7 @@ father_a	male	.	.	mother_a
 mother_a	female	.	.	father_a
 ```
 
-`sample` is the sample name the pipeline uses. One row per sample you sequence, or will. `sex` is `male`, `female` or `unknown`. `father`, `mother` and `partner` name another person, or `.` (or empty) for none. A parent or partner named without a row of their own is a person who was not sequenced: a child's unsequenced father can still be named. The step stops, before any work, when a column name is unknown, a person has two rows, a father is female or a mother male, someone is their own parent or ancestor, two people name different partners, the samplesheet's sex contradicts the pedigree's, a gVCF holds another sample name than its own, or fewer than two named people have a gVCF.
+`sample` is the sample name the pipeline uses. One row per sample you sequence, or will. `sex` is `male`, `female` or `unknown`. `father`, `mother` and `partner` name another person, or `.` (or empty) for none. A parent or partner named without a row of their own is a person who was not sequenced: a child's unsequenced father can still be named. Name every parent you know: two children who share a named mother and have no father named are checked as half siblings, so full siblings stop the step until their father is named for both. The step stops, before any work, when a column name is unknown, a person has two rows, a father is female or a mother male, someone is their own parent or ancestor, two people name different partners, the samplesheet's sex contradicts the pedigree's, a gVCF holds another sample name than its own, or fewer than two named people have a gVCF.
 
 ### Several families in one file
 
