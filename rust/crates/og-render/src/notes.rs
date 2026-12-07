@@ -128,7 +128,9 @@ pub const ACMG_NOTE: &str = "A list to review with a clinician, not a diagnosis.
     rule (assets/acmg_sf.tsv) is applied: one variant in a dominant gene; two in a \
     recessive gene such as MUTYH, BTD or ATP7B, even when their phase is unknown; HFE only \
     as homozygous p.C282Y. A variant the rule does not report is listed apart with the \
-    reason. A rare HIGH-impact record is not a ClinVar classification.";
+    reason. A rare HIGH-impact record is not a ClinVar classification. A reported finding \
+    raises the chance of the disease; many people with one never develop it, and how often \
+    they do depends on the gene, the variant and sometimes sex.";
 pub const CARRIER_NOTE: &str = "Carrier list: the ClinVar P/LP hits of this sample in the genes of \
     assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no \
     partner needed. A carrier of one recessive change is usually healthy; the result \

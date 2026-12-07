@@ -42,7 +42,8 @@
 #                   quotations of a factual reporting rule (six phrases, the longest 44 characters), with
 #                   the citation above. "(See text)" points to the paper's section on the dilated
 #                   cardiomyopathy (DCM) genes
-#   note            what Table 1's footnotes add, in our own words, shown with the finding; "."
+#   note            what Table 1's footnotes add, in our own words, shown with the finding; for HFE also
+#                   how often the reported genotype leads to disease (Allen et al. 2008); "."
 #   phenotype       the disease Table 1 lists the gene for (its Disease column), as a plain name
 #   phenotype_keys  what a ClinVar condition of a hit (CLNDN, CLNDISDB) is matched against, separated by
 #                   ";": database ids (OMIM:, MedGen:, MONDO:, Orphanet:), first Table 1's MIM disorder
@@ -152,7 +153,7 @@ CALM3	HGNC:1449	AD	any	.	no	.	.	3.2	All P and LP	.	long QT syndrome type 16, cat
 BTD	HGNC:1122	AR	biallelic	.	no	.	hypomorph chr3:15645186:G:C p.Asp444His (p.Asp424His on NM_001370658.1), partial biotinidase deficiency	3.0	P and LP (2 variants)	.	biotinidase deficiency	OMIM:253260; biotinidase deficiency; MONDO:0009665	.	yes	.
 CYP27A1	HGNC:2605	AR	biallelic	.	no	.	.	3.3	P and LP (2 variants)	.	cerebrotendinous xanthomatosis	OMIM:213700; cerebrotendinous xanthomatosis; MONDO:0008948	30	yes	.
 GLA	HGNC:4296	XL	het_female_too	.	no	.	.	1.0	All hemi, het, homozygous P and LP	.	Fabry disease	OMIM:301500; fabry; MONDO:0010526	3	yes	.
-HFE	HGNC:4886	AR	hom_variant	chr6:26092913:G:A p.Cys282Tyr (NM_000410.4 c.845G>A)	no	.	.	3.0	HFE p.C282Y homozygotes only	.	hereditary hemochromatosis	OMIM:235200; hemochromatosis; haemochromatosis; MONDO:0021001	30	yes	.
+HFE	HGNC:4886	AR	hom_variant	chr6:26092913:G:A p.Cys282Tyr (NM_000410.4 c.845G>A)	no	.	.	3.0	HFE p.C282Y homozygotes only	Most people with this genotype never develop iron-overload disease, women far less often than men: in a population cohort (Melbourne Collaborative Cohort Study; Allen et al., N Engl J Med 2008;358:221-230) 28% of male and 1% of female p.C282Y homozygotes had documented iron-overload-related disease. Blood iron tests (ferritin and transferrin saturation) show whether it matters.	hereditary hemochromatosis	OMIM:235200; hemochromatosis; haemochromatosis; MONDO:0021001	30	yes	.
 OTC	HGNC:8512	XL	het_female_too	.	no	.	.	2.0	All hemi, het, homozygous P and LP	.	ornithine transcarbamylase deficiency	OMIM:311250; ornithine transcarbamylase deficiency; ornithine carbamoyltransferase deficiency; MONDO:0010703	3	yes	.
 GAA	HGNC:4065	AR	biallelic	.	no	.	.	3.0	P and LP (2 variants)	.	Pompe disease	OMIM:232300; pompe; glycogen storage disease type ii; glycogen storage disease ii; acid maltase deficiency; acid alpha glucosidase deficiency; MONDO:0009290	.	yes	.
 ABCD1	HGNC:61	XL	hemizygous	.	no	.	.	3.3	All hemi, homozygous or two het. P and/or LP	SF v3.3 footnote k: a single heterozygous P/LP variant is not reported.	X-linked adrenoleukodystrophy	OMIM:300100; adrenoleukodystrophy; adrenomyeloneuropathy; MONDO:0018544	3	yes	.
