@@ -22,6 +22,8 @@
 #            matches its checksums (the e2e workflow saves only such an entry).
 #   --data-fill NAME  fills entry NAME in E2E_DATA_CACHE as a case's run does,
 #            within E2E_DATA_BUDGET, and exits (124 when the budget ran out).
+#   --data-entries LIST  prints each data entry the cases of file LIST read
+#            (case names without .sh, one per line), once, and exits.
 #
 # Env: E2E_WORK  work area (default ${RUNNER_TEMP:-/tmp}/e2e-work), about 25 GB
 #      GH_TOKEN  token for `gh release download` (the job's GITHUB_TOKEN)
@@ -189,7 +191,8 @@ fi
 # --- Data cache keys and checks -------------------------------------------------
 # The e2e workflow asks here for the Actions cache key of the entries hla,
 # pgs and catalogs (`--data-key NAME`) and whether an entry is whole before it saves it
-# (`--data-check NAME`), so the key and the check are written once. The other
+# (`--data-check NAME`), so the key and the check are written once, and which
+# entries a leg's cases read (`--data-entries LIST`). The other
 # entries (mocha, archaic) are keyed in e2e.yml on their versions.env pins.
 DATA_CACHE=${E2E_DATA_CACHE:-}
 HLA_CASE="${REPO}/tests/e2e/bash-step-08-hla.sh"
@@ -458,10 +461,45 @@ data_fill() {
   fi
   return "$rc"
 }
+# data_name CASE: the E2E_DATA_CACHE entry CASE reads, and where setup.sh
+# wants it ("-": the case reads the entry itself), then "offline" when the
+# case runs with the network blocked once its files are in place.
+#   bash-step-08-hla: hla.dat of two IPD-IMGT/HLA releases (raw.githubusercontent.com,
+#     which served it under 1 KB/s at times) and GENCODE's genes and exons
+#     (ftp.ebi.ac.uk), at the paths data_file names, so install_data_file
+#     finds them and downloads nothing.
+#   prs-scores-and-run-options-1: the four real PGS Catalog score files
+#     (ftp.ebi.ac.uk); the case copies them from E2E_DATA_CACHE/pgs.
+#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof: the pinned downloads of their builders (CATALOGS above); each case
+#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>.
+data_name() {
+  # shellcheck source=../../versions.env
+  # shellcheck disable=SC2031  # GENOME_DIR is the case's own; data_fetch changes it only in its subshell
+  case "$1" in
+    mocha-1.sh) echo "mocha ${GENOME_DIR}/downloads/mocha-$(. "${REPO}/versions.env" && echo "$MOCHA_PANEL_VERSION")" ;;
+    archaic-ancestry-1.sh) echo "archaic ${GENOME_DIR}/downloads/archaic-$(. "${REPO}/versions.env" && echo "$ARCHAIC_DATA_VERSION")" ;;
+    bash-step-08-hla.sh) echo "hla ${GENOME_DIR} offline" ;;
+    prs-scores-and-run-options-1-strand-sex.sh) echo "pgs -" ;;
+    callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
+  esac
+}
+# data_entries LIST: each entry data_name gives the cases of file LIST (case
+# names without .sh, one per line), once, in the order of the list. The e2e
+# workflow restores and saves those entries, so the case to entry map above
+# is written once.
+data_entries() {
+  local c n
+  while IFS= read -r c || [ -n "$c" ]; do
+    [ -n "$c" ] || continue
+    read -r n _ <<< "$(data_name "${c}.sh")"
+    [ -z "$n" ] || echo "$n"
+  done < "$1" | awk '!seen[$0]++'
+}
 case "${1:-}" in
   --data-key) data_key "${2:?--data-key NAME}"; exit ;;
   --data-check) data_ok "${2:?--data-check NAME}"; exit ;;
   --data-fill) data_fill "${2:?--data-fill NAME}"; exit ;;
+  --data-entries) data_entries "${2:?--data-entries LIST}"; exit ;;
 esac
 
 # pull_all: pull every image of case_images that is not here yet, but the
@@ -791,28 +829,6 @@ df --output=avail -k "$E2E_WORK" | tail -1 > "$LOW_FILE"
 LOW_PID=$!
 trap 'kill "$LOW_PID" 2> /dev/null || true' EXIT
 
-# data_name CASE: the E2E_DATA_CACHE entry CASE reads, and where setup.sh
-# wants it ("-": the case reads the entry itself), then "offline" when the
-# case runs with the network blocked once its files are in place.
-#   bash-step-08-hla: hla.dat of two IPD-IMGT/HLA releases (raw.githubusercontent.com,
-#     which served it under 1 KB/s at times) and GENCODE's genes and exons
-#     (ftp.ebi.ac.uk), at the paths data_file names, so install_data_file
-#     finds them and downloads nothing.
-#   prs-scores-and-run-options-1: the four real PGS Catalog score files
-#     (ftp.ebi.ac.uk); the case copies them from E2E_DATA_CACHE/pgs.
-#   callability-1-catalog, cn-intervals-1-catalog, followups-ci-3-sv-rule-regions, i411-sf-mechanism-1-acmg-lof: the pinned downloads of their builders (CATALOGS above); each case
-#     points its builder's cache at E2E_DATA_CACHE/catalogs/<its folder>.
-data_name() {
-  # shellcheck source=../../versions.env
-  # shellcheck disable=SC2031  # GENOME_DIR is the case's own; data_fetch changes it only in its subshell
-  case "$1" in
-    mocha-1.sh) echo "mocha ${GENOME_DIR}/downloads/mocha-$(. "${REPO}/versions.env" && echo "$MOCHA_PANEL_VERSION")" ;;
-    archaic-ancestry-1.sh) echo "archaic ${GENOME_DIR}/downloads/archaic-$(. "${REPO}/versions.env" && echo "$ARCHAIC_DATA_VERSION")" ;;
-    bash-step-08-hla.sh) echo "hla ${GENOME_DIR} offline" ;;
-    prs-scores-and-run-options-1-strand-sex.sh) echo "pgs -" ;;
-    callability-1-catalog.sh|cn-intervals-1-catalog.sh|followups-ci-3-sv-rule-regions.sh|i411-sf-mechanism-1-acmg-lof.sh) echo "catalogs -" ;;
-  esac
-}
 # Every HTTP(S) request of a process run under it goes to a closed port.
 OFFLINE=(env http_proxy=http://127.0.0.1:9 https_proxy=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9
          HTTPS_PROXY=http://127.0.0.1:9 no_proxy= NO_PROXY= FETCH_TRIES=1 FETCH_WAIT=0)
