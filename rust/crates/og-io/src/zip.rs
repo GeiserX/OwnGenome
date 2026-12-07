@@ -372,7 +372,9 @@ impl Archive {
 }
 
 /// A zip built by hand for the tests of the crates that read zips. Only
-/// with the `zip-fixture` feature, which no build of `og` turns on.
+/// with the `zip-fixture` feature: og-setup's dev-dependencies turn it on,
+/// and so do workspace test and `--all-features` builds. A shipped `og`
+/// (`cargo build -p og`) leaves it off, and nothing outside tests calls it.
 #[cfg(any(test, feature = "zip-fixture"))]
 #[doc(hidden)]
 pub mod fixture {
