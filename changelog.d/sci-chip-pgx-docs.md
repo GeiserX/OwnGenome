@@ -1,0 +1,1 @@
+- The chip data guide no longer rates array pharmacogenomics as high confidence: PharmCAT and the CPIC lookup move to "Works with Limitations", imputed files are for PRS only, a missing position can give a false normal call, and Nextflow needs `--allow_unfiltered true` for a chip VCF.
