@@ -1490,7 +1490,7 @@ fn the_telomere_mosaic_paralog_and_export_cards() {
     let (_, txt, html) = render(&d);
     let want = [
         "Sites with a genotype: 150 of 200 (75.0%); '--' at 50",
-        "Homozygous reference from the gVCF's reference blocks: 120",
+        "Genotypes from the gVCF's reference blocks: 120",
         "consumer_export/S_23andme_v5.zip and consumer_export/S_ancestrydna_layout.zip",
         "'--' because: no gVCF record 30; filtered call 20",
         "Uploading one to a service shares your genotypes",
