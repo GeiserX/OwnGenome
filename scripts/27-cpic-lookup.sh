@@ -68,12 +68,17 @@ if [ -n "$CONFLICT" ]; then
   exit 1
 fi
 VCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.vcf.gz"
-if [[ -f "$VCF" && "$VCF" -nt "$PHARMCAT_JSON" ]]; then
-  rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
-  echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} is older than its input VCF ${VCF}." >&2
-  echo "  Run step 07 again before step 27. If steps 32 or 36 need a refresh, run them first." >&2
-  exit 1
-fi
+# Step 07 reads the companion gVCF in place of the VCF when it has one, so
+# a gVCF (or its index) added or replaced since also makes the report stale.
+GVCF="${GENOME_DIR}/${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz"
+for INPUT in "$VCF" "$GVCF" "${GVCF}.tbi"; do
+  if [[ -f "$INPUT" && "$INPUT" -nt "$PHARMCAT_JSON" ]]; then
+    rm -f "$OUTPUT" "${OUTDIR}/${SAMPLE}_phenotypes.tsv" "$COMPARISON"
+    echo "ERROR: the PharmCAT report ${PHARMCAT_JSON} is older than its input ${INPUT}." >&2
+    echo "  Run step 07 again before step 27. If steps 32 or 36 need a refresh, run them first." >&2
+    exit 1
+  fi
+done
 mkdir -p "$OUTDIR"
 
 echo "============================================"

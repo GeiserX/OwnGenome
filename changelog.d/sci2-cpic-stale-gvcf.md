@@ -1,0 +1,1 @@
+- Step 27 now also stops, and removes its earlier recommendations, when the companion gVCF `vcf/<sample>.g.vcf.gz` or its index is newer than the PharmCAT report. Step 7 reads the gVCF in place of the VCF when it has one, so a replaced gVCF made the old PharmCAT guidance look current.
