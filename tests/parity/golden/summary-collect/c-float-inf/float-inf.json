@@ -289,16 +289,16 @@
       {
        "allele": "A*31:01",
        "kind": "drug",
-       "association": "carbamazepine hypersensitivity reactions (first shown in Europeans; CPIC applies to any carrier, whatever the ancestry)",
-       "pmids": "21428769,29392710",
-       "citation": "McCormack 2011, N Engl J Med; Phillips 2018, Clin Pharmacol Ther",
+       "association": "carbamazepine hypersensitivity reactions (found in Japanese and in Europeans; CPIC applies to any carrier, whatever the ancestry)",
+       "pmids": "21149285,21428769,29392710",
+       "citation": "Ozeki 2011, Hum Mol Genet; McCormack 2011, N Engl J Med; Phillips 2018, Clin Pharmacol Ther",
        "state": "absent",
        "reason": ""
       },
       {
        "allele": "B*15:02",
        "kind": "drug",
-       "association": "carbamazepine, oxcarbazepine, phenytoin and fosphenytoin Stevens-Johnson syndrome and toxic epidermal necrolysis (first shown in Han Chinese; CPIC applies to any carrier, whatever the ancestry)",
+       "association": "carbamazepine, oxcarbazepine, phenytoin and fosphenytoin Stevens-Johnson syndrome and toxic epidermal necrolysis (found for carbamazepine in Han Chinese; CPIC applies to any carrier, whatever the ancestry)",
        "pmids": "15057820,29392710,32779747",
        "citation": "Chung 2004, Nature; Phillips 2018, Clin Pharmacol Ther; Karnes 2021, Clin Pharmacol Ther",
        "state": "not_determined",
