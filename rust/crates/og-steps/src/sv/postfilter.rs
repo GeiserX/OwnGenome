@@ -122,6 +122,11 @@ pub const SUPPORT: [&str; 2] = ["Support", "Support_callers"];
 pub const SOURCE_FILTER: &str = "Source_filter";
 /// Genes whose transcript breakpoints or coding exons support the SV mechanism.
 pub const DISRUPTED_GENES: &str = "Disrupted_genes";
+/// Of the disrupted genes of a DUP, INV, INS or BND, those with both
+/// breakpoints inside one of their transcripts. With one breakpoint inside
+/// and one outside, a duplication leaves a whole copy of the gene, so the
+/// effect on the gene is not established.
+pub const INTRAGENIC_GENES: &str = "Intragenic_genes";
 /// The column the benign records' coordinates add, after `Common`.
 pub const BENIGN_MATCH: &str = "Benign_match";
 /// Per-record common overlap evidence.
@@ -443,8 +448,10 @@ fn exon_edge(chrom: &str, start: i64, end: i64, tx: &Transcripts) -> (&'static s
 }
 
 /// A DEL must affect coding bases. For other supported event types, a
-/// breakpoint must land inside a transcript of the overlapping gene.
-fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> String {
+/// breakpoint must land inside a transcript of the overlapping gene. The
+/// second list holds the genes of other event types with both breakpoints
+/// inside one transcript ([`INTRAGENIC_GENES`]).
+fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> (String, String) {
     let kind = row.kind();
     let span = if kind == "DEL" {
         row.deletion_span()
@@ -452,7 +459,7 @@ fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> String 
         row.start_end()
     };
     let Some((start, end)) = span else {
-        return String::new();
+        return (String::new(), String::new());
     };
     let genes: HashSet<_> = reported_genes
         .split(';')
@@ -464,6 +471,7 @@ fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> String 
         .collect();
     let c = chrom_key(row.get("SV_chrom"));
     let mut disrupted = std::collections::BTreeSet::new();
+    let mut intragenic = std::collections::BTreeSet::new();
     for i in tx.window(c, start, end) {
         let t = &tx.chrom(c)[i];
         if !genes.contains(t.gene.as_str()) {
@@ -482,9 +490,14 @@ fn disrupted_genes(row: &Row, tx: &Transcripts, reported_genes: &str) -> String 
         };
         if affects {
             disrupted.insert(t.gene.as_str());
+            if kind != "DEL" && t.start < start && end < t.end {
+                intragenic.insert(t.gene.as_str());
+            }
         }
     }
-    disrupted.into_iter().collect::<Vec<_>>().join(";")
+    let join =
+        |set: std::collections::BTreeSet<&str>| set.into_iter().collect::<Vec<_>>().join(";");
+    (join(disrupted), join(intragenic))
 }
 
 /// The prefix of AnnotSV's benign-set columns for the call's type.
@@ -1186,9 +1199,11 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
     };
     let supplied_filter = keys.iter().any(|k| k == "FILTER") && tx.is_some();
     if supplied_filter {
-        checked
-            .cols
-            .extend([SOURCE_FILTER.to_owned(), DISRUPTED_GENES.to_owned()]);
+        checked.cols.extend([
+            SOURCE_FILTER.to_owned(),
+            DISRUPTED_GENES.to_owned(),
+            INTRAGENIC_GENES.to_owned(),
+        ]);
     }
     if let Some(i) = checked.cols.iter().position(|c| c == "Common") {
         if benign_dir.is_some() {
@@ -1269,10 +1284,11 @@ fn run_with_benign(o: &Opts, benign_dir: Option<&str>) -> Result<String, Error> 
             let genes = o_row
                 .get("Gene_name")
                 .map_or(r.get("Gene_name"), String::as_str);
-            let disrupted = tx
+            let (disrupted, intragenic) = tx
                 .as_ref()
-                .map_or_else(String::new, |t| disrupted_genes(r, t, genes));
+                .map_or_else(Default::default, |t| disrupted_genes(r, t, genes));
             set(&mut o_row, DISRUPTED_GENES, disrupted);
+            set(&mut o_row, INTRAGENIC_GENES, intragenic);
         }
         set(&mut o_row, "Caller", caller);
         set(&mut o_row, "Exon_edge", edge.to_owned());
