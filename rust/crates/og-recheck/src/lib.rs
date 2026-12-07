@@ -30,7 +30,6 @@ use std::sync::LazyLock;
 
 pub const SCHEMA_VERSION: i128 = 1;
 pub const DEFAULT_REPO: &str = "GeiserX/OwnGenome";
-pub const RAW: &str = "https://raw.githubusercontent.com";
 /// The HTML report; the text report is written after it.
 pub const REPORT_STEP: &str = "24";
 /// ClinVar's `##fileDate` is the release; NCBI's Last-Modified comes a day

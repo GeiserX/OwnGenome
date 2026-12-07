@@ -22,7 +22,8 @@
 //! [`Ported::made`]) and answers it in its `run`, so adding one edits no
 //! shared list and no shared test. [`keep`] holds the raw-download helpers
 //! of scripts/lib/common.sh (`adopt`, `done_with`, and `mv`, `rm -rf`,
-//! `mkdir -p` as coreutils does them) for every module.
+//! `mkdir -p` as coreutils does them) and the small shell helpers
+//! (`dirname`, `cat`, `[ A -nt B ]`, a sha256 of bytes) for every module.
 
 pub mod annotation;
 pub mod base;
