@@ -1,5 +1,4 @@
-//! `og`: OwnGenome's one binary. `og <tool> [args]`; each ported Python
-//! tool becomes a subcommand named after its file in `bin/`.
+//! `og`: OwnGenome's one binary: `og <tool> [verb] [args]`.
 
 use std::io::Write;
 use std::process::ExitCode;

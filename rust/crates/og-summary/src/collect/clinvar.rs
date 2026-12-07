@@ -147,7 +147,7 @@ pub(super) fn has_array_header(path: &str) -> bool {
         .any(|line| array_source(&line))
 }
 
-/// One hit as `clinvar_row` reads it.
+/// One ClinVar hit as the summary collector reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
     pub stars: u8,
@@ -274,8 +274,7 @@ pub struct Frequency {
 }
 
 impl Hit {
-    /// `clinvar_row`: an error is the collector's note (a POS that is no
-    /// integer).
+    /// An error is the collector's note (a POS that is no integer).
     pub fn parse(r: &[String], floor: Floor) -> Result<Hit, String> {
         Self::parse_with_source(r, floor, false)
     }
