@@ -315,3 +315,24 @@ fn the_cli_writes_every_metric_once_and_refuses_an_unreadable_result() {
     let (code, err) = og(&["--run-dir", &bad, "--out", &t.p("bad.tsv")]);
     assert!(code == 2 && err.contains("cannot read"), "{code} {err}");
 }
+
+/// VNtyper's banner for a candidate below its reporting floor (issue #266),
+/// with made-up numbers.
+const SUBTHRESHOLD: &str = "## Subthreshold candidate: 4 candidate variants in the pathogenic frame identified below the reporting floor (best Depth_Score 0.0040, floor 0.0047); filtered out and NOT a call.\n";
+
+#[test]
+fn a_negative_with_a_subthreshold_candidate_keeps_vntypers_note() {
+    let t = Dir::new("sub");
+    let d = run_dir(&t, "sub", Some(&format!("{SUBTHRESHOLD}{NEG}")), "147.94", "PASS", "0.00");
+    let r = og_read(&d, 0, "");
+    assert_eq!(r["status"], "negative", "{r:?}");
+    assert_eq!(r["flag"], "subthreshold candidate", "{r:?}");
+    assert!(r["message"].contains("below the reporting floor"), "{r:?}");
+    assert!(r["message"].contains("not a call"), "{r:?}");
+    assert_ne!(r["advice"], ADVICE_NONE, "{r:?}");
+    assert!(r["advice"].contains("SNaPshot"), "{r:?}");
+    // Without the banner, the same run reads as a plain negative.
+    let d = run_dir(&t, "plain", Some(NEG), "147.94", "PASS", "0.00");
+    let r = og_read(&d, 0, "");
+    assert!(r["flag"] == "." && r["advice"] == ADVICE_NONE, "{r:?}");
+}
