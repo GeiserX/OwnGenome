@@ -53,7 +53,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | TET2 | truncating anywhere | 25426837, 19474426 |
 | ASXL1 | truncating in the last two exons, 12 and 13 (11 and 12 in the older transcript numbering of the CHIP studies) | 25426837, 19388938 |
 | JAK2 | V617F | 25426837, 15858187 |
-| TP53 | truncating anywhere; missense in the DNA-binding core domain, residues 102 to 292 | 25426837, 8023157 |
+| TP53 | truncating anywhere; missense only when on the curated TP53 list of [Vlasschaert et al. 2023](https://doi.org/10.1182/blood.2022018825) (285 changes, pinned at commit 8af2f67 of [the authors' filter](https://github.com/briansha/Annovar_Whitelist_Filter_WDL)). Another missense change, even in the DNA-binding domain, is not counted: some there keep p53 working, such as N235S, which the ClinGen TP53 expert panel classifies benign | 25426837, 8023157, 36652671 |
 | PPM1D | truncating in the last exon (6) | 23242139, 29954749 |
 | SF3B1 | missense at K700 | 21995386, 23335386 |
 | SRSF2 | missense at P95 | 21909114, 23335386 |
