@@ -36,6 +36,7 @@ Severity says what the person loses. A blocker stops the goal. A major finding g
 - A new-user journey had 20 actions. An advanced, self-hosting or agent journey had 40.
 - Planted controls checked that each kit can report a stuck point. A hand-made transcript (HM-1) checked the scorer.
 - Sweeps checked every `og` command and script, every docs command, and the docs site and demo at 320, 390, 820 and 1440 px.
+- In walk W12, the docs search showed the walker a short piece of text from this page, before the page was taken out of search (SEARCH-JOURNEYS, the same issue as C24). The scorer found that it did not change the outcome.
 
 W03c and W05c were first tries on a faulty browser kit. It returned screenshots as text and saved page snapshots on its own. W03c2 and W05c2 replaced them on a corrected kit. The table keeps the first tries, marked as superseded.
 
@@ -91,10 +92,10 @@ The first useful result is timed per walk from its first action, so a walk's jou
 | W05-J3 | Does my genome leave my computer | docs, phone | W05c2: done with a minor issue. W05g: done with a minor issue. W05c (superseded): done with help. | site | as J1 |
 | W05-J4 | Understand one example doctor finding | docs, demo, phone | W05c2: failed (budget). W05g: done with a minor issue. W05c (superseded): done with help. | site | as J1 |
 | W06-J1 to J4 | Second vendor, phone | docs, demo | not reached: not launched | none | none |
-| W07-J1 | Full report from a vendor VCF | run, report | W07c: running | a2976c13 | not yet known |
-| W07-J2 | Doctor findings and one medicine | report | W07c: running | a2976c13 | not yet known |
-| W07-J3 | One gene and one marker | `og lookup` | W07c: running | a2976c13 | not yet known |
-| W07-J4 | Newer databases and what they change | `og recheck` | W07c: running | a2976c13 | not yet known |
+| W07-J1 | Full report from a vendor VCF | run, report | W07c: done with a minor issue. The report was written, but the run summary blamed the wrong step, the progress view called VEP done too early, and the report did not say why steps were skipped (PRS-BLAME, PRS-PLUGIN, VEP-STATUS, REPORT-NOT-RUN). | a2976c13 | 1 min 23 s (setup check passed on the VCF); report after about 2 h 10 min |
+| W07-J2 | Doctor findings and one medicine | report | W07c: done with help. Flag F3: the walker typed the address of the PharmCAT docs page. The docs page for step 24 names that page but has no link to it. | a2976c13 | as J1 |
+| W07-J3 | One gene and one marker | `og lookup` | W07c: done with a minor issue. The lookup said plainly when "nothing found" cannot be trusted. | a2976c13 | as J1 |
+| W07-J4 | Newer databases and what they change | `og recheck` | W07c: done with a minor issue. `og recheck --rerun` started a full run after it said nothing was newer (RECHECK-RERUN, PGS-REDOWNLOAD). | a2976c13 | as J1 |
 | W08-J1 | Every result from a 23andMe file | chip route, run | W08c: failed (budget; see CHIP-PREREQ, CHIP-PGX) | a2976c13 | 69 min 32 s (converted VCF; about 58 min was a reference download) |
 | W08-J2 | Chip medicine result and chip limits | report, chip guide | W08c: done with help | a2976c13 | about 72 min |
 | W08-J3 | One marker and one gene from a chip | `og lookup` | W08c: done with a minor issue | a2976c13 | as J1 |
@@ -108,20 +109,20 @@ The first useful result is timed per walk from its first action, so a walk's jou
 | W11-J1 | Get the right binary for an Apple Silicon Mac | release | W11g: done | a2976c13 | about 1 min 31 s |
 | W11-J2 | Check the binary is genuine | release | W11g: done with a minor issue | a2976c13 | as J1 |
 | W11-J3 | Run it and learn what works on a Mac | `og`, docs | W11g: done with a minor issue | a2976c13 | as J1 |
-| W12-J1 | Back up results | docs, server | W12c: running | a2976c13 | not yet known |
-| W12-J2 | Plan an upgrade and a roll back | README, docs | W12c: running | a2976c13 | not yet known |
-| W12-J3 | Remove OwnGenome and list what is left | docs, server | W12c: running | a2976c13 | not yet known |
+| W12-J1 | Back up results | docs, server | W12c: done with a minor issue. No page says how to back up and restore, so the walker made its own backup (BACKUP-DOC, DIRSTRUCT, REPORT-LOCALHOST). | a2976c13 | 30 s (data folder layout seen) |
+| W12-J2 | Plan an upgrade and a roll back | README, docs | W12c: done with help. Flag F6, three times: the walker clicked links that were not in its last screenshot. The Upgrading link left the docs site (UPGRADE-DOC). | a2976c13 | as J1 |
+| W12-J3 | Remove OwnGenome and list what is left | docs, server | W12c: done with a minor issue. No page says how to remove only OwnGenome (UNINSTALL-DOC). | a2976c13 | as J1 |
 | W13-J1 | Report from an old-build (GRCh37) VCF | run, errors | W13c: done with help. W13g: done with a minor issue. | a2976c13 | W13c about 2 min (docs), W13g 9 min 23 s (refusal 17 s after start) |
 | W13-J2 | Full analysis of a chip file named as a genome | run, errors | W13c: failed. W13g: failed. No tool said what kind of file it was (CHIP-DETECT). | a2976c13 | as J1 |
 | W13-J3 | Full analysis without giving a sex | run, errors | W13c: done with a minor issue. W13g: done with a minor issue. | a2976c13 | as J1 |
-| W14-J1 | Site with a password: wrong tries | local site | W14c: running | a2976c13 | not yet known |
-| W14-J2 | A forgotten password | local site | W14c: running | a2976c13 | not yet known |
-| W14-J3 | Come back after a long idle time | local site | W14c: running | a2976c13 | not yet known |
-| W14-J4 | The site stops while a page is open | local site | W14c: running | a2976c13 | not yet known |
+| W14-J1 | Sign in to the local site | local site | W14c: done with a minor issue. Details sent privately to the maintainers. | a2976c13 | 3 min (local site open) |
+| W14-J2 | Get back in to the local site | local site | W14c: done with help. Help needed with signing in; details sent privately to the maintainers. | a2976c13 | as J1 |
+| W14-J3 | Come back after a long break | local site | W14c: done with a minor issue. Details sent privately to the maintainers. | a2976c13 | as J1 |
+| W14-J4 | The site stops while a page is open | local site | W14c: done with a minor issue. Details sent privately to the maintainers. | a2976c13 | as J1 |
 
-<!-- TODO(second pass): fill in W07-J1..J4, W12-J1..J3 and W14-J1..J4 from their score files, with the first useful result, and add their findings below. -->
+W14 walked the sign-in to the local site. Its findings touch security, so this page does not list them. They went to the maintainers in private.
 
-Most "done with help" outcomes come from walker flags, not from the product. In W03c2 and W05c, the walker clicked controls known only from the page's accessibility tree, or did not look at a screenshot it took.
+Most "done with help" outcomes come from walker flags, not from the product. Flag F3 means the walker opened a page by typing an address it had not seen. Flag F6 means it clicked a control that was not in its last screenshot. In W03c2 and W05c, the walker clicked controls known only from the page's accessibility tree, or did not look at a screenshot it took.
 
 ### Controls
 
@@ -157,6 +158,11 @@ These pull requests are open and not merged. No re-walk has run on any of them. 
 | [#1007](https://github.com/GeiserX/OwnGenome/pull/1007) | The setup check suggests a run for a GRCh37 VCF, and fails without a reason on a linked VCF. | VALIDATE-37, SYMLINK-VCF | minor |
 | [#1034](https://github.com/GeiserX/OwnGenome/pull/1034) | The MCP guide does not say where `og` is, how to reach it over ssh, or that the config folder must exist. | MCP-INSTALL-PATH, MCP-SSH-HOST, MCP-CONFIG-DIR, MCP-PRINT-SAMPLES, MCP-NO-BASIS, MCP-FINDABLE | minor |
 | [#1035](https://github.com/GeiserX/OwnGenome/pull/1035) | `og_status` says "no run found" when it cannot read a finished run. | MCP-UNREADABLE (the `og_findings` part stays open) | major |
+| [#1183](https://github.com/GeiserX/OwnGenome/pull/1183) | No page says how to back up and restore results, or how to remove OwnGenome. The data folder list in Getting started shows 5 of its 13 folders. | BACKUP-DOC, UNINSTALL-DOC, DIRSTRUCT | major, minor (DIRSTRUCT) |
+| [#1184](https://github.com/GeiserX/OwnGenome/pull/1184) | When the pipeline stops for another reason, the run summary blames the polygenic scores (PRS). The person then reruns without PRS and the run still fails. | PRS-BLAME | major |
+| [#1185](https://github.com/GeiserX/OwnGenome/pull/1185) | On a server set up as the README says, step 25 (PRS) fails with "Plugin with id nf-schema not found". The setup check says step 25 is ready. | PRS-PLUGIN | major |
+| [#1215](https://github.com/GeiserX/OwnGenome/pull/1215) | `og run state` shows VEP as done while it is still running, for about two hours. `og run state <sample>` gives no hint, and with the right options it prints only a file name, not the state. | VEP-STATUS, RUN-STATE-ARGS | major, minor (RUN-STATE-ARGS) |
+| fix in progress | `og recheck --rerun` starts a full run of the sample after it says nothing is newer. Its lines about newer upstream data read as if they contradict each other. | RECHECK-RERUN | major |
 
 [#1126](https://github.com/GeiserX/OwnGenome/pull/1126), which added this section, also takes this page out of the site search (C24).
 
@@ -191,9 +197,14 @@ Each row is verified unless it says otherwise. The last column says who should t
 | Long docs commands are cut off at desktop width. | W13c-1, W13g-7, W02g-7 (not verified) | minor | docs |
 | The service steps on the live-site page leave out `sudo` and stopping the first copy. | W09c-5 (not verified) | minor | docs |
 | The MCP tool schemas use a format some clients warn about. | W10c-4 (not verified) | minor | product owner |
+| The report's Viewer links go to the viewer's local address on port 8765. They fail when the report is opened on another computer, or when the viewer is not running. | REPORT-LOCALHOST | minor | product owner |
+| The Upgrading link leaves the docs site for GitHub. Its commands name a fixed version, v1.0.0, not the release the person moves to. | UPGRADE-DOC | minor | docs |
+| The step 24 page and script say to open the report with `xdg-open`. A server without a desktop does not have it, and nothing says how to view the report from another computer. | XDG-OPEN | minor | product owner, docs |
+| The HTML report lists the steps that did not run, but not why each one was skipped. | REPORT-NOT-RUN | minor | product owner |
+| Deleting a PGS score file and running `25-prs.sh` downloads it again, as the docs say. But the `og recheck` lines about these scores read as if they contradict each other. | PGS-REDOWNLOAD (partly reproduced) | minor | product owner |
 | Small polish: a favicon 404 is fixed in #935. The badge drops when the GitHub API refuses. Some link text is a file path. Theme contrast and nav details. | C46, C47, V-11 to V-14, IN-33, IN-37, IN-40, IN-41, IN-50, W09c-4 | cosmetic | docs, product owner |
 
-IN-nn are the screen-inspection notes. CLI-nn and V-nn are the command-line and web sweeps.
+IN-nn are the screen-inspection notes. CLI-nn and V-nn are the command-line and web sweeps. Every W07c and W12c finding on this page was reproduced by a verifier on a second model. VEP-STATUS was checked against the walker's records and the source code, not in a new two-hour run. Their other findings are not verified yet, so this page does not list them.
 
 ### Findings sent to the science review
 
@@ -232,13 +243,13 @@ Shortcuts the walks used:
 - The transcripts of W02g, W08c, W13c and W13g have gaps. Those parts were scored from the logs and saved outputs, so flags there could not be checked.
 - Gemini browser walks used a preview browser at desktop width. Its phone preset changes the width only, with no touch.
 - W01c and W02g stopped setup during the clinical download, which estimated 28 to 47 hours on that network.
+- On the test server, the walker accounts shared the reference and download folders through hard links. So in W12, `og setup prune` reported space that it could not free. In W07, the run failed at the end because it could not write `software_versions.yml`, a file that another account owned. Both come from the test set-up, not from the product.
 
 Journeys not reached, and what would reach them:
 
 | Not reached | Why | What would reach it |
 | --- | --- | --- |
 | W04, W06 (Dante Labs, AncestryDNA, sharing, medicines) | not launched | launch both briefs |
-| W07, W12, W14 | still running | the second pass of this page |
 | W09-J2, evidence down to the reads | test-kit file ownership | rerun with the ownership fixed |
 | Windows and WSL2 | no Windows test server | a Windows walker |
 | A full 21-hour FASTQ run, Illumina ORA, long reads, exome | too long, or no such data in the kit | a longer session with that data |
@@ -260,6 +271,8 @@ Journeys not reached, and what would reach them:
 - An agent wrote a working MCP client config. Closed kinds of result stayed closed unless the owner opened them (W10-J1, W10-J3, c-mcp2).
 - A Mac user found the right binary and checked it against `SHA256SUMS` (W11-J1, W11-J2).
 - The pipeline refused a GRCh37 VCF 17 seconds after the start, before any analysis (W13-J1).
+- From a vendor VCF, the pipeline wrote a full HTML report. A gene lookup said plainly how little of the gene a VCF covers, so "nothing found" was not taken as a clear result (W07-J1, W07-J3).
+- A backed-up report opened from the backup alone (W12-J1).
 - All 45 `og` subcommands print help and exit 0. Typos name the wrong word and give a next step. Piped output has no colour codes (CLI sweep, 115 of 121 checks).
 - 188 of 194 docs commands match the product (CLI sweep 4).
 - At 320, 390, 820 and 1440 px, no docs or demo page scrolls sideways, and menus and search open and close (web sweep).
@@ -322,7 +335,7 @@ The open questions named a product owner, or the docs theme upstream:
 - An exome mode, and keeping the replay moment in the address.
 - Docs tables and contents panels on a phone, small copy buttons, footer contrast and text-only zoom.
 
-The 2026-12-07 run walked backup, upgrade and removal again as W12. Its outcome comes in the second pass.
+The 2026-12-07 run walked backup, upgrade and removal again as W12. All three journeys reached the goal, but no page yet explains backup or removal (see #1183 above).
 
 ### What held in that run
 
