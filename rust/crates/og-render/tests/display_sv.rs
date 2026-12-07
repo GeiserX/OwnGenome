@@ -528,6 +528,38 @@ fn a_saved_c_only_lpa_marker_appears_without_a_high_result() {
     }
 }
 
+#[test]
+fn a_low_quality_rs10455872_call_shows_no_genotype() {
+    let s = summary(&section(
+        "lpa",
+        "Lp(a): LPA KIV-2 repeat count and markers",
+        "46",
+        r#"{"status":"not assessed","class":".","flag":"","flag_text":"",
+            "variants":[{"rsid":"rs10455872","genotype":"G/G","status":"low_gq","risk_alleles":null},
+                        {"rsid":"rs3798220","genotype":"C/T","status":"low_gq","risk_alleles":null}]}"#,
+    ));
+    let (txt, page) = reports(&s);
+    for rendered in [&txt, frame(&page, "lpa")] {
+        assert!(
+            rendered.contains("rs10455872: not read (low genotype quality)"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("rs3798220: not read."), "{rendered}");
+        assert!(!rendered.contains("G/G"), "{rendered}");
+        assert!(!rendered.contains("C/T"), "{rendered}");
+    }
+    // Control: the same marker called keeps its genotype and count.
+    let s = summary(&section(
+        "lpa",
+        "Lp(a): LPA KIV-2 repeat count and markers",
+        "46",
+        r#"{"status":"not assessed","class":".","flag":"","flag_text":"",
+            "variants":[{"rsid":"rs10455872","genotype":"A/G","status":"called","risk_alleles":1}]}"#,
+    ));
+    let (txt, _) = reports(&s);
+    assert!(txt.contains("rs10455872: A/G (1 risk allele)"), "{txt}");
+}
+
 const SAMPLING: &str = "about 29 KIV-2 repeats in total over both copies (95% interval for read \
     sampling, 23.8 to 35.8; aligner or library bias not included): within or overlapping the range \
     most people have";

@@ -97,13 +97,19 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             continue;
         }
         let n = need_v(v, "risk_alleles", path)?;
-        let count = if matches!(n, Value::Null) {
-            "not read".to_owned()
-        } else {
-            let s = if py_eq(n, &Value::Int(1)) { "" } else { "s" };
-            format!("{} risk allele{s}", py(n)?)
-        };
-        out.push(format!("{rsid}: {genotype} ({count})"));
+        if matches!(n, Value::Null) {
+            // An unread call (low quality, another allele, no call) shows
+            // no genotype, as rs3798220's and the traits panel's do.
+            let why = if is_str(get(v, "status", path)?, "low_gq") {
+                " (low genotype quality)"
+            } else {
+                ""
+            };
+            out.push(format!("{rsid}: not read{why}"));
+            continue;
+        }
+        let s = if py_eq(n, &Value::Int(1)) { "" } else { "s" };
+        out.push(format!("{rsid}: {genotype} ({} risk allele{s})", py(n)?));
     }
     if !d.get("variants")?.is_some_and(truthy) {
         out.push(

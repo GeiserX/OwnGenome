@@ -1,0 +1,1 @@
+- The Lp(a) section no longer prints the genotype of an rs10455872 call it could not read. A low-quality call now reads "rs10455872: not read (low genotype quality)", and another unread call "rs10455872: not read", as rs3798220 and the traits panel already did.
