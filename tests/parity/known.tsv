@@ -793,3 +793,24 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+traits	apoe-00	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-01	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-02	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-10	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-11	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-12	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-20	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-21	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	apoe-22	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	duplicate	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	empty	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	half	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	missing	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	other	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	phase-empty	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	phase-phased	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	phase-split	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	reference	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	shared-vocabulary	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	single	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
+traits	triple	rules-out.tsv	The SERPINA1 rule note gives the UK Biobank liver fibrosis or cirrhosis odds of PiMZ and PiSZ (Fromme 2022) and cites it.
