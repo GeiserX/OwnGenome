@@ -94,6 +94,33 @@ fn owner_only_under_umask_022() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A target that is a link is replaced by a new file, not written through,
+/// so the mode of the file the link points to does not count: the new file
+/// is 0600 and the file behind the link keeps its mode and bytes.
+#[test]
+fn a_link_target_gets_0600() {
+    let dir = scratch("link");
+    let behind = dir.join("behind.tsv");
+    fs::write(&behind, "old\n").unwrap();
+    fs::set_permissions(&behind, fs::Permissions::from_mode(0o200)).unwrap();
+    let target = dir.join("out.tsv");
+    std::os::unix::fs::symlink(&behind, &target).unwrap();
+    write(&target, "new\n");
+    assert!(
+        !fs::symlink_metadata(&target)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link is still there"
+    );
+    assert_eq!(mode(&target), "600", "a target that links to a 0200 file");
+    assert_eq!(fs::read_to_string(&target).unwrap(), "new\n");
+    assert_eq!(mode(&behind), "200", "the file behind the link");
+    fs::set_permissions(&behind, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read_to_string(&behind).unwrap(), "old\n");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Two files open on one target in one process each write their own
 /// temporary file: both commits succeed and the last one wins whole.
 #[test]
