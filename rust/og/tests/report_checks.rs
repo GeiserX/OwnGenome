@@ -1688,7 +1688,7 @@ const GOLDEN_TITLES: [&str; 49] = [
     "Paralog Genes (Paraphase)",
     "SMN1/SMN2 Copy Number (Parascopy)",
     "Y-Chromosome Haplogroup",
-    "Y Placement on the Current Public Tree",
+    "Y Placement on the Pinned YFull Tree",
     "Y-STR Markers (HipSTR)",
     "Raw-Data Export (23andMe v5 layout)",
     "Blood Groups (predicted)",

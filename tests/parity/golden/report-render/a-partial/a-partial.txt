@@ -289,7 +289,7 @@
 ---
 ## Y-Chromosome Haplogroup (Yleaf)
 ---
-## Y Placement on the Current Public Tree
+## Y Placement on the Pinned YFull Tree
 ---
 ## Y-STR Markers (HipSTR)
 ---

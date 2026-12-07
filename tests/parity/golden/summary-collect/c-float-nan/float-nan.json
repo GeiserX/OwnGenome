@@ -1160,7 +1160,7 @@
    }
   },
   "y_tree": {
-   "title": "Y placement on the current public tree",
+   "title": "Y placement on the pinned YFull tree",
    "step": "37",
    "state": "ok",
    "source": "y_haplogroup/S_y_tree.txt",

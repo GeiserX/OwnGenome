@@ -18,7 +18,7 @@
 #      removes that row and nothing else; tables with no row stop the tool.
 #   2. the placement on the current tree in both reports. The bash report
 #      (steps 37 and 24) and the Nextflow report of case
-#      nextflow-hardening-2-nf both get a "Y Placement on the Current Public
+#      nextflow-hardening-2-nf both get a "Y Placement on the Pinned YFull
 #      Tree" section whose branch is the one in <id>_y_tree.txt.
 #      Red control: the same report code over a copy of the Nextflow results
 #      without that file leaves the section missing and the card out, which
@@ -136,7 +136,7 @@ run_step 24-html-report.sh "$M"
 check_step_exit 24-html-report.sh
 HTML=$(cat "${GENOME_DIR}/${M}/${M}_report.html" 2>/dev/null)
 check "the HTML report has the current-tree card with the branch" \
-  has "Y Placement on the Current Public Tree" "$HTML"
+  has "Y Placement on the Pinned YFull Tree" "$HTML"
 check "and the card names the branch step 37 placed" has "${TREE_HG}" "$HTML"
 check "Yleaf's own card is still there, so the two results stand side by side" \
   has 'Y-Chromosome Haplogroup' "$HTML"
@@ -146,7 +146,7 @@ check_eq "the bash summary.json section y_tree is filled" "$(section "${GENOME_D
 run_step generate-report.sh "$M"
 check_step_exit generate-report.sh
 TXT=$(cat "${GENOME_DIR}/${M}/${M}_report.txt" 2>/dev/null)
-sed -n '/Y Placement on the Current Public Tree/,/^$/p' <<< "$TXT"
+sed -n '/Y Placement on the Pinned YFull Tree/,/^$/p' <<< "$TXT"
 check "the text report shows the branch and its level" \
   has "^  Branch: ${TREE_HG} \\(level [0-9]+, " "$TXT"
 check "and the path counts" has '^  Path SNPs: [0-9]+ derived, [0-9]+ ancestral, [0-9]+ no call' "$TXT"
@@ -171,7 +171,7 @@ if [ -s "$NF_TREE" ] && [ -s "${R}/${SAMPLE}_report.html" ]; then
     has "^Pos${T}Ref${T}Alt" "$(cat "$NF_PRIV" 2>/dev/null)"
   check_eq "the Nextflow summary.json section y_tree is filled" "$(section "$R" y_tree)" ok
   check "the Nextflow HTML report has the current-tree card" \
-    has "Y Placement on the Current Public Tree" "$(cat "${R}/${SAMPLE}_report.html")"
+    has "Y Placement on the Pinned YFull Tree" "$(cat "${R}/${SAMPLE}_report.html")"
   check "and it names the branch the Nextflow run placed" \
     has "${NF_HG}" "$(cat "${R}/${SAMPLE}_report.html")"
   # Red control: the report code over a copy of those results without the
@@ -187,7 +187,7 @@ if [ -s "$NF_TREE" ] && [ -s "${R}/${SAMPLE}_report.html" ]; then
   tail -3 "${CASE_TMP}/nf-control.log"
   check_eq "red control: without the tree file the section is missing" "$(section "${CC}/${SAMPLE}" y_tree)" missing
   check "red control: and the card is out of the report" \
-    lacks "Y Placement on the Current Public Tree" "$(cat "${CC}/${SAMPLE}/report.html" 2>/dev/null)"
+    lacks "Y Placement on the Pinned YFull Tree" "$(cat "${CC}/${SAMPLE}/report.html" 2>/dev/null)"
 else
   fail "case nextflow-hardening-2-nf left no Nextflow report with a tree file (${NF_TREE})"
 fi

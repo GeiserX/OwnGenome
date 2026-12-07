@@ -75,7 +75,7 @@ pub fn conflict_text(d: &pycompat::json::Value) -> Result<Option<String>, Malfor
 
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
-    let Some(head) = text::head(s, "y_tree", Some("Y Placement on the Current Public Tree"))?
+    let Some(head) = text::head(s, "y_tree", Some("Y Placement on the Pinned YFull Tree"))?
     else {
         return Ok(Vec::new());
     };
@@ -133,7 +133,7 @@ pub fn card(s: &Summary) -> Result<Option<Card>, Malformed> {
         return Ok(None);
     }
     let mut c = Card {
-        title: "Y Placement on the Current Public Tree".to_owned(),
+        title: "Y Placement on the Pinned YFull Tree".to_owned(),
         full: true,
         ..Card::default()
     };

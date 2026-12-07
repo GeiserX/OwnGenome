@@ -295,7 +295,7 @@
 ---
   [FAILED: why: <b>&'"]
 
-## Y Placement on the Current Public Tree
+## Y Placement on the Pinned YFull Tree
 ---
   [FAILED: why: <b>&'"]
 

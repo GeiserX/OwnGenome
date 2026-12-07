@@ -58,7 +58,7 @@ pub const GROUP_C: [Spec; 32] = [
     spec("roh", "Runs of homozygosity", "11"),
     spec("haplogroup", "Mitochondrial haplogroup", "12"),
     spec("y_haplogroup", "Y-chromosome haplogroup (Yleaf)", "37"),
-    spec("y_tree", "Y placement on the current public tree", "37"),
+    spec("y_tree", "Y placement on the pinned YFull tree", "37"),
     spec("y_str", "Y-STR markers (HipSTR)", "45"),
     spec(
         "consumer_export",
