@@ -1,7 +1,7 @@
 Pharmacogenomic Drug Recommendations
 =====================================
 Sample: PHENO_SEPARATOR
-Date: 2026-11-25
+Date: 2026-12-21
 Source: PharmCAT 3.4.0 report (pheno-separator.json)
 
 Gene Results:
@@ -17,6 +17,7 @@ Medications and Phenoconversion (CYP2D6, CYP2C19, CYP2C9, CYP3A4, CYP3A5):
   WARNING: CYP2D6 genotype phenotype Normal Metabolizer; phenoconverted phenotype Poor Metabolizer (phenoconverted by paroxetine), activity score adjusted to 0.
     CPIC: for patients on strong CYP2D6 inhibitors, the CYP2D6 activity score is adjusted to 0 and the predicted phenotype is a poor metabolizer.
     Drugs affected by CYP2D6: codeine, tramadol, hydrocodone, oxycodone, amitriptyline, clomipramine, desipramine, doxepin, imipramine, nortriptyline, trimipramine, fluvoxamine, paroxetine, atomoxetine, ondansetron, tropisetron, tamoxifen, eliglustat, metoprolol, venlafaxine, vortioxetine.
+  Moderate CYP3A inhibitors (such as fluconazole, diltiazem, verapamil and erythromycin) are not in the table: CYP3A4 and CYP3A5 were checked for strong inhibitors only.
   The genotype phenotype in the table above is unchanged. A phenoconverted phenotype
   holds while the inhibitor is taken, and it can last after the last dose: about
   5 weeks for fluoxetine, by its FDA label. A drug you stopped is not on the list and
