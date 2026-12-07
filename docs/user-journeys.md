@@ -158,7 +158,7 @@ These pull requests are open and not merged. No re-walk has run on any of them. 
 | [#1034](https://github.com/GeiserX/OwnGenome/pull/1034) | The MCP guide does not say where `og` is, how to reach it over ssh, or that the config folder must exist. | MCP-INSTALL-PATH, MCP-SSH-HOST, MCP-CONFIG-DIR, MCP-PRINT-SAMPLES, MCP-NO-BASIS, MCP-FINDABLE | minor |
 | [#1035](https://github.com/GeiserX/OwnGenome/pull/1035) | `og_status` says "no run found" when it cannot read a finished run. | MCP-UNREADABLE (the `og_findings` part stays open) | major |
 
-The change that added this section also takes this page out of the site search (C24).
+[#1126](https://github.com/GeiserX/OwnGenome/pull/1126), which added this section, also takes this page out of the site search (C24).
 
 ### Open findings that need a fix
 
