@@ -1092,7 +1092,7 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
                 &format!("{after_cn}present, 5 of 40 reads carry it, about 0.5 copies\n"),
                 "  SMN1 marker reading: SMN1 g.27134T>G (rs143838139): present",
                 &format!("\n  SMN1 marker caveat: {caveat}\n"),
-                "  HBA1 and HBA2 together (alpha-globin genes, from depth): 4 (four alpha-globin genes (aa/aa): no deletion seen; estimate 4.02)\n",
+                "  HBA1 and HBA2 together (alpha-globin genes, from depth): 4 (four alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded; estimate 4.02)\n",
             ],
         );
         has(
@@ -1122,8 +1122,8 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
         has(
             txt,
             &[
-                "from depth): 3 (three alpha-globin genes: one gene lost on one chromosome",
-                "a silent carrier; estimate 3.01)",
+                "from depth): 3 (three alpha-globin genes in total: one gene lost (phase not read;",
+                "a silent carrier); estimate 3.01)",
             ],
         )
     });

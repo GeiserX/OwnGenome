@@ -355,7 +355,7 @@ pub const SMN_HEADER: &str = "chrom\tstart\tend\tlocus\tagCN_filter\tagCN\tagCN_
 
 pub fn put_parascopy(d: &Sample) {
     d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
-    d.put(HBA, "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t4\nestimate\t4.02\nhba2_depth\t30.1\nhba1_depth\t30.2\nflank_left_depth\t30.0\nflank_right_depth\t30.0\nmessage\tfour alpha-globin genes (aa/aa): no deletion seen\n");
+    d.put(HBA, "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t4\nestimate\t4.02\nhba2_depth\t30.1\nhba1_depth\t30.2\nflank_left_depth\t30.0\nflank_right_depth\t30.0\nmessage\tfour alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded\n");
     d.put(MARKER, "metric\tvalue\nmarker\tSMN1 g.27134T>G\nrsid\trs143838139\nstatus\tpresent\nalt_reads\t5\ndepth\t40\nfraction\t0.1250\ncopies\t0.5\nsmn1_pscn\t2 (quality 33, filter PASS)\nagcn\t4\nmessage\tSMN1 g.27134T>G (rs143838139): present, 5 of 40 reads carry G at the SMN1 and SMN2 copies of the site together (about 0.5 of the 4 SMN1 and SMN2 copies). The reads cannot tell whether a G sits on SMN1 or SMN2. With two SMN1 copies, this marker goes with a higher chance that both sit on one chromosome (2+0, a silent carrier): in Luo 2014 it raised the residual carrier risk of a two-copy result (in African Americans from about 1 in 121 to 1 in 34); the figures depend on ancestry. This marker does not prove 2+0, and its absence does not rule 2+0 out.\n");
 }
 
@@ -772,7 +772,7 @@ pub const PARAPHASE_HEADER: &str =
     "region\tgene\tcopy_number\tstatus\tdetail\ttotal_cn\tregion_depth\tgenome_depth\n";
 pub const HBA1: &str = "hba\tHBA1\t2\tcalled\t.\t4\t90\t31\n";
 pub const HBA2: &str = "hba\tHBA2\t2\tcalled\t.\t4\t90\t31\n";
-pub const HBA_DEPTH_3: &str = "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t3\nestimate\t3.01\nhba2_depth\t15.0\nhba1_depth\t30.1\nflank_left_depth\t30.0\nflank_right_depth\t30.0\nmessage\tthree alpha-globin genes: one gene lost on one chromosome (-a/aa, as -a3.7 or -a4.2), a silent carrier\n";
+pub const HBA_DEPTH_3: &str = "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t3\nestimate\t3.01\nhba2_depth\t15.0\nhba1_depth\t30.1\nflank_left_depth\t30.0\nflank_right_depth\t30.0\nmessage\tthree alpha-globin genes in total: one gene lost (phase not read; most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier)\n";
 pub const HBA_LOW: &str = "metric\tvalue\nstatus\tnot assessed\nalpha_globin_genes\t.\nmessage\tnot assessed: flank depth under 8x (2.0x and 2.1x), too low to compare\n";
 pub const SMN_ELSEWHERE: &str =
     "chr5\t70925378\t70934928\tSMN1\tPASS\t4\t80\tPASS\t2,2\t40,40\tchr5:70049961-70059504:+\n";
@@ -799,7 +799,7 @@ pub fn put_parascopy_catalog(d: &Sample) {
         "paralogs/S_mine_copy_number.tsv",
         format!("{SMN_HEADER}chr2\t10\t20\tX\tPASS\t2\t50\t.\t.\t.\t*\n"),
     );
-    d.put(HBA, "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t4\nestimate\t4.02\nmessage\tfour alpha-globin genes (aa/aa): no deletion seen\n");
+    d.put(HBA, "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t4\nestimate\t4.02\nmessage\tfour alpha-globin genes in total: no net loss; a deletion balanced by a triplication on the other chromosome, and point variants such as Hb Constant Spring, are not excluded\n");
 }
 
 pub fn put_cn_tables(d: &Sample) {
