@@ -33,9 +33,6 @@ fn none_assessed(d: &Section<'_>) -> Result<bool, Malformed> {
 }
 
 const BELOW_THRESHOLD: &str = "below threshold";
-/// HHV-6 at a depth inherited integration does not explain.
-const ABOVE_INHERITED: &str = "HHV-6 DNA above the inherited level";
-
 /// The integration result, scoped to the reads when threshold data is available.
 pub fn hhv6_reading<'a>(reading: &'a str, found: &[Value]) -> &'a str {
     if reading == "no integrated HHV-6"
@@ -56,39 +53,13 @@ fn hhv6(d: &Section<'_>, found: &[Value]) -> Result<String, Malformed> {
     Ok(hhv6_reading(&reading, found).to_owned())
 }
 
-/// Explanations for rows with reads below the reporting threshold, and for
-/// HHV-6 above the inherited level (what it can be, and that inheritance was
-/// not assessed).
-pub fn threshold_notes(found: &[Value]) -> Vec<String> {
+/// The producer's note for each genome with reads: why a count is below
+/// the threshold, what an inherited integration means, that phiX is a
+/// lab control.
+pub fn row_notes(found: &[Value]) -> Vec<String> {
     let mut notes = Vec::new();
     for row in found {
         if let Value::Object(fields) = row
-            && (is_str(fields.get("call"), BELOW_THRESHOLD)
-                || is_str(fields.get("call"), ABOVE_INHERITED))
-            && let Some(Value::Str(virus)) = fields.get("virus")
-            && let Some(Value::Str(note)) = fields.get("note")
-            && !matches!(note.trim(), "" | ".")
-        {
-            notes.push(format!("{virus}: {note}"));
-        }
-    }
-    notes
-}
-
-/// The accessions of HBV, HIV-1 and HTLV-1: blood-borne viruses whose rows
-/// with reads enough for a call carry a note asking for a clinical test.
-const BLOOD_BORNE: [&str; 3] = ["NC_003977", "NC_001802", "NC_001436"];
-
-/// The notes of the blood-borne viruses' rows with a call (`viral DNA
-/// found` or `a few reads`), shown in both reports beside the table.
-pub fn confirm_notes(found: &[Value]) -> Vec<String> {
-    let mut notes = Vec::new();
-    for row in found {
-        if let Value::Object(fields) = row
-            && (is_str(fields.get("call"), "viral DNA found")
-                || is_str(fields.get("call"), "a few reads"))
-            && let Some(Value::Str(acc)) = fields.get("accession")
-            && BLOOD_BORNE.contains(&acc.split('.').next().unwrap_or(acc))
             && let Some(Value::Str(virus)) = fields.get("virus")
             && let Some(Value::Str(note)) = fields.get("note")
             && !matches!(note.trim(), "" | ".")
@@ -142,8 +113,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             )
         });
     }
-    out.extend(confirm_notes(found));
-    out.extend(threshold_notes(found));
+    out.extend(row_notes(found));
     out.push(VIRAL_NOTE.to_owned());
     Ok(out)
 }
@@ -228,9 +198,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             })
         });
         card.body
-            .extend(confirm_notes(found).into_iter().map(Line::Note));
-        card.body
-            .extend(threshold_notes(found).into_iter().map(Line::Note));
+            .extend(row_notes(found).into_iter().map(Line::Note));
     }
     Ok(HtmlPart {
         cards: vec![html::card(&d, card)?],
