@@ -48,7 +48,7 @@ pub const PORTED: &[Ported] = &[
 
 /// AnnotSV's bundle and the two files setup adds to it. setup.sh holds the
 /// same URLs while it has its bash installer (tests/annotation.rs compares
-/// them), spelled out there for scripts/ci/check-links.sh.
+/// them), spelled out there for `og dev links`.
 pub const ANNOTSV_URL_BASE: &str = "https://www.lbgi.fr/~geoffroy/Annotations";
 pub const GNOMAD_SV_URL_BASE: &str =
     "https://storage.googleapis.com/gcp-public-data--gnomad/release";
