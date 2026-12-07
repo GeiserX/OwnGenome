@@ -459,7 +459,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
             return 1;
         }
     };
-    let guidance = drug_guidance(&data);
+    let mut guidance = drug_guidance(&data);
     let related = related_drugs(&data);
 
     let mut consensus = Vec::new();
@@ -483,6 +483,11 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     } else {
         Vec::new()
     };
+    // A withdrawn outside call also withdraws the guidance PharmCAT chose
+    // with it for another gene (phenytoin under CYP2C9 needs HLA-B).
+    let withdrawn: std::collections::BTreeSet<String> =
+        stale.iter().map(|&i| calls[i].gene.clone()).collect();
+    crate::guidance::withdraw_dependent(&mut guidance, &withdrawn);
     for c in &mut calls {
         if let Some(p) = drug_level_phenotype(c, &guidance) {
             c.phenotype = p;

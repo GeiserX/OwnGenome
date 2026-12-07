@@ -133,6 +133,9 @@ pub struct Guidance {
     pub labels: BTreeSet<String>,
     /// The phenotype the annotation gives the gene, or "".
     pub phenotype: String,
+    /// Every gene the annotation's genotype names (phenytoin: CYP2C9 and
+    /// HLA-B), this one included.
+    pub genes: BTreeSet<String>,
 }
 
 impl Guidance {
@@ -240,6 +243,7 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
             genes.push(g);
         }
     }
+    let all: BTreeSet<String> = genes.iter().map(|g| (*g).to_owned()).collect();
     for gene in genes {
         let entry = Guidance {
             drug: drug.to_owned(),
@@ -257,11 +261,26 @@ fn add_annotation(out: &mut GuidanceMap, ann: &Value, drug: &str, source: &Sourc
                 .filter(|v| pycompat::value::truthy(v))
                 .map(text)
                 .unwrap_or_default(),
+            genes: all.clone(),
         };
         let entries = out.entry(gene.to_owned()).or_default();
         if !entries.contains(&entry) {
             entries.push(entry);
         }
+    }
+}
+
+/// Drops, from every other gene, the guidance whose genotype also names one
+/// of `withdrawn`. PharmCAT chose such a recommendation with that gene's call
+/// (phenytoin: HLA-B*15:02 before CYP2C9 dosing), so it no longer holds once
+/// the call is withdrawn. The withdrawn genes keep their own entries, so the
+/// drugs they affect can still be named.
+pub fn withdraw_dependent(guidance: &mut GuidanceMap, withdrawn: &BTreeSet<String>) {
+    for (gene, entries) in guidance.iter_mut() {
+        if withdrawn.contains(gene) {
+            continue;
+        }
+        entries.retain(|e| !e.genes.iter().any(|g| g != gene && withdrawn.contains(g)));
     }
 }
 
@@ -623,6 +642,7 @@ mod tests {
             rec: advice.to_owned(),
             labels: BTreeSet::from([label.to_owned()]),
             phenotype: "Rapid Metabolizer".to_owned(),
+            genes: BTreeSet::from(["CYP2C19".to_owned()]),
         };
         let guidance = GuidanceMap::from([(
             "CYP2C19".to_owned(),
@@ -663,6 +683,7 @@ mod tests {
             rec: rec.to_owned(),
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
             phenotype: "Rapid Metabolizer".to_owned(),
+            genes: BTreeSet::from(["CYP2C19".to_owned()]),
         };
         let entries = [
             row("voriconazole", Source::Cpic, &[], "shared CPIC guidance"),

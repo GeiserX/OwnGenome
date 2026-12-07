@@ -850,7 +850,7 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         .as_ref()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|t| json::loads(&t).ok());
-    let (calls, guidance) = match &report {
+    let (calls, mut guidance) = match &report {
         Some(r) => (
             match og_pgx::report::parse_genes(r) {
                 og_pgx::report::Parsed::Ok(c) => c,
@@ -860,6 +860,21 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
         ),
         None => (Vec::new(), Default::default()),
     };
+    // An outside call step 27 did not confirm (its row says not called)
+    // also withdraws the guidance PharmCAT chose with it for another gene.
+    let withdrawn: std::collections::BTreeSet<String> = calls
+        .iter()
+        .filter(|c| {
+            c.outside
+                && c.called
+                && list(cpic, &["genes"]).iter().any(|r| {
+                    text(r, &["gene"]) == Some(c.gene.as_str())
+                        && text(r, &["status"]) == Some("not called")
+                })
+        })
+        .map(|c| c.gene.clone())
+        .collect();
+    og_pgx::guidance::withdraw_dependent(&mut guidance, &withdrawn);
     let pharmcat = section(summary, "pharmcat")
         .and_then(|d| text(d, &["version"]))
         .unwrap_or("unknown version")

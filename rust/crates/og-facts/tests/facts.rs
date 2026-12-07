@@ -3174,3 +3174,61 @@ fn unread_step36_leaves_an_untyped_hla_locus_not_assessed() {
     assert_eq!(st(coverage(&b, "HLA-B")[0], &["state"]), "partial");
     assert!(fact(&b, "hla", "HLA-B").is_empty());
 }
+
+#[test]
+fn an_unconfirmed_outside_call_withdraws_joint_guidance_from_the_other_gene() {
+    // The report's phenytoin recommendation names CYP2C9 and its outside
+    // HLA-B call together. When step 27 did not confirm that HLA-B call, the
+    // CYP2C9 fact must not carry it. (DPWG's phenytoin row names CYP2C9
+    // alone and may stay.)
+    let cyp2c9 = r#"{"gene":"CYP2C9","diplotype":"*1/*1","phenotype":"Normal Metabolizer","status":"normal"},"#;
+    let with = |hla_b: &str| {
+        full_sections()
+            .replace(
+                r#"{"gene":"CYP3A4","#,
+                &format!(r#"{cyp2c9}{{"gene":"CYP3A4","#),
+            )
+            .replace(
+                r#"{"gene":"HLA-B","diplotype":"*57:01/*58:01","phenotype":"HLA-B*58:01 positive","status":"non-normal"}"#,
+                hla_b,
+            )
+    };
+    // CPIC's phenytoin rows reach the fact as guidance, or as the note that
+    // they conflict without population labels; either way they are there.
+    let drugs = |b: &Built| -> Vec<String> {
+        let f = fact(b, "pgx", "CYP2C9")[0];
+        arr(f, "drug_guidance")
+            .iter()
+            .filter(|g| st(g, &["source"]) == "CPIC")
+            .map(|g| st(g, &["drug"]).to_owned())
+            .chain(arr(f, "limitations").iter().filter_map(|l| match l {
+                Value::Str(t) if t.starts_with("CPIC guidance for phenytoin") => {
+                    Some("phenytoin".to_owned())
+                }
+                _ => None,
+            }))
+            .collect()
+    };
+    let (ok, _) = run(
+        "joint-confirmed",
+        &with(
+            r#"{"gene":"HLA-B","diplotype":"*15:02/*57:01","phenotype":"HLA-B*15:02 positive","status":"non-normal"}"#,
+        ),
+    );
+    assert!(
+        drugs(&ok).iter().any(|d| d == "phenytoin"),
+        "control: a confirmed HLA-B keeps the joint guidance: {:?}",
+        drugs(&ok)
+    );
+    let (stale, _) = run(
+        "joint-stale",
+        &with(
+            r#"{"gene":"HLA-B","diplotype":"*15:02/*57:01","phenotype":"outside call not confirmed by step 36","status":"not called"}"#,
+        ),
+    );
+    assert!(
+        !drugs(&stale).iter().any(|d| d == "phenytoin"),
+        "a stale HLA-B withdraws phenytoin from CYP2C9: {:?}",
+        drugs(&stale)
+    );
+}

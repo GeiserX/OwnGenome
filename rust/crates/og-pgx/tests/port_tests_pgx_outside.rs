@@ -257,3 +257,54 @@ fn case10_a_stale_report() {
         "10 with the table missing, the report says to run step 36 again"
     );
 }
+
+/// The Affected Medications block of one gene.
+fn gene_block<'a>(text: &'a str, gene: &str) -> &'a str {
+    let meds = medications(text);
+    let head = format!("  {gene} -- ");
+    meds.split_once(head.as_str()).map_or("", |(_, rest)| {
+        rest.split("\n\n").next().unwrap_or_default()
+    })
+}
+
+/// Case 10, joint guidance: PharmCAT's phenytoin recommendation names CYP2C9
+/// and HLA-B together. With the example's CYP2C9 made an intermediate
+/// metabolizer, a stale HLA-B call must take that recommendation out of
+/// CYP2C9's guidance too, since HLA-B*15:02 comes before CYP2C9 dosing.
+/// DPWG's phenytoin row names CYP2C9 alone and stays.
+#[test]
+fn case10_a_stale_hla_b_withdraws_the_joint_phenytoin_guidance() {
+    let text = fs::read_to_string(repo().join("tests/fixtures/pharmcat").join(DOCS))
+        .unwrap()
+        .replace(
+            "\"CYP2C9\":\"Normal Metabolizer\"",
+            "\"CYP2C9\":\"Intermediate Metabolizer\"",
+        )
+        .replace(
+            "\"gene\":\"CYP2C9\",\"label\":\"*1/*1\",\"phenotypes\":[\"Normal Metabolizer\"]",
+            "\"gene\":\"CYP2C9\",\"label\":\"*1/*1\",\"phenotypes\":[\"Intermediate Metabolizer\"]",
+        );
+    let tmp = Scratch::new("10joint-report");
+    let report = tmp.0.join("report.json");
+    fs::write(&report, text).unwrap();
+    let report = report.to_string_lossy().into_owned();
+    let confirmed = cpic("10joint-ok", &report, None, Table::Text(hla_docs_example()));
+    assert!(
+        gene_block(&confirmed, "CYP2C9").contains("- phenytoin [CPIC"),
+        "10 control: with HLA-B confirmed, CYP2C9 lists the joint phenytoin guidance: {confirmed}"
+    );
+    let stale = cpic("10joint-stale", &report, None, Table::Text(hla_other()));
+    let block = gene_block(&stale, "CYP2C9");
+    assert!(
+        block.contains("Drugs with guidance"),
+        "10 CYP2C9 keeps its other guidance: {stale}"
+    );
+    assert!(
+        !block.contains("- phenytoin [CPIC"),
+        "10 a stale HLA-B withdraws the joint CPIC phenytoin guidance from CYP2C9: {block}"
+    );
+    assert!(
+        stale.contains("Drugs affected by HLA-B: ") && stale.contains("phenytoin"),
+        "10 the stale warning still names phenytoin among HLA-B's drugs"
+    );
+}
