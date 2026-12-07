@@ -467,30 +467,44 @@ const GRCH37_LENGTHS: [(&str, u64); 24] = [
     ("Y", 59_373_566),
 ];
 
-/// Whether `text` names GRCh37 or hg19 (and not, say, `hg191`).
+/// Names of GRCh37 and its FASTA files: hg19 (UCSC), b37 and
+/// `Homo_sapiens_assembly19` (the Broad's bundle), `human_g1k_v37` and
+/// `hs37d5` (the 1000 Genomes Project's).
+const GRCH37_NAMES: [&str; 7] = [
+    "grch37",
+    "hg19",
+    "b37",
+    "homo_sapiens_assembly19",
+    "human_g1k_v37",
+    "hs37d5",
+    "hs37",
+];
+
+/// Whether `text` names GRCh37 by one of [`GRCH37_NAMES`], as a word of its
+/// own: not, say, `hg191` or `ab37`.
 fn names_grch37(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
-    ["grch37", "hg19"].iter().any(|b| {
-        lower
-            .match_indices(b)
-            .any(|(i, m)| !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    GRCH37_NAMES.iter().any(|b| {
+        lower.match_indices(b).any(|(i, m)| {
+            !lower[..i].ends_with(|c: char| c.is_ascii_alphanumeric())
+                && !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit())
+        })
     })
 }
 
 /// The header-only build check of a streamed file, the part of the intake
 /// check (`scripts/lib/input-validation.sh`) that needs no index. A primary
-/// chromosome declared with its GRCh37 length, a `##contig` line whose
-/// `assembly` names GRCh37 or hg19, or a `##reference` or `##assembly` line
-/// that names one, is refused. `Ok(true)` when every primary chromosome that
+/// chromosome declared with its GRCh37 length, or a `##contig` line whose
+/// `assembly` or a `##reference` line that names GRCh37 or one of its FASTA
+/// files, is refused. `##assembly` is not read: VCF keeps it for the file of
+/// assembled breakpoint contigs, whose URL says nothing of the positions. `Ok(true)` when every primary chromosome that
 /// declares a length has GRCh38's, and one does; else the build is not
 /// verified (no length, or a length of neither build, as a test slice has).
 fn check_build(path: &str, header: &[String]) -> Result<bool, Error> {
     let (mut grch38, mut other) = (false, false);
     for line in header {
         let lower = line.to_ascii_lowercase();
-        if (lower.starts_with("##reference=") || lower.starts_with("##assembly="))
-            && names_grch37(line)
-        {
+        if lower.starts_with("##reference=") && names_grch37(line) {
             return Err(Error::other(format!(
                 "{path} names another build ({line}); lookup reads GRCh38 positions"
             )));
@@ -688,6 +702,29 @@ mod tests {
             panic!("a contig declared on hg19 must be refused")
         };
         assert!(e.msg.contains("another build"), "{}", e.msg);
+        // The reference FASTA of a GRCh37 build, with no contig length: refused.
+        for fasta in [
+            "file:///ref/hs37d5.fa.gz",
+            "/data/human_g1k_v37.fasta",
+            "/bundle/b37/Homo_sapiens_assembly19.fasta",
+            "human_b37.fa",
+        ] {
+            let (got, _) = streamed("fasta", &format!("##reference={fasta}\n##contig=<ID=1>\n"));
+            let Err(e) = got else {
+                panic!("a GRCh37 reference {fasta} must be refused")
+            };
+            assert!(e.msg.contains("another build"), "{fasta}: {}", e.msg);
+        }
+        let (got, _) = streamed("b37", "##contig=<ID=1,assembly=b37>\n");
+        assert!(got.is_err(), "a contig declared on b37 must be refused");
+        // ##assembly names the file of assembled breakpoint contigs, not the
+        // build: with GRCh38's lengths the file is read as GRCh38.
+        let (got, note) = streamed(
+            "breakpoint-assembly",
+            "##assembly=https://example.org/hg19/contigs.fa\n##contig=<ID=chr1,length=248956422>\n",
+        );
+        assert_eq!(got.unwrap().records.len(), 1);
+        assert!(!note.contains("not verified"), "{note}");
         // GRCh38 named on a contig is not mistaken for GRCh37.
         let (got, _) = streamed("contig-grch38", "##contig=<ID=chr1,assembly=GRCh38>\n");
         assert_eq!(got.unwrap().records.len(), 1);

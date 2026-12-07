@@ -451,5 +451,21 @@ fn report_tells_stderr_when_a_streamed_file_cannot_show_its_build() {
     assert_ne!(rc, 0);
     assert!(!out.contains("A/G"), "{out}");
     assert!(err.contains("another build"), "{err}");
+    // The reference FASTA of a GRCh37 build and no contig length: refused,
+    // with no genotype at a presumed GRCh38 position.
+    for fasta in ["hs37d5.fa", "human_g1k_v37.fasta"] {
+        let (rc, out, err) = run(&format!(
+            "##reference=file:///ref/{fasta}\n##contig=<ID=chr1>\n"
+        ));
+        assert_ne!(rc, 0, "{fasta}");
+        assert!(!out.contains("A/G"), "{fasta}: {out}");
+        assert!(err.contains("another build"), "{fasta}: {err}");
+    }
+    // A breakpoint assembly whose URL names hg19, on GRCh38's lengths: read.
+    let (rc, out, err) = run(
+        "##assembly=https://example.org/hg19/contigs.fa\n##contig=<ID=chr1,length=248956422>\n",
+    );
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("A/G"), "{out}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
