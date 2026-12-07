@@ -13,6 +13,7 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
+use og_clinvar::hap::unphased_by_psl;
 use og_clinvar::{ReviewStatus, combined_note, unverified_call, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
@@ -305,6 +306,13 @@ impl Hit {
         };
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
+        // Per-allele phase sets (PSL) are not read: such a GT's `|` gives
+        // the combined-allele note no phase, as step 06's join reads it.
+        let phase_gt = if r.len() > 9 && unphased_by_psl(r[8].as_bytes(), r[9].as_bytes()) {
+            gt.replace('|', "/")
+        } else {
+            gt.to_string()
+        };
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
         let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
         let pos = text::pos(r)?;
@@ -324,7 +332,7 @@ impl Hit {
                 get("PGP_JOINED_FROM").as_bytes(),
                 get("PGP_PART_OF").as_bytes(),
                 get("PGP_ONE_ALLELE").as_bytes(),
-                gt.as_bytes(),
+                phase_gt.as_bytes(),
             ))
             .into_owned(),
             dp,
@@ -1078,6 +1086,41 @@ fn frequencies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_allele_phase_sets_keep_the_unphased_note() {
+        let row = |fmt: &str, smp: &str| -> Vec<String> {
+            [
+                "chr1",
+                "101",
+                "1",
+                "G",
+                "A",
+                "50",
+                "PASS",
+                "GENEINFO=SYNTH:1;CLNSIG=Pathogenic;PGP_PART_OF=chr1:101:GCCAT:ACCATGGG",
+                fmt,
+                smp,
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        };
+        let note = |fmt: &str, smp: &str| {
+            Hit::parse(&row(fmt, smp), Floor::default())
+                .unwrap()
+                .combined_allele
+        };
+        let caveat = "unphased, so the parts may sit on different haplotypes";
+        assert!(note("GT:PSL", "0|1:.,7").ends_with(caveat));
+        assert!(!note("GT:PS", "0|1:7").ends_with(caveat));
+        assert!(!note("GT:PSL", "0|1:.,.").ends_with(caveat));
+        assert_eq!(
+            Hit::parse(&row("GT:PSL", "0|1:.,7"), Floor::default())
+                .unwrap()
+                .genotype,
+            "het"
+        );
+    }
 
     #[test]
     fn floor_takes_the_last_value_of_each_key() {
