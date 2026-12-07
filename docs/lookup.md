@@ -79,7 +79,7 @@ How to read the genotype line:
 | `C/T (heterozygous ...)`, `T/T (homozygous ...)` | a variant call, the alleles in the order of the gVCF's GT field |
 | `no call (no gVCF record covers this position)` | the file gives no genotype evidence here |
 | `no call (reference block ... has no genotype)` | the block supplies no called allele |
-| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, a failed caller filter, or a reference block of more than one base that records neither its lowest depth (MIN_DP) nor a genotype quality. The original GT and available depth and quality are shown |
+| `no usable call (...; VCF GT ...)` | zero read depth, genotype quality below 20, a failed caller filter, a sample genotype filter (`FORMAT/FT`) other than `PASS`, or a reference block of more than one base that records neither its lowest depth (MIN_DP) nor a genotype quality. The original GT and available depth and quality are shown |
 | `A/. (half call ...)` | the file supplies one allele and leaves the other unknown |
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `not resolved (the annotated VCF calls a variant at this position but the gVCF has a reference block here ...)` | step 13 left-aligns indels and the gVCF keeps the caller's position, so in a repeat one indel can sit at different positions in the two files. The `gVCF reading:` line below shows what the block says; read the `variant:` line and check the reads |
