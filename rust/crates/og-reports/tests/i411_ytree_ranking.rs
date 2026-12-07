@@ -174,10 +174,11 @@ fn red_first_a_clean_lineage_beats_a_deeper_outvoted_one() {
         ],
     );
     assert_eq!(r["Hg"], "Q", "the clean lineage with more support wins");
-    assert_eq!(cols(&r, &CONFLICT), ["Q", "Z", "1", "3"], "{r:?}");
+    // q1 and q1b are one site, so Q has p1 and one vote of its own.
+    assert_eq!(cols(&r, &CONFLICT), ["Q", "Z", "1", "2"], "{r:?}");
     assert_eq!(r["Outvoted_ancestral"], ".", "x1 is not on Q's path");
     assert!(
-        line.contains("another lineage has support too: Z (1 against 3"),
+        line.contains("another lineage has support too: Z (1 against 2"),
         "the step line names the conflict: {line}"
     );
     fs::remove_dir_all(d).unwrap();

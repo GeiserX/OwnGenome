@@ -659,7 +659,86 @@ fn place_snp(group: &[u32], table: &[Option<Snp>]) -> (u32, Option<Snp>) {
         .unwrap_or((group[0], None))
 }
 
-fn node_stats(l: &Loaded, node: &Node, pileup: &Pileup, min_depth: i128) -> Stats {
+/// A SNP's site and allele change: two names with the same one are one
+/// observation, so they give one vote.
+type Site = (u32, u8, u8);
+
+fn site(snp: Snp) -> Site {
+    (snp.pos, snp.anc as u8, snp.der as u8)
+}
+
+/// Each branch's sites that an ancestor already has: the call there is
+/// the ancestor's evidence and cannot tell the branch from it.
+fn inherited_sites(l: &Loaded) -> Vec<Vec<Site>> {
+    let nodes = &l.tree.nodes;
+    let own: Vec<Vec<Site>> = nodes
+        .iter()
+        .map(|n| {
+            l.tree
+                .node_groups(n)
+                .filter_map(|g| place_snp(l.tree.group(g), &l.table).1.map(site))
+                .collect()
+        })
+        .collect();
+    let mut branches: HashMap<Site, u32> = HashMap::new();
+    for sites in &own {
+        let mut distinct = sites.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        for s in distinct {
+            *branches.entry(s).or_insert(0) += 1;
+        }
+    }
+    nodes
+        .iter()
+        .zip(&own)
+        .map(|(n, sites)| {
+            sites
+                .iter()
+                .copied()
+                .filter(|s| branches[s] > 1)
+                .filter(|s| {
+                    let mut at = n.parent;
+                    while at != NONE {
+                        if own[at as usize].contains(s) {
+                            return true;
+                        }
+                        at = nodes[at as usize].parent;
+                    }
+                    false
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// A branch's SNPs that vote, with the name a table places: each site
+/// once, and none an ancestor already has.
+fn voting<'a>(
+    l: &'a Loaded,
+    node: &Node,
+    inherited: &'a [Site],
+) -> impl Iterator<Item = (u32, Snp)> + 'a {
+    let mut seen: Vec<Site> = Vec::new();
+    l.tree.node_groups(node).filter_map(move |g| {
+        let (name, snp) = place_snp(l.tree.group(g), &l.table);
+        let snp = snp?;
+        let s = site(snp);
+        if inherited.contains(&s) || seen.contains(&s) {
+            return None;
+        }
+        seen.push(s);
+        Some((name, snp))
+    })
+}
+
+fn node_stats(
+    l: &Loaded,
+    node: &Node,
+    inherited: &[Site],
+    pileup: &Pileup,
+    min_depth: i128,
+) -> Stats {
     let mut s = Stats {
         snps: 0,
         on_table: 0,
@@ -676,6 +755,8 @@ fn node_stats(l: &Loaded, node: &Node, pileup: &Pileup, min_depth: i128) -> Stat
         };
         s.on_table += 1;
         s.callable += u32::from(callable(snp, pileup, min_depth).is_some());
+    }
+    for (_, snp) in voting(l, node, inherited) {
         match call(snp, pileup, min_depth) {
             Call::Derived => {
                 s.d += 1;
@@ -688,14 +769,17 @@ fn node_stats(l: &Loaded, node: &Node, pileup: &Pileup, min_depth: i128) -> Stat
     s
 }
 
-/// The name ids of a branch's ancestral SNPs, in order.
-fn ancestral_ids(l: &Loaded, node: &Node, pileup: &Pileup, min_depth: i128) -> Vec<u32> {
-    l.tree
-        .node_groups(node)
-        .filter_map(|g| match place_snp(l.tree.group(g), &l.table) {
-            (name, Some(snp)) if call(snp, pileup, min_depth) == Call::Ancestral => Some(name),
-            _ => None,
-        })
+/// The name ids of a branch's ancestral SNPs that vote, in order.
+fn ancestral_ids(
+    l: &Loaded,
+    node: &Node,
+    inherited: &[Site],
+    pileup: &Pileup,
+    min_depth: i128,
+) -> Vec<u32> {
+    voting(l, node, inherited)
+        .filter(|&(_, snp)| call(snp, pileup, min_depth) == Call::Ancestral)
+        .map(|(name, _)| name)
         .collect()
 }
 
@@ -705,9 +789,11 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
     let l = load(dir).map_err(fail)?;
     let pileup = read_pileup(pileup_path).map_err(fail)?;
     let nodes = &l.tree.nodes;
+    let inherited = inherited_sites(&l);
     let stats: Vec<Stats> = nodes
         .iter()
-        .map(|n| node_stats(&l, n, &pileup, min_depth))
+        .zip(&inherited)
+        .map(|(n, inh)| node_stats(&l, n, inh, &pileup, min_depth))
         .collect();
     let positive = |s: &Stats| s.d >= 1 && s.d > s.a;
     let negative = |s: &Stats| s.a >= 1 && s.d <= s.a;
@@ -812,7 +898,7 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
     let (mut p_on, mut p_callable) = (0u64, 0u64);
     let anc_ids: Vec<Vec<u32>> = path
         .iter()
-        .map(|&i| ancestral_ids(&l, &nodes[i], &pileup, min_depth))
+        .map(|&i| ancestral_ids(&l, &nodes[i], &inherited[i], &pileup, min_depth))
         .collect();
     let names = l.tree.names_of(&anc_ids.concat());
     for (lvl, (&i, ids)) in path.iter().zip(&anc_ids).enumerate() {
