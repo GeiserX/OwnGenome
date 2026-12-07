@@ -1,0 +1,1 @@
+- The live report no longer shows one heterozygous CPSR P/LP variant in an X-linked gene (inheritance XL or another X mode) as "Cancer predisposition" to act on. It is now a review finding, because a carrier with two X chromosomes is often unaffected or mildly affected. A hemizygous call keeps its level.

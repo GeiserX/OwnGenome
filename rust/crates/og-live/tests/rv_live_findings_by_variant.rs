@@ -1444,3 +1444,38 @@ fn a_saved_mismatch_row_whose_reason_is_the_hold_says_it_once() {
     );
     assert!(evidence_pairs(f).iter().any(|(k, _)| k == "Call"), "{f:?}");
 }
+
+#[test]
+fn cpsr_x_linked_heterozygote_is_review_not_cancer_predisposition() {
+    let doc = build_from(
+        r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [
+          {"gene": "WAS", "variant": "X:48683800 C>T", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "heterozygous", "inheritance": "XL",
+           "low_confidence": false},
+          {"gene": "DKC1", "variant": "X:154765000 G>A", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "het", "inheritance": "XR",
+           "low_confidence": false},
+          {"gene": "GPC3", "variant": "X:133800000 A>G", "final": "Pathogenic",
+           "clinvar": "Pathogenic", "genotype": "homozygous", "inheritance": "XL",
+           "low_confidence": false}
+        ]}}}}"#,
+    );
+    let findings = list(field(&doc, "findings"));
+    let level = |gene: &str| {
+        let f = findings
+            .iter()
+            .find(|f| text(field(f, "gene")) == gene)
+            .unwrap_or_else(|| panic!("no {gene} finding: {findings:?}"));
+        (
+            text(field(f, "level")).to_owned(),
+            text(field(f, "title")).to_owned(),
+        )
+    };
+    for gene in ["WAS", "DKC1"] {
+        let (lvl, title) = level(gene);
+        assert_eq!(lvl, "review", "{gene}: {title}");
+        assert_eq!(title, format!("CPSR X-linked finding ({gene})"));
+    }
+    // A hemizygous (written homozygous) call keeps its level.
+    assert_eq!(level("GPC3").0, "act");
+}

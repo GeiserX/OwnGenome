@@ -554,7 +554,12 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     let disagreement = classifications_disagree(clinvar, cpsr)
         || classifications_disagree(clinvar, final_class)
         || classifications_disagree(cpsr, final_class);
-    let recessive = str_val(val(row, "inheritance")).eq_ignore_ascii_case("AR");
+    let inheritance = str_val(val(row, "inheritance"));
+    let recessive = inheritance.eq_ignore_ascii_case("AR");
+    // CPSR's mode of inheritance for an X-linked gene (XL, XR, XLR, ...).
+    let x_linked = inheritance
+        .get(..1)
+        .is_some_and(|first| first.eq_ignore_ascii_case("x"));
     let heterozygous = matches!(
         str_val(val(row, "genotype")).to_ascii_lowercase().as_str(),
         "heterozygous" | "het" | "0/1" | "1/0" | "0|1" | "1|0"
@@ -593,6 +598,16 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     } else if low_confidence || flagged_reads {
         description.push_str(" This call needs confirmation.");
         (Level::Review, format!("CPSR call for review ({gene_name})"))
+    } else if x_linked && heterozygous {
+        description.push_str(
+            " CPSR found one heterozygous variant of this class in an X-linked gene. \
+             A person with two X chromosomes who carries one copy is often unaffected or \
+             mildly affected, and a son can inherit it. The personal risk needs review.",
+        );
+        (
+            Level::Review,
+            format!("CPSR X-linked finding ({gene_name})"),
+        )
     } else if recessive {
         let mut other_pathogenic_calls = rows.iter().filter(|other| {
             val(other, "gene") == gene
