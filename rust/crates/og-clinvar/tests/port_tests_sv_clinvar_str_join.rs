@@ -695,8 +695,11 @@ chr22\t30000210\t30000210\tC\tT,<*>\t0/1\t40\t30\n"
     );
     assert_eq!(
         got["30000011"],
-        ("one copy, other copy not called ref (1/.)", "GQ 45, DP 30"),
-        "always-report: the poly-A site gives the 1/. call, not het"
+        (
+            "one copy, other copy not called ref (1/.) (low confidence)",
+            "GQ 45, DP 30, one copy not called: confirm the genotype"
+        ),
+        "always-report: the poly-A site gives the 1/. call, not het, and is low confidence"
     );
     assert_eq!(
         got["100"],
