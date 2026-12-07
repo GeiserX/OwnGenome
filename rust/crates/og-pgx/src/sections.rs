@@ -280,6 +280,9 @@ pub(crate) fn compare_with_core_hold(
     rows
 }
 
+/// Said of a normal pypgx call for a gene PharmCAT could not settle.
+pub const PYPGX_NORMAL_UNCONFIRMED: &str = "unconfirmed: pypgx reads a position missing from the VCF as reference, so this call does not rule out a variant where PharmCAT had no genotype.";
+
 /// Lines for genes PharmCAT reports on but could not call, or called
 /// `incomplete`, while pypgx did: the medications section is silent on them,
 /// so say so. Genes step 36 held back are left to its section.
@@ -293,7 +296,8 @@ pub fn pypgx_warnings(
     let mut lines = Vec::new();
     for c in calls {
         // An incomplete call rests on positions PharmCAT never read and gets
-        // no drug guidance: pypgx's call is the other one that can settle it.
+        // no drug guidance. pypgx's call is a second look, but it reads the
+        // variants-only VCF, where those positions are missing too.
         if (c.called && !c.ambiguous() && c.status() != Status::Incomplete)
             || held_back.contains(&c.gene)
         {
@@ -329,9 +333,10 @@ pub fn pypgx_warnings(
         };
         let (dip, phen) = (&p.diplotype, &p.phenotype);
         if is_normal(phen) {
-            // pypgx's call is normal: worth knowing, nothing to review.
+            // pypgx gives the default allele where the VCF has no record, so
+            // a normal call cannot settle positions PharmCAT never read.
             lines.push(format!(
-                "  NOTE: PharmCAT has {what} for {}; pypgx (step 32) called {dip} ({phen}).",
+                "  NOTE: PharmCAT has {what} for {}; pypgx (step 32) called {dip} ({phen}), {PYPGX_NORMAL_UNCONFIRMED}",
                 c.gene
             ));
             continue;

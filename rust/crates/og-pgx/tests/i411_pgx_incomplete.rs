@@ -525,3 +525,31 @@ fn a_called_pypgx_dosage_is_reconciled_with_the_pharmcat_marker() {
         );
     }
 }
+
+#[test]
+fn a_normal_pypgx_call_of_an_incomplete_gene_is_unconfirmed() {
+    // PharmCAT never read DPYD c.1905+1G>A (*2A, rs3918290), so DPYD is
+    // incomplete. pypgx reads the variants-only VCF, where that position is
+    // missing too, and gives the default allele: its Normal Metabolizer
+    // cannot settle the position.
+    let report = r#"{"pharmcatVersion": "3.4.0", "genes": {"DPYD": {"callSource": "MATCHER",
+        "sourceDiplotypes": [{"allele1": {"name": "Reference"}, "allele2": {"name": "Reference"},
+            "label": "Reference/Reference", "phenotypes": ["Normal Metabolizer"]}],
+        "variants": [{"position": 97450058, "dbSnpId": "rs3918290", "alleles": ["c.1905+1G>A (*2A)"]}]}}}"#;
+    let pypgx = "Gene\tDiplotype\tPhenotype\nDPYD\tReference/Reference\tNormal Metabolizer\n";
+    let (rc, text, table) = run_with("pypgx-dpyd", report, Some(pypgx));
+    assert_eq!(rc, 0, "{text}");
+    assert_eq!(row(&table, "DPYD")[3], "incomplete");
+    let line = text
+        .lines()
+        .find(|l| l.contains("pypgx (step 32) called Reference/Reference"))
+        .unwrap_or_else(|| panic!("a line on pypgx's DPYD call: {text}"));
+    assert!(
+        line.contains("(rs3918290)"),
+        "it names the unread position: {line}"
+    );
+    assert!(
+        line.contains("unconfirmed: pypgx reads a position missing from the VCF as reference"),
+        "a normal pypgx call is not shown as settling DPYD: {line}"
+    );
+}
