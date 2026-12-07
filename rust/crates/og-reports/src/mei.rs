@@ -24,9 +24,10 @@
 //! are `call filtered out
 //! (FLAGS)` (only calls MEGAnE flagged, such as `LC`: the first one is
 //! named, with its FILTER), `not seen` (none, with a mean depth of at least
-//! 10 over the window), or `not assessed` (no bedcov line for the window,
-//! or no call there and a mean under 10, zero included: too few reads to
-//! tell).
+//! 10 over the window and over the 100 bases on each side of the site), or
+//! `not assessed` (no bedcov line for the window or a side of the site, or
+//! no call there and a mean under 10 over either, zero included: too few
+//! reads to tell).
 //!
 //! `annotsv-input` writes the calls the table lists as the VCF AnnotSV
 //! reads (`<INS:ME>`, `SVTYPE=INS`, `END=POS`, and the ID the table is
@@ -50,6 +51,10 @@ use std::io::Write;
 
 /// Mean depth over a catalog window before "not seen" is said.
 const MIN_DEPTH: f64 = 10.0;
+/// Bases on each side of a catalog site that need [`MIN_DEPTH`] too: the
+/// reads that anchor an insertion's edges lie there, and a window mean can
+/// come from its outer parts alone.
+const FLANK: i128 = 100;
 pub const CALL_HEADER: [&str; 12] = [
     "chrom",
     "pos",
@@ -438,7 +443,13 @@ fn site_status(
     if let Some(c) = here.first() {
         return Ok([format!("call filtered out ({})", c.filter), shown, named(c)]);
     }
-    if mean < MIN_DEPTH {
+    // Both sides of the site, as bedcov measured them (no line: not measured).
+    let flanks = crate::int(&site[4]).and_then(|at| {
+        let left = depth.get(&(chrom.clone(), at - FLANK, at))?;
+        let right = depth.get(&(chrom.clone(), at, at + FLANK))?;
+        Some(left.min(*right))
+    });
+    if mean < MIN_DEPTH || !flanks.is_some_and(|f| f >= MIN_DEPTH) {
         return Ok(["not assessed".into(), shown, ".".into()]);
     }
     Ok(["not seen".into(), shown, ".".into()])
@@ -663,8 +674,13 @@ mod tests {
     #[test]
     fn red_first_a_depth_of_ten_is_callable() {
         let d = Dir::new("mei-ten");
-        let depth: HashMap<_, _> = [(("chr4".to_owned(), 99, 200), 10.0)].into();
-        let site: Vec<String> = ["G", "chr4", "100", "200", "s", "Alu", "AD", "c", ".", "1"]
+        let depth: HashMap<_, _> = [
+            (("chr4".to_owned(), 99, 400), 10.0),
+            (("chr4".to_owned(), 150, 250), 10.0),
+            (("chr4".to_owned(), 250, 350), 10.0),
+        ]
+        .into();
+        let site: Vec<String> = ["G", "chr4", "100", "400", "250", "Alu", "AD", "c", ".", "1"]
             .map(String::from)
             .to_vec();
         let st = site_status(&site, &HashMap::new(), &depth, &d.path("x")).unwrap();
