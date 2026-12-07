@@ -124,8 +124,8 @@ smn1\tSMN exon 7-8 deletion\t0\tcalled\t.\t4\t120\t31.5\n\
 strc\tSTRC\t2\tcalled\t.\t4\t.\t.\n\
 CFC1\tCFC1,CFC1B\t3\tcalled\tcopies of the whole gene family (gene and paralogs together)\t3\t.\t.\n\
 GBA\tGBA1\t2\tcalled\tcopies of GBA1 alone (Paraphase's gene1 haplotypes); pseudogene copies 2 (gene2 haplotypes)\t4\t.\t.\n\
-OTOA\tOTOA\t2\tcalled\tcopies of OTOA alone (Paraphase's gene1 haplotypes); pseudogene copies 1 (gene2 haplotypes); \
-1 haplotype(s) not placed on either\t4\t.\t.\n\
+OTOA\tOTOA\tat least 2\tlower bound\tcopies of OTOA alone (Paraphase's gene1 haplotypes); pseudogene copies 1 (gene2 haplotypes); \
+1 haplotype(s) not placed on either, so the OTOA count is at least 2, not exact\t4\t.\t.\n\
 TNXB\tTNXB\t.\tno call\tcopies of the whole gene family (gene and paralogs together)\t.\t.\t.\n";
 
 /// The rows assets/paraphase_genes.tsv must hold, in its order.
@@ -426,8 +426,18 @@ fn table_reads_each_region() {
         gd.contains("copies of GBA1 alone") && gd.contains("pseudogene copies 2"),
         "{gd}"
     );
-    assert_eq!(cnv("OTOA", "OTOA"), "2", "a two-copy gene1 haplotype twice");
+    // A haplotype Paraphase could not place may be another OTOA copy: the
+    // gene1 count (a two-copy gene1 haplotype twice) is a lower bound.
+    assert_eq!(
+        (
+            cnv("OTOA", "OTOA").as_str(),
+            g("OTOA", "OTOA", "status").as_str()
+        ),
+        ("at least 2", "lower bound")
+    );
     assert!(g("OTOA", "OTOA", "detail").contains("1 haplotype(s) not placed"));
+    // GBA1 with every haplotype placed stays an exact call.
+    assert_eq!(g("GBA", "GBA1", "status"), "called");
     assert_eq!(cnv("CFC1", "CFC1,CFC1B"), "3");
     assert!(g("CFC1", "CFC1,CFC1B", "detail").contains("whole gene family"));
     assert_eq!(
