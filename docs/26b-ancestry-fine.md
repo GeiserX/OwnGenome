@@ -45,7 +45,7 @@ On hgdp1kgp_v2 this leaves out Oceania only: gnomAD flags 29 of its 30 people as
 
 | Continental group | Regional groups (reference populations) |
 |---|---|
-| Africa | West Africa (YRI, ESN, GWD, MSL, Yoruba, Mandenka); East Africa (LWK, BantuKenya); Central African rainforest (Biaka, Mbuti); Southern Africa (San, BantuSouthAfrica) |
+| Africa | West Africa (YRI, ESN, GWD, MSL, Yoruba, Mandenka); East Africa (Bantu-speaking Kenya: LWK, BantuKenya); Central African rainforest (Biaka, Mbuti); Southern Africa (San, BantuSouthAfrica) |
 | West Eurasia (Europe, Middle East, North Africa) | Northwestern Europe (CEU, GBR, Orcadian, French); Northeastern Europe (FIN, Russian); Iberia (IBS, Basque); Italy (TSI, Tuscan, BergamoItalian); Sardinia (Sardinian); Caucasus (Adygei); Levant (Druze, Palestinian); Bedouin (Bedouin); North Africa (Mozabite) |
 | Central and South Asia | Central and South Asia (GIH, PJL, BEB, STU, ITU, Balochi, Brahui, Makrani, Pathan, Sindhi, Burusho, Kalash) |
 | East Asia | East Asia (CHB, CHS, CDX, JPT, KHV, Han, NorthernHan, Japanese, Dai, Daur, Hezhen, Lahu, Miao, Mongolian, Naxi, Oroqen, She, Tu, Tujia, Xibo, Yi, Cambodian); Siberia (Yakut) |
@@ -185,6 +185,7 @@ The painter as first shipped painted one copy of an unadmixed Native American ge
 - Splits within Iberia are weak for every method; the panel has IBS (Spanish) and Basque only.
 - Greek and Southern Italian ancestry overlap, and the panel has no Greek population at all: a Greek genome is described with Italy, the Levant and the Caucasus.
 - Groups the panel samples poorly (Native American, North African) are estimated less well. The painting has 70 Native American reference haplotypes, fewer than any other group. Each group is measured on about equal reference counts. But a Native American population with no reference of its own is still painted from more distant ones. In the benchmark, the six unadmixed Native American genomes scored 0.984 to 0.995 on four chromosomes, where RFMix scored 0.994 to 1.000. Oceania is not modelled at all on the default panel (see [The groups](#the-groups)).
+- The East Africa group holds two Bantu-speaking Kenyan populations only. The panel has no Horn of Africa (Cushitic, Ethiosemitic, Omotic) or Nilotic population, so the report labels the group "East Africa (Bantu-speaking Kenya)". Ancestry from those groups has no reference of its own and spreads over the groups that are modelled.
 - A population the panel lacks, Ashkenazi Jewish for one, gets no group of its own: its genomes are described with the nearest groups.
 - The panel is small for regional answers. The smallest regional group, Southern Africa, has 12 reference people, and a regional fraction rests on that group's frequencies.
 - The painting uses the continental groups only. It cannot say which part of Europe a segment is most similar to.
