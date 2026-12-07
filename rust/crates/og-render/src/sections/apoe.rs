@@ -27,10 +27,27 @@ pub fn text_lines(rows: &[Value]) -> Result<Vec<String>, Malformed> {
     }
     let mut out = vec![format!("  {APOE_WARNING}")];
     for r in rows {
-        let f = |k: &str| need(r, k, "sections.traits.data.apoe[]").and_then(py);
+        let f = |k: &str| need(r, k, APOE_ROWS).and_then(py);
         let rsid = f("rsid")?;
+        // A low-quality call has no reliable genotype. Keep the reading and
+        // its explanation while hiding that unusable genotype.
+        if field(r, "status") == "low_gq" {
+            out.push(format!("    {} ({rsid}): {}", f("trait")?, f("reading")?));
+            continue;
+        }
+        let mark = if field(r, "ancestry") == "yes" {
+            " [ancestry]"
+        } else {
+            ""
+        };
+        let pmids = field(r, "pmids");
+        let source = if pmids.is_empty() {
+            String::new()
+        } else {
+            format!(" (PMID {pmids})")
+        };
         let mut line = format!(
-            "    {} ({rsid}): {}. {}",
+            "    {} ({rsid}): {}{mark}. {}",
             f("trait")?,
             f("genotype")?,
             f("reading")?
@@ -44,10 +61,13 @@ pub fn text_lines(rows: &[Value]) -> Result<Vec<String>, Malformed> {
             line.push(' ');
             line.push_str(&note);
         }
+        line.push_str(&source);
         out.push(line);
     }
     Ok(out)
 }
+
+const APOE_ROWS: &str = "sections.traits.data.apoe[]";
 
 /// A row's text field, "" when it has none.
 fn field<'a>(r: &'a Value, key: &str) -> &'a str {
