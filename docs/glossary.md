@@ -70,7 +70,7 @@ Terms used throughout this pipeline's documentation, explained for people who ar
 
 **Likely Pathogenic** — A variant classification one step below "Pathogenic": very probably disease-causing (by the ACMG/AMP convention, more than 90% certainty), with somewhat less evidence than Pathogenic. It is treated like Pathogenic for follow-up. Whether it causes disease in you still depends on the gene, the inheritance and the penetrance.
 
-**Loss of Function (LoF)** — A variant that is predicted to destroy the function of a gene (stop-gain, frameshift, splice donor/acceptor disruption). Also called "HIGH impact" by VEP.
+**Loss of Function (LoF)** — A variant that is predicted to destroy the function of a gene (stop-gain, frameshift, splice donor/acceptor disruption). It is not the same as VEP's "HIGH impact", a consequence category on one transcript that also holds stop-lost, start-lost and transcript amplification. Whether a variant really destroys the gene's function depends on the transcript and on how the gene causes disease.
 
 **MAF** — Minor Allele Frequency. The frequency of the less common allele at a variant position. Often used interchangeably with AF for rare variants.
 
