@@ -1,0 +1,1 @@
+- Step 35's Parascopy SMN1 row is no longer skipped as `not assessed` when no read aligns at SMN1 exon 7. With no SMN1 copy left (the pattern of SMA), the reads there carry SMN2's base and align to SMN2, so the step now also counts reads at SMN2's exon 7 and runs Parascopy when either copy has reads, in bash and in Nextflow.
