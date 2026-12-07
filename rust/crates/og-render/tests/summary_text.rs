@@ -1122,14 +1122,49 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
         has(
             txt,
             &[
-                "from depth): 3 (three alpha-globin genes in total: one gene lost (phase not read;",
-                "a silent carrier); estimate 3.01)",
+                "from depth): 3 (three alpha-globin genes in total, one fewer than four (phase not read:",
+                "also total three, and that carrier can pass on the double deletion); estimate 3.01)",
             ],
         )
     });
     d.put(HBA, HBA_LOW);
     with_reports(&d, |txt, _| {
         has(txt, &["from depth): not assessed: flank depth under 8x"])
+    });
+    // A table an older step 35 wrote names a genotype a depth total cannot
+    // give: the report reads it as the total.
+    let legacy = |n: &str, message: &str| {
+        format!(
+            "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t{n}\nestimate\t{n}.02\nmessage\t{message}\n"
+        )
+    };
+    d.put(
+        HBA,
+        legacy("4", "four alpha-globin genes (aa/aa): no deletion seen"),
+    );
+    with_reports(&d, |txt, html| {
+        let four = og_render::sections::hba::FOUR_GENES;
+        has(txt, &[&format!("from depth): 4 ({four}; estimate 4.02)\n")]);
+        has(html, &[&og_render::escape::e(four)]);
+        assert!(!txt.contains("aa/aa") && !txt.contains("no deletion seen"));
+        assert!(!html.contains("aa/aa") && !html.contains("no deletion seen"));
+    });
+    d.put(
+        HBA,
+        legacy(
+            "3",
+            "three alpha-globin genes: one gene lost on one chromosome (-a/aa, as -a3.7 or -a4.2), a silent carrier; unconfirmed: this short-read count has been checked on one real genome only (HG002, four genes), so a count under four needs a clinical test before it means anything",
+        ),
+    );
+    with_reports(&d, |txt, _| {
+        let three = og_render::sections::hba::THREE_GENES;
+        has(
+            txt,
+            &[&format!(
+                "from depth): 3 ({three}; unconfirmed: this short-read count"
+            )],
+        );
+        assert!(!txt.contains("-a/aa"));
     });
     d.put(SMN, format!("{SMN_HEADER}{SMN_CARRIER}"));
     with_reports(&d, |txt, _| {

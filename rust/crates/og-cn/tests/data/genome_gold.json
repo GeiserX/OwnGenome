@@ -37,7 +37,7 @@
         "estimate": "3.00",
         "alpha_globin_genes": "3",
         "status": "called",
-        "message": "three alpha-globin genes in total: one gene lost (phase not read; most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier); unconfirmed: this short-read count has been checked on one real genome only (HG002, four genes), so a count under four needs a clinical test before it means anything"
+        "message": "three alpha-globin genes in total, one fewer than four (phase not read: most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier; but two genes lost on one chromosome with a triplication on the other, --/aaa, also total three, and that carrier can pass on the double deletion); unconfirmed: this short-read count has been checked on one real genome only (HG002, four genes), so a count under four needs a clinical test before it means anything"
       }
     ],
     [

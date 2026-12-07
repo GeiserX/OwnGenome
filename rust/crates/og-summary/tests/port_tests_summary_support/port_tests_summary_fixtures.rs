@@ -772,7 +772,7 @@ pub const PARAPHASE_HEADER: &str =
     "region\tgene\tcopy_number\tstatus\tdetail\ttotal_cn\tregion_depth\tgenome_depth\n";
 pub const HBA1: &str = "hba\tHBA1\t2\tcalled\t.\t4\t90\t31\n";
 pub const HBA2: &str = "hba\tHBA2\t2\tcalled\t.\t4\t90\t31\n";
-pub const HBA_DEPTH_3: &str = "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t3\nestimate\t3.01\nhba2_depth\t15.0\nhba1_depth\t30.1\nflank_left_depth\t30.0\nflank_right_depth\t30.0\nmessage\tthree alpha-globin genes in total: one gene lost (phase not read; most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier)\n";
+pub const HBA_DEPTH_3: &str = "metric\tvalue\nstatus\tcalled\nalpha_globin_genes\t3\nestimate\t3.01\nhba2_depth\t15.0\nhba1_depth\t30.1\nflank_left_depth\t30.0\nflank_right_depth\t30.0\nmessage\tthree alpha-globin genes in total, one fewer than four (phase not read: most often one gene lost on one chromosome, as -a3.7 or -a4.2, a silent carrier; but two genes lost on one chromosome with a triplication on the other, --/aaa, also total three, and that carrier can pass on the double deletion)\n";
 pub const HBA_LOW: &str = "metric\tvalue\nstatus\tnot assessed\nalpha_globin_genes\t.\nmessage\tnot assessed: flank depth under 8x (2.0x and 2.1x), too low to compare\n";
 pub const SMN_ELSEWHERE: &str =
     "chr5\t70925378\t70934928\tSMN1\tPASS\t4\t80\tPASS\t2,2\t40,40\tchr5:70049961-70059504:+\n";

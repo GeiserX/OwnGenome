@@ -222,9 +222,15 @@ fn hba2_at_half_depth_is_three_genes_a_silent_carrier() {
         ("called", "3"),
         "{r:?}"
     );
+    // Three is a total, one fewer than four: one gene lost on one
+    // chromosome (-a/aa) and two lost with a triplication on the other
+    // (--/aaa) both give it, so the reading claims no lost gene.
     let m = get(&r, "message");
     assert!(
-        m.contains("silent carrier") && m.contains("phase not read") && !m.contains("-a/aa"),
+        m.starts_with("three alpha-globin genes in total, one fewer than four (phase not read:")
+            && m.contains("--/aaa")
+            && !m.contains("in total: one gene lost")
+            && !m.contains("-a/aa"),
         "{r:?}"
     );
 }
