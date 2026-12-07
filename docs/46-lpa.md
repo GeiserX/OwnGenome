@@ -70,7 +70,7 @@ The 95% interval has two parts, added in quadrature and applied to N + 2 on the 
 - read sampling, from how much the depth varies between exons: sqrt(cv_KIV2² / 14 + cv_single² / 15), where cv is each group's coefficient of variation of the per-exon depth;
 - a systematic error of 0.035 (3.5% of N + 2), the `cv:0.035` in the `interval` column of the LPA_KIV2 row, measured against the KIV-2 repeats of 96 assembled genomes ([below](#how-the-interval-was-measured)), on BWA-MEM alignments of 30x PCR-free reads. On this pipeline's own minimap2 alignments, and on other libraries, the coverage has not been measured. Read sampling alone treats the exons as independent and leaves out any bias of an aligner or a library, which moves every exon of the block together.
 
-The table's `message` says so: `about N KIV-2 repeats in total over both copies (95% interval LOW to HIGH, read sampling plus the error measured against assembled genomes)`, then the class reading. The `ci95_low` and `ci95_high` columns keep their names.
+The table's `message` says so, and where the error was measured: `about N KIV-2 repeats in total over both copies (95% interval LOW to HIGH, read sampling plus the error measured against assembled genomes, measured on BWA-MEM alignments of 30x PCR-free reads, not on this pipeline's minimap2 alignments; on those genomes the estimate ran high by about 11% (4.6 repeats) on average, uncorrected)`, then the class reading. Both reports and the live person page label the interval the same way: read sampling and the error measured against assembled genomes on BWA-MEM alignments of 30x PCR-free reads, not on minimap2 alignments. The `ci95_low` and `ci95_high` columns keep their names.
 
 The class compares that interval with the range of most people: about 70% of the 1000 Genomes samples had 30 to 45 KIV-2 copies with DRAGEN's caller (Behera et al. 2024; mean 37.5 in Europeans, 35.7 in Africans, 44.6 in East Asians).
 
@@ -78,7 +78,7 @@ The class compares that interval with the range of most people: about 70% of the
 |---|---|
 | `low` | the whole interval is under 30: a low count goes with small apo(a) isoforms and a higher Lp(a) |
 | `high` | the whole interval is over 45: on average a lower Lp(a) |
-| `typical` | otherwise |
+| `typical` | otherwise, so an interval that reaches under 30 reads typical; with the estimate running high on the benchmark, a typical result does not rule out a low count, and the reading says so |
 
 The count is not made when:
 
