@@ -112,6 +112,8 @@ graph LR
 ## Privacy
 
 - Your reads, alignments and variants stay in `GENOME_DIR` on your disk. No script uploads data. A run still pulls images and fetches a few public files; [Why run locally?](why-local.md#network-calls-during-a-run) lists each one and what the HTML reports load when you open them.
+- Data leaves your machine only if you choose to: when you upload files to an imputation server, connect an AI client to `og mcp`, or open the live site to your network. [Why run locally?](why-local.md#privacy-and-security) says what each one sends.
+- The outputs are not anonymised: they can hold your sample name and the paths of your machine. Read [Before you share outputs](nextflow.md#before-you-share-outputs) before you send a file to anyone.
 - The example outputs on these pages are invented or use placeholders. No page shows a real person's genotype, haplogroup, HLA type, score or sample name.
 - [Why run locally?](why-local.md) compares the cost and the exposure of the alternatives.
 
