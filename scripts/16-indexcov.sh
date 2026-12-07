@@ -97,8 +97,10 @@ if [ -n "$DECLARED_SEX" ]; then
   else
     echo "" >&2
     echo "!!! SEX CHECK MISMATCH: declared ${DECLARED_SEX}, inferred ${INFERRED_SEX} (CNchrX=${CN_X}, CNchrY=${CN_Y})" >&2
-    echo "!!! Either the sample is not who you think it is, the declared sex is wrong, or the" >&2
-    echo "!!! sample has a sex-chromosome aneuploidy. Steps that use the sex (ExpansionHunter) would get the wrong value." >&2
+    echo "!!! Either the sample is not who you think it is, the declared sex is wrong, or the chromosomes" >&2
+    echo "!!! really differ from the declared sex: a sex-chromosome aneuploidy, or a 46,XY or 46,XX difference" >&2
+    echo "!!! of sex development. If the sample and the declared sex are right, discuss it with a clinician;" >&2
+    echo "!!! a karyotype confirms it. Steps that use the sex (ExpansionHunter) would get the wrong value." >&2
     if [ "$SEX_CHECK" = "warn" ]; then
       echo "!!! SEX_CHECK=warn: continuing." >&2
     else
