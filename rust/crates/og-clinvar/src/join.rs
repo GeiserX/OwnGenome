@@ -42,7 +42,7 @@ use std::io::{self, BufRead, Write};
 
 use og_intervals::fasta::{FastaError, Indexed};
 
-use crate::hap::{Declared, Hap, gt_of, metric, weakest};
+use crate::hap::{Declared, Hap, gt_of, has_phase_set_list, metric, weakest};
 use crate::text::{info_add, info_get, nth, same, set_column, split, upper, whole};
 
 /// The default distance: the second part starts at most this many bases
@@ -126,6 +126,28 @@ struct Call {
     end: i64,
     hap: Option<Hap>,
     gt: Vec<u8>,
+}
+
+/// The last reference base a call covers: its REF, or its declared
+/// interval when that is further, as for a symbolic `<DEL>` whose REF is
+/// only its anchor base. The interval is INFO/END, or else the anchor plus
+/// the longest SVLEN of a symbolic ALT that spans reference (not `<INS>`).
+fn call_end(pos: i64, ref_: &[u8], alt: &[u8], info: &[u8]) -> i64 {
+    let by_ref = pos + ref_.len().max(1) as i64 - 1;
+    if let Some(e) = whole(info_get(info, b"END")) {
+        return by_ref.max(e as i64);
+    }
+    let spans = split(alt, b',')
+        .iter()
+        .any(|a| a.starts_with(b"<") && !a.starts_with(b"<INS"));
+    if !spans {
+        return by_ref;
+    }
+    split(info_get(info, b"SVLEN"), b',')
+        .iter()
+        .filter_map(|l| whole(l.strip_prefix(b"-").unwrap_or(l)))
+        .map(|l| pos + l as i64)
+        .fold(by_ref, i64::max)
 }
 
 /// Whether a call with signature `mid` and GT `gt` may carry its ALT on a
@@ -400,16 +422,19 @@ pub fn join(
         // bases between two parts.
         let mid_gt = gt_of(f[8], f[9]);
         let carries = mid_gt.iter().any(|c| (b'1'..=b'9').contains(c));
+        // A call whose phase sets are a per-allele list (PSL) has no phase
+        // this reads: it may share a copy with any pair, and it is no part.
+        let psl = has_phase_set_list(f[8], f[9]);
         calls.retain(|m| m.end >= pos - window);
         if carries {
             calls.push(Call {
                 pos,
-                end: pos + ref_.len().max(1) as i64 - 1,
-                hap: Hap::of(f[8], f[9]),
+                end: call_end(pos, ref_, alt, nth(&f, 8)),
+                hap: if psl { None } else { Hap::of(f[8], f[9]) },
                 gt: mid_gt.to_vec(),
             });
         }
-        if !plain(ref_) || !plain(alt) {
+        if !plain(ref_) || !plain(alt) || psl {
             continue;
         }
         let Some(hap) = Hap::of(f[8], f[9]) else {

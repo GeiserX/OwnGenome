@@ -45,6 +45,14 @@ pub fn gt_of<'a>(fmt: &[u8], smp: &'a [u8]) -> &'a [u8] {
     format_value(fmt, smp, b"GT", true).unwrap_or(b"")
 }
 
+/// Whether a call names its phase sets per allele (VCF 4.5 FORMAT/PSL)
+/// with any value other than `.`. Join reads phase from PS alone, so such a
+/// call's phase is not resolved there.
+pub fn has_phase_set_list(fmt: &[u8], smp: &[u8]) -> bool {
+    format_value(fmt, smp, b"PSL", false)
+        .is_some_and(|v| split(v, b',').iter().any(|s| !matches!(*s, b"" | b".")))
+}
+
 /// A call's FORMAT value `key` (GQ or DP) as `og clinvar hits` reads it:
 /// the last such key's value when it is a whole number, else none.
 pub fn metric<'a>(fmt: &[u8], smp: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {

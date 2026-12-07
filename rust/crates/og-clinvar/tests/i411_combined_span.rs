@@ -186,3 +186,63 @@ fn phase_decides_whether_a_call_between_counts() {
         assert_eq!(got.contains(&OUTER.to_owned()), joins, "{tag}: {got:?}");
     }
 }
+
+#[test]
+fn a_symbolic_deletion_reaching_into_the_gap_stops_the_pair() {
+    // A <DEL> anchored at 3 (REF C) whose END reaches 6 deletes 4-6, the
+    // first part and the bases after it: its REF is only the anchor, so
+    // the span is its END. Build and prepare must both leave the pair out.
+    let het = ("GT:GQ:DP", "0/1:60:40");
+    let with_info = |alt: &str, info: &str| {
+        vcf(&[
+            (3, "C", "<DEL>", "GT:GQ:DP", "0/1:60:40"),
+            (4, "T", "A", het.0, het.1),
+            (9, "T", "C", het.0, het.1),
+        ])
+        .replace(
+            "t\t3\t.\tC\t<DEL>\t50\tPASS\t.\t",
+            &format!("t\t3\t.\tC\t{alt}\t50\tPASS\t{info}\t"),
+        )
+    };
+    let got = joined("del-into-gap", &with_info("<DEL>", "SVTYPE=DEL;END=6"));
+    assert_eq!(got, Vec::<String>::new(), "{got:?}");
+    // With no END, the declared length gives the same span.
+    let got = joined("del-svlen", &with_info("<DEL>", "SVTYPE=DEL;SVLEN=-3"));
+    assert_eq!(got, Vec::<String>::new(), "{got:?}");
+    // A deletion that ends at its anchor leaves the bases between the parts
+    // alone: the pair joins. So does an insertion, whose length is not a
+    // span of reference.
+    let got = joined("del-at-anchor", &with_info("<DEL>", "SVTYPE=DEL;END=3"));
+    assert_eq!(got, ["t:4:T:A|t:9:T:C"], "{got:?}");
+    let got = joined("ins-svlen", &with_info("<INS>", "SVTYPE=INS;SVLEN=8"));
+    assert_eq!(got, ["t:4:T:A|t:9:T:C"], "{got:?}");
+}
+
+#[test]
+fn a_per_allele_phase_set_list_is_unresolved_phase() {
+    // The pair is phased with no PS. A call between them with its ALT on
+    // the other haplotype would not count, but when it names its phase sets
+    // per allele (PSL), its phase set may be another one: it stops the pair.
+    let pair = ("GT:GQ:DP", "1|0:60:40");
+    let with_mid = |m: (&'static str, &'static str)| {
+        vcf(&[
+            (4, "T", "A", pair.0, pair.1),
+            (5, "G", "C", m.0, m.1),
+            (6, "T", "G", pair.0, pair.1),
+        ])
+    };
+    let got = joined("psl-mid", &with_mid(("GT:GQ:DP:PSL", "0|1:60:40:5,5")));
+    assert!(!got.contains(&OUTER.to_owned()), "{got:?}");
+    // An empty list (every value `.`) says nothing more than no PSL.
+    let got = joined("psl-empty", &with_mid(("GT:GQ:DP:PSL", "0|1:60:40:.,.")));
+    assert!(got.contains(&OUTER.to_owned()), "{got:?}");
+    // A part with a populated PSL is no part of a pair.
+    let got = joined(
+        "psl-part",
+        &vcf(&[
+            (4, "T", "A", "GT:GQ:DP:PSL", "1|0:60:40:5,5"),
+            (6, "T", "G", pair.0, pair.1),
+        ]),
+    );
+    assert_eq!(got, Vec::<String>::new(), "{got:?}");
+}
