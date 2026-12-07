@@ -1160,6 +1160,55 @@ fn paralog_reports_explain_hba_marker_and_copy_number_readings() {
 }
 
 #[test]
+fn an_older_summary_with_a_non_carrier_smn1_reading_is_read_again() {
+    // A summary written by an older step 35 says "not a carrier by copy
+    // number" for two SMN1 copies. Rendering it alone, with no new collect,
+    // must not print that: the report reads the stored SMN1 count again, or
+    // drops the old words when no count is stored.
+    fn put(summary: &mut Value, path: &[&str], to: Value) {
+        let mut v = summary;
+        for k in path {
+            let Value::Object(o) = v else { panic!("{k}") };
+            v = o.get_mut(*k).expect(k);
+        }
+        *v = to;
+    }
+    let d = Sample::new("report-legacy-smn-reading", "S");
+    d.put(SMN, format!("{SMN_HEADER}{SMN_ELSEWHERE}{SMN_EXON_7}"));
+    let legacy = "two SMN1 copies: not a carrier by copy number; a 2+0 carrier (both copies on one chromosome) cannot be ruled out";
+    let mut summary = d.collect();
+    let data = ["sections", "parascopy", "data"];
+    put(
+        &mut summary,
+        &[&data[..], &["reading"]].concat(),
+        Value::Str(legacy.to_owned()),
+    );
+    render_value(&d, &summary, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("not a carrier by copy number"), "{report}");
+            has(
+                report,
+                &["two SMN1 copies: reduced carrier risk by copy number, not a non-carrier result"],
+            );
+        }
+    });
+    put(
+        &mut summary,
+        &[&data[..], &["smn1", "cn"]].concat(),
+        Value::Null,
+    );
+    render_value(&d, &summary, |txt, html| {
+        for report in [txt, html] {
+            assert!(!report.contains("not a carrier by copy number"), "{report}");
+            has(
+                report,
+                &["not assessed: an older step 35 wrote this reading as a non-carrier result"],
+            );
+        }
+    });
+}
+
+#[test]
 fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
     let only = Sample::new("report-dosage-only", "S");
     put_dosage_only(&only);

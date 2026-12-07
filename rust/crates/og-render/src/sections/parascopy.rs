@@ -61,6 +61,25 @@ fn marker_message(
     }))
 }
 
+/// Words of the SMN1 copy-number reading an older step 35 wrote for two or
+/// more copies: a non-carrier result that copy number cannot give.
+const LEGACY_SMN_READING: &str = "not a carrier by copy number";
+
+/// The SMN1 copy-number reading. A summary written while the reading for two
+/// or more copies said "not a carrier by copy number" is read again from its
+/// SMN1 exon 7 count, with today's wording; with no such count, the old
+/// words are not shown.
+fn smn_reading(d: &Section<'_>, smn1: &Value) -> Result<String, Malformed> {
+    let reading = d.get("reading")?.map_or(Ok(".".to_owned()), py)?;
+    if !reading.contains(LEGACY_SMN_READING) {
+        return Ok(reading);
+    }
+    Ok(match get(smn1, "cn", &format!("{PATH}.smn1"))? {
+        Some(Value::Int(n)) if *n >= 2 => og_summary::collect::group_c::smn_reading(Some(*n)),
+        _ => "not assessed: an older step 35 wrote this reading as a non-carrier result, which copy number cannot give, and the SMN1 count is not recorded with it; run step 35 again.".to_owned(),
+    })
+}
+
 /// Step 35's lines, the same in both reports (the HTML card splits each at
 /// its first `": "` into a label and a value).
 pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
@@ -98,7 +117,7 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         f("agcn_qual")?,
         f("agcn_filter")?
     ));
-    out.push(format!("Reading: {}", f("reading")?));
+    out.push(format!("Reading: {}", smn_reading(d, smn1)?));
     if let Some(h) = d.get("hba")?.filter(|v| truthy(v)) {
         out.push(hba_line(h)?);
     }
