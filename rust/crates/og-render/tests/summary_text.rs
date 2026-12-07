@@ -931,11 +931,21 @@ fn mito_reports_show_polyc_and_annotation_status() {
         has(html, &["<td>MELAS</td>"]);
     });
     annotate_mito(&d, false);
-    with_reports(&d, |txt, _| {
+    with_reports(&d, |txt, html| {
         has(
             txt,
-            &["ClinVar not annotated: no ", "gnomAD not annotated: no "],
-        )
+            &[
+                "ClinVar not annotated: no ",
+                "gnomAD not annotated: no ",
+                "ClinVar pathogenic or likely pathogenic: not assessed (no ClinVar file)",
+            ],
+        );
+        // No ClinVar file, no lookup: never a count of 0.
+        assert!(
+            !txt.contains("ClinVar pathogenic or likely pathogenic: 0"),
+            "{txt}"
+        );
+        has(html, &["not assessed (no ClinVar file)"]);
     });
     d.date(MITO_ANNOTATION, STARTED - 120);
     with_reports(&d, |txt, _| {

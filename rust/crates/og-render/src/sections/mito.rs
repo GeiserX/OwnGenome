@@ -18,6 +18,23 @@ use crate::text;
 const UNRESOLVED: &str = "origin unresolved (possible contamination)";
 const UNRESOLVED_FILTER_TEXT: &str = "unresolved allele filter";
 pub const UNRESOLVED_PLP_LABEL: &str = "ClinVar P/LP observations with unresolved allele filters";
+const CLINVAR_NOT_ASSESSED: &str = "not assessed (no ClinVar file)";
+
+/// The ClinVar P/LP count of step 20's annotation, `None` when no ClinVar
+/// file was given (`clinvar` is `not annotated: ...`): then no allele was
+/// looked up, and a 0 would claim a search that did not happen. Older
+/// summaries still carry a 0 there.
+fn clinvar_plp(a: &Value, ap: &str) -> Result<Option<String>, Malformed> {
+    if matches!(
+        get(a, "clinvar", ap)?,
+        Some(Value::Str(v)) if v.starts_with("not annotated")
+    ) {
+        return Ok(None);
+    }
+    get(a, "clinvar_plp", ap)?
+        .map_or(Ok("0".into()), py)
+        .map(Some)
+}
 
 /// Whether the catalog hit has usable evidence attributable to the sample.
 pub fn confirmed_sample_call(v: &Value) -> bool {
@@ -159,7 +176,7 @@ pub fn mito_lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
             ));
             lines.push(format!(
                 "ClinVar pathogenic or likely pathogenic: {}",
-                get(a, "clinvar_plp", ap)?.map_or(Ok("0".into()), py)?
+                clinvar_plp(a, ap)?.unwrap_or_else(|| CLINVAR_NOT_ASSESSED.to_owned())
             ));
             if let Some(n) = get(a, "clinvar_plp_unresolved_filter", ap)?.filter(|v| truthy(v)) {
                 lines.push(format!("{UNRESOLVED_PLP_LABEL}: {}", py(n)?));
@@ -438,7 +455,10 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         let plp = get(ma, "clinvar_plp", ap)?;
         body.push(stat(
             "ClinVar pathogenic or likely pathogenic",
-            count(plp.map_or(Ok("0".into()), py)?, plp.is_some_and(truthy)),
+            match clinvar_plp(ma, ap)? {
+                Some(n) => count(n, plp.is_some_and(truthy)),
+                None => Inline::Text(CLINVAR_NOT_ASSESSED.to_owned()),
+            },
         ));
         if let Some(n) = get(ma, "clinvar_plp_unresolved_filter", ap)?.filter(|v| truthy(v)) {
             body.push(stat(UNRESOLVED_PLP_LABEL, count(py(n)?, true)));
