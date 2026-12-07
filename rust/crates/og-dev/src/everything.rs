@@ -636,15 +636,31 @@ mod tests {
     #[test]
     fn a_list_read_wrong_is_an_error() {
         let cases = [
-            ("main.nf", "def tools = ['vep']\n", "main.nf: no `def known_tools = [`"),
-            ("main.nf", "def known_tools = ['vep'\n", "main.nf: known_tools has no `]`"),
-            ("main.nf", "def known_tools = []\n", "main.nf: known_tools read as 0 names"),
+            (
+                "main.nf",
+                "def tools = ['vep']\n",
+                "main.nf: no `def known_tools = [`",
+            ),
+            (
+                "main.nf",
+                "def known_tools = ['vep'\n",
+                "main.nf: known_tools has no `]`",
+            ),
+            (
+                "main.nf",
+                "def known_tools = []\n",
+                "main.nf: known_tools read as 0 names",
+            ),
             (
                 "main.nf",
                 "def known_tools = ['vep', 'roh']\n",
                 "main.nf: known_tools read as 2 names",
             ),
-            ("scripts/run-all.sh", "SW=(A)\n", "scripts/run-all.sh: no `SWITCHES=(`"),
+            (
+                "scripts/run-all.sh",
+                "SW=(A)\n",
+                "scripts/run-all.sh: no `SWITCHES=(`",
+            ),
             (
                 "scripts/run-all.sh",
                 "SWITCHES=(A B\n",
