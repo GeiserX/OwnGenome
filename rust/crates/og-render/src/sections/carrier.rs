@@ -1,6 +1,7 @@
 //! The sample's own carrier list (no partner): the ClinVar P/LP hits in
 //! the genes of `assets/carrier_genes.tsv`, the rows with no unchanged copy
-//! (`hom_or_hemizygous`, never counted as carriers), the hypomorph and
+//! (`hom_or_hemizygous`: homozygous, hemizygous or a pair in trans, never
+//! counted as carriers), the hypomorph and
 //! pseudodeficiency alleles set aside, and the two-hit genes
 //! ([`super::two_hits`]).
 
@@ -86,9 +87,17 @@ pub fn lines(c: &D<'_>) -> Result<Vec<String>, Malformed> {
         head += &format!(", {} set aside", set_aside.len()?);
     }
     let mut out = vec![head];
-    for x in carriers.iter().chain(&uncertain).chain(&both) {
+    let listed_before = carriers.len() + uncertain.len();
+    for (i, x) in carriers.iter().chain(&uncertain).chain(&both).enumerate() {
+        // A row with no unchanged copy is a possible diagnosis, not carrier
+        // status.
+        let affected = if i >= listed_before {
+            "; possibly affected: confirm with clinical testing"
+        } else {
+            ""
+        };
         out.push(format!(
-            "{} ({}; {}): {} {}, ClinVar {}{}",
+            "{} ({}; {}): {} {}, ClinVar {}{}{affected}",
             x.s("gene")?,
             x.s("condition")?,
             x.s("inheritance")?,
@@ -153,4 +162,41 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![card],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pycompat::json::loads;
+
+    #[test]
+    fn a_row_with_no_unchanged_copy_asks_for_clinical_confirmation() {
+        let row = |variant: &str, genotype: &str| {
+            format!(
+                r#"{{"gene":"GJB2","condition":"Deafness","inheritance":"AR","variant":"{variant}","genotype":"{genotype}","significance":"Pathogenic","clinical_assessment":{{"version":7,"outcome":"trans","witness":["chr13:20189400 A>T","chr13:20189500 G>A"]}}}}"#
+            )
+        };
+        let card = loads(&format!(
+            r#"{{"genes_on_list":3,"carriers":[{{"gene":"CFTR","condition":"Cystic fibrosis","inheritance":"AR","variant":"chr7:117559590 A>G","genotype":"het","significance":"Pathogenic"}}],"hom_or_hemizygous":[{},{}],"set_aside":[]}}"#,
+            row("chr13:20189400 A>T", "het"),
+            row("chr13:20189500 G>A", "het"),
+        ))
+        .unwrap();
+        let lines = lines(&D::new(&card, "carrier")).unwrap();
+        assert!(
+            lines[0].ends_with(": 1 finding(s), 2 listed separately"),
+            "{lines:?}"
+        );
+        let gjb2: Vec<_> = lines.iter().filter(|l| l.starts_with("GJB2")).collect();
+        assert_eq!(gjb2.len(), 2, "{lines:?}");
+        for line in gjb2 {
+            assert!(line.contains("two pathogenic alleles"), "{line}");
+            assert!(
+                line.contains("possibly affected: confirm with clinical testing"),
+                "{line}"
+            );
+        }
+        let cftr = lines.iter().find(|l| l.starts_with("CFTR")).unwrap();
+        assert!(!cftr.contains("possibly affected"), "{cftr}");
+    }
 }
