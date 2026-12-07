@@ -960,6 +960,39 @@ fn a_section_state_that_cannot_be_read_fails_neither_verb() {
 }
 
 #[test]
+fn sections_that_are_not_an_object_fail_no_charts_run() {
+    // `og report charts` ends with the line `og report render` writes for
+    // this summary and exits 0, with and without a charts file to write.
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("charts-sections-list");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = fixture();
+    set(&mut s, &["sections"], "[]");
+    let inp = dir.join("s.json");
+    std::fs::write(&inp, dumps(&s, &Dump::default()).unwrap()).unwrap();
+    let outp = dir.join("S_charts.json");
+    let inp = inp.to_str().unwrap().to_owned();
+    for with_file in [false, true] {
+        let mut args = vec!["--summary".to_owned(), inp.clone()];
+        if with_file {
+            args.extend([
+                "--charts-json".to_owned(),
+                outp.to_str().unwrap().to_owned(),
+            ]);
+        }
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let code = charts::cli(&args, &mut out, &mut err);
+        assert_eq!(code, 0, "{}", String::from_utf8_lossy(&err));
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Sections: none readable (summary.sections is not an object)\n"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&outp).unwrap(), charts_file(&s));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn both_report_paths_write_the_charts_beside_the_report() {
     let nf = std::fs::read_to_string(repo().join("modules/local/html_report/main.nf")).unwrap();
     let sh = std::fs::read_to_string(repo().join("scripts/24-html-report.sh")).unwrap();
