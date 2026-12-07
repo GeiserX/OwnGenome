@@ -169,7 +169,7 @@ In the Nextflow pipeline `MITO_DELETIONS` runs stages 7 and 8 on the same BAM, b
 - `--max-mnp-distance 0` prevents merging nearby variants into multi-nucleotide polymorphisms.
 - The GATK Docker image is large (~2.2 GB) but well-maintained and versioned.
 - Disease annotation: ClinVar and gnomAD come with the step (`${SAMPLE}_chrM_annotated.tsv`); [MITOMAP](https://www.mitomap.org/) is a manual lookup in a browser, as it refuses scripted requests.
-- Some mitochondrial diseases require heteroplasmy above a tissue-specific threshold (e.g., m.3243A>G MELAS requires >60% in blood).
+- The heteroplasmy level at which a variant causes disease differs by variant and by tissue, and no fixed blood level sets it. For m.3243A>G (MELAS, maternally inherited diabetes and deafness) the level in blood is often lower than in muscle or urine and falls with age, and it can be undetectable in blood in an affected person. A low blood level therefore does not rule out the disease; a clinician can test urine or another tissue.
 
 ## What is not done, and why
 
