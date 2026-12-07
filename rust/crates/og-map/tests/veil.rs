@@ -2,7 +2,7 @@
 //! with a position, a second one beside it, a gene-only act finding, and
 //! the APOE result an adult's page keeps behind its warning, with rows of a
 //! source layer over and beside each. Every row over a closable finding
-//! carries its id, no row beside one does, and no bin counts a tagged row.
+//! carries its id, and no row beside one does.
 
 use og_map::facts::{self, Findings};
 use og_map::findings::{self, Placed};
