@@ -1,0 +1,1 @@
+- Note in the fine-scale ancestry guide that the Southern Africa reference group pools San (Khoe-San) and Bantu-speaking South African references, so its fraction cannot tell those two ancestries apart.
