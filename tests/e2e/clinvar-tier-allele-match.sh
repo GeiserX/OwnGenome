@@ -11,7 +11,12 @@
 # neither part has, with PGP_JOINED_FROM naming the parts), 30000100 C>T and
 # 30000200 T>A and 30000300 G>T. The tier must hold the two parts, C>T, T>A
 # and the unsplit record: five records, and not T>C. Every record is common and MODIFIER, so no other tier keeps
-# one, and the summary must not list T>C either.
+# one, and the summary must not list T>C either. Step 31's ClinVar tier reads
+# the same step 6 hits and must hold the same five records.
+# A second sample has no step 6 hits and both ClinVar_CLNSIG (step 13's
+# --custom ClinVar file) and VEP's cached CLIN_SIG: steps 23 and 31 take
+# 30000400, P/LP in ClinVar_CLNSIG only, and not 30000500, pathogenic in the
+# cache but benign in the current file.
 . "$(dirname "$0")/lib.sh"
 
 T="${SAMPLE}am"
@@ -73,5 +78,38 @@ check "the summary exists" test -s "$SUMMARY"
 check_eq "the summary has no row for chr22:30000200 T>C" \
   "$(awk -F'\t' '$1 == "chr22" && $2 == 30000200 && $3 == "T" && $4 == "C"' "$SUMMARY" | wc -l | tr -d ' ')" 0
 check_eq "the summary lists the five tier records" "$(awk 'NR > 1' "$SUMMARY" | wc -l | tr -d ' ')" 5
+
+run_step 31-slivar.sh "$T"
+check "step 31's log names the step 6 hits as the tier's source" has 'ClinVar tier: step 6 hits' "$(cat "$STEP_LOG")"
+TIER31="${T}/slivar/${T}_clinvar_path.vcf.gz"
+ALLELES31=$(bcf query -f '%CHROM:%POS:%REF:%ALT\n' "$TIER31" 2>/dev/null | LC_ALL=C sort)
+echo "step 31 tier alleles: $(tr '\n' ' ' <<< "$ALLELES31")"
+check_eq "step 31's ClinVar tier holds step 23's five records" "$ALLELES31" "$(LC_ALL=C sort <<< "$ALLELES")"
+
+# --- ClinVar_CLNSIG before VEP's cached CLIN_SIG --------------------------------
+U="${SAMPLE}cv"
+rm -rf "${GENOME_DIR:?}/${U}"
+mkdir -p "${GENOME_DIR}/${U}/vep"
+{
+  printf '##fileformat=VCFv4.2\n'
+  printf '##FILTER=<ID=PASS,Description="All filters passed">\n'
+  printf '##contig=<ID=chr22,length=50818468>\n'
+  printf '##INFO=<ID=CSQ,Number=.,Type=String,Description="Consequence annotations from Ensembl VEP. Format: %s|CLIN_SIG|ClinVar_CLNSIG">\n' "$CSQ_FMT"
+  printf '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+  printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="Genotype quality">\n'
+  printf '##FORMAT=<ID=DP,Number=1,Type=Integer,Description="Read depth">\n'
+  printf '##FORMAT=<ID=AD,Number=R,Type=Integer,Description="Allelic depths">\n'
+  printf '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t%s\n' "$U"
+  printf 'chr22\t30000400\t.\tC\tT\t50\tPASS\t%s||Pathogenic\tGT:GQ:DP:AD\t0/1:50:30:15,15\n' "$(csq T)"
+  printf 'chr22\t30000500\t.\tG\tA\t50\tPASS\t%s|pathogenic|Benign\tGT:GQ:DP:AD\t0/1:50:30:15,15\n' "$(csq A)"
+} > "${GENOME_DIR}/${U}/vep/${U}_vep.vcf"
+run_step 23-clinical-filter.sh "$U"
+check_step_exit 23-clinical-filter.sh
+check_eq "step 23's ClinVar tier follows ClinVar_CLNSIG" \
+  "$(bcf query -f '%POS\n' "${U}/clinical/${U}_clinvar_pathogenic.vcf.gz" 2>/dev/null | paste -sd, -)" 30000400
+run_step 31-slivar.sh "$U"
+check "step 31's log names ClinVar_CLNSIG as the tier's source" has 'ClinVar tier: ClinVar_CLNSIG' "$(cat "$STEP_LOG")"
+check_eq "step 31's ClinVar tier follows ClinVar_CLNSIG, not the cached CLIN_SIG" \
+  "$(bcf query -f '%POS\n' "${U}/slivar/${U}_clinvar_path.vcf.gz" 2>/dev/null | paste -sd, -)" 30000400
 
 finish
