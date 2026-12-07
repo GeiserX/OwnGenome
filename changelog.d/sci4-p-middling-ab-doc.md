@@ -1,0 +1,1 @@
+- The sample QC guide now states somalier's allele-balance rule for the sex call as it is: 6% or more sites with an allele balance between 0.02 and 0.1 or between 0.9 and 0.98 (`p_middling_ab`). It said "outside 0.1 to 0.9", which would also count every clean homozygous site.
