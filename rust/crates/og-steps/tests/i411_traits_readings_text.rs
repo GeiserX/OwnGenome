@@ -459,3 +459,19 @@ fn the_genotype_rules_docs_point_scripts_at_the_g2_result() {
     assert!(result.contains("G2"), "{result}");
     assert!(reading.contains(&result), "{reading}");
 }
+
+#[test]
+fn the_eye_colour_rows_name_green_or_hazel_for_the_heterozygote() {
+    // Sturm 2008 (PMID 18252222): OCA2 R419Q (rs1800407) modifies the
+    // rs12913832 reading, and in rs12913832 heterozygotes it shifts eye
+    // colour toward green or hazel. The rows must say which way.
+    let rows = traits();
+    let herc2 = row(&rows, "rs12913832");
+    assert!(herc2["het"].contains("green or hazel"), "{herc2:?}");
+    let oca2 = row(&rows, "rs1800407");
+    for col in ["het", "hom_alt"] {
+        assert!(oca2[col].contains("green or hazel"), "{oca2:?}");
+        assert!(oca2[col].contains("A/G at rs12913832"), "{oca2:?}");
+    }
+    assert!(oca2["note"].contains("not a full eye-colour prediction"), "{oca2:?}");
+}
