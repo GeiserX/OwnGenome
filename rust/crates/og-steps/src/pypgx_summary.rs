@@ -1058,13 +1058,15 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
             if let Some((_, Some(copies))) = marker {
                 core_dosage = copies.to_string();
             }
+            // A no-call with zero verified A copies leaves nothing to explain.
             if let Some((row, dosage)) = marker
                 && dosage.is_none_or(|copies| {
-                    !tables.as_ref().is_some_and(|t| {
-                        cyp2c19_core_explained(&diplotype, copies, |allele| {
-                            t.core_variants(gene, allele)
+                    (copies != 0 || is_call(&diplotype))
+                        && !tables.as_ref().is_some_and(|t| {
+                            cyp2c19_core_explained(&diplotype, copies, |allele| {
+                                t.core_variants(gene, allele)
+                            })
                         })
-                    })
                 })
             {
                 let (observation, mut reason) = if dosage == Some(0) {
