@@ -15,6 +15,8 @@
 //! - `filtered`: FilterMutectCalls did not pass it;
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
+//! - `artifact_prone`: in the table's classes, but ASXL1 c.1934delG, or
+//!   c.1934dupG under [`ASXL1_DUP_MIN_VAF`] ([`asxl1_slippage`]);
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
 //!   inherited heterozygous variant ([`fits_inherited`]);
@@ -72,6 +74,35 @@ pub const GERMLINE_FIT_P: f64 = 0.01;
 /// What a `chip` row's note starts with: the step finds a possible clone,
 /// it does not diagnose CHIP.
 pub const CHIP_LABEL: &str = "possible clonal haematopoiesis (not a diagnosis)";
+
+/// From this VAF ASXL1 c.1934dupG counts (Vlasschaert et al. 2023, PMID
+/// 36652671): under it the calls were mostly sequencing artifacts.
+pub const ASXL1_DUP_MIN_VAF: f64 = 0.10;
+
+/// ASXL1's run of 8 G (c.1927-1934 of its MANE Select transcript
+/// ENST00000375687, GRCh38 chr20:32,434,639-32,434,646) slips in PCR and
+/// sequencing. One G more is c.1934dupG (p.G646Wfs*12), one G less
+/// c.1934delG (p.G645Vfs*58), each left-aligned by `bcftools norm` onto the
+/// A at 32,434,638. Vlasschaert et al. 2023 (PMID 36652671) found the
+/// deletion an artifact at every VAF and the duplication real only from
+/// [`ASXL1_DUP_MIN_VAF`]. Returns the change and the VAF it counts from
+/// (`None`: never), or `None` for any other call.
+pub fn asxl1_slippage(
+    gene: &str,
+    chrom: &str,
+    pos: &str,
+    r: &str,
+    a: &str,
+) -> Option<(&'static str, Option<f64>)> {
+    if gene != "ASXL1" || !matches!(chrom, "chr20" | "20") || pos != "32434638" {
+        return None;
+    }
+    match (r, a) {
+        ("A", "AG") => Some(("c.1934dupG (p.G646Wfs*12)", Some(ASXL1_DUP_MIN_VAF))),
+        ("AG", "A") => Some(("c.1934delG (p.G645Vfs*58)", None)),
+        _ => None,
+    }
+}
 
 /// `P(X <= alt)` for `X ~ Binomial(depth, 0.5)`, summed in log space so a
 /// deep base neither overflows nor underflows. 1 when `alt >= depth`.
@@ -492,6 +523,21 @@ pub fn classify(
                     format!(
                         "VAF {}: under the 2% VAF that defines CHIP, not counted",
                         fixed(v, 3)
+                    ),
+                )
+            } else if let Some((name, from)) = asxl1_slippage(g, chrom, pos, field(2), field(3))
+                .filter(|(_, from)| {
+                    !cls.is_empty() && from.is_none_or(|m| vaf.is_none_or(|v| v < m))
+                })
+            {
+                let at = match from {
+                    Some(m) => format!("under {}% VAF it", fixed(m * 100.0, 0)),
+                    None => "it".to_owned(),
+                };
+                (
+                    "artifact_prone",
+                    format!(
+                        "{name} in ASXL1's run of 8 G: {at} is mostly a PCR or sequencing artifact (Vlasschaert et al. 2023); not counted, a clinical test can confirm it"
                     ),
                 )
             } else if !cls.is_empty() {
