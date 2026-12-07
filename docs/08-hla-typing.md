@@ -142,13 +142,14 @@ The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disea
 | HLA-B\*15:02 | drug | carbamazepine Stevens-Johnson syndrome in Han Chinese | Chung 2004, PMID 15057820 |
 | HLA-B\*57:01 | drug | abacavir hypersensitivity; flucloxacillin liver injury | Mallal 2008, PMID 18256392; Daly 2009, PMID 19483685 |
 | HLA-B\*58:01 | drug | allopurinol severe skin reactions | Hung 2005, PMID 15743917 |
+| HLA-B\*15:08, \*15:11, \*15:21 | drug-limited | carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B\*15:02); limited evidence, no CPIC prescribing recommendation | Phillips 2018 (CPIC), PMID 29392710; Kaniwa 2010, PMID 21204807 (\*15:11); Jaruthamsophon 2017, PMID 28358139 (\*15:21) |
 | HLA-B\*27 | disease | ankylosing spondylitis | Brewerton 1973, PMID 4123836; Schlosstein 1973, PMID 4688372 |
 | HLA-C\*06:02 | disease | psoriasis | Nair 2006, PMID 16642438 |
 | HLA-DQB1\*06:02 | disease | narcolepsy with cataplexy | Mignot 2001, PMID 11179016 |
 | HLA-DRB1\*15:01 | disease | multiple sclerosis | Barcellos 2003, PMID 12557126 |
 | HLA-DRB1\*01:01, \*04:01, \*04:04, \*04:05, \*04:08, \*14:02 | disease | rheumatoid arthritis, shared epitope alleles | Gregersen 1987, PMID 2446635 |
 
-Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing or low confidence). This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
+Each row reads present, absent, uncertain (the second allele is unresolved, some tied candidates fit, or the allele is a null or questionable-expression form such as `B*57:01:01N`) or not determined (the gene is missing or low confidence). A `drug-limited` row is listed only when it reads present or uncertain. This is information about alleles, not a diagnosis: carrying one does not mean the condition or reaction will happen, and not carrying one does not rule it out.
 
 **Rows the report shortens or labels.**
 

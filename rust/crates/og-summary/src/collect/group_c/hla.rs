@@ -295,6 +295,11 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
             Some(Match::Mixed) => "uncertain",
             None => "not_determined",
         };
+        // An allele on limited evidence (the other HLA-B75 alleles with
+        // carbamazepine) is listed only when T1K may have called it.
+        if cell("kind")? == "drug-limited" && !matches!(state, "present" | "uncertain") {
+            continue;
+        }
         alleles.push(
             Obj::new()
                 .set("allele", s(&allele))
@@ -674,6 +679,47 @@ mod tests {
         let (b5701, withheld) = state(&sec, "B*57:01");
         assert_eq!(b5701, Value::Str("present".into()));
         assert_eq!(withheld, Value::Bool(false));
+    }
+
+    /// CPIC names B*15:08, *15:11 and *15:21, the other HLA-B75 alleles, as
+    /// reported with carbamazepine SJS/TEN on limited evidence. A call of
+    /// one is listed with that wording; B*15:02 stays absent; without one
+    /// no such line is written.
+    #[test]
+    fn another_b75_allele_is_listed_with_its_limited_evidence() {
+        let d = Dir::new("hla-b75");
+        let sec = hla(
+            &d,
+            "HLA-B\t2\tHLA-B*15:11:01\t10\t60\tHLA-B*07:02:01\t9\t60\n",
+        );
+        assert_eq!(state(&sec, "B*15:11").0, Value::Str("present".into()));
+        assert_eq!(state(&sec, "B*15:02").0, Value::Str("absent".into()));
+        let rows = list(get(get(get(&sec, "data"), "derived"), "alleles"));
+        let b1511 = rows
+            .iter()
+            .find(|r| get(r, "allele") == &super::s("B*15:11"))
+            .unwrap();
+        let Value::Str(assoc) = get(b1511, "association") else {
+            panic!("no association")
+        };
+        assert!(
+            assoc.contains("carbamazepine") && assoc.contains("limited evidence"),
+            "{assoc}"
+        );
+        let names = |sec: &Value| -> Vec<Value> {
+            list(get(get(get(sec, "data"), "derived"), "alleles"))
+                .iter()
+                .map(|r| get(r, "allele").clone())
+                .collect()
+        };
+        assert!(!names(&sec).contains(&super::s("B*15:21")));
+        let sec = hla(
+            &d,
+            "HLA-B\t2\tHLA-B*08:01:01\t10\t60\tHLA-B*07:02:01\t9\t60\n",
+        );
+        for a in ["B*15:08", "B*15:11", "B*15:21"] {
+            assert!(!names(&sec).contains(&super::s(a)), "{a}");
+        }
     }
 
     #[test]
