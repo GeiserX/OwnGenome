@@ -163,6 +163,8 @@ Use the actual caller, run identifier and evidence for the files. Sample names a
 
 Each `sample` value must appear once; a repeated id stops the run, because the id names the output directory and keys every per-sample join.
 
+**One person per row.** A row that gives a BAM or CRAM and a VCF must hold one person's files: the run joins their results by the row's `sample` alone. `BAM_VCF_IDENTITY` (`scripts/lib/input-validation.sh identity`) reads up to 2000 of the VCF's autosomal PASS SNPs where the sample is `0/1` or `1/1` in the alignment, and calls each site with 10 or more reads from the reads (`0/0` under 15% ALT, `1/1` over 85%). When more than 20% of those sites read another genotype, the files are not one person and the run stops before any step reads the VCF. The same person differs at a few sites; a relative or a stranger at about half. Fewer than 100 such sites cannot tell (a region slice, or a VCF with few calls): the run warns and goes on. Identical twins cannot be told apart.
+
 ### Using Sarek Output
 
 If you ran [nf-core/sarek](https://nf-co.re/sarek) for alignment and variant calling, point the samplesheet at sarek's output files. Sarek 3.x writes CRAM by default: give it in the `cram` and `crai` columns, with sarek's reference as `--reference`, or run sarek with `--save_output_as_bam` to get the `.recal.bam` files below:

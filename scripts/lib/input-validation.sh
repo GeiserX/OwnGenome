@@ -239,15 +239,91 @@ check_alignment() {
     "$fai" "$work/dict" "$work/alignment"
 }
 
+# identity BAM VCF REFERENCE FAI OUT: is the person of the alignment the
+# person of the VCF? Up to IDENTITY_SITES (default 2000) of the VCF's
+# autosomal PASS biallelic SNPs where the sample is 0/1 or 1/1, spread over
+# the file, are read in the alignment (bcftools mpileup, base and mapping
+# quality 20). A site counts when it has IDENTITY_DEPTH (default 10) reads on
+# the two alleles; the reads call it 0/0 under 15% ALT, 1/1 over 85%, else
+# 0/1. More than 20% of the counted sites with another genotype is another
+# person (the same person misses a few; a relative or a stranger misses
+# about half), and stops with exit 1. Fewer than IDENTITY_MIN_SITES (default
+# 100) counted sites cannot tell: the status is `unverified`, exit 0. OUT
+# gets one header and one row: status, counted sites, discordant sites.
+check_identity() {
+  local bam=$1 vcf=$2 reference=$3 fai=$4 out=$5
+  local max=${IDENTITY_SITES:-2000} depth=${IDENTITY_DEPTH:-10} min=${IDENTITY_MIN_SITES:-100}
+  bcftools view --no-version -f PASS,. -v snps -m2 -M2 "$vcf" \
+    | bcftools query -f '%CHROM\t%POS\t%REF\t%ALT[\t%GT]\n' \
+    | awk -F '\t' -v OFS='\t' "${canonical_contig_awk}"'
+      FILENAME == ARGV[1] { ref[$1] = 1; next }
+      {
+        c = canonical($1)
+        if (c !~ /^chr([1-9]|1[0-9]|2[0-2])$/) next
+        if (!(c in ref)) { if ($1 in ref) c = $1; else next }
+        g = $5; gsub(/\|/, "/", g)
+        if (g == "0/1" || g == "1/0") k = "het"
+        else if (g == "1/1") k = "hom"
+        else next
+        print c, $2, $3, $4, k
+      }' "$fai" - > "$work/identity-all"
+  awk -F '\t' -v OFS='\t' -v max="$max" '
+    NR == FNR { total++; next }
+    { if (total <= max || int((FNR - 1) * max / total) != int(FNR * max / total)) print }' \
+    "$work/identity-all" "$work/identity-all" > "$work/identity-sites"
+  cut -f 1,2 "$work/identity-sites" > "$work/identity-regions"
+  if [ -s "$work/identity-regions" ]; then
+    bcftools mpileup --no-version -f "$reference" -R "$work/identity-regions" -a FORMAT/AD \
+      -q 20 -Q 20 -d 1000 --skip-indels "$bam" 2> "$work/identity-mpileup.log" \
+      | bcftools query -f '%CHROM\t%POS\t%REF\t%ALT[\t%AD]\n' > "$work/identity-reads" \
+      || { cat "$work/identity-mpileup.log" >&2; fail "bcftools mpileup could not read ${bam} at the VCF's sites"; }
+  else
+    : > "$work/identity-reads"
+  fi
+  awk -F '\t' -v OFS='\t' -v depth="$depth" -v min="$min" -v bam="$bam" -v vcf="$vcf" -v out="$out" '
+    FILENAME == ARGV[1] { want[$1 ":" $2] = $3 "\t" $4 "\t" $5; next }
+    {
+      key = $1 ":" $2
+      if (!(key in want)) next
+      split(want[key], w, "\t")
+      if ($3 != w[1]) next
+      na = split($4, alts, ","); split($5, ad, ",")
+      a = 0
+      for (i = 1; i <= na; i++) if (alts[i] == w[2]) a = ad[i + 1]
+      r = ad[1]
+      if (r + a < depth) next
+      f = a / (r + a)
+      got = f < 0.15 ? "ref" : (f > 0.85 ? "hom" : "het")
+      counted++
+      if (got != w[3]) discordant++
+      delete want[key]
+    }
+    END {
+      counted += 0; discordant += 0
+      if (counted < min) status = "unverified"
+      else if (discordant > 0.2 * counted) status = "different"
+      else status = "same"
+      print "status", "counted_sites", "discordant_sites" > out
+      print status, counted, discordant > out
+      if (status == "different") {
+        printf "ERROR: %s and %s are not the same person: %d of %d of the VCF'"'"'s genotypes read differently in the alignment (more than 20%%). Check the samplesheet row: its alignment and VCF must come from one sample.\n", bam, vcf, discordant, counted > "/dev/stderr"
+        exit 1
+      }
+      if (status == "unverified")
+        printf "WARNING: %s and %s: only %d sites to compare (%d needed), so the check cannot tell whether they are one person.\n", bam, vcf, counted, min > "/dev/stderr"
+    }' "$work/identity-sites" "$work/identity-reads"
+}
+
 # record-pair is for a producer that received both outputs from one execution.
 # bind-pair is for a verified external run whose evidence the operator records.
-command=${1:?Expected normalize, alignment, check-pair, bind-pair or record-pair}
+command=${1:?Expected normalize, alignment, identity, check-pair, bind-pair or record-pair}
 shift
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 case "$command" in
   normalize) normalize_variant "$@" ;;
   alignment) check_alignment "$@" ;;
+  identity) check_identity "$@" ;;
   check-pair)
     # FASTA index, proof, variant VCF, variant index, gVCF, gVCF index
     compatible_pair "$3" "$5" "$1"

@@ -83,3 +83,45 @@ process ALIGNMENT_PRECHECK {
     END_VERSIONS
     """
 }
+
+/*
+ * A samplesheet row that gives an alignment and a VCF: both must be one
+ * person. input-validation.sh identity reads up to 2000 of the VCF's
+ * autosomal 0/1 and 1/1 SNPs in the alignment. More than 20% of them with
+ * another genotype stops the run; fewer than 100 sites with 10 reads cannot
+ * tell, and the table says `unverified`. The table is not published: main.nf
+ * holds the row's VCF until it is written and warns on `unverified`.
+ */
+process BAM_VCF_IDENTITY {
+    tag "$meta.id"
+    label 'process_single'
+
+    input:
+    tuple val(meta), path(bam), path(bai), path(vcf, stageAs: 'given/*'), path(vcf_index, stageAs: 'given/*')
+    path reference
+    path reference_fai  // staged beside the FASTA
+    path validator
+
+    output:
+    tuple val(meta), path("${meta.id}.bam_vcf_identity.tsv"), emit: identity
+    path "versions.yml", emit: versions
+
+    script:
+    """
+    bash "${validator}" identity "${bam}" "${vcf}" "${reference}" "${reference_fai}" "${meta.id}.bam_vcf_identity.tsv"
+
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+
+    stub:
+    """
+    printf 'status\\tcounted_sites\\tdiscordant_sites\\nsame\\t0\\t0\\n' > "${meta.id}.bam_vcf_identity.tsv"
+    cat <<-END_VERSIONS > versions.yml
+    "${task.process}":
+        bcftools: ${task.container.replaceFirst(/^[^:@]+[:@]/, '')}
+    END_VERSIONS
+    """
+}

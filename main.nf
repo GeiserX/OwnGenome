@@ -32,7 +32,7 @@ include { BAM_ANALYSIS } from './workflows/bam_analysis'
 include { SV           } from './workflows/sv'
 include { REPORTING    } from './workflows/reporting'
 include { FAMILY       } from './workflows/family'
-include { ALIGNMENT_PRECHECK; GVCF_PRECHECK } from './modules/local/input_validation/main'
+include { ALIGNMENT_PRECHECK; BAM_VCF_IDENTITY; GVCF_PRECHECK } from './modules/local/input_validation/main'
 include { VCF_PRECHECK } from './modules/local/vcf_precheck/main'
 include { CRAM_TO_BAM  } from './modules/local/cram_archive/main'
 include { CRAM_ARCHIVE } from './modules/local/cram_archive/main'
@@ -676,6 +676,49 @@ workflow {
     ch_bam_call = ch_supplied_bam.filter { meta, bam, bai -> !alignment_vcf_ids.contains(meta.id) }
     ch_bam_given = ch_supplied_bam.filter { meta, bam, bai -> alignment_vcf_ids.contains(meta.id) }
 
+    // A row with an alignment and a VCF must be one person: BAM_VCF_IDENTITY
+    // reads the VCF's genotypes in the alignment and stops the run when they
+    // are another person's. The row's VCF (and gVCF) wait for it. Too few
+    // sites to tell is a warning.
+    BAM_VCF_IDENTITY(
+        ch_bam_given
+            .map { meta, bam, bai -> [meta.id, meta, bam, bai] }
+            .join(ch_rows
+                .filter { meta, row -> alignment_vcf_ids.contains(meta.id) }
+                .map { meta, row -> [meta.id, file(row.vcf, checkIfExists: true), file(row.vcf_index, checkIfExists: true)] })
+            .map { id, meta, bam, bai, vcf, idx -> [meta, bam, bai, vcf, idx] },
+        ch_reference,
+        ch_reference_fai,
+        ch_input_validator
+    )
+    ch_identity_checked = BAM_VCF_IDENTITY.out.identity.map { meta, table ->
+        def cells = table.readLines()[1].tokenize('\t')
+        if (cells[0] == 'unverified') {
+            log.warn "Sample '${meta.id}': only ${cells[1]} sites of its VCF could be read in its alignment " +
+                     "(100 needed), so the run cannot tell whether the two files are one person. Check the " +
+                     "samplesheet row."
+        }
+        [meta.id]
+    }
+    ch_vcf_given_split = ch_vcf_given.branch { meta, vcf, idx ->
+        paired: alignment_vcf_ids.contains(meta.id)
+        alone:  true
+    }
+    ch_vcf_supplied = ch_vcf_given_split.alone.mix(
+        ch_vcf_given_split.paired
+            .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
+            .join(ch_identity_checked)
+            .map { id, meta, vcf, idx -> [meta, vcf, idx] })
+    ch_gvcf_given_split = ch_gvcf_given.branch { meta, vcf, idx, gvcf, gidx, proof ->
+        paired: alignment_vcf_ids.contains(meta.id)
+        alone:  true
+    }
+    ch_gvcf_supplied = ch_gvcf_given_split.alone.mix(
+        ch_gvcf_given_split.paired
+            .map { meta, vcf, idx, gvcf, gidx, proof -> [meta.id, meta, vcf, idx, gvcf, gidx, proof] }
+            .join(ch_identity_checked)
+            .map { id, meta, vcf, idx, gvcf, gidx, proof -> [meta, vcf, idx, gvcf, gidx, proof] })
+
     // ═══════════════════════════════════════════════════════════════════
     // WORKFLOW 0: UPSTREAM — FASTQ to BAM, sex check, BAM to VCF and gVCF
     // ═══════════════════════════════════════════════════════════════════
@@ -690,8 +733,8 @@ workflow {
 
     // Every sample's VCF: the one given, or the one DeepVariant called; and
     // its gVCF, when the samplesheet gives one or DeepVariant wrote one
-    GVCF_PRECHECK(ch_gvcf_given, ch_reference_fai, ch_input_validator)
-    ch_vcf_input = ch_vcf_given.mix(GVCF_PRECHECK.out.vcf, UPSTREAM.out.vcf)
+    GVCF_PRECHECK(ch_gvcf_supplied, ch_reference_fai, ch_input_validator)
+    ch_vcf_input = ch_vcf_supplied.mix(GVCF_PRECHECK.out.vcf, UPSTREAM.out.vcf)
     ch_gvcf = GVCF_PRECHECK.out.gvcf.mix(UPSTREAM.out.gvcf)
 
     // ─── Input check ────────────────────────────────────────────────────
@@ -1598,6 +1641,7 @@ workflow {
             VCF_PRECHECK.out.versions,
             GVCF_PRECHECK.out.versions,
             ALIGNMENT_PRECHECK.out.versions,
+            BAM_VCF_IDENTITY.out.versions,
             PGX.out.versions,
             ANNOTATION.out.versions,
             CLINICAL.out.versions,
