@@ -522,6 +522,12 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
         Some(h) => ClinVar::read_with_visibility(h, &side, &s, hide, index)
             .and_then(|data| with_mtime(&h.path, h.rel.clone(), Data::ClinVar(data))),
     };
+    // The ACMG and carrier cards hold a call step 06's cDNA read check
+    // flagged, as the ClinVar section shows it; CPSR joins the table itself.
+    let cdna_flagged = hits
+        .as_ref()
+        .and_then(|h| super::clinvar::with_cdna_flags(h, &side, &s));
+    let checked_hits = cdna_flagged.as_ref().or(hits.as_ref());
     let clinical_vcf = clinical_vcf_at
         .as_ref()
         .map(|(v, _)| ClinicalVcf::read_with_visibility(v, hide));
@@ -549,7 +555,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let cpsr_hits = hits
         .as_ref()
         .filter(|hits| earlier_mtime("06", &hits.path).is_none());
-    let acmg_sf: Read = match (hide, &hits) {
+    let acmg_sf: Read = match (hide, checked_hits) {
         (false, Some(h)) => AcmgCard::read_with_context(
             &acmg_card::Inputs {
                 assets: &input.assets,
@@ -570,7 +576,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             let vcf = clinical_vcf.as_ref();
             let tier = acmg::Inputs {
                 assets: &input.assets,
-                hits: hits.as_ref().map(|h| &h.read),
+                hits: checked_hits.map(|h| &h.read),
                 clinical: vcf,
                 deletions: &deletions,
             };
@@ -591,7 +597,7 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
             find: &find,
             cpsr_hits,
         },
-        &hits,
+        checked_hits,
         clinical_vcf
             .as_ref()
             .filter(|_| earlier_clinical.is_none())
@@ -640,7 +646,7 @@ struct RestCtx<'a> {
 /// The seven sections read on the calling thread, in order.
 fn read_rest(
     ctx: RestCtx<'_>,
-    hits: &Option<HitsVcf>,
+    hits: Option<&HitsVcf>,
     clinical: Option<&ClinicalVcf>,
     deletions: &DeletionInputs,
     hide: bool,
@@ -1026,6 +1032,97 @@ mod tests {
         record_run("failed (exit 1)");
         dated(&dir, hits, hit, started);
         assert_eq!(status(), (State::Ok, held));
+    }
+
+    #[test]
+    fn a_cdna_flagged_allele_is_held_for_review_on_the_acmg_and_carrier_cards() {
+        let dir = Dir::new("cdna-flag-acmg-carrier");
+        let mut input = input(&dir);
+        input.assets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../assets").into();
+        let header = "##fileformat=VCFv4.2\n\
+                      #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        // Synthetic sound calls: BRCA1 and CFTR flagged by the read check,
+        // BRCA2 clear.
+        let hit = |chrom: &str, pos: u32, gene: &str| {
+            format!(
+                "{chrom}\t{pos}\t.\tG\tA\t50\tPASS\tGENEINFO={gene}:1;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:AD\t0/1:60:40:20,20\n"
+            )
+        };
+        dir.put(
+            "clinvar/S_clinvar_hits.vcf",
+            &format!(
+                "{header}{}{}{}",
+                hit("chr7", 117_559_590, "CFTR"),
+                hit("chr13", 32_340_300, "BRCA2"),
+                hit("chr17", 43_094_464, "BRCA1"),
+            ),
+        );
+        let row = |chrom: &str, pos: u32, check: &str, note: &str| {
+            format!("{chrom}\t{pos}\tG\tA\t{check}\t{note}\t20\t18\t20\t0\t\n")
+        };
+        let flag = "possible cDNA/transgene contamination: check the reads";
+        dir.put(
+            "clinvar/S_clinvar_cdna_check.tsv",
+            &format!(
+                "chrom\tpos\tref\talt\tcdna_check\tcdna_note\talt_reads\talt_clipped\t\
+                 ref_reads\tref_clipped\tconstruct_site\n{}{}{}",
+                row("chr7", 117_559_590, "flagged", flag),
+                row("chr13", 32_340_300, "clear", ""),
+                row("chr17", 43_094_464, "flagged", flag),
+            ),
+        );
+        let summary = collect(&input).unwrap();
+        let data = |key: &str| {
+            let section = summary.sections.iter().find(|s| s.spec.key == key).unwrap();
+            let Value::Object(m) = section.to_json() else {
+                panic!("{key}")
+            };
+            m["data"].clone()
+        };
+        let list = |v: &Value, k: &str| -> Vec<indexmap::IndexMap<String, Value>> {
+            let Value::Object(m) = v else { panic!("{v:?}") };
+            let Some(Value::Array(a)) = m.get(k) else {
+                panic!("{k}: {v:?}")
+            };
+            a.iter()
+                .map(|x| match x {
+                    Value::Object(o) => o.clone(),
+                    _ => panic!("{x:?}"),
+                })
+                .collect()
+        };
+        let genes = |rows: &[indexmap::IndexMap<String, Value>]| -> Vec<String> {
+            rows.iter()
+                .map(|r| match &r["gene"] {
+                    Value::Str(g) => g.clone(),
+                    g => panic!("{g:?}"),
+                })
+                .collect()
+        };
+        let acmg = data("acmg_sf");
+        assert_eq!(genes(&list(&acmg, "clinvar_hits")), ["BRCA2"], "{acmg:?}");
+        let held = list(&acmg, "not_reported");
+        let brca1 = held
+            .iter()
+            .find(|r| r["gene"] == Value::Str("BRCA1".into()))
+            .unwrap_or_else(|| panic!("{acmg:?}"));
+        assert!(
+            matches!(&brca1["reason"], Value::Str(r) if r.contains("cDNA")),
+            "{brca1:?}"
+        );
+        let carrier = data("carrier");
+        assert!(
+            !genes(&list(&carrier, "carriers")).contains(&"CFTR".to_owned()),
+            "{carrier:?}"
+        );
+        assert!(format!("{carrier:?}").contains("cDNA"), "{carrier:?}");
+        // The ClinVar section keeps its own join of the same table.
+        let clinvar = data("clinvar");
+        let Value::Object(m) = &clinvar else {
+            panic!("{clinvar:?}")
+        };
+        assert_eq!(m["cdna_flagged"], Value::Int(2));
     }
 
     #[test]

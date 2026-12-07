@@ -74,6 +74,12 @@ pub type HitRecords = (Floor, Vec<Vec<String>>);
 // Carry a file-level array declaration with the parsed hits. This internal
 // token keeps HitRecords and all published VCF/TSV fields compatible.
 const ARRAY_ROW: &str = "PGP_OWNGENOME_ARRAY";
+// Marks a record whose allele step 06's cDNA read check flagged, on the
+// copy of the hits the ACMG and carrier collectors read.
+const CDNA_ROW: &str = "PGP_OWNGENOME_CDNA_FLAGGED";
+
+/// Why a call the cDNA read check flagged is held for review.
+pub const CDNA_REVIEW: &str = "The cDNA read check flagged this allele: at least half of the reads that carry it are clipped at an exon edge, as spliced cDNA or a transgene gives. Confirm with clinical testing";
 
 /// The hits VCF, read once: its call floor and its data lines.
 #[derive(Debug, Clone)]
@@ -306,7 +312,11 @@ impl Hit {
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
+        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some()).or_else(|| {
+            r[7].split(';')
+                .any(|item| item == CDNA_ROW)
+                .then_some(CDNA_REVIEW)
+        });
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -476,6 +486,44 @@ pub fn cdna_checks(path: &str) -> Result<HashMap<CdnaKey, Value>, String> {
         );
     }
     Ok(out)
+}
+
+/// The hits with each record the cDNA read check flagged marked, so the
+/// ACMG and carrier collectors hold it for review. `None` without a check
+/// table or when the hits or the table cannot be read (the ClinVar section
+/// gives that note).
+pub(super) fn with_cdna_flags(
+    hits: &HitsVcf,
+    side: &dyn Fn(&str) -> Option<(String, String)>,
+    s: &str,
+) -> Option<HitsVcf> {
+    let (p, _) = side(&format!("clinvar/{s}_clinvar_cdna_check.tsv"))?;
+    let table = cdna_checks(&p).ok()?;
+    let (floor, recs) = hits.read.as_ref().ok()?;
+    let mut recs = recs.clone();
+    for r in &mut recs {
+        let flagged = r.len() > 7
+            && text::pos(r).is_ok_and(|pos| {
+                table
+                    .get(&cdna_key(&r[0], pos, &r[3], &r[4]))
+                    .and_then(check_word)
+                    == Some("flagged")
+            });
+        if flagged {
+            let info = &mut r[7];
+            if info.as_str() == "." {
+                info.clear();
+            } else if !info.is_empty() {
+                info.push(';');
+            }
+            info.push_str(CDNA_ROW);
+        }
+    }
+    Some(HitsVcf {
+        path: hits.path.clone(),
+        rel: hits.rel.clone(),
+        read: Ok((*floor, recs)),
+    })
 }
 
 /// The check of a variant the table does not hold.
