@@ -1,0 +1,1 @@
+- Step 37 (Y haplogroup) now removes its files from an earlier run of the sample before it checks the sex. A sample that indexcov no longer reads as male is skipped as before, but it no longer keeps an older Y haplogroup, Y-tree path, private Y SNP list or chrY BAM that the reports would show as its result.
