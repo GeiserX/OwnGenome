@@ -1,0 +1,1 @@
+- The HLA card now says HLA-A or HLA-B was not passed to PharmCAT when step 36 held it back, a single T1K allele included, with step 36's reason, and an allele with an `S`, `C` or `A` expression suffix makes its table group uncertain.

@@ -24,7 +24,12 @@ pub struct Locus {
     pub candidates: Vec<usize>,
     pub one_allele_type: bool,
     conflicting_t1k_rows: bool,
+    /// Step 36's decision for this gene: passed to PharmCAT, and why.
+    step36: Option<(bool, String)>,
 }
+
+/// Step 36's reason for one T1K allele without OptiType.
+const ONE_ALLELE: &str = "T1K reports one allele: homozygous or a missing second copy";
 
 impl Locus {
     /// Step 36's T1K rules: HLA-A or HLA-B is not passed to PharmCAT when
@@ -50,6 +55,25 @@ impl Locus {
         self.conflicting_t1k_rows
             || self.low_confidence
             || pharmcat_ambiguity(&self.gene, &names).is_some()
+            || self.other_reason().is_some()
+    }
+
+    /// Why step 36 withholds HLA-A or HLA-B when T1K's call itself is
+    /// clear: its own row says so, or, without its table, T1K reports one
+    /// allele (step 36 passes that only when OptiType calls two copies).
+    fn other_reason(&self) -> Option<String> {
+        if !HLA_GENES.contains(&self.gene.as_str()) {
+            return None;
+        }
+        match &self.step36 {
+            Some((false, why)) if why.trim().is_empty() => {
+                Some("withheld by step 36 (no reason given)".to_owned())
+            }
+            Some((false, why)) => Some(why.clone()),
+            Some((true, _)) => None,
+            None if self.alleles.len() == 1 => Some(ONE_ALLELE.to_owned()),
+            None => None,
+        }
     }
 
     fn json(&self) -> Value {
@@ -67,6 +91,9 @@ impl Locus {
                 Value::Array(self.candidates.iter().map(|n| count(*n)).collect()),
             )
             .set("one_allele_type", Value::Bool(self.one_allele_type));
+        if let Some(why) = self.other_reason() {
+            o.put("pharmcat_reason", s(&why));
+        }
         if self.conflicting_t1k_rows {
             o.put("conflicting_t1k_rows", Value::Bool(true));
         }
@@ -139,6 +166,7 @@ fn locus(gene: &str, alleles: Vec<String>, quals: Vec<String>, n_diff: &str) -> 
         candidates: counts,
         one_allele_type: one,
         conflicting_t1k_rows: false,
+        step36: None,
     }
 }
 
@@ -157,7 +185,7 @@ fn not_expressed(name: &str) -> bool {
     let mut rev = name.chars().rev();
     matches!(
         (rev.next(), rev.next()),
-        (Some('N' | 'Q'), Some(d)) if d.is_ascii_digit()
+        (Some('N' | 'Q' | 'S' | 'C' | 'A'), Some(d)) if d.is_ascii_digit()
     )
 }
 
@@ -311,6 +339,27 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         .set("coeliac", co.val())
         .set("alleles", Value::Array(alleles))
         .val())
+}
+
+/// Step 36's HLA rows: gene (`B`) to (passed to PharmCAT, reason).
+fn step36_rows(text: &str) -> std::collections::HashMap<String, (bool, String)> {
+    let mut rows = text.lines().map(|l| l.split('\t').collect::<Vec<_>>());
+    let Some(head) = rows.next() else {
+        return Default::default();
+    };
+    let col = |k: &str| head.iter().position(|h| *h == k);
+    let (Some(g), Some(o), Some(r)) = (col("Gene"), col("Outside_call"), col("Reason")) else {
+        return Default::default();
+    };
+    rows.filter_map(|c| {
+        let gene = name(c.get(g)?);
+        let passed = *c.get(o)? == "yes";
+        let why = (*c.get(r)?).to_owned();
+        HLA_GENES
+            .contains(&format!("HLA-{gene}").as_str())
+            .then(|| (gene.to_owned(), (passed, why)))
+    })
+    .collect()
 }
 
 /// The first `#` line of a file step 08 wrote instead of a result.
@@ -528,6 +577,13 @@ pub fn hla(c: &Ctx<'_>) -> Out {
             );
         }
     }
+    let consensus = format!("pgx_consensus/{s_}_pgx_consensus.tsv");
+    let found = c.find1(consensus);
+    let step36 = found
+        .as_ref()
+        .and_then(|f| std::fs::read_to_string(&f.path).ok())
+        .map(|t| step36_rows(&t))
+        .unwrap_or_default();
     let loci: Vec<_> = calls
         .into_values()
         .map(|(mut row, evidence)| {
@@ -535,6 +591,7 @@ pub fn hla(c: &Ctx<'_>) -> Out {
                 row = locus(&row.gene, Vec::new(), Vec::new(), "");
                 row.conflicting_t1k_rows = true;
             }
+            row.step36 = step36.get(name(&row.gene)).cloned();
             row
         })
         .collect();
@@ -550,8 +607,7 @@ pub fn hla(c: &Ctx<'_>) -> Out {
     }
     // Bind any later marker inference to the consensus present when this
     // summary captured the HLA typing and caller comparison.
-    let consensus = format!("pgx_consensus/{s_}_pgx_consensus.tsv");
-    if let Some(found) = c.find1(consensus)
+    if let Some(found) = found
         && let Ok(contents) = std::fs::read(found.path)
     {
         let digest: String = Sha256::digest(contents)
@@ -661,6 +717,72 @@ mod tests {
             get(row, "state").clone(),
             get(b, "withheld_from_pharmcat").clone(),
         )
+    }
+
+    #[test]
+    fn one_t1k_allele_is_withheld_unless_step_36_passed_it() {
+        let d = Dir::new("hla-one-allele");
+        let one = "HLA-B\t1\tHLA-B*07:02:01\t10\t60\t.\t.\t.\n";
+        let reason = |sec: &Value| {
+            let b = list(get(get(sec, "data"), "loci"))
+                .iter()
+                .find(|l| get(l, "gene") == &Value::Str("HLA-B".into()))
+                .unwrap()
+                .clone();
+            match b {
+                Value::Object(m) => m.get("pharmcat_reason").cloned(),
+                _ => None,
+            }
+        };
+        // Without step 36's table: step 36 withholds one allele unless
+        // OptiType calls two copies.
+        let sec = hla(&d, one);
+        assert_eq!(state(&sec, "B*57:01").1, Value::Bool(true));
+        assert_eq!(
+            reason(&sec),
+            Some(super::s(
+                "T1K reports one allele: homozygous or a missing second copy"
+            ))
+        );
+        // Step 36 passed it (OptiType agreed): not withheld.
+        d.put(
+            "S/pgx_consensus/S_pgx_consensus.tsv",
+            "Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\t*07:02/*07:02\tyes\tT1K and OptiType (step 08), which agree at two fields\tT1K\n",
+        );
+        let sec = hla(&d, one);
+        assert_eq!(state(&sec, "B*57:01").1, Value::Bool(false));
+        assert_eq!(reason(&sec), None);
+        // Step 36 withheld a clear pair: the summary says so, with its reason.
+        d.put(
+            "S/pgx_consensus/S_pgx_consensus.tsv",
+            "Gene\tResult\tOutside_call\tReason\tEvidence\nHLA-B\tindeterminate\tno\tT1K and OptiType disagree at two fields\tT1K\n",
+        );
+        let sec = hla(
+            &d,
+            "HLA-B\t2\tHLA-B*07:02:01\t10\t60\tHLA-B*08:01:01\t9\t48\n",
+        );
+        assert_eq!(state(&sec, "B*57:01").1, Value::Bool(true));
+        assert_eq!(
+            reason(&sec),
+            Some(super::s("T1K and OptiType disagree at two fields"))
+        );
+    }
+
+    #[test]
+    fn an_s_c_or_a_suffix_allele_is_uncertain_and_l_is_expressed() {
+        let d = Dir::new("hla-suffix");
+        for (allele, want) in [
+            ("HLA-B*57:01:01S", "uncertain"),
+            ("HLA-B*57:01:01C", "uncertain"),
+            ("HLA-B*57:01:01A", "uncertain"),
+            ("HLA-B*57:01:01L", "present"),
+        ] {
+            let sec = hla(
+                &d,
+                &format!("HLA-B\t2\tHLA-B*07:02:01\t10\t60\t{allele}\t9\t48\n"),
+            );
+            assert_eq!(state(&sec, "B*57:01").0, super::s(want), "{allele}");
+        }
     }
 
     #[test]
