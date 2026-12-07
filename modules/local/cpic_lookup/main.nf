@@ -62,7 +62,10 @@ process CPIC_LOOKUP {
     script:
     def pypgx_args = pypgx_summary ? "--pypgx ${pypgx_summary} --comparison ${meta.id}_pharmcat_comparison.tsv" : ''
     def consensus_args = consensus ? "--consensus ${consensus}" : ''
-    def medication_args = medications ? "--medications ${medications} --inhibitors ${inhibitors}" : ''
+    // The list is one person's: main.nf requires --medications_sample when
+    // the samplesheet has more than one sample, and only that sample gets it.
+    def medications_here = medications && (!params.medications_sample || meta.id == params.medications_sample)
+    def medication_args = medications_here ? "--medications ${medications} --inhibitors ${inhibitors}" : ''
     def contra_args = contraindications ? "--contraindications ${contraindications}" : ''
     def hits_args = contraindications && clinvar_hits ? "--clinvar-hits ${clinvar_hits}" : ''
     """
