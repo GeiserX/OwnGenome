@@ -57,7 +57,7 @@ The text and HTML reports and the live results card show the low-quality genotyp
 
 ## Blood groups (Step 41)
 
-The ABO markers cover common alleles. RhD can require read depth, and the Duffy prediction can depend on whether the VCF phases its markers together. The reports and live results show the ABO and RhD limits and the Duffy phase when the summary supplies those notes. The original notes are in the step's blood-group TSV. See [Blood Group Genotyping](../41-bloodtype.md).
+The ABO markers cover common alleles. RhD always needs RHD read depth from the BAM, because the common RhD-negative allele deletes the whole RHD gene, which a VCF does not show. The Duffy prediction can depend on whether the VCF phases its markers together. The reports and live results show the ABO and RhD limits and the Duffy phase when the summary supplies those notes. The original notes are in the step's blood-group TSV. See [Blood Group Genotyping](../41-bloodtype.md).
 
 ## Clonal haematopoiesis (Step 49)
 
