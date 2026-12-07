@@ -1,0 +1,4 @@
+
+# Intentional pgx-parse expectations: the NAT2 hydralazine row names the indication CPIC doses for.
+pgx-parse	docs-example	out/EXAMPLE_cpic_recommendations.txt	CPIC doses NAT2 hydralazine for oral use in adults with resistant hypertension and gives no NAT2 dosing for heart failure; the row now says so
+pgx-parse	example-vkorc1-ga	out/EXAMPLE_VKORC1_GA_cpic_recommendations.txt	CPIC doses NAT2 hydralazine for oral use in adults with resistant hypertension and gives no NAT2 dosing for heart failure; the row now says so
