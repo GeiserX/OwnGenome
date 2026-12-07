@@ -399,6 +399,11 @@ fn trimmed(pos: u64, ref_: &str, alt: &str) -> (u64, String, String) {
 ///   have moved onto this one, so no source is taken as proven. The text
 ///   names only the ALT the record carries, and says the other copy is not
 ///   known.
+/// Whether a FILTER passes step 13's input filter (`bcftools view -f PASS,.`).
+fn passed(filter: &str) -> bool {
+    matches!(filter, "PASS" | ".")
+}
+
 fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String), Error> {
     let (bases, phased) = r.bases()?;
     let own = (fmt_gt(&bases, phased), zygosity(&bases).to_owned());
@@ -417,7 +422,7 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
         .filter(|o| o.chrom == r.chrom)
         .filter(|o| matches!(o.alts.as_slice(), [a] if trimmed(o.pos, &o.ref_, a) == key))
         .count();
-    let sources: Vec<(&Rec, i128)> =
+    let (sources, failed): (Vec<(&Rec, i128)>, Vec<(&Rec, i128)>) =
         gvcf.records
             .iter()
             .filter(|g| g.chrom == r.chrom && !g.is_block())
@@ -428,7 +433,12 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
                 })?;
                 Some((g, i128::try_from(j).ok()? + 1))
             })
-            .collect();
+            // Step 13 keeps only the calls whose FILTER is PASS or `.`
+            // (`bcftools view -f PASS,.`) before it splits, so a call that
+            // failed its filter is never the source of a record that went
+            // through that filter. A record that failed its own filter did
+            // not, and its FILTER tells its source from no other call.
+            .partition(|(g, _)| !passed(&r.filter) || passed(&g.filter));
     let sorted = |mut v: Vec<Option<i128>>| {
         v.sort();
         v
@@ -502,7 +512,17 @@ fn ann_genotype(r: &Rec, gvcf: &Region, ann: &Region) -> Result<(String, String)
                 ),
             }
         }
-        [] => "no call in the genotype file holds this REF and ALT".to_owned(),
+        [] => match failed.as_slice() {
+            [(g, _), ..] => format!(
+                "its call {}:{} {}>{} in the genotype file failed its filter (FILTER {}), and step 13 drops such a call before it splits, so the annotation comes from another call",
+                contig_name(&g.chrom),
+                g.pos,
+                g.ref_,
+                g.real_alts().join(","),
+                g.filter
+            ),
+            [] => "no call in the genotype file holds this REF and ALT".to_owned(),
+        },
         _ => "more than one call in the genotype file holds this REF and ALT".to_owned(),
     };
     let carried: Vec<&str> = idx

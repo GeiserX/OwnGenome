@@ -450,3 +450,56 @@ fn a_site_query_does_not_prove_a_split_record_whose_twin_came_from_outside_its_s
         assert!(!row.contains("CA/C") && !row.contains("C/CA"), "{row}");
     }
 }
+
+#[test]
+fn a_call_that_failed_its_filter_is_not_the_source_of_a_split_record() {
+    // The sample's own CA>C 0/1 at chr7:2 failed its filter (LowQual), so
+    // step 13 dropped it before the split. The one CA>C row of the
+    // annotated VCF is the half of chr7:5 AA>A,CA 1/2 that bcftools norm
+    // left-aligned to chr7:2 (1/0), whose 0 is the other ALT. The failed call
+    // has the same sorted genotype, but it is not the row's source: the row
+    // must not print a REF copy (C/CA).
+    let dir = std::env::temp_dir().join(format!("og-lookup-split-failed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (gvcf, annotated) = (dir.join("g.vcf"), dir.join("ann.vcf"));
+    let header = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    std::fs::write(
+        &gvcf,
+        format!(
+            "{header}chr7\t2\t.\tCA\tC,<*>\t5\tLowQual\t.\tGT:DP:GQ\t0/1:30:5\n\
+             chr7\t5\t.\tAA\tA,CA,<*>\t50\tPASS\t.\tGT:DP:GQ\t1/2:30:50\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        &annotated,
+        format!(
+            "{header}chr7\t2\t.\tCA\tC\t50\tPASS\t.\tGT:DP:GQ\t1/0:30:50\n\
+             chr7\t5\t.\tA\tC\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50\n"
+        ),
+    )
+    .unwrap();
+    let (g, a) = (gvcf.to_str().unwrap(), annotated.to_str().unwrap());
+    let (rc, out) = report(
+        "site",
+        "chr7:2",
+        "chr7",
+        2,
+        2,
+        &["--gvcf", g, "--annotated", a],
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(rc, 0, "{out}");
+    let rows: Vec<&str> = out.lines().filter(|l| l.contains("chr7:2 CA>C ")).collect();
+    assert_eq!(rows.len(), 1, "{out}");
+    assert!(
+        rows[0].contains(" C carried (the other copy is not known: its call chr7:2 CA>C in the genotype file failed its filter (FILTER LowQual)"),
+        "{}",
+        rows[0]
+    );
+    assert!(
+        !rows[0].contains("CA/C") && !rows[0].contains("C/CA"),
+        "{}",
+        rows[0]
+    );
+}
