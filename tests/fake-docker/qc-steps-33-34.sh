@@ -141,9 +141,10 @@ output_has qc-mismatch-warn 'SEX_CHECK=warn: continuing'
 
 FAKE_SOMALIER_SEX=1 run_expect 0 qc-match "${SCRIPTS}/33-sample-qc.sh" sample1 male
 output_has qc-match 'Sex check: OK'
-docker_log_has 'somalier relate --infer --ped /genome/sample1/qc/somalier/sample1\.declared\.ped ' "somalier relate got no pedigree"
-[ "$(cat "${GENOME_DIR}/sample1/qc/somalier/sample1.declared.ped")" = "$(printf 'sample1\tsample1\t-9\t-9\t1\t-9')" ] \
-  || fail "the pedigree does not hold the declared male: $(cat "${GENOME_DIR}/sample1/qc/somalier/sample1.declared.ped")"
+docker_log_has 'somalier relate --infer --ped /genome/sample1/qc/somalier/sample1\.ped ' "somalier relate got no pedigree"
+# Sex -9 even for a declared male: somalier's sex column is then its own call.
+[ "$(cat "${GENOME_DIR}/sample1/qc/somalier/sample1.ped")" = "$(printf 'sample1\tsample1\t-9\t-9\t-9\t-9')" ] \
+  || fail "the pedigree gives somalier a sex: $(cat "${GENOME_DIR}/sample1/qc/somalier/sample1.ped")"
 [ "$(tval contamination)" = ok ] || fail "FREEMIX 0.004 was not reported ok"
 [ "$(tval verifybamid2_marker_check)" = passed ] || fail "the marker check was not recorded as passed"
 [ "$(tval verifybamid2_markers)" = 42000 ] || fail "the markers VerifyBamID2 kept were not read from its log: $(tval verifybamid2_markers)"
@@ -185,14 +186,14 @@ output_lacks qc-pair-uncertain 'The same person as'
 FAKE_SOMALIER_SEX=-9 run_expect 0 qc-unknown "${SCRIPTS}/33-sample-qc.sh" sample1 female
 output_has qc-unknown 'Sex check: not done \(somalier could not tell the sex'
 
-# 2 chrX sites: somalier keeps the pedigree's male, which is no call from the reads
+# 2 chrX sites: somalier cannot tell, and the declared male is not its call
 FAKE_X_N=2 run_expect 0 qc-ped-kept "${SCRIPTS}/33-sample-qc.sh" sample1 male
 output_has qc-ped-kept 'Sex check: not done \(somalier could not tell the sex from 2 chrX sites'
-[ "$(tval inferred_sex)" = unknown ] || fail "the pedigree's sex somalier kept was read as its call: $(tval inferred_sex)"
+[ "$(tval inferred_sex)" = unknown ] || fail "the declared sex was read as somalier's call: $(tval inferred_sex)"
 
 # No declared sex: the pedigree says -9
 run_expect 0 qc-ped-none "${SCRIPTS}/33-sample-qc.sh" sample1
-[ "$(awk -F'\t' '{print $5}' "${GENOME_DIR}/sample1/qc/somalier/sample1.declared.ped")" = -9 ] \
+[ "$(awk -F'\t' '{print $5}' "${GENOME_DIR}/sample1/qc/somalier/sample1.ped")" = -9 ] \
   || fail "the pedigree of an undeclared sample is not -9"
 
 # A sample name may end with '.'. somalier adds the '.' before samples.tsv only

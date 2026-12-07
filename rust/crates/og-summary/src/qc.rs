@@ -6,11 +6,12 @@
 //! other samples of the run), and VerifyBamID2's `.selfSM` (FREEMIX, the
 //! share of reads that look like another person's).
 //!
-//! - somalier's own chrX rule is applied again ([`x_sex`]): more than 10
-//!   chrX sites, heterozygous over homozygous-ALT under 0.05 is male, over
-//!   0.4 female, and under 6% of sites with a middling allele balance.
-//! - With the declared sex as its pedigree, somalier starts its sex column
-//!   from that sex; a pedigree sex the reads did not confirm is not a call.
+//! - The sex is somalier's own call: step 33 and the Nextflow run give
+//!   `relate --infer` the sample alone, with sex -9 (unknown) in its
+//!   pedigree, so the sex column depends on no other sample and no declared
+//!   sex. A table from a run that gave somalier the declared sex as its
+//!   pedigree (`original_pedigree_sex` 1 or 2) cannot tell a call from that
+//!   sex left standing: a sex column equal to it is not a call.
 //! - `-2` (chrX looks female, chrY has reads) is reported even with no
 //!   declared sex.
 //! - FREEMIX above `--freemix-warn` (default 0.03) warns.
@@ -146,38 +147,6 @@ fn cell<'a>(r: &'a Row, k: &str) -> Option<&'a str> {
     r.get(k).map(String::as_str)
 }
 
-/// The sex somalier's own rule calls from chrX (relate --infer,
-/// `add_parents_and_check_sex`), or nothing when it cannot tell.
-pub fn x_sex(row: &Row) -> Option<Sex> {
-    let (n, het, hom) = (
-        num(cell(row, "X_n"))?,
-        num(cell(row, "X_het"))?,
-        num(cell(row, "X_hom_alt"))?,
-    );
-    // A missing column passes (older somalier); a value that is not a
-    // number (nan from 0/0) fails, as somalier's own `< 0.06` does.
-    if let Some(raw) = cell(row, "p_middling_ab") {
-        match num(Some(raw)) {
-            Some(m) if m < 0.06 => {}
-            _ => return None,
-        }
-    }
-    if n <= 10.0 {
-        return None;
-    }
-    if hom == 0.0 {
-        return (het > 0.0).then_some(Sex::Female);
-    }
-    let ratio = het / hom;
-    if ratio < 0.05 {
-        Some(Sex::Male)
-    } else if ratio > 0.4 {
-        Some(Sex::Female)
-    } else {
-        None
-    }
-}
-
 /// The inputs of the verdict.
 #[derive(Debug, Default)]
 pub struct Inputs<'a> {
@@ -237,20 +206,34 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
         "2" => Some(Sex::Female),
         _ => None,
     };
-    // With the declared sex as its pedigree (--ped), somalier starts its sex
-    // column from that sex and overwrites it only when the reads tell, so
-    // the pedigree's sex left standing is not a call.
+    // With a sex in its pedigree (--ped), somalier starts its sex column
+    // from that sex and overwrites it only when chrX tells. Its TSV counts
+    // are not the ones it decided on (X_hom_alt is adjusted for the sites'
+    // allele order), so the table cannot show whether chrX told: a sex left
+    // standing is not a call, and nor is -2 on a pedigree female (chrY reads
+    // on a chrX that may not have told). Current runs give it -9.
     let ped = Sex::from_word(&lower(cell(row, "original_pedigree_sex").unwrap_or("")));
-    let x_says = ped.and_then(|_| x_sex(row));
-    if ped.is_some() && inferred == ped && x_says != ped {
+    let left_standing =
+        ped.is_some() && (inferred == ped || (sex_col == "-2" && ped == Some(Sex::Female)));
+    if left_standing {
         inferred = None;
     }
-    let x_and_y = sex_col == "-2" && (ped.is_none() || x_says == Some(Sex::Female));
+    let x_and_y = sex_col == "-2" && !left_standing;
     let inferred_word = inferred.map_or("unknown", Sex::word);
     let (check, why) = if x_and_y {
         (
             SexCheck::NotChecked,
             "chrX is heterozygous like a female sample but chrY has reads: a sex-chromosome aneuploidy or a mixed sample".to_owned(),
+        )
+    } else if left_standing {
+        let y = if sex_col == "-2" {
+            "chrY has reads, but "
+        } else {
+            ""
+        };
+        (
+            SexCheck::NotChecked,
+            format!("{y}somalier was given the declared sex as its pedigree, so its sex column does not show its own call: run step 33 again"),
         )
     } else if let Some(declared) = i.declared {
         match inferred {

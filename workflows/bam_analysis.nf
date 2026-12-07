@@ -335,17 +335,18 @@ workflow BAM_ANALYSIS {
                 .filter { rows -> rows.collect { row -> row[0] }.unique().size() > 1 }
                 .map { rows -> rows.collect { row -> row[1] } },
             ch_somalier_sites, ch_somalier_ped)
-        // The tables SAMPLE_QC reads, as value channels: the cohort's when
+        // The pairs SAMPLE_QC reads, as a value channel: the cohort's when
         // the run has two samples or more (only they hold the pairs), else
-        // the one sample's own.
-        ch_relate_tables = SOMALIER_RELATE.out.tables
+        // the one sample's own. The sex always comes from the sample's own
+        // SOMALIER_RELATE table: in the cohort's, somalier's chrY check
+        // depends on how many other samples have chrY reads.
+        ch_relate_pairs = SOMALIER_RELATE.out.tables
             .combine(ch_relate_n)
             .filter { meta, samples, pairs, n -> n == 1 }
-            .map { meta, samples, pairs, n -> [samples, pairs] }
-            .mix(SOMALIER_RELATE_COHORT.out.tables)
+            .map { meta, samples, pairs, n -> pairs }
+            .mix(SOMALIER_RELATE_COHORT.out.tables.map { samples, pairs -> pairs })
             .first()
-        ch_relate_samples = ch_relate_tables.map { samples, pairs -> samples }
-        ch_relate_pairs   = ch_relate_tables.map { samples, pairs -> pairs }
+        ch_relate_samples = SOMALIER_RELATE.out.tables.map { meta, samples, pairs -> [meta.id, samples] }
         VERIFYBAMID2(ch_bam, ch_reference, ch_reference_fai, ch_verifybamid2_panel)
         // An exome's mosdepth regions are its capture regions, not the
         // 500 bp windows og qc sex-loss sums into 10 kb blocks: an exome gets
@@ -353,13 +354,14 @@ workflow BAM_ANALYSIS {
         ch_qc_regions = params.model_type == 'WES' ? Channel.empty() : ch_mosdepth_regions
         ch_qc_in = SOMALIER.out.extract
             .map { meta, f, id_file -> [meta.id, meta, id_file] }
+            .join(ch_relate_samples)
             .join(VERIFYBAMID2.out.selfsm.map { meta, selfsm, marker_check -> [meta.id, selfsm, marker_check] })
             .join(ch_qc_regions.map { meta, f -> [meta.id, f] }, remainder: true)
             .join(ch_vcf.map { meta, vcf, _tbi -> [meta.id, vcf] }, remainder: true)
             .filter { items -> items[1] != null }   // a VCF-only row has no BAM
-            .map { _id, meta, id_file, selfsm, marker_check, regions, vcf ->
-                [meta, id_file, selfsm, marker_check, regions ?: [], vcf ?: []] }
-        SAMPLE_QC(ch_qc_in, ch_relate_samples, ch_relate_pairs)
+            .map { _id, meta, id_file, samples, selfsm, marker_check, regions, vcf ->
+                [meta, id_file, samples, selfsm, marker_check, regions ?: [], vcf ?: []] }
+        SAMPLE_QC(ch_qc_in, ch_relate_pairs)
         ch_sample_qc = SAMPLE_QC.out.table.map { meta, tsv ->
             def qc = [:]
             tsv.text.readLines().drop(1).each { line ->

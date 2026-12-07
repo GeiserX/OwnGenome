@@ -115,19 +115,19 @@ fi
 SOMALIER_ID=$(basename "${EXTRACTED[0]}" .somalier)
 echo "somalier reads the sample as '${SOMALIER_ID}' (the BAM's @RG SM)"
 
-# The declared sex as somalier's pedigree: its samples.tsv then reports it as
-# original_pedigree_sex (-9 without), and somalier logs "setting sex to ..."
-# when the reads say the other sex.
-PED_SEX=-9
-case "$DECLARED_SEX" in male) PED_SEX=1 ;; female) PED_SEX=2 ;; esac
-printf '%s\t%s\t-9\t-9\t%s\t-9\n' "$SOMALIER_ID" "$SOMALIER_ID" "$PED_SEX" > "${OUT}/somalier/${SAMPLE}.declared.ped"
+# somalier's pedigree: the sample alone, sex -9 (unknown). With a sex there,
+# somalier keeps it unless chrX tells, and its table cannot show which it
+# did; with -9 the sex column is its own call from this sample's reads. The
+# declared sex is compared with it by og qc sample below.
+printf '%s\t%s\t-9\t-9\t-9\t-9\n' "$SOMALIER_ID" "$SOMALIER_ID" > "${OUT}/somalier/${SAMPLE}.ped"
+rm -f "${OUT}/somalier/${SAMPLE}.declared.ped"
 
 echo "--- somalier relate"
 # -o ends with its own '.': somalier adds one only when -o has none, so a
 # sample name ending in '.' would otherwise lose the dot before samples.tsv.
 run_in --cpus 1 --memory 2g "$SOMALIER_IMAGE" \
   somalier relate --infer \
-    --ped "/genome/${SAMPLE}/qc/somalier/${SAMPLE}.declared.ped" \
+    --ped "/genome/${SAMPLE}/qc/somalier/${SAMPLE}.ped" \
     --sites "$SITES_C" \
     -o "/genome/${SAMPLE}/qc/somalier/${SAMPLE}." \
     "/genome/${SAMPLE}/qc/somalier/${SOMALIER_ID}.somalier"

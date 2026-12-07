@@ -4,7 +4,7 @@ somalier_id	S
 declared_sex	
 inferred_sex	unknown
 sex_check	not_checked
-sex_check_reason	chrX is heterozygous like a female sample but chrY has reads: a sex-chromosome aneuploidy or a mixed sample
+sex_check_reason	chrY has reads, but somalier was given the declared sex as its pedigree, so its sex column does not show its own call: run step 33 again
 sites_genotyped	120
 depth_at_sites	30.0
 x_sites	40

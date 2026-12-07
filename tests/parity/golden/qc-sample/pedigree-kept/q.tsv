@@ -4,7 +4,7 @@ somalier_id	S
 declared_sex	male
 inferred_sex	unknown
 sex_check	not_checked
-sex_check_reason	somalier could not tell the sex from 2 chrX sites (it needs more than 10 with reads, and allele balances that look like one person)
+sex_check_reason	somalier was given the declared sex as its pedigree, so its sex column does not show its own call: run step 33 again
 sites_genotyped	120
 depth_at_sites	30.0
 x_sites	2

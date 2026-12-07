@@ -47,12 +47,14 @@ fn verdict(c: &Case, declared: Option<Sex>) -> HashMap<&'static str, String> {
 }
 
 #[test]
-fn somalier_pedigree_sex_is_a_call_only_when_chrx_agrees() {
-    // The checks of step 33 with the declared sex as somalier's pedigree.
+fn a_pedigree_sex_left_standing_is_not_a_call() {
+    // A table from a run that gave somalier the declared sex as its
+    // pedigree: somalier keeps that sex unless chrX tells, and its TSV
+    // counts (X_hom_alt adjusted for the sites' allele order) are not the
+    // ones it decided on. A sex column equal to the declared sex is then
+    // not a call, even when the printed counts look male.
     let c = Case {
         ped: "male",
-        x_n: "2",
-        x_hom_alt: "2",
         ..MALE
     };
     let t = verdict(&c, Some(Sex::Male));
@@ -60,6 +62,17 @@ fn somalier_pedigree_sex_is_a_call_only_when_chrx_agrees() {
         (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
         ("unknown", "not_checked")
     );
+    assert!(t["sex_check_reason"].contains("run step 33 again"), "{t:?}");
+    let c = Case {
+        ped: "female",
+        x_n: "40",
+        x_het: "20",
+        x_hom_alt: "20",
+        sex: "2",
+        ..MALE
+    };
+    assert_eq!(verdict(&c, Some(Sex::Female))["sex_check"], "not_checked");
+    // somalier changed the pedigree sex: that is its own call.
     let c = Case {
         ped: "female",
         ..MALE
@@ -69,25 +82,8 @@ fn somalier_pedigree_sex_is_a_call_only_when_chrx_agrees() {
         (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
         ("male", "mismatch")
     );
-    let c = Case {
-        ped: "male",
-        ..MALE
-    };
-    assert_eq!(verdict(&c, Some(Sex::Male))["sex_check"], "ok");
-    // somalier calls the sample low quality: 8% middling allele balance, or nan.
-    for mid in ["0.080", "nan"] {
-        let c = Case {
-            ped: "male",
-            mid,
-            ..MALE
-        };
-        assert_eq!(
-            verdict(&c, Some(Sex::Male))["sex_check"],
-            "not_checked",
-            "{mid}"
-        );
-    }
-    // No pedigree (-9): somalier's sex column is read as before.
+    // No pedigree sex (-9), as step 33 and Nextflow run it: somalier's sex
+    // column is its own call, whatever the printed counts.
     let t = verdict(
         &Case {
             x_n: "2",
@@ -100,22 +96,17 @@ fn somalier_pedigree_sex_is_a_call_only_when_chrx_agrees() {
         (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
         ("male", "ok")
     );
+    let t = verdict(&Case { sex: "-9", ..MALE }, Some(Sex::Male));
+    assert_eq!(
+        (t["inferred_sex"].as_str(), t["sex_check"].as_str()),
+        ("unknown", "not_checked")
+    );
 }
 
 #[test]
 fn x_and_y_disagree() {
-    // A pedigree female with chrY reads whose chrX cannot tell: unknown.
-    let c = Case {
-        sex: "-2",
-        ped: "female",
-        x_n: "4",
-        x_hom_alt: "4",
-        ..MALE
-    };
-    let t = verdict(&c, Some(Sex::Female));
-    assert_eq!(t["sex_check"], "not_checked");
-    assert!(t["sex_check_reason"].contains("could not tell"), "{t:?}");
-    // chrX heterozygous and chrY reads: the aneuploidy line, declared or not.
+    // A pedigree female with chrY reads: chrX may not have told, so it is
+    // not the aneuploidy line.
     let c = Case {
         sex: "-2",
         ped: "female",
@@ -124,47 +115,32 @@ fn x_and_y_disagree() {
         x_hom_alt: "20",
         ..MALE
     };
-    for declared in [Some(Sex::Female), None] {
-        let t = verdict(&c, declared);
-        assert_eq!(t["sex_check"], "not_checked");
-        assert!(t["sex_check_reason"].contains("chrY has reads"), "{t:?}");
-    }
-    let c = Case { sex: "-2", ..MALE };
-    assert!(verdict(&c, None)["sex_check_reason"].contains("chrY has reads"));
-}
-
-#[test]
-fn x_sex_is_somaliers_own_rule() {
-    let row = |n: &str, het: &str, hom: &str, mid: Option<&str>| -> Row {
-        let mut r: Row = [("X_n", n), ("X_het", het), ("X_hom_alt", hom)]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect();
-        if let Some(m) = mid {
-            r.insert("p_middling_ab".into(), m.into());
+    let t = verdict(&c, Some(Sex::Female));
+    assert_eq!(t["sex_check"], "not_checked");
+    assert!(
+        t["sex_check_reason"].starts_with("chrY has reads, but somalier was given"),
+        "{t:?}"
+    );
+    // somalier's own call (no pedigree sex, or a pedigree male it changed):
+    // chrX heterozygous and chrY reads, declared or not.
+    for ped in ["-9", "male"] {
+        let c = Case {
+            sex: "-2",
+            ped,
+            x_n: "40",
+            x_het: "20",
+            x_hom_alt: "20",
+            ..MALE
+        };
+        for declared in [Some(Sex::Female), Some(Sex::Male), None] {
+            let t = verdict(&c, declared);
+            assert_eq!(t["sex_check"], "not_checked");
+            assert!(
+                t["sex_check_reason"].contains("chrY has reads"),
+                "{ped} {t:?}"
+            );
         }
-        r
-    };
-    assert_eq!(x_sex(&row("11", "0", "11", None)), Some(Sex::Male));
-    assert_eq!(
-        x_sex(&row("10", "0", "10", None)),
-        None,
-        "10 sites are not enough"
-    );
-    assert_eq!(
-        x_sex(&row("40", "20", "20", Some("0.01"))),
-        Some(Sex::Female)
-    );
-    assert_eq!(
-        x_sex(&row("40", "5", "20", None)),
-        None,
-        "0.25 is in between"
-    );
-    assert_eq!(x_sex(&row("40", "1", "0", None)), Some(Sex::Female));
-    assert_eq!(x_sex(&row("40", "0", "0", None)), None);
-    assert_eq!(x_sex(&row("40", "0", "20", Some("0.06"))), None);
-    assert_eq!(x_sex(&row("40", "0", "20", Some("x"))), None);
-    assert_eq!(x_sex(&row("nan", "0", "20", None)), None);
+    }
 }
 
 #[test]

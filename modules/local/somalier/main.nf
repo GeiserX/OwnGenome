@@ -92,9 +92,9 @@ process SOMALIER {
 
 // The command of SOMALIER_RELATE and SOMALIER_RELATE_COHORT, and their
 // versions.yml. --infer: without it somalier leaves the sex column as the
-// pedigree's. With the pedigree, that column starts as the declared sex and
-// changes only when the reads tell; SAMPLE_QC reads the call, not the
-// pedigree.
+// pedigree's. With a sex in the pedigree, that column starts as that sex
+// and changes only when chrX tells, so SOMALIER_RELATE gives -9 and its
+// sex column is somalier's own call; SAMPLE_QC reads that one.
 // prefix: the tables' name (<prefix>.samples.tsv, .pairs.tsv, .html).
 // -o gets the prefix with its own '.': somalier adds one only when -o has none,
 // so an id ending in '.' would otherwise lose the dot before samples.tsv.
@@ -129,9 +129,9 @@ def somalier_relate_stub(prefix, process_name, container) {
 }
 
 // One sample on its own, in every run: its tables go to the sample's
-// folder, beside its .somalier file. The pedigree is the sample's one line,
-// written here from its samplesheet sex. versions.yml stays in the work
-// folder.
+// folder, beside its .somalier file. The pedigree is the sample's one line
+// with sex -9 (unknown), so the sex column depends only on this sample's
+// reads: SAMPLE_QC reads it. versions.yml stays in the work folder.
 process SOMALIER_RELATE {
     tag "$meta.id"
     label 'process_single'
@@ -152,10 +152,9 @@ process SOMALIER_RELATE {
     task.ext.when == null || task.ext.when
 
     script:
-    // one line: id, id, no parents, the declared sex (1, 2 or -9), no phenotype
-    def code = meta.sex == 'male' ? '1' : (meta.sex == 'female' ? '2' : '-9')
-    somalier_relate_script('declared.ped', sites, meta.id, task.process, task.container,
-        "printf '%s\\t%s\\t-9\\t-9\\t%s\\t-9\\n' '${meta.id}' '${meta.id}' '${code}' > declared.ped")
+    // one line: id, id, no parents, sex -9 (unknown), no phenotype
+    somalier_relate_script('sample.ped', sites, meta.id, task.process, task.container,
+        "printf '%s\\t%s\\t-9\\t-9\\t-9\\t-9\\n' '${meta.id}' '${meta.id}' > sample.ped")
 
     stub:
     somalier_relate_stub(meta.id, task.process, task.container)
@@ -163,7 +162,9 @@ process SOMALIER_RELATE {
 
 // Every sample of a run of two or more: one set of tables over all of them,
 // with every pair, in somalier/ beside the sample folders. SAMPLE_QC reads
-// these, so two rows that are the same person show up.
+// its pairs, so two rows that are the same person show up; the sex comes
+// from SOMALIER_RELATE, since somalier's chrY check here depends on how many
+// samples of the run have chrY reads.
 process SOMALIER_RELATE_COHORT {
     label 'process_single'
 
@@ -197,9 +198,8 @@ process SAMPLE_QC {
     publishDir { "${params.outdir}/${meta.id}/qc" }, mode: params.publish_dir_mode
 
     input:
-    tuple val(meta), path(somalier_id), path(selfsm), path(marker_check), path(regions), path(vcf, stageAs: 'mosaic/*')
-    path(samples_tsv)
-    path(pairs_tsv)
+    tuple val(meta), path(somalier_id), path(samples_tsv), path(selfsm), path(marker_check), path(regions), path(vcf, stageAs: 'mosaic/*')
+    path(pairs_tsv)      // the cohort's pairs in a run of two samples or more, else the sample's own
 
     output:
     tuple val(meta), path("${meta.id}_sample_qc.tsv"), emit: table
