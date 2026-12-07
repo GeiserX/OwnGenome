@@ -25,15 +25,17 @@ process MITO_EXTRACT_CHRM {
 
     input:
     // source: 'mutect2' (MITO_VARIANTS' chrM calls, index not needed) or
-    // 'vcf' (the sample's VCF with its index)
-    tuple val(meta), path(vcf), path(vcf_index), val(source)
+    // 'vcf' (the sample's VCF with its index); bam and bai: the sample's
+    // BAM, or [] for a sample without one
+    tuple val(meta), path(vcf), path(vcf_index), val(source), path(bam), path(bai)
     path(reference)
     path(reference_fai)
     path(allele_filter)
+    path(depth_mask)
 
     output:
     tuple val(meta), path("*_chrM.vcf.gz"), path("*_chrM.vcf.gz.tbi"), emit: chrm_vcf
-    tuple val(meta), path("${meta.id}_chrM.fasta"),                    emit: fasta
+    tuple val(meta), path("${meta.id}_chrM.fasta"),                    emit: fasta, optional: true
     path "versions.yml",                                                emit: versions
 
     when:
@@ -45,8 +47,11 @@ process MITO_EXTRACT_CHRM {
         : "bcftools view -r chrM ${vcf} -Oz -o ${meta.id}_chrM.vcf.gz"
     // The FASTA, as in scripts/12-mito-haplogroup.sh: the reference chrM with
     // the majority alleles (Mutect2 AF >= 0.5, or a haploid or homozygous ALT call of the VCF); -H A
-    // writes the ALT of a kept call, never an IUPAC code.
+    // writes the ALT of a kept call, never an IUPAC code. With the BAM, a
+    // position with fewer than 10 reads is N; without it, a position without
+    // a call reads as the reference. No chrM call at all: no FASTA.
     def keep = source == 'mutect2' ? 'FMT/AF>=0.5' : 'GT="A" || GT="AA"'
+    def has_bam = bam ? 'true' : ''
     """
     set -o pipefail
     ${extract}
@@ -55,9 +60,22 @@ process MITO_EXTRACT_CHRM {
     read -r LEN OFF LB LW < <(awk -F'\\t' '\$1 == "chrM" { print \$2, \$3, \$4, \$5 }' ${reference_fai}) || true
     [ -n "\${LEN:-}" ] || { echo "ERROR: no chrM in ${reference_fai}" >&2; exit 1; }
     { echo ">chrM"; dd if="\$(readlink -f ${reference})" bs=1 skip="\$OFF" count="\$((LEN + (LEN + LB - 1) / LB * (LW - LB)))" status=none; } > chrM_ref.fa
-    bcftools consensus -f chrM_ref.fa -H A -i '${keep}' ${meta.id}_chrM.vcf.gz \
-        | awk -v n="${meta.id}_chrM" 'NR == 1 { print ">" n; next } 1' > ${meta.id}_chrM.fasta
-    rm -f chrM_ref.fa
+    if [ "\$(bcftools view -H ${meta.id}_chrM.vcf.gz | wc -l)" -eq 0 ]; then
+        echo "mtDNA FASTA: not written (no chrM call)" >&2
+    else
+        mask=()
+        if [ -n "${has_bam}" ]; then
+            bcftools mpileup -f ${reference} -r chrM -q 20 -Q 10 -B -a FORMAT/DP -Ou ${bam} \
+                | bcftools query -f '%POS\\t[%DP]\\n' \
+                | awk -v len="\$LEN" -v min=10 -v chrom=chrM -f ${depth_mask} > chrM_mask.bed
+            mask=(--mask chrM_mask.bed)
+        else
+            echo "mtDNA FASTA: no BAM, so a position without a call reads as the reference, read or not" >&2
+        fi
+        bcftools consensus -f chrM_ref.fa \${mask[@]+"\${mask[@]}"} -H A -i '${keep}' ${meta.id}_chrM.vcf.gz \
+            | awk -v n="${meta.id}_chrM" 'NR == 1 { print ">" n; next } 1' > ${meta.id}_chrM.fasta
+    fi
+    rm -f chrM_ref.fa chrM_mask.bed
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
