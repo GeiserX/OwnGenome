@@ -255,7 +255,10 @@ pub const MITO_POLYC_NOTE: &str = "Length heteroplasmy in the D-loop poly-C trac
     technical; it is listed here and not counted as heteroplasmy.";
 pub const MITO_NOTE: &str = "ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP \
     (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, \
-    as it refuses scripted requests.";
+    as it refuses scripted requests. Heteroplasmy levels are those of the sampled tissue and \
+    can be much higher in others. The level of m.3243A>G in blood falls with age and can drop \
+    below detection, so a low level or no call in blood or saliva does not rule out a \
+    mitochondrial disease; urine or muscle can be the sample to test.";
 pub const ROH_UPD_NOTE: &str = "Long runs concentrated on one chromosome, with few elsewhere, are the sign of \
     isodisomy: both copies of that chromosome from one parent. They can also be chance in a \
     child of related parents. Which parent gave both copies cannot be told without the \

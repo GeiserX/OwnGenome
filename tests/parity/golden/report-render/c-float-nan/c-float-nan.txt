@@ -137,7 +137,7 @@
     m.8470_13446del (4977 bp)  level nan%  The common 4977 bp deletion, between two 13 bp direct repeats: Kearns-Sayre syndrome, chronic progressive external ophthalmoplegia (CPEO), Pearson syndrome; ClinVar 430680 (m.8483_13459del); PMID 2711184, 2541333, 20301382
   A single large mtDNA deletion is often found in muscle and not in blood (except in Pearson syndrome), so a blood sample with none does not rule one out (docs/20-mtoolbox.md).
   mtDNA copy number: not assessed (unknown)
-  ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.
+  ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests. Heteroplasmy levels are those of the sampled tissue and can be much higher in others. The level of m.3243A>G in blood falls with age and can drop below detection, so a low level or no call in blood or saliva does not rule out a mitochondrial disease; urine or muscle can be the sample to test.
 
 ## Lp(a): LPA KIV-2 Repeat Count and LPA Markers
 ---
