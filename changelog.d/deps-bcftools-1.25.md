@@ -1,1 +1,1 @@
-- The pipeline now uses bcftools 1.25 (staphb/bcftools image), up from the previous pinned release.
+- The pipeline now runs bcftools 1.25 (staphb/bcftools image), up from 1.24.
