@@ -1,0 +1,1 @@
+- A repeat locus with two non-reference alleles that Stranger grades `normal,normal` now reads "not sized" when its size was not determined, the same as a locus with one non-reference allele, instead of showing a normal status beside an unsized count.
