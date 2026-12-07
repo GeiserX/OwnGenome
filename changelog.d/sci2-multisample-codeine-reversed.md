@@ -1,0 +1,1 @@
+- docs: the multi-sample pharmacogenomics table now says codeine and tramadol carry a risk of serious toxicity for CYP2D6 ultrarapid metabolizers and give little pain relief to poor metabolizers, as CPIC states. It said codeine was dangerous for poor metabolizers.
