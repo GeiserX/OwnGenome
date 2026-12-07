@@ -538,19 +538,12 @@ pub(super) fn clinical_findings(summary: &Summary, found: &mut Vec<Finding>) {
     }
 }
 
-/// The genes ACMG SF v3.3 Table 1 lists for a cancer phenotype (Lee et
-/// al., Genet Med 2025, doi:10.1016/j.gim.2025.101454). CPSR's panel 0 also
-/// holds genes of other conditions (on the ACMG list: ENG, GLA, HNF1A and
-/// TGFBR1), so a CPSR P/LP call is titled a cancer predisposition only in
-/// these genes.
-const ACMG_CANCER_GENES: [&str; 28] = [
-    "APC", "BMPR1A", "BRCA1", "BRCA2", "MAX", "MEN1", "MLH1", "MSH2", "MSH6", "MUTYH", "NF2",
-    "PALB2", "PMS2", "PTEN", "RB1", "RET", "SDHAF2", "SDHB", "SDHC", "SDHD", "SMAD4", "STK11",
-    "TMEM127", "TP53", "TSC1", "TSC2", "VHL", "WT1",
-];
-
 /// The disease ACMG SF lists `gene` for: the `phenotype` column of
-/// `assets/acmg_sf.tsv`.
+/// `assets/acmg_sf.tsv`, printed without the list's name (a run can opt out
+/// of secondary findings). It describes the gene, not a variant: a P/LP class
+/// in RET can be for Hirschsprung disease, and one in TGFBR1 for multiple
+/// self-healing squamous epithelioma, so it is printed as the gene's
+/// context, never as the title of a finding.
 fn acmg_phenotype(gene: &str) -> Option<&'static str> {
     const ACMG: &str = include_str!("../../../../../assets/acmg_sf.tsv");
     let mut lines = ACMG.lines().filter(|l| !l.starts_with('#'));
@@ -652,31 +645,24 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
                 format!("CPSR recessive finding ({gene_name})"),
             )
         }
-    } else if ACMG_CANCER_GENES
-        .iter()
-        .any(|g| g.eq_ignore_ascii_case(&gene_name))
-    {
-        description.push_str(
-            " This is a variant classification. Personal cancer risk depends on the \
-             associated condition, the genotype, and other clinical evidence.",
-        );
-        (Level::Act, format!("Cancer predisposition ({gene_name})"))
-    } else if let Some(condition) = acmg_phenotype(&gene_name) {
-        description.push_str(&format!(
-            " ACMG lists {gene_name} for {condition}, not for a cancer predisposition. This is \
-             a variant classification. Personal risk depends on that condition, the genotype, \
-             and other clinical evidence."
-        ));
-        (
-            Level::Act,
-            format!("CPSR P/LP variant for {condition} ({gene_name})"),
-        )
     } else {
+        // A CPSR row names no condition for its class (CPSR's panel 0 also
+        // holds genes of conditions other than cancer, and one gene can have
+        // several conditions), so the title names none.
+        if let Some(condition) = acmg_phenotype(&gene_name) {
+            description.push_str(&format!(
+                " Gene context: {gene_name} is known for {condition}. This row does not say \
+                 which condition the classification is for."
+            ));
+        } else {
+            description.push_str(
+                " CPSR's exploratory panel also lists genes of conditions other than cancer, \
+                 and this row does not say which condition the classification is for.",
+            );
+        }
         description.push_str(
-            " This is a variant classification. CPSR's exploratory panel also lists genes of \
-             conditions other than cancer, so check which condition the classification is \
-             for. Personal risk depends on that condition, the genotype, and other clinical \
-             evidence.",
+            " This is a variant classification. Personal risk depends on that condition, \
+             the genotype, and other clinical evidence.",
         );
         (Level::Act, format!("CPSR P/LP variant ({gene_name})"))
     };
@@ -1158,45 +1144,67 @@ mod tests {
     }
 
     #[test]
-    fn cpsr_names_cancer_only_for_a_cancer_predisposition_gene() {
-        let summary = parse(
-            r#""cpsr":{"state":"ok","data":{"plp":[
-              {"gene":"GLA","variant":"X:101398000 C>T","final":"Pathogenic","authority":"ClinVar",
-               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"hemizygous","inheritance":"XL"},
-              {"gene":"BRCA1","variant":"17:43045000 C>T","final":"Pathogenic","authority":"ClinVar",
-               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"},
-              {"gene":"GENEX","variant":"1:100 C>T","final":"Pathogenic","authority":"ClinVar",
-               "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"heterozygous","inheritance":"AD"}
-            ]}}"#,
-        );
+    fn a_cpsr_title_names_no_condition_the_row_does_not_give() {
+        // ACMG lists a gene for one condition; a P/LP class in it can be for
+        // another: RET for Hirschsprung disease, TGFBR1 for multiple
+        // self-healing squamous epithelioma, GLA for Fabry disease. A CPSR
+        // row says none of this, so no title names a condition.
+        let row = |gene: &str, genotype: &str, moi: &str| {
+            format!(
+                r#"{{"gene":"{gene}","variant":"1:100 C>T","final":"Pathogenic","authority":"ClinVar",
+                   "clinvar":"Pathogenic","cpsr":"Pathogenic","genotype":"{genotype}","inheritance":"{moi}"}}"#
+            )
+        };
+        let rows = [
+            row("RET", "heterozygous", "AD"),
+            row("TGFBR1", "heterozygous", "AD"),
+            row("GLA", "hemizygous", "XL"),
+            row("BRCA1", "heterozygous", "AD"),
+            row("GENEX", "heterozygous", "AD"),
+        ];
+        let summary = parse(&format!(
+            r#""cpsr":{{"state":"ok","data":{{"plp":[{}]}}}}"#,
+            rows.join(",")
+        ));
         let mut found = Vec::new();
         clinical_findings(&summary, &mut found);
-        assert_eq!(found.len(), 3);
-        let gla = found.iter().find(|f| f.title.contains("GLA")).unwrap();
-        assert!(
-            !gla.title.to_lowercase().contains("cancer"),
-            "{}",
-            gla.title
-        );
-        assert!(
-            !gla.text.to_lowercase().contains("cancer risk"),
-            "{}",
-            gla.text
-        );
-        assert_eq!(gla.title, "CPSR P/LP variant for Fabry disease (GLA)");
-        assert!(
-            gla.text.contains("ACMG lists GLA for Fabry disease"),
-            "{}",
-            gla.text
-        );
-        let brca1 = found.iter().find(|f| f.title.contains("BRCA1")).unwrap();
-        assert_eq!(brca1.title, "Cancer predisposition (BRCA1)");
-        // A gene off the ACMG list: CPSR's panel 0 also holds genes of other
-        // conditions, so the title does not assert cancer.
-        let other = found.iter().find(|f| f.title.contains("GENEX")).unwrap();
+        assert_eq!(found.len(), 5);
+        let get = |gene: &str| {
+            found
+                .iter()
+                .find(|f| f.title.contains(&format!("({gene})")))
+                .unwrap()
+        };
+        for (gene, context) in [
+            (
+                "RET",
+                "familial medullary thyroid cancer, multiple endocrine neoplasia type 2",
+            ),
+            ("TGFBR1", "aortopathy (Loeys-Dietz syndrome)"),
+            ("GLA", "Fabry disease"),
+            ("BRCA1", "hereditary breast and ovarian cancer"),
+        ] {
+            let f = get(gene);
+            assert_eq!(f.title, format!("CPSR P/LP variant ({gene})"));
+            assert_eq!(f.level, Level::Act, "{gene}");
+            assert!(
+                f.text.contains(&format!(
+                    "Gene context: {gene} is known for {context}. This row does not say which condition the classification is for."
+                )),
+                "{}",
+                f.text
+            );
+            assert!(!f.text.contains("cancer risk"), "{}", f.text);
+            // The finding is CPSR's: it does not name the secondary-findings
+            // list, which a run can opt out of.
+            assert!(!f.text.contains("ACMG"), "{}", f.text);
+        }
+        let other = get("GENEX");
         assert_eq!(other.title, "CPSR P/LP variant (GENEX)");
         assert!(
-            other.text.contains("check which condition"),
+            other
+                .text
+                .contains("this row does not say which condition the classification is for"),
             "{}",
             other.text
         );
