@@ -1,0 +1,1 @@
+- `og lookup` no longer says "none of the reports mentions X" without saying which summary sections it could not read; it names each one with its step and state.

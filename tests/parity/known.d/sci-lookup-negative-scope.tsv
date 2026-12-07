@@ -1,0 +1,13 @@
+lookup	gene-x	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-block-no-ref	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-block-start	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-filtered	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-half-block	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-half-call	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-hemizygous	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-hemizygous-block	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-no-annotation	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-no-call-block	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup	site-no-record	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup-query	indexed	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention
+lookup-query	plain	stdout	a search that finds nothing names the summary sections it could not read (ClinVar screen, step 06, missing), so a section that never ran does not read as no mention

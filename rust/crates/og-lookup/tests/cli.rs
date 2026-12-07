@@ -93,6 +93,29 @@ fn resolve_finds_rsids_and_genes_where_the_python_did() {
 }
 
 #[test]
+fn a_search_that_finds_nothing_names_the_sections_not_read() {
+    let (g, a, s) = (p("g.vcf"), p("ann.vcf"), p("summary.json"));
+    let files = [
+        "--gvcf",
+        g.as_str(),
+        "--annotated",
+        a.as_str(),
+        "--summary",
+        s.as_str(),
+    ];
+    // The ClinVar section of the summary is missing: a search that finds
+    // nothing says so, never a bare "none of the reports mentions".
+    let out = report("site", "chr7:350", "chr7", 350, 350, &files).1;
+    assert!(
+        out.contains(
+            "none of the reports mentions it in the sections that ran; \
+             not read: ClinVar screen (step 06, missing)"
+        ),
+        "{out}"
+    );
+}
+
+#[test]
 fn a_site_reads_the_gvcf_as_the_python_did() {
     let (g, a, s) = (p("g.vcf"), p("ann.vcf"), p("summary.json"));
     let files = [
