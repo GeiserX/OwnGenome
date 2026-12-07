@@ -197,11 +197,15 @@ fn site_genotype(
         .find(|r| r.pos == pos && !r.is_block() && usable_alt(r))
         // A usable record at the position, then a usable ALT that spans it:
         // a failed record here (a RefCall or LowQual candidate inside a
-        // called deletion) must not hide the deletion.
+        // called deletion, or one with no genotype) must not hide the
+        // deletion.
         .or_else(|| {
-            cover
-                .iter()
-                .find(|r| r.pos == pos && !r.is_block() && call_problem(r).is_none())
+            cover.iter().find(|r| {
+                r.pos == pos
+                    && !r.is_block()
+                    && call_problem(r).is_none()
+                    && r.has_call().unwrap_or(false)
+            })
         })
         .or_else(|| cover.iter().find(|r| !r.is_block() && usable_alt(r)))
         .or_else(|| cover.iter().find(|r| r.pos == pos && !r.is_block()))
@@ -931,6 +935,8 @@ mod tests {
         for failed in [
             "chr7\t102\t.\tG\tT,<*>\t0\tRefCall\t.\tGT:DP:GQ\t0/0:15:30",
             "chr7\t102\t.\tG\tT,<*>\t0\tLowQual\t.\tGT:DP:GQ\t./.:15:5",
+            // PASS with good depth and quality but no genotype.
+            "chr7\t102\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t./.:30:50",
         ] {
             let g = Region {
                 csq: Csq::default(),
