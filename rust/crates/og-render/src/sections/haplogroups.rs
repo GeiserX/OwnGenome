@@ -19,7 +19,7 @@ pub fn done_badge(sec: &Section<'_>) -> Inline {
     if sec.state == State::Stale {
         Inline::Badge("Stale".to_owned(), Colour::Yellow)
     } else {
-        Inline::Badge("Complete".to_owned(), Colour::Green)
+        Inline::Badge("Complete".to_owned(), Colour::State)
     }
 }
 

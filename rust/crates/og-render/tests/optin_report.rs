@@ -308,7 +308,8 @@ fn the_vntyper_section_in_both_reports() {
         "{card}"
     );
     let (_, page) = both(&vntyper("negative"));
-    assert!(frame_of(&page, "vntyper").contains("badge-green\">negative<"));
+    // A negative does not rule out ADTKD-MUC1: gray, never green.
+    assert!(frame_of(&page, "vntyper").contains("badge-gray\">negative<"));
     // Without step 52: no card, no block, and both reports list it.
     let (txt, page) = both(&summary(&[], ""));
     assert!(!page.contains("MUC1 VNTR Frameshifts") && !txt.contains("## MUC1 VNTR"));
