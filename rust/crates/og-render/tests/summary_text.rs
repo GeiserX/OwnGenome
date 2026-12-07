@@ -983,6 +983,39 @@ fn mito_review_reports_unresolved_plp_separately_from_attributed_counts() {
     });
 }
 
+/// No confirmed variant in a blood or saliva genome: the level of
+/// m.3243A>G in blood falls with age and can drop below detection, so the
+/// zero count must say it does not rule a mitochondrial disease out.
+#[test]
+fn mito_zero_confirmed_count_says_the_sampled_tissue_can_miss_heteroplasmy() {
+    let d = Sample::new("report-mito-zero-confirmed-tissue", "S");
+    d.gzip(
+        MITO_CALLS,
+        &format!("{VCF}chrM\t750\t.\tA\tG\t.\tPASS\t.\tGT:AF\t0/1:0.10\n"),
+    );
+    d.old(MITO_CALLS);
+    d.put(
+        "mito/S_haplocheck.txt",
+        "Sample\tContamination Status\tContamination Level\nS\tNO\t0.00\n",
+    );
+    put_mito_databases(&d);
+    annotate_mito(&d, true);
+    with_reports(&d, |txt, html| {
+        let caveat = [
+            "Heteroplasmy levels are those of the sampled tissue",
+            "falls with age and can drop below detection",
+            "a low level or no call in blood or saliva does not rule out a mitochondrial disease",
+        ];
+        has(
+            txt,
+            &["Confirmed disease variants (assets/mito_confirmed.tsv): 0"],
+        );
+        has(txt, &caveat);
+        has(txt, &["The level of m.3243A>G in blood"]);
+        has(html, &caveat);
+    });
+}
+
 #[test]
 fn parascopy_catalog_reports_call_readings_and_unresolved_regions() {
     let d = Sample::new("report-parascopy-catalog", "S");

@@ -54,7 +54,7 @@
   mtDNA copy number: 200.0 per cell (chrM depth 100.0 times the autosomal depth)
   mtDNA copies per cell: twice the chrM depth over the autosomal depth, from the read counts of the BAM index, for a whole-genome BAM (an exome gives no such number). It depends on the tissue and the library, so it compares samples of one kind only.
   Length heteroplasmy in the D-loop poly-C tracts is found in most people and is usually technical; it is listed here and not counted as heteroplasmy.
-  ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests.
+  ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP (mitomap.org) has the curated disease status of mtDNA variants; it is a manual lookup, as it refuses scripted requests. Heteroplasmy levels are those of the sampled tissue and can be much higher in others. The level of m.3243A>G in blood falls with age and can drop below detection, so a low level or no call in blood or saliva does not rule out a mitochondrial disease; urine or muscle can be the sample to test.
 
 ## Mosaic loss of chromosome Y or X
 ---
