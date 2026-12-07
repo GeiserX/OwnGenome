@@ -1,0 +1,5 @@
+
+# chrM lookup wording.
+lookup	site-mt	stdout	A chrM genotype reads as an mtDNA call, not homozygous, and the answer says that a germline call does not measure heteroplasmy.
+lookup	gene-mt	stdout	A chrM genotype reads as an mtDNA call, not homozygous, and the answer says that a germline call does not measure heteroplasmy.
+lookup-query	indexed	stdout	A chrM genotype reads as an mtDNA call, not homozygous, and the answer says that a germline call does not measure heteroplasmy.

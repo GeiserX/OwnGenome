@@ -1,7 +1,8 @@
 == rs3003: chrM:73 (GRCh38; from sites.tsv)
-  genotype: G/G (homozygous; REF A, ALT G)
+  genotype: G/G (mtDNA call; REF A, ALT G)
   evidence: depth 900, QUAL 60
-  variant: chrM:73 A>G G/G (homozygous)
+  mtDNA: a germline call on DNA with many copies per cell. It does not measure heteroplasmy and can miss a variant carried by a minority of the copies; see the mitochondrial analysis (step 20).
+  variant: chrM:73 A>G G/G (mtDNA call)
     gene: MT-RNR1
     consequence: non_coding_transcript_exon_variant
     impact: MODIFIER

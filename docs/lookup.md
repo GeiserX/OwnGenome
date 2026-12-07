@@ -84,6 +84,7 @@ How to read the genotype line:
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `not resolved (the annotated VCF calls a variant at this position but the gVCF has a reference block here ...)` | step 13 left-aligns indels and the gVCF keeps the caller's position, so in a repeat one indel can sit at different positions in the two files. The `gVCF reading:` line below shows what the block says; read the `variant:` line and check the reads |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
+| `G/G (mtDNA call ...)`, `A/A (mtDNA reference call ...)` | a call on chrM. mtDNA has many copies per cell, so the words homozygous and heterozygous do not apply. The `mtDNA:` line under it says that a germline call does not measure heteroplasmy and can miss a variant carried by a minority of the copies; the mitochondrial analysis of step 20 looks for those |
 
 A VCF 4.4 or later GT that opens with a phase mark, unphased and phased:
 
