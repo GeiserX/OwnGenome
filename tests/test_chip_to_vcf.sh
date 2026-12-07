@@ -49,12 +49,12 @@ pass() { echo "ok:   $*"; }
 
 command -v docker >/dev/null 2>&1 || { echo "FAIL: docker is needed to run this test"; exit 1; }
 
-# write_fasta FILE NAME...: one 3,000-base contig per NAME, the same sequence
-# for each NAME at the same index, plus the .fai.
+# write_fasta FILE NAME...: one contig of FASTA_LEN bases (3,000 unless set)
+# per NAME, the same sequence for each NAME at the same index, plus the .fai.
 write_fasta() {
   local out=$1
   shift
-  awk -v names="$*" -v fa="$out" -v fai="${out}.fai" 'BEGIN {
+  awk -v names="$*" -v len="${FASTA_LEN:-3000}" -v fa="$out" -v fai="${out}.fai" 'BEGIN {
     n = split(names, name, " ")
     split("A C G T", base, " ")
     s = 7
@@ -64,28 +64,29 @@ write_fasta() {
       print hdr > fa
       off += length(hdr) + 1
       seq = ""
-      for (i = 1; i <= 3000; i++) { s = (s * 75 + 74) % 65537; seq = seq base[s % 4 + 1] }
+      for (i = 1; i <= len; i++) { s = (s * 75 + 74) % 65537; seq = seq base[s % 4 + 1] }
       lines = 0
-      for (i = 1; i <= 3000; i += 60) { print substr(seq, i, 60) > fa; lines++ }
-      printf "%s\t3000\t%d\t60\t61\n", name[c], off > fai
-      off += 3000 + lines
+      for (i = 1; i <= len; i += 60) { print substr(seq, i, 60) > fa; lines++ }
+      printf "%s\t%d\t%d\t60\t61\n", name[c], len, off > fai
+      off += len + lines
     }
   }'
 }
 
-# setup_genome DIR: the made-up references, dictionary and chain.
+# setup_genome DIR [LENGTH]: the made-up references, dictionary and chain,
+# each contig LENGTH bases (3,000 unless given).
 setup_genome() {
-  local g=$1 c
+  local g=$1 n=${2:-3000} c
   mkdir -p "${g}/reference_hg19" "${g}/reference" "${g}/liftover"
-  write_fasta "${g}/reference_hg19/human_g1k_v37.fasta" 1 X Y MT
-  write_fasta "${g}/reference/test38.fasta" chr1 chrX chrY chrM
+  FASTA_LEN=$n write_fasta "${g}/reference_hg19/human_g1k_v37.fasta" 1 X Y MT
+  FASTA_LEN=$n write_fasta "${g}/reference/test38.fasta" chr1 chrX chrY chrM
   {
     printf '@HD\tVN:1.6\tSO:unsorted\n'
-    for c in chr1 chrX chrY chrM; do printf '@SQ\tSN:%s\tLN:3000\n' "$c"; done
+    for c in chr1 chrX chrY chrM; do printf '@SQ\tSN:%s\tLN:%s\n' "$c" "$n"; done
   } > "${g}/reference/test38.dict"
   # After the rename the hg19 side is chr1, chrX, chrY, chrM too.
   for c in chr1 chrX chrY chrM; do
-    printf 'chain 3000 %s 3000 + 0 3000 %s 3000 + 0 3000 1\n3000\n\n' "$c" "$c"
+    printf 'chain %s %s %s + 0 %s %s %s + 0 %s 1\n%s\n\n' "$n" "$c" "$n" "$n" "$c" "$n" "$n" "$n"
   done | gzip -c > "${g}/liftover/hg19ToHg38.over.chain.gz"
 }
 
@@ -182,6 +183,71 @@ chrM:909 A 0"
 run_fixture ancestrydna ancestrydna.txt auto
 run_fixture ancestrydna-male ancestrydna.txt auto male
 run_fixture 23andme 23andme.txt auto
+
+# --- The pseudoautosomal regions and the sex given ----------------------------
+# GRCh37 holds PAR1 on X:60,001-2,699,520 and on Y:10,001-2,649,520, so the
+# made-up contigs here are 61,000 bases long. One file, run as male and as
+# female: an X het just outside PAR1 (60000), the same X het on PAR1's first
+# base (60001) and its Y row (10001, the same locus, the same call), a Y PAR
+# het with no X row (10002, read at X:60002), a Y PAR row whose X row has
+# another call (10003 against X:60003), and a hom call on Y just outside PAR1
+# (10000). The X PAR calls stay two copies for both sexes, and the locus is
+# written once. For a male the X het outside the PAR is a no-call and the Y
+# call one copy; for a female the X het stays and the Y call conflicts with
+# the sex given: a no-call, with a warning.
+setup_genome "${WORK}/par-male" 61000
+setup_genome "${WORK}/par-female" 61000
+par_rows=$(awk 'BEGIN { split("A C G T", base, " "); for (i = 1; i <= 4; i++) next_of[base[i]] = base[i % 4 + 1] }
+  /^>/ { c = substr($1, 2); next } c == "X" { x = x $0 } c == "Y" { y = y $0 }
+  END {
+    for (p = 60000; p <= 60003; p++) { b[p] = substr(x, p, 1); n[p] = next_of[b[p]] }
+    yb = substr(y, 10000, 1)
+    printf "# rsid\tchromosome\tposition\tgenotype\n"
+    printf "rs9300001\tX\t60000\t%s%s\n", b[60000], n[60000]
+    printf "rs9300002\tX\t60001\t%s%s\n", b[60001], n[60001]
+    printf "rs9300003\tX\t60003\t%s%s\n", b[60003], b[60003]
+    printf "rs9300004\tY\t10000\t%s%s\n", yb, yb
+    printf "rs9300005\tY\t10001\t%s%s\n", n[60001], b[60001]
+    printf "rs9300006\tY\t10002\t%s%s\n", b[60002], n[60002]
+    printf "rs9300007\tY\t10003\t%s%s\n", b[60003], n[60003]
+    printf "WANT male chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
+    printf "WANT male chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+    printf "WANT male chrY:10000 %s 0\n", yb
+    printf "WANT female chrX:60000 %s/%s 0/1\n", b[60000], n[60000]
+    printf "WANT female chrX:60001 %s/%s 0/1\n", b[60001], n[60001]
+    printf "WANT female chrX:60002 %s/%s 0/1\n", b[60002], n[60002]
+  }' "${WORK}/par-male/reference_hg19/human_g1k_v37.fasta")
+for par_sex in male female; do
+  par_g="${WORK}/par-${par_sex}"
+  mkdir -p "${par_g}/S1/raw"
+  grep -v '^WANT' <<<"$par_rows" > "${par_g}/S1/raw/S1_raw.txt"
+  echo "--- par-${par_sex}: chip-to-vcf.sh S1 23andme ${par_sex}"
+  rc=0
+  GENOME_DIR="$par_g" REF_FASTA="${par_g}/reference/test38.fasta" \
+    "${REPO}/scripts/chip-to-vcf.sh" S1 23andme "$par_sex" > "${WORK}/par-${par_sex}.log" 2>&1 || rc=$?
+  sed 's/^/    /' "${WORK}/par-${par_sex}.log"
+  if [ "$rc" -eq 0 ]; then pass "par-${par_sex}: chip-to-vcf.sh exited 0"
+  else fail "par-${par_sex}: chip-to-vcf.sh exited ${rc}"; fi
+  want=$(sed -n "s/^WANT ${par_sex} //p" <<<"$par_rows")
+  got=$(bcf "$par_g" query -e 'GT="mis"' -f '%CHROM:%POS [%TGT] [%GT]\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null || true)
+  if [ "$got" = "$want" ]; then pass "par-${par_sex}: the PAR calls are two copies, written once at their X position; X and Y outside the PARs follow the sex"
+  else
+    fail "par-${par_sex}: the called sites differ (want, then got)"
+    printf '%s\n' "$want" "---" "$got" | sed 's/^/    /'
+  fi
+  n_x60001=$(bcf "$par_g" query -r chrX:60001 -f '%POS\n' /g/S1/vcf/S1.vcf.gz 2>/dev/null | grep -c . || true)
+  if [ "$n_x60001" -eq 1 ]; then pass "par-${par_sex}: X:60001 and its Y row make one record"
+  else fail "par-${par_sex}: ${n_x60001} record(s) at chrX:60001, want 1"; fi
+  if grep -q 'Y pseudoautosomal rows: 3 read at their X positions; 2 also on X: 1 with the same call kept once, 1 with another call made a no-call' "${WORK}/par-${par_sex}.log"; then
+    pass "par-${par_sex}: the log counts the Y PAR rows"
+  else fail "par-${par_sex}: no count of the Y PAR rows"; fi
+done
+if grep -q '^WARNING: 1 call(s) on Y outside the pseudoautosomal regions in a sample given as female' "${WORK}/par-female.log"; then
+  pass "par-female: a Y call outside the PARs warns that it conflicts with the sex given"
+else fail "par-female: no warning for a Y call outside the PARs"; fi
+if grep -q 'WARNING: .* on Y outside the pseudoautosomal regions' "${WORK}/par-male.log"; then
+  fail "par-male: a male's Y call warns"
+else pass "par-male: no warning for a male's Y call"; fi
 
 # A cut AncestryDNA file (its last row lost the second allele) stops with the
 # line number and writes no VCF. The script before this check skipped the row
