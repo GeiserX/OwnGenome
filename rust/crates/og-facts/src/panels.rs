@@ -256,11 +256,6 @@ impl Panels {
     pub fn carrier_gene(&self, gene: &str) -> Option<&Carrier> {
         self.carrier.iter().find(|c| c.span.gene == gene)
     }
-
-    /// Whether `gene` is on ACMG SF v3.3.
-    pub fn is_acmg(&self, gene: &str) -> bool {
-        self.acmg.iter().any(|(g, _)| g == gene)
-    }
 }
 
 #[cfg(test)]

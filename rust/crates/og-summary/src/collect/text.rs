@@ -304,15 +304,6 @@ pub fn py_max(xs: impl IntoIterator<Item = f64>) -> Option<f64> {
     })
 }
 
-/// `os.path.relpath(path, base)` for a path found under `base`.
-pub fn relpath(base: &str, path: &str) -> String {
-    let b = base.trim_end_matches('/');
-    path.strip_prefix(b)
-        .and_then(|r| r.strip_prefix('/'))
-        .unwrap_or(path)
-        .to_owned()
-}
-
 /// `os.path.dirname(p)`.
 pub fn dirname(p: &str) -> &str {
     p.rfind('/').map_or("", |i| &p[..i])

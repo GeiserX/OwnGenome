@@ -76,19 +76,17 @@ fn chip_summary(data: &str) -> String {
 #[test]
 fn the_chip_limit_sentence() {
     let s = parse(&chip_summary(CHIP_CALL));
-    assert_eq!(
-        chip::limit_line(&s.section("chip")).unwrap(),
-        "Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth \
+    let lines = chip::lines(&s.section("chip"), "S").unwrap();
+    let want = "Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth \
          (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are \
-         likely missed, so no call does not rule one out."
-    );
+         likely missed, so no call does not rule one out.";
+    assert!(lines.iter().any(|l| l == want), "{lines:?}");
     let none = parse(&chip_summary(
         r#"{"calls": [], "median_depth": null, "median_limit": null, "not_covered": []}"#,
     ));
-    assert_eq!(
-        chip::limit_line(&none.section("chip")).unwrap(),
-        "No CHIP gene has the depth to find a clone: no result either way."
-    );
+    let lines = chip::lines(&none.section("chip"), "S").unwrap();
+    let want = "No CHIP gene has the depth to find a clone: no result either way.";
+    assert!(lines.iter().any(|l| l == want), "{lines:?}");
 }
 
 #[test]

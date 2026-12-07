@@ -523,33 +523,24 @@ fn a_modules_unchecked_path_is_listed() {
 }
 
 #[test]
-fn checked_root_refuses_non_utf8_before_marker_probe() {
+fn checkout_discovery_refuses_non_utf8_before_reading_the_checkout() {
+    use og_setup::fetch::ConfigSnapshot;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::path::PathBuf;
 
     let raw_exe = PathBuf::from(OsStr::from_bytes(b"/tmp/bad-\xff/bin/.og/og-linux-x86_64"));
-    let mut probes = 0usize;
-    let err = og_setup::fetch::checked_root_with(None, Some(&raw_exe), |_| {
-        probes += 1;
-        true
-    })
-    .unwrap_err();
-    assert_eq!(
-        probes, 0,
-        "marker probe must not run on non-UTF-8 candidate"
-    );
+    let Err(err) = ConfigSnapshot::discover(None, Some(&raw_exe)) else {
+        panic!("a non-UTF-8 checkout path was accepted");
+    };
     assert!(err.contains("is not valid UTF-8"), "got: {err}");
 
-    let ok_exe = PathBuf::from("/tmp/good-checkout/bin/.og/og-linux-x86_64");
-    let mut ok_probes = 0usize;
-    let found = og_setup::fetch::checked_root_with(None, Some(&ok_exe), |_| {
-        ok_probes += 1;
-        true
-    })
-    .unwrap();
-    assert_eq!(ok_probes, 1);
-    assert_eq!(found, PathBuf::from("/tmp/good-checkout"));
+    let d = scratch("discover-checkout");
+    std::fs::write(d.join("versions.env"), "X=1\n").unwrap();
+    let ok_exe = d.join("bin/.og/og-linux-x86_64");
+    let (found, _) = ConfigSnapshot::discover(None, Some(&ok_exe)).unwrap();
+    assert_eq!(found, d);
+    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]

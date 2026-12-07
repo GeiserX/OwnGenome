@@ -180,17 +180,11 @@ impl RunIn {
     }
 }
 
-#[cfg(unix)]
 fn exit_code(s: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     s.code()
         .or_else(|| s.signal().map(|sig| 128 + sig))
         .unwrap_or(1)
-}
-
-#[cfg(not(unix))]
-fn exit_code(s: std::process::ExitStatus) -> i32 {
-    s.code().unwrap_or(1)
 }
 
 #[cfg(test)]
