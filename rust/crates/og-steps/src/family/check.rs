@@ -48,6 +48,18 @@ fn verdict(
     }
     let (want, got) = (degree(expected), degree(rel));
     if expected >= 0.177 {
+        // The pedigree cannot declare identical twins: they are full
+        // siblings who share every allele. Still a stop, as two samples of
+        // one sibling look the same, but the reason names both.
+        if declared == "full siblings" && got == "same person" {
+            return (
+                "mismatch",
+                format!(
+                    "declared {declared} ({want}), but somalier measures {got}: identical \
+                     (monozygotic) twins, or one sibling's sample twice"
+                ),
+            );
+        }
         if got != want {
             return (
                 "mismatch",
@@ -221,6 +233,17 @@ pub fn run(a: &Args) -> Result<()> {
              Check the pedigree and the samplesheet; somalier's own tables are beside relationships.tsv."
                 .to_owned(),
         );
+        if bad
+            .iter()
+            .any(|b| b.contains("identical (monozygotic) twins"))
+        {
+            lines.push(
+                "Two siblings who measure as the same person may be identical twins, which the \
+                 pedigree cannot declare yet: if they are, the result is right, and the family \
+                 step runs with one of the twins in the pedigree."
+                    .to_owned(),
+            );
+        }
         return Err(Die { lines, code: 1 }.into());
     }
     Ok(())

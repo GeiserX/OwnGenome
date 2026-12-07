@@ -1,0 +1,1 @@
+- When two full siblings measure as the same person, the family step still stops, but the reason and the message now name identical twins, which the pedigree cannot declare yet, beside one sibling's sample twice, instead of only a sample swap or a wrong pedigree line.

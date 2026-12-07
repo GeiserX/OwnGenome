@@ -251,3 +251,28 @@ fn finite_relatedness_keeps_its_verdict() {
     assert_eq!(code, 1);
     assert_eq!(get(&row, "verdict"), "mismatch", "{row:?}");
 }
+
+/// Two sequenced full siblings, their parents in the pedigree only.
+const SIBLINGS: &str = "f\tmale\t\t\tm\tyes\tno\n\
+m\tfemale\t\t\tf\tyes\tno\n\
+a\tfemale\tf\tm\t\tyes\tyes\n\
+b\tfemale\tf\tm\t\tyes\tyes\n";
+
+/// Full siblings who measure as the same person: still a stop (two samples
+/// of one sibling look the same), but the reason and the message name
+/// identical twins, which the pedigree cannot declare, not only a swap.
+#[test]
+fn siblings_who_measure_as_one_person_name_identical_twins() {
+    let (code, err, row) = check("twins", SIBLINGS, "a\tb\t0.99\t0\t14900\t15000");
+    assert_eq!(code, 1, "stderr: {err}");
+    assert_eq!(get(&row, "verdict"), "mismatch", "{row:?}");
+    assert_eq!(
+        get(&row, "reason"),
+        "declared full siblings (first degree), but somalier measures same person: identical \
+         (monozygotic) twins, or one sibling's sample twice"
+    );
+    assert!(err.contains("may be identical twins"), "{err}");
+    // Siblings measured as siblings: no twin wording.
+    let (code, err, row) = check("sibs", SIBLINGS, "a\tb\t0.5\t300\t9000\t15000");
+    assert_eq!((code, get(&row, "verdict")), (0, "ok"), "{err}");
+}
