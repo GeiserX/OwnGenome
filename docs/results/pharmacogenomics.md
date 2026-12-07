@@ -12,8 +12,8 @@ Part of [Interpreting Your Results](../interpreting-results.md). Read [Before Yo
 
 | Gene | Affects | Common Impact |
 |---|---|---|
-| CYP2C19 | Clopidogrel | CYP2C19 turns clopidogrel into its active form. Poor and intermediate metabolizers make less of it, so for acute coronary syndrome or a coronary stent CPIC recommends another antiplatelet drug if possible; your prescriber decides. Rapid and ultrarapid metabolizers get the standard dose |
-| CYP2C19 | PPIs, some SSRIs (citalopram, escitalopram), voriconazole | Rapid and ultrarapid metabolizers clear these drugs faster (lower levels); poor metabolizers clear them slower (higher levels). What CPIC advises depends on the drug |
+| CYP2C19 | Clopidogrel | CYP2C19 turns clopidogrel into its active form. Poor and intermediate metabolizers make less of it, so for acute coronary syndrome or a coronary stent CPIC recommends another antiplatelet drug if possible; your prescriber decides. When clopidogrel is chosen for acute coronary syndrome or a coronary stent, rapid and ultrarapid metabolizers get the standard dose; for other heart and vessel uses CPIC gives no recommendation for them |
+| CYP2C19 | PPIs, some SSRIs (citalopram, escitalopram), voriconazole | Ultrarapid metabolizers clear these drugs faster (lower levels), and rapid metabolizers can too, with weaker evidence for citalopram and escitalopram; poor metabolizers clear them slower (higher levels). What CPIC advises depends on the drug |
 | CYP2D6 | Codeine, tramadol, tamoxifen, many psych meds | Poor metabolizers get little pain relief from codeine and tramadol, less benefit from tamoxifen, and a toxic buildup of many psych meds; ultrarapid metabolizers risk opioid toxicity from codeine and tramadol |
 | CYP2C9 | Warfarin, NSAIDs, phenytoin | Dose adjustment needed |
 | DPYD | 5-fluorouracil (cancer drug) | Poor metabolizers can die from standard doses |
