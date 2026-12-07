@@ -132,11 +132,12 @@ pub const ACMG_NOTE: &str = "A list to review with a clinician, not a diagnosis.
 pub const CARRIER_NOTE: &str = "Carrier list: the ClinVar P/LP hits of this sample in the genes of \
     assets/carrier_genes.tsv (autosomal recessive and X-linked conditions), one person, no \
     partner needed. In an autosomal recessive gene, a carrier of one change is usually \
-    healthy; the result matters for a child when a partner carries a change in the same \
-    gene (step 39). In an X-linked gene the partner does not matter: a woman with one \
-    changed copy passes it to each son with a 1 in 2 chance, and some women with one copy \
-    have signs themselves, so a clinician should review it. A hypomorph or \
-    pseudodeficiency allele is set aside.";
+    healthy; a child is at risk when both partners carry a disease-causing change for the \
+    same condition (step 39). In an X-linked gene, a woman with one changed copy passes it \
+    to each child with a 1 in 2 chance: a son who inherits it can be affected whatever her \
+    partner carries, and the risk for a daughter also depends on the X she gets from her \
+    father. Some women with one changed copy have signs themselves, so a clinician should \
+    review it. A hypomorph or pseudodeficiency allele is set aside.";
 pub const Y_TREE_NOTE: &str = "A second placement, on a public tree release newer than the one Yleaf carries, walked \
     from the reads by og y tree-place. The two can differ in depth and in name: branches \
     get renamed and split between releases, and the position tables differ. A branch is \

@@ -106,7 +106,7 @@ Each chapter of the report has its own page in this guide. The links below keep 
 2. **Review ClinVar pathogenic hits** — check if any are in dominant genes or if you're homozygous for recessive genes
 3. **Read the CPSR HTML report** (when step 17 ran) — it's designed for clinical interpretation and will highlight anything that needs attention
 4. **If you find something concerning:** Don't panic. Discuss with a genetic counselor. Many "pathogenic" variants have incomplete penetrance (not everyone with the variant gets the disease)
-5. **For carrier status findings:** Relevant mainly for family planning. If both partners carry the same autosomal recessive condition, each child has a 25% chance of being affected. For an X-linked condition, a woman with one changed copy passes it to each son with a 1 in 2 chance, whatever her partner carries, and may have signs herself
+5. **For carrier status findings:** Relevant mainly for family planning. If both partners carry a disease-causing variant for the same autosomal recessive condition, each child has a 25% chance of being affected. For an X-linked condition, a woman with one changed copy passes it to each child with a 1 in 2 chance: a son who inherits it can be affected whatever her partner carries, the risk for a daughter also depends on the X she gets from her father, and the woman may have signs herself
 
 ---
 
