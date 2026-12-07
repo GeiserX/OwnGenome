@@ -793,3 +793,13 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+prs-format	synthetic-1.5m-strand	pgs/PGS900001.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	pgs/PGS900002.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	pgs/PGS900003.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	pgs/PGS900004.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	pgs/PGS900005.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	pgs/PGS900006.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	pgs/PGS900007.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	pgs/PGS900008.txt.gz	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	alleles.tsv	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.
+prs-format	synthetic-1.5m-strand	stdout	An indel row with neither allele matching the reference at hm_pos and one matching one base to the left moves to that VCF anchor base; the synthetic scores hold such rows.

@@ -3,7 +3,7 @@
 //!
 //! ```text
 //! og prs format --scores DIR [--ids A,B] [--labels TSV] --out DIR --alleles F
-//!               [--keep-x] [--keep-ambiguous --reference FASTA] [--academic] [--allele-pairs]
+//!               [--keep-x] [--reference FASTA [--keep-ambiguous]] [--academic] [--allele-pairs]
 //! ```
 //!
 //! A score the list marks `academic-research` (free for academic research use
@@ -28,6 +28,12 @@
 //! when its other single-base rows agree with `--reference` on the forward
 //! strand (at least one agrees, none only after a flip), and loses them when
 //! they do not.
+//!
+//! With `--reference` (alone or with `--keep-ambiguous`), an indel row the
+//! catalog placed one base past its VCF anchor base is written at the
+//! anchor, so a normalised VCF record matches it: both alleles start with
+//! the same base, neither matches the reference at the row's position, and
+//! one does one base to the left. The score line on stdout counts them.
 //!
 //! Each score is streamed, so the memory is that of the allele set, not of
 //! the scores. A refusal is `ERROR: ...` on stderr and exit 1; a bad command
@@ -55,7 +61,7 @@ pub const SCORE_NOTES_FILE: &str = "score_notes.tsv";
 /// Beside the scores: per score its PGS Catalog evaluations.
 pub const EVALS_FILE: &str = "score_evaluations.tsv";
 
-const USAGE: &str = "usage: og prs format --scores DIR [--ids A,B] [--labels TSV] --out DIR --alleles F\n                     [--keep-x] [--keep-ambiguous --reference FASTA] [--academic] [--allele-pairs]\n";
+const USAGE: &str = "usage: og prs format --scores DIR [--ids A,B] [--labels TSV] --out DIR --alleles F\n                     [--keep-x] [--reference FASTA [--keep-ambiguous]] [--academic] [--allele-pairs]\n";
 
 /// Why a score was left out without `--academic`.
 pub const ACADEMIC_REASON: &str = "academic-only licence (setup.sh --prs-academic, then PRS_ACADEMIC=true, or --pgs_academic true in Nextflow, to include)";
@@ -218,10 +224,10 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
         Some(p) => Labels::read(p)?,
         None => Labels::default(),
     };
-    let mut fasta = match (&a.reference, a.keep_ambiguous) {
-        (Some(r), true) => Some(Indexed::open(r).map_err(|e| match e {
+    let mut fasta = match &a.reference {
+        Some(r) => Some(Indexed::open(r).map_err(|e| match e {
             FastaError::Compressed(_) => format!(
-                "{} is compressed; the strand check reads an uncompressed FASTA",
+                "{} is compressed; og prs format reads an uncompressed FASTA",
                 r.display()
             ),
             e => format!(
@@ -300,7 +306,7 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
     let mut set = Alleles::default();
     let mut done: Vec<(Summary, &PathBuf)> = Vec::new();
     for p in files {
-        let s = score::format(p, &a.out, &opts, fasta.as_mut(), &mut set)?;
+        let s = score::format(p, &a.out, &opts, fasta.as_mut(), a.keep_ambiguous, &mut set)?;
         if let Some((_, q)) = done.iter().find(|(d, q)| d.pid == s.pid && *q != p) {
             return Err(two_files(&s.pid, &a.scores, q, p));
         }
@@ -319,7 +325,15 @@ pub fn run(a: &Args, out: &mut impl Write) -> Result<(), String> {
         } else {
             String::new()
         };
-        if fasta.is_some() {
+        if s.anchored > 0 {
+            ambig += &format!(
+                ", {} indel row{} moved one base left to {} VCF anchor",
+                s.anchored,
+                if s.anchored == 1 { "" } else { "s" },
+                if s.anchored == 1 { "its" } else { "their" }
+            );
+        }
+        if a.keep_ambiguous {
             ambig += &format!(
                 " (strand check: {} rows agree with the reference, {} flipped)",
                 s.agree, s.flipped

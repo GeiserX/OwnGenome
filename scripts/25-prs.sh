@@ -220,7 +220,9 @@ mkdir -p "${WORK}/scores"
 IDS=$(IFS=,; echo "${PGS_IDS[*]}")
 KEEP_X=()
 if [ -n "$SEX" ]; then KEEP_X=(--keep-x); fi
-KEEP_AMB=()
+# The reference also moves an indel row the catalog placed one base past its
+# VCF anchor base to that base, so a normalised genotype record matches it.
+KEEP_AMB=(--reference "$REF_FASTA_C")
 if $KEEP_AMBIGUOUS; then KEEP_AMB=(--keep-ambiguous --reference "$REF_FASTA_C"); fi
 ACAD=()
 if $ACADEMIC; then ACAD=(--academic); fi
