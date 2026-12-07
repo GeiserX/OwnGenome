@@ -553,3 +553,38 @@ fn a_hit_shows_its_highest_continental_group_af_beside_the_pooled_one() {
     assert!(text.contains("gnomAD AF 0.001"), "{text}");
     assert!(!text.contains("highest group AF"), "{text}");
 }
+
+#[test]
+fn a_hit_list_cut_at_50_says_how_many_more_and_where() {
+    let hits = |n: usize| -> String {
+        (1..=n)
+            .map(|i| {
+                format!(
+                    r#"{{"chrom": "chrX", "pos": {i}, "ref": "C", "alt": "T", "genotype": "het",
+                      "gene": "GENE{i}", "significance": "Pathogenic",
+                      "review_status": "no assertion criteria provided", "stars": 0}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let section = |n: usize| {
+        format!(
+            r#""clinvar": {{"title": "ClinVar screen", "state": "ok", "data": {{
+                "count": {n}, "by_stars": {{"4": 0, "3": 0, "2": 0, "1": 0, "0": {n}}},
+                "hits": [{}]}}}}"#,
+            hits(n)
+        )
+    };
+    let [text, html] = reports(&section(53));
+    assert!(
+        text.contains("    ... and 3 more in clinvar/<sample>_clinvar_hits.tsv"),
+        "{text}"
+    );
+    assert!(html.contains("50 of 53"), "{html}");
+    let [text, _] = reports(&section(50));
+    assert!(
+        !text.contains("more in clinvar/<sample>_clinvar_hits.tsv"),
+        "{text}"
+    );
+}
