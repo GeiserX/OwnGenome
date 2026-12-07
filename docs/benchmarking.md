@@ -278,23 +278,25 @@ Where:
 
 ### What the Numbers Mean
 
-- **F1 > 0.99**: Excellent. State-of-the-art for SNPs on 30X WGS.
-- **F1 0.95-0.99**: Good. Typical for indels, or SNPs with a less optimal caller.
-- **F1 < 0.95**: Investigate. May indicate alignment issues, low coverage, or caller misconfiguration.
+- **F1 depends on the truth set, the regions and the variant class.** This pipeline's own HG002 run (below) scored indel F1 0.997 outside difficult regions but 0.920 over all Q100 v5.0q benchmark regions, with the same calls. Compare your F1 with the measured row for the same truth set, region and class.
+- **F1 well below that row**: investigate. It may mean alignment issues, low coverage or caller misconfiguration.
 - **Jaccard > 0.95**: Two callers agree on the vast majority of calls.
 - **Jaccard 0.85-0.95**: Moderate agreement. Differences are mostly in low-confidence regions or indels.
 - **Jaccard < 0.85**: Significant disagreement. Worth investigating the unique calls from each caller.
 - **GT concordance well below 1 with a high Jaccard**: the callers find the same variants but disagree on zygosity. Look at the depth and allele balance at those sites.
 
-### Typical Results (30X WGS, GRCh38)
+### Measured Results (HG002, GRCh38)
 
-These are representative numbers from published benchmarks and real pipeline runs. Your results will vary depending on coverage, sample quality, and alignment.
+OwnGenome's own whole-genome HG002 run: minimap2 and DeepVariant 1.10.0, PASS calls, PCR-free Illumina reads. [accuracy.md](accuracy.md) gives the input, the pipeline revision and every stratum. Your results will vary with coverage, sample quality and alignment.
 
-| Caller | SNP Precision | SNP Recall | SNP F1 | Indel Precision | Indel Recall | Indel F1 |
-|---|---|---|---|---|---|---|
-| DeepVariant 1.6 | 0.999+ | 0.998+ | 0.999 | 0.995+ | 0.993+ | 0.994 |
-| GATK HC 4.6 | 0.998 | 0.997 | 0.998 | 0.985 | 0.980 | 0.983 |
-| FreeBayes 1.3 | 0.990 | 0.998 | 0.994 | 0.950 | 0.970 | 0.960 |
+| Truth set | Region | SNV Precision | SNV Recall | SNV F1 | Indel Precision | Indel Recall | Indel F1 |
+|---|---|---|---|---|---|---|---|
+| GIAB v4.2.1 (autosomes) | All benchmark regions | 0.9982 | 0.9931 | 0.9956 | 0.9936 | 0.9880 | 0.9908 |
+| Q100 v5.0q (also chrX, chrY) | All benchmark regions | 0.9954 | 0.9839 | 0.9896 | 0.9601 | 0.8834 | 0.9202 |
+| Q100 v5.0q | Difficult regions | 0.9788 | 0.9273 | 0.9524 | 0.9498 | 0.8542 | 0.8995 |
+| Q100 v5.0q | Outside difficult regions | 0.9995 | 0.9991 | 0.9993 | 0.9979 | 0.9961 | 0.9970 |
+
+GATK HaplotypeCaller and FreeBayes have not been benchmarked on this input, so this page gives no accuracy figures for them.
 
 Pairwise concordance (Jaccard similarity, PASS SNPs only):
 
@@ -314,7 +316,7 @@ Key observations:
 
 ## Practical Example: chr22-Only Benchmark
 
-Each caller takes hours on the full genome: DeepVariant 8 h 50 min to 13 h 30 min in the end test ([runtime](hardware-requirements.md#runtime-per-step)), and in one historical run FreeBayes 9.3 h single-threaded, GATK 8.6 h and Strelka2 72 min. For a quick script validation, you can restrict GATK and FreeBayes to chromosome 22 only (~1-2% of the genome; the time per caller has not been measured here), but **full-genome runs are strongly recommended for meaningful benchmarking**.
+Each caller takes hours on the full genome: DeepVariant 8 h 50 min to 13 h 30 min in the end test ([runtime](hardware-requirements.md#runtime-per-step)), and in one historical run FreeBayes 9.3 h single-threaded, GATK 8.6 h and Strelka2 72 min. For a quick script validation, you can restrict the callers to chromosome 22 only (~1-2% of the genome; the time per caller has not been measured here), but **full-genome runs are strongly recommended for meaningful benchmarking**.
 
 ### Step 1: Run Callers on chr22 (GATK + FreeBayes)
 
@@ -322,8 +324,9 @@ Each caller takes hours on the full genome: DeepVariant 8 h 50 min to 13 h 30 mi
 export GENOME_DIR=/path/to/your/data
 export SAMPLE=your_sample
 
-# DeepVariant does not support INTERVALS — use the full VCF and filter afterward
-# (or run on the full genome; it is already fast enough on modern hardware)
+# DeepVariant also takes INTERVALS=chr22, but it writes to vcf/ and would
+# replace a full-genome VCF there (VCF_OUT_DIR names another folder). With a
+# full-genome DeepVariant VCF in vcf/, extract chr22 from it instead (below).
 
 # GATK on chr22 only
 INTERVALS=chr22 ./scripts/03a-gatk-haplotypecaller.sh "$SAMPLE"
