@@ -1,0 +1,1 @@
+- Step 14 and the chip guide no longer send TOPMed users to the Michigan server with a fixed European population: they point to TOPMed r3 on its own server, say both public servers need at least 20 samples per job, and ask for the population check that matches the cohort.

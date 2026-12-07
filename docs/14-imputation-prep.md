@@ -59,7 +59,7 @@ If no usable panel record overlaps chr1 through chr22 or chrX, the step exits wi
 | Server | Panel | Samples | Build | URL |
 |---|---|---|---|---|
 | Michigan (MIS) | HRC r1.1 | 32,470 | GRCh37/38 | imputationserver.sph.umich.edu |
-| TOPMed | TOPMed r2 | 132,070 | GRCh38 native | imputation.biodatacatalyst.nhlbi.nih.gov |
+| TOPMed | TOPMed r3 | 133,597 | GRCh38 native | imputation.biodatacatalyst.nhlbi.nih.gov |
 
 ## Your data leaves the machine here
 
@@ -68,8 +68,8 @@ This is the only step whose output is meant to be sent somewhere else. The other
 Before you upload, read the server's data policy. The Michigan server's [security page](https://genepi.github.io/michigan-imputationserver/data-sensitivity/) says it deletes the input once it is no longer needed, keeps only the number of samples and markers, and encrypts the results with a one-time password. Its [getting started guide](https://genepi.github.io/michigan-imputationserver/getting-started/) says the results are deleted 7 days after the job ends. Neither page gives an exact time for deleting inputs or backups, or says whether data is encrypted at rest. Check the TOPMed server's own terms; they are not the same service. Both need an account, so the upload is tied to your email address.
 
 ## Important Notes
-- MIS requires a **minimum of 20 samples per job** — a single WGS sample is useful mainly for phasing, not imputation
-- **TOPMed r2 panel is recommended for European ancestry** (132K samples, GRCh38 native — no liftover needed)
+- Both MIS and the TOPMed server require a **minimum of 20 samples per job**. One genome alone is refused, so the upload needs a cohort you have access to
+- **TOPMed r3** (133,597 samples of many ancestries, GRCh38 native, no liftover needed) is on the TOPMed Imputation Server, not on MIS; MIS has HRC and 1000 Genomes panels. Set the server's population check to the cohort's ancestry, or turn it off; it compares allele frequencies with the panel
 - Registration is required at the imputation server before submitting jobs
 - Upload per-chromosome VCF files (not the whole-genome file)
 - Servers accept `.vcf.gz` format — ensure files are bgzipped (bcftools output is bgzipped by default)
