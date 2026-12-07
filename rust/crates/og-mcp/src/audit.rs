@@ -55,46 +55,19 @@ impl Audit {
     }
 }
 
-/// The time now as `YYYY-MM-DDTHH:MM:SSZ`.
-pub fn now_utc() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    utc(secs)
-}
-
-/// `secs` since the epoch as `YYYY-MM-DDTHH:MM:SSZ` (civil from days,
-/// proleptic Gregorian).
-pub fn utc(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!(
-        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
-        rem / 3600,
-        rem % 3600 / 60,
-        rem % 60
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn utc_dates() {
-        assert_eq!(utc(0), "1970-01-01T00:00:00Z");
-        assert_eq!(utc(1_767_344_400), "2026-01-02T09:00:00Z");
-        assert_eq!(utc(951_782_400), "2000-02-29T00:00:00Z");
+    fn audit_time_is_whole_seconds_in_utc() {
+        let t = og_live::server::utc_now();
+        let shape: String = t
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '9' } else { c })
+            .collect();
+        assert_eq!(shape, "9999-99-99T99:99:99Z", "{t}");
     }
 
     #[test]
@@ -104,7 +77,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let a = Audit::new(&d);
         let line = Line {
-            utc: now_utc(),
+            utc: og_live::server::utc_now(),
             client: "c",
             client_version: "1",
             tool: "og_status",
