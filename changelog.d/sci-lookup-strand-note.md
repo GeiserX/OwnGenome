@@ -1,0 +1,1 @@
+- `og lookup` now says that a site's bases are on the GRCh38 forward (+) strand, as dbSNP gives them, and warns at an A/T or C/G site, where the bases alone cannot show which strand a paper or test used.
