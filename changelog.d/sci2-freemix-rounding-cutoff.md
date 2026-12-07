@@ -1,0 +1,1 @@
+- Sample QC keeps the digits of FREEMIX that put it on its side of the contamination cutoff: an estimate of 0.03002 now reads `0.03002 (above 0.03 ...)`, not `0.0300 (above 0.03 ...)`. The live page says "At or below the contamination flag" when FREEMIX is not flagged, as a value equal to the cutoff is not flagged.

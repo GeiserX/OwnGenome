@@ -833,3 +833,17 @@ fn a_long_line_list_folds_absent_lines_but_keeps_unassessed_ones_in_view() {
     assert!(summary.contains("absent"), "{summary}");
     assert!(!summary.contains("not determined"), "{summary}");
 }
+
+#[test]
+fn a_freemix_on_the_cutoff_reads_at_or_below_the_flag() {
+    // The flag is FREEMIX above the cutoff, so a value equal to it is not below it.
+    let work = Work::new("journal-freemix-cutoff");
+    let input = r#"{"sections":{"sample_qc":{"state":"ok","data":{"contamination":"ok",
+        "freemix":"0.0300","freemix_warn_above":"0.03"}}}}"#;
+    let doc = results(&summary(&work, input), &[]);
+    let rendered = dumps(field(card(&doc, "qc"), "facts"), &Default::default()).unwrap();
+    assert!(
+        rendered.contains("At or below the contamination flag (FREEMIX 0.0300, flag above 0.03)"),
+        "{rendered}"
+    );
+}
