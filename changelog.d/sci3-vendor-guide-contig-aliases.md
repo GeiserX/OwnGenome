@@ -1,0 +1,1 @@
+- The vendor guide no longer says that Nextflow stops on Ensembl contig names and that the bash steps do not check them. Nextflow and the bash steps that use the shared input check rename primary aliases (`1`, `X`, `MT`) themselves; steps 11, 12, 13, 17 and 23 still need `chr` names.
