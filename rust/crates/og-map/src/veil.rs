@@ -21,11 +21,11 @@
 //!    the same way, so an open finding over a closable one's span is
 //!    tagged. Runs of homozygosity and bands are never a finding's source
 //!    and carry no tag.
-//! 4. Counts, totals and density bins cover untagged rows only, so no number on
-//!    the map counts a closed row.
+//! 4. Counts and totals cover untagged rows only, so no number on the map
+//!    counts a closed row.
 
 use crate::facts::Finding;
-use crate::reference::{CHROMS, Reference};
+use crate::reference::CHROMS;
 
 /// The tag of a row no closed result could reveal.
 pub const NONE: i64 = -1;
@@ -104,32 +104,6 @@ pub fn column(tags: &[Option<u32>]) -> Vec<i64> {
 /// The rows no closed result could reveal.
 pub fn untagged(tags: &[Option<u32>]) -> usize {
     tags.iter().filter(|t| t.is_none()).count()
-}
-
-/// The count of untagged rows per `size` bin, by the bin of each row's
-/// start, for every chromosome with at least one untagged row. A tagged
-/// row is never counted, so no bin points at a closed result.
-pub fn bins<R: Span>(
-    rows: &[R],
-    tags: &[Option<u32>],
-    reference: &Reference,
-    size: u64,
-) -> Vec<(usize, Vec<u64>)> {
-    let mut per: Vec<Option<Vec<u64>>> = vec![None; CHROMS.len()];
-    for (r, t) in rows.iter().zip(tags) {
-        if t.is_some() {
-            continue;
-        }
-        let c = r.chrom();
-        let n = reference.chroms[c].len.div_ceil(size) as usize;
-        let b = per[c].get_or_insert_with(|| vec![0; n]);
-        let i = ((r.span().0 / size) as usize).min(n.saturating_sub(1));
-        b[i] += 1;
-    }
-    per.into_iter()
-        .enumerate()
-        .filter_map(|(c, b)| b.map(|b| (c, b)))
-        .collect()
 }
 
 #[cfg(test)]

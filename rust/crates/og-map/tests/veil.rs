@@ -112,19 +112,6 @@ fn every_row_over_a_closable_finding_carries_its_id() {
         );
     }
 
-    // No bin counts a tagged row: chr13's bin 32 holds five rows, four of
-    // them over a closed result; chr19's bin 44 holds only the APOE row.
-    let bins = veil::bins(&rows, &tags, &reference, 1_000_000);
-    let bin = |c: &str, i: usize| {
-        let k = chrom_index(c).unwrap();
-        bins.iter().find(|(x, _)| *x == k).map_or(0, |(_, b)| b[i])
-    };
-    assert_eq!(bin("chr13", 32), 1);
-    assert_eq!(bin("chr7", 117), 1);
-    assert_eq!(bin("chr19", 44), 0);
-    assert_eq!(bin("chr19", 1), 1);
-    let counted: u64 = bins.iter().flat_map(|(_, b)| b).sum();
-    assert_eq!(counted as usize, veil::untagged(&tags));
     assert_eq!(veil::untagged(&tags), 5);
 
     fs::remove_dir_all(&root).unwrap();
