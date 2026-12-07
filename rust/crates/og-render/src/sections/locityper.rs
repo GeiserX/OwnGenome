@@ -51,16 +51,25 @@ pub fn locus_text(x: &Value) -> Result<String, Malformed> {
 }
 
 /// The filter of a locus outside HLA and KIR, where the authors never
-/// calibrated their rule (`og locityper report`): neither a pass nor a fail.
+/// calibrated their rule, or of an HLA or KIR locus whose weighted distance
+/// is not the one they set it on (`og locityper report`): neither a pass
+/// nor a fail.
 pub const UNCALIBRATED: &str = "uncalibrated";
 
-/// How many loci read [`UNCALIBRATED`].
-fn uncalibrated(loci: &[Value]) -> Result<usize, Malformed> {
-    let mut n = 0;
+/// How many loci read [`UNCALIBRATED`]: (outside HLA and KIR, at HLA or KIR).
+fn uncalibrated(loci: &[Value]) -> Result<(usize, usize), Malformed> {
+    let (mut outside, mut hla_kir) = (0, 0);
     for x in loci {
-        n += usize::from(is_str(Some(need(x, "filter", PATH)?), UNCALIBRATED));
+        if is_str(Some(need(x, "filter", PATH)?), UNCALIBRATED) {
+            let locus = py(need(x, "locus", PATH)?)?;
+            if locus.starts_with("HLA-") || locus.starts_with("KIR") {
+                hla_kir += 1;
+            } else {
+                outside += 1;
+            }
+        }
     }
-    Ok(n)
+    Ok((outside, hla_kir))
 }
 
 /// `x.get("primary", ".")`.
@@ -78,9 +87,14 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
         loci.len(),
         d.get("passed")?.map_or(Ok("0".to_owned()), py)?
     );
-    let n = uncalibrated(loci)?;
+    let (n, m) = uncalibrated(loci)?;
     if n > 0 {
         head += &format!("; uncalibrated (outside HLA and KIR, so neither pass nor fail): {n}");
+    }
+    if m > 0 {
+        head += &format!(
+            "; uncalibrated at HLA and KIR (a distance the filter was not set on): {m}"
+        );
     }
     let mut out = vec![head];
     for x in loci {
@@ -158,8 +172,12 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     loci.len(),
                     py(d.need("passed")?)?,
                     match uncalibrated(loci)? {
-                        0 => String::new(),
-                        n => format!(", {n} uncalibrated outside HLA and KIR"),
+                        (0, 0) => String::new(),
+                        (n, 0) => format!(", {n} uncalibrated outside HLA and KIR"),
+                        (0, m) => format!(", {m} uncalibrated at HLA and KIR (another distance)"),
+                        (n, m) => format!(
+                            ", {n} uncalibrated outside HLA and KIR, {m} uncalibrated at HLA and KIR (another distance)"
+                        ),
                     }
                 )),
             ),

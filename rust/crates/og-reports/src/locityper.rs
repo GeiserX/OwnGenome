@@ -19,7 +19,9 @@
 //! The authors calibrated that filter on HLA and KIR loci only. At an HLA
 //! (`HLA-...`) or KIR (`KIR...`) locus the filter reads pass or fail. At any
 //! other locus (CYP2D6, FCGR) it reads "uncalibrated", never a pass, and
-//! the reason says what the rule alone would give there.
+//! the reason says what the rule alone would give there. The cut of 30 was
+//! set on the minimizer distance of Locityper 0.17.3; a result that names a
+//! `dist_type` (`edit` from 1.7.0 on) reads "uncalibrated" at HLA and KIR too.
 //!
 //! A locus Locityper did not finish is "not called", never a genotype. Exit
 //! 1 only when the BED cannot be read.
@@ -146,11 +148,30 @@ fn warnings_of(res: &Value) -> Result<Vec<String>, String> {
 pub enum Filter {
     Pass,
     Fail(Vec<String>),
-    Uncalibrated(Vec<String>),
+    /// Why the rule was not calibrated here, and what it alone gives.
+    Uncalibrated(String, Vec<String>),
 }
 
 /// The start of the reason of an uncalibrated locus.
 pub const UNCALIBRATED: &str = "the authors calibrated this filter on HLA and KIR loci only";
+
+/// Why the authors' filter does not apply to this distance, when
+/// `dist_type` names one: their cut of 30 was set on Locityper 0.17.3's
+/// minimizer distance, which wrote no `dist_type`; 1.7.0 and later write
+/// `edit` for the edit distance they compute from haplotype alignments.
+fn other_distance(res: &Value) -> Option<String> {
+    let t = pycompat::value::get(res, "dist_type").ok().flatten()?;
+    let t = pycompat::value::py_str(t).unwrap_or_default();
+    let t = crate::strip(&t);
+    let what = if t == "edit" {
+        "an edit distance (dist_type edit)".to_owned()
+    } else {
+        format!("of type {t}, not one the authors used")
+    };
+    Some(format!(
+        "the authors set this filter on a minimizer distance, and this weighted distance is {what}"
+    ))
+}
 
 /// Whether the authors calibrated their filter on this locus: an HLA gene
 /// (`HLA-DRB1`, `HLA-DQB1`) or the KIR cluster or a KIR gene (`KIR`,
@@ -162,10 +183,15 @@ pub fn calibrated(locus: &str) -> bool {
 /// The filter of `locus`: the authors' rule where they calibrated it,
 /// "uncalibrated" elsewhere.
 fn filter_at(locus: &str, res: &Value, warns: &[String]) -> Filter {
-    match judge(res, warns) {
-        f if calibrated(locus) => f,
-        Filter::Fail(why) | Filter::Uncalibrated(why) => Filter::Uncalibrated(why),
-        Filter::Pass => Filter::Uncalibrated(Vec::new()),
+    let not_set_on = if calibrated(locus) {
+        other_distance(res)
+    } else {
+        Some(UNCALIBRATED.to_owned())
+    };
+    match (judge(res, warns), not_set_on) {
+        (f, None) => f,
+        (Filter::Fail(why) | Filter::Uncalibrated(_, why), Some(r)) => Filter::Uncalibrated(r, why),
+        (Filter::Pass, Some(r)) => Filter::Uncalibrated(r, Vec::new()),
     }
 }
 
@@ -252,16 +278,13 @@ impl LocusRow {
                 let (f, why) = match filter {
                     Filter::Pass => ("pass", None),
                     Filter::Fail(w) => ("fail", Some(w.join("; "))),
-                    Filter::Uncalibrated(w) if w.is_empty() => (
+                    Filter::Uncalibrated(r, w) if w.is_empty() => (
                         "uncalibrated",
-                        Some(format!("{UNCALIBRATED}; by its rule alone it passes")),
+                        Some(format!("{r}; by its rule alone it passes")),
                     ),
-                    Filter::Uncalibrated(w) => (
+                    Filter::Uncalibrated(r, w) => (
                         "uncalibrated",
-                        Some(format!(
-                            "{UNCALIBRATED}; by its rule alone it fails: {}",
-                            w.join("; ")
-                        )),
+                        Some(format!("{r}; by its rule alone it fails: {}", w.join("; "))),
                     ),
                 };
                 vec![
@@ -424,23 +447,29 @@ fn report(gt_dir: &str, loci: &str, exit_code: i64, out: &str) -> Outcome {
             )
         })
         .count();
-    let uncalibrated = rows
-        .iter()
-        .filter(|r| {
-            matches!(
-                r,
-                LocusRow::Called {
-                    filter: Filter::Uncalibrated(_),
-                    ..
-                }
-            )
-        })
-        .count();
-    let outside = if uncalibrated > 0 {
-        format!(", {uncalibrated} uncalibrated (outside HLA and KIR)")
-    } else {
-        String::new()
+    let uncalibrated = |at_hla_kir: bool| {
+        rows.iter()
+            .filter(|r| {
+                matches!(
+                    r,
+                    LocusRow::Called {
+                        locus,
+                        filter: Filter::Uncalibrated(..),
+                        ..
+                    } if calibrated(locus) == at_hla_kir
+                )
+            })
+            .count()
     };
+    let mut outside = String::new();
+    for (n, what) in [
+        (uncalibrated(false), "outside HLA and KIR"),
+        (uncalibrated(true), "HLA and KIR on another distance"),
+    ] {
+        if n > 0 {
+            outside += &format!(", {n} uncalibrated ({what})");
+        }
+    }
     Ok(format!(
         "{called} of {} loci called, {pass} pass the authors' filter{outside}\n",
         rows.len()
