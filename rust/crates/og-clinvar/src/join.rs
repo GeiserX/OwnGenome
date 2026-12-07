@@ -443,9 +443,7 @@ pub fn join(
         // copy may hold the ALT.
         let mid_gt = gt_of(f[8], f[9]);
         let missing = !matches!(alt, b"" | b".")
-            && mid_gt
-                .split(|&c| c == b'/' || c == b'|')
-                .any(|a| a == b".");
+            && mid_gt.split(|&c| c == b'/' || c == b'|').any(|a| a == b".");
         let carries = missing || mid_gt.iter().any(|c| (b'1'..=b'9').contains(c));
         // A call whose phase sets are a per-allele list (PSL) has no phase
         // this reads: it may share a copy with any pair, and it is no part.
@@ -455,7 +453,11 @@ pub fn join(
             calls.push(Call {
                 pos,
                 end: call_end(pos, ref_, alt, nth(&f, 8)),
-                hap: if psl { None } else { mid_hap(f[8], f[9], mid_gt) },
+                hap: if psl {
+                    None
+                } else {
+                    mid_hap(f[8], f[9], mid_gt)
+                },
                 gt: mid_gt.to_vec(),
             });
         }
