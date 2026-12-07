@@ -1,10 +1,10 @@
-# Step 10: Telomere Length Estimation
+# Step 10: Relative Telomere Content
 
 ## What This Does
 Estimates relative telomere content from WGS BAM files by quantifying telomeric repeat reads (TTAGGG/CCCTAA).
 
 ## Why
-Telomere length correlates with cellular aging at a population level. Comparing telomere content between individuals of similar age, sequenced on the same platform, provides a rough relative comparison. However, telomere length alone is not established as a clinically important standalone risk marker for individuals — it provides only a rough estimate of aging rate and is influenced by many non-age factors (genetics, cell type, technical variables).
+Telomere length correlates with cellular aging at a population level. Comparing telomere content between individuals of similar age, sequenced on the same platform, provides a rough relative comparison. However, telomere length alone is not established as a clinically important standalone risk marker for individuals. One measurement from one sample cannot estimate how fast a person ages, and it is influenced by many non-age factors (genetics, cell type, technical variables).
 
 ## Tool
 - **TelomereHunter2** 1.0.12 (German Cancer Research Center; GPL-3.0), the maintained Python 3 successor of TelomereHunter
@@ -74,6 +74,6 @@ The value rests on the intratelomeric reads (`intratelomeric_reads` in TelomereH
 
 ## Important Notes
 - The container runs as you (`--user "$(id -u):$(id -g)"`), so the outputs are yours. A telomere directory an older version wrote as root has to be taken back first: `sudo chown -R "$(id -u):$(id -g)" "${GENOME_DIR}/${SAMPLE}/telomere"`.
-- Short-read WGS (150bp reads) systematically underestimates true telomere length because reads cannot span long repetitive regions
+- Short reads cannot measure telomere length: step 10 counts reads made of telomeric repeats, per million reads of 48-52% GC, which is a relative content, not a length in bases
 - Results are useful as a **relative comparison** between samples, NOT as an absolute telomere length measurement
 - Long-read sequencing (PacBio/ONT) provides more accurate telomere length if absolute values are needed
