@@ -234,6 +234,28 @@ esac
 LC_ALL=C sort -t "$(printf '\t')" -k2,2 -k3,3n "$CHIP_TSV" > "${CHIP_TSV}.sorted"
 mv -f "${CHIP_TSV}.sorted" "$CHIP_TSV"
 
+# Insertion and deletion probes. 23andMe and AncestryDNA write a called indel
+# as I and D letters (II, DI, DD), not as bases. bcftools' two-letter (AA)
+# genotype reader skips such a row and only counts it in "Rows skipped", and
+# the letters do not say which bases were inserted or deleted, nor whether I or
+# D is the reference state of that probe. So the converter cannot place them:
+# each one goes to ${SAMPLE}_unsupported_indels.tsv and the summary counts it
+# as not assessed. Some of these probes are clinically important (the BRCA1 and
+# BRCA2 founder deletions, CFTR p.Phe508del), so a clean screen of the VCF says
+# nothing about them.
+INDEL_TSV="${RAW_DIR}/${SAMPLE}_unsupported_indels.tsv"
+awk -F'\t' -v OFS='\t' -v indels="$INDEL_TSV" '
+  BEGIN { print "rsid", "chrom", "pos", "call" > indels }
+  $4 ~ /[ID]/ { print $1, $2, $3, $4 > indels; next }
+  { print }' "$CHIP_TSV" > "${CHIP_TSV}.snv"
+mv -f "${CHIP_TSV}.snv" "$CHIP_TSV"
+INDEL_COUNT=$(($(wc -l < "$INDEL_TSV") - 1))
+if [ "$INDEL_COUNT" -gt 0 ]; then
+  echo "WARNING: ${INDEL_COUNT} indel probe(s) with I/D genotypes cannot be converted and are NOT assessed." >&2
+  echo "  The I/D letters do not give the inserted or deleted bases, so these calls are" >&2
+  echo "  not in the VCF and no later step sees them. They are listed in ${INDEL_TSV}." >&2
+fi
+
 VARIANT_COUNT=$(grep -c . "$CHIP_TSV" || true)
 echo "Input: ${VARIANT_COUNT} genotyped positions"
 
@@ -390,6 +412,7 @@ REJECTED_COUNT=$(run_in "${BCFTOOLS_IMAGE}" \
   bcftools view -H "/genome/${SAMPLE}/raw/${SAMPLE}_liftover_rejected.vcf.gz" 2>/dev/null | wc -l || echo "0")
 echo "  Liftover rejected: ${REJECTED_COUNT} variants"
 echo "  chrM: ${MT_COUNT} variants kept at their rCRS positions (not lifted)"
+echo "  Indel probes (I/D genotypes): ${INDEL_COUNT} not assessed, listed in ${INDEL_TSV}"
 echo ""
 echo "You can now run pipeline steps 6, 7, 11, 25, and 27 on this VCF."
 echo "See docs/chip-data-guide.md for which steps work and their limitations."
