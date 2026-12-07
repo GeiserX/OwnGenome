@@ -1,0 +1,1 @@
+- Stop the report from reading a haplocheck "NO" as proof that the mtDNA comes from one source: it now says no mix of distinguishable mtDNA lineages was found, and that a mix within one maternal line can go unseen.
