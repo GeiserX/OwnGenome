@@ -55,7 +55,7 @@ process Y_STR {
     stub:
     """
     printf 'order\\tpanel\\tmarker\\tcount\\tconfidence\\treads\\tstutter_reads\\tflank_indel_reads\\tq\\tnote\\n1\\tY-12\\tDYS393\\t\\tno call\\t\\t\\t\\t\\tstub\\n' > ${meta.id}_y_str.tsv
-    printf 'marker,value,confidence\\nDYS393,,no call\\n' > ${meta.id}_y_str.csv
+    printf 'marker,value,confidence,scale\\nDYS393,,no call,\\n' > ${meta.id}_y_str.csv
     touch ${meta.id}_y_str.vcf.gz ${meta.id}_y_str.log
 
     cat <<-END_VERSIONS > versions.yml

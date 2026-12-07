@@ -79,7 +79,7 @@ HipSTR --bams <bam> --fasta <reference> --regions regions.bed --str-vcf <sample>
 | File | Contents |
 |---|---|
 | `y_str/${SAMPLE}_y_str.tsv` | one row per marker in FamilyTreeDNA's order: `order`, `panel` (the smallest test that has it), `marker`, `count`, `confidence`, `reads` (reads HipSTR used), `stutter_reads`, `flank_indel_reads`, `q` (HipSTR's posterior), `note` |
-| `y_str/${SAMPLE}_y_str.csv` | `marker,value,confidence` in the same order, for a spreadsheet or a project's table |
+| `y_str/${SAMPLE}_y_str.csv` | `marker,value,confidence,scale` in the same order, for a spreadsheet or a project's table. `scale` is `ftdna` for a count on FamilyTreeDNA's scale, `reference` for a count on the reference's scale (it can differ from FamilyTreeDNA's by a fixed number of repeats), and blank where there is no count |
 | `y_str/${SAMPLE}_y_str.vcf.gz` | HipSTR's calls |
 | `y_str/${SAMPLE}_y_str.log` | HipSTR's log: why it skipped a region |
 

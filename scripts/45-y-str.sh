@@ -14,7 +14,7 @@
 # with no Y to read, is skipped with one line.
 #
 # Output: y_str/<sample>_y_str.tsv     one row per marker: count, confidence, reads, note
-#         y_str/<sample>_y_str.csv     marker,value,confidence in FamilyTreeDNA's order
+#         y_str/<sample>_y_str.csv     marker,value,confidence,scale in FamilyTreeDNA's order
 #         y_str/<sample>_y_str.vcf.gz  HipSTR's calls; y_str/<sample>_y_str.log its log
 set -euo pipefail
 
