@@ -21,7 +21,7 @@ Medications and Phenoconversion (CYP2D6, CYP2C19, CYP2C9, CYP3A4, CYP3A5):
     Drugs affected by CYP2C19: clopidogrel, voriconazole, escitalopram, citalopram, sertraline, amitriptyline, clomipramine, doxepin, imipramine, trimipramine, lansoprazole, omeprazole, pantoprazole, dexlansoprazole.
   WARNING: CYP2C9 genotype phenotype Normal Metabolizer; on fluconazole (moderate CYP2C9 inhibitor). CPIC gives no rule that converts the CYP2C9 phenotype, so no converted phenotype is computed.
     The inhibitor can lower CYP2C9 activity below what the genotype predicts.
-    Drugs affected by CYP2C9: warfarin, phenytoin, flurbiprofen, celecoxib, ibuprofen, lornoxicam, meloxicam, piroxicam, tenoxicam, siponimod.
+    Drugs affected by CYP2C9: warfarin, phenytoin, flurbiprofen, celecoxib, ibuprofen, lornoxicam, meloxicam, piroxicam, tenoxicam, siponimod, fosphenytoin, fluvastatin.
   CYP3A4 -- on ketoconazole (strong CYP3A4 inhibitor): not converted, the report has no result for the gene, so there is no genotype phenotype to convert.
   WARNING: CYP3A5 genotype phenotype Poor Metabolizer; on ketoconazole (strong CYP3A5 inhibitor). CPIC gives no rule that converts the CYP3A5 phenotype, so no converted phenotype is computed.
     Drugs affected by CYP3A5: tacrolimus.
