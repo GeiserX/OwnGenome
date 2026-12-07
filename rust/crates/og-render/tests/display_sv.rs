@@ -331,10 +331,15 @@ fn an_htt_count_of_reduced_penetrance_says_so() {
 /// An expansions section with one flagged recessive-locus row, `extra`
 /// keys added (an invented count, kept apart from any real genotype).
 fn recessive_locus(locus: &str, extra: &str) -> Summary {
+    recessive_alleles(locus, "2/35", "sized/sized", extra)
+}
+
+/// [`recessive_locus`] with the counts and each allele's sizing given.
+fn recessive_alleles(locus: &str, counts: &str, allele_sizing: &str, extra: &str) -> Summary {
     let row = format!(
-        r#"{{"locus": "{locus}", "repeat_count": "2/35", "status": "full_mutation", "normal_max": "3",
+        r#"{{"locus": "{locus}", "repeat_count": "{counts}", "status": "full_mutation", "normal_max": "3",
             "pathologic_min": "30", "support": "SPANNING/SPANNING", "adsp": "9/8", "ci": "2-2/34-36",
-            "sizing": "sized", "allele_sizing": "sized/sized", "zone": "", "zone_label": "",
+            "sizing": "sized", "allele_sizing": "{allele_sizing}", "zone": "", "zone_label": "",
             "zone_citation": ""{extra}}}"#
     );
     summary(&section(
@@ -349,8 +354,46 @@ fn recessive_locus(locus: &str, extra: &str) -> Summary {
     ))
 }
 
-const RECESSIVE_LINE: &str = "Autosomal recessive: one expanded allele is a carrier result unless \
-     the other copy is also expanded or carries another disease-causing change.";
+const RECESSIVE_LINE: &str = "Autosomal recessive: one supported expanded allele and a second \
+     allele of normal size are consistent with carrier status. Short reads cannot rule out another \
+     disease-causing change on the second copy. (Stranger grade: full_mutation)";
+
+/// Only a sized allele is evidence: an unsized one makes the line say the
+/// evidence is unresolved, and two sized expansions say both are expanded.
+/// The raw Stranger grade is named apart in each.
+#[test]
+fn the_recessive_line_follows_the_allele_evidence() {
+    for (counts, sizing, want) in [
+        (
+            "2/35",
+            "sized/low_confidence",
+            "Autosomal recessive: the allele evidence is unresolved (not every allele was sized), \
+             so it is not known whether one or both copies are expanded. Confirm with a clinical \
+             test. (Stranger grade: full_mutation)",
+        ),
+        (
+            "2/35",
+            "flanking/sized",
+            "Autosomal recessive: the allele evidence is unresolved",
+        ),
+        (
+            "33/35",
+            "sized/sized",
+            "Autosomal recessive: both alleles are sized in the expanded range. Confirm with a \
+             clinical test. (Stranger grade: full_mutation)",
+        ),
+    ] {
+        let (txt, page) = reports(&recessive_alleles(
+            "CSTB",
+            counts,
+            sizing,
+            r#", "inheritance": "AR""#,
+        ));
+        assert!(txt.contains(want), "{counts} {sizing}\n{txt}");
+        assert!(!txt.contains("consistent with carrier status"), "{txt}");
+        assert!(frame(&page, "expansions").contains(want), "{page}");
+    }
+}
 
 #[test]
 fn one_expanded_allele_of_a_recessive_locus_reads_as_a_carrier_result() {

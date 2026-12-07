@@ -311,33 +311,67 @@ fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
 
 #[test]
 fn one_fxn_expansion_is_a_carrier_result_and_two_need_confirmation() {
-    for (counts, interval, status, alleles, note) in [
+    const CARRIER: &str = "consistent with carrier status";
+    for (filter, counts, interval, status, alleles, note) in [
         (
+            "PASS",
             "9/80",
             "9-9/78-82",
             "review",
             "unclassified/review",
-            "autosomal recessive: one expanded allele is a carrier result",
+            "autosomal recessive: one supported expanded allele with a second allele of normal size is consistent with carrier status",
         ),
         (
+            "PASS",
             "80/90",
             "78-82/88-92",
             "action",
             "action/action",
             "Both copies are in the size range that causes Friedreich ataxia",
         ),
+        // A borderline allele alone: no expansion is supported, so no
+        // carrier note.
         (
+            "PASS",
             "9/50",
             "9-9/49-51",
             "uncertain",
             "unclassified/uncertain",
             "borderline",
         ),
+        // An expansion with a borderline second allele can cause late-onset
+        // disease.
+        (
+            "PASS",
+            "50/80",
+            "49-51/78-82",
+            "review",
+            "uncertain/review",
+            "This combination can cause Friedreich ataxia, often with a later onset",
+        ),
+        // A second allele without an interval is unresolved.
+        (
+            "PASS",
+            "9/80",
+            "./78-82",
+            "review",
+            "unclassified/review",
+            "the size of the second allele is not resolved",
+        ),
+        // LowDepth supports no expansion, so no carrier note.
+        (
+            "LowDepth",
+            "9/80",
+            "9-9/78-82",
+            "uncertain",
+            "unclassified/uncertain",
+            "does not resolve a clinical size range",
+        ),
     ] {
         let d = Dir::new("repeat-fxn-recessive");
         d.put(
             "S/expansion_hunter/S_eh_stranger.vcf",
-            format!("chr9\t69037286\t.\tA\t<STR80>\t.\tPASS\tREPID=FXN;STR_STATUS=normal,full_mutation;STR_NORMAL_MAX=33;STR_PATHOLOGIC_MIN=56;InheritanceMode=AR\tGT:REPCN:REPCI:SO:ADSP\t1/2:{counts}:{interval}:SPANNING/SPANNING:8/8\n"),
+            format!("chr9\t69037286\t.\tA\t<STR80>\t.\t{filter}\tREPID=FXN;STR_STATUS=normal,full_mutation;STR_NORMAL_MAX=33;STR_PATHOLOGIC_MIN=56;InheritanceMode=AR\tGT:REPCN:REPCI:SO:ADSP\t1/2:{counts}:{interval}:SPANNING/SPANNING:8/8\n"),
         );
         let v = summary(&d, None);
         let data = at(&v, &["sections", "expansions", "data"]);
@@ -349,9 +383,12 @@ fn one_fxn_expansion_is_a_carrier_result_and_two_need_confirmation() {
             alleles,
             "{counts}"
         );
-        assert!(
-            text(at(locus, &["clinical_note"])).contains(note),
-            "{counts}: {locus:?}"
+        let said = text(at(locus, &["clinical_note"]));
+        assert!(said.contains(note), "{filter} {counts}: {locus:?}");
+        assert_eq!(
+            said.contains(CARRIER),
+            note.contains(CARRIER),
+            "{filter} {counts}: {said}"
         );
         assert!(text(at(locus, &["clinical_citation"])).contains("NBK1281"));
         // Stranger's own grade stays as it wrote it.

@@ -34,7 +34,9 @@ const ZFHX3_CITATION: &str = "https://pubmed.ncbi.nlm.nih.gov/38035881/";
 const TAF1_CITATION: &str = "https://pmc.ncbi.nlm.nih.gov/articles/PMC5754783/";
 const FXN_CITATION: &str = "https://www.ncbi.nlm.nih.gov/books/NBK1281/";
 /// Friedreich ataxia needs a disease-causing change on both copies of FXN.
-const FXN_RECESSIVE: &str = "Friedreich ataxia is autosomal recessive: one expanded allele is a carrier result unless the other copy is also expanded or carries another disease-causing change.";
+const FXN_RECESSIVE: &str = "Friedreich ataxia is autosomal recessive: one supported expanded allele with a second allele of normal size is consistent with carrier status. Short reads cannot rule out another disease-causing change on the second copy.";
+const FXN_BORDERLINE_PAIR: &str = "One allele is in the size range that causes Friedreich ataxia and the other is borderline (44–65 GAA). This combination can cause Friedreich ataxia, often with a later onset. Confirm both sizes with a clinical test.";
+const FXN_SECOND_UNRESOLVED: &str = "One allele is in the size range that causes Friedreich ataxia, but the size of the second allele is not resolved, so it is not known whether both copies are expanded. Confirm with a clinical test.";
 const FXN_BIALLELIC: &str = "Both copies are in the size range that causes Friedreich ataxia. Confirm with a clinical test.";
 const TAF1_REFERENCE_NOTE: &str = "This reference repeat is outside the disease-associated TAF1 SVA insertion. Step 50 screens the insertion site if it was assessed. A nearby SVA call needs targeted clinical confirmation of the insertion.";
 const CFTR_R117H: &str = "rs78655421";
@@ -596,10 +598,36 @@ fn apply_clinical_policy(
     };
     // Friedreich ataxia is recessive: one supported expansion is not an
     // affected genotype, so it stays a review result.
+    // The notes count supported expanded alleles (sized, passed, interval
+    // inside the disease range), never a raw count.
     if locus == "FXN" {
-        if allele_status.iter().filter(|s| **s == "action").count() >= 2 {
+        let supported = allele_status.iter().filter(|s| **s == "action").count();
+        if supported >= 2 {
             notes.push(FXN_BIALLELIC);
         } else {
+            if supported == 1 {
+                let other = allele_status.iter().position(|s| *s != "action");
+                let other_n = other.and_then(|i| alleles.get(i)).and_then(|a| str_int(a));
+                // A second allele of normal size: sized, passed, and its
+                // whole interval below the borderline range.
+                let normal_second = other.is_some_and(|i| {
+                    passed
+                        && sizing.get(i) == Some(&Sizing::Sized)
+                        && other_n.is_some_and(|n| {
+                            intervals[i].split_once('-').is_some_and(|(lo, hi)| {
+                                matches!((str_int(lo), str_int(hi)),
+                                    (Some(lo), Some(hi)) if lo <= n && n <= hi && hi < 44)
+                            })
+                        })
+                });
+                notes.push(if other_n.is_some_and(|n| (44..=65).contains(&n)) {
+                    FXN_BORDERLINE_PAIR
+                } else if normal_second {
+                    FXN_RECESSIVE
+                } else {
+                    FXN_SECOND_UNRESOLVED
+                });
+            }
             for s in &mut allele_status {
                 if *s == "action" {
                     *s = "review";
@@ -607,9 +635,6 @@ fn apply_clinical_policy(
             }
             if status == "action" {
                 status = "review";
-            }
-            if alleles.iter().any(|a| str_int(a).is_some_and(|n| n >= 44)) {
-                notes.push(FXN_RECESSIVE);
             }
         }
     }

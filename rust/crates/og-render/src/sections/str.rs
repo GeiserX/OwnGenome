@@ -268,13 +268,14 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
 /// Stranger grades a locus by its longest allele, so one expanded allele of
 /// a recessive locus reads as a full mutation. A locus the catalog marks
 /// autosomal recessive (`inheritance`; RFC1 and FXN in a summary without
-/// it) says so, unless a clinical reading already speaks for it.
-pub fn recessive_text(l: &Value) -> Result<Option<&'static str>, Malformed> {
-    if !clinical_status(l)?.is_empty()
-        || !text_or_empty(l, "status")?
-            .split(',')
-            .any(|s| s == "full_mutation")
-    {
+/// it) says what the allele evidence supports, unless a clinical reading
+/// already speaks for it. Only a sized allele counts as evidence: one
+/// supported expansion beside a sized allele of normal size is consistent
+/// with carrier status, two are both expanded, and anything else is
+/// unresolved. Stranger's raw grade is named apart.
+pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
+    let raw = text_or_empty(l, "status")?;
+    if !clinical_status(l)?.is_empty() || !raw.split(',').any(|s| s == "full_mutation") {
         return Ok(None);
     }
     let inheritance = text_or_empty(l, "inheritance")?;
@@ -283,9 +284,53 @@ pub fn recessive_text(l: &Value) -> Result<Option<&'static str>, Malformed> {
     } else {
         inheritance.split('/').all(|m| m.trim() == "AR")
     };
-    Ok(recessive.then_some(
-        "Autosomal recessive: one expanded allele is a carrier result unless the other copy is also expanded or carries another disease-causing change.",
-    ))
+    if !recessive {
+        return Ok(None);
+    }
+    let counts = text_or_empty(l, "repeat_count")?;
+    let counts: Vec<&str> = counts.split('/').collect();
+    let sizing = text_or_empty(l, "allele_sizing")?;
+    let sizing: Vec<&str> = sizing.split('/').collect();
+    let statuses: Vec<&str> = raw.split(',').collect();
+    let path_min = text_or_empty(l, "pathologic_min")?
+        .trim()
+        .parse::<i64>()
+        .ok();
+    // A record ExpansionHunter did not pass sizes nothing.
+    let filtered = !text_or_empty(l, "filter")?.is_empty();
+    // Each allele: Some(true) a sized expansion, Some(false) a sized allele
+    // below it, None not sized.
+    let alleles: Vec<Option<bool>> = counts
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let n = c.trim().parse::<i64>().ok()?;
+            if filtered || sizing.get(i).copied() != Some("sized") {
+                return None;
+            }
+            Some(if statuses.len() == counts.len() {
+                statuses[i] == "full_mutation"
+            } else {
+                path_min.is_some_and(|m| n >= m)
+            })
+        })
+        .collect();
+    let expanded = alleles.iter().filter(|a| **a == Some(true)).count();
+    let normal = alleles.iter().filter(|a| **a == Some(false)).count();
+    let line = if alleles.len() == 2 && expanded == 1 && normal == 1 {
+        format!(
+            "Autosomal recessive: one supported expanded allele and a second allele of normal size are consistent with carrier status. Short reads cannot rule out another disease-causing change on the second copy. (Stranger grade: {raw})"
+        )
+    } else if alleles.len() == 2 && expanded == 2 {
+        format!(
+            "Autosomal recessive: both alleles are sized in the expanded range. Confirm with a clinical test. (Stranger grade: {raw})"
+        )
+    } else {
+        format!(
+            "Autosomal recessive: the allele evidence is unresolved (not every allele was sized), so it is not known whether one or both copies are expanded. Confirm with a clinical test. (Stranger grade: {raw})"
+        )
+    };
+    Ok(Some(line))
 }
 
 fn shown_flags(d: &Value) -> Result<Vec<&Value>, Malformed> {
@@ -365,7 +410,7 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
         out.push(format!("no thresholds in the catalog ({})", py(n)?));
     }
     if let Some(r) = recessive_text(l)? {
-        out.push(r.to_owned());
+        out.push(r);
     }
     if let Some(m) = at(l, "motif")?.filter(|v| truthy(v)) {
         let locus = py(need(l, "locus", &format!("{PATH}.loci[]"))?)?;
