@@ -195,8 +195,16 @@ fn site_genotype(
     let r = cover
         .iter()
         .find(|r| r.pos == pos && !r.is_block() && usable_alt(r))
-        .or_else(|| cover.iter().find(|r| r.pos == pos && !r.is_block()))
+        // A usable record at the position, then a usable ALT that spans it:
+        // a failed record here (a RefCall or LowQual candidate inside a
+        // called deletion) must not hide the deletion.
+        .or_else(|| {
+            cover
+                .iter()
+                .find(|r| r.pos == pos && !r.is_block() && call_problem(r).is_none())
+        })
         .or_else(|| cover.iter().find(|r| !r.is_block() && usable_alt(r)))
+        .or_else(|| cover.iter().find(|r| r.pos == pos && !r.is_block()))
         // A held spanning ALT conflicts with an overlapping reference block.
         .or_else(|| cover.iter().find(|r| !r.is_block() && has_alt(r)))
         .or_else(|| {
@@ -915,5 +923,38 @@ mod tests {
             ),
             "genotype: A (hemizygous reference, inside the reference block chrM:1500-1600)"
         );
+    }
+
+    #[test]
+    fn a_failed_same_position_record_does_not_hide_a_usable_spanning_deletion() {
+        let rec = |l: &str| Rec::parse(&l.split('\t').collect::<Vec<_>>()).unwrap();
+        for failed in [
+            "chr7\t102\t.\tG\tT,<*>\t0\tRefCall\t.\tGT:DP:GQ\t0/0:15:30",
+            "chr7\t102\t.\tG\tT,<*>\t0\tLowQual\t.\tGT:DP:GQ\t./.:15:5",
+        ] {
+            let g = Region {
+                csq: Csq::default(),
+                records: vec![
+                    rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+                    rec(failed),
+                ],
+            };
+            let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
+            assert_eq!(
+                lines[0],
+                "genotype: this position lies inside the variant called at chr7:100 ACGTA>A, genotype ACGTA/A (heterozygous)",
+                "{failed}"
+            );
+        }
+        // A usable ALT at the position itself still comes first.
+        let g = Region {
+            csq: Csq::default(),
+            records: vec![
+                rec("chr7\t100\t.\tACGTA\tA\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+                rec("chr7\t102\t.\tG\tT\t50\tPASS\t.\tGT:DP:GQ\t0/1:30:50"),
+            ],
+        };
+        let lines = site_genotype(&g, "7", 102, "G", None).unwrap();
+        assert_eq!(lines[0], "genotype: G/T (heterozygous; REF G, ALT T)");
     }
 }

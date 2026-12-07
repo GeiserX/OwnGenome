@@ -1,0 +1,1 @@
+- Lookup no longer lets a failed record at a position (a `RefCall` or `LowQual` candidate) hide a passing deletion that spans it: the genotype line now reports the deletion, and a usable call at the position itself still comes first.
