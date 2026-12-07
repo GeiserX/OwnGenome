@@ -24,16 +24,22 @@ pub struct Locus {
     pub candidates: Vec<usize>,
     pub one_allele_type: bool,
     conflicting_t1k_rows: bool,
+    /// Why the OptiType check does not back T1K's call (see [`disputes`]).
+    second_caller: Option<String>,
 }
 
 impl Locus {
     /// Step 36's T1K rules: HLA-A or HLA-B is not passed to PharmCAT when
     /// an allele has quality 0 or below, or when its tied candidates or an
     /// expression suffix leave an allele PharmCAT acts on uncertain
-    /// ([`pharmcat_ambiguity`]).
+    /// ([`pharmcat_ambiguity`]). Nor when the OptiType check ran and does
+    /// not back T1K's call.
     fn withheld_from_pharmcat(&self) -> bool {
         if !HLA_GENES.contains(&self.gene.as_str()) {
             return false;
+        }
+        if self.second_caller.is_some() {
+            return true;
         }
         let names: Vec<String> = self
             .alleles
@@ -69,6 +75,9 @@ impl Locus {
             .set("one_allele_type", Value::Bool(self.one_allele_type));
         if self.conflicting_t1k_rows {
             o.put("conflicting_t1k_rows", Value::Bool(true));
+        }
+        if let Some(why) = &self.second_caller {
+            o.put("optitype_dispute", s(why));
         }
         if name(&self.gene) == "HFE" {
             o.put("label", s(HFE_LABEL));
@@ -139,6 +148,7 @@ fn locus(gene: &str, alleles: Vec<String>, quals: Vec<String>, n_diff: &str) -> 
         candidates: counts,
         one_allele_type: one,
         conflicting_t1k_rows: false,
+        second_caller: None,
     }
 }
 
@@ -210,8 +220,14 @@ fn both(a: Match, b: Match) -> &'static str {
 }
 
 /// The DQ haplotypes, the DQB1*02 dose and each table allele present or
-/// absent.
-fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Result<Value, String> {
+/// absent. Where the OptiType check does not back T1K's call
+/// ([`disputes`]), T1K alone cannot show an allele absent: only an allele
+/// both callers report stays present, the others are uncertain.
+fn derived(
+    loci: &[Locus],
+    table: &[indexmap::IndexMap<String, String>],
+    disputes: &indexmap::IndexMap<String, Dispute>,
+) -> Result<Value, String> {
     let mut by: indexmap::IndexMap<&str, &Locus> = indexmap::IndexMap::new();
     for l in loci {
         by.entry(name(&l.gene)).or_insert(l);
@@ -288,13 +304,26 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
         let cell = |k: &str| r.get(k).cloned().ok_or_else(|| key_error(k));
         let allele = cell("allele")?;
         let gene = allele.split('*').next().unwrap_or_default();
-        let (l, why) = usable(gene);
-        let state = match l.map(|l| carries(l, &allele)) {
+        let (l, mut why) = usable(gene);
+        let mut state = match l.map(|l| carries(l, &allele)) {
             Some(Match::Yes) => "present",
             Some(Match::No) => "absent",
             Some(Match::Mixed) => "uncertain",
             None => "not_determined",
         };
+        if let Some(d) = disputes.get(gene)
+            && matches!(state, "present" | "absent")
+        {
+            let group = &allele[gene.len()..];
+            let seen = d
+                .optitype
+                .iter()
+                .any(|a| a == group || a.starts_with(&format!("{group}:")));
+            if !(state == "present" && seen) {
+                state = "uncertain";
+                why = format!("OptiType check: {}", d.why);
+            }
+        }
         alleles.push(
             Obj::new()
                 .set("allele", s(&allele))
@@ -320,6 +349,64 @@ fn first_comment(path: &str) -> Result<String, String> {
         .find(|l| l.starts_with('#'))
         .map(|l| pycompat::num::py_strip(l.trim_start_matches('#')).to_owned())
         .unwrap_or_default())
+}
+
+/// A class I gene whose OptiType check does not back T1K's call, as step
+/// 36 reads it: the callers disagree at two fields, or OptiType made no
+/// call or reported one allele. An expression suffix alone is not one:
+/// step 36 passes that pair.
+#[derive(Debug, Clone)]
+struct Dispute {
+    why: String,
+    /// OptiType's two-field alleles (`*57:01`).
+    optitype: Vec<String>,
+}
+
+/// The disputed genes of OptiType's concordance, by gene (`B`).
+fn disputes(ot: Option<&Value>) -> indexmap::IndexMap<String, Dispute> {
+    let mut out = indexmap::IndexMap::new();
+    let Some(Value::Object(ot)) = ot else {
+        return out;
+    };
+    let Some(Value::Array(genes)) = ot.get("genes") else {
+        return out;
+    };
+    for g in genes {
+        let Value::Object(g) = g else { continue };
+        let field = |k: &str| match g.get(k) {
+            Some(Value::Str(v)) => v.as_str(),
+            _ => "",
+        };
+        let note = field("note");
+        let t1k = field("t1k");
+        let why = match field("agree") {
+            "no" if !note.starts_with("T1K's call has an expression suffix") => {
+                "the callers disagree at two fields"
+            }
+            "not compared"
+                if !matches!(t1k, "" | "no call" | "unresolved")
+                    && note.starts_with("a caller made no call") =>
+            {
+                "OptiType made no call"
+            }
+            "not compared" if note.starts_with("OptiType reported only one allele") => {
+                "OptiType reported only one allele"
+            }
+            _ => continue,
+        };
+        let optitype = match field("optitype") {
+            "no call" => Vec::new(),
+            calls => calls.split('/').map(|a| a.trim().to_owned()).collect(),
+        };
+        out.insert(
+            name(field("gene")).to_owned(),
+            Dispute {
+                why: why.to_owned(),
+                optitype,
+            },
+        );
+    }
+    out
 }
 
 /// OptiType's concordance with T1K per class I gene, or why it did not run.
@@ -528,6 +615,8 @@ pub fn hla(c: &Ctx<'_>) -> Out {
             );
         }
     }
+    let ot = optitype(c)?;
+    let disputes = disputes(ot.as_ref());
     let loci: Vec<_> = calls
         .into_values()
         .map(|(mut row, evidence)| {
@@ -535,14 +624,15 @@ pub fn hla(c: &Ctx<'_>) -> Out {
                 row = locus(&row.gene, Vec::new(), Vec::new(), "");
                 row.conflicting_t1k_rows = true;
             }
+            row.second_caller = disputes.get(name(&row.gene)).map(|d| d.why.clone());
             row
         })
         .collect();
     let table = bin_rows(&allele_table(c))?;
     let mut out = Obj::new()
         .set("loci", Value::Array(loci.iter().map(Locus::json).collect()))
-        .set("derived", derived(&loci, &table)?);
-    if let Some(o) = optitype(c)? {
+        .set("derived", derived(&loci, &table, &disputes)?);
+    if let Some(o) = ot {
         out.put("optitype", o);
     }
     if let Some(k) = kir(c)? {
@@ -674,6 +764,140 @@ mod tests {
         let (b5701, withheld) = state(&sec, "B*57:01");
         assert_eq!(b5701, Value::Str("present".into()));
         assert_eq!(withheld, Value::Bool(false));
+    }
+
+    /// The reason a table allele carries, and a locus field.
+    fn reason(sec: &Value, allele: &str) -> Value {
+        list(get(get(get(sec, "data"), "derived"), "alleles"))
+            .iter()
+            .find(|r| get(r, "allele") == &Value::Str(allele.into()))
+            .map(|r| get(r, "reason").clone())
+            .unwrap()
+    }
+
+    fn locus_field(sec: &Value, gene: &str, k: &str) -> Value {
+        match list(get(get(sec, "data"), "loci"))
+            .iter()
+            .find(|l| get(l, "gene") == &Value::Str(gene.into()))
+            .unwrap()
+        {
+            Value::Object(m) => m.get(k).cloned().unwrap_or(Value::Null),
+            _ => panic!(),
+        }
+    }
+
+    /// Step 08's concordance rows for HLA-B and HLA-C (`Agree`, `Note`).
+    fn with_concordance(d: &Dir, genotype: &str, b: [&str; 3], c: [&str; 3]) -> Value {
+        d.put(
+            "S/hla_optitype/S_hla_concordance.tsv",
+            format!(
+                "Gene\tT1K\tOptiType\tAgree\tNote\n\
+                 HLA-B\t{}\t{}\t{}\t{}\n\
+                 HLA-C\t*06:02/*07:01\t{}\t{}\t{}\n",
+                "-", b[0], b[1], b[2], c[0], c[1], c[2]
+            ),
+        );
+        let sec = hla(d, genotype);
+        std::fs::remove_file(d.path("S/hla_optitype/S_hla_concordance.tsv")).unwrap();
+        sec
+    }
+
+    #[test]
+    fn an_optitype_dispute_leaves_drug_alleles_uncertain_and_withholds_the_gene() {
+        let d = Dir::new("hla-optitype-dispute");
+        let other = "HLA-B\t2\tHLA-B*07:02:01\t10\t60\tHLA-B*08:01:01\t9\t48\n\
+                     HLA-C\t2\tHLA-C*06:02:01\t10\t60\tHLA-C*07:01:01\t9\t48\n";
+        let carrier = "HLA-B\t2\tHLA-B*57:01:01\t10\t60\tHLA-B*07:02:01\t9\t48\n\
+                       HLA-C\t2\tHLA-C*06:02:01\t10\t60\tHLA-C*07:01:01\t9\t48\n";
+        let agree = ["*06:02/*07:01", "yes", "-"];
+        let disagree = "the callers disagree at two fields; step 36 does not pass it to PharmCAT";
+        let uncertain = Value::Str("uncertain".into());
+        let why = Value::Str("OptiType check: the callers disagree at two fields".into());
+
+        // T1K has no B*57:01; OptiType reports it. Absence is not shown.
+        let sec = with_concordance(&d, other, ["*57:01/*08:01", "no", disagree], agree);
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (uncertain.clone(), Value::Bool(true))
+        );
+        assert_eq!(reason(&sec, "B*57:01"), why);
+        assert_eq!(state(&sec, "B*58:01").0, uncertain);
+        assert_eq!(
+            locus_field(&sec, "HLA-B", "optitype_dispute"),
+            Value::Str("the callers disagree at two fields".into())
+        );
+        assert_eq!(locus_field(&sec, "HLA-C", "optitype_dispute"), Value::Null);
+        assert_eq!(state(&sec, "C*06:02").0, Value::Str("present".into()));
+
+        // Both callers report B*57:01: it stays present; the gene is withheld.
+        let sec = with_concordance(&d, carrier, ["*57:01/*08:01", "no", disagree], agree);
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (Value::Str("present".into()), Value::Bool(true))
+        );
+        assert_eq!(state(&sec, "B*58:01").0, uncertain);
+
+        // OptiType made no call: T1K's B*57:01 is not backed.
+        let sec = with_concordance(
+            &d,
+            carrier,
+            [
+                "no call",
+                "not compared",
+                "a caller made no call; step 36 does not pass it to PharmCAT",
+            ],
+            agree,
+        );
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (uncertain.clone(), Value::Bool(true))
+        );
+        assert_eq!(
+            reason(&sec, "B*57:01"),
+            Value::Str("OptiType check: OptiType made no call".into())
+        );
+
+        // An HLA-C dispute makes C*06:02 uncertain; HLA-C never goes to PharmCAT.
+        let sec = with_concordance(
+            &d,
+            carrier,
+            ["*57:01/*07:02", "yes", "-"],
+            ["*06:02/*12:03", "no", "the callers disagree at two fields"],
+        );
+        assert_eq!(state(&sec, "C*06:02").0, Value::Str("present".into()));
+        assert_eq!(
+            locus_field(&sec, "HLA-C", "withheld_from_pharmcat"),
+            Value::Bool(false)
+        );
+        let sec = with_concordance(
+            &d,
+            other.replace("C*06:02:01", "C*12:03:01").as_str(),
+            ["*07:02/*08:01", "yes", "-"],
+            ["*06:02/*07:01", "no", "the callers disagree at two fields"],
+        );
+        assert_eq!(state(&sec, "C*06:02").0, uncertain);
+
+        // Controls: agreement, and an expression suffix alone, change nothing.
+        for b in [
+            ["*57:01/*07:02", "yes", "-"],
+            [
+                "*57:01/*07:02",
+                "no",
+                "T1K's call has an expression suffix, which OptiType never calls; step 36 passes it to PharmCAT without the suffix",
+            ],
+        ] {
+            let sec = with_concordance(&d, carrier, b, agree);
+            assert_eq!(
+                state(&sec, "B*57:01"),
+                (Value::Str("present".into()), Value::Bool(false)),
+                "{b:?}"
+            );
+            assert_eq!(
+                state(&sec, "B*58:01").0,
+                Value::Str("absent".into()),
+                "{b:?}"
+            );
+        }
     }
 
     #[test]

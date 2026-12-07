@@ -116,6 +116,20 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 .collect::<Read<_>>()?;
             out.table(&["Gene", "Alleles (T1K quality)"], rows);
             out.lines = hla::hla_derived_lines(get(d, "derived"))?;
+            // Step 08's OptiType check, as the reports print it. A gene the
+            // check does not back is withheld from PharmCAT.
+            if let Some(ot) = get(d, "optitype").filter(|v| truthy(v)) {
+                for (gene, line) in hla::hla_optitype_lines(ot)? {
+                    out.lines.push(if gene.is_empty() {
+                        format!("OptiType check: {line}")
+                    } else {
+                        format!("OptiType check, {gene}: {line}")
+                    });
+                }
+            }
+            out.attention |= array(d, "loci")?
+                .iter()
+                .any(|l| truthy(val(l, "optitype_dispute")));
         }
         "locityper" => {
             let d = summary.section("locityper").data;
@@ -173,6 +187,50 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The live HLA card names a locus the OptiType check does not back,
+    /// prints the check as the reports do, and asks for attention.
+    #[test]
+    fn hla_card_shows_the_optitype_check_and_flags_a_dispute() {
+        let summary = |dispute: &str, agree: &str| {
+            Summary::parse(&format!(
+                r#"{{"sections":{{"hla":{{"state":"ok","data":{{
+                "loci":[{{"gene":"HLA-B","alleles":["HLA-B*07:02:01","HLA-B*08:01:01"],
+                "quality":["60","48"],"low_confidence":false,"withheld_from_pharmcat":{withheld},
+                "candidates":[1,1],"one_allele_type":false{dispute}}}],
+                "derived":{{}},
+                "optitype":{{"reason":"","genes":[{{"gene":"HLA-B","t1k":"*07:02/*08:01",
+                "optitype":"*57:01/*08:01","agree":"{agree}","note":"-"}}]}}}}}}}}}}"#,
+                withheld = !dispute.is_empty(),
+            ))
+            .expect("summary")
+        };
+        let disputed = summary(
+            r#","optitype_dispute":"the callers disagree at two fields""#,
+            "no",
+        );
+        let out = card("hla", &disputed).expect("HLA card");
+        assert!(out.attention);
+        assert!(
+            out.lines.contains(
+                &"OptiType check, HLA-B: disagree: T1K *07:02/*08:01, OptiType *57:01/*08:01"
+                    .to_owned()
+            ),
+            "{:?}",
+            out.lines
+        );
+        let table = out.table.expect("HLA rows");
+        let rows = array(&table, "rows").expect("HLA rows");
+        assert_eq!(
+            rows,
+            &[strings([
+                "HLA-B",
+                "HLA-B*07:02:01 (quality 60) / HLA-B*08:01:01 (quality 48); OptiType check: the callers disagree at two fields, not passed to PharmCAT",
+            ])]
+        );
+        let agreed = card("hla", &summary("", "yes")).expect("HLA card");
+        assert!(!agreed.attention);
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {

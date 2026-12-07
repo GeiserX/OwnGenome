@@ -71,6 +71,8 @@ pub fn hla_text(locus: &Value) -> Result<String, Malformed> {
         txt += "; T1K reported conflicting rows for this locus";
     } else if get(locus, "low_confidence", p)?.is_some_and(truthy) {
         txt += "; low confidence (T1K quality 0 or below)";
+    } else if let Some(why) = get(locus, "optitype_dispute", p)?.filter(|v| truthy(v)) {
+        txt += &format!("; OptiType check: {}", py(why)?);
     } else if withheld {
         txt += "; ambiguous for PharmCAT (tied candidates or an expression suffix)";
     }
