@@ -200,9 +200,20 @@ fi
 # every record under -f PASS, so fall back to '.,PASS' only when no record is PASS.
 HAS_PASS=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   sh -c "bcftools view -H -f PASS '$(cpath "$VCF")' | head -n 1 | wc -l")
+# A file with some PASS records is screened on PASS only, so its FILTER '.'
+# calls (no filter applied, as GATK ApplyVQSR leaves the indels in SNP mode)
+# are not screened. Count those that carry an ALT allele on the shared contigs;
+# a count above 0 goes into the hits header (##PGP_CLINVAR_DOT_OMITTED) and
+# the report.
+DOT_OMITTED=0
 if [ "$HAS_PASS" -gt 0 ]; then
   FILTER="PASS"
   echo "Filter mode: PASS records only"
+  DOT_OMITTED=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+    bash -o pipefail -c "bcftools view -H -f . -T '$(cpath "$SAMPLE_TARGETS")' -i 'GT~\"[1-9]\"' '$(cpath "$VCF")' | wc -l" | tr -d ' ')
+  if [ "${DOT_OMITTED:-0}" -gt 0 ]; then
+    echo "NOTICE: ${DOT_OMITTED} calls with FILTER '.' (no filter applied) are not screened: ${VCF} has PASS records, so only those are read"
+  fi
 else
   FILTER=".,PASS"
   echo "NOTICE: ${VCF} has no PASS record; using records with FILTER '.' or PASS"
@@ -302,11 +313,12 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"
 # Store the producer's record count in the VCF header so step 39 can
 # reject a truncated copy that ends on a complete record or header line.
-awk -v gq="$MIN_GQ" -v dp="$MIN_DP" '
+awk -v gq="$MIN_GQ" -v dp="$MIN_DP" -v dot="${DOT_OMITTED:-0}" '
   NR == FNR { if ($0 !~ /^#/) n++; next }
   /^#CHROM/ {
     print "##PGP_CLINVAR_HIT_COUNT=" n+0
     if (gq != 30 || dp != 10) print "##PGP_CALL_FLOOR=GQ=" gq ",DP=" dp
+    if (dot > 0) print "##PGP_CLINVAR_DOT_OMITTED=" dot
   }
   { print }
 ' "${HITS}.part" "${HITS}.part" > "${HITS}.header"

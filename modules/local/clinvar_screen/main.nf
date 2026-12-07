@@ -146,9 +146,18 @@ process CLINVAR_SCREEN {
     fi
 
     # Step 2: PASS records, or '.,PASS' when the caller never writes PASS
+    # A file with some PASS records is screened on PASS only, so its FILTER '.'
+    # calls (no filter applied) are not screened. Count those that carry an
+    # ALT allele on the shared contigs; a count above 0 goes into the hits
+    # header (##PGP_CLINVAR_DOT_OMITTED) and the report, as scripts/06 does.
     HAS_PASS=\$( (bcftools view -H -f PASS ${vcf} || true) | head -n 1 | wc -l)
+    DOT_OMITTED=0
     if [ "\${HAS_PASS}" -gt 0 ]; then
         FILTER=PASS
+        DOT_OMITTED=\$(bcftools view -H -f . -T sample_targets.tsv -i 'GT~"[1-9]"' ${vcf} | wc -l | tr -d ' ')
+        if [ "\${DOT_OMITTED}" -gt 0 ]; then
+            echo "NOTICE: \${DOT_OMITTED} calls with FILTER '.' (no filter applied) are not screened: ${vcf} has PASS records, so only those are read"
+        fi
     else
         FILTER=.,PASS
         echo "NOTICE: ${vcf} has no PASS record; using records with FILTER '.' or PASS"
@@ -220,9 +229,12 @@ process CLINVAR_SCREEN {
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
     # Keep the record count with the VCF so step 39 can detect a truncated copy.
     og clinvar join-adjacent --mode tag hits_untagged.vcf > hits_tagged.vcf
-    awk -v l="${floor_line}" '
+    awk -v l="${floor_line}" -v dot="\${DOT_OMITTED}" '
         NR == FNR { if (\$0 !~ /^#/) n++; next }
-        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l }
+        /^#CHROM/ {
+            print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l
+            if (dot > 0) print "##PGP_CLINVAR_DOT_OMITTED=" dot
+        }
         { print }
     ' hits_tagged.vcf hits_tagged.vcf > ${meta.id}_clinvar_hits.vcf
 

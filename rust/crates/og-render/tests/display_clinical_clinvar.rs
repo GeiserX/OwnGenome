@@ -173,6 +173,31 @@ fn the_review_list_never_touches_the_counts() {
 }
 
 #[test]
+fn unscreened_unfiltered_calls_are_counted_in_both_reports() {
+    let label = "Calls with FILTER '.' (no filter applied) not screened, \
+        because the file also has PASS records";
+    let section = clinvar(None).replacen(
+        r#""count": 1,"#,
+        r#""count": 1, "unfiltered_not_screened": 3,"#,
+        1,
+    );
+    let [text, html] = reports(&section);
+    assert!(
+        text.contains(&format!("  {label}: 3 (any P/LP allele")),
+        "{text}"
+    );
+    assert!(html.contains(&format!(
+        r#"<span class="label">{}</span><span class="value"><span class="badge badge-yellow">3<"#,
+        label.replace('\'', "&#x27;")
+    )), "{html}");
+    assert!(
+        html.contains("Any P/LP allele among the unscreened calls is missing from this screen")
+    );
+    let [plain, plain_html] = reports(&clinvar(None));
+    assert!(!plain.contains("not screened") && !plain_html.contains("not screened"));
+}
+
+#[test]
 fn a_list_that_was_not_checked_never_reads_as_zero() {
     let skipped = r#"{"checked": false, "note": "not checked: run setup.sh --refresh clinvar",
         "count": null, "hits": []}"#;

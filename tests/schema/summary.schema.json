@@ -557,6 +557,10 @@
             }
            }
           },
+          "unfiltered_not_screened": {
+           "type": "integer",
+           "minimum": 1
+          },
           "call_floor": {
            "type": "object",
            "required": [

@@ -306,6 +306,34 @@ fn either_clinvar_call_floor_marks_a_hit_as_low_confidence() {
 }
 
 #[test]
+fn unscreened_unfiltered_calls_reach_the_summary() {
+    // A file with PASS and FILTER '.' calls is screened on PASS only; step 06
+    // counts the '.' calls it left out in the hits header.
+    let d = Sample::new("clinvar-dot-omitted", "S");
+    let vcf = VCF.replacen("#CHROM", "##PGP_CLINVAR_DOT_OMITTED=2\n#CHROM", 1);
+    d.put(
+        CLINVAR,
+        format!(
+            "{vcf}chr1\t100\t.\tC\tT\t50\tPASS\tGENEINFO=GENEA:11;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_single_submitter\tGT:GQ:DP\t0/1:50:40\n"
+        ),
+    );
+    let summary = d.collect();
+    expect(data(&summary, "clinvar"), "unfiltered_not_screened", "2");
+    // Without the line (a file with no '.' call left out) the key is absent.
+    let plain = Sample::new("clinvar-dot-none", "S");
+    plain.put(
+        CLINVAR,
+        format!(
+            "{VCF}chr1\t100\t.\tC\tT\t50\tPASS\tGENEINFO=GENEA:11;CLNSIG=Pathogenic;CLNREVSTAT=criteria_provided,_single_submitter\tGT:GQ:DP\t0/1:50:40\n"
+        ),
+    );
+    let summary = plain.collect();
+    assert!(
+        matches!(data(&summary, "clinvar"), Value::Object(m) if !m.contains_key("unfiltered_not_screened"))
+    );
+}
+
+#[test]
 fn cpsr_preserves_genotype_and_mode_of_inheritance() {
     let d = Sample::new("cpsr-inheritance", "S");
     d.gzip(

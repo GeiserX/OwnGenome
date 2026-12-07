@@ -99,6 +99,9 @@ pub(super) fn card(summary: &Summary) -> Read<Adapter> {
             cell(&below),
         );
     }
+    if let Some(n) = clinvar::unfiltered_not_screened(&D::of(&sec))? {
+        out.fact(clinvar::UNFILTERED_LABEL, n);
+    }
     let hits = array(d, "hits")?;
     let mut table = Vec::new();
     let mut viewer = Vec::new();
@@ -311,6 +314,21 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn unscreened_unfiltered_calls_are_counted_in_live_facts() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":0, "by_stars":{}, "low_confidence":0, "call_floor":{"GQ":30,"DP":10},
+              "unfiltered_not_screened":3, "hits":[]}}}}"#,
+        )
+        .unwrap();
+        let facts = card(&summary).unwrap().facts;
+        assert!(
+            facts.contains(&strings([clinvar::UNFILTERED_LABEL, "3"])),
+            "{facts:?}"
+        );
     }
 
     #[test]

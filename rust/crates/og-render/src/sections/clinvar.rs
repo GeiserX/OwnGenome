@@ -355,6 +355,18 @@ fn floor_lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     Ok(out)
 }
 
+/// The label of the calls step 06 did not screen: FILTER '.' calls in a file
+/// that also has PASS records, where only PASS records are read.
+pub const UNFILTERED_LABEL: &str = "Calls with FILTER '.' (no filter applied) not screened, \
+    because the file also has PASS records";
+
+/// The count of unscreened FILTER '.' calls, when step 06 left any out.
+pub fn unfiltered_not_screened(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    d.opt("unfiltered_not_screened")?
+        .map(|n| n.text())
+        .transpose()
+}
+
 /// The call floor's GQ and DP, `None` when the summary has none.
 fn floor(d: &D<'_>) -> Result<(String, String), Malformed> {
     match d.opt("call_floor")? {
@@ -565,6 +577,11 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         d.s("count")?
     ));
     w.extend(floor_lines(&d)?.into_iter().map(|line| format!("  {line}")));
+    if let Some(n) = unfiltered_not_screened(&d)? {
+        w.push(format!(
+            "  {UNFILTERED_LABEL}: {n} (any P/LP allele among them is missing from this screen; docs/06-clinvar-screen.md)"
+        ));
+    }
     w.push(format!("  ClinVar file date: {}", clinvar_release(s)?));
     let hits = d.at("hits")?;
     if hits.truthy() {
@@ -740,6 +757,19 @@ fn screen_card(s: &Summary, d: &D<'_>) -> Result<Card, Malformed> {
                 Inline::Badge(held.to_string(), Colour::Yellow),
             ),
         );
+    }
+    if let Some(n) = unfiltered_not_screened(d)? {
+        body.insert(
+            1,
+            Line::Stat(
+                UNFILTERED_LABEL.to_owned(),
+                Inline::Badge(n, Colour::Yellow),
+            ),
+        );
+        body.push(Line::Note(
+            "Any P/LP allele among the unscreened calls is missing from this screen (docs/06-clinvar-screen.md)."
+                .to_owned(),
+        ));
     }
     if let Some(freq) = freq_line(d)? {
         body.push(Line::Note(freq));

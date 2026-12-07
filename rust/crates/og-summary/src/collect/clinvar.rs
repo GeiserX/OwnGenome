@@ -897,6 +897,26 @@ pub struct ClinVar {
     /// Step 06's conflicting records some labs call pathogenic, when it
     /// wrote their table.
     pub conflicting: Option<Value>,
+    /// The calls with FILTER '.' (no filter applied) that carry an ALT
+    /// allele and that step 06 did not screen, because the file also has
+    /// PASS records (`##PGP_CLINVAR_DOT_OMITTED`); `None` when there are none.
+    pub unfiltered_not_screened: Option<i128>,
+}
+
+/// `##PGP_CLINVAR_DOT_OMITTED=<n>` of the hits VCF's header, when above 0.
+fn unfiltered_not_screened(path: &str) -> Option<i128> {
+    use std::io::BufRead;
+    let reader = og_io::open(path).ok()?;
+    reader
+        .lines()
+        .map_while(Result::ok)
+        .take_while(|line| line.starts_with("##"))
+        .filter_map(|line| {
+            line.strip_prefix("##PGP_CLINVAR_DOT_OMITTED=")
+                .and_then(|n| crate::int(n.trim()).ok())
+        })
+        .last()
+        .filter(|n| *n > 0)
 }
 
 impl ClinVar {
@@ -966,6 +986,7 @@ impl ClinVar {
             cdna_scan,
             deep_intronic,
             conflicting,
+            unfiltered_not_screened: unfiltered_not_screened(&hits.path),
         })
     }
 
@@ -992,6 +1013,9 @@ impl ClinVar {
             Value::Int((self.hits.len() - sure.len()) as i128),
         );
         m.insert("call_floor".into(), self.floor.to_json());
+        if let Some(n) = self.unfiltered_not_screened {
+            m.insert("unfiltered_not_screened".into(), Value::Int(n));
+        }
         m.insert(
             "frequency".into(),
             obj([
