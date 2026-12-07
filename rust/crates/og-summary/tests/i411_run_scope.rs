@@ -232,6 +232,35 @@ fn intervals_the_run_manifest_records_make_a_whole_genome_run_partial() {
     for key in GENOME_WIDE {
         assert_eq!(st(at(&v, &["sections", key, "partial"])), mark, "{key}");
     }
+    // ROH saw sites on every autosome, but only inside the intervals: no
+    // genome-wide F_ROH, relationship band or UPD flag; the runs it saw stay.
+    let roh = at(&v, &["sections", "roh", "data"]);
+    assert_eq!(at(roh, &["relationship"]), &Value::Null, "{roh:?}");
+    assert_eq!(at(roh, &["upd_flag"]), &Value::Null, "{roh:?}");
+    assert_eq!(at(roh, &["f_roh"]), &Value::Null, "{roh:?}");
+    assert!(
+        matches!(at(roh, &["autosomal_over_5mb"]), Value::Array(a) if a.len() == 1),
+        "{roh:?}"
+    );
+    assert_eq!(at(roh, &["scope", "partial"]), &Value::Bool(true));
+    assert!(
+        st(at(roh, &["scope", "note"])).starts_with("Interval-restricted run"),
+        "{roh:?}"
+    );
+}
+
+#[test]
+fn a_whole_genome_run_keeps_its_roh_relationship_band() {
+    let names = autosomes();
+    let contigs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let d = folder("roh-whole", &contigs);
+    let v = collect(&d);
+    let roh = at(&v, &["sections", "roh", "data"]);
+    assert!(
+        matches!(at(roh, &["relationship"]), Value::Str(_)),
+        "{roh:?}"
+    );
+    assert!(!matches!(at(roh, &["f_roh"]), Value::Null), "{roh:?}");
 }
 
 #[test]
