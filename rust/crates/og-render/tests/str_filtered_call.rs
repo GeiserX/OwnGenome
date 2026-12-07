@@ -92,3 +92,54 @@ fn a_filtered_expansion_flag_reads_not_assessed_in_both_reports() {
         .unwrap_or_else(|| panic!("no DMPK line: {txt}"));
     assert!(flagged.contains("not assessed"), "{flagged}");
 }
+
+/// An FMR1 record with two spanning reads per allele.
+fn fmr1(filter: &str) -> String {
+    format!(
+        "chrX\t147912050\t.\tG\t<STR95>\t.\t{filter}\tREPID=FMR1;STR_STATUS=normal,pre_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1/2:30/95:30-30/93-97:SPANNING/SPANNING:2/2:3/3:0/0\n"
+    )
+}
+
+#[test]
+fn a_filtered_call_under_a_locus_policy_reads_not_assessed_and_keeps_its_note() {
+    let (txt, page) = reports("lowdepth-fmr1", &fmr1("LowDepth"));
+    for doc in [&txt, &page] {
+        assert!(
+            doc.contains(
+                "not assessed (ExpansionHunter filter LowDepth; Stranger: normal,pre_mutation)"
+            ),
+            "{doc}"
+        );
+        assert!(!doc.contains("uncertain (Stranger"), "{doc}");
+        assert!(!doc.contains("follow-up (Stranger"), "{doc}");
+    }
+    let flagged = txt
+        .lines()
+        .find(|l| l.trim_start().starts_with("FMR1") && l.contains("30/95"))
+        .unwrap_or_else(|| panic!("no FMR1 line: {txt}"));
+    assert!(flagged.contains("not assessed"), "{flagged}");
+    // The locus note stays beside the filtered reading.
+    for doc in [&txt, &page] {
+        assert!(
+            doc.contains("does not resolve a clinical size range"),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
+fn a_call_with_no_filter_result_is_not_graded_as_passed() {
+    let (txt, page) = reports(
+        "dot-normal",
+        &dmpk(".", "normal,normal", "5/12", "5-5/12-12"),
+    );
+    for doc in [&txt, &page] {
+        assert!(
+            doc.contains(
+                "not assessed (no ExpansionHunter filter result, FILTER .; Stranger: normal,normal)"
+            ),
+            "{doc}"
+        );
+        assert!(!doc.contains("within the usual size range"), "{doc}");
+    }
+}

@@ -645,10 +645,18 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             // and the sentence names the allele of reduced penetrance.
             let alleles = repeats::penetrance_alleles(l)?;
             let (title, said) = if let Some(f) = filter.as_deref() {
-                (
-                    format!("{name} repeat flag from a call that failed its filter"),
+                let why = if f == "." {
+                    "Its filter status is unavailable (FILTER .: no filter was applied to the call)"
+                        .to_owned()
+                } else {
                     format!(
-                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". ExpansionHunter did not pass this call ({f}: too little depth at the locus or too few reads across the repeat's edges), so the size is not reliable and the result is not assessed. Confirm it with a clinical repeat test before acting on it."
+                        "ExpansionHunter did not pass this call ({f}: too little depth at the locus or too few reads across the repeat's edges)"
+                    )
+                };
+                (
+                    format!("{name} repeat flag from a call that did not pass its filter"),
+                    format!(
+                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". {why}, so the size is not reliable and the result is not assessed. Confirm it with a clinical repeat test before acting on it."
                     ),
                 )
             } else if let Some(note) = note {
@@ -1355,7 +1363,7 @@ mod tests {
         assert_eq!(filtered[0].level, Level::Review);
         assert_eq!(
             filtered[0].title,
-            "DMPK repeat flag from a call that failed its filter"
+            "DMPK repeat flag from a call that did not pass its filter"
         );
         assert!(
             filtered[0]
@@ -1378,6 +1386,45 @@ mod tests {
         assert_eq!(
             text(&list(&rows[0])[2]),
             "not assessed (ExpansionHunter filter LowDepth; Stranger: normal,full_mutation)"
+        );
+
+        // FILTER `.`: no filter was applied, so the call was never passed.
+        let dot = findings_of(&locus(r#", "filter": ".""#));
+        assert_eq!(dot.len(), 1);
+        assert_eq!(dot[0].level, Level::Review);
+        assert!(
+            dot[0]
+                .text
+                .contains("Its filter status is unavailable (FILTER .")
+                && !dot[0].text.contains("ExpansionHunter did not pass"),
+            "{}",
+            dot[0].text
+        );
+    }
+
+    /// A filtered call under a locus policy (FMR1 premutation range) reads
+    /// not assessed in the table and keeps the locus note beside it.
+    #[test]
+    fn a_filtered_call_under_a_locus_policy_reads_not_assessed() {
+        let summary = parse(
+            r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+                "loci": [{"locus": "FMR1", "repeat_count": "30/95", "status": "normal,pre_mutation",
+                "normal_max": "44", "pathologic_min": "201", "ci": "30-30/93-97",
+                "sizing": "low_confidence", "allele_sizing": "sized/low_confidence", "zone": "",
+                "filter": "LowDepth", "clinical_status": "uncertain",
+                "clinical_note": "Synthetic locus note."}],
+                "unsized": ["FMR1"], "intermediate": []}}"#,
+        );
+        let table = card("expansions", &summary).unwrap().table.unwrap();
+        let Value::Array(rows) = val(&table, "rows") else {
+            panic!("{table:?}")
+        };
+        let shown = text(&list(&rows[0])[2]);
+        assert!(
+            shown.starts_with(
+                "not assessed (ExpansionHunter filter LowDepth; Stranger: normal,pre_mutation); Synthetic locus note."
+            ),
+            "{shown}"
         );
     }
 

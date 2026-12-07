@@ -828,8 +828,10 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         // ExpansionHunter's LowDepth (locus depth under 10x or too few
         // reads across a breakend) can miss an expanded allele, whatever the
         // spanning reads of the allele it did see: no allele of a record that
-        // failed a filter reads as sized.
-        let failed_filter = !matches!(r[6].as_str(), "PASS" | "." | "");
+        // failed a filter reads as sized. FILTER `.` means no filter was
+        // applied (VCF 4.2, section 1.6.1): the call was never passed, so it
+        // is kept with its count but not graded as a passed call either.
+        let failed_filter = r[6] != "PASS";
         if failed_filter {
             for z in &mut sizing {
                 if z.read() {
@@ -878,7 +880,7 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .set("zone_label", s(""))
             .set("zone_citation", s(""));
         if failed_filter {
-            item.put("filter", s(&r[6]));
+            item.put("filter", s(if r[6].is_empty() { "." } else { &r[6] }));
         }
         let sized: Vec<i128> = counts
             .iter()

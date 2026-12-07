@@ -315,6 +315,8 @@ fn a_repeat_that_failed_its_filter_is_never_read_as_sized() {
     for (filter, sizing, in_unsized) in [
         ("PASS", "sized", false),
         ("LowDepth", "low_confidence", true),
+        // `.`: no filter was applied, so the call was never passed.
+        (".", "low_confidence", true),
     ] {
         let d = Dir::new("repeat-filter-lowdepth");
         d.put(
