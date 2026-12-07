@@ -189,7 +189,7 @@ impl Level {
                 ("CAF", "Central African rainforest"),
                 ("SAF", "Southern Africa"),
                 ("NWE", "Northwestern Europe"),
-                ("NEE", "Northeastern Europe"),
+                ("NEE", "Northeastern Europe (mostly Finnish references)"),
                 ("IBE", "Iberia"),
                 ("ITA", "Italy"),
                 ("SAR", "Sardinia"),
@@ -697,6 +697,12 @@ mod tests {
         assert_eq!(label(Level::Region, "XYZ"), "XYZ");
         assert_eq!(groups_of("Basque"), Some(("WEA", "IBE")));
         assert_eq!(groups_of("ASW"), None);
+        // NEE pools about 98 Finns with 25 Russians, unweighted: the label
+        // says its frequencies are mostly Finnish.
+        assert_eq!(
+            label(Level::Region, "NEE"),
+            "Northeastern Europe (mostly Finnish references)"
+        );
         assert_eq!(GROUPS.len(), 72);
     }
 

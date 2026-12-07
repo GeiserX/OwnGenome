@@ -1,0 +1,1 @@
+- The fine ancestry report labels the NEE group "Northeastern Europe (mostly Finnish references)", as about 98 of its 123 reference people are Finnish, and the step guide says its frequencies lean towards Finnish ancestry.
