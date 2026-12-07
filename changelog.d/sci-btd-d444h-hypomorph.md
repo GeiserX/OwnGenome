@@ -1,0 +1,1 @@
+- The ACMG rules table and the clinical-filter docs now say that the BTD p.Asp444His hypomorph is set aside, so a pair of it with a severe allele (partial biotinidase deficiency) is not reported yet.

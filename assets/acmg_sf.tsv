@@ -34,9 +34,9 @@
 #   sv_regions      other regions whose class 4 or 5 deletion counts for this gene, as chrom:start-end
 #                   (1-based) and a name; "."
 #   severity        alleles that do not count as a full loss of function, separated by ";": each is
-#                   hypomorph or pseudodeficiency, then chrom:pos:ref:alt, then a name. A
-#                   pseudodeficiency allele is set aside; a hypomorph allele counts, but the finding says
-#                   partial, not profound. "." for none
+#                   hypomorph or pseudodeficiency, then chrom:pos:ref:alt, then a name. Both are set
+#                   aside and listed apart: a hypomorph does not count toward a pair yet, so a hypomorph
+#                   in trans with a severe allele (BTD partial deficiency) is not reported. "." for none
 #   sf_version      the ACMG SF list version that added the gene (Table 1)
 #   table_text      Table 1's "Variants to report" text, quoted as the paper writes it: short cited
 #                   quotations of a factual reporting rule (six phrases, the longest 44 characters), with
