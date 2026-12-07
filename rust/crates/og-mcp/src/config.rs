@@ -11,6 +11,33 @@ pub const USAGE: &str = "usage: og mcp [--genome-dir DIR] [--config FILE] [--sta
               [--share status|findings] [--acknowledge-disclosure] [--sample [ALIAS=]FOLDER]...
        og mcp --print-config claude-code|claude-desktop|codex|cursor|vscode|gemini [the same options]";
 
+/// What `og mcp --help` prints after [`USAGE`]: what the command does, each
+/// option and the docs page.
+pub const HELP: &str = "
+
+Experimental: a local, read-only MCP server over your runs and your report,
+for an AI client. The client starts it and talks to it on stdin and stdout;
+it opens no port. Every answer goes to the client, and from there to the
+client's model provider.
+
+options:
+  --genome-dir DIR          the folder that holds the sample folders
+  --config FILE             a JSON file with these settings; only its owner may
+                            write it
+  --state-dir DIR           where the audit log is written, outside the genome
+                            folder (default ~/.local/state/owngenome/mcp)
+  --assets DIR              the checkout's assets folder (default: found from
+                            where og sits)
+  --share status|findings   what a client may learn (default status: no finding)
+  --acknowledge-disclosure  needed with --share findings
+  --sample [ALIAS=]FOLDER   serve this sample folder under ALIAS (default: the
+                            folder name); repeatable
+  --print-config CLIENT     print the setup line or block for that client, then
+                            exit
+
+Docs: https://geiserx.github.io/OwnGenome/mcp/
+";
+
 /// What a client may learn. Each level adds to the one before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Share {

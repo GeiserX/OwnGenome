@@ -1,0 +1,1 @@
+- `og live serve --help`, `og view serve --help` and `og mcp --help` now say what each command does, list its options and link its docs page; `og --help` links the docs site instead of repository files, the macOS `og` marks the commands that need its Linux build, and `og setup check` run outside a checkout says to run it from inside one (or set `PGP_ROOT`).

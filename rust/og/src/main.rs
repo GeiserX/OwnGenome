@@ -26,7 +26,7 @@ fn tree_hash() -> &'static str {
 const USAGE: &str = "usage: og <tool> [verb] [args]
        og <tool> [verb] --help      one command's usage, on stdout
 
-Run a genome (docs/getting-started.md):
+Run a genome (https://geiserx.github.io/OwnGenome/getting-started/):
   GENOME_DIR=/data ./scripts/run-all.sh SAMPLE male|female [nextflow options]
                        start a run; run it again to resume, it reuses every finished step
   og setup check [SAMPLE]
@@ -41,11 +41,11 @@ Run a genome (docs/getting-started.md):
   og report publish [args]
                        the text and HTML report from a run's summary.json
   og live serve [args]
-                       the live site of a run
+                       the live site of a run (https://geiserx.github.io/OwnGenome/live-site/)
   og view serve [args]
-                       igv.js over one sample's reads and calls
+                       igv.js over one sample's reads and calls (https://geiserx.github.io/OwnGenome/viewer/)
   og mcp [--genome-dir DIR] [--config FILE] [--share status|findings] [--sample [ALIAS=]FOLDER]... [args]
-                       experimental: a local, read-only MCP server over a run and its report, for an AI client (docs/mcp.md)
+                       experimental: a local, read-only MCP server over a run and its report, for an AI client (https://geiserx.github.io/OwnGenome/mcp/)
 
 Pipeline helpers (the steps run these):
   og map build --root DIR --run RUN --assets DIR --cache-dir DIR [--predicate-table]
@@ -75,11 +75,13 @@ Pipeline helpers (the steps run these):
   og sv survivor-prep [args]
   og sv consensus-check [args]
   og pgx cpic-report|step36-outside [args]
-  og pgx refblock-fill|mito-merge|cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]
+  og pgx refblock-fill|mito-merge [args]
+  og pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]
   og pgx outside-calls|hla-concordance|pypgx-summary [args]
   og paraphase check-bam|table [args]
   og clinvar join-adjacent|hits|deep-intronic|conflicting-subset|conflicting-hits [args]
-  og str motif|catalog [args]
+  og str motif [args]
+  og str catalog [args]
   og cdna check [args]
   og cdna scan [args]
   og comphet phase [args]
@@ -139,7 +141,70 @@ This og:
   og --tree-hash
 
 Developer and CI tools: og dev --help lists them.
+All the docs: https://geiserx.github.io/OwnGenome/
 ";
+
+/// The commands that read BAMs (crates/og-bam), as `tool verb|verb...` at
+/// the start of their line in [`USAGE`]. A build without the `bam` feature
+/// marks their lines with [`NO_BAM_MARK`] in its help.
+const BAM_ONLY: &[&str] = &[
+    "pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check",
+    "str motif",
+    "cdna check",
+    "cdna scan",
+    "comphet phase",
+    "bam contigs",
+];
+
+const NO_BAM_MARK: &str = "[Linux og only]";
+
+/// The note under a help text that holds a [`NO_BAM_MARK`] line.
+fn no_bam_note(target: &str) -> String {
+    format!(
+        "{NO_BAM_MARK}: this og ({target}) is built without BAM support. Those commands run in the Linux og and in the pipeline's containers.\n"
+    )
+}
+
+/// Whether a usage line (with or without `usage:` and indentation) is the
+/// line of a [`BAM_ONLY`] command.
+fn is_bam_line(line: &str) -> bool {
+    let words = line.trim_start_matches("usage:").trim_start();
+    BAM_ONLY.iter().any(|c| {
+        words
+            .strip_prefix("og ")
+            .and_then(|w| w.strip_prefix(c))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    })
+}
+
+/// `text` as this og shows it: with `bam` unchanged; without it, each
+/// [`BAM_ONLY`] line ends with [`NO_BAM_MARK`] and the note follows.
+fn mark_bam(text: &str, bam: bool, target: &str) -> String {
+    if bam {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len() + 256);
+    let mut marked = false;
+    for line in text.lines() {
+        out.push_str(line);
+        if is_bam_line(line) {
+            out.push_str("  ");
+            out.push_str(NO_BAM_MARK);
+            marked = true;
+        }
+        out.push('\n');
+    }
+    if marked {
+        out.push('\n');
+        out.push_str(&no_bam_note(target));
+    }
+    out
+}
+
+/// [`USAGE`] as this og shows it ([`mark_bam`]).
+fn usage() -> String {
+    mark_bam(USAGE, cfg!(feature = "bam"), TARGET)
+}
 
 /// The developer and CI tools, which `og dev --help` prints. They stay out of
 /// [`USAGE`], so `og --help` lists only what a user or a step runs.
@@ -211,6 +276,9 @@ const OWN_HELP: &[&str] = &[
     "y str-bed|str-report|tree-positions|tree-place|private-snps|yleaf-positions",
     "exomiser prepare|report",
     "setup check|install",
+    "live serve",
+    "view serve",
+    "mcp",
     "dev freshness|contract|report-only|renovate-check|helpers|params-doc|traits-sources|links",
 ];
 
@@ -247,7 +315,8 @@ fn help(raw: &mut [String]) -> Option<ExitCode> {
         }
         return None;
     }
-    let lines: Vec<(&str, Vec<&str>)> = USAGE
+    let usage = usage();
+    let lines: Vec<(&str, Vec<&str>)> = usage
         .lines()
         .chain(DEV_USAGE.lines())
         .map(|l| l.trim_start_matches("usage:").trim())
@@ -274,15 +343,23 @@ fn help(raw: &mut [String]) -> Option<ExitCode> {
     if show.is_empty() {
         return None;
     }
+    let mut text = String::new();
     for (i, l) in show.iter().enumerate() {
-        println!("{}{l}", if i == 0 { "usage: " } else { "       " });
+        text.push_str(if i == 0 { "usage: " } else { "       " });
+        text.push_str(l);
+        text.push('\n');
     }
+    if show.iter().any(|l| l.ends_with(NO_BAM_MARK)) {
+        text.push('\n');
+        text.push_str(&no_bam_note(TARGET));
+    }
+    print!("{text}");
     Some(ExitCode::SUCCESS)
 }
 
 /// argparse's way to refuse a command line: usage and the error on stderr, exit 2.
 fn usage_error(msg: &str) -> ExitCode {
-    eprint!("{USAGE}");
+    eprint!("{}", usage());
     eprintln!("og: error: {msg}");
     ExitCode::from(2)
 }
@@ -370,7 +447,7 @@ fn main() -> ExitCode {
     let rest = &args[1..];
     match tool.as_str() {
         "-h" | "--help" => {
-            print!("{USAGE}");
+            print!("{}", usage());
             ExitCode::SUCCESS
         }
         "version" | "--version" if rest.is_empty() => {
@@ -695,5 +772,68 @@ fn main() -> ExitCode {
             usage_error(&format!("unrecognized arguments: {}", rest.join(" ")))
         }
         other => usage_error(&format!("unknown tool '{other}'")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_bam_only_command_has_one_line_of_its_own() {
+        let n = USAGE.lines().filter(|l| is_bam_line(l)).count();
+        assert_eq!(n, BAM_ONLY.len());
+        for c in BAM_ONLY {
+            let own = USAGE
+                .lines()
+                .filter(|l| {
+                    l.trim()
+                        .strip_prefix("og ")
+                        .is_some_and(|w| w.starts_with(c))
+                })
+                .count();
+            assert_eq!(own, 1, "og {c} has {own} usage lines");
+        }
+    }
+
+    #[test]
+    fn a_build_without_bam_marks_the_bam_commands_and_says_where_they_run() {
+        let marked = mark_bam(USAGE, false, "aarch64-apple-darwin");
+        let lines: Vec<&str> = marked
+            .lines()
+            .filter(|l| l.ends_with(NO_BAM_MARK))
+            .collect();
+        assert_eq!(lines.len(), BAM_ONLY.len(), "{lines:?}");
+        for c in [
+            "og bam contigs BAM",
+            "og str motif [args]",
+            "og cdna scan [args]",
+        ] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.trim() == format!("{c}  {NO_BAM_MARK}")),
+                "{c} is not marked"
+            );
+        }
+        // A command that needs no BAM stays unmarked.
+        assert!(marked.lines().any(|l| l.trim() == "og str catalog [args]"));
+        assert!(marked.ends_with(
+            "[Linux og only]: this og (aarch64-apple-darwin) is built without BAM support. \
+             Those commands run in the Linux og and in the pipeline's containers.\n"
+        ));
+        // A build with BAM shows the usage as it is.
+        assert_eq!(mark_bam(USAGE, true, "x86_64-unknown-linux-musl"), USAGE);
+    }
+
+    #[test]
+    fn og_help_names_docs_site_pages_not_repository_paths() {
+        assert!(!USAGE.contains("docs/"), "a repository path in og --help");
+        for page in ["getting-started", "live-site", "viewer", "mcp"] {
+            assert!(
+                USAGE.contains(&format!("https://geiserx.github.io/OwnGenome/{page}/")),
+                "{page}"
+            );
+        }
     }
 }

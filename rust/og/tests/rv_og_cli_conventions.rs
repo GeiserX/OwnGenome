@@ -351,3 +351,146 @@ fn setup_check_help_explains_exit_codes() {
     }
     std::fs::remove_dir_all(&here).unwrap();
 }
+
+/// `og live serve`, `og view serve` and `og mcp` answer `--help` with their
+/// own help: what the command does, its options and its docs page, not the
+/// one line of `og --help`.
+#[test]
+fn server_commands_explain_themselves_on_help() {
+    let here = scratch("server-help");
+    for (cmd, page, option) in [
+        (&["live", "serve"][..], "live-site", "--password-file FILE"),
+        (&["view", "serve"][..], "viewer", "--fasta FASTA"),
+        (&["mcp"][..], "mcp", "--share status|findings"),
+    ] {
+        for flag in ["--help", "-h"] {
+            let mut args = cmd.to_vec();
+            args.push(flag);
+            let o = og_in(&here, &args);
+            let shown = args.join(" ");
+            assert_eq!(o.code, Some(0), "og {shown}: {}", o.stderr);
+            assert!(o.stderr.is_empty(), "og {shown}: {}", o.stderr);
+            assert!(
+                o.stdout
+                    .starts_with(&format!("usage: og {}", cmd.join(" "))),
+                "og {shown}: {}",
+                o.stdout
+            );
+            assert!(
+                o.stdout.contains("\noptions:\n"),
+                "og {shown}: {}",
+                o.stdout
+            );
+            assert!(
+                o.stdout.lines().any(|l| l.trim_start().starts_with(option)),
+                "og {shown} does not explain {option}"
+            );
+            assert!(
+                o.stdout.contains(&format!(
+                    "Docs: https://geiserx.github.io/OwnGenome/{page}/"
+                )),
+                "og {shown} has no docs link"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&here);
+}
+
+/// `og --help` points to pages of the docs site, which a person with only
+/// the binary can open, not to files of the repository.
+#[test]
+fn og_help_links_the_docs_site() {
+    let here = scratch("docs-links");
+    let root = og_in(&here, &["--help"]).stdout;
+    assert!(!root.contains("docs/"), "a repository path in og --help");
+    for page in ["getting-started", "mcp"] {
+        assert!(
+            root.contains(&format!("https://geiserx.github.io/OwnGenome/{page}/")),
+            "og --help does not link {page}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&here);
+}
+
+/// The commands that read BAMs: an og built without BAM support (the
+/// macOS build) marks their lines in its help and says where they run; a
+/// build with it does not.
+#[test]
+fn help_marks_bam_commands_on_a_build_without_bam() {
+    const MARK: &str = "[Linux og only]";
+    let bam_lines = [
+        "og pgx cyp2d6-bed|cyp2d6-measure|cyp2d6-check [args]",
+        "og str motif [args]",
+        "og cdna check [args]",
+        "og cdna scan [args]",
+        "og comphet phase [args]",
+        "og bam contigs BAM",
+    ];
+    let without = !cfg!(feature = "bam");
+    let here = scratch("bam-mark");
+    let root = og_in(&here, &["--help"]).stdout;
+    let marked: Vec<&str> = root
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.ends_with(MARK))
+        .collect();
+    if without {
+        let want: Vec<String> = bam_lines.iter().map(|l| format!("{l}  {MARK}")).collect();
+        assert_eq!(marked, want);
+        assert!(
+            root.contains("is built without BAM support. Those commands run in the Linux og and in the pipeline's containers."),
+            "{root}"
+        );
+    } else {
+        assert!(marked.is_empty(), "{marked:?}");
+        for l in bam_lines {
+            assert!(root.lines().any(|r| r.trim() == l), "{l}");
+        }
+    }
+    let one = og_in(&here, &["bam", "contigs", "--help"]);
+    assert_eq!(one.code, Some(0), "{}", one.stderr);
+    assert!(one.stdout.starts_with("usage: og bam contigs BAM"));
+    assert_eq!(one.stdout.contains(MARK), without, "{}", one.stdout);
+    assert_eq!(
+        one.stdout.contains("built without BAM support"),
+        without,
+        "{}",
+        one.stdout
+    );
+    let _ = std::fs::remove_dir_all(&here);
+}
+
+/// `og setup check` outside an OwnGenome checkout says it must run inside
+/// one, and how, instead of only that it cannot read ./versions.env.
+#[test]
+fn setup_check_outside_a_checkout_says_where_to_run_it() {
+    let exe = Path::new(env!("CARGO_BIN_EXE_og"));
+    // og finds the checkout from where it sits (bin/.og/og-*): a target
+    // folder inside a checkout would be found, and this test is moot there.
+    if exe
+        .ancestors()
+        .nth(3)
+        .is_some_and(|r| r.join("versions.env").exists())
+    {
+        println!("[SKIP] og sits inside a checkout");
+        return;
+    }
+    let here = scratch("setup-check-outside");
+    let o = Command::new(exe)
+        .args(["setup", "check"])
+        .current_dir(&here)
+        .env_remove("PGP_ROOT")
+        .env_remove("OG_SETUP")
+        .stdin(Stdio::null())
+        .output()
+        .expect("og runs");
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(1), "{err}");
+    assert!(err.contains("is not an OwnGenome checkout"), "{err}");
+    assert!(
+        err.contains("cd to the folder you cloned OwnGenome into"),
+        "{err}"
+    );
+    assert!(err.contains("set PGP_ROOT to that folder"), "{err}");
+    let _ = std::fs::remove_dir_all(&here);
+}

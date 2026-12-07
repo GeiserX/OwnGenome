@@ -3378,6 +3378,10 @@ const HELP: &str = "usage: og setup check [SAMPLE]
   og's own binaries, and with SAMPLE the sample's reads, BAM or VCF (in the
   samtools and bcftools images).
 
+  It reads versions.env from the OwnGenome checkout: the one this og sits
+  in (bin/og), else the current folder. Run it from inside your checkout,
+  or set PGP_ROOT to the checkout's folder.
+
   Exit codes
     0  Setup is ready.
     1  A readiness or configuration check failed.

@@ -1329,7 +1329,28 @@ impl ConfigSnapshot {
             }
         }
         let root = PathBuf::from(".");
-        Self::load(&root).map(|s| (root, s))
+        Self::load_here(&root).map(|s| (root, s))
+    }
+
+    /// [`Self::load`] for the current folder, the last place [`Self::discover`]
+    /// looks. A folder with no `versions.env` is not an OwnGenome checkout:
+    /// the error then says where og setup check must run, not only which
+    /// file it could not read.
+    fn load_here(dir: &Path) -> Result<ConfigSnapshot, String> {
+        let missing = matches!(
+            fs::symlink_metadata(dir.join("versions.env")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        );
+        if missing {
+            let shown = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
+            return Err(format!(
+                "ERROR: {} is not an OwnGenome checkout: it has no versions.env. \
+                 og setup check runs from inside the checkout: cd to the folder you cloned \
+                 OwnGenome into and run it again, or set PGP_ROOT to that folder.",
+                shown.display()
+            ));
+        }
+        Self::load(dir)
     }
 
     pub fn into_ctx(self, env: Env) -> Ctx {
@@ -1879,6 +1900,31 @@ pub fn path_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_without_versions_env_says_to_run_inside_the_checkout() {
+        let dir = std::env::temp_dir().join(format!("og-not-a-checkout-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let Err(m) = ConfigSnapshot::load_here(&dir) else {
+            panic!("a folder with no versions.env loaded");
+        };
+        assert!(m.starts_with("ERROR: "), "{m}");
+        assert!(
+            m.contains(&format!("{} is not an OwnGenome checkout", dir.display())),
+            "{m}"
+        );
+        assert!(
+            m.contains("cd to the folder you cloned OwnGenome into"),
+            "{m}"
+        );
+        assert!(m.contains("set PGP_ROOT to that folder"), "{m}");
+        // A checkout loads as before.
+        fs::write(dir.join("versions.env"), "X_IMAGE=\"a:1\"\n").unwrap();
+        let snap = ConfigSnapshot::load_here(&dir).unwrap();
+        assert_eq!(snap.pins.get("X_IMAGE").map(String::as_str), Some("a:1"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn crc32c_matches_the_standard_check_value() {

@@ -75,6 +75,29 @@ const CHUNK: usize = 1 << 20;
 const USAGE: &str = "usage: og view serve --sample NAME --fasta FASTA --igv-js FILE --assets DIR\n\
      \x20                    [--reads BAM|CRAM] [--vcf VCF] [--sv-vcf VCF] [--locus LOCUS] [--port N]\n";
 
+/// What `og view serve --help` prints after [`USAGE`]: what the command
+/// does, each option and the docs page. An error prints [`USAGE`] alone.
+pub const HELP: &str = "
+The genome viewer: igv.js over one sample's reads and calls, served on
+127.0.0.1 until you stop it with Ctrl+C. ./scripts/owngenome-view.sh SAMPLE
+[LOCUS] starts it with the sample's own files.
+
+options:
+  --sample NAME      the sample, named on the page (required)
+  --fasta FASTA      the reference; its .fai must sit beside it (required)
+  --igv-js FILE      igv.min.js (required)
+  --assets DIR       the folder with the viewer's index.html and viewer.js
+                     (required)
+  --reads BAM|CRAM   the reads, with their .bai or .crai beside them
+  --vcf VCF          the small-variant VCF
+  --sv-vcf VCF       the structural-variant VCF
+  --locus LOCUS      where it opens: chr17, chr17:43045000 or
+                     chr17:43044000-43046000 (default: the first contig)
+  --port N           the port (default 8765, which the report's links use)
+
+Docs: https://geiserx.github.io/OwnGenome/viewer/
+";
+
 /// The contig names and lengths of a `.fai`, in order.
 pub fn read_fai(fai: &Path) -> Result<Vec<(String, u64)>, String> {
     let text =
@@ -823,7 +846,7 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 /// refuses, 1 when the port cannot be bound.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        let _ = write!(out, "{USAGE}");
+        let _ = write!(out, "{USAGE}{HELP}");
         return 0;
     }
     let usage = |err: &mut dyn Write, why: &str| {
