@@ -207,6 +207,7 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
     let Some(data) = section(summary, "clinvar") else {
         return;
     };
+    let paralog = super::coverage::paralog_genes(summary);
     // ClinVar VariationIDs, from the hits table (its clinvar_id column).
     let mut variation: BTreeMap<String, i128> = BTreeMap::new();
     let table = dir.join(format!("clinvar/{sample}_clinvar_hits.tsv"));
@@ -474,6 +475,19 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         if let Some(note) = &construct_note {
             basis = format!("{basis}; {note}");
         }
+        // GQ and DP do not measure whether a read belongs to this gene or to
+        // a near-identical copy: a gene the coverage map marks paralog keeps
+        // its call at medium at most, with the reason. The check is per gene,
+        // as the callability catalogue measures it, not per position.
+        let paralog_gene = paralog.contains(&gene);
+        if paralog_gene {
+            basis.push_str(&format!(
+                "; {gene} has a near-identical copy elsewhere in the genome, so short reads may be placed in the wrong copy (checked for the gene, not this position)"
+            ));
+            if conf == "high" {
+                conf = "medium";
+            }
+        }
         let mut genotype = obj([
             ("call_state", s("alt")),
             (
@@ -564,6 +578,9 @@ pub(super) fn clinvar_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary
         }
         if x_het {
             summary_text.push_str(" People with one changed copy of an X-linked gene can have signs. Ask a clinician about health implications and how the variant can be passed on.");
+        }
+        if paralog_gene {
+            summary_text.push_str(&format!(" {gene} has a near-identical copy elsewhere in the genome. Short reads can place a variant in the wrong copy, so confirm it with a clinical test that tells the copies apart."));
         }
         let mut fact = obj([
             ("id", s(&fact_id(category, &gene, &vrs_id))),

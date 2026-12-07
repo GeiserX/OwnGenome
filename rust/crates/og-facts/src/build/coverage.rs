@@ -65,6 +65,28 @@ fn dedicated_caller_note(e: &Value) -> Option<String> {
     Some(format!("{prefix}{caller}{suffix}"))
 }
 
+/// True when a callability entry's reasons name a near-identical copy
+/// elsewhere in the genome (the coverage map's `paralog`).
+fn paralog_reasons(e: &Value) -> bool {
+    list(e, &["reasons"]).iter().any(|r| {
+        matches!(r, Value::Str(t) if matches!(t.as_str(), "segdup" | "collapsed" | "false_duplication"))
+    })
+}
+
+/// The genes the coverage map marks `paralog`: step 16b could not read them
+/// and their callability entry names a near-identical copy.
+pub(super) fn paralog_genes(summary: &Value) -> std::collections::HashSet<String> {
+    let Some(c) = section(summary, "callability") else {
+        return std::collections::HashSet::new();
+    };
+    list(c, &["not_read"])
+        .iter()
+        .chain(list(c, &["not_read_owned"]))
+        .filter(|e| number(get(e, &["share"])).is_some() && paralog_reasons(e))
+        .filter_map(|e| text(e, &["gene"]).map(str::to_owned))
+        .collect()
+}
+
 /// The callability catalogue's verdict on a gene short reads did not read.
 /// `on_exons`: an exome, whose genes step 16b judged on their coding exons.
 fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: bool) -> Value {
@@ -91,10 +113,7 @@ fn callability_row(id: &str, panel: &str, e: &Value, min_share: f64, on_exons: b
         };
         return cov(id, panel, state, Some("other"), None, Some(note.to_owned()));
     };
-    let reason = if reasons
-        .iter()
-        .any(|r| matches!(*r, "segdup" | "collapsed" | "false_duplication"))
-    {
+    let reason = if paralog_reasons(e) {
         "paralog"
     } else if reasons.contains(&"ALT-only") {
         "other"
