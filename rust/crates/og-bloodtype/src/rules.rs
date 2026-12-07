@@ -1218,6 +1218,15 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
         if a != b {
             pseudogene_unknown = true;
             extra.push("RHD pseudogene marker dosages disagree".to_owned());
+        } else if call == 1 && a == 1 {
+            // Reads from a single RHD copy carry one allele, so a lone
+            // RHD*08N.01 reads 1/1. A 0/1 call means reads of both an intact
+            // RHD and the pseudogene: a second copy the depth does not show.
+            pseudogene_unknown = true;
+            extra.push(
+                "RHD pseudogene (RHD*08N.01) markers read 0/1 while read depth gives one RHD copy: the markers point to a second RHD copy, so whether the copy is RHD or RHD*08N.01 is not settled"
+                    .to_owned(),
+            );
         }
     } else {
         pseudogene_unknown = true;

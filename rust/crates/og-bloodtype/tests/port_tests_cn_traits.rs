@@ -681,11 +681,26 @@ fn s04_rhd_from_depth() {
         "RHD deleted/RHD deleted",
     );
     let psi = [vl("RHD_PSI_DUP", "0/1"), vl("RHD_PSI_609", "0/1")];
+    let hemi = [vl("RHD_PSI_DUP", "1/1"), vl("RHD_PSI_609", "1/1")];
+    let only = run(&hemi, &rhd(1.0));
     c.eq(
-        "one RHD copy and it is the pseudogene: D-",
-        run(&psi, &rhd(1.0)).ph("RhD").as_str(),
-        "D-",
+        "one RHD copy and it is the pseudogene (markers 1/1): D-",
+        (only.ph("RhD"), head(&only.gt("RhD"))),
+        ("D-".into(), "RHD*08N.01/RHD deleted".into()),
     );
+    for copies in [1.0, 1.25] {
+        let odd = run(&psi, &rhd(copies));
+        c.eq(
+            "one RHD copy by depth but 0/1 pseudogene markers: not determined",
+            (odd.ph("RhD"), odd.cf("RhD")),
+            ("not determined".into(), "not determined".into()),
+        );
+        c.eq(
+            "the note says the markers point to a second RHD copy",
+            has(&odd.note("RhD"), "second RHD copy"),
+            true,
+        );
+    }
     c.eq(
         "two copies, one of them the pseudogene: D+",
         run(&psi, &rhd(2.0)).ph("RhD").as_str(),

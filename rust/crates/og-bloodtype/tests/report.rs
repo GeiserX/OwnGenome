@@ -221,8 +221,21 @@ fn rhd_with_a_gene_copy_requires_a_pseudogene_genotype() {
         assert_eq!(t["RhD"][0], "not determined");
         assert_eq!(t["RhD"][1], "RHD copies by read depth 1.00");
     }
-    let pseudo = run(&d, &[dup, marker], one_copy.clone());
+    // 0/1 at both markers on one RHD copy: the markers point to a second copy
+    // that depth does not show, so neither D+ nor D- is called.
+    let discordant = run(&d, &[dup, marker], one_copy.clone());
+    assert_eq!(discordant["RhD"][0], "not determined");
+    assert_eq!(discordant["RhD"][1], "RHD copies by read depth 1.00");
+    let pseudo = run(
+        &d,
+        &[rec("RHD_PSI_DUP", "1/1"), rec("RHD_PSI_609", "1/1")],
+        one_copy.clone(),
+    );
     assert_eq!(pseudo["RhD"][0], "D-");
+    assert_eq!(
+        pseudo["RhD"][1],
+        "RHD*08N.01/RHD deleted (RHD copies by read depth 1.00)"
+    );
     let expressed = run(
         &d,
         &[rec("RHD_PSI_DUP", "0/0"), rec("RHD_PSI_609", "0/0")],
