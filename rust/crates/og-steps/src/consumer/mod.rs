@@ -29,6 +29,7 @@ pub mod export;
 pub mod sites;
 pub mod zip;
 
+pub use pycompat::path::basename;
 use std::fmt::Write as _;
 
 /// 23andMe's chromosome names, in the order its files list them.
@@ -151,11 +152,6 @@ pub fn path_join(dir: &str, name: &str) -> String {
     } else {
         format!("{dir}/{name}")
     }
-}
-
-/// `os.path.basename(path)`.
-pub fn basename(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
 }
 
 /// The options of one verb, read as argparse reads them: `--name value` or

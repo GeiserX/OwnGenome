@@ -5,6 +5,7 @@
 use super::sections::gzip_message;
 use crate::{basename, os_error, text_lines};
 use pycompat::csv::{DictReader, DictRow, Quoting, Reader};
+pub use pycompat::num::py_max;
 use pycompat::text::{isdigit, strip};
 use std::collections::HashMap;
 
@@ -285,15 +286,6 @@ pub fn gt_of(r: &[String]) -> &str {
 /// `int(r[1])`, as the note of the collector's catch-all when it is not one.
 pub fn pos(r: &[String]) -> Result<i128, String> {
     crate::int(&r[1]).map_err(|e| format!("ValueError: {e}"))
-}
-
-/// Python's `max()` over floats: the first of the largest, NaN kept only
-/// when it comes first.
-pub fn py_max(xs: impl IntoIterator<Item = f64>) -> Option<f64> {
-    xs.into_iter().fold(None, |best, x| match best {
-        Some(b) if x.partial_cmp(&b) != Some(std::cmp::Ordering::Greater) => Some(b),
-        _ => Some(x),
-    })
 }
 
 /// `os.path.dirname(p)`.

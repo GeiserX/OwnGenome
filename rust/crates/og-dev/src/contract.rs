@@ -42,6 +42,8 @@ use og_io::{Lines, Utf8};
 use og_nf::module::Process;
 use pycompat::json::{self, Value};
 use pycompat::mtime::{fnmatch, glob};
+use pycompat::path::basename;
+use pycompat::path::join_rel as join;
 use pycompat::value::py_repr;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -411,10 +413,6 @@ fn published(p: &Proc) -> Vec<(String, bool)> {
         }
     }
     items
-}
-
-fn basename(p: &str) -> &str {
-    p.rsplit('/').next().unwrap_or(p)
 }
 
 /// Equal as the contract means it: by JSON type (a bool never equals a
@@ -886,15 +884,6 @@ fn guess_format(name: &str) -> &'static str {
         }
     }
     "-"
-}
-
-/// `os.path.join(a, b)` for a relative `b`.
-fn join(a: &str, b: &str) -> String {
-    if a.is_empty() || a.ends_with('/') {
-        format!("{a}{b}")
-    } else {
-        format!("{a}/{b}")
-    }
 }
 
 /// `os.path.relpath(path, base)` for a path made by `join(base, …)`.
