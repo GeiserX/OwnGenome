@@ -980,7 +980,7 @@ fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &Value) {
                 let label = text(p, &["label"]).unwrap_or("probable, one caller");
                 (conf, basis) = (
                     if ctx.vcf_only { "low" } else { "medium" },
-                    label.to_owned(),
+                    format!("{label}; {}", og_summary::collect::pgx::PROBABLE_CAVEAT),
                 );
                 tools = vec![s("pypgx")];
                 step36 = true;

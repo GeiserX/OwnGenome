@@ -1,0 +1,1 @@
+- The probable one-caller CYP2D6 call (pypgx alone) now says that a lower-function allele is not ruled out, such as \*41 read as \*2 or \*4 read as \*10 when its defining variant was not read, in both reports and in the OwnHealth fact.

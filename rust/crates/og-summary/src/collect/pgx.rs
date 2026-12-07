@@ -20,6 +20,12 @@ use std::os::unix::fs::MetadataExt;
 
 /// The label of pypgx's CYP2D6 call when it is the only usable one.
 pub const PROBABLE: &str = "probable (one caller: pypgx)";
+/// What the probable call cannot rule out: the evidence check sees that the
+/// called alleles' own variants are there, not that the variant of a
+/// lower-function allele sharing them is absent (a *41 whose rs28371725
+/// went unread calls *2; a *4 whose rs3892097 went unread calls *10).
+pub const PROBABLE_CAVEAT: &str = "a lower-function allele is not ruled out \
+    (such as *41 read as *2, or *4 read as *10, when its defining variant was not read)";
 /// The rows of the CYP2D6 depth check the reports show.
 pub const DEPTH_CHECK_KEYS: [&str; 9] = [
     "status",

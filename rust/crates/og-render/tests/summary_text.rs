@@ -641,6 +641,8 @@ fn a_pypgx_only_call_is_reported_with_its_quality_and_depth_evidence() {
                 alt,
                 weak,
                 &format!("Probable (one caller: pypgx): {probable}"),
+                "so no drug guidance rests on it; a lower-function allele is not ruled out \
+                 (such as *41 read as *2, or *4 read as *10, when its defining variant was not read)",
             ],
         );
         has(

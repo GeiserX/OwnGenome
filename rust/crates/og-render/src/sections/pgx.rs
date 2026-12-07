@@ -561,8 +561,9 @@ fn probable_text(p: &Value) -> Result<String, Malformed> {
         None => String::new(),
     };
     Ok(format!(
-        "{}{pheno}; not passed to PharmCAT, so no drug guidance rests on it",
-        or_none(get(p, "diplotype", path)?)?
+        "{}{pheno}; not passed to PharmCAT, so no drug guidance rests on it; {}",
+        or_none(get(p, "diplotype", path)?)?,
+        og_summary::collect::pgx::PROBABLE_CAVEAT
     ))
 }
 

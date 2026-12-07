@@ -444,6 +444,10 @@ fn pgx_calls_carry_terms_and_guidance_and_cyp2d6_its_caller() {
     let d6 = fact(&b, "pgx", "CYP2D6")[0];
     assert_eq!(st(d6, &["value", "diplotype"]), "*4/*5");
     assert_eq!(st(d6, &["confidence", "level"]), "medium", "one caller");
+    assert!(
+        st(d6, &["confidence", "basis"]).contains("a lower-function allele is not ruled out"),
+        "a lone caller's call says what it cannot rule out"
+    );
     assert!(fact(&b, "pgx", "DPYD").is_empty(), "not called: no fact");
     assert!(fact(&b, "pgx", "HLA-B").is_empty(), "HLA comes from T1K");
     for f in facts(&b).iter().filter(|f| st(f, &["category"]) == "pgx") {
