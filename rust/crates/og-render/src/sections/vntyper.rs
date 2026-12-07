@@ -17,11 +17,16 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = vec![format!("Result: {}", dot(d, "status")?), dot(d, "message")?];
     let variant = d.get("variant")?;
     if variant.is_some() && !is_str(variant, ".") {
+        // VNtyper's Estimated_Depth_AlternateVariant: the estimated depth
+        // of the variant haplotype's k-mers, not a count of k-mer paths.
+        let depth = match dot(d, "alt_depth")?.as_str() {
+            "." | "" | "None" => "unavailable".to_owned(),
+            x => x.to_owned(),
+        };
         out.push(format!(
-            "Variant: {} (Kestrel confidence {}, {} k-mer paths for the variant)",
+            "Variant: {} (Kestrel confidence {}, estimated alternate-allele k-mer depth {depth})",
             dot(d, "variant")?,
             dot(d, "confidence")?,
-            dot(d, "alt_depth")?
         ));
     }
     out.push(format!(
@@ -88,4 +93,43 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         cards: vec![html::card(&d, card)?],
         files: Vec::new(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn variant_line(alt_depth: &str) -> String {
+        let s = Summary::parse(&format!(
+            r#"{{"sections": {{"vntyper": {{"state": "ok", "data": {{"status": "positive",
+                "variant": "59dupC", "confidence": "High_Precision", {alt_depth}}}}}}}}}"#
+        ))
+        .unwrap();
+        lines(&s.section("vntyper"))
+            .unwrap()
+            .into_iter()
+            .find(|l| l.starts_with("Variant: "))
+            .expect("a variant line")
+    }
+
+    /// VNtyper's Estimated_Depth_AlternateVariant is an estimated depth of
+    /// the variant haplotype's k-mers, not a count of k-mer paths.
+    #[test]
+    fn the_alternate_depth_is_named_a_depth() {
+        assert_eq!(
+            variant_line(r#""alt_depth": "416""#),
+            "Variant: 59dupC (Kestrel confidence High_Precision, estimated alternate-allele k-mer depth 416)"
+        );
+        for absent in [
+            r#""alt_depth": ".""#,
+            r#""alt_depth": null"#,
+            r#""other": 1"#,
+        ] {
+            assert_eq!(
+                variant_line(absent),
+                "Variant: 59dupC (Kestrel confidence High_Precision, estimated alternate-allele k-mer depth unavailable)",
+                "{absent}"
+            );
+        }
+    }
 }
