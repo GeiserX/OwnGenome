@@ -494,7 +494,7 @@ fn lead_distinguishes_a_completed_screen_from_a_screen_with_no_result() {
         (
             CLINVAR_EMPTY,
             true,
-            "No finding in what these steps assessed needs a doctor; sections 8 and 9 say what they do not see.",
+            "No finding in what these steps assessed is marked to act on; sections 8 and 9 say what they do not see.",
         ),
         (
             NO_SCREENS,
@@ -508,6 +508,33 @@ fn lead_distinguishes_a_completed_screen_from_a_screen_with_no_result() {
         assert_eq!(text(field(&overview, "lead")), want);
         assert_eq!(text(field(&overview, "lead_closed")), want);
     }
+}
+
+#[test]
+fn lead_with_no_result_to_act_on_keeps_a_review_request_for_a_clinician() {
+    let work = Work::new("journal-lead-review");
+    let input = r#"{"sections":{
+        "carrier":{"state":"ok","data":{"carriers":[{
+            "gene":"DMD","variant":"chrX:32000001 A>C","genotype":"het","inheritance":"XL",
+            "significance":"Pathogenic","condition":"Duchenne and Becker muscular dystrophy",
+            "clinvar_condition":"Duchenne muscular dystrophy"
+        }],"hom_or_hemizygous":[],"set_aside":[]}},
+        "clinvar":{"state":"ok","data":{"count":1,"hits":[{
+            "chrom":"chrX","pos":32000001,"ref":"A","alt":"C","genotype":"het",
+            "gene":"DMD","significance":"Pathogenic","stars":2,"low_confidence":false
+        }]}}
+    }}"#;
+    let path = summary(&work, input);
+    let overview = results(&path, &["--overview"]);
+    let lead = text(field(&overview, "lead"));
+    assert!(!lead.contains("needs a doctor"), "{lead}");
+    assert!(
+        lead.starts_with(
+            "No finding in what these steps assessed is marked to act on, but one result \
+             worth a look asks a clinician to confirm or follow up;"
+        ),
+        "{lead}"
+    );
 }
 
 #[test]

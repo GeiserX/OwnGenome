@@ -1460,7 +1460,7 @@ fn gate_family_independence(f: &mut Fixture, base: &str, core: &Path, source: &s
 // A summary that gives an adult a result to act on (BRCA1) and two symptom
 // rankings, one of the same gene.
 const SYNTH: &str = r#"{"sections": {"cpsr": {"state": "ok", "data": {"plp": [{"gene": "BRCA1", "variant": "c.68_69del", "final": "Pathogenic", "clinvar": "Pathogenic"}]}}, "exomiser": {"state": "ok", "data": {"genes": [{"gene": "BRCA1", "rank": 1, "exomiser_score": 0.9, "moi": "AD"}, {"gene": "TTN", "rank": 2, "exomiser_score": 0.8, "moi": "AR"}]}}, "clinvar": {"state": "ok", "data": {"hits": []}}, "coverage": {"state": "ok", "data": {"mean_depth": 31.2}}}}"#;
-const NO_FINDING: &str = "No finding in what these steps assessed needs a doctor.";
+const NO_FINDING: &str = "No finding in what these steps assessed is marked to act on.";
 
 // The gate transparency capture: the DOM with each element's attributes
 // sorted by name (the page's scripts set them as their files arrive, in any

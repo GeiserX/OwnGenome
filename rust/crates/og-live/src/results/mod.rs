@@ -628,7 +628,7 @@ pub(crate) struct Finding {
     pub(crate) level: Level,
     card: &'static str,
     pub(crate) title: String,
-    text: String,
+    pub(crate) text: String,
     pub(crate) gene: Value,
     /// Every gene the row covers, when `gene` holds only the first; the
     /// page does not show it.
