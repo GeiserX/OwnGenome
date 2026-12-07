@@ -56,6 +56,10 @@ const SENSITIVITY_SOURCE: &str = "VNtyper 2.0.47's downsampling of 42 confirmed 
 const ADVICE_CALL: &str = "A research call, not a diagnosis. VNtyper's authors ask for confirmation by another method: SNaPshot for dupC, long-read sequencing for other variants. ADTKD-MUC1 is dominant: discuss it with a nephrologist or a clinical geneticist.";
 const ADVICE_NONE: &str = "A negative here lowers the chance of the frameshifts VNtyper looks for; it does not rule ADTKD-MUC1 out. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).";
 
+/// The advice of a run that did not assess the VNTR: no reads, a failure,
+/// or a no-call below VNtyper's coverage floor.
+const ADVICE_NOT_ASSESSED: &str = "This run did not assess the MUC1 VNTR, so it gives no evidence either way about the frameshifts VNtyper looks for. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).";
+
 const NO_READS: &str = "FASTQ layout 'empty'";
 const REGION: &str = "chr1:155,184,000-155,194,000";
 const KESTREL: &str = "kestrel/kestrel_result.tsv";
@@ -140,7 +144,7 @@ impl Reading {
     fn not_assessed(mut self, message: String) -> Reading {
         self.set("status", "not assessed");
         self.set("message", message);
-        self.set("advice", ADVICE_NONE);
+        self.set("advice", ADVICE_NOT_ASSESSED);
         self
     }
 }
