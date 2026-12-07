@@ -105,6 +105,8 @@ At run time, `og ancestry-fine project` finds the fractions (one per group, each
 
 Each replicate cuts the genotyped SNVs into blocks of 5 cM on the genetic map. The blocks are cut per chromosome, so no block holds two chromosomes. The replicate draws as many blocks as there are, with replacement. It also draws each group's reference people again, with replacement, and counts the group frequencies again from them. So the range holds the uncertainty of the frequencies as well as that of your genotypes. Each replicate has its own random stream from a fixed seed, so a rerun gives the same range with any number of threads. The step runs 100 replicates by default.
 
+Fractions for the whole genome need SNVs spread over it. SNVs packed into one region can all come from one ancestry the rest of the genome lacks, and a bootstrap that draws the same few blocks again cannot show that. So `og ancestry-fine project` stops, and writes no fractions, when the genotyped SNVs lie on fewer than 3 chromosomes (`--min-autosomes`) or, with the bootstrap on, fall in fewer than 5 blocks of 5 cM (`--min-blocks`). A whole-genome gVCF or a genotyping chip covers hundreds of blocks.
+
 ### The painting
 
 `og ancestry-fine paint` uses a model on two levels:

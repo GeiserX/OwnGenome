@@ -1,0 +1,1 @@
+- Step 26b no longer reports genome-wide fine ancestry fractions from SNVs packed into one region: `og ancestry-fine project` stops when the genotyped model SNVs lie on fewer than 3 chromosomes or fall in fewer than 5 blocks of 5 cM.
