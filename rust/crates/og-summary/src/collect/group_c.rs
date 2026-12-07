@@ -209,7 +209,8 @@ pub fn read_all(c: &Ctx<'_>) -> Vec<Out> {
     // og_render::chapters::abort_outside_guarded, aborts outside og report
     // render's guarded sections), so no summary is written from a cut read;
     // the catch below turns a panic into that section's error only where no
-    // such hook is set, as in the cargo tests.
+    // such hook is set, as in the cargo tests, or inside a guarded call, as
+    // og live serve's in-process collect.
     readers
         .iter()
         .map(|r| {
