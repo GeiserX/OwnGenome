@@ -2,7 +2,9 @@
 //! stop the next write. In a container og often runs as pid 1 on every run,
 //! so an earlier run's temporary names carry this process's pid. This is the
 //! only test in its binary, so the counter in this process's names starts at
-//! 0, as it does in a new og process.
+//! 0, as it does in a new og process. That every run draws its own nonce,
+//! so names an earlier run left in today's form are not tried again, is
+//! `atomic_temp_names.rs`.
 
 use og_io::AtomicFile;
 use std::fs;

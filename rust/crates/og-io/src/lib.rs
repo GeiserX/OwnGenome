@@ -206,9 +206,11 @@ impl<R: BufRead> Iterator for Lines<R> {
 /// `.<target>.tmp-<pid>-<nonce>-<n>`: `<nonce>` is drawn once per process,
 /// so the files that killed runs left behind never use up the names of a
 /// later run with the same pid (in a container og is often pid 1 on every
-/// run). On Unix it is created mode 0600, or with the mode of the target it
-/// replaces when that is a regular file with a stricter mode, so the umask
-/// never makes an output readable by others.
+/// run). A target name too long to take the whole suffix within 255 bytes
+/// is cut short in the temporary name. On Unix it is created mode 0600, or
+/// with the mode of the target it replaces when that is a regular file with
+/// a stricter mode, so the umask never makes an output readable by others
+/// (a umask can still take bits away).
 ///
 /// When og runs as root and `NXF_OWNER` names an owner as `uid:gid`, the
 /// temporary file is handed to that owner. Nextflow sets `NXF_OWNER` to the
@@ -228,6 +230,28 @@ static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
 /// How many temporary names are tried before giving up.
 const TMP_TRIES: usize = 64;
+
+/// The longest file name most file systems take (`NAME_MAX`), in bytes.
+const NAME_MAX: usize = 255;
+
+/// `.<name><suffix>`, with `<name>` cut short when the whole would be longer
+/// than [`NAME_MAX`] bytes, so a target whose own name fits never fails
+/// for the length of its temporary name. A name that fits keeps the
+/// `.<name>.tmp-` prefix that cleanups of killed runs match.
+fn tmp_name(name: &std::ffi::OsStr, suffix: &str) -> std::ffi::OsString {
+    let mut tmp = std::ffi::OsString::from(".");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let bytes = name.as_bytes();
+        let room = NAME_MAX.saturating_sub(1 + suffix.len());
+        tmp.push(std::ffi::OsStr::from_bytes(&bytes[..bytes.len().min(room)]));
+    }
+    #[cfg(not(unix))]
+    tmp.push(name);
+    tmp.push(suffix);
+    tmp
+}
 
 /// The part of every temporary name that differs from one process to the
 /// next even when the pid is the same: the time the first file was opened,
@@ -265,10 +289,8 @@ impl AtomicFile {
         let mut taken = None;
         for _ in 0..TMP_TRIES {
             let n = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-            let mut tmp_name = std::ffi::OsString::from(".");
-            tmp_name.push(name);
-            tmp_name.push(format!(".tmp-{pid}-{nonce:016x}-{n}"));
-            let tmp = target.with_file_name(tmp_name);
+            let tmp =
+                target.with_file_name(tmp_name(name, &format!(".tmp-{pid}-{nonce:016x}-{n}")));
             match new_file(&tmp, mode) {
                 Ok(f) => {
                     give_to_nxf_owner(&f);
