@@ -639,10 +639,18 @@ pub fn y_tree(c: &Ctx<'_>) -> Out {
         ));
     };
     let hg = pycompat::num::py_strip(r.get("Hg").flatten().unwrap_or("")).to_owned();
+    // Why there is no placement, from step 37's Placement column. A file
+    // without it cannot tell blocked derived calls from none.
+    let unplaced = match r.get("Placement").flatten() {
+        Some("no_snps_called") => "no SNP called",
+        Some("no_derived_call") => "no branch has a derived call",
+        Some("no_supported_path") => "no supported placement: derived calls, but ancestral calls block every path",
+        _ => "no supported placement",
+    };
     let mut out = Obj::new().set(
         "haplogroup",
         s(if hg.is_empty() || hg == "NA" {
-            "no branch has a derived call"
+            unplaced
         } else {
             &hg
         }),

@@ -1,0 +1,1 @@
+- Stop the Y-tree placement from saying "no branch has a derived call" when derived calls exist but ancestral calls above them block every path: `_y_tree.txt` has a new `Placement` column (`placed`, `no_snps_called`, `no_derived_call`, `no_supported_path`), the step line and the reports name the reason, and a file of an earlier run reads "no supported placement".

@@ -621,8 +621,23 @@ fn lineage_reads_both_y_placements_and_the_contamination_check() {
     );
     expect(section(&summary, "y_tree"), "state", r#""ok""#);
     let y = data(&summary, "y_tree");
-    expect(y, "haplogroup", r#""no branch has a derived call""#);
+    // A file without step 37's Placement column cannot tell blocked derived
+    // calls from none.
+    expect(y, "haplogroup", r#""no supported placement""#);
     expect(y, "path", "[]");
+    for (placement, said) in [
+        ("no_derived_call", "no branch has a derived call"),
+        (
+            "no_supported_path",
+            "no supported placement: derived calls, but ancestral calls block every path",
+        ),
+        ("no_snps_called", "no SNP called"),
+    ] {
+        d.put("y_haplogroup/S_y_tree.txt", format!("Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\tSNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\tPlacement\nS\tNA\t0\t0\t0\t0\t.\t12\t10\tYFull YTree 14.06.0\tYleaf 4.1.6 tables\t.\t{placement}\n"));
+        let summary = d.collect();
+        assert_eq!(string(data(&summary, "y_tree"), "haplogroup"), said);
+    }
+    put_unplaced_y(&d);
     d.put("y_haplogroup/S_y_tree_path.tsv", "Level\tSNPs\n");
     expect(section(&d.collect(), "y_tree"), "state", r#""unreadable""#);
 }

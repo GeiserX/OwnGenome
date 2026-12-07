@@ -342,6 +342,14 @@ fn tree_place_and_tree_positions() {
         r.get("Hg") == "NA" && r.path.is_empty(),
         "4. two ancestral SNPs on A block B and C: Hg NA"
     );
+    // B and C read derived: that is a blocked placement, not an absent one.
+    assert_eq!(r.get("Placement"), "no_supported_path");
+    assert!(
+        r.stdout.contains("no supported placement: ") && r.stdout.contains(" SNPs read derived, but ancestral calls above them block every path")
+            && !r.stdout.contains("no branch has a derived call"),
+        "4. the step line names the blocked derived calls: {}",
+        r.stdout
+    );
     let r = run(
         &d,
         &with(
@@ -379,6 +387,7 @@ fn tree_place_and_tree_positions() {
         "5. the step line says so: {}",
         r.stdout
     );
+    assert_eq!(r.get("Placement"), "no_derived_call");
 
     // 6. tables
     let out = d.join("pos.txt");

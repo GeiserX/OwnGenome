@@ -859,6 +859,18 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
     } else {
         crate::fixed(p_callable as f64 / p_on as f64, 3)
     };
+    // Why there is or is not a placement: a derived call on a branch the
+    // rules block is evidence too, and reads apart from no derived call.
+    let derived: u64 = stats.iter().map(|s| u64::from(s.d)).sum();
+    let placement = if term.is_some() {
+        "placed"
+    } else if called == 0 {
+        "no_snps_called"
+    } else if derived == 0 {
+        "no_derived_call"
+    } else {
+        "no_supported_path"
+    };
     let (c_id, c_support, t_support) = match conflict {
         Some((c, cs, ts)) => (id(c), cs.to_string(), ts.to_string()),
         None => (".", ".".to_owned(), ".".to_owned()),
@@ -868,16 +880,24 @@ fn place(dir: &str, pileup_path: &str, sample: &str, prefix: &str, min_depth: i1
     let row = format!(
         "Sample_name\tHg\tLevel\tPath_derived\tPath_ancestral\tPath_no_call\tAncestral_in_terminal\t\
          SNPs_called\tMin_depth\tTree\tPositions\tOutvoted_ancestral\t\
-         Informative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\n\
+         Informative_callable\tPath_breadth\tConflict\tConflict_support\tTerminal_support\tPlacement\n\
          {sample}\t{hg}\t{level}\t{pd}\t{pa}\t{pn}\t{anc_term}\t{called}\t{min_depth}\t\
-         {tree_label}\t{pos_label}\t{outvoted}\t{informative}\t{breadth}\t{c_id}\t{c_support}\t{t_support}\n"
+         {tree_label}\t{pos_label}\t{outvoted}\t{informative}\t{breadth}\t{c_id}\t{c_support}\t{t_support}\t{placement}\n"
     );
     crate::write_atomic(&format!("{prefix}_y_tree_path.tsv"), body.as_bytes()).map_err(fail)?;
     crate::write_atomic(&format!("{prefix}_y_tree.txt"), row.as_bytes()).map_err(fail)?;
     let mut line = if term.is_none() {
-        format!(
-            "Current tree ({tree_label}): no branch has a derived call ({called} SNPs called at depth >= {min_depth})"
-        )
+        match placement {
+            "no_snps_called" => format!(
+                "Current tree ({tree_label}): no SNP called at depth >= {min_depth}"
+            ),
+            "no_derived_call" => format!(
+                "Current tree ({tree_label}): no branch has a derived call ({called} SNPs called at depth >= {min_depth})"
+            ),
+            _ => format!(
+                "Current tree ({tree_label}): no supported placement: {derived} SNPs read derived, but ancestral calls above them block every path ({called} SNPs called at depth >= {min_depth})"
+            ),
+        }
     } else {
         let mut extra = String::new();
         if anc_term != "." {
