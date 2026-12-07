@@ -1,5 +1,5 @@
 //! The one `git ls-files` lister of the checks that read the whole tree
-//! (`og dev licences check`, `og dev python-gate`): the files git tracks,
+//! (`og dev licences check` and the interpreter gate): the files git tracks,
 //! and the untracked ones `.gitignore` does not exclude, so a file not yet
 //! added is checked too.
 

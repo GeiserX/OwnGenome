@@ -1292,8 +1292,8 @@ assets/stub/\tOwnGenome, synthetic\t-\tGPL-3.0-or-later\t-\n";
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A path git lists that is not UTF-8 stops the check, as it stops
-    /// `og dev python-gate`: decoded with U+FFFD it would be a path that
+    /// A path git lists that is not UTF-8 stops the check, as it stops the
+    /// interpreter gate: decoded with U+FFFD it would be a path that
     /// names no file, checked under the wrong name or matched by no row.
     #[test]
     #[cfg(target_os = "linux")]
