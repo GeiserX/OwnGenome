@@ -75,7 +75,12 @@ input_stamp "$R1" "$R2" > "${PART_DIR}/${STAMP##*/}"
 #   --cut_front / --cut_tail  Sliding window quality trimming from both ends
 #   --cut_mean_quality 20    Window mean quality threshold
 #   --length_required 36     Discard reads shorter than 36bp after trimming
-#   -g / --trim_poly_g       Enable polyG tail trimming (NovaSeq/NextSeq two-color chemistry)
+#   -g / --trim_poly_g       Force polyG tail trimming on every read, whatever the instrument.
+#                            fastp turns it on by itself only for reads named with a NovaSeq or
+#                            NextSeq instrument ID (two-colour chemistry calls a dark cycle G),
+#                            and many FASTQs carry no instrument ID. It cuts a 3' run of 10 or
+#                            more G (a few mismatches allowed) without reading base quality, so a
+#                            read that ends inside a real G run loses that tail too.
 #   -R                       Report title (used by MultiQC for sample naming)
 #   -w                       Worker threads (default 3, max 16 effective for I/O-bound work)
 echo "Running fastp (adapter trimming + quality filtering)..."
