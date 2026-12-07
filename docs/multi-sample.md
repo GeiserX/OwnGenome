@@ -196,16 +196,16 @@ comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
 3. The gene follows **autosomal recessive** inheritance (check OMIM or ClinVar)
 4. Both partners are **heterozygous** (carriers), not homozygous
 
-### Common Carrier Genes (Not Usually a Concern)
+### Common Carrier Genes
 
-These genes frequently show up in ClinVar carrier screens. Being a carrier is very common and only relevant if your partner carries the same gene:
+These genes frequently show up in ClinVar carrier screens. Being a carrier is very common. For your children, it matters when your partner carries a change in the same gene. A single MUTYH change can also matter for your own health (see its row):
 
 | Gene | Condition | Carrier Frequency |
 |---|---|---|
 | CFTR | Cystic fibrosis | 1 in 25 (European) |
 | GJB2 | Hearing loss (DFNB1) | 1 in 30 |
 | HFE | Hemochromatosis | About 1 in 10 (C282Y) and 1 in 4 (H63D), Northern European |
-| MUTYH | Colorectal cancer risk | 1 in 50 |
+| MUTYH | Colorectal cancer risk. A single MUTYH change can matter for your own colon screening if a parent, sibling or child had colorectal cancer: tell your doctor | 1 in 50 |
 | HEXA | Tay-Sachs disease | 1 in 30 (Ashkenazi), 1 in 300 (general) |
 
 The HFE numbers are the share of people with one copy of the variant (Milman et al., Ann Hematol 2004, doi:10.1007/s00277-004-0874-7). Two copies of C282Y is a different number: about 1 in 156 (UK Biobank, Pilling et al., BMJ 2019, doi:10.1136/bmj.k5222) to 1 in 280 (Denmark). Not everyone with two copies develops iron overload: in UK Biobank, 21.7% of the men and 9.8% of the women had a haemochromatosis diagnosis by the end of follow-up. H63D alone rarely causes it (Hanson et al., Am J Epidemiol 2001, doi:10.1093/aje/154.3.193).
