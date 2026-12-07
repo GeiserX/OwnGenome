@@ -124,3 +124,37 @@ fn calls_without_the_allele_columns_read_as_before() {
     c.truncate(9);
     assert_eq!(status(c).0, "chip");
 }
+
+#[test]
+fn only_site_passes_an_allele_and_a_malformed_entry_is_kept_as_evidence() {
+    // Site C>T,A whose status gives T the entry PASS, which FilterMutectCalls
+    // never writes (an allele that failed no filter reads SITE): T is held
+    // and its entry kept; A, whose entry is SITE, is counted.
+    let as_status = "PASS|SITE";
+    let (st, flt, note) = status(call("T", "882R>882H", as_status, "chr2|150|C|T,A|1"));
+    assert_eq!(
+        (st.as_str(), flt.as_str()),
+        ("filtered", "allele_status_unknown:PASS"),
+        "{note}"
+    );
+    assert!(note.contains("allele_status_unknown:PASS"), "{note}");
+    let (st, flt, _) = status(call("A", "882R>882C", as_status, "chr2|150|C|T,A|2"));
+    assert_eq!((st.as_str(), flt.as_str()), ("chip", "PASS"));
+    // A list that holds PASS, SITE or an empty item is no filter list.
+    for entry in [
+        "strand_bias,PASS",
+        "SITE,weak_evidence",
+        "strand_bias,",
+        ".",
+    ] {
+        let (st, _, note) = status(call(
+            "T",
+            "882R>882H",
+            &format!("{entry}|SITE"),
+            "chr2|150|C|T,A|1",
+        ));
+        assert_eq!(st, "filtered", "{entry}: {note}");
+    }
+    // The same entry on a site that was not split is held as well.
+    assert_eq!(status(call("T", "882R>882H", "PASS", ".")).0, "filtered");
+}
