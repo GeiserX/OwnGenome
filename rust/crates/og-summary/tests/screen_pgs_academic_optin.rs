@@ -185,3 +185,31 @@ fn a_list_without_the_licence_column_still_names_the_shipped_four() {
     assert_eq!(text(get(&skipped[0], "condition")), "Type 2 diabetes (T2D)");
     assert_eq!(text(get(&skipped[0], "reason")), REASON);
 }
+
+#[test]
+fn measurement_scores_carry_their_kind() {
+    // A score of a measured level (HDL cholesterol, height) gets
+    // "kind": "measurement", so the reports can say which way it points.
+    let c = Case::new("kind", &["PGS000064", "PGS002802", "PGS000018"], true);
+    let Some(Value::Array(scores)) = get(&c.prs(), "scores").cloned() else {
+        panic!("no scores")
+    };
+    let kinds: Vec<(&str, &str)> = scores
+        .iter()
+        .map(|s| (text(get(s, "pgs_id")), text(get(s, "kind"))))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("PGS000064", "measurement"),
+            ("PGS002802", "measurement"),
+            ("PGS000018", "")
+        ]
+    );
+    // Without the list nothing is marked.
+    let bare = Case::new("kind-nolist", &["PGS000064"], false);
+    let Some(Value::Array(scores)) = get(&bare.prs(), "scores").cloned() else {
+        panic!("no scores")
+    };
+    assert!(get(&scores[0], "kind").is_none());
+}

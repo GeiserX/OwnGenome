@@ -77,7 +77,7 @@ fn a_flipped_row_and_a_new_licence_text_fail() {
     let list = std::fs::read_to_string(repo("assets/pgs_scores.tsv")).expect("list");
     // One row flipped each way.
     let flipped = list
-        .replacen("\tacademic-research\n", "\tauthor\n", 1)
+        .replacen("\tacademic-research\tdisease\n", "\tauthor\tdisease\n", 1)
         .replacen(
             "Breast cancer\tfemale\tPPM000004;PPM022285;PPM038143;PPM038142\tEUR;AFR;AMR;EAS\tOR 1.61;OR 1.31;OR 1.5;OR 1.46\tauthor",
             "Breast cancer\tfemale\tPPM000004;PPM022285;PPM038143;PPM038142\tEUR;AFR;AMR;EAS\tOR 1.61;OR 1.31;OR 1.5;OR 1.46\tacademic-research",
@@ -88,7 +88,7 @@ fn a_flipped_row_and_a_new_licence_text_fail() {
         ["PGS000014 author", "PGS000004 academic-research"]
     );
     // An empty cell is no licence.
-    let empty = list.replacen("\tauthor\n", "\t\n", 1);
+    let empty = list.replacen("\tauthor\tdisease\n", "\t\tdisease\n", 1);
     assert_eq!(wrong(&empty), ["PGS000018 "]);
 }
 
