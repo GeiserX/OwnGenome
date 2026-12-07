@@ -1,0 +1,4 @@
+ancient-report	plain	o.txt	The report warns when the genome overlaps the panel at fewer than 100,000 sites, or when the site count is unknown.
+ancient-report	plain	stdout	The report warns when the genome overlaps the panel at fewer than 100,000 sites, or when the site count is unknown.
+ancient-report	no-stats	o.txt	The report warns when the genome overlaps the panel at fewer than 100,000 sites, or when the site count is unknown.
+ancient-report	no-stats	stdout	The report warns when the genome overlaps the panel at fewer than 100,000 sites, or when the site count is unknown.
