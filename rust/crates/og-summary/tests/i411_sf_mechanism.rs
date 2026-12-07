@@ -280,13 +280,16 @@ fn ttn_counts_a_truncating_variant_in_its_exons_with_high_psi_only() {
         assert_eq!((rep, apart), if counts { (1, 0) } else { (0, 1) }, "{pos}");
     }
 
-    // A ClinVar hit counts when its record in the clinical VCF truncates,
-    // and is set apart when that record is a missense one.
+    // A ClinVar hit counts when its record in the clinical VCF truncates.
+    // When that record is a missense one, the P/LP hit may still truncate
+    // TTN through splicing (SF v3.2 footnote f): it is held for review.
     let missense = record(TTN_A, "missense_variant", "MODERATE", "TTN", "0.0001", OK);
     let v = tier(vec![hit(TTN_A, "TTN")], Some(&[missense]));
     assert!(of(&v, "clinvar_hits", "TTN").is_empty(), "{v:?}");
-    let r = s(of(&v, "not_reported", "TTN")[0], "reason").to_owned();
-    assert!(r.contains("does not truncate"), "{r}");
+    let held = of(&v, "not_reported", "TTN");
+    let r = s(held[0], "reason").to_owned();
+    assert!(r.contains("splicing of a high-PSI exon"), "{r}");
+    assert!(held[0].contains_key("rule_condition"), "{v:?}");
     let v = tier(vec![hit(TTN_A, "TTN")], Some(&[stop(TTN_A, "TTN")]));
     let rep = of(&v, "clinvar_hits", "TTN");
     assert_eq!(rep.len(), 1, "{v:?}");

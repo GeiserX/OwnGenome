@@ -323,6 +323,12 @@ const TRUNCATING: [&str; 4] = [
     "splice_acceptor_variant",
 ];
 
+/// How far outside a TTN high-PSI run (its exons, padded 2 bases for the
+/// canonical splice sites) a ClinVar P/LP variant can still change an
+/// exon's splicing: the splice region and the intronic bases to about +/-20
+/// where pathogenic non-canonical splice variants are found.
+const SPLICE_WINDOW: i128 = 20;
+
 /// Whether a ranked consequence (terms joined by `,`) truncates.
 fn truncating(consequence: &str) -> bool {
     consequence.split(',').any(|c| TRUNCATING.contains(&c))
@@ -376,17 +382,33 @@ fn gate(
             let inside = regions
                 .iter()
                 .any(|(c, start, end)| same_chrom(&key.0, c) && *start <= last && key.1 <= *end);
-            if !inside {
+            // A ClinVar P/LP variant near an exon of a run (a donor +5, say)
+            // can truncate TTN through its splicing, which SF v3.2 footnote f
+            // counts; its record cannot show that.
+            let near = regions.iter().any(|(c, start, end)| {
+                same_chrom(&key.0, c)
+                    && start - SPLICE_WINDOW <= last
+                    && key.1 <= end + SPLICE_WINDOW
+            });
+            let splicing = || {
+                Ok(Some(format!(
+                    "{rule}. SF v3.2 footnote f also counts a variant known to change the \
+                     splicing of a high-PSI exon, and a ClinVar P/LP variant here may do that \
+                     though its record is not nonsense, frameshift or a canonical splice site: \
+                     check that it truncates TTN through the splicing of a high-PSI exon."
+                )))
+            };
+            if !inside && (high || !near) {
                 Err(format!("{rule}: this variant lies outside them"))
-            } else if trunc {
+            } else if inside && trunc {
                 Ok(None)
             } else if high {
                 Err(format!("{rule}: this call does not truncate the protein"))
+            } else if !inside {
+                splicing()
             } else {
                 match clinical {
-                    Some(true) => Err(format!(
-                        "{rule}: its record in the clinical VCF does not truncate the protein"
-                    )),
+                    Some(true) => splicing(),
                     Some(false) => Ok(Some(format!(
                         "{rule}. The clinical VCF holds no record of this variant, so its \
                          consequence is not known here: check that it truncates the protein."
@@ -2090,11 +2112,14 @@ mod tests {
             )
             .is_err()
         );
-        // A ClinVar hit: its record in the clinical VCF decides; a record
-        // that does not truncate sets it apart, and a missing record leaves
-        // a condition to check before the allele can meet the rule.
-        let e = gate("TTN", &ttn, &k("chr2", 150), false, None, Some(true)).unwrap_err();
-        assert!(e.contains("does not truncate"), "{e}");
+        // A ClinVar hit: a truncating record in the clinical VCF meets the
+        // rule. A P/LP hit whose record is not nonsense, frameshift or a
+        // canonical splice site can still truncate TTN through the splicing
+        // of a high-PSI exon (SF v3.2 footnote f), so it is held for review,
+        // not set apart; a missing record leaves a condition to check too.
+        assert!(
+            matches!(gate("TTN", &ttn, &k("chr2", 150), false, None, Some(true)), Ok(Some(c)) if c.contains("splicing of a high-PSI exon"))
+        );
         assert_eq!(
             gate(
                 "TTN",
@@ -2112,8 +2137,27 @@ mod tests {
         assert!(
             matches!(gate("TTN", &ttn, &k("chr2", 150), false, None, None), Ok(Some(c)) if c.contains("no clinical VCF") && c.contains("not known"))
         );
-        // Outside the regions even a ClinVar hit with no record is apart.
+        // Outside the regions even a ClinVar hit with no record is apart,
+        // unless it lies close enough to an exon to change its splicing
+        // (a donor +5 variant): that hit is held for review too.
         assert!(gate("TTN", &ttn, &k("chr2", 250), false, None, Some(false)).is_err());
+        for pos in [205, 215, 285, 295] {
+            assert!(
+                matches!(gate("TTN", &ttn, &k("chr2", pos), false, None, Some(true)), Ok(Some(c)) if c.contains("splicing of a high-PSI exon")),
+                "{pos}"
+            );
+        }
+        assert!(
+            gate(
+                "TTN",
+                &ttn,
+                &k("chr2", 215),
+                true,
+                Some("splice_region_variant"),
+                Some(true)
+            )
+            .is_err()
+        );
         let lmna = rule(Lof::Yes, Limit::MissenseNeedsCaseEvidence);
         assert!(
             matches!(gate("LMNA", &lmna, &k("chr1", 1), false, None, Some(false)), Ok(Some(c)) if c.contains("footnote e"))
