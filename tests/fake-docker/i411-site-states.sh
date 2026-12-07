@@ -6,8 +6,10 @@
 #     summary counts those warnings and prints a notice when there are any,
 #     so a mismatched record no longer leaves only a log line;
 #   - it hands og clinvar deep-intronic the depth floor (CLINVAR_MIN_DP), and
-#     its query format ends with %FILTER, so a filtered or shallow reference
-#     call no longer reads as plain "ref";
+#     its query format ends with %FILTER and a gVCF block's MIN_DP, so a
+#     filtered or shallow reference call no longer reads as plain "ref";
+#   - its gVCF query reads each site's full REF span (chrom, pos, end), so
+#     every record over a multi-base site is seen;
 #   - modules/local/clinvar_screen/main.nf builds the same query format (its
 #     query_format runs here, Groovy escapes undone), passes ext.min_dp, and
 #     counts REF_MISMATCH from its own bcftools norm.
@@ -75,10 +77,10 @@ output_lacks step06-clean '^NOTICE: .* REF that is not the reference'
 grep -qE -- '--min-dp 8 ' <<<"$(awk '/^run / && /og clinvar deep-intronic /' "$FAKE_DOCKER_LOG")" \
   || fail "step 06 does not pass CLINVAR_MIN_DP=8 to og clinvar deep-intronic"
 
-# --- both mirrors build the same query format, ending with FILTER -----------------
-WANT='%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\n'
+# --- both mirrors build the same query format, with FILTER and MIN_DP -------------
+WANT='%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\t[%MIN_DP]\n'
 HEADER="${CASE_WORK}/gq-dp-header.txt"
-printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n' > "$HEADER"
+printf '##FORMAT=<ID=GQ,Number=1,Type=Integer,Description="GQ">\n##FORMAT=<ID=DP,Number=1,Type=Integer,Description="DP">\n##FORMAT=<ID=MIN_DP,Number=1,Type=Integer,Description="MIN_DP">\n' > "$HEADER"
 # fn_text FILE: the query_format function of FILE, as text.
 fn_text() { awk '/^ *query_format\(\) \{/ { on = 1 } on { print } on && /^ *\}$/ { exit }' "$1"; }
 BASH_FN=$(fn_text "${SCRIPTS}/06-clinvar-screen.sh")
@@ -93,6 +95,19 @@ MOD_FN=$(fn_text "$MOD" | sed -e 's/\\\$/$/g' -e 's/\\\\/\\/g')
 GOT=$(cd "$CASE_WORK" && HEADER=$HEADER bash -c 'set -euo pipefail; bcftools() { cat "$HEADER"; }; eval "$1"; query_format x.vcf.gz' _ "$MOD_FN")
 [ "$GOT" = "$WANT" ] || fail "the module queries '${GOT}', want '${WANT}'"
 
+# --- both mirrors query the gVCF over each site's full REF span --------------------
+# shellcheck disable=SC2016  # the script's own text, dollar signs included
+grep -qF -- 'print $1, $2, $2 + length($3) - 1' "${SCRIPTS}/06-clinvar-screen.sh" \
+  || fail "scripts/06 writes no span region file for its gVCF query"
+# shellcheck disable=SC2016  # the script's own text, dollar signs included
+grep -qF -- 'bcftools query -R "$(cpath "$SITES_SPAN")"' "${SCRIPTS}/06-clinvar-screen.sh" \
+  || fail "scripts/06 queries the gVCF at the first base of each site only"
+# shellcheck disable=SC2016  # the script's own text, dollar signs included
+grep -qF -- 'print \$1, \$2, \$2 + length(\$3) - 1' "$MOD" \
+  || fail "the module writes no span region file for its gVCF query"
+grep -qF -- 'bcftools query -R sites_span.tsv' "$MOD" \
+  || fail "the module queries the gVCF at the first base of each site only"
+
 # --- the module: depth floor and REF_MISMATCH count ---------------------------------
 # shellcheck disable=SC2016  # the module's own text, dollar signs included
 grep -qE -- 'og clinvar deep-intronic .*--min-gq \$\{min_gq\} --min-dp \$\{min_dp\} ' "$MOD" \
@@ -105,4 +120,4 @@ grep -qF -- "REF_MISMATCH=\\\$(grep -c '^REF_MISMATCH' norm.log || true)" "$MOD"
 # shellcheck disable=SC2016  # the module's own text
 grep -qF -- 'echo "Records whose REF differs from the reference (REF_MISMATCH): \${REF_MISMATCH}"' "$MOD" \
   || fail "the module's log has no REF_MISMATCH count"
-echo "both mirrors read FILTER and the depth floor, and count REF_MISMATCH: PASS"
+echo "both mirrors read FILTER, MIN_DP and the depth floor, query the full span, and count REF_MISMATCH: PASS"

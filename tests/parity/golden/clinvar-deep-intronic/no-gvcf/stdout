@@ -9,6 +9,6 @@ chr1	700	A	T	GENE6	c.6A>T	6	no call	no record in the VCF, and no gVCF to tell a 
 chr1	800	A	T	GENE7	c.7A>T	7	no call	no record in the VCF, and no gVCF to tell a reference call from no call
 chr1	900	A	T	GENE8	c.8A>T	8	no call	the VCF record at the site has no genotype (GT ./.)
 chr2	0100	A	G	GENE9	c.9A>T	9	het	DP 20
-chr1	1000	A	T	GENE10	c.10A>T	10	one copy, other copy not called ref (./1)	GQ 40, DP 30
+chr1	1000	A	T	GENE10	c.10A>T	10	one copy, other copy not called ref (./1) (low confidence)	GQ 40, DP 30, one copy not called: confirm the genotype
 chr1	1100	A	T	GENE11	c.11A>T	11	no call	no record in the VCF, and no gVCF to tell a reference call from no call
 chr1	1200	A	T	GENE12	c.12A>T	12	no call	no record in the VCF, and no gVCF to tell a reference call from no call

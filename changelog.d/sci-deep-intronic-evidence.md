@@ -1,0 +1,1 @@
+- The always-report deep intronic table now holds a reference call to the lowest depth of a gVCF block (MIN_DP), calls a block with no depth shallow, reads the gVCF over the full span of a multi-base site, and marks a weak or half-called carried allele low confidence.

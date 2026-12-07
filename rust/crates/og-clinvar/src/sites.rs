@@ -4,25 +4,29 @@
 //! The list (`assets/deep_intronic_sites.tsv`) has `#` comment lines, a
 //! header row and the columns `chrom pos ref alt gene hgvs clinvar_id`. The
 //! calls are `bcftools query
-//! '%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\n'` of the
-//! split PASS VCF and of the gVCF at those positions (an input without the
-//! FILTER column reads as FILTER `.`). One row per site comes out, with two
-//! columns more:
+//! '%CHROM\t%POS\t%END\t%REF\t%ALT\t[%GT]\t[%GQ]\t[%DP]\t%FILTER\t[%MIN_DP]\n'`
+//! of the split PASS VCF and of the gVCF over those sites (an input without
+//! the FILTER column reads as FILTER `.`, one without MIN_DP as no MIN_DP).
+//! One row per site comes out, with two columns more:
 //!
 //! - `call`: the genotype in words when the sample carries the site's
 //!   allele (`hemizygous` for one copy on chrX or chrY outside the
-//!   pseudoautosomal regions); `ref` for a reference call (a record whose
-//!   alleles are all `0`, or a gVCF reference block over the site) with
-//!   FILTER `PASS`, `.` or `RefCall`, a GQ at or above the call floor (never
-//!   below GQ 20) and a depth at or above the depth floor; `ref (low confidence)` for a
+//!   pseudoautosomal regions), followed by ` (low confidence)` when its GQ
+//!   or DP is below the floors, it has neither, or one copy is not called
+//!   (`./1`); `ref` for a reference call (a record whose alleles are all
+//!   `0`, or a gVCF reference block over the site) with FILTER `PASS`, `.`
+//!   or `RefCall`, a GQ at or above the call floor (never below GQ 20) and a
+//!   depth at or above the depth floor; `ref (low confidence)` for a
 //!   reference call with another FILTER, a GQ below the call floor or no GQ;
-//!   `ref (shallow)` for one whose only fault is a depth below the depth
-//!   floor; `other allele` when the sample carries another allele there;
-//!   `no call` otherwise.
+//!   `ref (shallow)` for one whose only fault is its depth: below the depth
+//!   floor, or not given at all. The depth of a reference call is the lower
+//!   of its DP and its MIN_DP (a gVCF block's DP can be the block's median,
+//!   its MIN_DP the lowest depth in it). `other allele` when the sample
+//!   carries another allele there; `no call` otherwise.
 //! - `detail`: the call's `GQ n, DP n` (`GQ n (gVCF block)` for a block,
-//!   with its DP when that is below the depth floor), each reason a
-//!   reference call is not plain `ref`, the other allele, or what the record
-//!   at the site holds when there is no call.
+//!   with its depth when that is below the depth floor), each reason a call
+//!   is not plain, the other allele, or what the record at the site holds
+//!   when there is no call.
 
 use std::io::{self, Write};
 
@@ -136,13 +140,24 @@ impl Options {
         }
     }
 
-    /// A reference call: its words and detail from its GQ, depth and FILTER.
-    fn reference(&self, gq: &[u8], dp: &[u8], filter: &[u8], block: bool) -> (Vec<u8>, Vec<u8>) {
+    /// A reference call: its words and detail from its GQ, depth (DP and
+    /// MIN_DP) and FILTER.
+    fn reference(
+        &self,
+        gq: &[u8],
+        dp: &[u8],
+        min_dp: &[u8],
+        filter: &[u8],
+        block: bool,
+    ) -> (Vec<u8>, Vec<u8>) {
         let (floor, floor_words) = self.ref_gq_floor();
         let filtered = !clean(filter);
         let no_gq = !is_digits(gq);
         let low_gq = !no_gq && leading_number(gq) < floor as f64;
-        let shallow = is_digits(dp) && leading_number(dp) < self.min_dp_value as f64;
+        let depth = depth(dp, min_dp);
+        let no_depth = depth.is_none();
+        let shallow =
+            no_depth || depth.is_some_and(|(_, v)| leading_number(v) < self.min_dp_value as f64);
         let call: &[u8] = if filtered || no_gq || low_gq {
             b"ref (low confidence)"
         } else if shallow {
@@ -150,7 +165,13 @@ impl Options {
         } else {
             b"ref"
         };
-        let mut detail = quality(gq, if block && !shallow { b"" } else { dp });
+        let mut detail = quality(gq, b"");
+        if let Some((key, v)) = depth.filter(|_| !block || shallow) {
+            if !detail.is_empty() {
+                detail.extend_from_slice(b", ");
+            }
+            detail.extend([key, b" ", v].concat());
+        }
         if block {
             if !detail.is_empty() {
                 detail.push(b' ');
@@ -173,17 +194,69 @@ impl Options {
                 .concat(),
             );
         }
-        if shallow {
+        if no_depth {
+            notes.push(
+                [
+                    &b"no depth (DP or MIN_DP) to check against the depth floor of DP "[..],
+                    self.min_dp.as_bytes(),
+                ]
+                .concat(),
+            );
+        } else if shallow {
             notes.push([b"below the depth floor of DP ", self.min_dp.as_bytes()].concat());
         }
-        for n in notes {
-            if !detail.is_empty() {
-                detail.extend_from_slice(b", ");
-            }
-            detail.extend(n);
-        }
-        (call.to_vec(), detail)
+        (call.to_vec(), with_notes(detail, notes))
     }
+
+    /// A call that carries the site's allele: its genotype in words and its
+    /// GQ and DP, marked low confidence as the hits are: a GQ or DP below
+    /// the floors, neither of them, or one copy not called (`./1`).
+    fn carried(&self, gt: &[u8], gq: &[u8], dp: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let mut notes: Vec<Vec<u8>> = Vec::new();
+        let (has_gq, has_dp) = (is_digits(gq), is_digits(dp));
+        if has_gq && leading_number(gq) < self.min_gq_value as f64 {
+            notes.push([b"below the call floor of GQ ", self.min_gq.as_bytes()].concat());
+        }
+        if has_dp && leading_number(dp) < self.min_dp_value as f64 {
+            notes.push([b"below the depth floor of DP ", self.min_dp.as_bytes()].concat());
+        }
+        if !has_gq && !has_dp {
+            notes.push(b"no GQ or DP to check against the floors".to_vec());
+        }
+        if gt.split(|&c| c == b'/' || c == b'|').any(|a| a == b".") {
+            notes.push(b"one copy not called: confirm the genotype".to_vec());
+        }
+        let mut call = words(gt);
+        if !notes.is_empty() {
+            call.extend_from_slice(b" (low confidence)");
+        }
+        (call, with_notes(quality(gq, dp), notes))
+    }
+}
+
+/// The depth of a reference call: the lower of its DP and its MIN_DP (a
+/// gVCF block's DP can be the median over the block, its MIN_DP the lowest
+/// depth in it), with the key it came from; none when it has neither.
+fn depth<'a>(dp: &'a [u8], min_dp: &'a [u8]) -> Option<(&'static [u8], &'a [u8])> {
+    [(&b"DP"[..], dp), (&b"MIN_DP"[..], min_dp)]
+        .into_iter()
+        .filter(|(_, v)| is_digits(v))
+        .min_by(|a, b| {
+            leading_number(a.1)
+                .partial_cmp(&leading_number(b.1))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+}
+
+/// `detail`, then each note, `, ` apart.
+fn with_notes(mut detail: Vec<u8>, notes: Vec<Vec<u8>>) -> Vec<u8> {
+    for n in notes {
+        if !detail.is_empty() {
+            detail.extend_from_slice(b", ");
+        }
+        detail.extend(n);
+    }
+    detail
 }
 
 /// Why a record (`what`) gives no call.
@@ -233,8 +306,8 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         let state = Gt::of(gt, haploid);
         if same(nth(vr, 4), nth(st, 3)) && same(nth(vr, 5), nth(st, 4)) {
             match state {
-                Gt::Carries => found = Some((words(gt), quality(gq, dp))),
-                Gt::Ref => found = Some(o.reference(gq, dp, filter, false)),
+                Gt::Carries => found = Some(o.carried(gt, gq, dp)),
+                Gt::Ref => found = Some(o.reference(gq, dp, nth(vr, 10), filter, false)),
                 _ => {
                     why.get_or_insert_with(|| {
                         unread(b"the VCF record at the site", gt, filter, state)
@@ -289,7 +362,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         if let Some(gr) = over {
             let (gt, filter) = (nth(gr, 6), nth(gr, 9));
             return match Gt::of(gt, haploid) {
-                Gt::Ref => o.reference(nth(gr, 7), nth(gr, 8), filter, true),
+                Gt::Ref => o.reference(nth(gr, 7), nth(gr, 8), nth(gr, 10), filter, true),
                 state => (
                     b"no call".to_vec(),
                     unread(b"the gVCF record over the site", gt, filter, state),
@@ -349,7 +422,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
                 let mut best = None;
                 for &(_, _, gr) in &ref_spans {
                     let gq = nth(gr, 7);
-                    let res = o.reference(gq, nth(gr, 8), nth(gr, 9), true);
+                    let res = o.reference(gq, nth(gr, 8), nth(gr, 10), nth(gr, 9), true);
                     let gq_num = if is_digits(gq) {
                         leading_number(gq) as u64
                     } else {
@@ -473,7 +546,7 @@ mod tests {
             "other allele|A>T hom"
         );
         assert_eq!(
-            run("", "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\n", true),
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\tPASS\t30\n", true),
             "ref|GQ 50 (gVCF block)"
         );
         assert_eq!(
@@ -495,7 +568,7 @@ mod tests {
             assert_eq!(
                 run(
                     "",
-                    &format!("chr1\t90\t120\tA\t<*>\t0/0\t99\t.\t{f}\n"),
+                    &format!("chr1\t90\t120\tA\t<*>\t0/0\t99\t.\t{f}\t30\n"),
                     true
                 ),
                 "ref|GQ 99 (gVCF block)",
@@ -503,7 +576,7 @@ mod tests {
             );
         }
         assert_eq!(
-            run("", "chr1\t90\t120\tA\t<*>\t0/0\t99\t.\tLowQual\n", true),
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t99\t.\tLowQual\t30\n", true),
             "ref (low confidence)|GQ 99 (gVCF block), FILTER LowQual"
         );
         assert_eq!(
@@ -533,10 +606,62 @@ mod tests {
             run("chr1\t100\t100\tA\tG\t0/0\t3\t1\n", "", true),
             "ref (low confidence)|GQ 3, DP 1, below the call floor of GQ 30, below the depth floor of DP 10"
         );
-        // A carrier's depth is shown, not floored.
+        // A carrier's call is floored too, as the hits are.
         assert_eq!(
             run("chr1\t100\t100\tA\tG\t0/1\t45\t4\n", "", true),
-            "het|GQ 45, DP 4"
+            "het (low confidence)|GQ 45, DP 4, below the depth floor of DP 10"
+        );
+    }
+
+    /// A gVCF block's DP can be its median depth; its MIN_DP is the lowest
+    /// depth in it. The lower of the two is held to the depth floor, and a
+    /// reference call with neither was never checked against it.
+    #[test]
+    fn a_block_is_judged_on_its_lowest_depth() {
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t60\t30\tPASS\t3\n", true),
+            "ref (shallow)|GQ 60, MIN_DP 3 (gVCF block), below the depth floor of DP 10"
+        );
+        // DeepVariant's blocks carry MIN_DP and no DP.
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\tPASS\t25\n", true),
+            "ref|GQ 50 (gVCF block)"
+        );
+        assert_eq!(
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\tPASS\t.\n", true),
+            "ref (shallow)|GQ 50 (gVCF block), no depth (DP or MIN_DP) to check against the depth floor of DP 10"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/0\t99\t.\n", "", true),
+            "ref (shallow)|GQ 99, no depth (DP or MIN_DP) to check against the depth floor of DP 10"
+        );
+    }
+
+    /// A carried allele is held to the same floors as the hits: a weak or
+    /// unmeasured call, or one with a copy not called, is low confidence,
+    /// with its genotype and metrics kept.
+    #[test]
+    fn a_weak_carried_call_is_low_confidence() {
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/1\t5\t30\n", "", true),
+            "het (low confidence)|GQ 5, DP 30, below the call floor of GQ 30"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/1\t6\t4\n", "", true),
+            "het (low confidence)|GQ 6, DP 4, below the call floor of GQ 30, below the depth floor of DP 10"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t1/1\t.\t.\n", "", true),
+            "hom (low confidence)|no GQ or DP to check against the floors"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t./1\t40\t30\n", "", true),
+            "one copy, other copy not called ref (./1) (low confidence)|GQ 40, DP 30, one copy not called: confirm the genotype"
+        );
+        // One metric is enough to judge, as for the hits.
+        assert_eq!(
+            run("chr1\t100\t100\tA\tG\t0/1\t.\t30\n", "", true),
+            "het|DP 30"
         );
     }
 
@@ -548,7 +673,7 @@ mod tests {
             "ref (low confidence)|DP 30, no GQ to check against the call floor of GQ 30"
         );
         assert_eq!(
-            run("", "chr1\t90\t120\tA\t<*>\t0/0\t.\t.\n", true),
+            run("", "chr1\t90\t120\tA\t<*>\t0/0\t.\t.\t.\t30\n", true),
             "ref (low confidence)|(gVCF block), no GQ to check against the call floor of GQ 30"
         );
     }
@@ -662,7 +787,7 @@ mod tests {
             run_at(
                 GLA,
                 "",
-                "chrX\t101399700\t101399800\tC\t<NON_REF>\t0\t50\t.\n",
+                "chrX\t101399700\t101399800\tC\t<NON_REF>\t0\t50\t.\tPASS\t30\n",
                 true
             ),
             "ref|GQ 50 (gVCF block)"
@@ -715,7 +840,7 @@ mod tests {
         assert_eq!(
             run(
                 "chr1\t100\t100\tA\tC\t1\t99\t30\n",
-                "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\n",
+                "chr1\t90\t120\tA\t<*>\t0/0\t50\t.\tPASS\t30\n",
                 true
             ),
             "ref|GQ 50 (gVCF block)"
