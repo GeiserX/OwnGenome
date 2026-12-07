@@ -1,0 +1,1 @@
+- Step 27's medication screen now says that moderate CYP3A inhibitors such as fluconazole, diltiazem and verapamil are not in its table, so silence on CYP3A4 and CYP3A5 is not read as no interaction.
