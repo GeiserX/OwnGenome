@@ -15,7 +15,7 @@ Runs of Homozygosity (ROH) are long stretches where both copies of your DNA are 
 
 Add up the autosomal segments of 5 Mb or more and compare the total with the table in [step 11](../11-roh-analysis.md#total-roh-and-parental-relationship), which gives the expected total for each parental relationship (about 45 Mb for second cousins, 180 Mb for first cousins). In short:
 
-- **No segments of 5 Mb or more, or only a few:** no sign that your parents are related
+- **No segments of 5 Mb or more, or a total well below about 45 Mb:** no sign of closely related parents. Judge by the total and not by the number of segments: the children of second cousins carry about 45 Mb on average, often in only about three segments
 - **Many small segments (1-5 Mb):** population-level background, typical of population isolates (Ashkenazi, Finnish, etc.)
 - **One chromosome carrying most of the long runs:** possible uniparental disomy rather than related parents. The reports flag a chromosome when its segments of 5 Mb or more add up to at least 20 Mb and to more than half of all such autosomal segments ([step 11](../11-roh-analysis.md#one-chromosome-carrying-most-of-the-runs-possible-uniparental-disomy)). The flag lists overlapping imprinted regions with PubMed citations and names no syndrome; when chromosome scope is partial or unverified, the reports show F_ROH over the covered autosomes with no relationship band or UPD flag
 

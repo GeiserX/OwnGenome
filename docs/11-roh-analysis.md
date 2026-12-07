@@ -110,7 +110,7 @@ When parents are related, a child is autozygous (both copies from the same ances
 
 | Parents' relationship | F | Expected total of ROH segments of 5 Mb or more |
 |---|---|---|
-| Not related | ~0 | None or a few segments |
+| Not related | ~0 | Background only: a total well below the second-cousin row |
 | Second cousins | 1/64 | ~45 Mb |
 | First cousins once removed | 1/32 | ~90 Mb |
 | First cousins | 1/16 | ~180 Mb |
