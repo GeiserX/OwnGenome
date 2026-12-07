@@ -1,0 +1,1 @@
+- Correct the repeat expansion step guide, which said short reads reliably detect expansions up to about 150 repeats: it now says the limit is in base pairs, that exact sizing needs reads that span the repeat (about 50 CAG units with 150 bp reads), and that a longer allele can be detected but only estimated or given a lower bound.
