@@ -57,7 +57,7 @@ Pipeline helpers (the steps run these):
   og setup source ID [--part P] path|url|check|value|bytes
   og setup path
   og setup plan [--for INSTALLER,...|--all]
-  og setup prune [ID...] [--dry-run]
+  og setup prune [ID...] [--dry-run] [--yes]
   og setup mask-fasta SRC BED DEST
   og setup unzip ZIP DEST
   og setup genetic-map --zip ZIP --out DIR CHROM...
@@ -248,6 +248,7 @@ const OWN_HELP: &[&str] = &[
     "viral report",
     "y str-bed|str-report|tree-positions|tree-place|private-snps|yleaf-positions",
     "exomiser prepare|report",
+    "setup prune",
     "setup check|install",
     "live serve",
     "view serve",
