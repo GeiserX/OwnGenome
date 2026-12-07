@@ -237,6 +237,32 @@ fn callability_against_the_catalog() {
     }
 }
 
+/// A gene in a duplication GRCh38 collapses into one copy passes the depth
+/// test on the reads of every copy: it still counts as read, and is named
+/// apart so the report can say depth cannot show it was read reliably. An
+/// owned one is its caller's, and one not read is listed as not read.
+#[test]
+fn a_read_gene_in_a_collapsed_duplication_is_named() {
+    let d = Dir::new("collect-callability-collapsed");
+    d.put(
+        "assets/callability_genes.tsv",
+        "gene\thgnc_id\tchrom\tstart\tend\treasons\towner\n\
+         A1\tHGNC:1\tchr1\t0\t100\tsegdup\t.\n\
+         E5\tHGNC:5\tchr1\t200\t300\tcollapsed\t.\n\
+         F6\tHGNC:6\tchr1\t400\t500\tCMRG,collapsed\tparascopy\n\
+         G7\tHGNC:7\tchr1\t600\t700\tcollapsed\t.\n",
+    );
+    d.put_gz(
+        "S/mosdepth/S_callability.bed.gz",
+        "#chrom\tstart\tend\tregion\t10X\nchr1\t0\t100\tA1\t100\n\
+         chr1\t200\t300\tE5\t100\nchr1\t400\t500\tF6\t100\nchr1\t600\t700\tG7\t20\n",
+    );
+    let v = summary(&d, "S");
+    let c = section(&v, "callability");
+    assert_eq!(get(c, "data.read"), &Value::Int(3), "{c:?}");
+    assert_eq!(get(c, "data.read_collapsed"), &loads(r#"["E5"]"#).unwrap());
+}
+
 #[test]
 fn callability_errors_name_the_file() {
     let d = Dir::new("collect-callability-bad");

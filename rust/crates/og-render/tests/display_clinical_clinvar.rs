@@ -66,6 +66,25 @@ fn a_gene_whose_body_passed_names_the_exon_that_did_not() {
 }
 
 #[test]
+fn a_read_gene_in_a_collapsed_duplication_carries_its_caveat() {
+    for report in reports(&callability(
+        NEAR,
+        "",
+        r#", "read_collapsed": ["GENEE", "GENEF"]"#,
+    )) {
+        assert!(
+            report
+                .contains("Read, but in a duplication GRCh38 holds as one copy (2): GENEE, GENEF."),
+            "{report}"
+        );
+        assert!(report.contains("does not show"), "{report}");
+    }
+    for report in reports(&callability(NEAR, "", "")) {
+        assert!(!report.contains("holds as one copy"), "{report}");
+    }
+}
+
+#[test]
 fn without_an_exon_table_the_caveat_says_no_exon_was_checked() {
     for report in reports(&callability(NEAR, "", "")) {
         assert!(report.contains("introns included"), "{report}");

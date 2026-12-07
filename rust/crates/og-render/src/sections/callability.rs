@@ -97,6 +97,20 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         "Not read, and no other step calls them ({}): {listed}",
         nr.len()
     ));
+    if let Some(c) = d.get("read_collapsed")? {
+        let c = c.items()?;
+        if !c.is_empty() {
+            let names = c.iter().map(|g| g.text()).collect::<Result<Vec<_>, _>>()?;
+            out.push(format!(
+                "Read, but in a duplication GRCh38 holds as one copy ({}): {}. Reads of the other \
+                 copies map here with high mapping quality, so passing the depth test does not show \
+                 these genes were read reliably: a variant called in one may be a difference between \
+                 the copies, and a real one may be missed at a low allele fraction.",
+                names.len(),
+                names.join(", ")
+            ));
+        }
+    }
     let (mut ran, mut not_ran, mut unknown) = (Vec::new(), Vec::new(), Vec::new());
     for g in d.at("not_read_owned")?.items()? {
         let status = OwnerStatus::from_row(g.v);
