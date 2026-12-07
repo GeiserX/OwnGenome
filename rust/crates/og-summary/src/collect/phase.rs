@@ -625,11 +625,13 @@ fn dna(allele: &str) -> bool {
             .all(|b| matches!(b, b'A' | b'C' | b'G' | b'T'))
 }
 
+/// An SNV, a substitution of 2 to 49 bases (an MNV), or an indel that
+/// changes the length by under 50 bases.
 fn small(k: &VKey) -> bool {
     dna(&k.2)
         && dna(&k.3)
         && k.2 != k.3
-        && ((k.2.len() == 1 && k.3.len() == 1)
+        && ((k.2.len() == k.3.len() && k.2.len() < 50)
             || (k.2.len().abs_diff(k.3.len()) < 50 && k.2.len() != k.3.len()))
 }
 
@@ -1365,6 +1367,62 @@ mod tests {
             assert!(
                 !evaluate("ABCD1", &calls, &[], &ctx, Rule::Hemizygous, &combined).rows[0].report
             );
+        }
+    }
+
+    #[test]
+    fn a_verified_homozygous_or_hemizygous_mnv_is_a_definitive_witness() {
+        // A caller that emits multi-nucleotide substitutions writes one
+        // equal-length record; it is as small a sequence allele as an SNV.
+        let disease = Disease::default();
+        let combined = CombinedAlleles::default();
+        let check = |key: &VKey, gene: &str, rule: Rule, copies: Option<f64>| {
+            let call = Call {
+                key,
+                gt: "1/1",
+                quality: Quality {
+                    gq: Some(60),
+                    dp: Some(35),
+                    ad: Some("0,35"),
+                    ..Quality::default()
+                },
+                disease: &disease,
+                excluded: false,
+                predicted: false,
+                specific: false,
+            };
+            let ctx = Context {
+                source: SourceSites::Verified(BTreeMap::from([(key.clone(), 2)])),
+                copies: (copies, None),
+                par_x: Some(vec![(10_000, 2_781_479), (155_701_382, 156_030_895)]),
+                evidence: Evidence {
+                    tracked: true,
+                    ..Evidence::default()
+                },
+                ..Context::default()
+            };
+            evaluate(gene, &[call], &[], &ctx, rule, &combined).rows[0]
+                .decision
+                .clone()
+        };
+        for (r, a) in [("CA", "TG"), ("GAA", "TTG")] {
+            let key = ("1".to_owned(), 45_331_556, r.to_owned(), a.to_owned());
+            assert_eq!(
+                check(&key, "MUTYH", Rule::Recessive, Some(2.0)),
+                Some(Decision::Definitive(Witness::Hom(label(&key)))),
+                "{r}>{a}"
+            );
+            let key = ("X".to_owned(), 153_750_000, r.to_owned(), a.to_owned());
+            assert_eq!(
+                check(&key, "ABCD1", Rule::Hemizygous, Some(1.0)),
+                Some(Decision::Definitive(Witness::Hemi(label(&key)))),
+                "{r}>{a}"
+            );
+        }
+        // A record that is no substitution of DNA bases stays out.
+        for (r, a) in [("CA", "CA"), ("CN", "TG")] {
+            let key = ("1".to_owned(), 45_331_556, r.to_owned(), a.to_owned());
+            assert!(!small(&key), "{r}>{a}");
         }
     }
 
