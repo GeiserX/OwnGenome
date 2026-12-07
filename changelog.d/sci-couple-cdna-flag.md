@@ -1,0 +1,1 @@
+- The couple screen (step 39 and the Nextflow `COUPLE_CARRIER` process) now reads step 06's cDNA read check. A ClinVar hit the check flagged as possible cDNA/transgene contamination stays in the table, marked low-confidence, and is no longer used to estimate the chance for a child.
