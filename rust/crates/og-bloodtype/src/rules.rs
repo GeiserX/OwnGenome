@@ -1324,7 +1324,8 @@ fn system_rhd(sites: &Genotyped, rhd: &RhdDepth, row: &Locus) -> Result<Row, Err
 
 /// H on red cells needs FUT1: without it (two FUT1 null copies) the ABO
 /// alleles make no A or B there. Names Bombay or para-Bombay from the
-/// secretor row, and says so in the ABO row.
+/// secretor row (para-Bombay only from a secretor row at confidence high),
+/// and says so in the ABO row.
 fn bombay(rows: &mut [Row]) {
     let at = |rows: &[Row], s: &str| rows.iter().position(|r| r.system == s);
     let (Some(h), Some(se), Some(abo)) = (at(rows, "H"), at(rows, "Secretor"), at(rows, "ABO"))
@@ -1344,11 +1345,20 @@ fn bombay(rows: &mut [Row]) {
             "Oh (Bombay)",
             "H deficiency prevents red-cell A and B expression even when the ABO genotype encodes those antigens",
         )
-    } else if rows[se].phenotype == ss.plus {
+    } else if rows[se].phenotype == ss.plus && rows[se].confidence == "high" {
         (
             "H- (para-Bombay)",
             "Para-Bombay",
             "FUT2 can make H in secretions; red cells can carry little or no H, A or B antigen",
+        )
+    } else if rows[se].phenotype == ss.plus {
+        // A secretor reading is the absence of a FUT2 null call. Weak or
+        // incomplete FUT2 calls do not rule out a deletion of the whole
+        // gene (Indian Bombay: FUT1 c.725T>G with FUT2 deleted).
+        (
+            "H-",
+            "H-deficient (Bombay subtype not determined)",
+            "H deficiency affects red-cell A and B expression; the secretor reading rests on FUT2 calls that are not firm, and a deletion of the whole FUT2 gene (as in Indian Bombay) is not assessed, so Bombay and para-Bombay are not told apart",
         )
     } else {
         (

@@ -1,0 +1,1 @@
+- Blood groups (step 41): para-Bombay is now named only from a secretor reading at confidence high. Weak FUT2 calls cannot rule out a deletion of the whole FUT2 gene, as in Indian Bombay, so with them the ABO row reads "H-deficient (Bombay subtype not determined)" and says why.

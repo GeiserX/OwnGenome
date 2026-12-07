@@ -1974,3 +1974,52 @@ fn s18_hna_1() {
     );
     c.done();
 }
+
+#[test]
+fn para_bombay_needs_a_firm_secretor_reading() {
+    // Indian Bombay: FUT1 c.725T>G on both chromosomes and FUT2 deleted on
+    // both. Over a deleted FUT2 a gVCF gives only weak reference calls, so
+    // the secretor row still reads secretor, at confidence low. That is no
+    // evidence of a working FUT2, so the subtype stays unresolved.
+    let mut c = Checks::default();
+    let mut recs = vec![vl("FUT1_01N09", "1/1"), vl("ABO_261", "0/1")];
+    for n in nulls() {
+        let r = site(&n);
+        if r["system"] == "Secretor" {
+            recs.push(format!(
+                "{}\t{}\t.\t{}\t{}\t0\tPASS\t.\tGT:GQ:DP\t0/0:0:0\n",
+                r["chrom"],
+                pos(r),
+                r["ref"],
+                r["alt"]
+            ));
+        }
+    }
+    let del = run30(&recs);
+    c.eq(
+        "FUT1 c.725T>G 1/1 with weak FUT2 reference calls: secretor at confidence low",
+        (del.ph("Secretor"), del.cf("Secretor")),
+        ("secretor".into(), "low".into()),
+    );
+    c.eq(
+        "and Bombay or para-Bombay is not named",
+        (del.ph("H"), del.ph("ABO"), del.cf("ABO")),
+        (
+            "H-".into(),
+            "H-deficient (Bombay subtype not determined)".into(),
+            "not determined".into(),
+        ),
+    );
+    c.eq(
+        "the note says a whole FUT2 deletion is not assessed",
+        has(&del.note("ABO"), "a deletion of the whole FUT2 gene"),
+        true,
+    );
+    let firm = run30(&[vl("FUT1_01N09", "1/1"), vl("ABO_261", "0/1")]);
+    c.eq(
+        "control: firm FUT2 reference calls still give para-Bombay",
+        (firm.ph("H"), firm.ph("ABO")),
+        ("H- (para-Bombay)".into(), "Para-Bombay".into()),
+    );
+    c.done();
+}
