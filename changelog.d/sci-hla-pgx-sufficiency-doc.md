@@ -1,0 +1,1 @@
+- The HLA typing docs no longer call WGS-based HLA sufficient for pharmacogenomic screening: an absent call does not replace a clinical HLA test before prescribing.

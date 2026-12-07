@@ -157,7 +157,7 @@ Each row reads present, absent, uncertain (the second allele is unresolved, some
 
 ## Important Notes
 - HLA typing from WGS is **approximate** — clinical HLA typing for transplant or critical drug decisions uses dedicated high-resolution panels (sequence-based typing)
-- WGS-based HLA is sufficient for pharmacogenomic screening (presence/absence of risk alleles)
+- WGS-based HLA typing is a preliminary research call: it can flag a risk allele for clinical follow-up. An absent call does not replace a clinical HLA test before prescribing carbamazepine, abacavir or allopurinol (HLA-A\*31:01, HLA-B\*15:02, \*57:01, \*58:01): two callers can agree on a false homozygote, and how often T1K misses these alleles on a full-depth genome is not measured here
 - `scripts/08-hla-typing.sh` runs `t1k-build.pl` itself when the index for its T1K version and database release is missing (a few minutes). The gene positions come from GENCODE's annotation, not from the FASTA: built from the FASTA or its `.fai`, every gene gets `-1 -1` coordinates and T1K extracts no reads. The step stops when one of the six typed genes has no coordinates
 - Running both T1K and HLA-LA and comparing results increases confidence in the calls
 - HLA region is the most polymorphic in the human genome — ambiguous calls are expected for rare alleles
