@@ -7,7 +7,7 @@ Part of [Interpreting Your Results](../interpreting-results.md). Read [Before Yo
 The single biggest source of unnecessary anxiety in personal genomics is **VUS — Variants of Uncertain Significance**. These are variants where:
 
 - There is not enough scientific evidence to classify them as either pathogenic or benign
-- The vast majority will eventually be reclassified as **benign** as more data accumulates
+- Most VUS stay VUS for years. Of those that are later reclassified, most move to benign or likely benign, but some move to pathogenic
 - They are **not actionable** — no clinical decision should be made based on a VUS
 - CPSR may report dozens or hundreds of VUS. This is normal and expected.
 

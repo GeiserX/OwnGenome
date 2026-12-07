@@ -52,7 +52,7 @@ The pipeline aligns to the GRCh38 no-ALT analysis set (195 sequences). A BAM ali
 Probably not. A typical genome shows 0-10 pathogenic/likely pathogenic ClinVar hits, almost all heterozygous (one copy) for recessive conditions. This means you're a **carrier**, not affected. Only worry if: (1) the variant is in a **dominant** gene, (2) you have **two** pathogenic variants in the same recessive gene, or (3) it is in a cancer predisposition gene (BRCA1/2, MLH1, etc.). See [interpreting-results.md](interpreting-results.md) for details.
 
 **Q: What are VUS? Should I worry about them?**
-VUS (Variants of Uncertain Significance) mean there is not enough evidence to classify the variant as pathogenic or benign. The majority will eventually be reclassified as benign. They are **not actionable** — do not change your medical care based on a VUS. Check back in 1-2 years with an updated ClinVar database.
+VUS (Variants of Uncertain Significance) mean there is not enough evidence to classify the variant as pathogenic or benign. Most stay VUS for years; of those later reclassified, most move to benign or likely benign. They are **not actionable** — do not change your medical care based on a VUS. Check back in 1-2 years with an updated ClinVar database.
 
 **Q: How often should I re-run the analysis?**
 ClinVar and other databases are updated monthly. Re-running the ClinVar screen (step 6, about a minute) and CPSR (step 17, 17 to 36 minutes; both measured, [runtime](hardware-requirements.md#runtime-per-step)) every 6-12 months with updated databases can catch newly classified variants. The compute-heavy steps (alignment, variant calling) do not need to be re-run unless you get new sequencing data or the pipeline changes its reference ([realignment](realignment.md)).
