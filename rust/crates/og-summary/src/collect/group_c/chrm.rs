@@ -501,35 +501,29 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             continue;
         };
         let fractions: Vec<_> = val[i].split(',').collect();
-        let afs: Result<Vec<f64>, _> = passing_alts
-            .iter()
-            .filter_map(|(i, _, _)| fractions.get(*i).copied())
-            .filter(|x| !matches!(*x, "" | "."))
-            .map(pycompat::num::parse_float)
-            .collect();
-        let Some(af) = afs.ok().and_then(|a| py_max(&a)) else {
-            continue;
-        };
-        if !(HET_LOW..HET_HIGH).contains(&af) {
-            continue;
-        }
         let pos = py_int(Some(&r[1]))?;
-        let alt = passing_alts
-            .iter()
-            .map(|(_, a, _)| *a)
-            .collect::<Vec<_>>()
-            .join(",");
-        if passing_alts.iter().any(|(_, a, _)| in_polyc(pos, &r[3], a)) {
-            polyc.push(
-                Obj::new()
-                    .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
-                    .set("af", round(af, 3))
-                    .val(),
-            );
-        } else {
+        // Each passing alternate at its own fraction: a multiallelic site can
+        // hold a major and a minor allele, and the minor one is its own call.
+        // The poly-C alleles of a site stay one length-heteroplasmy entry.
+        let mut polyc_alts: Vec<(&str, f64)> = Vec::new();
+        for (j, a, _) in &passing_alts {
+            let Some(af) = fractions
+                .get(*j)
+                .filter(|x| !matches!(**x, "" | "."))
+                .and_then(|x| pycompat::num::parse_float(x).ok())
+            else {
+                continue;
+            };
+            if !(HET_LOW..HET_HIGH).contains(&af) {
+                continue;
+            }
+            if in_polyc(pos, &r[3], a) {
+                polyc_alts.push((a, af));
+                continue;
+            }
             // Flagged calls stay counted: the flags say why one is less
             // reliable, they never hide it.
-            let at_edge = passing_alts.iter().any(|(_, a, _)| edge(pos, &r[3], a));
+            let at_edge = edge(pos, &r[3], a);
             let low = low_af(af);
             het += 1;
             het_edge += usize::from(at_edge);
@@ -538,10 +532,24 @@ pub fn mito(c: &Ctx<'_>) -> Out {
                 Obj::new()
                     .set("pos", Value::Int(pos))
                     .set("ref", s(&r[3]))
-                    .set("alt", s(&alt))
+                    .set("alt", s(a))
                     .set("af", round(af, 3))
                     .set("origin_edge", Value::Bool(at_edge))
                     .set("low_af", Value::Bool(low))
+                    .val(),
+            );
+        }
+        let afs: Vec<f64> = polyc_alts.iter().map(|(_, af)| *af).collect();
+        if let Some(af) = py_max(&afs) {
+            let alt = polyc_alts
+                .iter()
+                .map(|(a, _)| *a)
+                .collect::<Vec<_>>()
+                .join(",");
+            polyc.push(
+                Obj::new()
+                    .set("variant", s(&format!("{}:{} {}>{alt}", r[0], r[1], r[3])))
+                    .set("af", round(af, 3))
                     .val(),
             );
         }
@@ -750,6 +758,33 @@ mod tests {
             Value::Array(a) => a,
             _ => panic!("not an array: {v:?}"),
         }
+    }
+
+    /// Each passing alternate of a multiallelic site is read at its own
+    /// fraction: a minor 0.08 allele beside a 0.90 one is its own low-AF row,
+    /// and a 0.06 allele beside a near-homoplasmic 0.96 one is not lost.
+    #[test]
+    fn each_alternate_of_a_multiallelic_site_keeps_its_own_fraction() {
+        let d = section(
+            "chrM\t8000\t.\tC\tT,A\t50\tPASS\t.\tGT:AF\t0/1/2:0.90,0.08\n\
+             chrM\t9000\t.\tG\tA,C\t50\tPASS\t.\tGT:AF\t0/1/2:0.96,0.06\n",
+            "",
+        );
+        let rows: Vec<(&Value, &Value, &Value, &Value)> = items(at(&d, &["heteroplasmic_sites"]))
+            .iter()
+            .map(|x| (at(x, &["pos"]), at(x, &["alt"]), at(x, &["af"]), at(x, &["low_af"])))
+            .collect();
+        let (t, f) = (Value::Bool(true), Value::Bool(false));
+        assert_eq!(
+            rows,
+            [
+                (&Value::Int(8000), &s("T"), &Value::Float(0.9), &f),
+                (&Value::Int(8000), &s("A"), &Value::Float(0.08), &t),
+                (&Value::Int(9000), &s("C"), &Value::Float(0.06), &t),
+            ]
+        );
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(3));
+        assert_eq!(at(&d, &["heteroplasmic_low_af"]), &Value::Int(2));
     }
 
     #[test]
