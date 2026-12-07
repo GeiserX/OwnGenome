@@ -1467,6 +1467,13 @@ pub fn predict(sites: &Genotyped, rhd: &RhdDepth, rhd_row: &Locus) -> Result<Vec
             "weak secretor alleles (such as FUT2 c.418A>T, also written c.385A>T) and a deletion of the whole FUT2 gene are not assessed",
         );
     }
+    if let Some(h) = rows.iter_mut().find(|r| r.system == "H")
+        && h.phenotype == null_system("H").expect("H").plus
+    {
+        h.add_note(
+            "weak FUT1 alleles (such as FUT1 c.649G>T) are not read: a weak allele opposite a null, or two weak alleles, can leave too little H on the red cells for routine typing (para-Bombay), which this row does not see",
+        );
+    }
     bombay(&mut rows);
     let (mut first, rest): (Vec<Row>, Vec<Row>) =
         rows.into_iter().partition(|r| !r.lacks_high.is_empty());

@@ -1,0 +1,1 @@
+- Blood groups: an H+ result now notes that weak FUT1 alleles (such as c.649G>T) are not read, so para-Bombay from a weak allele opposite a null, or from two weak alleles, is not seen. docs/41-bloodtype.md says the same.

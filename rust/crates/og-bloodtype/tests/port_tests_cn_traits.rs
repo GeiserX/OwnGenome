@@ -1392,7 +1392,27 @@ fn s11_null_alleles_in_detail() {
         (jb.ph("Kidd"), jb.gt("Kidd")),
         ("Jk(a+b-)".into(), "Jka/null".into()),
     );
+    let one = run30(&[vl("FUT1_01N08", "0/1")]);
+    c.eq(
+        "one FUT1 null: H+, and the note says a weak FUT1 allele opposite it is not read",
+        (
+            one.ph("H"),
+            has(&one.note("H"), "weak FUT1 alleles"),
+            has(&one.note("H"), "para-Bombay"),
+        ),
+        ("H+".into(), true, true),
+    );
+    c.eq(
+        "no FUT1 null: the H+ note says so too",
+        has(&run30(&[]).note("H"), "weak FUT1 alleles"),
+        true,
+    );
     let para = run30(&[vl("FUT1_01N08", "1/1"), vl("ABO_261", "0/1")]);
+    c.eq(
+        "two FUT1 nulls: the weak-allele note is not added",
+        has(&para.note("H"), "weak FUT1 alleles"),
+        false,
+    );
     c.eq(
         "FUT1 null with a working FUT2: para-Bombay",
         para.ph("H").as_str(),
