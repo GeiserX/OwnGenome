@@ -12,6 +12,7 @@
 */
 
 include { VEP_NORM        } from '../modules/local/vep/main'
+include { VEP_CLINVAR_NORM } from '../modules/local/vep/main'
 include { VEP             } from '../modules/local/vep/main'
 include { VCFANNO         } from '../modules/local/vcfanno/main'
 include { VCFANNO_INDEX   } from '../modules/local/vcfanno/main'
@@ -57,20 +58,32 @@ workflow ANNOTATION {
     // with --clinvar also that file's CLNSIG as ClinVar_CLNSIG (VEP --custom),
     // which CLINICAL_FILTER's ClinVar tier reads before the cache's CLIN_SIG.
     // VEP_NORM first splits and left-aligns the PASS records, as step 13
-    // does, so an indel finds its gnomAD and ClinVar record.
+    // does, so an indel finds its gnomAD and ClinVar record. VEP_CLINVAR_NORM
+    // does the same to the --clinvar file once, since --custom type=exact
+    // matches an allele only as both files write it.
     //
     ch_vep_vcf       = Channel.empty()
     ch_vep_vcf_index = Channel.empty()
     if (params.tools && params.tools.split(',').collect{it.trim()}.contains('vep')) {
         VEP_NORM(ch_current_vcf, ch_reference, ch_reference_fai)
         ch_versions = ch_versions.mix(VEP_NORM.out.versions)
+        ch_vep_clinvar       = ch_clinvar
+        ch_vep_clinvar_index = ch_clinvar_index
+        // Its inputs are value channels, so its outputs are too: every
+        // sample's VEP task reads the one normalised copy.
+        if (params.clinvar) {
+            VEP_CLINVAR_NORM(ch_clinvar, ch_clinvar_index, ch_reference, ch_reference_fai)
+            ch_versions          = ch_versions.mix(VEP_CLINVAR_NORM.out.versions)
+            ch_vep_clinvar       = VEP_CLINVAR_NORM.out.vcf
+            ch_vep_clinvar_index = VEP_CLINVAR_NORM.out.index
+        }
         VEP(
             VEP_NORM.out.vcf,
             ch_reference,
             ch_reference_fai,
             ch_vep_cache,
-            ch_clinvar,
-            ch_clinvar_index
+            ch_vep_clinvar,
+            ch_vep_clinvar_index
         )
         ch_versions = ch_versions.mix(VEP.out.versions)
         ch_vep_vcf  = VEP.out.vcf
