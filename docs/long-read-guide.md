@@ -188,7 +188,7 @@ Clair3 uses deep-learning models trained on long-read error profiles, one per pl
 | `dna_r10.4.1_e8.2_400bps_sup@vX.Y.Z` | `r1041_e82_400bps_sup_vXYZ` (for example v5.0.0 gives `r1041_e82_400bps_sup_v500`) |
 | `dna_r10.4.1_e8.2_400bps_hac@vX.Y.Z` | `r1041_e82_400bps_hac_vXYZ` |
 | R9.4.1 SUP (Dorado `dna_r9.4.1_e8_sup@v3.3`, Guppy `dna_r9.4.1_450bps_sup`) | `r941_prom_sup_g5014` |
-| R9.4.1 HAC | `r941_prom_hac_g360+g422` |
+| R9.4.1 HAC | `r941_prom_hac_g360+g422`, with a warning: Clair3 trained it on Guppy 3.6 and 4.2 HAC reads and says to use `r941_prom_sup_g5014` for HAC reads from Guppy 5 or later, which the name does not tell apart. Set `CLAIR3_MODEL=/opt/models/r941_prom_sup_g5014` for those. Which model fits Dorado R9.4.1 HAC reads has not been checked |
 | fast models, other pores or speeds, RNA | none |
 
 The pinned image holds the R10.4.1 SUP models v4.1.0, v5.0.0 and v5.2.0 and the HAC models v4.1.0, v5.0.0, v5.2.0 and v6.0.0. Before Clair3 runs, the step checks that the chosen directory exists in the image, `CLAIR3_MODEL` included. With no basecaller model known, read groups that name different models or only some that name one, a basecaller with no Clair3 model (fast basecalls), or a model the image lacks (for example SUP v4.3.0), the step stops with exit 1 and lists the image's models. It never falls back to another model: a model trained on other basecalls still writes a VCF, but every call is less accurate and nothing in the output says so. Set `CLAIR3_MODEL` to use a model by hand.

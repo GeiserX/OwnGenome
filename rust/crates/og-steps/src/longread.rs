@@ -67,6 +67,18 @@ pub fn clair3_model_for(basecaller: &str) -> Option<String> {
     None
 }
 
+/// Clair3's R9.4.1 HAC model, trained on Guppy 3.6 and 4.2 HAC basecalls.
+const R941_HAC_OLD: &str = "/r941_prom_hac_g360+g422";
+
+/// What step 03e says when it picks [`R941_HAC_OLD`] from a basecaller
+/// name: the name does not say which basecaller version made the reads,
+/// and Clair3 recommends its Guppy 5 model for Guppy 5 and later HAC reads.
+const R941_HAC_WARNING: &str = "WARNING: r941_prom_hac_g360+g422 is Clair3's model for R9.4.1 HAC \
+     reads basecalled with Guppy 3.6 or 4.2. For HAC reads from Guppy 5 or later, Clair3 says to \
+     use its Guppy 5 model: set CLAIR3_MODEL=/opt/models/r941_prom_sup_g5014. Which model fits \
+     Dorado R9.4.1 HAC reads has not been checked; a model trained on other basecalls makes \
+     every call less accurate, and nothing in the VCF says so.";
+
 /// `v5.0.0` -> `500`, `v4.1.0` -> `410`, `v5.0` -> `500`: one digit per
 /// part, as Clair3's directory names have them. `None` for anything else.
 fn version_digits(version: &str) -> Option<String> {
@@ -204,6 +216,9 @@ pub fn clair3_model_cli(args: &[String], out: &mut dyn Write, err: &mut dyn Writ
     };
     match run(&o) {
         Ok(Some(line)) => {
+            if o.model.as_deref().is_none_or(str::is_empty) && line.ends_with(R941_HAC_OLD) {
+                let _ = writeln!(err, "{R941_HAC_WARNING}");
+            }
             let _ = writeln!(out, "{line}");
             0
         }
@@ -352,6 +367,53 @@ mod tests {
         ] {
             assert_eq!(model(basecaller).as_deref(), Some(want), "{basecaller}");
         }
+    }
+
+    /// The Guppy 3/4 HAC model is chosen with a warning that names the
+    /// Guppy 5 model; CLAIR3_MODEL set to it says nothing.
+    #[test]
+    fn the_old_r9_hac_model_comes_with_a_warning() {
+        let d = std::env::temp_dir().join(format!("og-longread-r9hac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("r941_prom_hac_g360+g422")).unwrap();
+        std::fs::create_dir_all(d.join("r941_prom_sup_g5014")).unwrap();
+        let models = d.to_string_lossy().into_owned();
+        let run = |args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            let code = clair3_model_cli(&args, &mut out, &mut err);
+            (
+                code,
+                String::from_utf8(out).unwrap(),
+                String::from_utf8(err).unwrap(),
+            )
+        };
+        let (code, out, err) = run(&[
+            "--basecaller",
+            "dna_r9.4.1_e8_hac@v3.3",
+            "--models-dir",
+            &models,
+        ]);
+        assert_eq!(
+            (code, out),
+            (0, format!("{models}/r941_prom_hac_g360+g422\n"))
+        );
+        assert!(err.contains("Guppy 3.6 or 4.2"), "{err}");
+        assert!(
+            err.contains("CLAIR3_MODEL=/opt/models/r941_prom_sup_g5014"),
+            "{err}"
+        );
+        let own = format!("{models}/r941_prom_hac_g360+g422");
+        let (code, _, err) = run(&["--model", &own, "--models-dir", &models]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        let (code, _, err) = run(&[
+            "--basecaller",
+            "dna_r9.4.1_e8_sup@v3.3",
+            "--models-dir",
+            &models,
+        ]);
+        assert_eq!((code, err.as_str()), (0, ""));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

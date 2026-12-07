@@ -1,0 +1,1 @@
+- Clair3 (step 03e) warns when it picks its R9.4.1 HAC model, which Clair3 trained on Guppy 3.6 and 4.2 reads: for HAC reads from Guppy 5 or later Clair3 says to use its Guppy 5 model, and the warning says how to set it with `CLAIR3_MODEL`.
