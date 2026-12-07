@@ -74,8 +74,10 @@ tests/bench/ancestry-engines.sh   quay.io/biocontainers/admixture:1.3.0--0   the
 scan() {
   local list
   if [ -e "${ROOT}/.git" ]; then
+    # Unquoted UTF-8 names (core.quotePath=false), so the scan opens the
+    # real file; gitlinks (mode 160000, a submodule) are folders, not files.
     # shellcheck disable=SC2086  # SCAN splits into paths on purpose
-    list=$(git -C "$ROOT" ls-files -- $SCAN)
+    list=$(git -C "$ROOT" -c core.quotePath=false ls-files -s -- $SCAN | awk -F'\t' '$1 !~ /^160000 / {print $2}')
   else
     # shellcheck disable=SC2086
     list=$(cd "$ROOT" && find $SCAN -type f 2>/dev/null || true)
@@ -198,6 +200,19 @@ self_test() {
   sed -i.bak -E 's|^(MOSDEPTH_IMAGE="[^":]*:)[^"]*"|\19.99"|' "${tmp}/stale/versions.env"
   expect stale 'conf/containers.config does not match versions.env'
   expect stale 'docs/versions.md is out of date'
+
+  # A git checkout: a tracked file whose name is not ASCII is scanned under
+  # its real name, and a submodule (a gitlink, a folder) is not a file.
+  copy git-names
+  (
+    cd "${tmp}/git-names"
+    git init -q && git add -A
+    echo 'docker run staphb/samtools:1.19' > $'docs/caf\303\251.md'
+    git add $'docs/caf\303\251.md'
+    mkdir -p docs/vendor && echo x > docs/vendor/README
+    git update-index --add --cacheinfo "160000,$(git hash-object -t blob /dev/null),docs/vendor"
+  )
+  expect git-names '^FAIL: docs/caf.+\.md:1 names the image staphb/samtools:1\.19;'
 
   [ "$fail" -eq 0 ] && echo "self-test: OK"
   return "$fail"

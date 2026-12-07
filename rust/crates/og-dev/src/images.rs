@@ -12,9 +12,10 @@
 //! line) on stdin and prints one `FAIL: <file>:<line> names the image
 //! <image>; ...` per literal image, then `scanned N files`, N counting every
 //! listed line, the exempt files and the skipped ones too. A file that is
-//! not UTF-8 is skipped, as a binary file names no image; a file that
-//! cannot be read stops the scan, exit 2, with `ERROR: cannot read <file>:
-//! <reason>`, so no listed file goes unchecked without a word. An image is
+//! not UTF-8 is skipped, as a binary file names no image; a file that is
+//! not exempt and cannot be read stops the scan, exit 2, with
+//! `ERROR: cannot read <file>: <reason>`, so no listed file goes unchecked
+//! without a word. An exempt file is never read. An image is
 //! `registry/name:tag`, `name@sha256:...`, or a Docker Hub official name
 //! (those `versions.env` uses and the usual base images) with a tag. A line
 //! of `--exempt-pairs` (`file image reason`) allows one occurrence of that

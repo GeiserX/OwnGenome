@@ -141,38 +141,11 @@ This og:
 Developer and CI tools: og dev --help lists them.
 ";
 
-/// The developer and CI tools, which `og dev --help` prints. They stay out of
-/// [`USAGE`], so `og --help` lists only what a user or a step runs.
-const DEV_USAGE: &str = "  og dev parity-compare|contract|schema|report-only [args]
-  og dev scan personal-data|images [args]
-  og dev versions check-run|expand|coupled [args]
-  og dev links [--list|--since REF|--self-test] [ROOT]
-  og dev pgs trait|label-match|metric-match [args]
-  og dev fixture comphet OUT [--swap]
-  og dev fixture trim-pharmcat REPORT OUT [MAX]
-  og dev evidence clashes RAW.vcf.gz SPLIT.vcf.gz DATA_DIR OUT.tsv
-  og dev evidence hg002-gvcf TRUTH.vcf.gz TRUTH.bed REF.fasta SITES.tsv OUT.vcf
-  og dev evidence y-bench TREE.json CALLS.tsv OUT.tsv MIN
-  og dev renovate-check LOG
-  og dev pharmcat diplotypes REPORT [--called|--called-lines]
-  og dev nf-trace requests|attempts TRACE [options]
-  og dev smoke mini-ref|long-reads|eh-catalog|csv-cell|check [args]
-  og dev helpers [args]
-  og dev build cn-intervals|callability|sv-rule-regions [args]
-  og dev build roh-af [args]
-  og dev build acmg-lof --clingen FILE --overrides FILE --ttn-exons FILE --table FILE [--check]
-  og dev demo-sample [args]
-  og dev demo-events [args]
-  og dev params-doc [args]
-  og dev python-gate [--root DIR] [--allow FILE] [--list]
-  og dev everything-check [args]
-  og dev licences [args]
-  og dev docs-check [args]
-  og dev stub-http [args]
-  og dev steps-check [args]
-  og dev traits-sources [args]
-  og dev pictures take|live|check|same-sample [args]
-  og dev freshness [--out FILE] [--sections a,b] | --update-issue BODY --repo O/N | --self-test
+/// The `og dev` lines this binary adds to og-dev's own ([`og_dev::USAGE`]).
+/// `og dev --help` prints both, so its lines for the verbs og-dev runs are
+/// og-dev's and cannot drift from them. They stay out of [`USAGE`], so
+/// `og --help` lists only what a user or a step runs.
+const DEV_USAGE: &str = "  og dev freshness [--out FILE] [--sections a,b] | --update-issue BODY --repo O/N | --self-test
 ";
 
 /// Commands whose own parser answers `-h`/`--help` with a fuller usage than
@@ -249,6 +222,7 @@ fn help(raw: &mut [String]) -> Option<ExitCode> {
     }
     let lines: Vec<(&str, Vec<&str>)> = USAGE
         .lines()
+        .chain(og_dev::USAGE.lines())
         .chain(DEV_USAGE.lines())
         .map(|l| l.trim_start_matches("usage:").trim())
         .filter_map(|l| {
