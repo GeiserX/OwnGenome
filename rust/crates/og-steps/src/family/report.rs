@@ -45,7 +45,8 @@ pub const SPEC: Spec = Spec {
 };
 
 /// De novo candidates: the child and each parent who passes the site on
-/// must have these.
+/// must have these. A compound-het candidate's parental origin also needs
+/// them in the child and in each parent whose genotype decided it.
 const MIN_GQ: i128 = 20;
 const MIN_DP: i128 = 10;
 const HET_AB: (f64, f64) = (0.25, 0.75);
@@ -543,6 +544,20 @@ impl Pass<'_> {
                 } else {
                     None
                 };
+                // an origin read from a weak genotype is not an origin: a
+                // low-quality 0/0 parent may carry the allele, and the pair
+                // could sit on one copy
+                // (only the mother's call is read on a son's X, only the
+                // father's on his Y)
+                let male = sexchr && ch.sex.as_deref() == Some("male");
+                let read = Need {
+                    father: f_known && (!male || !is_x),
+                    mother: m_known && (!male || is_x),
+                };
+                let origin = match origin {
+                    Some(o) if origin_is_solid(ch, format, read, calls)? => Some(o),
+                    _ => None,
+                };
                 ch.cands.push((
                     genes.clone(),
                     format!("{}:{pos}:{}>{}", text(chrom), text(cols[3]), text(alt)),
@@ -553,6 +568,38 @@ impl Pass<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether the genotypes that decided a parental origin are solid: GQ and
+/// depth at least the de novo floors in the child and in each parent whose
+/// call was read. A missing GQ or DP is not solid.
+fn origin_is_solid(
+    ch: &Child,
+    format: &[u8],
+    parents: Need,
+    calls: &mut Calls<'_>,
+) -> std::result::Result<bool, Die> {
+    let (Some(gi), Some(di)) = (
+        vcf::format_index(format, b"GQ"),
+        vcf::format_index(format, b"DP"),
+    ) else {
+        return Ok(false);
+    };
+    for (col, used) in [
+        (ch.col, true),
+        (ch.fcol, parents.father),
+        (ch.mcol, parents.mother),
+    ] {
+        if !used {
+            continue;
+        }
+        let gq = to_int(calls.val(col, gi)?);
+        let dp = to_int(calls.val(col, di)?);
+        if !(gq.is_some_and(|v| v >= MIN_GQ) && dp.is_some_and(|v| v >= MIN_DP)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[allow(clippy::too_many_arguments)]

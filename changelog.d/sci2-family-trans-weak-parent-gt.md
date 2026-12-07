@@ -1,0 +1,1 @@
+- Family report: a compound-het pair is called in trans or in cis only when the genotypes that decide each origin (the child's and the parents') have GQ 20 or more and depth 10 or more, the floors of the de novo check. A low-quality parental `0/0` could make a pair on one gene copy read as "both copies of the gene hit"; such a pair now reads `unknown`.

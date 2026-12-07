@@ -13,6 +13,9 @@
 //!    that parent.
 //! 3. Parental reads: a parent called 0/0 with reads on the new allele (a
 //!    mosaic parent) keeps a de novo candidate out of `pass`.
+//! 4. A compound-het origin read from a weak genotype (GQ under 20, depth
+//!    under 10 or no GQ, in the child or a parent read there) is no origin:
+//!    the pair's phase is unknown, not in trans.
 
 use std::collections::HashMap;
 use std::fs;
@@ -412,6 +415,100 @@ fn ref_alt_calls_pair_as_before() {
             ),
         ],
         "0/1 children pair as before"
+    );
+}
+
+/// Two candidates in one gene: the first from the mother because the father
+/// is 0/0 there (`dad_first`), the second from the father. Returns the pair.
+fn pair_with_father_at_first_site(name: &str, kid_first: &str, dad_first: &str) -> Vec<String> {
+    let d = scratch(name);
+    let m = members(&d, "female");
+    let vcf = joint_vcf(
+        &d,
+        &[
+            (
+                "chr1",
+                4_000_000,
+                "A",
+                "G",
+                [kid_first, dad_first, "0/1:15,15:30:99"],
+            ),
+            (
+                "chr1",
+                4_000_500,
+                "C",
+                "T",
+                ["0/1:15,15:30:99", "0/1:15,15:30:99", GOOD_REF],
+            ),
+        ],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chr1", 4_000_000, "A", "G", "G4"),
+            ("chr1", 4_000_500, "C", "T", "G4"),
+        ],
+    );
+    let out = report(&d, &m, &vcf, Some(&c));
+    let mut p = pairs(&out);
+    assert_eq!(p.len(), 1, "one pair in G4: {p:?}");
+    p.remove(0)
+}
+
+#[test]
+fn a_weak_genotype_does_not_decide_an_origin() {
+    let het = "0/1:15,15:30:99";
+    let tail = |p: &[String]| p[4..].to_vec();
+    let want = |a: &str, b: &str, ph: &str| vec![a.to_owned(), b.to_owned(), ph.to_owned()];
+    // control: a solid 0/0 father, so the first variant is the mother's
+    assert_eq!(
+        tail(&pair_with_father_at_first_site(
+            "origin-solid",
+            het,
+            GOOD_REF
+        )),
+        want("mother", "father", "in trans"),
+        "a solid 0/0 father: one from each parent, in trans"
+    );
+    // the only call that rules the father out has GQ 5: he may carry it
+    assert_eq!(
+        tail(&pair_with_father_at_first_site(
+            "origin-low-gq",
+            het,
+            "0/0:30,0:30:5"
+        )),
+        want(".", "father", "unknown"),
+        "a GQ 5 father 0/0 decides nothing: phase unknown"
+    );
+    // the same with 4 reads
+    assert_eq!(
+        tail(&pair_with_father_at_first_site(
+            "origin-low-dp",
+            het,
+            "0/0:4,0:4:99"
+        )),
+        want(".", "father", "unknown"),
+        "a father 0/0 on 4 reads decides nothing: phase unknown"
+    );
+    // a father with no GQ at all
+    assert_eq!(
+        tail(&pair_with_father_at_first_site(
+            "origin-no-gq",
+            het,
+            "0/0:30,0:30:."
+        )),
+        want(".", "father", "unknown"),
+        "a father 0/0 with no GQ decides nothing: phase unknown"
+    );
+    // the child's own call is weak
+    assert_eq!(
+        tail(&pair_with_father_at_first_site(
+            "origin-weak-kid",
+            "0/1:3,3:6:12",
+            GOOD_REF
+        )),
+        want(".", "father", "unknown"),
+        "a weak child call has no origin: phase unknown"
     );
 }
 
