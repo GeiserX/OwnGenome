@@ -153,6 +153,10 @@ process CLINICAL_FILTER {
     has_info SpliceAI && SPLICEAI_PREFILTER='INFO/SpliceAI!="."'
     has_info SpliceAI_indel && SPLICEAI_PREFILTER="\${SPLICEAI_PREFILTER:+\${SPLICEAI_PREFILTER} || }INFO/SpliceAI_indel!=\\".\\""
     if [ -n "\${SPLICEAI_PREFILTER}" ]; then
+        # Illumina's precomputed scores cover substitutions, 1-base insertions
+        # and 1-4 base deletions inside genes. Anything else has no value: it
+        # was not scored, which is not the same as no splice effect.
+        echo "NOTICE: the SpliceAI tier holds scored variants only; indels other than 1-base insertions and 1-4 base deletions, and variants outside genes, are not scored" >&2
         bcftools view -i "\${SPLICEAI_PREFILTER}" rare_pass.vcf.gz | \\
             awk -F'\\t' 'BEGIN{OFS="\\t"} /^#/{print;next} {
                 hit=0
