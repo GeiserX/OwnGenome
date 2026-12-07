@@ -1,0 +1,1 @@
+- Lookup no longer shows a reference copy for a call with two ALT alleles: step 13 splits a `1/2` call into `1/0` and `0/1` records, and lookup printed that `0` as REF (`A/C`, `A/G` for a `C/G` call). The `variant:` lines now give the original call's genotype from the gVCF, or name only the ALT a split record carries.

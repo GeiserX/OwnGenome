@@ -84,6 +84,8 @@ How to read the genotype line:
 | `this position lies inside the variant called at ...` | the position is part of a longer variant (a deletion) that starts before it |
 | `filter: RefCall` (or another filter) | the caller did not pass the call; read it as uncertain |
 
+On a `variant:` line, a call with two ALT alleles needs care. Step 13 splits such a call into one record per ALT, and the split writes the other ALT as `0`, so a `1/2` call reads `1/0` and `0/1`. Lookup does not print that `0` as a reference copy. It prints the genotype of the original call from the gVCF, such as `C/G (two different ALT alleles, no REF copy; genotype of the original call A>C,G ...)`. When the gVCF has no such call, it prints only the ALT the record carries, such as `C carried (the other copy is not known ...)`.
+
 For a gene, `N of M bases have a usable genotype call` counts bases with a complete GT that passes the checks above. Reference blocks use their minimum depth when available. The checks use the quality and depth fields the file supplies. Each base counts once, even where records overlap. A partial alternate call masks an overlapping reference block. A separate variant with a usable genotype still counts those bases if it covers them.
 
 Two ClinVar lines can appear. `ClinVar (pipeline's ClinVar file)` comes from the ClinVar release step 13 annotated with, the one [step 6](06-clinvar-screen.md) screens against. `clinical significance (VEP cache)` is Ensembl's copy inside the VEP cache, fixed with the cache release, so it can be older than the first.
