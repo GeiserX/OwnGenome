@@ -275,6 +275,48 @@ fn the_mocha_lines() {
     );
 }
 
+const UNSIZED: &str = r#"{"chrom": "chr1", "start": "120000000", "end": "130000000", "length_mb": "10.00",
+  "arms": "1 (interstitial)", "type": "undetermined", "cell_fraction": ".", "n_hets": "6600",
+  "lod_baf_phase": "900.0", "reported": "yes",
+  "reason": "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750): at least 0.150 of the cells as CN-LOH, more as a loss or gain"}"#;
+
+#[test]
+fn an_unsized_mocha_call_is_shown_with_its_lower_bound() {
+    let lines = mosaic(&mocha_data("assessed", ".", UNSIZED));
+    assert_eq!(
+        lines[1],
+        "undetermined on 1 (interstitial), chr1:120000000-130000000 (10.00 Mb): type undetermined, cell \
+         fraction not estimated by MoChA (BAF deviation 0.0750): at least 0.150 of the cells as CN-LOH, more as \
+         a loss or gain"
+    );
+    assert!(
+        !lines.iter().any(|l| l.contains("No mosaic alteration")),
+        "{lines:?}"
+    );
+    let json = summary(
+        &[(
+            "mosaic",
+            "Mosaic chromosomal alterations (MoChA)",
+            "51",
+            "ok",
+            &mocha_data("assessed", ".", UNSIZED),
+        )],
+        "",
+    );
+    let (_, page) = both(&json);
+    let card = page
+        .split_once("Mosaic Chromosomal Alterations (MoChA)")
+        .map_or("", |(_, rest)| {
+            rest.split("</section>").next().unwrap_or("")
+        });
+    assert!(
+        card.contains("<td>not estimated</td>")
+            && card.contains("at least 0.150 of the cells as CN-LOH")
+            && !card.contains("No mosaic alteration"),
+        "{card}"
+    );
+}
+
 // --- step 52, VNtyper ---------------------------------------------------------------
 
 const MUC1: &str = "MUC1 VNTR frameshifts (ADTKD-MUC1): step 52 (VNtyper, opt-in) gave no reading; no standard caller sees them";

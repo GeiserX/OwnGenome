@@ -410,3 +410,79 @@ fn versions_env_pins_mocha_as_the_e2e_case_does() {
     );
     assert_eq!(pin(&env, "MOCHA_VERSION"), "2025-08-19");
 }
+
+/// MoChA sizes an Undetermined call only below a BAF deviation of 0.05
+/// (cf = 4 bdev) and writes nan above it: a large untyped event, reported
+/// with its lower bound (2 bdev, as CN-LOH), not dropped.
+#[test]
+fn an_unsized_undetermined_call_is_reported() {
+    let und = |bdev: f64, cf: &'static str| Call {
+        chrom: "chr1",
+        beg: 120_000_000,
+        end: 130_000_000,
+        p: "N",
+        q: "N",
+        bdev,
+        typ: "Undetermined",
+        cf,
+        ..call()
+    };
+    let r = run(
+        "unsized",
+        &[und(0.075, "nan"), und(0.03, "0.12")],
+        &sample(),
+    );
+    let got: Vec<[&str; 4]> = r
+        .rows
+        .iter()
+        .map(|x| {
+            [
+                x["type"].as_str(),
+                &x["cell_fraction"],
+                &x["reported"],
+                &x["reason"],
+            ]
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            [
+                "undetermined",
+                ".",
+                "yes",
+                "type undetermined, cell fraction not estimated by MoChA (BAF deviation 0.0750): at least 0.150 of the cells as CN-LOH, more as a loss or gain"
+            ],
+            ["undetermined", "0.120", "yes", "."],
+        ]
+    );
+    assert_eq!(r.summary["calls_reported"], "2");
+    // a typed call with no cell fraction is still left out
+    let typed = run(
+        "typed-nan",
+        &[Call {
+            cf: "nan",
+            ..call()
+        }],
+        &sample(),
+    );
+    assert_eq!(
+        [typed.rows[0]["reported"].as_str(), &typed.rows[0]["reason"]],
+        ["no", "cell fraction not estimated"]
+    );
+    // at a floor above its lower bound, it is left out and says why
+    let thin = Sample {
+        depth: 5.0,
+        hets_per_10mb: 300,
+        ..sample()
+    };
+    let low = run("unsized-thin", &[und(0.06, "nan")], &thin);
+    assert_eq!(low.rows[0]["reported"], "no");
+    assert!(
+        low.rows[0]["reason"].starts_with(
+            "type undetermined, cell fraction not estimated: at least 0.120 (2 x BAF deviation), under the floor"
+        ),
+        "{}",
+        low.rows[0]["reason"]
+    );
+}

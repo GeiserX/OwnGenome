@@ -12,6 +12,6 @@ baf_auto	0.0010
 floor_read	0.020
 floor_min	0.05
 floor	0.050
-calls_mocha	8
-calls_reported	3
+calls_mocha	9
+calls_reported	4
 phasing	beagle

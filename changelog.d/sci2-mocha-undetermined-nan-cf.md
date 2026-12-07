@@ -1,0 +1,1 @@
+- MoChA (step 51): an event of undetermined type with a BAF deviation of 0.05 or more is now reported, with "cell fraction not estimated" and its lower bound (twice the BAF deviation), instead of being dropped. MoChA leaves the cell fraction of these events empty, so the largest untyped events were left out and the report could say "No mosaic alteration reported".

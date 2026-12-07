@@ -25,6 +25,12 @@ fn or(d: &Section<'_>, key: &str, default: &str) -> Result<String, Malformed> {
     d.get(key)?.map_or(Ok(default.to_owned()), py)
 }
 
+/// A reported call with no cell fraction: an Undetermined event MoChA did
+/// not size (og mocha report gives the reason).
+fn no_size(x: &Value) -> Result<bool, Malformed> {
+    Ok(is_str(Some(need(x, "cell_fraction", PATH)?), "."))
+}
+
 fn assessed(d: &Section<'_>) -> Result<bool, Malformed> {
     Ok(is_str(d.get("status")?, "assessed"))
 }
@@ -51,15 +57,20 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let calls = calls(d)?;
     for x in calls {
         let f = |k: &str| need(x, k, PATH).and_then(py);
+        // an untyped call MoChA did not size: its reason says how large
+        let size = if no_size(x)? {
+            f("reason")?
+        } else {
+            format!("about {} of the cells", f("cell_fraction")?)
+        };
         out.push(format!(
-            "{} on {}, {}:{}-{} ({} Mb): about {} of the cells",
+            "{} on {}, {}:{}-{} ({} Mb): {size}",
             f("type")?,
             f("arms")?,
             f("chrom")?,
             f("start")?,
             f("end")?,
             f("length_mb")?,
-            f("cell_fraction")?
         ));
     }
     if calls.is_empty() {
@@ -117,14 +128,28 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             ];
         } else {
             let mut rows = Vec::new();
+            let mut notes = Vec::new();
             for x in calls(&d)? {
                 let f = |k: &str| need(x, k, PATH).and_then(py);
+                if no_size(x)? {
+                    notes.push(Line::Note(format!(
+                        "{}:{}-{}: {}",
+                        f("chrom")?,
+                        f("start")?,
+                        f("end")?,
+                        f("reason")?
+                    )));
+                }
                 rows.push(vec![
                     Cell::Text(f("type")?),
                     Cell::Text(f("arms")?),
                     Cell::Text(format!("{}:{}-{}", f("chrom")?, f("start")?, f("end")?)),
                     Cell::Text(f("length_mb")?),
-                    Cell::Text(f("cell_fraction")?),
+                    Cell::Text(if no_size(x)? {
+                        "not estimated".to_owned()
+                    } else {
+                        f("cell_fraction")?
+                    }),
                     Cell::viewer(
                         need(x, "chrom", PATH)?,
                         need(x, "start", PATH)?,
@@ -155,6 +180,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                     layout: Layout::OneLine,
                 }));
                 card.body.push(Line::ViewerNote);
+                card.body.extend(notes);
             }
             card.body.push(Line::Note(lines(&d)?.swap_remove(0)));
         }
