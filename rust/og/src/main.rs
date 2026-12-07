@@ -459,16 +459,9 @@ fn main() -> ExitCode {
         "pgx" => match rest.first().map(String::as_str) {
             Some("refblock-fill") => ExitCode::from(og_filters::refblock::cli(&rest[1..])),
             Some("mito-merge") => ExitCode::from(og_filters::mito::cli(&rest[1..])),
-            Some(verb @ ("outside-calls" | "hla-concordance" | "pypgx-summary")) => {
-                let (out, err) = (&mut std::io::stdout().lock(), &mut std::io::stderr().lock());
-                ExitCode::from(match verb {
-                    "outside-calls" => og_steps::pgx_rules::outside_calls_cli(&rest[1..], out, err),
-                    "hla-concordance" => {
-                        og_steps::pgx_rules::hla_concordance_cli(&rest[1..], out, err)
-                    }
-                    _ => og_steps::pypgx_summary::cli(&rest[1..], out, err),
-                })
-            }
+            Some("outside-calls") => io(og_steps::pgx_rules::outside_calls_cli, &rest[1..]),
+            Some("hla-concordance") => io(og_steps::pgx_rules::hla_concordance_cli, &rest[1..]),
+            Some("pypgx-summary") => io(og_steps::pypgx_summary::cli, &rest[1..]),
             Some(other) => match other.strip_prefix("cyp2d6-") {
                 #[cfg(feature = "bam")]
                 Some(verb) => ExitCode::from(og_bam::cyp2d6::cli(
