@@ -222,35 +222,59 @@ pub struct OverlapIndex {
 
 #[derive(Debug, Default)]
 struct Group {
-    by_start: BTreeMap<i64, Vec<i64>>,
+    /// start -> (end, ID) of each call.
+    by_start: BTreeMap<i64, Vec<(i64, String)>>,
     max_len: i64,
 }
 
 impl OverlapIndex {
-    /// Adds the call `start..end`.
-    pub fn add(&mut self, chrom: &str, kind: SvKind, start: i64, end: i64) {
+    /// Adds the call `start..end` with its record ID.
+    pub fn add(&mut self, chrom: &str, kind: SvKind, start: i64, end: i64, id: &str) {
         let g = self.groups.entry((chrom.to_owned(), kind)).or_default();
-        g.by_start.entry(start).or_default().push(end);
+        g.by_start
+            .entry(start)
+            .or_default()
+            .push((end, id.to_owned()));
         g.max_len = g.max_len.max(end - start);
     }
 
     /// Whether a call of the same type on the same contig overlaps
     /// `start..end` by at least `frac` of the longer of the two.
     pub fn covers(&self, chrom: &str, kind: SvKind, start: i64, end: i64, frac: f64) -> bool {
+        !self.covering(chrom, kind, start, end, frac).is_empty()
+    }
+
+    /// The calls ([`covers`](Self::covers)) that cover `start..end`:
+    /// (start, end, ID) each, by start.
+    pub fn covering(
+        &self,
+        chrom: &str,
+        kind: SvKind,
+        start: i64,
+        end: i64,
+        frac: f64,
+    ) -> Vec<(i64, i64, &str)> {
         let Some(g) = self.groups.get(&(chrom.to_owned(), kind)) else {
-            return false;
+            return Vec::new();
         };
         let len = (end - start).max(1);
         let lo = start - g.max_len;
         if lo >= end {
-            return false;
+            return Vec::new();
         }
-        g.by_start.range(lo..end).any(|(&s, ends)| {
-            ends.iter().any(|&e| {
-                let overlap = e.min(end) - s.max(start);
-                overlap > 0 && overlap as f64 >= frac * (e - s).max(len) as f64
+        g.by_start
+            .range(lo..end)
+            .flat_map(|(&s, ends)| {
+                ends.iter().filter_map(move |(e, id)| {
+                    let overlap = (*e).min(end) - s.max(start);
+                    (overlap > 0 && overlap as f64 >= frac * (e - s).max(len) as f64).then_some((
+                        s,
+                        *e,
+                        id.as_str(),
+                    ))
+                })
             })
-        })
+            .collect()
     }
 }
 

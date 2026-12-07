@@ -19,7 +19,8 @@
 //! overlaps it by at least `--min-overlap` of the longer of the two. Only a
 //! base record that is a call the sample carries ([`call_holds`]) covers.
 //! Delly's calls go in before CNVpytor's, so a deletion both make is added
-//! once. Each record names its caller in INFO SVCALLER. An added record
+//! once. A covered Delly call that reaches past every call covering it
+//! ([`reaches_past`]) is added anyway, with INFO OVERLAPS naming them. Each record names its caller in INFO SVCALLER. An added record
 //! keeps FORMAT GT of the first sample; an added Delly record that has RDCN
 //! keeps it too (`GT:RDCN`), so `og sv postfilter` judges the call's read
 //! depth by the value this step checked. The output is sorted
@@ -112,6 +113,36 @@ const STANDARD_INFO: [(&str, &str); 7] = [
 pub const MAX_EVAL: f64 = 0.01;
 /// See [`MAX_EVAL`].
 pub const MAX_Q0: f64 = 0.5;
+
+/// The header line of INFO OVERLAPS, written when an added record has it.
+const OVERLAPS_INFO: &str = "##INFO=<ID=OVERLAPS,Number=.,Type=String,Description=\"The IDs of the calls that overlap this added Delly call by --min-overlap but do not reach where it reaches: it may span coding sequence they do not\">";
+
+/// How far past the calls that cover it, beyond its own breakpoint
+/// confidence interval, a Delly call must reach to be added beside them.
+const REACH_BP: i64 = 100;
+
+/// Whether the Delly call `s..e` reaches more than [`REACH_BP`] past every
+/// call in `cover` on one side or the other, with its own CIPOS and CIEND
+/// added to that margin. Reciprocal overlap measures how alike two calls
+/// are, not what each spans: a shorter call that covers half of a longer
+/// one can stop in an intron the longer one runs past, into an exon
+/// (Riggs 2020, PMID 31690835, section 2 of the CNV loss rubric). A call
+/// whose extra reach lies within its breakpoint uncertainty adds nothing.
+fn reaches_past(info: &Info, (s, e): (i64, i64), cover: &[(i64, i64, &str)]) -> bool {
+    let ci = |key: &str| match info.get(key) {
+        Some(Some(v)) => v
+            .split(',')
+            .filter_map(|x| x.trim().parse::<i64>().ok())
+            .map(i64::abs)
+            .max()
+            .unwrap_or(0),
+        _ => 0,
+    };
+    let (left, right) = (REACH_BP + ci("CIPOS"), REACH_BP + ci("CIEND"));
+    !cover
+        .iter()
+        .any(|&(cs, ce, _)| cs <= s + left && ce >= e - right)
+}
 
 /// The INFO keys an added record keeps, in this order.
 const KEPT: [&str; 4] = ["END", "SVTYPE", "CIPOS", "CIEND"];
@@ -409,7 +440,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
             && let Some((s, e)) = span(&f, &info)
             && call_holds(&f, n_samples)
         {
-            known.add(f[0], kind, s, e);
+            known.add(f[0], kind, s, e, f[2]);
         }
         let new_info = if f[7].is_empty() || f[7] == "." {
             format!("SVCALLER={}", o.base_name)
@@ -429,6 +460,7 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
     let mut summary = Vec::new();
     let mut added_any = false;
     let mut added_rdcn = false;
+    let mut added_overlaps = false;
     let mut take = |caller: &str,
                     path: &str,
                     keep: &mut Keep,
@@ -449,10 +481,17 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 return Ok(());
             }
             t.kept += 1;
-            if known.covers(f[0], kind, sp.0, sp.1, o.min_overlap) {
-                return Ok(());
-            }
-            known.add(f[0], kind, sp.0, sp.1);
+            let overlaps = {
+                let cover = known.covering(f[0], kind, sp.0, sp.1, o.min_overlap);
+                if cover.is_empty() {
+                    None
+                } else if caller == "delly" && reaches_past(&info, sp, &cover) {
+                    Some(cover.iter().map(|c| c.2).collect::<Vec<_>>().join(","))
+                } else {
+                    return Ok(());
+                }
+            };
+            known.add(f[0], kind, sp.0, sp.1, f[2]);
             let mut items: Vec<String> = KEPT
                 .iter()
                 .filter_map(|k| match info.get(k) {
@@ -464,6 +503,10 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 items.push("IMPRECISE".to_owned());
             }
             items.push(format!("SVCALLER={caller}"));
+            if let Some(ids) = overlaps {
+                items.push(format!("OVERLAPS={ids}"));
+                added_overlaps = true;
+            }
             let mut row = [
                 f[0],
                 f[1],
@@ -632,6 +675,9 @@ pub fn run(o: &Opts, out: impl Write) -> Result<String, Error> {
                 }
                 if added_rdcn && !has_rdcn {
                     writeln!(out, "{RDCN_FORMAT}")?;
+                }
+                if added_overlaps && !present.contains(&"OVERLAPS") {
+                    writeln!(out, "{OVERLAPS_INFO}")?;
                 }
             }
             writeln!(out, "{h}")?;
