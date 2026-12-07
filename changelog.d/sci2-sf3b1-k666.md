@@ -1,0 +1,1 @@
+- CHIP (step 49): SF3B1 now counts missense changes at K666 as well as K700. A passing K666N or K666T call used to be listed as `other_change`, so the report could say "No CHIP call" for a known SF3B1 hotspot.

@@ -12,6 +12,9 @@
 //! - ASXL1 counted a truncating change in any exon, where the CHIP studies
 //!   count the ones in its last two exons (12 and 13 of the MANE Select
 //!   transcript).
+//! - SF3B1 counted missense changes at K700 only, so a K666 change (K666N,
+//!   K666T and others), a recurrent SF3B1 hotspot in myelodysplasia and in
+//!   the CHIP variant lists, read `other_change`.
 
 use std::collections::HashMap;
 use std::fs;
@@ -26,6 +29,7 @@ const TABLE: &str = concat!(
 );
 const DNMT3A: &str = "ENST00000321117";
 const ASXL1: &str = "ENST00000375687";
+const SF3B1: &str = "ENST00000335508";
 /// ASXL1's MANE Select exons in Ensembl 116 (chr20, + strand).
 const ASXL1_EXONS: [(u64, u64); 13] = [
     (32_358_331, 32_358_832),
@@ -51,6 +55,14 @@ fn gff() -> String {
     );
     s += &format!(
         "chr2\tensembl\texon\t25234000\t25234500\t.\t-\t.\tParent=transcript:{DNMT3A};rank=23\n###\n"
+    );
+    // One SF3B1 exon (chr2, - strand) around codons 666 and 700.
+    s += "chr2\tensembl\tgene\t197401900\t197402800\t.\t-\t.\tID=gene:SF3B1;Name=SF3B1\n";
+    s += &format!(
+        "chr2\tensembl\tmRNA\t197401900\t197402800\t.\t-\t.\tID=transcript:{SF3B1};Parent=gene:SF3B1;transcript_id={SF3B1}\n"
+    );
+    s += &format!(
+        "chr2\tensembl\texon\t197401900\t197402800\t.\t-\t.\tParent=transcript:{SF3B1};rank=15\n###\n"
     );
     s += "chr20\tensembl\tgene\t32358331\t32439319\t.\t+\t.\tID=gene:ASXL1;Name=ASXL1\n";
     s += &format!(
@@ -320,4 +332,32 @@ fn the_germline_fit_is_a_binomial_tail_at_half() {
     );
     assert!(fits_inherited(10, 30) && fits_inherited(5, 20));
     assert!(!fits_inherited(6, 46) && !fits_inherited(12, 60) && !fits_inherited(0, 0));
+}
+
+#[test]
+fn red_first_sf3b1_counts_missense_changes_at_k666_and_k700() {
+    let sf3b1 = |pos: u64, aa: &str| {
+        one(&line(
+            "chr2",
+            pos,
+            "missense",
+            "SF3B1",
+            SF3B1,
+            aa,
+            ("48,12", "0.200", "60"),
+        ))
+    };
+    for aa in ["666K>666N", "666K>666T", "666K>666E"] {
+        let r = sf3b1(197_402_635, aa);
+        assert_eq!(r["status"], "chip", "{aa}: {r:?}");
+        assert_eq!(
+            r["note"], "possible clonal haematopoiesis (not a diagnosis): hotspot K666",
+            "{aa}"
+        );
+    }
+    let r = sf3b1(197_402_110, "700K>700E");
+    assert_eq!(r["status"], "chip", "{r:?}");
+    // Another SF3B1 missense change is still listed, not counted.
+    let r = sf3b1(197_402_200, "670A>670V");
+    assert_eq!(r["status"], "other_change", "{r:?}");
 }
