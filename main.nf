@@ -127,6 +127,20 @@ workflow {
         error "--reference ${params.reference} is compressed. The tools here need a plain FASTA with a .fai index: " +
               "decompress it (gunzip, or bgzip -d) and run 'samtools faidx' on the result."
     }
+    // A minimap2 index built from the other GRCh38: the masked and the default
+    // reference have the same contig names and lengths, so no later check sees
+    // it. setup.sh and step 02 keep _maskedGRC in both the FASTA's and the
+    // index's name, and validate-setup.sh reads a BAM's @PG by that rule.
+    if (params.minimap2_index) {
+        def masked_ref = file(params.reference).name.contains('_maskedGRC.')
+        def masked_mmi = file(params.minimap2_index.toString()).name.contains('_maskedGRC')
+        if (masked_ref != masked_mmi) {
+            error "--minimap2_index ${params.minimap2_index} is named for the ${masked_mmi ? 'masked' : 'default'} reference (_maskedGRC), " +
+                  "but --reference ${params.reference} is the ${masked_ref ? 'masked' : 'default'} one. Reads aligned with that index " +
+                  "would be called against other bases. Point --minimap2_index at the index of --reference " +
+                  "(step 02 names it <reference base>.sr.mmi), or leave it out and the run builds one."
+        }
+    }
 
     // og (bin/.og, the Rust binary tasks call through bin/og) built from
     // another rust/ than this checkout's would run other code than the
