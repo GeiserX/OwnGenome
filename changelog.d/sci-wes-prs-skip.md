@@ -1,0 +1,1 @@
+- The WES guide now lists step 25 (PRS) among the steps to skip, since an exome matches far fewer than the 75% of a genome-wide score's variants pgsc_calc needs, and drops prs from its example command.
