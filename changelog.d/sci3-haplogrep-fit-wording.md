@@ -1,0 +1,1 @@
+- Step 12 and `docs/12-mito-haplogroup.md` no longer call a Haplogrep quality above 0.9 "high confidence". It is Haplogrep's green tier: the variants fit the named branch well, but it does not rule out a second branch that fits as well, and the step asks Haplogrep for one hit only.

@@ -89,6 +89,6 @@ Names differ between trees. haplogrep3 uses PhyloTree 17 names (`phylotree-fu-rc
 
 ## Interpretation
 - Common European haplogroups: H, U, J, T, K, V, W, X
-- Output includes quality score (0-1): >0.9 = high confidence
+- Output includes a quality score (0-1): how well your variants fit the named branch. Above 0.9 is Haplogrep's green tier (0.8 to 0.9 is a warning, 0.8 or less an error). It does not rule out a second branch that fits as well: the step asks for one hit, so a tie between two branches is not shown
 - Discordant variants alone do not establish heteroplasmy. Read step 20's allele fractions and haplocheck's contamination report alongside the haplogroup.
 - Contamination `YES` with a level of a few percent: compare with step 33's VerifyBamID2 estimate, which reads the nuclear genome. The two can differ when the mtDNA copy number differs between the two people's cells.
