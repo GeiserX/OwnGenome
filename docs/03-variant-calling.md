@@ -6,7 +6,7 @@ Identifies all positions where the sample's DNA differs from the reference genom
 It writes two files:
 
 - `vcf/${SAMPLE}.vcf.gz`: the variant sites only.
-- `vcf/${SAMPLE}.g.vcf.gz` (a gVCF): the same calls plus "reference blocks", stretches where the sample matches the reference with a genotype quality. A position inside a block is a confirmed 0/0. A position outside any covered block was not covered. The variant-only VCF cannot tell those two apart. PharmCAT (step 7), the PRS (step 25) and imputation prep with panel sites (step 14) read hom-ref genotypes from the gVCF.
+- `vcf/${SAMPLE}.g.vcf.gz` (a gVCF): the same calls plus "reference blocks", stretches where the sample matches the reference with a genotype quality. A position inside a block is written 0/0 with the block's GQ and its lowest read depth (`MIN_DP`). DeepVariant writes such blocks even where it saw few or no reads, so a block counts as a reference call only above a floor: GQ 20 or more and a read depth of 10 or more for PharmCAT (step 7), the PRS (step 25) and imputation prep with panel sites (step 14). A position outside any block has no call. The variant-only VCF cannot tell a reference position from a position with no call. PharmCAT (step 7), the PRS (step 25) and imputation prep with panel sites (step 14) read hom-ref genotypes from the gVCF.
 
 ## Why
 The VCF file is the foundation for ALL downstream analyses: ClinVar screening, pharmacogenomics, PRS, ROH, etc.
