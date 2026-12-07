@@ -59,7 +59,7 @@ These steps move an install of 0.8.2, or of any earlier 0.x release, to 1.0.
 7. Check each sample: `./scripts/validate-setup.sh <sample>`. Fix each `[FAIL]` line before you run.
 8. Run each sample: `./scripts/run-all.sh <sample> <male|female>`. A full run from FASTQ can take more than a day on 8 CPUs. Start it inside `tmux` or `screen`.
 9. If you start Nextflow yourself, remove `--genome` from your command, and add `cyrius` to `--tools` if you want it.
-10. If you made an array VCF with an earlier release, convert the original array file again. For an array VCF with `.` in every `FILTER` field, set `--allow_unfiltered true` explicitly to run PharmCAT and PyPGx on those calls. Clinical screening can review the calls without that opt-in. If you have saved LRP12 results, refresh the summary from the original repeat calls.
+10. If you made an array VCF with an earlier release, convert the original array file again. Rerun that sample with `./scripts/run-all.sh <sample> <male|female>` to refresh its reports. For an array VCF with `.` in every `FILTER` field, set `--allow_unfiltered true` explicitly to run PharmCAT and PyPGx on those calls. Clinical screening can review the calls without that opt-in. If you have saved LRP12 results, refresh the summary from the original repeat calls.
 11. Once each sample has run on 1.0, delete the files 1.0 no longer reads. They are the old reference, `reference/Homo_sapiens_assembly38.fasta`, with its `.fai`, `.dict`, `.sr.mmi` and any BWA index beside it. They are also `pcgr_data/20250314/` and `vep_cache/homo_sapiens/113_GRCh38/`.
 
 ### Known issues

@@ -1,0 +1,1 @@
+- Clarify how to refresh reports after converting older array data and when OwnHealth includes a condition name for combined findings.
