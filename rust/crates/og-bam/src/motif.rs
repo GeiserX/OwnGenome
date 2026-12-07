@@ -420,7 +420,7 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
         let names: Vec<&str> = path.iter().map(|p| p.0.as_str()).collect();
         let both = if spec.recessive {
             format!(
-                " ({} needs a pathogenic expansion on both copies)",
+                " ({} needs pathogenic changes on both copies: two expansions, or one expansion and a pathogenic sequence variant on the other copy)",
                 spec.disease
             )
         } else {
@@ -455,7 +455,7 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
     if cls == "benign" && !unresolved.is_empty() {
         let inheritance = if spec.recessive {
             format!(
-                "{} needs a pathogenic expansion on both copies; these reads do not resolve either copy",
+                "{} needs pathogenic changes on both copies (two expansions, or one expansion and a pathogenic sequence variant on the other copy); these reads do not resolve either copy",
                 spec.disease
             )
         } else {
@@ -862,7 +862,8 @@ mod tests {
         assert_eq!(
             v[5],
             "AAGGG in 13 of 16 repeat reads (81%): confirm with repeat-primed PCR \
-             (CANVAS needs a pathogenic expansion on both copies)"
+             (CANVAS needs pathogenic changes on both copies: two expansions, or one expansion \
+             and a pathogenic sequence variant on the other copy)"
         );
         assert_eq!(
             verdict(&c(&[("AAAAG", 6), ("AAAGG", 4)]), 12, &s)[4],
