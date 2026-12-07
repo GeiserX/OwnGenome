@@ -57,8 +57,8 @@ docker run --rm \
 # The script then renames the .part files (and their .tbi indexes) to
 # ${SAMPLE}.vcf.gz and ${SAMPLE}.g.vcf.gz and removes deepvariant_tmp/.
 
-# For WES data, use MODEL_TYPE=WES:
-# MODEL_TYPE=WES ./scripts/03-deepvariant.sh your_sample male
+# For WES data, use MODEL_TYPE=WES and the capture kit's BED (calls only its regions):
+# MODEL_TYPE=WES CAPTURE_BED=/path/to/capture_regions.bed ./scripts/03-deepvariant.sh your_sample male
 
 # To call only some regions, set INTERVALS (space-separated, passed to --regions):
 # INTERVALS="chr20:10000001-10500000" ./scripts/03-deepvariant.sh your_sample male
@@ -79,6 +79,7 @@ Settings, all optional:
 | `VCF_OUT_DIR` | `vcf` | where the VCF and gVCF go, inside the sample directory |
 | `MODEL_TYPE` | `WGS` | `WGS`, `WES`, `PACBIO` or `ONT_R104` |
 | `INTERVALS` | whole genome | regions to call |
+| `CAPTURE_BED` | none | with `MODEL_TYPE=WES`, the capture kit's BED (`.bed` or `.bed.gz`): only its regions are called. Not with `INTERVALS`. Without it an exome is called over the whole BAM, with a warning |
 
 DeepVariant writes its outputs under `.part` names, and the script renames them only when the VCF, the gVCF and both indexes are complete, so a killed run leaves no VCF that looks finished. Its intermediate files go to `deepvariant_tmp/` in the output directory, not into the container's own disk, and are removed at the end of a run.
 
