@@ -2,8 +2,8 @@ gene	chrom	pos	ref	alt	consequence	protein_change	exon	vaf	alt_reads	depth	filte
 DNMT3A	chr2	1150	C	T	missense	R882H	2	0.130	6	46	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882
 DNMT3A	chr2	1151	C	T	missense	M880L	2	0.130	6	46	PASS	other_change		a missense change outside the table's hotspots
 DNMT3A	chr2	1302	C	T	splice_acceptor		2	0.130	6	46	PASS	chip	truncating	possible clonal haematopoiesis (not a diagnosis): splice_acceptor
-DNMT3A	chr2	1152	C	T	missense	R882H	2	0.480	19	39	PASS	likely_germline	missense	VAF 0.48: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted
-DNMT3A	chr2	1153	C	T	missense	R882H	2	0.970	35	36	PASS	likely_germline	missense	VAF 0.97: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted
+DNMT3A	chr2	1152	C	T	missense	R882H	2	0.480	19	39	PASS	likely_germline	missense	VAF 0.48: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted; in the gene's class (hotspot R882): origin unresolved, a large clone or an inherited variant; a clinical test tells them apart
+DNMT3A	chr2	1153	C	T	missense	R882H	2	0.970	35	36	PASS	likely_germline	missense	VAF 0.97: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted; in the gene's class (hotspot R882): origin unresolved, a large clone or an inherited variant; a clinical test tells them apart
 DNMT3A	chr2	1154	C	T	missense	R882H	2	0.340	13	38	PASS	chip	missense	possible clonal haematopoiesis (not a diagnosis): hotspot R882; 13 of 38 reads also fit an inherited heterozygous variant
 DNMT3A	chr2	1155	C	T	missense	R882H	2	0.130	6	46	weak_evidence;strand_bias	filtered	missense	FilterMutectCalls: weak_evidence;strand_bias
 DNMT3A	chr2	1156	C	T	missense	R882H	2	0.060	2	32	PASS	low_support	missense	2 reads with the change, under 3

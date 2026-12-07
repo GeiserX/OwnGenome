@@ -9,11 +9,12 @@
 //!   no line has depth 0.
 //!
 //! Statuses, in the order they are tested:
-//! - `likely_germline`: VAF [`GERMLINE_VAF`] or more (an inherited variant
-//!   sits near 50% or 100%, and a tumour-only call cannot tell it from a
-//!   large clone);
 //! - `filtered`: FilterMutectCalls did not pass it;
 //! - `low_support`: fewer than [`MIN_ALT_READS`] reads with the change;
+//! - `likely_germline`: VAF [`GERMLINE_VAF`] or more (an inherited variant
+//!   sits near 50% or 100%, and a tumour-only call cannot tell it from a
+//!   large clone). One in the gene's class says so: its origin is
+//!   unresolved;
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
@@ -471,21 +472,27 @@ pub fn classify(
             {
                 vaf = Some(alt_reads as f64 / d);
             }
-            let (status, note) = if let Some(v) = vaf.filter(|v| *v >= GERMLINE_VAF) {
-                (
-                    "likely_germline",
-                    format!(
-                        "VAF {}: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted",
-                        fixed(v, 2)
-                    ),
-                )
-            } else if flt != "PASS" && flt != "." {
+            // The call's own quality first: a call FilterMutectCalls did not
+            // pass, or with too few reads, says nothing about a clone at any
+            // VAF.
+            let (status, note) = if flt != "PASS" && flt != "." {
                 ("filtered", format!("FilterMutectCalls: {flt}"))
             } else if alt_reads < i128::from(MIN_ALT_READS) {
                 (
                     "low_support",
                     format!("{alt_reads} reads with the change, under {MIN_ALT_READS}"),
                 )
+            } else if let Some(v) = vaf.filter(|v| *v >= GERMLINE_VAF) {
+                let mut note = format!(
+                    "VAF {}: at or above the 35% cut, where an inherited variant (near 50% or 100%) and a large clone look the same without a matched normal sample; not counted",
+                    fixed(v, 2)
+                );
+                if !cls.is_empty() {
+                    note.push_str(&format!(
+                        "; in the gene's class ({why}): origin unresolved, a large clone or an inherited variant; a clinical test tells them apart"
+                    ));
+                }
+                ("likely_germline", note)
             } else if let Some(v) = vaf.filter(|v| *v < CHIP_MIN_VAF) {
                 (
                     "low_vaf",

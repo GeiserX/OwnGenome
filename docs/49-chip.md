@@ -69,14 +69,14 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 
 | Status | Rule |
 |---|---|
-| `chip` | passed FilterMutectCalls, in the gene's class, VAF from 2% to under 35%, at least 3 reads with the change |
-| `likely_germline` | VAF 35% or more. An inherited variant sits near 50% or 100%, and without a matched normal sample it cannot be told apart from a large clone |
 | `filtered` | FilterMutectCalls did not pass it; its filters are in the `note` column |
 | `low_support` | fewer than 3 reads with the change |
+| `likely_germline` | VAF 35% or more. An inherited variant sits near 50% or 100%, and without a matched normal sample it cannot be told apart from a large clone. Not counted. When the change is in the gene's class, the `note` says its origin is unresolved: a large clone or an inherited variant, which a clinical test tells apart |
 | `low_vaf` | VAF under 2%, the VAF that defines CHIP (Steensma et al., PMID 25931582). Not counted |
+| `chip` | passed FilterMutectCalls, in the gene's class, VAF from 2% to under 35%, at least 3 reads with the change |
 | `other_change` | a protein change outside the gene's class |
 
-The rules are tested in that order, so a call is `low_vaf` only when it passed the filters and has 3 reads. Synonymous, intronic and UTR changes are left out.
+The rules are tested in that order, so a call is `likely_germline` or `low_vaf` only when it passed the filters and has 3 reads. Synonymous, intronic and UTR changes are left out.
 
 A `chip` row is a possible finding, not a diagnosis, and its `note` starts with `possible clonal haematopoiesis (not a diagnosis)`, then the class rule it matched. CHIP itself is a clinical term: it also needs a normal blood count and no blood cancer, which a genome cannot show.
 
