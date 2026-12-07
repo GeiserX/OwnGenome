@@ -5,8 +5,8 @@ use super::text::{self, EvidenceRows, cell, rows};
 use indexmap::IndexMap;
 use og_cn::catalog::{Catalog, Locus};
 use og_steps::sv::postfilter::{
-    CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, DISRUPTED_GENES, Membership,
-    SOURCE_FILTER,
+    CLINICAL_COMMON, CLINICAL_COMMON_EXACT, ConsensusSupport, DISRUPTED_GENES, INTRAGENIC_GENES,
+    Membership, SOURCE_FILTER,
 };
 use pycompat::csv::DictRow;
 use pycompat::text::isdigit;
@@ -40,6 +40,9 @@ pub struct SvRow {
     pub genes: Vec<String>,
     pub filter_passed: Option<bool>,
     pub disrupted_genes: Vec<String>,
+    /// Step 5's genes with both breakpoints of a DUP, INV, INS or BND
+    /// inside; `None` for a table older than that column.
+    pub intragenic_genes: Option<Vec<String>>,
     pub caller: Option<String>,
     /// Callers supporting it in step 22's consensus; `None` without one.
     pub support: Option<i128>,
@@ -169,6 +172,14 @@ pub(super) fn read_annotsv_with_rows(
                     .filter(|gene| !gene.is_empty())
                     .map(str::to_owned)
                     .collect(),
+                intragenic_genes: evidence(INTRAGENIC_GENES).map(|genes| {
+                    genes
+                        .unwrap_or_default()
+                        .split(';')
+                        .filter(|gene| !gene.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                }),
                 caller: cell(r, "Caller").map(str::to_owned),
                 support,
                 common: evidence(CLINICAL_COMMON_EXACT).flatten() == Some("yes"),
