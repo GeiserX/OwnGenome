@@ -1,0 +1,1 @@
+- The raw-data export (step 40) now writes `--` at a chip site where a complex replacement starts whose allele has another length than the reference and another first base (for example `ACG>TA`). It used to take the first base of each allele and write an ordinary SNP genotype (`AT`), which the record does not support. SNVs, MNPs and padded indels at the site keep their bases.
