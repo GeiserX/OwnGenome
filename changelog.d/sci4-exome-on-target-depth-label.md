@@ -1,0 +1,1 @@
+- An exome's mean depth is now labelled "Mean on-target depth (exome capture)" in the text and HTML reports, the live QC card and the live lead, with a caveat that it averages the capture targets. Before, both reports called it an average over the genome.
