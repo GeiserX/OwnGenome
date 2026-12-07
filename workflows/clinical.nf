@@ -252,12 +252,18 @@ workflow CLINICAL {
                 mutect2: row[4] != null
                 vcf:     true
             }
+        // The BAM, or [] for a sample without one: with it the FASTA writes
+        // N where the reads do not cover chrM
         MITO_EXTRACT_CHRM(
-            ch_mito_in.mutect2.map { row -> [row[1], row[4], [], 'mutect2'] }
-                .mix(ch_mito_in.vcf.map { row -> [row[1], row[2], row[3], 'vcf'] }),
+            ch_mito_in.mutect2.map { row -> [row[1].id, row[1], row[4], [], 'mutect2'] }
+                .mix(ch_mito_in.vcf.map { row -> [row[1].id, row[1], row[2], row[3], 'vcf'] })
+                .join(ch_bam.map { meta, bam, bai -> [meta.id, bam, bai] }, remainder: true)
+                .filter { row -> row[1] != null }
+                .map { id, meta, vcf, idx, source, bam, bai -> [meta, vcf, idx, source, bam ?: [], bai ?: []] },
             ch_reference,
             ch_reference_fai,
-            Channel.value(file("${projectDir}/scripts/lib/mito-pass-alleles.awk", checkIfExists: true))
+            Channel.value(file("${projectDir}/scripts/lib/mito-pass-alleles.awk", checkIfExists: true)),
+            Channel.value(file("${projectDir}/scripts/lib/mito-depth-mask.awk", checkIfExists: true))
         )
         MITO_HAPLOGROUP(MITO_EXTRACT_CHRM.out.chrm_vcf)
         // haplocheck needs Mutect2's allele fractions: the samples it called only

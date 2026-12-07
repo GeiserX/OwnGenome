@@ -67,7 +67,7 @@ docker run --rm --network none -v "${GENOME_DIR}:/genome" "${HAPLOCHECK_IMAGE}" 
 
 Both reports (step 24 and the text report) show the haplogroup and the contamination status, or "not checked" when the input was the step 03 VCF, and the links of the next section built from the haplogroup.
 
-The FASTA is the reference chrM (the rCRS, in GRCh38) with the sample's majority alleles applied: the Mutect2 calls with an allele fraction of 0.5 or more, or the haploid and homozygous ALT calls of the step 03 VCF. A position without a call reads as the reference, so the FASTA is only as complete as the chrM calls. A heteroplasmy below 0.5 is not in it. Mutect2 alleles at AF 0.5 to below 0.9 can therefore appear in the FASTA while absent from the haplogroup profile.
+The FASTA is the reference chrM (the rCRS, in GRCh38) with the sample's majority alleles applied: the Mutect2 calls with an allele fraction of 0.5 or more, or the haploid and homozygous ALT calls of the step 03 VCF. A position without a call reads as the reference only where the BAM has 10 or more reads over it (mapping quality 20, base quality 10): every other position is `N`, so a base the reads did not cover is not written as an rCRS base. Without a BAM (a run from a VCF only) the depth is not known, and a position without a call reads as the reference whether it was read or not. With no chrM call at all, no FASTA is written. A heteroplasmy below 0.5 is not in it. Mutect2 alleles at AF 0.5 to below 0.9 can therefore appear in the FASTA while absent from the haplogroup profile.
 
 ## Explore your branch further
 

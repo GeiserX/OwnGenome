@@ -27,6 +27,7 @@ OUTPUT_DIR="${GENOME_DIR}/${SAMPLE}/mito"
 CHRM="${OUTPUT_DIR}/${SAMPLE}_chrM_for_haplogroup.vcf.gz"
 CHECK="${OUTPUT_DIR}/${SAMPLE}_haplocheck.txt"
 FASTA="${OUTPUT_DIR}/${SAMPLE}_chrM.fasta"
+BAM="${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam"
 
 echo "=== Mitochondrial Haplogroup: ${SAMPLE} ==="
 mkdir -p "$OUTPUT_DIR"
@@ -81,19 +82,42 @@ fi
 
 # Step 4: the mtDNA sequence as FASTA: the reference chrM (the rCRS in GRCh38)
 # with the sample's majority alleles: Mutect2 calls at an allele fraction of
-# 0.5 or more, or the haploid or homozygous ALT calls of the step 03 VCF. A position without a
-# call reads as the reference (-H A: the ALT of a kept call, never an IUPAC
-# code). chrM is cut out of the reference through its .fai.
+# 0.5 or more, or the haploid or homozygous ALT calls of the step 03 VCF (-H A:
+# the ALT of a kept call, never an IUPAC code). chrM is cut out of the
+# reference through its .fai. A position without a call reads as the
+# reference only where the BAM has 10 or more reads over it: every other
+# position is N (bcftools mpileup's depth, mito-depth-mask.awk), so an
+# uncovered base is not written as an observed rCRS base. Without the BAM the
+# depth is not known, and a position without a call reads as the reference
+# whether it was read or not. With no chrM call at all there is no FASTA.
 read -r MLEN MOFF MLB MLW < <(awk -F'\t' '$1 == "chrM" { print $2, $3, $4, $5 }' "${REF_FASTA}.fai" 2>/dev/null) || true
 if [ -n "${MLEN:-}" ] && [ -f "$REF_FASTA" ]; then
   echo "Writing the mtDNA sequence (FASTA)..."
   if [ "$SOURCE" = Mutect2 ]; then KEEP='FMT/AF>=0.5'; else KEEP='GT="A" || GT="AA"'; fi
-  run_in --cpus 1 --memory 1g "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
+  BAM_C=""
+  if [ -f "$BAM" ]; then
+    BAM_C=$(cpath "$BAM")
+    echo "  positions with fewer than 10 reads in ${BAM} are written as N"
+  else
+    echo "  WARNING: no BAM (${BAM}): positions without a call read as the reference, whether the reads covered them or not"
+  fi
+  run_in --cpus 1 --memory 1g -v "${PGP_ROOT}/scripts/lib/mito-depth-mask.awk:/mito-depth-mask.awk:ro" \
+    "${BCFTOOLS_IMAGE}" bash -euo pipefail -c \
     '{ echo ">chrM"; dd if="$1" bs=1 skip="$2" count="$3" status=none; } > "$4.ref.fa"
-     bcftools consensus -f "$4.ref.fa" -H A -i "$5" "$6" | awk -v n="$7" "NR == 1 { print \">\" n; next } 1" > "$4"
-     rm -f "$4.ref.fa"' \
+     if [ "$(bcftools view -H "$6" | wc -l)" -eq 0 ]; then
+       echo "mtDNA FASTA: not written (no chrM call in $6)"; rm -f "$4.ref.fa"; exit 0
+     fi
+     mask=()
+     if [ -n "$8" ]; then
+       bcftools mpileup -f "$1" -r chrM -q 20 -Q 10 -B -a FORMAT/DP -Ou "$8" \
+         | bcftools query -f "%POS\t[%DP]\n" \
+         | awk -v len="$9" -v min=10 -v chrom=chrM -f /mito-depth-mask.awk > "$4.mask.bed"
+       mask=(--mask "$4.mask.bed")
+     fi
+     bcftools consensus -f "$4.ref.fa" ${mask[@]+"${mask[@]}"} -H A -i "$5" "$6" | awk -v n="$7" "NR == 1 { print \">\" n; next } 1" > "$4"
+     rm -f "$4.ref.fa" "$4.mask.bed"' \
     _ "$REF_FASTA_C" "$MOFF" "$((MLEN + (MLEN + MLB - 1) / MLB * (MLW - MLB)))" "$(cpath "$FASTA")" "$KEEP" \
-    "$(cpath "$CHRM")" "${SAMPLE}_chrM"
+    "$(cpath "$CHRM")" "${SAMPLE}_chrM" "$BAM_C" "$MLEN"
 else
   echo "mtDNA FASTA: not written (no chrM in ${REF_FASTA}.fai)"
 fi
