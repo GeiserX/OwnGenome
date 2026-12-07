@@ -134,7 +134,7 @@ pub struct Inputs<'a> {
     pub heard: Option<f64>,
 }
 
-pub fn counts_of<'t>(ts: impl IntoIterator<Item = &'t Task>) -> Counts {
+pub(crate) fn counts_of<'t>(ts: impl IntoIterator<Item = &'t Task>) -> Counts {
     let mut c = Counts::default();
     for t in ts {
         match t.status.as_str() {
