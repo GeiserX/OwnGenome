@@ -78,7 +78,7 @@ lint() {
     if [ -z "$(tr -d '[:space:]' < "${ROOT}/${f}")" ]; then
       echo "EMPTY: ${f}"; bad=1; continue
     fi
-    if ! sed '/[^[:space:]]/,$!d' "${ROOT}/${f}" | head -n 1 | grep -q '^- '; then
+    if ! sed -n '/[^[:space:]]/{p;q;}' "${ROOT}/${f}" | grep '^- ' > /dev/null; then
       echo "NOT A BULLET: ${f} must start with '- ', as a line under '### Every change' does"; bad=1
     fi
     if grep -n '^#' "${ROOT}/${f}" > /dev/null; then

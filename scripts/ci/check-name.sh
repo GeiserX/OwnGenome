@@ -41,7 +41,7 @@ scan() {
   local dir=$1 hits=0 file line text
   while IFS= read -r hit; do
     file=${hit%%:*}; rest=${hit#*:}; line=${rest%%:*}; text=${rest#*:}
-    if printf '%s\n' "$ALLOW" | grep -qxF "${file}	${text}"; then continue; fi
+    if grep -qxF "${file}	${text}" <<< "$ALLOW"; then continue; fi
     if [ "$file" = "$ALLOW_WORDS_FILE" ] && [[ "$text" == *"$ALLOW_WORDS_TEXT"* ]]; then
       lower=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]')
       # only that phrase may carry the words; any other spelling on the line fails
