@@ -60,7 +60,7 @@ process VERIFYBAMID2 {
     MARKERS=\$(sed -n '/SNP markers remained after sanity check/{s/.* \\([0-9][0-9]*\\) SNP markers remained.*/\\1/p;q;}' ${meta.id}.log)
     if [ "\$VB_RC" -ne 0 ]; then
         if grep -q 'Insufficient Available markers' ${meta.id}.log; then
-            echo "Fewer than 1,000 panel markers have reads: running again with --DisableSanityCheck"
+            echo "Too few panel markers have reads for VerifyBamID2's marker check (it needs more than 1,000 and more than a tenth of the panel): running again with --DisableSanityCheck"
             MARKER_CHECK=skipped
             vb2 --DisableSanityCheck || { tail -n 20 ${meta.id}.log >&2; exit 1; }
         else
