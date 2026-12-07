@@ -53,6 +53,10 @@ process PHARMCAT_PREPROCESS {
     tag "$meta.id"
     label 'process_low'
 
+    // The positions PharmCAT could not read, beside its reports (step 07
+    // leaves the file in the sample's vcf folder).
+    publishDir { "${params.outdir}/${meta.id}/pharmcat" }, mode: params.publish_dir_mode, pattern: '*.missing_pgx_var.vcf'
+
     input:
     // Keep each input pair together and separate from task-generated files.
     tuple val(meta), path(vcf, stageAs: 'input-vcf/*'), path(vcf_index, stageAs: 'input-vcf/*'),
@@ -62,6 +66,7 @@ process PHARMCAT_PREPROCESS {
 
     output:
     tuple val(meta), path("*.preprocessed.vcf.bgz"), emit: preprocessed_vcf
+    tuple val(meta), path("*.missing_pgx_var.vcf"), optional: true, emit: missing
     path "versions.yml",                             emit: versions
 
     when:
