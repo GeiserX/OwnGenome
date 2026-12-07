@@ -1,0 +1,1 @@
+- Internal: the viral report tests now check that the table holds exactly one row per viral genome, so a table with only its header, a missing row or a duplicate row fails them.
