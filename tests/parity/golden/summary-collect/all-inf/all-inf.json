@@ -335,7 +335,7 @@
       "zone_citation": "",
       "clinical_status": "uncertain",
       "clinical_allele_status": "uncertain",
-      "clinical_note": "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.",
+      "clinical_note": "The estimate's interval starts at 55 CGG repeats, in the premutation range (55\u2013200 CGG) or above. The size needs clinical confirmation: a clinical FMR1 test (PCR with methylation) can size it.",
       "clinical_citation": "https://doi.org/10.1038/s41436-021-01115-y",
       "motif": {
        "verdict": "interrupted",
@@ -532,7 +532,7 @@
       "sizing": "low_confidence",
       "clinical_status": "uncertain",
       "clinical_allele_status": "uncertain",
-      "clinical_note": "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.",
+      "clinical_note": "The estimate's interval starts at 55 CGG repeats, in the premutation range (55\u2013200 CGG) or above. The size needs clinical confirmation: a clinical FMR1 test (PCR with methylation) can size it.",
       "clinical_citation": "https://doi.org/10.1038/s41436-021-01115-y",
       "motif": {
        "verdict": "interrupted",

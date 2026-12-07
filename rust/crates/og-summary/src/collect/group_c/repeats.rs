@@ -472,6 +472,7 @@ fn apply_clinical_policy(
     let mut allele_status = Vec::new();
     let mut notes = Vec::new();
     let mut higher_notes = Vec::new();
+    let mut lower_bound_notes = Vec::new();
     let mut higher_citation = None;
     for ((allele, interval), size) in alleles.iter().zip(intervals).zip(sizing) {
         let limits = interval.split_once('-').and_then(|(lo, hi)| {
@@ -543,9 +544,30 @@ fn apply_clinical_policy(
                 }
                 _ => only_uncertain,
             };
+            // 55 CGG is longer than a short read, so a premutation is never
+            // spanned: a passing lower bound of 55 or more says the allele is
+            // in the premutation range or above, while its grade stays
+            // uncertain until a clinical test sizes it.
+            if locus == "FMR1"
+                && passed
+                && let Some((lo, _)) = limits.filter(|(lo, _)| *lo >= 55)
+            {
+                let measure = if *size == Sizing::InRepeat {
+                    format!("In-repeat reads support at least {lo} CGG repeats")
+                } else {
+                    format!("The estimate's interval starts at {lo} CGG repeats")
+                };
+                let note = format!(
+                    "{measure}, in the premutation range (55–200 CGG) or above. The size needs clinical confirmation: a clinical FMR1 test (PCR with methylation) can size it."
+                );
+                if !lower_bound_notes.contains(&note) {
+                    lower_bound_notes.push(note);
+                }
+                band.note = "";
+            }
         }
         allele_status.push(band.status);
-        if !notes.contains(&band.note) {
+        if !band.note.is_empty() && !notes.contains(&band.note) {
             notes.push(band.note);
         }
         let rank = |s| match s {
@@ -564,6 +586,7 @@ fn apply_clinical_policy(
     {
         notes.push("An 11/11 result is biallelic and merits clinical confirmation.");
     }
+    notes.extend(lower_bound_notes.iter().map(String::as_str));
     notes.extend(higher_notes.iter().map(String::as_str));
     let status = if higher_notes.is_empty() {
         most_severe?.status

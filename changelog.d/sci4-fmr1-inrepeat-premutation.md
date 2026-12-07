@@ -1,0 +1,1 @@
+- An FMR1 repeat whose passing estimate starts at 55 CGG or more, as in-repeat reads give for a premutation longer than a read, keeps the grade "clinical significance uncertain", but its note now says the reads support the premutation range or above and that a clinical FMR1 test can size it, instead of saying the estimate does not resolve a clinical size range.

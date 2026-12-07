@@ -291,6 +291,66 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
     }
 }
 
+/// 55 CGG (165 bp) is longer than a 150 bp read, so a real premutation is
+/// sized from in-repeat reads, never spanning ones. Its grade stays
+/// uncertain, but the note says the reads support the premutation range or
+/// above and that the size needs clinical confirmation.
+#[test]
+fn an_fmr1_in_repeat_allele_from_55_names_the_premutation_range() {
+    for (so, lo, hi, says) in [
+        (
+            "INREPEAT",
+            60,
+            120,
+            "In-repeat reads support at least 60 CGG repeats",
+        ),
+        (
+            "FLANKING",
+            56,
+            90,
+            "The estimate's interval starts at 56 CGG repeats",
+        ),
+    ] {
+        let d = Dir::new("repeat-policy-fmr1-inrepeat");
+        d.put(
+            "S/expansion_hunter/S_eh_stranger.vcf",
+            format!("chrX\t100\t.\tA\t<STR80>\t.\tPASS\tREPID=FMR1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1:80:{lo}-{hi}:{so}:0:2:9\n"),
+        );
+        let v = summary(&d, None);
+        let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+        assert_eq!(text(at(locus, &["clinical_status"])), "uncertain", "{so}");
+        let note = text(at(locus, &["clinical_note"]));
+        assert!(note.contains(says), "{so}: {note}");
+        assert!(
+            note.contains("premutation range (55–200 CGG) or above"),
+            "{so}: {note}"
+        );
+        assert!(note.contains("clinical FMR1 test"), "{so}: {note}");
+    }
+    // Control: an interval that starts below 55 keeps the general note.
+    let d = Dir::new("repeat-policy-fmr1-low");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chrX\t100\t.\tA\t<STR60>\t.\tPASS\tREPID=FMR1;STR_STATUS=pre_mutation;STR_NORMAL_MAX=44;STR_PATHOLOGIC_MIN=201\tGT:REPCN:REPCI:SO:ADSP:ADFL:ADIR\t1:60:40-90:FLANKING:0:4:0\n",
+    );
+    let v = summary(&d, None);
+    let note = text(at(
+        &v,
+        &[
+            "sections",
+            "expansions",
+            "data",
+            "loci",
+            "0",
+            "clinical_note",
+        ],
+    ));
+    assert!(
+        !note.contains("premutation range (55–200 CGG) or above"),
+        "{note}"
+    );
+}
+
 #[test]
 fn a_sized_repeat_can_need_action_even_when_stranger_records_normal() {
     let d = Dir::new("repeat-policy-unflagged");
@@ -609,7 +669,8 @@ fn clinical_repeat_policy_keeps_supported_larger_allele_lower_bounds() {
             "PASS",
             "review",
             "review/uncertain",
-            "does not resolve a clinical size range",
+            // Grade unchanged; the note names the premutation range or above.
+            "In-repeat reads support at least 200 CGG repeats, in the premutation range",
         ),
         (
             "FMR1",

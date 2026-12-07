@@ -793,3 +793,10 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+summary-collect	c-full	full.json	An FMR1 allele whose passing interval starts at 55 CGG or more keeps the uncertain grade, and its note says the reads support the premutation range or above.
+summary-collect	c-float-nan	float-nan.json	An FMR1 allele whose passing interval starts at 55 CGG or more keeps the uncertain grade, and its note says the reads support the premutation range or above.
+summary-collect	c-float-inf	float-inf.json	An FMR1 allele whose passing interval starts at 55 CGG or more keeps the uncertain grade, and its note says the reads support the premutation range or above.
+summary-collect	c-float--inf	float--inf.json	An FMR1 allele whose passing interval starts at 55 CGG or more keeps the uncertain grade, and its note says the reads support the premutation range or above.
+summary-collect	all	all.json	An FMR1 allele whose passing interval starts at 55 CGG or more keeps the uncertain grade, and its note says the reads support the premutation range or above.
+summary-collect	all-history	all-history.json	An FMR1 allele whose passing interval starts at 55 CGG or more keeps the uncertain grade, and its note says the reads support the premutation range or above.
+summary-collect	all-inf	all-inf.json	An FMR1 allele whose passing interval starts at 55 CGG or more keeps the uncertain grade, and its note says the reads support the premutation range or above.
