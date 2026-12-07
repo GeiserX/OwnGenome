@@ -355,7 +355,7 @@ pub fn exomiser(ctx: &Ctx, _rng: &mut Rng) -> Result<(), String> {
             sc[0], sc[1], sc[2]
         ));
     }
-    words.push("A ranking to bring to a clinical geneticist, not a diagnosis. A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones given; it does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.".to_owned());
+    words.push("A ranking to bring to a clinical geneticist, not a diagnosis. A high score means the gene ranks high on the symptoms given together with its variants' scores, not that its variant is damaging or causes them: read the variant score and Exomiser's ACMG class to judge the variant. A low score or an empty list does not rule a genetic cause out: this search reads coding and splice variants against the terms given, and not structural variants, repeat expansions, mitochondrial heteroplasmy or variants outside genes.".to_owned());
     let s = &ctx.sample;
     let mut given = String::from("hpo_id\tlabel\tgiven_as\n");
     for (t, l) in terms {

@@ -1,0 +1,1 @@
+- The Exomiser report and its note now say that a high score ranks the gene on the symptoms given together with its variants' scores, not that its variant is damaging, and point to the variant score and ACMG class to judge the variant.

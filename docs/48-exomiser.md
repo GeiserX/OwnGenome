@@ -6,7 +6,7 @@ Ranks the genes and variants of one person's genome by how well they could expla
 
 Opt-in: it runs only when you give HPO terms.
 
-**This is a ranking to bring to a clinical geneticist, not a diagnosis.** A high score means a rare variant, predicted to be damaging, in a gene linked to symptoms like the ones you gave. It does not show that the variant causes them. A low score or an empty list does not rule a genetic cause out.
+**This is a ranking to bring to a clinical geneticist, not a diagnosis.** A high score means the gene ranks high on the symptoms you gave together with its variants' scores. The analysis keeps variants whatever their predicted damage (`keepNonPathogenic`), so a strong symptom match can lift a gene whose variant looks harmless. Read the variant score and Exomiser's ACMG class to judge the variant. A high score does not show that the variant causes the symptoms. A low score or an empty list does not rule a genetic cause out.
 
 ## Why
 
