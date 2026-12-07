@@ -1,0 +1,1 @@
+- Haplogroup (step 12) docs: say that a genotyping-array VCF is classified as a whole sequence today, without haplogrep3's `--chip` mode, so untested positions read as the reference and the haplogroup can be too shallow or on the wrong branch.
