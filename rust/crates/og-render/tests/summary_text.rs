@@ -304,7 +304,7 @@ fn the_second_y_placement_and_haplocheck_have_their_own_lines() {
         has(
             txt,
             &[
-                "Haplogroup: insufficient markers (3 markers",
+                "Haplogroup: no placement passed Yleaf's quality checks (3 markers",
                 "no branch has a derived call",
             ],
         );
