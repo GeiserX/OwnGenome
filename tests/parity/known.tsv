@@ -793,3 +793,27 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# The couple report says step 35's alpha-globin gene count is not used and where to read it.
+couple-screen	shared-delly	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	no-exons	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	hom-two	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	x-linked-repeats	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	x-linked-female-hom	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	smn-shared	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	smn-unresolved	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	smn-not-assessed	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	cyp21a2-not-assessed	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	cyp21a2-called	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	delly-depth	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	benign-common	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	benign-none	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	benign-rare-only	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	cn-intervals	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	cn-intervals-one-side	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	cn-shared	out/couple_C_D.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	cn-shared-dfnb1	out/couple_C_D.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	half-call	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	severity-alleles	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	hypomorph-beside-null	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	declared-sex-two-couples	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen
+couple-screen	par-and-haploid	out/couple_A_B.md	the residual list says step 35's alpha-globin gene count is not used by the couple screen

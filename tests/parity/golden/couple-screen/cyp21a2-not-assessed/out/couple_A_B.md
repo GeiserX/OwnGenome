@@ -39,6 +39,7 @@ Deletions shorter than 50 bp are left to the small-variant caller. Common deleti
 - Genes outside the carrier list (assets/carrier_genes.tsv).
 - SMN1 silent carriers: two copies on one chromosome and none on the other read as two copies.
 - Changes in genes with a near-identical copy (HBA1 and HBA2, CYP21A2, GBA1, SMN1): short reads place them poorly, and a gene conversion is not seen. A deletion there counts only when Delly calls it; for CYP21A2, step 35's table (--cyp21a2) adds the 30 kb chimeric deletion and conversions at six of its pseudogene variant sites, nothing else.
+- Step 35's alpha-globin gene count (HBA1 and HBA2 together, from read depth) is not used here: each partner's own report shows it. When both partners read fewer than four genes, the couple can be at risk of HbH disease or Hb Bart's hydrops fetalis, depending on whether each partner's missing genes sit on one chromosome or on both; a clinical test of both partners settles it.
 - Repeat expansions other than FMR1 and FXN, and the exact size of a long FMR1 or FXN allele: short reads do not span it.
 - Deletions Delly does not call, deletions longer than 1000 bp that read depth (Delly's RDCN) does not confirm, duplications, inversions and insertions.
 - Delly deletions shorter than 50 bp: they count only when the small-variant caller also calls them and ClinVar lists them, so one it misses is missed here.

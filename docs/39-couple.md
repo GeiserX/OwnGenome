@@ -111,6 +111,7 @@ The report ends with this list, plus the inputs that were missing for each partn
 - genes outside the carrier list;
 - SMN1 silent carriers: two copies on one chromosome and none on the other read as two copies;
 - changes in genes with a near-identical copy (HBA1 and HBA2, CYP21A2, GBA1, SMN1), which short reads place poorly, and gene conversions; a deletion there counts only when Delly calls it;
+- step 35's alpha-globin gene count (HBA1 and HBA2 together), which the screen does not use: each partner's own report shows it, and when both read fewer than four genes a clinical test of both partners says whether the couple is at risk of HbH disease or Hb Bart's hydrops fetalis;
 - repeat expansions other than FMR1 and FXN, and the exact size of a long FMR1 or FXN allele;
 - deletions Delly does not call, long deletions read depth does not confirm, duplications, inversions and insertions;
 - Delly deletions shorter than 50 bp, which count only when ClinVar lists them;

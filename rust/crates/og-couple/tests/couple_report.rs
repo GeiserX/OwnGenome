@@ -410,6 +410,29 @@ fn x_linked_genes_and_repeats() {
     assert_eq!(cell(&r5, "FXN", "result"), "shared", "FXN expanded in both");
 }
 
+#[test]
+fn the_report_says_step_35s_alpha_globin_count_is_not_used() {
+    let f = Fixture::new();
+    let t = Dir::new("hba-unused");
+    let (rc, log, _, md) = empty_screen(&f, &t, "hba", &[]);
+    assert_eq!(rc, 0, "{log}");
+    let gaps = md
+        .split("## What this screen does not see\n\n")
+        .nth(1)
+        .unwrap_or_default();
+    assert!(
+        gaps.contains(
+            "- Step 35's alpha-globin gene count (HBA1 and HBA2 together, from read depth) is not used here: \
+             each partner's own report shows it."
+        ),
+        "{md}"
+    );
+    assert!(
+        gaps.contains("a clinical test of both partners settles it."),
+        "{md}"
+    );
+}
+
 /// Runs a screen of A and B with no ClinVar hit plus `extra`: the table by
 /// gene and the report.
 fn empty_screen(

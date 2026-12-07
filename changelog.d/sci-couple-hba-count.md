@@ -1,0 +1,1 @@
+- The couple carrier report now says that step 35's alpha-globin gene count (HBA1 and HBA2 from read depth) is not used by the screen, that each partner's own report shows it, and that when both partners read fewer than four genes a clinical test of both says whether the couple is at risk of HbH disease or Hb Bart's hydrops fetalis.

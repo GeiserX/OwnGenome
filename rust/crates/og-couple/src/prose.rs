@@ -518,7 +518,7 @@ pub fn table(rows: &[Row]) -> String {
 }
 
 /// What the screen does not see, whatever the inputs.
-fn residual() -> [String; 9] {
+fn residual() -> [String; 10] {
     [
         "Changes ClinVar does not list as pathogenic or likely pathogenic: a new loss-of-function change, or one \
          of uncertain significance, is not counted."
@@ -529,6 +529,11 @@ fn residual() -> [String; 9] {
          poorly, and a gene conversion is not seen. A deletion there counts only when Delly calls it; for CYP21A2, \
          step 35's table (--cyp21a2) adds the 30 kb chimeric deletion and conversions at six of its pseudogene \
          variant sites, nothing else."
+            .to_owned(),
+        "Step 35's alpha-globin gene count (HBA1 and HBA2 together, from read depth) is not used here: each \
+         partner's own report shows it. When both partners read fewer than four genes, the couple can be at risk \
+         of HbH disease or Hb Bart's hydrops fetalis, depending on whether each partner's missing genes sit on one \
+         chromosome or on both; a clinical test of both partners settles it."
             .to_owned(),
         "Repeat expansions other than FMR1 and FXN, and the exact size of a long FMR1 or FXN allele: short reads \
          do not span it."
