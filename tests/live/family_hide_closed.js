@@ -8,6 +8,7 @@
 //      the family view or the page, and the page is the same with or without those rows: no count, no heading.
 //   2. Opened on the page with its button, both children's rows show.
 //   3. With no result to act on, every row shows.
+//   4. The gate's text never says the closed results are to act on in adult life.
 // Controls: the same checks on a core.js with the trio rule cut out must fail.
 //
 // Run: node tests/live/family_hide_closed.js [DIR], DIR holding assets/live (default: this repo).
@@ -158,6 +159,10 @@ async function closedChecks(core, label) {
   await settle(empty);
   ok.push(['closed: the page is the same with or without their rows (' + label + ')', pageOf(empty).text === p.text,
     pageOf(empty).text.length + ' vs ' + p.text.length]);
+  // The gate's own text never ties the closed results to adult life: a result to act on (KCNH2 here) can matter
+  // in childhood.
+  ok.push(['closed: the gate text does not say adult life (' + label + ')',
+    !/adult life/.test(String(win.PGPUI.closedText)) && !/adult life/.test(p.text), win.PGPUI.closedText]);
   ok.push(['closed: DEMO-005 keeps her entry and one fixed closed line (' + label + ')',
     p.main.querySelectorAll('[data-trio=closed]').length === 1 && /DEMO-003’s report is closed/.test(p.text), p.text.slice(-400)]);
   return ok;
