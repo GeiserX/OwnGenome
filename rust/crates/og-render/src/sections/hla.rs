@@ -134,11 +134,15 @@ pub fn hla_derived_lines(d: Option<&Value>) -> Result<Vec<String>, Malformed> {
     // A summary written before the DQA1*05 dose existed has no such key.
     if let Some(v) = get(c, "dqa1_05_dose", cp)? {
         let dose = match v {
+            // One copy is known to be DQA1*05 and the other is not resolved.
+            Value::Null if is_str(get(c, "dqa1_05", cp)?, "present") => {
+                "at least 1, the other copy not resolved".to_owned()
+            }
             Value::Null => "not determined".to_owned(),
             v => py(v)?,
         };
         out.push(format!(
-            "DQA1*05 copies: {dose} (the other half of DQ2.5; common, and low risk without DQB1*02)"
+            "DQA1*05 copies: {dose} (the other half of DQ2.5; DQA1*05 alone is common and carries little risk)"
         ));
     }
     let mut alleles: Vec<&Value> = items(

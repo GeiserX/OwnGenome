@@ -365,7 +365,7 @@ fn the_coeliac_dq_types_and_the_dqb1_02_dose_follow_the_alleles() {
     assert_eq!(at(&h, &["dqa1_05_dose"]), &Value::Int(1));
     assert_eq!(schema_errors(&half), Vec::<String>::new());
     let (txt, page) = reports(&half);
-    let w = "DQA1*05 copies: 1 (the other half of DQ2.5; common, and low risk without DQB1*02)";
+    let w = "DQA1*05 copies: 1 (the other half of DQ2.5; DQA1*05 alone is common and carries little risk)";
     assert!(txt.contains(w), "{txt}");
     assert!(page.contains(&og_render::escape::e(w).into_owned()));
     let dq8 = coeliac(&hla_summary(
@@ -423,6 +423,34 @@ fn the_coeliac_dq_types_and_the_dqb1_02_dose_follow_the_alleles() {
     );
     assert_eq!(s(at(&hom, &["reason"])), "HLA-DQA1 not typed");
     assert_eq!(at(&hom, &["dqa1_05_dose"]), &Value::Null);
+    assert_eq!(at(&hom, &["dqa1_05"]), &Value::Null);
+    // One reported DQA1*05 allele with no DQB1*02: the second copy is not
+    // resolved, so the dose stays unknown, but DQA1*05 is there.
+    let single = hla_summary(
+        &work,
+        "single05",
+        &[
+            ("HLA-DQA1", "DQA1*05:05:01", 40, None),
+            ("HLA-DQB1", "DQB1*03:01:01", 40, Some(("DQB1*06:02:01", 40))),
+        ],
+    );
+    let one = coeliac(&single);
+    assert_eq!(at(&one, &["dqa1_05_dose"]), &Value::Null);
+    assert_eq!(s(at(&one, &["dqa1_05"])), "present");
+    assert_eq!(at(&one, &["dqb1_02_dose"]), &Value::Int(0));
+    assert_eq!(schema_errors(&single), Vec::<String>::new());
+    let (txt, page) = reports(&single);
+    let w = "DQA1*05 copies: at least 1, the other copy not resolved (the other half of DQ2.5; DQA1*05 alone is common and carries little risk)";
+    assert!(txt.contains(w), "{txt}");
+    assert!(page.contains(&og_render::escape::e(w).into_owned()));
+    // One reported allele that is not DQA1*05 says nothing of the other copy.
+    let other = coeliac(&hla_summary(
+        &work,
+        "single01",
+        &[("HLA-DQA1", "DQA1*01:02:01", 40, None)],
+    ));
+    assert_eq!(at(&other, &["dqa1_05_dose"]), &Value::Null);
+    assert_eq!(s(at(&other, &["dqa1_05"])), "uncertain");
     let _ = fs::remove_dir_all(work);
 }
 
@@ -519,7 +547,7 @@ fn both_reports_show_the_hla_rows_the_derived_lines_and_the_note() {
     let want = [
         "Coeliac DQ: DQ2.5 present, phase unknown (HLA-DRB1 not typed); DQ2.2 absent; DQ8 absent",
         "DQB1*02 copies: 1",
-        "DQA1*05 copies: 1 (the other half of DQ2.5; common, and low risk without DQB1*02)",
+        "DQA1*05 copies: 1 (the other half of DQ2.5; DQA1*05 alone is common and carries little risk)",
         "B*57:01 present: abacavir hypersensitivity; flucloxacillin liver injury",
         "C*06:02 not determined (HLA-C not typed)",
     ];

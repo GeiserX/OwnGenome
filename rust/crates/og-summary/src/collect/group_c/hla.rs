@@ -260,6 +260,17 @@ fn derived(loci: &[Locus], table: &[indexmap::IndexMap<String, String>]) -> Resu
             }
         }
     }
+    // Whether DQA1*05 is there, by the allele-group rule of the DQ lines:
+    // one reported DQA1*05 allele shows it even when the dose stays unknown.
+    co.put(
+        "dqa1_05",
+        match dqa.map(|l| carries(l, "DQA1*05")) {
+            Some(Match::Yes) => s("present"),
+            Some(Match::No) => s("absent"),
+            Some(Match::Mixed) => s("uncertain"),
+            None => Value::Null,
+        },
+    );
     if let (Some(dqa), Some(dqb)) = (dqa, dqb) {
         co.put("status", s("derived"));
         co.put("reason", s(""));

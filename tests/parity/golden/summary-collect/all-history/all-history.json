@@ -13585,7 +13585,8 @@
       "dq2_2": "present",
       "dq8": "absent",
       "dqb1_02_dose": 2,
-      "dqa1_05_dose": 1
+      "dqa1_05_dose": 1,
+      "dqa1_05": "present"
      },
      "alleles": [
       {
