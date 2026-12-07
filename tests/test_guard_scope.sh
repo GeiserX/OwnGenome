@@ -38,10 +38,10 @@ expect_code() {  # expect_code WANT WHAT REPO PATHS...
 # A small checkout: two pages, a top README, a skipped job's test file that
 # names one page, and the files guard-scope expects to find.
 T="${WORK}/repo"
-mkdir -p "$T"/{docs/results,tests/fake-docker,tests/schema,tests/parity/inputs,scripts/ci,rust/crates/og-browser/src,rust/crates/og-live/tests,rust/og/src}
+mkdir -p "$T"/{docs/results,tests/fake-docker,tests/schema,tests/parity/inputs,tests/demo,scripts/ci,rust/crates/og-browser/src,rust/crates/og-live/tests,rust/og/src}
 for f in scripts/ci/run-fake-docker-suite.sh scripts/ci/check-container-helpers.sh scripts/ci/check-exec-bits.sh \
   scripts/ci/og-live-test-targets.sh scripts/ci/oracle-diff.sh tests/test_fixitfelix.sh tests/parity/cases.tsv \
-  tests/parity/inputs/a.tsv tests/schema/s.json rust/crates/og-browser/src/lib.rs rust/og/src/main.rs; do
+  tests/parity/inputs/a.tsv tests/schema/s.json tests/demo/gate-property.js rust/crates/og-browser/src/lib.rs rust/og/src/main.rs; do
   echo x > "${T}/${f}"
 done
 echo '# a page' > "${T}/docs/a.md"
@@ -142,6 +142,22 @@ for j in $("$S" jobs); do
     if grep -qxF -- "$p" <<< "$sources"; then ok "${j}: ${p} is a file guard-scope reads"; else bad "${j} runs ${p}, which guard-scope.sh sources does not list"; fi
   done < <(block "$j" | grep -oE '(\.\./)?(scripts|tests)/[A-Za-z0-9._/*-]+' | sort -u)
 done
+
+# The chrome job runs og-browser's test targets. Those whose source sits
+# outside the crate (tests/browser), and the files they include, must be
+# files guard-scope reads too.
+CRATE=rust/crates/og-browser
+while IFS= read -r p; do
+  if grep -qxF -- "$p" <<< "$sources"; then ok "chrome: ${p} is a file guard-scope reads"; else bad "chrome builds ${p}, which guard-scope.sh sources does not list"; fi
+done < <(
+  sed -n 's|^path = "\(\.\./\.\./\.\./[^"]*\)"$|\1|p' "${REPO}/${CRATE}/Cargo.toml" | while IFS= read -r t; do
+    t=$(realpath -m --relative-to="$REPO" "${REPO}/${CRATE}/${t}")
+    echo "$t"
+    sed -nE 's#.*include_(str|bytes)!\("([^"]*)"\).*#\2#p' "${REPO}/${t}" | while IFS= read -r i; do
+      realpath -m --relative-to="$REPO" "${REPO}/$(dirname "$t")/${i}"
+    done
+  done
+)
 
 # No pipeline script, helper or module builds a path into docs/: they only
 # print doc paths in messages. A planted reader must be caught.
