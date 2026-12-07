@@ -1,0 +1,1 @@
+- The resources page no longer says that a structural variant listed in DGV is likely benign. Only a variant of the same type and a similar size seen in 1% or more of people supports benign; a DGV listing alone does not.
