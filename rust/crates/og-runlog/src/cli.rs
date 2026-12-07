@@ -192,6 +192,22 @@ const DELTA: Spec = Spec {
     required: &["sample", "summary", "out"],
 };
 
+/// `og run state <sample>` is a common first try: name the options it
+/// needs instead.
+fn with_hint(spec: &Spec, args: &[String], e: String) -> String {
+    let bare = args.iter().find(|a| !a.starts_with('-'));
+    match bare {
+        Some(a)
+            if spec.verb == "state"
+                && e == format!("unrecognized arguments: {a}")
+                && !args.iter().any(|x| x == "--sample") =>
+        {
+            format!("{e} (give the sample as: --sample {a} --sample-dir \"$GENOME_DIR/{a}\")")
+        }
+        _ => e,
+    }
+}
+
 fn usage_error(err: &mut dyn Write, verb: &str, msg: &str) -> u8 {
     let _ = write!(err, "{USAGE}");
     let _ = writeln!(err, "og run {verb}: error: {msg}");
@@ -254,10 +270,10 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
     };
     let p = match parse(spec, rest) {
         Ok(p) => p,
-        Err(e) => return usage_error(err, spec.verb, &e),
+        Err(e) => return usage_error(err, spec.verb, &with_hint(spec, rest, e)),
     };
     match spec.verb {
-        "state" => state(&p, env, err),
+        "state" => state(&p, env, out, err),
         "tasks" => tasks(&p, out, err),
         "eta" => eta(&p, env, out, err),
         "headroom" => headroom(&p, env, out, err),
@@ -265,7 +281,7 @@ pub fn run(args: &[String], env: &Env, out: &mut dyn Write, err: &mut dyn Write)
     }
 }
 
-fn state(p: &Parsed, env: &Env, err: &mut dyn Write) -> u8 {
+fn state(p: &Parsed, env: &Env, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let steps = match steps_of(p) {
         Ok(s) => s,
         Err(e) => return fail(err, e),
@@ -293,6 +309,11 @@ fn state(p: &Parsed, env: &Env, err: &mut dyn Write) -> u8 {
         return fail(err, format!("cannot write {}: {e}", target.display()));
     }
     let _ = writeln!(err, "Run state written: {}", target.display());
+    // With --out the file is the whole result (docs/rust.md, "Command
+    // lines"); without it, also show the state itself.
+    if p.one("out").is_none() {
+        let _ = write!(out, "{}", st.table());
+    }
     0
 }
 
@@ -466,6 +487,53 @@ mod tests {
             String::from_utf8(o).unwrap(),
             String::from_utf8(e).unwrap(),
         )
+    }
+
+    #[test]
+    fn state_names_the_options_for_a_bare_sample() {
+        let (rc, _, e) = call(&["state", "S1"]);
+        assert_eq!(rc, 2);
+        assert!(
+            e.contains("unrecognized arguments: S1 (give the sample as: --sample S1 --sample-dir \"$GENOME_DIR/S1\")"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn state_without_out_also_prints_the_table() {
+        let dir = std::env::temp_dir().join(format!("og-run-state-table-{}", std::process::id()));
+        let s = dir.join("S1");
+        std::fs::create_dir_all(s.join("logs")).unwrap();
+        std::fs::write(
+            s.join("logs/run_status.tsv"),
+            "meta\tstarted_epoch\t0\nstep\t13\tplanned\n",
+        )
+        .unwrap();
+        let steps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/steps.tsv");
+        let sd = s.to_string_lossy().into_owned();
+        let st = steps.to_string_lossy().into_owned();
+        let (rc, out, e) = call(&[
+            "state",
+            "--sample",
+            "S1",
+            "--sample-dir",
+            &sd,
+            "--steps",
+            &st,
+        ]);
+        assert_eq!(rc, 0, "{e}");
+        assert!(s.join("run_state.json").is_file());
+        assert!(e.starts_with("Run state written: "), "{e}");
+        assert!(
+            out.starts_with("Run: running, started 1970-01-01T00:00:00Z\n"),
+            "{out}"
+        );
+        assert!(
+            out.lines()
+                .any(|l| l.starts_with("13 ") && l.ends_with(" waiting")),
+            "{out}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

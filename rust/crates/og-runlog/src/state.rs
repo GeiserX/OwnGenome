@@ -455,6 +455,46 @@ pub fn build<'a>(
 }
 
 impl State<'_> {
+    /// A short text table: the run on the first line, then one line per
+    /// step with its state. Steps that are `not planned` are left out.
+    pub fn table(&self) -> String {
+        let mut t = format!("Run: {}", self.run.as_str());
+        if let Some(st) = self.started.and_then(iso) {
+            t.push_str(&format!(", started {st}"));
+        }
+        if let Some(f) = &self.finished_utc {
+            t.push_str(&format!(", finished {f}"));
+        }
+        t.push('\n');
+        let shown: Vec<&StepOut<'_>> = self
+            .steps
+            .iter()
+            .filter(|o| o.state != StepState::NotPlanned)
+            .collect();
+        let w = shown
+            .iter()
+            .map(|o| o.step.label.chars().count())
+            .max()
+            .unwrap_or(0);
+        for o in shown {
+            let mut line = format!(
+                "{:<4} {:<w$}  {}",
+                o.step.step,
+                o.step.label,
+                o.state.as_str()
+            );
+            if let Some(r) = &o.reason {
+                line.push_str(&format!(" ({r})"));
+            }
+            if let Some(n) = &o.note {
+                line.push_str(&format!("; {n}"));
+            }
+            t.push_str(line.trim_end());
+            t.push('\n');
+        }
+        t
+    }
+
     /// The JSON of `run_state.json`, key for key.
     pub fn to_json(&self) -> Value {
         let mut run = Obj::new();
@@ -793,6 +833,19 @@ mod tests {
                 "{first} and {next} are not processes of one step"
             );
         }
+    }
+
+    #[test]
+    fn the_table_shows_each_step_that_is_planned_or_ran() {
+        let steps = [step("01", &["A"], None), step("02", &["B"], None)];
+        let mut status = RunStatus::default();
+        status.steps.insert("01".into(), "skipped (no BAM)".into());
+        let inp = Inputs {
+            status: Some(&status),
+            ..Inputs::default()
+        };
+        let st = build("S1", &steps, &inp, 0.0, &TimeZone::UTC);
+        assert_eq!(st.table(), "Run: running\n01   step 01  skipped (no BAM)\n");
     }
 
     #[test]

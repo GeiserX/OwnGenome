@@ -69,7 +69,7 @@ Every `og` command keeps the help rules, and a new verb keeps all of them. `rust
 - **Output.** A result goes to stdout, or to the file `--out FILE` names. Messages, warnings and errors go to stderr only: `og run state` says `Run state written: FILE` on stderr. A verb that writes a fixed set of files, such as a step helper, takes their names as options.
 - **Exit codes.** 0: done. 1: a file could not be read or written. 2: a refused command line, with the usage and the error on stderr. 3: a partial result or nothing found, such as `og lookup` for a query it cannot find or `og map` for a run with no map.
 
-Some older verbs keep an older form for now. For example, `og run state` writes `<sample>/run_state.json` when no `--out` is given ([Where a run stands](run-state.md)); `og report render` prints its count of sections by state on stdout; `og dev freshness --out FILE` writes the report to the file and also prints it.
+Some older verbs keep an older form for now. For example, `og run state` writes `<sample>/run_state.json` and prints a short table of the steps when no `--out` is given ([Where a run stands](run-state.md)); `og report render` prints its count of sections by state on stdout; `og dev freshness --out FILE` writes the report to the file and also prints it.
 
 `og summary collect` exits 0 whenever it writes `summary.json`, whatever its sections say: a caller reads each section's `state` in `summary.json`, never the exit code.
 
