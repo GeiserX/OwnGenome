@@ -51,11 +51,7 @@ pub(crate) fn cached_file_state(
     cache: &Sidecars,
     show_secondary: bool,
 ) -> Value {
-    let base = run_dir
-        .components()
-        .next_back()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let base = crate::plugins::folder_name(run_dir);
     let name = format!("{base}{suffix}");
     let p = run_dir.join(&name);
     let mut o = indexmap::IndexMap::new();

@@ -18,6 +18,7 @@
 //! the card or a metric; the labels are `run` (the run's folder name) and
 //! `fs` (`work`, `results` or `work and results`).
 
+use crate::state::{get, obj};
 use jiff::tz::TimeZone;
 use og_nf::time::{ISO_Z, iso, parse_utc};
 use og_runlog::eta::{self, fault};
@@ -290,15 +291,8 @@ pub fn current_run(events: &[Value]) -> &[Value] {
     &events[start..]
 }
 
-fn field<'v>(ev: &'v Value, k: &str) -> Option<&'v Value> {
-    match ev {
-        Value::Object(o) => o.get(k),
-        _ => None,
-    }
-}
-
 fn is_event(ev: &Value, kind: &str) -> bool {
-    matches!(field(ev, "event"), Some(Value::Str(e)) if e == kind)
+    matches!(get(ev, "event"), Some(Value::Str(e)) if e == kind)
 }
 
 /// An ISO time such as `2026-01-02T10:00:00Z`, in seconds.
@@ -330,7 +324,7 @@ pub fn last_activity(
 ) -> Option<f64> {
     let mut times: Vec<f64> = events
         .iter()
-        .filter_map(|ev| epoch_of(field(ev, "utcTime")))
+        .filter_map(|ev| epoch_of(get(ev, "utcTime")))
         .collect();
     if let Some(dir) = is_dir(run_dir) {
         times.extend(pycompat::mtime::mtime(dir.join("logs").join("run_status.tsv")).ok());
@@ -524,7 +518,7 @@ pub fn run_ops(
         .iter()
         .rfind(|ev| is_event(ev, "pgp_run_finished"))
         .map_or(Value::Null, |ev| {
-            field(ev, "exit").cloned().unwrap_or(Value::Null)
+            get(ev, "exit").cloned().unwrap_or(Value::Null)
         });
     let error = cur.iter().any(|ev| is_event(ev, "error"));
     let finished = run_st == RunState::Finished;
@@ -723,10 +717,6 @@ fn opt_float(v: Option<f64>) -> Value {
 
 fn strs(v: &[String]) -> Value {
     Value::Array(v.iter().map(|s| Value::Str(s.clone())).collect())
-}
-
-fn obj<const N: usize>(pairs: [(&str, Value); N]) -> Value {
-    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 
 impl RunOps {
