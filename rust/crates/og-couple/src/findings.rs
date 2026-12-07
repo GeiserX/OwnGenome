@@ -85,6 +85,10 @@ pub struct Finding {
     pub fmr1_premutations: u8,
     /// A complete genotype eligible for a transmission model.
     pub modelable_gt: bool,
+    /// A copy-number carrier pattern of the list's own condition, from
+    /// short-read depth (SMN1 copy loss, the CYP21A2 30 kb deletion): it
+    /// names the condition but needs a clinical copy-number test.
+    pub cn_carrier: bool,
 }
 
 impl Finding {
@@ -99,6 +103,7 @@ impl Finding {
             fmr1_repeat: None,
             fmr1_premutations: 0,
             modelable_gt: false,
+            cn_carrier: false,
         }
     }
 }
@@ -898,10 +903,9 @@ pub fn smn(path: &str, list: &CarrierList) -> Result<(Vec<Finding>, String), Die
     }
     let word = if cn == 1 { "copy" } else { "copies" };
     let text = format!("SMN1 {cn} {word} (Parascopy: {})", p.text);
-    Ok((
-        vec![Finding::new("SMN1", text, if cn == 1 { 1 } else { 2 })],
-        format!("SMN1 {cn} {word}"),
-    ))
+    let mut f = Finding::new("SMN1", text, if cn == 1 { 1 } else { 2 });
+    f.cn_carrier = true;
+    Ok((vec![f], format!("SMN1 {cn} {word}")))
 }
 
 /// Step 35's CYP21A2 table (metric, value), a later metric over an earlier.
@@ -1017,11 +1021,13 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             )
         };
         let two = t.get("cyp21a2_copies").map(String::as_str) == Some("0");
-        findings.push(Finding::new(
+        let mut f = Finding::new(
             "CYP21A2",
             format!("{text}; unconfirmed, short reads"),
             if two { 2 } else { 1 },
-        ));
+        );
+        f.cn_carrier = kind == Some("deletion");
+        findings.push(f);
     }
     Ok(Cyp21a2 {
         findings,

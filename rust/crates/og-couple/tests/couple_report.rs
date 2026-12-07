@@ -496,8 +496,40 @@ fn smn1_and_cyp21a2() {
         t.put("U_smn.tsv", &smn(1, "5")),
     );
     let (a, b) = (format!("A={sa}"), format!("B={sb}"));
-    let (_, _, r6, _) = empty_screen(&f, &t, "smn", &["--smn", &a, "--smn", &b]);
+    let (_, _, r6, md6) = empty_screen(&f, &t, "smn", &["--smn", &a, "--smn", &b]);
     assert_eq!(cell(&r6, "SMN1", "result"), "shared", "{r6:?}");
+    // Two one-copy calls name the condition and the confirmation each
+    // partner needs; the 1 in 4 is for two confirmed carriers, not a model.
+    assert_eq!(cell(&r6, "SMN1", "condition"), "Spinal muscular atrophy");
+    assert_eq!(
+        cell(&r6, "SMN1", "offspring_risk"),
+        "clinical copy-number test needed"
+    );
+    assert_eq!(cell(&r6, "SMN1", "genotype_model"), ".");
+    let why = cell(&r6, "SMN1", "explanation");
+    for want in [
+        "copy-number finding in SMN1 that fits a carrier of Spinal muscular atrophy",
+        "not a clinical result",
+        "clinical copy-number test of SMN1 (such as MLPA)",
+        "If both are confirmed carriers of one changed copy, each pregnancy has a 1 in 4 chance",
+    ] {
+        assert!(why.contains(want), "{want}: {why}");
+    }
+    assert!(!why.contains("Review the SMN1 findings"), "{why}");
+    assert!(md6.contains(why), "the report says it too");
+    // A CYP21A2 30 kb deletion pattern in both partners names CAH the same way.
+    let dele = "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t1\nmodule_total\t3\nexpected_total\t4\nfinding\tdeletion\nreason\t.\n";
+    let (da, db) = (t.put("A_del.tsv", dele), t.put("B_del.tsv", dele));
+    let (a2, b2) = (format!("A={da}"), format!("B={db}"));
+    let (_, _, rc, _) = empty_screen(&f, &t, "cypdel", &["--cyp21a2", &a2, "--cyp21a2", &b2]);
+    assert_eq!(
+        cell(&rc, "CYP21A2", "condition"),
+        "Congenital adrenal hyperplasia due to 21-hydroxylase deficiency"
+    );
+    assert!(
+        cell(&rc, "CYP21A2", "explanation").contains("clinical copy-number test of CYP21A2"),
+        "{rc:?}"
+    );
     let u = format!("A={su}");
     let (_, _, r, md) = empty_screen(&f, &t, "smnu", &["--smn", &u, "--smn", &b]);
     assert_eq!(

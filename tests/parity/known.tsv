@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+couple-screen	smn-shared	stdout	Two SMN1 one-copy calls name spinal muscular atrophy and the clinical copy-number test, with no modelled risk.
+couple-screen	smn-shared	out/couple_A_B.tsv	Two SMN1 one-copy calls name spinal muscular atrophy and the clinical copy-number test, with no modelled risk.
+couple-screen	smn-shared	out/couple_A_B.md	Two SMN1 one-copy calls name spinal muscular atrophy and the clinical copy-number test, with no modelled risk.
+couple-screen	smn-shared	out/A_couple_carrier.tsv	Two SMN1 one-copy calls name spinal muscular atrophy and the clinical copy-number test, with no modelled risk.
+couple-screen	smn-shared	out/B_couple_carrier.tsv	Two SMN1 one-copy calls name spinal muscular atrophy and the clinical copy-number test, with no modelled risk.

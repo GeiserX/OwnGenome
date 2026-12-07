@@ -6,10 +6,10 @@ This is a screen, not a diagnosis, and not medical advice. Before acting on a re
 
 ## Shared findings in non-X-linked genes
 
-- **SMN1** (Condition-specific review; ACMG,ACOG): condition-specific review
+- **SMN1** (Spinal muscular atrophy; ACMG,ACOG): clinical copy-number test needed
   - A: SMN1 1 copy (Parascopy: 1 (quality 45, filter PASS))
   - B: SMN1 1 copy (Parascopy: 1 (quality 45, filter PASS))
-  - Review the SMN1 findings for disease-specific classification, inheritance and allele compatibility before estimating reproductive risk.
+  - Both partners have a copy-number finding in SMN1 that fits a carrier of Spinal muscular atrophy. It comes from short-read depth and is not a clinical result. Each partner needs a clinical copy-number test of SMN1 (such as MLPA) to confirm it. If both are confirmed carriers of one changed copy, each pregnancy has a 1 in 4 chance of a child with both changes.
 
 ## X-linked findings
 

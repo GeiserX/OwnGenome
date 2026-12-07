@@ -151,6 +151,25 @@ fn ar_row(g: &Gene, fa: &[&Finding], fb: &[&Finding]) -> (String, String) {
     (risk, why)
 }
 
+/// Both partners with a copy-number carrier pattern of the list's
+/// condition (SMN1 copy loss, the CYP21A2 30 kb deletion): the condition and
+/// the clinical copy-number test each needs, and the 1 in 4 chance only for
+/// two confirmed carriers of one changed copy. No modelled risk.
+fn cn_shared_row(g: &Gene, fa: &[&Finding], fb: &[&Finding]) -> (String, String) {
+    let mut why = format!(
+        "Both partners have a copy-number finding in {} that fits a carrier of {}. It comes from short-read depth and is not a clinical result. Each partner needs a clinical copy-number test of {} (such as MLPA) to confirm it.",
+        g.name, g.condition, g.name
+    );
+    if fa.iter().chain(fb).all(|f| f.copies == 1) {
+        why.push_str(" If both are confirmed carriers of one changed copy, each pregnancy has a 1 in 4 chance of a child with both changes.");
+    } else {
+        why.push_str(
+            " A clinical genetics team can give the chance once both copy numbers are confirmed.",
+        );
+    }
+    ("clinical copy-number test needed".to_owned(), why)
+}
+
 fn pcdh19_lines(who: &str, sex: Option<&str>, f: &[&Finding]) -> (String, String) {
     let (risk, transmission) = match sex {
         Some("female") if two_copies(f) => (
@@ -402,6 +421,12 @@ pub fn screen_couple(
                 g.condition.as_str()
             };
         let repeat = g.name == "FMR1" && fa.iter().chain(&fb).any(|f| f.fmr1_repeat.is_some());
+        // Both partners with only copy-number carrier patterns of the
+        // list's condition: named, but no modelled risk before a clinical test.
+        let cn_only = shared
+            && !x_linked
+            && !supported
+            && fa.iter().chain(&fb).all(|f| f.cn_carrier && !f.low);
         let genotype_model = if supported
             && !x_linked
             && shared
@@ -446,6 +471,8 @@ pub fn screen_couple(
             )
         } else if supported && shared && !x_linked {
             ar_row(g, &fa, &fb)
+        } else if cn_only {
+            cn_shared_row(g, &fa, &fb)
         } else if supported && !x_linked {
             let who = if fa.is_empty() { b } else { a };
             (
@@ -481,7 +508,7 @@ pub fn screen_couple(
                 "."
             },
             lists: g.lists.clone(),
-            condition: if supported || repeat {
+            condition: if supported || repeat || cn_only {
                 condition.to_owned()
             } else {
                 "Condition-specific review".to_owned()
