@@ -63,6 +63,33 @@ fn live_prs_card_shows_withheld_percentile_and_academic_skipped() {
 }
 
 #[test]
+fn live_prs_card_says_which_way_a_measurement_score_points() {
+    let card = card_json(
+        r#""prs": {"state": "ok", "source": "prs/TEST_prs_summary.tsv", "data": {
+            "adjusted": true,
+            "ancestry": {
+                "population": "EUR", "panel": "1000G+HGDP",
+                "low_confidence": "False", "mixed": "False", "second_population": ""
+            },
+            "scores": [{
+                "condition": "HDL cholesterol", "pgs_id": "PGS000064", "kind": "measurement",
+                "score": "0.42", "matched": "100", "total": "100",
+                "chrx": "", "ambiguous": "", "applies_to": "both", "sex_check": "",
+                "percentile": "62", "group": "EUR", "evaluated_in": null, "effect": ""
+            }, {
+                "condition": "Coronary artery disease", "pgs_id": "PGS000018",
+                "score": "0.1", "matched": "100", "total": "100",
+                "chrx": "", "ambiguous": "", "applies_to": "both", "sex_check": "",
+                "percentile": "40", "group": "EUR", "evaluated_in": ["EUR"], "effect": "HR 1.53"
+            }]
+        }}"#,
+        "prs",
+    );
+    assert!(card.contains("a higher score means a higher level"), "{card}");
+    assert!(card.contains("PGS000064 (HDL cholesterol)"), "{card}");
+}
+
+#[test]
 fn live_y_chromosome_card_shows_breadth_conflict_and_ystr_confidence() {
     let card = card_json(
         r#""y_tree": {"state": "ok", "source": "y_haplogroup/TEST_y_tree.txt", "data": {

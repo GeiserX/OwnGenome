@@ -194,7 +194,7 @@ That run scored PGS000018 alone and fits a 16 GB machine; the larger measured sc
 
 ## Interpreting Results
 
-- **Score_SUM**: weighted sum of the effect alleles you carry. Higher = more genetic predisposition, but only relative to other people scored the same way.
+- **Score_SUM**: weighted sum of the effect alleles you carry, comparable only with other people scored the same way. For a disease score, higher means more genetic predisposition. For a score of a measured level (BMI, systolic blood pressure, LDL and HDL cholesterol, triglycerides, height; `measurement` in the `kind` column of `assets/pgs_scores.tsv`), higher means a genetically higher level, not a higher risk: a higher HDL cholesterol score, for example, means higher HDL. The reports say so under the scores.
 - **Variants_Matched**: score variants pgsc_calc matched in your genotypes. `NA` when every score fell under pgsc_calc's 75% match rate: pgsc_calc then stops and publishes no match counts, and `Matched_Pct` is the rate its log gave.
 - **Variants_Total**: variants of the scoring file with a GRCh38 position on the autosomes, plus chrX when the sex was given. Strand-ambiguous rows count unless a failed strand check left them out.
 - **Matched_Pct**: `Variants_Matched / Variants_Total` as a percentage; the step warns below 50%, and pgsc_calc gives no sum below 75%.

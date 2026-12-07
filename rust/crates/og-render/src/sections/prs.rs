@@ -171,6 +171,28 @@ fn sex_note(rs: &[Value]) -> Result<String, Malformed> {
     ))
 }
 
+/// The scores of a measured level (`kind` measurement): which way they point.
+fn measurement_note(rs: &[Value]) -> Result<String, Malformed> {
+    let mut named = Vec::new();
+    for r in rs {
+        if is_str(field(r, "kind")?, "measurement") {
+            named.push(format!(
+                "{} ({})",
+                need_text(r, "pgs_id", ROW)?,
+                need_text(r, "condition", ROW)?
+            ));
+        }
+    }
+    if named.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        " These scores predict a measured level, not a disease risk: a higher score means a higher \
+         level of that measurement: {}.",
+        named.join(", ")
+    ))
+}
+
 /// Whether a score's percentile was withheld (its `percentile_note`).
 fn withheld(rs: &[Value]) -> Result<bool, Malformed> {
     for r in rs {
@@ -195,7 +217,7 @@ fn names_evaluations(rs: &[Value]) -> Result<bool, Malformed> {
 /// compared with.
 pub fn note(d: &Value) -> Result<String, Malformed> {
     let rs = scores(d)?;
-    let mut tail = chrx_note(&rs)? + &sex_note(&rs)?;
+    let mut tail = measurement_note(&rs)? + &chrx_note(&rs)? + &sex_note(&rs)?;
     if let Some(skipped) = get(d, "skipped", PATH)? {
         const SKIPPED: &str = "sections.prs.data.skipped";
         for row in items(skipped, SKIPPED)? {

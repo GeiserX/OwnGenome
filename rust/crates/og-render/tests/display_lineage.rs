@@ -78,6 +78,38 @@ fn prs_shows_admixture_caveat_between_two_groups() {
 }
 
 #[test]
+fn prs_says_which_way_a_measurement_score_points() {
+    let s = summary(
+        r#""prs": {"state": "ok", "source": "prs/TEST_prs_summary.tsv", "data": {
+            "adjusted": true,
+            "ancestry": {
+                "population": "EUR", "panel": "1000G+HGDP",
+                "low_confidence": "False", "mixed": "False", "second_population": ""
+            },
+            "scores": [{
+                "condition": "HDL cholesterol", "pgs_id": "PGS000064", "kind": "measurement",
+                "score": "0.42", "matched": "100", "total": "100",
+                "chrx": "", "ambiguous": "", "applies_to": "both", "sex_check": "",
+                "percentile": "62", "group": "EUR", "evaluated_in": null, "effect": ""
+            }, {
+                "condition": "Coronary artery disease", "pgs_id": "PGS000018",
+                "score": "0.1", "matched": "100", "total": "100",
+                "chrx": "", "ambiguous": "", "applies_to": "both", "sex_check": "",
+                "percentile": "40", "group": "EUR", "evaluated_in": ["EUR"], "effect": "HR 1.53"
+            }]
+        }}"#,
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    for out in [&txt, &page] {
+        assert!(out.contains("a higher score means a higher level"), "{out}");
+        assert!(out.contains("not a disease risk"), "{out}");
+        assert!(out.contains("PGS000064 (HDL cholesterol)"), "{out}");
+        assert!(!out.contains("PGS000018 (Coronary"), "{out}");
+    }
+}
+
+#[test]
 fn ystr_shows_ftdna_scale_counts_and_confidence() {
     let s = summary(
         r#""y_str": {"state": "ok", "source": "y_str/TEST_y_str.tsv", "data": {

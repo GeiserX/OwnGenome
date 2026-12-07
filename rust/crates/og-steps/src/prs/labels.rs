@@ -2,11 +2,12 @@
 //! sex it applies to and its PGS Catalog evaluations.
 //!
 //! The file is tab separated with a header row (`pgs_id trait_reported
-//! applies_to ppm_id ancestry effect licence`, the last five optional); lines
+//! applies_to ppm_id ancestry effect licence kind`, the last six optional); lines
 //! that start with `#` are comments. `licence` is `author` (the PGS Catalog's
 //! default terms: use as the authors allow) or `academic-research` (free for
 //! academic research use only); `og prs format` scores an
-//! `academic-research` score only with `--academic`. It is read as Python's
+//! `academic-research` score only with `--academic`. `kind` is `disease` or
+//! `measurement` (a score of a measured level, such as HDL cholesterol). It is read as Python's
 //! `csv.DictReader` reads it, so quoting and short rows behave as they did.
 
 use og_io::{Lines, Utf8};
@@ -24,6 +25,10 @@ pub const GROUPS: [&str; 5] = ["AFR", "AMR", "EAS", "EUR", "SAS"];
 pub const ACADEMIC: &str = "academic-research";
 /// The licences a row can name: the catalog's default terms, and academic only.
 pub const LICENCES: [&str; 2] = ["author", ACADEMIC];
+/// The `kind` of a score of a measured level, not a disease.
+pub const MEASUREMENT: &str = "measurement";
+/// The kinds a row can name.
+pub const KINDS: [&str; 2] = ["disease", MEASUREMENT];
 
 /// One PGS Catalog evaluation of a score.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +49,8 @@ pub struct Labels {
     evals: HashMap<String, Vec<Eval>>,
     /// The `academic-research` ids, in the list's order.
     academic: Vec<String>,
+    /// The `measurement` ids.
+    measurement: Vec<String>,
 }
 
 impl Labels {
@@ -71,6 +78,11 @@ impl Labels {
     /// Whether the list marks the score free for academic research use only.
     pub fn academic(&self, pid: &str) -> bool {
         self.academic.iter().any(|a| a == pid)
+    }
+
+    /// Whether the list marks the score as one of a measured level.
+    pub fn measurement(&self, pid: &str) -> bool {
+        self.measurement.iter().any(|m| m == pid)
     }
 
     /// The ids the list marks `academic-research`, in its order.
@@ -132,6 +144,16 @@ impl Labels {
             }
             if licence == ACADEMIC && !out.academic.iter().any(|a| a == pid) {
                 out.academic.push(pid.to_owned());
+            }
+            let kind = lower(strip(cell(r, "kind"), None));
+            if !kind.is_empty() && !KINDS.contains(&kind.as_str()) {
+                return Err(format!(
+                    "{name}: kind of {pid} is '{kind}', expected {}, {} or empty",
+                    KINDS[0], KINDS[1]
+                ));
+            }
+            if kind == MEASUREMENT && !out.measurement.iter().any(|m| m == pid) {
+                out.measurement.push(pid.to_owned());
             }
         }
         for r in &rows {

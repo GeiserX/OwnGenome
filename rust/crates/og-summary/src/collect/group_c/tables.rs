@@ -185,6 +185,12 @@ pub fn prs(c: &Ctx<'_>) -> Out {
         return Ok(None);
     };
     let t = table(&p.path, false)?;
+    let list = c.asset("pgs_scores.tsv");
+    let labels = if crate::is_file(&list) {
+        Some(og_steps::prs::Labels::read(std::path::Path::new(&list))?)
+    } else {
+        None
+    };
     let mut rows = Vec::new();
     let mut adjusted = false;
     for r in &t.rows {
@@ -219,6 +225,13 @@ pub fn prs(c: &Ctx<'_>) -> Out {
         if r.get("Percentile_Note").is_some() {
             row.put("percentile_note", s(&or(r, "Percentile_Note", "")));
         }
+        // A score of a measured level (the list's kind column): the reports
+        // say a higher score means a higher level, not a higher risk.
+        if let Some(l) = &labels
+            && l.measurement(&or(r, "PGS_ID", ""))
+        {
+            row.put("kind", s(og_steps::prs::MEASUREMENT));
+        }
         rows.push(row.val());
     }
     let mut out = Obj::new()
@@ -228,15 +241,13 @@ pub fn prs(c: &Ctx<'_>) -> Out {
     // format uses (the list's licence column, or the shipped four): it
     // leaves them out without --academic (PRS_ACADEMIC=true). Only when the
     // list is there to say which they are.
-    let list = c.asset("pgs_scores.tsv");
-    if crate::is_file(&list) {
-        let labels = og_steps::prs::Labels::read(std::path::Path::new(&list))?;
+    if let Some(labels) = &labels {
         let scored: Vec<&str> = t
             .rows
             .iter()
             .filter_map(|r| r.get("PGS_ID").flatten())
             .collect();
-        let skipped: Vec<Value> = og_steps::prs::academic_ids(&labels)
+        let skipped: Vec<Value> = og_steps::prs::academic_ids(labels)
             .iter()
             .filter(|id| !scored.contains(&id.as_str()))
             .map(|id| {
