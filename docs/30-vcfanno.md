@@ -76,7 +76,7 @@ Not measured here; the end test does not run vcfanno. An estimate is 5-15 minute
 | `SpliceAI` | SpliceAI | Splice impact prediction (delta scores for AG/AL/DG/DL) |
 | `REVEL` | REVEL v1.3 | Ensemble missense pathogenicity score (0-1) |
 | `AM_pathogenicity` | AlphaMissense | Structure-informed missense pathogenicity (0-1) |
-| `AM_class` | AlphaMissense | Classification: benign, ambiguous, or likely_pathogenic |
+| `AM_class` | AlphaMissense | Classification: likely_benign, ambiguous, or likely_pathogenic |
 
 ## Interpretation
 
