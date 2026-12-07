@@ -1244,6 +1244,9 @@
              "withheld_from_pharmcat": {
               "type": "boolean"
              },
+             "pharmcat_reason": {
+              "type": "string"
+             },
              "candidates": {
               "type": "array",
               "items": {
