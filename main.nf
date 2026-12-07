@@ -220,11 +220,13 @@ workflow {
                   "--somalier_sites and --verifybamid2_panel (scripts/setup.sh --sample-qc-data). indexcov, " +
                   "the whole-genome check, reads depth an exome does not have."
         }
-        // A kit BED named for another build ('1', not 'chr1') matches no
+        // A kit BED named in another style ('1', not 'chr1') matches no
         // contig of the reference: mosdepth would measure nothing, and
         // DeepVariant would stop hours later with its own message. One
         // contig in common is enough (a kit BED may list alt contigs the
-        // reference leaves out). A bgzipped BED is read as it is.
+        // reference leaves out). A bgzipped BED is read as it is. Names
+        // do not tell the build: a GRCh37 BED with chr names passes this
+        // check, and renaming never moves its coordinates to GRCh38.
         def capture = file(params.capture_bed, checkIfExists: true)
         def ref_fai = file("${params.reference}.fai")
         if (ref_fai.exists()) {
@@ -240,7 +242,9 @@ workflow {
                 error "--capture_bed ${params.capture_bed}: none of its contigs (${bed_contigs.take(3).join(', ')}" +
                       "${bed_contigs.size() > 3 ? ', ...' : ''}) is in the reference (${ref_fai.name}: " +
                       "${ref_contigs.take(3).join(', ')}, ...). The pipeline's reference is GRCh38 with chr names: " +
-                      "use the kit's GRCh38 BED, or add chr to a BED named like '1' (sed 's/^/chr/'; chrMT is chrM)."
+                      "use the kit's GRCh38 BED. Adding chr (sed 's/^/chr/'; chrMT is chrM) fixes only a GRCh38 BED " +
+                      "named like '1'. It does not convert a GRCh37/hg19 BED, whose coordinates differ: get the kit's " +
+                      "GRCh38 BED or convert it with UCSC liftOver (docs/wes-guide.md)."
             }
         }
         def dropped = exome_dropped(tools_list)
