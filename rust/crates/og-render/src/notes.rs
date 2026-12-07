@@ -88,7 +88,9 @@ pub const MOSAIC_NOTE: &str = "Loss of chrY in a share of the blood cells of men
     more common with age. Population studies link loss of Y with smoking and with higher \
     rates of heart disease and some cancers; loss of X is less studied. That is a \
     population-level association, not a diagnosis for one person. Below about 10% of the \
-    cells nothing can be told at 30x (docs/33-sample-qc.md).";
+    cells nothing can be told at 30x (docs/33-sample-qc.md). This reads the DNA as blood \
+    DNA: saliva or cheek-swab DNA holds fewer blood cells, so a loss shows in a smaller \
+    share and is missed more often.";
 pub const COMPHET_NOTE: &str = "A pair can hit both copies of the gene only in trans. cis: one copy carries both \
     variants. unknown: fewer than 2 reads or read pairs cover both positions, the reads \
     disagree, or there is no BAM; the pairs table gives the reason. A parent's genome or \
@@ -157,7 +159,9 @@ pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vi
 pub const CHIP_NOTE: &str = "Clonal haematopoiesis is common with age and most people with it never get a blood \
     cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published \
     classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left \
-    out as possibly inherited. docs/49-chip.md says how to read it.";
+    out as possibly inherited. This reads the DNA as blood DNA: saliva or cheek-swab DNA \
+    holds fewer blood cells, so a clone shows at a lower VAF and is missed more often. \
+    docs/49-chip.md says how to read it.";
 pub const LOCITYPER_NOTE: &str = "A second opinion beside the primary caller, never the call itself. Locityper (Prodanov \
     et al. 2025, Nat Genet, PMID 41107551) picks the two haplotypes of the HPRC pangenome \
     panel that best explain the reads at each locus; it names haplotypes of panel people \
@@ -183,8 +187,10 @@ pub const MCA_NOTE: &str = "Large gains, losses and copy-neutral losses of heter
     In a UK Biobank study they became more common with age and went with a higher risk of a \
     later blood cancer (Loh et al. 2018). That is a population-level association, not a \
     diagnosis; an event is confirmed on a new blood sample. Below the floor nothing is \
-    reported, and an event above it can still be missed. Every MoChA call, with the reason \
-    it was or was not reported: mosaic/<sample>_mocha.tsv.";
+    reported, and an event above it can still be missed. This reads the DNA as blood DNA: \
+    saliva or cheek-swab DNA holds fewer blood cells, so an event shows in a smaller share \
+    and is missed more often. Every MoChA call, with the reason it was or was not \
+    reported: mosaic/<sample>_mocha.tsv.";
 macro_rules! roh_note {
     (group $group:literal) => {
         roh_note!(concat!(
