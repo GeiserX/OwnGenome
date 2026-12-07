@@ -17,6 +17,7 @@
 <text x="10" y="108" fill="#e6e6e6">X</text>
 <rect x="60" y="96" width="514.0" height="9" fill="#2a2d33"/>
 <rect x="60" y="106" width="514.0" height="9" fill="#2a2d33"/>
+<rect class="seg" x="76.5" y="106" width="32.9" height="9" fill="#a84870"><title>maternal chrX:5000000-14990000, mum, 2513 sites</title></rect>
 <text x="10" y="134" fill="#e6e6e6">Upper bar: the copy from the father. Lower bar: from the mother. Grey: not mapped.</text>
 <rect x="10" y="144" width="12" height="10" fill="#a84870"/><text x="28" y="153" fill="#e6e6e6">maternal side, from the parent</text>
 <rect x="10" y="164" width="12" height="10" fill="#9cc3ef"/><text x="28" y="173" fill="#e6e6e6">paternal side, from gma</text>

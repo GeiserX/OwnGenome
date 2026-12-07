@@ -953,6 +953,69 @@ fn daughter_x_from_both_parents() {
     );
 }
 
+/// A son's PAR1 call follows the autosomal rule whether or not --par-bed
+/// is given (GRCh38's regions by default); a BED with no region stops the
+/// report instead of reading every X site as a single X.
+#[test]
+fn par1_without_a_par_bed() {
+    //             dad      kid      mum
+    let rows: Vec<Site> = vec![
+        ("chrX", 500000, "C", "T", vec!["1/1", "0/1", "0/0"]), // PAR1: T from dad
+        ("chrX", 74000000, "G", "A", vec!["0/0", "1/1", "0/1"]), // son's X: from mum only
+    ];
+    let par = par();
+    for bed in [Some(par.as_str()), None, Some("empty")] {
+        let d = Tmp::new("par-default");
+        prepare(&d, TRIO, KDM, &[]);
+        let out = d.j("out");
+        let members = d.j("out/members.tsv");
+        let pairs = pairs_file(&d.j("pairs.tsv"), TRIO_PAIRS);
+        let rel = d.j("out/relationships.tsv");
+        run(&[
+            "check",
+            "--members",
+            &members,
+            "--pairs",
+            &pairs,
+            "--out",
+            &rel,
+        ]);
+        let vcf = joint(&d.j("family.vcf.gz"), &rows, &["dad", "kid", "mum"], false);
+        let empty = write(&d.j("empty.bed"), "");
+        let mut args = vec![
+            "report",
+            "--members",
+            &members,
+            "--relationships",
+            &rel,
+            "--vcf",
+            &vcf,
+            "--out-dir",
+            &out,
+        ];
+        match bed {
+            Some("empty") => args.extend(["--par-bed", empty.as_str()]),
+            Some(b) => args.extend(["--par-bed", b]),
+            None => {}
+        }
+        let (rc, log) = run(&args);
+        if bed == Some("empty") {
+            assert!(
+                rc != 0 && log.contains("no pseudoautosomal region"),
+                "an empty PAR BED stops the report (exit {rc}): {log}"
+            );
+            continue;
+        }
+        assert!(rc == 0, "PAR BED {bed:?}: report runs (exit {rc}): {log}");
+        let inh = read_inh(&d.j("out/kid_inheritance.tsv.gz"));
+        assert_eq!(
+            (got(&inh, "chrX", 500000), got(&inh, "chrX", 74000000)),
+            (t3("T", "C", "genotype"), t3(".", "A", "genotype")),
+            "PAR BED {bed:?}: PAR1 as an autosome, the rest of X from the mother"
+        );
+    }
+}
+
 fn two() -> String {
     format!("{REPO}/tests/fixtures/families/two_families.tsv")
 }

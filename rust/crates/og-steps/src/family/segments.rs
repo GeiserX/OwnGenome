@@ -1096,7 +1096,7 @@ pub fn collect(
 pub fn run(a: &Args) -> Result<()> {
     let members = read_members(a.one("--members").unwrap_or_default())?;
     let vcf_path = a.one("--vcf").unwrap_or_default();
-    let par = Par::read(a.one("--par-bed"))?;
+    let par = Par::read_or_grch38(a.one("--par-bed"))?;
     let (col, _) = collect(&members, vcf_path, par)?;
     let map = col.finish(&members);
     map.write(Path::new(a.one("--out-dir").unwrap_or_default()))?;

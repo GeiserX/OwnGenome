@@ -6,6 +6,9 @@
 //! (`<child>_segments.tsv`, `<child>_dnapainter.csv`, `<child>_segments.svg`)
 //! and `family_report.md`, which says it in words.
 //!
+//! Without `--par-bed` the pseudoautosomal regions are GRCh38's; a
+//! `--par-bed` that names no region stops the command.
+//!
 //! The joint VCF is read once: the inheritance and the map take their
 //! genotypes from the same pass. With `--phased` the inheritance reads
 //! WhatsHap's file (it needs the phase) while the map reads `--vcf` on a
@@ -670,7 +673,7 @@ pub fn run(a: &Args) -> Result<()> {
     let members = read_members(members_path)?;
     let rel_path = a.one("--relationships").unwrap_or_default();
     let rels = read_table(rel_path, false)?;
-    let par = Par::read(a.one("--par-bed"))?;
+    let par = Par::read_or_grch38(a.one("--par-bed"))?;
     let out_dir = PathBuf::from(a.one("--out-dir").unwrap_or_default());
     std::fs::create_dir_all(&out_dir)
         .map_err(|e| Die::one(format!("cannot create {}: {e}", out_dir.display())))?;
