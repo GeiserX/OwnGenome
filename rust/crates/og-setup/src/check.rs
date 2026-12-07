@@ -482,9 +482,10 @@ fn path_dev(dir: &str) -> Option<u64> {
     std::fs::metadata(&d).ok().map(|m| m.dev())
 }
 
-/// fastp_total_reads JSON of common.sh: summary.after_filtering.total_reads,
-/// the first "after_filtering" object of the report with every blank
-/// removed; `None` when the report has none.
+/// summary.after_filtering.total_reads of the fastp report at JSON (the
+/// reads fastp wrote, R1 plus R2 records): the first "after_filtering"
+/// object of the report with every blank removed, since the summary block
+/// comes first; `None` when the report has none.
 pub fn fastp_total_reads(json: &str) -> Option<String> {
     let b = std::fs::read(json).ok()?;
     let t: String = String::from_utf8_lossy(&b)
@@ -571,9 +572,9 @@ pub fn read_count_check(
     (1, msg.join("\n"))
 }
 
-/// vcf_header_samples of common.sh: the columns after FORMAT of every
-/// #CHROM line, one per line, as `$(...)` keeps them (trailing newlines
-/// dropped).
+/// The sample names of a VCF header: the columns after FORMAT of every
+/// #CHROM line, one per line, with no trailing newline. Empty for a
+/// sites-only VCF.
 pub fn vcf_header_samples(header: &str) -> String {
     let mut v: Vec<&str> = Vec::new();
     for l in lines(header) {

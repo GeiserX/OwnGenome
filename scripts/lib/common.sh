@@ -9,8 +9,9 @@
 #   versions.env   every image tag and coupled data version, sourced with no
 #                  fallback: a missing file or a typo stops the script.
 #   umask 077      files the host side writes are readable by their owner only.
-#   GENOME_DIR     as exported by the caller (not required here: setup.sh and
-#                  validate-setup.sh run without it).
+#   GENOME_DIR     as exported by the caller (not required here: helpers such as
+#                  pipeline_images run without it, as CI's container-test.yml
+#                  calls them).
 #   REF_FASTA      host path of the GRCh38 FASTA. Default: the NCBI GRCh38
 #                  no-ALT analysis set setup.sh installs. Override from the
 #                  environment, absolute or relative to GENOME_DIR; it must lie
@@ -24,11 +25,11 @@
 # wrote_vcf, atomic_out, fetch, data_file / install_data_file, install_vep_cache,
 # lock_acquire / lock_release, pipeline_images,
 # scatter_beds, scatter_jobs and run_parallel, PAR_BED / sample_sex /
-# ploidy_line / ploidy_units, FASTQ_RECORDS_AWK / fastp_total_reads /
+# ploidy_line / ploidy_units, FASTQ_RECORDS_AWK /
 # read_count_mode / read_count_check, input_stamp / trimmed_reads_current /
 # trimmed_reads_usable,
 # described where they are
-# defined. Keep it bash 3.2 compatible: macOS runs setup.sh with /bin/bash.
+# defined.
 
 PGP_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 # shellcheck source=../versions.env
@@ -246,19 +247,6 @@ run_in_killed() {
 # shellcheck disable=SC2034  # read by the step scripts
 FASTQ_RECORDS_AWK='END { if (NR % 4) { printf "%.0f lines, not a multiple of 4: a record is cut short\n", NR > "/dev/stderr"; exit 3 } printf "%.0f\n", NR / 4 }'
 
-# fastp_total_reads JSON: summary.after_filtering.total_reads of a fastp
-# report (the reads fastp wrote, R1 plus R2 records). Exit status 1 when the
-# report has none. The summary block comes first in fastp's report, so the
-# first "after_filtering" object is the summary's.
-fastp_total_reads() {
-  tr -d ' \t\r\n' < "$1" | awk '
-    { k = "\"after_filtering\":{\"total_reads\":"
-      i = index($0, k)
-      if (i) { v = substr($0, i + length(k)); sub(/[^0-9].*/, "", v); if (v != "") { print v; found = 1 } }
-      exit }
-    END { exit !found }'
-}
-
 # input_stamp FILE...: one tab-separated line per FILE: its name (no
 # directory), its size in bytes, its modification time in seconds, and the
 # sha256 of its first and of its last MiB. A step stores the stamp of its
@@ -412,13 +400,6 @@ wrote_vcf() {
   [[ "$first" == "##fileformat=VCF"* ]]
 }
 
-# vcf_header_samples: the sample names of the VCF header on stdin, one per
-# line: the #CHROM columns after FORMAT. Nothing for a sites-only VCF. The
-# pipeline analyses one sample per run (VCF_PRECHECK applies the same rule).
-vcf_header_samples() {
-  awk -F'\t' '/^#CHROM/ { for (i = 10; i <= NF; i++) print $i }'
-}
-
 # _bgzf_complete FILE: true when FILE ends with the 28-byte BGZF EOF block.
 _bgzf_complete() {
   local last
@@ -481,14 +462,6 @@ og_bin() { printf '%s' "${OG:-${PGP_ROOT}/bin/og}"; }
 # of this checkout (PGP_ROOT).
 og_setup() {
   PGP_ROOT=$PGP_ROOT "$(og_bin)" setup "$@"
-}
-
-# _get URL OUT: one transfer of URL to OUT (resuming a partial OUT), or to
-# stdout when OUT is "-", with no retry: `og setup fetch --get`. curl does it,
-# or wget when there is no curl, each from PATH; a transfer slower than 1 KB/s
-# for FETCH_STALL seconds (default 120) fails instead of hanging.
-_get() {
-  og_setup fetch --get "$@"
 }
 
 # fetch URL DEST [md5|sha256|sum|gzip-ends|crc32c VALUE|CHECKSUM_URL]

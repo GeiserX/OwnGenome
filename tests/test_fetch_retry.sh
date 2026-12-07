@@ -43,7 +43,7 @@ for _ in $(seq 1 50); do [ -s "${WORK}/port" ] && break; sleep 0.1; done
 [ -s "${WORK}/port" ] || { echo "FAIL: the test server did not start"; exit 1; }
 URL="http://127.0.0.1:$(cat "${WORK}/port")"
 
-# A PATH without curl, so _get takes its wget branch.
+# A PATH without curl, so og setup fetch takes its wget branch.
 mkdir -p "${WORK}/nocurl"
 for c in bash wget awk sed mv rm mkdir cat sleep basename dirname gzip md5sum sha256sum wc head tail tr cut date env \
          grep sort stat readlink uname id timeout nproc getconf printf; do
@@ -94,7 +94,7 @@ expect_re "control: wget without the bounds hangs until the timeout" \
   "$(fetch_in "$LIB" "${WORK}/wget-unbounded:${WORK}/nocurl" wget-mutant stall.bin 25)" '^rc=124 ' wget-mutant
 for z in 0 00 x; do
   # shellcheck disable=SC2016  # $1 to $3 belong to the inner bash
-  if FETCH_STALL=$z bash -c '. "$1" && _get "$2" "$3"' _ "$LIB" "${URL}/whole.bin" "${WORK}/zero" > "${WORK}/zero.log" 2>&1; then
+  if FETCH_STALL=$z bash -c '. "$1" && og_setup fetch --get "$2" "$3"' _ "$LIB" "${URL}/whole.bin" "${WORK}/zero" > "${WORK}/zero.log" 2>&1; then
     fail "FETCH_STALL=${z} was accepted"
   else
     expect_re "FETCH_STALL=${z} is refused" "$(cat "${WORK}/zero.log")" 'FETCH_STALL must be'
