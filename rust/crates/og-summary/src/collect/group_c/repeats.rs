@@ -899,37 +899,47 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         }
         // Stranger grades a count against two thresholds only, so a count of
         // reduced penetrance reads as plain full_mutation or pre_mutation.
-        if let Some(p) = penetrance
-            .iter()
-            .find(|p| p.locus == rep && sized.iter().any(|c| p.min <= *c && *c <= p.max))
-        {
-            // Each allele is read on its own, so a pair keeps the pairing of
-            // count and interval. An allele in the range is `resolved` only
-            // when its interval has ordered numeric bounds that hold the
-            // estimate and lie inside the range; one whose interval reaches
-            // outside it (HTT 39, interval 37-41, may be 40 or more), or is
-            // missing, malformed or reversed, is `unresolved`, and earns no
-            // band. `.` is an allele outside the range or not sized.
-            let bands: Vec<&str> = counts
+        // Each allele is read on its own, so a pair keeps the pairing of
+        // count and interval. An allele in the range is `resolved` only when
+        // its interval has ordered numeric bounds that hold the estimate and
+        // lie inside the range; one whose interval reaches outside it (HTT
+        // 39, interval 37-41, may be 40 or more), or is missing, malformed or
+        // reversed, is `unresolved`, and earns no band. An allele above or
+        // below the range whose interval reaches into it (HTT 42, interval
+        // 37-45, may be 39) is `unresolved` too: it may be in either band.
+        // `.` is any other allele, or one not sized.
+        let band = |p: &Penetrance, c: &str, z: &Sizing, ci: &str| -> &'static str {
+            let Some(c) = str_int(c).filter(|_| z.read()) else {
+                return ".";
+            };
+            let bounds = ci
+                .split_once('-')
+                .and_then(|(lo, hi)| Some((str_int(lo)?, str_int(hi)?)))
+                .filter(|(lo, hi)| *lo <= c && c <= *hi);
+            if p.min <= c && c <= p.max {
+                match bounds {
+                    Some((lo, hi)) if p.min <= lo && hi <= p.max => "resolved",
+                    _ => "unresolved",
+                }
+            } else if bounds.is_some_and(|(lo, hi)| lo <= p.max && p.min <= hi) {
+                "unresolved"
+            } else {
+                "."
+            }
+        };
+        let bands_of = |p: &Penetrance| -> Vec<&'static str> {
+            counts
                 .iter()
                 .zip(&sizing)
                 .zip(&intervals)
-                .map(|((c, z), ci)| {
-                    let Some(c) = str_int(c).filter(|c| z.read() && p.min <= *c && *c <= p.max)
-                    else {
-                        return ".";
-                    };
-                    let bounds = ci
-                        .split_once('-')
-                        .and_then(|(lo, hi)| Some((str_int(lo)?, str_int(hi)?)));
-                    match bounds {
-                        Some((lo, hi)) if lo <= c && c <= hi && p.min <= lo && hi <= p.max => {
-                            "resolved"
-                        }
-                        _ => "unresolved",
-                    }
-                })
-                .collect();
+                .map(|((c, z), ci)| band(p, c, z, ci))
+                .collect()
+        };
+        if let Some(p) = penetrance
+            .iter()
+            .find(|p| p.locus == rep && bands_of(p).iter().any(|b| *b != "."))
+        {
+            let bands = bands_of(p);
             let range = format!("{}-{}", p.min, p.max);
             if bands.contains(&"resolved") {
                 item.put("penetrance", s(&range));

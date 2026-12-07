@@ -272,9 +272,15 @@ fn htt(count: &str, extra: &str) -> Summary {
 
 /// [`htt`] with each allele's sizing given (`allele_sizing`).
 fn htt_sized(count: &str, allele_sizing: &str, extra: &str) -> Summary {
+    // Each allele's interval is its own count (an exact estimate).
+    let ci = count
+        .split('/')
+        .map(|c| format!("{c}-{c}"))
+        .collect::<Vec<_>>()
+        .join("/");
     let locus = format!(
         r#"{{"locus": "HTT", "repeat_count": "{count}", "status": "full_mutation", "normal_max": "26",
-            "pathologic_min": "36", "support": "SPANNING/SPANNING", "adsp": "12/9", "ci": "17-17/{count}-{count}",
+            "pathologic_min": "36", "support": "SPANNING/SPANNING", "adsp": "12/9", "ci": "{ci}",
             "sizing": "sized", "allele_sizing": "{allele_sizing}", "zone": "", "zone_label": "",
             "zone_citation": ""{extra}}}"#
     );
@@ -858,4 +864,75 @@ fn legacy_withholding_takes_precedence_over_a_saved_clinical_grade() {
             "{output}"
         );
     }
+}
+
+/// Invented HTT pairs for the band checks below, kept apart from the gene
+/// name for the personal-data scan.
+const LEGACY_CROSSING: &str = "17/39";
+const ABOVE_CROSSING: &str = "17/42";
+
+/// A summary written before the per-allele bands has `penetrance` for 39
+/// whatever its interval. With the interval 37-41 the reports must not say
+/// that 39 is in 36-39: the band is not resolved, in the main and the
+/// flagged displays.
+#[test]
+fn a_legacy_penetrance_is_checked_against_the_interval() {
+    let locus = format!(
+        r#"{{"locus": "HTT", "repeat_count": "{LEGACY_CROSSING}", "status": "full_mutation",
+            "normal_max": "26", "pathologic_min": "36", "support": "SPANNING/SPANNING",
+            "adsp": "12/9", "ci": "17-17/37-41", "sizing": "sized", "allele_sizing": "sized/sized",
+            "zone": "", "zone_label": "", "zone_citation": ""{HTT_PENETRANCE}}}"#
+    );
+    let summary = summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{locus}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": [], "readings": [],
+                "flagged": [{locus}], "no_status": 0}}"#
+        ),
+    ));
+    let (txt, page) = reports(&summary);
+    assert!(!txt.contains("39 repeats in 36-39"), "{txt}");
+    assert!(!page.contains("39 repeats in 36-39"), "{page}");
+    assert!(
+        txt.contains(
+            "39 repeats, but the interval 37-41 reaches outside 36-39, so the band is not resolved"
+        ),
+        "{txt}"
+    );
+}
+
+/// An allele above the range whose interval reaches into it (42, interval
+/// 37-45) may be in either band: the reports say so.
+#[test]
+fn an_interval_reaching_into_the_range_is_named() {
+    let extra = r#", "penetrance_unresolved": "36-39", "penetrance_interval": "37-45",
+        "penetrance_band": "./unresolved",
+        "penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)",
+        "penetrance_citation": "GeneReviews""#;
+    let locus = format!(
+        r#"{{"locus": "HTT", "repeat_count": "{ABOVE_CROSSING}", "status": "full_mutation",
+            "normal_max": "26", "pathologic_min": "36", "support": "SPANNING/SPANNING",
+            "adsp": "12/9", "ci": "17-17/37-45", "sizing": "sized", "allele_sizing": "sized/sized",
+            "zone": "", "zone_label": "", "zone_citation": ""{extra}}}"#
+    );
+    let summary = summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{locus}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": [], "readings": [],
+                "flagged": [{locus}], "no_status": 0}}"#
+        ),
+    ));
+    let (txt, _) = reports(&summary);
+    assert!(
+        txt.contains(
+            "42 repeats, but the interval 37-45 reaches into 36-39, so the band is not resolved"
+        ),
+        "{txt}"
+    );
 }

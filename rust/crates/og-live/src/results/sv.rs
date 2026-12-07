@@ -290,7 +290,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 rows.push(r);
                 if !taf1 {
                     gauge.push((l.clone(), status));
-                    penetrance.push(val(l, "penetrance").clone());
+                    // Only a range an interval places an allele in (a
+                    // summary written before the bands may claim one anyway).
+                    penetrance.push(repeats::resolved_range(l)?.map_or(Value::Null, |r| s(&r)));
                 }
             }
             out.fact("Loci tested", cell(val(d, "records")));
@@ -626,7 +628,12 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             let note = repeats::clinical_text(l)?;
             // The only abnormal estimates may lie below the range (HTT 36,
             // interval 34-38): the flag needs its size confirmed first.
-            let below = note.is_none() && repeats::below_range_only(l)?;
+            let below_verified = if note.is_none() {
+                repeats::below_range(l)?
+            } else {
+                None
+            };
+            let below = below_verified.is_some();
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
                 && !needs_second
@@ -654,10 +661,15 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 };
                 (format!("{name} repeat result"), said)
             } else if below {
+                let why = if below_verified == Some(true) {
+                    "The interval of the estimate reaches below the disease range, so the true size may be under it."
+                } else {
+                    "The estimate has no usable interval, so its size is not confirmed and may be under the disease range."
+                };
                 (
                     format!("{name} repeat estimate to confirm"),
                     format!(
-                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". The interval of the estimate reaches below the disease range, so the true size may be under it. Confirm the size with a clinical repeat test before acting on it."
+                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". {why} Confirm the size with a clinical repeat test before acting on it."
                     ),
                 )
             } else if needs_second {
@@ -674,6 +686,15 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 )
             } else {
                 match repeats::penetrance_text(l)? {
+                    // An interval that spans two bands (HTT 39, interval
+                    // 37-41; or 42, interval 37-45): the flag stays, and
+                    // neither band is claimed.
+                    Some(p) if repeats::penetrance_unresolved(l)? => (
+                        format!("{name} repeat with its penetrance band not resolved"),
+                        format!(
+                            "{name} has {count} repeats: Stranger reads it as \"{what}\", but {p}. Whether it is in the range of reduced or of full penetrance is not settled. {next}"
+                        ),
+                    ),
                     Some(p) if matches!(alleles, Some((_, false))) => (
                         format!("{name} repeat in a reduced-penetrance range"),
                         format!(
@@ -710,8 +731,11 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     &[
                         ("95% interval", "ci"),
                         ("Stranger upper cutoff", "pathologic_min"),
-                        ("Reduced penetrance", "penetrance"),
                     ],
+                )
+                .evidence(
+                    "Reduced penetrance",
+                    &repeats::resolved_range(l)?.map_or(Value::Null, |r| s(&r)),
                 )
                 .evidence(
                     "Sizing",
@@ -1296,8 +1320,11 @@ mod tests {
 
     /// An HTT estimate of 36 whose interval reaches 34 may be below the
     /// disease range: a finding to confirm, at review, with Stranger's flag
-    /// kept. The control, 39 inside 37-41, cannot be below 36 and keeps the
-    /// full-mutation reading.
+    /// kept, saying the interval reaches below. One of 37 with no interval
+    /// is to confirm too, saying there is no usable interval. 39 inside
+    /// 37-41, and 42 inside 37-45, cannot be below 36 but span the bands of
+    /// reduced and of full penetrance: the flag stays at act, and the title
+    /// claims neither band.
     #[test]
     fn an_htt_estimate_that_may_be_below_the_range_asks_for_confirmation() {
         let htt = |count: &str, ci: &str| {
@@ -1324,11 +1351,81 @@ mod tests {
         );
         let evidence = cell(&Value::Array(found[0].evidence.clone()));
         assert!(evidence.contains("normal,full_mutation"), "{evidence}");
+        assert!(
+            found[0]
+                .text
+                .contains("The interval of the estimate reaches below"),
+            "{}",
+            found[0].text
+        );
 
-        let found = findings_of(&htt("20/39", "20-20/37-41"));
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].level, Level::Act);
-        assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+        let found = findings_of(&htt("20/37", "20-20/."));
+        assert_eq!(found[0].title, "HTT repeat estimate to confirm");
+        assert!(
+            found[0]
+                .text
+                .contains("The estimate has no usable interval"),
+            "{}",
+            found[0].text
+        );
+        assert!(
+            !found[0].text.contains("reaches below"),
+            "{}",
+            found[0].text
+        );
+
+        for (count, ci) in [("20/39", "20-20/37-41"), ("20/42", "20-20/37-45")] {
+            let found = findings_of(&htt(count, ci));
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].level, Level::Act);
+            assert_eq!(
+                found[0].title,
+                "HTT repeat with its penetrance band not resolved"
+            );
+            assert!(
+                found[0].text.contains("is not settled"),
+                "{}",
+                found[0].text
+            );
+            assert!(!found[0].title.contains("full-mutation range"));
+        }
+    }
+
+    /// A summary written before the per-allele bands carries `penetrance`
+    /// for an estimate in the range whatever its interval: 39 inside 37-41
+    /// must not read as reduced penetrance; 38 inside 38-38 still does.
+    #[test]
+    fn a_legacy_htt_penetrance_is_checked_against_its_interval() {
+        let legacy = |count: &str, ci: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "HTT", "repeat_count": "{count}", "status": "normal,full_mutation",
+                    "normal_max": "26", "pathologic_min": "36", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": "",
+                    "penetrance": "36-39", "penetrance_label": "reduced penetrance",
+                    "penetrance_citation": "GeneReviews"}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let summary = legacy("17/39", "17-17/37-41");
+        let found = findings_of(&summary);
+        assert_eq!(
+            found[0].title,
+            "HTT repeat with its penetrance band not resolved"
+        );
+        assert!(
+            !found[0].text.contains("39 repeats in 36-39"),
+            "{}",
+            found[0].text
+        );
+        let shown = card("expansions", &summary).unwrap();
+        let widget = shown.extra.get("widget").unwrap();
+        assert!(get(&list(val(widget, "loci"))[0], "penetrance").is_none());
+        let evidence = cell(&Value::Array(found[0].evidence.clone()));
+        assert!(!evidence.contains("Reduced penetrance"), "{evidence}");
+
+        let found = findings_of(&legacy("17/38", "17-17/38-38"));
+        assert_eq!(found[0].title, "HTT repeat in a reduced-penetrance range");
     }
 
     #[test]
