@@ -164,6 +164,17 @@ out=$(bash "$OG" built); [[ "$out" == "x86_64=unknown aarch64=${h1}" ]] && ok "b
 echo "// edited" >> "${C}/rust/og/src/main.rs"
 out=$(TMPDIR="${T}/no-such-dir" bash "$OG" check 2> /dev/null); rc=$?
 expect "a tree hash that fails is an error" "$rc" 1 "$out" "ERROR: the git tree hash of*could not be computed*"
+# git status fails (an unreadable index) on an edited rust/: an error, never
+# the committed tree, which would pass a binary built before the edit.
+plant "$h1"
+cp "${C}/.git/index" "${T}/index.saved"
+printf junk > "${C}/.git/index"
+out=$(bash "$OG" check 2> /dev/null); rc=$?
+expect "a git status that fails is an error" "$rc" 1 "$out" "ERROR: the git tree hash of*could not be computed*"
+if bash "$OG" tree-hash > /dev/null 2>&1; then
+  bad "tree-hash exits 0 when git status fails"
+else ok "tree-hash fails when git status fails"; fi
+cp "${T}/index.saved" "${C}/.git/index"
 g checkout -q -- rust/og/src/main.rs
 
 # The callers, on a stale binary.
