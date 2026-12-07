@@ -346,6 +346,10 @@ fn a_missing_empty_or_short_known_tools_fails_the_tools_check() {
         (with_list("def tool_names = ['pharmcat']"), "\"pharmcat\""),
         (with_list("def known_tools = []"), "\"pharmcat\""),
         (
+            format!("{}def known_tools = ['pharmcat'\n", &code.main_nf[..start]),
+            "\"pharmcat\"",
+        ),
+        (
             code.main_nf.replacen("'pharmcat', ", "", 1),
             "differ in [\"pharmcat\"]",
         ),

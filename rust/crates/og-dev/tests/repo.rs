@@ -317,6 +317,29 @@ fn static_check_reads_a_missing_empty_or_short_list() {
             "{list}: rc={rc}, want {want:?}, not {not:?}: {out}"
         );
     }
+    // A list that is never closed reads as a missing one.
+    for ((rel, start, _), list, want) in [
+        (TOOLS, "def known_tools = ['pharmcat'\n", no_tools),
+        (SWITCHES, "SWITCHES=(GENOME_DIR\n", no_switches),
+    ] {
+        let tmp = Tmp::new("unclosed");
+        let d = code_copy(&tmp);
+        let path = d.join(rel);
+        let src = fs::read_to_string(&path).unwrap();
+        let from = src.find(start).unwrap();
+        fs::write(&path, format!("{}{list}", &src[..from])).unwrap();
+        let (rc, out) = contract(&[
+            "--static",
+            "--repo",
+            &s(&d),
+            "--contract",
+            &s(&contract_path()),
+        ]);
+        assert!(
+            rc == 1 && has(&out, want),
+            "{list}: rc={rc}, want {want:?}: {out}"
+        );
+    }
 }
 
 /// Removes param `name` from every group of the copy's schema.

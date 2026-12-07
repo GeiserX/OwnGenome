@@ -20,8 +20,9 @@
 //!
 //! The pins table has three tab-separated columns: the dependency, a file
 //! or a glob of files (relative to the repository; `*`, `?` and `[...]` in
-//! the last part, matched as Python's `fnmatch`), and a regular expression for one pin of it in that text, read
-//! with `^` and `$` at line ends. A file that is missing, or a glob that
+//! the last part, matched as Python's `fnmatch`; a `[` with no `]` after it
+//! is a plain character), and a regular expression for one pin of it in
+//! that text, read with `^` and `$` at line ends. A file that is missing, or a glob that
 //! matches nothing, is an error (exit 2): a pin counted in no file could
 //! never fail.
 //!
@@ -171,12 +172,18 @@ fn cli_with_summary(
     0
 }
 
+/// Whether `part` holds a `[...]` class: a `[` with a `]` after it. A lone
+/// `[` matches itself, as in Python's `fnmatch`.
+fn has_class(part: &str) -> bool {
+    part.find('[').is_some_and(|i| part[i + 1..].contains(']'))
+}
+
 /// The files of `pattern` under `repo`, relative and sorted, as Python's
 /// `sorted(glob.glob(pattern))` lists them: a wildcard never matches a name
 /// that starts with a dot unless the pattern does.
 fn glob(repo: &Path, pattern: &str) -> Result<Vec<String>, String> {
     let (dir, last) = pattern.rsplit_once('/').unwrap_or(("", pattern));
-    if dir.contains(['*', '?', '[']) {
+    if dir.contains(['*', '?']) || has_class(dir) {
         return Err(format!(
             "{pattern}: a wildcard is allowed only in the last part"
         ));
@@ -778,11 +785,14 @@ mod tests {
         let d = std::env::temp_dir().join(format!("og-dev-renovate-glob-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(d.join("docs")).unwrap();
+        fs::create_dir_all(d.join("archive[old")).unwrap();
+        fs::write(d.join("archive[old/a.txt"), "x").unwrap();
         for f in ["a.txt", "b.txt", "c.txt"] {
             fs::write(d.join("docs").join(f), "x").unwrap();
         }
         let got = glob(&d, "docs/[ab].txt");
         let in_dir = glob(&d, "[d]ocs/a.txt");
+        let lone = glob(&d, "archive[old/a.txt");
         let _ = fs::remove_dir_all(&d);
         assert_eq!(
             got,
@@ -792,6 +802,7 @@ mod tests {
             in_dir,
             Err("[d]ocs/a.txt: a wildcard is allowed only in the last part".to_owned())
         );
+        assert_eq!(lone, Ok(vec!["archive[old/a.txt".to_owned()]));
     }
 
     #[test]

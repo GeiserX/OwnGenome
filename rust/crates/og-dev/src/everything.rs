@@ -649,12 +649,12 @@ mod tests {
             (
                 "main.nf",
                 "def known_tools = []\n",
-                "main.nf: known_tools read as 0 names",
+                "main.nf: known_tools read as 0 names: that is the list read wrong",
             ),
             (
                 "main.nf",
                 "def known_tools = ['vep', 'roh']\n",
-                "main.nf: known_tools read as 2 names",
+                "main.nf: known_tools read as 2 names: that is the list read wrong",
             ),
             (
                 "scripts/run-all.sh",
@@ -669,12 +669,12 @@ mod tests {
             (
                 "scripts/run-all.sh",
                 "SWITCHES=()\n",
-                "scripts/run-all.sh: SWITCHES read as 0 names",
+                "scripts/run-all.sh: SWITCHES read as 0 names: that is the list read wrong",
             ),
             (
                 "scripts/run-all.sh",
                 "SWITCHES=(A B)\n",
-                "scripts/run-all.sh: SWITCHES read as 2 names",
+                "scripts/run-all.sh: SWITCHES read as 2 names: that is the list read wrong",
             ),
         ];
         for (i, (rel, text, want)) in cases.into_iter().enumerate() {
@@ -685,6 +685,25 @@ mod tests {
             assert_eq!(code, 2, "{rel} {text:?}: {out}");
             assert!(out.contains(want), "no {want:?} in:\n{out}");
         }
+    }
+
+    /// A quote left open at the end of `known_tools` is a tool with no row,
+    /// not a name lost.
+    #[test]
+    fn an_unclosed_tool_name_is_reported() {
+        let d = copy("unclosed-tool");
+        edit(&d, "main.nf", "'locityper',\n", "'locityper',\n        'typo\n");
+        assert_fails(&d, "main.nf: tool 'typo");
+    }
+
+    /// Bash allows blanks before `SWITCHES=(`; the list is still read.
+    #[test]
+    fn an_indented_switches_list_is_read() {
+        let d = copy("indented-switches");
+        edit(&d, "scripts/run-all.sh", "\nSWITCHES=(", "\n  SWITCHES=(");
+        let (code, text) = run(&d);
+        let _ = fs::remove_dir_all(&d);
+        assert_eq!(code, 0, "{text}");
     }
 
     #[test]
