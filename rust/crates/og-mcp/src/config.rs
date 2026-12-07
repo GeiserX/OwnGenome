@@ -159,15 +159,42 @@ fn resolved_ahead(p: &Path) -> Option<PathBuf> {
     }
 }
 
-/// The config file, refused when anyone but its owner may write it: whoever
-/// can edit it can change what the server shares.
+/// The config file, refused unless it is this account's own: whoever can
+/// edit it can change what the server shares.
 fn read_file(path: &Path) -> Result<File, Refusal> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| refuse(format!("og mcp: the config file {}: {e}", path.display())))?;
+    read_file_as(path, rustix::process::geteuid().as_raw())
+}
+
+/// [`read_file`] for the account `me`. The file is opened once, and every
+/// check is made on the open file, then read from it, so a file swapped at
+/// the path between the check and the read is never read: it must be a
+/// regular file, owned by `me`, that its group and others cannot write.
+fn read_file_as(path: &Path, me: u32) -> Result<File, Refusal> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let fail =
+        |e: std::io::Error| refuse(format!("og mcp: the config file {}: {e}", path.display()));
+    // Non-blocking, so a FIFO at the path is refused below rather than
+    // waiting for a writer. A regular file reads the same either way.
+    let fd = rustix::fs::open(
+        path,
+        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|e| fail(e.into()))?;
+    let mut f = std::fs::File::from(fd);
+    let meta = f.metadata().map_err(fail)?;
     if !meta.is_file() {
         return Err(refuse(format!(
             "og mcp: the config file {} is not a file",
             path.display()
+        )));
+    }
+    if meta.uid() != me {
+        return Err(refuse(format!(
+            "og mcp: the config file {} belongs to another account (uid {}); it decides what is shared, so it must be this account's own (uid {me})",
+            path.display(),
+            meta.uid()
         )));
     }
     if meta.permissions().mode() & 0o022 != 0 {
@@ -176,8 +203,8 @@ fn read_file(path: &Path) -> Result<File, Refusal> {
             path.display()
         )));
     }
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| refuse(format!("og mcp: the config file {}: {e}", path.display())))?;
+    let mut text = String::new();
+    f.read_to_string(&mut text).map_err(fail)?;
     serde_json::from_str(&text)
         .map_err(|e| refuse(format!("og mcp: the config file {}: {e}", path.display())))
 }
@@ -555,6 +582,38 @@ mod tests {
         std::fs::write(&c, "{\"shared\": \"status\"}").unwrap();
         let m = refusal(parse(&args(&["--config", c.to_str().unwrap()])));
         assert!(m.contains("unknown field"), "{m}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_config_another_account_owns_is_refused() {
+        let d = scratch("owner");
+        let c = d.join("og-mcp.json");
+        std::fs::write(&c, "{\"share\": \"status\"}").unwrap();
+        std::fs::set_permissions(&c, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let me = rustix::process::geteuid().as_raw();
+        assert!(read_file_as(&c, me).is_ok());
+        let Err(Refusal(m)) = read_file_as(&c, me.wrapping_add(1)) else {
+            panic!("a config another account owns was read")
+        };
+        assert!(m.contains("belongs to another account"), "{m}");
+        // A folder and a FIFO are not files; the FIFO is refused at once,
+        // not read until a writer comes.
+        let Err(Refusal(m)) = read_file_as(&d, me) else {
+            panic!("a folder was read as the config")
+        };
+        assert!(m.contains("is not a file"), "{m}");
+        let fifo = d.join("fifo");
+        rustix::fs::mkfifoat(
+            rustix::fs::CWD,
+            &fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+        )
+        .unwrap();
+        let Err(Refusal(m)) = read_file_as(&fifo, me) else {
+            panic!("a FIFO was read as the config")
+        };
+        assert!(m.contains("is not a file"), "{m}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
