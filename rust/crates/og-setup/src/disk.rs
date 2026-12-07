@@ -14,6 +14,22 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// The free space validate-setup.sh wants on the genome disk and on
+/// Nextflow's work directory before a sample runs: under the minimum it
+/// fails (a resume only warns), under the advice it warns. Setup's own
+/// start check adds its footprint to the minimum, so the two agree.
+pub const SAMPLE_MIN_FREE_GB: u64 = 200;
+pub const SAMPLE_ADVISED_FREE_GB: u64 = 500;
+
+/// About what a first setup writes, in round GB. Into
+/// GENOME_DIR, the data plus the raw downloads it keeps: a default run, and
+/// one with --no-clinical-data. The Docker images go where Docker keeps
+/// its data; 41 images took 64.66 GB in `docker system df` (decimal GB)
+/// after a default setup on 2026-12-07, about 18 GB to download.
+pub const SETUP_DATA_GB: u64 = 160;
+pub const SETUP_DATA_NO_CLINICAL_GB: u64 = 30;
+pub const SETUP_IMAGES_GB: u64 = 65;
+
 /// How a check reads the disk.
 pub trait Probe {
     /// `df -Pk DIR | awk 'NR == 2 {print $4}'`: free KiB, as text.
