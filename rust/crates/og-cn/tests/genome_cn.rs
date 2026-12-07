@@ -1228,6 +1228,42 @@ fn the_dosage_rows_count_0_to_4_copies_with_their_readings() {
     );
 }
 
+/// HP's two duplicated units are 98% alike: on HG002's Illumina reads
+/// (BWA-MEM, every read kept) about 0.4 of their depth is MAPQ 0. An
+/// aligner that leaves those reads out would make Hp2-2 read as Hp2-1 or
+/// Hp1-1, so the row has the MAPQ 0 guard HBA and CYP21A2 have.
+#[test]
+fn the_hp_row_is_not_assessed_without_mapq0_reads() {
+    let hp = &cat().loci["HP"];
+    assert_eq!(
+        (hp.depth().mapq0_min, hp.depth().mapq0_max),
+        (Some(0.02), None)
+    );
+    let (m, q) = dosage_depths(hp, 4.0);
+    let b = assess(hp, &m, Some(&q), Sex::Unknown).unwrap();
+    assert_eq!((b.status, b.copies), (Status::Called, Some(4)));
+    // Every MAPQ 0 read left out: half the depth over the units is gone,
+    // and what is left reads 2 copies, Hp1-1, unless the guard stops it.
+    let half: Means = m
+        .iter()
+        .map(|(n, v)| {
+            (
+                n.clone(),
+                if n.starts_with("HP_UNIT") {
+                    v * 0.5
+                } else {
+                    *v
+                },
+            )
+        })
+        .collect();
+    let b = assess(hp, &half, Some(&half), Sex::Unknown).unwrap();
+    assert_eq!(
+        (b.status, b.reason, b.copies),
+        (Status::NotAssessed, Some(Reason::LowMapq0Share), None)
+    );
+}
+
 #[test]
 fn no_ccl3l1_reading_names_a_disease() {
     let c = cat();
