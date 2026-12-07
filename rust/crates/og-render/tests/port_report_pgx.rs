@@ -226,6 +226,44 @@ fn state_of(json: &str, allele: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The table's association text of `allele`.
+fn association(table: &str, allele: &str) -> String {
+    table
+        .lines()
+        .find(|l| l.split('\t').next() == Some(allele))
+        .and_then(|l| l.split('\t').nth(2))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[test]
+fn the_drug_reaction_rows_name_every_cpic_drug_and_no_ancestry_limit() {
+    // CPIC (Phillips 2018, PMID 29392710; Karnes 2021, PMID 32779747) applies
+    // to any carrier: B*15:02 covers carbamazepine, oxcarbazepine, phenytoin
+    // and fosphenytoin, A*31:01 carbamazepine. The discovery cohort is
+    // context, not a limit on who is at risk.
+    let table = fs::read_to_string(root().join("bin/hla_alleles.tsv")).expect("table");
+    let b1502 = association(&table, "B*15:02");
+    for drug in [
+        "carbamazepine",
+        "oxcarbazepine",
+        "phenytoin",
+        "fosphenytoin",
+    ] {
+        assert!(b1502.contains(drug), "B*15:02 names {drug}: {b1502}");
+    }
+    let a3101 = association(&table, "A*31:01");
+    assert!(a3101.contains("carbamazepine"), "{a3101}");
+    for (allele, text) in [("B*15:02", &b1502), ("A*31:01", &a3101)] {
+        assert!(
+            text.contains("any carrier")
+                && !text.ends_with(" in Han Chinese")
+                && !text.ends_with(" in Europeans"),
+            "{allele}: {text}"
+        );
+    }
+}
+
 #[test]
 fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
     let good = fs::read_to_string(root().join("bin/hla_alleles.tsv")).expect("table");
@@ -234,7 +272,7 @@ fn the_hla_allele_table_passes_its_schema_and_each_planted_problem_is_caught() {
         ("a wrong kind", good.replacen("\tdrug\t", "\tdrugs\t", 1)),
         (
             "a PubMed id that is not a number",
-            good.replace("\t21428769\t", "\tPMID21428769\t"),
+            good.replace("\t18256392,", "\tPMID18256392,"),
         ),
         (
             "a duplicate allele",

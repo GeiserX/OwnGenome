@@ -1,0 +1,1 @@
+- The HLA-B\*15:02 row of the HLA section now names carbamazepine, oxcarbazepine, phenytoin and fosphenytoin, and the HLA-A\*31:01 and HLA-B\*15:02 rows say the CPIC guidance applies to any carrier. They used to read "in Han Chinese" and "in Europeans", the ancestry of the first study, which a carrier of another ancestry could read as not applying to them.
