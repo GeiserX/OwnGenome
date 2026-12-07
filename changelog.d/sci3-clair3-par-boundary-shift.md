@@ -1,0 +1,1 @@
+- Clair3 (step 03e) for a male sample now keeps the last base of each pseudoautosomal region diploid and the base before it haploid. Clair3 v2.0.6 looks up one-based VCF positions in the zero-based PAR BED, which moved every PAR edge one base; step 03e now gives it a copy of the BED shifted by one.
