@@ -1203,7 +1203,7 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
             txt,
             &[
                 "  CYP21A2 (RCCX module, from depth and six PSV sites): not assessed (psv_low_depth)\n",
-                "from depth): 1 rows (1 called); no deletion or duplication among the 1 called rows\n",
+                "from depth): 1 rows (1 called); no region-wide copy-number change at the screened targets of the 1 called rows (pooled depth: a change that covers only part of a region, such as a terminal 1p36 deletion of 2 to 2.5 Mb, can be missed)\n",
             ],
         )
     });
@@ -1219,6 +1219,10 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
             &["2 rows (2 not assessed); none called"],
         );
         assert!(!txt.contains("no deletion or duplication"));
+        assert!(
+            !txt.contains("no region-wide"),
+            "no called row, no negative"
+        );
     });
 }
 
