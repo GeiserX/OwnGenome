@@ -723,7 +723,14 @@ workflow {
                 error "Sample '${id}': ${vcf.name} is a gVCF (it has reference blocks: ALT <*>, <NON_REF> or '.' " +
                       "with INFO/END, or a ##GVCFBlock header line), and PharmCAT refuses a gVCF. Remove the " +
                       "reference blocks and give the file a name without .g.vcf or .genomic.vcf (docs/vcf-first.md " +
-                      "has the commands), or run without pharmcat and cpic."
+                      "has the commands); the gVCF itself can go in the gvcf column beside that VCF."
+            }
+            if (gvcf == 'blocks' && !tools_list.contains('pharmcat')) {
+                // Other steps read the vcf column as a variant VCF: a block is
+                // seen at its first position only, and ALT <*> stays on records.
+                log.warn "Sample '${id}': ${vcf.name} is a gVCF in the vcf column. Steps other than PharmCAT " +
+                         "read it as a variant VCF, so their results from it are not reliable. Give a VCF without " +
+                         "reference blocks in the vcf column (docs/vcf-first.md), and the gVCF in the gvcf column."
             }
             if (gvcf == 'name' && tools_list.contains('pharmcat')) {
                 error "Sample '${id}': ${vcf.name} has no reference blocks, but its name contains .g.vcf or " +

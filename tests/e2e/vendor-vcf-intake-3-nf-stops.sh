@@ -81,6 +81,7 @@ check "gVCF: the run fails" test "$NF_RC" -ne 0
 check "gVCF: the message names the sample and says PharmCAT refuses a gVCF" \
   has "Sample '${SAMPLE}': ${SAMPLE}.g.vcf.gz is a gVCF .*PharmCAT refuses a gVCF" "$LOG"
 check "gVCF: the message says what to do" has 'Remove the reference blocks' "$LOG"
+check "gVCF: the message does not offer a run without pharmcat" lacks 'run without pharmcat' "$LOG"
 check "gVCF: stopped in the precheck, before PHARMCAT_PREPROCESS" only_precheck
 
 # --- A plain VCF named like a gVCF ---------------------------------------------------
