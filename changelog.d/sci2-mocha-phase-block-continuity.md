@@ -1,0 +1,1 @@
+- MoChA (step 51) with `MOCHA_PHASED_VCF` now reads the VCF's phase sets (FORMAT/PS). When an autosome's phased sites lie in more than one read-backed block, whose orientation to each other is not known, the sample is not assessed instead of reading as an assessed sample with no mosaic alteration.
