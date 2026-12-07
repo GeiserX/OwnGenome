@@ -38,7 +38,7 @@ if [ ! -f "${VEP_DIR}/homo_sapiens/${PCGR_VEP_CACHE_RELEASE}_GRCh38/info.txt" ];
   echo "${PCGR_IMAGE} requires the VEP ${PCGR_VEP_CACHE_RELEASE} cache (different from step 13's release-${VEP_CACHE_RELEASE})." >&2
   echo "Install it with: ${PGP_ROOT}/scripts/setup.sh --clinical-data ${GENOME_DIR}" >&2
   # The URL is the table's (og setup source); without og the setup command above is the hint.
-  if CACHE_URL=$(vep_cache_url "$PCGR_VEP_CACHE_RELEASE" 2>/dev/null) && [ -n "$CACHE_URL" ]; then
+  if CACHE_URL=$(source_of pcgr_vep_cache url 2>/dev/null) && [ -n "$CACHE_URL" ]; then
     echo "Or download and extract it by hand:" >&2
     echo "  mkdir -p ${VEP_DIR}" >&2
     echo "  curl -fL -C - -o ${VEP_DIR}/$(basename "$CACHE_URL") ${CACHE_URL}" >&2

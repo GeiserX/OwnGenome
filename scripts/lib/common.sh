@@ -567,24 +567,6 @@ install_data_file() {
     og_setup install --part data-file "$1"
 }
 
-# vep_cache_row RELEASE: the row of assets/data-sources.tsv of the VEP cache
-# of RELEASE, VEP_CACHE_RELEASE's (vep_cache) or PCGR_VEP_CACHE_RELEASE's
-# (pcgr_vep_cache).
-vep_cache_row() {
-  case "$1" in
-    "${VEP_CACHE_RELEASE:-}") printf 'vep_cache' ;;
-    "${PCGR_VEP_CACHE_RELEASE:-}") printf 'pcgr_vep_cache' ;;
-    *) echo "ERROR: VEP cache ${1} is neither VEP_CACHE_RELEASE nor PCGR_VEP_CACHE_RELEASE" >&2; return 1 ;;
-  esac
-}
-
-# vep_cache_url RELEASE: where Ensembl publishes the indexed GRCh38 VEP cache
-# of RELEASE (the url of its row).
-vep_cache_url() {
-  local row
-  row=$(vep_cache_row "$1") && source_of "$row" url
-}
-
 # Install the cache through og. The path and release are the ones step 13 uses.
 install_vep_cache() {
   GENOME_DIR="${GENOME_DIR:?}" CONTAINER_ENGINE="$CONTAINER_ENGINE" \
