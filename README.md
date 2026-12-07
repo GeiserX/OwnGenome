@@ -107,17 +107,16 @@ This pipeline is for **educational and research purposes only**. It is not a med
 
 Your genome data is sensitive personal information. This pipeline runs locally and no script uploads it. The only exceptions are your choice: step 14 prepares files for an imputation server and step 40 a raw-data file for genealogy services, and sending them there is up to you. Keep your data secure. A neutral sample name removes the metadata that names you; it does not anonymise the data, because genotype files (VCF, gVCF, BAM, CRAM) can identify you and your relatives through genealogy databases. [Before you share outputs](https://geiserx.github.io/OwnGenome/nextflow/#before-you-share-outputs) lists what the outputs carry.
 
-## Support this project
+## Useful tools & discounts
 
-Some links below are referral links — using them supports this project at no extra cost to you.
+If you are getting sequenced or setting up storage for your raw files, these tools and discounts pair well with OwnGenome:
 
-- [Dante Labs](https://dantelabs.com?via=owngenome): 30X whole genome sequencing (WGS) kits, the input OwnGenome reads. 10% off with the code `OWNGENOME` or `SERGIO`.
-- [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB): up to 20% off your first 12+ month plan (code `ZETQINFOOMAB`).
-- [Railway](https://railway.com?referralCode=QfZlHJ): $20 credit when you upgrade to a paid plan.
+- **[Dante Labs](https://dantelabs.com?via=owngenome)** — 30X whole-genome sequencing kits (FASTQ, BAM, and VCF ready for OwnGenome); **10% off** with code `OWNGENOME` or `SERGIO`.
+- **[pCloud](https://partner.pcloud.com/r/159820)** — off-site cloud storage for encrypted backups of your raw FASTQ/BAM files (most sequencing vendors expire downloads after 30 days).
+- **[CashPilot](https://github.com/GeiserX/CashPilot)** — another project by the same author: a self-hosted dashboard that puts idle homelab hardware to work.
+- More tools and discounts across GeiserX projects: **[geiserx.github.io/referrals](https://geiserx.github.io/referrals/)**.
 
-[CashPilot](https://github.com/GeiserX/CashPilot) is a self-hosted dashboard that runs passive-income apps on hardware you already have. What it earns depends on your country, ISP and hardware. Its sign-up links are referral links that also support these projects. Every offer is on [geiserx.github.io/referrals](https://geiserx.github.io/referrals/).
-
-A star on GitHub helps other people find the project. You can also back the work on [GitHub Sponsors](https://github.com/sponsors/geiserx) or [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).
+<sub>Some links above may be affiliate links — if you use them, the author may earn a small commission at no extra cost to you, which helps keep OwnGenome maintained. Direct support: [GitHub Sponsors](https://github.com/sponsors/geiserx) · [Buy Me a Coffee](https://www.buymeacoffee.com/geiser).</sub>
 
 ## License
 

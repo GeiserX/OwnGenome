@@ -21,13 +21,13 @@ static EVAL: LazyLock<Regex> =
 
 /// The SVG namespace name: a URL in the text, never fetched.
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
-/// The project's support page, linked from the live site's colophon: a link
-/// the reader may follow, never fetched by the page. Only this exact URL is
-/// let through; any other outside URL is still a problem.
-pub const SUPPORT_PAGE: &str = "https://geiserx.github.io/OwnGenome/support/";
+/// The project's tools and discounts page, linked from the live site's colophon:
+/// a link the reader may follow, never fetched by the page. Only this exact URL
+/// is let through; any other outside URL is still a problem.
+pub const TOOLS_PAGE: &str = "https://geiserx.github.io/OwnGenome/tools/";
 
 /// (file, problem) for each outside URL in any file (but the SVG namespace
-/// and [`SUPPORT_PAGE`]), each inline
+/// and [`TOOLS_PAGE`]), each inline
 /// `<script>` (one without `src=`) and `on*=` attribute in an `.html` file,
 /// and each `eval(` or `new Function(` in a `.js` file. `texts` maps a
 /// file's name to its text; the result follows the names' order.
@@ -38,7 +38,7 @@ pub fn asset_problems(texts: &BTreeMap<String, String>) -> Vec<(String, String)>
         for u in URL
             .find_iter(t)
             .map(|m| m.as_str())
-            .filter(|u| *u != SVG_NS && *u != SUPPORT_PAGE)
+            .filter(|u| *u != SVG_NS && *u != TOOLS_PAGE)
         {
             add(u);
         }
