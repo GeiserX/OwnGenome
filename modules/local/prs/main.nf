@@ -103,6 +103,7 @@ process PRS_SCORE_SITES {
     def helpers = "${moduleDir}/../../../scripts/lib"
     def panel_extract = file("${helpers}/gvcf-panel-sites.sh", checkIfExists: true).text
     def reference_alleles = file("${helpers}/prs-reference-alleles.awk", checkIfExists: true).text
+    def called_gt = file("${helpers}/prs-called-gt.awk", checkIfExists: true).text
     """
     {
         ${panel}
@@ -115,7 +116,12 @@ process PRS_SCORE_SITES {
     fi
 
     if [ "${input_kind}" = vcf ]; then
-        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} | gzip -c > ${meta.id}_score_sites.vcf.gz
+        # A missing genotype (./.) adds nothing to the sum but would count
+        # toward pgsc_calc's overlap: keep only fully called records.
+        cat > prs-called-gt.awk <<'OG_PRS_CALLED_GT'
+${called_gt}
+OG_PRS_CALLED_GT
+        bcftools view -f PASS,. -T sites.tsv -Ov ${gvcf} | awk -F '\\t' -f prs-called-gt.awk | gzip -c > ${meta.id}_score_sites.vcf.gz
     else
         cat > gvcf-panel-sites.sh <<'OG_GVCF_PANEL_SITES'
 ${panel_extract}
