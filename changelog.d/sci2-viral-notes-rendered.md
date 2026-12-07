@@ -1,0 +1,1 @@
+- Viral reports now show the note for every viral genome with reads, so an inherited integrated HHV-6 result says it is in every cell, passes to about half of the children and can make a blood test read as an active infection.
