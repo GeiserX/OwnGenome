@@ -1,0 +1,1 @@
+- Polygenic scores: when your ancestry placement is low-confidence or sits between two reference groups, the "effect in your group" now says "placement low-confidence: the effect may not apply" in the PRS table, the step's output and both reports. Before, the effect of the first group was shown with no caveat.
