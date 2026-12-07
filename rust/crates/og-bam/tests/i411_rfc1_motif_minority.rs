@@ -138,10 +138,10 @@ fn dominant_insert_can_be_a_minority_and_still_needs_confirmation() {
 
 #[test]
 fn unknown_minority_and_tie_are_not_dismissed() {
-    // AGAGG is already the smallest rotation on either strand.
-    uncertain(&[("AAAAG", 6), ("AGAGG", 4)], false, "AGAGG in 4 of 10");
-    uncertain(&[("AAAAG", 5), ("AGAGG", 5)], false, "AGAGG in 5 of 10");
-    uncertain(&[("AAAAG", 19), ("AGAGG", 1)], false, "AGAGG in 1 of 20");
+    // AATGG is already the smallest rotation on either strand.
+    uncertain(&[("AAAAG", 6), ("AATGG", 4)], false, "AATGG in 4 of 10");
+    uncertain(&[("AAAAG", 5), ("AATGG", 5)], false, "AATGG in 5 of 10");
+    uncertain(&[("AAAAG", 19), ("AATGG", 1)], false, "AATGG in 1 of 20");
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn minority_outputs_match_the_deliberate_parity_expectations() {
     for (case, counts, dominant) in [
         ("pathogenic-minority", [("AAAAG", 17), ("AAGGG", 3)], false),
         ("dominant-minority", [("TTTTA", 17), ("TTTCA", 3)], true),
-        ("unknown-tie", [("AAAAG", 5), ("AGAGG", 5)], false),
+        ("unknown-tie", [("AAAAG", 5), ("AATGG", 5)], false),
     ] {
         let (table, stdout) = count(&counts, dominant);
         let want = fs::read_to_string(root.join(format!("{case}.tsv"))).unwrap();

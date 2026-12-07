@@ -49,6 +49,8 @@ const MIN_UNITS: i64 = 4;
 const MIN_READS: usize = 3;
 const PATHOGENIC_SHARE: f64 = 0.2;
 const BENIGN_SHARE: f64 = 0.5;
+/// RFC1's rare disease-associated motifs (Dominik et al. 2023).
+const RFC1_RARE: [&str; 3] = ["AGGGC", "AAGGC", "AGAGG"];
 
 const COLUMNS: &str = "locus\tchrom\tstart\tend\trepeat_reads\tdominant_motif\tdominant_class\t\
                        dominant_share\tmotif_shares\tverdict\tnote";
@@ -84,15 +86,22 @@ pub struct Spec {
 }
 
 impl Spec {
-    /// RFC1 read without a catalog.
+    /// RFC1 read without a catalog. Dominik et al. 2023 (Brain 146:5060,
+    /// doi:10.1093/brain/awad240) found AAGAG expansions in unaffected people
+    /// and AGGGC, AAGGC and AGAGG in people with CANVAS, beside AAGGG on the
+    /// other copy.
     pub fn rfc1() -> Self {
         Spec {
             locus: "RFC1".into(),
             known: [
                 ("AAAAG", Class::Benign),
                 ("AAAGG", Class::Benign),
+                ("AAGAG", Class::Benign),
                 ("AAGGG", Class::Pathogenic),
                 ("ACAGG", Class::Pathogenic),
+                ("AGGGC", Class::Pathogenic),
+                ("AAGGC", Class::Pathogenic),
+                ("AGAGG", Class::Pathogenic),
             ]
             .into_iter()
             .map(|(m, c)| (m.to_owned(), c))
@@ -418,6 +427,26 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
     let npath: usize = path.iter().map(|p| p.1).sum();
     if npath >= MIN_READS && ratio(npath) >= PATHOGENIC_SHARE {
         let names: Vec<&str> = path.iter().map(|p| p.0.as_str()).collect();
+        // The rare motifs come from few people, in large or mixed expansions.
+        // A catalog can name one by another rotation (STRchive's CAGGG).
+        let rare: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|m| {
+                locus.as_str() == "RFC1"
+                    && forms(m.as_bytes())
+                        .iter()
+                        .any(|f| RFC1_RARE.iter().any(|r| r.as_bytes() == f.as_slice()))
+            })
+            .collect();
+        let rare = if rare.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "; {} is a rare disease-associated motif: the size and make-up of the expansion need a clinical test",
+                rare.join("/")
+            )
+        };
         let both = if spec.recessive {
             format!(
                 " ({} needs a pathogenic expansion on both copies)",
@@ -432,7 +461,7 @@ fn verdict(counts: &IndexMap<String, usize>, units_min: i64, spec: &Spec) -> [St
             fixed(share, 2),
             MotifVerdict::PathogenicMotif,
             format!(
-                "{} in {npath} of {total} repeat reads ({}): confirm with repeat-primed PCR{both}",
+                "{} in {npath} of {total} repeat reads ({}): confirm with repeat-primed PCR{both}{rare}",
                 names.join("/"),
                 percent(ratio(npath), 0)
             ),
@@ -868,10 +897,32 @@ mod tests {
             verdict(&c(&[("AAAAG", 6), ("AAAGG", 4)]), 12, &s)[4],
             "benign_motif"
         );
+        // AAGAG is a benign expansion (Dominik et al. 2023), and a pathogenic
+        // companion still keeps the reading open.
+        let aagag = verdict(&c(&[("AAGAG", 5)]), 12, &s);
+        assert_eq!(aagag[..2], ["AAGAG", "benign"]);
+        assert_eq!(aagag[4], "benign_motif");
         assert_eq!(
-            verdict(&c(&[("AAGAG", 5)]), 12, &s)[..2],
-            ["AAGAG", "unknown"]
+            verdict(&c(&[("AAAAG", 10), ("AAGAG", 6), ("AAGGG", 1)]), 12, &s)[4],
+            "uncertain_motif"
         );
+        // The rare disease-associated motifs, each on its own.
+        for m in ["AGGGC", "AAGGC", "AGAGG"] {
+            let v = verdict(&c(&[(m, 5)]), 12, &s);
+            assert_eq!(v[..2], [m, "pathogenic"], "{m}");
+            assert_eq!(v[4], "pathogenic_motif", "{m}");
+            assert!(
+                v[5].contains("rare disease-associated motif: the size and make-up"),
+                "{m}: {}",
+                v[5]
+            );
+        }
+        // STRchive names AGGGC by another rotation, CAGGG.
+        let mut catalog = Spec::rfc1();
+        catalog.known = [("CAGGG".to_owned(), Class::Pathogenic)].into_iter().collect();
+        let v = verdict(&c(&[("CAGGG", 5)]), 12, &catalog);
+        assert!(v[5].contains("CAGGG is a rare disease-associated motif"), "{}", v[5]);
+        assert_eq!(verdict(&c(&[("AATGG", 5)]), 12, &s)[1], "unknown");
         assert_eq!(verdict(&c(&[("AAGGG", 2)]), 12, &s)[4], "not_resolved");
         assert_eq!(verdict(&c(&[]), 12, &s)[3], ".");
     }

@@ -1,0 +1,1 @@
+- Read the RFC1 motif AAGAG as a benign expansion and AGGGC, AAGGC and AGAGG as rare disease-associated motifs in the built-in RFC1 motif count (Dominik et al. 2023). An AAGAG-dominant read set gave "not a known benign expansion", and the rare motifs read only as unknown.
