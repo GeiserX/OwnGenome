@@ -1,0 +1,1 @@
+- Step 27 now notes under a phenoconverted gene in "Affected Medications" that its drug guidance is for the genotype phenotype, and names the phenotype CPIC predicts on the medication list.

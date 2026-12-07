@@ -1813,6 +1813,37 @@ fn a_strong_cyp2d6_inhibitor_phenoconverts_and_cyp2c19_gets_a_note() {
 }
 
 #[test]
+fn a_converted_phenotype_is_named_beside_the_genotype_guidance() {
+    let work = Scratch::new("phenoim");
+    let mut report = pheno_report(None);
+    let mut d6 = dip("*1", "*4", "Intermediate Metabolizer");
+    if let Value::Array(v) = at(&mut d6, "sourceDiplotypes")
+        && let Value::Object(m) = &mut v[0]
+    {
+        m.insert("activityScore".to_owned(), s("1.0"));
+    }
+    if let Value::Object(genes) = at(&mut report, "genes") {
+        genes.insert("CYP2D6".to_owned(), d6);
+    }
+    let r = run_report(&work, "PHENOIM", &report, &meds("paroxetine\n"));
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Poor Metabolizer (phenoconverted by paroxetine)"
+    );
+    // CPIC's tramadol advice differs for an intermediate and a poor
+    // metabolizer: the genotype's guidance must say it is not the current one.
+    let cyp2d6 = block(&r.rec, "CYP2D6");
+    assert!(
+        cyp2d6.contains(
+            "    Note: the drug guidance below is for the genotype phenotype (Intermediate Metabolizer). On your medication list CPIC predicts Poor Metabolizer (phenoconverted by paroxetine): read the CPIC guideline with that phenotype instead."
+        ),
+        "{cyp2d6}"
+    );
+    let r = run_report(&work, "PHENOIM0", &report, &Opts::default());
+    assert!(!block(&r.rec, "CYP2D6").contains("Note: the drug guidance"));
+}
+
+#[test]
 fn a_moderate_inhibitor_halves_the_activity_score() {
     let work = Scratch::new("phenomod");
     let r = run_report(

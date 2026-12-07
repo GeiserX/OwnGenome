@@ -656,6 +656,19 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
+        // An inhibitor on the list converted the phenotype: the guidance
+        // below is still the genotype's.
+        if let Some(converted) = meds
+            .conversion
+            .column
+            .get(c.gene.as_str())
+            .filter(|v| v.contains("(phenoconverted by "))
+        {
+            lines.push(format!(
+                "    Note: the drug guidance below is for the genotype phenotype ({}). On your medication list CPIC predicts {converted}: read the CPIC guideline with that phenotype instead.",
+                c.phenotype
+            ));
+        }
         lines.extend(drug_lines(c, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),
