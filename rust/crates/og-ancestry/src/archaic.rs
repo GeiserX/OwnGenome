@@ -33,8 +33,9 @@
 //! temporary name and renamed into place; a gzip input is told by its first
 //! bytes, not its name; `strict` and `genotypes` read in position order and stop
 //! (exit 2) on a row that goes back, instead of keeping every position of a
-//! chromosome in memory; and malformed input is an `ERROR:` line, never a
-//! traceback.
+//! chromosome in memory; malformed input is an `ERROR:` line, never a
+//! traceback; and `table` keeps no row at a multi-allelic 1000 Genomes SNV
+//! (ALT `G,T`), where the Python gave an archaic ALT a frequency of 0.
 //!
 //! The table's bytes are part of the archaic data version: a change to what
 //! `table` or `strict` writes must change `ARCHAIC_TABLE_FORMAT` in
@@ -256,6 +257,16 @@ enum Rec {
     },
 }
 
+/// The modern record of a site whose ALT is ambiguous (a multi-allelic
+/// site, whole or split): no archaic call matches its N, so it has no row.
+fn ambiguous() -> Rec {
+    Rec::Modern {
+        r#ref: "N".into(),
+        alt: "N".into(),
+        afs: vec!["0".into(); POPS.len()],
+    }
+}
+
 /// One input of the merge: its lines, read on demand.
 struct Stream {
     text: Text,
@@ -265,7 +276,7 @@ struct Stream {
 
 impl Stream {
     /// The next record, `(pos, rec)`; 1000 Genomes lines that are not
-    /// SNVs are skipped.
+    /// SNVs are skipped, and a multi-allelic SNV gives [`ambiguous`].
     fn next(&mut self) -> Out<Option<(i64, Rec)>> {
         loop {
             let Some(raw) = self.text.raw()? else {
@@ -280,6 +291,16 @@ impl Stream {
                         "{}: a line has {n} columns, want 9: {head}",
                         self.text.path.display()
                     ));
+                }
+                if c[1].chars().count() == 1
+                    && c[2].contains(',')
+                    && c[2].split(',').all(|a| a.chars().count() == 1)
+                {
+                    // A multi-allelic SNV (A>G,T): each ALT has its own
+                    // frequency and the table keeps one ALT, so the site
+                    // gets no row, as a split one does, rather than an
+                    // archaic ALT at frequency 0.
+                    return Ok(Some((need_int(c[0])?, ambiguous())));
                 }
                 if c[1].chars().count() != 1 || c[2].chars().count() != 1 {
                     continue;
@@ -546,11 +567,7 @@ fn cmd_table(a: &Args, err: &mut dyn Write) -> Out<()> {
                 // multi-allelic site) makes the row ambiguous: keep neither.
                 modern = Some(match modern {
                     None => rec,
-                    Some(_) => Rec::Modern {
-                        r#ref: "N".into(),
-                        alt: "N".into(),
-                        afs: vec!["0".into(); POPS.len()],
-                    },
+                    Some(_) => ambiguous(),
                 });
             }
             Rec::Archaic { .. } => arch[streams[i].src - 1] = Some(rec),

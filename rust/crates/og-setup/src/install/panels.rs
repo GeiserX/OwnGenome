@@ -67,7 +67,9 @@ pub const ARCHAIC_SEGDUPS_URL: &str =
 pub const ARCHAIC_CHAIN_URL: &str =
     "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz";
 /// The version of the table og archaic table and strict write.
-pub const ARCHAIC_TABLE_FORMAT: &str = "archaic-table-v1";
+/// v2: no row at a multi-allelic 1000 Genomes SNV (v1 gave an archaic ALT
+/// there a frequency of 0).
+pub const ARCHAIC_TABLE_FORMAT: &str = "archaic-table-v2";
 pub const ARCHAIC_LIFTOVER_XMX: &str = "-Xmx5g";
 pub const ARCHAIC_LIFTOVER_MAX_RECORDS_IN_RAM: &str = "MAX_RECORDS_IN_RAM=50000";
 pub const CONSUMER_BUILD_CPUS: &str = "4";
@@ -76,10 +78,6 @@ pub const ANCIENT_SELECT_LIFT_CPUS: &str = "1";
 pub const ANCIENT_SELECT_LIFT_MEMORY: &str = "4g";
 pub const ANCIENT_ALIGN_CPUS: &str = "1";
 pub const ANCIENT_ALIGN_MEMORY: &str = "2g";
-/// What code= held when bin/archaic_report.py built the table: a stamp
-/// with it is accepted once and rewritten (one release after 1.0.0).
-pub const ARCHAIC_TABLE_PYTHON_SHA256: &str =
-    "6bdc4c99a8d80d96179551e37022a3cd5324f650577b9fd64e27d84383e0f1d7";
 
 /// The command lines bash hands to a container shell (`sh -c` or `bash
 /// -euo pipefail -c`), verbatim: the container runs the same program.
@@ -121,7 +119,7 @@ pub const ANCIENT_EIGENSOFT_SH: &str = r#"
          smartpca -p "$1/check.par" > "$1/check.log""#;
 pub const ARCHAIC_MODERN_SH: &str = r#"
           r=(-r "$2"); [ ! -s "$4" ] || r=(-R "$4")
-          bcftools view "${r[@]}" -m2 -M2 -v snps -Ou "$1" \
+          bcftools view "${r[@]}" -m2 -v snps -Ou "$1" \
             | bcftools query -f "%POS\t%REF\t%ALT\t%INFO/AF\t%INFO/AFR_AF\t%INFO/AMR_AF\t%INFO/EAS_AF\t%INFO/EUR_AF\t%INFO/SAS_AF\n" > "$3/modern.tsv"
           bcftools view -r "$2" -v indels -Ou "$1" \
             | bcftools query -f "%POS\t%REF\t%ALT\n" > "$3/indels.tsv""#;
@@ -765,13 +763,6 @@ pub fn archaic_stamp(
     format!(
         "data={version} regions={rstamp} bcftools={bcftools} picard={picard} masks={masks} code={code}"
     )
-}
-
-/// The stamp a table bin/archaic_report.py built holds: STAMP with code=
-/// its sha256.
-pub fn archaic_legacy(stamp: &str) -> String {
-    let head = stamp.rfind(" code=").map_or(stamp, |i| &stamp[..i]);
-    format!("{head} code={ARCHAIC_TABLE_PYTHON_SHA256}")
 }
 
 /// The ancient panel's `DONE`: the release, the sites placed on GRCh38
@@ -2545,17 +2536,9 @@ pub fn archaic(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> Step {
         &masks,
         ARCHAIC_TABLE_FORMAT,
     );
-    let legacy = archaic_legacy(&stamp);
     let have = chroms
         .split_whitespace()
         .all(|c| nonempty(&dir.join(format!("chr{c}.tsv.gz"))));
-    let mut stamps = vec![dir.join("DONE")];
-    stamps.extend(glob(&dir, "chr", ".stamp"));
-    for f in &stamps {
-        if cat(f) == legacy {
-            echo_to(f, &stamp, err)?;
-        }
-    }
     if have && cat(&dir.join("DONE")) == stamp {
         let _ = writeln!(out, "[OK] archaic data {version} (step 43): {}", show(&dir));
         return Ok(());
