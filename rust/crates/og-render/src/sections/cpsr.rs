@@ -42,9 +42,18 @@ fn release(dbs: &D<'_>, key: &str) -> Result<String, Malformed> {
     }
 }
 
+/// Said beside CPSR's own report when the input is a genotyping array:
+/// that report does not say so, and a rare chip call is often wrong.
+pub const ARRAY_INPUT_NOTE: &str = "This sample's calls come from a genotyping array. CPSR's own HTML \
+report does not say so: confirm any pathogenic or likely pathogenic call in it with clinical testing \
+before acting on it.";
+
 /// The lines both reports share beyond the breakdown.
 pub fn lines(d: &D<'_>, dbs: &D<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = Vec::new();
+    if d.flag("array_input")? && d.flag("html_report")? {
+        out.push(ARRAY_INPUT_NOTE.to_owned());
+    }
     if !d.has("plp") {
         return Ok(out);
     }
@@ -205,14 +214,18 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     {
         let src = D::new(src, "sections.cpsr.source");
         let src = src.string()?;
-        files.push(if src.ends_with(".html") {
+        let (href, mut label) = if src.ends_with(".html") {
             (src.to_owned(), "CPSR HTML report".to_owned())
         } else {
             (
                 format!("{}/", dirname(src)),
                 "the cpsr folder, which holds the CPSR HTML report".to_owned(),
             )
-        });
+        };
+        if d.flag("array_input")? {
+            label += " (genotyping array input: confirm its calls with clinical testing)";
+        }
+        files.push((href, label));
     }
     Ok(HtmlPart {
         cards: vec![card],

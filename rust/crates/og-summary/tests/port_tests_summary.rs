@@ -322,6 +322,27 @@ fn cpsr_preserves_genotype_and_mode_of_inheritance() {
 }
 
 #[test]
+fn cpsr_from_a_genotyping_array_is_marked() {
+    let d = Sample::new("cpsr-array", "S");
+    put_cpsr(&d);
+    let Value::Object(plain) = data(&d.collect(), "cpsr").clone() else {
+        panic!("cpsr data is not an object");
+    };
+    assert!(
+        !plain.contains_key("array_input"),
+        "a sequencing VCF is not marked"
+    );
+    d.gzip(
+        "vcf/S.vcf.gz",
+        &VCF.replacen("#CHROM", "##source=OwnGenome-chip-to-vcf\n#CHROM", 1),
+    );
+    assert_eq!(
+        at(data(&d.collect(), "cpsr"), "array_input"),
+        &Value::Bool(true)
+    );
+}
+
+#[test]
 fn cpsr_compares_both_class_columns_and_joins_its_read_checks() {
     let d = Sample::new("cpsr", "S");
     put_cpsr(&d);

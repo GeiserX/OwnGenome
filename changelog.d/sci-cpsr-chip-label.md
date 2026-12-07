@@ -1,0 +1,1 @@
+- When the sample comes from a genotyping array, both reports now say beside the link to CPSR's own HTML report that it does not mark array input, and that its pathogenic calls need clinical confirmation.

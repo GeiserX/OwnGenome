@@ -35,6 +35,9 @@ pub fn classifications_disagree(a: &str, b: &str) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cpsr {
     pub html_report: bool,
+    /// The sample's VCF is from a genotyping array. CPSR's own HTML report
+    /// does not say so, so the reports say it beside the link.
+    pub array_input: bool,
     /// The class column and the counts, when the table was read.
     pub table: Option<Table>,
 }
@@ -85,6 +88,7 @@ impl Cpsr {
         let Some(tsv) = &i.tsv else {
             return Ok(Cpsr {
                 html_report,
+                array_input: array,
                 table: None,
             });
         };
@@ -109,6 +113,7 @@ impl Cpsr {
         let Some(col) = col else {
             return Ok(Cpsr {
                 html_report,
+                array_input: array,
                 table: Some(Table {
                     column: None,
                     classification: IndexMap::new(),
@@ -132,6 +137,7 @@ impl Cpsr {
         )?;
         Ok(Cpsr {
             html_report,
+            array_input: array,
             table: Some(Table {
                 column: Some(col.to_owned()),
                 classification: counts,
@@ -143,6 +149,9 @@ impl Cpsr {
     pub fn to_json(&self) -> Value {
         let mut m: IndexMap<String, Value> = IndexMap::new();
         m.insert("html_report".into(), Value::Bool(self.html_report));
+        if self.array_input {
+            m.insert("array_input".into(), Value::Bool(true));
+        }
         let Some(t) = &self.table else {
             return Value::Object(m);
         };

@@ -378,6 +378,32 @@ fn both_reports_render_cpsr_disagreements_and_database_versions() {
 }
 
 #[test]
+fn cpsr_from_a_genotyping_array_says_so_beside_its_own_report() {
+    use og_render::sections::cpsr::ARRAY_INPUT_NOTE;
+
+    let d = Sample::new("report-cpsr-array", "S");
+    put_cpsr(&d);
+    with_reports(&d, |txt, html| {
+        assert!(!txt.contains(ARRAY_INPUT_NOTE) && !html.contains("genotyping array input"));
+    });
+    d.gzip(
+        "vcf/S.vcf.gz",
+        &VCF.replacen("#CHROM", "##source=OwnGenome-chip-to-vcf\n#CHROM", 1),
+    );
+    with_reports(&d, |txt, html| {
+        assert!(txt.contains(ARRAY_INPUT_NOTE), "{txt}");
+        let page = html.replace("&#x27;", "'");
+        has(
+            &page,
+            &[
+                ARRAY_INPUT_NOTE,
+                "CPSR HTML report (genotyping array input: confirm its calls with clinical testing)",
+            ],
+        );
+    });
+}
+
+#[test]
 fn cpsr_separates_confirmation_from_numeric_depth_failures() {
     use og_render::sections::{clinvar::D, cpsr};
 

@@ -1807,6 +1807,9 @@
           "html_report": {
            "type": "boolean"
           },
+          "array_input": {
+           "type": "boolean"
+          },
           "classification_column": {
            "type": [
             "string",
