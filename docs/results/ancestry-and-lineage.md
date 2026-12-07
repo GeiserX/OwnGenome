@@ -33,14 +33,16 @@ Your mitochondrial haplogroup traces your maternal ancestry lineage. It's determ
 
 ### Common European Haplogroups
 
-| Haplogroup | Origin | Notes |
+The origins are where studies of whole mitochondrial genomes place each lineage's start. They are estimates, and they are not where the lineage is most common today.
+
+| Haplogroup | Origin / where common | Notes |
 |---|---|---|
-| H | Western Europe | Most common in Europe (~40%) |
-| U | Northern/Eastern Europe | Second most common (~15%) |
+| H | Near East; spread through Europe after the last Ice Age | Most common in Europe (~40%) |
+| U | Near East; now across Europe, North Africa, the Near East and South Asia | Second most common (~15%) |
 | T | Near East / Mediterranean | ~10% of Europeans |
-| K | Near East | ~6% of Europeans, Ashkenazi ~30% |
+| K | Near East | A branch of U (U8b); ~6% of Europeans, Ashkenazi ~30% |
 | J | Near East | ~8% of Europeans |
-| V | Iberian Peninsula / Scandinavia | ~4% |
+| V | Southwestern Europe (Iberian Ice Age refuge); spread north, most common today in the Saami | ~4% |
 | I | Near East / Europe | ~3% |
 
 ### Medical Relevance
