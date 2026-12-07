@@ -232,7 +232,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let mut rows = Vec::new();
             let mut gauge = Vec::new();
             let mut penetrance = Vec::new();
-            for l in array(d, "loci")? {
+            let mut no_calls = 0;
+            let loci = array(d, "loci")?;
+            for l in loci {
                 object_row(l)?;
                 let taf1 = repeats::taf1_reference_repeat(l)?;
                 let flagged = !taf1 && repeat_flags(repeat_status(l)?).next().is_some();
@@ -241,6 +243,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 let clinical = repeats::clinical_status(l)?;
                 let withheld = repeats::withheld_in_saved_summary(d, l)?;
                 let no_call = string(l, "sizing") == "no_call";
+                no_calls += usize::from(no_call);
                 out.attention |= !no_call
                     && !benign_rfc1(l)
                     && !withheld
@@ -293,7 +296,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     penetrance.push(val(l, "penetrance").clone());
                 }
             }
-            out.fact("Loci tested", cell(val(d, "records")));
+            // A record with no genotype is in the output but was not sized.
+            out.fact("Loci in output", cell(val(d, "records")));
+            out.fact("No call", no_calls.to_string());
+            if !loci.is_empty() && no_calls == loci.len() {
+                // Nothing sized is no negative screen: keep the card out of
+                // "Assessed, no finding".
+                out.attention = true;
+                out.lines.push(
+                    "Not assessed: ExpansionHunter sized no repeat at any locus (every locus in \
+                     the output is a no call), so this is not a negative repeat screen."
+                        .to_owned(),
+                );
+            }
             out.fact(
                 "Outside Stranger's \"normal\"",
                 if truthy(val(d, "stranger")) {
@@ -1571,5 +1586,59 @@ mod tests {
             strings(["KIV-2 repeats", "29.4 (95% interval 23.8 to 35.8)"])
         );
         assert!(get(shown.extra.get("widget").unwrap(), "interval").is_none());
+    }
+
+    /// An ExpansionHunter record with no genotype is a locus in the output,
+    /// not a sized one. The card counts the no-calls, and a run where every
+    /// locus is a no-call is not read as a negative repeat screen.
+    #[test]
+    fn live_repeat_card_counts_no_calls_and_flags_an_all_no_call_run() {
+        let page = |loci: &str| {
+            let raw = format!(
+                r#"{{"sections": {{"expansions": {{"state": "ok", "step": "10",
+                    "data": {{"records": 2, "loci": [{loci}]}}}}}}}}"#
+            );
+            crate::results::build("S", &pycompat::json::loads(&raw).unwrap(), None).unwrap()
+        };
+        let card_of = |page: &Value| {
+            rows(val(page, "chapters"))
+                .iter()
+                .flat_map(|ch| rows(val(ch, "sections")))
+                .find(|c| str_val(val(c, "id")) == "expansions")
+                .cloned()
+                .expect("the repeat card")
+        };
+        let fact = |card: &Value, label: &str| {
+            rows(val(card, "facts"))
+                .iter()
+                .map(|f| list(f).iter().map(text).collect::<Vec<_>>())
+                .find(|f| f[0] == label)
+                .map(|f| f[1].clone())
+        };
+        const NO_CALL: &str = r#"{"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"},
+            {"locus": "HTT", "repeat_count": ".", "sizing": "no_call", "status": "normal"}"#;
+        let all = card_of(&page(NO_CALL));
+        assert_eq!(fact(&all, "Loci in output").as_deref(), Some("2"));
+        assert_eq!(fact(&all, "Loci tested"), None);
+        assert_eq!(fact(&all, "No call").as_deref(), Some("2"));
+        assert_eq!(val(&all, "attention"), &Value::Bool(true));
+        assert_ne!(val(&all, "section"), &int(8), "{all:?}");
+        assert!(
+            list(val(&all, "lines"))
+                .iter()
+                .any(|l| text(l).starts_with("Not assessed")),
+            "{all:?}"
+        );
+        const MIXED: &str = r#"{"locus": "C9ORF72", "repeat_count": ".", "sizing": "no_call", "status": "normal"},
+            {"locus": "HTT", "repeat_count": "17/19", "sizing": "sized", "status": "normal"}"#;
+        let mixed = card_of(&page(MIXED));
+        assert_eq!(fact(&mixed, "Loci in output").as_deref(), Some("2"));
+        assert_eq!(fact(&mixed, "No call").as_deref(), Some("1"));
+        assert_eq!(val(&mixed, "attention"), &Value::Bool(false));
+        assert!(
+            !list(val(&mixed, "lines"))
+                .iter()
+                .any(|l| text(l).starts_with("Not assessed"))
+        );
     }
 }
