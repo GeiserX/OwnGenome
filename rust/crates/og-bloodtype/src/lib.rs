@@ -367,7 +367,9 @@ pub fn cli(verb: &str, rest: &[String], out: &mut dyn Write, err: &mut dyn Write
             };
             report(&files).and_then(|(rows, _)| {
                 let mut text = format!(
-                    "Blood groups of {}, predicted from the genome (not a serological typing):\n",
+                    "Blood groups of {}, predicted from the genome (not a serological typing; not \
+                     for transfusion, transplant or pregnancy (anti-D) decisions, which need a lab \
+                     blood type):\n",
                     opt("--sample")
                 );
                 for r in &rows {
