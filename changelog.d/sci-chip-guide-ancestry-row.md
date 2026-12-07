@@ -1,0 +1,1 @@
+- The chip guide's summary table no longer calls ancestry "N/A via pipeline": step 26 places chip data among five continental reference groups when the ancestry panel is installed, as the guide's step table already said.

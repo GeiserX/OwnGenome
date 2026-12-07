@@ -290,7 +290,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | **Carrier screening** | Low-moderate | Only finds carriers for variants on the chip |
 | **Cancer predisposition** | Very low | Most pathogenic variants are rare and NOT on the chip |
 | **Polygenic risk scores** | Low-Moderate | Matches a small share of large scoring files. Raw scores differ substantially from WGS and are not comparable without a matched reference cohort. |
-| **Ancestry** | N/A via pipeline | Use your provider's ancestry tools or HaploGrep for mt haplogroup |
+| **Ancestry** | Low-moderate | Step 26, with the ancestry panel installed and enough of the panel's positions on your chip, places you by similarity to one of five continental reference groups of 1000 Genomes. For finer detail use your provider's ancestry tools, and HaploGrep for the mt haplogroup |
 
 ### From chip data + imputation
 
