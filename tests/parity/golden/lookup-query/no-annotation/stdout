@@ -2,6 +2,7 @@
 == chr7:405: chr7:405 (GRCh38; from position as given)
   genotype: no call (reference block chr7:400-410 has no genotype)
   evidence: lowest depth in the block 0, genotype quality 0
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   annotation: no annotated VCF (step 13), so no consequence, ClinVar or gnomAD
   in the reports:
   no summary.json for this sample: run scripts/generate-report.sh <sample> (on Nextflow output, GENOME_DIR=<outdir>) to add what the reports say

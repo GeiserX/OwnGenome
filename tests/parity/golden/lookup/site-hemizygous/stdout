@@ -1,6 +1,7 @@
 == chrX:1000: chrX:1000 (GRCh38; from position)
   genotype: A (hemizygous; REF G, ALT A)
   evidence: depth 12, QUAL 44
+  strand: bases are on the GRCh38 forward (+) strand, as dbSNP gives them; a paper or test may name them on the gene's strand, where each base is the complement (A-T, C-G)
   variant: chrX:1000 G>A A (hemizygous)
     gene: GENEX
     consequence: synonymous_variant
