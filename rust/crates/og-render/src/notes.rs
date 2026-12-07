@@ -148,8 +148,10 @@ pub const YSTR_NOTE: &str = "Repeat counts read from the genome with HipSTR, in 
     marker, with its reads and notes, is in y_str/<sample>_y_str.tsv; \
     y_str/<sample>_y_str.csv is the same list for a spreadsheet.";
 pub const BLOODTYPE_NOTE: &str = "Predicted from the DNA at the variants that define each antigen, not typed from blood. \
-    RhD comes from the read depth over RHD; weak and partial D are not assessed. The \
-    evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.";
+    RhD comes from the read depth over RHD; weak and partial D are not assessed. Not for \
+    transfusion, transplant, pregnancy or anti-D (RhIG) decisions: those need a clinical \
+    laboratory's blood typing. The evidence for each site is in \
+    bloodtype/<sample>_bloodtype_evidence.tsv.";
 pub const ARCHAIC_NOTE: &str = "An estimate from IBDmix against the Altai and Vindija Neanderthals and the Altai \
     Denisovan: a segment counts when either copy carries it, and part of what any person \
     gets is old shared ancestry, not gene flow (Africans get some too). Every segment: \

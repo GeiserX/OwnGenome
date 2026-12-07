@@ -375,7 +375,7 @@
   ABO       A                                  A1/O1                        (high)
   RhD       RhD positive                       .                            (medium)
   Kell      .                                  K-/k+                        (.)
-  Predicted from the DNA at the variants that define each antigen, not typed from blood. RhD comes from the read depth over RHD; weak and partial D are not assessed. The evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.
+  Predicted from the DNA at the variants that define each antigen, not typed from blood. RhD comes from the read depth over RHD; weak and partial D are not assessed. Not for transfusion, transplant, pregnancy or anti-D (RhIG) decisions: those need a clinical laboratory's blood typing. The evidence for each site is in bloodtype/<sample>_bloodtype_evidence.tsv.
 
 ## Telomere content (relative, TelomereHunter)
 ---
