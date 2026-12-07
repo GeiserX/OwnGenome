@@ -1,1 +1,0 @@
-- Keep the ROH panel and index available while a run reads them. Rebuild symlinked index files and check records, wait for active fetches before deleting downloads, and report installation and cleanup failures separately.

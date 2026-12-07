@@ -1,1 +1,0 @@
-- `og mei report` now writes "copy number unclear (1 or 2)" in a catalog row's call when MEGAnE gives a passing insertion `CN=1.5`, its value for one or two copies it cannot tell apart. The `copies` column keeps 1.5 as it is, and whole copy numbers read as before.
