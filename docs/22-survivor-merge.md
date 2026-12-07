@@ -89,7 +89,7 @@ Delly genotypes every site it reports, so a PASS Delly record with `0/0` is comm
 |---|---|
 | All calls | Same type and orientation. A same-contig `BND` matches `INV`. An intercontig `BND` matches `TRA`. |
 | Deletions, duplications, inversions | Reciprocal overlap of at least 0.5. The overlap covers at least half of the longer call. |
-| Insertions | Starts within 1,000 bp and the shorter call at least half the length of the longer call. |
+| Insertions | Starts within 1,000 bp and the shorter call at least half the length of the longer call. The inserted sequence is not compared: two insertions of similar size at one site match even when their sequences differ. |
 | Intercontig breakends | Same pair of contigs in the same order and both breakpoints within 1,000 bp. |
 
 The checker selects the largest group in which every pair agrees and each caller votes once. It breaks ties by caller column order and then by the order of the caller's `CO` entries. It removes the selected members and repeats until no group has two callers. Above one million possible combinations, including the option to skip each caller, it visits members once in the same order and assigns each to the first compatible group with room for that caller. The log counts clusters that use this greedy pass. A cluster with exactly one verified member for each voting caller and one compatible group passes through unchanged.
@@ -124,7 +124,7 @@ A typical 30X WGS genome produces:
 
 An SV two callers report is less likely to be one caller's artefact, but it is not validated: see Why. The count after the merge has not been measured on a real genome with this version of the step.
 
-SV types in the output: **DEL** (deletion), **DUP** (duplication), **INV** (inversion), **INS** (insertion), **TRA** (a translocation, SURVIVOR's name for a breakend pair between two chromosomes).
+SV types in the output: **DEL** (deletion), **DUP** (duplication), **INV** (inversion: two callers agree on at least one inversion junction, not on a whole reciprocal inversion), **INS** (insertion: site and size agree, the sequence is not compared), **TRA** (a translocation, SURVIVOR's name for a breakend pair between two chromosomes).
 
 ### Quick inspection
 
