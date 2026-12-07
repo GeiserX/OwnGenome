@@ -34,7 +34,7 @@
        chr1-2-A-G 0/1 stop p.Y ACMG P; D1
   2. GENE2 (AR) score 0.5 (symptom match 0.4)
        chr2-1-A-G 1/1 splice c.1 ACMG VUS; D2
-  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means a rare, likely damaging variant in a gene linked to symptoms like these, not that it causes them, and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
+  A ranking to bring to a clinical geneticist, not a diagnosis: a high score means the gene ranks high on these symptoms together with its variants' scores, not that its variant is damaging or causes them (read the variant score and ACMG class), and an empty or low list does not rule a genetic cause out. Coding and splice variants only (docs/48-exomiser.md). In words: exomiser/S_exomiser.txt
 
 ## Structural Variants (Manta)
 ---

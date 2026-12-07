@@ -571,6 +571,27 @@ fn report(d: &Dir, raw: &str) -> (u8, String) {
     )
 }
 
+/// The analysis keeps variants whatever their predicted damage
+/// (keepNonPathogenic), and the Exomiser score mixes the symptom match with
+/// the variant scores: the words never say a high score means a damaging
+/// variant.
+#[test]
+fn the_report_says_what_a_high_score_ranks() {
+    let d = Dir::new("report-score-words");
+    let (code, err) = report(&d, &tsv(&rows(), &HEADER));
+    assert_eq!(code, 0, "{err}");
+    let words = fs::read_to_string(d.p("words.txt")).unwrap();
+    assert!(
+        words.contains(
+            "A high score means the gene ranks high on the symptoms given together with its \
+             variants' scores, not that its variant is damaging or causes them: read the variant \
+             score and Exomiser's ACMG class to judge the variant."
+        ),
+        "{words}"
+    );
+    assert!(!words.contains("predicted to be damaging"), "{words}");
+}
+
 #[test]
 fn the_report_keeps_the_top_ranks_and_their_contributing_variants() {
     let d = Dir::new("report");
