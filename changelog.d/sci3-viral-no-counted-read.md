@@ -1,0 +1,1 @@
+- The viral section of the report no longer says "No read on any viral genome" when reads aligned to a viral genome but none met the counting criteria. It now says no read met the counting criteria (mapping quality 20 or more, not low complexity, not a duplicate).

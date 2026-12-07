@@ -108,7 +108,9 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
                 "Not assessed on any of the {n} viral genomes: the BAM has no unplaced unmapped reads to look in."
             )
         } else {
-            format!("No read on any of the {n} viral genomes.")
+            format!(
+                "No read met the counting criteria on any of the {n} viral genomes (mapping quality 20 or more, not low complexity, not a duplicate)."
+            )
         });
     }
     out.extend(threshold_notes(found));
@@ -176,7 +178,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 "Not assessed on any viral genome: the BAM has no unplaced unmapped reads to look in."
                     .to_owned()
             } else {
-                "No read on any viral genome.".to_owned()
+                "No read met the counting criteria on any viral genome (mapping quality 20 or more, not low complexity, not a duplicate).".to_owned()
             })
         } else {
             Line::Table(Table {

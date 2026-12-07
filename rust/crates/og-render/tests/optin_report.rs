@@ -177,12 +177,22 @@ fn no_unplaced_reads_is_not_assessed_not_no_read() {
         "{card}"
     );
     assert!(!card.contains("No read on any"), "{card}");
-    // Control: with reads to look in and none found, it is "No read".
+    // Control: with reads to look in and none counted, the line says no read
+    // met the counting criteria. It does not say no read aligned: reads that
+    // aligned but did not count leave no row in `found`.
     let none =
         r#"{"hhv6": "no integrated HHV-6", "human_depth": "30.00", "genomes": 24, "found": []}"#;
     let (txt, page) = both(&viral_summary(none));
-    assert!(txt.contains("No read on any of the 24 viral genomes."));
-    assert!(frame_of(&page, "viral").contains("No read on any viral genome."));
+    let frame = frame_of(&page, "viral");
+    assert!(
+        txt.contains("No read met the counting criteria on any of the 24 viral genomes (mapping quality 20 or more, not low complexity, not a duplicate)."),
+        "{txt}"
+    );
+    assert!(
+        frame.contains("No read met the counting criteria on any viral genome (mapping quality 20 or more, not low complexity, not a duplicate)."),
+        "{frame}"
+    );
+    assert!(!txt.contains("No read on any") && !frame.contains("No read on any"));
 }
 
 // --- step 50, MEI -------------------------------------------------------------------
