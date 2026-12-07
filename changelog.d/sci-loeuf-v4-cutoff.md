@@ -1,0 +1,1 @@
+- The `CONSTRAINED` flag of steps 23 and 31 now uses gnomAD's cutoff for the installed v4.1 constraint table (LOEUF < 0.6 or pLI >= 0.9), not the gnomAD v2 cutoff of LOEUF < 0.35, so loss-of-function intolerant genes with LOEUF from 0.35 to 0.6 are no longer marked `NO`.
