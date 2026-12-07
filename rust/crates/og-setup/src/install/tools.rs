@@ -22,12 +22,12 @@
 //! [`lock::Lock`]: a unique new folder, removed when the installer returns
 //! and when SIGINT, SIGTERM or SIGHUP ends og, as the trap did.
 
-use super::{Ported, Run, keep, nonempty, sha256};
+use super::keep::{self, cat, dirname, newer, sha256_of};
+use super::{Ported, Run, nonempty, sha256};
 use crate::child;
 use crate::engine::{self, Place, RunIn};
 use crate::images::{self, Engine};
 use crate::lock;
-use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -123,25 +123,6 @@ fn os(e: &std::io::Error) -> String {
     }
 }
 
-/// `dirname PATH`.
-pub fn dirname(path: &str) -> String {
-    let t = path.trim_end_matches('/');
-    if t.is_empty() {
-        return if path.starts_with('/') { "/" } else { "." }.to_owned();
-    }
-    match t.rfind('/') {
-        Some(i) => {
-            let d = t[..i].trim_end_matches('/');
-            if d.is_empty() {
-                "/".to_owned()
-            } else {
-                d.to_owned()
-            }
-        }
-        None => ".".to_owned(),
-    }
-}
-
 /// `basename PATH`.
 pub fn basename(path: &str) -> String {
     let t = path.trim_end_matches('/');
@@ -166,18 +147,6 @@ fn strip_dir<'a>(s: &'a str, dir: &str) -> &'a str {
     s.strip_prefix(dir)
         .and_then(|r| r.strip_prefix('/'))
         .unwrap_or(s)
-}
-
-/// `$(cat FILE 2>/dev/null)`: its text without trailing newlines, "" when
-/// it cannot be read.
-fn cat(f: &Path) -> String {
-    std::fs::read(f)
-        .map(|b| {
-            String::from_utf8_lossy(&b)
-                .trim_end_matches('\n')
-                .to_owned()
-        })
-        .unwrap_or_default()
 }
 
 // The shell tools of keep.rs, the one copy every install module uses, with
@@ -250,17 +219,6 @@ fn write_line(f: &Path, text: &str, err: &mut dyn Write) -> bool {
     }
 }
 
-/// `[ A -nt B ]`: A is there and was modified after B (or B is missing).
-fn newer(a: &Path, b: &Path) -> bool {
-    let Ok(ma) = std::fs::metadata(a).and_then(|m| m.modified()) else {
-        return false;
-    };
-    match std::fs::metadata(b).and_then(|m| m.modified()) {
-        Ok(mb) => ma > mb,
-        Err(_) => true,
-    }
-}
-
 /// The files in DIR whose name starts with PREFIX (`DIR/PREFIX*`).
 fn starting_with(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -273,14 +231,6 @@ fn starting_with(dir: &Path, prefix: &str) -> Vec<PathBuf> {
         .collect();
     v.sort();
     v
-}
-
-/// The sha256 of BYTES (`... | _digest sha256 -`).
-pub fn sha256_of(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 /// A program of the host, its output on the terminal; true when it exits 0.
