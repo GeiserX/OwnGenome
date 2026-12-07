@@ -338,7 +338,7 @@ If you received CLR data, you'll need to generate CCS reads first using `ccs` or
 
 ### Kinetic Tags
 
-PacBio HiFi BAMs may contain kinetic modification tags (fi, fp, ri, rp) for methylation detection. Like ONT methylation, these are preserved in alignment but not processed by this pipeline.
+PacBio HiFi BAMs may contain kinetic tags (fi, fp, ri, rp), which some tools use for methylation detection. Script 2b does not keep them: from an unaligned BAM it carries only the MM and ML tags into the aligned BAM, and a FASTQ input has no tags at all. Run a tool that needs the kinetics on the original unaligned BAM. This pipeline processes neither the kinetic tags nor MM and ML.
 
 ---
 

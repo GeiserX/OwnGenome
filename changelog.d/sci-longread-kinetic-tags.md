@@ -1,0 +1,1 @@
+- The long-read guide no longer says PacBio kinetic tags (fi, fp, ri, rp) survive alignment: script 2b keeps only MM and ML from an unaligned BAM.
