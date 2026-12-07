@@ -617,6 +617,12 @@ impl Cand {
     }
 }
 
+/// The first base of EPCAM's canonical transcript (ENST00000263735.9, exon
+/// 1, GRCh38). A deletion of EPCAM's 3' end silences MSH2 by transcription
+/// from EPCAM's promoter running on into MSH2, so a deletion that starts at
+/// or before it removes the promoter that read-through needs.
+const EPCAM_TSS: i128 = 47_369_311;
+
 /// `CHROM:POS:REF:ALT` joined by `|`, as step 06 writes `PGP_JOINED_FROM`.
 /// `sf_structural`: step 05's class 4 and 5 SVs in genes whose rule allows
 /// them, and the class 4 or 5 deletions over a gene's sv_regions. Comparable
@@ -661,7 +667,9 @@ fn sf_structural(
             format!("chr{chrom}")
         };
         let mut hits: IndexMap<String, Option<String>> = IndexMap::new();
-        let mut keeps_3_prime = HashSet::new();
+        // Genes reached only through the EPCAM rule whose deletion does not
+        // establish the read-through, with the reason it is held.
+        let mut epcam_held: HashMap<String, String> = HashMap::new();
         for g in x.disrupted_genes.iter().filter(|g| x.genes.contains(g)) {
             if rules.get(g).is_some_and(|r| r.sv_cn) {
                 hits.insert(g.clone(), None);
@@ -684,10 +692,30 @@ fn sf_structural(
                 {
                     hits.insert(g.clone(), Some(name.clone()));
                     // Only a deletion of EPCAM's 3' end (its last exon
-                    // through the end of the transcript) silences MSH2: a
-                    // deletion that keeps the end is held for review.
+                    // through the end of the transcript) that leaves EPCAM
+                    // transcribed silences MSH2, by read-through from
+                    // EPCAM's own promoter: a deletion that keeps the end,
+                    // or that also removes EPCAM's start and promoter, is
+                    // held for review.
                     if bn < *re {
-                        keeps_3_prime.insert(g.clone());
+                        epcam_held.insert(
+                            g.clone(),
+                            format!(
+                                "This deletion overlaps the last exons of EPCAM but keeps the gene's 3' end. \
+                                 Only a deletion of EPCAM's 3' end is known to silence {g}: check the \
+                                 breakpoints before reading it as a {g} finding."
+                            ),
+                        );
+                    } else if an <= EPCAM_TSS {
+                        epcam_held.insert(
+                            g.clone(),
+                            format!(
+                                "This deletion removes EPCAM's 3' end but also its start and promoter, so \
+                                 nothing shows EPCAM is still transcribed into {g}, the route by which a \
+                                 3' deletion silences it. Check the breakpoints and {g} itself before \
+                                 reading it as a {g} finding."
+                            ),
+                        );
                     }
                 }
             }
@@ -708,12 +736,8 @@ fn sf_structural(
                 x.gt.as_deref()
                     .and_then(|gt| Gt::parse(gt.as_bytes()))
                     .is_some_and(|gt| gt.is_partial());
-            let apart = if keeps_3_prime.contains(&g) {
-                Some(format!(
-                    "This deletion overlaps the last exons of EPCAM but keeps the gene's 3' end. \
-                     Only a deletion of EPCAM's 3' end is known to silence {g}: check the \
-                     breakpoints before reading it as a {g} finding."
-                ))
+            let apart = if let Some(why) = epcam_held.remove(&g) {
+                Some(why)
             } else if partial {
                 Some("The structural variant has a partial genotype. Confirm the genotype before interpreting it.".into())
             } else {
@@ -1558,24 +1582,26 @@ mod tests {
     }
 
     #[test]
-    fn an_epcam_deletion_counts_for_msh2_only_when_it_removes_the_3_prime_end() {
+    fn an_epcam_deletion_counts_for_msh2_only_when_it_removes_the_3_prime_end_and_keeps_the_promoter()
+     {
         use super::super::two_hits::SvRow;
         let rules = acmg_sf_rules(SF_CASE_ASSETS).unwrap();
         let end = rules["MSH2"].sv_regions[0].2;
-        let del = |start: i128, stop: i128| SvRow {
+        let del_in = |start: i128, stop: i128, genes: &[&str]| SvRow {
             sv: format!("chr2:{start}-{stop}"),
             sv_type: Some("DEL".into()),
             gt: Some("0/1".into()),
             ps: None,
             acmg_class: Some("4".into()),
-            genes: vec!["EPCAM".into()],
+            genes: genes.iter().map(|g| (*g).into()).collect(),
             filter_passed: Some(true),
-            disrupted_genes: vec!["EPCAM".into()],
+            disrupted_genes: genes.iter().map(|g| (*g).into()).collect(),
             caller: Some("manta".into()),
             support: None,
             common: false,
             clinical_common: Some("no".into()),
         };
+        let del = |start: i128, stop: i128| del_in(start, stop, &["EPCAM"]);
         let run = |row: SvRow| {
             let inp = DeletionInputs {
                 annotsv: Ok(Some(vec![row])),
@@ -1599,6 +1625,23 @@ mod tests {
             .as_deref()
             .expect("a partial EPCAM deletion is held for review");
         assert!(why.contains("3' end"), "{why}");
+        // The whole of EPCAM, its promoter too, with MSH2 intact: EPCAM is
+        // not transcribed into MSH2, so this is held for review, not an MSH2
+        // finding. A deletion from just after EPCAM's start keeps it.
+        for start in [47_300_000, 47_369_311] {
+            let whole = run(del(start, 47_390_000));
+            assert_eq!(whole.len(), 1, "{start}");
+            let why = whole[0]
+                .as_deref()
+                .expect("a deletion of all of EPCAM is held for review");
+            assert!(why.contains("promoter"), "{why}");
+        }
+        assert_eq!(run(del(47_369_312, 47_390_000)), vec![None]);
+        // A deletion that also disrupts MSH2 counts through MSH2 itself.
+        assert_eq!(
+            run(del_in(47_300_000, 47_420_000, &["EPCAM", "MSH2"])),
+            vec![None]
+        );
     }
 
     fn qualifying_sf_row(gene: &str, condition: &str, id: Option<&str>) -> Value {
