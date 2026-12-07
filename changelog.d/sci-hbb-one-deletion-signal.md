@@ -1,0 +1,1 @@
+- The couple report shows two or more present HBB interval rows as one `HBB deletion signal` line with each row's depth call, and says read depth does not tell which deletion it is, instead of naming each overlapping allele as present.
