@@ -1,0 +1,1 @@
+- The multi-sample guide no longer says that a carrier result in its common carrier genes matters only when the partner carries the same gene. Its MUTYH row now says that a single MUTYH change can matter for the carrier's own colon screening when a parent, sibling or child had colorectal cancer, and to tell a doctor. The heading drops "(Not Usually a Concern)".
