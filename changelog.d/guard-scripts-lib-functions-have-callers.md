@@ -1,0 +1,1 @@
+- Internal: a test now fails when a function in `scripts/lib/*.sh` has no caller outside the tests, so a helper the code stopped using is deleted instead of kept.
