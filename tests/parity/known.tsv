@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+paraphase-table	old8	cn.tsv	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.
+paraphase-table	old8	stdout	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.
+paraphase-table	regions	cn.tsv	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.
+paraphase-table	regions	stdout	A gene1 count beside a haplotype Paraphase could not place is a lower bound: OTOA reads at least 2, not 2 called.

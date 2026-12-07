@@ -134,8 +134,9 @@ done
 check "GBA1 is counted from its gene1 haplotypes, not the family's $(tsv "$CN" GBA GBA1 total_cn)" \
   has "copies of GBA1 alone" "$(tsv "$CN" GBA GBA1 detail)"
 OTOA_CN=$(tsv "$CN" OTOA OTOA copy_number) OTOA_TOTAL=$(tsv "$CN" OTOA OTOA total_cn)
+# "at least N" when Paraphase left a haplotype it could not place.
 check "OTOA counts the gene alone (${OTOA_CN:-none}), fewer than the family's ${OTOA_TOTAL:-none}" \
-  test "${OTOA_CN:-x}" -lt "${OTOA_TOTAL:-0}" 2>/dev/null
+  test "${OTOA_CN#at least }" -lt "${OTOA_TOTAL:-0}" 2>/dev/null
 check_ge "variant rows from Paraphase's VCFs" "$(awk 'NR > 1' "${GENOME_DIR}/${P}/paralogs/${P}_paraphase_variants.tsv" 2>/dev/null | wc -l | tr -d ' ')" 1
 HBA2_BASE=$(tsv "$CN" hba HBA2 copy_number) HBA1_BASE=$(tsv "$CN" hba HBA1 copy_number)
 

@@ -18,6 +18,6 @@ strc	STRC	2	called	.	4	.	.
 alpha	alpha	100000000000000000000	called	copies of the gene, not of its pseudogenes	2.5	.	.
 CFC1	CFC1,CFC1B	3	called	copies of the whole gene family (gene and paralogs together)	3	.	.
 GBA	GBA1	2	called	copies of GBA1 alone (Paraphase's gene1 haplotypes); pseudogene copies 2 (gene2 haplotypes); fusions: {"GBA_gene2hap2": {"b": null, "breakpoint": [[1, 2]], "type": "deletion"}}	4	.	.
-OTOA	OTOA	2	called	copies of OTOA alone (Paraphase's gene1 haplotypes); pseudogene copies 1 (gene2 haplotypes); 1 haplotype(s) not placed on either	4	.	.
+OTOA	OTOA	at least 2	lower bound	copies of OTOA alone (Paraphase's gene1 haplotypes); pseudogene copies 1 (gene2 haplotypes); 1 haplotype(s) not placed on either, so the OTOA count is at least 2, not exact	4	.	.
 TNXB	TNXB	.	no call	copies of the whole gene family (gene and paralogs together)	.	.	.
 Zeta	Zeta	2	called	copies of the whole gene family (gene and paralogs together)	2	.	.

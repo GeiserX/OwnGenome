@@ -566,11 +566,28 @@ fn generic_row(r: &Region) -> Result<GeneRow, Error> {
             "copies of {gene} alone (Paraphase's gene1 haplotypes); {other} copies {} (gene2 haplotypes)",
             count("_gene2hap")
         );
+        let gene1 = count("_gene1hap");
         if unknown > 0 {
-            let _ = write!(d, "; {unknown} haplotype(s) not placed on either");
+            let _ = write!(
+                d,
+                "; {unknown} haplotype(s) not placed on either, so the {gene} count is at least {gene1}, not exact"
+            );
         }
         detail.insert(0, d);
-        Cn::count(count("_gene1hap"))
+        if unknown > 0 {
+            // An unplaced haplotype may be another copy of the gene, so the
+            // gene1 count is only a lower bound.
+            return Ok(GeneRow {
+                gene,
+                cn: Cn {
+                    text: format!("at least {gene1}"),
+                    some: true,
+                },
+                status: "lower bound",
+                detail: detail.join("; "),
+            });
+        }
+        Cn::count(gene1)
     } else {
         detail.insert(0, WHOLE_FAMILY.to_owned());
         r.cn("total_cn")?
