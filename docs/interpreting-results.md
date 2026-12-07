@@ -43,7 +43,7 @@ A count outside a range is not a finding by itself. Read the findings, not the c
 
 | Finding | Rough typical range | Why It Seems Scary |
 |---|---|---|
-| Total variants | about 4.5-5.5 million | Sounds like millions of "mutations" — but >99.9% are normal human variation |
+| Total variants | about 4-5 million PASS calls (more in African ancestry; all VCF records, filtered calls included, run higher) | Sounds like millions of "mutations" — but >99.9% are normal human variation |
 | ClinVar pathogenic hits (step 6) | a handful, often under 10 | Step 6 screens against Pathogenic/Likely_pathogenic only, at any review status. Most hits are recessive carriers — you need TWO copies to be affected |
 | HIGH impact variants (VEP) | about 100-150 | Most are heterozygous in non-essential genes. For recessive genes, one copy is typically tolerated (but see haploinsufficiency). |
 | Structural variants | thousands | Most are in non-coding regions. Your parents had them too. The count depends strongly on the callers you ran. |
