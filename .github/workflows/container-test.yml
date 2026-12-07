@@ -241,7 +241,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          git diff --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
+          git diff --no-renames --name-only "${BASE}...${HEAD_SHA}" > "${RUNNER_TEMP}/changed.txt"
           if grep -qxE 'versions\.env|assets/data-sources\.tsv|scripts/setup\.sh|scripts/validate-setup\.sh|scripts/lib/common\.sh|rust/crates/og-setup/.*|rust/og/src/main\.rs|\.github/workflows/container-test\.yml' "${RUNNER_TEMP}/changed.txt"; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
