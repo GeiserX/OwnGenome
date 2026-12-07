@@ -1,0 +1,1 @@
+- Internal: modules and helpers that only their own crate uses are no longer public in og-ancestry, og-pgx, og-cn, og-dev, og-summary, og-steps, og-runlog and og-nf, so the compiler now flags them if they go unused. Nothing a user runs changes.
