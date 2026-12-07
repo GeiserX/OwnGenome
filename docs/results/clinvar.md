@@ -84,14 +84,14 @@ For a variant ClinVar has not classified, or calls a VUS:
 
 | gnomAD AF | Interpretation | Action |
 |---|---|---|
-| > 5% (0.05) | Common polymorphism | Usually benign (BA1), unless the variant is on ClinGen's BA1 exception list |
+| > 5% (0.05) | Common polymorphism | Usually benign (BA1), if the frequency comes from a continental group with at least 2,000 observed alleles, no gene- or variant-specific BA1 rule says otherwise, and the variant is not on ClinGen's BA1 exception list ([Ghosh 2018](https://pmc.ncbi.nlm.nih.gov/articles/PMC6188666/)) |
 | 1-5% | Low-frequency variant | Unlikely to cause a severe dominant disease; can still be a recessive or low-penetrance allele |
-| 0.1-1% | Uncommon | Probably benign, but check ClinVar |
+| 0.1-1% | Uncommon | No verdict from frequency alone. Compare the frequency in the relevant group with a threshold for the specific disease and inheritance ([Whiffin 2017](https://www.nature.com/articles/gim201726)), then check ClinVar |
 | 0.01-0.1% | Rare | Worth investigating if in a disease gene |
 | < 0.01% | Very rare | Potentially significant. Check ClinVar + literature |
 | Absent | Novel or ultra-rare | Could be significant OR a sequencing artifact. Verify with a second method |
 
-**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** do not dismiss it. A frequent pathogenic allele usually means a recessive condition, where carriers are healthy and two copies cause disease, or a low-penetrance or milder condition. Examples: CFTR p.Phe508del (cystic fibrosis, about 1.2% in gnomAD v4 exomes), HBB p.Glu7Val (sickle cell disease, about 1.3% in gnomAD v4 genomes and higher in African-ancestry groups), and HFE p.Cys282Tyr and GJB2 p.Val37Ile, both above 5% in some groups and both on the ClinGen BA1 exception list. Check the review status and how the condition is inherited. A high frequency argues against a high-penetrance dominant disease. For a 0- or 1-star record with nothing else behind it, it can also mean the classification is out of date.
+**If a variant is "pathogenic" in ClinVar but has gnomAD AF > 1%:** do not dismiss it. A frequent pathogenic allele usually means a recessive condition, where carriers are healthy and a person with two disease-causing alleles is affected, or a low-penetrance or milder condition. Examples: CFTR p.Phe508del (cystic fibrosis, about 1.2% in gnomAD v4 exomes), HBB p.Glu7Val (sickle cell disease, about 1.3% in gnomAD v4 genomes and higher in African-ancestry groups), and HFE p.Cys282Tyr and GJB2 p.Val37Ile, both above 5% in some groups and both on the ClinGen BA1 exception list. Check the review status and how the condition is inherited. A high frequency argues against a high-penetrance dominant disease. For a 0- or 1-star record with nothing else behind it, it can also mean the classification is out of date.
 
 ### Filtering Strategy
 
