@@ -4,8 +4,9 @@
 
 use super::acmg::ClinicalVcf;
 use super::clinvar::{
-    CdnaKey, Floor, Hit, HitsVcf, VarKey, cdna_checks, check_word, not_in_table, opt_int, opt_s,
+    CdnaKey, Floor, Hit, HitsVcf, VarKey, cdna_checks, check_word, not_in_table, opt_int,
 };
+use super::model::opt_s;
 use super::text::{self, cell, digits, stripped};
 use indexmap::IndexMap;
 use og_bam::cdna::{cpsr_variant, norm_class};
