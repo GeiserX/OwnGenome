@@ -688,13 +688,21 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 match repeats::penetrance_text(l)? {
                     // An interval that spans two bands (HTT 39, interval
                     // 37-41; or 42, interval 37-45): the flag stays, and
-                    // neither band is claimed.
-                    Some(p) if repeats::penetrance_unresolved(l)? => (
-                        format!("{name} repeat with its penetrance band not resolved"),
-                        format!(
-                            "{name} has {count} repeats: Stranger reads it as \"{what}\", but {p}. Whether it is in the range of reduced or of full penetrance is not settled. {next}"
-                        ),
-                    ),
+                    // neither band is claimed. An allele whose interval
+                    // lies wholly above the range (42, interval 41-44)
+                    // keeps Stranger's reading, and the sentence names the
+                    // other allele's unresolved band.
+                    Some(p)
+                        if repeats::penetrance_unresolved(l)?
+                            && !repeats::supported_above_range(l)? =>
+                    {
+                        (
+                            format!("{name} repeat with its penetrance band not resolved"),
+                            format!(
+                                "{name} has {count} repeats: Stranger reads it as \"{what}\"; {p}. Whether it is in the range of reduced or of full penetrance is not settled. {next}"
+                            ),
+                        )
+                    }
                     Some(p) if matches!(alleles, Some((_, false))) => (
                         format!("{name} repeat in a reduced-penetrance range"),
                         format!(
@@ -1389,6 +1397,74 @@ mod tests {
             );
             assert!(!found[0].title.contains("full-mutation range"));
         }
+    }
+
+    /// HTT 39 (interval 37-41) beside 42 (interval 41-44): the 42 lies
+    /// wholly in the range of full penetrance, so the finding keeps
+    /// Stranger's reading and names the band of the 39 as not resolved,
+    /// never a locus-wide unsettled claim.
+    #[test]
+    fn a_full_penetrance_allele_keeps_the_finding_beside_a_crossing_one() {
+        let summary = parse(
+            r#""expansions": {"state": "ok", "data": {"records": 1, "stranger": true,
+                "loci": [{"locus": "HTT", "repeat_count": "39/42", "status": "full_mutation,full_mutation",
+                "normal_max": "26", "pathologic_min": "36", "ci": "37-41/41-44",
+                "sizing": "sized", "allele_sizing": "sized/sized", "zone": "",
+                "penetrance_unresolved": "36-39", "penetrance_interval": "37-41",
+                "penetrance_band": "unresolved/.",
+                "penetrance_label": "reduced penetrance", "penetrance_citation": "GeneReviews"}],
+                "unsized": [], "intermediate": []}}"#,
+        );
+        let found = findings_of(&summary);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Act);
+        assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+        assert!(
+            found[0]
+                .text
+                .contains("39 repeats, but the interval 37-41 reaches outside 36-39")
+                && !found[0].text.contains("is not settled"),
+            "{}",
+            found[0].text
+        );
+    }
+
+    /// A summary written before the per-allele bands has no penetrance key
+    /// for HTT 42 whatever its interval: with 37-45 it reads as unresolved,
+    /// as a current summary of the same call does.
+    #[test]
+    fn a_legacy_htt_row_without_penetrance_keys_is_checked_against_its_interval() {
+        let row = |extra: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "HTT", "repeat_count": "17/42", "status": "normal,full_mutation",
+                    "normal_max": "26", "pathologic_min": "36", "ci": "17-17/37-45",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": ""{extra}}}],
+                    "unsized": [], "intermediate": []}}}}"#
+            ))
+        };
+        let current = row(
+            r#", "penetrance_unresolved": "36-39", "penetrance_interval": "37-45",
+            "penetrance_band": "./unresolved", "penetrance_citation": "GeneReviews",
+            "penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)""#,
+        );
+        let legacy = row("");
+        let (current, legacy) = (findings_of(&current), findings_of(&legacy));
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(
+            legacy[0].title,
+            "HTT repeat with its penetrance band not resolved"
+        );
+        assert_eq!(legacy[0].title, current[0].title);
+        assert_eq!(legacy[0].text, current[0].text);
+        assert!(
+            legacy[0]
+                .text
+                .contains("42 repeats, but the interval 37-45 reaches into 36-39")
+                && !legacy[0].text.contains("\", but "),
+            "{}",
+            legacy[0].text
+        );
     }
 
     /// A summary written before the per-allele bands carries `penetrance`

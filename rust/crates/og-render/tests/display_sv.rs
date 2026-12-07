@@ -936,3 +936,50 @@ fn an_interval_reaching_into_the_range_is_named() {
         "{txt}"
     );
 }
+
+/// A summary written before the per-allele bands has no penetrance key for
+/// an HTT estimate above 39, whatever its interval. The reports work its
+/// bands out again against HTT's range, so 42 with the interval 37-45 reads
+/// as unresolved, as a current summary of the same call does; a pair far
+/// from the range gets no penetrance line.
+#[test]
+fn a_legacy_htt_row_without_penetrance_keys_is_checked_against_its_interval() {
+    let line = "42 repeats, but the interval 37-45 reaches into 36-39, so the band is not \
+                resolved; 36-39 is reduced penetrance (may or may not cause Huntington disease; \
+                full penetrance from 40)";
+    let (txt, page) = reports(&htt_ci(ABOVE_CROSSING, "17-17/37-45", ""));
+    assert!(txt.contains(line), "{txt}");
+    assert!(txt.contains("NBK1305"), "{txt}");
+    assert!(
+        frame(&page, "expansions").contains(e(line).as_ref()),
+        "{page}"
+    );
+    let (txt, page) = reports(&htt_ci("17/20", "17-17/20-20", ""));
+    assert!(!txt.contains("36-39"), "{txt}");
+    assert!(!frame(&page, "expansions").contains("36-39"), "{page}");
+}
+
+/// The renderer's copy of HTT's range and label (for summaries written
+/// before the per-allele bands) matches `assets/str_penetrance_ranges.tsv`.
+#[test]
+fn the_legacy_htt_range_matches_the_assets_table() {
+    let table = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../assets/str_penetrance_ranges.tsv"),
+    )
+    .unwrap();
+    let row = table
+        .lines()
+        .find(|l| l.starts_with("HTT\t"))
+        .expect("an HTT row");
+    let f: Vec<&str> = row.split('\t').collect();
+    assert_eq!(
+        &f[1..5],
+        [
+            "36",
+            "39",
+            "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)",
+            "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/"
+        ]
+    );
+}

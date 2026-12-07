@@ -235,10 +235,68 @@ pub fn penetrance_alleles(l: &Value) -> Result<Option<(Vec<String>, bool)>, Malf
 /// whatever its interval: the bands are worked out again here, so it claims
 /// the range only when an interval places an allele inside it.
 pub fn resolved_range(l: &Value) -> Result<Option<String>, Malformed> {
-    let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) else {
+    let Some(p) = stored_range(l)? else {
         return Ok(None);
     };
-    Ok(bands(l)?.iter().any(|b| b == "resolved").then_some(py(p)?))
+    Ok(bands(l)?.iter().any(|b| b == "resolved").then_some(p))
+}
+
+/// HTT's range of reduced penetrance and its label, as
+/// `assets/str_penetrance_ranges.tsv` gives them. A summary written before
+/// the per-allele bands has no penetrance key for an HTT estimate above 39
+/// whatever its interval (42, interval 37-45), so its bands are worked out
+/// again against this range.
+const HTT_RANGE: &str = "36-39";
+const HTT_LABEL: &str =
+    "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)";
+const HTT_CITATION: &str =
+    "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/";
+
+/// The range a row's bands are read against: its `penetrance`, or HTT's
+/// range for an HTT row with no penetrance key at all.
+fn stored_range(l: &Value) -> Result<Option<String>, Malformed> {
+    if let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) {
+        return Ok(Some(py(p)?));
+    }
+    Ok(legacy_htt(l)?.then(|| HTT_RANGE.to_owned()))
+}
+
+/// An HTT row with none of the penetrance keys: either no allele is near
+/// the range, or an older collector left an estimate above 39 unchecked.
+/// Its bands are worked out again; with no allele near, all are `.`.
+fn legacy_htt(l: &Value) -> Result<bool, Malformed> {
+    if !is_str(at(l, "locus")?, "HTT") {
+        return Ok(false);
+    }
+    for k in ["penetrance", "penetrance_unresolved", "penetrance_band"] {
+        if at(l, k)?.is_some_and(truthy) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a sized allele's interval holds its estimate and lies wholly
+/// above the range of reduced penetrance (HTT 42, interval 41-44): that
+/// allele is in the range of full penetrance, whatever the band of the
+/// other allele.
+pub fn supported_above_range(l: &Value) -> Result<bool, Malformed> {
+    let Some(range) = unresolved_range(l)?.or(resolved_range(l)?) else {
+        return Ok(false);
+    };
+    let Some((_, max)) = range_bounds(&range) else {
+        return Ok(false);
+    };
+    let sizing = per_allele(l, "allele_sizing")?;
+    let cis = per_allele(l, "ci")?;
+    let counts = per_allele(l, "repeat_count")?;
+    Ok(counts.iter().enumerate().any(|(i, c)| {
+        matches!(sizing.get(i).map(String::as_str), Some("sized" | "unknown"))
+            && c.trim().parse::<i64>().ok().is_some_and(|n| {
+                holding_interval(n, &allele_interval(&cis, counts.len(), i))
+                    .is_some_and(|(lo, _)| lo > max)
+            })
+    }))
 }
 
 /// The range of reduced penetrance that an allele may or may not be in
@@ -248,13 +306,10 @@ fn unresolved_range(l: &Value) -> Result<Option<String>, Malformed> {
     if let Some(u) = at(l, "penetrance_unresolved")?.filter(|v| truthy(v)) {
         return Ok(Some(py(u)?));
     }
-    let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) else {
+    let Some(p) = stored_range(l)? else {
         return Ok(None);
     };
-    Ok(bands(l)?
-        .iter()
-        .any(|b| b == "unresolved")
-        .then_some(py(p)?))
+    Ok(bands(l)?.iter().any(|b| b == "unresolved").then_some(p))
 }
 
 /// Whether an allele's band in a range of reduced penetrance is not
@@ -282,9 +337,8 @@ fn bands(l: &Value) -> Result<Vec<String>, Malformed> {
     if !stored.is_empty() {
         return Ok(stored);
     }
-    let range = match at(l, "penetrance")?.filter(|v| truthy(v)) {
-        Some(p) => py(p)?,
-        None => return Ok(Vec::new()),
+    let Some(range) = stored_range(l)? else {
+        return Ok(Vec::new());
     };
     let Some((min, max)) = range_bounds(&range) else {
         return Ok(Vec::new());
@@ -463,7 +517,10 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
     if resolved.is_none() && unresolved.is_none() {
         return Ok(None);
     }
-    let label = py(need(l, "penetrance_label", &path)?)?;
+    let label = match at(l, "penetrance_label")?.filter(|v| truthy(v)) {
+        None if legacy_htt(l)? => HTT_LABEL.to_owned(),
+        _ => py(need(l, "penetrance_label", &path)?)?,
+    };
     let mut parts = Vec::new();
     if let Some(p) = &resolved {
         parts.push(match penetrance_alleles(l)? {
@@ -560,10 +617,11 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
     }
     if let Some(p) = penetrance_text(l)? {
         let path = format!("{PATH}.loci[]");
-        out.push(format!(
-            "{p}; {}",
-            py(need(l, "penetrance_citation", &path)?)?
-        ));
+        let citation = match at(l, "penetrance_citation")?.filter(|v| truthy(v)) {
+            None if legacy_htt(l)? => HTT_CITATION.to_owned(),
+            _ => py(need(l, "penetrance_citation", &path)?)?,
+        };
+        out.push(format!("{p}; {citation}"));
     }
     let clinical = if taf1_reference_repeat(l)? || !withheld_in_saved_summary(d, l)? {
         clinical_text(l)?
