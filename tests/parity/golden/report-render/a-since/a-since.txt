@@ -195,7 +195,7 @@
   SMN1 by both tools: Paraphase 2, Parascopy 1 (quality 31, filter PASS): they DISAGREE: check both before using either
   Other Paraphase regions: 2 (1 with a call)
   Variants on phased haplotypes: 3
-  Paraphase reads PacBio HiFi reads only. A 'no call' means it saw one haplotype and the depth did not settle one copy or two. A research estimate, not a diagnostic test: confirm a result (for example an HBA deletion or one SMN1 copy) with a clinical laboratory.
+  Paraphase reads PacBio HiFi reads only. A 'no call' means it could not resolve the copy number; for SMN1 and SMN2 it saw one haplotype and the depth did not settle one copy or two. A research estimate, not a diagnostic test: confirm a result (for example an HBA deletion or one SMN1 copy) with a clinical laboratory.
 
 ## SMN1/SMN2 Copy Number (Parascopy, short reads)
 ---

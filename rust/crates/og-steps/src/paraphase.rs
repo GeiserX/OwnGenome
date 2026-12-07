@@ -583,10 +583,15 @@ fn number_row(r: &Region, gene: &str, field: &str) -> Result<GeneRow, Error> {
         return Ok(GeneRow::not_assessed(gene, field));
     }
     let cn = number(r.rsi_get(field)?, r.name, field)?;
+    // Paraphase defines a null SMN1 or SMN2 copy number as one haplotype
+    // with a depth that does not settle one copy or two (docs/SMN1_SMN2.md);
+    // other fields go null for other reasons, so they name none.
     let mut detail = if cn.some {
         String::new()
-    } else {
+    } else if matches!(field, "smn1_cn" | "smn2_cn") {
         "one haplotype seen and the depth does not settle one copy or two".to_owned()
+    } else {
+        "Paraphase could not resolve the copy number".to_owned()
     };
     if let Some(dels) = r.rsi_get("deletion_haplotypes")?.filter(|v| truthy(v)) {
         let dels = r.iter_texts(dels, "deletion_haplotypes")?.join(", ");

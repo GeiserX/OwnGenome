@@ -107,8 +107,9 @@ pub const RFC1_NOTE: &str = "RFC1: Stranger's catalog sizes the degenerate AARRG
 pub const NOT_GRADED_NOTE: &str = "Not graded: the repeat catalog gives these loci no thresholds (for MUC1, CEL, TYMS and \
     PLIN4 the reference repeat is longer than 300 bases, so no short read spans it), so \
     Stranger gives them no status. Not graded is not normal (docs/09-str-expansions.md).";
-pub const PARALOG_NOTE: &str = "Paraphase reads PacBio HiFi reads only. A 'no call' means it saw one haplotype and the \
-    depth did not settle one copy or two. A research estimate, not a diagnostic test: \
+pub const PARALOG_NOTE: &str = "Paraphase reads PacBio HiFi reads only. A 'no call' means it could not resolve the \
+    copy number; for SMN1 and SMN2 it saw one haplotype and the depth did not settle one \
+    copy or two. A research estimate, not a diagnostic test: \
     confirm a result (for example an HBA deletion or one SMN1 copy) with a clinical \
     laboratory.";
 pub const PARASCOPY_NOTE: &str = "Parascopy reads short reads at SMN1 and SMN2 and at the other loci of its catalog. A \
