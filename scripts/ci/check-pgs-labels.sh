@@ -187,7 +187,27 @@ check_metrics() {
   done < <(read_metrics "$f")
   echo ""
   echo "Checked ${n} evaluations, ${bad} problem(s)."
+  advise_groups "$f"
   [ "$bad" -eq 0 ]
+}
+
+# Advice, never a failure: for each score of file $1 with evaluations, the
+# 1000 Genomes groups it lists none for. The catalog may hold one that fits
+# the rules of docs/25-prs.md; a person looks and adds it.
+advise_groups() {
+  local out
+  out=$(read_metrics "$1" | awk -F'\t' '{
+    n = split($3, a, ";"); split("", have)
+    for (i = 1; i <= n; i++) have[a[i]] = 1
+    miss = ""
+    split("AFR AMR EAS EUR SAS", g, " ")
+    for (i = 1; i <= 5; i++) if (!(g[i] in have)) miss = miss (miss == "" ? "" : ", ") g[i]
+    if (miss != "") print "- " $1 ": " miss
+  }')
+  [ -n "$out" ] || return 0
+  echo ""
+  echo "Groups with no listed evaluation (advice: look in the PGS Catalog for one that fits; not a failure):"
+  echo "$out"
 }
 
 check_file() {
@@ -309,6 +329,16 @@ self_test() {
      || ! grep -q '| PGS000017 | .*| ERROR: an empty entry (a ; at the start or end, or two in a row) |' <<<"$out" \
      || ! grep -q 'Checked 6 evaluations, 6 problem(s).' <<<"$out"; then
     echo "SELF-TEST FAIL: an evaluation was judged wrongly:"; echo "$out"; fail=1
+  fi
+
+  # Control 6b: the advice names the groups a score lists no evaluation for,
+  # and names no score that lists all five (no network).
+  printf 'pgs_id\ttrait_reported\tapplies_to\tppm_id\tancestry\teffect\n%s\n%s\n' \
+    $'PGS000018\tCoronary artery disease\t\tPPM000591;PPM000594\tEUR;AFR\tHR 1.53;HR 1.27' \
+    $'PGS002727\tAsthma\t\tP1;P2;P3;P4;P5\tEUR;AFR;AMR;EAS;SAS\tOR 1;OR 1;OR 1;OR 1;OR 1' > "${d}/advice.tsv"
+  out=$(advise_groups "${d}/advice.tsv")
+  if ! grep -qx -- '- PGS000018: AMR, EAS, SAS' <<<"$out" || grep -q 'PGS002727' <<<"$out"; then
+    echo "SELF-TEST FAIL: the advice on groups without an evaluation is wrong:"; echo "$out"; fail=1
   fi
 
   # Control 7: an evaluation whose effect is the JSON value true is not an
