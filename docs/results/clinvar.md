@@ -99,7 +99,7 @@ VEP classifies variant impact as:
 
 | Impact | Types | Interpretation |
 |---|---|---|
-| HIGH | Stop gained, frameshift, splice donor/acceptor | Likely breaks the protein |
+| HIGH | Stop gained, frameshift, splice donor/acceptor, stop lost, start lost, transcript ablation or amplification | Predicted to disrupt the transcript; not always a loss of function: the effect depends on the transcript and on how the gene causes disease |
 | MODERATE | Missense, in-frame insertion/deletion | Changes the protein, may or may not matter |
 | LOW | Synonymous, splice region | Probably no functional effect |
 | MODIFIER | Intronic, intergenic, UTR | Usually non-functional |
