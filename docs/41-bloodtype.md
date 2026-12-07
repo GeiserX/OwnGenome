@@ -76,7 +76,7 @@ A variants-only VCF may omit a marker even when the genotype matches the referen
 
 ### Weak calls
 
-A call keeps its genotype, but it is weak when its genotype quality (FORMAT `GQ`) is under 20 or its read depth (a gVCF block's `MIN_DP`, or FORMAT `DP` when `MIN_DP` is absent) is under 8. A system that uses a weak call has confidence low, and its note names the site and the values (`KEL c.578C>T: weak call (GQ 0 under 20, DP 1 under 8)`). The evidence file adds the same values to the site's note. The step checks the quality fields the record supplies. The allele balance of a call (the share of reads that carry the ALT) is not checked.
+A call keeps its genotype, but it is weak when its genotype quality (FORMAT `GQ`) is under 20 or its read depth (a gVCF block's `MIN_DP`, or FORMAT `DP` when `MIN_DP` is absent) is under 8. A system that uses a weak call has confidence low, and its note names the site and the values (`KEL c.578C>T: weak call (GQ 0 under 20, DP 1 under 8)`). The evidence file adds the same values to the site's note. A record with an explicit depth of 0 (`MIN_DP 0` on a block, or `DP 0`) holds no read, so it is not a weak call but a no call: the site is not determined, whatever its GQ, and the evidence file notes `no reads (MIN_DP 0)`. The step checks the quality fields the record supplies. The allele balance of a call (the share of reads that carry the ALT) is not checked.
 
 ### Indels written another way
 
