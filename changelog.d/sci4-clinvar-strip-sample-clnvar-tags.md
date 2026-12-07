@@ -1,0 +1,1 @@
+- The ClinVar screen (step 06 and the Nextflow module) now removes a sample VCF's own ID and ClinVar tags (GENEINFO, CLNSIG, CLNSIGCONF, CLNREVSTAT, CLNDN, CLNDISDB) before it copies ClinVar's values. Before, a VCF annotated earlier could keep an old condition where the matched ClinVar record had none, and the hits and the conflicting table showed it as ClinVar's.

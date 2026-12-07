@@ -253,6 +253,16 @@ fi
 # the allele from the first part's start to the second part's end, with the
 # reference bases between the parts read from the reference, left-aligned the
 # way ClinVar is. The candidates matched below are the split calls plus these.
+# A sample VCF annotated before (SnpSift, a vendor) can carry its own ClinVar
+# tags. bcftools annotate leaves a tag in place when the matched ClinVar record
+# has no value for it, so the sample's old condition or significance would read
+# as ClinVar's. The candidates lose their ID and the ClinVar tags their header
+# defines (naming an undefined tag would warn on every run), so everything the
+# hits and the conflicting table carry comes from the ClinVar file.
+STALE_TAGS="ID$(bcftools_run bcftools view -h "$(cpath "$PASS_VCF")" | awk '
+  BEGIN { n = split("GENEINFO CLNSIG CLNSIGCONF CLNREVSTAT CLNDN CLNDISDB", t, " ") }
+  /^##INFO=<ID=/ { for (i = 1; i <= n; i++) if (index($0, "##INFO=<ID=" t[i] ",") == 1) s = s ",INFO/" t[i] }
+  END { printf "%s", s }')"
 JOINED="${OUTPUT_DIR}/${SAMPLE}_joined.vcf.gz"
 CANDIDATES="${OUTPUT_DIR}/${SAMPLE}_candidates.vcf.gz"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
@@ -261,7 +271,8 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       | /pgp-bin/og clinvar join-adjacent --mode build --fasta '$(cpath "$REF")' \
       | bcftools norm --no-version -c w -d exact -f '$(cpath "$REF")' -Oz -o '$(cpath "$JOINED")' -
     bcftools index -f -t '$(cpath "$JOINED")'
-    bcftools concat --no-version -a -Oz -o '$(cpath "$CANDIDATES")' '$(cpath "$PASS_VCF")' '$(cpath "$JOINED")'
+    bcftools concat --no-version -a -Ou '$(cpath "$PASS_VCF")' '$(cpath "$JOINED")' \
+      | bcftools annotate --no-version -x '${STALE_TAGS}' -Oz -o '$(cpath "$CANDIDATES")'
     bcftools index -f -t '$(cpath "$CANDIDATES")'"
 echo "Combined alleles of neighbouring records: $(bcftools_run bcftools index -n "$(cpath "$JOINED")")"
 

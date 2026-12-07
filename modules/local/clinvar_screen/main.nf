@@ -187,7 +187,16 @@ process CLINVAR_SCREEN {
         | og clinvar join-adjacent --mode build --fasta ${reference} \\
         | bcftools norm --no-version -c w -d exact -f ${reference} -Oz -o joined.vcf.gz -
     bcftools index -t joined.vcf.gz
-    bcftools concat --no-version -a -Oz -o candidates.vcf.gz ${meta.id}_pass.vcf.gz joined.vcf.gz
+    # The candidates lose their ID and the ClinVar tags their header defines, as
+    # scripts/06 does: bcftools annotate leaves a tag in place when the matched
+    # ClinVar record has no value for it, so a sample VCF annotated before would
+    # pass its own old condition or significance off as ClinVar's.
+    stale_tags="ID\$(bcftools view -h ${meta.id}_pass.vcf.gz | awk '
+        BEGIN { n = split("GENEINFO CLNSIG CLNSIGCONF CLNREVSTAT CLNDN CLNDISDB", t, " ") }
+        /^##INFO=<ID=/ { for (i = 1; i <= n; i++) if (index(\$0, "##INFO=<ID=" t[i] ",") == 1) s = s ",INFO/" t[i] }
+        END { printf "%s", s }')"
+    bcftools concat --no-version -a -Ou ${meta.id}_pass.vcf.gz joined.vcf.gz \\
+        | bcftools annotate --no-version -x "\${stale_tags}" -Oz -o candidates.vcf.gz
     bcftools index -t candidates.vcf.gz
     echo "Combined alleles of neighbouring records: \$(bcftools index -n joined.vcf.gz)"
 
