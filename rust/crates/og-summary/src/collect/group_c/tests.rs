@@ -233,7 +233,9 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
         ("FMR1", 55, "review", "premutation size range"),
         ("FMR1", 200, "review", "premutation size range"),
         ("FMR1", 201, "action", "full-mutation size range"),
-        ("ATXN1", 38, "", ""),
+        ("ATXN1", 35, "", ""),
+        ("ATXN1", 36, "intermediate", "36–38"),
+        ("ATXN1", 38, "intermediate", "mutable normal"),
         ("ATXN1", 39, "uncertain", "CAT interruptions"),
         ("ATXN1", 44, "uncertain", "CAT interruptions"),
         ("ATXN1", 45, "action", "sized allele"),
@@ -289,6 +291,26 @@ fn clinical_repeat_boundaries_agree_across_stranger_catalogs() {
             }
         }
     }
+}
+
+#[test]
+fn an_atxn1_allele_of_36_to_38_repeats_says_the_cat_pattern_decides() {
+    let d = Dir::new("atxn1-36-38");
+    d.put(
+        "S/expansion_hunter/S_eh_stranger.vcf",
+        "chr6\t16327633\t.\tA\t<STR30>,<STR37>\t.\tPASS\tREPID=ATXN1;STR_STATUS=normal,pre_mutation;STR_NORMAL_MAX=35;STR_PATHOLOGIC_MIN=39\tGT:REPCN:REPCI:SO:ADSP\t1/2:30/37:30-30/37-37:SPANNING/SPANNING:9/7\n",
+    );
+    let v = summary(&d, None);
+    let locus = at(&v, &["sections", "expansions", "data", "loci", "0"]);
+    assert_eq!(text(at(locus, &["clinical_status"])), "intermediate");
+    assert_eq!(
+        text(at(locus, &["clinical_allele_status"])),
+        "unclassified/intermediate"
+    );
+    let note = text(at(locus, &["clinical_note"]));
+    assert!(note.contains("normal if CAT interruptions"), "{note}");
+    assert!(note.contains("does not determine"), "{note}");
+    assert!(text(at(locus, &["clinical_citation"])).contains("NBK1184"));
 }
 
 #[test]
