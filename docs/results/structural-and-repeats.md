@@ -117,24 +117,25 @@ CNVpytor detects **copy number variants** using read depth analysis — compleme
 
 **Where to look:** `${SAMPLE}/cnvpytor/${SAMPLE}_cnvs.txt`
 
-**Format:** Each line has: type, region, size, normalized_RD, e-value1, e-value2, e-value3, e-value4, q0
+**Format:** Each line has: type, region, size, normalized_RD, e-value1, e-value2, e-value3, e-value4, q0, pN, dG (all 11 columns are in [step 18](../18-cnvpytor.md#output))
 
 **What to expect:**
 - 3,000-4,000 total CNVs (mostly deletions)
 - 1,500-2,000 significant (e-value < 0.01)
-- Calls at chromosome starts (chr1:1-10000) are telomeric artifacts — ignore them
+- A low-depth call that lies mostly over the N gap at a chromosome start has `pN` (column 10) near 1 and is an artifact. A call that starts at base 1 is not an artifact for that reason alone: a real terminal deletion can start there too. Check `pN`, `q0` and the size before you drop a call at a chromosome end
 
 **Filtering:**
 ```bash
-# Significant CNVs only (e-value < 0.01)
-awk '$5 < 0.01' ${SAMPLE}_cnvs.txt
+# Significant CNVs that pass the read-quality filters (e-value < 0.01, q0 < 0.5, pN < 0.5)
+awk -F'\t' '$5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
 # Large deletions (>100kb, potentially clinically relevant)
-awk '$1 == "deletion" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
+awk -F'\t' '$1 == "deletion" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 
 # Large duplications
-awk '$1 == "duplication" && $3 > 100000 && $5 < 0.01' ${SAMPLE}_cnvs.txt
+awk -F'\t' '$1 == "duplication" && $3 > 100000 && $5 < 0.01 && $9 < 0.5 && $10 < 0.5' ${SAMPLE}_cnvs.txt
 ```
+The reports also leave out calls that touch a centromere or heterochromatin band, and chrY calls when the declared sex is female. These commands do not, so check those regions by hand ([step 18](../18-cnvpytor.md#filtering) lists the rules).
 
 **Multi-caller overlap:** CNVs found by both Manta AND CNVpytor have lower false-positive rates. Cross-reference by checking if the same genomic region appears in both output files.
 
