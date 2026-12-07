@@ -116,6 +116,11 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 .collect::<Read<_>>()?;
             out.table(&["Gene", "Alleles (T1K quality)"], rows);
             out.lines = hla::hla_derived_lines(get(d, "derived"))?;
+            // A drug-safety allele found or unresolved, or HLA-A or HLA-B
+            // kept from PharmCAT, is worth a look whatever CPIC says.
+            out.attention = !hla_withheld(d).is_empty()
+                || hla_drug_alleles(d)
+                    .any(|a| matches!(string(a, "state"), "present" | "uncertain"));
         }
         "locityper" => {
             let d = summary.section("locityper").data;
@@ -145,6 +150,127 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
     Ok(out)
 }
 
+/// The HLA genes step 36 passes to PharmCAT as outside calls.
+const PHARMCAT_HLA: [&str; 2] = ["HLA-A", "HLA-B"];
+
+/// HLA-A and HLA-B loci step 36 did not pass to PharmCAT.
+fn hla_withheld(d: &Value) -> Vec<&Value> {
+    rows(val(d, "loci"))
+        .iter()
+        .filter(|l| {
+            PHARMCAT_HLA.contains(&string(l, "gene")) && truthy(val(l, "withheld_from_pharmcat"))
+        })
+        .collect()
+}
+
+/// The rows of bin/hla_alleles.tsv that name a drug reaction.
+fn hla_drug_alleles(d: &Value) -> impl Iterator<Item = &Value> {
+    rows(val(val(d, "derived"), "alleles"))
+        .iter()
+        .filter(|a| string(a, "kind") == "drug")
+}
+
+/// `HLA-B` for `B*57:01`.
+fn hla_gene(allele: &str) -> String {
+    format!("HLA-{}", allele.split('*').next().unwrap_or_default())
+}
+
+/// Why step 36 kept a locus from PharmCAT, as the report says it.
+fn withheld_reason(locus: &Value) -> &'static str {
+    if truthy(val(locus, "conflicting_t1k_rows")) {
+        "T1K reported conflicting rows"
+    } else if truthy(val(locus, "low_confidence")) {
+        "T1K quality 0 or below"
+    } else {
+        "tied candidates or an expression suffix"
+    }
+}
+
+/// HLA drug-safety alleles the CPIC findings do not cover: a drug allele
+/// T1K found when no CPIC finding names its gene, an allele T1K could not
+/// resolve, and HLA-A or HLA-B kept from PharmCAT. Absence from research
+/// typing is never read as a negative.
+fn hla_findings(summary: &Summary, found: &mut Vec<Finding>) {
+    let d = data(summary, "hla");
+    // Genes CPIC already has a Medicine finding for.
+    let covered: Vec<&str> = rows(val(data(summary, "cpic"), "genes"))
+        .iter()
+        .filter(|g| matches!(string(g, "status"), "non-normal" | "ambiguous"))
+        .map(|g| string(g, "gene"))
+        .collect();
+    let withheld = hla_withheld(d);
+    for locus in &withheld {
+        add_row(found, "hla", Level::Review, || {
+            let gene = string(locus, "gene");
+            let alleles: Vec<String> = hla_drug_alleles(d)
+                .filter(|a| hla_gene(string(a, "allele")) == gene)
+                .map(|a| format!("{} ({})", string(a, "allele"), string(a, "association")))
+                .collect();
+            let bears = if alleles.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    " Alleles of this gene that bear on drugs: {}.",
+                    alleles.join("; ")
+                )
+            };
+            Ok(Some(
+                Finding::new(
+                    Level::Review,
+                    "hla",
+                    &["pgx", "hla", "withheld", gene],
+                    format!("{gene}: not passed to PharmCAT"),
+                    format!(
+                        "Step 36 did not pass the HLA typing of {gene} to PharmCAT ({}), so the CPIC report gives no drug guidance for {gene}.{bears} Before one of these drugs, ask for a clinical HLA test.",
+                        withheld_reason(locus)
+                    ),
+                )
+                .gene(&s(gene)),
+            ))
+        });
+    }
+    for a in hla_drug_alleles(d) {
+        let allele = string(a, "allele");
+        let gene = hla_gene(allele);
+        let state = string(a, "state");
+        let association = string(a, "association");
+        let finding = match state {
+            "present" if !covered.contains(&gene.as_str()) => Finding::new(
+                Level::Medicine,
+                "hla",
+                &["pgx", "hla", allele],
+                format!("HLA-{allele}: {association}"),
+                format!(
+                    "HLA typing (T1K) found {allele}, linked to {association}. The CPIC report has no result for {gene} that covers it. This is research typing: before one of these drugs, ask for a clinical HLA test, and tell whoever prescribes."
+                ),
+            ),
+            "uncertain" if !withheld.iter().any(|l| string(l, "gene") == gene) => Finding::new(
+                Level::Review,
+                "hla",
+                &["pgx", "hla", allele],
+                format!("HLA-{allele}: not resolved"),
+                format!(
+                    "HLA typing could not tell whether you carry {allele}, linked to {association}. Before one of these drugs, ask for a clinical HLA test."
+                ),
+            ),
+            _ => continue,
+        };
+        found.push(
+            finding
+                .gene(&s(&gene))
+                .detail(format!("HLA-{allele} {}", state))
+                .evidence_fields(
+                    a,
+                    &[
+                        ("Allele", "allele"),
+                        ("State", "state"),
+                        ("Study", "citation"),
+                    ],
+                ),
+        );
+    }
+}
+
 pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
     for g in rows(val(data(summary, "cpic"), "genes")) {
         add_row(found, "cpic", Level::Review, || {
@@ -168,11 +294,108 @@ pub(super) fn findings(summary: &Summary, found: &mut Vec<Finding>) {
                 .evidence_fields(g, &[("Diplotype", "diplotype"), ("Phenotype", "phenotype"), ("Status", "status")])))
         });
     }
+    hla_findings(summary, found);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A summary with HLA-B typed as `b` (state of each drug allele in
+    /// `states`, withheld when `withheld`) and CPIC's HLA-B row `cpic`.
+    fn hla_summary(states: &[(&str, &str)], withheld: bool, cpic: &str) -> Summary {
+        let alleles: Vec<String> = states
+            .iter()
+            .map(|(a, st)| {
+                format!(
+                    r#"{{"allele":"{a}","kind":"drug","association":"a drug reaction","pmids":"1","citation":"Study 2000, J","state":"{st}","reason":""}}"#
+                )
+            })
+            .chain(std::iter::once(
+                r#"{"allele":"B*27","kind":"disease","association":"a condition","pmids":"1","citation":"Study 2000, J","state":"present","reason":""}"#.to_owned(),
+            ))
+            .collect();
+        Summary::parse(&format!(
+            r#"{{"sections":{{"hla":{{"state":"ok","data":{{"loci":[
+            {{"gene":"HLA-A","alleles":["A*01:01","A*02:01"],"quality":["10","10"],"low_confidence":false,"withheld_from_pharmcat":false,"candidates":[1,1]}},
+            {{"gene":"HLA-B","alleles":["B*57:01,B*57:03","B*27:05"],"quality":["10","10"],"low_confidence":false,"withheld_from_pharmcat":{withheld},"candidates":[2,1]}}],
+            "derived":{{"coeliac":{{"status":"not_determined","reason":"HLA-DQA1 not typed"}},"alleles":[{}]}}}}}},
+            "cpic":{{"state":"ok","data":{{"warnings":[],"genes":[{cpic}]}}}}}}}}"#,
+            alleles.join(",")
+        ))
+        .expect("summary")
+    }
+
+    fn hla_rows(summary: &Summary) -> Vec<(Level, String)> {
+        let mut found = Vec::new();
+        findings(summary, &mut found);
+        found
+            .into_iter()
+            .filter(|f| f.card == "hla")
+            .map(|f| (f.level, f.title))
+            .collect()
+    }
+
+    #[test]
+    fn a_drug_allele_found_without_a_cpic_result_is_a_medicine_finding() {
+        let sm = hla_summary(&[("B*57:01", "present"), ("B*58:01", "absent")], false, "");
+        assert!(card("hla", &sm).expect("HLA card").attention);
+        assert_eq!(
+            hla_rows(&sm),
+            [(Level::Medicine, "HLA-B*57:01: a drug reaction".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_drug_allele_cpic_already_reports_is_not_repeated() {
+        let cpic = r#"{"gene":"HLA-B","diplotype":"*57:01/*27:05","phenotype":"*57:01 positive","status":"non-normal"}"#;
+        let sm = hla_summary(&[("B*57:01", "present")], false, cpic);
+        assert!(card("hla", &sm).expect("HLA card").attention);
+        assert!(hla_rows(&sm).is_empty(), "{:?}", hla_rows(&sm));
+    }
+
+    #[test]
+    fn an_unresolved_drug_allele_is_a_review_finding() {
+        let sm = hla_summary(&[("B*15:02", "uncertain")], false, "");
+        assert!(card("hla", &sm).expect("HLA card").attention);
+        assert_eq!(
+            hla_rows(&sm),
+            [(Level::Review, "HLA-B*15:02: not resolved".to_owned())]
+        );
+    }
+
+    #[test]
+    fn hla_b_kept_from_pharmcat_is_a_review_finding() {
+        let sm = hla_summary(&[("B*57:01", "uncertain"), ("B*58:01", "absent")], true, "");
+        assert!(card("hla", &sm).expect("HLA card").attention);
+        let rows = hla_rows(&sm);
+        assert_eq!(
+            rows,
+            [(Level::Review, "HLA-B: not passed to PharmCAT".to_owned())],
+            "one finding for the gene; its unresolved allele is named in it"
+        );
+        let mut found = Vec::new();
+        findings(&sm, &mut found);
+        let f = found.iter().find(|f| f.card == "hla").expect("finding");
+        assert!(
+            f.text.contains("tied candidates or an expression suffix"),
+            "{}",
+            f.text
+        );
+        assert!(f.text.contains("B*57:01 (a drug reaction)"), "{}", f.text);
+        assert!(f.text.contains("ask for a clinical HLA test"), "{}", f.text);
+    }
+
+    #[test]
+    fn no_drug_allele_and_nothing_withheld_stays_information() {
+        let sm = hla_summary(
+            &[("B*57:01", "absent"), ("B*58:01", "not_determined")],
+            false,
+            "",
+        );
+        assert!(!card("hla", &sm).expect("HLA card").attention);
+        assert!(hla_rows(&sm).is_empty());
+    }
 
     #[test]
     fn incomplete_cpic_calls_set_attention_and_are_counted_and_named() {
