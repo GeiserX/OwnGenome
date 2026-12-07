@@ -9,8 +9,8 @@ OwnGenome is free and open source, built and maintained by one developer. These 
 | Provider | Good for | What you get |
 |---|---|---|
 | [Dante Labs](https://dantelabs.com?via=owngenome) | a 30X whole genome sequencing (WGS) kit, delivered as FASTQ, BAM and VCF (see the [vendor guide](vendor-guide.md)) | 10% off your first order with the code `OWNGENOME` or `SERGIO` |
-| [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) | a server to run the [live site](live-site.md) for your family | 20% off your first plan |
-| [Railway](https://railway.com?referralCode=QfZlHJ) | a small web service from Git or a Docker image, with no server to look after | $20 of starter credit |
+| [Hostinger VPS](https://www.hostinger.com/vps-hosting?REFERRALCODE=ZETQINFOOMAB) | a server to run the [live site](live-site.md) for your family | up to 20% off your first plan of 12 months or more |
+| [Railway](https://railway.com?referralCode=QfZlHJ) | a small web service from Git or a Docker image, with no server to look after | $20 of credit once you upgrade to a paid plan |
 
 A server you rent holds your genome on someone else's machine. Read [Why run locally?](why-local.md) before you move your data there.
 
