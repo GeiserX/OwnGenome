@@ -77,6 +77,7 @@ Affected Medications:
     Diplotype: *1/*1
     Drugs with guidance in this PharmCAT report:
       - hydralazine [CPIC, Moderate]: Consider a starting total daily dose of at least 75 mg. Titrate up to 300 mg total daily hydralazine dose as tolerated. NAT2 rapid metabolizers typically require a 50-100% higher maintenance dose compared to poor metabolizers.
+        These doses are CPIC's for oral hydralazine in adults with resistant hypertension. CPIC found too little evidence for NAT2-based dosing in heart failure (https://doi.org/10.1002/cpt.70071).
       Recommendation text from CPIC (https://cpicpgx.org/, CC0 1.0) via PharmCAT. PharmCAT also carries PharmGKB (ClinPGx) content under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
     Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/
 

@@ -707,6 +707,41 @@ fn the_recommendation_is_the_called_diplotypes() {
     );
 }
 
+/// CPIC's NAT2 hydralazine rows carry PharmCAT's population `general`, but
+/// the guideline's doses are for oral hydralazine in adults with resistant
+/// hypertension, and CPIC gives no NAT2 dosing for heart failure. The row
+/// does not say `(general)`, and a line names the scope.
+#[test]
+fn the_hydralazine_row_names_the_indication_cpic_doses_for() {
+    let work = Scratch::new("hydralazine");
+    let rapid = "Consider a starting total daily dose of at least 75 mg.";
+    let data = with(
+        genes(vec![("NAT2", dip("*4", "*4", "Rapid Metabolizer"))]),
+        "drugs",
+        cpic_drugs(
+            "hydralazine",
+            vec![o(vec![
+                ("phenotypes", o(vec![("NAT2", s("Rapid Metabolizer"))])),
+                ("population", s("general")),
+                ("classification", s("Moderate")),
+                ("drugRecommendation", s(rapid)),
+            ])],
+        ),
+    );
+    let r = plain(&work, "HYDRALAZINE", &data);
+    let b = block(&r.rec, "NAT2");
+    assert!(
+        b.contains(&format!("- hydralazine [CPIC, Moderate]: {rapid}")),
+        "{b}"
+    );
+    assert!(!b.contains("(general)"), "{b}");
+    assert!(
+        b.contains("oral hydralazine in adults with resistant hypertension")
+            && b.contains("too little evidence for NAT2-based dosing in heart failure"),
+        "{b}"
+    );
+}
+
 // --- 3. layouts ----------------------------------------------------------------
 
 #[test]
