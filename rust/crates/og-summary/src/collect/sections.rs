@@ -283,6 +283,9 @@ pub enum Reading {
     /// table): the gene is not read.
     ExonNotRead(f64),
     NotOnReference,
+    /// A gene of the male-specific part of chrY in a sample whose sex
+    /// chromosomes show no Y ([`Callability::without_y`]): nothing to read.
+    NoY,
 }
 
 impl Reading {
@@ -292,13 +295,14 @@ impl Reading {
             Reading::NotRead(_) => "not read",
             Reading::ExonNotRead(_) => "exon not read",
             Reading::NotOnReference => "not on this reference",
+            Reading::NoY => "no Y chromosome",
         }
     }
 
     fn share(&self) -> Value {
         match self {
             Reading::Read(s) | Reading::NotRead(s) | Reading::ExonNotRead(s) => Value::Float(*s),
-            Reading::NotOnReference => Value::Null,
+            Reading::NotOnReference | Reading::NoY => Value::Null,
         }
     }
 }
@@ -323,6 +327,8 @@ pub struct Gene {
     /// Its worst coding exon, when step 16b measured exons and one was
     /// under the share.
     pub worst_exon: Option<WorstExon>,
+    /// On chrY outside the pseudoautosomal regions: only a Y carries it.
+    pub y_specific: bool,
 }
 
 /// The step that calls an owned gene, and what it left for this sample.
@@ -661,6 +667,7 @@ impl Callability {
                 owner_run,
                 reading,
                 worst_exon,
+                y_specific: y_specific(r),
             });
         }
         Ok(Callability {
@@ -670,13 +677,35 @@ impl Callability {
         })
     }
 
+    /// Marks the unread genes of the male-specific part of chrY as having
+    /// no Y chromosome to read, for a sample whose sex chromosomes show
+    /// none ([`super::no_y_chromosome`]). They then leave the count. A
+    /// gene there that was read says the Y is there after all, so nothing
+    /// is marked.
+    pub fn without_y(&mut self) {
+        let y = |g: &&mut Gene| g.y_specific && g.reading != Reading::NotOnReference;
+        if self
+            .genes
+            .iter_mut()
+            .filter(y)
+            .any(|g| matches!(g.reading, Reading::Read(_)))
+        {
+            return;
+        }
+        for g in self.genes.iter_mut().filter(y) {
+            g.reading = Reading::NoY;
+            g.worst_exon = None;
+        }
+    }
+
     fn to_json(&self) -> Value {
         let not_read = |owned: bool| {
             Value::Array(
                 self.genes
                     .iter()
                     .filter(|g| {
-                        !matches!(g.reading, Reading::Read(_)) && g.owner.is_some() == owned
+                        !matches!(g.reading, Reading::Read(_) | Reading::NoY)
+                            && g.owner.is_some() == owned
                     })
                     .map(|g| {
                         let who = if owned {
@@ -719,11 +748,20 @@ impl Callability {
             .iter()
             .filter(|g| matches!(g.reading, Reading::Read(_)))
             .count();
+        let no_y: Vec<Value> = self
+            .genes
+            .iter()
+            .filter(|g| g.reading == Reading::NoY)
+            .map(|g| Value::Str(g.gene.clone()))
+            .collect();
         let mut m = vec![
             ("min_depth", Value::Int(self.min_depth)),
             ("min_mapq", Value::Int(20)),
             ("min_share", Value::Float(CALLABLE_SHARE)),
-            ("catalog_genes", Value::Int(self.genes.len() as i128)),
+            (
+                "catalog_genes",
+                Value::Int((self.genes.len() - no_y.len()) as i128),
+            ),
             ("read", Value::Int(read as i128)),
             ("not_read", not_read(false)),
             ("not_read_owned", not_read(true)),
@@ -742,8 +780,67 @@ impl Callability {
         if let Some(n) = self.exons_checked {
             m.push(("exons_checked", Value::Int(n as i128)));
         }
+        // Only for a sample with no Y: the genes left out of the count.
+        if !no_y.is_empty() {
+            m.push(("no_y_chromosome", Value::Array(no_y)));
+        }
         obj(m)
     }
+}
+
+/// The pseudoautosomal regions of GRCh38's chrY (assets/par_grch38.bed):
+/// a gene in one is read from the X as well.
+const PAR_Y: [(u64, u64); 2] = [(10_000, 2_781_479), (56_887_902, 57_217_415)];
+
+/// Whether a catalog gene lies on chrY outside the pseudoautosomal regions.
+fn y_specific(r: &CatalogRow) -> bool {
+    if !matches!(r.chrom.as_str(), "chrY" | "Y") {
+        return false;
+    }
+    let Ok(start) = r.start.parse::<u64>() else {
+        return false;
+    };
+    !PAR_Y.iter().any(|&(a, b)| (a..b).contains(&start))
+}
+
+/// Whether the sample's sex chromosomes show no Y: somalier's chrY depth
+/// (step 33) or indexcov's chrY copy number reads no copy, no measure reads
+/// one, no read or declared sex is male, and at least one read sex is
+/// female. A female label alone is not enough, and conflicting or missing
+/// evidence keeps the chrY genes counted.
+pub fn no_y_chromosome(
+    qc: Option<&SampleQc>,
+    sex: Option<&SexCheck>,
+    declared: Option<&str>,
+) -> bool {
+    let mut copies = Vec::new();
+    let mut read_sexes = Vec::new();
+    if let Some(q) = qc {
+        let get = |k: &str| q.rows.get(k).and_then(|v| v.as_deref());
+        // The same floor of chrX sites the karyotype reading needs.
+        if let (Some(yr), Some(xs)) = (num(get("y_depth_ratio")), num(get("x_sites")))
+            && yr.is_finite()
+            && xs.is_finite()
+            && xs > 10.0
+        {
+            copies.push(2.0 * yr);
+        }
+        read_sexes.push(get("inferred_sex").unwrap_or("unknown"));
+    }
+    if let Some(s) = sex {
+        if let Ok(cn) = s.cn_chry.parse::<f64>()
+            && cn.is_finite()
+        {
+            copies.push(cn);
+        }
+        read_sexes.push(s.inferred_sex);
+    }
+    let male = |v: &str| v.eq_ignore_ascii_case("male");
+    !copies.is_empty()
+        && copies.iter().all(|&c| (0.0..=KARYOTYPE_TOL).contains(&c))
+        && read_sexes.iter().any(|v| v.eq_ignore_ascii_case("female"))
+        && !read_sexes.iter().any(|v| male(v))
+        && !declared.is_some_and(male)
 }
 
 // --- karyotype ---------------------------------------------------------------------

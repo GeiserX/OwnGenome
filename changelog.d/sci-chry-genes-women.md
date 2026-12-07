@@ -1,0 +1,1 @@
+- Gene callability no longer counts the 30 male-specific chrY genes as not read for a sample whose sex chromosomes show no Y (somalier or indexcov chrY depth under 0.3 copies, a female read sex, no male label); a female label alone, a male label or conflicting chrY evidence keeps them counted.

@@ -71,6 +71,22 @@ fn introns_line(d: &D<'_>) -> Result<String, Malformed> {
     })
 }
 
+/// The chrY genes the summary left out of the count, for a sample whose
+/// sex chromosomes show no Y.
+fn no_y_line(d: &D<'_>) -> Result<Option<String>, Malformed> {
+    let genes = super::clinvar::list_or_empty(d, "no_y_chromosome")?;
+    if genes.is_empty() {
+        return Ok(None);
+    }
+    let names = genes.iter().map(D::text).collect::<Result<Vec<_>, _>>()?;
+    Ok(Some(format!(
+        "Not counted ({}): the genes of the male-specific part of chrY. This sample's chrY depth \
+         shows no Y chromosome, so there is nothing there to read: {}",
+        names.len(),
+        names.join(", ")
+    )))
+}
+
 /// The lines of the text block and the card.
 pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
     let min = d.at("min_share")?.num()?;
@@ -83,6 +99,9 @@ pub fn lines(d: &D<'_>) -> Result<Vec<String>, Malformed> {
         d.s("min_depth")?,
         d.s("min_mapq")?
     )];
+    if let Some(line) = no_y_line(d)? {
+        out.push(line);
+    }
     out.push(introns_line(d)?);
     let nr = d.at("not_read")?.items()?;
     let listed = if nr.is_empty() {
@@ -171,6 +190,13 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             "Not read, no other caller".to_owned(),
             count_badge(not_read),
         ));
+        let no_y = super::clinvar::list_or_empty(&d, "no_y_chromosome")?.len();
+        if no_y > 0 {
+            body.push(Line::Stat(
+                "Not counted, no Y chromosome".to_owned(),
+                Inline::Text(format!("{no_y} chrY genes")),
+            ));
+        }
         let owned = d.at("not_read_owned")?.items()?;
         let counts = OwnerCounts::from_rows(owned.iter().map(|g| g.v));
         if counts.ran + counts.no_result > 0 {
