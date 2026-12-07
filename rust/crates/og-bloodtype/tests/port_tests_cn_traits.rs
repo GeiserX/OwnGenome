@@ -640,6 +640,19 @@ fn s03_abo() {
         ("O".into(), "O.01/O.02".into()),
     );
     c.eq(
+        "and the note says c.802G>A is also on the weak A allele ABO*AW.08",
+        has(
+            &o2.note("ABO"),
+            "c.802G>A is also carried by ABO*AW.08, a rare weak A allele",
+        ),
+        true,
+    );
+    c.eq(
+        "control: no c.802G>A, no ABO*AW.08 note",
+        has(&b.note("ABO"), "ABO*AW.08"),
+        false,
+    );
+    c.eq(
         "two B markers on one functional allele: not determined",
         run(&[vl("ABO_261", "0/1"), vl("ABO_803", "1/1")], &d2)
             .ph("ABO")
