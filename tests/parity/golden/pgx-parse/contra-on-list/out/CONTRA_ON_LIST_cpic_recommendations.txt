@@ -29,6 +29,7 @@ Drug Contraindications From Disease Variants (ClinVar hits, step 06):
 ------------------------------------------------------------------------
 
   WARNING: valproic acid -- POLG chr15:89300000 C>T, genotype 0/1, ClinVar Likely_pathogenic; ON THE MEDICATION LIST.
+    One heterozygous POLG variant is often a recessive carrier state, and the label's contraindication concerns POLG-related mitochondrial disease. Some POLG variants cause dominant disease, so review it with your clinician before taking or stopping valproate.
     The valproate label contraindicates it in people with mitochondrial disorders caused by POLG mutations, and in children under two suspected of a POLG-related disorder: valproate can cause acute liver failure in them. (provisional CPIC level A/B: no CPIC guideline covers this pair)
     https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=08a65cf4-7749-4ceb-6895-8f4805e2b01f
   In a recessive gene a WARNING needs both copies changed or two variants in the gene.

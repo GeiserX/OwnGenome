@@ -4,7 +4,8 @@
 //! - one heterozygous pathogenic variant in a recessive urea-cycle gene
 //!   (ASL, ASS1, CPS1, NAGS) makes a carrier: a NOTE, never a WARNING;
 //! - both copies changed, or two variants in the gene, give the WARNING;
-//! - one POLG variant still warns (a known valproate risk);
+//! - one POLG variant still warns (some POLG variants cause dominant
+//!   disease), with a line that one heterozygous variant is often a carrier;
 //! - SCN1A gives nothing: no label or guideline names it;
 //! - the CPIC level is printed as the provisional level it is.
 
@@ -136,6 +137,24 @@ fn one_polg_or_otc_variant_still_warns() {
             "{out:#?}"
         );
     }
+    // One heterozygous POLG variant is often a carrier: the warning says
+    // the label concerns POLG disease. OTC (X-linked) and two POLG
+    // variants get no such line.
+    let carrier = "One heterozygous POLG variant is often a recessive carrier state";
+    let one = lines(&[hit("POLG", "89300000", "T", "0/1")]);
+    assert!(
+        one.iter().any(|l| l.trim_start().starts_with(carrier)),
+        "{one:#?}"
+    );
+    let otc = lines(&[hit("OTC", "89300000", "T", "0/1")]);
+    assert!(!otc.iter().any(|l| l.contains(carrier)), "{otc:#?}");
+    let two = lines(&[
+        hit("POLG", "89300000", "T", "0/1"),
+        hit("POLG", "89300100", "T", "0/1"),
+    ]);
+    assert!(!two.iter().any(|l| l.contains(carrier)), "{two:#?}");
+    let hom = lines(&[hit("POLG", "89300000", "T", "1/1")]);
+    assert!(!hom.iter().any(|l| l.contains(carrier)), "{hom:#?}");
 }
 
 #[test]

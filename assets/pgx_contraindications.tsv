@@ -21,8 +21,9 @@
 # Note: what the label says.
 # Label_source: the FDA label (DailyMed) the note paraphrases.
 # Report_if: when a hit gives a WARNING. any: one variant does (POLG, where
-# one variant is a known valproate risk, and the X-linked OTC,
-# where a male has one copy and a female carrier can be affected).
+# some variants cause dominant disease, and the X-linked OTC,
+# where a male has one copy and a female carrier can be affected). One
+# heterozygous POLG variant adds a line that it is often a recessive carrier.
 # biallelic: the disorder is recessive, so the WARNING needs both copies
 # occupied by the same allele or two variants in the gene;
 # one heterozygous variant gives a carrier NOTE.

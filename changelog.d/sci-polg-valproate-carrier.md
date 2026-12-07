@@ -1,0 +1,1 @@
+- Step 27's valproate warning for one heterozygous POLG variant now says it is often a recessive carrier state and that the label concerns POLG-related mitochondrial disease.

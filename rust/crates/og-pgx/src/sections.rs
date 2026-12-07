@@ -737,6 +737,9 @@ fn both_copies(genotype: &str) -> bool {
 /// The lines for each pathogenic or likely pathogenic hit in a gene of the
 /// table. Each associated drug gets a `WARNING:` when the row's genotype
 /// rule is met, or a `NOTE:` when the hit leaves the disease unresolved.
+/// Said under the warning for one heterozygous POLG variant.
+pub const POLG_ONE_VARIANT: &str = "One heterozygous POLG variant is often a recessive carrier state, and the label's contraindication concerns POLG-related mitochondrial disease. Some POLG variants cause dominant disease, so review it with your clinician before taking or stopping valproate.";
+
 /// A recessive gene warns when a genotype shows both copies changed or
 /// when it holds two distinct variants; their phase is not known here, so
 /// two variants on one copy still warn. A drug whose names hold a name of
@@ -787,7 +790,15 @@ pub fn contraindication_lines(
                     h.clnsig.as_deref().unwrap_or("None")
                 );
                 match r.report_if {
-                    ReportIf::Any => lines.push(format!("  WARNING: {head}{on}.")),
+                    ReportIf::Any => {
+                        lines.push(format!("  WARNING: {head}{on}."));
+                        // Most POLG disease is recessive: one heterozygous
+                        // variant is often a carrier. Some POLG variants
+                        // cause dominant disease, so it still warns.
+                        if gene == "POLG" && n == 1 && !both_copies(&h.genotype) {
+                            lines.push(format!("    {POLG_ONE_VARIANT}"));
+                        }
+                    }
                     ReportIf::HemiOrHomozygous => {
                         let gt = h.genotype.trim();
                         let gt = gt.strip_prefix(['/', '|']).unwrap_or(gt);
