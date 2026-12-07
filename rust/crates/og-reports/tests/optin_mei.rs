@@ -26,8 +26,13 @@ TAF1\tchrX\t71439993\t71440993\t71440493\tSVA\tX-linked\tX-linked dystonia-parki
 ";
 
 /// chrom, bedcov start, end, gene, summed depth over the 1001 bases, reads.
-const DEPTH_30X: &str =
+const WINDOWS_30X: &str =
     "chr9\t105639155\t105640156\tFKTN\t30030\t200\nchrX\t71439992\t71440993\tTAF1\t30030\t200\n";
+
+/// [`WINDOWS_30X`] and 30x over the 100 bases on each side of each site.
+const DEPTH_30X: &str = "chr9\t105639155\t105640156\tFKTN\t30030\t200\nchrX\t71439992\t71440993\tTAF1\t30030\t200\n\
+     chr9\t105639556\t105639656\tFKTN\t3000\t40\nchr9\t105639656\t105639756\tFKTN\t3000\t40\n\
+     chrX\t71440393\t71440493\tTAF1\t3000\t40\nchrX\t71440493\t71440593\tTAF1\t3000\t40\n";
 
 /// One record as MEGAnE writes it.
 struct Rec<'a> {
@@ -319,6 +324,34 @@ fn bbs1_window_reports_the_evidence_without_assigning_the_disease_allele() {
         assert_eq!(calls[0]["subfamily"], expected);
         assert!(row["call"].contains(&format!("chr11:{pos}–{} {expected}", pos + 8)));
     }
+}
+
+/// The 30x window of FKTN and TAF1, with these summed depths over the 100
+/// bases on each side of each catalog site (FKTN left, FKTN right, TAF1
+/// left, TAF1 right).
+fn depth_with_flanks(sums: [u32; 4]) -> String {
+    format!(
+        "{WINDOWS_30X}chr9\t105639556\t105639656\tFKTN\t{}\t40\n\
+         chr9\t105639656\t105639756\tFKTN\t{}\t40\n\
+         chrX\t71440393\t71440493\tTAF1\t{}\t40\n\
+         chrX\t71440493\t71440593\tTAF1\t{}\t40\n",
+        sums[0], sums[1], sums[2], sums[3]
+    )
+}
+
+/// A window mean can come from its outer parts: with no reads beside the
+/// insertion site, or no depth measured there, nothing is said.
+#[test]
+fn a_gap_at_the_insertion_site_is_not_assessed() {
+    let gap = depth_with_flanks([3000, 0, 3000, 3000]);
+    let r = run("gap", &[], &gap);
+    assert_eq!(site(&r, "FKTN")["status"], "not assessed");
+    assert_eq!(site(&r, "TAF1")["status"], "not seen");
+    let thin = depth_with_flanks([900, 3000, 3000, 3000]);
+    assert_eq!(site(&run("thin-flank", &[], &thin), "FKTN")["status"], "not assessed");
+    let r = run("no-flanks", &[], WINDOWS_30X);
+    let all: Vec<&str> = r.1.iter().map(|x| x["status"].as_str()).collect();
+    assert_eq!(all, ["not assessed", "not assessed"]);
 }
 
 #[test]
