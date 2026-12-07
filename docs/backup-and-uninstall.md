@@ -4,7 +4,8 @@
 
 `GENOME_DIR` points to your OwnGenome data folder. Wait for any running analysis or scheduled re-check to finish before copying files.
 
-- Keep the whole folder for each sample you want to save, such as `hg002/`. It holds the inputs stored there, reports, results, indexes and run logs.
+- Keep each sample folder you want to save, such as `hg002/`. It holds the inputs stored there, reports, results, indexes and run logs.
+- If you ran family analysis, keep the family results folder beside the sample folders in the output directory. Nextflow names it `family/` by default or uses the name you set with `--family_name`.
 - Keep `pipeline_info/` if it exists. It holds the full run's Nextflow reports, traces and tool versions.
 - Keep original inputs, custom settings and references, and any reports or run folders you saved elsewhere. If a file is a symbolic link, also save the file or folder it points to.
 - Record the OwnGenome release you used. Keep the exact reference files used for any CRAM you save. Keep the database copies you used if you need those exact versions later.
@@ -13,31 +14,39 @@ If you use the live site, save its state folder to keep the live run history. Th
 
 ## Data you can get again
 
-Run `bin/og setup install "$GENOME_DIR"` from the OwnGenome checkout to replace the standard files below. On a fresh checkout, install `og` first with `./scripts/setup.sh --og`.
+Export `GENOME_DIR` in the shell where you run setup. On a fresh checkout, install `og` first with `./scripts/setup.sh --og`. From the checkout, run `bin/og setup install "$GENOME_DIR"` to replace the standard files below.
 
 | Folder | What setup can replace |
 | --- | --- |
 | `reference/` | The standard reference genome, indexes and shared data. Run the same optional installers again if you added extra reference data. |
+| `annotations/` | CADD, masked SpliceAI, REVEL and AlphaMissense scores. Run `bin/og setup install --annotation-scores "$GENOME_DIR"`. |
 | `annotsv_annotations/` | Shared AnnotSV data. To fetch just this data, run `bin/og setup install --annotsv-data "$GENOME_DIR"`. |
 | `clinvar/` | The ClinVar database and the files setup makes from it. Keep a copy if you need to preserve a past refresh. |
 | `downloads/` | Setup's copies of the archives it downloads. Setup fetches what it needs when installed files are missing. An existing install can skip a download if its files are already in place. |
 | `gnomad_mito/` | The gnomAD mitochondrial variant reference. |
 | `hla/` | The standard HLA reference files. |
+| `kir/` | The IPD-KIR database. Run `bin/og setup install --kir-data "$GENOME_DIR"`. |
 | `pcgr_data/` and `vep_cache/` | The PCGR/CPSR data bundle and VEP caches. To fetch just these, run `bin/og setup install --clinical-data "$GENOME_DIR"`. |
 | `prs_scores/` | The standard PGS Catalog scoring files. If you used the optional academic scores, run `bin/og setup install --prs-academic "$GENOME_DIR"` again. |
 | `roh_af/` | The allele-frequency panel for the runs of homozygosity (ROH) step. |
+| `somatic/` | GATK's somatic reference data. Run `bin/og setup install --somatic-data "$GENOME_DIR"`. |
 | `tools/` | The standard tools fetched by setup, such as `pgsc_calc`. Run the same optional installers again if you added other tools. |
 
 See the available installers in [Reference data setup](00-reference-setup.md). Save any files you put in these folders yourself. A download can change or go away, so keep a copy when you need to reproduce a run with the same data.
 
 ## Make and check a backup
 
-Use an empty folder on a private, encrypted drive outside `GENOME_DIR`. In this example, replace the backup path and `hg002` with your own values. Add the other sample folder names you want to keep. Leave `pipeline_info` out of the command if the folder is absent.
+Use an empty folder on a private, encrypted drive outside `GENOME_DIR`. In this example, replace the backup path and `hg002` with your own values. Add any other sample or family results folders you want to keep. Leave `pipeline_info` out of the command if the folder is absent.
+
+By default, Nextflow keeps temporary task files in `<sample>/nextflow/work/`, which can be large. The archive below skips this folder. It still includes results that OwnGenome published as copies or hard links outside `work/`. Keep the work folder by removing the `--exclude` option if you plan to resume the run with `-resume`.
+
+On Linux, if `shasum` is missing, use `sha256sum` and drop `-a 256` from each checksum command.
 
 ```bash
 cd "/path/to/private-backup" && (
   umask 077
-  tar -cf results.tar -C "${GENOME_DIR:?Set GENOME_DIR first}" hg002 pipeline_info &&
+  tar --exclude='*/nextflow/work' -cf results.tar \
+    -C "${GENOME_DIR:?Set GENOME_DIR first}" hg002 pipeline_info &&
     shasum -a 256 results.tar > results.tar.sha256
 )
 ```
@@ -48,7 +57,7 @@ Keep `results.tar` and `results.tar.sha256` together. Save the other files liste
 shasum -a 256 -c results.tar.sha256 && tar -tf results.tar
 ```
 
-Look for `results.tar: OK` and check that the list includes the sample folders and reports you need. Before deleting the originals, restore a copy and open a report from it.
+Look for `results.tar: OK` and verify that the archive lists each folder and report you need. Before deleting the originals, restore a copy and open a report from it.
 
 ## Restore on this computer or another one
 
@@ -63,7 +72,9 @@ shasum -a 256 -c results.tar.sha256 &&
 
 Open a restored HTML report in your browser. If you kept the live site state, copy it back to `.owngenome-live/` or the state folder you configured.
 
-If you plan to run OwnGenome again, install the [requirements](getting-started.md#install-the-requirements) and check out the release you saved. Restore any custom references and inputs. Update paths in your settings and samplesheets if the files moved. Run the setup commands above to fetch missing data, then run `bin/og setup check hg002` from the checkout with your sample name. Point any saved `GENOME_DIR` export at the restored folder.
+If you plan to run OwnGenome again, install the [requirements](getting-started.md#install-the-requirements) and check out the release you saved. Restore any custom references and inputs. Update paths in your settings and samplesheets if the files moved.
+
+Export `GENOME_DIR` with the restored path in the shell you use for setup. Update any saved `GENOME_DIR` export with that path too. From the checkout, use the setup commands above to fetch missing data. In the same shell, run `bin/og setup check hg002` with your sample name.
 
 ## Uninstall OwnGenome
 

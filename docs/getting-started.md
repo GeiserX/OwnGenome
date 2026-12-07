@@ -503,6 +503,7 @@ Setup and a full run create this layout. Some folders appear only when their ste
 
 ```
 ${GENOME_DIR}/
+  annotations/                         # Optional annotation scores (--annotation-scores)
   annotsv_annotations/                 # Shared AnnotSV annotation data
   clinvar/                             # Shared ClinVar database
     clinvar.vcf.gz                     # ClinVar database, as downloaded
@@ -510,8 +511,10 @@ ${GENOME_DIR}/
     clinvar_pathogenic_chr.vcf.gz      # chr-prefixed pathogenic subset that step 6 reads
     clinvar_pathogenic_chr.vcf.gz.tbi  # its index
   downloads/                           # Archives kept by setup
+  family/                              # Family analysis results (or the --family_name folder)
   gnomad_mito/                         # gnomAD mitochondrial variant reference
   hla/                                 # HLA reference files
+  kir/                                 # Optional IPD-KIR database (--kir-data)
   pcgr_data/                           # CPSR/PCGR data bundle (~7 GB)
   pipeline_info/                       # Nextflow run reports, traces and tool versions
   prs_scores/                          # Downloaded scoring files for step 25
@@ -519,6 +522,7 @@ ${GENOME_DIR}/
     GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
     GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
   roh_af/                              # Allele-frequency panel for step 11
+  somatic/                             # Optional GATK somatic data (--somatic-data)
   tools/                               # Downloaded tools such as pgsc_calc
   vep_cache/                           # VEP annotation cache (~30 GB)
   ${SAMPLE}/                           # Inputs and results for one sample
