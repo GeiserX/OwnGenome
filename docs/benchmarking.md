@@ -462,7 +462,7 @@ benchmark/
 
 ## Tips
 
-- **PASS filter and normalization are applied automatically.** The `benchmark-variants.sh` script filters to PASS variants and normalizes VCFs with `bcftools norm -m-both` before running `bcftools isec`. This decomposes MNPs and left-aligns indels for fairer comparison. Without this, representation differences between callers (especially FreeBayes) depress Jaccard values.
+- **PASS filter and normalization are applied automatically.** The `benchmark-variants.sh` script filters to PASS variants and normalizes VCFs with `bcftools norm -a -m-both` before running `bcftools isec`. This splits multiallelic records, splits MNPs into SNVs (`-a`) and left-aligns indels for fairer comparison. Without this, representation differences between callers (especially FreeBayes) depress Jaccard values. The pairwise numbers are still an exact overlap of the normalized records: a complex replacement two callers write in different ways counts as a disagreement. For haplotype-aware matching against a truth set, use the hap.py mode.
 - **hap.py handles normalization internally.** It decomposes complex variants and performs genotype-aware matching, so it is more accurate than raw `bcftools isec` for truth set evaluation.
 - **chr22 is representative but not definitive.** It is a good proxy for genome-wide performance on autosomes, but does not test difficult regions (centromeres, segmental duplications, sex chromosomes).
 - **Runtime scales with region size.** hap.py on chr22 alone is far quicker than on the full genome; neither has been timed here.

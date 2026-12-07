@@ -469,17 +469,20 @@ else
         print agree + 0 }'
   }
 
-  # Normalise each caller's VCF once (split multiallelics, left-align indels)
-  # for a fair comparison; every pair below reads the normalised copies.
+  # Normalise each caller's VCF once (split multiallelics, left-align indels,
+  # and -a: split an MNP such as FreeBayes' AC>GT into the SNVs another caller
+  # writes) for a fair comparison; every pair below reads the normalised
+  # copies. A complex replacement can still be written two ways.
   declare -a NORM_VCFS=()
   for i in $(seq 0 $((NUM_CALLERS - 1))); do
     NORM="/genome/${SAMPLE}/benchmark/.norm_${CALLER_NAMES[$i]}.vcf.gz"
     echo "Normalising ${CALLER_NAMES[$i]}..."
+    # shellcheck disable=SC2016  # $1-$3 are bash -c's own arguments, expanded inside the container
     run_in \
       --cpus 2 --memory 4g \
       "${BCFTOOLS_IMAGE}" \
       bash -euo pipefail -c \
-        'bcftools norm -m-both -f "$3" "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
+        'bcftools norm -a -m-both -f "$3" "$1" -Oz -o "$2" && bcftools index -f -t "$2"' \
         _ "${CALLER_VCFS[$i]/#$GENOME_DIR//genome}" "$NORM" "${REF_FASTA_C}"
     NORM_VCFS+=("$NORM")
   done

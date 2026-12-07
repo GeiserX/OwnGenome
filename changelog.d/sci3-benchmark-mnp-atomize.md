@@ -1,0 +1,1 @@
+- `benchmark-variants.sh` now splits MNPs into SNVs (`bcftools norm -a`) before its pairwise comparison, so a FreeBayes MNP and the same two SNVs from DeepVariant or GATK count as shared, not as three disagreements. The benchmarking guide says what `-m-both` and `-a` do, and that the pairwise numbers remain an exact overlap of normalized records.
