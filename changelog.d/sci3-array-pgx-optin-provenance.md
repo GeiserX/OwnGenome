@@ -1,0 +1,1 @@
+- A genotyping array VCF tagged `##source=OwnGenome-chip-to-vcf` or `##PGP_SOURCE=genotyping_array` no longer reaches PharmCAT and the CPIC lookup in Nextflow just because some of its records say FILTER PASS. It stays on the array review route, and PGx on array calls still needs `--allow_unfiltered true`.
