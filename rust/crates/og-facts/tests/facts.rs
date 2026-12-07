@@ -624,7 +624,10 @@ fn header(sample: &str) -> String {
 
 /// The run's folder with a calls VCF and an indexed gVCF of `gvcf_sample`,
 /// and a call-pair record from `record(hashes)`, or none.
-fn paired(name: &str, gvcf_sample: &str, record: Option<&dyn Fn(&[String]) -> String>) -> Built {
+/// Writes a call-pair record from the four file hashes.
+type Record<'a> = &'a dyn Fn(&[String]) -> String;
+
+fn paired(name: &str, gvcf_sample: &str, record: Option<Record<'_>>) -> Built {
     let dir = folder(name, &full_sections());
     let calls = header(SAMPLE);
     let gvcf = header(gvcf_sample);
