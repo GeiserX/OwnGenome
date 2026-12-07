@@ -1220,6 +1220,30 @@ fn copy_number_reports_distinguish_dosage_interval_and_missing_tables() {
         );
         assert!(!txt.contains("no deletion or duplication"));
     });
+    // A row of ClinGen's curated regions carries its score in the change's
+    // direction: a 15q11.2 BP1-BP2 gain is one ClinGen scores as unlikely to
+    // matter, unlike a 22q11.2 A-D loss.
+    d.put(INTERVALS, format!("{IV_COLS}15q11.2_BP1-BP2	15q11.2 recurrent region (BP1-BP2) (includes NIPA1)	chr15	22782170	23040134	called	3	2	duplication	2.96	.
+\
+        22q11.2_DGS_proximal_A-D	22q11.2 recurrent (DGS) region (proximal, A-D) (includes TBX1)	chr22	18924718	21111383	called	1	2	deletion	1.03	.
+"));
+    with_reports(&d, |txt, html| {
+        has(
+            txt,
+            &[
+                "chr15:22782171-23040134), 3 of 2 copies; ClinGen ISCA-37448: triplosensitivity score 40, dosage sensitivity unlikely (evaluated 2021-04-12)\n",
+                "chr22:18924719-21111383), 1 of 2 copies; ClinGen ISCA-37446: haploinsufficiency score 3, sufficient evidence (evaluated 2025-07-19)\n",
+                "ClinGen's scores (its region curation list of 2026-12-07) are for its curated regions. Read depth gives a copy estimate over the catalog's interval, not the breakpoints",
+            ],
+        );
+        has(
+            card(html, "SMN1/SMN2 Copy Number (Parascopy)"),
+            &[
+                "<td>duplication; ClinGen ISCA-37448: triplosensitivity score 40, dosage sensitivity unlikely (evaluated 2021-04-12)</td>",
+                "Read depth gives a copy estimate over the catalog&#x27;s interval, not the breakpoints",
+            ],
+        );
+    });
 }
 
 #[test]

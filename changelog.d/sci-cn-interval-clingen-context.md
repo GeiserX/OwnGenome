@@ -1,0 +1,1 @@
+- Both reports now print ClinGen's dosage score beside a changed copy-number interval row, in the change's direction (haploinsufficiency for a deletion, triplosensitivity for a duplication, e.g. "dosage sensitivity unlikely" for a 15q11.2 BP1-BP2 duplication), with its ISCA id and evaluation date, and say that read depth does not give the breakpoints.
