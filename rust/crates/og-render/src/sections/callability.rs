@@ -62,7 +62,9 @@ fn introns_line(d: &D<'_>) -> Result<String, Malformed> {
         ),
         Some(n) => format!(
             "{head}: the {} coding exons checked must pass too, and a gene with one that did not \
-             is listed as not read with that exon named.",
+             is listed as not read with that exon named. An exon passes on the same share, so up \
+             to a tenth of its bases, the two splice-site bases at each end included, can have \
+             fewer reads: a gene read here is not a check of each base.",
             n.text()?
         ),
         None => {

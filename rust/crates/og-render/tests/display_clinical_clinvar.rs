@@ -61,6 +61,11 @@ fn a_gene_whose_body_passed_names_the_exon_that_did_not() {
             "{report}"
         );
         assert!(report.contains("the 812 coding exons checked must pass too"));
+        // The exon share can hide unread splice-site bases: the report says so.
+        assert!(
+            report.contains("the two splice-site bases at each end included, can have fewer reads"),
+            "{report}"
+        );
     }
     assert!(text.contains("introns included"));
 }
