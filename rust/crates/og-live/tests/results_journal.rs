@@ -726,3 +726,73 @@ fn widgets_keep_their_source_values_and_have_browser_drawers() {
     .unwrap();
     assert_eq!(field(y, "path"), &want);
 }
+
+/// A card's long line list folds the lines that report an absence. A line
+/// about a call that was not made ("not determined", "not typed", "not
+/// called") is a gap, not an all-clear, so it stays in view: an HLA
+/// drug-safety allele that was not typed must not hide among the absent ones.
+/// Runs person.js's own `lineList` in node with a stand-in for the page.
+#[test]
+fn a_long_line_list_folds_absent_lines_but_keeps_unassessed_ones_in_view() {
+    let source = fs::read_to_string(repo().join("assets/live/person.js")).unwrap();
+    let start = source.find("  var LINES_SHOWN = ").unwrap();
+    let end = start + source[start..].find("\n  }\n").unwrap() + 4;
+    let list_code = &source[start..end];
+    if Command::new("node").arg("--version").output().is_err() {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "node is not on the PATH, and CI needs it for this check"
+        );
+        eprintln!("note: node is not on the PATH, so lineList is not run");
+        return;
+    }
+    let lines = [
+        "Coeliac DQ: not determined (HLA-DQA1 not typed)",
+        "DRB1*15:01 present: multiple sclerosis",
+        "A*31:01 absent: carbamazepine hypersensitivity",
+        "B*15:02 not determined (HLA-B not typed): carbamazepine Stevens-Johnson syndrome",
+        "B*57:01 not called: abacavir hypersensitivity",
+        "B*58:01 absent: allopurinol severe skin reactions",
+        "B*27 absent: ankylosing spondylitis",
+        "DRB1*01:01 absent: rheumatoid arthritis",
+    ];
+    let prog = format!(
+        "function el(tag, attrs, text) {{ return {{ tag: tag, attrs: attrs || {{}}, text: text, kids: [] }}; }}\n\
+         function add(p, c) {{ p.kids.push(c); return p; }}\n{list_code}\n\
+         var box = lineList(JSON.parse(process.argv[1]));\n\
+         var shown = box.kids[0].tag === 'ul' ? box.kids[0].kids.map(function (li) {{ return li.text; }}) : [];\n\
+         var fold = box.kids.filter(function (k) {{ return k.tag === 'details'; }})[0];\n\
+         console.log(JSON.stringify({{ shown: shown, folded: fold ? fold.kids[1].kids.map(function (li) {{ return li.text; }}) : [],\n\
+           summary: fold ? fold.kids[0].text : null }}));"
+    );
+    let arg = dumps(
+        &Value::Array(lines.iter().map(|l| Value::Str((*l).to_owned())).collect()),
+        &Default::default(),
+    )
+    .unwrap();
+    let out = Command::new("node")
+        .args(["-e", &prog, &arg])
+        .output()
+        .expect("node runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let got = loads(String::from_utf8(out.stdout).unwrap().trim()).unwrap();
+    let texts = |k: &str| -> Vec<String> {
+        list(field(&got, k)).iter().map(|v| text(v).to_owned()).collect()
+    };
+    let shown = texts("shown");
+    let folded = texts("folded");
+    for l in &lines {
+        let unassessed = ["not determined", "not typed", "not called"]
+            .iter()
+            .any(|w| l.contains(w));
+        let absent = l.contains(" absent");
+        if unassessed || !absent {
+            assert!(shown.contains(&(*l).to_owned()), "{l} folded: {got:?}");
+        } else {
+            assert!(folded.contains(&(*l).to_owned()), "{l} in view: {got:?}");
+        }
+    }
+    let summary = text(field(&got, "summary"));
+    assert!(summary.contains("absent"), "{summary}");
+    assert!(!summary.contains("not determined"), "{summary}");
+}
