@@ -58,15 +58,15 @@
 ## Structural Variants, Class 4 and 5 (AnnotSV)
 ---
   Class 4-5 SVs: 3 (single caller: 0, not known: 3; deletions on exon edges: 1; common: 1)
-  Moved to class 3 by step 05's rules, not counted above: 1
+  Set aside by step 05's rules, not counted above: 1
     DEL  1:1100-5100  class 5  GENE1, GENE2  support: not known (step 22's consensus cannot tell)
          on exon edges: exon 2
          benign-set AF 0.001 (gnomAD)
     DUP  2:150-880  class 4  GENE3  support: not known (step 22's consensus cannot tell)
     DEL  9:1-100  class 4  G9  support: not known (step 22's consensus cannot tell)
          benign-set AF 0.2 (gnomAD), common
-  Moved to class 3 by step 05's rules (from AnnotSV's class, with the reason):
-    INV 7:1-100  no gene  AnnotSV class 4 -> 3  (mhc: the MHC)
+  Set aside by step 05's rules (AnnotSV's class, with the reason; a rule doubts the call or its region and does not reclassify the variant):
+    INV 7:1-100  no gene  AnnotSV class 4, set aside  (mhc: the MHC)
   A class 4 or 5 SV made by one caller, a deletion on the exon edges of a transcript (the reads of a processed transcript or cDNA aligned across an intron) or one at 1% or more in AnnotSV's benign set is unlikely to be a rare pathogenic SV: check the reads before acting on it (docs/05-annotsv.md). Step 05's rules (assets/sv_rule_regions.tsv and the read-depth check) move a class 4 or 5 call to class 3 when it lies in a coding tandem repeat, an immunoglobulin or T-cell receptor locus or the MHC, names a pseudogene by a disease gene's alias, or its read depth does not show the change; those calls are listed apart with the reason and are not counted here.
 
 ## Mobile Element Insertions (step 50)
