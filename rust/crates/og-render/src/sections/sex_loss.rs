@@ -44,9 +44,19 @@ pub fn lines(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     let mut out = Vec::new();
     if num(d.get("loss_depth")?).is_some() {
         let ratio = num(d.get("depth_ratio")?).map_or_else(|| "?".to_owned(), |x| fixed(x, 3));
+        // The range holds the spread within this sample only. A depth bias
+        // between the sex chromosome's and the autosomes' regions in one
+        // library is not in it: the detection floor allows for that.
+        let bias = match num(d.get("floor")?) {
+            Some(_) => format!(
+                "; the {} floor allows for depth bias between libraries",
+                pct(d.get("floor")?)
+            ),
+            None => String::new(),
+        };
         out.push(format!(
-            "From depth: estimated share of the cells that lost {what} {} (95% range {} to {}); {} to \
-             autosome depth ratio {ratio}, {} expected",
+            "From depth: estimated share of the cells that lost {what} {} (95% range {} to {} from the \
+             spread within this sample{bias}); {} to autosome depth ratio {ratio}, {} expected",
             pct(d.get("loss_depth")?),
             pct(d.get("loss_depth_low")?),
             pct(d.get("loss_depth_high")?),

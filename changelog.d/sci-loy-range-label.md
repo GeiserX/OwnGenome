@@ -1,0 +1,1 @@
+- The loss-of-Y (or one X) depth range now says it holds the spread within the sample, and that the 10% detection floor allows for depth bias between libraries.
