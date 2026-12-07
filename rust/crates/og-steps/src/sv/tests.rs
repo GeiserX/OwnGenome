@@ -1393,6 +1393,14 @@ fn a_merge_of_one_event_is_written_as_survivor_wrote_it() {
     let head: Vec<&str> = out.lines().filter(|l| l.starts_with('#')).collect();
     assert_eq!(head.len(), 4, "{out}");
     assert_eq!(head[2], consensus_check::HEADER);
+    // What a vote means: one inversion junction, an insertion's site and size.
+    assert!(
+        head[2].contains("An INV is a junction-level record")
+            && head[2].contains("not on a whole reciprocal inversion")
+            && head[2].contains("Insertions match on site and size, not on the inserted sequence."),
+        "{}",
+        head[2]
+    );
     assert!(head[3].starts_with("#CHROM\t"));
     assert_eq!(
         c.to_string(),
