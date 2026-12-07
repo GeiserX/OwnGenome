@@ -66,7 +66,7 @@ Use Path A (FASTQ) for the most complete analysis, or Path C (VCF) if you only w
 
 ## Dante Labs
 
-[Dante Labs](https://dantelabs.com?via=owngenome) is an Italian company using Illumina NovaSeq. Standard Illumina output.
+[Dante Labs](https://dantelabs.com?via=owngenome) is an Italian company using Illumina NovaSeq. Standard Illumina output. If you are ordering a 30X WGS kit, codes `OWNGENOME` and `SERGIO` take **10% off** at checkout <sub>(affiliate link — may earn the author a small commission at no extra cost to you)</sub>.
 
 ### Known Issues
 

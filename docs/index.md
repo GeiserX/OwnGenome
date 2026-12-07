@@ -137,9 +137,9 @@ graph LR
 - A security problem: follow the [security policy](https://github.com/GeiserX/OwnGenome/blob/main/SECURITY.md), never a public issue.
 - What is planned: the [roadmap on GitHub](https://github.com/GeiserX/OwnGenome/blob/main/ROADMAP.md). Sending a fix or a new step: [CONTRIBUTING.md](https://github.com/GeiserX/OwnGenome/blob/main/CONTRIBUTING.md).
 
-## Support this project
+## Useful tools & discounts
 
-OwnGenome is free. [Support this project](support.md) lists the ways to help: a star, direct sponsorship, and offers from a sequencing vendor (10% off a 30X WGS kit) and from hosting providers.
+Looking for a 30X WGS kit (10% off with code `OWNGENOME` or `SERGIO`), encrypted off-site storage for raw FASTQ/BAM archives, or companion GeiserX tools? See [Tools & Discounts](tools.md).
 
 ## License
 
