@@ -507,7 +507,10 @@ fn explore(kind: &str, hg: &str) -> Value {
     if kind == "y" {
         hg = hg.split('*').next().unwrap_or("");
     }
-    if matches!(hg, "" | "." | "NA" | "insufficient markers") {
+    if matches!(
+        hg,
+        "" | "." | "NA" | "insufficient markers" | YLEAF_QC_REJECTED
+    ) {
         return Value::Array(Vec::new());
     }
     let q = quote(hg);
@@ -596,6 +599,10 @@ pub(super) fn haplocheck(path: &str) -> Result<(String, String), String> {
     Ok((dot("Contamination Status"), dot("Contamination Level")))
 }
 
+/// Yleaf's NA when it read markers but none of its placements passed its
+/// quality checks.
+const YLEAF_QC_REJECTED: &str = "no placement passed Yleaf's quality checks";
+
 pub fn y_haplogroup(c: &Ctx<'_>) -> Out {
     let Some(p) = c.find1(format!("y_haplogroup/{}_y_haplogroup.txt", c.s())) else {
         return Ok(None);
@@ -608,13 +615,22 @@ pub fn y_haplogroup(c: &Ctx<'_>) -> Out {
         ));
     };
     let hg = pycompat::num::py_strip(r.get("Hg").flatten().unwrap_or("")).to_owned();
+    // Yleaf writes NA both when too few markers had reads and when markers
+    // were read but no placement passed its quality checks (QC-1 to QC-3):
+    // only a count of valid markers tells them apart.
+    let markers = or_dot(r, "Valid_markers");
+    let read_some = pycompat::num::py_strip(&markers)
+        .parse::<u64>()
+        .is_ok_and(|n| n > 0);
     let v = Obj::new()
         .set(
             "haplogroup",
-            s(if hg.is_empty() || hg == "NA" {
-                "insufficient markers"
-            } else {
+            s(if !(hg.is_empty() || hg == "NA") {
                 &hg
+            } else if read_some {
+                YLEAF_QC_REJECTED
+            } else {
+                "insufficient markers"
             }),
         )
         .set("valid_markers", s(&or_dot(r, "Valid_markers")))

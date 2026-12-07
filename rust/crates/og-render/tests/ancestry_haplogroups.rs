@@ -170,7 +170,7 @@ fn no_call_has_no_link() {
     assert!(!txt.contains("yfull.com"), "{txt}");
     assert!(!page.contains("discover.familytreedna.com"));
     assert!(
-        txt.contains("insufficient markers"),
+        txt.contains("no placement passed Yleaf's quality checks"),
         "the Y section still says why:\n{txt}"
     );
 }
