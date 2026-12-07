@@ -39,9 +39,9 @@
 #   left empty when there is none.
 # high_prevalence: the antigen of the row most people carry, so lacking it is rare (ISBT's
 #   high-prevalence antigens Vel, Lan, Jra, H, k, Kpb, Jsb, Ku, Jk3, Lub, Dib, Coa; for platelets
-#   HPA-1a and the a antigen of HPA-4 and HPA-6 to -35 but -15, whose b antigen is a
-#   low-prevalence one). Step 41 lists first the systems where the genome predicts the person
-#   lacks one.
+#   HPA-1a and the a antigen of HPA-4 and HPA-6 to -35, whose b antigens are low-prevalence;
+#   not HPA-15, a common two-allele system with 15a and 15b each near half of alleles).
+#   Step 41 lists first the systems where the genome predicts the person lacks one.
 # null_on: for a null row of a system with two-allele sites (Kell, Kidd), the antigens the null
 #   allele is found with in the ISBT allele table, first choice first. Phase is not read, so a
 #   null copy is placed on a chromosome that carries them.
