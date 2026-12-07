@@ -27,6 +27,7 @@ Each release's changes, one `## X.Y.Z` entry per release (a date may follow the 
 
 ### Every change
 
+- Clarify how to refresh reports after converting older array data and when OwnHealth includes a condition name for combined findings.
 - `og mei report` now writes "copy number unclear (1 or 2)" in a catalog row's call when MEGAnE gives a passing insertion `CN=1.5`, its value for one or two copies it cannot tell apart. The `copies` column keeps 1.5 as it is, and whole copy numbers read as before.
 - Keep the ROH panel and index available while a run reads them. Rebuild symlinked index files and check records, wait for active fetches before deleting downloads, and report installation and cleanup failures separately.
 - Count visits to the hosted documentation with self-hosted Umami.
