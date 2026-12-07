@@ -385,6 +385,22 @@ pub(crate) fn mito_origin_needs_review(data: &Value) -> bool {
         || matches!(deletions, Some(Value::Array(rows)) if rows.iter().any(unresolved))
 }
 
+/// The viral card asks for attention on a call about the sample: an
+/// integrated HHV-6, viral DNA found or a few reads. The phiX lab control
+/// (added in the lab) and counts below the threshold stay listed in the card
+/// but raise nothing. The HHV-6 integration headline counts on its own, as
+/// the collector keeps it apart from the counted reads.
+fn viral_attention(data: &Value) -> bool {
+    let calls = [
+        "inherited integrated HHV-6 likely",
+        "viral DNA found",
+        "a few reads",
+    ];
+    let found = matches!(get(data, "found"), Some(Value::Array(rows))
+        if rows.iter().any(|r| get_str(r, "call").is_some_and(|c| calls.contains(&c))));
+    found || get_str(data, "hhv6").is_some_and(|h| h.starts_with("inherited integrated"))
+}
+
 /// `(text, attention)` of section `key` from its helper, `None` for a key
 /// without one. An error is a summary the helper cannot read.
 fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Malformed> {
@@ -437,7 +453,7 @@ fn line_of(key: &str, sm: &Summary) -> Result<Option<(Option<String>, bool)>, Ma
         "annotsv" => (Some(first(sec::annotsv::lines(&d)?)?), flag("count")),
         "viral" => (
             with_note(&sec::viral::lines(&x)?, VIRAL_NOTE),
-            flag("found"),
+            viral_attention(data),
         ),
         "archaic" => (Some(first(sec::archaic::lines(data)?)?), false),
         "lpa" => (Some(first(sec::lpa::lines(&x)?)?), false),
@@ -1357,6 +1373,47 @@ mod tests {
         // A summary written before the list existed reads as before.
         let old = carrier_headline(r#"{"genes_on_list": 3, "carriers": [], "set_aside": []}"#);
         assert_eq!(old.1, "info", "{}", old.0);
+    }
+
+    /// The viral headline of a summary whose viral section is `data`.
+    fn viral_headline(data: &str) -> (String, &'static str) {
+        let sec = format!(r#"{{"state": "ok", "title": "Viral DNA", "data": {data}}}"#);
+        let summary = og_render::model::Summary::parse(&format!(
+            r#"{{"databases": {{}}, "sections": {{"viral": {sec}}}}}"#
+        ))
+        .unwrap();
+        let raw = pycompat::json::loads(&sec).unwrap();
+        headline("viral", Some(&raw), &summary).unwrap()
+    }
+
+    #[test]
+    fn a_lab_control_or_a_count_below_threshold_asks_for_no_attention() {
+        let row = |virus: &str, call: &str, reads: &str| {
+            format!(
+                r#"{{"virus": "{virus}", "call": "{call}", "reads": "{reads}", "breadth": "0.0041", "copies_per_cell": "."}}"#
+            )
+        };
+        let data = |rows: &[String], hhv6: &str| {
+            format!(
+                r#"{{"hhv6": "{hhv6}", "human_depth": "30", "genomes": 3, "found": [{}]}}"#,
+                rows.join(", ")
+            )
+        };
+        let quiet = viral_headline(&data(
+            &[
+                row("phiX174", "lab control (phiX)", "5000"),
+                row("HHV-6B", "below threshold", "7"),
+            ],
+            "no integrated HHV-6",
+        ));
+        assert_eq!(quiet.1, "info", "{}", quiet.0);
+        let found = viral_headline(&data(
+            &[row("HBV", "viral DNA found", "400")],
+            "no integrated HHV-6",
+        ));
+        assert_eq!(found.1, "attention", "{}", found.0);
+        let ici = viral_headline(&data(&[], "inherited integrated HHV-6B likely"));
+        assert_eq!(ici.1, "attention", "{}", ici.0);
     }
 
     #[test]

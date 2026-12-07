@@ -1,0 +1,1 @@
+- The live viral card asks for attention only for a call about the sample (integrated HHV-6, viral DNA found, a few reads); the phiX lab control and counts below the threshold stay listed but no longer raise it.
