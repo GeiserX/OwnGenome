@@ -1,0 +1,1 @@
+- `og pgx mito-merge` no longer passes MT-RNR1 `Reference` to PharmCAT when a filtered insertion, deletion or multi-base change spans a named MT-RNR1 position; it holds the gene at No Result and logs the filtered record. A single-base change padded by another ALT of the same chrM site (`1555 AG>GG`) is now trimmed before it is matched to PharmCAT's names.

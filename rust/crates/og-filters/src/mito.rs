@@ -456,6 +456,23 @@ impl Called {
     }
 }
 
+/// An allele without the bases its REF and ALT share at the end, then at
+/// the start, each keeping one base: `1555 AG>GG` is `1555 A>G`,
+/// `1554 TA>TG` is `1555 A>G`.
+fn trimmed(mut pos: i128, r: &str, a: &str) -> (i128, String, String) {
+    let (mut r, mut a): (Vec<char>, Vec<char>) = (r.chars().collect(), a.chars().collect());
+    while r.len() > 1 && a.len() > 1 && r.last() == a.last() {
+        r.pop();
+        a.pop();
+    }
+    let mut k = 0;
+    while r.len() - k > 1 && a.len() - k > 1 && r[k] == a[k] {
+        k += 1;
+        pos += 1;
+    }
+    (pos, r[k..].iter().collect(), a[k..].iter().collect())
+}
+
 /// The MT-RNR1 call, if any, and the lines that say why.
 pub fn decide(
     recs: &[Rec],
@@ -481,9 +498,12 @@ pub fn decide(
             let mut c = s.chars();
             c.next().filter(|_| c.next().is_none())
         };
-        if let (Some(rb), Some(ab)) = (one(&r.ref_), one(&r.alt)) {
-            let Some((name, function)) = a.snv.get(&(r.pos, rb, ab)) else {
-                if !named.contains(&r.pos) && !a.other.contains(&r.pos) {
+        // A padded record (another ALT of the site set its REF) holds an
+        // SNV once the shared bases are trimmed.
+        let (pos, ref_, alt) = trimmed(r.pos, &r.ref_, &r.alt);
+        if let (Some(rb), Some(ab)) = (one(&ref_), one(&alt)) {
+            let Some((name, function)) = a.snv.get(&(pos, rb, ab)) else {
+                if !named.contains(&pos) && !a.other.contains(&pos) {
                     continue;
                 }
                 let reason = match r.filter.as_str() {
@@ -500,7 +520,7 @@ pub fn decide(
                     },
                 };
                 held.push(reason);
-                conflicts.push(r.pos..=r.pos);
+                conflicts.push(pos..=pos);
                 continue;
             };
             let (name, shown) = (name.clone(), shown);
@@ -522,7 +542,7 @@ pub fn decide(
                 Some(af) => {
                     calls.push(Called {
                         rank: Rank::of(function),
-                        pos: r.pos,
+                        pos,
                         name,
                         function: function.clone(),
                         shown,
@@ -532,30 +552,47 @@ pub fn decide(
                 }
             };
             if !matches!(reason, Held::BelowFloor { .. }) {
-                conflicts.push(r.pos..=r.pos);
+                conflicts.push(pos..=pos);
             }
             held.push(reason);
-            continue;
-        }
-        if r.filter != "PASS" && r.filter != UNRESOLVED_FILTER {
             continue;
         }
         let ref_len = i128::try_from(crate::chars(&r.ref_)).unwrap_or(i128::MAX);
         let start = r.pos;
         // An insertion sits between pos and pos + 1.
         let end = r.pos + ref_len.max(2) - 1;
+        // A filtered indel or MNV over a named or other position is not
+        // evidence of Reference either: it holds the call back as a
+        // filtered SNV does. One only near such a position does not.
+        let filtered = r.filter != "PASS" && r.filter != UNRESOLVED_FILTER;
+        let window = if filtered { 0 } else { NEAR_DELETION };
         let near = named
             .iter()
             .filter(|&&p| start <= p && p <= end)
             .chain(
                 a.other
                     .iter()
-                    .filter(|&&p| start - NEAR_DELETION <= p && p <= end + NEAR_DELETION),
+                    .filter(|&&p| start - window <= p && p <= end + window),
             )
             .min();
         if let Some(&pos) = near {
             let mnv = crate::chars(&r.ref_) == crate::chars(&r.alt);
-            held.push(Held::Near { shown, pos, mnv });
+            held.push(if filtered {
+                Held::Filtered {
+                    name: format!(
+                        "{} over m.{pos}",
+                        if mnv {
+                            "a multi-base change"
+                        } else {
+                            "an insertion or deletion"
+                        }
+                    ),
+                    shown,
+                    filter: r.filter.clone(),
+                }
+            } else {
+                Held::Near { shown, pos, mnv }
+            });
             conflicts.push(start..=end);
         }
     }
@@ -818,6 +855,74 @@ mod tests {
         assert!(lines[0].starts_with(
             "held back: an insertion or deletion (chrM:955 AC>A AF 1.000) at or near m.961"
         ));
+    }
+
+    /// A filtered indel or MNV over a named or `other` position is not
+    /// evidence of Reference: it holds the call back as a filtered SNV does.
+    #[test]
+    fn a_filtered_indel_at_a_named_position_holds_back_reference() {
+        let a = alleles();
+        let depth: HashMap<i128, i128> = [827, 961, 1095, 1555]
+            .into_iter()
+            .map(|p| (p, 500))
+            .collect();
+        let pass = rec(263, "A", "G", Some(1.0));
+        let filtered = |pos, r: &str, alt: &str| Rec {
+            filter: "weak_evidence".into(),
+            ..rec(pos, r, alt, Some(0.6))
+        };
+        // Control: nothing at the named positions gives Reference.
+        let (call, lines) = decide(
+            std::slice::from_ref(&pass),
+            1,
+            &a,
+            MIN_AF,
+            Some(&depth),
+            MIN_DEPTH,
+        );
+        assert_eq!(call.as_deref(), Some("Reference"), "{lines:?}");
+        for (r, why) in [
+            (
+                filtered(1554, "TAG", "T"),
+                "held back: an insertion or deletion over m.1555 (chrM:1554 TAG>T AF 0.600) is filtered (weak_evidence)",
+            ),
+            (
+                filtered(1554, "TA", "CG"),
+                "held back: a multi-base change over m.1555 (chrM:1554 TA>CG AF 0.600) is filtered (weak_evidence)",
+            ),
+            (
+                filtered(960, "TC", "T"),
+                "held back: an insertion or deletion over m.961 (chrM:960 TC>T AF 0.600) is filtered (weak_evidence)",
+            ),
+        ] {
+            let (call, lines) = decide(&[pass.clone(), r], 1, &a, MIN_AF, Some(&depth), MIN_DEPTH);
+            assert_eq!(call, None, "{lines:?}");
+            assert_eq!(lines[0], why);
+        }
+        // A filtered indel that only lies near a position, or away from
+        // every one, changes nothing.
+        for r in [filtered(955, "AC", "A"), filtered(300, "AC", "A")] {
+            let (call, lines) = decide(&[pass.clone(), r], 1, &a, MIN_AF, Some(&depth), MIN_DEPTH);
+            assert_eq!(call.as_deref(), Some("Reference"), "{lines:?}");
+        }
+    }
+
+    /// Another ALT of the site can pad an SNV's REF and ALT; the trimmed
+    /// SNV is named. A deletion beside it at the same site still holds it.
+    #[test]
+    fn a_padded_snv_is_named_once_trimmed() {
+        let a = alleles();
+        for (pos, r, alt) in [(1555, "AG", "GG"), (1554, "TA", "TG"), (1554, "TAG", "TGG")] {
+            let (call, lines) = decide(&[rec(pos, r, alt, Some(0.9))], 1, &a, MIN_AF, None, 20);
+            assert_eq!(call.as_deref(), Some("m.1555A>G"), "{r}>{alt}: {lines:?}");
+            assert!(
+                lines[0].contains(&format!("chrM:{pos} {r}>{alt}")),
+                "{lines:?}"
+            );
+        }
+        let recs = read_one("chrM\t1555\t.\tAG\tGG,A\t50\tPASS\t.\tGT:AF\t1/2:0.6,0.3");
+        let (call, lines) = decide(&recs, 1, &a, MIN_AF, None, 20);
+        assert_eq!(call, None, "{lines:?}");
     }
 
     #[test]
