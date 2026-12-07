@@ -91,10 +91,12 @@ SMN2 holds the same 21 bases 875,420 bases upstream, so the reads cannot tell an
 | `status` | When |
 |---|---|
 | `present` | 3 reads or more with G, and at least 5% of the reads |
-| `not seen` | 1 read with G or none |
+| `not seen` | 1 read with G or none, over at least the reads a negative needs at the agCN (below) |
 | `uncertain` | between the two |
-| `too little depth` | under 10 reads over the two positions |
+| `too little depth` | under 10 reads over the two positions, or 1 read with G or none under the reads a negative needs |
 | `not assessed` | the pileup could not be read, or the check failed |
+
+A single copy with G among all the SMN1 and SMN2 copies gives G in about 1 read in agCN, so a few reads can miss it. A negative therefore needs the fewest reads at which one such copy would give 1 G read or none less than 1 time in 20 (binomial): 10 at agCN 2, 18 at agCN 4, 22 at agCN 5 and 27 at agCN 6. Without a resolved agCN it takes 6 copies. Under that depth the table says `too little depth` and the message names the reads it needs.
 
 The message reads the marker beside the SMN1 psCN at exon 7 (filter `PASS` and quality 20 or more, from the first row of the SMN table whose region or homologous regions hold exon 7: the rule of the report's SMN1 line and of the Paraphase comparison): with two SMN1 copies it says whether the marker raises or lowers the chance of 2+0; with another count, or a psCN that is not resolved, it says the marker refines a two-copy result only. Every message ends with "This marker does not prove 2+0, and its absence does not rule 2+0 out." Both reports and the live person page print the marker right under the SMN1 copies: its state (`present` or `uncertain` with the reads that carry G and the copies, `not seen` with the reads, `too little depth`, or `not assessed`), the reader's message, and the caveat that the marker raises the chance that two SMN1 copies sit on one chromosome, does not prove 2+0, and that a carrier test in a clinical laboratory confirms it. Without the table (a run from before this reader) or with a table that has no known status, the line says `not assessed` with the reason. The live card also lists the SMN1 copies and the marker state as facts. The Nextflow `HTML_REPORT` gets the table from the `PARASCOPY` task the same way.
 
