@@ -793,3 +793,45 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	c-full	c-full.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	c-float-nan	c-float-nan.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	c-float-inf	c-float-inf.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	c-float--inf	c-float--inf.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	all	all.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	all-history	all-history.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-full	a-full.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-full	a-full.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-stale	a-stale.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-stale	a-stale.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-partial	a-partial.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-painting	a-painting.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-painting	a-painting.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-no-painting	a-no-painting.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-no-painting	a-no-painting.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-prs-raw	a-prs-raw.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-prs-raw	a-prs-raw.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-prs-sex	a-prs-sex.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-prs-sex	a-prs-sex.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-since	a-since.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-since	a-since.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	a-numbers	a-numbers.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-detected	s-sexloss-detected.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-detected	s-sexloss-detected.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-chrx	s-sexloss-chrx.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-chrx	s-sexloss-chrx.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-odd	s-sexloss-odd.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-odd	s-sexloss-odd.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-not-estimated	s-sexloss-not-estimated.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-gain-stale	s-sexloss-gain-stale.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-failed	s-sexloss-failed.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sexloss-failed	s-sexloss-failed.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-consumer-reasons	s-consumer-reasons.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-consumer-reasons	s-consumer-reasons.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-consumer-stale	s-consumer-stale.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-consumer-stale	s-consumer-stale.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sv-stale	s-sv-stale.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sv-stale	s-sv-stale.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sv-mixed	s-sv-mixed.html	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.
+report-render	s-sv-mixed	s-sv-mixed.txt	A negative haplocheck reads as no second mtDNA haplogroup detected, with a caveat on what it cannot detect.

@@ -8,7 +8,7 @@
 use pycompat::json::Value;
 
 use crate::model::{Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, py};
-use crate::notes::EXPLORE_NOTE;
+use crate::notes::{EXPLORE_NOTE, HAPLOCHECK_NOTE};
 use crate::sections::ancestry::{explore_html, explore_lines, get_text, need_text};
 use crate::sections::{y_tree, ystr};
 use crate::{html, text};
@@ -44,7 +44,7 @@ pub fn contamination_text(sec: &Section<'_>) -> Result<String, Malformed> {
     let word = match status {
         Value::Str(s) => match s.as_str() {
             "YES" => "YES, two mtDNA haplogroups in the reads (another person's DNA?)".to_owned(),
-            "NO" => "no".to_owned(),
+            "NO" => "no second mtDNA haplogroup detected".to_owned(),
             "ND" => "not determined".to_owned(),
             _ => s.clone(),
         },
@@ -58,6 +58,12 @@ pub fn contamination_text(sec: &Section<'_>) -> Result<String, Malformed> {
     };
     let level = get_text(sec.data, "contamination_level", ".", &path(sec))?;
     Ok(format!("{word} (level {level})"))
+}
+
+/// Whether haplocheck found no second mtDNA haplogroup: the negative its
+/// caveat qualifies.
+fn negative(sec: &Section<'_>) -> Result<bool, Malformed> {
+    Ok(matches!(sec.get("contamination_status")?, Some(Value::Str(s)) if s == "NO"))
 }
 
 /// The text report's mitochondrial block.
@@ -77,6 +83,9 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             "  Contamination (haplocheck): {}",
             contamination_text(&sec)?
         ));
+        if negative(&sec)? {
+            w.push(format!("  {HAPLOCHECK_NOTE}"));
+        }
         w.extend(
             explore_lines(sec.data, &p)?
                 .iter()
@@ -108,6 +117,9 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
                 Inline::Text(contamination_text(&sec)?),
             ),
         ];
+        if negative(&sec)? {
+            c.caveats.push(HAPLOCHECK_NOTE);
+        }
         let (links, note) = explore_html(sec.data, &p)?;
         c.body.extend(links);
         if note {
