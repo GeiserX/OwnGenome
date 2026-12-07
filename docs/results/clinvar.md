@@ -184,7 +184,7 @@ These are per-gene metrics (not per-variant) added to the clinical filter summar
 | pLI >= 0.9 | Loss-of-function intolerant | Same as LOEUF but older metric. LOEUF is preferred. |
 | mis_Z > 3.09 | Constrained for missense | Gene is intolerant to missense mutations — a REVEL-high missense here is more concerning |
 
-**Combining scores:** A rare variant (gnomAD AF < 0.01%) with CADD > 25, in a constrained gene (LOEUF < 0.35), with ClinVar pathogenic classification, is a high-confidence pathogenic finding. Any one of these alone is insufficient.
+**Combining scores:** These scores do not add up to a classification, and no one of them is required. For a variant ClinVar lists as pathogenic or likely pathogenic, the ClinVar record is the main evidence. Check that its condition fits the gene and the inheritance, and check its review status: an expert panel, a practice guideline or several submitters with no conflict carry the most weight. Then check your own call (genotype, depth, allele balance) and whether the number of copies fits the inheritance; a single copy of a recessive allele makes a carrier. The record cannot tell you that your call is real. CADD, REVEL, AlphaMissense and SpliceAI are supporting evidence at most (ACMG/AMP PP3 and BP4), useful for variants ClinVar has not classified; they do not lower a well-reviewed P/LP record. Gene constraint helps only for a loss-of-function variant in a gene where losing one copy causes disease. Many disease genes are not constrained, among them BRCA1 and BRCA2 (adult-onset cancer) and genes of recessive conditions such as CFTR and HFE. Rarity is no requirement either: some pathogenic founder and recessive alleles are above 0.01% in gnomAD.
 
 ---
 
