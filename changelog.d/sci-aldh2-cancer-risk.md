@@ -1,0 +1,1 @@
+- Traits: the one-copy ALDH2*2 (rs671) reading now says that drinking with this copy goes with a much higher risk of oesophageal squamous cell cancer than drinking without it, and that the flush fading with regular drinking does not lower that risk. It cites Brooks 2009. The two-copy reading does not make that claim. The row used to describe only the flush.
