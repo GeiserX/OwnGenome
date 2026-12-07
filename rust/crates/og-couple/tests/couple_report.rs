@@ -486,6 +486,49 @@ fn q318x_with_extra_rccx_modules_is_unresolved() {
     assert!(!report.contains("CYP21A2 carrier status unresolved"));
 }
 
+/// A called CYP21A2 table whose sites fell under step 35's read count gives
+/// a gap naming them, not a silent six-site negative.
+#[test]
+fn unread_cyp21a2_sites_are_a_gap() {
+    let f = Fixture::new();
+    let t = Dir::new("cyp21a2-unread");
+    let table = |read: &[&str]| {
+        let mut s = "metric\tvalue\nstatus\tcalled\ncyp21a2_copies\t2\nmodule_total\t4\n\
+                     expected_total\t4\nfinding\tnone\nconversion_sites\t.\n"
+            .to_owned();
+        for site in ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"] {
+            s += &if read.contains(&site) {
+                format!(
+                    "psv_PSV_{site}\t30 gene, 30 pseudogene, 0 other reads; copies 2 (2.00); ratio 1.00\n"
+                )
+            } else {
+                format!(
+                    "psv_PSV_{site}\t1 gene, 0 pseudogene, 0 other reads; copies . (.); ratio .\n"
+                )
+            };
+        }
+        s
+    };
+    let one = t.put("one.tsv", &table(&["In2G"]));
+    let all = t.put(
+        "all.tsv",
+        &table(&["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"]),
+    );
+    let (a, b) = (format!("A={one}"), format!("B={all}"));
+    let (rc, log, rows, report) =
+        empty_screen(&f, &t, "unread", &["--cyp21a2", &a, "--cyp21a2", &b]);
+    assert_eq!(rc, 0, "{log}");
+    assert_ne!(cell(&rows, "CYP21A2", "result"), "shared");
+    assert!(
+        report.contains(
+            "CYP21A2 deletion and conversions of A: CYP21A2 PSV sites not read (too few reads), \
+             so not assessed there: I172N, V237E, V281L, Q318X, R356W."
+        ),
+        "{report}"
+    );
+    assert!(!report.contains("conversions of B: CYP21A2 PSV sites not read"));
+}
+
 #[test]
 fn smn1_and_cyp21a2() {
     let f = Fixture::new();

@@ -552,6 +552,21 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
     b.reading = row
         .reading_word(finding.as_str())
         .replace("{sites}", &sites);
+    // Each site tests its own change: one read site says nothing of the
+    // others, so the reading names the sites under the read count.
+    let unread: Vec<String> = row
+        .psv
+        .iter()
+        .zip(&b.sites)
+        .filter(|(_, s)| s.estimate.is_none())
+        .map(|(p, s)| format!("{} ({})", s.name, p.text))
+        .collect();
+    if !unread.is_empty() {
+        b.reading += &format!(
+            "; not read (under {PSV_MIN_READS} reads), so not assessed there: {}",
+            unread.join(", ")
+        );
+    }
     b
 }
 

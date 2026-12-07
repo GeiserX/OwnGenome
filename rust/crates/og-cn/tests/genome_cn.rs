@@ -1997,3 +1997,49 @@ fn the_cyp21a2_mapq0_guard() {
         ("called", "none", "0.100", ".")
     );
 }
+
+/// One site read and five under 30 reads: the call goes ahead on that site,
+/// but the reading names the five as not read instead of a six-site
+/// negative.
+#[test]
+fn a_cyp21a2_call_names_the_sites_it_could_not_read() {
+    let r = cyp_row();
+    let (bed, pile) = cyp_fixture(&r, 4.0, &[]);
+    let keep: Vec<String> = [r.psv[0].gene_pos, r.psv[0].pseudo_pos]
+        .iter()
+        .map(|p| (p + 1).to_string())
+        .collect();
+    let thin: String = pile
+        .lines()
+        .map(|l| {
+            let c: Vec<&str> = l.split('\t').collect();
+            if keep.iter().any(|k| k == c[1]) {
+                format!("{l}\n")
+            } else {
+                format!("{}\t{}\tN\t1\tC\tI\n", c[0], c[1])
+            }
+        })
+        .collect();
+    let b = cyp_call(&bed, &thin, 0.1);
+    assert_eq!(
+        (b.v("status"), b.v("finding")),
+        (Some("called"), Some("none")),
+        "{b:?}"
+    );
+    let reading = b.v("reading").unwrap_or_default();
+    assert!(!reading.contains("six sites"), "{reading}");
+    assert!(
+        reading.contains("not read (under 30 reads), so not assessed there"),
+        "{reading}"
+    );
+    for s in &r.psv[1..] {
+        assert!(reading.contains(&s.name), "{} in {reading}", s.name);
+    }
+    assert!(!reading.contains(&r.psv[0].name), "{reading}");
+    // Every site read: no such clause.
+    let b = cyp_call(&bed, &pile, 0.1);
+    assert!(
+        !b.v("reading").unwrap_or_default().contains("not read"),
+        "{b:?}"
+    );
+}

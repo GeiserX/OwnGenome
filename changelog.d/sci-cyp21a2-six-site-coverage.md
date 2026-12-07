@@ -1,0 +1,1 @@
+- Step 35's CYP21A2 reading no longer claims a negative at "the six sites" when some of the six sites had too few reads (under 30). The reading names the sites it could not read as not assessed, and the couple screen lists them under what was not assessed.

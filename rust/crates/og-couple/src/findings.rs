@@ -918,6 +918,26 @@ fn cyp21a2_table(path: &str) -> Result<HashMap<String, String>, Die> {
     Ok(t)
 }
 
+/// The PSV sites of a called CYP21A2 table that were not read (a `psv_`
+/// row with no copies: under step 35's read count), in the catalog's
+/// order.
+fn unread_psv_sites(t: &HashMap<String, String>) -> Vec<String> {
+    const ORDER: [&str; 6] = ["In2G", "I172N", "V237E", "V281L", "Q318X", "R356W"];
+    let mut unread: Vec<String> = t
+        .iter()
+        .filter(|(_, v)| v.contains("copies . ("))
+        .filter_map(|(k, _)| k.strip_prefix("psv_PSV_").or(k.strip_prefix("psv_")))
+        .map(str::to_owned)
+        .collect();
+    unread.sort_by_key(|n| {
+        (
+            ORDER.iter().position(|o| o == n).unwrap_or(ORDER.len()),
+            n.clone(),
+        )
+    });
+    unread
+}
+
 /// Python's `repr()` of an optional string, for a message.
 fn py_repr(v: Option<&str>) -> String {
     match v {
@@ -1023,10 +1043,16 @@ pub fn cyp21a2(path: &str, list: &CarrierList) -> Result<Cyp21a2, Die> {
             if two { 2 } else { 1 },
         ));
     }
-    Ok(Cyp21a2 {
-        findings,
-        gap: None,
-    })
+    // Each site tests its own change, so a site under the read count is
+    // not assessed, whatever the others show.
+    let unread = unread_psv_sites(&t);
+    let gap = (!unread.is_empty()).then(|| {
+        format!(
+            "CYP21A2 PSV sites not read (too few reads), so not assessed there: {}",
+            unread.join(", ")
+        )
+    });
+    Ok(Cyp21a2 { findings, gap })
 }
 
 #[cfg(test)]
