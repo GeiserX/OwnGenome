@@ -510,8 +510,21 @@ fn the_example_report_has_three_non_normal_and_seven_unclassified_genes() {
     listed.sort_unstable();
     assert_eq!(
         listed,
-        ["CYP2D6", "HLA-B", "NAT2"],
-        "example: the medications section lists only the 3 non-normal genes"
+        ["CYP2D6", "CYP3A5", "HLA-B", "NAT2"],
+        "example: the medications section lists the 3 non-normal genes and the CYP3A5 expresser"
+    );
+    // CYP3A5 *1/*1 is a Normal Metabolizer, an expresser: CPIC's tacrolimus
+    // row for it raises the starting dose (Birdwell 2015, Table 2). It stays
+    // "normal" in the table and the counts, and is listed with its drugs.
+    assert_eq!(cell(&r.rows, "CYP3A5", 3), "normal");
+    let cyp3a5 = block(&r.rec, "CYP3A5");
+    assert!(
+        cyp3a5.contains("- tacrolimus [CPIC, Strong]: Increase starting dose 1.5 to 2 times"),
+        "example CYP3A5 *1/*1: the CPIC tacrolimus recommendation: {cyp3a5}"
+    );
+    assert!(
+        cyp3a5.contains("Note: a CYP3A5 Normal Metabolizer is an expresser."),
+        "{cyp3a5}"
     );
     let own = r
         .rec

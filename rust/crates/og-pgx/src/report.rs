@@ -80,6 +80,9 @@ pub struct GeneCall {
 /// How many unread positions the phenotype's mark names before `and N more`.
 const UNREAD_SHOWN: usize = 3;
 
+/// Why step 27 lists a CYP3A5 Normal Metabolizer with its drugs.
+pub const CYP3A5_EXPRESSER_NOTE: &str = "a CYP3A5 Normal Metabolizer is an expresser. Standard tacrolimus doses assume a non-expresser, so CPIC's tacrolimus guidance for this call is not standard dosing.";
+
 impl GeneCall {
     /// A call with one possible diplotype.
     pub fn single(gene: String, diplotype: String, phenotype: String, called: bool) -> Self {
@@ -142,6 +145,14 @@ impl GeneCall {
         } else {
             Status::Unclassified
         }
+    }
+
+    /// A complete CYP3A5 Normal Metabolizer call: a CYP3A5 expresser.
+    /// Standard tacrolimus doses assume a non-expresser, so CPIC's
+    /// tacrolimus guidance for it is not standard dosing (Birdwell 2015).
+    /// Its status stays normal; step 27 lists it with its drugs.
+    pub fn cyp3a5_expresser(&self) -> bool {
+        self.gene == "CYP3A5" && self.status() == Status::Normal
     }
 
     /// An outside call of a gene step 36 passes on.
@@ -654,6 +665,26 @@ fn variant_has_rsid(variant: &Value, rsid: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_complete_cyp3a5_normal_metabolizer_is_an_expresser() {
+        let call = |gene: &str, phenotype: &str| {
+            GeneCall::single(
+                gene.to_owned(),
+                "*1/*1".to_owned(),
+                phenotype.to_owned(),
+                true,
+            )
+        };
+        assert!(call("CYP3A5", "Normal Metabolizer").cyp3a5_expresser());
+        assert!(!call("CYP3A5", "Poor Metabolizer").cyp3a5_expresser());
+        assert!(!call("CYP2C19", "Normal Metabolizer").cyp3a5_expresser());
+        // A call that rests on unread positions is incomplete: no guidance.
+        let mut unread = call("CYP3A5", "Normal Metabolizer");
+        unread.unread.push("rs776746".to_owned());
+        assert_eq!(unread.status(), Status::Incomplete);
+        assert!(!unread.cyp3a5_expresser());
+    }
     use super::*;
     use pycompat::json::loads;
 

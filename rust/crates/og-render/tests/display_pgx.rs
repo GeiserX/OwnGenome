@@ -57,6 +57,38 @@ fn reports_count_and_name_a_cpic_call_with_unread_positions() {
     )));
 }
 
+#[test]
+fn reports_name_a_cyp3a5_expresser_beside_the_non_normal_calls() {
+    // CYP3A5 *1/*1 (Normal Metabolizer) is an expresser: CPIC raises its
+    // tacrolimus starting dose (Birdwell 2015). It stays normal in the counts.
+    let s = summary(
+        r#""cpic": {"state": "ok", "source": "cpic/TEST_cpic_summary.tsv", "data": {
+        "parse_failed": false, "non_normal": 0, "ambiguous": 0, "not_called": 0,
+        "genes": [{"gene": "CYP3A5", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"},
+                  {"gene": "CYP2C19", "diplotype": "*1/*1", "phenotype": "Normal Metabolizer", "status": "normal"}],
+        "warnings": []}}"#,
+        "null",
+    );
+    let txt = text::report(&s).expect("text report");
+    let page = html::report(&s).expect("HTML report");
+    let shown = format!("Normal Metabolizer{}", pgx::CYP3A5_EXPRESSER_MARK);
+    assert!(
+        txt.lines()
+            .any(|line| line.contains("CYP3A5") && line.ends_with(&shown)),
+        "{txt}"
+    );
+    assert!(page.contains(&format!(
+        "<td>CYP3A5</td><td>*1/*1</td><td>{}</td>",
+        og_render::escape::e(&shown)
+    )));
+    assert!(
+        !txt.lines()
+            .any(|line| line.contains("CYP2C19") && line.contains("*1/*1")),
+        "another gene's Normal Metabolizer is not listed"
+    );
+    assert!(txt.contains("Genes with a non-normal phenotype: 0"));
+}
+
 fn depth_line(shares: &str) -> String {
     let s = summary(
         &format!(

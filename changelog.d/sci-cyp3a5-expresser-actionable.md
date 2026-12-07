@@ -1,0 +1,1 @@
+- Step 27 and the report now list a CYP3A5 Normal Metabolizer (an expresser) with CPIC's tacrolimus guidance, which raises the starting dose, instead of hiding it among the normal genes.

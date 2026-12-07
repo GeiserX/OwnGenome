@@ -3,8 +3,8 @@
 use crate::guidance::{INDETERMINATE_NOTE, drug_guidance, drug_level_phenotype, drug_lines};
 use crate::pyio::{PyErr, basename, load_json};
 use crate::report::{
-    CYP2C19_REVIEW, GeneCall, Parsed, cyp2c19_core_matches, cyp2c19_review_call, parse_genes,
-    parse_genes_with_core_hold, related_drugs, text,
+    CYP2C19_REVIEW, CYP3A5_EXPRESSER_NOTE, GeneCall, Parsed, cyp2c19_core_matches,
+    cyp2c19_review_call, parse_genes, parse_genes_with_core_hold, related_drugs, text,
 };
 use crate::sections::{
     NO_CONVERSION, PHENOCONVERSION_GENES, Phenoconversion, compare_with_core_hold, consensus_lines,
@@ -652,10 +652,16 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
         .as_deref()
         .map(|t| contraindication_section(a, t))
         .unwrap_or_default();
-    let listed: Vec<&GeneCall> = by_status(Status::NonNormal).collect();
+    let listed: Vec<&GeneCall> = calls
+        .iter()
+        .filter(|c| c.status() == Status::NonNormal || c.cyp3a5_expresser())
+        .collect();
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
+        if c.cyp3a5_expresser() {
+            lines.push(format!("    Note: {CYP3A5_EXPRESSER_NOTE}"));
+        }
         lines.extend(drug_lines(c, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),
@@ -911,7 +917,7 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     println!(
         "Genes parsed: {}; non-normal: {}; ambiguous: {}; unclassified: {}; not called: {}{incomplete}",
         calls.len(),
-        listed.len(),
+        by_status(Status::NonNormal).count(),
         ambiguous.len(),
         unclassified.len(),
         uncalled.len()

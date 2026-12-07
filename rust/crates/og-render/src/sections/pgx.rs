@@ -193,8 +193,20 @@ pub fn pharmcat_html(s: &Summary) -> Result<HtmlPart, Malformed> {
 pub const CPIC_INCOMPLETE_LABEL: &str =
     "Genes called with positions PharmCAT never read (no drug guidance)";
 
-/// Non-normal, ambiguous and incomplete calls: (gene, diplotype, phenotype).
-fn unusual<'a>(sec: &Section<'a>) -> Result<Vec<[&'a Value; 3]>, Malformed> {
+/// Said after a CYP3A5 Normal Metabolizer: standard tacrolimus doses assume
+/// a non-expresser, so CPIC's guidance for an expresser is a higher dose.
+pub const CYP3A5_EXPRESSER_MARK: &str =
+    " (CYP3A5 expresser: CPIC's tacrolimus guidance is not standard dosing)";
+
+/// A CPIC row of a complete CYP3A5 Normal Metabolizer call: an expresser.
+fn cyp3a5_expresser(g: &Value) -> bool {
+    matches!(pycompat::value::get(g, "gene"), Ok(Some(Value::Str(gene))) if gene == "CYP3A5")
+        && matches!(pycompat::value::get(g, "status"), Ok(Some(Value::Str(s))) if s == "normal")
+}
+
+/// Non-normal, ambiguous and incomplete calls, and a CYP3A5 expresser:
+/// (gene, diplotype, phenotype) and the mark to print after the phenotype.
+fn unusual<'a>(sec: &Section<'a>) -> Result<Vec<([&'a Value; 3], &'static str)>, Malformed> {
     let mut out = Vec::new();
     for (i, g) in items(Some(sec.need("genes")?), "sections.cpic.data.genes")?
         .iter()
@@ -202,14 +214,19 @@ fn unusual<'a>(sec: &Section<'a>) -> Result<Vec<[&'a Value; 3]>, Malformed> {
     {
         let p = format!("sections.cpic.data.genes[{i}]");
         let st = need(g, "status", &p)?;
-        if matches!(st, Value::Str(status)
+        let expresser = cyp3a5_expresser(g);
+        if expresser
+            || matches!(st, Value::Str(status)
             if matches!(status.as_str(), "non-normal" | "ambiguous" | "incomplete"))
         {
-            out.push([
-                need(g, "gene", &p)?,
-                need(g, "diplotype", &p)?,
-                need(g, "phenotype", &p)?,
-            ]);
+            out.push((
+                [
+                    need(g, "gene", &p)?,
+                    need(g, "diplotype", &p)?,
+                    need(g, "phenotype", &p)?,
+                ],
+                if expresser { CYP3A5_EXPRESSER_MARK } else { "" },
+            ));
         }
     }
     Ok(out)
@@ -241,9 +258,9 @@ pub fn cpic_text(s: &Summary) -> Result<Vec<String>, Malformed> {
         {
             w.push(format!("  {CPIC_INCOMPLETE_LABEL}: {}", py(incomplete)?));
         }
-        for [g, d, p] in unusual(&sec)? {
+        for ([g, d, p], mark) in unusual(&sec)? {
             w.push(format!(
-                "    {} {} {}",
+                "    {} {} {}{mark}",
                 left(g, 10, "a CPIC gene")?,
                 left(d, 28, "a CPIC diplotype")?,
                 py(p)?
@@ -317,17 +334,18 @@ pub fn cpic_html(s: &Summary) -> Result<HtmlPart, Malformed> {
     if sec.state.ran() {
         let has_gene_details = truthy(sec.need("non_normal")?)
             || sec.get("ambiguous")?.is_some_and(truthy)
-            || incomplete.is_some();
+            || incomplete.is_some()
+            || unusual(&sec)?.iter().any(|(_, mark)| !mark.is_empty());
         let warnings = items(sec.get("warnings")?, "sections.cpic.data.warnings")?;
         if has_gene_details || (!parse_failed && !warnings.is_empty()) {
             let mut body = Vec::new();
             if has_gene_details {
                 let mut rows = Vec::new();
-                for [g, d, p] in unusual(&sec)? {
+                for ([g, d, p], mark) in unusual(&sec)? {
                     rows.push(vec![
                         Cell::Text(text_of(g, "a CPIC gene")?),
                         Cell::Text(text_of(d, "a CPIC diplotype")?),
-                        Cell::Text(text_of(p, "a CPIC phenotype")?),
+                        Cell::Text(text_of(p, "a CPIC phenotype")? + mark),
                     ]);
                 }
                 body.push(Line::Table(Table {

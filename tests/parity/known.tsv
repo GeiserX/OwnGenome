@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+pgx-parse	docs-example	out/EXAMPLE_cpic_recommendations.txt	a CYP3A5 Normal Metabolizer (expresser) is listed with CPIC's tacrolimus guidance, which is not standard dosing
+pgx-parse	example-vkorc1-ga	out/EXAMPLE_VKORC1_GA_cpic_recommendations.txt	a CYP3A5 Normal Metabolizer (expresser) is listed with CPIC's tacrolimus guidance, which is not standard dosing
