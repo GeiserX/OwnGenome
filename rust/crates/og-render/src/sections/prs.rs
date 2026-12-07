@@ -14,6 +14,7 @@ use crate::model::{
 };
 use crate::notes::PRS_ANCESTRY_NOTE;
 use crate::sections::ancestry::{Align, items, need_align, need_text, py_or};
+use crate::sections::apoe;
 use crate::{html, text};
 
 const PATH: &str = "sections.prs.data";
@@ -271,6 +272,25 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
     ))
 }
 
+/// The Alzheimer's disease score whose two largest weights are the APOE
+/// sites (rs429358, rs7412): its percentile can reveal the APOE result, so
+/// the reports keep it behind the APOE warning (og-mcp's `APOE_SCORE`).
+pub const APOE_SCORE: &str = "PGS000334";
+
+/// The warning before the APOE-driven score.
+fn apoe_score_warning() -> String {
+    format!(
+        "{} The Alzheimer's disease score ({APOE_SCORE}) is driven mostly by the two APOE sites, so \
+         its percentile can reveal the APOE result.",
+        apoe::APOE_WARNING
+    )
+}
+
+/// Whether a score row is the APOE-driven score.
+fn is_apoe_score(r: &Value) -> Result<bool, Malformed> {
+    Ok(need_text(r, "pgs_id", ROW)? == APOE_SCORE)
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(s, "prs", Some("Polygenic Risk Scores"))? else {
@@ -281,6 +301,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         return Ok(w);
     }
     let d = s.section("prs").data;
+    let mut apoe_lines = Vec::new();
     for r in scores(d)? {
         let condition = need_align(&r, "condition", 35, Align::Left, ROW)?;
         let n = |k: &str| count(&r, k);
@@ -307,7 +328,16 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
         } else {
             format!("  {e}")
         };
-        w.push(format!("{line}{pct}{eff}"));
+        if is_apoe_score(&r)? {
+            apoe_lines.push(format!("{line}{pct}{eff}"));
+        } else {
+            w.push(format!("{line}{pct}{eff}"));
+        }
+    }
+    // Last, after the APOE warning, as the traits section keeps APOE.
+    if !apoe_lines.is_empty() {
+        w.push(format!("  {}", apoe_score_warning()));
+        w.extend(apoe_lines);
     }
     w.push(format!("  {}", note(d)?));
     w.push(String::new());
@@ -326,6 +356,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let adjusted = get(d, "adjusted", PATH)?.is_some_and(truthy);
     let show_effect = adjusted && names_evaluations(&rs)?;
     let mut rows = Vec::new();
+    let mut apoe_rows = Vec::new();
     for x in &rs {
         let pct = percentile(x)?;
         let mut row = vec![
@@ -344,7 +375,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
         if show_effect {
             row.push(Cell::Text(effect(x)?.0));
         }
-        rows.push(row);
+        if is_apoe_score(x)? {
+            apoe_rows.push(row);
+        } else {
+            rows.push(row);
+        }
     }
     let mut head = [
         "Condition",
@@ -368,15 +403,30 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             }
         ),
         full: true,
-        body: vec![
-            Line::Table(Table {
-                head,
+        body: [
+            vec![Line::Table(Table {
+                head: head.clone(),
                 rows,
                 layout: Layout::RowLines,
                 ..Table::default()
-            }),
-            Line::Para(note(d)?),
-        ],
+            })],
+            // The APOE-driven score, folded away behind the APOE warning.
+            if apoe_rows.is_empty() {
+                Vec::new()
+            } else {
+                vec![Line::Folded(
+                    format!("{} Open to show it.", apoe_score_warning()),
+                    Table {
+                        head,
+                        rows: apoe_rows,
+                        layout: Layout::RowLines,
+                        ..Table::default()
+                    },
+                )]
+            },
+            vec![Line::Para(note(d)?)],
+        ]
+        .concat(),
         ..Card::default()
     };
     Ok(HtmlPart {
