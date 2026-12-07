@@ -1,0 +1,1 @@
+- Step 41's HNA-5 row no longer tells the common G/G genotype at ITGAL c.2372 (rs2230433) that it "lacks HNA-5b" and that such antibodies cause neonatal alloimmune neutropenia and TRALI. ISBT defines only HNA-5a, and no anti-HNA-5b complication is established. The note stays for C/C, which lacks HNA-5a.

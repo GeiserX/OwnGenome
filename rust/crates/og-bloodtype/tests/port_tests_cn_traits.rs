@@ -1844,6 +1844,35 @@ fn s16_each_two_allele_antigen_at_0_0_0_1_and_1_1() {
     c.done();
 }
 
+/// HNA-5: only HNA-5a is an ISBT-defined antigen, and only anti-HNA-5a has
+/// been tied to neonatal alloimmune neutropenia. The common G/G (HNA-5a, no
+/// c.2372C) gets no antibody note; C/C, which lacks HNA-5a, keeps it.
+#[test]
+fn hna5_names_a_risk_only_for_lacking_hna5a() {
+    let mut c = Checks::default();
+    let gg = run30(&[]);
+    let gc = run30(&[vl("HNA5_2372", "0/1")]);
+    let cc = run30(&[vl("HNA5_2372", "1/1")]);
+    c.eq("G/G phenotype", gg.ph("HNA-5"), "HNA-5(a+b-)".to_owned());
+    c.eq(
+        "G/G: no lacks note, no TRALI or neutropenia claim",
+        (
+            has(&gg.note("HNA-5"), "lacks"),
+            has(&gg.note("HNA-5"), "TRALI"),
+            has(&gg.note("HNA-5"), "neutropenia"),
+        ),
+        (false, false, false),
+    );
+    c.eq("G/C: no lacks note", has(&gc.note("HNA-5"), "lacks"), false);
+    c.eq("C/C phenotype", cc.ph("HNA-5"), "HNA-5(a-b+)".to_owned());
+    c.eq(
+        "C/C lacks HNA-5a and keeps the meaning",
+        cc.note("HNA-5").starts_with("lacks HNA-5a: ") && has(&cc.note("HNA-5"), "neutropenia"),
+        true,
+    );
+    c.done();
+}
+
 #[test]
 fn s17_a_person_who_lacks_an_antigen_gets_its_meaning() {
     let mut c = Checks::default();
