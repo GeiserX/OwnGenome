@@ -1596,6 +1596,11 @@ fn broken_cyp21a2_rows_are_refused() {
         .filter(|x| !x.starts_with("conversion="))
         .collect::<Vec<_>>()
         .join("|");
+    let no_copy: String = base["readings"]
+        .split('|')
+        .filter(|x| !x.starts_with("no_copy="))
+        .collect::<Vec<_>>()
+        .join("|");
     for (desc, col, val, err) in [
         (
             "a PSV site of two bases",
@@ -1619,6 +1624,12 @@ fn broken_cyp21a2_rows_are_refused() {
             "a psv row without a conversion reading",
             "readings",
             readings,
+            "a reading for each",
+        ),
+        (
+            "a psv row without a no-copy reading",
+            "readings",
+            no_copy,
             "a reading for each",
         ),
     ] {
@@ -1943,6 +1954,56 @@ fn the_cyp21a2_call_rests_on_the_psv_reads() {
         (b.v("status"), b.v("reason"), b.v("finding")),
         (Some("not assessed"), Some("between_counts"), None)
     );
+}
+
+/// Zero CYP21A2 copies with the gene's base at a low site (a 30 kb
+/// deletion on both chromosomes, a conversion on both, or one of each) is
+/// not a carrier pattern: the reading says so whatever the finding code.
+#[test]
+fn zero_cyp21a2_copies_are_not_read_as_a_carrier() {
+    let r = cyp_row();
+    for (total, a2, finding) in [
+        (
+            2.0,
+            &[("PSV_In2G", 0.0), ("PSV_I172N", 0.0)][..],
+            "deletion",
+        ),
+        (3.0, &[("PSV_In2G", 0.0)][..], "deletion"),
+        (4.0, &[("PSV_V281L", 0.0)][..], "conversion"),
+    ] {
+        let (bed, pile) = cyp_fixture(&r, total, a2);
+        let b = cyp_call(&bed, &pile, 0.1);
+        assert_eq!(
+            (b.v("status"), b.copies(), b.v("finding")),
+            (Some("called"), Some(0), Some(finding)),
+            "module total {total}: {b:?}"
+        );
+        let reading = b.v("reading").unwrap_or_default();
+        assert!(
+            !reading.contains("carrier status")
+                && !reading.contains("a carrier pattern for")
+                && !reading.contains("one CYP21A2 copy"),
+            "module total {total}: {reading}"
+        );
+        assert!(
+            reading.contains("both chromosomes") && reading.contains("21-hydroxylase deficiency"),
+            "module total {total}: {reading}"
+        );
+        assert!(reading.contains(a2[0].0), "the sites are named: {reading}");
+    }
+    // Control: one copy left keeps the carrier readings.
+    for (total, a2) in [
+        (3.0, &[("PSV_In2G", 1.0), ("PSV_I172N", 1.0)][..]),
+        (4.0, &[("PSV_In2G", 1.0)][..]),
+    ] {
+        let (bed, pile) = cyp_fixture(&r, total, a2);
+        let b = cyp_call(&bed, &pile, 0.1);
+        assert_eq!(b.copies(), Some(1));
+        assert!(
+            b.v("reading").unwrap_or_default().contains("carrier"),
+            "{b:?}"
+        );
+    }
 }
 
 #[test]

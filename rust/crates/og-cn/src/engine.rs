@@ -456,7 +456,8 @@ pub type SiteCounts = (u64, u64, u64);
 /// `deletion` when a site is low and the module total under the usual;
 /// `conversion` at the low sites when the module total is kept;
 /// `pseudogene_deletion` when the module total is under the usual with no
-/// low site; else `none`.
+/// low site; else `none`. A deletion or conversion with 0 copies takes the
+/// row's `no_copy` reading.
 pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts>) -> Block {
     b.sites = row
         .psv
@@ -549,9 +550,14 @@ pub fn psv_assess(row: &Locus, mut b: Block, counts: &HashMap<String, SiteCounts
         })
         .collect::<Vec<_>>()
         .join(", ");
-    b.reading = row
-        .reading_word(finding.as_str())
-        .replace("{sites}", &sites);
+    // No copy left with the gene's base at a low site is a change on both
+    // chromosomes, not the one-copy (carrier) reading of the finding.
+    let word = if copies == 0 && matches!(finding, Finding::Deletion | Finding::Conversion) {
+        crate::catalog::PSV_NO_COPY
+    } else {
+        finding.as_str()
+    };
+    b.reading = row.reading_word(word).replace("{sites}", &sites);
     b
 }
 

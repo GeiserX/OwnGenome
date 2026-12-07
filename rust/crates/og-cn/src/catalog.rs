@@ -39,6 +39,10 @@ pub const COLUMNS: [&str; 22] = [
 
 /// The findings a `call psv` row must have a reading for.
 pub const PSV_FINDINGS: [&str; 4] = ["none", "deletion", "conversion", "pseudogene_deletion"];
+/// The reading a `call psv` row gives a deletion or a conversion that leaves
+/// no copy with the gene's base at a low site: a change on both
+/// chromosomes, never the one-copy (carrier) reading.
+pub const PSV_NO_COPY: &str = "no_copy";
 
 /// What a row counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -504,10 +508,13 @@ pub fn parse_row(cells: &[&str]) -> Result<Locus, Error> {
     if is_psv
         && (psv.is_empty()
             || target_depth != "sum"
-            || !PSV_FINDINGS.iter().all(|f| readings.contains_key(*f)))
+            || !PSV_FINDINGS
+                .iter()
+                .chain(&[PSV_NO_COPY])
+                .all(|f| readings.contains_key(*f)))
     {
         return Err(Error(format!(
-            "{loc}: call psv needs PSV sites in details, target_depth sum (gene and pseudogene) and a reading for each of {}",
+            "{loc}: call psv needs PSV sites in details, target_depth sum (gene and pseudogene) and a reading for each of {}, {PSV_NO_COPY}",
             PSV_FINDINGS.join(", ")
         )));
     }
