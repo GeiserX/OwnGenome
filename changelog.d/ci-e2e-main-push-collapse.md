@@ -1,1 +1,1 @@
-- A burst of merges to main now runs the full E2E at most twice instead of once per merge. Waiting main runs collapse to the newest, which tests every change since the last main run that passed.
+- A burst of merges to main now keeps at most one full E2E run waiting instead of one per merge. The run that waits tests every change since the last main run that passed.

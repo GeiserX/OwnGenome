@@ -97,13 +97,14 @@ env:
 concurrency:
   # Main pushes share one group. A run that started always finishes; of the
   # runs still waiting, GitHub keeps only the newest and cancels the rest. A
-  # burst of merges then costs two full runs, not one per merge, and the
-  # newest run tests every change since the last run that passed
+  # burst of merges then keeps at most one run waiting, not one per merge,
+  # and the newest run tests every change since the last run that passed
   # (e2e-scope). A tagged commit whose waiting run was cancelled has no
-  # release evidence: re-run that run before the release.
+  # release evidence: re-run that run before the release. A re-run gets a
+  # group of its own, so it never cancels the newest waiting push run.
   # Pull request runs may be replaced as before. Dispatch and schedule runs
   # are in groups of their own event, so a push never cancels them.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'push' && github.run_attempt != '1') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
