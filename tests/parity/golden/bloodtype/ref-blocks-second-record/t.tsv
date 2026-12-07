@@ -5,7 +5,7 @@ RhCE	not determined	.	not determined	RHCE c.307C>T: covered (no VCF genotype; BA
 Kell	not determined	.	not determined	KEL c.578C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.841C>T: covered (no VCF genotype; BAM depth alone gives no allele call); KEL c.1790T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Duffy	not determined	.	not determined	ACKR1 c.125G>A: covered (no VCF genotype; BAM depth alone gives no allele call); ACKR1 c.-67T>C: covered (no VCF genotype; BAM depth alone gives no allele call)
 Kidd	not determined	.	not determined	SLC14A1 c.838G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
-MNS	M/N not determined S+s+	S/s	low	GYPA c.59T>C: covered (no VCF genotype; BAM depth alone gives no allele call); GYPA, GYPB and GYPE are near copies: short reads can misplace these calls
+MNS	M/N not determined S+s+	S/s	low	GYPA c.59T>C: covered (no VCF genotype; BAM depth alone gives no allele call); GYPA, GYPB and GYPE are near copies: short reads can misplace these calls; GYPB silencing alleles (GYPB*P2 c.270+5G>T, GYPB*NY and the GYPB deletion behind S-s-U-) are not read: S+ or s+ may not be expressed
 Lutheran	not determined	.	not determined	BCAM c.230G>A: covered (no VCF genotype; BAM depth alone gives no allele call)
 Diego	not determined	.	not determined	SLC4A1 c.2561C>T: covered (no VCF genotype; BAM depth alone gives no allele call)
 Dombrock	not determined	.	not determined	ART4 c.793G>A: covered (no VCF genotype; BAM depth alone gives no allele call)

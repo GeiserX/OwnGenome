@@ -1,0 +1,1 @@
+- Blood groups (step 41): an MNS row with S+ or s+ now notes that GYPB silencing alleles (GYPB*P2 c.270+5G>T, GYPB*NY, the GYPB deletion behind S-s-U-) are not read, so the S or s it calls may not be on the red cells.

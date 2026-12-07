@@ -793,3 +793,5 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+bloodtype	ref-blocks-second-record	t.tsv	An MNS row with S+ or s+ notes that GYPB silencing alleles are not read, so S or s may not be expressed.
+bloodtype	indexed-blocks	t.tsv	An MNS row with S+ or s+ notes that GYPB silencing alleles are not read, so S or s may not be expressed.

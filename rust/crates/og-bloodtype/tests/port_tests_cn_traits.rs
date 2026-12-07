@@ -577,6 +577,20 @@ fn s02_nothing_planted() {
         has(&nobam.note("RhD"), "deletes the whole RHD gene"),
         true,
     );
+    c.eq(
+        "MNS s+: the note says GYPB silencing alleles are not read",
+        has(&r.note("MNS"), "GYPB*P2 c.270+5G>T"),
+        true,
+    );
+    let ss = run(&[vl("GYPB_143", "0/1")], &rhd(2.0));
+    c.eq(
+        "MNS S+s+: the note says S or s may not be expressed",
+        (
+            ss.ph("MNS"),
+            has(&ss.note("MNS"), "S+ or s+ may not be expressed"),
+        ),
+        ("M-N+ S+s+".into(), true),
+    );
     c.done();
 }
 

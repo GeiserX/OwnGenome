@@ -1459,6 +1459,15 @@ pub fn predict(sites: &Genotyped, rhd: &RhdDepth, rhd_row: &Locus) -> Result<Vec
             (s, None) => system_null(null_system(s).expect("a system read from null rows"), sites),
         });
     }
+    // S/s is read from GYPB c.143 alone: a silenced GYPB allele carries the
+    // same marker but puts no S or s on the red cells.
+    if let Some(mns) = rows.iter_mut().find(|r| r.system == "MNS")
+        && (mns.phenotype.contains("S+") || mns.phenotype.contains("s+"))
+    {
+        mns.add_note(
+            "GYPB silencing alleles (GYPB*P2 c.270+5G>T, GYPB*NY and the GYPB deletion behind S-s-U-) are not read: S+ or s+ may not be expressed",
+        );
+    }
     if let Some(se) = rows.iter_mut().find(|r| r.system == "Secretor")
         && se.phenotype != NOT_DETERMINED
         && se.phenotype != NOT_ASSESSED
