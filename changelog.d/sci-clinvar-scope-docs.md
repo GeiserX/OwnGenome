@@ -1,0 +1,1 @@
+- The ClinVar screen docs now say what step 6 leaves out: ClinVar drug-response records and classifications given only to a haplotype or genotype. The star table gives one star to conflicting classifications too.

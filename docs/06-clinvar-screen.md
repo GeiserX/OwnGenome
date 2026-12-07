@@ -4,7 +4,7 @@
 Intersects your sample VCF against the ClinVar database of known pathogenic variants, identifying any positions where your genome carries a clinically reported disease variant.
 
 ## Why
-ClinVar is the most widely used public database of clinically reported variants. This screen catches pathogenic SNPs and indels that have been submitted by clinical labs — carrier status, dominant disease risk, and pharmacogenomic flags. Note that ClinVar entries vary in evidence quality (see star ratings in [interpreting-results.md](interpreting-results.md)).
+ClinVar is the most widely used public database of clinically reported variants. This screen catches pathogenic SNPs and indels that have been submitted by clinical labs — carrier status and dominant disease risk. It does not screen ClinVar's drug-response records; [step 7](07-pharmacogenomics.md) (PharmCAT) and [step 27](27-cpic-lookup.md) cover drug response. Note that ClinVar entries vary in evidence quality (see star ratings in [interpreting-results.md](interpreting-results.md)).
 
 ## Tool
 - **bcftools norm**, **isec** and **annotate** — split and left-align both files, keep the sample's records whose allele is in ClinVar, and copy ClinVar's gene, significance and review status onto them
@@ -164,6 +164,7 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 - A hit is only as good as the reads behind it. A flagged hit from the cDNA read check, a hit at a known lab-construct site, or a locus of the cDNA scan may come from contaminating DNA, not from your genome; check its reads before reading anything into it.
 - The always-report list holds six sites. A "ref" there is a reference call at that one position, not a clean result for the gene.
 - The screen sees only small variants in the VCF. Copy-number losses and gene deletions (for example SMN1 in spinal muscular atrophy) are invisible to it.
+- The screen checks alleles that ClinVar classifies on their own (`CLNSIG`). A classification ClinVar gives only to a haplotype or a genotype (two or more alleles together) is not screened: in ClinVar's VCF the member alleles carry it in `CLNSIGINCL`, which the subset does not read. A record classified only as drug response is outside the subset too. The CFTR R117H and 5T combination has its own line in [step 9](09-str-expansions.md#repeats-strchive-leaves-out-opt-in) when its opt-in repeats are sized.
 - A common allele with a P/LP record is often low-penetrance or misclassified. That holds for a heterozygous hit in a dominant gene as much as for a homozygous one, so read every hit with its gnomAD frequency, and look a hit up by hand when its frequency is unknown. The report's hit-count badge is never green for this reason.
 - The call floor reads only GQ and DP. A call above it can still be wrong (in a repeat, a segmental duplication or a region of no-calls), and a call below it can be right; the mark says to look at the reads.
 - Results are **research-grade**, not clinical diagnoses. Do not make medical decisions based solely on this output.
