@@ -221,10 +221,12 @@ enum Cell {
 
 /// What a read shows at `site`: [`Seen::Alt`], [`Seen::Ref`], or `None`
 /// when it shows neither or does not span the site. SNV and MNV compare
-/// the bases; a deletion is seen when every gap base is deleted and the
-/// base after it aligned with no insertion after the anchor, its reference
-/// when every gap base is aligned; an insertion by the bases inserted after
-/// the last anchor base, its reference when none are.
+/// the bases. An indel needs the anchor bases REF and ALT share, as REF has
+/// them. A deletion is seen when every gap base is deleted and the base
+/// after it aligned with no insertion after the anchor, its reference when
+/// every gap base is aligned and is REF's base, with no insertion in the
+/// gap; an insertion by the bases inserted after the last anchor base, its
+/// reference when none are.
 pub fn allele_at(r: &impl ReadView, site: &Site) -> Option<Seen> {
     allele_at_with(r, site, |i| r.base(i))
 }
@@ -313,7 +315,15 @@ fn allele_at_with(
         }
         shape => {
             let last = lo + site.anchor - 1;
-            bases(lo, lo + site.anchor)?;
+            let anchor: String = site
+                .ref_up
+                .chars()
+                .take(usize::try_from(site.anchor).ok()?)
+                .collect();
+            // Another base at the anchor is another allele (AC>G, not AC>A).
+            if bases(lo, lo + site.anchor)? != anchor {
+                return None;
+            }
             if let Shape::Ins(inserted) = shape {
                 base(last + 1)?;
                 let Some(got) = &ins[at(last)?] else {
@@ -331,7 +341,11 @@ fn allele_at_with(
             let gap = last + 1..hi;
             if gap.clone().all(|p| cell(p) == Cell::Deleted) {
                 Some(Seen::Alt)
-            } else if gap.clone().all(|p| base(p).is_some()) {
+            } else if bases(last + 1, hi)
+                .is_some_and(|got| Some(got.as_str()) == site.ref_up.get(anchor.len()..))
+                && gap.clone().all(|p| at(p).is_some_and(|i| ins[i].is_none()))
+            {
+                // REF's own bases, with nothing inserted among them.
                 Some(Seen::Ref)
             } else {
                 None
@@ -673,6 +687,44 @@ pub(crate) mod tests {
         // An insertion right after the anchor makes it unreadable.
         let ins = [&g[1100..=p], b"TT", &g[p + 4..1200]].concat();
         assert_eq!(allele_at(&read("i", 1100, "51M2I3D46M", &ins), &site), None);
+    }
+
+    #[test]
+    fn an_indel_needs_its_own_anchor_and_ref_bases() {
+        let g = genome(10_000);
+        let p = 1150;
+        let other = |b: u8| b"ACGT"[(b"ACGT".iter().position(|&c| c == b).unwrap() + 1) % 4];
+        // Deletion REF g[p..p+4] > ALT g[p].
+        let site = Site::new(p as i64, &s(&g[p..p + 4]), &s(&g[p..=p]));
+        let mut del = [&g[1100..=p], &g[p + 4..1200]].concat();
+        assert_eq!(
+            allele_at(&read("d", 1100, "51M3D46M", &del), &site),
+            Some(Seen::Alt)
+        );
+        // Another anchor base with the same deletion is another allele.
+        del[50] = other(del[50]);
+        assert_eq!(allele_at(&read("g", 1100, "51M3D46M", &del), &site), None);
+        // An undeleted read with another base in the gap is not REF.
+        let mut snv = g[1100..1200].to_vec();
+        snv[52] = other(snv[52]);
+        assert_eq!(allele_at(&read("x", 1100, "100M", &snv), &site), None);
+        // Nor is one with bases inserted inside the gap.
+        let inside = [&g[1100..p + 2], b"TT", &g[p + 2..1198]].concat();
+        assert_eq!(
+            allele_at(&read("n", 1100, "52M2I46M", &inside), &site),
+            None
+        );
+        // Another anchor base on an undeleted read is not REF either.
+        let mut anchor = g[1100..1200].to_vec();
+        anchor[50] = other(anchor[50]);
+        assert_eq!(allele_at(&read("a", 1100, "100M", &anchor), &site), None);
+        // Insertion REF g[p] > ALT g[p]TT.
+        let r = s(&g[p..=p]);
+        let site = Site::new(p as i64, &r, &format!("{r}TT"));
+        let mut with = [&g[1100..=p], b"TT", &g[p + 1..1149 + 51]].concat();
+        with[50] = other(with[50]);
+        assert_eq!(allele_at(&read("i", 1100, "51M2I49M", &with), &site), None);
+        assert_eq!(allele_at(&read("r", 1100, "100M", &anchor), &site), None);
     }
 
     #[test]
