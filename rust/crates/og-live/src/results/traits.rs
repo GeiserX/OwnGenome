@@ -57,8 +57,19 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 out.fact(LOW_GQ_LABEL, count.to_string());
             }
             for r in array(d, "rules")? {
+                let ancestry = if string(r, "ancestry") == "yes" {
+                    " (ancestry)"
+                } else {
+                    ""
+                };
+                let note = val(r, "note");
+                let note = if truthy(note) && string(r, "note") != "." {
+                    format!(" {}", text(note))
+                } else {
+                    String::new()
+                };
                 out.lines.push(format!(
-                    "{} ({} {}): {}. {}",
+                    "{} ({} {}): {}{ancestry}. {}{note}",
                     text(val(r, "trait")),
                     text(val(r, "gene")),
                     text_or(val(r, "rsids"), "").replace(',', ", "),
@@ -322,5 +333,29 @@ mod tests {
     fn explains_why_viral_reads_are_below_threshold() {
         let viral = card("viral", &summary()).unwrap();
         assert_eq!(viral.lines, [format!("HHV-6B: {THRESHOLD_NOTE}")]);
+    }
+
+    #[test]
+    fn rule_lines_keep_the_ancestry_mark_and_the_note() {
+        let summary = Summary::parse(
+            r#"{"sections": {"traits": {"data": {"rows": [], "rules": [
+                {"trait": "Iron overload", "gene": "HFE", "rsids": "rs1800562,rs1799945",
+                 "status": "called", "result": "C282Y/C282Y", "phase": "read_backed",
+                 "reading": "Two C282Y copies.", "ancestry": "yes",
+                 "note": "Penetrance note."},
+                {"trait": "Bitter taste", "gene": "TAS2R38", "rsids": "rs713598",
+                 "status": "called", "result": "PAV/AVI", "phase": "read_backed",
+                 "reading": "A taster.", "ancestry": "no", "note": "Haplotype note."}
+            ]}}}}"#,
+        )
+        .unwrap();
+        let traits = card("traits-panel", &summary).unwrap();
+        assert_eq!(
+            traits.lines,
+            [
+                "Iron overload (HFE rs1800562, rs1799945): C282Y/C282Y (phased from the reads) (ancestry). Two C282Y copies. Penetrance note.",
+                "Bitter taste (TAS2R38 rs713598): PAV/AVI (phased from the reads). A taster. Haplotype note.",
+            ]
+        );
     }
 }
