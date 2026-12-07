@@ -793,3 +793,55 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# ClinVar stars on secondary findings.
+report-render	all-history	all-history.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	all-nf	all-nf.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	all-nf	all-nf.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	all	all.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-full	cb-full.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-full	cb-full.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-nf	cb-nf.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-nf	cb-nf.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-nfbad	cb-nfbad.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-nfbad	cb-nfbad.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-notbi	cb-notbi.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-notbi	cb-notbi.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-quoted-dosage	cb-quoted-dosage.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-quoted-dosage	cb-quoted-dosage.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-quoted-interval	cb-quoted-interval.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-quoted-interval	cb-quoted-interval.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-quoted-smn	cb-quoted-smn.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-quoted-smn	cb-quoted-smn.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-unicode-contig	cb-unicode-contig.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	cb-unicode-contig	cb-unicode-contig.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-escape	m-clinical-escape.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-escape	m-clinical-escape.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-failed	m-clinical-failed.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-failed	m-clinical-failed.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-stale	m-clinical-stale.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-stale	m-clinical-stale.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-unreadable	m-clinical-unreadable.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinical-unreadable	m-clinical-unreadable.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinvar-freq-note	m-clinvar-freq-note.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinvar-many	m-clinvar-many.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinvar-many	m-clinvar-many.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinvar-none	m-clinvar-none.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-clinvar-none	m-clinvar-none.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-couple-empty	m-couple-empty.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-couple-empty	m-couple-empty.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-couple	m-couple.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-couple	m-couple.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-cpsr-none	m-cpsr-none.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-cpsr-none	m-cpsr-none.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-cpsr-noown	m-cpsr-noown.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-cpsr-noown	m-cpsr-noown.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-sf-notes	m-sf-notes.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-sf-notes	m-sf-notes.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-since-clinical	m-since-clinical.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-since-clinical	m-since-clinical.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-slivar-phase	m-slivar-phase.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-slivar-phase	m-slivar-phase.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-slivar-unphased	m-slivar-unphased.html	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
+report-render	m-slivar-unphased	m-slivar-unphased.txt	Each ClinVar row of the secondary-findings card shows its review stars, and a 0-star row asks for the classification to be checked.
