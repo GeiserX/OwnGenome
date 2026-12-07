@@ -77,8 +77,10 @@ rm -rf "${OUTDIR}/yleaf" "$OUT" "${OUTDIR}/${SAMPLE}_y_tree.txt" "${OUTDIR}/${SA
 TREE=false
 [ -s "${YTREE}/version.txt" ] && TREE=true
 # og y yleaf-positions writes Yleaf's marker positions and SAMTOOLS_IMAGE
-# makes the pileup Yleaf would make (its flags at its default quality 20), in
-# the run that also writes the chrY BAM. Yleaf then reads that pileup where it
+# makes the pileup Yleaf would make (its flags at its default quality 20,
+# written out as -A -B -Q20 -q1: Yleaf fuses them as -ABQ20q1, which samtools
+# reads as -Q "20q1" and so keeps reads of mapping quality 0), in the run
+# that also writes the chrY BAM. Yleaf then reads that pileup where it
 # keeps its own (-rp), offline: --ref-fasta names the reference so it
 # downloads none (it never reads a BAM's sequence), --no-update-check skips
 # GitHub. It stops on an empty pileup, so with no read at any marker
@@ -95,8 +97,9 @@ if $TREE; then
     /pgp-bin/og y tree-positions --tree-dir "$(cpath "$YTREE")" "${O}/tree_positions.txt"
 fi
 echo "[2/3] Pileup at those positions, and the chrY reads as their own BAM (samtools)..."
+# shellcheck disable=SC2016  # expanded by the inner bash
 run_in --cpus 1 --memory 2g "$SAMTOOLS_IMAGE" bash -euo pipefail -c \
-  'samtools idxstats "$1" > "$2/idxstats.txt" && samtools mpileup -l "$2/positions.txt" -ABQ20q1 "$1" > "$2/pileup.txt"
+  'samtools idxstats "$1" > "$2/idxstats.txt" && samtools mpileup -l "$2/positions.txt" -A -B -Q20 -q1 "$1" > "$2/pileup.txt"
    samtools view -b -o "$3" "$1" chrY && samtools index "$3"' \
   _ "$(cpath "$BAM")" "$O" "$(cpath "$CHRY")"
 if $TREE; then

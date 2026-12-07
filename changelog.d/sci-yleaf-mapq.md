@@ -1,0 +1,1 @@
+- Step 37 and the Nextflow `Y_PILEUP` task now write Yleaf's samtools flags out as `-A -B -Q20 -q1`, so reads of mapping quality 0, which could align equally well elsewhere, no longer count toward the Yleaf haplogroup. Yleaf's own fused `-ABQ20q1` left the mapping-quality filter off.

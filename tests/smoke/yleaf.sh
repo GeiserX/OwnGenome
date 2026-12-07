@@ -8,7 +8,7 @@
 # sha256 (YLEAF_DATA_SHA256), and checks what the steps rely on: the marker
 # table and the tree in the archive are the ones this Yleaf predicts with,
 # and this Yleaf still has the options, the pileup file and the samtools
-# flags the steps use.
+# flags the steps write out.
 set -eu
 v=$YLEAF_DATA_VERSION
 t=$(mktemp -d)

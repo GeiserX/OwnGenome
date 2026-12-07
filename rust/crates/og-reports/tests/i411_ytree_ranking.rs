@@ -424,9 +424,11 @@ fn the_tree_pileup_flags_are_written_out() {
                 assert_eq!(fused_after_q(code), None, "{f}:{}: {line}", n + 1);
                 assert!(code.contains(" -A -Q20 -q20 "), "{f}:{}: {line}", n + 1);
             } else {
-                // Yleaf's own pileup keeps Yleaf's flags byte for byte (the
-                // YLEAF_IMAGE smoke row checks them against Yleaf's source).
-                assert!(code.contains(" -ABQ20q1 "), "{f}:{}: {line}", n + 1);
+                // Yleaf's pileup has Yleaf's flags written out: Yleaf fuses
+                // them as -ABQ20q1, which samtools reads as -Q "20q1" and so
+                // keeps reads of mapping quality 0.
+                assert_eq!(fused_after_q(code), None, "{f}:{}: {line}", n + 1);
+                assert!(code.contains(" -A -B -Q20 -q1 "), "{f}:{}: {line}", n + 1);
             }
         }
     }
