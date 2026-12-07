@@ -1,0 +1,1 @@
+- The ClinVar screen (step 06 and the Nextflow module) now screens the conflicting-classification subset on its own contigs too. Before, a conflicting record on a contig the P/LP file held no record on was dropped, and the conflicting table could read as checked with nothing found.

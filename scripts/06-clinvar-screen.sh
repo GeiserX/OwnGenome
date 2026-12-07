@@ -112,19 +112,31 @@ bcftools_run() {
   run_in ${opt[@]+"${opt[@]}"} --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" "$@"
 }
 
-# Step 0: the contigs both files hold records on, that the reference has too.
-# bcftools norm stops at the first record whose contig the reference lacks (a
-# vendor scaffold, ClinVar's NT_ contigs), and a record on a contig the other
-# file lacks cannot match anyway. No contig in common would give zero hits that
-# look clean, so the step stops and says which file is named the other way.
+# Step 0: the contigs the sample and a ClinVar file both hold records on, that
+# the reference has too. bcftools norm stops at the first record whose contig
+# the reference lacks (a vendor scaffold, ClinVar's NT_ contigs), and a record
+# on a contig neither ClinVar file has cannot match anyway. No contig in common
+# with the P/LP file would give zero hits that look clean, so the step stops and
+# says which file is named the other way.
 REF_CONTIGS=$(cut -f1 "${REF}.fai" | sort -u)
 SAMPLE_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$VCF")" | awk '$3 > 0 {print $1}' | sort -u)
 CLINVAR_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CLINVAR")" | awk '$3 > 0 {print $1}' | sort -u)
-# ClinVar's side depends on the reference only, so the normalised copy below
-# stays valid for every sample.
-CLINVAR_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
+# ClinVar's side depends on the reference and the ClinVar files only, so the
+# normalised copy below stays valid for every sample.
+PLP_KEEP=$(comm -12 <(printf '%s\n' "$CLINVAR_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
+SAMPLE_PLP=$(comm -12 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$PLP_KEEP") | grep . || true)
+# The conflicting subset (step 3c) is screened on its own contigs too: a contig
+# the P/LP file holds no record on can still hold a conflicting record that a
+# lab calls pathogenic. The extra contigs hold no P/LP record, so the hits stay
+# the same.
+CONF_KEEP=''
+if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
+  CONF_CONTIGS=$(bcftools_run bcftools index -s "$(cpath "$CONFLICTING")" | awk '$3 > 0 {print $1}' | sort -u)
+  CONF_KEEP=$(comm -12 <(printf '%s\n' "$CONF_CONTIGS") <(printf '%s\n' "$REF_CONTIGS") | grep . || true)
+fi
+CLINVAR_KEEP=$(printf '%s\n' "$PLP_KEEP" "$CONF_KEEP" | grep . | sort -u || true)
 SAMPLE_KEEP=$(comm -12 <(printf '%s\n' "$SAMPLE_CONTIGS") <(printf '%s\n' "$CLINVAR_KEEP") | grep . || true)
-if [ -z "$SAMPLE_KEEP" ]; then
+if [ -z "$SAMPLE_PLP" ]; then
   echo "ERROR: ${VCF} and ${CLINVAR} have no contig name in common." >&2
   echo "  Sample contigs:  $(printf '%s\n' "$SAMPLE_CONTIGS" | head -3 | tr '\n' ' ')..." >&2
   echo "  ClinVar contigs: $(printf '%s\n' "$CLINVAR_CONTIGS" | head -3 | tr '\n' ' ')..." >&2

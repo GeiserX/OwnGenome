@@ -108,15 +108,25 @@ process CLINVAR_SCREEN {
     """
     set -euo pipefail
 
-    # Step 0: the contigs both files hold records on, that the reference has too.
-    # No contig in common would give zero hits that look clean, so stop and say
-    # which file is named the other way.
+    # Step 0: the contigs the sample and a ClinVar file both hold records on, that
+    # the reference has too. No contig in common with the P/LP file would give
+    # zero hits that look clean, so stop and say which file is named the other way.
     cut -f1 ${reference_fai} | sort -u > ref_contigs.txt
     bcftools index -s ${vcf} | awk '\$3 > 0 { print \$1 }' | sort -u > sample_contigs.txt
     bcftools index -s ${clinvar} | awk '\$3 > 0 { print \$1 }' | sort -u > clinvar_contigs.txt
-    comm -12 clinvar_contigs.txt ref_contigs.txt > clinvar_keep.txt
+    comm -12 clinvar_contigs.txt ref_contigs.txt > plp_keep.txt
+    comm -12 sample_contigs.txt plp_keep.txt > sample_plp.txt
+    # The conflicting subset (step 3c) is screened on its own contigs too: a contig
+    # the P/LP file holds no record on can still hold a conflicting record that a
+    # lab calls pathogenic. The extra contigs hold no P/LP record, so the hits stay
+    # the same.
+    cp plp_keep.txt clinvar_keep.txt
+    if [ "${has_conflicting}" = yes ]; then
+        bcftools index -s clinvar_conflicting_plp.vcf.gz | awk '\$3 > 0 { print \$1 }' | sort -u \
+            | comm -12 - ref_contigs.txt | sort -u - plp_keep.txt > clinvar_keep.txt
+    fi
     comm -12 sample_contigs.txt clinvar_keep.txt > sample_keep.txt
-    if [ ! -s sample_keep.txt ]; then
+    if [ ! -s sample_plp.txt ]; then
         echo "ERROR: ${vcf} and ${clinvar} have no contig name in common." >&2
         echo "  Sample contigs:  \$(awk 'NR <= 3' sample_contigs.txt | paste -sd' ' -) ..." >&2
         echo "  ClinVar contigs: \$(awk 'NR <= 3' clinvar_contigs.txt | paste -sd' ' -) ..." >&2
