@@ -1,1 +1,2 @@
 pgx_mito_merge: MT-RNR1 m.1555A>G passed to PharmCAT as an outside call (heteroplasmic, chrM:1555 A>G AF 0.400; Increased risk of aminoglycoside-induced hearing loss); CPIC sets no heteroplasmy level at which aminoglycosides are safe, so the homoplasmic guidance applies
+pgx_mito_merge: caveat: MT-RNR1 m.1555A>G passed, but no Haplocheck report was given (step 12 checks the chrM calls for DNA from a second person), so its origin is not checked; confirm it before acting on it

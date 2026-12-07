@@ -1,0 +1,1 @@
+- `og pgx mito-merge` takes step 12's Haplocheck report, and the log now adds a caveat to a passed MT-RNR1 call unless a current report says the chrM calls are not mixed with a second person's DNA.

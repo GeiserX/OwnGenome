@@ -793,3 +793,13 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+pgx-mito-merge	hom	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	floor	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	het	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	two	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	infoaf	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	gz-outside	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	stored-min-af	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	reference	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	min-depth-0	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own
+pgx-mito-merge	missing-outside	stdout	a passed MT-RNR1 call gets a caveat line when no current Haplocheck NO shows the chrM calls are the sample's own

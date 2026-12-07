@@ -719,3 +719,82 @@ fn case7_errors_exit_2() {
         r.log
     );
 }
+
+/// A Haplocheck report with this status, its time moved by `ahead`
+/// seconds from now (negative: older than the chrM calls written next).
+fn haplocheck(c: &Case, name: &str, status: &str, ahead: i64) -> String {
+    let p = c.path(name);
+    fs::write(
+        &p,
+        format!(
+            "\"Sample\"\t\"Contamination Status\"\t\"Contamination Level\"\n\"S\"\t\"{status}\"\t\"0.12\"\n"
+        ),
+    )
+    .unwrap();
+    let now = std::time::SystemTime::now();
+    let by = std::time::Duration::from_secs(ahead.unsigned_abs());
+    let when = if ahead < 0 { now - by } else { now + by };
+    fs::File::options()
+        .write(true)
+        .open(&p)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+    p
+}
+
+#[test]
+fn case8_a_call_of_unresolved_origin_carries_a_caveat() {
+    let mut c = Case::new("8");
+    // m.1555A>G at AF 0.08 could be another person's DNA in a mixed sample.
+    let records = background() + &pass(1555, "A", "G", 0.08);
+    let caveat = "pgx_mito_merge: caveat: MT-RNR1 m.1555A>G passed, but ";
+    let yes = haplocheck(&c, "yes.txt", "YES", 3600);
+    let r = c.run(
+        &records,
+        &Run {
+            extra: &["--haplocheck", yes.as_str()],
+            ..Run::default()
+        },
+    );
+    assert_eq!(r.mt(), ["m.1555A>G"], "8: still passed: {}", r.log);
+    assert!(
+        r.log.contains(&format!(
+            "{caveat}Haplocheck found evidence of mixed mitochondrial lineages"
+        )),
+        "8: YES: {}",
+        r.log
+    );
+    let no = haplocheck(&c, "no.txt", "NO", 3600);
+    let r = c.run(
+        &records,
+        &Run {
+            extra: &["--haplocheck", no.as_str()],
+            ..Run::default()
+        },
+    );
+    assert_eq!(r.mt(), ["m.1555A>G"]);
+    assert!(!r.log.contains("caveat:"), "8: NO: {}", r.log);
+    let old = haplocheck(&c, "old.txt", "NO", -3600);
+    let r = c.run(
+        &records,
+        &Run {
+            extra: &["--haplocheck", old.as_str()],
+            ..Run::default()
+        },
+    );
+    assert!(
+        r.log.contains(&format!(
+            "{caveat}the Haplocheck report is older than the chrM calls"
+        )),
+        "8: a stale NO checks nothing: {}",
+        r.log
+    );
+    let r = c.run(&records, &Run::default());
+    assert!(
+        r.log
+            .contains(&format!("{caveat}no Haplocheck report was given")),
+        "8: no report: {}",
+        r.log
+    );
+}

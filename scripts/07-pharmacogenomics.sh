@@ -118,6 +118,10 @@ if [ -s "$MITO" ]; then
   echo "chrM calls (step 20): ${MITO}"
   MERGE_ARGS=(--mito "/genome/${SAMPLE}/mito/${SAMPLE}_chrM_filtered.vcf.gz")
   [ ! -s "$OUTSIDE" ] || MERGE_ARGS+=(--outside "/genome/${SAMPLE}/pgx_consensus/${SAMPLE}_outside_calls.tsv")
+  # Step 12's contamination check of these calls: without it, or older than
+  # them, the log says the call's origin is not checked.
+  [ ! -s "${GENOME_DIR}/${SAMPLE}/mito/${SAMPLE}_haplocheck.txt" ] ||
+    MERGE_ARGS+=(--haplocheck "/genome/${SAMPLE}/mito/${SAMPLE}_haplocheck.txt")
   # The BAM step 20 read: the depth over MT-RNR1 shows its positions were covered.
   BAM_C=""
   if [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam" ] && [ -f "${GENOME_DIR}/${SAMPLE}/aligned/${SAMPLE}_sorted.bam.bai" ]; then

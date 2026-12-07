@@ -63,7 +63,7 @@ const PREFIX: &str = "pgx_mito_merge";
 
 const SPEC: Spec = Spec {
     prog: "og pgx mito-merge",
-    usage: "usage: og pgx mito-merge --jar JAR --mito MITO [--outside OUTSIDE] [--depth DEPTH] [--min-af MIN_AF] [--min-depth MIN_DEPTH] --out OUT\n",
+    usage: "usage: og pgx mito-merge --jar JAR --mito MITO [--outside OUTSIDE] [--depth DEPTH] [--min-af MIN_AF] [--min-depth MIN_DEPTH] [--haplocheck HAPLOCHECK] --out OUT\n",
     options: &[
         "--jar",
         "--mito",
@@ -71,6 +71,7 @@ const SPEC: Spec = Spec {
         "--depth",
         "--min-af",
         "--min-depth",
+        "--haplocheck",
         "--out",
     ],
     positionals: &[],
@@ -660,7 +661,54 @@ struct Opts {
     depth: Option<String>,
     min_af: f64,
     min_depth: i128,
+    haplocheck: Option<String>,
     out: String,
+}
+
+/// Why the origin of a passed MT-RNR1 call is unresolved, or `None` when
+/// Haplocheck's report for these chrM calls says `NO`. A sample with DNA
+/// from two people has two mitochondrial lineages, and a call can come
+/// from the other person. A missing report, or one older than the calls,
+/// checks nothing. The call is still passed: this is a caveat only.
+pub fn origin_caveat(haplocheck: Option<&str>, mito: &str) -> Option<&'static str> {
+    let Some(path) = haplocheck else {
+        return Some(
+            "no Haplocheck report was given (step 12 checks the chrM calls for DNA from a second person), so its origin is not checked",
+        );
+    };
+    let modified = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let (Some(report), Some(calls)) = (modified(path), modified(mito))
+        && report < calls
+    {
+        return Some(
+            "the Haplocheck report is older than the chrM calls (rerun step 12 after step 20), so its origin is not checked",
+        );
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Some("the Haplocheck report could not be read, so its origin is not checked");
+    };
+    let mut rows = text.lines().map(|l| {
+        l.split('\t')
+            .map(|c| c.trim().trim_matches('"').to_owned())
+            .collect::<Vec<_>>()
+    });
+    let (Some(head), Some(row)) = (rows.next(), rows.next()) else {
+        return Some("the Haplocheck report has no sample row, so its origin is not checked");
+    };
+    let status = head
+        .iter()
+        .position(|h| h == "Contamination Status")
+        .and_then(|i| row.get(i))
+        .map(String::as_str);
+    match status {
+        Some(s) if s.eq_ignore_ascii_case("NO") => None,
+        Some(s) if s.eq_ignore_ascii_case("YES") => Some(
+            "Haplocheck found evidence of mixed mitochondrial lineages (DNA from a second person), so the call may not be the sample's own",
+        ),
+        _ => Some(
+            "Haplocheck did not determine the contamination status, so its origin is not checked",
+        ),
+    }
 }
 
 fn say(line: &str) {
@@ -681,6 +729,13 @@ fn merge(o: &Opts) -> Result<(), Die> {
     );
     for l in &lines {
         say(l);
+    }
+    if let Some(c) = &call
+        && let Some(why) = origin_caveat(o.haplocheck.as_deref(), &o.mito)
+    {
+        say(&format!(
+            "caveat: {GENE} {c} passed, but {why}; confirm it before acting on it"
+        ));
     }
     let mut out = String::new();
     if let Some(path) = &o.outside {
@@ -737,6 +792,7 @@ pub fn cli(argv: &[String]) -> u8 {
             mito: own("--mito").unwrap_or_default(),
             outside: own("--outside").filter(|s| !s.is_empty()),
             depth: own("--depth").filter(|s| !s.is_empty()),
+            haplocheck: own("--haplocheck").filter(|s| !s.is_empty()),
             min_af: a.typed("--min-af", MIN_AF, "float", args::float)?,
             min_depth: a.typed("--min-depth", MIN_DEPTH, "int", args::int)?,
             out: own("--out").unwrap_or_default(),
