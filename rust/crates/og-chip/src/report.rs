@@ -17,7 +17,8 @@
 //! - `low_vaf`: VAF under [`CHIP_MIN_VAF`], the 2% that defines CHIP;
 //! - `chip`: in the table's classes. The note says it is a possible finding,
 //!   not a diagnosis, and adds a germline-fit sentence when its reads fit an
-//!   inherited heterozygous variant ([`fits_inherited`]);
+//!   inherited heterozygous variant ([`fits_inherited`]), and a weak-support
+//!   sentence under [`WEAK_ALT_READS`] reads or [`WEAK_DEPTH`];
 //! - `other_change`: a protein change outside them.
 //!
 //! A base counts once per gene, even when the depth file lists it twice.
@@ -72,6 +73,14 @@ pub const GERMLINE_FIT_P: f64 = 0.01;
 /// What a `chip` row's note starts with: the step finds a possible clone,
 /// it does not diagnose CHIP.
 pub const CHIP_LABEL: &str = "possible clonal haematopoiesis (not a diagnosis)";
+/// A `chip` call with fewer reads with the change than this, or a depth
+/// under [`WEAK_DEPTH`], gets the weak-support note: in the curation of
+/// Vlasschaert et al. 2023 (PMID 36652671), calls on 3 or 4 reads were
+/// false more often (5-25% at 3 reads in PCR-free 40x genomes, more with
+/// PCR), and that curation needed a depth of 20.
+pub const WEAK_ALT_READS: i128 = 5;
+/// See [`WEAK_ALT_READS`].
+pub const WEAK_DEPTH: f64 = 20.0;
 
 /// `P(X <= alt)` for `X ~ Binomial(depth, 0.5)`, summed in log space so a
 /// deep base neither overflows nor underflows. 1 when `alt >= depth`.
@@ -504,6 +513,17 @@ pub fn classify(
                     note.push_str(&format!(
                         "; {alt_reads} of {} reads also fit an inherited heterozygous variant",
                         d as u64
+                    ));
+                }
+                let shallow = depth.is_none_or(|d| d.is_nan() || d < WEAK_DEPTH);
+                if alt_reads < WEAK_ALT_READS || shallow {
+                    let at = match depth.filter(|d| d.is_finite()) {
+                        Some(d) => format!(" at {}x", d as u64),
+                        None => String::new(),
+                    };
+                    note.push_str(&format!(
+                        "; weak support, {alt_reads} reads with the change{at}: calls with fewer than {WEAK_ALT_READS} reads or under {}x are more often sequencing artifacts; a targeted deep test can confirm it",
+                        WEAK_DEPTH as u64
                     ));
                 }
                 ("chip", note)
