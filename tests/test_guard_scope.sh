@@ -124,7 +124,7 @@ if [ "$got" = "$want" ]; then ok "the jobs that skip on a docs-only change: ${go
 # block JOB: the lines of JOB in guard.yml, comments left out.
 block() { awk -v j="  $1:" '$0 == j { p = 1; next } p && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { p = 0 } p && !/^[[:space:]]*#/' "$YML"; }
 for j in $("$S" jobs) ci-ok; do
-  if block "$j" | grep -qE '^    needs: (guard-scope|\[([a-z-]+, )*guard-scope[],])'; then ok "${j} needs guard-scope"; else bad "${j} does not need guard-scope"; fi
+  if block "$j" | grep -E '^    needs: (guard-scope|\[([a-z-]+, )*guard-scope[],])' > /dev/null; then ok "${j} needs guard-scope"; else bad "${j} does not need guard-scope"; fi
 done
 
 # Every script or test file a skipped job's steps name is a file guard-scope

@@ -99,16 +99,16 @@ check "HTML report: the card and the plot" has '<h2>Ancient Populations</h2>.*da
 # --- red control: every site's alleles swapped ------------------------------------------------
 RED="${G}/reference/ancient/red_swapped"
 rm -rf "$RED"
-cp -r "$PANEL" "$RED"
+cp -R "$PANEL" "$RED"
 awk -F'\t' -v OFS='\t' 'NR > 1 {t = $4; $4 = $5; $5 = t} {print}' "${PANEL}/sites_grch38.tsv" > "${RED}/sites_grch38.tsv"
 check "red: the copy differs in every site" test "$(diff "${PANEL}/sites_grch38.tsv" "${RED}/sites_grch38.tsv" | grep -c '^>')" -eq "$(( $(wc -l < "${PANEL}/sites_grch38.tsv") - 1 ))"
-cp -r "$OUT" "${CASE_TMP}/bash_ancient"
+cp -R "$OUT" "${CASE_TMP}/bash_ancient"
 ANCIENT_PANEL_DIR="$RED" run_step 44-ancient.sh "$SAMPLE"
 check_step_exit "44-ancient.sh ${SAMPLE} on the swapped panel"
 RED_RANK=$(rank_of "$TSV" Planted_HG002)
 check "red: with every genotype read as its opposite, Planted_HG002 is not first (rank ${RED_RANK:-none})" test "${RED_RANK:-0}" -ne 1
 rm -rf "$OUT" "$RED"
-cp -r "${CASE_TMP}/bash_ancient" "$OUT"
+cp -R "${CASE_TMP}/bash_ancient" "$OUT"
 
 # --- the Nextflow mirror --------------------------------------------------------------------
 if command -v nextflow >/dev/null; then

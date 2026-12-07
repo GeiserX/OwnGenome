@@ -67,11 +67,11 @@ if [ -n "$other" ] && [ -n "$pin" ] && [ -n "$gencode" ] \
    && [[ "$key" =~ ^e2e-data-hla-${other//./\\.}-${pin//./\\.}-gencode${gencode}-[0-9a-f]{16}$ ]]; then
   echo "PASS: the hla key names ${other}, ${pin}, GENCODE ${gencode} and a hash: ${key}"
 else echo "FAIL: the hla key does not match its inputs (${other:-?} ${pin:-?} ${gencode:-?}): ${key}"; failed=1; fi
-if "$RUN" --data-key pgs | grep -qE '^e2e-data-pgs-[0-9a-f]{16}$'; then echo "PASS: the pgs key is a hash"
+if "$RUN" --data-key pgs | grep -E '^e2e-data-pgs-[0-9a-f]{16}$' > /dev/null; then echo "PASS: the pgs key is a hash"
 else echo "FAIL: the pgs key"; failed=1; fi
 
 # catalogs: the downloads of the three table builders, each in its folder.
-if "$RUN" --data-key catalogs | grep -qE '^e2e-data-catalogs-[0-9a-f]{16}$'; then echo "PASS: the catalogs key is a hash"
+if "$RUN" --data-key catalogs | grep -E '^e2e-data-catalogs-[0-9a-f]{16}$' > /dev/null; then echo "PASS: the catalogs key is a hash"
 else echo "FAIL: the catalogs key"; failed=1; fi
 # Every row must be "NAME URL SHA256": a malformed row would reach the fill.
 list=$( { bash "${REPO}/scripts/ci/build-callability.sh" --list; bash "${REPO}/scripts/ci/build-cn-intervals.sh" --list; bash "${REPO}/scripts/ci/build-sv-rule-regions.sh" --list; } )

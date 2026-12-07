@@ -119,12 +119,12 @@ if "${REPO_ROOT}/bin/og" version > /dev/null 2>&1; then
 else
   echo "SKIP the schema check of summary.json: og is not built here (Guard's og-musl job runs it)"
 fi
-grep -A2 '^## Variant Prioritization (slivar)' "$TXT" | grep -q 'STALE: from an earlier run.*step 31 was skipped' \
+grep -A2 '^## Variant Prioritization (slivar)' "$TXT" | grep 'STALE: from an earlier run.*step 31 was skipped' > /dev/null \
   || fail "the text report does not mark the old slivar result stale: $(grep -A3 'slivar' "$TXT" | tr '\n' '|')"
 grep -q '<div class="stale">STALE: from an earlier run.*step 31 was skipped' "$HTML" \
   || fail "the HTML report does not mark the old slivar result stale"
 # Steps this run did run are current, not stale.
-if grep -A2 '^## Runs of Homozygosity' "$TXT" | grep -q STALE; then
+if grep -A2 '^## Runs of Homozygosity' "$TXT" | grep STALE > /dev/null; then
   fail "ROH (step 11, ok in this run) is marked stale"
 fi
 echo "Both reports mark step 31's old result stale; the manifest and the status file are complete."

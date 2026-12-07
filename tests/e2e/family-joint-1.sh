@@ -343,7 +343,7 @@ check "no family/ folder without --pedigree" test ! -e "${SINGLE}/out/family"
 # garbage after a gzip stream, so a line added to one would not show.
 F1=$(awk '$2 != "index" && $2 != "run" && $1 !~ /\.gz$/ {print $1; exit}' "${SINGLE}/files.txt")
 rm -rf "${CASE_TMP}/single-planted"
-cp -r "${SINGLE}/out" "${CASE_TMP}/single-planted"
+cp -R "${SINGLE}/out" "${CASE_TMP}/single-planted"
 echo "planted" >> "${CASE_TMP}/single-planted/${F1#./}"
 norm "${CASE_TMP}/single-planted" | grep '^\./HG002/' > "${CASE_TMP}/single-planted.txt"
 check "the comparison sees a planted difference (a line added to ${F1})" \

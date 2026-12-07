@@ -168,7 +168,7 @@ if grep -qx "$c" "${WORK}/rust.txt"; then bad "the real table runs ${c} on a Rus
 else ok "the real table leaves out ${c}, which runs no og, on a Rust change"; fi
 
 printf '%s\n' tests/fixtures/consumer_export/sites.tsv.gz > "${WORK}/changed.txt"
-if "$S" select "${WORK}/changed.txt" 2> /dev/null | grep -qx consumer-export-1; then ok "the real table runs consumer-export-1 when its fixture changes"
+if "$S" select "${WORK}/changed.txt" 2> /dev/null | grep -x consumer-export-1 > /dev/null; then ok "the real table runs consumer-export-1 when its fixture changes"
 else bad "the real table does not run consumer-export-1 when its fixture changes"; fi
 
 printf '%s\n' bin/check_revel_header.sh > "${WORK}/changed.txt"

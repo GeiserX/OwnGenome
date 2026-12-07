@@ -203,7 +203,7 @@ for g in $(rows "$CAT" | awk -F'\t' '$2 == "bam" {print $1}'); do
   run32 "${WORK}/plus-${g}.tsv" alt "plus-${g}"
   n_old=$(wc -w <<<"$OLD_BAM")
   expect "+${g}: exactly one more BAM-mode call, for ${g}" "$(bam_calls "plus-${g}")" "${OLD_BAM} ${g}"
-  if vcf_calls "plus-${g}" | tr ' ' '\n' | grep -qxF "$g"; then bad "+${g}: also called from the VCF only"; fi
+  if vcf_calls "plus-${g}" | tr ' ' '\n' | grep -xF "$g" > /dev/null; then bad "+${g}: also called from the VCF only"; fi
   [ "$(wc -w <<<"$(bam_calls "plus-${g}")")" -eq $((n_old + 1)) ] || bad "+${g}: not one more BAM-mode call"
 done
 

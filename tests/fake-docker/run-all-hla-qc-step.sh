@@ -66,14 +66,14 @@ qc() {
 T1K="$(row T1K_BUILD 1 0 0 0 0)$(row HLA_TYPING 1 0 0 0 0)"
 
 qc qc-done true ok '' "${T1K}$(row HLA_QC_READS 1 0 0 0 0)$(row HLA_QC 1 0 0 0 0)"
-nf_line | grep -q -- ' --hla_qc true' || miss "qc-done: nextflow was not given --hla_qc true"
+nf_line | grep -- ' --hla_qc true' > /dev/null || miss "qc-done: nextflow was not given --hla_qc true"
 output_has qc-done 'HLA_QC=true: OptiType checks'
 qc qc-failed true failed 'BAM_ANALYSIS:HLA_QC\tfailed\n' "${T1K}$(row HLA_QC_READS 1 0 0 0 0)$(row HLA_QC 0 0 1 0 0)"
 grep -q 'hla_typing (HLA_QC) failed' "${CASE_WORK}/qc-failed.out" || miss "qc-failed: the console does not name hla_typing for HLA_QC"
 qc qc-reads-failed true failed 'BAM_ANALYSIS:HLA_QC_READS\tfailed\n' "${T1K}$(row HLA_QC_READS 0 0 1 0 0)$(row HLA_QC 0 0 0 0 0)"
 for hq in '' false; do
   qc "qc-off${hq:+-$hq}" "$hq" ok '' "$T1K"
-  if nf_line | grep -q -- '--hla_qc'; then miss "qc-off${hq:+-$hq}: nextflow was given --hla_qc without HLA_QC=true"; fi
+  if nf_line | grep -- '--hla_qc' > /dev/null; then miss "qc-off${hq:+-$hq}: nextflow was given --hla_qc without HLA_QC=true"; fi
   output_lacks "qc-off${hq:+-$hq}" 'OptiType checks'
 done
 

@@ -26,7 +26,7 @@ only_precheck() {
   local others
   others=$(trace_names | grep -v 'VCF_PRECHECK' | paste -sd' ' -)
   [ -z "$others" ] || { echo "    tasks besides VCF_PRECHECK: ${others}"; return 1; }
-  trace_names | grep -q VCF_PRECHECK
+  trace_names | grep VCF_PRECHECK > /dev/null
 }
 
 # --- Ensembl contig names --------------------------------------------------------

@@ -106,7 +106,7 @@ fi
 TASKS=0 NET=0
 while IFS= read -r run; do
   TASKS=$((TASKS + 1))
-  grep -m1 'docker run' "$run" | grep -q -- '--network none' && NET=$((NET + 1))
+  grep -m1 'docker run' "$run" | grep -- '--network none' > /dev/null && NET=$((NET + 1))
 done < <(find "$WORK" -name .command.run)
 check_ge "tasks run" "$TASKS" 10
 check_eq "tasks whose container ran with --network none" "$NET" "$TASKS"
