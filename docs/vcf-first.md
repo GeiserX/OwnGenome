@@ -77,15 +77,17 @@ The map covers the 25 primary chromosomes. Scaffolds keep their Ensembl names, w
 
 ## 3. Remove the reference blocks (gVCF only)
 
+If your provider sent a VCF and a gVCF from the same call run, skip this step and keep both files. Give the VCF in the `vcf` column and the gVCF in the `gvcf` column of the [samplesheet](nextflow.md#samplesheet-format), with a call-pair record. The pipeline then checks the pair and reads the reference blocks for PharmCAT. Use this step only when the gVCF is the only file you have.
+
 ```bash
-bcftools view -e 'INFO/END!="."' -Ou "$IN" | bcftools view --trim-unseen-allele -Oz -o "$LABEL.variants.vcf.gz"
+bcftools view -e 'INFO/END!="." && N_ALT<=1 && (ALT="<*>" || ALT="<NON_REF>" || ALT=".")' -Ou "$IN" | bcftools view --trim-unseen-allele -Oz -o "$LABEL.variants.vcf.gz"
 bcftools index -t "$LABEL.variants.vcf.gz"
 IN="$LABEL.variants.vcf.gz"
 ```
 
-The first `view` drops every record with an `END`, which in a gVCF are the reference blocks. `--trim-unseen-allele` removes the `<*>` or `<NON_REF>` allele that gVCF callers add to every variant record. The new name has no `.g.vcf` in it, so PharmCAT accepts it.
+The first `view` drops the reference blocks: records with an `END` whose only ALT is `<*>`, `<NON_REF>` or `.`, the rule the precheck uses. A record with an `END` and another ALT, such as a called `<DEL>`, is a variant and stays. `--trim-unseen-allele` removes the `<*>` or `<NON_REF>` allele that gVCF callers add to every variant record. The new name has no `.g.vcf` in it, so PharmCAT accepts it.
 
-This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT cannot tell "you match the reference here" from "this position was not covered", so a variants-only VCF leaves about half of its genes Unknown. A gVCF is the better PharmCAT input. Step 7 run as a script expands the blocks of the gVCF that step 3 writes from FASTQ; the Nextflow pipeline does not expand a vendor gVCF yet.
+This is a workaround, and it costs PharmCAT calls. Without the blocks, PharmCAT cannot tell "you match the reference here" from "this position was not covered", so a variants-only VCF leaves about half of its genes Unknown. Keep the original gVCF. A gVCF is the better PharmCAT input. Step 7 run as a script expands the blocks of the gVCF that step 3 writes from FASTQ. The Nextflow pipeline expands a vendor gVCF given in the `gvcf` column beside its VCF, with a call-pair record, as described above.
 
 ## 4. Take your name out of the file
 

@@ -1,0 +1,1 @@
+- The vendor VCF guide points users with a VCF and gVCF pair to the samplesheet's `gvcf` column, and its gVCF-only fallback now removes only reference blocks, so a called variant that carries `END` is kept.
