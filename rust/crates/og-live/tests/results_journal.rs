@@ -535,6 +535,8 @@ fn lead_with_no_result_to_act_on_keeps_a_review_request_for_a_clinician() {
         ),
         "{lead}"
     );
+    // The home headline reads this count from runs.json.
+    assert_eq!(field(&overview, "follow_up"), &Value::Int(1));
 }
 
 #[test]

@@ -136,6 +136,11 @@
     // Runs with a clinical screen's result (ClinVar, the clinical filter or CPSR): only those can say that
     // nothing is marked to act on.
     var screened = runs.filter(function (r) { return r.levels && r.screened; }).length;
+    // With nothing marked to act on, the findings worth a look that ask a clinician to confirm or follow up, as
+    // the leads count them: the headline gives the number only, never which finding or whose.
+    var followUp = runs.reduce(function (a, r) { return a + (r.levels && r.screened && r.follow_up > 0 ? r.follow_up : 0); }, 0);
+    var askClause = followUp ? ', but ' + word(followUp) + ' result' + (followUp === 1 ? '' : 's') + ' worth a look ' +
+      (followUp === 1 ? 'asks' : 'ask') + ' a clinician to confirm or follow up.' : '.';
     // A child of a family: results to act on stay closed on this page too (the report opens them).
     closedRuns = {};
     var listed = {};
@@ -166,8 +171,8 @@
         (acts ? word(acts) + ' finding' + (acts === 1 ? ' should' : 's should') + ' go to a doctor.'
           : !assessed ? 'none has results to read yet.'
             : !screened ? 'no clinical screen has a result yet.'
-              : screened < runs.length ? 'no finding in the ' + word(screened) + ' with a clinical screen so far is marked to act on.'
-                : 'no finding in what was assessed is marked to act on.'));
+              : screened < runs.length ? 'no finding in the ' + word(screened) + ' with a clinical screen so far is marked to act on' + askClause
+                : 'no finding in what was assessed is marked to act on' + askClause));
     }
     add(left, h1);
     var sub = fams.map(function (f) { return 'Family ' + f.name + ': ' + f.members.filter(function (m) { return m.sequenced; }).length + ' genomes, read alone and together.'; });

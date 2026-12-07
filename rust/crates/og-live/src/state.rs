@@ -1219,6 +1219,9 @@ impl Live {
                     "screened".into(),
                     get(o, "screened").cloned().unwrap_or(Value::Bool(false)),
                 );
+                if let Some(count) = get(o, "follow_up") {
+                    item.insert("follow_up".into(), count.clone());
+                }
             }
             people.push(Value::Object(item));
         }
