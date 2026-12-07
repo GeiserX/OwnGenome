@@ -258,10 +258,17 @@ pub(crate) fn overview(summary: &Summary, doc: &Value) -> Value {
             closed.push_str(text);
         }
     }
+    // The findings worth a look that ask a clinician to confirm or follow up,
+    // as the lead counts them: the home headline says how many, never which.
+    let follow_up = list(val(doc, "findings"))
+        .iter()
+        .filter(|f| string(f, "level") == "review" && asks_a_clinician(string(f, "text")))
+        .count();
     let mut overview = obj([
         ("attention", val(doc, "attention").clone()),
         ("levels", val(doc, "levels").clone()),
         ("screened", Value::Bool(screened(summary))),
+        ("follow_up", Value::Int(follow_up as i128)),
         (
             "top",
             Value::Array(
