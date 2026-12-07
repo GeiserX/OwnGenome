@@ -316,3 +316,20 @@ fn traits_text_prints_a_called_row_note() {
         "an empty note adds no line: {text}"
     );
 }
+
+#[test]
+fn a_negative_scoped_to_one_hhv6_species_keeps_its_scope() {
+    let data = r#"{"hhv6": "no integrated HHV-6 (HHV-6B only: HHV-6A is not in the viral panel)",
+    "human_depth": "30.00", "genomes": 3, "found": [
+        {"virus": "HHV-6B", "call": "below threshold", "reads": "7", "breadth": "0.0041",
+         "relative_depth": "0.000", "copies_per_cell": ".",
+         "note": "7 counted reads, under the 10 a call needs: too few to tell the virus from contamination at this depth."}]}"#;
+    for report in reports("viral", data) {
+        assert!(
+            report.contains(
+                "no integration detected (HHV-6B only: HHV-6A is not in the viral panel)"
+            ),
+            "{report}"
+        );
+    }
+}
