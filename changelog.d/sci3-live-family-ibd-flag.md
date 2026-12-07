@@ -1,0 +1,1 @@
+- The live family page no longer says the measured relationships match the family tree when only somalier's check was compared: the lead and the legend name somalier as the source of the match and of ⚑, and each pair's IBD degree reads as an estimate to compare with the declared relation, since no check compares it.
