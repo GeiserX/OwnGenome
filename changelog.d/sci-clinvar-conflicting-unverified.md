@@ -1,0 +1,1 @@
+- The conflicting-classification table of step 06 now holds a genotyping-array call, or a call with neither GQ nor DP, for clinical confirmation, as the ClinVar hits table already did. Such a row is `low_confidence` yes, and a new last column, `call_evidence`, says why. Both reports print that reason in the row's call quality. Before, these rows read as confident calls.

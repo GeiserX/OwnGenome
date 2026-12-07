@@ -20,10 +20,10 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{info_get, is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, zygosity};
+use crate::{CallFloor, ReviewStatus, array_source, unverified_call, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
-pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence";
+pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\tcall_evidence";
 
 /// True when `CLNSIG` is ClinVar's conflicting label (one of the `|` or
 /// `/` parts, under either name).
@@ -189,7 +189,10 @@ pub fn condition(clndn: &[u8], clndisdb: &[u8]) -> (Vec<u8>, Vec<u8>) {
 }
 
 /// The row of one carried record of the annotated subset, under `floor`.
-pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
+/// `array` (the sample VCF comes from a genotyping array) or a call with
+/// neither GQ nor DP makes the row low confidence with the reason in
+/// `call_evidence`, as the hits table does ([`unverified_call`]).
+pub fn row(line: &[u8], floor: &CallFloor, array: bool) -> Vec<u8> {
     let f = split(line, b'\t');
     let info = nth(&f, 8);
     let get = |k: &[u8]| info_get(info, k);
@@ -220,7 +223,11 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
             gq = v;
         }
     }
-    let low = floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
+    let (gq_value, dp_value) = ((gq != b".").then_some(gq), (dp != b".").then_some(dp));
+    let evidence = (!gt.is_empty())
+        .then(|| unverified_call(array, gq_value.is_some(), dp_value.is_some()))
+        .flatten();
+    let low = evidence.is_some() || floor.low(gq_value, dp_value);
     [
         nth(&f, 1),
         nth(&f, 2),
@@ -238,6 +245,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
         dp,
         gq,
         if low { b"yes" } else { b"no" },
+        evidence.unwrap_or(".").as_bytes(),
     ]
     .join(&b'\t')
 }
@@ -245,7 +253,8 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
 /// `og clinvar conflicting-hits`: the header, then one row per record of
 /// the annotated subset hits. `skip` (why the subset was not checked) gives
 /// a first line `# not checked: <why>`, the header and no row, so a missing
-/// subset never reads as zero hits.
+/// subset never reads as zero hits. A header line that marks a genotyping
+/// array ([`array_source`]) holds every row for clinical confirmation.
 pub fn table(
     input: Option<impl BufRead>,
     skip: Option<&str>,
@@ -260,6 +269,7 @@ pub fn table(
         return Ok(());
     };
     let mut line = Vec::new();
+    let mut array = false;
     loop {
         line.clear();
         if input.read_until(b'\n', &mut line)? == 0 {
@@ -267,8 +277,10 @@ pub fn table(
         }
         let body = line.strip_suffix(b"\n").unwrap_or(&line);
         let body = body.strip_suffix(b"\r").unwrap_or(body);
-        if !body.is_empty() && !body.starts_with(b"#") {
-            out.write_all(&row(body, floor))?;
+        if body.starts_with(b"#") {
+            array |= std::str::from_utf8(body).is_ok_and(array_source);
+        } else if !body.is_empty() {
+            out.write_all(&row(body, floor, array))?;
             out.write_all(b"\n")?;
         }
     }
@@ -389,13 +401,13 @@ mod tests {
     /// The submitter split drops ClinVar's `_` before each count, so it
     /// reads `Pathogenic(2), Uncertain_significance(1)`, in either form.
     #[test]
-    fn a_carried_record_in_sixteen_columns() {
+    fn a_carried_record_in_seventeen_columns() {
         let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
         let line = format!("{real}\tGT:GQ:DP\t0/1:20:30");
-        let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
+        let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default(), false)).unwrap();
         assert_eq!(
             got,
-            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes"
+            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes\t."
         );
         assert_eq!(got.split('\t').count(), COLUMNS.split('\t').count());
         let old = line.replace(
@@ -403,7 +415,7 @@ mod tests {
             "Pathogenic(2)|Uncertain_significance(1)",
         );
         assert_eq!(
-            String::from_utf8(row(old.as_bytes(), &CallFloor::default())).unwrap(),
+            String::from_utf8(row(old.as_bytes(), &CallFloor::default(), false)).unwrap(),
             got
         );
     }
@@ -453,8 +465,64 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_p
         let text = String::from_utf8(out).unwrap();
         let row = text.lines().nth(1).unwrap();
         let cols: Vec<&str> = row.split('\t').collect();
-        assert_eq!(cols[cols.len() - 3], "4", "DP column: {row}");
-        assert_eq!(cols[cols.len() - 2], "40", "GQ column: {row}");
-        assert_eq!(cols[cols.len() - 1], "yes", "low_confidence column: {row}");
+        assert_eq!(cols[cols.len() - 4], "4", "DP column: {row}");
+        assert_eq!(cols[cols.len() - 3], "40", "GQ column: {row}");
+        assert_eq!(cols[cols.len() - 2], "yes", "low_confidence column: {row}");
+        assert_eq!(cols[cols.len() - 1], ".", "call_evidence column: {row}");
+    }
+
+    /// The low_confidence and call_evidence cells of each row of `vcf`.
+    fn held(vcf: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        table(Some(vcf.as_bytes()), None, &CallFloor::default(), &mut out).unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(|r| {
+                let c: Vec<&str> = r.split('\t').collect();
+                (c[c.len() - 2].to_owned(), c[c.len() - 1].to_owned())
+            })
+            .collect()
+    }
+
+    const CONF: &str = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_pathogenicity;CLNSIGCONF=Pathogenic_(1)|Benign_(1);CLNREVSTAT=criteria_provided,_conflicting_classifications";
+
+    /// A genotyping array's call is held for clinical confirmation even with
+    /// GQ and DP above the floor, as in the hits table: array calls of rare
+    /// variants are mostly false positives.
+    #[test]
+    fn an_array_call_is_held_for_confirmation() {
+        for source in [
+            "##source=OwnGenome-chip-to-vcf",
+            "##PGP_SOURCE=genotyping_array",
+        ] {
+            let vcf = format!(
+                "##fileformat=VCFv4.2\n{source}\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n{CONF}\tGT:GQ:DP\t0/1:99:40\n"
+            );
+            assert_eq!(
+                held(&vcf),
+                [("yes".to_owned(), crate::ARRAY_REVIEW.to_owned())],
+                "{source}"
+            );
+        }
+    }
+
+    /// A call with neither GQ nor DP is held for confirmation; one with a
+    /// metric above the floor is not.
+    #[test]
+    fn a_call_without_gq_or_dp_is_held_for_confirmation() {
+        let head = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n";
+        assert_eq!(
+            held(&format!("{head}{CONF}\tGT:GQ:DP\t0/1:.:.\n{CONF}\tGT\t0/1\n")),
+            [
+                ("yes".to_owned(), crate::MISSING_READ_QUALITY.to_owned()),
+                ("yes".to_owned(), crate::MISSING_READ_QUALITY.to_owned()),
+            ]
+        );
+        assert_eq!(
+            held(&format!("{head}{CONF}\tGT:GQ:DP\t0/1:.:40\n")),
+            [("no".to_owned(), ".".to_owned())]
+        );
     }
 }
