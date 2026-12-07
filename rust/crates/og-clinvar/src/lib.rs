@@ -155,11 +155,50 @@ pub fn array_source(header: &str) -> bool {
         && header.contains("_tsv2vcf.tsv"))
 }
 
-pub const ARRAY_REVIEW: &str = "Genotyping array call. Confirm with clinical testing";
-pub const MISSING_READ_QUALITY: &str =
-    "No genotype quality or read depth. Confirm with clinical testing";
+macro_rules! array_review {
+    () => {
+        "Genotyping array call. Confirm with clinical testing"
+    };
+}
+macro_rules! missing_read_quality {
+    () => {
+        "No genotype quality or read depth. Confirm with clinical testing"
+    };
+}
+macro_rules! somatic_origin_only {
+    () => {
+        "ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding"
+    };
+}
 
-pub const SOMATIC_ORIGIN_ONLY: &str = "ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+pub const ARRAY_REVIEW: &str = array_review!();
+pub const MISSING_READ_QUALITY: &str = missing_read_quality!();
+pub const SOMATIC_ORIGIN_ONLY: &str = somatic_origin_only!();
+/// Both reasons, so confirming the genotype is not read as settling whether
+/// the allele is an inherited finding.
+pub const ARRAY_REVIEW_SOMATIC_ORIGIN_ONLY: &str = concat!(
+    array_review!(),
+    ". Confirming the genotype does not settle the next point. ",
+    somatic_origin_only!()
+);
+pub const MISSING_READ_QUALITY_SOMATIC_ORIGIN_ONLY: &str = concat!(
+    missing_read_quality!(),
+    ". Confirming the genotype does not settle the next point. ",
+    somatic_origin_only!()
+);
+
+/// Why a ClinVar hit is held for review rather than counted, when it is:
+/// the call ([`unverified_call`]), the record's reported allele origin
+/// ([`somatic_origin_only`] on `INFO/ORIGIN`), or both together.
+pub fn held_reason(array: bool, has_gq: bool, has_dp: bool, origin: &[u8]) -> Option<&'static str> {
+    let somatic = somatic_origin_only(origin);
+    match unverified_call(array, has_gq, has_dp) {
+        Some(ARRAY_REVIEW) if somatic => Some(ARRAY_REVIEW_SOMATIC_ORIGIN_ONLY),
+        Some(MISSING_READ_QUALITY) if somatic => Some(MISSING_READ_QUALITY_SOMATIC_ORIGIN_ONLY),
+        Some(call) => Some(call),
+        None => somatic.then_some(SOMATIC_ORIGIN_ONLY),
+    }
+}
 
 /// True when ClinVar's `INFO/ORIGIN` bitmask (README_VCF: 1 germline,
 /// 2 somatic, 4 inherited, 8 paternal, 16 maternal, 32 de novo,

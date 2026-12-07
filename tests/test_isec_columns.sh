@@ -285,7 +285,7 @@ docker run --rm -v "${GD}:/g" "$BCFTOOLS_IMAGE" sh -c '
 if ! run_step06 "$GD" > "${GD}/step06.log" 2>&1; then
   fail "a GRCh38 sample VCF using contig 1 was refused: $(tail -4 "${GD}/step06.log")"
 elif cmp -s "${GD}/S1/clinvar/S1_clinvar_hits.tsv" "${WORK}/pass/S1/clinvar/S1_clinvar_hits.tsv" &&
-     grep -q 'Count: 2 pathogenic hits' "${GD}/step06.log"; then
+     grep -q 'Count: 2 ClinVar P/LP matches' "${GD}/step06.log"; then
   pass "a sample VCF using contig 1 gives the same two ClinVar hits as chr1"
 else
   fail "a sample VCF using contig 1 did not preserve the ClinVar hit rows"
@@ -296,7 +296,7 @@ GD="${WORK}/zero"
 make_genome "$GD" PASS chr1 nohit
 run_step06 "$GD" > "${GD}/step06.log" 2>&1 || fail "step 06 exited non-zero on a zero-hit input"
 run_reports "$GD"
-if grep -q 'Count: 0 pathogenic hits' "${GD}/step06.log" && ! grep -qx '0' "${GD}/step06.log"; then
+if grep -q 'Count: 0 ClinVar P/LP matches' "${GD}/step06.log" && ! grep -qx '0' "${GD}/step06.log"; then
   pass "step 06 prints a single 0"
 else
   fail "step 06 count line is not a single 0: $(grep -A1 'Count:' "${GD}/step06.log" | tr '\n' '|')"

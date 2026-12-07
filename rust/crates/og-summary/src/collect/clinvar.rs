@@ -13,10 +13,7 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{
-    ReviewStatus, SOMATIC_ORIGIN_ONLY, combined_note, somatic_origin_only, unverified_call,
-    zygosity,
-};
+use og_clinvar::{ReviewStatus, combined_note, held_reason, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -309,8 +306,8 @@ impl Hit {
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
-            .or(somatic_origin_only(get("ORIGIN").as_bytes()).then_some(SOMATIC_ORIGIN_ONLY));
+        let call_evidence =
+            held_reason(array, gq.is_some(), dp.is_some(), get("ORIGIN").as_bytes());
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -1155,10 +1152,28 @@ mod tests {
         };
         let somatic = Hit::parse(&rec("2"), Floor::default()).unwrap();
         assert!(somatic.low_confidence);
-        assert_eq!(somatic.call_evidence, Some(SOMATIC_ORIGIN_ONLY));
+        assert_eq!(somatic.call_evidence, Some(og_clinvar::SOMATIC_ORIGIN_ONLY));
         let germline = Hit::parse(&rec("1"), Floor::default()).unwrap();
         assert!(!germline.low_confidence);
         assert_eq!(germline.call_evidence, None);
+        // A somatic-only array call keeps both reasons.
+        let mut array = rec("2");
+        array[7].push_str(&format!(";{}", ARRAY_ROW));
+        let both = Hit::parse(&array, Floor::default()).unwrap();
+        assert!(both.low_confidence);
+        assert_eq!(
+            both.call_evidence,
+            Some(og_clinvar::ARRAY_REVIEW_SOMATIC_ORIGIN_ONLY)
+        );
+        // So does one with neither GQ nor DP.
+        let mut bare = rec("2");
+        bare[8] = "GT".into();
+        bare[9] = "0/1".into();
+        let both = Hit::parse(&bare, Floor::default()).unwrap();
+        assert_eq!(
+            both.call_evidence,
+            Some(og_clinvar::MISSING_READ_QUALITY_SOMATIC_ORIGIN_ONLY)
+        );
     }
 
     #[test]

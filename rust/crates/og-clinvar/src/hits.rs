@@ -17,10 +17,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{is_digits, nth, split};
-use crate::{
-    CallFloor, ReviewStatus, SOMATIC_ORIGIN_ONLY, array_source, combined_note, somatic_origin_only,
-    unverified_call, zygosity,
-};
+use crate::{CallFloor, ReviewStatus, array_source, combined_note, held_reason, zygosity};
 
 /// `_` as spaces, or `.` for an empty value.
 fn words(v: &[u8]) -> Vec<u8> {
@@ -80,10 +77,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     let gq_value = (gq != b".").then_some(gq);
     let dp_value = (dp != b".").then_some(dp);
     let evidence = (!gt.is_empty())
-        .then(|| {
-            unverified_call(array, gq_value.is_some(), dp_value.is_some())
-                .or(somatic_origin_only(origin).then_some(SOMATIC_ORIGIN_ONLY))
-        })
+        .then(|| held_reason(array, gq_value.is_some(), dp_value.is_some(), origin))
         .flatten();
     let low = evidence.is_some() || floor.low(gq_value, dp_value);
     let mut row = [
@@ -226,6 +220,29 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             let out = String::from_utf8(out).unwrap();
             let columns: Vec<_> = out.trim_end().split('\t').collect();
             assert_eq!(&columns[12..], &[low, expected], "ORIGIN {origin}");
+        }
+        // An array call, or one with neither GQ nor DP, keeps both reasons:
+        // confirming the genotype does not make the allele inherited.
+        for (format, sample, call) in [
+            ("GT", "0/1", crate::MISSING_READ_QUALITY),
+            ("GT:GQ:DP", "0/1:60:35", crate::ARRAY_REVIEW),
+        ] {
+            let array = format == "GT:GQ:DP";
+            let vcf = format!(
+                "##fileformat=VCFv4.2\n{}{header}chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;ORIGIN=2\t{format}\t{sample}\n",
+                if array {
+                    "##PGP_SOURCE=genotyping_array\n"
+                } else {
+                    ""
+                }
+            );
+            let mut out = Vec::new();
+            write_hits(vcf.as_bytes(), &mut out, true).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            let columns: Vec<_> = out.trim_end().split('\t').collect();
+            assert_eq!(columns[12], "yes", "{out}");
+            assert!(columns[13].starts_with(call), "{out}");
+            assert!(columns[13].ends_with(crate::SOMATIC_ORIGIN_ONLY), "{out}");
         }
     }
 

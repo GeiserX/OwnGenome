@@ -129,7 +129,7 @@ check_eq "the only hit is the plain Pathogenic record" \
   "$(grep -v '^#' "${OUT}/${S2}_clinvar_hits.vcf" 2>/dev/null | cut -f2,3 | paste -sd, -)" "${PLAIN}	53622"
 check "the step's log counts one conflicting record apart from the hits" \
   grep -q 'Conflicting records some labs call pathogenic (review with a clinician; not hits): 1 in ' "$STEP_LOG"
-check "the step's log still counts one pathogenic hit" grep -q '^Count: 1 pathogenic hits$' "$STEP_LOG"
+check "the step's log still counts one ClinVar P/LP match" grep -q '^Count: 1 ClinVar P/LP matches$' "$STEP_LOG"
 cp "${OUT}/${S2}_clinvar_hits.vcf" "${CASE_TMP}/with.vcf"
 cp "${OUT}/${S2}_clinvar_hits.tsv" "${CASE_TMP}/with.tsv"
 cp "$CONF" "${CASE_TMP}/bash_conflicting.tsv"

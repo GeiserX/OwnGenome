@@ -411,13 +411,13 @@ mv "${CDNA_TSV}.part" "$CDNA_TSV"
 
 HIT_COUNT=$(grep -c -v '^#' "$HITS" || true)
 echo "=== ClinVar screen complete ==="
-echo "Hits: ${HITS} (sample records carrying a ClinVar Pathogenic/Likely_pathogenic allele)"
+echo "Hits: ${HITS} (sample records matching a ClinVar Pathogenic/Likely_pathogenic record; the counts below say which are confident and which are held)"
 echo "Table: ${HITS_TSV}"
 echo "cDNA read check: ${CDNA_TSV}"
 echo "cDNA scan of every exon: ${SCAN_TSV}"
 echo "Known deep intronic sites, always reported: ${DEEP_TSV}"
 awk -F'\t' 'NR > 1 {printf "  %s %s %s:%s %s>%s: %s%s\n", $5, $6, $1, $2, $3, $4, $8, ($9 != "" ? ", " $9 : "")}' "$DEEP_TSV"
-echo "Count: ${HIT_COUNT} pathogenic hits"
+echo "Count: ${HIT_COUNT} ClinVar P/LP matches"
 if grep -q '^# not checked: ' "$CONFLICTING_TSV"; then
   echo "Conflicting records some labs call pathogenic: $(sed -n '1s/^# //p' "$CONFLICTING_TSV")"
 else
@@ -425,9 +425,15 @@ else
 fi
 if [ "$HIT_COUNT" -gt 0 ]; then
   HIT_ROWS=$(run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" /pgp-bin/og clinvar hits --with-call-evidence "$(cpath "$HITS")")
-  read -r BELOW_COUNT HELD_COUNT < <(awk -F'\t' '$13 == "yes" { if ($14 == ".") below++; else held++ } END { print below+0, held+0 }' <<< "$HIT_ROWS")
+  read -r CONFIDENT_COUNT BELOW_COUNT HELD_COUNT SOMATIC_COUNT < <(awk -F'\t' '$13 == "yes" { if ($14 == ".") below++; else held++; if ($14 ~ /only a somatic allele origin/) somatic++ } $13 == "no" { ok++ } END { print ok+0, below+0, held+0, somatic+0 }' <<< "$HIT_ROWS")
+  # Only a confident hit counts as germline-reportable; held and
+  # low-confidence matches stay listed in the hits table.
+  echo "Confident germline-reportable hits among them: ${CONFIDENT_COUNT}"
   if [ "$HELD_COUNT" -gt 0 ]; then
-    echo "Calls needing clinical confirmation among them: ${HELD_COUNT}"
+    echo "Matches held for review among them (listed, not counted): ${HELD_COUNT}"
+  fi
+  if [ "$SOMATIC_COUNT" -gt 0 ]; then
+    echo "  of which ClinVar reports only a somatic allele origin: ${SOMATIC_COUNT}"
   fi
   if [ "$BELOW_COUNT" -gt 0 ] || [ "$HELD_COUNT" -eq 0 ]; then
     echo "Low-confidence calls among them (GQ below ${MIN_GQ} or DP below ${MIN_DP}): ${BELOW_COUNT}"

@@ -281,7 +281,7 @@ process CLINVAR_SCREEN {
         ${meta.id}_clinvar_deep_intronic.tsv
 
     HITS=\$(grep -c -v '^#' ${meta.id}_clinvar_hits.vcf || true)
-    echo "ClinVar pathogenic hits: \${HITS}"
+    echo "ClinVar P/LP matches: \${HITS}"
     # Grouped by ClinVar review stars, as scripts/06 prints them
     # (og clinvar hits, bin/og on the task PATH).
     if [ "\${HITS}" -gt 0 ]; then
@@ -289,9 +289,15 @@ process CLINVAR_SCREEN {
         echo "By review status (ClinVar stars):"
         cut -f1 hit_rows.tsv | sort -nr | uniq -c \\
             | awk '{printf "  %d star%s: %d\\n", \$2, (\$2 == 1 ? "" : "s"), \$1}'
-        read -r BELOW HELD < <(awk -F'\\t' '\$13 == "yes" { if (\$14 == ".") below++; else held++ } END { print below+0, held+0 }' hit_rows.tsv)
+        read -r CONFIDENT BELOW HELD SOMATIC < <(awk -F'\\t' '\$13 == "yes" { if (\$14 == ".") below++; else held++; if (\$14 ~ /only a somatic allele origin/) somatic++ } \$13 == "no" { ok++ } END { print ok+0, below+0, held+0, somatic+0 }' hit_rows.tsv)
+        # Only a confident hit counts as germline-reportable; held and
+        # low-confidence matches stay listed in the hits table.
+        echo "Confident germline-reportable hits among them: \${CONFIDENT}"
         if [ "\${HELD}" -gt 0 ]; then
-            echo "Calls needing clinical confirmation among them: \${HELD}"
+            echo "Matches held for review among them (listed, not counted): \${HELD}"
+        fi
+        if [ "\${SOMATIC}" -gt 0 ]; then
+            echo "  of which ClinVar reports only a somatic allele origin: \${SOMATIC}"
         fi
         if [ "\${BELOW}" -gt 0 ] || [ "\${HELD}" -eq 0 ]; then
             echo "Low-confidence calls among them (GQ below ${min_gq} or DP below ${min_dp}): \${BELOW}"
