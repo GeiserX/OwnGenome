@@ -412,6 +412,16 @@ fn both_htt_alleles_in_the_range_are_named() {
 /// A Locityper section with one HLA locus that passes and one CYP2D6
 /// locus with `filter` and `reason`.
 fn locityper(filter: &str, reason: &str) -> Summary {
+    locityper_hla("pass", ".", filter, reason)
+}
+
+/// [`locityper`] whose HLA locus reads `uncalibrated` with `why`.
+fn locityper_hla_uncalibrated(why: &str) -> Summary {
+    locityper_hla("uncalibrated", why, "uncalibrated", UNCALIBRATED_WHY)
+}
+
+/// [`locityper`] with the HLA locus's filter and reason given too.
+fn locityper_hla(hla_filter: &str, hla_reason: &str, filter: &str, reason: &str) -> Summary {
     let locus = |name: &str, filter: &str, reason: &str| {
         format!(
             r#"{{"locus": "{name}", "region": "chr22:1-2", "status": "called", "genotype": "a.1,b.2",
@@ -420,17 +430,41 @@ fn locityper(filter: &str, reason: &str) -> Summary {
                 "reason": "{reason}", "primary": "*1/*2"}}"#
         )
     };
-    let passed = usize::from(filter == "pass") + 1;
+    let passed = usize::from(filter == "pass") + usize::from(hla_filter == "pass");
     summary(&section(
         "locityper",
         "Locityper second opinion at hard loci",
         "53",
         &format!(
             r#"{{"called": 2, "passed": {passed}, "loci": [{}, {}]}}"#,
-            locus("HLA-DRB1", "pass", "."),
+            locus("HLA-DRB1", hla_filter, hla_reason),
             locus("CYP2D6", filter, reason)
         ),
     ))
+}
+
+/// An HLA locus on an edit distance reads uncalibrated too, and is not
+/// counted as outside HLA and KIR.
+#[test]
+fn an_hla_locus_on_another_distance_is_not_counted_as_outside_hla() {
+    let why = "the authors set this filter on a minimizer distance, and this weighted distance \
+        is an edit distance (dist_type edit); by its rule alone it passes";
+    let (txt, page) = reports(&locityper_hla_uncalibrated(why));
+    assert!(
+        txt.contains(
+            "uncalibrated (outside HLA and KIR, so neither pass nor fail): 1; uncalibrated at HLA \
+             and KIR (a distance the filter was not set on): 1\n"
+        ),
+        "{txt}"
+    );
+    let card = frame(&page, "locityper");
+    assert!(
+        card.contains(
+            "1 uncalibrated outside HLA and KIR, 1 uncalibrated at HLA and KIR (another distance)"
+        ),
+        "{card}"
+    );
+    assert!(!card.contains("badge-green\">pass<"), "{card}");
 }
 
 const UNCALIBRATED_WHY: &str = "the authors calibrated this filter on HLA and KIR loci only; by its \
