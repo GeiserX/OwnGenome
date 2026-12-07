@@ -29,7 +29,7 @@ Most questions about a genome are about one variant or one gene, often one a doc
 | `${SAMPLE}/vcf/${SAMPLE}.g.vcf.gz` (step 3) | optional, with a recorded pair, both input indexes, and the reference FASTA index (`.fai`) even for site queries | a variant or a reference genotype at a covered site |
 | `${SAMPLE}/vep/${SAMPLE}_annotated.vcf.gz` (step 30) or `_vep.vcf.gz` (step 13) | no | gene, consequence, HGVS, ClinVar, gnomAD of your variants |
 | `${SAMPLE}/summary.json` (`generate-report.sh`) | no | what the reports say |
-| `reference/consumer/23andme_v5_sites_dbsnp<build>.tsv.gz` (`setup.sh --consumer-sites`) | no | the position of 613,971 rsIDs, also where you match the reference |
+| `reference/consumer/23andme_v5_sites_dbsnp<build>.tsv.gz` (`setup.sh --consumer-sites`) | no | the position of 613,867 rsIDs, also where you match the reference |
 | `reference/gencode.v<release>.basic.genes.gtf` (`setup.sh`) | for gene queries | the gene's GRCh38 span |
 
 Lookup requires a `.tbi` or `.csi` index for both files before it can validate the recorded pair. If a file lacks an index or the gVCF lacks a pair record, lookup reads the variant VCF alone and tells you. A reference site absent from the variant VCF then reads as a no call. Restore the matching variant VCF index to validate the companion. If you rebuild either index, verify and record the pair again because the record includes both index checksums. Lookup stops if a recorded pair fails validation. See [Nextflow samplesheet inputs](nextflow.md) for how to record a verified pair.

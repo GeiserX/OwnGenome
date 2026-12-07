@@ -793,3 +793,8 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# A site the chain places away from its dbSNP position is dropped.
+consumer	build-sites-edge	stdout	a site whose GRCh37 position the hg19ToHg38 chain places at another GRCh38 position than dbSNP's is dropped, with the chain's place in the reason (rs35 lifts to chr1:400, dbSNP says chr1:510), where its alleles alone used to give it a strand
+consumer	build-sites-edge	sites.tsv.gz	a site whose GRCh37 position the hg19ToHg38 chain places at another GRCh38 position than dbSNP's is dropped, with the chain's place in the reason (rs35 lifts to chr1:400, dbSNP says chr1:510), where its alleles alone used to give it a strand
+consumer	build-sites-edge	dropped.tsv	a site whose GRCh37 position the hg19ToHg38 chain places at another GRCh38 position than dbSNP's is dropped, with the chain's place in the reason (rs35 lifts to chr1:400, dbSNP says chr1:510), where its alleles alone used to give it a strand

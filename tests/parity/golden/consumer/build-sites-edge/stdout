@@ -1,6 +1,7 @@
-Site list: 7 sites; kept 5, dropped 2
+Site list: 7 sites; kept 4, dropped 3
   kept, strand from the liftover chain: 1
-  kept, strand from the alleles (the chain does not place the site at its dbSNP position): 3
+  kept, strand from the alleles (the chain does not place the site at its dbSNP position): 2
   kept, chrM (one sequence in both builds): 1
   dropped, on chromosome Y in GRCh38: 1
+  dropped, the liftover chain places it at chr1:400 in GRCh38, not at its dbSNP position chr1:510: 1
   dropped, not an SNV in dbSNP: 1

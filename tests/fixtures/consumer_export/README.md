@@ -26,6 +26,12 @@ How it was made:
 4. build-sites now writes `## table_format: 2 (...)` as the second line,
    and `og consumer export` refuses a table without it. The same line was
    added to the slice; no row changed.
+5. build-sites now drops a site whose GRCh37 position the chain places at
+   another GRCh38 place than dbSNP's (for example another copy of a
+   duplicated region).
+   The full table built from the pinned inputs keeps every row of the
+   slice unchanged: each of its 7,337 sites off chrM lifts to its own
+   dbSNP position.
 
 Check of the GRCh37 side: the 7,623 sites kept in step 2 were looked up in
 dbSNP b157's GRCh37 VCF (`GCF_000001405.25.gz`) at their GRCh37 position.

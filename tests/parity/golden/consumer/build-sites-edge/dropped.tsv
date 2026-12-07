@@ -1,3 +1,4 @@
 rsid	chrom	pos37	reason
 rs34	X	400	on chromosome Y in GRCh38
+rs35	1	500	the liftover chain places it at chr1:400 in GRCh38, not at its dbSNP position chr1:510
 rs36	1	600	not an SNV in dbSNP

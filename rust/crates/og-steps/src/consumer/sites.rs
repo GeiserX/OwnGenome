@@ -348,12 +348,29 @@ fn place(
     }
     let plus = alleles.contains(&ref37);
     let minus = complement(&ref37).is_some_and(|c| alleles.contains(c));
-    // The chain's place for the site, when it is dbSNP's position.
+    // The chain's place for the site. When the chain puts the GRCh37
+    // position at another GRCh38 place than dbSNP's (another copy of a
+    // duplicated region, or another contig), the list's position and dbSNP's
+    // can name two different copies: the genotype read at dbSNP's position
+    // would be written under the list's, so the site is dropped. A site the
+    // chain does not place, or places through more than one chain, is left
+    // to the alleles below.
     let contig = format!("chr{name}");
     let lifted = i64::try_from(row.pos37)
         .ok()
-        .and_then(|p| chain.lift(&contig, p))
-        .filter(|l| l.chrom == contig && i128::from(l.pos) == pos38);
+        .and_then(|p| chain.lift(&contig, p));
+    if row.chrom != MT
+        && let Some(l) = &lifted
+        && (l.chrom != contig || i128::from(l.pos) != pos38)
+    {
+        return Err(drop(
+            pos37,
+            format!(
+                "the liftover chain places it at {}:{} in GRCh38, not at its dbSNP position {contig}:{pos38}",
+                l.chrom, l.pos
+            ),
+        ));
+    }
     let (strand, from) = if row.chrom == MT {
         // The same rCRS base on both sides (set above).
         ('+', StrandFrom::Mt)
@@ -682,23 +699,36 @@ mod tests {
         assert!(dropped.contains(
             "rs7\t3\t2500\tits GRCh37 base is not a dbSNP allele on the strand of the liftover chain"
         ));
-        // A block onto another contig says nothing about a chr1 site, even
-        // at the same position number: the alleles decide (T is A's
-        // complement and A is no allele), where that + block would drop it.
-        assert_eq!(strand("rs8"), "-");
+        // A block onto another contig places the chr1 site elsewhere, even
+        // at the same position number: dropped, though the alleles alone
+        // (T is A's complement and A is no allele) would say -.
+        assert_eq!(strand("rs8"), "dropped");
+        assert!(dropped.contains(
+            "rs8\t1\t5500\tthe liftover chain places it at chr1_KI270706v1_random:4500 in GRCh38, not at its dbSNP position chr1:4500"
+        ));
     }
 
-    /// A block that places the site away from dbSNP's position says nothing
-    /// about it: the alleles decide.
+    /// A block that places the site away from dbSNP's position: the list's
+    /// GRCh37 position and dbSNP's GRCh38 one can be two copies of a
+    /// duplicated region, so the site is dropped with the chain's place in
+    /// the reason, though its alleles alone fit one strand. A site with no
+    /// block is still left to the alleles.
     #[test]
-    fn a_block_elsewhere_leaves_the_strand_to_the_alleles() {
-        let tpl = "chr1\t1000\trs6\tA\n";
+    fn a_block_elsewhere_drops_the_site() {
+        let tpl = "chr1\t1000\trs6\tA\n\
+                   chr2\t1000\trs9\tA\n";
         let dbsnp = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
-                     NC_000001.11\t900\trs6\tT\tC\t.\t.\tVC=SNV\n";
-        // + strand, but onto 1000-2000: GRCh37 1000 lands on 1500.
+                     NC_000001.11\t900\trs6\tT\tC\t.\t.\tVC=SNV\n\
+                     NC_000002.12\t900\trs9\tT\tC\t.\t.\tVC=SNV\n";
+        // + strand, but onto 1000-2000: GRCh37 1000 lands on 1500. chr2 has
+        // no block.
         let chain = "chain 1000 chr1 249250621 + 500 1500 chr1 248956422 + 1000 2000 1\n1000\n";
-        let (rows, _) = build("elsewhere", tpl, dbsnp, chain);
-        assert_eq!(rows, [("rs6".to_owned(), "-".to_owned())]);
+        let (rows, dropped) = build("elsewhere", tpl, dbsnp, chain);
+        assert_eq!(rows, [("rs9".to_owned(), "-".to_owned())]);
+        assert!(
+            dropped.contains("rs6\t1\t1000\tthe liftover chain places it at chr1:1500 in GRCh38, not at its dbSNP position chr1:900"),
+            "{dropped}"
+        );
     }
 
     #[test]
