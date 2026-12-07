@@ -17,11 +17,10 @@
 #   2. chrM keeps its rCRS positions: m.73, m.1555 and m.3243 sit at 73, 1555
 #      and 3243 with the REF of the rCRS there, and nothing sits at 1553 or
 #      3241 (a lift of chrM through the chain would put m.1555 on 1553).
-#   3. The same rows as a 23andMe file, its MT sites numbered on hg19's chrM
-#      as 23andMe numbers them (1557 and 3245 under this chain, plus 301
-#      inside the chain's gap), give the same chrM records: each MT position
-#      moves to the rCRS through the chrM chain and the gap site is dropped
-#      with its count printed.
+#   3. The same rows as a 23andMe file give no chrM record: 23andMe numbers
+#      most MT probes on the rCRS and a few clinical ones a base higher, so
+#      neither keeping nor moving every position is right, and its MT sites
+#      are dropped with their count printed. The nuclear records stay.
 #   4. The output declares its source and all probes have FILTER '.', including
 #      a nuclear ALT call and the m.1555 ALT call.
 #
@@ -209,29 +208,28 @@ setup_genome "$g"
 mkdir -p "$g/S1/raw"
 {
   printf '# rsid\tchromosome\tposition\tgenotype\n'
-  # rCRS to hg19 chrM numbering under the test chain: m.1555 is 1557 there
-  # and m.3243 is 3245 (two bases more past the gap at 301-302).
   tr -d '\r"' < "$FIXTURE" | awk -F',' -v OFS='\t' '
     /^#/ || NF == 0 || $1 == "RSID" { next }
-    $2 == "MT" && $3 == 1555 { $3 = 1557 }
-    $2 == "MT" && $3 == 3243 { $3 = 3245 }
     { print $1, $2, $3, $4 }'
-  # a site inside the chain's gap: no rCRS position, dropped
-  printf 'rs9000099\tMT\t301\tA\n'
+  # one more MT probe, written one base high as 23andMe writes m.3243
+  printf 'rs9000099\tMT\t3244\tA\n'
 } > "$g/S1/raw/S1_raw.txt"
 echo "--- 23andme: chip-to-vcf.sh S1 23andme"
 run_script "$g" 23andme
 rc=$?
 check "23andme: chip-to-vcf.sh exits 0 (exit ${rc})" "$rc"
 st=0
-grep -q "3 site(s) moved from hg19 chrM to rCRS positions, 1 in a chain gap dropped" "$g/log" || st=1
-check "23andme: the MT move and the gap drop are printed" "$st"
+grep -q "23andMe MT: 4 site(s) dropped" "$g/log" || st=1
+check "23andme: the MT drop is printed with its count" "$st"
 if [ "$rc" -eq 0 ] && records "$g"; then
-  check_mt 23andme "$g"
-  got=$(awk -F'\t' '$1 == "chrM" { print $2 }' "$g/records" | sort -n | tr '\n' ' ')
+  got=$(awk -F'\t' '$1 == "chrM"' "$g/records" | wc -l | tr -d ' ')
   st=0
-  [ "$got" = "73 1555 3243 " ] || st=1
-  check "23andme: chrM holds 73, 1555 and 3243 only (nothing left at 301, 1557 or 3245)" "$st" "$got"
+  [ "$got" -eq 0 ] || st=1
+  check "23andme: no chrM record" "$st" "$got"
+  got=$(cut -f1 "$g/records" | sort -u | tr '\n' ' ')
+  st=0
+  [ "$got" = "chr1 chrX chrY " ] || st=1
+  check "23andme: the nuclear records stay (chr1 chrX chrY)" "$st" "$got"
 else
   check "23andme: the VCF reads back" 1
 fi
