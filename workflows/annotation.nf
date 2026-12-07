@@ -19,6 +19,7 @@ include { SLIVAR_PRIORITIZE } from '../modules/local/slivar/main'
 include { SLIVAR          } from '../modules/local/slivar/main'
 include { COMPHET_PHASE   } from '../modules/local/slivar/main'
 include { CLINICAL_FILTER } from '../modules/local/clinical_filter/main'
+include { selected_tools } from './exome'
 
 workflow ANNOTATION {
 
@@ -46,6 +47,8 @@ workflow ANNOTATION {
 
     main:
     ch_versions = Channel.empty()
+    // --tools less what an exome leaves out (workflows/exome.nf)
+    def tools = selected_tools()
 
     // Track the VCF channel as it flows through the pipeline.
     // Each step either transforms it or passes it through.
@@ -61,7 +64,7 @@ workflow ANNOTATION {
     //
     ch_vep_vcf       = Channel.empty()
     ch_vep_vcf_index = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('vep')) {
+    if (tools.contains('vep')) {
         VEP_NORM(ch_current_vcf, ch_reference, ch_reference_fai)
         ch_versions = ch_versions.mix(VEP_NORM.out.versions)
         VEP(
@@ -89,7 +92,7 @@ workflow ANNOTATION {
     // unannotated copy of the input under vep/.
     //
     ch_enriched_vcf = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('vcfanno')) {
+    if (tools.contains('vcfanno')) {
         def score_params = ['cadd_snv', 'cadd_indel', 'spliceai_snv', 'spliceai_indel', 'revel', 'alphamissense']
         if (!score_params.any { params[it] }) {
             log.warn "vcfanno skipped: no score file is set (--${score_params.join(', --')})."
@@ -127,8 +130,8 @@ workflow ANNOTATION {
     ch_slivar_vcf    = Channel.empty()
     ch_slivar_summary = Channel.empty()
     ch_comphet_pairs = Channel.empty()   // [meta, <id>_compound_het_pairs.tsv]
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('slivar')) {
-        if (!params.tools.split(',').collect{it.trim()}.contains('vep')) {
+    if (tools.contains('slivar')) {
+        if (!tools.contains('vep')) {
             error "slivar requires VEP-annotated input (IMPACT/CSQ fields). Add 'vep' to --tools or remove 'slivar'."
         }
         SLIVAR_PRIORITIZE(
@@ -157,8 +160,8 @@ workflow ANNOTATION {
     //
     ch_clinical_vcf     = Channel.empty()
     ch_clinical_summary = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('clinical_filter')) {
-        if (!params.tools.split(',').collect{it.trim()}.contains('vep')) {
+    if (tools.contains('clinical_filter')) {
+        if (!tools.contains('vep')) {
             error "clinical_filter requires VEP-annotated input (IMPACT field). Add 'vep' to --tools or remove 'clinical_filter'."
         }
         CLINICAL_FILTER(

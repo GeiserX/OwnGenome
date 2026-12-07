@@ -58,6 +58,8 @@ workflow CLINICAL {
 
     main:
     ch_versions = Channel.empty()
+    // --tools less what an exome leaves out (workflows/exome.nf)
+    def tools = selected_tools()
 
     // Initialise output channels with empty defaults
     ch_cpsr_html          = Channel.empty()
@@ -75,7 +77,7 @@ workflow CLINICAL {
     //
     // MODULE 1: CPSR — Cancer predisposition screening
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('cpsr')) {
+    if (tools.contains('cpsr')) {
         ch_cpsr_input = ch_vcf.map { meta, vcf, index ->
             [meta, vcf, index, sf_by_sample[meta.id]]
         }
@@ -106,13 +108,12 @@ workflow CLINICAL {
     //
     // Runs only with --pgs_scoring: without scoring files there is nothing
     // to score.
-    def tools_here = params.tools ? params.tools.split(',').collect{it.trim()} : []
-    if (tools_here.contains('ancestry') && !params.ancestry_ref) {
+    if (tools.contains('ancestry') && !params.ancestry_ref) {
         log.warn "ancestry skipped: --ancestry_ref (pgsc_calc's panel, setup.sh --ancestry-panel) is not set."
-    } else if (tools_here.contains('ancestry') && !(tools_here.contains('prs') && params.pgs_scoring)) {
+    } else if (tools.contains('ancestry') && !(tools.contains('prs') && params.pgs_scoring)) {
         log.warn "ancestry skipped: it is computed by pgsc_calc in prs; add prs to --tools and set --pgs_scoring."
     }
-    if (tools_here.contains('prs')) {
+    if (tools.contains('prs')) {
         if (!params.pgs_scoring) {
             log.warn "prs skipped: --pgs_scoring is not set."
         } else {
@@ -181,8 +182,8 @@ workflow CLINICAL {
     // ROH can take one continental group's frequencies (scripts/11-roh-analysis.sh
     // reads the same table); otherwise it starts at once.
     //
-    if (selected_tools().contains('roh')) {
-        def roh_waits = params.roh_af_panel && tools_here.contains('prs') && params.pgs_scoring && params.ancestry_ref
+    if (tools.contains('roh')) {
+        def roh_waits = params.roh_af_panel && tools.contains('prs') && params.pgs_scoring && params.ancestry_ref
         ch_roh_input = roh_waits
             ? ch_vcf.map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
                 .join(ch_ancestry_results.map { meta, tsv -> [meta.id, tsv] }, remainder: true)
@@ -200,7 +201,7 @@ workflow CLINICAL {
     // genotyped from it, as in PRS; without one the VCF must hold reference
     // calls, or ANCESTRY_FINE_GENOTYPE stops (the bash step's rule).
     //
-    if (tools_here.contains('ancestry_fine')) {
+    if (tools.contains('ancestry_fine')) {
         ch_af_input = ch_vcf
             .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
             .join(ch_gvcf.map { meta, gvcf, gidx -> [meta.id, gvcf, gidx] }, remainder: true)
@@ -243,7 +244,7 @@ workflow CLINICAL {
     // the sample (then also the haplocheck contamination check), else from
     // the chrM records of its VCF
     //
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('mito_haplogroup')) {
+    if (tools.contains('mito_haplogroup')) {
         ch_mito_in = ch_vcf
             .map { meta, vcf, idx -> [meta.id, meta, vcf, idx] }
             .join(ch_mito_vcf.map { meta, m -> [meta.id, m] }, remainder: true)
@@ -282,7 +283,7 @@ workflow CLINICAL {
     // gVCF (a row that gives a VCF alone) are skipped with a warning: a VCF
     // has no reference calls, so most sites would be '--'.
     //
-    if (tools_here.contains('consumer_export')) {
+    if (tools.contains('consumer_export')) {
         ch_export_in = ch_vcf
             .map { meta, vcf, idx -> [meta.id, meta] }
             .join(ch_gvcf.map { meta, gvcf, gidx -> [meta.id, gvcf, gidx] }, remainder: true)
