@@ -1,0 +1,1 @@
+- Viral DNA (step 47): with a custom viral FASTA (`VIRAL_REF`, `--viral_ref`) that lacks HHV-6, the summary no longer says "no integrated HHV-6". It reads "not assessed (HHV-6 is not in the viral panel)", and a panel with one species scopes the negative to it.
