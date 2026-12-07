@@ -1,0 +1,1 @@
+- The ClinVar screen's docs now say that its chrM hits come from the diploid caller: their het/hom words do not describe mtDNA, low-level heteroplasmy is not called, and step 20 is the mtDNA screen.
