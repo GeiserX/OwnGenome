@@ -255,7 +255,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     .join(", ");
                 out.fact(
                     "Genes with deletion and sequence findings",
-                    text_or(&s(&genes_text), "none"),
+                    text_or(&s(&genes_text), two_hits::NOT_CHECKED),
                 );
                 out.table(
                     &[
@@ -968,6 +968,32 @@ mod tests {
         assert!(found[0].text.contains("result unclear"));
         assert!(found[0].text.contains("cardiac assessment"));
         assert!(matches!(found[0].level, Level::Review));
+    }
+
+    #[test]
+    fn an_empty_two_hit_list_does_not_read_as_none_found() {
+        // The summary never pairs a called deletion with a small variant
+        // of the same gene, so an empty list says nothing was found only
+        // because nothing was looked for.
+        let summary = parse(
+            r#""carrier":{"state":"ok","data":{"genes_on_list":3,"carriers":[],
+                "two_hits":{"genes":[],"deletions_read":["AnnotSV class 4 and 5 deletions (step 05)"],
+                    "deletions_not_read":[]}}}"#,
+        );
+        let c = card("carrier-list", &summary).unwrap();
+        let fact = c
+            .facts
+            .iter()
+            .map(list)
+            .find(|f| text(&f[0]) == "Genes with deletion and sequence findings")
+            .unwrap();
+        assert_ne!(text(&fact[1]), "none");
+        assert!(text(&fact[1]).contains("not checked"), "{fact:?}");
+        assert!(
+            !c.lines.iter().any(|l| l.contains("none found")),
+            "{:?}",
+            c.lines
+        );
     }
 
     #[test]

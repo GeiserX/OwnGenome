@@ -19,6 +19,9 @@ pub fn evidence_notes(row: &D<'_>) -> Result<String, Malformed> {
         .map_or_else(|| Ok(String::new()), joined)
 }
 
+/// What an empty list of genes means: the pairing did not run.
+pub const NOT_CHECKED: &str = "not checked: a called deletion is not paired with a small variant of the same gene, so read the deletion findings beside this list";
+
 /// The lines, none for a summary written before the rule.
 pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
     let Some(t) = t.filter(|t| t.truthy()) else {
@@ -35,10 +38,12 @@ pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
             x.s("condition")?
         ));
     }
+    // og summary collect no longer pairs a called deletion with a small
+    // variant of the same gene, so an empty list is no negative result.
     let found = if genes.truthy() {
         format!("{} gene(s); ", genes.len()?)
     } else {
-        "none found; ".to_owned()
+        format!("{NOT_CHECKED}; ")
     };
     let read = joined(&t.at("deletions_read")?)?;
     let read = if read.is_empty() {
@@ -57,4 +62,23 @@ pub fn lines(t: Option<&D<'_>>) -> Result<Vec<String>, Malformed> {
         "{title}: {found}deletions read from {read}{not_read}"
     ));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_list_says_the_pairing_was_not_checked() {
+        let v = pycompat::json::loads(
+            r#"{"genes": [], "deletions_read": ["AnnotSV class 4 and 5 deletions (step 05)"],
+                "deletions_not_read": []}"#,
+        )
+        .unwrap();
+        let lines = lines(Some(&D::new(&v, "carrier.two_hits"))).unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(!lines[0].contains("none found"), "{}", lines[0]);
+        assert!(lines[0].contains("not checked"), "{}", lines[0]);
+        assert!(lines[0].contains("AnnotSV"), "{}", lines[0]);
+    }
 }

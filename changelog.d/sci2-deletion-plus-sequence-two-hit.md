@@ -1,0 +1,1 @@
+- The carrier list in the reports and on the live site no longer says "none found" for genes with both a called deletion and a small variant. The summary does not pair the two at present, so the line now says the pairing was not checked and asks the reader to read the deletion findings beside the carrier list.
