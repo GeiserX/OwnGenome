@@ -39,11 +39,19 @@ Only the samples you name are served, under names you pick (aliases). A folder y
 
 ## Install
 
-`og mcp` is in the `og` you already have: `./scripts/setup.sh --og` installs it ([The Rust core](rust.md)). Point clients at that binary by its absolute path.
+`og mcp` is in the `og` you already have: `./scripts/setup.sh --og` installs it ([The Rust core](rust.md)). `og` is `bin/og` in your OwnGenome folder, the one `git clone` made. If you cloned into your home folder, it is `~/OwnGenome/bin/og`.
+
+`og` is not on your PATH, so give its full path in every command below. A client must start it by its absolute path too. `og mcp --print-config` (below) prints the command with that path filled in.
 
 ## Set it up
 
-Write a config file, for example `~/.config/owngenome/mcp.json`:
+Write a config file, for example `~/.config/owngenome/mcp.json`. `og` does not make that folder, so make it first:
+
+```bash
+mkdir -p ~/.config/owngenome
+```
+
+Then write the file:
 
 ```json
 {
@@ -62,10 +70,12 @@ Write a config file, for example `~/.config/owngenome/mcp.json`:
 Then print the line or block for your client:
 
 ```bash
-og mcp --print-config claude-code --config ~/.config/owngenome/mcp.json
+~/OwnGenome/bin/og mcp --print-config claude-code --config ~/.config/owngenome/mcp.json
 ```
 
-For Claude Code and Codex it prints the command that adds the server. For Claude Desktop, Cursor, Gemini CLI and VS Code it prints the JSON block for the client's MCP settings. Run in a terminal, it also lists the sample folders it finds, so you can pick aliases. That list goes to the terminal only, never to a client.
+For Claude Code and Codex it prints the command that adds the server. For Claude Desktop, Cursor, Gemini CLI and VS Code it prints the JSON block for the client's MCP settings. The command in it holds the full path of the `og` binary (a file under `bin/.og/` in your OwnGenome folder). Use that path as it is.
+
+It also lists the sample folders it finds in the genome folder, so you can pick aliases. It does so only when its error output (stderr) goes to a terminal, and only when it knows the genome folder (`genome_dir` in the config file, `--genome-dir` or `GENOME_DIR`). That list goes to the terminal only, never to a client or a file. Over ssh, a plain `ssh you@genome-server COMMAND` has no terminal, so the list does not show. Run the command in an interactive ssh session, or use `ssh -t`.
 
 The same settings work as flags: `--genome-dir DIR`, `--share status|findings`, `--acknowledge-disclosure` and `--sample ALIAS=FOLDER`. These flags win over the config file, except `--sample`. It adds a sample to the config file's `samples`, and it refuses an alias that the config file gives to another folder. Prefer the config file: flags show in the process list.
 
@@ -84,13 +94,32 @@ The server writes one line per call to `mcp-audit.jsonl` in its state folder (de
 When the genome is on another machine, the client can start the server there over ssh. The data stays on its machine and nothing new listens on the network:
 
 ```json
-{ "mcpServers": { "owngenome": { "command": "ssh", "args": ["HOST", "/absolute/path/to/og", "mcp", "--config", "/absolute/path/to/mcp.json"] } } }
+{ "mcpServers": { "owngenome": { "command": "ssh", "args": ["-o", "BatchMode=yes", "you@genome-server", "~/OwnGenome/bin/og", "mcp", "--config", "~/.config/owngenome/mcp.json"] } } }
 ```
+
+Both paths are on the genome machine, and `~` there is your home folder on that machine: `ssh` hands the command to its shell, which expands it. Write the config file there, as in [Set it up](#set-it-up).
+
+The client starts `ssh` with no terminal, so nobody can answer a prompt. Before you add the server:
+
+- **Use a key that needs no typing.** A password prompt or a key passphrase prompt stops the server. Use a key without a passphrase, or one loaded in `ssh-agent`.
+- **Connect once by hand** (`ssh you@genome-server true`) and accept the host key. The host must already be in `~/.ssh/known_hosts`.
+- `BatchMode=yes` makes `ssh` fail at once instead of waiting for an answer that never comes.
+
+To name the key file, put it in the args before the host. For example `"-i", "~/.ssh/genome_key", "you@genome-server"`: `ssh` expands the `~` of `-i` itself. Or add a host alias to `~/.ssh/config` on the client's computer:
+
+```text
+Host genome-server
+    HostName genome-server.example.org
+    User you
+    IdentityFile ~/.ssh/genome_key
+```
+
+Then the args name only the alias: `"genome-server"` in place of `"you@genome-server"`.
 
 ## Answers in detail
 
 - `og_findings` takes `sample`, `level`, `gene` (an HGNC symbol in upper case), `limit` (1 to 50, default 10) and `offset`. Counts per level and the lists of what the run did not assess come with the first page only.
-- Each answer carries `basis`: when the report was written, its ClinVar release and the og version. A new report between two pages shows there.
+- Each `og_findings` answer carries `basis`: when the report was written, its ClinVar release and the og version. A new report between two pages shows there. `og_status` has no `basis`. For each sample it gives when the report was written (`report.generated_utc`) and the ClinVar release (`databases.clinvar`), but not the og version.
 - An answer is at most 64 KiB. A page that would be larger holds fewer findings and says `truncated: true`.
 - Errors come back as `{code, message, next_steps}`: `unknown_sample`, `no_sample_selected`, `not_ready`, `updating`, `too_large`, `invalid_argument` and `audit_unavailable`.
 

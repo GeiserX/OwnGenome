@@ -1,0 +1,1 @@
+- The guide to `og mcp` now says where `og` is, how to make the config folder, how to set up ssh with a key, why the sample list needs a terminal, and which answers carry `basis`; the docs home page links it.
