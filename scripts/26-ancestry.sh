@@ -105,5 +105,8 @@ if [ -n "$SPLIT" ]; then
   echo "  Low-confidence match: ${SPLIT}. You sit between groups or far from all of them;"
   echo "  read the label as a split between groups, not one ancestry (docs/26-ancestry.md)."
 fi
+if awk -F'\t' '$1 == "variants_only" && $2 == "True" {f = 1} END {exit !f}' "$OUT"; then
+  echo "  WARNING: the input lists variants only (no gVCF beside it), so the panel sites where ${SAMPLE} matches the reference are missing and the projection is biased: the label is low-confidence, and step 11 (ROH) does not pick an allele-frequency group from it."
+fi
 echo "  Principal components and the probability of each panel population: ${OUT}"
 echo "  See docs/26-ancestry.md for what the label means and what it does not."
