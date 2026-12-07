@@ -319,19 +319,13 @@ pub fn cell<'a>(row: &'a [(String, String)], name: &str) -> &'a str {
         .map_or("", |(_, v)| v.as_str())
 }
 
-/// The value of `VAR=` in `versions.env`, before any `#` comment, unquoted.
+/// The value of `VAR` in `versions.env`, read by the one strict reader
+/// ([`crate::versions_env`]): a line it does not understand, or a name set
+/// twice, is an error rather than a guess.
 pub fn versions_env(repo: &Path, var: &str) -> Result<String, String> {
-    let text = read(&repo.join("versions.env"))?;
-    text.lines()
-        .find_map(|l| l.strip_prefix(&format!("{var}=")))
-        .map(|v| {
-            v.split('#')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .trim_matches('"')
-                .to_owned()
-        })
+    let pins = crate::versions_env::read(&repo.join("versions.env"))?;
+    crate::versions_env::get(&pins, var)
+        .map(|p| p.value.clone())
         .ok_or_else(|| format!("{var} is not in versions.env"))
 }
 
@@ -807,5 +801,25 @@ mod tests {
         assert_eq!(fs::read(&to).unwrap(), b"a\tb\n");
         let when = fs::metadata(&to).and_then(|m| m.modified()).unwrap();
         assert!(when > old + Duration::from_secs(86_400), "{when:?}");
+    }
+
+    #[test]
+    fn versions_env_reads_strictly() {
+        let s = Scratch::new("versions-env").unwrap();
+        let env = s.join("versions.env");
+        fs::write(&env, "# head\nA_IMAGE=\"x/a:1\"  # tool=1\nB=\"2\"\n").unwrap();
+        assert_eq!(versions_env(&s.0, "A_IMAGE").unwrap(), "x/a:1");
+        assert_eq!(
+            versions_env(&s.0, "C").unwrap_err(),
+            "C is not in versions.env"
+        );
+        // The first value used to win; a name set twice is now refused.
+        fs::write(&env, "A_IMAGE=\"x/a:1\"\nA_IMAGE=\"x/a:2\"\n").unwrap();
+        let e = versions_env(&s.0, "A_IMAGE").unwrap_err();
+        assert!(e.contains("A_IMAGE is set again (first on line 1)"), "{e}");
+        // A line bash would expand refuses the file, even for another name.
+        fs::write(&env, "A_IMAGE=\"x/a:1\"\nB=\"$A_IMAGE\"\n").unwrap();
+        let e = versions_env(&s.0, "A_IMAGE").unwrap_err();
+        assert!(e.contains("versions.env:2: not a NAME=\"value\" line"), "{e}");
     }
 }

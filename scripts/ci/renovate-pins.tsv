@@ -1,6 +1,6 @@
 # The non-image pins `og dev renovate-check` counts (.github/workflows/renovate-dry-run.yml):
 # each must be a dependency Renovate detects in every place it is pinned, as often as the text has it.
-# dependency<TAB>file or glob (wildcards in the last part only)<TAB>regular expression for one pin,
+# dependency<TAB>file or glob (wildcards *, ? and [...] in the last part only)<TAB>regular expression for one pin,
 # with ^ and $ at line ends. A missing file or a glob that matches nothing is an error.
 # Only the files listed for a dependency are counted. The python image (also the image the
 # docs site is built in) is a versions.env image, which the image checks cover.

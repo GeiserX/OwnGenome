@@ -34,8 +34,8 @@
 //!
 //! Exit 0 clean, 1 a finding, 2 a usage error or a tree the readers no
 //! longer understand (no helper call derived from the scripts, no orad
-//! call, a `versions.env` line that is not `NAME="value"`): a check that
-//! checked nothing never passes.
+//! call, a `versions.env` line that is not `NAME="value"` or a name it sets
+//! twice): a check that checked nothing never passes.
 //!
 //! Where it differs from the Python it replaces, on purpose: helper calls
 //! in `shell:` and `exec:` sections are read (the Python read only
@@ -45,6 +45,7 @@
 //! joined by `|` (the Python kept the alphabetically last).
 
 use crate::shlex::{self, Command};
+use crate::versions_env;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -124,8 +125,6 @@ fn re(s: &str) -> Regex {
     Regex::new(s).expect("a valid built-in pattern")
 }
 
-static VERSIONS_LINE: LazyLock<Regex> =
-    LazyLock::new(|| re(r#"^([A-Z][A-Z0-9_]*)="([^"$`]*)"\s*(?:#.*)?$"#));
 static SELECTOR: LazyLock<Regex> = LazyLock::new(|| {
     re(r#"withName:\s*['"]?(\w+)['"]?\s*\{[^}]*?container\s*=\s*['"]([^'"]+)['"]"#)
 });
@@ -142,29 +141,16 @@ struct Versions {
 }
 
 impl Versions {
-    /// Reads `versions.env` strictly: every line that is neither blank nor a
-    /// comment must be `NAME="value"` with no expansion in the value, or the
-    /// file is refused (nothing is executed, so nothing may need to be).
+    /// Reads `versions.env` with the one strict reader
+    /// ([`crate::versions_env`]): a line that is not `NAME="value"` with no
+    /// expansion in the value, or a name set twice, refuses the file
+    /// (nothing is executed, so nothing may need to be).
     fn read(path: &Path) -> Result<Self, String> {
-        let text =
-            fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let mut by_name = BTreeMap::new();
-        for (n, line) in text.lines().enumerate() {
-            let t = line.trim();
-            if t.is_empty() || t.starts_with('#') {
-                continue;
-            }
-            let c = VERSIONS_LINE.captures(line).ok_or_else(|| {
-                format!(
-                    "{}:{}: not NAME=\"value\" (no $, ` or quote in the value): {line}",
-                    path.display(),
-                    n + 1
-                )
-            })?;
-            if c[1].ends_with("_IMAGE") {
-                by_name.insert(c[1].to_owned(), c[2].to_owned());
-            }
-        }
+        let by_name: BTreeMap<String, String> = versions_env::read(path)?
+            .into_iter()
+            .filter(|p| p.name.ends_with("_IMAGE"))
+            .map(|p| (p.name, p.value))
+            .collect();
         let mut names: BTreeMap<String, Vec<&str>> = BTreeMap::new();
         for (k, v) in &by_name {
             names.entry(v.clone()).or_default().push(k);
@@ -1100,7 +1086,27 @@ mod tests {
         ]);
         let (code, out) = run(&["--list"], &d.0);
         assert_eq!(code, 2);
-        assert!(out.contains("versions.env:2: not NAME=\"value\""), "{out}");
+        assert!(
+            out.contains("versions.env:2: not a NAME=\"value\" line"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_versions_env_name_set_twice_is_refused() {
+        let d = tree(&[
+            (
+                "versions.env",
+                "A_IMAGE=\"x/a:1\"\nA_IMAGE=\"x/a:2\"\n",
+            ),
+            ("scripts/a.sh", "run_in \"${A_IMAGE}\" bcftools view\n"),
+        ]);
+        let (code, out) = run(&["--list"], &d.0);
+        assert_eq!(code, 2, "{out}");
+        assert!(
+            out.contains("versions.env:2: A_IMAGE is set again (first on line 1)"),
+            "{out}"
+        );
     }
 
     #[test]

@@ -243,9 +243,9 @@ static SAVE_AS: LazyLock<Regex> = LazyLock::new(|| {
         r"(?s)\A\s*(\w+)\s*->\s*(\w+)\s*(?:\.(endsWith|startsWith)\(\s*'([^']*)'\s*\)|==\s*'([^']*)')\s*\?\s*([^?:]+?)\s*:\s*([^?:]+?)\s*\z",
     )
 });
-static KNOWN_TOOLS: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)def known_tools = \[(.*?)\]"));
-static TOOL: LazyLock<Regex> = LazyLock::new(|| re(r"'([a-z0-9_]+)'"));
-static SWITCHES: LazyLock<Regex> = LazyLock::new(|| re(r"(?ms)^SWITCHES=\((.*?)\)"));
+/// The `known_tools` and `SWITCHES` readers, shared with `steps-check` and
+/// `everything-check`.
+pub(crate) mod lists;
 static VAR: LazyLock<Regex> = LazyLock::new(|| re(r"\$\{(\w+)\}|\$(\w+)"));
 static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -564,14 +564,9 @@ fn check_static(repo: &str, rows: &[Row]) -> Result<Vec<String>, String> {
     let run_all = read_text(repo, "scripts/run-all.sh")?;
     let config = read_text(repo, "nextflow.config")?;
 
-    let tools: BTreeSet<String> = KNOWN_TOOLS
-        .captures(&main_nf)
-        .map(|c| TOOL.captures_iter(&c[1]).map(|t| t[1].to_owned()).collect())
-        .unwrap_or_default();
-    let switches: BTreeSet<String> = SWITCHES
-        .captures(&run_all)
-        .map(|c| c[1].split_whitespace().map(str::to_owned).collect())
-        .unwrap_or_default();
+    // A list that is missing reads as empty: both are "found no ..." below.
+    let tools = lists::known_tools(&main_nf).unwrap_or_default();
+    let switches = lists::switches(&run_all).unwrap_or_default();
     let params: BTreeSet<String> = schema_params.iter().map(|(n, _)| n.clone()).collect();
 
     let mut problems = Vec::new();

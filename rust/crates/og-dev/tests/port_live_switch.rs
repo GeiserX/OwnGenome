@@ -325,3 +325,41 @@ fn the_command_passes_this_checkout_and_fails_a_planted_row() {
     let (mut o, mut e) = (Vec::new(), Vec::new());
     assert_eq!(cli(&["--nope".into()], &mut o, &mut e), 2);
 }
+
+/// steps-check has no floor on main.nf's known_tools: a missing list and an
+/// empty list read as no tools, a short list as the tools it names, and each
+/// fails the tools check alone, naming the tools that differ.
+#[test]
+fn a_missing_empty_or_short_known_tools_fails_the_tools_check() {
+    const TOOLS: &str = "the tools are main.nf's known tools";
+    let (rows, code) = real();
+    let start = code.main_nf.find("def known_tools = [").unwrap();
+    let list_end = start + code.main_nf[start..].find(']').unwrap() + 1;
+    let with_list = |list: &str| {
+        format!(
+            "{}{list}{}",
+            &code.main_nf[..start],
+            &code.main_nf[list_end..]
+        )
+    };
+    for (main_nf, differ) in [
+        (with_list("def tool_names = ['pharmcat']"), "\"pharmcat\""),
+        (with_list("def known_tools = []"), "\"pharmcat\""),
+        (
+            code.main_nf.replacen("'pharmcat', ", "", 1),
+            "differ in [\"pharmcat\"]",
+        ),
+    ] {
+        let out = checks(
+            rows,
+            &Code {
+                main_nf,
+                ..code.clone()
+            },
+        );
+        assert_eq!(failing(&out), [TOOLS], "{out:?}");
+        let why = out.iter().find(|(n, _)| *n == TOOLS).unwrap().1.clone();
+        let why = why.unwrap_err();
+        assert!(why.starts_with("differ in ") && why.contains(differ), "{why}");
+    }
+}

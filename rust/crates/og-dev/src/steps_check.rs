@@ -245,15 +245,10 @@ fn run_all_steps(src: &str) -> (BTreeSet<(String, String, String)>, BTreeSet<Str
     (planned, other)
 }
 
-/// The quoted words of `def known_tools = [ ... ]` in main.nf.
+/// The quoted words of `def known_tools = [ ... ]` in main.nf. A missing
+/// list reads as empty, and the tools check then fails on it.
 fn known_tools(main_nf: &str) -> BTreeSet<String> {
-    let Some(block) = re(r"(?s)def known_tools = \[(.*?)\]").captures(main_nf) else {
-        return BTreeSet::new();
-    };
-    re(r"'(\w+)'")
-        .captures_iter(&block[1])
-        .map(|c| c[1].to_owned())
-        .collect()
+    crate::contract::lists::known_tools(main_nf).unwrap_or_default()
 }
 
 /// A check's name and, when it fails, why.
