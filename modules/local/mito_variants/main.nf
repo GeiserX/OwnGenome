@@ -271,7 +271,7 @@ process MITO_VARIANTS_ANNOTATE {
 
     stub:
     """
-    printf 'chrom\\tpos\\tref\\talt\\tfilter\\taf\\tclinvar_id\\tclinvar_significance\\tclinvar_review\\tclinvar_condition\\tgnomad_af_hom\\tgnomad_af_het\\tgnomad_max_hl\\n' > ${meta.id}_chrM_annotated.tsv
+    printf 'chrom\\tpos\\tref\\talt\\tfilter\\taf\\tclinvar_id\\tclinvar_significance\\tclinvar_review\\tclinvar_condition\\tgnomad_af_hom\\tgnomad_af_het\\tgnomad_max_hl\\tgnomad_filter\\n' > ${meta.id}_chrM_annotated.tsv
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":

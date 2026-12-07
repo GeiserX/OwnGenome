@@ -199,6 +199,34 @@ const GNOMAD: &str = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFIL
 chrM\t302\t.\tA\tAC\t.\tPASS\tAN=56434;AF_hom=0.01;AF_het=0.2;max_hl=0.99\n\
 chrM\t3243\t.\tA\tG\t.\tPASS\tAN=56434;AF_hom=0.00002;AF_het=0.0003;max_hl=0.9\n";
 
+/// gnomAD's own site filter travels with its frequencies: a filtered
+/// record keeps its numbers and names its filter.
+#[test]
+fn annotate_keeps_the_gnomad_site_filter() {
+    let d = Dir::new("mito-annot-filter");
+    let vcf = d.put_gz("S_chrM_filtered.vcf.gz", MITO_VCF);
+    let gn = d.put(
+        "gnomad.vcf",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n\
+         chrM\t302\t.\tA\tAC\t.\tindel_stack\tAF_hom=5.31623e-05;AF_het=1.77208e-05;max_hl=0.5\n\
+         chrM\t3243\t.\tA\tG\t.\tPASS\tAF_hom=0.00002;AF_het=0.0003;max_hl=0.9\n",
+    );
+    let (_, rows) = annotate(&vcf, None, Some(&gn), false).unwrap();
+    let by_pos = |pos: &str, alt: &str| {
+        rows.iter()
+            .find(|r| r[1] == pos && r[3] == alt)
+            .unwrap_or_else(|| panic!("{pos} {alt}: {rows:?}"))
+    };
+    assert_eq!(ANNOT_COLS[13], "gnomad_filter");
+    let filtered = by_pos("302", "AC");
+    assert_eq!(
+        filtered[10..],
+        ["5.31623e-05", "1.77208e-05", "0.5", "indel_stack"]
+    );
+    assert_eq!(by_pos("3243", "G")[13], "PASS");
+    assert_eq!(by_pos("73", "G")[13], ".");
+}
+
 #[test]
 fn annotate_without_clinvar() {
     let d = Dir::new("mito-annot");
@@ -229,7 +257,7 @@ fn annotate_without_clinvar() {
             ("16189", "T", "C", "0.5")
         ]
     );
-    assert_eq!(rows[2][10..], ["0.01", "0.2", "0.99"]);
+    assert_eq!(rows[2][10..], ["0.01", "0.2", "0.99", "PASS"]);
     assert_eq!(rows[3][6..10], [".", ".", ".", "."]);
     let out = d.path("a.tsv");
     let (code, stdout, _) = run(
