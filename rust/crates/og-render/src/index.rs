@@ -826,10 +826,11 @@ fn read_json(path: &str) -> Result<Value, String> {
     loads(&t).map_err(|e| format!("{path}: {e}"))
 }
 
-/// `og report index build|query ARGS`: 0 when the index is written or a
-/// query names an rsID or a gene, 2 for a position, a query that is none of
-/// them or a command line it cannot read, 1 when a file cannot be read or
-/// written.
+/// `og report index build|query ARGS` without the live closable findings,
+/// the tests' entry point (og itself runs [`cli_using`]): 0 when the index
+/// is written or a query names an rsID or a gene, 2 for a position, a query
+/// that is none of them or a command line it cannot read, 1 when a file
+/// cannot be read or written.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     cli_using(args, out, err, |_| Vec::new())
 }

@@ -1,6 +1,7 @@
-//! Each chart as inline SVG, the same bytes `bin/report_charts.py` drew: a
-//! coordinate with one decimal at most, the arithmetic in Python's order, and
-//! `min` and `max` with Python's rules (a NaN passed second never wins).
+//! Each chart as inline SVG, the same bytes the former
+//! `bin/report_charts.py` drew: a coordinate with one decimal at most, the
+//! arithmetic in Python's order, and `min` and `max` with Python's rules (a
+//! NaN passed second never wins).
 //!
 //! Text uses `currentColor`, so it follows the page's colour on screen and
 //! in print.

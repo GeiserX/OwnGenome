@@ -1,7 +1,8 @@
-//! The CSS of the HTML report: [`CSS`] byte for byte what `bin/render_report.py`
-//! writes into the page's `<style>` element: a dark page, a light printout,
-//! and print rules that keep one section or chapter when the address names it;
-//! then [`READING`], the rules for a phone and a keyboard the Python never had.
+//! The CSS of the HTML report: [`CSS`] byte for byte what the former
+//! `bin/render_report.py` wrote into the page's `<style>` element: a dark
+//! page, a light printout, and print rules that keep one section or chapter
+//! when the address names it; then [`READING`], the rules for a phone and a
+//! keyboard the Python never had.
 
 /// The `<style>` body, from its leading newline to its closing brace and newline.
 pub const CSS: &str = r#"

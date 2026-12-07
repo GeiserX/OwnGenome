@@ -1,0 +1,1 @@
+- Internal: crate and module doc comments in og-setup, og-steps, og-summary, og-render, og-reports, og-pedigree and og-cn no longer describe the retired Bash installers and Python scripts as current, an empty pedigree layout, or incomplete verb lists.

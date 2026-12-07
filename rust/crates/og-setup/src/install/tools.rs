@@ -2,11 +2,11 @@
 //! `--masked-reference`, `--megane-kmers`, `--locityper-data`,
 //! `--bwa-index`, `--cyrius`, `--parascopy-data`, `--yleaf-data` and
 //! `--pypgx-data`. Each does what its bash function in scripts/setup.sh
-//! does: the same downloads (through [`Run::fetch`]), the same containers
+//! did: the same downloads (through [`Run::fetch`]), the same containers
 //! with the same arguments ([`RunIn`]), the same files and stamps, the same
-//! messages and the same exit status. tests/setup/ab.sh compares the trees
-//! they leave with bash's; tests/tools.rs holds the checks against the
-//! shell's own code.
+//! messages and the same exit status. tests/setup/ab.sh compares the tree
+//! an install leaves with a reference manifest; tests/tools.rs holds the
+//! checks against the shell's own code.
 //!
 //! Three things are not containers: the masked reference is written by og
 //! in process (og-intervals' mask_fasta, which `og setup mask-fasta` ran in
@@ -47,9 +47,7 @@ pub const PORTED: &[Ported] = &[
 ];
 
 /// Parascopy's two archives of Zenodo record PARASCOPY_DATA_RECORD (the
-/// `{part}` of row parascopy_data) and each one's md5; setup.sh holds the
-/// same list in PARASCOPY_FILES while it has its bash installer
-/// (tests/tools.rs compares them).
+/// `{part}` of row parascopy_data) and each one's md5.
 pub const PARASCOPY_FILES: [(&str, &str); 2] = [
     ("GRCh38", "a95bf674f43317d3a4c1b8ddbb140945"),
     ("models_GRCh38_1KGP", "244110d8fa883cf11334527ec2383498"),
