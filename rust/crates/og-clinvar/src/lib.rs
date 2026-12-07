@@ -179,6 +179,18 @@ pub fn sample_filter_evidence(code: &str) -> String {
     format!("{SAMPLE_FILTER_FAILED} (FT {code}). Confirm with clinical testing")
 }
 
+/// The evidence text of a hit held for review: the failed sample filter
+/// (FORMAT/FT) with its code, then the array or missing-metrics reason of
+/// [`unverified_call`] when there is one too, so neither hides the other.
+pub fn call_evidence(array: bool, has_gq: bool, has_dp: bool, ft: Option<&[u8]>) -> Option<String> {
+    let held = unverified_call(array, has_gq, has_dp);
+    match (sample_filter_failure(ft), held) {
+        (Some(code), Some(why)) => Some(format!("{SAMPLE_FILTER_FAILED} (FT {code}). {why}")),
+        (Some(code), None) => Some(sample_filter_evidence(&code)),
+        (None, why) => why.map(str::to_owned),
+    }
+}
+
 /// A reason to keep a genotype available for review without counting it
 /// as a read-supported clinical finding.
 pub fn unverified_call(array: bool, has_gq: bool, has_dp: bool) -> Option<&'static str> {

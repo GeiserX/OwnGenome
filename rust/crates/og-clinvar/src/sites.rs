@@ -258,6 +258,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
     let pos = leading_number(nth(st, 2));
     let haploid = og_io::one_copy(nth(st, 1), pos as u64);
     let (mut found, mut other, mut why, mut why_other) = (None, Vec::new(), None, None);
+    let mut other_ft = None;
     for vr in vcf {
         if !same(nth(vr, 1), nth(st, 1)) || !same(nth(vr, 2), nth(st, 2)) {
             continue;
@@ -278,6 +279,7 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         } else if state == Gt::Carries {
             if other.is_empty() {
                 other = [nth(vr, 4), b">", nth(vr, 5), b" ", &words(gt)].concat();
+                other_ft = failed_ft(ft);
             }
         } else {
             // A record for another allele that carries nothing readable:
@@ -309,6 +311,14 @@ fn call(st: &[&[u8]], vcf: &[Vec<&[u8]>], gvcf: &[Vec<&[u8]>], o: &Options) -> (
         return f;
     }
     if !other.is_empty() {
+        // Another allele the caller's sample filter failed is no sure call:
+        // it cannot say the site's allele is absent.
+        if let Some(note) = other_ft {
+            return (
+                b"other allele (low confidence)".to_vec(),
+                [other, b", ".to_vec(), note].concat(),
+            );
+        }
         return (b"other allele".to_vec(), other);
     }
     let ref_len = nth(st, 3).len() as u64;
@@ -529,6 +539,16 @@ mod tests {
                 true
             ),
             "ref (low confidence)|GQ 50 (gVCF block), sample filter FT LowDP"
+        );
+        // Another allele whose sample filter failed: not a sure call of it,
+        // so it does not read as the site's allele being absent.
+        assert_eq!(
+            run("chr1\t100\t100\tA\tT\t1/1\t60\t35\tPASS\tLowGQ\n", "", true),
+            "other allele (low confidence)|A>T hom, sample filter FT LowGQ"
+        );
+        assert_eq!(
+            run("chr1\t100\t100\tA\tT\t1/1\t60\t35\tPASS\tPASS\n", "", true),
+            "other allele|A>T hom"
         );
     }
 

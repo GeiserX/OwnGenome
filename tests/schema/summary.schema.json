@@ -551,6 +551,9 @@
                },
                "low_confidence": {
                 "type": "boolean"
+               },
+               "call_evidence": {
+                "type": "string"
                }
               }
              }

@@ -13,10 +13,7 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{
-    ReviewStatus, combined_note, sample_filter_evidence, sample_filter_failure, unverified_call,
-    zygosity,
-};
+use og_clinvar::{ReviewStatus, combined_note, zygosity};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -309,12 +306,12 @@ impl Hit {
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
-            .map(str::to_owned)
-            .or_else(|| {
-                sample_filter_failure(fmt.get("FT").map(|v| v.as_bytes()))
-                    .map(|code| sample_filter_evidence(&code))
-            });
+        let call_evidence = og_clinvar::call_evidence(
+            array,
+            gq.is_some(),
+            dp.is_some(),
+            fmt.get("FT").map(|v| v.as_bytes()),
+        );
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -632,7 +629,7 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
         let ids = dot("condition_ids")
             .map(|v| v.split(',').map(|x| Value::Str(x.to_owned())).collect())
             .unwrap_or_default();
-        rows.push(obj([
+        let mut row = obj([
             ("chrom", s("chrom")),
             ("pos", Value::Int(pos)),
             ("ref", s("ref")),
@@ -652,7 +649,13 @@ fn conflicting(path: &str, hide: bool) -> Result<Value, String> {
                 "low_confidence",
                 Value::Bool(text::cell(&r, "low_confidence") == Some("yes")),
             ),
-        ]));
+        ]);
+        // Why the call is held (a failed sample filter, with its code); a
+        // table from before the column has none.
+        if let (Some(e), Value::Object(m)) = (dot("call_evidence"), &mut row) {
+            m.insert("call_evidence".into(), Value::Str(e.to_owned()));
+        }
+        rows.push(row);
     }
     let checked = note.is_none();
     Ok(obj([
@@ -720,11 +723,41 @@ mod conflicting_tests {
             ])
         );
         assert_eq!(r["low_confidence"], Value::Bool(true));
+        // A table from before the call_evidence column holds no reason.
+        assert!(!r.contains_key("call_evidence"));
         let p = write("empty.tsv", HEAD);
         let Value::Object(v) = conflicting(&p, false).unwrap() else {
             panic!("not an object")
         };
         assert_eq!(v["count"], Value::Int(0));
+    }
+
+    /// A row whose call the caller's sample filter failed keeps the failed
+    /// filter as its evidence, so the report says why it is held.
+    #[test]
+    fn a_failed_sample_filter_row_keeps_its_reason() {
+        let why = "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                   Confirm with clinical testing";
+        let p = write(
+            "ft.tsv",
+            &format!(
+                "{}\tcall_evidence\nchr22\t100\tC\tT\thet\tNF2\t9900101\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\t.\t.\t.\t.\tyes\t{why}\n\
+                 chr22\t200\tC\tT\thet\tNF2\t9900102\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\t.\t.\t30\t60\tno\t.\n",
+                HEAD.trim_end()
+            ),
+        );
+        let Value::Object(v) = conflicting(&p, false).unwrap() else {
+            panic!("not an object")
+        };
+        let Value::Array(h) = &v["hits"] else {
+            panic!("no hits")
+        };
+        let (Value::Object(held), Value::Object(sound)) = (&h[0], &h[1]) else {
+            panic!("no rows")
+        };
+        assert_eq!(held["low_confidence"], Value::Bool(true));
+        assert_eq!(held["call_evidence"], Value::Str(why.into()));
+        assert!(!sound.contains_key("call_evidence"));
     }
 
     #[test]
@@ -1173,6 +1206,22 @@ mod tests {
             assert!(!passed.low_confidence, "FT {ft}");
             assert_eq!(passed.call_evidence, None, "FT {ft}");
         }
+        // With no GQ or DP the failed filter stays, before the
+        // missing-metrics reason.
+        let bare: Vec<String> = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;\
+             CLNREVSTAT=reviewed_by_expert_panel\tGT:FT\t0/1:LowGQ"
+            .split('\t')
+            .map(str::to_owned)
+            .collect();
+        let bare = Hit::parse(&bare, Floor::default()).unwrap();
+        assert!(bare.low_confidence);
+        assert_eq!(
+            bare.call_evidence.as_deref(),
+            Some(
+                "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                 No genotype quality or read depth. Confirm with clinical testing"
+            )
+        );
         let joined = ";PGP_JOINED_FROM=chr1:10:C:T|chr1:12:G:A";
         let section = ClinVar {
             hits: vec![

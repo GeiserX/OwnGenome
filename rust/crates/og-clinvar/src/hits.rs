@@ -17,10 +17,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{is_digits, nth, split};
-use crate::{
-    CallFloor, ReviewStatus, array_source, combined_note, sample_filter_evidence,
-    sample_filter_failure, unverified_call, zygosity,
-};
+use crate::{CallFloor, ReviewStatus, array_source, call_evidence, combined_note, zygosity};
 
 /// `_` as spaces, or `.` for an empty value.
 fn words(v: &[u8]) -> Vec<u8> {
@@ -80,11 +77,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     let gq_value = (gq != b".").then_some(gq);
     let dp_value = (dp != b".").then_some(dp);
     let evidence = (!gt.is_empty())
-        .then(|| {
-            unverified_call(array, gq_value.is_some(), dp_value.is_some())
-                .map(str::to_owned)
-                .or_else(|| sample_filter_failure(ft).map(|code| sample_filter_evidence(&code)))
-        })
+        .then(|| call_evidence(array, gq_value.is_some(), dp_value.is_some(), ft))
         .flatten();
     let low = evidence.is_some() || floor.low(gq_value, dp_value);
     let mut row = [
@@ -233,6 +226,28 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             let out = String::from_utf8(out).unwrap();
             let columns: Vec<_> = out.trim_end().split('\t').collect();
             assert_eq!(&columns[10..], &["35", "60", low, expected], "FT {ft}");
+        }
+        // With no GQ or DP, the failed filter stays in the evidence, before
+        // the missing-metrics reason; so it does on an array call.
+        let row = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:FT";
+        for (source, expected) in [
+            (
+                "",
+                "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                 No genotype quality or read depth. Confirm with clinical testing",
+            ),
+            (
+                "##source=OwnGenome-chip-to-vcf\n",
+                "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                 Genotyping array call. Confirm with clinical testing",
+            ),
+        ] {
+            let vcf = format!("##fileformat=VCFv4.2\n{source}{header}{row}\t0/1:LowGQ\n");
+            let mut out = Vec::new();
+            write_hits(vcf.as_bytes(), &mut out, true).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            let columns: Vec<_> = out.trim_end().split('\t').collect();
+            assert_eq!(&columns[10..], &[".", ".", "yes", expected], "{source}");
         }
     }
 

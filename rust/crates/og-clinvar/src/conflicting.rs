@@ -20,10 +20,10 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{info_get, is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, sample_filter_failure, zygosity};
+use crate::{CallFloor, ReviewStatus, sample_filter_evidence, sample_filter_failure, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
-pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence";
+pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence\tcall_evidence";
 
 /// True when `CLNSIG` is ClinVar's conflicting label (one of the `|` or
 /// `/` parts, under either name).
@@ -222,8 +222,10 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
             ft = Some(v);
         }
     }
-    let low = sample_filter_failure(ft).is_some()
-        || floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
+    let failed = sample_filter_failure(ft);
+    let low = failed.is_some() || floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
+    // The failed filter's code, so the table says why the call is held.
+    let evidence = failed.map_or_else(|| ".".to_owned(), |code| sample_filter_evidence(&code));
     [
         nth(&f, 1),
         nth(&f, 2),
@@ -241,6 +243,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
         dp,
         gq,
         if low { b"yes" } else { b"no" },
+        evidence.as_bytes(),
     ]
     .join(&b'\t')
 }
@@ -392,13 +395,13 @@ mod tests {
     /// The submitter split drops ClinVar's `_` before each count, so it
     /// reads `Pathogenic(2), Uncertain_significance(1)`, in either form.
     #[test]
-    fn a_carried_record_in_sixteen_columns() {
+    fn a_carried_record_in_seventeen_columns() {
         let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
         let line = format!("{real}\tGT:GQ:DP\t0/1:20:30");
         let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
         assert_eq!(
             got,
-            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes"
+            "chr22\t19177779\tC\tT\thet\tSLC25A1\t42196\t1\tcriteria provided, conflicting classifications\tPathogenic(2), Uncertain_significance(1)\t2\tD,L-2-hydroxyglutaric aciduria\tMONDO:MONDO:0014072,MedGen:C5574940,OMIM:615182,Orphanet:356978\t30\t20\tyes\t."
         );
         assert_eq!(got.split('\t').count(), COLUMNS.split('\t').count());
         let old = line.replace(
@@ -412,15 +415,28 @@ mod tests {
     }
 
     /// A genotype the caller's sample filter failed is low confidence even
-    /// with a passing GQ and DP; a passing or empty FT changes nothing.
+    /// with a passing GQ and DP, and its evidence names the failed filter; a
+    /// passing or empty FT changes nothing. So with no GQ or DP at all.
     #[test]
     fn a_failed_sample_filter_is_low_confidence() {
         let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
-        for (ft, low) in [("LowGQ", "yes"), ("PASS", "no"), (".", "no")] {
+        let failed = "The caller's sample filter (FORMAT/FT) failed this genotype (FT LowGQ). \
+                      Confirm with clinical testing";
+        for (ft, low, why) in [
+            ("LowGQ", "yes", failed),
+            ("PASS", "no", "."),
+            (".", "no", "."),
+        ] {
             let line = format!("{real}\tGT:GQ:DP:FT\t0/1:60:35:{ft}");
             let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
-            assert!(got.ends_with(&format!("\t35\t60\t{low}")), "FT {ft}: {got}");
+            assert!(
+                got.ends_with(&format!("\t35\t60\t{low}\t{why}")),
+                "FT {ft}: {got}"
+            );
         }
+        let line = format!("{real}\tGT:FT\t0/1:LowGQ");
+        let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
+        assert!(got.ends_with(&format!("\t.\t.\tyes\t{failed}")), "{got}");
     }
 
     #[test]
@@ -468,8 +484,9 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Conflicting_classifications_of_p
         let text = String::from_utf8(out).unwrap();
         let row = text.lines().nth(1).unwrap();
         let cols: Vec<&str> = row.split('\t').collect();
-        assert_eq!(cols[cols.len() - 3], "4", "DP column: {row}");
-        assert_eq!(cols[cols.len() - 2], "40", "GQ column: {row}");
-        assert_eq!(cols[cols.len() - 1], "yes", "low_confidence column: {row}");
+        assert_eq!(cols[cols.len() - 4], "4", "DP column: {row}");
+        assert_eq!(cols[cols.len() - 3], "40", "GQ column: {row}");
+        assert_eq!(cols[cols.len() - 2], "yes", "low_confidence column: {row}");
+        assert_eq!(cols[cols.len() - 1], ".", "call_evidence column: {row}");
     }
 }
