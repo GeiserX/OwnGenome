@@ -982,7 +982,20 @@ workflow {
     // ═══════════════════════════════════════════════════════════════════
     // Opt-in (--medications): the user's own list of the drugs taken, never a
     // default. CPIC_LOOKUP checks it for inhibitors of CYP2D6, CYP2C19, CYP2C9
-    // and CYP3A4/5.
+    // and CYP3A4/5. The list is one person's: with more than one sample,
+    // --medications_sample names that person, and CPIC_LOOKUP gives the list
+    // to that sample only, so no one else is phenoconverted by drugs they do
+    // not take.
+    if (params.medications) {
+        def medications_sample = params.medications_sample ?: (seen_samples.size() == 1 ? seen_samples.first() : null)
+        if (!medications_sample) {
+            error "--medications lists the drugs of one person and the samplesheet has ${seen_samples.size()} samples: name " +
+                  "that person with --medications_sample (${seen_samples.join(', ')})."
+        }
+        if (!seen_samples.contains(medications_sample)) {
+            error "--medications_sample ${medications_sample} is not a sample of ${params.input} (${seen_samples.join(', ')})."
+        }
+    }
     ch_medications = params.medications
         ? Channel.value(file(params.medications, checkIfExists: true))
         : Channel.value([])

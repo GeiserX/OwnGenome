@@ -396,6 +396,13 @@ jobs:
           PRS_LAUNCH_REQUIRE: '1'
         run: bash tests/test_prs_prepare_launch.sh
 
+      - name: A medication list in a run of more than one sample needs --medications_sample
+        if: steps.scope.outputs.run == 'true'
+        timeout-minutes: 10
+        env:
+          MEDICATIONS_SAMPLE_REQUIRE: '1'
+        run: bash tests/test_medications_sample.sh
+
       # gen-containers-config.sh --check (Guard) proves every process in
       # modules/ has a selector; this proves every one of them ran and got
       # the image versions.env gives it.
