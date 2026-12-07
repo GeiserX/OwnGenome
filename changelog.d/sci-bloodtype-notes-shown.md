@@ -1,0 +1,1 @@
+- Blood groups: the HTML and text reports and the live results card now show the note of every blood group system that has one, not only ABO, RhD and Duffy. The note says why a call is low or not determined (a weak call, unresolved phase, a paralog limit) and what lacking an antigen such as HPA-1a means.
