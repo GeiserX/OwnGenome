@@ -33,8 +33,11 @@ pub const EXOMISER_NOTE: &str = "A ranking to bring to a clinical geneticist, no
     causes them, and an empty or low list does not rule a genetic cause out. Coding and \
     splice variants only (docs/48-exomiser.md).";
 pub const ANCIENT_NOTE: &str = "Closeness on this PCA is genetic similarity, not descent: a genome near an ancient \
-    group shares ancestry with it and does not descend from those people. qpAdm models are \
-    not part of step 44; docs/44-ancient.md says how to read the plot.";
+    group resembles it on these axes, which neither shows nor rules out that you descend from \
+    those people, and two very different histories can land on the same spot. The axes \
+    describe variation within West Eurasia: a genome with most of its ancestry from elsewhere \
+    falls at the edge, and its nearest groups say little. qpAdm models are not part of step \
+    44; docs/44-ancient.md says how to read the plot.";
 pub const COUPLE_NOTE: &str = "A screen, not a diagnosis: the couple report (couple_<a>_<b>.md in the family folder) \
     lists the genes, variant types and repeats it does not see. These counts are of its \
     gene table: a carrier deletion allele from read depth (step 35), and a possible shared \
