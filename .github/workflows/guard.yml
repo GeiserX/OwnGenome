@@ -925,8 +925,22 @@ jobs:
           grep -E 'round2_unsupported_and_exhausted_patterns_fail_closed .*FAILED' "$log"
           echo "Control: incorrect word classes and a swallowed matcher error both failed."
 
+      # A name filter that matches no test passes with 0 tests, so a renamed
+      # or deleted test would drop this check without a sound. The step
+      # passes only when that exact test ran in release mode and passed.
       - name: Evidence offset regression in release mode
-        run: cargo test --release --locked -p og-dev --no-fail-fast fai_offsets_reject_overflow_and_out_of_file_before_publication
+        run: |
+          name=fai_offsets_reject_overflow_and_out_of_file_before_publication
+          log="${RUNNER_TEMP}/evidence-offsets-release.log"
+          rc=0
+          cargo test --release --locked -p og-dev --no-fail-fast "$name" > "$log" 2>&1 || rc=$?
+          cat "$log"
+          [ "$rc" -eq 0 ] || { echo "ERROR: cargo test exited ${rc}"; exit 1; }
+          grep -E "^test evidence::tests::${name} \.\.\. ok$" "$log" \
+            || { echo "ERROR: evidence::tests::${name} did not run and pass"; exit 1; }
+          grep -E '^test result: ok\. 1 passed; ' "$log" \
+            || { echo "ERROR: expected one test binary with exactly 1 passed test"; exit 1; }
+          echo "Check: evidence::tests::${name} ran in release mode and passed."
 
   # The tests that start Chrome: the whole og-browser crate, so a new
   # browser target lands here, and og-live's targets that call
