@@ -31,8 +31,8 @@
 pub mod catalog;
 pub mod cli;
 pub mod engine;
-pub mod input;
-pub mod layout;
+mod input;
+mod layout;
 pub mod markers;
 pub mod smn;
 
