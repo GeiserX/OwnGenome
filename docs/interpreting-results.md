@@ -103,7 +103,7 @@ Each chapter of the report has its own page in this guide. The links below keep 
 ## What to Do Next
 
 1. **Share your PharmCAT report** with your prescribing physician or pharmacist
-2. **Review ClinVar pathogenic hits** — check if any are in dominant genes or if you're homozygous for recessive genes
+2. **Review ClinVar pathogenic hits** — check if any are in dominant genes, on the X chromosome or in the mitochondrial DNA, or if you carry two copies of a recessive gene's variants ([which hits need follow-up](results/clinvar.md#clinvar-screen-step-6))
 3. **Read the CPSR HTML report** (when step 17 ran) — it's designed for clinical interpretation and will highlight anything that needs attention
 4. **If you find something concerning:** Don't panic. Discuss with a genetic counselor. Many "pathogenic" variants have incomplete penetrance (not everyone with the variant gets the disease)
 5. **For carrier status findings:** Relevant mainly for family planning. If both partners carry the same recessive condition, each child has a 25% chance of being affected

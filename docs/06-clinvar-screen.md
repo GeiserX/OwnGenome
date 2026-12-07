@@ -152,10 +152,12 @@ This step screens against **Pathogenic and Likely_pathogenic variants only** —
 
 | Scenario | Meaning | Action |
 |---|---|---|
-| Heterozygous + autosomal recessive | Healthy carrier | Note for family planning only |
+| Heterozygous + autosomal recessive | Usually a healthy carrier; this screen can miss a second variant (a deletion, a variant not in ClinVar) | Matters for a partner and a pregnancy; with symptoms of the condition, ask for clinical testing of the whole gene |
 | Homozygous + autosomal recessive | Possibly affected — requires clinical confirmation | Investigate — confirm with clinical evaluation and ClinVar review status |
 | Any genotype + autosomal dominant | Possibly affected — requires clinical confirmation | Investigate — check penetrance, ClinVar review status, and phenotype |
-| Compound het (two variants, same gene) | Potentially affected (recessive) | Check if variants are on different alleles (phasing) |
+| Compound het (two variants, same gene) | Potentially affected (recessive) | Check if variants are on different alleles (phasing; [step 31](31-slivar.md) reads close pairs) |
+| Hemizygous (male) + X-linked | Possibly affected — one X, so one copy can cause the condition | Investigate — confirm with clinical evaluation |
+| Heterozygous (female) + X-linked | Can have signs for some conditions (for example GLA, OTC, DMD); each child has a 50% chance to inherit it | Review with a clinician; matters for a pregnancy |
 
 ## Limitations
 
