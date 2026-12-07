@@ -1,0 +1,1 @@
+- CPIC lookup (step 27): an ivacaftor-responsive CFTR result now says, in the gene results and under Affected Medications, that it applies only with a cystic fibrosis diagnosis and does not show whether you have or carry CF. One responsive variant gives PharmCAT's `ivacaftor responsive in CF patients` too.

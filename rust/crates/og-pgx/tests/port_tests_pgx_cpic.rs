@@ -2414,3 +2414,48 @@ fn control_without_the_polg_row_no_valproate_line() {
         "control: without the POLG row the same hit gives no valproic acid line"
     );
 }
+
+// --- CFTR: ivacaftor guidance only with a CF diagnosis -------------------------------
+
+#[test]
+fn an_ivacaftor_responsive_cftr_says_it_applies_only_with_a_cf_diagnosis() {
+    let work = Scratch::new("cftr");
+    let report = genes(vec![
+        (
+            "CFTR",
+            dip(
+                "ivacaftor non-responsive CFTR sequence",
+                "G551D",
+                "ivacaftor responsive in CF patients",
+            ),
+        ),
+        ("CYP2C19", dip("*1", "*1", "Normal Metabolizer")),
+    ]);
+    let r = plain(&work, "CFTRHET", &report);
+    assert_eq!(r.rc, 0);
+    let note = "applies only with a cystic fibrosis diagnosis";
+    let results = between(&r.rec, "Gene Results:", "Affected Medications:");
+    let cftr_row = results
+        .lines()
+        .find(|l| l.starts_with("CFTR "))
+        .unwrap_or_default();
+    assert!(
+        cftr_row.contains(note),
+        "the CFTR row of the gene results carries the qualifier: {cftr_row:?}"
+    );
+    let block = block(&r.rec, "CFTR");
+    assert!(
+        block.contains(note) && block.contains("does not show whether you have or carry"),
+        "the Affected Medications entry carries the qualifier: {block}"
+    );
+    let cyp = results
+        .lines()
+        .find(|l| l.starts_with("CYP2C19 "))
+        .unwrap_or_default();
+    assert!(!cyp.contains(note), "only CFTR carries it: {cyp:?}");
+    assert_eq!(
+        cell(&r.rows, "CFTR", 2),
+        "ivacaftor responsive in CF patients",
+        "the phenotypes table keeps PharmCAT's phenotype as it is"
+    );
+}

@@ -257,6 +257,21 @@ fn write_failure(a: &CpicArgs, date: &str, why: &str) -> io::Result<()> {
 }
 
 /// `-` repeated 72 times, the rule under each heading.
+/// CPIC's ivacaftor guideline covers people with cystic fibrosis. PharmCAT
+/// writes "ivacaftor responsive in CF patients" for a single responsive
+/// variant too, so the line says when it applies and draws no conclusion
+/// about CF itself.
+const CF_ONLY: &str = "This applies only with a cystic fibrosis diagnosis: CPIC's ivacaftor guidance is for people with CF. Without one, it changes no drug response here, and it does not show whether you have or carry CF.";
+
+/// A CFTR call whose phenotype is ivacaftor responsive.
+fn cf_only(c: &GeneCall) -> bool {
+    c.gene == "CFTR"
+        && c.phenotype
+            .to_lowercase()
+            .split(';')
+            .any(|p| p.trim().starts_with("ivacaftor responsive"))
+}
+
 fn rule() -> String {
     "-".repeat(72)
 }
@@ -599,8 +614,13 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     ];
     for c in &calls {
         let outside = if c.outside { "  [outside call]" } else { "" };
+        let cf = if cf_only(c) {
+            "  [applies only with a cystic fibrosis diagnosis]"
+        } else {
+            ""
+        };
         lines.push(format!(
-            "{:<12} {:<30} {}{outside}",
+            "{:<12} {:<30} {}{outside}{cf}",
             c.gene,
             c.diplotype,
             c.shown()
@@ -656,6 +676,9 @@ pub fn cpic_report(a: &CpicArgs) -> u8 {
     for c in &listed {
         lines.push(format!("  {} -- {}:", c.gene, c.shown()));
         lines.push(format!("    Diplotype: {}", c.diplotype));
+        if cf_only(c) {
+            lines.push(format!("    NOTE: {CF_ONLY}"));
+        }
         lines.extend(drug_lines(c, &guidance, &related));
         lines.push(
             "    Action: Consult CPIC guidelines at https://cpicpgx.org/guidelines/".to_owned(),
