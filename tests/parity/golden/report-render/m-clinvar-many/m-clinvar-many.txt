@@ -197,6 +197,7 @@
                frequency: gnomAD AF unknown
                call: No genotype quality or read depth. Confirm with clinical testing
                reads: not checked: not in the read-check table
+    ... and 10 more in clinvar/<sample>_clinvar_hits.tsv
   Hits at a known lab-construct site past the first 50:
     MUTYH chr1:45331556 C>T het: known lab-construct site (yes): possible cDNA/transgene contamination: check the reads (6 of 12 alt reads and 0 of 10 ref reads clipped at an exon edge)
     SMN1 chr5:70951946 C>T hom: known lab-construct site (pcDNA3): clipped <x> (3 of 4 alt reads and 0 of 10 ref reads clipped at an exon edge)
