@@ -374,12 +374,6 @@ fn state_counts(s: &Summary) -> Result<String, Malformed> {
     Ok(format!("Sections: {}", parts.join(", ")))
 }
 
-fn write(path: &str, body: &str) -> std::io::Result<()> {
-    let mut f = og_io::AtomicFile::create(path)?;
-    f.write_all(body.as_bytes())?;
-    f.commit()
-}
-
 /// `og report charts ARGS`.
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
@@ -404,7 +398,7 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
                 ..Dump::default()
             };
             let body = dumps(&v, &opts).map_err(|e| format!("{path}: {e:?}"))? + "\n";
-            write(dest, &body).map_err(|e| format!("{dest}: {e}"))?;
+            og_io::write_atomic(dest, body.as_bytes()).map_err(|e| format!("{dest}: {e}"))?;
         }
         state_counts(&s).map_err(|e| format!("{path}: {e}"))
     };

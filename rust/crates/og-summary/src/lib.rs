@@ -138,12 +138,7 @@ pub(crate) fn read_text(path: &str) -> Result<String, String> {
 
 /// Writes `body` to `path` through a temporary file renamed into place.
 pub(crate) fn write_file(path: &str, body: &[u8]) -> Result<(), String> {
-    let write = || -> io::Result<()> {
-        let mut f = og_io::AtomicFile::create(path)?;
-        f.write_all(body)?;
-        f.commit()
-    };
-    write().map_err(|e| format!("cannot write {path}: {e}"))
+    og_io::write_atomic(path, body).map_err(|e| format!("cannot write {path}: {e}"))
 }
 
 /// The exit code of a step tool: 0, or 1 after `ERROR: <message>`.

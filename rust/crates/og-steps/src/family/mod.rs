@@ -84,12 +84,8 @@ type Result<T> = std::result::Result<T, Stop>;
 
 /// Writes `text` to `path` through a temporary file renamed into place.
 fn write_file(path: &std::path::Path, text: &[u8]) -> std::result::Result<(), Die> {
-    use std::io::Write;
-    let shown = path.display().to_string();
-    let fail = |e: std::io::Error| Die::one(format!("cannot write {shown}: {e}"));
-    let mut f = og_io::AtomicFile::create(path).map_err(fail)?;
-    f.write_all(text).map_err(fail)?;
-    f.commit().map_err(fail)
+    og_io::write_atomic(path, text)
+        .map_err(|e| Die::one(format!("cannot write {}: {e}", path.display())))
 }
 
 /// Prints `text` on stdout; a closed pipe is not an error.
