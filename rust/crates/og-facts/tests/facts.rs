@@ -382,6 +382,33 @@ fn clinvar_condition_mismatches_are_held_with_a_review_reason() {
     assert_eq!(fact(&b, "acmg_sf", "BRCA2").len(), 1);
 }
 
+/// The lock of an APOE result says nothing about it: an e3/e3 and an
+/// e3/e4 result carry the same id and the same sensitivity, level and
+/// reason, so a reader who sees only the lock cannot tell e4 is there.
+#[test]
+fn the_apoe_lock_is_the_same_with_or_without_e4() {
+    let (e4, _) = run("apoe-e4", &full_sections());
+    let no_e4 = full_sections()
+        .replace(
+            r#"{"rsid":"rs429358","genotype":"T/C","status":"called"}"#,
+            r#"{"rsid":"rs429358","genotype":"T/T","status":"called"}"#,
+        )
+        .replace(
+            r#""genotype":"e3/e4","status":"called","reading":"One e4.""#,
+            r#""genotype":"e3/e3","status":"called","reading":"No e4.""#,
+        );
+    let (e3, _) = run("apoe-e3", &no_e4);
+    let (a, b) = (
+        fact(&e4, "risk_marker", "APOE")[0],
+        fact(&e3, "risk_marker", "APOE")[0],
+    );
+    assert_eq!(st(a, &["value", "haplotype"]), "e3/e4");
+    assert_eq!(st(b, &["value", "haplotype"]), "e3/e3");
+    assert_eq!(get(a, &["id"]), get(b, &["id"]));
+    assert_eq!(get(a, &["sensitivity"]), get(b, &["sensitivity"]));
+    assert_eq!(st(a, &["sensitivity", "reason"]), "APOE result");
+}
+
 #[test]
 fn sensitive_and_adult_onset_follow_ownhealth_and_stay_in_its_spans() {
     let (b, _) = run("sensitivity", &full_sections());
