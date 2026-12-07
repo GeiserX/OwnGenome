@@ -1,0 +1,1 @@
+- On an exome, the gene callability of step 16b judges each hard-to-read gene on its coding exons, not on its whole body: a capture leaves the introns unread, so almost every gene read as not read. A gene with no coding exon in the exon table is listed as not assessed on an exome, in the reports, the live page and the OwnHealth export.
