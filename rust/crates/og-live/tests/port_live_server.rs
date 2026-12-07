@@ -1078,7 +1078,9 @@ fn opted_out_run_withholds_a_saved_report_and_search_index_until_replaced() {
     for expected in [
         "Variants after the clinical filter",
         "CPSR P/LP variant (BRCA1)",
-        "one finding should go to a doctor",
+        // The row names no condition for its class: worth a look, not a
+        // finding for a doctor.
+        "One result is worth a look",
         "One medicine result",
         "RYR1: Malignant Hyperthermia Susceptibility",
     ] {

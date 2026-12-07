@@ -648,7 +648,10 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
     } else {
         // A CPSR row names no condition for its class (CPSR's panel 0 also
         // holds genes of conditions other than cancer, and one gene can have
-        // several conditions), so the title names none.
+        // several conditions), so the title names none. Nor does it say that
+        // the genotype fits that condition's inheritance, so the call is for
+        // review, not for a doctor: the secondary-findings card, which reads
+        // the condition, puts a listed gene there.
         if let Some(condition) = acmg_phenotype(&gene_name) {
             description.push_str(&format!(
                 " Gene context: {gene_name} is known for {condition}. This row does not say \
@@ -662,9 +665,11 @@ fn cpsr_finding(row: &Value, rows: &[Value]) -> Finding {
         }
         description.push_str(
             " This is a variant classification. Personal risk depends on that condition, \
-             the genotype, and other clinical evidence.",
+             the genotype, and other clinical evidence. A clinician can confirm which \
+             condition the classification is for and whether the genotype fits its \
+             inheritance.",
         );
-        (Level::Act, format!("CPSR P/LP variant ({gene_name})"))
+        (Level::Review, format!("CPSR P/LP variant ({gene_name})"))
     };
     let (key, detail) = if held.is_some() {
         ("cpsr-array", String::new())
@@ -1186,7 +1191,9 @@ mod tests {
         ] {
             let f = get(gene);
             assert_eq!(f.title, format!("CPSR P/LP variant ({gene})"));
-            assert_eq!(f.level, Level::Act, "{gene}");
+            // No condition and no fit to its inheritance: not "Take to a
+            // doctor".
+            assert_eq!(f.level, Level::Review, "{gene}");
             assert!(
                 f.text.contains(&format!(
                     "Gene context: {gene} is known for {context}. This row does not say which condition the classification is for."
@@ -1201,6 +1208,7 @@ mod tests {
         }
         let other = get("GENEX");
         assert_eq!(other.title, "CPSR P/LP variant (GENEX)");
+        assert_eq!(other.level, Level::Review);
         assert!(
             other
                 .text
@@ -1248,7 +1256,7 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("VUS"))
         );
-        assert!(found[4].level == Level::Act);
+        assert!(found[4].level == Level::Review);
     }
 
     #[test]
@@ -1480,8 +1488,9 @@ mod tests {
             held.iter()
                 .all(|row| str_val(val(row, "level")) == "review")
         );
+        // A CPSR P/LP row with a good call names no condition: review too.
         assert!(sources.iter().any(|r| r.section == "cpsr"
-            && r.level == "act"
+            && r.level == "review"
             && r.detail.as_ref().is_some_and(|d| d.contains("G>C"))));
     }
 

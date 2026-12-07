@@ -414,7 +414,8 @@ fn journal_rules_assign_levels_and_use_safe_finding_ids() {
     let doc = results(&summary(&work, JOURNAL), &[]);
     let findings = list(field(&doc, "findings"));
     let want = [
-        ("cpsr-", "act", 1),
+        // A CPSR P/LP row names no condition for its class: worth a look.
+        ("cpsr-", "review", 4),
         ("clinvar-", "review", 4),
         ("carrier-genec", "carrier", 3),
         ("carrier-gened", "act", 1),
@@ -444,7 +445,7 @@ fn journal_rules_assign_levels_and_use_safe_finding_ids() {
         }
     }
     for (id, level) in [
-        ("cpsr", Some("act")),
+        ("cpsr", Some("review")),
         ("cpic", Some("medicine")),
         ("carrier-list", Some("act")),
         ("clinvar", Some("review")),
@@ -468,13 +469,12 @@ fn lead_puts_data_quality_first_and_names_the_findings_for_a_doctor() {
         open,
         concat!(
             "Read the data-quality section first: Another person's DNA may be mixed in. ",
-            "Of everything this genome was screened for, three findings should go to a doctor: ",
-            "CPSR P/LP variant (GENEA), LOCUS1 repeat in the full-mutation range and ",
-            "GENED: two pathogenic alleles. ",
+            "Of everything this genome was screened for, two findings should go to a doctor: ",
+            "LOCUS1 repeat in the full-mutation range and GENED: two pathogenic alleles. ",
             "One medicine result bears on how drugs work (GENEE): tell whoever prescribes. ",
             "A carrier of Invented condition carrier: carriers are not affected; ",
             "it matters when a partner carries the same gene. ",
-            "One result is worth a look: Pathogenic change in GENEB."
+            "Two results are worth a look: CPSR P/LP variant (GENEA) and Pathogenic change in GENEB."
         )
     );
     let closed = text(field(&lead, "lead_closed"));
