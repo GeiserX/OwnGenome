@@ -550,9 +550,15 @@ pub fn phenoconversion(
         if hits.is_empty() {
             continue;
         }
+        // The FDA classes CYP3A inhibitors by the pathway (CYP3A4 and
+        // CYP3A5 together), not by isozyme.
+        let class = match gene {
+            "CYP3A4" | "CYP3A5" => "CYP3A inhibitor, FDA class".to_owned(),
+            _ => format!("{gene} inhibitor"),
+        };
         let on = hits
             .iter()
-            .map(|(n, st, _)| format!("{n} ({st} {gene} inhibitor)"))
+            .map(|(n, st, _)| format!("{n} ({st} {class})"))
             .collect::<Vec<_>>()
             .join(", ");
         let c = calls.iter().find(|c| c.gene == gene);

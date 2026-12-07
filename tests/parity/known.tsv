@@ -793,3 +793,7 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# The FDA classes CYP3A inhibitors by the pathway, not by isozyme.
+pgx-parse	pheno-boosted	out/PHENO_BOOSTED_cpic_recommendations.txt	The CYP3A4 and CYP3A5 lines name each inhibitor's strength as the FDA's CYP3A pathway class (strong CYP3A inhibitor, FDA class), not as a strength for the isozyme.
+pgx-parse	pheno-cyp2c9-cyp3a5	out/PHENO_CYP2C9_CYP3A5_cpic_recommendations.txt	The CYP3A4 and CYP3A5 lines name each inhibitor's strength as the FDA's CYP3A pathway class (strong CYP3A inhibitor, FDA class), not as a strength for the isozyme.
