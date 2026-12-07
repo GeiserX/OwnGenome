@@ -53,7 +53,7 @@ mimalloc = { version = "0.1", default-features = false, features = ["no_thp"] }
 
 [dev-dependencies]
 # tests/mcp_protocol.rs reads og mcp's JSON-RPC frames.
-serde_json = "1"
+serde_json.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,1 @@
+- Internal: the Rust workspace declares sha2 and serde_json once and every crate inherits them, and og-live takes og-browser from the workspace like every other internal crate; the resolved versions and Cargo.lock are unchanged.
