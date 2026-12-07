@@ -584,16 +584,27 @@ fn s02_nothing_planted() {
 fn s03_abo() {
     let mut c = Checks::default();
     let d2 = rhd(2.0);
+    let a1 = run(&[vl("ABO_261", "0/1"), vl("ABO_1061", "0/0")], &d2);
+    c.eq("A1/O: one c.261 insertion", a1.ph("ABO").as_str(), "A1");
+    // A1 rests on c.1061delC being absent; rarer A2 alleles lack it too.
     c.eq(
-        "A1/O: one c.261 insertion",
-        run(&[vl("ABO_261", "0/1")], &d2).ph("ABO").as_str(),
-        "A1",
+        "A1 says a rarer A2 allele also reads A1",
+        has(
+            &a1.note("ABO"),
+            "A1 is read from the absence of ABO c.1061delC, so a rarer A2 allele without it also reads A1",
+        ),
+        true,
     );
     let a2 = run(&[vl("ABO_261", "1/1"), vl("ABO_1061", "1/1")], &d2);
     c.eq(
         "A2/A2: c.1061delC on both",
         (a2.ph("ABO"), a2.gt("ABO")),
         ("A2".into(), "A2/A2".into()),
+    );
+    c.eq(
+        "A2/A2 has no A1 note",
+        has(&a2.note("ABO"), "also reads A1"),
+        false,
     );
     c.eq(
         "A1/A2 reads A1",
