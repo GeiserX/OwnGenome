@@ -18,6 +18,7 @@ extra_css = ["stylesheets/theme.css"]
 exclude_docs = """
 [A-Z]*.md
 design/
+reports/
 research/
 notes/
 requirements-docs.txt
