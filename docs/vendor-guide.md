@@ -10,7 +10,7 @@ Your genomics data can come from many different providers. This guide explains w
 |---|---|---|---|---|---|
 | Nebula / DNA Complete | 30X WGS | FASTQ + VCF | GRCh38 | Path A or C | $495 (30X) |
 | [Dante Labs](https://dantelabs.com?via=owngenome) | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $300-600 |
-| Sequencing.com | 30X WGS | FASTQ + BAM + VCF | GRCh38 | Any | $399-799 |
+| Sequencing.com | 30X WGS | FASTQ + gVCF (BAM on request) | GRCh38 | Path A | $399-799 |
 | Novogene / BGI | 30X WGS | FASTQ | GRCh38 | Path A | $200-400 |
 | Illumina DRAGEN (clinical) | 30X WGS | ORA / BAM + VCF | GRCh38 | Path D / B / C | $300-1000 |
 | Full Genomes Corporation | 30X WGS | BAM + VCF | GRCh38 | Path B or C | ~$1000 |
@@ -89,14 +89,15 @@ US-based service offering 30X WGS with a web-based analysis marketplace.
 ### Known Issues
 
 - Data may need to be **unarchived** before download. This can take **24-72 hours** from the time you request it. Plan ahead.
-- The download portal sometimes offers only VCF without BAM/FASTQ unless you specifically request raw data.
+- The standard files are paired FASTQ and a small-variant gVCF (`snp-indel.genome.vcf.gz`). There is no variant-only VCF. The BAM and its index come only on request.
+- The BAM is aligned to the provider's own reference (`1065.fa`): GRCh38 plus extra contigs. Its contig list differs from the no-ALT analysis set, so `validate-setup.sh` stops on it.
 - Analysis marketplace reports are proprietary and not directly usable by this pipeline — you need the raw FASTQ or BAM.
 
 > **Download Window Warning:** If you do not download your data for an extended period, Sequencing.com may archive it to cold storage. Retrieval from cold storage can take **1-3 business days**. If you are planning to run this pipeline, request data unarchiving immediately after receiving results.
 
 ### Entry Point
 
-Any path, depending on what format you download (FASTQ/BAM/VCF).
+Path A: start from the FASTQ and align with step 2. A requested BAM has to go back to FASTQ first ([realignment](realignment.md#from-an-existing-bam)). The gVCF works for Path C after the steps in [Starting from a Vendor VCF](vcf-first.md), which take out its reference blocks. That loses the reference evidence the blocks hold, so PharmCAT then leaves more genes Unknown.
 
 ---
 
