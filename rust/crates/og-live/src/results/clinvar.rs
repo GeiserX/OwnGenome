@@ -173,6 +173,25 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         reason.text()?
                     ),
                 )
+            } else if let Some(caveat) = unconfirmed(h, &d)? {
+                // A call below the floor or one the read check flagged is
+                // the caller's tentative call, never a plain finding.
+                let flagged_only = !d.flag("low_confidence")?;
+                (
+                    format!(
+                        "{} ClinVar match in {}",
+                        if flagged_only {
+                            "Possible cDNA contamination:"
+                        } else {
+                            "Low-confidence"
+                        },
+                        text(gene)
+                    ),
+                    format!(
+                        "ClinVar classifies this variant as {}. The caller's tentative call is {copies}, but {caveat}. Confirm it with clinical testing before acting on it.",
+                        text_or(significance, "").to_lowercase()
+                    ),
+                )
             } else {
                 (
                     format!(
@@ -214,6 +233,23 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             Ok(Some(finding))
         });
     }
+}
+
+/// Why a ClinVar hit without call_evidence is still unconfirmed: a call
+/// below the call floor, a read check that flagged possible cDNA or
+/// lab-construct contamination, or both. `None` for a confident call.
+fn unconfirmed(h: &Value, d: &D<'_>) -> Read<Option<String>> {
+    let mut why = Vec::new();
+    if d.flag("low_confidence")? {
+        why.push(format!("it is a {}", clinvar::call_text(d)?));
+    }
+    if str_val(val(val(h, "cdna"), "check")) == "flagged" {
+        why.push(format!(
+            "the read check flagged it: {}",
+            cdna::cdna_text(d)?
+        ));
+    }
+    Ok((!why.is_empty()).then(|| why.join(", and ")))
 }
 
 pub(super) fn text_or_null(v: &Value) -> String {
@@ -311,6 +347,56 @@ mod tests {
         assert!(!facts.contains(&strings([held, "2"])), "{facts:?}");
         assert!(facts.contains(&strings([held, "1"])), "{facts:?}");
         assert!(facts.contains(&strings([numeric, "1"])), "{facts:?}");
+    }
+
+    #[test]
+    fn a_weak_or_flagged_call_is_never_a_plain_pathogenic_change() {
+        let summary = Summary::parse(
+            r#"{"sections":{"clinvar":{"state":"ok","data":{
+              "count":1, "by_stars":{}, "low_confidence":1, "call_floor":{"GQ":30,"DP":10},
+              "hits":[
+                {"chrom":"chr1","pos":100,"ref":"C","alt":"T","genotype":"hom","gene":"DEMOL",
+                 "significance":"Pathogenic","stars":2,"gq":8,"dp":3,"low_confidence":true},
+                {"chrom":"chr2","pos":200,"ref":"C","alt":"T","genotype":"het","gene":"DEMOF",
+                 "significance":"Pathogenic","stars":2,"gq":60,"dp":40,"low_confidence":false,
+                 "cdna":{"check":"flagged","note":"possible cDNA/transgene contamination: check the reads",
+                   "alt_reads":"12","alt_clipped":"9","ref_reads":"30","ref_clipped":"1","construct":null}},
+                {"chrom":"chr3","pos":300,"ref":"C","alt":"T","genotype":"het","gene":"DEMOC",
+                 "significance":"Pathogenic","stars":2,"gq":60,"dp":40,"low_confidence":false,
+                 "cdna":{"check":"clear","note":"","alt_reads":"12","alt_clipped":"0","ref_reads":"30","ref_clipped":"0","construct":null}}
+              ]}}}}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        findings(&summary, false, &mut found);
+        let one = |gene: &str| {
+            let f = found
+                .iter()
+                .find(|f| f.title.ends_with(gene))
+                .unwrap_or_else(|| panic!("no finding for {gene}"));
+            (f.title.clone(), f.text.clone())
+        };
+        let (title, text) = one("DEMOL");
+        assert_eq!(title, "Low-confidence ClinVar match in DEMOL");
+        assert!(!text.contains("this genome has"), "{text}");
+        assert!(
+            text.contains(
+                "tentative call is two copies, but it is a low-confidence call (GQ 8, DP 3)"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("Confirm it with clinical testing"), "{text}");
+        let (title, text) = one("DEMOF");
+        assert_eq!(title, "Possible cDNA contamination: ClinVar match in DEMOF");
+        assert!(!text.contains("this genome has"), "{text}");
+        assert!(
+            text.contains("the read check flagged it: possible cDNA/transgene contamination"),
+            "{text}"
+        );
+        // A confident call keeps its plain wording.
+        let (title, text) = one("DEMOC");
+        assert_eq!(title, "Pathogenic change in DEMOC");
+        assert!(text.contains("this genome has one copy"), "{text}");
     }
 
     #[test]
