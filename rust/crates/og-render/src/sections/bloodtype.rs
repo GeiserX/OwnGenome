@@ -40,6 +40,26 @@ pub fn system_note(row: &Value) -> Result<Option<(&str, &str)>, Malformed> {
     })
 }
 
+/// A headline phenotype (`abo`, `rhd`) with its system's confidence when that
+/// is low or medium: the tile stands apart from the table's Confidence
+/// column, and every call with an A allele is low.
+pub fn headline(value: &str, system: &str, rows: &[Value]) -> Result<String, Malformed> {
+    let mut conf = String::new();
+    for x in rows {
+        if matches!(need(x, "system", PATH)?, Value::Str(v) if v == system) {
+            conf = match get(x, "confidence", PATH)? {
+                Some(Value::Str(c)) => c.clone(),
+                _ => String::new(),
+            };
+        }
+    }
+    Ok(if matches!(conf.as_str(), "low" | "medium") {
+        format!("{value} ({conf} confidence)")
+    } else {
+        value.to_owned()
+    })
+}
+
 /// The text report's block.
 pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     let Some(head) = text::head(
@@ -82,8 +102,11 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     let mut caveats = Vec::new();
     if shows_body(&d) {
         let dot = |k: &str| d.get(k).and_then(|v| v.map_or(Ok(".".to_owned()), py));
-        body.push(Line::Stat("ABO".to_owned(), Inline::Text(dot("abo")?)));
-        body.push(Line::Stat("RhD".to_owned(), Inline::Text(dot("rhd")?)));
+        let all = d.get("systems")?.map_or(Ok(&[][..]), systems)?;
+        let abo = headline(&dot("abo")?, "ABO", all)?;
+        let rhd = headline(&dot("rhd")?, "RhD", all)?;
+        body.push(Line::Stat("ABO".to_owned(), Inline::Text(abo)));
+        body.push(Line::Stat("RhD".to_owned(), Inline::Text(rhd)));
         let mut rows = Vec::new();
         for x in d.get("systems")?.map_or(Ok(&[][..]), systems)? {
             let f = |k: &str| need(x, k, PATH).and_then(py);

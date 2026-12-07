@@ -1026,6 +1026,39 @@ fn the_family_abo_cell_shows_the_h_deficiency_phenotype() {
     assert_eq!(values(&table, "Blood groups", "ABO"), ["Oh (Bombay)"]);
 }
 
+#[test]
+fn a_low_or_medium_blood_group_call_says_so_in_its_family_cell() {
+    let mut summary = stale_summary("ok");
+    set(
+        &mut summary,
+        &["sections", "bloodtype", "data", "abo"],
+        j(r#""A1""#),
+    );
+    set(
+        &mut summary,
+        &["sections", "bloodtype", "data", "rhd"],
+        j(r#""D+""#),
+    );
+    set(
+        &mut summary,
+        &["sections", "bloodtype", "data", "systems"],
+        j(r#"[{"system":"ABO","phenotype":"A1","confidence":"low"},
+              {"system":"RhD","phenotype":"D+","confidence":"high"},
+              {"system":"MNS","phenotype":"M+N+ S+s+","confidence":"medium"}]"#),
+    );
+    let table = side_by_side(&names(&["A"]), &sums(&[("A", Some(summary))]));
+    // The side-by-side view has no confidence column: the cell says it.
+    assert_eq!(
+        values(&table, "Blood groups", "ABO"),
+        ["A1 (low confidence)"]
+    );
+    assert_eq!(values(&table, "Blood groups", "RhD"), ["D+"]);
+    assert_eq!(
+        values(&table, "Blood groups", "MNS"),
+        ["M+N+ S+s+ (medium confidence)"]
+    );
+}
+
 type Summaries = HashMap<String, Option<Value>>;
 
 fn malformed_problems(read: &dyn Fn(&[String], &Summaries) -> Value) -> Vec<String> {

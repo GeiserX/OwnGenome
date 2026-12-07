@@ -430,7 +430,8 @@
     var s = section('Side by side', 'side-by-side');
     if (!sb || !sb.rows.length) { add(s, el('p', { 'class': 'dim' }, 'No member has a summary yet, or no summary lists these results.')); return s; }
     add(s, el('p', { 'class': 'dim' }, 'Each member’s own report, one column per person: CYP2D6, the CPIC genes ' +
-      '(phenotypes in CPIC’s words), HLA, the haplogroups and the blood groups.'));
+      '(phenotypes in CPIC’s words), HLA, the haplogroups and the blood groups, predicted from the DNA and not a lab ' +
+      'blood type (a low or medium confidence call says so in its cell).'));
     // A value from a section older than its input (state "stale") says so in its own cell.
     var group = null, rows = [], old = 0;
     sb.rows.forEach(function (r) {
