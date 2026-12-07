@@ -507,6 +507,8 @@ pub struct Phenoconversion {
 /// none of whose drugs is in the inhibitor table is listed as not checked. The genotype phenotype is
 /// never changed: the converted one sits beside it. With several inhibitors
 /// of one gene the strongest counts (CPIC gives no rule for combining them).
+/// A CYP2D6 inhibitor named only on topical lines (`Medication::topical`)
+/// is listed and does not convert.
 ///
 /// # Errors
 ///
@@ -523,6 +525,8 @@ pub fn phenoconversion(
     let mut lines = Vec::new();
     let mut unknown: Vec<&str> = Vec::new();
     let mut names: Vec<&str> = Vec::new();
+    // The names of lines with no topical form: only these convert CYP2D6.
+    let mut systemic: Vec<&str> = Vec::new();
     for m in meds {
         // A line is unchecked only when none of its drugs is in the table.
         let known = m
@@ -535,6 +539,9 @@ pub fn phenoconversion(
         for n in &m.names {
             if !names.contains(&n.as_str()) {
                 names.push(n);
+            }
+            if !m.topical && !systemic.contains(&n.as_str()) {
+                systemic.push(n);
             }
         }
     }
@@ -571,6 +578,25 @@ pub fn phenoconversion(
         };
         let drugs = gene_drugs(gene, guidance, related);
         if gene == "CYP2D6" {
+            // A drug named only on lines of a skin, scalp or nail form
+            // (terbinafine cream) puts too little in the blood to count.
+            let topical: Vec<&str> = hits
+                .iter()
+                .map(|h| h.0)
+                .filter(|n| !systemic.contains(n))
+                .collect();
+            let hits: Vec<(&str, &str, Option<f64>)> = hits
+                .iter()
+                .copied()
+                .filter(|h| systemic.contains(&h.0))
+                .collect();
+            if hits.is_empty() {
+                column.insert(gene, "not converted: topical route".to_owned());
+                lines.push(format!(
+                    "  {gene} -- on {on}: not converted, topical route: a skin or nail form puts little of the drug in the blood."
+                ));
+                continue;
+            }
             // CYP2D6 rows always carry a factor (read_inhibitors checks it).
             let factor = hits
                 .iter()
@@ -635,6 +661,12 @@ pub fn phenoconversion(
             let rule = cpic_cyp2d6_rule(strength)
                 .ok_or_else(|| PyErr::new("KeyError", crate::pyio::repr(strength)))?;
             lines.push(format!("    CPIC: {rule}"));
+            if !topical.is_empty() {
+                lines.push(format!(
+                    "    Not counted, topical route: {}.",
+                    topical.join(", ")
+                ));
+            }
         } else {
             let why = if gene == "CYP2C19" {
                 "CPIC has no CYP2C19 activity score".to_owned()

@@ -2414,3 +2414,60 @@ fn control_without_the_polg_row_no_valproate_line() {
         "control: without the POLG row the same hit gives no valproic acid line"
     );
 }
+
+#[test]
+fn a_topical_cyp2d6_inhibitor_does_not_phenoconvert() {
+    let work = Scratch::new("phenotopical");
+    // a skin or nail form puts little of the drug in the blood: listed, not converted
+    for (name, list) in [
+        ("PHENOCREAM", "terbinafine 1% cream topical\n"),
+        ("PHENOLACQ", "Terbinafine nail lacquer\n"),
+        ("PHENOSPRAY", "terbinafine cutaneous spray\n"),
+    ] {
+        let r = run_report(&work, name, &pheno_report(Some("2.0")), &meds(list));
+        assert_eq!(r.rc, 0, "topical: exits 0");
+        assert_eq!(
+            cell(&r.rows, "CYP2D6", 4),
+            "not converted: topical route",
+            "topical: {list:?} does not make CYP2D6 a poor metabolizer"
+        );
+        let sec = section(&r.rec);
+        assert!(
+            sec.contains(
+                "CYP2D6 -- on terbinafine (strong CYP2D6 inhibitor): not converted, topical route"
+            ) && !sec.contains("WARNING: CYP2D6")
+                && !sec.contains("Not in the inhibitor table"),
+            "topical: the drug is listed with the reason: {sec}"
+        );
+    }
+    // the tablet, and a line that names no route, still convert
+    for (name, list) in [
+        ("PHENOTAB", "terbinafine 250 mg tablet\n"),
+        ("PHENOBARE", "terbinafine\n"),
+        ("PHENOORAL", "terbinafine oral spray\n"),
+    ] {
+        let r = run_report(&work, name, &pheno_report(Some("2.0")), &meds(list));
+        assert_eq!(
+            cell(&r.rows, "CYP2D6", 4),
+            "Poor Metabolizer (phenoconverted by terbinafine)",
+            "topical: {list:?} is systemic and converts"
+        );
+    }
+    // a systemic inhibitor on another line still converts; the cream is not counted
+    let r = run_report(
+        &work,
+        "PHENOMIX",
+        &pheno_report(Some("2.0")),
+        &meds("terbinafine cream\nduloxetine 30 mg\n"),
+    );
+    assert_eq!(
+        cell(&r.rows, "CYP2D6", 4),
+        "Intermediate Metabolizer (phenoconverted by duloxetine)",
+        "topical: only the systemic inhibitor converts"
+    );
+    assert!(
+        section(&r.rec).contains("Not counted, topical route: terbinafine."),
+        "topical: the cream is named as not counted: {}",
+        section(&r.rec)
+    );
+}

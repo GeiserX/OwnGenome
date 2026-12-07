@@ -1,0 +1,1 @@
+- CPIC lookup (step 27): a medication line for a skin, scalp or nail form, such as `terbinafine 1% cream`, no longer turns CYP2D6 into a poor metabolizer; the line is listed with `not converted: topical route`. A tablet, or a line with no route, still converts.

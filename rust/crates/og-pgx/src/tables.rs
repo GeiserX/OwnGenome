@@ -273,6 +273,10 @@ pub struct Medication {
     /// The words of the line that can name a drug, lower case, in order,
     /// each once. Never empty.
     pub names: Vec<String>,
+    /// The line names a skin, scalp or nail form (`cream`, `topical`, ...)
+    /// and no form taken by mouth (`oral`, `tablet`, ...), so little of the
+    /// drug reaches the blood (`topical_route`).
+    pub topical: bool,
 }
 
 /// Words of a medication line that name no drug: units, dose forms and how
@@ -282,6 +286,49 @@ const DOSE_WORDS: &[&str] = &[
     "tab", "tabs", "capsule", "capsules", "cap", "caps", "er", "xr", "sr", "xl", "daily", "once",
     "twice", "a", "day", "per", "weekly", "morning", "evening", "night",
 ];
+
+/// Words of a medication line that name a form put on the skin, scalp or
+/// nails. Terbinafine cream is under 5% absorbed and its label lists no
+/// interactions; the FDA classes terbinafine as a strong CYP2D6 inhibitor
+/// from the tablet. `gel` is not one: an oral gel (miconazole) is absorbed.
+const TOPICAL_WORDS: &[&str] = &[
+    "topical",
+    "topically",
+    "cream",
+    "ointment",
+    "shampoo",
+    "lacquer",
+    "cutaneous",
+    "spray",
+];
+
+/// Words of a medication line that name a form taken by mouth or into a
+/// vein; one of them makes the line systemic whatever else it says.
+const SYSTEMIC_WORDS: &[&str] = &[
+    "oral",
+    "orally",
+    "po",
+    "tablet",
+    "tablets",
+    "tab",
+    "tabs",
+    "capsule",
+    "capsules",
+    "cap",
+    "caps",
+    "granules",
+    "injection",
+    "iv",
+    "intravenous",
+];
+
+/// The words of a line name a topical form and no systemic one. A line that
+/// names no route is systemic: the tablet is how the inhibitor tables were
+/// measured.
+fn topical_route(words: &[String]) -> bool {
+    words.iter().any(|w| TOPICAL_WORDS.contains(&w.as_str()))
+        && !words.iter().any(|w| SYSTEMIC_WORDS.contains(&w.as_str()))
+}
 
 /// A word that is a dose, a unit or a frequency, not a drug: it starts with
 /// a digit or a point (`20`, `400mg`, `.5`), or it is one of the dose words.
@@ -350,6 +397,7 @@ pub fn read_medications(path: &str) -> Result<Vec<Medication>, PyErr> {
             out.push(Medication {
                 text: t.to_owned(),
                 names,
+                topical: topical_route(&words),
             });
         }
     }
