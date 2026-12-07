@@ -6,6 +6,26 @@ use pycompat::json::Value;
 
 use crate::model::{Malformed, Section, Summary, num};
 
+/// The label of the mean depth: an exome's mean (`on_target`) is over the
+/// capture targets only, not the genome.
+pub fn depth_label(s: &Summary) -> Result<&'static str, Malformed> {
+    Ok(depth_label_of(s.section("coverage").get("on_target")?))
+}
+
+/// The label of the mean depth for the coverage section's `on_target` flag.
+pub fn depth_label_of(on_target: Option<&Value>) -> &'static str {
+    match on_target {
+        Some(Value::Bool(true)) => "Mean on-target depth (exome capture)",
+        _ => "Mean depth",
+    }
+}
+
+/// The caveat of the mean depth, by its `on_target` flag.
+pub fn depth_note(s: &Summary) -> Result<&'static str, Malformed> {
+    let key = crate::notes::coverage_note_key(s.section("coverage").get("on_target")?);
+    Ok(crate::notes::text(key).unwrap_or(crate::notes::COVERAGE_NOTE))
+}
+
 /// The mean depth as both reports print it (`30.1x`), or `None` when the
 /// summary has no number for it.
 pub fn mean_depth(s: &Summary) -> Result<Option<String>, Malformed> {

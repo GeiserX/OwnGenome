@@ -10,8 +10,8 @@ use crate::model::{
     Card, Colour, HtmlPart, Inline, Line, Malformed, Section, State, Summary, is_str, num, py,
     py_eq, truthy,
 };
-use crate::notes::{COVERAGE_NOTE, KARYOTYPE_NOTE, stale_note};
-use crate::sections::coverage::mean_depth;
+use crate::notes::{KARYOTYPE_NOTE, stale_note};
+use crate::sections::coverage::{depth_label, depth_note, mean_depth};
 use crate::text;
 
 /// The four summary keys of the section, in the order their notes show.
@@ -207,9 +207,10 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
             w.push(format!("  [{}: {note}]", py(sec.title)?));
         }
     }
+    let label = depth_label(s)?;
     w.push(match mean_depth(s)? {
-        Some(md) => format!("  Mean depth: {md}"),
-        None => "  Mean depth: not available".to_owned(),
+        Some(md) => format!("  {label}: {md}"),
+        None => format!("  {label}: not available"),
     });
     if rdc.state.ran() {
         let flag = if is_str(rdc.get("read_count_check")?, "mismatch") {
@@ -275,7 +276,7 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     if karyotype {
         w.push(format!("  {KARYOTYPE_NOTE}"));
     }
-    w.push(format!("  {COVERAGE_NOTE}"));
+    w.push(format!("  {}", depth_note(s)?));
     w.push(String::new());
     Ok(w)
 }
@@ -307,7 +308,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
     };
     let mut body = vec![
         stat(
-            "Mean depth",
+            depth_label(s)?,
             Inline::Text(mean_depth(s)?.unwrap_or_else(|| "not available".to_owned())),
         ),
         stat("Inferred sex (indexcov)", sex),
@@ -381,7 +382,7 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             caveats.push(KARYOTYPE_NOTE);
         }
     }
-    caveats.push(COVERAGE_NOTE);
+    caveats.push(depth_note(s)?);
     let mut stale = Vec::new();
     for sec in [&cov, &sexc, &sqc, &rdc] {
         let note = stale_note(sec)?;

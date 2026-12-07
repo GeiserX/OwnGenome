@@ -12,7 +12,9 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             let sample = summary.section("sample_qc");
             let reads = summary.section("read_count");
             if let Some(n) = num(coverage.get("mean_depth")?) {
-                out.fact("Mean depth", format!("{}x", fixed(n, 1)));
+                let label =
+                    og_render::sections::coverage::depth_label_of(coverage.get("on_target")?);
+                out.fact(label, format!("{}x", fixed(n, 1)));
             }
             if reads.state.ran() {
                 let tail = if string(reads.data, "read_count_check") == "mismatch" {
