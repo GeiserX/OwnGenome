@@ -527,3 +527,28 @@ fn thousands_has_commas() {
     assert_eq!(thousands(17766), "17,766");
     assert_eq!(thousands(1234567), "1,234,567");
 }
+
+#[test]
+fn freemix_keeps_the_digits_that_put_it_on_its_side_of_the_cutoff() {
+    // At four decimals 0.03002 would read 0.0300 next to a flag "above 0.03".
+    let d = Dir::new("qc-freemix-digits");
+    let path = d.put("s.samples.tsv", samples(&MALE));
+    let shown = |estimate: &str| {
+        let selfsm = d.put("s.selfSM", format!("#SEQ_ID\tFREEMIX\nS\t{estimate}\n"));
+        let i = Inputs {
+            sample: "S",
+            samples_tsv: &path,
+            selfsm: Some(&selfsm),
+            freemix_warn: 0.03,
+            ..Inputs::default()
+        };
+        let t: HashMap<_, _> = table(&i).unwrap().into_iter().collect();
+        (t["freemix"].clone(), t["contamination"].clone())
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(shown("0.02998"), pair("0.0300", "ok"));
+    assert_eq!(shown("0.03"), pair("0.0300", "ok"));
+    assert_eq!(shown("0.03002"), pair("0.03002", "warn"));
+    assert_eq!(shown("0.0300004"), pair("0.0300004", "warn"));
+    assert_eq!(shown("0.0412"), pair("0.0412", "warn"));
+}

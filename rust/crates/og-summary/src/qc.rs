@@ -212,6 +212,16 @@ impl SexCheck {
     }
 }
 
+/// FREEMIX at four decimals, or at more when four would put it on the
+/// other side of the cutoff than the contamination verdict, so the number
+/// shown never contradicts the flag next to it.
+fn freemix_digits(f: f64, warn: f64) -> String {
+    (4..=12)
+        .map(|p| fixed(f, p))
+        .find(|s| s.parse::<f64>().map_or(true, |r| (r > warn) == (f > warn)))
+        .unwrap_or_else(|| f.to_string())
+}
+
 /// The verdict for one sample, as ordered (key, value) rows.
 pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
     let sid = i.somalier_id.filter(|s| !s.is_empty()).unwrap_or(i.sample);
@@ -322,7 +332,10 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
             .to_owned();
     }
     out.extend([
-        ("freemix", freemix.map_or_else(String::new, |f| fixed(f, 4))),
+        (
+            "freemix",
+            freemix.map_or_else(String::new, |f| freemix_digits(f, i.freemix_warn)),
+        ),
         ("freemix_warn_above", general(i.freemix_warn, 6)),
         ("contamination", status.to_owned()),
         ("panel_markers", markers),
