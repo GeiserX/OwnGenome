@@ -37,6 +37,13 @@ pub const WITHHELD_TEXT: &str = "Percentile withheld: the input lists variants o
     (0/0) at one genotyped position in five or more keep the percentile; a gVCF from step 3 or a \
     chip VCF usually has them.";
 
+/// The start of the line under the scores when pgsc_calc computed no score:
+/// there is no sum, so neither "raw score only" nor the missing panel is
+/// the reason there is no percentile.
+pub const NOT_COMPUTED_TEXT: &str = "No score was computed: pgsc_calc gives no sum for a score \
+    when under 75% of its variants match the genotypes, so there is no sum and no percentile. \
+    Chip and exome data often fall under it.";
+
 /// What a score, matched or total cell says when the summary has none: og
 /// summary collect writes null for a short row of pgsc_calc's table.
 pub const NOT_AVAILABLE: &str = "not available";
@@ -181,6 +188,42 @@ fn withheld(rs: &[Value]) -> Result<bool, Malformed> {
     Ok(false)
 }
 
+/// Why a score has no sum, or `None` when it has one: og prs table writes
+/// `Score_SUM` NA for a score pgsc_calc did not compute, which happens
+/// under its minimum overlap of 75% of a score's variants. og summary
+/// collect keeps that row's `Matched_Pct` as `matched_pct`.
+pub fn not_computed(r: &Value) -> Result<Option<String>, Malformed> {
+    if !is_str(Some(need(r, "score", ROW)?), "NA") {
+        return Ok(None);
+    }
+    let total = count(r, "total")?;
+    let pct = match field(r, "matched_pct")? {
+        Some(Value::Str(p)) => p
+            .parse::<f64>()
+            .ok()
+            .filter(|p| p.is_finite())
+            .map(|x| (p, x)),
+        _ => None,
+    };
+    Ok(Some(match pct {
+        Some((p, x)) if x < 75.0 => format!(
+            "not computed: {p}% of {total} variants matched, under pgsc_calc's minimum of 75%"
+        ),
+        Some((p, _)) => format!("not computed by pgsc_calc ({p}% of {total} variants matched)"),
+        None => "not computed: pgsc_calc gave no sum for this score".to_owned(),
+    }))
+}
+
+/// Whether no score has a sum: pgsc_calc computed none of them.
+fn none_computed(rs: &[Value]) -> Result<bool, Malformed> {
+    for r in rs {
+        if not_computed(r)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(!rs.is_empty())
+}
+
 /// Whether the summary's table names evaluations (its Evaluated_In column).
 fn names_evaluations(rs: &[Value]) -> Result<bool, Malformed> {
     for r in rs {
@@ -209,6 +252,11 @@ pub fn note(d: &Value) -> Result<String, Malformed> {
         if withheld(&rs)? {
             return Ok(format!(
                 "{WITHHELD_TEXT} {PRS_ANCESTRY_NOTE} See docs/25-prs.md.{tail}"
+            ));
+        }
+        if none_computed(&rs)? {
+            return Ok(format!(
+                "{NOT_COMPUTED_TEXT} {PRS_ANCESTRY_NOTE} See docs/25-prs.md.{tail}"
             ));
         }
         return Ok(format!(
@@ -284,13 +332,16 @@ pub fn text(s: &Summary) -> Result<Vec<String>, Malformed> {
     for r in scores(d)? {
         let condition = need_align(&r, "condition", 35, Align::Left, ROW)?;
         let n = |k: &str| count(&r, k);
-        let line = format!(
-            "  {condition} {} ({}/{} variants matched) {}",
-            n("score")?,
-            n("matched")?,
-            n("total")?,
-            need_text(&r, "pgs_id", ROW)?
-        );
+        let line = match not_computed(&r)? {
+            Some(why) => format!("  {condition} {why} {}", need_text(&r, "pgs_id", ROW)?),
+            None => format!(
+                "  {condition} {} ({}/{} variants matched) {}",
+                n("score")?,
+                n("matched")?,
+                n("total")?,
+                need_text(&r, "pgs_id", ROW)?
+            ),
+        };
         let pct = percentile(&r)?;
         let pct = if other_sex(&r)? {
             format!("  {pct}")
@@ -335,6 +386,8 @@ pub fn html(s: &Summary) -> Result<HtmlPart, Malformed> {
             Cell::Text(format!("{}/{}", count(x, "matched")?, count(x, "total")?)),
             Cell::Text(if !pct.is_empty() {
                 pct
+            } else if let Some(why) = not_computed(x)? {
+                why
             } else if matches!(need(x, "score", ROW)?, Value::Null) {
                 NOT_AVAILABLE.to_owned()
             } else {

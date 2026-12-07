@@ -219,6 +219,11 @@ pub fn prs(c: &Ctx<'_>) -> Out {
         if r.get("Percentile_Note").is_some() {
             row.put("percentile_note", s(&or(r, "Percentile_Note", "")));
         }
+        // A score pgsc_calc did not compute (Score_SUM NA): its match rate
+        // says why (under pgsc_calc's 75% minimum overlap).
+        if r.get("Score_SUM") == Some(Some("NA")) {
+            row.put("matched_pct", s(&or(r, "Matched_Pct", "")));
+        }
         rows.push(row.val());
     }
     let mut out = Obj::new()
