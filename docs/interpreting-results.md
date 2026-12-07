@@ -262,9 +262,9 @@ VEP (used in step 13), SnpEff, and ANNOVAR are the three most common variant ann
 
 **What this means for you:**
 - If VEP says a variant is "HIGH impact" but ClinVar says it is benign, **trust ClinVar** (human-reviewed evidence > computational prediction)
-- If VEP and ClinVar agree on pathogenicity, this strengthens the interpretation
+- If VEP's ClinVar fields agree with step 6, that is not a second opinion. VEP makes no pathogenicity call of its own: its `ClinVar_CLNSIG` is copied from the same ClinVar file step 6 screens, and its `CLIN_SIG` from an older ClinVar import in its cache. A match is ClinVar agreeing with itself
 - If you find a potentially significant variant using VEP that is NOT in ClinVar, search gnomAD for its population frequency before drawing conclusions
-- For the most important findings, consider running a second annotation tool as validation
+- For the most important findings, a second annotation tool can cross-check the transcript and the predicted consequence. It reads the same genotype call, so it cannot confirm the call or its clinical meaning: confirm those with clinical testing
 
 The pipeline uses VEP because it is the most widely used and well-maintained tool, with direct gnomAD frequency integration. But no single tool is perfect.
 
