@@ -331,6 +331,7 @@ fn an_htt_count_of_reduced_penetrance_says_so() {
 /// A count inside the range whose interval reaches outside it: the summary
 /// names no band (`penetrance_unresolved`), and the reports say so.
 const HTT_UNRESOLVED: &str = r#", "penetrance_unresolved": "36-39", "penetrance_interval": "37-41",
+    "penetrance_band": "./unresolved",
     "penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)",
     "penetrance_citation": "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/""#;
 
@@ -338,9 +339,58 @@ const HTT_UNRESOLVED_LINE: &str = "39 repeats, but the interval 37-41 reaches ou
      band is not resolved; 36-39 is reduced penetrance (may or may not cause Huntington disease; \
      full penetrance from 40)";
 
+/// [`htt`] with each allele's interval given (`ci`).
+fn htt_ci(count: &str, ci: &str, extra: &str) -> Summary {
+    let locus = format!(
+        r#"{{"locus": "HTT", "repeat_count": "{count}", "status": "full_mutation", "normal_max": "26",
+            "pathologic_min": "36", "support": "SPANNING/SPANNING", "adsp": "12/9", "ci": "{ci}",
+            "sizing": "sized", "allele_sizing": "sized/sized", "zone": "", "zone_label": "",
+            "zone_citation": ""{extra}}}"#
+    );
+    summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{locus}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": [], "readings": [],
+                "flagged": [{locus}], "no_status": 0}}"#
+        ),
+    ))
+}
+
+/// A pair of 38 (38-38) and 39 (37-41): the first allele keeps its band, and
+/// the second is named apart with its own interval.
+#[test]
+fn an_htt_pair_keeps_each_alleles_interval() {
+    let extra = r#", "penetrance": "36-39", "penetrance_unresolved": "36-39",
+        "penetrance_interval": "37-41", "penetrance_band": "resolved/unresolved",
+        "penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)",
+        "penetrance_citation": "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/""#;
+    let (txt, page) = reports(&htt_ci("38/39", "38-38/37-41", extra));
+    let line = "38 repeats in 36-39: reduced penetrance (may or may not cause Huntington disease; \
+                full penetrance from 40); 39 repeats, but the interval 37-41 reaches outside 36-39, \
+                so the band is not resolved";
+    assert!(txt.contains(line), "{txt}");
+    assert!(!txt.contains("38 and 39 repeats in"), "{txt}");
+    assert!(
+        frame(&page, "expansions").contains(e(line).as_ref()),
+        "{page}"
+    );
+    // No interval at all: the allele is named, with no band.
+    let extra = r#", "penetrance_unresolved": "36-39", "penetrance_interval": "missing",
+        "penetrance_band": "./unresolved", "penetrance_label": "reduced penetrance",
+        "penetrance_citation": "GeneReviews""#;
+    let (txt, _) = reports(&htt_ci("17/39", "17-17/.", extra));
+    assert!(
+        txt.contains("39 repeats, but there is no interval, so the band is not resolved; 36-39 is reduced penetrance"),
+        "{txt}"
+    );
+}
+
 #[test]
 fn an_htt_interval_across_the_penetrance_boundary_names_no_band() {
-    let (txt, page) = reports(&htt("17/39", HTT_UNRESOLVED));
+    let (txt, page) = reports(&htt_ci("17/39", "17-17/37-41", HTT_UNRESOLVED));
     assert!(txt.contains(HTT_UNRESOLVED_LINE), "{txt}");
     assert!(!txt.contains("repeats in 36-39"), "{txt}");
     let card = frame(&page, "expansions");

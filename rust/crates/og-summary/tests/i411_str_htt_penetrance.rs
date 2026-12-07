@@ -530,6 +530,55 @@ fn an_interval_reaching_outside_the_range_names_no_band() {
 }
 
 #[test]
+fn an_interval_that_does_not_hold_the_estimate_in_the_range_names_no_band() {
+    // A missing, malformed or reversed interval, and one that does not hold
+    // the estimate, never earn the band; each allele is read on its own.
+    for (cn, ci) in [
+        ("20/39", "20-20/."),
+        ("20/39", "20-20/x-y"),
+        ("20/39", "20-20/39-37"),
+        ("20/39", "20-20/36-38"),
+    ] {
+        let ls = loci(
+            &format!("bad-interval-{}", ci.replace(['/', '.'], "_")),
+            &rec("HTT", SPAN2, cn, ci, ["10/8", "0/0", "0/0"], "normal"),
+        );
+        let htt = locus(&ls, "HTT");
+        assert!(get(htt, "penetrance").is_none(), "{ci}: {htt:?}");
+        if text(at(htt, &["sizing"])) == "sized" {
+            assert_eq!(text(at(htt, &["penetrance_unresolved"])), "36-39", "{ci}");
+            assert_eq!(text(at(htt, &["penetrance_band"])), "./unresolved", "{ci}");
+        }
+    }
+    // A pair: 38 (38-38) is resolved, 39 (37-41) is not. The crossing
+    // interval of one allele keeps neither from its own reading.
+    let ls = loci(
+        "pair-38-39",
+        &rec(
+            "HTT",
+            SPAN2,
+            "38/39",
+            "38-38/37-41",
+            ["10/8", "0/0", "0/0"],
+            "full_mutation",
+        ),
+    );
+    let htt = locus(&ls, "HTT");
+    assert_eq!(text(at(htt, &["penetrance"])), "36-39", "{htt:?}");
+    assert_eq!(
+        text(at(htt, &["penetrance_unresolved"])),
+        "36-39",
+        "{htt:?}"
+    );
+    assert_eq!(text(at(htt, &["penetrance_interval"])), "37-41", "{htt:?}");
+    assert_eq!(
+        text(at(htt, &["penetrance_band"])),
+        "resolved/unresolved",
+        "{htt:?}"
+    );
+}
+
+#[test]
 fn only_a_sized_allele_earns_the_label_and_only_at_its_locus() {
     // A low-confidence 37 (one spanning read), and 37 at another locus.
     let ls = loci(

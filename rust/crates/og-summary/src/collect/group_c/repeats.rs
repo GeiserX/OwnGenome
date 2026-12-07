@@ -696,6 +696,7 @@ const FLAGGED_FIELDS: &[&str] = &[
     "penetrance",
     "penetrance_unresolved",
     "penetrance_interval",
+    "penetrance_band",
     "penetrance_label",
     "penetrance_citation",
     "clinical_status",
@@ -902,30 +903,51 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .iter()
             .find(|p| p.locus == rep && sized.iter().any(|c| p.min <= *c && *c <= p.max))
         {
-            // An allele in the range whose interval reaches outside it may
-            // belong to the next band (HTT 39, interval 37-41, may be 40 or
-            // more): the band is then not resolved, and no band is named.
-            let crossing: Vec<&str> = counts
+            // Each allele is read on its own, so a pair keeps the pairing of
+            // count and interval. An allele in the range is `resolved` only
+            // when its interval has ordered numeric bounds that hold the
+            // estimate and lie inside the range; one whose interval reaches
+            // outside it (HTT 39, interval 37-41, may be 40 or more), or is
+            // missing, malformed or reversed, is `unresolved`, and earns no
+            // band. `.` is an allele outside the range or not sized.
+            let bands: Vec<&str> = counts
                 .iter()
                 .zip(&sizing)
                 .zip(&intervals)
-                .filter(|((c, z), _)| {
-                    z.read() && str_int(c).is_some_and(|c| p.min <= c && c <= p.max)
-                })
-                .map(|(_, ci)| ci.as_str())
-                .filter(|ci| {
-                    ci.split_once('-').is_some_and(|(lo, hi)| {
-                        matches!((str_int(lo), str_int(hi)), (Some(lo), Some(hi)) if lo < p.min || hi > p.max)
-                    })
+                .map(|((c, z), ci)| {
+                    let Some(c) = str_int(c).filter(|c| z.read() && p.min <= *c && *c <= p.max)
+                    else {
+                        return ".";
+                    };
+                    let bounds = ci
+                        .split_once('-')
+                        .and_then(|(lo, hi)| Some((str_int(lo)?, str_int(hi)?)));
+                    match bounds {
+                        Some((lo, hi)) if lo <= c && c <= hi && p.min <= lo && hi <= p.max => {
+                            "resolved"
+                        }
+                        _ => "unresolved",
+                    }
                 })
                 .collect();
             let range = format!("{}-{}", p.min, p.max);
-            if crossing.is_empty() {
+            if bands.contains(&"resolved") {
                 item.put("penetrance", s(&range));
-            } else {
+            }
+            if bands.contains(&"unresolved") {
+                let crossing: Vec<&str> = bands
+                    .iter()
+                    .zip(&intervals)
+                    .filter(|(b, _)| **b == "unresolved")
+                    .map(|(_, ci)| match ci.as_str() {
+                        "" | "." => "missing",
+                        ci => ci,
+                    })
+                    .collect();
                 item.put("penetrance_unresolved", s(&range));
                 item.put("penetrance_interval", s(&crossing.join(" and ")));
             }
+            item.put("penetrance_band", s(&bands.join("/")));
             item.put("penetrance_label", s(&p.label));
             item.put("penetrance_citation", s(&p.citation));
         }

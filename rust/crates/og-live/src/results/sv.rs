@@ -624,9 +624,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
             };
             let needs_second = recessive && expansion_count < 2;
             let note = repeats::clinical_text(l)?;
+            // The only abnormal estimates may lie below the range (HTT 36,
+            // interval 34-38): the flag needs its size confirmed first.
+            let below = note.is_none() && repeats::below_range_only(l)?;
             let act = (clinical == "action"
                 || clinical.is_empty() && note.is_none() && full.is_some())
-                && !needs_second;
+                && !needs_second
+                && !below;
             let next = if act {
                 "See a clinical geneticist."
             } else {
@@ -649,6 +653,13 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                     format!("The {name} repeat estimate is {count}. {note}")
                 };
                 (format!("{name} repeat result"), said)
+            } else if below {
+                (
+                    format!("{name} repeat estimate to confirm"),
+                    format!(
+                        "{name} has {count} estimated repeats, and Stranger reads it as \"{what}\". The interval of the estimate reaches below the disease range, so the true size may be under it. Confirm the size with a clinical repeat test before acting on it."
+                    ),
+                )
             } else if needs_second {
                 let result = if expansion_count == 1 {
                     "This screen supports one expansion-sized allele"
@@ -708,6 +719,14 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                         sizing
                     } else {
                         val(l, "sizing")
+                    },
+                )
+                .evidence(
+                    "Stranger grade",
+                    if below {
+                        val(l, "status")
+                    } else {
+                        &Value::Null
                     },
                 ),
             ))
@@ -1272,6 +1291,43 @@ mod tests {
         let widget = shown.extra.get("widget").unwrap();
         assert!(get(&list(val(widget, "loci"))[0], "penetrance").is_none());
         let found = findings_of(&summary);
+        assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
+    }
+
+    /// An HTT estimate of 36 whose interval reaches 34 may be below the
+    /// disease range: a finding to confirm, at review, with Stranger's flag
+    /// kept. The control, 39 inside 37-41, cannot be below 36 and keeps the
+    /// full-mutation reading.
+    #[test]
+    fn an_htt_estimate_that_may_be_below_the_range_asks_for_confirmation() {
+        let htt = |count: &str, ci: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "HTT", "repeat_count": "{count}", "status": "normal,full_mutation",
+                    "normal_max": "26", "pathologic_min": "36", "ci": "{ci}",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": "",
+                    "penetrance_unresolved": "36-39", "penetrance_interval": "{interval}",
+                    "penetrance_band": "./unresolved",
+                    "penetrance_label": "reduced penetrance", "penetrance_citation": "GeneReviews"}}],
+                    "unsized": [], "intermediate": []}}}}"#,
+                interval = ci.split('/').nth(1).unwrap(),
+            ))
+        };
+        let found = findings_of(&htt("20/36", "20-20/34-38"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Review);
+        assert_eq!(found[0].title, "HTT repeat estimate to confirm");
+        assert!(
+            found[0].text.contains("Confirm the size"),
+            "{}",
+            found[0].text
+        );
+        let evidence = cell(&Value::Array(found[0].evidence.clone()));
+        assert!(evidence.contains("normal,full_mutation"), "{evidence}");
+
+        let found = findings_of(&htt("20/39", "20-20/37-41"));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].level, Level::Act);
         assert_eq!(found[0].title, "HTT repeat in the full-mutation range");
     }
 

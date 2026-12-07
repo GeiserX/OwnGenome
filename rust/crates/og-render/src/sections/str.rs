@@ -219,8 +219,9 @@ pub fn clinical_text(l: &Value) -> Result<Option<String>, Malformed> {
 
 /// How a locus's alleles sit against its range of reduced penetrance: the
 /// sized counts inside it, and whether another allele may be more severe
-/// (a sized count above the range, or an allele that was not sized).
-/// `None` without the range or without a sized count inside it.
+/// (a sized count above the range, an allele that was not sized, or one
+/// whose interval does not place it inside the range).
+/// `None` without the range or without a resolved count inside it.
 pub fn penetrance_alleles(l: &Value) -> Result<Option<(Vec<String>, bool)>, Malformed> {
     let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) else {
         return Ok(None);
@@ -228,59 +229,176 @@ pub fn penetrance_alleles(l: &Value) -> Result<Option<(Vec<String>, bool)>, Malf
     alleles_in(l, &py(p)?)
 }
 
-/// The sized counts of a locus inside `range` (`min-max`), and whether
-/// another allele may be more severe.
-fn alleles_in(l: &Value, range: &str) -> Result<Option<(Vec<String>, bool)>, Malformed> {
+/// `min-max` as two numbers.
+fn range_bounds(range: &str) -> Option<(i64, i64)> {
     let bound = |s: &str| s.trim().parse::<i64>().ok();
-    let Some((min, max)) = range
+    range
         .split_once('-')
         .and_then(|(a, b)| Some((bound(a)?, bound(b)?)))
-    else {
+}
+
+/// One field per allele (`a/b`), as `og summary collect` writes it.
+fn per_allele(l: &Value, key: &str) -> Result<Vec<String>, Malformed> {
+    let v = text_or_empty(l, key)?;
+    Ok(if v.is_empty() {
+        Vec::new()
+    } else {
+        v.split('/').map(str::to_owned).collect()
+    })
+}
+
+/// Each allele's interval: one per allele, or one shared by all.
+fn allele_interval(cis: &[String], n: usize, i: usize) -> String {
+    if cis.len() == n {
+        cis[i].clone()
+    } else if cis.len() == 1 {
+        cis[0].clone()
+    } else {
+        String::new()
+    }
+}
+
+/// The sized counts of a locus inside `range` (`min-max`), and whether
+/// another allele may be more severe. With `penetrance_band` (one word per
+/// allele) only a `resolved` allele is inside, and an `unresolved` one may
+/// be more severe.
+fn alleles_in(l: &Value, range: &str) -> Result<Option<(Vec<String>, bool)>, Malformed> {
+    let bound = |s: &str| s.trim().parse::<i64>().ok();
+    let Some((min, max)) = range_bounds(range) else {
         return Ok(None);
     };
     let sizing = text_or_empty(l, "allele_sizing")?;
     let sizing: Vec<&str> = sizing.split('/').collect();
+    let bands = per_allele(l, "penetrance_band")?;
     let counts = text_or_empty(l, "repeat_count")?;
     let (mut inside, mut above) = (Vec::new(), false);
     for (i, c) in counts.split('/').enumerate() {
         let sized = matches!(sizing.get(i), Some(&("sized" | "unknown")));
+        let band = bands.get(i).map(String::as_str);
         match bound(c).filter(|_| sized) {
             Some(n) if n < min => {}
-            Some(n) if n <= max => inside.push(c.trim().to_owned()),
+            Some(_) if band == Some("unresolved") => above = true,
+            Some(n) if n <= max && matches!(band, None | Some("resolved")) => {
+                inside.push(c.trim().to_owned());
+            }
             _ => above = true,
         }
     }
     Ok((!inside.is_empty()).then_some((inside, above)))
 }
 
+/// Why an allele in the range earns no band: its interval reaches outside
+/// the range, or there is no usable interval.
+fn unresolved_reason(c: &str, ci: &str, range: &str) -> String {
+    let bound = |s: &str| s.trim().parse::<i64>().ok();
+    let ordered = ci
+        .split_once('-')
+        .and_then(|(lo, hi)| Some((bound(lo)?, bound(hi)?)))
+        .zip(bound(c))
+        .is_some_and(|((lo, hi), c)| lo <= c && c <= hi);
+    if ordered {
+        format!(
+            "{c} repeats, but the interval {ci} reaches outside {range}, so the band is not resolved"
+        )
+    } else if matches!(ci.trim(), "" | "." | "missing") {
+        format!("{c} repeats, but there is no interval, so the band is not resolved")
+    } else {
+        format!("{c} repeats, but the interval {ci} is not usable, so the band is not resolved")
+    }
+}
+
+/// Whether the only abnormal estimates of a locus may lie below its range
+/// of reduced penetrance (HTT 36, interval 34-38): every sized count at or
+/// above the range's start is unresolved, with an interval that reaches
+/// below the start or no usable interval, and no allele went unsized.
+pub fn below_range_only(l: &Value) -> Result<bool, Malformed> {
+    let Some(range) = at(l, "penetrance_unresolved")?.filter(|v| truthy(v)) else {
+        return Ok(false);
+    };
+    let Some((min, _)) = range_bounds(&py(range)?) else {
+        return Ok(false);
+    };
+    let bands = per_allele(l, "penetrance_band")?;
+    if bands.is_empty() {
+        return Ok(false);
+    }
+    let sizing = per_allele(l, "allele_sizing")?;
+    let cis = per_allele(l, "ci")?;
+    let counts = per_allele(l, "repeat_count")?;
+    let bound = |s: &str| s.trim().parse::<i64>().ok();
+    let mut any = false;
+    for (i, c) in counts.iter().enumerate() {
+        if !matches!(sizing.get(i).map(String::as_str), Some("sized" | "unknown")) {
+            return Ok(false);
+        }
+        let Some(n) = bound(c) else {
+            return Ok(false);
+        };
+        if n < min {
+            continue;
+        }
+        let ci = allele_interval(&cis, counts.len(), i);
+        let lo = ci.split_once('-').and_then(|(lo, hi)| {
+            let (lo, hi) = (bound(lo)?, bound(hi)?);
+            (lo <= n && n <= hi).then_some(lo)
+        });
+        if bands.get(i).map(String::as_str) != Some("unresolved") || lo.is_some_and(|lo| lo >= min)
+        {
+            return Ok(false);
+        }
+        any = true;
+    }
+    Ok(any)
+}
+
 /// A locus's range of reduced penetrance, when a sized allele falls in it
 /// (`og summary collect`, `assets/str_penetrance_ranges.tsv`), naming that
 /// allele: `38 repeats in 36-39: reduced penetrance (...)`, so the other
 /// allele of a pair keeps Stranger's reading. Stranger reads such a count
-/// as a plain full mutation; `None` without the key.
+/// as a plain full mutation. An allele in the range whose interval does not
+/// place it there is named apart, with no band; `None` without the keys.
 pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
     let path = format!("{PATH}.loci[]");
-    let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) else {
-        // A count in the range whose interval reaches outside it: the
-        // summary names no band, and neither does the report.
-        let Some(u) = at(l, "penetrance_unresolved")?.filter(|v| truthy(v)) else {
-            return Ok(None);
-        };
-        let range = py(u)?;
-        let label = py(need(l, "penetrance_label", &path)?)?;
-        let ci = py(need(l, "penetrance_interval", &path)?)?;
-        let counts = alleles_in(l, &range)?.map_or_else(String::new, |(inside, _)| {
-            format!("{} repeats, but ", inside.join(" and "))
-        });
-        return Ok(Some(format!(
-            "{counts}the interval {ci} reaches outside {range}, so the band is not resolved; {range} is {label}"
-        )));
-    };
+    let resolved = at(l, "penetrance")?.filter(|v| truthy(v));
+    let unresolved = at(l, "penetrance_unresolved")?.filter(|v| truthy(v));
+    if resolved.is_none() && unresolved.is_none() {
+        return Ok(None);
+    }
     let label = py(need(l, "penetrance_label", &path)?)?;
-    Ok(Some(match penetrance_alleles(l)? {
-        Some((inside, _)) => format!("{} repeats in {}: {label}", inside.join(" and "), py(p)?),
-        None => format!("{}: {label}", py(p)?),
-    }))
+    let mut parts = Vec::new();
+    if let Some(p) = resolved {
+        parts.push(match penetrance_alleles(l)? {
+            Some((inside, _)) => format!("{} repeats in {}: {label}", inside.join(" and "), py(p)?),
+            None => format!("{}: {label}", py(p)?),
+        });
+    }
+    if let Some(u) = unresolved {
+        let range = py(u)?;
+        let bands = per_allele(l, "penetrance_band")?;
+        let counts = per_allele(l, "repeat_count")?;
+        let cis = per_allele(l, "ci")?;
+        let mut named = Vec::new();
+        for (i, b) in bands.iter().enumerate() {
+            if b == "unresolved"
+                && let Some(c) = counts.get(i)
+            {
+                let ci = allele_interval(&cis, counts.len(), i);
+                named.push(unresolved_reason(c, &ci, &range));
+            }
+        }
+        if named.is_empty() {
+            // A summary without the per-allele bands.
+            let ci = py(need(l, "penetrance_interval", &path)?)?;
+            named.push(format!(
+                "the interval {ci} reaches outside {range}, so the band is not resolved"
+            ));
+        }
+        parts.extend(named);
+        if resolved.is_none() {
+            parts.push(format!("{range} is {label}"));
+        }
+    }
+    Ok(Some(parts.join("; ")))
 }
 
 fn shown_flags(d: &Value) -> Result<Vec<&Value>, Malformed> {
