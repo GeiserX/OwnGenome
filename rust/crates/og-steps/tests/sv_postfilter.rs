@@ -869,6 +869,40 @@ fn region_rules_and_the_depth_check() {
 }
 
 #[test]
+fn tandem_repeat_rule_names_annotsv_class_and_frameshift_caveat() {
+    // A precise 55 bp deletion inside BRCA1's coding tandem repeat: its
+    // length is not a multiple of 3, so it can be a frameshift. The rule
+    // still moves it to class 3, but Rule_detail must say what AnnotSV
+    // called it and that the length was not tested.
+    let w = Scratch::new("tr_frameshift");
+    let rows: [R7; 1] = [(
+        "BRCA1_FS", "chr17", 43092340, 43092395, "DEL", 5, "manta", "BRCA1", "GT:DHFFC",
+        "0/1:0.45",
+    )];
+    let c45 = w.put("tr.tsv", &table7(&HEAD7, &rows));
+    let o = Opts {
+        rules: Some(asset("sv_rule_regions.tsv")),
+        ..opts(&c45, &w.path("tr_checked.tsv"))
+    };
+    let (got, _) = run(&o, "ID");
+    assert_eq!(col(&got, "BRCA1_FS", "Rule"), "tandem_repeat");
+    assert_eq!(col(&got, "BRCA1_FS", "AnnotSV_class"), "5");
+    let detail = col(&got, "BRCA1_FS", "Rule_detail");
+    assert!(
+        detail.contains("class 5 by AnnotSV, set to 3"),
+        "Rule_detail names AnnotSV's class: {detail}"
+    );
+    assert!(
+        detail.contains("not a multiple of 3 can still be a frameshift"),
+        "Rule_detail warns that a precise frameshift is not ruled out: {detail}"
+    );
+    assert!(
+        !detail.contains("read it with a repeat genotyper"),
+        "Rule_detail no longer sends the reader to a genotyper that does not read the locus: {detail}"
+    );
+}
+
+#[test]
 fn delly_depth_by_sex_and_par() {
     let w = Scratch::new("sex");
     let par = asset("par_grch38.bed");

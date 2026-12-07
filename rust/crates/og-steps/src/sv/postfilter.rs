@@ -878,8 +878,14 @@ fn region_rules(
                     && end <= r.end + REPEAT_SLACK_BP =>
             {
                 seen.push(r.rule);
+                let class = row.get("ACMG_class");
+                let by_annotsv = if number(Some(class)).is_some_and(|c| c > 3.0) {
+                    format!("class {class} by AnnotSV, set to 3: ")
+                } else {
+                    String::new()
+                };
                 hits.push((r.rule.name(), format!(
-                    "inside the coding tandem repeat {} at {at} (TRExplorer): a change in the repeat's length, which SV callers do not size; read it with a repeat genotyper",
+                    "inside the coding tandem repeat {} at {at} (TRExplorer): {by_annotsv}a change in the repeat's length, which SV callers do not size; this check does not test the call's length, and a precise call whose length is not a multiple of 3 can still be a frameshift, so review it; step 9's repeat genotyper reads only the repeats of its catalog",
                     r.name
                 )));
             }
