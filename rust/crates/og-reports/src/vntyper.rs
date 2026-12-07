@@ -56,6 +56,15 @@ const SENSITIVITY_SOURCE: &str = "VNtyper 2.0.47's downsampling of 42 confirmed 
 const ADVICE_CALL: &str = "A research call, not a diagnosis. VNtyper's authors ask for confirmation by another method: SNaPshot for dupC, long-read sequencing for other variants. ADTKD-MUC1 is dominant: discuss it with a nephrologist or a clinical geneticist.";
 const ADVICE_NONE: &str = "A negative here lowers the chance of the frameshifts VNtyper looks for; it does not rule ADTKD-MUC1 out. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).";
 
+const ADVICE_SUBTHRESHOLD: &str = "VNtyper saw a candidate below its reporting floor. That is not a call, and this is not a clean negative either. A family history of kidney failure with gout or a bland urine sediment deserves a clinical test (SNaPshot for dupC, long-read sequencing for other variants).";
+
+/// VNtyper's `##` comment in kestrel_result.tsv for a pathogenic-frame
+/// candidate that passed its checks but fell below the Depth_Score floor
+/// (VNtyper issue #266). It is kept as context for a negative, never a call.
+const SUBTHRESHOLD: &str = "Subthreshold candidate:";
+/// The `flag` of a negative with that comment.
+const SUBTHRESHOLD_FLAG: &str = "subthreshold candidate";
+
 const NO_READS: &str = "FASTQ layout 'empty'";
 const REGION: &str = "chr1:155,184,000-155,194,000";
 const KESTREL: &str = "kestrel/kestrel_result.tsv";
@@ -185,6 +194,20 @@ fn rows(path: &str) -> Result<Vec<og_tsv::Row>, Error> {
     Ok(crate::read_table(path, opts)?.1)
 }
 
+/// The text of VNtyper's subthreshold-candidate comment in `path`, if any.
+fn subthreshold_note(path: &str) -> Result<Option<String>, Error> {
+    for line in crate::lines(path, Utf8::Strict)? {
+        let line = line?;
+        let text = line.trim_start_matches('#').trim();
+        if line.starts_with('#')
+            && let Some(rest) = text.strip_prefix(SUBTHRESHOLD)
+        {
+            return Ok(Some(rest.trim().to_owned()));
+        }
+    }
+    Ok(None)
+}
+
 /// The reading of VNtyper's run folder `run_dir`.
 pub fn read(run_dir: &str, exit_code: i64, log_text: &str) -> Result<Reading, Error> {
     let out = Reading::new();
@@ -299,6 +322,17 @@ pub fn read(run_dir: &str, exit_code: i64, log_text: &str) -> Result<Reading, Er
     }
     if covered {
         out.set("status", "negative");
+        if let Some(note) = subthreshold_note(&path(KESTREL))? {
+            out.set("flag", SUBTHRESHOLD_FLAG);
+            out.set(
+                "message",
+                format!(
+                    "VNtyper calls no MUC1 VNTR frameshift, but it noted a candidate below its reporting floor, which is not a call: {note} In VNtyper's own benchmark this note was on all 22 carriers it missed and on 1 of 200 non-carriers."
+                ),
+            );
+            out.set("advice", ADVICE_SUBTHRESHOLD);
+            return Ok(out);
+        }
         out.set("message", "VNtyper calls no MUC1 VNTR frameshift.");
         out.set("advice", ADVICE_NONE);
         return Ok(out);
