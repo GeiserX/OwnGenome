@@ -11,4 +11,4 @@ vntr_uncovered_pct	.
 coverage_qc	.
 sensitivity	.
 message	VNtyper wrote no kestrel/kestrel_result.tsv and no coverage/coverage_summary.tsv.
-advice	A negative here lowers the chance of the frameshifts VNtyper looks for; it does not rule ADTKD-MUC1 out. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).
+advice	This run did not assess the MUC1 VNTR, so it gives no evidence either way about the frameshifts VNtyper looks for. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).

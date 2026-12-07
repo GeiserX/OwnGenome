@@ -27,6 +27,7 @@ const FIELDS: [&str; 13] = [
     "advice",
 ];
 const ADVICE_NONE: &str = "A negative here lowers the chance of the frameshifts VNtyper looks for; it does not rule ADTKD-MUC1 out. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).";
+const ADVICE_NOT_ASSESSED: &str = "This run did not assess the MUC1 VNTR, so it gives no evidence either way about the frameshifts VNtyper looks for. A family history of kidney failure with gout or a bland urine sediment still deserves a clinical test (SNaPshot for dupC).";
 const BANNER: &str = "##VNtyper Kestrel result\n##source=test\n";
 const POS_HEADER: &str = "Motifs\tVariant\tPOS\tREF\tALT\tEstimated_Depth_AlternateVariant\tEstimated_Depth_Variant_ActiveRegion\tDepth_Score\tConfidence\tFlag\thaplo_count\tNomenclature\tMotif_sequence\n";
 const NEG: &str = "Motif\tVariant\tPOS\tREF\tALT\tMotif_sequence\tEstimated_Depth_AlternateVariant\tEstimated_Depth_Variant_ActiveRegion\tDepth_Score\tConfidence\nNone\tNone\tNone\tNone\tNone\tNone\tNone\tNone\tNone\tNegative\n";
@@ -219,7 +220,8 @@ fn cases(read: Read, t: &Dir) -> Vec<(&'static str, bool, Reading)> {
         "3. no call at 20x, coverage FAIL: not assessed, below-50x band (48 of 109)",
         r["status"] == "not assessed"
             && r["message"].contains("cannot be ruled out")
-            && r["sensitivity"].contains("48 of 109 runs (44%)"),
+            && r["sensitivity"].contains("48 of 109 runs (44%)")
+            && r["advice"] == ADVICE_NOT_ASSESSED,
         r,
     ));
     let r = read(&rd("na", Some(NEG), "NA", "NOT_EVALUATED", "0.00"), 0, "");
@@ -241,7 +243,9 @@ fn cases(read: Read, t: &Dir) -> Vec<(&'static str, bool, Reading)> {
     );
     out.push((
         "4. exit 1 on a BAM with no read over MUC1: not assessed, saying so",
-        r["status"] == "not assessed" && r["message"].contains("no read in the MUC1 region"),
+        r["status"] == "not assessed"
+            && r["message"].contains("no read in the MUC1 region")
+            && r["advice"] == ADVICE_NOT_ASSESSED,
         r,
     ));
     let header_only = format!("{}\n", NEG.split('\n').next().unwrap());
