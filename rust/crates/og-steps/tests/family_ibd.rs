@@ -10,8 +10,11 @@
 //! 2. a parent and child: hap-ibd's two segments (the parent's haplotype
 //!    changes at a crossover) are one stretch over the whole analysed map,
 //!    shared fraction 1, nothing in both copies, first degree;
-//! 3. full siblings: both copies shared over a quarter of the map is IBD2,
-//!    relatedness from (IBD1 / 4 + IBD2 / 2), first degree;
+//! 3. one copy shared everywhere and both copies over a quarter of the map
+//!    (IBD2): relatedness from (IBD1 / 4 + IBD2 / 2), first degree, with
+//!    no subtype (a parent and child whose parents are related, or full
+//!    siblings); 3b. outbred full siblings, with a stretch shared on no
+//!    copy, are full siblings;
 //! 4. a short segment only, in hap-ibd's other sample order, with opposite
 //!    homozygotes on both sides: distant; a pair with no segment: no shared
 //!    segment; a member without a pedigree row: not in the pedigree;
@@ -297,7 +300,12 @@ fn one_and_two_chromosomes() {
     assert_eq!(ac["declared"], "full siblings");
     assert_eq!(ac["ibd2_cm"], "24.50", "3 both copies over a quarter");
     assert_eq!(ac["relatedness"], "0.625", "3 (IBD1 / 4 + IBD2 / 2) * 2");
-    assert_eq!(ac["degree"], "first degree (full siblings)");
+    // One copy everywhere and both over a quarter: what a parent and child
+    // share when the parents are full siblings, so no subtype is called.
+    assert_eq!(
+        ac["degree"],
+        "first degree (parent-child with related parents, or full siblings)"
+    );
 
     let bd = get(&p, "B", "D");
     assert_eq!(f(bd, &["segments", "shared_cm"]), ["1", "3.00"]);
@@ -412,6 +420,49 @@ fn stretches_broken_by_phasing() {
         ["2", "88.00", "59.00"],
         "9 P and Q, two stretches, 88 cM, longest 59"
     );
+    fs::remove_dir_all(d).unwrap();
+}
+
+/// Case 3b. E and F are 0/0 and 1/1 from 27 to 48 Mb, where they share no
+/// copy.
+fn dos3(s: &str, mb: i64) -> u8 {
+    if s == "F" && (27..=48).contains(&mb) {
+        2
+    } else {
+        0
+    }
+}
+
+#[test]
+fn outbred_full_siblings_leave_a_stretch_unshared() {
+    // 3b. Full siblings as an outbred family has them: one copy over 1-25
+    // and 50-99 Mb, none between (opposite homozygotes), both copies over
+    // 60-84.5 Mb. The unshared stretch tells them from a parent and child.
+    let d = scratch("siblings");
+    write_chrom(
+        &d,
+        "chr4",
+        &["E", "F"],
+        (1, 99),
+        &[
+            ("E", 1, "F", 1, "chr4", MB, 25 * MB, Some(24.0)),
+            ("E", 1, "F", 2, "chr4", 50 * MB, 99 * MB, Some(49.0)),
+            ("E", 2, "F", 1, "chr4", 60 * MB, 84_500_000, Some(24.5)),
+        ],
+        100,
+        &dos3,
+    );
+    let ped = "sample\tsex\tfather\tmother\tpartner\nE\tmale\t.\t.\t.\nF\tfemale\t.\t.\t.\n";
+    assert_eq!(run(&d, &["chr4"], ped), 0, "3b siblings: exit 0");
+    let (_, pairs) = table(&d.join("out/ibd_pairs.tsv"));
+    let p = by_pair(&pairs);
+    let ef = get(&p, "E", "F");
+    assert_eq!(
+        ["segments", "shared_cm", "ibd2_cm", "shared_fraction"].map(|k| ef[k].as_str()),
+        ["2", "73.00", "24.50", "0.7449"],
+        "3b two stretches, the gap left unshared"
+    );
+    assert_eq!(ef["degree"], "first degree (full siblings)");
     fs::remove_dir_all(d).unwrap();
 }
 

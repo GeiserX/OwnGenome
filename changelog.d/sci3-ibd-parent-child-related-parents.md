@@ -1,0 +1,1 @@
+- The family shared-segment estimate no longer calls a first-degree pair full siblings from both-copy sharing alone. A pair that shares at least one copy over 90% or more of the map and both copies over 10% or more, as a parent and child whose parents are related do, is now `first degree (parent-child with related parents, or full siblings)`.

@@ -101,17 +101,28 @@ fn stitch_does_not_reach_an_end_across_two() {
 
 #[test]
 fn degree_tells_siblings_from_parent_and_child() {
-    assert_eq!(degree(0.5, 0.0, 1), "first degree (parent-child)");
-    assert_eq!(degree(0.5, 0.09, 1), "first degree (parent-child)");
-    assert_eq!(degree(0.625, 0.25, 3), "first degree (full siblings)");
-    assert_eq!(degree(0.5, 0.10, 3), "first degree (full siblings)");
-    assert_eq!(degree(0.8, 0.9, 1), "same person or identical twins");
-    assert_eq!(degree(0.05, 0.0, 1), "fourth degree");
+    assert_eq!(degree(0.5, 1.0, 0.0, 1), "first degree (parent-child)");
+    assert_eq!(degree(0.5, 1.0, 0.09, 1), "first degree (parent-child)");
+    // outbred full siblings: no copy shared over a quarter, both over a quarter
+    assert_eq!(degree(0.5, 0.75, 0.25, 3), "first degree (full siblings)");
+    assert_eq!(degree(0.45, 0.80, 0.10, 3), "first degree (full siblings)");
+    // one copy shared everywhere and both over a quarter: a parent and child
+    // whose parents are full siblings, or full siblings; not called either way
     assert_eq!(
-        degree(0.01, 0.0, 1),
+        degree(0.625, 1.0, 0.25, 3),
+        "first degree (parent-child with related parents, or full siblings)"
+    );
+    assert_eq!(
+        degree(0.55, 0.90, 0.10, 3),
+        "first degree (parent-child with related parents, or full siblings)"
+    );
+    assert_eq!(degree(0.8, 1.0, 0.9, 1), "same person or identical twins");
+    assert_eq!(degree(0.05, 0.1, 0.0, 1), "fourth degree");
+    assert_eq!(
+        degree(0.01, 0.01, 0.0, 1),
         "distant or unrelated (short segments only)"
     );
-    assert_eq!(degree(0.0, 0.0, 0), "no shared segment");
+    assert_eq!(degree(0.0, 0.0, 0.0, 0), "no shared segment");
 }
 
 #[test]

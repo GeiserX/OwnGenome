@@ -7,10 +7,10 @@ Fewer than the 22 autosomes were analysed, so the degree below is a rough estima
 | Pair | Declared | Shared | Of the analysed map | Longest | Stretches | Both copies | Estimate |
 |---|---|---|---|---|---|---|---|
 | A and B | parent-child | 98.0 cM | 100.0% | 98.0 cM | 1 | 0.0 cM | first degree (parent-child) |
-| A and C | full siblings | 98.0 cM | 100.0% | 98.0 cM | 1 | 24.5 cM | first degree (full siblings) |
+| A and C | full siblings | 98.0 cM | 100.0% | 98.0 cM | 1 | 24.5 cM | first degree (parent-child with related parents, or full siblings) |
 | A and D | not in the pedigree | 0.0 cM | 0.0% | 0.0 cM | 0 | 0.0 cM | no shared segment |
 | B and C | parent-child | 0.0 cM | 0.0% | 0.0 cM | 0 | 0.0 cM | no shared segment |
 | B and D | not in the pedigree | 3.0 cM | 3.1% | 3.0 cM | 1 | 0.0 cM | distant or unrelated (short segments only) |
 | C and D | not in the pedigree | 0.0 cM | 0.0% | 0.0 cM | 0 | 0.0 cM | no shared segment |
 
-Every stretch is in ibd_segments.tsv (chromosome, start, end, cM, and the cM where both copies are shared). Two stretches a phasing error split are joined when the markers between them hold at most one opposite homozygote (one 0/0, the other 1/1), which two people who share a copy never are bar a genotype error. A parent and child share one copy along the whole genome; full siblings share both copies over about a quarter of it.
+Every stretch is in ibd_segments.tsv (chromosome, start, end, cM, and the cM where both copies are shared). Two stretches a phasing error split are joined when the markers between them hold at most one opposite homozygote (one 0/0, the other 1/1), which two people who share a copy never are bar a genotype error. A parent and child share one copy along the whole genome; full siblings share both copies over about a quarter of it and no copy over another quarter. A child whose two parents are related can also share both copies with a parent, so a first-degree pair that shares 90% or more of the map and both copies over 10% or more is not given a subtype.
