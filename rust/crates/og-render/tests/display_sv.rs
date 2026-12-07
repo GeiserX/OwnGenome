@@ -784,3 +784,26 @@ fn legacy_withholding_takes_precedence_over_a_saved_clinical_grade() {
         );
     }
 }
+
+#[test]
+fn a_comp_grade_says_it_does_not_assess_the_pathogenic_contraction() {
+    // Stranger grades a COMP count of 4 GAC units normal: its thresholds
+    // cover expansions only, and the contraction to 4 is pathogenic.
+    let (txt, page) = reports(&repeat_loci(&[
+        r#"{"locus": "COMP", "sizing": "sized", "repeat_count": "4/5", "status": "normal", "normal_max": "5", "ci": "4-4/5-5"}"#,
+        r#"{"locus": "ATXN2", "sizing": "sized", "repeat_count": "22/22", "status": "normal", "normal_max": "31", "ci": "22-22/22-22"}"#,
+    ]));
+    let card = frame(&page, "expansions");
+    for out in [txt.as_str(), card] {
+        assert!(
+            out.contains("does not assess the pathogenic contraction to 4 GAC units"),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches("does not assess the pathogenic contraction")
+                .count(),
+            1,
+            "{out}"
+        );
+    }
+}

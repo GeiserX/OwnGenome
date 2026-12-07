@@ -345,8 +345,22 @@ pub fn notes(d: &Value, l: &Value) -> Result<String, Malformed> {
         let locus = py(need(l, "locus", &format!("{PATH}.loci[]"))?)?;
         out.push(motif_text(&locus, m)?);
     }
+    if matches!(
+        text_or_empty(l, "locus")?.as_str(),
+        "COMP" | "EDM1-PSACH_COMP"
+    ) {
+        out.push(COMP_CONTRACTION_NOTE.to_owned());
+    }
     Ok(out.join("; "))
 }
+
+/// COMP's thresholds (normal up to 5 GAC units, disease from 6) grade
+/// expansions only. A contraction to 4 units, p.Asp473del (legacy
+/// p.Asp469del), is the most common cause of pseudoachondroplasia, and a
+/// count of 4 still reads "normal".
+pub const COMP_CONTRACTION_NOTE: &str = "the grade covers expansions only: it does not assess \
+     the pathogenic contraction to 4 GAC units (COMP p.Asp473del, pseudoachondroplasia), which \
+     still reads normal; COMP sequencing can test for it";
 
 /// `(locus, count, status, notes)` for every locus, the key loci first; a
 /// key locus missing from the output says so.

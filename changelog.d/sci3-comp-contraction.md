@@ -1,0 +1,1 @@
+- The repeat table notes beside COMP that its grade covers expansions only and does not assess the pathogenic contraction to 4 GAC units (p.Asp473del, pseudoachondroplasia), which still reads normal.
