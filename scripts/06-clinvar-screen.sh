@@ -288,6 +288,11 @@ case "$CLINVAR_COLS" in
   *CLNDN*CLNDISDB) ;;
   *) echo "NOTICE: ${CLINVAR} does not define CLNDN and CLNDISDB; the hits carry no ClinVar condition" ;;
 esac
+# The ##fileDate of the ClinVar file matched against goes into the hits VCF
+# (##PGP_CLINVAR_FILEDATE), so the reports name the release behind the hits,
+# not the one installed when they are built. awk reads to the end: no SIGPIPE.
+CLINVAR_FILEDATE=$(bcftools_run bcftools view -h "$(cpath "$CLINVAR_NORM")" \
+  | awk -F= '/^##fileDate=/ && d == "" { d = $2 } END { print d }')
 SHARED="${OUTPUT_DIR}/${SAMPLE}_shared.vcf.gz"
 run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
   bash -o pipefail -c "set -e
@@ -302,11 +307,12 @@ run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
       -o '$(cpath "${HITS_TSV}.body")' '$(cpath "${HITS}.part")'"
 # Store the producer's record count in the VCF header so step 39 can
 # reject a truncated copy that ends on a complete record or header line.
-awk -v gq="$MIN_GQ" -v dp="$MIN_DP" '
+awk -v gq="$MIN_GQ" -v dp="$MIN_DP" -v fd="$CLINVAR_FILEDATE" '
   NR == FNR { if ($0 !~ /^#/) n++; next }
   /^#CHROM/ {
     print "##PGP_CLINVAR_HIT_COUNT=" n+0
     if (gq != 30 || dp != 10) print "##PGP_CALL_FLOOR=GQ=" gq ",DP=" dp
+    if (fd != "") print "##PGP_CLINVAR_FILEDATE=" fd
   }
   { print }
 ' "${HITS}.part" "${HITS}.part" > "${HITS}.header"

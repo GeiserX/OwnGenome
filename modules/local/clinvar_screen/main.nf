@@ -218,11 +218,13 @@ process CLINVAR_SCREEN {
     bcftools annotate --no-version -a "\${CLINVAR_NORM}" --pair-logic exact \\
         -c "\${clinvar_cols}" -Ou shared.vcf.gz \\
         | bcftools view --no-version -i 'GT~"[1-9]"' -Ov -o hits_untagged.vcf
-    # Keep the record count with the VCF so step 39 can detect a truncated copy.
+    # Keep the record count with the VCF so step 39 can detect a truncated copy,
+    # and the ##fileDate of the ClinVar file matched against, as scripts/06 does.
     og clinvar join-adjacent --mode tag hits_untagged.vcf > hits_tagged.vcf
-    awk -v l="${floor_line}" '
+    clinvar_filedate=\$(bcftools view -h "\${CLINVAR_NORM}" | awk -F= '/^##fileDate=/ && d == "" { d = \$2 } END { print d }')
+    awk -v l="${floor_line}" -v fd="\${clinvar_filedate}" '
         NR == FNR { if (\$0 !~ /^#/) n++; next }
-        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l }
+        /^#CHROM/ { print "##PGP_CLINVAR_HIT_COUNT=" n+0; if (l != "") print l; if (fd != "") print "##PGP_CLINVAR_FILEDATE=" fd }
         { print }
     ' hits_tagged.vcf hits_tagged.vcf > ${meta.id}_clinvar_hits.vcf
 

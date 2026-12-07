@@ -265,6 +265,18 @@ pub fn secondary_findings_enabled_within(dir: &Path) -> std::io::Result<bool> {
     })
 }
 
+/// With a hits VCF in the folder, the ClinVar date step 06 stamped in it
+/// (none without the stamp); none without a hits VCF.
+pub fn hits_clinvar_date(input: &Input, folder: &Folder) -> Option<Option<String>> {
+    folder
+        .index
+        .first(&[format!(
+            "clinvar/{}_clinvar_hits.vcf",
+            pycompat::mtime::escape(&input.sample)
+        )])
+        .map(|rel| clinvar::clinvar_file_date(&crate::join(&input.sample_dir, rel)))
+}
+
 /// Reads the folder into the summary of group a or group c.
 pub fn collect(input: &Input) -> Result<Summary, String> {
     let folder = Folder::open(input)?;
@@ -298,6 +310,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         let declared_sex = declared(input, &folder, qc_declared(&sections));
         (sections, declared_sex)
     };
+    let hits_clinvar_date = hits_clinvar_date(input, &folder);
     Ok(Summary {
         sample: input.sample.clone(),
         generated_utc: time::utc_minute(now()).unwrap_or_default(),
@@ -307,6 +320,7 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
         declared_sex,
         sections,
         cyp2d6: None,
+        hits_clinvar_date,
     })
 }
 
