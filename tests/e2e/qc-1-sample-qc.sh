@@ -71,7 +71,7 @@ check "FREEMIX of the clean sample is below 0.03 ($(tval "$T" freemix))" below "
 check_eq "contamination verdict" "$(tval "$T" contamination)" ok
 check_eq "VerifyBamID2's marker check was skipped (the slices hold fewer than 1,000 markers)" \
   "$(tval "$T" verifybamid2_marker_check)" skipped
-check "the log says why it ran again" has 'Fewer than 1,000 panel markers have reads' "$(cat "$STEP_LOG")"
+check "the log says why it ran again" has 'Too few panel markers have reads' "$(cat "$STEP_LOG")"
 MK=$(tval "$T" verifybamid2_markers)
 check "VerifyBamID2's first run logged the markers it kept (${MK:-none})" above "$MK" 0
 check "fewer than the 1,000 its check asks for (${MK:-none})" below "$MK" 1000

@@ -1,0 +1,1 @@
+- When VerifyBamID2 skips its marker check, the report and the step logs now say that too few panel markers had reads for that check (it needs more than 1,000 and more than a tenth of the panel), instead of "fewer than 1,000 panel markers", which was wrong for a run that kept 1,001 to 10,000 markers.

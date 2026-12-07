@@ -136,8 +136,8 @@ for f in samples pairs; do
 done
 
 # --- 2. VerifyBamID2: contamination ----------------------------------------------
-# VerifyBamID2 refuses to estimate when fewer than 1,000 panel markers have
-# reads (a targeted or sliced BAM). Then it runs again without that check,
+# VerifyBamID2 refuses to estimate when 1,000 or fewer panel markers, or a
+# tenth of the panel or less, have reads (a targeted or sliced BAM). Then it runs again without that check,
 # and the table says the marker check was skipped. Its check logs how many
 # markers it kept ("N SNP markers remained after sanity check"); the run
 # without the check does not, so the count comes from the first run's log.
@@ -161,7 +161,7 @@ MARKERS=$(sed -n '/SNP markers remained after sanity check/{s/.* \([0-9][0-9]*\)
 if [ "$VB_RC" -ne 0 ]; then
   if grep -q 'Insufficient Available markers' "$VB_LOG"; then
     SANITY_CHECK=skipped
-    echo "Fewer than 1,000 panel markers have reads; running again without VerifyBamID2's marker check."
+    echo "Too few panel markers have reads for VerifyBamID2's marker check (it needs more than 1,000 and more than a tenth of the panel); running again without it."
     vb2 --DisableSanityCheck || { tail -n 20 "$VB_LOG" >&2; echo "ERROR: VerifyBamID2 failed" >&2; exit 1; }
   else
     tail -n 20 "$VB_LOG" >&2
