@@ -100,6 +100,9 @@ pub struct Site {
     pub weak: String,
     /// The phase of the call, when the VCF gives one.
     pub phase: Option<Phase>,
+    /// The copies of each marker ALT the call holds (a null row may list
+    /// several ALTs), empty for a reference or no call.
+    pub alts: BTreeMap<String, i64>,
 }
 
 impl Site {
@@ -112,6 +115,7 @@ impl Site {
             note: String::new(),
             weak: String::new(),
             phase: None,
+            alts: BTreeMap::new(),
         }
     }
 }
@@ -369,6 +373,9 @@ impl Evidence {
             } else {
                 None
             };
+            if b.weight == Weight::Alt {
+                site.alts = self.alts.clone();
+            }
             site.note = if b.status == Status::Called {
                 let others = self.others.into_iter().filter(|o| *o != b.note);
                 std::iter::once(b.note.clone())

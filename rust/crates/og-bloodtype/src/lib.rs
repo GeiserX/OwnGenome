@@ -218,6 +218,18 @@ pub fn check_markers(path: &str, cn_loci: Option<&str>) -> Result<Vec<String>, E
                 .filter(|s| !systems.contains(s)),
         ),
     );
+    fail(
+        "weak null alleles the table lacks",
+        rules::WEAK_NULLS
+            .iter()
+            .filter(|w| {
+                !sites
+                    .get(w.0)
+                    .is_some_and(|m| m.is_null() && m.alt.split(',').any(|a| a == w.1))
+            })
+            .map(|w| format!("{} {}", w.0, w.1))
+            .collect(),
+    );
     let mut seen: HashMap<(&str, i64), &str> = HashMap::new();
     let mut shared = BTreeSet::new();
     for m in sites.values() {

@@ -1,0 +1,1 @@
+- Blood groups (step 41): a Kell call that rests on KEL c.1664G>T now reads "K0 or Kmod" at confidence low. ISBT lists that allele both as K0 and as Kmod (weak Kell antigens), so two copies no longer give an unqualified Kell-null. c.1664G>A stays a null allele.

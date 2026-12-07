@@ -1974,3 +1974,74 @@ fn s18_hna_1() {
     );
     c.done();
 }
+
+#[test]
+fn s19_kel_c1664g_t_is_k0_or_kmod() {
+    // KEL c.1664G>A (GRCh38 chr7:142943525 C>T) is a null allele. c.1664G>T
+    // (C>A) is listed by ISBT both as K0 (KEL*02N.47) and as Kmod
+    // (KEL*02M.18, weak Kell antigens), so the genome alone cannot show that
+    // Kell is absent.
+    let mut c = Checks::default();
+    let gta = run30(&[raw_line("chr7", 142_943_525, "C", "T", "1/1")]);
+    c.eq(
+        "control: c.1664G>A on both chromosomes: null/null at confidence high",
+        (
+            gta.ph("Kell"),
+            gta.gt("Kell"),
+            gta.cf("Kell"),
+            has(&gta.note("Kell"), "Kmod"),
+        ),
+        (
+            "K-k- Kp(a-b-) Js(a-b-)".into(),
+            "null/null".into(),
+            "high".into(),
+            false,
+        ),
+    );
+    let gtt = run30(&[raw_line("chr7", 142_943_525, "C", "A", "1/1")]);
+    c.eq(
+        "c.1664G>T on both chromosomes: K0 or Kmod, not an unqualified null/null, confidence low",
+        (
+            gtt.gt("Kell"),
+            gtt.cf("Kell"),
+            has(
+                &gtt.note("Kell"),
+                "no Kell antigen on the red cells (K0) or weak Kell antigens (Kmod)",
+            ),
+            has(&gtt.note("Kell"), "two null copies: no Kell antigen"),
+        ),
+        ("null/null (K0 or Kmod)".into(), "low".into(), true, false),
+    );
+    let one = run30(&[raw_line("chr7", 142_943_525, "C", "A", "0/1")]);
+    c.eq(
+        "one c.1664G>T copy: k/null, confidence low, the note says ISBT lists it as K0 and as Kmod",
+        (
+            one.ph("Kell"),
+            one.gt("Kell"),
+            one.cf("Kell"),
+            has(&one.note("Kell"), "KEL*02M.18"),
+        ),
+        (
+            "K-k+ Kp(a-b+) Js(a-b+)".into(),
+            "k/null Kpb/null Jsb/null".into(),
+            "low".into(),
+            true,
+        ),
+    );
+    let mix = run30(&[
+        raw_line("chr7", 142_943_525, "C", "A", "0|1:3").replace("\tGT\t", "\tGT:PS\t"),
+        vl("KEL_02N03", "1|0:3").replace("\tGT\t", "\tGT:PS\t"),
+    ]);
+    c.eq(
+        "c.1664G>T with a true null on the other chromosome: still K0 or Kmod",
+        (mix.gt("Kell"), mix.cf("Kell")),
+        ("null/null (K0 or Kmod)".into(), "low".into()),
+    );
+    let ref_only = run30(&[]);
+    c.eq(
+        "a reference call at c.1664 leaves Kell at confidence high",
+        ref_only.cf("Kell"),
+        "high".into(),
+    );
+    c.done();
+}

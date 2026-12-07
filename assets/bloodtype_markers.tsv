@@ -29,7 +29,9 @@
 #   (2026-11-03) gives FUT2 c.772G>A (rs602662) about 0.5 and c.335C>T (rs200157007) 0.14 in
 #   South Asians, both on the c.461G>A haplotype, and SLC14A1 c.810G>A (rs17675299) 0.08 in Finns.
 #   Null alleles at one position with one REF share a row: alt is then
-#   a comma list, and any of them is a null copy. The HPA-7 to -35 rows (HPA-15 aside) are
+#   a comma list, and any of them is a null copy. KEL c.1664G>T (KEL_02N29, ALT A) is
+#   listed by ISBT both as K0 (KEL*02N.47) and as Kmod (KEL*02M.18, weak Kell antigens):
+#   the rules' WEAK_NULLS list holds it, so a call that rests on it says K0 or Kmod. The HPA-7 to -35 rows (HPA-15 aside) are
 #   RBCeq2's HPA alleles; that database lists them at GRCh37 positions, so each was mapped to
 #   GRCh38 with Ensembl's assembly map (2026-11-03). Every null and HPA-7 to -35 row was checked
 #   on GRCh38 the same day: Ensembl VEP on the row's REF and ALT gave the allele's c. change on
