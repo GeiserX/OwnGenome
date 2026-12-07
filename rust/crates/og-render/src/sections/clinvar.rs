@@ -287,6 +287,20 @@ pub fn af_text(h: &D<'_>) -> Result<String, Malformed> {
     if h.flag("common")? {
         t += "; common: unlikely to be a high-penetrance finding";
     }
+    // The highest continental group AF, beside the pooled one: a pooled AF
+    // can hide an allele common in one group (Manrai 2016). It is shown, not
+    // judged: a raw group AF is no filtering AF, and some P/LP alleles are
+    // common in one group.
+    if let (Some(g), Some(pop)) = (h.opt("group_af")?, h.opt("group_af_pop")?) {
+        let g = g.num()?;
+        t += &format!("; highest group AF {} ({})", general(g, 3), pop.text()?);
+        if g > og_summary::collect::clinvar::COMMON_AF && !h.flag("common")? {
+            t += &format!(
+                "; above 1% in {}: ClinVar's classification may need a second look with a clinician",
+                pop.text()?
+            );
+        }
+    }
     Ok(t)
 }
 
