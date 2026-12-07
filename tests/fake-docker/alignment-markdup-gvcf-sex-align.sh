@@ -210,3 +210,15 @@ run_rc longread-bad-bam env PLATFORM=ont FAKE_TAG=second FAKE_QC=fail "${SCRIPTS
 [ "$(cat "$BAM")" = "$before" ] || fail "a long-read BAM that failed quickcheck replaced the earlier one"
 [ -f "${BAM}.bai" ] || fail "a long-read BAM that failed quickcheck removed the earlier index"
 [ -z "$(leftovers)" ] || fail "temporary files left after quickcheck failed in step 02b: $(leftovers)"
+
+# An unaligned BAM goes through samtools fastq with its base-modification
+# tags in the read comment, which minimap2 -y copies back: MM and ML, and MN,
+# the read length they were written for, so a reader can tell stale offsets
+# (SAMtags 1.7) and modkit can use the supplementary records.
+printf 'placeholder\n' > "${GENOME_DIR}/sample1/fastq/ubam.bam"
+: > "$FAKE_DOCKER_LOG"
+run_expect 0 longread-ubam env PLATFORM=ont BASECALL_MODEL=dna_r10.4.1_e8.2_400bps_sup@v5.0.0 \
+  INPUT="${GENOME_DIR}/sample1/fastq/ubam.bam" "${SCRIPTS}/02b-alignment-longread.sh" sample1
+docker_log_has 'samtools fastq -T MM.?,ML.?,MN /genome/sample1/fastq/ubam\.bam' \
+  "step 02b did not carry MM, ML and MN from the unaligned BAM"
+rm -f "${GENOME_DIR}/sample1/fastq/ubam.bam"
