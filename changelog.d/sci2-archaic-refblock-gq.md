@@ -1,0 +1,1 @@
+- Archaic ancestry (step 43): a gVCF reference block now counts as the reference only with a GQ of 20 or more, as step 44 reads the same gVCF. Blocks with GQ 1 to 19, or with no GQ, used to be passed to IBDmix as confident homozygous reference sites; they are now unknown.
