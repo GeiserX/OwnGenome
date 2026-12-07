@@ -366,6 +366,10 @@ echo "[4/5] Detecting compound heterozygote candidates..."
 # It groups heterozygous variants by gene (from CSQ) and outputs VCF to stdout
 # with pairs of variants per gene. From one sample's genotypes these are
 # candidates: below, each pair is phased from the reads.
+#   --skip: slivar's default also skips intron, splice_region, UTR, NMD and
+#     non-coding consequences, which would drop a ClinVar pathogenic intronic
+#     or splice-region allele the tiers above kept. The tiers already chose
+#     what enters, so only consequences outside any gene are skipped.
 COMPHET_VCF="${OUTDIR}/${SAMPLE}_compound_hets.vcf.gz"
 COMPHET_TSV="${OUTDIR}/${SAMPLE}_compound_hets.tsv"
 COMPHET_PAIRS_TSV="${OUTDIR}/${SAMPLE}_compound_het_pairs.tsv"
@@ -385,6 +389,7 @@ if ! run_in --cpus 2 --memory 4g \
   "${SLIVAR_IMAGE}" \
   slivar compound-hets \
     --allow-non-trios \
+    --skip intergenic_region,upstream_gene,downstream_gene \
     --vcf "/genome/${SAMPLE}/slivar/${SAMPLE}_prioritized.vcf.gz" \
     --ped "/genome/${SAMPLE}/slivar/${SAMPLE}.ped" \
   2>"$COMPHET_LOG" | \
