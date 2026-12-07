@@ -1,0 +1,1 @@
+- Stop telling readers that a breakend (BND) call from one caller can be safely ignored: a BND is one side of a new join, not always a translocation, and the structural variant guide now calls a lone BND low priority unless it fits symptoms or family history, with a note that a real balanced translocation can matter for pregnancy even when it breaks no gene.
