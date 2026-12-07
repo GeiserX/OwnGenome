@@ -64,13 +64,13 @@ Contact your sequencing provider or download from the capture kit vendor's websi
 
 ### Works Unchanged
 
-These steps operate on VCF data and do not depend on genome-wide BAM coverage. They work identically for WES and WGS.
+These steps work on exome data as they are: they read the variants or the reads of the captured regions, not genome-wide coverage. How good an answer is still depends on what the kit captured.
 
 | Step | Name | Why It Works |
 |---|---|---|
 | **6** | ClinVar Screen | Checks your variants (whatever you have) against ClinVar |
-| **8** | HLA Typing (T1K) | HLA genes are included in all major exome capture kits |
-| **12** | Mito Haplogroup | Works if your capture kit includes mitochondrial targets (most clinical kits do) |
+| **8** | HLA Typing (T1K) | T1K reads the BAM, not the VCF, and the major exome kits capture the HLA exons. Capture probes can hold back reads of HLA alleles far from the probe sequence, so an allele call rests on the depth the kit gave each HLA gene |
+| **12** | Mito Haplogroup | Most exome kits target no mitochondrial regions (see step 20 below). The haplogroup can still come from chrM reads captured off target; with few of them it rests on few sites |
 | **13** | VEP Annotation | Annotates whatever variants you supply |
 | **17** | CPSR | Cancer predisposition screening on your VCF. All ACMG SF v3.2 genes are coding |
 | **25** | PRS | Matches scoring file variants against your VCF. Expect ~5-15% variant matching (far fewer than from WGS) because most PRS scoring files include non-coding variants |
