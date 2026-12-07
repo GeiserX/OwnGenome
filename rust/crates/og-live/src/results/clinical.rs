@@ -36,6 +36,55 @@ fn smn1_pair(summary: &Summary) -> &Value {
     val(data(summary, "paralogs"), "smn1")
 }
 
+/// Step 35's alpha-globin gene count from depth, when it was called and is
+/// under the usual four.
+fn hba_under_four(pc: &Value) -> Option<u32> {
+    let h = val(pc, "hba");
+    if string(h, "status") != "called" {
+        return None;
+    }
+    text(val(h, "alpha_globin_genes"))
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n < 4)
+}
+
+/// Step 35's CYP21A2 finding when its six pseudogene sites and depth show a
+/// deletion or a conversion pattern.
+fn cyp21a2_pattern(pc: &Value) -> Option<&str> {
+    let c = val(pc, "cyp21a2");
+    Some(string(c, "finding"))
+        .filter(|f| string(c, "status") == "called" && matches!(*f, "deletion" | "conversion"))
+}
+
+/// SMN1 at no or one copy, or the two tools disagree on its count.
+fn smn1_low_or_split(summary: &Summary) -> bool {
+    if string(smn1_pair(summary), "agree") == "disagree" {
+        return true;
+    }
+    let called = rows(val(data(summary, "paralogs"), "genes"))
+        .iter()
+        .find(|g| string(g, "gene") == "SMN1" && string(g, "status") == "called");
+    match called {
+        Some(g) => matches!(text(val(g, "copy_number")).as_str(), "0" | "1"),
+        None => {
+            num(Some(val(val(data(summary, "parascopy"), "smn1"), "cn"))).is_some_and(|n| n < 2.0)
+        }
+    }
+}
+
+/// A step 35 or Paraphase result on the paralogs card that asks for a look:
+/// an alpha-globin count under four, a CYP21A2 deletion or conversion
+/// pattern, a copy-number interval with a change, SMN1 at no or one copy or
+/// a disagreement on it.
+fn paralogs_attention(summary: &Summary) -> bool {
+    let pc = data(summary, "parascopy");
+    hba_under_four(pc).is_some()
+        || cyp21a2_pattern(pc).is_some()
+        || array(val(pc, "cn_intervals"), "changes").map_or(true, |c| !c.is_empty())
+        || smn1_low_or_split(summary)
+}
+
 const COUPLE_RERUN: &str = "Rerun step 39 for a condition-specific assessment.";
 
 fn current_couple_assessment(row: &Value) -> bool {
@@ -348,6 +397,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                 &["gene", "copy_number", "status", "detail"],
             );
             out.extra("widget", widgets::copies(genes, pc));
+            out.attention = paralogs_attention(summary);
         }
         _ => unreachable!(),
     }
@@ -935,6 +985,82 @@ pub(super) fn family_findings(summary: &Summary, found: &mut Vec<Finding>) {
             "One copy of SMN1 where most people have two: a carrier of spinal muscular atrophy, not affected.")
             .gene(&s("SMN1")).evidence("SMN1 copies", &s("1")).evidence("Called by", &s(by))))
     });
+    step35_patterns(summary, found);
+}
+
+/// Step 35's depth patterns as findings to review: each is a screening
+/// pattern from read depth that needs a clinical test before it means
+/// anything, so none is a carrier or an act finding.
+fn step35_patterns(summary: &Summary, found: &mut Vec<Finding>) {
+    let pc = data(summary, "parascopy");
+    add_row(found, "paralogs", Level::Review, || {
+        let h = val(pc, "hba");
+        Ok(hba_under_four(pc).map(|n| {
+            Finding::new(
+                Level::Review,
+                "paralogs",
+                &["hba", "depth"],
+                "Alpha-globin genes under four by depth (HBA1, HBA2)",
+                format!(
+                    "Read depth counts {n} alpha-globin genes (HBA1 and HBA2 together) where most people have four. Depth alone cannot say which copies are missing or what this means for health or for a child: confirm it with a clinical test for alpha-thalassaemia (such as gap-PCR or MLPA) before acting on it."
+                ),
+            )
+            .genes(&["HBA1", "HBA2"])
+            .evidence("Alpha-globin genes", val(h, "alpha_globin_genes"))
+            .evidence("Reading", val(h, "message"))
+        }))
+    });
+    add_row(found, "paralogs", Level::Review, || {
+        let c = val(pc, "cyp21a2");
+        Ok(cyp21a2_pattern(pc).map(|f| {
+            Finding::new(
+                Level::Review,
+                "paralogs",
+                &["cyp21a2", "depth"],
+                "CYP21A2 pattern to confirm (congenital adrenal hyperplasia)",
+                format!(
+                    "Read depth and the sites where CYP21A2 differs from its pseudogene show a {f} pattern. This is a screening pattern, not a carrier result: confirm it with a clinical test (such as MLPA or long-range PCR with sequencing) before acting on it."
+                ),
+            )
+            .gene(&s("CYP21A2"))
+            .evidence("CYP21A2 copies", val(c, "cyp21a2_copies"))
+            .evidence("Sites", val(c, "conversion_sites"))
+            .evidence("Reading", val(c, "reading"))
+        }))
+    });
+    match array(val(pc, "cn_intervals"), "changes") {
+        Ok(changes) => {
+            for (i, r) in changes.iter().enumerate() {
+                add_row(found, "paralogs", Level::Review, || {
+                    object_row(r)?;
+                    let change = string(r, "change");
+                    let name = text_or(val(r, "name"), "an interval");
+                    Ok(Some(
+                        Finding::new(
+                            Level::Review,
+                            "paralogs",
+                            &["cn-interval", &i.to_string()],
+                            format!("Copy-number {change} by depth in {name}"),
+                            format!(
+                                "Read depth gives {} of {} expected copies over {name}. A depth reading is a screening pattern, and some of these regions are not known to cause disease when one copy is lost or gained: confirm it with a clinical test (such as a chromosomal microarray or MLPA) before acting on it.",
+                                text_or(val(r, "copies"), "."),
+                                text_or(val(r, "expected"), ".")
+                            ),
+                        )
+                        .evidence("Region", val(r, "locus"))
+                        .evidence("Copies", val(r, "copies"))
+                        .evidence("Expected", val(r, "expected")),
+                    ))
+                });
+            }
+        }
+        Err(err) => found.push(unreadable(
+            "paralogs",
+            Level::Review,
+            found.len(),
+            error_kind(&err),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -1108,6 +1234,70 @@ mod tests {
             list(&items[2])[3],
             s("expanded allele transmission, conditional")
         );
+    }
+
+    fn paralogs_with(parascopy: &str) -> Summary {
+        parse(&format!(
+            r#""paralogs":{{"state":"ok","data":{{"genes":[],"smn1":{{}}}}}},
+               "parascopy":{{"state":"ok","data":{{"smn1":{{"cn":2,"text":"2 copies"}},{parascopy}}}}}"#
+        ))
+    }
+
+    #[test]
+    fn step35_depth_patterns_flag_the_paralogs_card_and_ask_for_review() {
+        let normal = paralogs_with(
+            r#""hba":{"status":"called","alpha_globin_genes":"4","message":"four genes"},
+               "cyp21a2":{"status":"called","finding":"none"},
+               "cn_intervals":{"rows":2,"by_status":{"called":2},"changes":[]}"#,
+        );
+        assert!(!card("paralogs", &normal).unwrap().attention);
+        let mut found = Vec::new();
+        family_findings(&normal, &mut found);
+        assert!(
+            found.iter().all(|f| f.card != "paralogs"),
+            "{:?}",
+            found.iter().map(|f| &f.title).collect::<Vec<_>>()
+        );
+
+        let cases = [
+            (
+                r#""hba":{"status":"called","alpha_globin_genes":"2","message":"two genes"}"#,
+                "Alpha-globin genes under four",
+            ),
+            (
+                r#""cyp21a2":{"status":"called","finding":"deletion","cyp21a2_copies":"1"}"#,
+                "CYP21A2 pattern to confirm",
+            ),
+            (
+                r#""cn_intervals":{"rows":1,"by_status":{"called":1},"changes":[
+                   {"locus":"DEL_22Q11","name":"22q11.2 region A-D","chrom":"chr22","start":"1",
+                    "end":"9","status":"called","copies":"1","expected":"2","change":"deletion"}]}"#,
+                "Copy-number deletion by depth in 22q11.2 region A-D",
+            ),
+        ];
+        for (section, title) in cases {
+            let summary = paralogs_with(section);
+            assert!(card("paralogs", &summary).unwrap().attention, "{title}");
+            let mut found = Vec::new();
+            family_findings(&summary, &mut found);
+            let f: Vec<_> = found.iter().filter(|f| f.card == "paralogs").collect();
+            assert_eq!(f.len(), 1, "{title}");
+            assert!(f[0].level == Level::Review, "{title}");
+            assert!(f[0].title.starts_with(title), "{}", f[0].title);
+            assert!(
+                f[0].text.contains("confirm it with a clinical test"),
+                "{}",
+                f[0].text
+            );
+        }
+
+        let disagree = parse(
+            r#""paralogs":{"state":"ok","data":{"genes":[
+                 {"region":"smn1","gene":"SMN1","copy_number":"2","status":"called","detail":"."}],
+                 "smn1":{"paraphase":2,"parascopy":{"cn":1,"text":"1 copy"},"agree":"disagree"}}},
+               "parascopy":{"state":"ok","data":{"smn1":{"cn":1,"text":"1 copy"}}}"#,
+        );
+        assert!(card("paralogs", &disagree).unwrap().attention);
     }
 
     #[test]
