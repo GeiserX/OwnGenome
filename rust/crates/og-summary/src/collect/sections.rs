@@ -756,6 +756,23 @@ impl Callability {
         if self.on_exons {
             m.push(("on_exons", Value::Bool(true)));
         }
+        // Read genes of a duplication GRCh38 holds as one copy: the reads of
+        // the missing copies map onto it with high mapping quality, so the
+        // depth test passes them though it cannot show they were read
+        // reliably. Only when there is one, so other summaries keep theirs.
+        let collapsed: Vec<Value> = self
+            .genes
+            .iter()
+            .filter(|g| {
+                matches!(g.reading, Reading::Read(_))
+                    && g.owner.is_none()
+                    && g.reasons.iter().any(|r| r == "collapsed")
+            })
+            .map(|g| Value::Str(g.gene.clone()))
+            .collect();
+        if !collapsed.is_empty() {
+            m.push(("read_collapsed", Value::Array(collapsed)));
+        }
         obj(m)
     }
 }
