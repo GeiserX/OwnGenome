@@ -194,9 +194,7 @@ fn glob(repo: &Path, pattern: &str) -> Result<Vec<String>, String> {
     for e in entries {
         let name = e.map_err(|e| format!("{pattern}: {e}"))?.file_name();
         let name = name.to_string_lossy();
-        if (name.starts_with('.') && !last.starts_with('.'))
-            || !fnmatch(&*name, last)
-        {
+        if (name.starts_with('.') && !last.starts_with('.')) || !fnmatch(&*name, last) {
             continue;
         }
         out.push(if dir.is_empty() {
@@ -766,9 +764,7 @@ mod tests {
     #[test]
     fn fnmatch_and_env_images() {
         assert!(
-            fnmatch("e2e.yml", "*.yml")
-                && !fnmatch("e2e.yaml", "*.yml")
-                && fnmatch("abc", "a?c")
+            fnmatch("e2e.yml", "*.yml") && !fnmatch("e2e.yaml", "*.yml") && fnmatch("abc", "a?c")
         );
         assert!(fnmatch("b.txt", "[ab].txt") && !fnmatch("c.txt", "[ab].txt"));
         let env = "A_IMAGE=\"x/y:1.2@sha256:ab\"\nB_IMAGE=\"z@sha256:cd\"\nC_IMAGE=\"host:5000/w:3\"\nD=\"1\"\n";
@@ -788,7 +784,10 @@ mod tests {
         let got = glob(&d, "docs/[ab].txt");
         let in_dir = glob(&d, "[d]ocs/a.txt");
         let _ = fs::remove_dir_all(&d);
-        assert_eq!(got, Ok(vec!["docs/a.txt".to_owned(), "docs/b.txt".to_owned()]));
+        assert_eq!(
+            got,
+            Ok(vec!["docs/a.txt".to_owned(), "docs/b.txt".to_owned()])
+        );
         assert_eq!(
             in_dir,
             Err("[d]ocs/a.txt: a wildcard is allowed only in the last part".to_owned())

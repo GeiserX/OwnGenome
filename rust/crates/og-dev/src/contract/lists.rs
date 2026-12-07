@@ -69,7 +69,8 @@ mod tests {
 
     #[test]
     fn switches_reads_the_words_of_the_assignment() {
-        let sh = "# SWITCHES=(COMMENT)\nSWITCHES=(A B\n  C)\nfor v in \"${SWITCHES[@]}\"; do :; done\n";
+        let sh =
+            "# SWITCHES=(COMMENT)\nSWITCHES=(A B\n  C)\nfor v in \"${SWITCHES[@]}\"; do :; done\n";
         assert_eq!(switches(sh), Ok(set(&["A", "B", "C"])));
         assert_eq!(switches("SWITCHES=()\n"), Ok(set(&[])));
         assert_eq!(switches("  SWITCHES=(A)\n"), Err(Missing::Start));
