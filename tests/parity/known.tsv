@@ -793,3 +793,6 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional pgx-parse expectation after the HLA-A fallback drug list change.
+pgx-parse	outside-calls	out/OUTSIDE_CALLS_cpic_recommendations.txt	the HLA-A fallback drug list names carbamazepine only: CPIC bases its oxcarbazepine advice on HLA-B*15:02, not HLA-A*31:01
