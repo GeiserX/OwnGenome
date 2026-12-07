@@ -1,9 +1,9 @@
 //! Step 47's viral DNA in the unmapped reads: the HHV-6 integration call,
 //! then each viral genome with reads.
 //!
-//! One change from `bin/render_report.py`: when the BAM has no unplaced
-//! unmapped read, step 47 assessed no genome, and the report says so
-//! instead of "No read on any of the N viral genomes".
+//! One change from the former `bin/render_report.py`: when the BAM has no
+//! unplaced unmapped read, step 47 assessed no genome, and the report says
+//! so instead of "No read on any of the N viral genomes".
 
 use pycompat::json::Value;
 

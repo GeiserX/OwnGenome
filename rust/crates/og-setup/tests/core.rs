@@ -836,8 +836,8 @@ fn every_retry_command_parses_to_its_row() {
     }
 }
 
-/// OPT_IN is the pattern of setup.sh's opt-in case, flag for flag and in
-/// its order, while setup.sh has the case; each one is an installer row.
+/// Every installer og runs is a row of the component table (or the default
+/// run), and og counts it as ported.
 #[test]
 fn every_ported_key_is_a_row() {
     for p in install::registry() {
@@ -978,7 +978,8 @@ fn a_variable_that_is_not_utf8_is_left_out() {
     assert!(String::from_utf8_lossy(&o.stdout).contains("1 passed"));
 }
 
-/// A flag og hands back runs setup.sh in og's place (exec): setup.sh's
+/// An installer whose lock file is a symlink stops with exit 1 and leaves
+/// the link and its missing target as they were.
 #[test]
 fn an_installer_refuses_a_symlink_in_place_of_its_lock_file() {
     const CHILD: &str = "OG_INSTALL_TEST_DANGLING_LOCK";

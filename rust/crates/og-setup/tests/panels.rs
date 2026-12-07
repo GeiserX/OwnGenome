@@ -96,9 +96,8 @@ fn every_panel_flag_is_ported_and_a_row() {
 
 /// The installed paths of each installer here that builds what it
 /// installs (a `made` row of [`p::PORTED`]), as its row of the component
-/// table names them, and the test of this file that builds each one from
-/// the setup.sh line that writes it. A row that names another path, or a
-/// test that is gone, fails here.
+/// table names them, and the test of this file that builds each one. A row
+/// that names another path, or a test that is gone, fails here.
 const MADE: [(&str, &[(&str, &str)]); 5] = [
     (
         "ancestry-fine-panel",

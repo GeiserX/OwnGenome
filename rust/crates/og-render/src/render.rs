@@ -186,7 +186,8 @@ fn empty_index(root: &Value) -> Value {
     Value::Object(m)
 }
 
-/// `og report render ARGS`.
+/// `og report render ARGS` without the live closable findings: the tests'
+/// entry point. og itself runs [`cli_with_spans`].
 pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     cli_using(args, out, err, writer)
 }
@@ -201,8 +202,8 @@ pub fn cli_with_spans(
     render(args, out, err, writer, closable)
 }
 
-/// `og report render ARGS` with the section writers of `writers` (a test
-/// plants a fault through them).
+/// `og report render ARGS` with the section writers of `writers` and no
+/// live closable findings (a test plants a fault through them).
 pub fn cli_using(
     args: &[String],
     out: &mut dyn Write,

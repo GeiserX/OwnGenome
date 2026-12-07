@@ -1,18 +1,23 @@
 //! `og sv add-callers` and `og sv postfilter`: step 05's structural
 //! variants on their way into AnnotSV and the checks a class 4 or 5 call
 //! needs after it (port of `bin/cnvpytor_to_vcf.py` and
-//! `bin/annotsv_postfilter.py`).
+//! `bin/annotsv_postfilter.py`); `og sv survivor-prep` and `og sv
+//! consensus-check`: step 22's SURVIVOR merge.
 //!
 //! - [`add_callers`]: the base VCF (Manta's calls) again, plus the Delly
 //!   and CNVpytor deletions and duplications no call already in it covers.
 //! - [`postfilter`]: AnnotSV's class 4 and 5 rows with their caller, the
 //!   exon-edge, population and depth checks, and the region rules.
+//! - [`survivor_prep`]: one caller's calls made ready for SURVIVOR's merge.
+//! - [`consensus_check`]: SURVIVOR's clusters checked against the VCFs
+//!   passed to the merge.
 //!
-//! This module holds the rules both share, and that step 39's couple
-//! screen (`og couple screen`) applies too: the read-depth rule for a
-//! long Delly call ([`depth_contradicts`]), whether a record is a call the
-//! sample carries ([`call_holds`]) and the reciprocal-overlap index
-//! ([`OverlapIndex`]).
+//! This module holds the rules they share. Other crates use some of them:
+//! step 39's couple screen (`og couple screen`) applies the read-depth rule
+//! for a long Delly call ([`depth_contradicts`]) and whether a record is a
+//! call the sample carries ([`sample_call_holds`]); `og summary collect`
+//! uses GRCh38's masked bands ([`MASKED_BANDS`], [`masked_overlap`]) and
+//! CNVpytor's exclusion rule ([`cnvpytor_exclusion`]).
 
 pub mod add_callers;
 pub mod consensus_check;

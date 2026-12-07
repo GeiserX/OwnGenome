@@ -454,8 +454,8 @@ fn notes_in(line: &str) -> Vec<&'static str> {
 
 /// The sections whose card prints its caveat as its last paragraph, before
 /// the caveat moves up under the title: the chart goes where that paragraph
-/// was, at the end of the card (render_report.py's ancestry card ends with
-/// `<p>{ANCESTRY_FINE_NOTE}</p>`).
+/// was, at the end of the card (the former render_report.py's ancestry card
+/// ended with `<p>{ANCESTRY_FINE_NOTE}</p>`).
 const FIGURE_LAST: &[&str] = &["ancestry-fine"];
 
 /// Puts a chart's figure line into its section's lines, under its caveat:

@@ -16,10 +16,12 @@
 //! - [`exomiser`] (`og exomiser prepare`, `og exomiser report`, step 48).
 //!
 //! Each one writes what the Python it replaced wrote, cell for cell
-//! (`tests/parity`), except where its module names a fix. What every tool
-//! changes on purpose: an input it cannot read is one `ERROR:` line on
-//! stderr and the tool's exit code, never a traceback, and each output is
-//! written whole, through a temporary file and a rename, or not at all.
+//! (`tests/parity`), except where its module names a fix, and except
+//! [`viral`], whose output changed on purpose after the Python was retired
+//! (its parity cases went with it). What every tool changes on purpose:
+//! an input it cannot read is one `ERROR:` line on stderr and the tool's
+//! exit code, never a traceback, and each output is written whole, through
+//! a temporary file and a rename, or not at all.
 
 pub mod exomiser;
 pub mod locityper;

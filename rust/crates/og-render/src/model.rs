@@ -1,7 +1,7 @@
 //! The two models the report is made of: a typed view of summary.json, read
-//! the way `bin/render_report.py` reads it (Python's truthiness, `str()` and
-//! `==`), and the document the section modules build from it, which the
-//! text and HTML writers lay out.
+//! the way the former `bin/render_report.py` read it (Python's truthiness,
+//! `str()` and `==`), and the document the section modules build from it,
+//! which the text and HTML writers lay out.
 //!
 //! A section module returns cards of typed lines; every text in them is
 //! escaped once, by the HTML writer. The one exception is [`Line::Raw`]:
@@ -342,8 +342,9 @@ pub enum Inline {
     Badge(String, Colour),
     /// Text in normal weight and a smaller size, for a reason or a remark.
     Quiet(String),
-    /// A fixed text written as it is, unescaped, as render_report.py's
-    /// stat() writes its value (an apostrophe stays an apostrophe).
+    /// A fixed text written as it is, unescaped, as the former
+    /// render_report.py's stat() wrote its value (an apostrophe stays an
+    /// apostrophe).
     Fixed(&'static str),
     /// A line break.
     Break,

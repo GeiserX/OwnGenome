@@ -1,7 +1,7 @@
 //! The six panel installers og runs: `--ancestry-panel`,
 //! `--ancestry-fine-panel`, `--mocha-data`, `--ancient-panel`, `--archaic`
 //! and `--consumer-sites`. Each does what its bash function in
-//! scripts/setup.sh does: the same downloads ([`Run::fetch`]), the same
+//! scripts/setup.sh did: the same downloads ([`Run::fetch`]), the same
 //! container runs with the same arguments (bcftools, plink2, EIGENSOFT,
 //! Picard, MoChA's bcftools), the same messages, the same files and the
 //! same exit status. The steps bash ran in the host shell (awk, sort, cut,
@@ -14,7 +14,7 @@
 //! MoChA and archaic `DONE`, the ancient `DONE`) are built by the
 //! functions below from the same inputs as bash's, byte for byte: a stamp
 //! that changed by one character would rebuild every existing install
-//! (tests/panels.rs compares each with the string setup.sh builds).
+//! (tests/panels.rs pins each stamp's format).
 
 use super::{Ported, Run, keep, nonempty, sha256};
 use crate::engine::{Place, RunIn};
@@ -27,8 +27,7 @@ use std::process::{Command, Stdio};
 
 /// The keys this module runs. `--ancestry-panel` installs the download of
 /// its source row; the others build what they install, and
-/// tests/panels.rs ties each installed path to the setup.sh line that
-/// makes it.
+/// tests/panels.rs ties each installed path to the test that builds it.
 pub const PORTED: &[Ported] = &[
     Ported::downloaded("ancestry-panel"),
     Ported::made("ancestry-fine-panel", "tests/panels.rs").unchecked(&[(
@@ -50,9 +49,7 @@ pub const PORTED: &[Ported] = &[
     Ported::made("consumer-sites", "tests/panels.rs"),
 ];
 
-/// setup.sh's URLs of the panels that versions.env does not hold; setup.sh
-/// keeps the same lines while it has its bash installers (tests/panels.rs
-/// compares them, and scripts/ci/check-links.sh asks setup.sh's).
+/// The URLs of the panels that versions.env does not hold.
 pub const HG19_TO_HG38_CHAIN_URL: &str =
     "https://hgdownload.soe.ucsc.edu/goldenPath/hg19/liftOver/hg19ToHg38.over.chain.gz";
 pub const ANCESTRY_FINE_META_URL: &str = "https://storage.googleapis.com/gcp-public-data--gnomad/release/3.1/secondary_analyses/hgdp_1kg_v2/metadata_and_qc/gnomad_meta_updated.tsv";
@@ -136,7 +133,7 @@ pub const ARCHAIC_GENOTYPES_SH: &str = r#"
           done"#;
 pub const ARCHAIC_LIFTED_SH: &str = r#"bcftools query -i "CHROM==\"chr$2\"" -f "%CHROM\t%POS\t%REF\t%ALT\t%INFO/Altai\t%INFO/Vindija\t%INFO/Denisova\t%INFO/AF_ALL\t%INFO/AF_AFR\t%INFO/AF_AMR\t%INFO/AF_EAS\t%INFO/AF_EUR\t%INFO/AF_SAS\n" "$1" > "$3/lifted.tsv""#;
 
-/// Every program above, for the test that finds each in setup.sh.
+/// Every shell program above.
 pub const SHELL_PROGRAMS: [&str; 12] = [
     PGSC_UNPACK_SH,
     FINE_SAMPLES_SH,

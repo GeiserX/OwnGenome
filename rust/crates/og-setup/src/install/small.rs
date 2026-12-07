@@ -1,10 +1,10 @@
 //! The eight small installers og runs: `--pull-only`, `--sample-qc-data`,
 //! `--viral-data`, `--kir-data`, `--chip-data`, `--cnvpytor-data`,
 //! `--somatic-data` and `--prs-academic`. Each does what its bash function
-//! in scripts/setup.sh does, with the same downloads (through
+//! in scripts/setup.sh did, with the same downloads (through
 //! [`Run::fetch`], og setup fetch in process), the same files, the same
-//! messages and the same exit status; tests/setup/ab.sh compares the trees
-//! they leave with bash's.
+//! messages and the same exit status; tests/setup/ab.sh compares the tree
+//! an install leaves with a reference manifest.
 
 use super::{Ported, Run, nonempty, sha256};
 use crate::images::{self, Engine};
@@ -48,8 +48,7 @@ pub const PORTED: &[Ported] = &[
     ]),
 ];
 
-/// somalier's sites for step 33; setup.sh holds the same pin while it has
-/// its bash installer (tests/core.rs compares them).
+/// somalier's sites for step 33, and their sha256.
 pub const SOMALIER_SITES_URL: &str =
     "https://github.com/brentp/somalier/files/3412456/sites.hg38.vcf.gz";
 pub const SOMALIER_SITES_SHA256: &str =

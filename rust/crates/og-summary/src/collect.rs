@@ -8,8 +8,9 @@
 //! coverage, callability, sex_check, sample_qc, mosaic_sex_loss,
 //! read_count and variants, with the run status, the manifest and each
 //! section's state. Group `b` is the clinical sections ([`group_b`]):
-//! clinvar, carrier, pharmcat, cpic, pypgx, cyrius, cpsr, clinical (with
-//! the ACMG SF tier and the two-hit rule) and slivar, and the CYP2D6 block.
+//! clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr,
+//! clinical (with the ACMG SF tier and the two-hit rule) and slivar, and
+//! the CYP2D6 block.
 //! Group `c` is copy number, HLA, the polygenic scores,
 //! ancestry, structural variants, repeats, telomeres, runs of
 //! homozygosity, the haplogroups, the opt-in step tables, chrM, traits with

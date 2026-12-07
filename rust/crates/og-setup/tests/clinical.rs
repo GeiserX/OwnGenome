@@ -797,9 +797,9 @@ fn empty_pcgr_data_dir_is_refused_as_partial() {
     let _ = fs::remove_dir_all(&d);
 }
 
-/// The sha256 of each bash reference function clinical.rs and disk.rs were
-/// ported from. A change to one of them in common.sh or setup.sh must be
-/// ported to Rust before updating its sha256 here.
+/// rename_atomic refuses a non-empty destination and one on another
+/// filesystem, and the VEP cache install stages inside a homo_sapiens that
+/// lives on another filesystem, so its publish stays atomic.
 #[test]
 fn atomic_publish_refuses_cross_fs_and_stages_under_homo_sapiens() {
     use std::os::unix::fs::MetadataExt;
