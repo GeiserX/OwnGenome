@@ -79,6 +79,8 @@ The output VCF lists each tested locus with the number of repeats found. Key loc
 
 **FMR1 intermediate zone (45-54 repeats):** Not affected, but repeats may expand in offspring. Carriers should receive genetic counseling. Premutation (55-200) carries risk of FXTAS (males >50) and FXPOI.
 
+**ATXN1 36-38 repeats:** Normal when CAT interruptions are present. Without them, the allele is mutable normal: it does not cause disease but can expand when passed on. Short reads do not show the CAT pattern, so a sized allele of 36-38 is marked intermediate with that note, and 39-44 is marked uncertain. [SCA1 GeneReviews](https://www.ncbi.nlm.nih.gov/books/NBK1184/).
+
 The report prints no all-clear verdict for these loci. It lists every locus in the ExpansionHunter output, the five above first, with its repeat count, Stranger's status and the catalog's normal maximum (`STR_NORMAL_MAX`), and, when step 9b (Stranger) ran, every locus Stranger marks `pre_mutation` or `full_mutation`; without step 9b, compare the counts with the table yourself. It also says:
 
 - **Not sized.** A locus whose call rests on flanking reads only prints "size not determined (flanking reads only)"; one with in-repeat reads only (longer than a read) prints its count as at least the lower end of ExpansionHunter's interval. An allele counts as in-repeat when its `SO` says `INREPEAT`, or when ExpansionHunter found no spanning and no flanking read for it but at least one in-repeat read (`ADSP` and `ADFL` 0, `ADIR` above 0), whatever its `SO` says; one with fewer than 2 spanning reads, or an interval that reaches the catalog's pathogenic minimum, is marked low confidence. Such a locus is listed apart and never shown as normal, because an unsized repeat can hide an expansion.

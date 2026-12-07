@@ -1,0 +1,1 @@
+- A sized ATXN1 allele of 36-38 repeats is now marked intermediate with a note that it is normal if CAT interruptions are present and mutable normal without them, which short reads cannot tell. Before, it showed only Stranger's bare `pre_mutation`.

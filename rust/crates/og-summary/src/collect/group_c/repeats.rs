@@ -293,6 +293,11 @@ fn clinical_band(locus: &str, n: i128) -> Option<ClinicalBand> {
             "The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test.",
             LRP12_CITATION,
         ),
+        "ATXN1" if (36..=38).contains(&n) => (
+            "intermediate",
+            "36–38 repeats are normal if CAT interruptions are present. Without CAT interruptions they are a mutable normal allele that can expand when passed on. This screen does not determine the CAT pattern.",
+            "https://www.ncbi.nlm.nih.gov/books/NBK1184/",
+        ),
         "ATXN1" if (39..=44).contains(&n) => (
             "uncertain",
             "CAT interruptions can change the meaning of 39–44 repeats. This screen does not determine their pattern.",
