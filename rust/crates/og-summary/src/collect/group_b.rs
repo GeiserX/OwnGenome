@@ -91,9 +91,10 @@ pub fn collect(input: &Input) -> Result<Summary, String> {
     // the run status, the manifest or step 33's table, the first that has one.
     let qc_declared = super::qc_table_declared(input, &folder);
     let declared_sex = super::declared(input, &folder, qc_declared.as_deref());
+    let now = super::now();
     Ok(Summary {
         sample: input.sample.clone(),
-        generated_utc: super::time::utc_minute(super::now()).unwrap_or_default(),
+        generated_utc: super::time::utc_minute(now).unwrap_or_default(),
         run: folder.run,
         manifest: folder.manifest,
         secondary_findings: folder.secondary_findings,
