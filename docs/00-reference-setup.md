@@ -5,12 +5,12 @@ commands supported throughout 1.x. After installing `og`, use
 `bin/og setup install` and `bin/og setup check` for new commands.
 
 
-One-time downloads required before running the pipeline. Each heading below gives the size of its download; [Hardware and storage requirements](hardware-requirements.md#shared-reference-data-one-time) adds them up (about 80 GB for a default run, 255 GB with the optional annotation databases).
+One-time downloads required before running the pipeline. Each heading below gives the size of its download; [Hardware and storage requirements](hardware-requirements.md#shared-reference-data-one-time) adds them up (about 73 GB for a default run, 248 GB with the optional annotation databases).
 
-> **Estimated time:** from about an hour to two days or more. The two VEP caches (26 GB for step 13, 24 GB for step 17) are the largest downloads of a default run. Both come from one public server, `ftp.ensembl.org`, and its speed varies a lot by location.
+> **Estimated time:** 1-3 hours depending on internet speed. The two VEP caches (26 GB for step 13, 24 GB for step 17) are the largest downloads of a default run.
 
 A plain `./scripts/setup.sh "$GENOME_DIR"` installs both VEP caches and the PCGR/CPSR bundle after AnnotSV.
-These clinical downloads add about 57 GB to transfer and 65 GB on disk. An interrupted download is kept and resumes when setup runs again; to finish the rest first, use `--no-clinical-data` now and `--clinical-data` later.
+These clinical downloads add about 57 GB to transfer and 65 GB on disk. Allow 1 to 3 hours.
 Setup checks each install separately: VEP 116 needs 56 GB peak, the bundle 15 GB, and VEP 115 needs 52 GB.
 Each check adds a 5 GB margin and credits the disk space occupied by a partial download.
 Stale extraction files are removed before the check. Retained PCGR archives are checked against the pinned SHA-256 before reuse. An item that does not fit is skipped with a warning. Setup continues.
@@ -511,7 +511,7 @@ wget -c https://giab.s3.amazonaws.com/release/AshkenazimTrio/HG002_NA24385_son/N
 # wget -c https://giab.s3.amazonaws.com/release/NA12878_HG001/NISTv4.2.1/GRCh38/HG001_GRCh38_1_22_v4.2.1_benchmark.bed
 ```
 
-**Total Docker image size:** ~17 GB to download (compressed, after layer deduplication) and ~65 GB on disk as `docker system df` counts it, for the 41 images a default setup pulls (measured 2026-12-07). Alternative tools add ~3-5 GB.
+**Total Docker image size:** ~10-15 GB (compressed, after layer deduplication). Alternative tools add ~3-5 GB.
 
 ## Disk Space Summary
 
