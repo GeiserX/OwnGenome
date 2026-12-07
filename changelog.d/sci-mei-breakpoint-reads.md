@@ -1,0 +1,1 @@
+- Step 50 reads a known mobile-element site as "not seen" only when it has at least 10x on both 100-base sides of the insertion site as well as over the whole window, counting reads of mapping quality 20 or more without deleted bases. A gap at the site, or reads that could align elsewhere, now leave it "not assessed".

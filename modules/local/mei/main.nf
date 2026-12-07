@@ -52,9 +52,9 @@ process MEI_DEPTH {
     """
     samtools view -H ${bam} | awk -F '\\t' '\$1 == "@SQ" {sub(/^SN:/, "", \$2); print \$2}' > ${p}_bam_contigs.txt
     grep -E '^(chr)?([1-9]|1[0-9]|2[0-2]|X|Y)\$' ${p}_bam_contigs.txt > ${p}_mei_mainchr.txt || true
-    awk -F '\\t' 'NR == FNR {c[\$1]; next} !/^#/ && \$1 != "gene" && (\$2 in c) {print \$2 "\\t" \$3 - 1 "\\t" \$4 "\\t" \$1}' \\
+    awk -F '\\t' 'NR == FNR {c[\$1]; next} !/^#/ && \$1 != "gene" && (\$2 in c) {print \$2 "\\t" \$3 - 1 "\\t" \$4 "\\t" \$1; print \$2 "\\t" \$5 - 100 "\\t" \$5 "\\t" \$1; print \$2 "\\t" \$5 "\\t" \$5 + 100 "\\t" \$1}' \\
         ${p}_bam_contigs.txt ${sites} > ${p}_mei_sites.bed
-    if [ -s ${p}_mei_sites.bed ]; then samtools bedcov -c ${p}_mei_sites.bed ${bam} > ${p}_mei_depth.tsv; else : > ${p}_mei_depth.tsv; fi
+    if [ -s ${p}_mei_sites.bed ]; then samtools bedcov -Q 20 -j -c ${p}_mei_sites.bed ${bam} > ${p}_mei_depth.tsv; else : > ${p}_mei_depth.tsv; fi
     rm -f ${p}_bam_contigs.txt ${p}_mei_sites.bed
     [ -s ${p}_mei_mainchr.txt ] || { echo "ERROR: the BAM has none of chr1-chr22, chrX, chrY: nothing for MEGAnE to read." >&2; exit 1; }
 
