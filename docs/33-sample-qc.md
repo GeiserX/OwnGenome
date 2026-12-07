@@ -79,6 +79,8 @@ The sex is the one somalier infers from the reads, else the declared one; with n
 
 Each estimate has a 95% range, from the spread of the blocks or of the sites. Depth also drifts along the genome with GC content and mappability, and neighbouring blocks share that drift, so the depth range adds it: the spread of the medians of 200 kb stretches of chr1 to chr22, shrunk by the number of 200 kb stretches the sex chromosome's blocks fill. On a whole genome chrY's single-copy part fills about 48 of them and the term is small. On the CI fixture chrY is six stretches of 200 to 300 kb, one in each of six single-copy pieces (about 120 blocks); HG002 reads about 8% above one copy there, and the range, about ±0.12, still holds zero. Below about 10% of the cells nothing can be told at 30x: the depth of a sex chromosome against the autosomes varies by a few percent from one library to the next (GC content, mappability), and that is 5 to 10% of the estimate. So the call is `detected` only when the low end of a range is above 10%, and `not_detected` otherwise. An extra copy (47,XYY, 47,XXX) reads as `gain`. A constitutional mosaic such as 45,X/46,XX reads in blood the same as a loss with age; the step cannot tell them apart.
 
+A loss of one X moves all of chrX; a change in one part, such as a deletion, moves only that part, and the estimates over the whole chromosome cannot tell the two apart. So for a woman each estimate is also made on three stretches of chrX far apart: Xp, proximal Xq (61 to 108 Mb) and distal Xq (from 108 Mb). When the estimate that would call a loss has a stretch whose 95% range lies wholly below or above its whole-chromosome range, the call is `regional`: a change in part of chrX, not a loss of a whole X. The share of the cells is then not given, and `mosaic_reason` lists each stretch's estimate. A stretch with too few blocks or sites (a sliced or targeted BAM) says nothing either way.
+
 The step needs step 16b's windows for the depth estimate and, for a woman, the VCF for the allele fractions. Without them it writes `not_estimated`, or the one estimate it could make, and says what was missing in `mosaic_reason`. A missing or unreadable input never stops the step. A targeted (WES) or sliced BAM has too few 10 kb blocks on the sex chromosome (each estimate needs 10) and gets `not_estimated`.
 
 ## Output Files
@@ -102,7 +104,7 @@ The mosaic rows, every one always present (empty when it does not apply):
 | `mosaic_x_het_sites` | Women: the heterozygous chrX SNVs read |
 | `mosaic_loss_af`, `_low`, `_high` | Women: the share of cells with the loss, from allele fractions, and its 95% range |
 | `mosaic_floor` | 0.100: below this, nothing can be told at 30x |
-| `mosaic_call` | `detected`, `not_detected`, `gain` or `not_estimated` |
+| `mosaic_call` | `detected`, `not_detected`, `gain`, `regional` or `not_estimated` |
 | `mosaic_reason` | Why, in words, and any input that was missing |
 
 The HTML report (step 24) shows the inferred sex, FREEMIX and any duplicate in its Quality Control card, and the mosaic estimate in its own card, with the same sentence on what it means as the text report.
@@ -124,6 +126,7 @@ The HTML report (step 24) shows the inferred sex, FREEMIX and any duplicate in i
 | `mosaic_call not_detected` | The 95% range does not put a loss of the Y (or of one X) above 10% of the cells; the estimate itself can be higher when the range is wide | Nothing; a smaller loss cannot be told from noise at 30x |
 | `mosaic_call detected` | The low end of the 95% range is above 10%: a share of the blood cells lost the Y, or one X | Nothing follows from it alone. It is a population-level marker, not a diagnosis; a doctor would test blood cells directly if it ever mattered |
 | `mosaic_call gain` | More depth than one Y or two X | An extra copy (47,XYY, 47,XXX) or a gain; it is not a loss |
+| `mosaic_call regional` | chrX's depth or allele fractions moved in one stretch of chrX but not in another | A change in part of chrX, such as a deletion, not a loss of a whole X. This step does not say what it is or where it ends; a clinical test (a chromosomal microarray on blood) can, if it ever matters |
 | Sex chromosomes `47,XXY` (or `47,XYY`, `47,XXX`, `45,X`, or a rarer one) in the report | The chrX and chrY copy numbers are whole numbers that name a known sex-chromosome aneuploidy | See "Sex-chromosome karyotype" below |
 
 ### Sex-chromosome karyotype

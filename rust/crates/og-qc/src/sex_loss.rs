@@ -25,6 +25,16 @@
 //! spread at that depth, which chr1-22 measure:
 //! `d² = (mean u on chrX - mean u on chr1-22) / (4 (mean n - 1))`.
 //!
+//! **Extent (women only).** A loss of one X moves every part of chrX. A
+//! change in one part, such as a deletion, moves only that part, and the
+//! pooled estimates above cannot tell the two apart. So each estimate is
+//! also made on three stretches far apart ([`X_BINS`]: Xp, proximal Xq,
+//! distal Xq). When the one that made the call has a stretch whose 95%
+//! range lies wholly below or above its whole-chromosome range, the change
+//! is not a loss of a whole X: the call is `regional`, the share of the
+//! cells is not given, and the reason names each stretch's estimate. A
+//! stretch with too little data to read says nothing either way.
+//!
 //! **Uncertainty**, as a 95% range: each median's standard error
 //! (`1.2533 × 1.4826 × MAD / √blocks`) and each mean's (from the sample
 //! variance). Depth also drifts along the genome with GC content and
@@ -64,6 +74,8 @@ const MIN_DP: i128 = 10;
 const MIN_X_HETS: usize = 100;
 /// Heterozygous autosomal sites it needs for the library's spread.
 const MIN_AUTO_HETS: usize = 1000;
+/// Heterozygous chrX sites one stretch of [`X_BINS`] needs.
+const MIN_BIN_HETS: usize = 50;
 const Z95: f64 = 1.96;
 
 /// chrY's single-copy part on GRCh38, 0-based half-open: GIAB genome
@@ -109,6 +121,23 @@ pub const SINGLE_COPY_X: &[(i128, i128)] = &[
     (139871081, 144425606),
     (144475606, 155701383),
 ];
+
+/// chrX's single-copy part cut into three stretches far apart, 0-based
+/// half-open: the p arm, and the q arm cut near its middle.
+pub const X_BINS: [(&str, i128, i128); 3] = [
+    ("Xp", 0, 58_100_000),
+    ("proximal Xq", 61_000_000, 108_000_000),
+    ("distal Xq", 108_000_000, i128::MAX),
+];
+
+/// The [`X_BINS`] stretch `pos` falls in.
+fn x_bin(pos: i128) -> Option<usize> {
+    X_BINS.iter().position(|&(_, s, e)| s <= pos && pos < e)
+}
+
+/// One stretch's estimate: the share and its 95% range, or `None` when the
+/// stretch has too little data.
+pub type BinRange = Option<(f64, f64, f64)>;
 
 /// The rows this tool owns, in the order it writes them.
 pub const KEYS: [&str; 16] = [
@@ -334,6 +363,8 @@ pub struct Blocks {
     pub stretches: Vec<Vec<f64>>,
     /// The single-copy part of the sex chromosome.
     pub sex: Vec<f64>,
+    /// The start (bp) of each block of `sex`.
+    pub sex_start: Vec<i128>,
 }
 
 /// The current block while the windows stream by.
@@ -353,6 +384,7 @@ impl Blocks {
         let m = median(open.depths.iter().copied());
         if open.is_sex {
             self.sex.push(m);
+            self.sex_start.push(open.block * BLOCK);
             return;
         }
         self.auto.push(m);
@@ -459,6 +491,15 @@ pub struct Depth {
 
 /// The depth estimate, or why there is none.
 pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, ReadError> {
+    Ok(depth_estimate_bins(path, sex)?.map(|(d, _)| d))
+}
+
+/// The depth estimate and, for a woman, the same estimate on each stretch
+/// of [`X_BINS`] that has [`MIN_BLOCKS`] blocks.
+pub fn depth_estimate_bins(
+    path: &str,
+    sex: Sex,
+) -> Result<Result<(Depth, [BinRange; 3]), String>, ReadError> {
     let b = depth_blocks(path, sex)?;
     let (auto, sx) = (&b.auto, &b.sex);
     if auto.len() < MIN_BLOCKS || sx.len() < MIN_BLOCKS {
@@ -488,25 +529,49 @@ pub fn depth_estimate(path: &str, sex: Sex) -> Result<Result<Depth, String>, Rea
     let mid = median(levels.iter().copied());
     let drift = 1.4826 * median(levels.iter().map(|x| (x - mid).abs()));
     let per = PER as f64;
-    let r = ms / ma;
     let sq = |x: f64| x * x;
-    let se_r = if ms > 0.0 {
-        r * (sq(ses / ms)
-            + sq(sea / ma)
-            + sq(drift) * (per / sx.len().max(PER) as f64 + per / auto.len().max(PER) as f64))
-            .sqrt()
-    } else {
-        0.0
+    // The ratio, the share and its standard error for blocks `n` of the sex
+    // chromosome with median `ms` (standard error `ses`).
+    let est = |ms: f64, ses: f64, n: usize| {
+        let r = ms / ma;
+        let se_r = if ms > 0.0 {
+            r * (sq(ses / ms)
+                + sq(sea / ma)
+                + sq(drift) * (per / n.max(PER) as f64 + per / auto.len().max(PER) as f64))
+                .sqrt()
+        } else {
+            0.0
+        };
+        let f = sex.copies() * (1.0 - r / sex.expected());
+        (r, f, sex.copies() * se_r / sex.expected())
     };
-    let f = sex.copies() * (1.0 - r / sex.expected());
-    let se_f = sex.copies() * se_r / sex.expected();
-    Ok(Ok(Depth {
-        ratio: r,
-        blocks: sx.len(),
-        loss: f,
-        low: f - Z95 * se_f,
-        high: f + Z95 * se_f,
-    }))
+    let (r, f, se_f) = est(ms, ses, sx.len());
+    let mut bins: [BinRange; 3] = [None; 3];
+    if sex == Sex::Female {
+        for (i, bin) in bins.iter_mut().enumerate() {
+            let part: Vec<f64> = sx
+                .iter()
+                .zip(&b.sex_start)
+                .filter(|&(_, &s)| x_bin(s) == Some(i))
+                .map(|(&m, _)| m)
+                .collect();
+            if part.len() >= MIN_BLOCKS {
+                let (m, se) = median_se(&part);
+                let (_, f, se_f) = est(m, se, part.len());
+                *bin = Some((f, f - Z95 * se_f, f + Z95 * se_f));
+            }
+        }
+    }
+    Ok(Ok((
+        Depth {
+            ratio: r,
+            blocks: sx.len(),
+            loss: f,
+            low: f - Z95 * se_f,
+            high: f + Z95 * se_f,
+        },
+        bins,
+    )))
 }
 
 /// `num / den` correctly rounded, as Python's int true division gives it.
@@ -539,6 +604,8 @@ pub struct Hets {
     pub auto_u: Vec<f64>,
     pub x_n: Vec<i64>,
     pub x_u: Vec<f64>,
+    /// The position (1-based) of each chrX site.
+    pub x_pos: Vec<i128>,
 }
 
 /// One site's `(n, u)` from its first sample's `GT` and `AD`, or `None`
@@ -592,6 +659,7 @@ pub fn het_sites(path: &str) -> Result<Hets, ReadError> {
             continue;
         }
         let name = bare(p[0]);
+        let mut x_pos = 0;
         let to_x = if is_autosome(name) {
             false
         } else if name == "X" {
@@ -599,6 +667,7 @@ pub fn het_sites(path: &str) -> Result<Hets, ReadError> {
             if !single_copy(SINGLE_COPY_X, pos - 1, pos) {
                 continue;
             }
+            x_pos = pos;
             true
         } else {
             continue;
@@ -614,6 +683,7 @@ pub fn het_sites(path: &str) -> Result<Hets, ReadError> {
             continue;
         };
         let (ns, us) = if to_x {
+            h.x_pos.push(x_pos);
             (&mut h.x_n, &mut h.x_u)
         } else {
             (&mut h.auto_n, &mut h.auto_u)
@@ -646,6 +716,12 @@ fn af_loss(d2: f64) -> f64 {
 
 /// The allele-fraction estimate, or why there is none.
 pub fn af_estimate(path: &str) -> Result<Result<Af, String>, ReadError> {
+    Ok(af_estimate_bins(path)?.map(|(a, _)| a))
+}
+
+/// The allele-fraction estimate and the same estimate on each stretch of
+/// [`X_BINS`] that has [`MIN_BIN_HETS`] sites.
+pub fn af_estimate_bins(path: &str) -> Result<Result<(Af, [BinRange; 3]), String>, ReadError> {
     let h = het_sites(path)?;
     if h.auto_n.len() < MIN_AUTO_HETS {
         return Ok(Err(format!(
@@ -674,6 +750,13 @@ pub fn af_estimate(path: &str) -> Result<Result<Af, String>, ReadError> {
         .filter(|&(&n, _)| keep(n))
         .map(|(&n, &u)| (n, u))
         .unzip();
+    let xb: Vec<Option<usize>> = h
+        .x_n
+        .iter()
+        .zip(&h.x_pos)
+        .filter(|&(&n, _)| keep(n))
+        .map(|(_, &p)| x_bin(p - 1))
+        .collect();
     if xs.len() < MIN_X_HETS {
         return Ok(Err(format!(
             "{} heterozygous SNVs on chrX's single-copy part (needs {MIN_X_HETS})",
@@ -683,16 +766,65 @@ pub fn af_estimate(path: &str) -> Result<Result<Af, String>, ReadError> {
     // Never empty, never fewer than two, never overflowing here.
     let fmean = |v: &[f64]| stats::fmean(v.iter().copied()).unwrap_or(f64::NAN);
     let var = |v: &[f64]| stats::variance(v.iter().copied()).unwrap_or(f64::NAN);
-    let mean_n = stats::fmean(xn.iter().map(|&n| n as f64)).unwrap_or(f64::NAN);
-    let scale = 4.0 * (mean_n - 1.0);
-    let d2 = (fmean(&xs) - fmean(&a)) / scale;
-    let se = (var(&xs) / xs.len() as f64 + var(&a) / a.len() as f64).sqrt() / scale;
-    Ok(Ok(Af {
-        sites: xs.len(),
-        loss: af_loss(d2),
-        low: af_loss(d2 - Z95 * se),
-        high: af_loss(d2 + Z95 * se),
-    }))
+    // The shift d² of sites `xs` with read counts `xn`, and its standard error.
+    let est = |xn: &[i64], xs: &[f64]| {
+        let mean_n = stats::fmean(xn.iter().map(|&n| n as f64)).unwrap_or(f64::NAN);
+        let scale = 4.0 * (mean_n - 1.0);
+        let d2 = (fmean(xs) - fmean(&a)) / scale;
+        let se = (var(xs) / xs.len() as f64 + var(&a) / a.len() as f64).sqrt() / scale;
+        (d2, se)
+    };
+    let (d2, se) = est(&xn, &xs);
+    let mut bins: [BinRange; 3] = [None; 3];
+    for (i, bin) in bins.iter_mut().enumerate() {
+        let (bn, bs): (Vec<i64>, Vec<f64>) = xn
+            .iter()
+            .zip(&xs)
+            .zip(&xb)
+            .filter(|&(_, &b)| b == Some(i))
+            .map(|((&n, &u), _)| (n, u))
+            .unzip();
+        if bs.len() >= MIN_BIN_HETS {
+            let (d2, se) = est(&bn, &bs);
+            *bin = Some((af_loss(d2), af_loss(d2 - Z95 * se), af_loss(d2 + Z95 * se)));
+        }
+    }
+    Ok(Ok((
+        Af {
+            sites: xs.len(),
+            loss: af_loss(d2),
+            low: af_loss(d2 - Z95 * se),
+            high: af_loss(d2 + Z95 * se),
+        },
+        bins,
+    )))
+}
+
+/// The stretches of [`X_BINS`] whose range lies wholly outside the whole
+/// chromosome's `[low, high]`, when any does: the change is not even along
+/// chrX. Each stretch's estimate in words, for the reason.
+fn uneven(bins: &[BinRange; 3], low: f64, high: f64) -> Option<String> {
+    let off = bins
+        .iter()
+        .flatten()
+        .any(|&(_, lo, hi)| hi < low || lo > high);
+    if !off {
+        return None;
+    }
+    let each: Vec<String> = X_BINS
+        .iter()
+        .zip(bins)
+        .map(|(&(name, _, _), b)| match b {
+            Some((f, lo, hi)) => format!(
+                "{name} {} ({} to {})",
+                fmt::percent(*f, 0),
+                fmt::percent(*lo, 0),
+                fmt::percent(*hi, 0)
+            ),
+            None => format!("{name} too little data"),
+        })
+        .collect();
+    Some(each.join(", "))
 }
 
 fn fmt3(v: f64) -> String {
@@ -745,12 +877,14 @@ pub fn estimate(
     set("mosaic_depth_ratio_expected", fmt::fixed(sex.expected(), 1));
     let mut why: Vec<String> = Vec::new();
     let (mut dep_lo, mut dep_hi, mut af_lo) = (None, None, None);
+    let (mut dep_uneven, mut af_uneven) = (None, None);
     match regions.filter(|p| !p.is_empty()) {
         None => why.push(
             "no mosdepth windows (step 16b's <sample>.regions.bed.gz): depth not read".to_owned(),
         ),
-        Some(path) => match depth_estimate(path, sex) {
-            Ok(Ok(d)) => {
+        Some(path) => match depth_estimate_bins(path, sex) {
+            Ok(Ok((d, bins))) => {
+                dep_uneven = uneven(&bins, d.low, d.high);
                 set("mosaic_depth_ratio", fmt3(d.ratio));
                 set("mosaic_depth_blocks", d.blocks.to_string());
                 set("mosaic_loss_depth", fmt3(d.loss));
@@ -768,8 +902,9 @@ pub fn estimate(
     if sex == Sex::Female {
         match vcf.filter(|p| !p.is_empty()) {
             None => why.push("no VCF: chrX allele fractions not read".to_owned()),
-            Some(path) => match af_estimate(path) {
-                Ok(Ok(a)) => {
+            Some(path) => match af_estimate_bins(path) {
+                Ok(Ok((a, bins))) => {
+                    af_uneven = uneven(&bins, a.low, a.high);
                     set("mosaic_x_het_sites", a.sites.to_string());
                     set("mosaic_loss_af", fmt3(a.loss));
                     set("mosaic_loss_af_low", fmt3(a.low));
@@ -804,6 +939,11 @@ pub fn estimate(
             ),
         );
         "gain"
+    } else if dep_lo.is_some_and(|l| l > FLOOR)
+        && let Some(each) = dep_uneven.as_deref()
+    {
+        why.insert(0, regional("depth", each));
+        "regional"
     } else if dep_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,
@@ -812,6 +952,11 @@ pub fn estimate(
             ),
         );
         "detected"
+    } else if af_lo.is_some_and(|l| l > FLOOR)
+        && let Some(each) = af_uneven.as_deref()
+    {
+        why.insert(0, regional("allele fractions", each));
+        "regional"
     } else if af_lo.is_some_and(|l| l > FLOOR) {
         why.insert(
             0,
@@ -831,9 +976,34 @@ pub fn estimate(
         );
         "not_detected"
     };
+    if call == "regional" {
+        // The pooled shares read the change as one X lost in a share of the
+        // cells, which it is not.
+        for k in [
+            "mosaic_loss_depth",
+            "mosaic_loss_depth_low",
+            "mosaic_loss_depth_high",
+            "mosaic_loss_af",
+            "mosaic_loss_af_low",
+            "mosaic_loss_af_high",
+        ] {
+            set(k, String::new());
+        }
+    }
     set("mosaic_call", call.to_owned());
     set("mosaic_reason", why.join("; "));
     row
+}
+
+/// The reason of a `regional` call: `what` (depth or allele fractions)
+/// moved unevenly along chrX, with each stretch's estimate.
+fn regional(what: &str, each: &str) -> String {
+    format!(
+        "chrX {what} moved in part of the chromosome, not along all of it (share of the cells \
+         and 95% range: {each}): a change in \
+         part of chrX, such as a deletion, not a loss of a whole X; the share of the cells is not \
+         estimated"
+    )
 }
 
 /// Step 33's key/value table: its rows after the `key\tvalue` header, a row

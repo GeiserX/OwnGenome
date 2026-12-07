@@ -17,6 +17,10 @@ fn call_label(call: &str) -> Option<(&'static str, Colour)> {
         "detected" => Some(("detected", Colour::Yellow)),
         "not_detected" => Some(("not detected above 10%", Colour::Gray)),
         "gain" => Some(("an extra copy, not a loss", Colour::Yellow)),
+        "regional" => Some((
+            "a change in part of chrX, not a whole-X loss",
+            Colour::Yellow,
+        )),
         "not_estimated" => Some(("not estimated", Colour::Gray)),
         _ => None,
     }

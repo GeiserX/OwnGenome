@@ -155,3 +155,31 @@ fn partial_scope_is_visible_inside_the_prs_section() {
         prs_card.contains(r#"<div class="stale">partial: not known, from an earlier run</div>"#);
     assert_eq!((text.contains(prs_head), marked), (true, true));
 }
+
+#[test]
+fn a_regional_chrx_change_is_not_shown_as_a_whole_x_loss() {
+    let why = "chrX allele fractions moved in part of the chromosome, not along all of it";
+    let [text, html] = reports(
+        "",
+        &format!(
+            r#""mosaic_sex_loss": {{"state": "ok", "data": {{
+              "call": "regional", "chrom": "chrX", "reason": "{why}",
+              "depth_ratio": "0.988", "depth_ratio_expected": "1.0", "x_het_sites": "9000"}}}}"#
+        ),
+    );
+    assert!(
+        text.contains(&format!(
+            "  chrX: a change in part of chrX, not a whole-X loss ({why})"
+        )),
+        "{text}"
+    );
+    assert!(
+        html.contains(
+            r#"class="badge badge-yellow">a change in part of chrX, not a whole-X loss<"#
+        ),
+        "{html}"
+    );
+    for report in [text, html] {
+        assert!(!report.contains("share of the cells that lost"), "{report}");
+    }
+}

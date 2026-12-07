@@ -233,6 +233,7 @@ echo "Mosaic loss of ${MOSAIC_CHROM:-chrY or chrX}: $(val mosaic_call) ($(val mo
 [ -z "$(val mosaic_loss_af)" ] || echo "  from chrX allele fractions at $(val mosaic_x_het_sites) sites: $(val mosaic_loss_af) (95% range $(val mosaic_loss_af_low) to $(val mosaic_loss_af_high))"
 case "$(val mosaic_call)" in
   detected|gain) echo "  A population-level marker, not a diagnosis: see docs/33-sample-qc.md." ;;
+  regional) echo "  A change in part of chrX, not a loss of a whole X: see docs/33-sample-qc.md." ;;
 esac
 echo "Sex from the reads (somalier): $(val inferred_sex)"
 # The matches as the reports word them: with identity uncertain every one

@@ -793,3 +793,11 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+
+# Intentional expectations after the regional chrX call: the list of mosaic_call values in the could-not-be-read note names regional.
+summary-collect	bad-a	bad-a.json	the mosaic_call list names the new value regional
+summary-collect	all-bad	all-bad.json	the mosaic_call list names the new value regional
+report-render	bad-a	bad-a.txt	the mosaic_call list names the new value regional
+report-render	bad-a	bad-a.html	the mosaic_call list names the new value regional
+report-render	all-bad	all-bad.txt	the mosaic_call list names the new value regional
+report-render	all-bad	all-bad.html	the mosaic_call list names the new value regional
