@@ -1,0 +1,2 @@
+report-render	m-genome-ok	m-genome-ok.txt	Mark ancestry-dependent genotype-rule lines with [ancestry], as the single-site rows are.
+report-render	m-genome-stale	m-genome-stale.txt	Mark ancestry-dependent genotype-rule lines with [ancestry], as the single-site rows are.

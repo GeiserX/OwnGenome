@@ -1,0 +1,1 @@
+- The genotype-rule lines of step 42 (APOL1, SERPINA1, HFE, GC, CAD9p21, MAPT and TAS2R38) now keep the ancestry mark on the live site and in the text report, as the single-site rows and the HTML report already did. The live site also shows each rule's note, such as HFE's penetrance figures and the study population behind the CAD9p21 effect.
