@@ -1,0 +1,1 @@
+- Step 44's guide no longer calls the projected ancient people West Eurasians: the selection box also takes in North Africa, Arabia, Iran, South and Central Asia and West Siberia, and the guide now says that the axes show only the West Eurasian part of those people's ancestry.
