@@ -233,7 +233,9 @@ pub fn table(i: &Inputs) -> Result<Vec<(&'static str, String)>, String> {
         };
         (
             SexCheck::NotChecked,
-            format!("{y}somalier was given the declared sex as its pedigree, so its sex column does not show its own call: run step 33 again"),
+            format!(
+                "{y}somalier was given the declared sex as its pedigree, so its sex column does not show its own call: run step 33 again"
+            ),
         )
     } else if let Some(declared) = i.declared {
         match inferred {
