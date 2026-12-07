@@ -336,6 +336,7 @@
     <p class="caveat">Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene&#x27;s published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.</p>
     <div class="stat"><span class="label">CHIP calls</span><span class="value">1</span></div>
     <p>DNMT3A R882H: VAF 0.130 (6 of 46 reads), hotspot R882 &lt;b&gt;</p>
+    <p>The VAF is Mutect2&#x27;s estimate of the allele fraction (FORMAT/AF), not the share of reads beside it; at low read counts the two can differ, and the 2% and 35% cuts use the estimate.</p>
     <p>Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth (median 30x over the genes&#x27; coding exons). CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.</p>
     <p>Too shallow or not on the reference: JAK2, TP53.</p>
     <p>2 other protein changes listed, not counted: chip/S_chip.tsv.</p>

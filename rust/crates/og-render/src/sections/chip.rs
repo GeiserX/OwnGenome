@@ -74,6 +74,11 @@ fn assessable_shares(d: &Section<'_>) -> Result<Vec<String>, Malformed> {
     Ok(shares)
 }
 
+/// What the VAF beside each call is.
+const VAF_LINE: &str = "The VAF is Mutect2's estimate of the allele fraction (FORMAT/AF), not the share of \
+    reads beside it; at low read counts the two can differ, and the 2% and 35% cuts use the \
+    estimate.";
+
 /// The CHIP section's lines, the same in both reports, without the caveat:
 /// the calls, the detection limit, the genes too shallow to read and the
 /// table of the other changes.
@@ -95,6 +100,10 @@ pub fn lines(d: &Section<'_>, sample: &str) -> Result<Vec<String>, Malformed> {
     }
     if calls.is_empty() {
         out.push("No CHIP call.".to_owned());
+    } else {
+        // og chip report takes FORMAT/AF when Mutect2 writes it: a
+        // posterior estimate, not alt_reads over depth.
+        out.push(VAF_LINE.to_owned());
     }
     let shares = assessable_shares(d)?;
     out.push(read_support_line(d, !shares.is_empty())?);

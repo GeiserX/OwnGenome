@@ -155,6 +155,7 @@
 ## Clonal Haematopoiesis (CHIP, step 49)
 ---
   DNMT3A R882H: VAF 0.05 (3 of 60 reads), .
+  The VAF is Mutect2's estimate of the allele fraction (FORMAT/AF), not the share of reads beside it; at low read counts the two can differ, and the 2% and 35% cuts use the estimate.
   No CHIP gene has the depth to find a clone: no result either way.
   1 other protein changes listed, not counted: chip/S_chip.tsv.
   Clonal haematopoiesis is common with age and most people with it never get a blood cancer: a call here is not a diagnosis. A call is a change in a CHIP gene's published classes, found by Mutect2 without a matched normal; one at a VAF of 35% or more is left out as possibly inherited. docs/49-chip.md says how to read it.

@@ -64,6 +64,7 @@
 ## Clonal Haematopoiesis (CHIP, step 49)
 ---
   DNMT3A R882H: VAF 0.130 (6 of 46 reads), hotspot R882 <b>
+  The VAF is Mutect2's estimate of the allele fraction (FORMAT/AF), not the share of reads beside it; at low read counts the two can differ, and the 2% and 35% cuts use the estimate.
   Detection limit: a clone of VAF about 14% or more is found 8 times in 10 at this depth (median 30x over the genes' coding exons). CHIP starts at a VAF of 2%: smaller clones are likely missed, so no call does not rule one out.
   Too shallow or not on the reference: JAK2, TP53.
   2 other protein changes listed, not counted: chip/S_chip.tsv.

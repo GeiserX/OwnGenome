@@ -1,0 +1,1 @@
+- CHIP (step 49): under the calls, the reports and the live card now say that the VAF shown is Mutect2's estimate of the allele fraction (FORMAT/AF), not the share of reads beside it, that the two can differ at low read counts, and that the 2% and 35% cuts use the estimate.

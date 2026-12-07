@@ -91,6 +91,26 @@ fn the_chip_limit_sentence() {
     );
 }
 
+/// The VAF beside a call is Mutect2's estimate, not the share of reads
+/// printed with it: the report says so, and which one the cuts use.
+#[test]
+fn the_chip_vaf_is_named_as_mutect2s_estimate() {
+    let want = "The VAF is Mutect2's estimate of the allele fraction (FORMAT/AF), not the share of reads beside it; at low read counts the two can differ, and the 2% and 35% cuts use the estimate.";
+    let s = parse(&chip_summary(CHIP_CALL));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap();
+    assert_eq!(lines[1], want, "{lines:?}");
+    let (txt, page) = both(&chip_summary(CHIP_CALL));
+    assert!(txt.contains(want));
+    assert!(
+        frame_of(&page, "chip").contains("The VAF is Mutect2&#x27;s estimate"),
+        "{page}"
+    );
+    // No call, no sentence.
+    let s = parse(&chip_summary(r#"{"calls": [], "median_limit": null}"#));
+    let lines = chip::lines(&s.section("chip"), "S1").unwrap();
+    assert!(!lines.iter().any(|l| l.contains("Mutect2's estimate")));
+}
+
 #[test]
 fn the_chip_lines_show_the_call_the_limit_and_the_uncovered_gene() {
     let s = parse(&chip_summary(CHIP_CALL));
