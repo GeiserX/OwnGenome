@@ -47,7 +47,8 @@ nextflow run main.nf \
 # 3. To enable database-requiring tools, add them to --tools with their flags:
 #    --tools '...,vep,slivar,clinical_filter'  + --vep_cache /path/to/vep_cache
 #    --tools '...,cpsr'                        + --pcgr_data + --vep_cache_cpsr
-#    --tools '...,clinvar'                     + --clinvar + --clinvar_index (optional --gencode_exons
+#    --tools '...,clinvar'                     + --clinvar + --clinvar_index (clinvar/clinvar_pathogenic_chr.vcf.gz
+#                                                from setup.sh; only its P/LP records are matched; optional --gencode_exons
 #                                                <reference/gencode.v50.basic.exons.bed>: the cDNA read check
 #                                                of each hit with the sample's BAM, as step 06 does)
 #    --tools '...,expansion_hunter'            + --expansion_catalog (and a sex column)
