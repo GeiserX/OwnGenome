@@ -141,7 +141,7 @@ ibd_segments() {
   fi
   run_in --rw "$OUT" --cpus 1 --memory 2g -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$OG_IMAGE" \
     /pgp-bin/og family ibd --pedigree "${OUT_C}/pedigree.tsv" --chroms "${C}/chroms.txt" \
-      --maps "${P}/maps" --phased "$C" --ibd "$C" --out-dir "$OUT_C" || return 1
+      --maps "${P}/maps" --phased "$C" --ibd "$C" --observed "$C" --out-dir "$OUT_C" || return 1
   echo "Shared segments: ${OUT}/ibd_pairs.tsv, ${OUT}/ibd_segments.tsv"
 }
 
