@@ -19,7 +19,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use crate::text::{info_get, is_digits, nth, split};
+use crate::text::{info_get, is_digits, nth, split, underscores_as_spaces};
 use crate::{CallFloor, ReviewStatus, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
@@ -121,16 +121,6 @@ pub fn subset(mut input: impl BufRead, out: &mut impl Write) -> io::Result<()> {
     }
 }
 
-/// `_` as spaces, or `.` for an empty value.
-fn words(v: &[u8]) -> Vec<u8> {
-    if v.is_empty() || v == b"." {
-        return b".".to_vec();
-    }
-    v.iter()
-        .map(|&c| if c == b'_' { b' ' } else { c })
-        .collect()
-}
-
 /// ClinVar's placeholders for a submission that names no condition.
 fn placeholder(name: &[u8]) -> bool {
     let n = name.to_ascii_lowercase();
@@ -230,7 +220,7 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
         &gene,
         if id.is_empty() { &b"."[..] } else { id },
         ReviewStatus::parse(rev).stars().to_string().as_bytes(),
-        &words(rev),
+        &underscores_as_spaces(rev),
         &submissions,
         plp_submissions(conf).to_string().as_bytes(),
         &names,
