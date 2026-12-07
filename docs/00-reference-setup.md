@@ -367,7 +367,7 @@ The most widely used deleteriousness metric. Scores all possible SNVs genome-wid
 
 > **License:** Free for non-commercial/academic use. Commercial use requires a license from the University of Washington. The pipeline does not redistribute CADD data — users download directly from the source.
 
-> **Note:** CADD TSVs use chromosome names without `chr` prefix (1, 2, 3...). vcfanno handles this via column mapping in the TOML config — no manual renaming needed.
+> **Note:** CADD TSVs use chromosome names without `chr` prefix (1, 2, 3...). Step 30 handles this itself, with no manual renaming: the script annotates CADD in a pass with the `chr` prefix stripped and then restored, and the Nextflow module relies on vcfanno's tabix reader, which retries a region with the other naming ([details](30-vcfanno.md#chromosome-naming-mismatch)).
 
 ### SpliceAI Pre-scored — ~91 GB
 
