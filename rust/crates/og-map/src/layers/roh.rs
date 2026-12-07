@@ -30,7 +30,9 @@ pub enum Art {
     Centromere = 1,
     /// On a male's single X, where every site reads homozygous.
     OneX = 2,
-    /// On a male's single Y, for the same reason.
+    /// On the Y, which is never two alike copies: a male has one, and a
+    /// run there for a female or a person of unknown sex comes from
+    /// misplaced reads.
     OneY = 3,
 }
 
@@ -165,7 +167,7 @@ pub fn parse(
         let c = &reference.chroms[chrom];
         let art = if sex == Sex::Male && c.name == "chrX" {
             Art::OneX
-        } else if sex == Sex::Male && c.name == "chrY" {
+        } else if c.name == "chrY" {
             Art::OneY
         } else if 2 * c.masked_overlap(s, e) > e - s {
             Art::Centromere
@@ -271,13 +273,14 @@ RG\tDEMO-001\tchr13\t1\t20000000\t20000000\t9000\t60
     }
 
     #[test]
-    fn x_and_y_are_flagged_only_for_a_male() {
+    fn x_is_flagged_only_for_a_male_and_y_for_everyone() {
         for sex in [Sex::Female, Sex::Unknown] {
             let (rows, _) = parse_text(TEXT, sex).unwrap();
-            for k in [22, 23] {
-                let r = rows.iter().find(|r| r.chrom == k).unwrap();
-                assert_eq!((r.art, r.long), (Art::None, true), "{sex:?} {k}");
-            }
+            let x = rows.iter().find(|r| r.chrom == 22).unwrap();
+            assert_eq!((x.art, x.long), (Art::None, true), "{sex:?} X");
+            // A Y run is never a long run of homozygosity, whatever the sex.
+            let y = rows.iter().find(|r| r.chrom == 23).unwrap();
+            assert_eq!((y.art, y.long), (Art::OneY, false), "{sex:?} Y");
         }
     }
 

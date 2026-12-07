@@ -1,0 +1,1 @@
+- The genome map no longer draws a run of homozygosity on the Y as a long run for a female or a person of unknown sex. The Y never has two alike copies, so every Y run is now marked as not a real run, as it already was for a male.
