@@ -1,0 +1,1 @@
+- Traits: the EDAR rs3827760 (V370A) row no longer says 370Val is the usual form everywhere outside East Asia. Its reading and note now say 370Ala is common in East Asian and Indigenous American populations and rare in European and African ones, citing Kamberov et al. 2013 (PMID 23415220) beside the hair-thickness study.
