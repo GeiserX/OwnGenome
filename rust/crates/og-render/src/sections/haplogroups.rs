@@ -44,7 +44,9 @@ pub fn contamination_text(sec: &Section<'_>) -> Result<String, Malformed> {
     let word = match status {
         Value::Str(s) => match s.as_str() {
             "YES" => "YES, two mtDNA haplogroups in the reads (another person's DNA?)".to_owned(),
-            "NO" => "no".to_owned(),
+            // Haplocheck finds a mix only when the two lineages differ at
+            // enough tree positions: a mix within one maternal line is unseen.
+            "NO" => "no mix of distinguishable mtDNA lineages found (a mix within one maternal line can go unseen)".to_owned(),
             "ND" => "not determined".to_owned(),
             _ => s.clone(),
         },
