@@ -52,6 +52,7 @@
     out.push([seq + ' genome' + (seq === 1 ? '' : 's') + ' of this family are read together here. ', false]);
     (st.couples || []).forEach(function (c) {
       if (c.closed) { out.push([c.a + ' and ' + c.b + '’s carrier screen stays closed in chapter III. ', false]); return; }
+      if (!c.screened && c.report) { out.push([c.a + ' and ' + c.b + '’s gene table is missing, so their findings are not counted here: read their couple report. ', true]); return; }
       if (!c.screened) { out.push([c.a + ' and ' + c.b + ' are not screened as a couple yet. ', false]); return; }
       if (c.shared) { out.push([c.a + ' and ' + c.b + ' have findings in the same ' + c.shared + ' gene' + (c.shared > 1 ? 's' : '') + '. Chapter III explains each finding. ', true]); }
       else { out.push([c.a + ' and ' + c.b + ' have no shared autosomal findings in the gene table. ', false]); }
@@ -182,6 +183,12 @@
       // A couple with a partner whose report is closed (core.js): the screen is that partner's data.
       if (c.closed) {
         p.textContent = c.a + ' and ' + c.b + ': the carrier screen stays closed while a partner’s report is closed.';
+        add(s, p);
+        return;
+      }
+      if (!c.screened && c.report) {
+        p.textContent = c.a + ' and ' + c.b + ': the gene table is missing, so the findings are not counted. ';
+        add(p, el('a', { href: c.report }, 'Read the couple report'));
         add(s, p);
         return;
       }

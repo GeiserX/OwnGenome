@@ -313,6 +313,42 @@ fn family_a_state_is_what_the_steps_wrote() {
     );
 }
 
+/// The couple counts come from step 39's gene table. A couple report kept
+/// without its table is not a screen with no findings: the couple is not
+/// screened, its report stays linked, and only a table with a header and
+/// no rows counts zero.
+#[test]
+fn a_couple_report_without_its_gene_table_counts_nothing() {
+    let root = genome();
+    let tsv = root.join("family_a/couple_father_a_mother_a.tsv");
+    let head = fs::read_to_string(&tsv)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .to_owned();
+    fs::remove_file(&tsv).unwrap();
+    let s = state(&root, "family_a");
+    assert_eq!(
+        list(at(&s, &["couples"]))[0],
+        j(
+            r#"{"a": "father_a", "b": "mother_a", "report": "/family/family_a/couple_father_a_mother_a.md",
+               "table": null, "screened": false, "shared": 0, "x_linked": 0}"#
+        ),
+        "a report alone does not make the couple screened"
+    );
+    fs::write(&tsv, format!("{head}\n")).unwrap();
+    let s = state(&root, "family_a");
+    assert_eq!(
+        list(at(&s, &["couples"]))[0],
+        j(
+            r#"{"a": "father_a", "b": "mother_a", "report": "/family/family_a/couple_father_a_mother_a.md",
+               "table": "/family/family_a/couple_father_a_mother_a.tsv", "screened": true, "shared": 0, "x_linked": 0}"#
+        ),
+        "a table with no rows is a screen with no findings"
+    );
+}
+
 #[test]
 fn control_a_swapped_parent_in_the_state() {
     let root = genome();

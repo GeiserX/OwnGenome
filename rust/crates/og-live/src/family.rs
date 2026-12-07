@@ -516,16 +516,17 @@ pub fn family_state(name: &str, d: &Path) -> Result<Value, Unreadable> {
     for (a, b, base) in couple_names(&people) {
         let rows = couple_rows(d, &base, opted_out.contains(&a) || opted_out.contains(&b))?;
         let count = |w: &str| rows.iter().filter(|r| cell(r, "result") == Some(w)).count() as i128;
-        let md = format!("{base}.md");
+        let (md, tsv) = (format!("{base}.md"), format!("{base}.tsv"));
+        // The counts come from the gene table, so only the table makes the
+        // couple screened: a report without it would read as zero findings.
+        let table = link(&tsv);
+        let screened = table != Value::Null;
         couples.push(obj([
             ("a", s(&a)),
             ("b", s(&b)),
             ("report", link(&md)),
-            ("table", link(&format!("{base}.tsv"))),
-            (
-                "screened",
-                Value::Bool(!rows.is_empty() || (is_file(&d.join(&md)) && inside(&d.join(&md), d))),
-            ),
+            ("table", table),
+            ("screened", Value::Bool(screened)),
             ("shared", Value::Int(count("shared"))),
             ("x_linked", Value::Int(count("x_linked"))),
         ]));

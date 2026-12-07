@@ -1,0 +1,1 @@
+- The live family page counts a couple as screened only when step 39's gene table is there. A couple report kept without its table used to read "no shared autosomal findings in the gene table" and "0 shared-gene findings"; the page now says the gene table is missing and links the couple report.
