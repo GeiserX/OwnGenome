@@ -250,7 +250,17 @@ pub fn card(sec: &Section<'_>, mut c: Card) -> Result<Card, Malformed> {
     if !note.is_empty() {
         c.stale.push(note);
     }
+    // A step that ran but could not assess the sample (step 06 on a VCF with
+    // no called genotype) gives its reason as the note of a missing section.
+    let not_assessed = match sec.note {
+        Value::Str(n) if sec.state == State::Missing && n.starts_with("not assessed") => Some(n),
+        _ => None,
+    };
+    if let Some(n) = not_assessed {
+        c.stale.push(n.clone());
+    }
     let status = match sec.state {
+        State::Missing if not_assessed.is_some() => Some(("Not assessed", Colour::Gray)),
         State::Missing => Some(("Not run", Colour::Gray)),
         State::Failed => Some(("Failed", Colour::Red)),
         State::Unreadable => Some(("Unreadable", Colour::Gray)),

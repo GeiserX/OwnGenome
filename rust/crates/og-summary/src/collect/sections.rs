@@ -215,6 +215,11 @@ impl Coverage {
 /// selected that wrote nothing for the sample.
 pub const SELECTED_NO_RESULT: &str = "selected, no result";
 
+/// How a step's reason file starts when the step ran but could not assess
+/// the sample (step 06 on a VCF with no called genotype): the section is
+/// `missing`, its note is the reason, and its `not_run` line gives it.
+pub const NOT_ASSESSED: &str = "not assessed";
+
 /// The sections whose step the run selected and that have no file, in the
 /// order of `sections`, each with a note that says so.
 ///
@@ -253,6 +258,10 @@ pub fn selected_no_result(
     for s in sections.iter_mut().filter(|s| {
         let key = s.spec.key;
         s.state == State::Missing
+            && !s
+                .note
+                .as_deref()
+                .is_some_and(|n| n.starts_with(NOT_ASSESSED))
             && !skip.contains(&key)
             && (declared_sex == Some("male") || !MALE_ONLY.contains(&key))
     }) {

@@ -58,6 +58,7 @@ workflow PGX {
     ch_clinvar_scan = Channel.empty()
     ch_clinvar_deep = Channel.empty()
     ch_clinvar_conf = Channel.empty()
+    ch_clinvar_not_assessed = Channel.empty()
     // --tools less what an exome leaves out (Cyrius: workflows/exome.nf)
     def tools = selected_tools()
 
@@ -87,6 +88,7 @@ workflow PGX {
         ch_clinvar_hits = CLINVAR_SCREEN.out.isec_dir
         ch_clinvar_deep = CLINVAR_SCREEN.out.deep_intronic
         ch_clinvar_conf = CLINVAR_SCREEN.out.conflicting
+        ch_clinvar_not_assessed = CLINVAR_SCREEN.out.not_assessed
         ch_versions    = ch_versions.mix(CLINVAR_SCREEN.out.versions)
 
         // Step 06's cDNA read check: each sample's hits with its BAM, or []
@@ -257,6 +259,7 @@ workflow PGX {
     clinvar_cdna_scan    = ch_clinvar_scan        // [meta, <id>_clinvar_cdna_scan.tsv]
     clinvar_deep_intronic = ch_clinvar_deep       // [meta, <id>_clinvar_deep_intronic.tsv]
     clinvar_conflicting  = ch_clinvar_conf        // [meta, <id>_clinvar_conflicting.tsv]
+    clinvar_not_assessed = ch_clinvar_not_assessed // [meta, <id>_clinvar_not_assessed.txt], a VCF with no called genotype
     pharmcat_html        = ch_pharmcat_html
     pharmcat_json        = ch_pharmcat_json
     pypgx_results        = ch_pypgx_results

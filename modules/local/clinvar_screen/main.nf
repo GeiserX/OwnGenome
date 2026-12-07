@@ -85,12 +85,16 @@ process CLINVAR_SCREEN {
     output:
     // The emit keeps its old name (isec_dir) so workflows/pgx.nf needs no change;
     // it now carries the annotated hits VCF, not the isec directory.
-    tuple val(meta), path("${meta.id}_clinvar_hits.vcf"), emit: isec_dir
-    tuple val(meta), path("${meta.id}_clinvar_hits.tsv"), emit: hits_tsv
+    // The hits and their tables are optional: a VCF with no called genotype
+    // on the shared contigs writes none of them, only
+    // <id>_clinvar_not_assessed.txt with the reason the report shows.
+    tuple val(meta), path("${meta.id}_clinvar_hits.vcf"), optional: true, emit: isec_dir
+    tuple val(meta), path("${meta.id}_clinvar_hits.tsv"), optional: true, emit: hits_tsv
     tuple val(meta), path("*_pass.vcf.gz"),      emit: pass_vcf
     tuple val(meta), path("*_pass.vcf.gz.tbi"),  emit: pass_vcf_index
-    tuple val(meta), path("${meta.id}_clinvar_deep_intronic.tsv"), emit: deep_intronic
-    tuple val(meta), path("${meta.id}_clinvar_conflicting.tsv"), emit: conflicting
+    tuple val(meta), path("${meta.id}_clinvar_deep_intronic.tsv"), optional: true, emit: deep_intronic
+    tuple val(meta), path("${meta.id}_clinvar_conflicting.tsv"), optional: true, emit: conflicting
+    tuple val(meta), path("${meta.id}_clinvar_not_assessed.txt"), optional: true, emit: not_assessed
     path "versions.yml",                         emit: versions
 
     when:
@@ -176,17 +180,21 @@ process CLINVAR_SCREEN {
     # The hits need genotype calls: a record counts when its GT holds an
     # allele index (0/0, ./1 and a haploid 1 do; ./. and . do not). With none,
     # every ClinVar allele would read as not carried and the screen would
-    # report zero hits, so it stops (as scripts/06 does).
+    # report zero hits. So it writes the reason file instead of the hits and
+    # ends there, and the report reads the screen as not assessed (as
+    # scripts/06 does).
     bcftools view -h ${meta.id}_pass.vcf.gz > pass_header.txt
     CALLED=0
     if grep -q '^##FORMAT=<ID=GT,' pass_header.txt && [ -n "\$(bcftools query -l ${meta.id}_pass.vcf.gz)" ]; then
         CALLED=\$(bcftools view -H -i 'GT~"[0-9]"' ${meta.id}_pass.vcf.gz | wc -l | tr -d ' ')
     fi
     if [ "\${CALLED}" -eq 0 ]; then
-        echo "ERROR: ${vcf} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
-        echo "The ClinVar screen cannot tell which alleles this sample carries, so it stops instead of reporting zero hits." >&2
+        echo "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)" > ${meta.id}_clinvar_not_assessed.txt
+        echo "WARNING: ${vcf} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
+        echo "The ClinVar screen cannot tell which alleles this sample carries, so the report reads it as not assessed instead of zero hits." >&2
         echo "Use a VCF with this sample's genotype calls." >&2
-        exit 1
+        printf '"%s":\\n    bcftools: %s\\n' "${task.process}" "${task.container.replaceFirst(/^[^:@]+[:@]/, '')}" > versions.yml
+        exit 0
     fi
 
     # Step 2b: the combined alleles. A caller can write one complex allele (a

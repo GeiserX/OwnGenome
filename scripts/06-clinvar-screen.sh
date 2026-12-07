@@ -71,6 +71,9 @@ GVCF="${GENOME_DIR}/${SAMPLE}/${VCF_DIR}/${SAMPLE}.g.vcf.gz"
 SITES=${CLINVAR_ALWAYS_REPORT:-${PGP_ROOT}/assets/deep_intronic_sites.tsv}
 DEEP_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_deep_intronic.tsv"
 SCAN_TSV="${OUTPUT_DIR}/${SAMPLE}_clinvar_cdna_scan.tsv"
+# Why the screen could not assess this sample, when it could not; og summary
+# collect reads it as the ClinVar section's reason
+NOT_ASSESSED="${OUTPUT_DIR}/${SAMPLE}_clinvar_not_assessed.txt"
 MIN_GQ=${CLINVAR_MIN_GQ:-30}
 MIN_DP=${CLINVAR_MIN_DP:-10}
 for v in "CLINVAR_MIN_GQ=${MIN_GQ}" "CLINVAR_MIN_DP=${MIN_DP}"; do
@@ -246,8 +249,10 @@ fi
 # index (0/0, ./1 and a haploid 1 do; ./. and . do not). The check runs on the
 # records of the contigs the VCF shares with ClinVar, before any position is
 # matched. With none, every ClinVar allele would read as not carried and the
-# screen would report zero hits, so it stops. A sites-only VCF (no sample or
-# no GT) has none.
+# screen would report zero hits, so it reports the screen as not assessed and
+# ends there (exit 0). A sites-only VCF (no sample or no GT) has none.
+# The reason the reports show; the Nextflow module writes the same line.
+CLINVAR_NOT_ASSESSED_REASON="not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)"
 # shellcheck disable=SC2016  # the container's bash expands $1 and $h
 CALLED=$(bcftools_run bash -o pipefail -c '
   h=$(bcftools view -h "$1")
@@ -258,15 +263,17 @@ CALLED=$(bcftools_run bash -o pipefail -c '
   fi' _ "$(cpath "$PASS_VCF")" | tr -d ' ')
 if [ "$CALLED" -eq 0 ]; then
   # An earlier run's results would read as this sample's current screen:
-  # the reports take the hits file as assessed. They go, so the screen reads
-  # as not done (not assessed), never as the old answer.
+  # the reports take the hits file as assessed. They go, and the reason file
+  # says why the screen is not assessed, never zero hits or the old answer.
   rm -f "$HITS" "$HITS_TSV" "$CONFLICTING_TSV" "$CDNA_TSV" "$DEEP_TSV" "$SCAN_TSV"
-  echo "ERROR: ${VCF} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
-  echo "  The ClinVar screen cannot tell which alleles this sample carries, so it stops instead of reporting zero hits." >&2
-  echo "  The results of an earlier screen of ${SAMPLE} were removed: this sample is not assessed." >&2
+  echo "${CLINVAR_NOT_ASSESSED_REASON}" > "$NOT_ASSESSED"
+  echo "WARNING: ${VCF} has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)." >&2
+  echo "  The ClinVar screen cannot tell which alleles this sample carries, so it reports the screen as not assessed instead of zero hits." >&2
+  echo "  The results of an earlier screen of ${SAMPLE} were removed, and ${NOT_ASSESSED} says why." >&2
   echo "  Use a VCF with this sample's genotype calls." >&2
-  exit 1
+  exit 0
 fi
+rm -f "$NOT_ASSESSED"
 
 # Step 2b: the combined alleles. A caller can write one complex allele (a
 # delins) as two records a few bases apart on the same haplotype; matched one by

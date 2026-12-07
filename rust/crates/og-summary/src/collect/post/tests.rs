@@ -383,3 +383,61 @@ fn without_only_the_command_writes_summary_json_in_the_folder() {
     assert_eq!(code, 2);
     assert!(err.contains("--only needs --out"), "{err}");
 }
+
+#[test]
+fn a_screen_that_could_not_assess_the_sample_gives_its_reason() {
+    // Step 06 on a VCF with no called genotype writes no hits, only the
+    // reason: ClinVar is missing with that reason, never zero hits.
+    let d = Dir::new("post-not-assessed");
+    let reason = "not assessed: the VCF has no called genotype on the contigs it shares with ClinVar (no GT, or GT ./. throughout)";
+    d.put(
+        "S/clinvar/S_clinvar_not_assessed.txt",
+        &format!("{reason}\n"),
+    );
+    // The run selected clinvar: the reason stays, not "selected, no result".
+    d.put("S/run_manifest.tsv", "run\ttools\tclinvar\n");
+    d.put(
+        "assets/steps.tsv",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../assets/steps.tsv"
+        )),
+    );
+    let v = summary(&d);
+    for key in ["clinvar", "carrier", "acmg_sf"] {
+        assert_eq!(
+            word(at(&v, &["sections", key, "state"])),
+            "missing",
+            "{key}"
+        );
+        assert_eq!(
+            at(&v, &["sections", key, "note"]),
+            &Value::Str(reason.into()),
+            "{key}"
+        );
+    }
+    let not_run = texts(at(&v, &["not_run"]));
+    assert!(
+        not_run.contains(&format!("ClinVar screen ({reason})")),
+        "{not_run:?}"
+    );
+    // A called 0/0 VCF: the screen wrote a hits file with no record, an
+    // assessed zero.
+    std::fs::remove_file(d.path("S/clinvar/S_clinvar_not_assessed.txt")).unwrap();
+    d.put(
+        "S/clinvar/S_clinvar_hits.vcf",
+        "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n",
+    );
+    let v = summary(&d);
+    assert_eq!(word(at(&v, &["sections", "clinvar", "state"])), "ok");
+    assert_eq!(
+        at(&v, &["sections", "clinvar", "data", "count"]),
+        &Value::Int(0)
+    );
+    assert!(
+        !texts(at(&v, &["not_run"]))
+            .iter()
+            .any(|x| x.starts_with("ClinVar screen")),
+        "{v:?}"
+    );
+}

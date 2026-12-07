@@ -369,7 +369,8 @@ fn in_order(mut sections: Vec<Section>) -> Vec<Section> {
 }
 
 /// The steps whose section has no file, with " (step N failed)" for a step
-/// that failed in the last run and " (selected, no result)" for one the run
+/// that failed in the last run, the reason for one that could not assess the
+/// sample ("not assessed: ...") and " (selected, no result)" for one the run
 /// selected (`selected`, section keys).
 fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
     sections
@@ -379,6 +380,12 @@ fn not_run(sections: &[Section], selected: &[&str]) -> Vec<String> {
         .map(|s| {
             if s.state == State::Failed {
                 format!("{} (step {} failed)", s.spec.title, s.spec.step)
+            } else if let Some(note) = s
+                .note
+                .as_deref()
+                .filter(|n| n.starts_with(super::sections::NOT_ASSESSED))
+            {
+                format!("{} ({note})", s.spec.title)
             } else if selected.contains(&s.spec.key) {
                 format!("{} ({})", s.spec.title, super::sections::SELECTED_NO_RESULT)
             } else {

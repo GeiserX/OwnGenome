@@ -17,7 +17,7 @@ use super::carrier::Carrier;
 use super::clinical::{Clinical, Slivar};
 use super::clinvar::{ClinVar, Floor, HitsVcf, has_array_header};
 use super::cpsr::{self, Cpsr};
-use super::model::{Section, Spec, Summary};
+use super::model::{Section, Spec, State, Summary};
 use super::pgx::{Cpic, Cyp2d6, Cyrius, PgxFileStamp, PharmCat, Pypgx, read_pharmcat_report};
 use super::phase::{Context, Scope};
 use super::scan::FolderIndex;
@@ -604,10 +604,22 @@ pub fn read(input: &Input, folder: &Folder) -> Vec<Section> {
     let reads = [
         clinvar, carrier, acmg_sf, pharmcat, cpic, pypgx, cyrius, cpsr, clinical, slivar,
     ];
+    // Step 06 ran but could not assess the sample (a VCF with no called
+    // genotype): it wrote no hits, only the reason, which its sections give.
+    let not_assessed = one(format!("clinvar/{s}_clinvar_not_assessed.txt"))
+        .and_then(|(p, _)| fs::read_to_string(p).ok())
+        .and_then(|t| t.lines().next().map(|l| l.trim().to_owned()))
+        .filter(|l| l.starts_with(super::sections::NOT_ASSESSED));
     GROUP_B
         .iter()
         .zip(reads)
-        .map(|(spec, r)| Section::new(*spec, r, folder.run.as_ref()))
+        .map(|(spec, r)| {
+            let mut sec = Section::new(*spec, r, folder.run.as_ref());
+            if sec.state == State::Missing && spec.step == "06" && sec.note.is_none() {
+                sec.note.clone_from(&not_assessed);
+            }
+            sec
+        })
         .collect()
 }
 
