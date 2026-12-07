@@ -1,0 +1,1 @@
+- Results guides: the typical number of variants in a genome now reads "about 4 to 5 million PASS calls", the same range the report gives, with a note that genomes of African ancestry have more and that all VCF records, filtered calls included, run higher. The guides said 4.5 to 5.5 million without saying what was counted.
