@@ -66,6 +66,10 @@ fn plink_memory_comes_from_the_memtotal_kb() {
     assert_eq!(plink_mem_mb(Some(&meminfo("abc")), None), "0");
     assert_eq!(plink_mem_mb(Some(&meminfo("4096kB")), None), "3");
     assert_eq!(plink_mem_mb(Some("MemTotal:\n"), None), "0");
+    // Only blanks and tabs come before the number: a carriage return or a
+    // form feed leaves no number to read.
+    assert_eq!(plink_mem_mb(Some(&meminfo("\r4096")), None), "0");
+    assert_eq!(plink_mem_mb(Some(&meminfo("\x0c4096")), None), "0");
     // No MemTotal line, or two: 8000.
     assert_eq!(plink_mem_mb(Some("MemFree: 1 kB\n"), None), "8000");
     assert_eq!(
@@ -80,7 +84,7 @@ fn plink_memory_comes_from_the_memtotal_kb() {
 #[test]
 fn archaic_indels_are_widened_from_their_position() {
     let segdups = "585\tchr20\t1000\t2000\tx\n585\tchr21\t1\t2\tx\n";
-    let indels = "100\tA\tAT\n7\tACG\tA,AC\n12ab\tA\tAT\n\tA\tAT\nx\tA\tAT\n";
+    let indels = "100\tA\tAT\n7\tACG\tA,AC\n12ab\tA\tAT\n\tA\tAT\nx\tA\tAT\n\r100\tA\tAT\n";
     let got = String::from_utf8(archaic_exclude(segdups, indels, "20")).unwrap();
     assert_eq!(
         got,
@@ -114,6 +118,19 @@ fn locus_checks_read_fai_lengths_and_bed_coordinates() {
         bad_locus("chr1\tx\n", "chr1\t1\t100\tA\n", "l.bed").as_deref(),
         Some("l.bed:1")
     );
+    // Blanks before a length are skipped, but a carriage return, a
+    // vertical tab or a form feed is not: such a length reads 0.
+    assert_eq!(
+        bad_locus("chr1\t 100\n", "chr1\t1\t100\tA\n", "l.bed"),
+        None
+    );
+    for fai in ["chr1\t\r100\n", "chr1\t\x0b100\n", "chr1\t\x0c100\n"] {
+        assert_eq!(
+            bad_locus(fai, "chr1\t1\t100\tA\n", "l.bed").as_deref(),
+            Some("l.bed:1"),
+            "{fai:?}"
+        );
+    }
 }
 
 #[test]

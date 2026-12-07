@@ -65,3 +65,13 @@ output_has docker-low-mem '^  Give Docker more memory, or set GRIDSS_MIN_MEM_GB 
 if gridss_started; then
   fail "GRIDSS was started although Docker has less memory than it needs"
 fi
+
+# --- Docker reporting 0 bytes: skipped, as before ----------------------------
+: > "$FAKE_DOCKER_LOG"
+FAKE_DOCKER_MEM_BYTES=0 \
+  run_expect 0 docker-zero-mem "${SCRIPTS}/04b-gridss.sh" sample1
+output_has docker-zero-mem '^SKIPPED: Docker has 0 GB of memory; GRIDSS needs 32 GB\.$'
+output_lacks docker-zero-mem 'could not read'
+if gridss_started; then
+  fail "GRIDSS was started although Docker reports no memory"
+fi

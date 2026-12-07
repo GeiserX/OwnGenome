@@ -85,6 +85,21 @@ control one-not-red 1 101 "$red_log" "$BEFORE" r9_ a b keep
 grep -q 'missing red control r9_keep' "${WORK}/one-not-red.out" || fail "one-not-red: no reason given"
 control ok-failed 1 101 "$red_log" "$BEFORE" r9_ a -- b
 grep -q 'positive control r9_b did not pass' "${WORK}/ok-failed.out" || fail "ok-failed: no reason given"
+# Only libtest's own result lines count: a diagnostic that names a test and
+# a status is not a result.
+control ok-only-in-a-note 1 101 'note: r9_keep was expected to be ok\ntest personal::r9_a ... FAILED\n' \
+  "$BEFORE" r9_ a -- keep
+grep -q 'positive control r9_keep did not pass' "${WORK}/ok-only-in-a-note.out" || fail "ok-only-in-a-note: no reason given"
+control red-only-in-a-note 1 101 'note: r9_b ... FAILED last time\ntest personal::r9_a ... FAILED\n' \
+  "$BEFORE" r9_ a b
+grep -q 'missing red control r9_b' "${WORK}/red-only-in-a-note.out" || fail "red-only-in-a-note: no reason given"
+# Each run keeps its saved copies in its own directory under RUNNER_TEMP and
+# leaves nothing there.
+mkdir -p "${WORK}/runner-temp"
+(cd "${R}/rust" && FAKE_RC=101 FAKE_LOG="$red_log" FAKE_SEEN="${WORK}/seen" CARGO="${WORK}/bin/cargo" \
+  RUNNER_TEMP="${WORK}/runner-temp" bash "$SCRIPT" "$BEFORE" r9_ a b) > "${WORK}/runner-temp.out" 2>&1 \
+  || fail "runner-temp: $(cat "${WORK}/runner-temp.out")"
+[ -z "$(ls -A "${WORK}/runner-temp")" ] || fail "runner-temp: left $(ls -A "${WORK}/runner-temp")"
 control short-commit 2 101 "$red_log" "${BEFORE:0:12}" r9_ a
 control no-tests 2 101 "$red_log" "$BEFORE" r9_
 

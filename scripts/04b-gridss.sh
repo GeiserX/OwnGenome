@@ -105,7 +105,11 @@ fi
 GRIDSS_MIN_MEM_GB=${GRIDSS_MIN_MEM_GB:-32}
 ENGINE_NAME=Docker
 [ "${CONTAINER_ENGINE##*/}" != podman ] || ENGINE_NAME=Podman
-if ENGINE_MEM=$(container_memory_bytes "$CONTAINER_ENGINE"); then
+# A Docker that reports a MemTotal of 0 is still skipped, as before; the
+# shared reader treats 0 as no reading.
+ENGINE_MEM=$(container_memory_bytes "$CONTAINER_ENGINE") \
+  || ENGINE_MEM=$("$CONTAINER_ENGINE" info --format '{{.MemTotal}}' 2>/dev/null) || ENGINE_MEM=
+if [[ "$ENGINE_MEM" =~ ^[0-9]+$ ]]; then
   if [ $((ENGINE_MEM / 1000000000)) -lt "$GRIDSS_MIN_MEM_GB" ]; then
     echo "SKIPPED: ${ENGINE_NAME} has $((ENGINE_MEM / 1000000000)) GB of memory; GRIDSS needs ${GRIDSS_MIN_MEM_GB} GB."
     echo "  Give ${ENGINE_NAME} more memory, or set GRIDSS_MIN_MEM_GB to try with less."

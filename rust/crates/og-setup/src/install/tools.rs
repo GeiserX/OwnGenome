@@ -1210,6 +1210,12 @@ pub fn megane_kmers(r: &Run, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 
 // --- --locityper-data ---------------------------------------------------------------
 
+/// awk's number of a string (`keep::awk_number`), after blanks, tabs and
+/// newlines only: what this installer's own parser skipped.
+pub fn awk_num(s: &str) -> f64 {
+    keep::awk_number_after(b" \t\n", s.as_bytes())
+}
+
 /// The records of TEXT as awk reads them: split at '\n', a last line with
 /// no newline still a record.
 fn records(text: &str) -> Vec<&str> {
@@ -1241,9 +1247,9 @@ pub fn bad_locus(fai: &str, loci: &str, name: &str) -> Option<String> {
             || !whole(f[1])
             || !whole(f[2])
             || f[3].is_empty()
-            || keep::awk_number(f[1].as_bytes()) >= keep::awk_number(f[2].as_bytes())
+            || awk_num(f[1]) >= awk_num(f[2])
             || !len.contains_key(f[0])
-            || keep::awk_number(f[2].as_bytes()) > keep::awk_number(len[f[0]].as_bytes());
+            || awk_num(f[2]) > awk_num(len[f[0]]);
         if bad {
             return Some(format!("{name}:{}", i + 1));
         }
@@ -1270,11 +1276,7 @@ pub fn kept_loci(loci: &str) -> Vec<String> {
 pub fn jellyfish_size(fai: &str) -> String {
     let n: f64 = records(fai)
         .iter()
-        .map(|r| {
-            r.split_whitespace()
-                .nth(1)
-                .map_or(0.0, |x| keep::awk_number(x.as_bytes()))
-        })
+        .map(|r| r.split_whitespace().nth(1).map_or(0.0, awk_num))
         .sum();
     let n = if n < 10_000_000.0 { 10_000_000.0 } else { n };
     format!("{n:.0}")
@@ -1288,8 +1290,8 @@ pub fn panel_regions(loci: &[String]) -> String {
         .iter()
         .map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            let s = (keep::awk_number(f.get(1).unwrap_or(&"").as_bytes()) - 250_000.0).max(0.0);
-            let e = keep::awk_number(f.get(2).unwrap_or(&"").as_bytes()) + 250_000.0;
+            let s = (awk_num(f.get(1).unwrap_or(&"")) - 250_000.0).max(0.0);
+            let e = awk_num(f.get(2).unwrap_or(&"")) + 250_000.0;
             ((*f.first().unwrap_or(&"")).to_owned(), s, e)
         })
         .collect();

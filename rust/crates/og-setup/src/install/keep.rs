@@ -377,8 +377,15 @@ pub(super) fn done_with_under_lock(f: &str, out: &mut dyn Write, err: &mut dyn W
 /// when there is none. Like gawk, no hexadecimal and no bare inf or nan.
 /// Every og setup installer that reads a field as awk would reads it here.
 pub fn awk_number(s: &[u8]) -> f64 {
+    awk_number_after(b" \t\n\r\x0b\x0c", s)
+}
+
+/// [`awk_number`], skipping only the leading bytes in BLANKS. Each caller
+/// keeps the blanks its own parser skipped before the parsers were merged,
+/// so a field such as "\r100" reads as it always did there.
+pub fn awk_number_after(blanks: &[u8], s: &[u8]) -> f64 {
     let mut i = 0;
-    while i < s.len() && matches!(s[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+    while i < s.len() && blanks.contains(&s[i]) {
         i += 1;
     }
     let start = i;
