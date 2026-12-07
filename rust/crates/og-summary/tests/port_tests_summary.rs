@@ -614,11 +614,23 @@ fn lineage_reads_both_y_placements_and_the_contamination_check() {
     expect(y, "path.1.Branch", r#""R-FT12345""#);
     put_unplaced_y(&d);
     let summary = d.collect();
+    // NA with 3 valid markers: Yleaf read markers and rejected every
+    // placement, which is not a lack of markers.
     expect(
         data(&summary, "y_haplogroup"),
         "haplogroup",
+        r#""no placement passed Yleaf's quality checks""#,
+    );
+    d.put(
+        "y_haplogroup/S_y_haplogroup.txt",
+        "Sample_name\tHg\tHg_marker\tTotal_reads\tValid_markers\tQC-score\tQC-1\tQC-2\tQC-3\nS_sorted\tNA\t\t0\t0\t0\t0\t0\t0\n",
+    );
+    expect(
+        data(&d.collect(), "y_haplogroup"),
+        "haplogroup",
         r#""insufficient markers""#,
     );
+    put_unplaced_y(&d);
     expect(section(&summary, "y_tree"), "state", r#""ok""#);
     let y = data(&summary, "y_tree");
     expect(y, "haplogroup", r#""no branch has a derived call""#);

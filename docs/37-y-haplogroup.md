@@ -65,7 +65,7 @@ Which positive branch is the terminal one. A positive branch with no blocking br
 
 `Ancestral_in_terminal` lists the SNPs of the terminal branch that read ancestral. The sample then shares only part of that branch's block of SNPs, which is a sign of a sub-branch the tree does not have yet; it can also be a read error, so look at the depth before reading much into it. In `_y_tree.txt`, `Hg` is `NA` when no branch has a derived call.
 
-In Yleaf's `_y_haplogroup.txt`, `Hg` is `NA` when too few markers had reads for a call; the step then prints `Y haplogroup: insufficient markers` with the marker count, and both reports say "insufficient markers".
+In Yleaf's `_y_haplogroup.txt`, `Hg` is `NA` when too few markers had reads for a call, or when markers were read but no placement passed Yleaf's quality checks (markers that disagree with every candidate branch). With no valid marker the step prints `Y haplogroup: insufficient markers` and both reports say "insufficient markers". With one or more valid markers they say "no placement passed Yleaf's quality checks", with the marker count and QC-score beside it.
 
 With a call, both reports add the links of the next section, built from the branch name (for `R-M269*(xR-L23)`, Yleaf's mark for "R-M269 but none of these sub-branches", the links use `R-M269`).
 
