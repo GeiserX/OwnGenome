@@ -1,0 +1,1 @@
+- The phenoconversion section and the step 27 guide now say that an inhibitor can act after the last dose (about 5 weeks for fluoxetine, by its FDA label), and ask you to tell your clinician about a drug you stopped.
