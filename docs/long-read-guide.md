@@ -39,7 +39,7 @@ Long reads solve problems that short reads cannot:
 
 ## Pipeline Compatibility
 
-**What the long-read branch covers:** alignment (script 2b), small variants with Clair3 (3e) and structural variants with Sniffles2 (4c). After that, the VCF-based steps below work on the result. Nothing else in this pipeline is long-read specific: no repeat genotyping, no paralog or CYP2D6 resolution, no methylation and no phasing. For those, use the vendor workflows, which run the long-read tools named on this page: PacBio's [HiFi-human-WGS-WDL](https://github.com/PacificBiosciences/HiFi-human-WGS-WDL) and Oxford Nanopore's [wf-human-variation](https://github.com/epi2me-labs/wf-human-variation).
+**What the long-read branch covers:** alignment (script 2b), small variants with Clair3 (3e) and structural variants with Sniffles2 (4c). After that, the VCF-based steps below work on the result. One opt-in step is for PacBio HiFi reads only: [step 35b](35-paralogs.md#step-35b-paralog-genes-from-pacbio-hifi-reads-paraphase) runs Paraphase, which phases the reads of each family of near-identical genes into one haplotype per copy and calls each gene's copy number and phased variants (SMN1/SMN2, HBA1/HBA2, CYP21A2, GBA1, PMS2 and the other genes that page lists). It does not report CYP2D6, and its phasing stays within each gene family. Nothing else in this pipeline is long-read specific: no repeat genotyping, no CYP2D6 resolution, no methylation and no genome-wide phasing. For those, use the vendor workflows, which run the long-read tools named on this page: PacBio's [HiFi-human-WGS-WDL](https://github.com/PacificBiosciences/HiFi-human-WGS-WDL) and Oxford Nanopore's [wf-human-variation](https://github.com/epi2me-labs/wf-human-variation).
 
 Not every step in this pipeline works with long-read data. Here is the full breakdown.
 
@@ -91,7 +91,7 @@ These tools are specifically designed for short-read data and will produce incor
 | 15 | duphold | Adds depth fold-change tags (DHFFC, DHBFC) to Manta's calls and filters on them; reads Manta's VCF and the short-read BAM only | Not needed: Sniffles2 writes its own QUAL and GQ |
 | 18 | CNVpytor | Read-depth model calibrated for short reads | Sniffles2 detects CNVs natively |
 | 19 | Delly | Paired-end and split-read model | Sniffles2 |
-| 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller | Paraphase (long-read CYP2D6 resolver), outside this pipeline (vendor workflows) |
+| 21 | Cyrius (CYP2D6) | Short-read depth-based star allele caller | A long-read CYP2D6 caller in the vendor workflows, outside this pipeline. Step 35b (Paraphase) is in this pipeline for other paralog genes but does not report CYP2D6 |
 
 ---
 
