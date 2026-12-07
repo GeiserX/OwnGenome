@@ -98,11 +98,11 @@ for t in roh telomere_hunter; do [[ ",${TL}," != *",${t},"* ]] || fail "WES, def
 
 # --- 4. the control: a whole genome ----------------------------------------------------------
 printf 'run\tmodel_type\tWES\n' > "$manifest"
-run_expect 0 wgs env TOOLS=roh,telomere_hunter,manta,delly,survivor_merge,mosdepth "${SCRIPTS}/run-all.sh" sample1 male
+run_expect 0 wgs env TOOLS=roh,telomere_hunter,manta,delly,duphold,survivor_merge,mosdepth "${SCRIPTS}/run-all.sh" sample1 male
 require_model 'default WGS after WES' ''
 TL=$(tools_of "$(last_nf)")
-for s in 10 11 16 22; do [ "$(row "$s")" = ok ] || fail "WGS: step ${s} reads '$(row "$s")', want ok"; done
-[ "$TL" = roh,mosdepth,telomere_hunter,manta,delly,survivor_merge ] || fail "WGS: --tools is '${TL}'"
+for s in 10 11 15 16 22; do [ "$(row "$s")" = ok ] || fail "WGS: step ${s} reads '$(row "$s")', want ok"; done
+[ "$TL" = roh,mosdepth,telomere_hunter,manta,delly,duphold,survivor_merge ] || fail "WGS: --tools is '${TL}'"
 [ -z "$(not_run_steps)" ] || fail "WGS: steps read '${NOT_RUN}': $(not_run_steps)"
 output_lacks wgs 'not run: exome'
 # An interval filename can contain text that looks like an option.

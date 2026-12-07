@@ -89,7 +89,9 @@ workflow SV {
     // (workflows/exome.nf).
     //
     ch_duphold_vcf = Channel.empty()
-    if (params.tools && params.tools.split(',').collect{it.trim()}.contains('duphold') && !params.tools.split(',').collect{it.trim()}.contains('manta')) {
+    // The guard reads --tools as this run runs it: an exome does not run
+    // duphold, so it needs no Manta there.
+    if (selected_tools().contains('duphold') && !selected_tools().contains('manta')) {
         error "Tool 'duphold' requires 'manta' output — add 'manta' to --tools or remove 'duphold'."
     }
     if (selected_tools().contains('duphold')) {

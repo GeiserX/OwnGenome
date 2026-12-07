@@ -13,7 +13,8 @@
 #      MITO_DELETIONS (the mtDNA copy number) does not;
 #      survivor_merge keeps its two callers, Manta and Delly;
 #   2. WES with Manta and CNVpytor as the only callers: survivor_merge goes
-#      with CNVpytor, and the run still starts;
+#      with CNVpytor, and the run still starts; WES with duphold and no Manta
+#      starts too, since duphold is not run on an exome;
 #   3. the default (WGS): the WGS model, no regions, 500 bp windows, no
 #      --exome, INDEXCOV and the whole-genome steps run, and AnnotSV reads
 #      duphold's filtered calls;
@@ -109,6 +110,13 @@ L=$(exome_line)
 check "WES, Manta and CNVpytor: the not-run line names survivor_merge" has 'survivor_merge' "$L"
 check "WES, Manta and CNVpytor: no SURVIVOR_MERGE task" test -z "$(grep -E '[ :>]SURVIVOR_MERGE ' "${DIR}/run.log")"
 check "WES, Manta and CNVpytor: Manta still runs" test -n "$(task_sh 'configManta.py options:')"
+
+# An exome does not run duphold, so duphold's need for Manta does not stop it.
+stub_run wes-duphold --model_type WES --capture_bed "$BED" --tools mosdepth,sample_qc,hla_typing,duphold
+check_eq "WES, duphold without Manta: the run exits 0" "$RC" 0
+check "WES, duphold without Manta: the not-run line names duphold" has '[ ,]duphold([,.]|$)' "$(exome_line)"
+check "WES, duphold without Manta: no stop for a missing Manta" lacks "Tool 'duphold' requires 'manta'" "$LOG"
+check "WES, duphold without Manta: no DUPHOLD task" test -z "$(grep -E '(^|[ :>])DUPHOLD ' "${DIR}/run.log")"
 
 # --- 3. a whole genome, the default --------------------------------------------------------
 stub_run wgs --tools "$WES_TOOLS"
