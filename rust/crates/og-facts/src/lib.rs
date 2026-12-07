@@ -152,38 +152,18 @@ fn run(a: &Args, out: &mut dyn Write, err: &mut dyn Write) -> Result<PathBuf, St
     Ok(target)
 }
 
-/// Writes `path` through a temporary file of this call beside it, so a
-/// reader never sees half a file and two writers never share one. The file
-/// is the owner's only (mode 600 on Unix) from the moment it exists: it
-/// holds a person's genome findings.
+/// Writes `path` through [`og_io::write_atomic`], after it makes the
+/// folder. The temporary file beside it is new for each write, so a reader
+/// never sees half a file, two writers never share one, and a name a killed
+/// run left behind is skipped. On Unix the file is the owner's only from the
+/// moment it exists (mode 0600 less the umask, or the stricter mode of the
+/// file it replaces): it holds a person's genome findings. When og runs as
+/// root, `NXF_OWNER` names its owner as the shared writer documents.
 fn write_atomic(path: &Path, body: &[u8]) -> Result<(), String> {
-    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("{}: {e}", d.display()))?;
     }
-    // The time keeps the name fresh where a process id comes back: a
-    // container restarted after a kill is pid 1 again, and a stale .part of
-    // the same name would block create_new on every retry.
-    let n = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.{nanos}.{n}.part", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    let mut open = std::fs::OpenOptions::new();
-    open.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    // Only a file this call created is removed on failure.
-    let mut f = open
-        .open(&tmp)
-        .map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let written = f.write_all(body).and_then(|()| std::fs::rename(&tmp, path));
-    written.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("{}: {e}", path.display())
-    })
+    og_io::write_atomic(path, body).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Runs `og facts ARGS`; returns the exit code.
@@ -216,12 +196,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("og-facts-mode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("facts").join("S_genome_facts.json");
-        // A .part a killed run left under this process id (a restarted
-        // container is pid 1 again) blocks no write and is not removed.
+        // Temporary files a killed run left under this process id, in the
+        // shared writer's name format (a restarted container is pid 1
+        // again), block no write and are not removed.
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut stale = path.as_os_str().to_owned();
-        stale.push(format!(".{}.0.part", std::process::id()));
-        std::fs::write(&stale, b"half").unwrap();
+        let stale: Vec<PathBuf> = (0..8)
+            .map(|n| {
+                path.with_file_name(format!(
+                    ".S_genome_facts.json.tmp-{}-{n}",
+                    std::process::id()
+                ))
+            })
+            .collect();
+        for s in &stale {
+            std::fs::write(s, b"half").unwrap();
+        }
         write_atomic(&path, b"{}\n").unwrap();
         // A second write of the same path in this process uses its own
         // temporary file and replaces the first.
@@ -232,9 +221,33 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         let body = std::fs::read_to_string(&path).unwrap();
+        let kept = stale.iter().all(|s| s.is_file());
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(mode & 0o777, 0o600, "{mode:o}");
         assert_eq!(body, "{\"a\":1}\n");
-        assert_eq!(left.len(), 2, "the file and the stale .part: {left:?}");
+        assert!(kept, "the stale temporary files stay");
+        assert_eq!(
+            left.len(),
+            1 + stale.len(),
+            "the file and the stale ones: {left:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_rewrite_keeps_the_stricter_mode_of_the_file_it_replaces() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("og-facts-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("S_genome_facts.json");
+        std::fs::write(&path, b"{}\n").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        write_atomic(&path, b"{\"a\":1}\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        let body = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(body, "{\"a\":1}\n");
+        assert_eq!(mode & 0o777, 0o400, "{mode:o}");
     }
 }
