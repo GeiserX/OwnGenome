@@ -118,12 +118,6 @@ fn state_counts(s: &Summary) -> String {
     format!("Sections: {}", parts.join(", "))
 }
 
-fn write(path: &str, body: &str) -> std::io::Result<()> {
-    let mut f = og_io::AtomicFile::create(path)?;
-    f.write_all(body.as_bytes())?;
-    f.commit()
-}
-
 /// A JSON value as the reports' side files hold it: one-space indent and a
 /// closing newline.
 fn json_text(v: &Value) -> Result<String, String> {
@@ -300,7 +294,7 @@ fn render(
             html::report_using(&s, idx.as_ref(), writers)
         };
         let done = made.map_err(|e| format!("{path}: {e}")).and_then(|(b, f)| {
-            write(o, &b).map_err(|e| format!("{o}: {e}"))?;
+            og_io::write_atomic(o, b.as_bytes()).map_err(|e| format!("{o}: {e}"))?;
             Ok(f)
         });
         match done {
@@ -326,7 +320,9 @@ fn render(
                 &empty
             }
         };
-        if let Err(why) = json_text(i).and_then(|b| write(dest, &b).map_err(|e| e.to_string())) {
+        if let Err(why) = json_text(i)
+            .and_then(|b| og_io::write_atomic(dest, b.as_bytes()).map_err(|e| e.to_string()))
+        {
             return fail(err, format!("{dest}: {why}"));
         }
     }
@@ -347,7 +343,9 @@ fn render(
         let made = charts::json_of(&s, &specs)
             .map_err(|e| format!("{path}: {e}"))
             .and_then(|v| json_text(&v))
-            .and_then(|b| write(dest, &b).map_err(|e| format!("{dest}: {e}")));
+            .and_then(|b| {
+                og_io::write_atomic(dest, b.as_bytes()).map_err(|e| format!("{dest}: {e}"))
+            });
         if let Err(why) = made {
             return fail(err, why);
         }

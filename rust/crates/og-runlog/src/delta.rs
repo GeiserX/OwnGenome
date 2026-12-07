@@ -26,7 +26,6 @@ use pycompat::json::{Dump, Value, dumps};
 use pycompat::text::html_escape;
 use pycompat::value::{py_str, truthy};
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -1109,12 +1108,7 @@ pub fn run(a: &DeltaArgs<'_>) -> Result<String, DeltaError> {
         + "\n";
     for (ext, body) in [("txt", text.clone()), ("html", html), ("json", json)] {
         let p = format!("{}.{ext}", a.out);
-        let write = || -> std::io::Result<()> {
-            let mut f = og_io::AtomicFile::create(&p)?;
-            f.write_all(body.as_bytes())?;
-            f.commit()
-        };
-        write().map_err(|e| DeltaError::Write(p.clone(), e))?;
+        og_io::write_atomic(&p, body.as_bytes()).map_err(|e| DeltaError::Write(p.clone(), e))?;
     }
     Ok(text)
 }
