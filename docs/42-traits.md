@@ -51,7 +51,7 @@ Both reports have a Traits section: every row with its genotype, reading, note a
 | Trait | Variants | Papers (PubMed) |
 |---|---|---|
 | Lactase persistence | rs4988235 (-13910), rs182549 (-22018), rs145946881 (-14010), rs41380347 (-13915), rs41525747 (-13907), rs869051967 (-14009) | 11788828, 17159977, 23993196 |
-| Alcohol flush, alcohol metabolism | rs671 (ALDH2*2), rs1229984 (ADH1B*2) | 2562960, 2014795 |
+| Alcohol flush, alcohol metabolism, and the oesophageal cancer risk of drinking with one ALDH2*2 copy | rs671 (ALDH2*2), rs1229984 (ADH1B*2) | 2562960, 19320537, 2014795 |
 | Caffeine and coffee | rs762551 (CYP1A2), rs2472297 (CYP1A1-CYP1A2), rs4410790 (AHR) | 10233211, 21357676, 21490707 |
 | Bitter taste (PTC, PROP) | rs713598, rs1726866, rs10246939 (TAS2R38) | 12595690, 15723792 |
 | Earwax type | rs17822931 (ABCC11) | 16444273 |
