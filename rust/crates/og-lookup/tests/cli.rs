@@ -401,3 +401,47 @@ fn opted_out_lookup_refuses_old_summaries_and_hides_secondary_clinvar() {
     assert!(out.contains("Breast cancer"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_left_aligned_indel_is_not_read_as_homozygous_reference() {
+    // A raw deletion of one A in a homopolymer at 103 (AA>A); step 13
+    // left-aligns the same deletion to 100 (GA>G). The rsID is found only
+    // through the annotated VCF, at 100, where the gVCF has a reference block.
+    let dir = std::env::temp_dir().join(format!("og-lookup-left-align-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let gvcf = dir.join("S.g.vcf");
+    let annotated = dir.join("S_vep.vcf");
+    let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+    std::fs::write(
+        &gvcf,
+        format!(
+            "##fileformat=VCFv4.2\n{header}\
+             chr7\t90\t.\tC\t<*>\t0\t.\tEND=102\tGT:GQ:MIN_DP\t0/0:50:30\n\
+             chr7\t103\t.\tAA\tA,<*>\t40\tPASS\t.\tGT:GQ:DP:AD\t0/1:40:30:15,15,0\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        &annotated,
+        format!(
+            "##fileformat=VCFv4.2\n##INFO=<ID=CSQ,Description=\"Format: Allele|SYMBOL|IMPACT|Existing_variation\">\n\
+             {header}chr7\t100\trs900001\tGA\tG\t40\tPASS\tCSQ=-|DEMO|HIGH|rs900001\tGT:GQ:DP\t0/1:40:30\n"
+        ),
+    )
+    .unwrap();
+    let (rc, out, err) = og(&[
+        "query",
+        "--gvcf",
+        gvcf.to_str().unwrap(),
+        "--annotated",
+        annotated.to_str().unwrap(),
+        "rs900001",
+    ]);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(rc, 0, "{err}");
+    assert!(out.contains("variant: chr7:100 GA>G"), "{out}");
+    assert!(!out.contains("genotype: G/G"), "{out}");
+    assert!(!out.contains("genotype: C/C"), "{out}");
+    assert!(out.contains("genotype: not resolved"), "{out}");
+    assert!(out.contains("gVCF reading: "), "{out}");
+}

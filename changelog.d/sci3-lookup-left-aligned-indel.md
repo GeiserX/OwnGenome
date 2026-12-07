@@ -1,0 +1,1 @@
+- `og lookup` no longer calls a site "homozygous reference" when the gVCF has a reference block there but the annotated VCF calls a variant at the same position. Step 13 left-aligns indels, so in a repeat one deletion can sit at different positions in the two files. The genotype now reads "not resolved" and keeps the gVCF reading on its own line.
