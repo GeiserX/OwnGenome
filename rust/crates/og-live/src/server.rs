@@ -262,7 +262,7 @@ impl AccessLog {
                 if !*failing {
                     let _ = writeln!(
                         err,
-                        "og live: the access log {}: {e}; rows are lost until a write works again (only this first failure is reported)",
+                        "og live: the access log {}: {e}; until a write works again, rows may be lost or the log may not rotate, and only this first failure is reported",
                         self.path.display()
                     );
                 }
@@ -908,7 +908,7 @@ fn events(req: &mut Req<'_>, run: &Run) -> io::Result<()> {
 type Headers = Vec<(String, String)>;
 
 /// The head of one request: method, target and headers (names lowered);
-/// `None` for one that cannot be read.
+/// `None` for one that cannot be read, or that ends before its blank line.
 pub(crate) fn read_head(r: &mut dyn BufRead) -> Option<(String, String, Headers)> {
     read_head_line(r).map(|(_, method, target, headers)| (method, target, headers))
 }
@@ -923,10 +923,8 @@ pub(crate) fn read_head_line(r: &mut dyn BufRead) -> Option<(String, String, Str
             .read_until(b'\n', &mut line)
             .ok()?;
         if n == 0 {
-            if head.is_empty() {
-                return None;
-            }
-            break;
+            // The connection ended before the blank line that ends a head.
+            return None;
         }
         head.extend_from_slice(&line);
         if head.len() > MAX_HEAD {
@@ -1832,6 +1830,15 @@ mod tests {
         let row: Vec<&str> = lines.next().unwrap().split('\t').collect();
         assert_eq!(&row[1..], ["127.0.0.1", "-", "file", "S1", "a b c", "200"]);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_request_head_cut_off_before_its_blank_line_is_not_read() {
+        let whole = b"GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+        assert!(read_head_line(&mut &whole[..]).is_some());
+        let cut = b"GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+        assert!(read_head_line(&mut &cut[..]).is_none());
+        assert!(read_head_line(&mut &b""[..]).is_none());
     }
 
     #[test]
