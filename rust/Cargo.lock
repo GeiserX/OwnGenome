@@ -1136,6 +1136,7 @@ version = "1.0.0"
 dependencies = [
  "og-clinvar",
  "og-io",
+ "og-steps",
  "og-vcf",
  "pycompat",
 ]
