@@ -1249,6 +1249,37 @@ fn each_childs_trio_status() {
     );
 }
 
+/// Both parents sequenced is not enough: a child whose de novo screen
+/// compared no site (step 38's trio_sites.tsv) was not assessed, and a step
+/// 38 older than the count leaves how many sites unknown.
+#[test]
+fn de_novo_status_by_the_sites_compared() {
+    let t = trio();
+    let de_novo = |assessed, words| [("DEMO-003", "de_novo", assessed, words)];
+    let check = |want: &[(&str, &str, Option<bool>, &str)], what: &str| {
+        assert_eq!(
+            trio_problems(&status(&t).0, want),
+            Vec::<String>::new(),
+            "{what}"
+        );
+    };
+    check(
+        &de_novo(Some(true), "how many sites were compared is not recorded"),
+        "no trio_sites.tsv: an older step 38",
+    );
+    let sites = t.dir.join("trio_sites.tsv");
+    fs::write(&sites, "child\tde_novo_sites\nDEMO-003\t0\n").unwrap();
+    check(
+        &de_novo(Some(false), "at none of the child's variants"),
+        "no site compared: not assessed",
+    );
+    fs::write(&sites, "child\tde_novo_sites\nDEMO-003\t1234\n").unwrap();
+    check(
+        &de_novo(Some(true), "1234 of the child's variants compared"),
+        "assessed, with its scope",
+    );
+}
+
 fn left_out_of_the_joint_call() -> Value {
     let t = trio();
     fs::remove_file(t.dir.join("compound_het.tsv")).unwrap();

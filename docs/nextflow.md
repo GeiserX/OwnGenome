@@ -286,7 +286,7 @@ results/
 ├── somalier/               # somalier relate over every sample of a run of two or more: samples, pairs, HTML (sample_qc)
 ├── family/                 # --pedigree (or <name>/ with --family_name): family_plan.tsv, pedigree.tsv,
 │                           #   family.vcf.gz (joint call), relationships.tsv, somalier/, family.phased.vcf.gz,
-│                           #   <child>_inheritance.tsv.gz, de_novo.tsv, compound_het.tsv, family_report.md;
+│                           #   <child>_inheritance.tsv.gz, de_novo.tsv, compound_het.tsv, trio_sites.tsv, family_report.md;
 │                           #   ibd_pairs.tsv, ibd_segments.tsv and ibd_report.md with --ancestry_fine_panel (FAMILY_IBD_REPORT);
 │                           #   couple_<a>_<b>.tsv and .md for two partners (COUPLE_CARRIER)
 ├── multiqc/                # MultiQC report across the samples of a run of two or more (MULTIQC_COHORT)
