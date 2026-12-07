@@ -141,10 +141,10 @@ This og:
 Developer and CI tools: og dev --help lists them.
 ";
 
-/// The `og dev` lines this binary adds to og-dev's own ([`og_dev::USAGE`]).
-/// `og dev --help` prints both, so its lines for the verbs og-dev runs are
-/// og-dev's and cannot drift from them. They stay out of [`USAGE`], so
-/// `og --help` lists only what a user or a step runs.
+/// The developer and CI tools, which `og dev --help` prints. They stay out of
+/// [`USAGE`], so `og --help` lists only what a user or a step runs.
+/// The lines of the verbs og-dev runs are its own ([`og_dev::USAGE`]), so
+/// they cannot drift from it; these are the verbs this binary runs itself.
 const DEV_USAGE: &str = "  og dev freshness [--out FILE] [--sections a,b] | --update-issue BODY --repo O/N | --self-test
 ";
 
