@@ -144,6 +144,8 @@ In tumor-only mode from 30X WGS:
 | 0.10-0.40 | Could be a large somatic clone, mosaic, or germline with noise |
 | below 0.10 | One to three supporting reads at 30X: mostly noise |
 
+**The exception, a known CHIP hotspot:** a call at a known myeloid hotspot (JAK2 V617F, CALR exon 9, MPL W515, DNMT3A R882 and the like) near 0.50 can be a large acquired clone, and loss of heterozygosity of that chromosome arm can push JAK2 V617F towards 1.0. DeepVariant (step 3) reads the same BAM, so its call at about 50% does not show the variant is inherited. Only a sample that is not blood or saliva (such as cultured skin cells) can tell; ask a doctor before you act on such a call.
+
 **Detection floor**: at 30X, a variant carried by 2% of the reads (the usual CHIP threshold) has 0.6 supporting reads on average, one at 5% has 1.5 and one at 10% about 3. Mutect2 cannot separate one or two reads from sequencing errors, so only clones of roughly **10% allele fraction or more** are detectable. Most CHIP is smaller than that and is invisible to this step; a clean result does not rule it out. A consumer saliva or cheek-swab sample dilutes blood clones further, because part of its DNA comes from cheek cells.
 
 **Key insight**: In a healthy individual's WGS, the vast majority of PASS calls will be germline variants that escaped filtering. True somatic variants large enough to see at 30X are rare.
@@ -165,7 +167,7 @@ docker run --rm -v "${GENOME_DIR}:/genome" "${BCFTOOLS_IMAGE}" \
 
 | Step | How It Helps |
 |---|---|
-| Step 3 (DeepVariant) | Compare: if DeepVariant calls it at ~50% AF, it is almost certainly germline |
+| Step 3 (DeepVariant) | Compare: if DeepVariant calls it at ~50% AF, it is usually germline. At a known CHIP hotspot it can still be a large clone: DeepVariant reads the same BAM |
 | Step 6 (ClinVar) | Check if the somatic variant is in ClinVar as pathogenic |
 | Step 13 (VEP) | Annotate somatic calls with functional impact and gnomAD frequencies |
 | Step 17 (CPSR) | Cancer predisposition report covers germline cancer gene variants |
