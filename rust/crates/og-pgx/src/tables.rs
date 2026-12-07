@@ -74,6 +74,23 @@ fn repr_row(row: &DictRow) -> String {
 pub struct PypgxCall {
     pub diplotype: String,
     pub phenotype: String,
+    /// What step 32 found weak in the evidence for the call: its
+    /// `Defining_filter` when not `PASS` and its `Quality` when not `ok`,
+    /// `"; "`-joined. Empty when neither is, or the summary predates them.
+    pub weak: String,
+}
+
+/// Step 32's `Defining_filter` and `Quality` cells that are not weak.
+fn weak_evidence(filter: &str, quality: &str) -> String {
+    let fine_filter = ["", "PASS", "none", "N/A"].contains(&filter);
+    // `ok (defining ALT genotypes verified)` is step 32's CYP2D6 `ok`.
+    let fine_quality = ["", "ok", "N/A"].contains(&quality) || quality.starts_with("ok (");
+    [(filter, fine_filter), (quality, fine_quality)]
+        .into_iter()
+        .filter(|(_, fine)| !fine)
+        .map(|(v, _)| v)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// `{gene: call}` from step 32's / PYPGX's summary TSV.
@@ -125,6 +142,7 @@ pub(crate) fn read_pypgx_with_marker(
                 PypgxCall {
                     diplotype: get("Diplotype").to_owned(),
                     phenotype: phenotype.to_owned(),
+                    weak: weak_evidence(get("Defining_filter"), get("Quality")),
                 },
             );
         }

@@ -151,7 +151,7 @@ Why the share of uniquely mapped reads, not the ratio of CYP2D6 to flank depth: 
 
 ## Output
 
-For CYP2D6, `Defining_filter` reports `not in the VCF` for an absent variant or a listed ALT that is missing from the sample's complete genotype, such as a `0/0` call.
+For every gene, `Defining_filter` reports `not in the VCF` for an absent variant or a listed ALT that is missing from the sample's complete genotype, such as a `0/0` call, and `sample FT` when the sample's own filter failed the genotype.
 
 All output is written to `${GENOME_DIR}/${SAMPLE}/pypgx/`.
 
@@ -176,7 +176,7 @@ All output is written to `${GENOME_DIR}/${SAMPLE}/pypgx/`.
 | Defining_variants | For a called gene: how many of the variants that define its star alleles (pypgx's core variants for each allele, `pypgx.list_variants`) the VCF has, as `2/2 in the VCF`; `none` when the alleles are defined by no variant (\*1, a whole-gene deletion) |
 | Min_GQ | The lowest GQ among those variants in the VCF |
 | Weakest_variant | That variant with its GQ and AD, for example `chr10:94781859 G>A GQ 12 AD 26,3` |
-| Defining_filter | `PASS` when every defining variant is in the VCF with FILTER `PASS`; otherwise the ones that are not PASS (`RefCall`, `LowQual`..., or `no filter` for FILTER `.`) or not in the VCF, and any star allele pypgx's table lacks (`not in pypgx's table: *99`). For CYP2D6 an ALT listed in the VCF must also occur in the sample's complete GT, and the sample's FT must not mark a failed genotype. A reference-allele prediction lacks that evidence and is flagged separately. |
+| Defining_filter | `PASS` when every defining variant is in the VCF with FILTER `PASS`; otherwise the ones that are not PASS (`RefCall`, `LowQual`..., or `no filter` for FILTER `.`) or not in the VCF, and any star allele pypgx's table lacks (`not in pypgx's table: *99`). An ALT listed in the VCF must also occur in the sample's complete GT, and the sample's FT must not mark a failed genotype. A reference-allele prediction lacks that evidence and is flagged separately. |
 | Quality | `low-confidence: check the reads` when a defining variant has a GQ below the floor, `GQ not in the VCF: check the reads` when one has no GQ, `ok` otherwise, `N/A` without defining variants. CYP2D6 uses `ok (defining ALT genotypes verified)` when all defining ALTs in the genotype passed these checks. A CYP2C19 row held for diplotype review keeps the low-confidence label and existing defining-variant evidence when a defining variant falls below the floor. A low-GQ marker also receives that label. |
 | Core_dosage | Verified rs4244285-A dosage for CYP2C19, as `0`, `1` or `2`. The value is blank when dosage could not be established and for other genes. |
 

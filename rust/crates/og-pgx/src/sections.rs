@@ -345,6 +345,14 @@ pub fn pypgx_warnings(
             "  WARNING: PharmCAT has {what} for {gene}, but pypgx (step 32) called {dip} ({phen}). The medications above do not cover {gene}.",
             gene = c.gene
         ));
+        if !p.weak.is_empty() {
+            // Step 32 found the variants pypgx's alleles rest on missing,
+            // not passing or of low quality: the call is not confirmed.
+            lines.push(format!(
+                "    The VCF does not confirm pypgx's call ({}): it may be wrong. Confirm it before you act on it.",
+                p.weak
+            ));
+        }
         // Every drug PharmCAT links to the gene, not only the ones whose
         // guidance happened to match another gene of this sample.
         let names = gene_drugs(&c.gene, guidance, related);
@@ -912,6 +920,7 @@ mod tests {
             PypgxCall {
                 diplotype: "*38/*38".to_owned(),
                 phenotype: "Normal Metabolizer".to_owned(),
+                weak: String::new(),
             },
         )]);
         let calls = [call];
@@ -946,6 +955,7 @@ mod tests {
             PypgxCall {
                 diplotype: "*1/*2".to_owned(),
                 phenotype: "Intermediate Metabolizer".to_owned(),
+                weak: String::new(),
             },
         );
         let rows = compare(std::slice::from_ref(&call), &pypgx);

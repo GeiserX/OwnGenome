@@ -1248,3 +1248,85 @@ fn case15_both_files_or_neither() {
         "15 the consensus cannot be written: exit 1, and no outside-call file"
     );
 }
+
+/// The summary row of a CYP2C9 `*1/*3` call against one record at the
+/// `*3` defining variant (rs1057910, `10-94981296-A-C`).
+fn cyp2c9_star3_row(tmp: &Scratch, tag: &str, record: &str) -> Vec<String> {
+    let data = tmp.0.join("tables");
+    fs::create_dir_all(&data).unwrap();
+    fs::copy(
+        fixtures().join("summary/gene-table.csv"),
+        data.join("gene-table.csv"),
+    )
+    .unwrap();
+    fs::write(
+        data.join("allele-table.csv"),
+        "Gene,StarAllele,ActivityScore,Function,GRCh37Core,GRCh37Tag,GRCh38Core,GRCh38Tag,SV\n\
+         CYP2C9,*1,1,Normal Function,N/A,N/A,N/A,N/A,FALSE\n\
+         CYP2C9,*3,0,Decreased Function,10-96741053-A-C,N/A,10-94981296-A-C,N/A,FALSE\n",
+    )
+    .unwrap();
+    let vcf = tmp.0.join(format!("{tag}.vcf.gz"));
+    write_indexed_vcf(
+        &vcf,
+        &format!(
+            "##fileformat=VCFv4.2\n\
+             ##contig=<ID=chr10,length=133797422>\n\
+             ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"g\">\n\
+             ##FORMAT=<ID=GQ,Number=1,Type=Integer,Description=\"q\">\n\
+             ##FORMAT=<ID=AD,Number=R,Type=Integer,Description=\"a\">\n\
+             ##FORMAT=<ID=FT,Number=1,Type=String,Description=\"f\">\n\
+             #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n\
+             chr10\t94981296\t.\tA\tC\t50\tPASS\t.\tGT:GQ:AD:FT\t{record}\n"
+        ),
+    );
+    let outbase = tmp.0.join(format!("{tag}-out"));
+    results_zip(
+        &outbase.join("CYP2C9/results.zip"),
+        "*1/*3",
+        "Intermediate Metabolizer",
+        "Normal",
+    );
+    let out = tmp.path(&format!("{tag}.tsv"));
+    let args = og_steps::pypgx_summary::Args {
+        outbase: outbase.display().to_string(),
+        bam_genes: Vec::new(),
+        vcf_genes: vec!["CYP2C9".to_owned()],
+        vcf: vcf.display().to_string(),
+        out: out.clone(),
+        not_callable: Vec::new(),
+        gq_floor: 20,
+        pypgx_data: Some(data.display().to_string()),
+    };
+    og_steps::pypgx_summary::summary(&args, &mut Vec::new()).unwrap();
+    fs::read_to_string(out)
+        .unwrap()
+        .lines()
+        .nth(1)
+        .unwrap()
+        .split('\t')
+        .map(str::to_owned)
+        .collect()
+}
+
+#[test]
+fn a_defining_variant_the_sample_does_not_carry_does_not_pass() {
+    let d = Scratch::new("cyp2c9-defining-genotype");
+    // The sample carries the ALT, with a passing genotype: the call holds.
+    let carried = cyp2c9_star3_row(&d, "carried", "0/1:50:20,21:PASS");
+    assert_eq!(carried[9], "PASS", "{carried:?}");
+    assert_eq!(carried[10], "ok", "{carried:?}");
+    // The ALT is listed but the sample's genotype is 0/0: the VCF does not
+    // carry the variant pypgx's *3 rests on.
+    let reference = cyp2c9_star3_row(&d, "reference", "0/0:50:40,0:PASS");
+    assert!(
+        reference[9].contains("not in the VCF: chr10:94981296 A>C"),
+        "{reference:?}"
+    );
+    // The sample's own filter failed the genotype.
+    let failed = cyp2c9_star3_row(&d, "failed", "0/1:50:20,21:LowGQ");
+    assert!(
+        failed[9].contains("chr10:94981296 A>C sample FT LowGQ"),
+        "{failed:?}"
+    );
+}

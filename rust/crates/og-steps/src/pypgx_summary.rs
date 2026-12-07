@@ -757,8 +757,9 @@ impl Vcf {
 
     /// The first record at pypgx's `22-42128945-C-T` with that REF and that
     /// ALT among its ALTs: its FILTER and the first sample's GQ and AD.
-    /// CYP2D6 also requires a complete genotype naming the ALT and
-    /// reports a failed sample FT as failed defining-variant evidence.
+    /// `require_called_alt` (the defining-variant lookup of every gene) also
+    /// requires a complete genotype naming the ALT and reports a failed
+    /// sample FT as failed defining-variant evidence.
     pub fn lookup(&mut self, v: &str, require_called_alt: bool) -> io::Result<Option<Site>> {
         self.observations(v, require_called_alt, ObservationSearch::First)
             .map(|mut rows| rows.pop().map(|row| row.site))
@@ -1004,10 +1005,10 @@ pub fn summary(a: &Args, err: &mut dyn Write) -> Result<String, Error> {
             (Some(t), Some(v), false) => defining_evidence(
                 &diplotype,
                 |allele| t.core_variants(gene, allele),
-                |variant| {
-                    v.lookup(variant, gene == "CYP2D6")
-                        .map_err(|e| Error::io(&e, &a.vcf))
-                },
+                // Every gene needs the sample's own genotype to carry the
+                // defining ALT, with its FT passing: a listed ALT on a 0/0
+                // or a failed genotype does not support the call.
+                |variant| v.lookup(variant, true).map_err(|e| Error::io(&e, &a.vcf)),
                 a.gq_floor,
             )?
             .to_vec(),

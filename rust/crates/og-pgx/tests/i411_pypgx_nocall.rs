@@ -171,6 +171,57 @@ fn a_real_pypgx_call_still_warns() {
     assert_eq!(row(&comp, "CYP2C9").map(|r| r[3].as_str()), Some("No"));
 }
 
+/// A pypgx call whose defining variant step 32 found not carried, not
+/// passing or of low quality is not confirmed by the VCF: the WARNING says
+/// so, and a call with passing evidence is not qualified.
+#[test]
+fn a_pypgx_call_on_weak_defining_variants_is_qualified() {
+    let s = Scratch::new("weak-evidence");
+    let rep = report(&[gene("CYP2C9", "Unknown", "Unknown", "No Result", None)]);
+    for (filter, quality, weak) in [
+        (
+            "not in the VCF: chr10:94981296 A>C",
+            "ok",
+            Some("not in the VCF: chr10:94981296 A>C"),
+        ),
+        (
+            "not PASS: chr10:94981296 A>C sample FT LowGQ",
+            "ok",
+            Some("not PASS: chr10:94981296 A>C sample FT LowGQ"),
+        ),
+        (
+            "PASS",
+            "low-confidence: check the reads",
+            Some("low-confidence: check the reads"),
+        ),
+        ("PASS", "ok", None),
+    ] {
+        let pg = s.put(
+            "pypgx.tsv",
+            &format!(
+                "Gene\tDiplotype\tPhenotype\tDefining_filter\tQuality\nCYP2C9\t*1/*3\tIntermediate Metabolizer\t{filter}\t{quality}\n"
+            ),
+        );
+        let (rc, rec, _, _) = run(&s, &rep, &["--pypgx", &pg]);
+        assert_eq!(rc, 0, "{rec}");
+        assert!(
+            rec.contains(
+                "WARNING: PharmCAT has no result for CYP2C9, but pypgx (step 32) called *1/*3"
+            ),
+            "{rec}"
+        );
+        match weak {
+            Some(w) => assert!(
+                rec.contains(&format!(
+                    "The VCF does not confirm pypgx's call ({w}): it may be wrong."
+                )),
+                "{filter} / {quality}: {rec}"
+            ),
+            None => assert!(!rec.contains("does not confirm"), "{rec}"),
+        }
+    }
+}
+
 const CORE_REVIEW: &str = "Indeterminate (CYP2C19 rs4244285-A needs diplotype review)";
 
 fn cyp2c19_with_core(marker: &str) -> String {
