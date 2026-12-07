@@ -1,0 +1,1 @@
+- The Cyrius doc now reads a CYP2D6 duplication right: `*1x2` is two copies of `*1` on that chromosome, so `*1/*1x2` has three functional copies, not two extra ones.
