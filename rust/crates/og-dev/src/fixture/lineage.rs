@@ -10,10 +10,11 @@
 //! Exit 0 when written, 1 when an input cannot be read or has the wrong
 //! shape, 2 on a usage error.
 
-use super::Mt19937;
+use super::PyRandom;
+use super::common::{Fail, Run, bad, cell_int, create, each_line};
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, BufRead, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 
 mod ancient;
 mod chip;
@@ -24,9 +25,6 @@ mod qc;
 mod truth;
 mod viral;
 mod ystr;
-
-/// One kind: its name, its usage line and the function that runs it.
-type Run = fn(&[String], &mut dyn Write, &mut dyn Write) -> Result<(), Fail>;
 
 const TABLE: &[(&str, &str, Run)] = &[
     (
@@ -101,62 +99,13 @@ const TABLE: &[(&str, &str, Run)] = &[
 
 /// The usage lines of every kind, one per line.
 pub fn usage() -> String {
-    TABLE
-        .iter()
-        .map(|(name, args, _)| {
-            let line = format!("       og dev fixture {name} {args}");
-            format!("{}\n", line.trim_end())
-        })
-        .collect()
+    super::common::usage(TABLE)
 }
 
 /// Runs `og dev fixture KIND ARGS` when KIND is one of these kinds; `None`
 /// for a kind this module does not have.
 pub fn cli(kind: &str, args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
-    let (name, line, run) = TABLE.iter().find(|(name, _, _)| *name == kind)?;
-    if matches!(args, [a] if a == "-h" || a == "--help") {
-        return Some(match writeln!(out, "usage: og dev fixture {name} {line}") {
-            Ok(()) => 0,
-            Err(e) => {
-                let _ = writeln!(err, "og dev fixture {name}: {e}");
-                1
-            }
-        });
-    }
-    Some(match run(args, out, err) {
-        Ok(()) => 0,
-        Err(Fail::Usage(msg)) => {
-            let _ = writeln!(
-                err,
-                "usage: og dev fixture {name} {line}\nog dev fixture {name}: error: {msg}"
-            );
-            2
-        }
-        Err(Fail::Run(msg)) => {
-            let _ = writeln!(err, "og dev fixture {name}: {msg}");
-            1
-        }
-    })
-}
-
-/// Why a kind stopped.
-#[derive(Debug)]
-pub enum Fail {
-    /// The arguments are wrong (exit 2).
-    Usage(String),
-    /// An input is missing or has the wrong shape (exit 1).
-    Run(String),
-}
-
-impl From<io::Error> for Fail {
-    fn from(e: io::Error) -> Self {
-        Fail::Run(e.to_string())
-    }
-}
-
-/// A [`Fail::Run`] from any message.
-fn bad(msg: impl Into<String>) -> Fail {
-    Fail::Run(msg.into())
+    super::common::cli(TABLE, kind, args, out, err)
 }
 
 /// Exactly `n` positional arguments, or a usage error.
@@ -178,40 +127,6 @@ fn int<T: std::str::FromStr>(s: &str, what: &str) -> Result<T, Fail> {
         .map_err(|_| Fail::Usage(format!("{what} '{s}' is not a number")))
 }
 
-/// `int(s)` of a table cell, or an error naming the cell.
-fn cell_int(s: &str) -> Result<i64, Fail> {
-    s.trim()
-        .parse()
-        .map_err(|_| bad(format!("'{s}' is not a whole number")))
-}
-
-/// Opens a file, plain or gzip, with the path in the error.
-fn open(path: &str) -> Result<Box<dyn BufRead>, Fail> {
-    og_io::open(path).map_err(|e| bad(format!("{path}: {e}")))
-}
-
-/// Calls `f` on each line of `path` (plain or gzip) without its `\n`, as
-/// `for l in open(path): l.rstrip("\n")` reads it.
-fn each_line(path: &str, mut f: impl FnMut(&str) -> Result<(), Fail>) -> Result<(), Fail> {
-    let mut input = open(path)?;
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        if input
-            .read_until(b'\n', &mut buf)
-            .map_err(|e| bad(format!("{path}: {e}")))?
-            == 0
-        {
-            return Ok(());
-        }
-        if buf.last() == Some(&b'\n') {
-            buf.pop();
-        }
-        let line = std::str::from_utf8(&buf).map_err(|_| bad(format!("{path}: not UTF-8")))?;
-        f(line)?;
-    }
-}
-
 /// Every line of `path` without its `\n`.
 fn lines(path: &str) -> Result<Vec<String>, Fail> {
     let mut v = Vec::new();
@@ -220,47 +135,6 @@ fn lines(path: &str) -> Result<Vec<String>, Fail> {
         Ok(())
     })?;
     Ok(v)
-}
-
-/// A file to write, buffered, with the path in the error.
-fn create(path: &str) -> Result<BufWriter<File>, Fail> {
-    File::create(path)
-        .map(BufWriter::new)
-        .map_err(|e| bad(format!("{path}: {e}")))
-}
-
-/// CPython's `random.Random(seed)`, as far as the cases use it.
-pub struct PyRandom(Mt19937);
-
-impl PyRandom {
-    /// `random.Random(seed)` and `random.seed(seed)`.
-    pub fn new(seed: u32) -> Self {
-        PyRandom(Mt19937::new(seed))
-    }
-
-    /// `random()`: 53 random bits in [0, 1).
-    pub fn random(&mut self) -> f64 {
-        let a = f64::from(self.0.next_u32() >> 5);
-        let b = f64::from(self.0.next_u32() >> 6);
-        (a * 67_108_864.0 + b) * (1.0 / 9_007_199_254_740_992.0)
-    }
-
-    /// `uniform(a, b)`.
-    pub fn uniform(&mut self, a: f64, b: f64) -> f64 {
-        a + (b - a) * self.random()
-    }
-
-    /// `randrange(0, n)` for `0 < n < 2^32`.
-    pub fn below(&mut self, n: u64) -> u64 {
-        let n = u32::try_from(n).expect("a range below 2^32");
-        u64::from(self.0.below(n))
-    }
-
-    /// `randint(a, b)`.
-    pub fn randint(&mut self, a: i64, b: i64) -> i64 {
-        let width = u64::try_from(b - a + 1).expect("b >= a");
-        a + i64::try_from(self.below(width)).expect("small")
-    }
 }
 
 /// Random access to the bases of an indexed FASTA (`.fai` beside it), read
@@ -454,9 +328,7 @@ pub(crate) mod testutil {
             off += head.len();
             fa.push_str(&head);
             fai.push_str(&format!("{name}\t{n}\t{off}\t60\t61\n"));
-            let seq: Vec<u8> = (0..*n)
-                .map(|_| b"ACGTacgt"[rng.below(8) as usize])
-                .collect();
+            let seq: Vec<u8> = (0..*n).map(|_| b"ACGTacgt"[rng.below(8)]).collect();
             for chunk in seq.chunks(60) {
                 fa.push_str(std::str::from_utf8(chunk).expect("ascii"));
                 fa.push('\n');

@@ -45,12 +45,12 @@ pub fn spike(args: &[String], out: &mut dyn Write, _err: &mut dyn Write) -> Resu
         }
         let qual = "I".repeat(L);
         for i in 0..n {
-            let p = rng.below((s.len() - L) as u64) as usize;
+            let p = rng.below(s.len() - L);
             let mut r = s[p..p + L].to_vec();
             for b in r.iter_mut() {
                 if rng.random() < 0.003 {
                     let other: Vec<u8> = b"ACGT".iter().copied().filter(|x| x != b).collect();
-                    *b = other[rng.below(other.len() as u64) as usize];
+                    *b = other[rng.below(other.len())];
                 }
             }
             if rng.random() < 0.5 {
@@ -97,7 +97,7 @@ mod tests {
         ] {
             fa.push_str(&format!(">{acc}\n"));
             let seq: String = (0..n)
-                .map(|_| ['A', 'c', 'G', 't', 'N'][rng.below(5) as usize])
+                .map(|_| ['A', 'c', 'G', 't', 'N'][rng.below(5)])
                 .collect();
             for chunk in seq.as_bytes().chunks(70) {
                 fa.push_str(std::str::from_utf8(chunk).expect("ascii"));
