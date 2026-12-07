@@ -213,6 +213,46 @@ fn cyp2c19_corroboration_reads_the_nested_gene_and_requires_agreement() {
     }
 }
 
+/// A PharmCAT no-call with zero rs4244285-A copies (G/G in the report, or
+/// step 32's verified dosage 0) is an ordinary no-call: no *2 review, and
+/// pypgx's non-normal call keeps its warning. An A copy still holds it.
+#[test]
+fn a_cyp2c19_no_call_with_zero_a_copies_is_not_held_for_review() {
+    let unexplained = "leaves CYP2C19 rs4244285-A evidence unexplained";
+    let warning = "WARNING: PharmCAT has no result for CYP2C19, but pypgx (step 32) called *3/*3 (Poor Metabolizer).";
+    let no_call = gene("CYP2C19", "Unknown", "Unknown", "No Result", None);
+    let with_marker = |marker: &str| {
+        format!(
+            r#"{},"variants":[{{"dbSnpId":"rs4244285","call":"{marker}"}}]}}"#,
+            no_call.strip_suffix('}').unwrap()
+        )
+    };
+    let pypgx = |dosage: &str| {
+        format!(
+            "Gene\tDiplotype\tPhenotype\tCore_dosage\nCYP2C19\t*3/*3\tPoor Metabolizer\t{dosage}\n"
+        )
+    };
+    for (name, entry, dosage, held) in [
+        ("gg-report", with_marker("G/G"), "", false),
+        ("zero-pypgx", no_call.clone(), "0", false),
+        ("gg-both", with_marker("G/G"), "0", false),
+        ("ag-report", with_marker("A/G"), "", true),
+        ("one-pypgx", no_call.clone(), "1", true),
+    ] {
+        let s = Scratch::new(name);
+        let pg = s.put("pypgx.tsv", &pypgx(dosage));
+        let (rc, rec, rows, _) = run(&s, &report(&[entry]), &["--pypgx", &pg]);
+        assert_eq!(rc, 0, "{name}: {rec}");
+        assert_eq!(rec.contains(unexplained), held, "{name}: {rec}");
+        assert_eq!(rec.contains(warning), !held, "{name}: {rec}");
+        assert_eq!(
+            row(&rows, "CYP2C19").unwrap()[2] == CORE_REVIEW,
+            held,
+            "{name}: {rows:?}"
+        );
+    }
+}
+
 #[test]
 fn a_core_dosage_conflict_keeps_both_source_diplotypes_in_the_comparison() {
     let s = Scratch::new("cyp2c19-source-comparison");
