@@ -14,7 +14,8 @@
 //! - a gene left Indeterminate at gene level takes the phenotype its drug
 //!   annotations agree on, with a note;
 //! - CYP4F2 *3 and VKORC1 -1639 get a labelled single-position fallback when
-//!   PharmCAT gives no single result;
+//!   PharmCAT gives no single result, and a called CYP4F2 (which has no
+//!   phenotype) carrying *3 gets the same warfarin rule;
 //! - an opt-in medication list phenoconverts CYP2D6 by CPIC's activity-score
 //!   rule and notes inhibitors of CYP2C19, CYP2C9, CYP3A4 and CYP3A5;
 //! - a pathogenic ClinVar hit in a disease gene PharmCAT does not call adds a

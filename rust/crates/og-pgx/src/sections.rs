@@ -33,6 +33,8 @@ pub struct SinglePosition {
     pub rsid: &'static str,
     pub reference: &'static str,
     pub variant: &'static str,
+    /// The star allele PharmCAT names after the variant, if any.
+    pub star: Option<&'static str>,
     /// The genotype in words, from the number of variant alleles.
     pub spell: fn(usize) -> String,
     pub rule: &'static str,
@@ -46,6 +48,7 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
         rsid: "rs2108622",
         reference: "C",
         variant: "T",
+        star: Some("*3"),
         spell: |n| {
             let copies = ["no copy", "one copy", "two copies"][n];
             format!("{copies} of the *3 variant (T, p.V433M)")
@@ -57,6 +60,7 @@ pub const SINGLE_POSITION: [SinglePosition; 2] = [
         rsid: "rs9923231",
         reference: "C",
         variant: "T",
+        star: None,
         spell: |n| format!("-1639 {}{}", "G".repeat(2 - n), "A".repeat(n)),
         rule: "the CPIC warfarin guideline doses by a pharmacogenetic algorithm that takes VKORC1 -1639G>A with CYP2C9; each A allele lowers the expected dose.",
     },
@@ -131,6 +135,61 @@ pub fn fallback_lines(calls: &[GeneCall], data: &Value) -> Vec<String> {
         }
     }
     lines
+}
+
+/// The CPIC warfarin rule for a [`SINGLE_POSITION`] gene PharmCAT did call
+/// but without a function phenotype (it gives CYP4F2 none), so the gene is
+/// unclassified or incomplete and gets no drug list. A carrier of the
+/// variant gets the WARNING the fallback gives when the gene has no call.
+/// The count comes from the genotype PharmCAT read at the position, else
+/// from the alleles of the called diplotype named after the variant (`*3`).
+/// Indented to sit under the gene's line.
+pub fn called_position_lines(c: &GeneCall, data: &Value) -> Vec<String> {
+    let Some(sp) = SINGLE_POSITION.iter().find(|s| s.gene == c.gene) else {
+        return Vec::new();
+    };
+    if c.outside || !matches!(c.status(), Status::Unclassified | Status::Incomplete) {
+        return Vec::new();
+    }
+    let read = position_read(data, &c.gene, sp.rsid)
+        .and_then(|v| truthy_field(v, "call"))
+        .map(text)
+        .and_then(|call| {
+            let alleles: Vec<&str> = call.split(['/', '|']).collect();
+            (alleles.len() == 2
+                && alleles
+                    .iter()
+                    .all(|a| *a == sp.reference || *a == sp.variant))
+            .then(|| {
+                let n = alleles.iter().filter(|a| **a == sp.variant).count();
+                (format!("{} reads {call}", sp.rsid), n)
+            })
+        });
+    let (how, n) = match (read, sp.star) {
+        (Some(r), _) => r,
+        (None, Some(star)) if c.labels.len() == 1 => {
+            let n = c.labels[0]
+                .split(['/', '|'])
+                .filter(|a| strip(a, None) == star)
+                .count();
+            (format!("the diplotype names {star}"), n)
+        }
+        _ => return Vec::new(),
+    };
+    if n == 0 {
+        return Vec::new();
+    }
+    vec![
+        format!(
+            "    WARNING: PharmCAT calls {} {} with no function phenotype, so no drug list is \
+             given for it; {how}, {}.",
+            c.gene,
+            c.diplotype,
+            (sp.spell)(n)
+        ),
+        format!("      Warfarin (CPIC): {}", sp.rule),
+        format!("      {WARFARIN_GUIDELINE}"),
+    ]
 }
 
 // --- pypgx ----------------------------------------------------------------
