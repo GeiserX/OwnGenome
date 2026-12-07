@@ -609,12 +609,37 @@ fn sv_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
         .into_iter()
         .map(|(hap, kind)| Ok(format!("{} ({hap})", text_of(kind, r.name, "sv_called")?)))
         .collect::<Result<Vec<_>, Error>>()?;
-    let detail = if svs.is_empty() {
-        "no intron 22 inversion or h1/h2 deletion found".to_owned()
-    } else {
+    let total = r.cn("total_cn")?;
+    let detail = if !svs.is_empty() {
         svs.join("; ")
+    } else if !total.some {
+        // Paraphase 4.1.0 writes a null total_cn with an empty sv_called
+        // when it resolved too few copies of the repeat (src/genes/f8.rs).
+        "Paraphase could not assess the intron 22 inversion or h1/h2 deletion: it resolved too few copies of the intron 22 repeat, so neither is excluded".to_owned()
+    } else {
+        // Only plain int22h1, h2 and h3 copies support a negative. A
+        // junction that fits an inversion or a duplication
+        // (int22invorduphap), an uncalled deletion junction (int22delhap)
+        // or a copy Paraphase could not place (unknownhap) leaves it open.
+        let mut odd: Vec<&str> = Vec::new();
+        for h in r.hap_names()? {
+            let plain = ["_int22h1hap", "_int22h2hap", "_int22h3hap"]
+                .iter()
+                .any(|t| h.contains(t));
+            if !plain && !odd.contains(&h) {
+                odd.push(h);
+            }
+        }
+        if odd.is_empty() {
+            "no intron 22 inversion or h1/h2 deletion found".to_owned()
+        } else {
+            format!(
+                "no intron 22 inversion or h1/h2 deletion called, but one could not be excluded: haplotype(s) {} match no plain int22h1, h2 or h3 copy (a junction that fits an inversion or a duplication, an uncalled deletion junction, or a copy Paraphase could not place)",
+                odd.join(", ")
+            )
+        }
     };
-    Ok(GeneRow::new(gene, r.cn("total_cn")?, detail))
+    Ok(GeneRow::new(gene, total, detail))
 }
 
 fn repeat_row(r: &Region, gene: &str) -> Result<GeneRow, Error> {
