@@ -112,7 +112,7 @@ pub fn ops_hook(live: &Live, d: &Path, st: &State<'_>, events: &[Value]) -> Valu
     ops::hook(Some(d), st, events, &live.cfg.ops, &ctx).to_json()
 }
 
-fn folder_name(d: &Path) -> String {
+pub(crate) fn folder_name(d: &Path) -> String {
     d.components()
         .next_back()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
