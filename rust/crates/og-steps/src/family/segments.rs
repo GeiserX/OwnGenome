@@ -142,7 +142,10 @@ impl Link {
 
 struct ChildLinks {
     name: String,
-    male: bool,
+    /// `Some(true)` for a son, `Some(false)` for a daughter, `None` when the
+    /// pedigree leaves the sex unknown: non-PAR chrX is then not mapped, as
+    /// `og family report` skips it.
+    male: Option<bool>,
     col: usize,
     /// The child's father's column, when sequenced (chrX of a daughter).
     fcol: Option<usize>,
@@ -240,7 +243,11 @@ impl Collector {
                 continue;
             }
             children.push(ChildLinks {
-                male: m.sex.as_deref() == Some("male"),
+                male: match m.sex.as_deref() {
+                    Some("male") => Some(true),
+                    Some("female") => Some(false),
+                    _ => None,
+                },
                 col: idx[&s],
                 fcol: col(&m.father),
                 other: [col(&m.mother), col(&m.father)],
@@ -307,7 +314,10 @@ impl Collector {
                     if ln.side != Side::Maternal {
                         continue;
                     }
-                    if ch.male {
+                    let Some(male) = ch.male else {
+                        continue; // one X or two: the sex is unknown
+                    };
+                    if male {
                         if set(&cg).len() != 1 {
                             continue;
                         }
