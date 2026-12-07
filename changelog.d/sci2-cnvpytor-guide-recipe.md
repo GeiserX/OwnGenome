@@ -1,0 +1,1 @@
+- Fix the CNVpytor part of the structural results guide: a call at a chromosome start is an artifact only when it lies mostly over the N gap (`pN` near 1), and the filter commands now also check `q0` and `pN` as the reports do, and say that the reports also drop centromere, heterochromatin and declared-female chrY calls.
