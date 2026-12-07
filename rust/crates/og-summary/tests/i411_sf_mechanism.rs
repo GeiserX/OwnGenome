@@ -281,15 +281,34 @@ fn ttn_counts_a_truncating_variant_in_its_exons_with_high_psi_only() {
     }
 
     // A ClinVar hit counts when its record in the clinical VCF truncates.
-    // When that record is a missense one, the P/LP hit may still truncate
-    // TTN through splicing (SF v3.2 footnote f): it is held for review.
+    // A missense record, with no splice-region term, is set apart: lying in
+    // a run of high-PSI exons (introns included) is no splice evidence.
     let missense = record(TTN_A, "missense_variant", "MODERATE", "TTN", "0.0001", OK);
     let v = tier(vec![hit(TTN_A, "TTN")], Some(&[missense]));
     assert!(of(&v, "clinvar_hits", "TTN").is_empty(), "{v:?}");
+    let apart = of(&v, "not_reported", "TTN");
+    let r = s(apart[0], "reason").to_owned();
+    assert!(r.contains("does not truncate"), "{r}");
+    assert!(!apart[0].contains_key("rule_condition"), "{v:?}");
+    // A record whose consequence has a splice-region term (a missense one at
+    // the last base of an exon, say) may change the splicing of a high-PSI
+    // exon (SF v3.2 footnote f): the P/LP hit is held for review.
+    let edge = record(
+        TTN_A,
+        "missense_variant&splice_region_variant",
+        "MODERATE",
+        "TTN",
+        "0.0001",
+        OK,
+    );
+    let v = tier(vec![hit(TTN_A, "TTN")], Some(&[edge]));
+    assert!(of(&v, "clinvar_hits", "TTN").is_empty(), "{v:?}");
     let held = of(&v, "not_reported", "TTN");
-    let r = s(held[0], "reason").to_owned();
-    assert!(r.contains("splicing of a high-PSI exon"), "{r}");
-    assert!(held[0].contains_key("rule_condition"), "{v:?}");
+    let r = s(held[0], "rule_condition").to_owned();
+    assert!(
+        r.contains("splice_region_variant") && r.contains("splicing of a high-PSI exon"),
+        "{r}"
+    );
     let v = tier(vec![hit(TTN_A, "TTN")], Some(&[stop(TTN_A, "TTN")]));
     let rep = of(&v, "clinvar_hits", "TTN");
     assert_eq!(rep.len(), 1, "{v:?}");
