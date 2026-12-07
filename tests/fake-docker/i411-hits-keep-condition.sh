@@ -5,6 +5,9 @@
 #     CLNREVSTAT when ClinVar's header defines them (every ClinVar release
 #     does). Without them a later step knows the gene but not which of its
 #     diseases ClinVar asserted for the allele;
+#   - INFO/ORIGIN (ClinVar's allele-origin bitmask) goes on too when the
+#     header defines it, so a record whose only reported origin is somatic
+#     can be held for review;
 #   - a hand-built ClinVar file without them still runs: bcftools annotate
 #     stops on a tag the file does not define, so they are left out, with a
 #     notice;
@@ -22,6 +25,7 @@ use_output_hook
 # ClinVar's own header lines for the two tags, from a ClinVar release.
 CLNDN_LINE="##INFO=<ID=CLNDN,Number=.,Type=String,Description=\"ClinVar's preferred disease name for the concept specified by disease identifiers in CLNDISDB\">"
 CLNDISDB_LINE='##INFO=<ID=CLNDISDB,Number=.,Type=String,Description="Tag-value pairs of disease database name and identifier submitted for germline classifications, e.g. OMIM:NNNNNN">'
+ORIGIN_LINE='##INFO=<ID=ORIGIN,Number=.,Type=String,Description="Allele origin. One or more of the following values may be added: 0 - unknown; 1 - germline; 2 - somatic; 4 - inherited; 8 - paternal; 16 - maternal; 32 - de-novo; 64 - biparental; 128 - uniparental; 256 - not-tested; 512 - tested-inconclusive; 1073741824 - other">'
 BASE_HEADER='##fileformat=VCFv4.1
 ##INFO=<ID=GENEINFO,Number=1,Type=String,Description="Gene(s)">
 ##INFO=<ID=CLNSIG,Number=.,Type=String,Description="Significance">
@@ -57,7 +61,7 @@ annotate_cols() {
 }
 
 # --- scripts/06: a ClinVar release defines both tags ------------------------------
-printf '%s\n%s\n%s\n%s\n' "$BASE_HEADER" "$CLNDN_LINE" "$CLNDISDB_LINE" "$CHROM_LINE" > "${CASE_WORK}/clinvar-header.txt"
+printf '%s\n%s\n%s\n%s\n%s\n' "$BASE_HEADER" "$CLNDN_LINE" "$CLNDISDB_LINE" "$ORIGIN_LINE" "$CHROM_LINE" > "${CASE_WORK}/clinvar-header.txt"
 : > "$FAKE_DOCKER_LOG"
 run_rc step06-release "${SCRIPTS}/06-clinvar-screen.sh" sample1
 COLS=$(annotate_cols)
@@ -65,6 +69,8 @@ echo "annotate columns: ${COLS:-none}"
 [ -n "$COLS" ] || fail "step 06 ran no bcftools annotate for the hits VCF"
 grep -qF 'ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT,INFO/CLNDN,INFO/CLNDISDB' <<<"$COLS" \
   || fail "step 06 does not copy ClinVar's condition (INFO/CLNDN, INFO/CLNDISDB) onto the hits: ${COLS}"
+grep -qF 'INFO/ORIGIN' <<<"$COLS" \
+  || fail "step 06 does not copy ClinVar's allele origin (INFO/ORIGIN) onto the hits: ${COLS}"
 output_lacks step06-release 'does not define CLNDN'
 
 # --- scripts/06: a hand-built ClinVar file without them --------------------------
@@ -75,7 +81,7 @@ run_rc step06-handbuilt "${SCRIPTS}/06-clinvar-screen.sh" sample1
 COLS=$(annotate_cols)
 echo "annotate columns: ${COLS:-none}"
 [ -n "$COLS" ] || fail "step 06 ran no bcftools annotate for a ClinVar file without CLNDN"
-if grep -q 'CLNDN\|CLNDISDB' <<<"$COLS"; then
+if grep -q 'CLNDN\|CLNDISDB\|ORIGIN' <<<"$COLS"; then
   fail "step 06 asks bcftools annotate for CLNDN or CLNDISDB, which this ClinVar file does not define (bcftools stops): ${COLS}"
 fi
 grep -qF 'ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT' <<<"$COLS" || fail "step 06 lost ClinVar's ID, gene, significance or review status: ${COLS}"
@@ -96,11 +102,11 @@ module_cols() {
   # shellcheck disable=SC2034  # read by the module's line
   CLINVAR_NORM=clinvar.norm.vcf.gz HEADER=$1 bash -c 'set -euo pipefail; bcftools() { cat "$HEADER"; }; eval "$1"; printf "%s" "$clinvar_cols"' _ "$LINE"
 }
-printf '%s\n%s\n%s\n%s\n' "$BASE_HEADER" "$CLNDISDB_LINE" "$CLNDN_LINE" "$CHROM_LINE" > "${CASE_WORK}/release-header.txt"
+printf '%s\n%s\n%s\n%s\n%s\n' "$BASE_HEADER" "$ORIGIN_LINE" "$CLNDISDB_LINE" "$CLNDN_LINE" "$CHROM_LINE" > "${CASE_WORK}/release-header.txt"
 printf '%s\n%s\n' "$BASE_HEADER" "$CHROM_LINE" > "${CASE_WORK}/handbuilt-header.txt"
 GOT=$(module_cols "${CASE_WORK}/release-header.txt")
-[ "$GOT" = 'ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT,INFO/CLNDN,INFO/CLNDISDB' ] \
-  || fail "the module copies '${GOT}' from a ClinVar release, want ClinVar's condition too (INFO/CLNDN, INFO/CLNDISDB)"
+[ "$GOT" = 'ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT,INFO/CLNDN,INFO/CLNDISDB,INFO/ORIGIN' ] \
+  || fail "the module copies '${GOT}' from a ClinVar release, want ClinVar's condition (INFO/CLNDN, INFO/CLNDISDB) and allele origin (INFO/ORIGIN) too"
 GOT=$(module_cols "${CASE_WORK}/handbuilt-header.txt")
 [ "$GOT" = 'ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT' ] \
   || fail "the module copies '${GOT}' from a ClinVar file without CLNDN and CLNDISDB, want only ID, GENEINFO, CLNSIG and CLNREVSTAT"

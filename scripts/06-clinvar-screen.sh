@@ -282,10 +282,12 @@ echo "Combined alleles of neighbouring records: $(bcftools_run bcftools index -n
 # later step needs to know which one ClinVar asserted for this allele. Every
 # ClinVar release defines both; a hand-built ClinVar file without them (bcftools
 # annotate stops on a tag the file does not define) gives hits without them.
+# ORIGIN (ClinVar's allele-origin bitmask) goes on when defined too: a record
+# whose only reported origin is somatic is held for review, not counted.
 CLINVAR_COLS="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT$(bcftools_run bcftools view -h "$(cpath "$CLINVAR_NORM")" \
-  | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
+  | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } /^##INFO=<ID=ORIGIN,/ { o = ",INFO/ORIGIN" } END { printf "%s%s%s", a, b, o }')"
 case "$CLINVAR_COLS" in
-  *CLNDN*CLNDISDB) ;;
+  *CLNDN*CLNDISDB*) ;;
   *) echo "NOTICE: ${CLINVAR} does not define CLNDN and CLNDISDB; the hits carry no ClinVar condition" ;;
 esac
 SHARED="${OUTPUT_DIR}/${SAMPLE}_shared.vcf.gz"

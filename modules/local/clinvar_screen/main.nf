@@ -207,10 +207,11 @@ process CLINVAR_SCREEN {
     # disease name) and CLNDISDB (its disease database ids), so a later step
     # can tell which of a gene's diseases ClinVar asserted. bcftools annotate
     # stops on a tag the ClinVar file does not define, so each is copied only
-    # when the file's header defines it (every ClinVar release does).
-    clinvar_cols="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT\$(bcftools view -h "\${CLINVAR_NORM}" | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
+    # when the file's header defines it (every ClinVar release does). ORIGIN
+    # too: a record whose only reported origin is somatic is held for review.
+    clinvar_cols="ID,INFO/GENEINFO,INFO/CLNSIG,INFO/CLNREVSTAT\$(bcftools view -h "\${CLINVAR_NORM}" | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } /^##INFO=<ID=ORIGIN,/ { o = ",INFO/ORIGIN" } END { printf "%s%s%s", a, b, o }')"
     case "\${clinvar_cols}" in
-        *CLNDN*CLNDISDB) ;;
+        *CLNDN*CLNDISDB*) ;;
         *) echo "NOTICE: \${CLINVAR_NORM} does not define CLNDN and CLNDISDB; the hits carry no ClinVar condition" ;;
     esac
     bcftools isec --no-version -n=2 -w1 -Oz -o shared.vcf.gz candidates.vcf.gz "\${CLINVAR_NORM}"

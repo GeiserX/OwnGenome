@@ -13,7 +13,10 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{ReviewStatus, combined_note, unverified_call, zygosity};
+use og_clinvar::{
+    ReviewStatus, SOMATIC_ORIGIN_ONLY, combined_note, somatic_origin_only, unverified_call,
+    zygosity,
+};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -306,7 +309,8 @@ impl Hit {
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
+        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
+            .or(somatic_origin_only(get("ORIGIN").as_bytes()).then_some(SOMATIC_ORIGIN_ONLY));
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -1134,6 +1138,27 @@ mod tests {
         let bare = conditions(&info_map("CLNDN=Medullary_thyroid_carcinoma")).unwrap();
         assert_eq!(bare[0].name, "Medullary thyroid carcinoma");
         assert!(bare[0].ids.is_empty());
+    }
+
+    /// A ClinVar record whose only reported origin is somatic (ORIGIN=2) is
+    /// held for review and leaves the headline count; ORIGIN=1 does not.
+    #[test]
+    fn a_somatic_only_origin_holds_the_hit() {
+        let rec = |origin: &str| -> Vec<String> {
+            format!(
+                "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=MTOR:2475;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=criteria_provided,_single_submitter;ORIGIN={origin}\tGT:GQ:DP\t0/1:60:35"
+            )
+            .split('\t')
+            .map(str::to_owned)
+            .collect()
+        };
+        let somatic = Hit::parse(&rec("2"), Floor::default()).unwrap();
+        assert!(somatic.low_confidence);
+        assert_eq!(somatic.call_evidence, Some(SOMATIC_ORIGIN_ONLY));
+        let germline = Hit::parse(&rec("1"), Floor::default()).unwrap();
+        assert!(!germline.low_confidence);
+        assert_eq!(germline.call_evidence, None);
     }
 
     #[test]

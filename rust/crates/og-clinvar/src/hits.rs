@@ -10,13 +10,17 @@
 //!   absent); COMBINED_ALLELE from [`combined_note`].
 //! - DP and GQ are FORMAT/DP and FORMAT/GQ when they are whole numbers,
 //!   else `.`; LOW_CONFIDENCE is `yes` for array probes, when both metrics
-//!   are absent, or when either is below the call floor
+//!   are absent, when ClinVar reports only a somatic origin for the record
+//!   (`INFO/ORIGIN`), or when either is below the call floor
 //!   (`##PGP_CALL_FLOOR=GQ=..,DP=..`, GQ 30 and DP 10 without the line).
 
 use std::io::{self, BufRead, Write};
 
 use crate::text::{is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
+use crate::{
+    CallFloor, ReviewStatus, SOMATIC_ORIGIN_ONLY, array_source, combined_note, somatic_origin_only,
+    unverified_call, zygosity,
+};
 
 /// `_` as spaces, or `.` for an empty value.
 fn words(v: &[u8]) -> Vec<u8> {
@@ -37,6 +41,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     let f = split(line, b'\t');
     let (mut geneinfo, mut clnsig, mut rev): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
     let (mut joined, mut part_of, mut one): (&[u8], &[u8], &[u8]) = (b"", b"", b"");
+    let mut origin: &[u8] = b"";
     for kv in split(nth(&f, 8), b';') {
         let Some(eq) = kv.iter().position(|&c| c == b'=') else {
             continue;
@@ -49,6 +54,7 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
             b"PGP_JOINED_FROM" => joined = v,
             b"PGP_PART_OF" => part_of = v,
             b"PGP_ONE_ALLELE" => one = v,
+            b"ORIGIN" => origin = v,
             _ => {}
         }
     }
@@ -74,7 +80,10 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     let gq_value = (gq != b".").then_some(gq);
     let dp_value = (dp != b".").then_some(dp);
     let evidence = (!gt.is_empty())
-        .then(|| unverified_call(array, gq_value.is_some(), dp_value.is_some()))
+        .then(|| {
+            unverified_call(array, gq_value.is_some(), dp_value.is_some())
+                .or(somatic_origin_only(origin).then_some(SOMATIC_ORIGIN_ONLY))
+        })
         .flatten();
     let low = evidence.is_some() || floor.low(gq_value, dp_value);
     let mut row = [
@@ -196,6 +205,27 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             let columns: Vec<_> = out.trim_end().split('\t').collect();
             assert_eq!(columns.len(), 14);
             assert_eq!(&columns[12..], &["yes", expected]);
+        }
+    }
+
+    /// A ClinVar record whose only reported origin is somatic is held for
+    /// review even with a strong call; a germline origin changes nothing.
+    #[test]
+    fn a_somatic_only_origin_is_held_for_review() {
+        let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        for (origin, low, expected) in [
+            ("2", "yes", crate::SOMATIC_ORIGIN_ONLY),
+            ("1", "no", "."),
+            ("3", "no", "."),
+        ] {
+            let vcf = format!(
+                "##fileformat=VCFv4.2\n{header}chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;ORIGIN={origin}\tGT:GQ:DP\t0/1:60:35\n"
+            );
+            let mut out = Vec::new();
+            write_hits(vcf.as_bytes(), &mut out, true).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            let columns: Vec<_> = out.trim_end().split('\t').collect();
+            assert_eq!(&columns[12..], &[low, expected], "ORIGIN {origin}");
         }
     }
 

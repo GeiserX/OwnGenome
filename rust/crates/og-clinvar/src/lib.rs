@@ -159,6 +159,26 @@ pub const ARRAY_REVIEW: &str = "Genotyping array call. Confirm with clinical tes
 pub const MISSING_READ_QUALITY: &str =
     "No genotype quality or read depth. Confirm with clinical testing";
 
+pub const SOMATIC_ORIGIN_ONLY: &str = "ClinVar reports only a somatic allele origin for this record, not a germline one (ORIGIN). Review the ClinVar record before reading it as an inherited finding";
+
+/// True when ClinVar's `INFO/ORIGIN` bitmask (README_VCF: 1 germline,
+/// 2 somatic, 4 inherited, 8 paternal, 16 maternal, 32 de novo,
+/// 64 biparental, 128 uniparental) has the somatic bit and no germline
+/// one. ClinVar moved classifications submitted before 2024 into its
+/// germline field even when their only origin was somatic, so such a
+/// record's P/LP class rests on tumour observations alone. Several values
+/// (`,` or `|` apart) count together; no value or an unreadable one is not
+/// somatic only.
+pub fn somatic_origin_only(origin: &[u8]) -> bool {
+    const SOMATIC: u64 = 2;
+    const GERMLINE: u64 = 1 | 4 | 8 | 16 | 32 | 64 | 128;
+    let mask = origin
+        .split(|&c| c == b',' || c == b'|')
+        .filter_map(text::whole)
+        .fold(0, |m, v| m | v);
+    mask & SOMATIC != 0 && mask & GERMLINE == 0
+}
+
 /// A reason to keep a genotype available for review without counting it
 /// as a read-supported clinical finding.
 pub fn unverified_call(array: bool, has_gq: bool, has_dp: bool) -> Option<&'static str> {
@@ -217,6 +237,24 @@ fn first_number(line: &[u8], key: &[u8]) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn somatic_origin_only_reads_clinvar_s_bitmask() {
+        for (origin, only) in [
+            ("2", true),
+            ("2|256", true),
+            ("1", false),
+            ("3", false),
+            ("2|1", false),
+            ("34", false),
+            ("6", false),
+            ("0", false),
+            ("", false),
+            ("x", false),
+        ] {
+            assert_eq!(somatic_origin_only(origin.as_bytes()), only, "{origin}");
+        }
+    }
 
     #[test]
     fn every_review_status_has_its_stars() {
