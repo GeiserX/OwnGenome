@@ -96,7 +96,7 @@
                reads: not checked: not in the read-check table
   cDNA scan of every exon: 1 loci with reads across two or more exon junctions (2 genes with spliced reads)
     chr1:100-200: 2 junctions, 5 reads
-  A locus with reads that jump from one exon to the next is spliced DNA: cDNA or plasmid contamination, or a processed copy of the gene the person carries. Check the reads before trusting a variant call there.
+  A locus with reads that jump from one exon to the next suggests spliced DNA: cDNA or plasmid contamination, or a processed copy of the gene the person carries. The scan does not tie the junctions to one transcript, so a deletion or an alignment artifact can look the same. Check the reads before trusting a variant call there.
   Known deep intronic sites (always reported): gene, variant, call
     CFTR       c.3718-2477C>T chr7:117639961 C>T  no call
   Known pathogenic deep intronic sites, reported on every run: they lie far from any exon, so most filters miss them. 'ref' with a GQ is a reference call, 'ref (low confidence)' one below the call floor; 'no call' says nothing either way.
