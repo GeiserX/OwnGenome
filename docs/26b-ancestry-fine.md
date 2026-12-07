@@ -84,7 +84,7 @@ The Allen Ancient DNA Resource (AADR, release v66.p1, CC0 1.0 on the [Harvard Da
 
 ## What the Script Does Internally
 
-1. Genotypes the panel's SNVs from the gVCF (`bcftools convert --gvcf2vcf`, as step 25 does) and keeps a record only with the panel's two alleles. Both gVCF and VCF inputs keep only `FILTER=PASS` or `.`. LowQual, RefCall and other filtered records stay missing. Unfiltered reference blocks still count as reference. This can lower the genotype and reference counts. The VCF rule requiring one reference call in five uses those filtered counts.
+1. Genotypes the panel's SNVs from the gVCF (`bcftools convert --gvcf2vcf` through `scripts/lib/gvcf-panel-sites.sh`, as step 25 does) and keeps a record only with the panel's two alleles. Both gVCF and VCF inputs keep only `FILTER=PASS` or `.`. LowQual, RefCall and other filtered records stay missing. A gVCF reference block counts as reference only with GQ 20 or more and `MIN_DP` 10 or more, as in step 25: DeepVariant writes 0/0 blocks even where no read covers the site, so a block below either floor, or without them, stays missing. This can lower the genotype and reference counts. The VCF rule requiring one reference call in five uses those filtered counts.
 2. Projects your genotypes on each level's reference frequencies with `og ancestry-fine project` and runs the bootstrap replicates.
 3. Chooses chromosomes with at least 100 genotyped SNVs spanning at least 5 cM.
 4. Phases those chromosomes with Beagle against the panel (`impute=false`, `seed=1`).
