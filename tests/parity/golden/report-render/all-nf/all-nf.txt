@@ -355,6 +355,7 @@
 ---
   [STALE: from an earlier run (2019-06-01 12:30 UTC); step 12 was skipped in the run of 2020-01-01 00:00 UTC]
   Haplogroup: U5a
+  Fit to the tree (HaploGrep quality): not recorded (tree phylotree-fu-rcrs@1.2)
   Contamination (haplocheck): not checked (needs step 20's Mutect2 chrM calls)
   FamilyTreeDNA Discover (free, no upload): https://discover.familytreedna.com/mtdna/U5a
   YFull MTree: https://www.yfull.com/mtree/U5a/
