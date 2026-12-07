@@ -139,8 +139,8 @@ The rules follow Sollid 1989 (J Exp Med, PMID 2909659), which tied coeliac disea
 
 | Allele | Kind | Association | Source |
 |---|---|---|---|
-| HLA-A\*31:01 | drug | carbamazepine hypersensitivity reactions (first shown in Europeans; CPIC applies to any carrier, whatever the ancestry) | McCormack 2011, PMID 21428769; Phillips 2018 (CPIC), PMID 29392710 |
-| HLA-B\*15:02 | drug | carbamazepine, oxcarbazepine, phenytoin and fosphenytoin Stevens-Johnson syndrome and toxic epidermal necrolysis (first shown in Han Chinese; CPIC applies to any carrier, whatever the ancestry) | Chung 2004, PMID 15057820; Phillips 2018 (CPIC), PMID 29392710; Karnes 2021 (CPIC), PMID 32779747 |
+| HLA-A\*31:01 | drug | carbamazepine hypersensitivity reactions (found in Japanese and in Europeans; CPIC applies to any carrier, whatever the ancestry) | Ozeki 2011 (Japanese), PMID 21149285; McCormack 2011 (Europeans), PMID 21428769; Phillips 2018 (CPIC), PMID 29392710 |
+| HLA-B\*15:02 | drug | carbamazepine, oxcarbazepine, phenytoin and fosphenytoin Stevens-Johnson syndrome and toxic epidermal necrolysis (found for carbamazepine in Han Chinese; CPIC applies to any carrier, whatever the ancestry) | Chung 2004 (Han Chinese, carbamazepine), PMID 15057820; Phillips 2018 (CPIC), PMID 29392710; Karnes 2021 (CPIC), PMID 32779747 |
 | HLA-B\*57:01 | drug | abacavir hypersensitivity; flucloxacillin liver injury | Mallal 2008, PMID 18256392; Daly 2009, PMID 19483685 |
 | HLA-B\*58:01 | drug | allopurinol severe skin reactions | Hung 2005, PMID 15743917 |
 | HLA-B\*15:08, \*15:11, \*15:21 | drug-limited | carbamazepine Stevens-Johnson syndrome reported (HLA-B75 group with B\*15:02); limited evidence, no CPIC prescribing recommendation | Phillips 2018 (CPIC), PMID 29392710; Kaniwa 2010, PMID 21204807 (\*15:11); Jaruthamsophon 2017, PMID 28358139 (\*15:21) |
