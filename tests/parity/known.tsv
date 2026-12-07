@@ -793,3 +793,27 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+# Intentional consumer export header: one line on the genotype quality floor.
+consumer	export-male	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-male	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-female	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-female	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-no-sex	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-no-sex	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-male-no-par	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-male-no-par	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-bgzf	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-bgzf	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-hole	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-hole	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-het-run	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-het-run	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-edge-male	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-edge-male	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-edge-female	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-edge-female	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-synthetic	out/S_23andme_v5.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-synthetic	out/S_ancestrydna_layout.zip	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-strict-reader-fails	out/S_23andme_v5.txt	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-strict-reader-fails	out/S_ancestrydna_layout.txt	both export headers say variant genotypes are written at any GQ and reference genotypes below GQ 20 are written as no genotype
+consumer	export-strict-reader-fails	stderr	the bad row is one line further down, after the header line on the genotype quality floor

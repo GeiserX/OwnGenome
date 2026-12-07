@@ -1179,6 +1179,11 @@ fn ancestry_code(s: &Site) -> u8 {
     }
 }
 
+/// The header line that says the quality floor holds for reference calls
+/// only: a variant call is written at any genotype quality, and the file has
+/// no quality column.
+const VARIANT_GQ_NOTE: &str = "Variant genotypes are written at any genotype quality (GQ), even below 20, so some may be wrong; reference genotypes below GQ 20 are written as no genotype.";
+
 /// The header lines of `layout`, each with its newline.
 fn header(t: &Table, today: &str, layout: Layout) -> Vec<String> {
     let template = t.meta("template_sites").unwrap_or("?");
@@ -1190,6 +1195,7 @@ fn header(t: &Table, today: &str, layout: Layout) -> Vec<String> {
             format!("# Written {today}. Sites: the 23andMe v5 chip list, {n} of {template} sites.\n"),
             "# We are using reference human assembly build 37 (also known as GRCh37); genotypes are on its + strand.\n".to_owned(),
             "# A genotype of -- means the calls hold no genotype for that site.\n".to_owned(),
+            format!("# {VARIANT_GQ_NOTE}\n"),
             format!("# More: {DOC_URL}\n"),
             "#\n".to_owned(),
             format!("{}\n", check::HEADER_23ANDME),
@@ -1201,6 +1207,7 @@ fn header(t: &Table, today: &str, layout: Layout) -> Vec<String> {
             format!("#at the sites of the 23andMe v5 chip list ({n} of {template} sites). Written {today}.\n"),
             "#Positions are on human assembly build 37 (GRCh37), alleles on its + strand. 0 0 means no genotype.\n".to_owned(),
             "#Chromosome codes: 1-22, 23 = X, 24 = Y, 25 = X pseudoautosomal, 26 = MT.\n".to_owned(),
+            format!("#{VARIANT_GQ_NOTE}\n"),
             format!("#More: {DOC_URL}\n"),
             format!("{}\n", check::HEADER_ANCESTRY),
         ],
@@ -1503,6 +1510,27 @@ pub fn cli(args: &[String]) -> Result<u8, Usage> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn both_headers_say_variant_calls_are_written_at_any_gq() {
+        let t = Table {
+            meta: Vec::new(),
+            sites: Vec::new(),
+            names: Vec::new(),
+        };
+        for layout in [Layout::TwentyThree, Layout::Ancestry] {
+            let h = header(&t, "2026-01-02", layout);
+            let note = h
+                .iter()
+                .find(|l| l.contains("any genotype quality (GQ), even below 20"))
+                .unwrap_or_else(|| panic!("{layout:?}: no line on variant genotype quality"));
+            assert!(note.starts_with('#') && note.ends_with('\n'), "{note:?}");
+            assert!(
+                note.contains("reference genotypes below GQ 20 are written as no genotype"),
+                "{note:?}"
+            );
+        }
+    }
 
     /// tests/parity/inputs/consumer: the cases of the old unit test.
     fn input(name: &str) -> String {

@@ -1,0 +1,1 @@
+- The raw-data files of step 40 now say in their header that variant genotypes are written at any genotype quality, even below GQ 20, while reference genotypes below GQ 20 are written as no genotype. The files have no quality column, so a service reading them could not tell before.
