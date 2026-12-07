@@ -72,9 +72,13 @@ sources() {
   # helper-binaries
   echo scripts/ci/check-container-helpers.sh
   echo scripts/ci/check-exec-bits.sh
-  # chrome: the og-browser crate, og-live's targets that call chrome_or_skip
+  # chrome: the og-browser crate and its test targets in tests/browser (with
+  # the gate script one of them includes), og-live's targets that call
+  # chrome_or_skip
   echo scripts/ci/og-live-test-targets.sh
   tracked rust/crates/og-browser
+  tracked tests/browser
+  echo tests/demo/gate-property.js
   having chrome_or_skip 'rust/crates/og-live/tests/*.rs'
   # og-musl: the og-leg tests and the summary schema
   having_line '# og-leg: OG_REQUIRED' 'tests/test_*.sh'
