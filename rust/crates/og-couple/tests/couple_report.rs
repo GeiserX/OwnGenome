@@ -1505,4 +1505,26 @@ fn genes_rebuilds_the_list() {
         rc == 2 && log.contains("NOSUCH"),
         "a panel gene GENCODE does not have stops it: {rc} {log}"
     );
+    let unwritable = t.path("no_such_dir/out.tsv");
+    let (rc, log) = og(
+        "genes",
+        &[
+            "--table",
+            &seed,
+            "--orphanet-genes",
+            &p6,
+            "--orphanet-inheritance",
+            &p9,
+            "--gtf",
+            &gtf,
+            "--par-bed",
+            &par,
+            "--out",
+            &unwritable,
+        ],
+    );
+    assert!(
+        rc == 2 && log.contains(&format!("ERROR: cannot write {unwritable}: ")),
+        "an --out that cannot be written says so: {rc} {log}"
+    );
 }

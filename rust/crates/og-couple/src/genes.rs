@@ -552,10 +552,8 @@ fn run(
         text.push_str(d);
         text.push('\n');
     }
-    let mut f = og_io::AtomicFile::create(out_path).map_err(|e| Die::io(out_path, &e))?;
-    f.write_all(text.as_bytes())
-        .and_then(|()| f.commit())
-        .map_err(|e| Die::io(out_path, &e))?;
+    og_io::write_atomic(out_path, text.as_bytes())
+        .map_err(|e| Die::one(format!("cannot write {out_path}: {e}")))?;
     Ok(format!(
         "{} genes: {} ACMG or ACOG, {} Orphanet",
         rows.len(),

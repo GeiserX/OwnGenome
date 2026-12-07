@@ -549,7 +549,9 @@ pub fn check(
                     reader
                         .fetch(FetchDefinition::RegionString(contig.as_bytes(), lo, hi))
                         .map_err(|e| format!("{contig}:{lo}-{hi}: {e}"))?;
-                    let reads = reader.records().map(|r| r.map_err(|e| e.to_string()));
+                    let reads = reader
+                        .records()
+                        .map(|r| r.map_err(|e| format!("{contig}:{lo}-{hi}: {e}")));
                     let n = count_reads(reads, ex, &contig, &site)?;
                     let (check, note) = verdict(n);
                     row(Some(n), check, &note)

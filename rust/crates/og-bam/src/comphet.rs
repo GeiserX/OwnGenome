@@ -259,7 +259,7 @@ impl Reads {
                 .bam
                 .fetch(&contig, lo, hi)
                 .map_err(|e| format!("{contig}:{lo}-{hi}: {e}"))?
-                .map(|r| r.map_err(|e| e.to_string()));
+                .map(|r| r.map_err(|e| format!("{contig}:{lo}-{hi}: {e}")));
             let got = site_alleles(reads, &site, join)?;
             self.cache.insert(var.clone(), got);
         }
