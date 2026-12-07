@@ -35,9 +35,9 @@
 
 use super::assets::{ACMG_SF_VERSION, Key, Limit, Lof, Rule, acmg_sf_rules, asset_rows};
 use super::clinvar::{
-    COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, obj, opt_int,
-    opt_s,
+    COMMON_AF, Condition, Floor, Hit, HitRecords, condition_fields, floor_values, opt_int,
 };
+use super::model::{obj, opt_s};
 use super::phase::{self, Call, Context, Decision, Disease, Genotype, Quality, Rule as PhaseRule};
 use super::text::{self, digits, format_map, gt_field, info_map};
 use super::two_hits::{DeletionInputs, locus_records};

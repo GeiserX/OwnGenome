@@ -3,8 +3,8 @@
 //! block, which sets the three CYP2D6 callers side by side by step 36's
 //! rule (`og_steps::pgx_rules`).
 
-use super::clinvar::{obj, opt_int, opt_s};
-use super::model::{Section, State};
+use super::clinvar::opt_int;
+use super::model::{Section, State, obj, opt_s};
 use super::scan::FolderIndex;
 use super::sections::Data;
 use super::text::{self, cell, stripped};

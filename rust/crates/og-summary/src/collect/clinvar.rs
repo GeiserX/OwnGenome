@@ -10,6 +10,7 @@
 //! tier of the clinical section and the carrier list), so it is read once
 //! ([`HitsVcf`]) and each section parses the rows it needs.
 
+use super::model::{obj, opt_s};
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
@@ -417,20 +418,12 @@ impl Hit {
     }
 }
 
-pub fn obj<'a>(pairs: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
-    Value::Object(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-}
-
 pub fn opt_int(x: Option<i128>) -> Value {
     x.map_or(Value::Null, Value::Int)
 }
 
 pub fn opt_f(x: Option<f64>) -> Value {
     x.map_or(Value::Null, Value::Float)
-}
-
-pub fn opt_s(x: Option<&str>) -> Value {
-    x.map_or(Value::Null, |s| Value::Str(s.to_owned()))
 }
 
 // --- the cDNA read check, the scan, the deep intronic sites ----------------------

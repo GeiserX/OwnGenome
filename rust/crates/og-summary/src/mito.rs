@@ -15,6 +15,7 @@
 //!   per kb of autosome. `<id>_mtdna_copies.tsv`.
 
 use crate::args::{self, Kind, Opt};
+use crate::collect::text::info_map;
 use crate::{
     basename, finish, float, int, is_file, read_text, repr, text_lines, trunc, write_file,
 };
@@ -405,14 +406,6 @@ impl<V: Clone> ByAllele<V> {
             .get(&min_allele(pos, r, a))
             .or_else(|| self.left.get(&left_allele(pos, r, a)))
     }
-}
-
-/// `{k: v}` of a VCF INFO field; a key without `=` maps to `""`.
-fn info_map(field: &str) -> HashMap<&str, &str> {
-    field
-        .split(';')
-        .map(|kv| kv.split_once('=').unwrap_or((kv, "")))
-        .collect()
 }
 
 /// The split data lines of a VCF, plain or gzip.

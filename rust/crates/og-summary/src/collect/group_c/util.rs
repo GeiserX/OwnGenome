@@ -154,9 +154,7 @@ pub fn s(x: &str) -> Value {
     Value::Str(x.to_owned())
 }
 
-pub fn opt_s(x: Option<&str>) -> Value {
-    x.map_or(Value::Null, s)
-}
+pub use crate::collect::model::opt_s;
 
 pub fn strs<I, S>(xs: I) -> Value
 where

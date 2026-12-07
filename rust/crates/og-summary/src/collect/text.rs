@@ -2,6 +2,7 @@
 //! lines as cells, INFO and FORMAT as maps, a table whose read errors keep
 //! their kind, and Python's way of reading a digit cell.
 
+use super::sections::gzip_message;
 use crate::{basename, os_error, text_lines};
 use pycompat::csv::{DictReader, DictRow, Quoting, Reader};
 use pycompat::text::{isdigit, strip};
@@ -63,21 +64,12 @@ pub fn lines(path: &str) -> Result<Vec<String>, ReadError> {
 
 pub(super) fn lines_from(reader: impl std::io::BufRead) -> Result<Vec<String>, ReadError> {
     og_io::Lines::new(reader, og_io::Utf8::Replace)
-        .map(|line| line.map_err(|e| ReadError::Os(gz_text(&e))))
+        .map(|line| line.map_err(|e| ReadError::Os(gzip_message(&e))))
         .collect()
 }
 
 /// Python's gzip on a stream cut short (an `EOFError`).
-const GZ_EOF: &str = "Compressed file ended before the end-of-stream marker was reached";
-
-/// gzip's own words for a stream cut short; the reader's otherwise.
-fn gz_text(e: &std::io::Error) -> String {
-    if e.kind() == std::io::ErrorKind::UnexpectedEof {
-        GZ_EOF.to_owned()
-    } else {
-        e.to_string()
-    }
-}
+pub(crate) const GZ_EOF: &str = "Compressed file ended before the end-of-stream marker was reached";
 
 /// Calls `f` with each line of a text file in turn (as [`lines`] reads
 /// them), never holding the whole file.
@@ -87,7 +79,7 @@ pub fn each_line(path: &str, mut f: impl FnMut(&str)) -> Result<(), ReadError> {
         og_io::Utf8::Replace,
     );
     for l in it {
-        f(&l.map_err(|e| ReadError::Os(gz_text(&e)))?);
+        f(&l.map_err(|e| ReadError::Os(gzip_message(&e)))?);
     }
     Ok(())
 }
@@ -102,7 +94,7 @@ fn table_lines<R: std::io::BufRead>(
             Ok(true) => Some(Ok(s)),
             Ok(false) => None,
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                Some(Err(std::io::Error::new(e.kind(), gz_text(&e))))
+                Some(Err(std::io::Error::new(e.kind(), gzip_message(&e))))
             }
             Err(e) => Some(Err(e)),
         }
@@ -160,7 +152,7 @@ impl EvidenceRows {
             og_io::Utf8::Strict,
         );
         for line in lines {
-            self.row(decode(&line.map_err(|e| gz_text(&e))?));
+            self.row(decode(&line.map_err(|e| gzip_message(&e))?));
         }
         Ok(())
     }
@@ -357,6 +349,12 @@ mod tests {
             let p = d.put("empty.tsv", header.as_bytes());
             assert_eq!(columns(&p).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn python_max_keeps_a_leading_nan() {
+        assert!(py_max([f64::NAN, 0.5]).is_some_and(f64::is_nan));
+        assert_eq!(py_max([0.5, f64::NAN]), Some(0.5));
     }
 
     #[test]

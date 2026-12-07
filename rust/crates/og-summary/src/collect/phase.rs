@@ -1,6 +1,7 @@
 //! The 1.0 allowlist for definitive two-allele wording, and its saved witness.
 
-use super::clinvar::{Condition, Floor, obj};
+use super::clinvar::{Condition, Floor};
+use super::model::obj;
 use super::two_hits::{Deletion, VKey};
 use indexmap::IndexMap;
 use og_bam::comphet::PROVENANCE_COLUMN;

@@ -7,7 +7,7 @@
 //! counts the VCF's records otherwise.
 
 use super::acmg::{self, ClinicalVcf};
-use super::clinvar::obj;
+use super::model::obj;
 use super::phase::Context;
 use super::text::{self, cell, digits};
 use crate::secondary_findings::{VcfGenes, hides};
