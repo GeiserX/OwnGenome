@@ -142,6 +142,24 @@ fn the_conflicting_records_get_a_review_list_of_their_own() {
     }
 }
 
+#[test]
+fn the_conflicting_counts_are_submissions_never_labs() {
+    let [text, html] = reports(&clinvar(Some(CONFLICTING)));
+    assert!(
+        html.contains("<th>ClinVar submissions by class</th>"),
+        "{html}"
+    );
+    for report in [&text, &html] {
+        assert!(
+            report.contains("The counts are ClinVar submissions, not labs"),
+            "{report}"
+        );
+        assert!(report.contains("names each submitter and its condition"));
+        assert!(!report.contains("Lab classifications"), "{report}");
+        assert!(!report.contains("another lab"), "{report}");
+    }
+}
+
 /// `report` without the lines that hold `marks`: what is left must be the
 /// report of the same summary without the list, so the list touches no count.
 fn without(report: &str, marks: &[&str]) -> String {

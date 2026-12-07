@@ -396,8 +396,10 @@ pub const CONFLICTING_TITLE: &str =
     "Conflicting classifications with a P/LP submission: review, not counted";
 
 /// What the list is, under it in both reports.
-pub const CONFLICTING_NOTE: &str = "ClinVar calls these records conflicting: at least one lab \
-    classed the variant pathogenic or likely pathogenic, and another lab did not. They are not in \
+pub const CONFLICTING_NOTE: &str = "ClinVar calls these records conflicting: at least one \
+    submission classed the variant pathogenic or likely pathogenic, and another did not. The counts \
+    are ClinVar submissions, not labs: one lab can submit more than once, for example for different \
+    conditions, and the ClinVar record names each submitter and its condition. They are not in \
     the P/LP count, the secondary findings, the carrier list or the couple screen. A clinician or \
     genetic counsellor reviews each one (docs/06-clinvar-screen.md).";
 
@@ -418,7 +420,7 @@ fn stars_text(h: &D<'_>) -> Result<String, Malformed> {
     Ok(format!("{n} star{}", if n == "1" { "" } else { "s" }))
 }
 
-/// One record as a line: gene, variant, genotype, the labs' split, stars and
+/// One record as a line: gene, variant, genotype, the submissions' split, stars and
 /// condition.
 pub fn conflicting_line(h: &D<'_>) -> Result<String, Malformed> {
     let mut out = format!(
@@ -508,7 +510,7 @@ fn conflicting_card(c: &D<'_>) -> Result<Card, Malformed> {
                 "Alt",
                 "Genotype",
                 "Gene",
-                "Lab classifications",
+                "ClinVar submissions by class",
                 "Review status",
                 "Stars",
                 "Condition",
