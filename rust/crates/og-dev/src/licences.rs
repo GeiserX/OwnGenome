@@ -1323,4 +1323,38 @@ assets/stub/\tOwnGenome, synthetic\t-\tGPL-3.0-or-later\t-\n";
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// A path git lists that is not UTF-8 stops the check, as it stops
+    /// `og dev python-gate`: decoded with U+FFFD it would be a path that
+    /// names no file, checked under the wrong name or matched by no row.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn check_refuses_a_path_that_is_not_utf8() {
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::env::temp_dir().join(format!("og-licences-utf8-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let w = |rel: &str, text: &str| std::fs::write(root.join(rel), text).unwrap();
+        w(
+            "assets/SOURCES.tsv",
+            "path\tsource\tversion\tlicence\theader\nassets/\tOwnGenome\t-\tGPL-3.0-or-later\t-\n",
+        );
+        w("NOTICE", "");
+        let init = Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert!(init.success());
+        assert!(check(&root).is_ok(), "{:?}", check(&root));
+        let odd = std::ffi::OsStr::from_bytes(b"x\xff.tsv");
+        std::fs::write(root.join("assets").join(odd), "x\n").unwrap();
+        let e = check(&root).expect_err("a path that is not UTF-8 must stop the check");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            e.iter().any(|p| p.contains("not UTF-8") && p.contains("rename it")),
+            "{e:?}"
+        );
+    }
 }

@@ -351,6 +351,80 @@ mod stream_tests {
 
 #[cfg(test)]
 mod usage_tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    /// Every `(verb, sub-verb)` pair a usage text names: the first word after
+    /// `og dev VERB` that is no option or placeholder, split at `|`.
+    fn sub_verbs(text: &str) -> BTreeSet<(String, String)> {
+        let mut pairs = BTreeSet::new();
+        for line in text.lines() {
+            let mut rest = line;
+            while let Some(at) = rest.find("og dev ") {
+                rest = &rest[at + "og dev ".len()..];
+                let mut words = rest.split_whitespace();
+                let (Some(verb), Some(sub)) = (words.next(), words.next()) else {
+                    continue;
+                };
+                let is_word = |w: &str| {
+                    w.starts_with(|c: char| c.is_ascii_lowercase())
+                        && w.chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                };
+                if !is_word(verb) {
+                    continue;
+                }
+                for alt in sub.split('|') {
+                    if is_word(alt) {
+                        pairs.insert((verb.to_owned(), alt.to_owned()));
+                    }
+                }
+            }
+        }
+        pairs
+    }
+
+    /// `og dev --help` names every sub-verb each verb's own usage names, so
+    /// a sub-verb added to a verb cannot stay out of the help.
+    #[test]
+    fn og_dev_usage_lists_every_sub_verb() {
+        type Verb = fn(&[String], &mut dyn Write, &mut dyn Write) -> u8;
+        let verbs: [(&str, Verb); 13] = [
+            ("pgs", pgs::cli),
+            ("fixture", fixture::cli),
+            ("evidence", evidence::cli),
+            ("pharmcat", pharmcat::cli),
+            ("nf-trace", nf_trace::cli),
+            ("smoke", smoke::cli),
+            ("build", build::cli),
+            ("licences", licences::cli),
+            ("demo-sample", demo::cli),
+            ("pictures", pictures::cli),
+            ("scan personal-data", personal_data::cli),
+            ("scan images", images::cli_scan),
+            ("versions", versions::cli_check_run),
+        ];
+        let listed = sub_verbs(USAGE);
+        let mut missing = Vec::new();
+        for (name, verb) in verbs {
+            let (mut out, mut err) = (Vec::new(), Vec::new());
+            verb(&["--help".into()], &mut out, &mut err);
+            out.extend(err);
+            let own = sub_verbs(&String::from_utf8_lossy(&out));
+            assert!(!own.is_empty(), "og dev {name} --help names no sub-verb");
+            missing.extend(own.difference(&listed).cloned());
+        }
+        assert!(
+            missing.is_empty(),
+            "og dev --help lacks: {}",
+            missing
+                .iter()
+                .map(|(v, s)| format!("{v} {s}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+
     #[test]
     fn og_dev_usage_lists_every_install_manifest_form() {
         for form in super::install_manifest::USAGE.lines() {

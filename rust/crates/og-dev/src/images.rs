@@ -431,6 +431,34 @@ mod tests {
         assert!(!out.contains(&p("y:~2;")), "{out}");
     }
 
+    /// A listed file that cannot be read stops the scan with its name; a
+    /// file that is not UTF-8 is skipped; the count is every listed file.
+    #[test]
+    fn an_unreadable_file_stops_the_scan_and_a_binary_one_is_skipped() {
+        let dir = std::env::temp_dir().join(format!("og-dev-images-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        std::fs::write(dir.join("versions.env"), "A_IMAGE=\"x/y:1\"\n").unwrap();
+        std::fs::write(dir.join("a.md"), "no image here\n").unwrap();
+        let mut binary = p("quay.io/x/y:~2\n").into_bytes();
+        binary.push(0xff);
+        std::fs::write(dir.join("b.bin"), binary).unwrap();
+        let a = ScanArgs {
+            root: dir.to_string_lossy().into_owned(),
+            exempt_files: vec!["versions.env".into()],
+            pairs: BTreeMap::new(),
+        };
+        let mut out = Vec::new();
+        let clean = scan(&a, "a.md\nb.bin\nversions.env\n", &mut out);
+        let mut out_dir = Vec::new();
+        let unreadable = scan(&a, "a.md\nfolder\n", &mut out_dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(clean, Ok(true));
+        assert_eq!(String::from_utf8(out).unwrap(), "scanned 3 files\n");
+        let e = unreadable.expect_err("a listed file that cannot be read must stop the scan");
+        assert!(e.starts_with("cannot read folder: "), "{e}");
+    }
+
     #[test]
     fn coupled_releases() {
         let env = "MINIMAP2_IMAGE=\"q/minimap2:2.31--h1_0\"\nSAMTOOLS_IMAGE=\"q/samtools:1.24--h2_0\"\nMINIMAP2_SAMTOOLS_IMAGE=\"q/mulled:abc\"  # minimap2=2.31,samtools=1.24.\n";
