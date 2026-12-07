@@ -146,10 +146,14 @@ HAS_AM=0
 HAS_SPLICEAI=0
 HAS_SPLICEAI_INDEL=0
 if [ "$HAS_VCFANNO" -eq 1 ]; then
-  INFO_HEADER=$(run_in \
+  # A header that cannot be read stops the step: read as empty it would turn
+  # every predictor filter off and keep every rare MODERATE variant.
+  VCF_HEADER=$(run_in \
     --cpus 2 --memory 2g \
     "${BCFTOOLS_IMAGE}" \
-    bcftools view -h "$CONTAINER_INPUT" 2>/dev/null | grep '^##INFO' || echo "")
+    bcftools view -h "$CONTAINER_INPUT") ||
+    { echo "ERROR: cannot read the header of ${INPUT}" >&2; exit 1; }
+  INFO_HEADER=$(grep '^##INFO' <<< "$VCF_HEADER" || true)
   grep -q 'ID=CADD_PHRED,' <<< "$INFO_HEADER" && HAS_CADD=1
   grep -q 'ID=CADD_PHRED_indel,' <<< "$INFO_HEADER" && HAS_CADD_INDEL=1
   grep -q 'ID=REVEL' <<< "$INFO_HEADER" && HAS_REVEL=1
