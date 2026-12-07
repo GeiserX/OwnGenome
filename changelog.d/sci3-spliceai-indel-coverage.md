@@ -1,0 +1,1 @@
+- Step 30's page and step 23's log now say that the precomputed SpliceAI indel scores cover only 1-base insertions and 1-4 base deletions inside genes. Other indels get no score, so they are "not scored", not "no splice effect", and cannot enter the splice tier. The Nextflow clinical filter prints the same notice.
