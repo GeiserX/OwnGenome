@@ -17,7 +17,8 @@
 //!   `sorted()` of paths.
 //! - [`text`]: `str.split`, `strip`, the Unicode classes, `upper`/`lower`,
 //!   code-point slices, `html.escape`, `repr(str)` and `base64.b64encode`.
-//! - [`path`]: `os.path.basename`, `join` and `normpath` on path strings.
+//! - [`path`]: `os.path.basename`, `normpath`, and `join_rel` (`os.path.join`
+//!   with a relative second part) on path strings.
 //! - [`stats`]: `statistics.median`, `fmean` and `variance`.
 //! - [`value`]: `bool()`, `str()`, `repr()` and `d.get(k) or default` over
 //!   JSON values.

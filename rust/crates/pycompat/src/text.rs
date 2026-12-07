@@ -473,6 +473,7 @@ mod tests {
         assert_eq!(py_repr("it's"), "\"it's\"");
         assert_eq!(py_repr("a'\"b"), "'a\\'\"b'");
         assert_eq!(py_repr("a\tb\\"), "'a\\tb\\\\'");
+        assert_eq!(py_repr("\u{1}"), "'\\x01'");
         assert_eq!(py_repr("\u{1}\u{7f}"), "'\\x01\\x7f'");
         // Above U+007F every code point passes through, unlike Python.
         assert_eq!(py_repr("é\u{85}"), "'é\u{85}'");
