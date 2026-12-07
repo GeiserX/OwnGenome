@@ -291,7 +291,12 @@ process PRS {
     cat images.config
     rc=0
     mkdir -p pgsc_calc
-    if [ "\$(gzip -dc "\$VCF" | grep -vc '^#' || true)" -eq 0 ]; then
+    # >>> score positions in the input (tests/test_prs_zero_matches.sh runs this block)
+    # The records of the input. A read error (a truncated or corrupt file)
+    # fails the task: only grep's own "no line" (exit 1) means zero.
+    N=\$(gzip -dc "\$VCF" | { grep -vc '^#' || [ \$? -eq 1 ]; })
+    # <<< score positions in the input
+    if [ "\$N" -eq 0 ]; then
         # Not one score position is in the input: nothing for pgsc_calc to match.
         echo "None of the score positions is in this input; no score." | tee pgsc_calc/ZERO_MATCHES
         echo "pgsc_calc not run: no score position in the input" > pgsc_calc.log
