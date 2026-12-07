@@ -3568,6 +3568,40 @@ fn a_sex_specific_prs_says_who_it_was_built_for_and_what_chrx_lost() {
 }
 
 #[test]
+fn a_rare_apoe_e1_pair_keeps_its_genotype_without_an_effect_size_claim() {
+    let common =
+        r#"{"rsid":"rs429358+rs7412","genotype":"e3/e4","status":"called","reading":"One e4."}"#;
+    let sections = full_sections();
+    assert!(sections.contains(common));
+    let rare = sections.replace(
+        common,
+        r#"{"rsid":"rs429358+rs7412","genotype":"e1/e4","status":"called","reading":"A pair with the rare e1 allele: not read."}"#,
+    );
+    let (b, _) = run("apoe-e1", &rare);
+    let apoe = fact(&b, "risk_marker", "APOE");
+    assert_eq!(apoe.len(), 1, "{:?}", facts(&b));
+    let apoe = apoe[0];
+    assert_eq!(st(apoe, &["value", "haplotype"]), "e1/e4");
+    assert_eq!(st(apoe, &["value", "alzheimer_risk"]), "not interpreted");
+    assert_eq!(st(apoe, &["evidence", "level"]), "E4", "{apoe:?}");
+    assert!(get(apoe, &["evidence", "pmids"]).is_none(), "{apoe:?}");
+    assert!(!st(apoe, &["evidence", "native"]).contains("effect size"));
+
+    // A pair the studies evaluated keeps its cited evidence.
+    let (b, _) = run("apoe-e3e4", &sections);
+    let apoe = fact(&b, "risk_marker", "APOE")[0];
+    assert_eq!(st(apoe, &["evidence", "level"]), "E2");
+    assert_eq!(
+        get(apoe, &["evidence", "pmids"]),
+        Some(&Value::Array(vec![
+            Value::Int(8346443),
+            Value::Int(9343467)
+        ]))
+    );
+    assert!(get(apoe, &["value", "alzheimer_risk"]).is_none());
+}
+
+#[test]
 fn an_unconfirmed_outside_call_withdraws_joint_guidance_from_the_other_gene() {
     // The report's phenytoin recommendation names CYP2C9 and its outside
     // HLA-B call together. When step 27 did not confirm that HLA-B call, the
