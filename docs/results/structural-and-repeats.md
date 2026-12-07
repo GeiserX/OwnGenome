@@ -10,18 +10,18 @@ Unlike SNPs (single letter changes), structural variants are large rearrangement
 - **Deletions (DEL):** A chunk of DNA is missing
 - **Duplications (DUP):** A chunk is copied extra times
 - **Inversions (INV):** A chunk is flipped backwards
-- **Translocations (BND):** A chunk moved to a different chromosome
+- **Breakends (BND):** One side of a new join between two distant parts of the genome. It can be part of a translocation between chromosomes, an inversion or another rearrangement within one chromosome
 - **Insertions (INS):** New DNA inserted
 
 ### A Note About BND (Breakend) Calls
 
-If you run Manta or Delly, you will see many **BND** calls — often hundreds or thousands. BND indicates a "breakend" where one end of a read pair maps to a different chromosome or a distant location. This sounds alarming ("translocation!") but:
+If you run Manta or Delly, you will see many **BND** calls — often hundreds or thousands. BND indicates a "breakend": one side of a new join, seen when one end of a read pair maps to a different chromosome or a distant location. This sounds alarming ("translocation!") but:
 
 - **Most BND calls are artifacts** of repetitive regions, segmental duplications, or mobile elements
 - A typical genome has 1,000-3,000 BND calls from Manta and 5,000+ from Delly
-- **Fewer than 5 are likely real** inter-chromosomal translocations in a healthy genome
-- BND calls require **multi-caller support** (called by both Manta and Delly at overlapping breakpoints) to be considered credible
-- Unless a BND disrupts a known disease gene AND is confirmed by a second caller, it can be safely ignored
+- **Most genomes carry no real translocation.** A balanced translocation is found in about 1 in 500 people
+- Support from both Manta and Delly at overlapping breakpoints makes a BND more credible. A BND from one caller only is lower confidence, not proof that nothing is there
+- A lone BND is low priority unless it fits your symptoms or family history. A real rearrangement can matter without breaking a gene: it can disturb the region that controls a nearby disease gene, and a balanced translocation can cause miscarriage or an unbalanced rearrangement in a child. If a BND near a disease gene fits your symptoms, or you have had repeated miscarriages, show it to a genetics service, which can confirm it with a karyotype or another independent test. A balanced event changes no read depth, and a pair of BND records alone cannot show that it is balanced
 
 ### How Many Is Normal?
 
