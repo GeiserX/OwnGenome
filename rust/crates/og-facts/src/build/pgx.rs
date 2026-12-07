@@ -87,6 +87,15 @@ pub(super) fn pgx_facts(ctx: &mut Ctx<'_>, sample: &str, dir: &Path, summary: &V
                     )
                 },
             )
+        } else if ctx.vcf_only {
+            // No reads: the depth and quality at the defining sites were
+            // not checked here, as for a ClinVar hit.
+            (
+                "medium",
+                format!(
+                    "PharmCAT {pharmcat} on a VCF given as input; the reads were not checked here"
+                ),
+            )
         } else {
             ("high", format!("PharmCAT {pharmcat} on the genome's calls"))
         };
