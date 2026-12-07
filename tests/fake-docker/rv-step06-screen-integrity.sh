@@ -102,6 +102,7 @@ cat > "${TOOLS}/og" <<'TOOL'
 set -uo pipefail
 printf '%s\n' "og $*" >> "$FAKE_TOOL_LOG"
 case "$1 $2" in
+  "clinvar ref-check") echo "ClinVar build check: passed (fake)" ;;
   "clinvar join-adjacent")
     if [ "$4" = tag ]; then cat "$5"; else cat; fi ;;
   "clinvar deep-intronic")
@@ -219,7 +220,7 @@ wait "$p2" || rc2=$?
 unset FAKE_NORM_SLEEP
 cat "${CASE_WORK}/both-1.out" "${CASE_WORK}/both-2.out"
 [ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] || fail "two screens at once exited ${rc1} and ${rc2}, want 0 and 0"
-builds=$(grep -c '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || true)
+builds=$(grep -c '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || true)
 [ "$builds" -eq 1 ] || fail "two screens at once normalised ClinVar ${builds} times, want once"
 vid=$(write_id "$NORM")
 tid=$(write_id "${NORM}.tbi")
@@ -245,7 +246,7 @@ rm -rf "${GENOME_DIR}/sample1/clinvar"
   run_rc no-flock "${SCRIPTS}/06-clinvar-screen.sh" sample1
   expect_rc no-flock 0
 )
-grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "without flock the stale normalised ClinVar was not rebuilt"
+grep -q '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "without flock the stale normalised ClinVar was not rebuilt"
 [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "without flock the published .tbi is from another write than the VCF"
 [ ! -e "${C}/.norm.lock.d" ] || fail "without flock the lock folder clinvar/.norm.lock.d was left behind"
 echo "without flock the step builds under lock_acquire's folder and removes it: PASS"
@@ -280,7 +281,7 @@ else
     cat "${CASE_WORK}/${order}-1.out" "${CASE_WORK}/${order}-2.out"
     $held || fail "${order}: the first run never took the folder lock clinvar/.norm.lock.d"
     [ "$rc1" -eq 0 ] && [ "$rc2" -eq 0 ] || fail "${order}: the two screens exited ${rc1} and ${rc2}, want 0 and 0"
-    builds=$(grep -c '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || true)
+    builds=$(grep -c '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || true)
     [ "$builds" -eq 1 ] || fail "${order}: a run with flock and one without normalised ClinVar ${builds} times, want once"
     [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "${order}: the published .tbi is from another write than the VCF"
     [ ! -e "${C}/.norm.lock.d" ] || fail "${order}: the lock folder clinvar/.norm.lock.d was left behind"
@@ -314,7 +315,7 @@ rm -rf "${GENOME_DIR}/sample1/clinvar" "${C}/.norm.lock.d"
 : > "$FAKE_TOOL_LOG"
 run_rc after-stop "${SCRIPTS}/06-clinvar-screen.sh" sample1
 expect_rc after-stop 0
-grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "after a build stopped halfway the next run did not rebuild the normalised ClinVar"
+grep -q '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "after a build stopped halfway the next run did not rebuild the normalised ClinVar"
 [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "after a build stopped halfway the next run used a .tbi ($(write_id "${NORM}.tbi")) of another write than the VCF ($(write_id "$NORM"))"
 echo "a build that stops between its moves leaves a copy the next run rebuilds: PASS"
 
@@ -335,7 +336,7 @@ else
   run_rc readonly-lock timeout 60 "${SCRIPTS}/06-clinvar-screen.sh" sample1
   chmod u+w "${C}/.norm.lock"
   expect_rc readonly-lock 0
-  grep -q '^bcftools norm .*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "with a read-only .norm.lock the stale normalised ClinVar was not rebuilt"
+  grep -q '^bcftools norm .*-o [^ ]*clinvar_pathogenic_chr\.norm' "$FAKE_TOOL_LOG" || fail "with a read-only .norm.lock the stale normalised ClinVar was not rebuilt"
   [ "$(write_id "$NORM")" = "$(write_id "${NORM}.tbi")" ] || fail "with a read-only .norm.lock the published .tbi is from another write than the VCF"
   echo "a read-only .norm.lock in a writable clinvar/ still lets the step rebuild: PASS"
 

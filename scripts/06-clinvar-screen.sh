@@ -196,6 +196,20 @@ if norm_stale; then
   exec 8<&-
 fi
 
+# Step 1b: the ClinVar file must be on this run's build. A GRCh37 file renamed
+# to chr names passes the contig check above, then misses true hits and
+# matches alleles at unrelated loci. og clinvar ref-check refuses it when its
+# ##reference= line names GRCh37 or hg19, or when bcftools norm -c w finds a
+# REF the reference lacks in more than 1 in 100 of its records. The copy is
+# checked on every run, so one built before this check is checked too.
+REFCHECK_LOG="${OUTPUT_DIR}/${SAMPLE}_clinvar_refcheck.log"
+run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
+  bash -o pipefail -c "set -e
+    bcftools norm -c w -f '$(cpath "$REF")' -Ou -o /dev/null '$(cpath "$CLINVAR_NORM")' 2> '$(cpath "$REFCHECK_LOG")' \\
+      || { cat '$(cpath "$REFCHECK_LOG")' >&2; exit 1; }
+    /pgp-bin/og clinvar ref-check --log '$(cpath "$REFCHECK_LOG")' --label '${CLINVAR}' '$(cpath "$CLINVAR_NORM")'"
+rm -f "$REFCHECK_LOG"
+
 # Step 2: filter the sample. Callers that never write PASS (FILTER '.') would lose
 # every record under -f PASS, so fall back to '.,PASS' only when no record is PASS.
 HAS_PASS=$(run_in --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
@@ -328,17 +342,21 @@ if [ -f "$CONFLICTING" ] && [ -f "${CONFLICTING}.tbi" ]; then
     | awk '/^##INFO=<ID=CLNDN,/ { a = ",INFO/CLNDN" } /^##INFO=<ID=CLNDISDB,/ { b = ",INFO/CLNDISDB" } END { printf "%s%s", a, b }')"
   CONF_NORM="${OUTPUT_DIR}/${SAMPLE}_conflicting_norm.vcf.gz"
   CONF_SHARED="${OUTPUT_DIR}/${SAMPLE}_conflicting_shared.vcf.gz"
+  CONF_LOG="${OUTPUT_DIR}/${SAMPLE}_conflicting_norm.log"
+  # The subset must be on this run's build too (Step 1b).
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" --cpus 2 --memory 2g "$BCFTOOLS_IMAGE" \
     bash -o pipefail -c "set -e
       bcftools view -T '$(cpath "$CLINVAR_TARGETS")' -Ou '$(cpath "$CONFLICTING")' \\
-        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$CONF_NORM")' -
+        | bcftools norm --no-version -m -any -c w -f '$(cpath "$REF")' -Oz -o '$(cpath "$CONF_NORM")' - 2> '$(cpath "$CONF_LOG")' \\
+        || { cat '$(cpath "$CONF_LOG")' >&2; exit 1; }
+      /pgp-bin/og clinvar ref-check --log '$(cpath "$CONF_LOG")' --label '${CONFLICTING}' '$(cpath "$CONF_NORM")'
       bcftools index -f -t '$(cpath "$CONF_NORM")'
       bcftools isec --no-version -n=2 -w1 -Oz -o '$(cpath "$CONF_SHARED")' '$(cpath "$CANDIDATES")' '$(cpath "$CONF_NORM")'
       bcftools index -f -t '$(cpath "$CONF_SHARED")'
       bcftools annotate --no-version -a '$(cpath "$CONF_NORM")' --pair-logic exact -c '${CONF_COLS}' -Ou '$(cpath "$CONF_SHARED")' \\
         | bcftools view --no-version -i 'GT~\"[1-9]\"' -Ov \\
         | /pgp-bin/og clinvar conflicting-hits --min-gq '${MIN_GQ}' --min-dp '${MIN_DP}' > '$(cpath "${CONFLICTING_TSV}.part")'"
-  rm -f "$CONF_NORM" "${CONF_NORM}.tbi" "$CONF_SHARED" "${CONF_SHARED}.tbi"
+  rm -f "$CONF_NORM" "${CONF_NORM}.tbi" "$CONF_SHARED" "${CONF_SHARED}.tbi" "$CONF_LOG"
 else
   run_in -v "${PGP_ROOT}/bin:/pgp-bin:ro" "$BCFTOOLS_IMAGE" \
     /pgp-bin/og clinvar conflicting-hits --skip "run setup.sh --refresh clinvar" > "${CONFLICTING_TSV}.part"

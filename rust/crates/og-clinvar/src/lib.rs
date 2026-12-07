@@ -14,6 +14,8 @@
 //! - [`sites`]: the always-report list (`og clinvar deep-intronic`).
 //! - [`conflicting`]: the conflicting records some labs call pathogenic
 //!   (`og clinvar conflicting-subset`, `og clinvar conflicting-hits`).
+//! - [`refcheck`]: whether a ClinVar file is on the run's reference build
+//!   (`og clinvar ref-check`).
 
 use og_vcf::Gt;
 
@@ -22,6 +24,7 @@ pub mod conflicting;
 pub mod hap;
 pub mod hits;
 pub mod join;
+pub mod refcheck;
 pub mod sites;
 pub mod text;
 
