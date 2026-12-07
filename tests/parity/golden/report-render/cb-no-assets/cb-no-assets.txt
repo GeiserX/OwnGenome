@@ -69,7 +69,7 @@
 ---
   Clinical variants: 5 in 3 genes
   By impact: . 1, HIGH 3, MODERATE 1
-  Frequency unknown (not counted as rare): 1
+  No population frequency (may be very rare; not counted as rare): 1
   Weak genotype calls (check the reads): 2
   Secondary findings: not assessed, acmg_sf.tsv is not in nowhere: the report needs the repository's assets/ folder (og report render --assets)
 
