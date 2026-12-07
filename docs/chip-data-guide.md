@@ -42,7 +42,7 @@ If you have raw data from a consumer genotyping service instead of whole genome 
 > - **The header.** A comment line that names another build (`build 36`, `build 38`, `NCBI36`, `GRCh38`, `hg18`, `hg38`) stops the conversion before it starts. An old 23andMe download says `build 36`. A line that also names build 37, such as `lifted from GRCh38 to GRCh37`, does not stop it; the data check below still runs.
 > - **The data.** On GRCh37 almost every heterozygous call carries the reference base at its position. Positions from another build land on unrelated bases, so about half of their heterozygous calls carry neither allele of the reference. When more than 10% of at least 200 heterozygous calls miss the reference base, the conversion stops, whatever the header says. A file with fewer than 200 heterozygous calls is too small to check, and the script says so.
 >
-> A file on another build has to be lifted to GRCh37 first, or downloaded again.
+> OwnGenome does not convert a file from another build to GRCh37. For an old 23andMe file on build 36 (NCBI36, hg18), the simplest route is to download your raw data again: current 23andMe downloads are on GRCh37. If you cannot download it again, the file has to be lifted from build 36 to GRCh37 with another tool before `chip-to-vcf.sh` reads it. UCSC publishes a build 36 to GRCh37 chain, [`hg18ToHg19.over.chain.gz`](https://hgdownload.soe.ucsc.edu/goldenPath/hg18/liftOver/), under the same terms as the GRCh37 to GRCh38 chain below. This guide gives no command for that step, because OwnGenome has no tested one. A raw file is not a VCF: its positions have to go to an interval format and back, and a site that the chain moves to the other strand needs its alleles complemented. After a liftover, the data check above still runs and stops a file whose positions are wrong.
 
 ---
 
@@ -258,7 +258,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | **13** | VEP annotation | Runs, but annotating 600K variants is much less useful than annotating 5M. The rare, potentially significant variants are the ones arrays miss. |
 | **17** | CPSR | Runs, but cancer predisposition screening on chip data has very low sensitivity. Most pathogenic variants in cancer genes are rare and not on the chip. A negative CPSR result from chip data does NOT rule out cancer predisposition. |
 | **25** | PRS | pgsc_calc gives a score a sum only when at least 75% of its variants are in your genotypes. A chip holds about 12% of the variants of the large scores (millions of variants), so those get no sum; the small ones (a few hundred variants or fewer, such as PGS000004, PGS000334 and PGS000055) can pass. Imputation (step 14) first gives the large scores a chance. A chip VCF already has your reference calls, so no gVCF is needed. |
-| **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
+| **26** | Ancestry | Works with the panel installed (`setup.sh --ancestry-panel`): a chip types common SNPs, reference calls included, which is what the projection onto the 1000 Genomes panel uses. Step 26 runs inside step 25's pgsc_calc run, so it also needs a PRS scoring file, and it gives a result only when at least one score passes the 75% match minimum. When every score falls under it, the run writes no ancestry table. Only five continental groups; for anything finer use the provider's own ancestry tools. A third-party service such as [DNA Painter](https://dnapainter.com/) means sending your genotypes out of your machine; read its terms first. |
 
 ### Does Not Work
 
@@ -290,7 +290,7 @@ Imputation can expand your 600K chip variants to ~40M by predicting untyped geno
 | **Carrier screening** | Low-moderate | Only finds carriers for variants on the chip |
 | **Cancer predisposition** | Very low | Most pathogenic variants are rare and NOT on the chip |
 | **Polygenic risk scores** | Low-Moderate | Matches a small share of large scoring files. Raw scores differ substantially from WGS and are not comparable without a matched reference cohort. |
-| **Ancestry** | N/A via pipeline | Use your provider's ancestry tools or HaploGrep for mt haplogroup |
+| **Ancestry** | Limited | Step 26 works with the ancestry panel installed and at least one PRS score that passes the match minimum (see the table above). It places you among five continental groups only. For finer ancestry use your provider's tools; for the mt haplogroup use HaploGrep. |
 
 ### From chip data + imputation
 
