@@ -643,3 +643,35 @@ fn a_broken_table_is_refused_and_a_missing_one_labels_nothing() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn htt_34_35_names_the_unchecked_caa_interruption() {
+    let at35 = |counts: &str, ci: &str| {
+        let ls = loci(
+            &format!("htt-caa-{}", counts.replace('/', "-")),
+            &rec(
+                "HTT",
+                SPAN2,
+                counts,
+                ci,
+                ["12/9", "0/0", "0/0"],
+                "normal,pre_mutation",
+            ),
+        );
+        locus(&ls, "HTT").clone()
+    };
+    let htt = at35("17/35", "17-17/35-35");
+    assert_eq!(text(at(&htt, &["zone"])), "27-35", "{htt:?}");
+    assert!(
+        text(at(&htt, &["zone_label"])).contains("usual CAA-interrupted sequence"),
+        "{htt:?}"
+    );
+    assert!(
+        text(at(&htt, &["zone_note"])).contains("does not check the CAA interruption"),
+        "{htt:?}"
+    );
+    // Control: 30 is in the range but far from 36, so no note.
+    let htt = at35("17/30", "17-17/30-30");
+    assert_eq!(text(at(&htt, &["zone"])), "27-35", "{htt:?}");
+    assert!(get(&htt, "zone_note").is_none(), "{htt:?}");
+}

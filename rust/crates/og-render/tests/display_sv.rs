@@ -784,3 +784,29 @@ fn legacy_withholding_takes_precedence_over_a_saved_clinical_grade() {
         );
     }
 }
+
+/// An HTT count of 35 with the zone keys `og summary collect` puts on a
+/// count of 34 or 35: both reports name the unchecked CAA interruption.
+#[test]
+fn both_reports_name_the_unchecked_htt_caa_interruption() {
+    let locus = r#"{"locus": "HTT", "repeat_count": "17/35", "status": "normal,pre_mutation", "normal_max": "26",
+        "pathologic_min": "36", "support": "SPANNING/SPANNING", "adsp": "12/9", "ci": "17-17/35-35",
+        "sizing": "sized", "allele_sizing": "sized/sized", "zone": "27-35",
+        "zone_label": "intermediate for the usual CAA-interrupted sequence (not disease-causing; may expand in offspring)",
+        "zone_citation": "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/",
+        "zone_note": "the screen does not check the CAA interruption after the CAG run"}"#;
+    let s = summary(&section(
+        "expansions",
+        "Repeat expansions (ExpansionHunter)",
+        "09",
+        &format!(
+            r#"{{"records": 1, "key_loci": [], "loci": [{locus}], "stranger": true,
+                "stranger_outdated": false, "unsized": [], "intermediate": ["HTT"], "readings": [],
+                "flagged": [{locus}], "no_status": 0}}"#
+        ),
+    ));
+    let (txt, page) = reports(&s);
+    let note = "the screen does not check the CAA interruption after the CAG run";
+    assert!(txt.contains(note), "{txt}");
+    assert!(frame(&page, "expansions").contains(note), "{page}");
+}
