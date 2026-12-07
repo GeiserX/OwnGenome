@@ -588,7 +588,7 @@ fn collect(dir: &Path, deep: bool, out: &mut BTreeSet<PathBuf>) {
 
 /// Whether an SPDX expression is met by the licences `ok` accepts: `OR`
 /// (or the old `/`) needs one side, `AND` both, `X WITH Y` is one licence.
-pub fn satisfied(expr: &str, ok: &dyn Fn(&str) -> bool) -> Result<bool, String> {
+fn satisfied(expr: &str, ok: &dyn Fn(&str) -> bool) -> Result<bool, String> {
     let spaced = expr
         .replace('(', " ( ")
         .replace(')', " ) ")
@@ -728,7 +728,7 @@ fn placeholder(v: &str) -> bool {
 
 /// The register's rows, or every problem in it. `#` lines and blank lines
 /// are skipped; the first other line names the columns.
-pub fn parse_register(text: &str) -> Result<Vec<Row>, Vec<String>> {
+fn parse_register(text: &str) -> Result<Vec<Row>, Vec<String>> {
     let mut problems = Vec::new();
     let mut rows: Vec<Row> = Vec::new();
     let mut header_seen = false;
@@ -823,7 +823,7 @@ pub fn parse_register(text: &str) -> Result<Vec<Row>, Vec<String>> {
 /// The opening comment of a file: its leading `#` lines, the `#` and the
 /// blanks dropped, joined into one line of words. A phrase can so wrap
 /// across lines; a line after the first non-`#` line is never header.
-pub fn header_text(file: &str) -> String {
+fn header_text(file: &str) -> String {
     let lines: Vec<&str> = file
         .lines()
         .take_while(|l| l.starts_with('#'))
@@ -846,7 +846,7 @@ fn contains_header_phrase(header: &str, phrase: &str) -> bool {
 /// Every problem with the register against the files of the tree.
 /// `files`: every file of the tree, relative to its root; `read`: a file's
 /// text; `notice`: a path on its own line or followed by `: ` and a description.
-pub fn audit(
+fn audit(
     rows: &[Row],
     files: &[String],
     read: &dyn Fn(&str) -> Result<String, String>,
@@ -925,7 +925,7 @@ pub fn audit(
 /// The files of the tree at `root` that git tracks or would add: tracked
 /// ones, and untracked ones that .gitignore does not exclude, so a file
 /// not yet added is checked too.
-pub fn tree_files(root: &Path) -> Result<Vec<String>, String> {
+fn tree_files(root: &Path) -> Result<Vec<String>, String> {
     let run = Command::new("git")
         .arg("-C")
         .arg(root)

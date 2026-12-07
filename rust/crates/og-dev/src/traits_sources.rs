@@ -48,7 +48,7 @@ pub struct Row {
 
 /// The rows of a traits table: `#` lines and blank lines skipped, the
 /// first other line the header.
-pub fn read_table(text: &str) -> Result<Vec<Row>, String> {
+fn read_table(text: &str) -> Result<Vec<Row>, String> {
     let mut lines = text
         .lines()
         .enumerate()
@@ -86,7 +86,7 @@ pub fn read_table(text: &str) -> Result<Vec<Row>, String> {
 
 /// (problems, rows checked) of the reference bases against FASTA, read
 /// through its `.fai`.
-pub fn fasta_errors(fasta: &Path, rows: &[Row]) -> Result<(Vec<String>, usize), String> {
+fn fasta_errors(fasta: &Path, rows: &[Row]) -> Result<(Vec<String>, usize), String> {
     let fai_path = format!("{}.fai", fasta.display());
     let fai = std::fs::read_to_string(&fai_path).map_err(|e| format!("{fai_path}: {e}"))?;
     let mut index = std::collections::HashMap::new();
@@ -155,7 +155,7 @@ pub fn pmids(rows: &[Row]) -> Vec<String> {
 }
 
 /// The PubMed ids that do not resolve in an esummary answer.
-pub fn pubmed_errors(answer: &Value, ids: &[String]) -> Vec<String> {
+fn pubmed_errors(answer: &Value, ids: &[String]) -> Vec<String> {
     let result = field(answer, "result");
     ids.iter()
         .filter_map(|p| {
@@ -184,7 +184,7 @@ fn contig(seq_id: &str) -> String {
 }
 
 /// What is wrong with a row against its dbSNP record, if anything.
-pub fn dbsnp_error(r: &Row, snp: &Value) -> Option<String> {
+fn dbsnp_error(r: &Row, snp: &Value) -> Option<String> {
     let Some(psd) = field(snp, "primary_snapshot_data").filter(|v| truthy(v)) else {
         return Some(format!(
             "{}: not a current dbSNP record (merged or withdrawn)",
@@ -261,7 +261,7 @@ pub type Fetch<'a> = dyn FnMut(&str) -> Result<Value, String> + 'a;
 /// whose GRCh38 placement, reference base or alleles differ from dbSNP's.
 /// `pause` is the wait between two dbSNP requests (NCBI allows three a
 /// second without a key).
-pub fn online_errors(
+fn online_errors(
     rows: &[Row],
     get: &mut Fetch<'_>,
     pause: Duration,

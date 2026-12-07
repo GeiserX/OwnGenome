@@ -33,7 +33,7 @@ pub const DOC_ONLY: [&str; 1] = ["pedigree"];
 const USAGE: &str = "usage: og dev params-doc [--repo DIR]\n";
 
 /// The parameter names of a parsed `nextflow_schema.json`.
-pub fn schema_params(schema: &Value) -> BTreeSet<String> {
+fn schema_params(schema: &Value) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     let Value::Object(top) = schema else {
         return names;
@@ -85,7 +85,7 @@ fn main_reads(main_nf: &str, name: &str) -> bool {
 
 /// What the page gets wrong: (schema parameters with no row, rows that
 /// name no parameter, parameters with more than one row), each sorted.
-pub fn problems(
+fn problems(
     params: &BTreeSet<String>,
     page: &str,
     main_nf: &str,

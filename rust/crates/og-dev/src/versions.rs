@@ -46,7 +46,7 @@ static ENTRY: LazyLock<Regex> = LazyLock::new(|| re(r"^\s+([\w.-]+):\s*(.*?)\s*$
 static TAG_PREFIX: LazyLock<Regex> = LazyLock::new(|| re(r"^[^:@]+[:@]"));
 
 /// The image (or pipeline release) of every process in the config text.
-pub fn selectors(config: &str) -> BTreeMap<String, String> {
+fn selectors(config: &str) -> BTreeMap<String, String> {
     let mut images = BTreeMap::new();
     for re in [&*CONTAINER, &*PIPELINE] {
         for c in re.captures_iter(config) {
@@ -58,7 +58,7 @@ pub fn selectors(config: &str) -> BTreeMap<String, String> {
 
 /// The first `key: value` under each `"PATH:PROC":` block of a
 /// `software_versions.yml`.
-pub fn first_entries(yml: &str) -> BTreeMap<String, (String, String)> {
+fn first_entries(yml: &str) -> BTreeMap<String, (String, String)> {
     let mut first = BTreeMap::new();
     let mut proc: Option<String> = None;
     for line in yml.split_inclusive('\n') {
@@ -78,7 +78,7 @@ pub fn first_entries(yml: &str) -> BTreeMap<String, (String, String)> {
 }
 
 /// The check on parsed inputs. `expect` empty means every selector.
-pub fn check_run(
+fn check_run(
     images: &BTreeMap<String, String>,
     first: &BTreeMap<String, (String, String)>,
     yml_name: &str,

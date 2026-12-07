@@ -136,7 +136,7 @@ pub struct Row {
 }
 
 /// The rows of the contract at `path`, or why it is malformed.
-pub fn read_contract(path: &str) -> Result<Vec<Row>, String> {
+fn read_contract(path: &str) -> Result<Vec<Row>, String> {
     let file = fs::File::open(path).map_err(|e| py_os_error(&e, path))?;
     let mut rows = Vec::new();
     let mut header = false;
@@ -255,7 +255,7 @@ static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
 static VCF_FIELD: LazyLock<Regex> = LazyLock::new(|| re(r"^##(INFO|FORMAT|FILTER)=<ID=([^,>]+)"));
 
 /// One level of `{a,b}` alternatives expanded, as Nextflow globs do.
-pub fn braces(pattern: &str) -> Vec<String> {
+fn braces(pattern: &str) -> Vec<String> {
     let Some(c) = BRACES.captures(pattern) else {
         return vec![pattern.to_owned()];
     };
@@ -272,7 +272,7 @@ pub fn braces(pattern: &str) -> Vec<String> {
 }
 
 /// A Nextflow path with `${meta.id}` and the family name filled in.
-pub fn concrete(pattern: &str) -> String {
+fn concrete(pattern: &str) -> String {
     let p = pattern
         .replace("${meta.id}", "SAMPLE")
         .replace("{sample}", "SAMPLE");
@@ -299,7 +299,7 @@ pub enum SaveAs {
 
 /// `x -> x.endsWith('…') ? A : B` (or `startsWith`, or `x == '…'`)
 /// evaluated for `name`; any other closure is [`SaveAs::Rename`].
-pub fn save_as(closure: Option<&str>, name: &str) -> SaveAs {
+fn save_as(closure: Option<&str>, name: &str) -> SaveAs {
     let Some(closure) = closure else {
         return SaveAs::Keep;
     };
@@ -505,7 +505,7 @@ type ScriptCache = HashMap<String, (Option<String>, HashSet<String>)>;
 
 /// The step script (`scripts/<step>-*.sh`) that writes this per-sample path
 /// under the same name, the whole path (`x.tsv.gz` is not `x.tsv`).
-pub fn bash_writes(
+fn bash_writes(
     repo: &str,
     step: &str,
     name: &str,
@@ -747,7 +747,7 @@ fn required(r: &Row) -> Vec<&str> {
 /// keeps the format and every required field. The `step`, `process` and
 /// `e2e` cells say where the code and the tests stand, not what is promised,
 /// so they may change.
-pub fn check_baseline(base: &[Row], rows: &[Row]) -> Vec<String> {
+fn check_baseline(base: &[Row], rows: &[Row]) -> Vec<String> {
     let mut problems = Vec::new();
     for b in base.iter().filter(|r| r.stability == Stability::Stable) {
         let k = b.kind.word();
