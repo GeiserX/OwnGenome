@@ -82,6 +82,10 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
             }
             out.lines = qc::karyotype_lines(summary)?;
             out.attention |= !out.lines.is_empty();
+            if !out.lines.is_empty() {
+                // As both reports: what the name rests on, and to confirm it.
+                out.lines.push(og_render::notes::KARYOTYPE_NOTE.to_owned());
+            }
             out.links = vec!["multiqc", "fastp", "_fastp"];
         }
         "callability" => {

@@ -793,3 +793,21 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+report-render	kary-1	kary-1.html	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+report-render	kary-1	kary-1.txt	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+report-render	kary-2	kary-2.html	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+report-render	kary-2	kary-2.txt	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+report-render	kary-5	kary-5.html	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+report-render	kary-5	kary-5.txt	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+report-render	m-sex	m-sex.html	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+report-render	m-sex	m-sex.txt	the karyotype line reads 'read depth consistent with', not a confirmed karyotype
+summary-collect	kary-1	kary-1.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-2	kary-2.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-3	kary-3.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-4	kary-4.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-5	kary-5.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-6	kary-6.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-7	kary-7.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-8	kary-8.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-9	kary-9.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads
+summary-collect	kary-10	kary-10.json	the fixture writes step 33's y_sites row: somalier names a karyotype only when chrY sites had reads

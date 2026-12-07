@@ -324,7 +324,7 @@ fn sample_qc_and_mosaic_from_one_table() {
     let d = Dir::new("collect-qc");
     d.put(
         "S/qc/S_sample_qc.tsv",
-        "key\tvalue\nsample\tS\ninferred_sex\tmale\nx_depth_ratio\t0.51\ny_depth_ratio\t0.01\nx_sites\t400\nshort\n\
+        "key\tvalue\nsample\tS\ninferred_sex\tmale\nx_depth_ratio\t0.51\ny_depth_ratio\t0.01\nx_sites\t400\ny_sites\t12\nshort\n\
 mosaic_call\tdetected\nmosaic_depth_ratio\t0.8\nmosaic_floor\tinf\nmosaic_x_het_sites\t12\n",
     );
     let v = summary(&d, "S");

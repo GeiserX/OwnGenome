@@ -1591,8 +1591,12 @@ fn both_reports_name_only_plausible_karyotypes() {
                 has(
                     txt,
                     &[
-                        &format!("Sex chromosomes: {name} (indexcov"),
-                        &format!("Sex chromosomes: {name} (somalier"),
+                        &format!(
+                            "Sex chromosomes: read depth consistent with {name}, not a confirmed karyotype (indexcov"
+                        ),
+                        &format!(
+                            "Sex chromosomes: read depth consistent with {name}, not a confirmed karyotype (somalier"
+                        ),
                     ],
                 );
             }

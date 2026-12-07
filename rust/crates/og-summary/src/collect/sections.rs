@@ -750,6 +750,9 @@ impl Callability {
 
 /// How far a copy number may sit from a whole number and still be read as it.
 pub const KARYOTYPE_TOL: f64 = 0.3;
+/// somalier's chrY sites with reads step 33 needs before its chrY depth is
+/// read as a copy number.
+pub const MIN_Y_SITES: f64 = 1.0;
 
 /// The sex-chromosome aneuploidies named, by (chrX, chrY) copies. Any other
 /// pair of whole numbers names nothing: in a run it is far more often depth
@@ -914,14 +917,20 @@ impl SampleQc {
         let get = |k: &str| rows.get(k).and_then(|v| v.as_deref());
         // somalier's chrX and chrY depth over the autosomal depth: one copy
         // reads 0.5. Named only from more than 10 chrX sites, the floor
-        // somalier's own sex call needs; a thinner ratio is noise.
-        let (xr, yr, xs) = (
+        // somalier's own sex call needs; a thinner ratio is noise. And only
+        // when some of somalier's chrY sites have reads: with none, chrY was
+        // not measured (a capture or a slice without them), and its depth
+        // ratio of 0 is no count of copies, so a man would read 45,X.
+        let (xr, yr, xs, ys) = (
             num(get("x_depth_ratio")),
             num(get("y_depth_ratio")),
             num(get("x_sites")),
+            num(get("y_sites")),
         );
-        let karyotype = match (xr, yr, xs) {
-            (Some(xr), Some(yr), Some(xs)) if xs.is_finite() && xs > 10.0 => {
+        let karyotype = match (xr, yr, xs, ys) {
+            (Some(xr), Some(yr), Some(xs), Some(ys))
+                if xs.is_finite() && xs > 10.0 && ys.is_finite() && ys >= MIN_Y_SITES =>
+            {
                 karyotype(Some(2.0 * xr), Some(2.0 * yr))
             }
             _ => None,

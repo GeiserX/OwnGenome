@@ -462,10 +462,10 @@ fn each_caveat_sits_under_its_card_title_after_the_step_line() {
     let (txt, page) = render_both(&k);
     let qc = frame_of(&page, "qc");
     assert!(qc.find("Named from the copy number") < qc.find("Mean depth is"));
-    assert!(qc.contains("<span class=\"label\">Sex chromosomes</span><span class=\"value\"><span class=\"badge badge-red\">47,XXY (indexcov"));
+    assert!(qc.contains("<span class=\"label\">Sex chromosomes</span><span class=\"value\"><span class=\"badge badge-red\">read depth consistent with 47,XXY, not a confirmed karyotype (indexcov"));
     assert!(
         txt.contains(
-            "  Sex chromosomes: 47,XXY (indexcov copy number chrX 2, chrY 1)\n  Named from"
+            "  Sex chromosomes: read depth consistent with 47,XXY, not a confirmed karyotype (indexcov copy number chrX 2, chrY 1)\n  Named from"
         )
     );
 }

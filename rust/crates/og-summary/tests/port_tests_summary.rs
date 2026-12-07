@@ -2120,6 +2120,15 @@ fn karyotypes_use_plausible_copy_numbers_and_enough_x_sites() {
         put_somalier_ratios(&d, sites, 1.02, 0.49);
         expect(data(&d.collect(), "sample_qc"), "karyotype", "null");
     }
+    // One X and no chrY depth names 45,X only when somalier's chrY sites
+    // had reads. With none (an exome or a slice without them) chrY was not
+    // measured: a ratio of 0 there is no count, and a man would read 45,X.
+    put_somalier_ratios_y(&d, "35", "0", 0.50, 0.0);
+    expect(data(&d.collect(), "sample_qc"), "karyotype", "null");
+    put_somalier_ratios_y(&d, "35", "", 0.50, 0.0);
+    expect(data(&d.collect(), "sample_qc"), "karyotype", "null");
+    put_somalier_ratios_y(&d, "35", "12", 0.50, 0.0);
+    expect(data(&d.collect(), "sample_qc"), "karyotype", "\"45,X\"");
 }
 
 #[test]

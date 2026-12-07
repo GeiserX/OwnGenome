@@ -164,7 +164,8 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
         && let Some(k) = sc.get("karyotype")?.filter(|v| truthy(v))
     {
         out.push(format!(
-            "Sex chromosomes: {} (indexcov copy number chrX {}, chrY {})",
+            "Sex chromosomes: read depth consistent with {}, not a confirmed karyotype (indexcov copy \
+             number chrX {}, chrY {})",
             py(k)?,
             or_none(sc.get("cn_chrX")?)?,
             or_none(sc.get("cn_chrY")?)?
@@ -175,7 +176,8 @@ pub fn karyotype_lines(s: &Summary) -> Result<Vec<String>, Malformed> {
         && let Some(k) = sq.get("karyotype")?.filter(|v| truthy(v))
     {
         out.push(format!(
-            "Sex chromosomes: {} (somalier depth over the autosomes chrX {}, chrY {}; one copy reads 0.5)",
+            "Sex chromosomes: read depth consistent with {}, not a confirmed karyotype (somalier depth \
+             over the autosomes chrX {}, chrY {}; one copy reads 0.5)",
             py(k)?,
             or_none(sq.get("x_depth_ratio")?)?,
             or_none(sq.get("y_depth_ratio")?)?
