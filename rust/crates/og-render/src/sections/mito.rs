@@ -263,6 +263,14 @@ pub fn mito_deletion_text(r: &Value) -> Result<String, Malformed> {
             pmids.replace(';', ", ")
         );
     }
+    if let Some(n) = get(r, "near_known", p)?.filter(|v| truthy(v)) {
+        // Close to a confirmed deletion but not the same one: no ClinVar
+        // record applies.
+        out += &format!(
+            "  near the confirmed deletion {}, but not the same deletion (another length or position): no ClinVar record applies",
+            py(n)?
+        );
+    }
     if get(r, "origin_unresolved", p)?.is_some_and(truthy) {
         out += &format!("  {UNRESOLVED}");
     }

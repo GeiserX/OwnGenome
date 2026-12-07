@@ -42,10 +42,8 @@ const CLINVAR_BENIGN: [&str; 4] = [
     "not_provided",
 ];
 /// A deletion whose deleted bases start and end this close to a listed
-/// one's is near it.
+/// one's, but that is not the same deletion, is near it.
 const MITO_DEL_TOLERANCE: i128 = 50;
-/// The breakpoint precision a listed deletion is still matched with.
-const MITO_DEL_SLACK: i128 = 2;
 const MITO_DEL_LIST_PCT: f64 = 1.0;
 const HET_LOW: f64 = 0.05;
 const HET_HIGH: f64 = 0.95;
@@ -232,17 +230,17 @@ fn mito_extended(
                     // Between direct repeats one deletion can be written at
                     // any shift along the repeat, both ends moving together:
                     // from the left-aligned bases (pos, end) to the
-                    // right-aligned ones ClinVar's HGVS names. Another
-                    // length, or a shift past the repeat, is another deletion.
+                    // right-aligned ones ClinVar's HGVS names. Only the
+                    // same length (4,977 bp for the common deletion, not
+                    // one base more or less) at a shift inside that range is
+                    // the same deletion; any other, however close, is near.
                     let repeat = col(k, "hgvs")?
                         .and_then(|h| h.strip_prefix("m."))
                         .and_then(|h| h.split('_').next())
                         .and_then(|x| x.parse::<i128>().ok())
                         .map_or(0, |right| (right - kp).max(0));
                     let shift = ds - kp;
-                    if ((de - ds) - (ke - kp)).abs() <= MITO_DEL_SLACK
-                        && (-MITO_DEL_SLACK..=repeat + MITO_DEL_SLACK).contains(&shift)
-                    {
+                    if de - ds == ke - kp && (0..=repeat).contains(&shift) {
                         known = Some(k);
                         break;
                     }

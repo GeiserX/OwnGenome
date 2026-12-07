@@ -1060,6 +1060,12 @@ fn only_the_same_deletion_gets_the_common_deletion_name() {
             (8419, 13497, 3.0),
             // 4,977 bp, but shifted past the repeat.
             (8499, 13477, 0.4),
+            // One base longer (4,978 bp) at the same start.
+            (8469, 13448, 0.5),
+            // 4,977 bp, but one base before the repeat.
+            (8468, 13446, 0.6),
+            // 4,977 bp, but one base past the repeat.
+            (8483, 13461, 0.7),
         ]),
         None,
     );
@@ -1081,7 +1087,7 @@ fn only_the_same_deletion_gets_the_common_deletion_name() {
     for b5 in [8469, 8482] {
         assert!(!matches!(at(row(b5), &["known"]), Value::Null), "{b5}");
     }
-    for b5 in [8419, 8499] {
+    for b5 in [8419, 8499, 8468, 8483] {
         let r = row(b5);
         match r {
             Value::Object(m) => assert!(!m.contains_key("known"), "{b5}: {r:?}"),
@@ -1091,6 +1097,39 @@ fn only_the_same_deletion_gets_the_common_deletion_name() {
             at(r, &["near_known"]),
             &Value::Str("m.8483_13459del".into())
         );
+    }
+    // The 4,978 bp deletion shares its start with a named one: find it by
+    // its end.
+    let longer = listed
+        .iter()
+        .find(|r| num(at(r, &["bkp3"])) == 13448)
+        .unwrap_or_else(|| panic!("13448 not listed: {listed:?}"));
+    match longer {
+        Value::Object(m) => assert!(!m.contains_key("known"), "{longer:?}"),
+        _ => panic!("{longer:?}"),
+    }
+    assert_eq!(
+        at(longer, &["near_known"]),
+        &Value::Str("m.8483_13459del".into())
+    );
+    // Both reports say a near deletion is not the confirmed one, with no
+    // ClinVar record, and name the confirmed ones with theirs.
+    let (txt, page) = reports(&json);
+    let near = "m.8420_13496del (5077 bp)";
+    for doc in [&txt, &page] {
+        let line = doc
+            .lines()
+            .find(|l| l.contains(near))
+            .unwrap_or_else(|| panic!("{near} not shown: {doc}"));
+        assert!(
+            line.contains(
+                "near the confirmed deletion m.8483_13459del, but not the same deletion \
+                 (another length or position): no ClinVar record applies"
+            ),
+            "{line}"
+        );
+        assert!(!line.contains("ClinVar 430680"), "{line}");
+        assert!(doc.contains("ClinVar 430680"), "{doc}");
     }
     let _ = fs::remove_dir_all(work);
 }
