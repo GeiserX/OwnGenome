@@ -596,9 +596,10 @@ pub fn mito(c: &Ctx<'_>) -> Out {
             }
             o.put("polyc", Value::Bool(in_polyc(pos, rf, al)));
             o.put("origin_edge", Value::Bool(edge(pos, rf, al)));
-            // Low level only when heteroplasmic: a homoplasmic or absent AF
-            // is not a low-level call.
-            o.put("low_af", Value::Bool(het_row && af.is_some_and(low_af)));
+            // Low level from the AF alone: a P/LP call under the 5% floor of
+            // the heteroplasmy count is less reliable than one at 7%, not
+            // more. A homoplasmic or absent AF is not a low-level call.
+            o.put("low_af", Value::Bool(af.is_some_and(low_af)));
             listed.push(o.val());
         }
     }
@@ -934,6 +935,21 @@ mod tests {
             Value::Object(m) => assert!(!m.contains_key("contamination_note")),
             _ => panic!("not an object"),
         }
+    }
+
+    #[test]
+    fn a_listed_call_under_the_heteroplasmy_floor_is_flagged_low_af() {
+        // 3% is under the 5% floor of the heteroplasmy count, but a PASS
+        // ClinVar P/LP call is listed at any AF: it carries the flag.
+        let d = section(
+            "chrM\t3243\t.\tA\tG\t50\tPASS\t.\tGT:AF\t0/1:0.03\n",
+            "chrM\t3243\tA\tG\tPASS\t0.03\t9589\tPathogenic\tcriteria\tMELAS\t0\t0\t0\n",
+        );
+        assert_eq!(at(&d, &["heteroplasmic"]), &Value::Int(0));
+        assert_eq!(at(&d, &["annotation", "clinvar_plp"]), &Value::Int(1));
+        let listed = items(at(&d, &["annotation", "variants"]));
+        assert_eq!(listed.len(), 1);
+        assert_eq!(at(&listed[0], &["low_af"]), &Value::Bool(true));
     }
 
     #[test]
