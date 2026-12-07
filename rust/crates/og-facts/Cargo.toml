@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 pycompat.workspace = true
+# The CYP21A2 Q318X site of step 35's copy-number catalog.
+og-cn.workspace = true
 og-intervals.workspace = true
 og-pgx.workspace = true
 og-steps.workspace = true
