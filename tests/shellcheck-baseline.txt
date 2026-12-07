@@ -2,7 +2,7 @@
 # Lint's shellcheck job fails on any finding that is not listed here, so a
 # new script, or a new line in an old one, must pass ShellCheck clean.
 # Never add a line: fix the finding, or disable it in the script with a
-# reason. Delete a line when its finding is gone; lint names those lines.
+# reason. Delete a line when its finding is gone; lint fails until you do.
 # One line per finding: path, code, then the text of the line with its
 # blanks squeezed, separated by tabs. The text stands in for the line
 # number, so a line keeps matching when lines above it move.
