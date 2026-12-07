@@ -69,7 +69,7 @@ Setup ends in one of three ways:
 | 3 | `Setup finished: core ready, N items missing` | The reference, ClinVar and the images are in place, but at least one download, check or build failed or was skipped. Under `Missing` the summary lists each item and the command that retries it, such as `./scripts/setup.sh --annotsv-data "$GENOME_DIR"`. The steps that need an item say so when they run. |
 | 1 | an error message, no banner | A core part failed (the reference, ClinVar or an image pull), or the arguments were wrong. Fix the error and run setup again. |
 
-The PGS Catalog scores, pgsc_calc and its Nextflow plugin are not on the list: step 25 fetches what is missing when it runs.
+The PGS Catalog scores, pgsc_calc and its Nextflow plugin (nf-schema) are not on the list: step 25 fetches what is missing when it runs, and `run-all.sh` installs a missing plugin before the run. `validate-setup.sh` warns when the plugin is missing.
 
 ## Install the requirements
 

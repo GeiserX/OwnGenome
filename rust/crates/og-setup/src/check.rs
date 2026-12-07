@@ -2369,6 +2369,23 @@ impl Check {
         let pc = self.v("PGSC_CALC_VERSION")?;
         if is_file(&format!("{g}/tools/pgsc_calc-{pc}/main.nf")) {
             r.pass(&format!("pgsc_calc {pc} (step 25): present"));
+            // With this copy the PRS task runs pgsc_calc offline, so Nextflow
+            // cannot fetch the nf-schema plugin pgsc_calc names: it must be
+            // in the plugins folder of the Nextflow home the run uses.
+            let schema = self.v("PGSC_CALC_NF_SCHEMA")?;
+            let home = match self.vars.nonempty("NXF_HOME") {
+                Some(h) => h.to_owned(),
+                None => format!("{}/.nextflow", self.env("HOME")),
+            };
+            if is_dir(&format!("{home}/plugins/nf-schema-{schema}")) {
+                r.pass(&format!(
+                    "Nextflow plugin nf-schema {schema} (pgsc_calc, step 25): present"
+                ));
+            } else {
+                r.warn(&format!(
+                    "Nextflow plugin nf-schema {schema} (pgsc_calc, step 25) is not in {home}/plugins: pgsc_calc runs offline and stops without it. run-all.sh installs it before the run; to install it now: nextflow plugin install nf-schema@{schema}"
+                ));
+            }
         } else {
             r.warn(&format!(
                 "pgsc_calc {pc} not installed (step 25 fetches it): ./scripts/setup.sh {g}"

@@ -544,8 +544,20 @@ hifi() {
   [ "$rc" -ne 3 ] || echo 'not PacBio HiFi: a read group of the BAM is not PL:PACBIO'
 }
 plan "35b Paraphase (PacBio HiFi)" paraphase "$(optin paraphase || hifi)" && { [ -z "${PARAPHASE_REGIONS:-}" ] || NF+=(--paraphase_regions "$PARAPHASE_REGIONS"); }
+# With --pgsc_calc the PRS task runs pgsc_calc offline, so Nextflow cannot fetch the nf-schema plugin pgsc_calc names:
+# it must already be in the plugins folder of Nextflow's home. setup.sh installs it; when setup could not (Nextflow not
+# installed yet, no network then, another NXF_HOME), it is installed here, before the run, as scripts/25-prs.sh does.
+# If that fails too, --pgsc_calc is left out and the PRS task fetches the release and the plugin itself.
+pgsc_plugin() {
+  local d="${NXF_HOME:-${HOME}/.nextflow}/plugins/nf-schema-${PGSC_CALC_NF_SCHEMA}"
+  [ ! -d "$d" ] || return 0
+  echo "    Installing the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin pgsc_calc needs into ${d%/*} ..."
+  NXF_VER=${NXF_VER:-$NEXTFLOW_VERSION} nextflow plugin install "nf-schema@${PGSC_CALC_NF_SCHEMA}" > /dev/null && [ -d "$d" ] && return 0
+  echo "    WARNING: could not install the nf-schema ${PGSC_CALC_NF_SCHEMA} plugin; the PRS task fetches pgsc_calc and the plugin itself." >&2
+  return 1
+}
 plan "25 PRS" prs "$(need "$(compgen -G "${G}/prs_scores/*.txt.gz" | head -n 1 || echo "${G}/prs_scores/<PGS id>.txt.gz")")" && NF+=(--pgs_scoring "${G}/prs_scores") \
-  && { PC=${PGSC_CALC_DIR:-${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}}; [ ! -f "${PC}/main.nf" ] || NF+=(--pgsc_calc "$PC"); }
+  && { PC=${PGSC_CALC_DIR:-${G}/tools/pgsc_calc-${PGSC_CALC_VERSION}}; [ ! -f "${PC}/main.nf" ] || ! pgsc_plugin || NF+=(--pgsc_calc "$PC"); }
 # PRS_ACADEMIC=true scores the academic-only files that are installed.
 # Everything requires each of them before the pipeline starts.
 if [[ " ${SEL[*]} " == *" prs "* ]] && on PRS_ACADEMIC; then
