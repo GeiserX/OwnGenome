@@ -1,0 +1,1 @@
+- Mitochondrial haplogroup (step 12): a negative haplocheck now reads "no second mtDNA haplogroup detected" instead of a bare "no", with a caveat that another person of the same maternal lineage, or a mixture below its detection limit, can go undetected, and that step 33 (VerifyBamID2 FREEMIX) checks nuclear contamination.
