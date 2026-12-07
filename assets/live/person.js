@@ -623,10 +623,10 @@
       '. Until then this page says nothing either way.'));
     return box;
   }
-  // What the clinical steps of section 8 looked at, named in an empty section 1 to 4.
-  function assessedNames() {
+  // The clinical cards of section 8, whose steps can add a finding to an empty section 1 or 4.
+  function clinicalCards() {
     var s8 = sectionsList().filter(function (s) { return s.n === 8; })[0];
-    return s8 ? s8.cards.map(cardById).filter(function (c) { return c && gate(c) === 'show'; }).map(function (c) { return c.title; }) : [];
+    return s8 ? s8.cards.map(cardById).filter(Boolean) : [];
   }
   function sectionBody(sec) {
     var body = el('div', {});
@@ -643,10 +643,19 @@
         if (w) { add(body, w); } else if (pend) {
           add(body, el('p', { 'class': 'waitnote' }, 'This section stays open until the steps that can add a finding here finish. Until then this page says nothing either way.'));
         } else {
-          var e = el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR);
-          add(body, e);
-          var names = sec.n === 1 || sec.n === 4 ? assessedNames() : cs.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
-          if (names.length) { add(body, el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.')); }
+          // Silence is an all-clear only for what a card that ran assessed: with no such card the section
+          // says it was not assessed, and names the steps that failed.
+          var mine = sec.n === 1 || sec.n === 4 ? clinicalCards() : cs;
+          var names = mine.filter(function (c) { return gate(c) === 'show'; }).map(function (c) { return c.title; });
+          if (names.length) {
+            add(body, el('p', { 'class': 'empty-sec' }, NOT_ALL_CLEAR));
+            add(body, el('p', { 'class': 'soft' }, 'Assessed: ' + names.join(', ') + '. Section 8 lists what each looked at, section 9 what no step sees.'));
+          } else {
+            var failed = mine.filter(function (c) { return gate(c) === 'failed'; }).map(function (c) { return c.title; });
+            add(body, el('p', { 'class': 'notassessed' }, 'Not assessed in this run: ' + (failed.length
+              ? 'the step of ' + failed.join(', ') + ' failed, and the step timeline says why.'
+              : 'no step that can add a finding here ran or wrote a result.')));
+          }
         }
       }
     }
