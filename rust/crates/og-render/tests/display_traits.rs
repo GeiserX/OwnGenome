@@ -67,14 +67,27 @@ fn blood_groups_display_the_supplied_notes() {
         {"system": "Duffy", "phenotype": "Fy(a+b-)", "genotype": "FY*A/FY*B", "confidence": "medium",
          "note": "Duffy phase was unknown"},
         {"system": "Kell", "phenotype": "K-k+", "genotype": "k/k", "confidence": "high",
-         "note": "."}]}"#;
+         "note": "."},
+        {"system": "Kidd", "phenotype": "Jk(a+b+)", "genotype": "JK*A/JK*B", "confidence": "low",
+         "note": "SLC14A1 c.838G>A: weak call (GQ 3 under 20, DP 2 under 8)"},
+        {"system": "HPA-1", "phenotype": "HPA-1(a-b+)", "genotype": "HPA-1b/HPA-1b", "confidence": "high",
+         "note": "lacks HPA-1a, carried by about 98% of people"}]}"#;
     for report in reports("bloodtype", data) {
+        // Every system's note, not only ABO, RhD and Duffy: the reason for
+        // a low call and what lacking an antigen means.
         for note in [
             "Rare ABO alleles",
             "RhD needs read depth",
             "Duffy phase was unknown",
+            "SLC14A1 c.838G&gt;A: weak call (GQ 3 under 20, DP 2 under 8)",
+            "lacks HPA-1a, carried by about 98% of people",
         ] {
-            assert!(report.contains(note), "missing {note}");
+            let note = if report.contains("<html") {
+                note.to_owned()
+            } else {
+                note.replace("&gt;", ">")
+            };
+            assert!(report.contains(&note), "missing {note}");
         }
     }
 }

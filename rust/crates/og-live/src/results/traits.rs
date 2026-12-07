@@ -293,7 +293,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_only_the_abo_rhd_and_duffy_notes() {
+    fn shows_the_note_of_every_system_that_has_one() {
         let bloodtype = card("bloodtype", &summary()).unwrap();
         assert_eq!(
             bloodtype.lines,
@@ -301,6 +301,7 @@ mod tests {
                 "ABO: Rare ABO alleles are outside this panel",
                 "RhD: RhD needs read depth",
                 "Duffy: Duffy phase was unknown",
+                "Kell: Kell study note",
             ]
         );
     }
