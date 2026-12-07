@@ -793,3 +793,4 @@ report-render	c-bad2	c-bad2.txt	Without a current Haplocheck result, mitochondri
 report-render	c-bad2	c-bad2.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.txt	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
 report-render	all-nf	all-nf.html	Without a current Haplocheck result, mitochondrial variant attribution stays unresolved.
+table-constraint-join	six-rows	stdout	gnomAD advises LOEUF < 0.6 for the v4 constraint metrics in the pinned v4.1 table, not the v2 cutoff of 0.35, so GENEB (LOEUF 0.52) is constrained.

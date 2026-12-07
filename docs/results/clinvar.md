@@ -180,7 +180,7 @@ These are per-gene metrics (not per-variant) added to the clinical filter summar
 
 | Metric | Threshold | Meaning |
 |---|---|---|
-| LOEUF < 0.35 | Constrained for loss-of-function | Gene is intolerant to LoF mutations — a HIGH impact variant here is more likely to cause disease |
+| LOEUF < 0.6 | Constrained for loss-of-function (gnomAD's cutoff for the v4.1 table; v2 used < 0.35) | Gene is intolerant to LoF mutations — a HIGH impact variant here is more likely to cause disease |
 | pLI >= 0.9 | Loss-of-function intolerant | Same as LOEUF but older metric. LOEUF is preferred. |
 | mis_Z > 3.09 | Constrained for missense | Gene is intolerant to missense mutations — a REVEL-high missense here is more concerning |
 
