@@ -1,0 +1,1 @@
+- Step 27's fallback drug table now holds every current CPIC level A or B gene-drug pair (CPIC API, queried 2026-12-07). It adds metoprolol, venlafaxine and vortioxetine to CYP2D6, fosphenytoin and fluvastatin to CYP2C9, fosphenytoin to HLA-B, pegloticase, tafenoquine and toluidine blue to G6PD, and rows for CFTR (ivacaftor) and NAT2 (hydralazine).

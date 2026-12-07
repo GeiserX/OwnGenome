@@ -112,7 +112,7 @@ When step 32 ran, this section names each gene PharmCAT could not call but pypgx
 ## Limitations
 
 - The drug guidance is the one bundled with the pinned PharmCAT release; newer CPIC guidelines arrive with a PharmCAT update.
-- The static fallback table is used only when the report names no drug for a gene.
+- The static fallback table is used only when the report names no drug for a gene. It holds every gene-drug pair the CPIC API lists at level A or B, not provisional and with a guideline (queried 2026-12-07), plus a few drugs DPWG or FDA labels tie to the gene. A pair CPIC adds later is missing from it until the table is refreshed.
 - CYP2D6 has drug guidance here only when pypgx (step 32) and Cyrius (step 21, opt-in) agree and the depth check passed (step 36). Without Cyrius it is always held back.
 - Phenoconversion covers the inhibitors in `assets/pgx_inhibitors.tsv` only (strong and moderate CYP2D6 and CYP2C19, moderate CYP2C9, strong CYP3A, per the FDA's table), and computes a converted phenotype for CYP2D6 only. Inducers, weak inhibitors and other genes are not covered.
 - The disease-gene contraindications cover the genes of `assets/pgx_contraindications.tsv` only, and only variants step 06 finds in ClinVar's pathogenic subset. A variant ClinVar does not list, or a copy-number change, is not seen.
