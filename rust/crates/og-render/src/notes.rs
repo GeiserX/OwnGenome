@@ -250,7 +250,9 @@ pub fn roh_note_key(af_used: Option<&pycompat::json::Value>) -> &'static str {
 }
 pub const CNVPYTOR_NOTE: &str = "Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and \
     under half N bases (pN), no overlap with a centromere or heterochromatin band, and no \
-    chrY call when the declared sex is female.";
+    chrY call when the declared sex is female. One base of overlap with a band is enough: a \
+    real CNV whose call runs into one, as a call over the 22q11.21 cat eye region beside \
+    the chromosome 22 centromere can, is set aside and not annotated.";
 pub const MITO_POLYC_NOTE: &str = "Length heteroplasmy in the D-loop poly-C tracts is found in most people and is usually \
     technical; it is listed here and not counted as heteroplasmy.";
 pub const MITO_NOTE: &str = "ClinVar and gnomAD v3.1 (chrM sites) annotate the calls in step 20. MITOMAP \

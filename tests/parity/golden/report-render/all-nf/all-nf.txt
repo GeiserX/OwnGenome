@@ -141,7 +141,7 @@
   Total CNVs: 2 (2 deletions, 0 duplications)
   Significant (e-val < 0.01): 2
   Significant after filters: 1 (left out: 1 on chrY of a declared female)
-  Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female.
+  Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female. One base of overlap with a band is enough: a real CNV whose call runs into one, as a call over the 22q11.21 cat eye region beside the chromosome 22 centromere can, is set aside and not annotated.
 
 ## SV Consensus Merge
 ---

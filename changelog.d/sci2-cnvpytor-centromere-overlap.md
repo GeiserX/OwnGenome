@@ -1,0 +1,1 @@
+- The CNVpytor note and `docs/18-cnvpytor.md` now say that one base of overlap with a centromere or heterochromatin band sets a call aside, so a real CNV whose call runs into a band (one over the 22q11.21 cat eye region beside the chromosome 22 centromere, for example) is not annotated. The filter itself is unchanged.

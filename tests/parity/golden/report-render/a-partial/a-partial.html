@@ -303,7 +303,7 @@
   <div class="card">
     <h2>Structural Variants</h2>
     <p class="sec-meta">Steps 04, 19, 18, 22, 05 &middot; <span class="badge badge-state">Complete</span> &middot; file date 2021-03-04 05:06 UTC &middot; <a class="anchor" href="#structural-variants">link to this section</a></p>
-    <p class="caveat">Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female.</p>
+    <p class="caveat">Filtered: e-value below 0.01, under half of the reads with mapping quality 0 (q0) and under half N bases (pN), no overlap with a centromere or heterochromatin band, and no chrY call when the declared sex is female. One base of overlap with a band is enough: a real CNV whose call runs into one, as a call over the 22q11.21 cat eye region beside the chromosome 22 centromere can, is set aside and not annotated.</p>
     <p class="caveat">Short reads find large deletions and duplications better than insertions and inversions, and the callers disagree on many events. The totals count every call, most of them common in the population; only the AnnotSV class 4 and 5 rows are graded for disease.</p>
     <div class="stat"><span class="label">Manta SVs (total / PASS)</span><span class="value">3 / 1</span></div>
     <div class="stat"><span class="label">Delly SVs (total / PASS)</span><span class="value">1 / 1</span></div>
