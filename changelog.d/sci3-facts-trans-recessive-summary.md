@@ -1,0 +1,1 @@
+- The OwnHealth combined finding for two pathogenic or likely pathogenic variants on separate copies of a recessive gene now says this is the pattern seen in people who have the condition, so it can matter for the person's own health, not only for their children; it no longer calls the phase evidence a carrier assessment.
