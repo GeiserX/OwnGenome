@@ -1,0 +1,1 @@
+- Internal: the summary, report and render code now keeps one copy of each small helper (the chrM column lists, allele trimming, Python-style max, error wording, JSON builders, the autosome check, list reading and the Viewer locus link) instead of two or three; every report and summary stays byte-identical.

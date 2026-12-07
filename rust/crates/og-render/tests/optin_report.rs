@@ -9,9 +9,9 @@
 //! The section data is what `og summary collect` writes for the tool tables
 //! of each step (og-summary's `tests/optin_summary.rs`).
 
-use og_render::model::{Line, Summary};
+use og_render::model::{Cell, Line, Summary};
 use og_render::notes::{CHIP_NOTE, MCA_NOTE, VIRAL_NOTE};
-use og_render::sections::{cdna_scan, chip, exomiser, mei, mocha, sv_callers, viral};
+use og_render::sections::{cdna_scan, chip, clinvar, mei, mocha, sv_callers, viral};
 use og_render::{html, text};
 
 /// A summary with the base sections and `sections`, each
@@ -425,8 +425,8 @@ fn the_exomiser_section_in_both_reports() {
     // The Viewer cell opens every position of the first chromosome a
     // variant names.
     assert_eq!(
-        exomiser::locus_span("chr6:2000 C>T + chr6:900 A>C"),
-        Some(("chr6".to_owned(), 900, 2000))
+        clinvar::viewer_of("chr6:2000 C>T + chr6:900 A>C").expect("a cell"),
+        Cell::Viewer(Some("chr6:900-2000".to_owned()))
     );
 }
 
