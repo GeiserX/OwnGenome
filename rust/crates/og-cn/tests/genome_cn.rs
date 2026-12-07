@@ -1445,6 +1445,87 @@ fn interval_rows_call_deletions_duplications_and_follow_the_sex() {
     assert_eq!(b.copies, Some(0), "the STS deletion");
 }
 
+/// Every segment of `r` at `base`, times `fold` where it lies inside the
+/// event `[s, e)`: a copy-number change that may reach the controls.
+fn event_depths(r: &Locus, base: f64, fold: f64, s: i64, e: i64) -> Means {
+    r.regions()
+        .iter()
+        .map(|x| {
+            let inside = x.1 < e && s < x.2;
+            (x.3.to_owned(), if inside { base * fold } else { base })
+        })
+        .collect()
+}
+
+#[test]
+fn events_that_reach_past_1p36_and_mecp2_are_not_read_as_no_change() {
+    let c = cat();
+    let p36 = &c.loci["1p36_terminal"];
+    // A 10 Mb terminal 1p36 deletion: target and anything before 10 Mb at
+    // one copy. Its old flank, 50 kb past the region, was inside it.
+    let b = assess(
+        p36,
+        &event_depths(p36, 30.0, 0.5, 0, 10_000_000),
+        None,
+        Sex::Female,
+    )
+    .unwrap();
+    assert_eq!(
+        (status(&b).as_str(), b.copies, change(&b)),
+        ("called", Some(1), "deletion"),
+        "a 10 Mb 1p36 deletion"
+    );
+    // One reaching a control is not assessed, never "no change".
+    let b = assess(
+        p36,
+        &event_depths(p36, 30.0, 0.5, 0, 25_000_000),
+        None,
+        Sex::Male,
+    )
+    .unwrap();
+    assert_eq!(
+        b.reason,
+        Some(Reason::ControlsDisagree),
+        "a 25 Mb 1p deletion"
+    );
+    let x = &c.loci["Xq28_MECP2"];
+    for (sex, base, s, e, want) in [
+        // 1.5 Mb taking in L1CAM and both old flanks, in a male.
+        (Sex::Male, 15.0, 153_500_000, 155_000_000, 2),
+        // 0.5 Mb taking in L1CAM and the old left flank, in a carrier female.
+        (Sex::Female, 30.0, 153_700_000, 154_200_000, 3),
+        (Sex::Male, 15.0, 153_700_000, 154_200_000, 2),
+        (Sex::Female, 30.0, 153_500_000, 155_000_000, 3),
+    ] {
+        let b = assess(
+            x,
+            &event_depths(x, base, if sex == Sex::Male { 2.0 } else { 1.5 }, s, e),
+            None,
+            sex,
+        )
+        .unwrap();
+        assert_eq!(
+            (status(&b).as_str(), b.copies, change(&b)),
+            ("called", Some(want), "duplication"),
+            "MECP2 duplication {s}-{e}, {sex:?}"
+        );
+    }
+    // Unchanged samples still read no change.
+    for (r, sex, base, want) in [
+        (p36, Sex::Male, 30.0, 2),
+        (x, Sex::Male, 15.0, 1),
+        (x, Sex::Female, 30.0, 2),
+    ] {
+        let b = assess(r, &event_depths(r, base, 1.0, 0, 0), None, sex).unwrap();
+        assert_eq!(
+            (status(&b).as_str(), b.copies, change(&b)),
+            ("called", Some(want), "no change"),
+            "{} unchanged, {sex:?}",
+            r.id
+        );
+    }
+}
+
 /// samtools bedcov over the lines of a BED at 30x, the segments in `half`
 /// at 15x and those in `zero` at 0.
 fn fakecov(bed: &str, half: &HashSet<String>, zero: &HashSet<String>) -> String {

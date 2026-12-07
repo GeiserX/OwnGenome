@@ -1,0 +1,1 @@
+- The 1p36 and Xq28 (MECP2) copy-number rows now compare against two distant controls on the same chromosome, not flanks next to the region. A 1p36 deletion longer than about 6.3 Mb, or a MECP2 duplication that takes in L1CAM, used to reach the flank too and read as "no change" or "not assessed"; such events are now called, and one that reaches a control reads as "not assessed".
