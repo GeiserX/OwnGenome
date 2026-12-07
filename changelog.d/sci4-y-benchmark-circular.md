@@ -1,0 +1,1 @@
+- The Y haplogroup guide now says that the benchmark men are themselves samples on YFull's tree, so its depth figures (7 levels below the published branch) are an upper bound for a man who is not on the tree. The published-line result stands.
