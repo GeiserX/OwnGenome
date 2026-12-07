@@ -770,8 +770,8 @@ pub fn live_traces(outdir: &Path) -> IndexSet<String> {
     let pattern = outdir.join("*").join("logs").join("run_status.tsv");
     for p in pycompat::mtime::glob(pattern.as_os_str(), false) {
         let sample_dir = p.parent().and_then(Path::parent).unwrap_or(Path::new("/"));
-        let meta = match crate::files::read_run_status(&p) {
-            Ok(st) => st.unwrap_or_default().meta,
+        let st = match crate::files::read_run_status(&p) {
+            Ok(st) => st.unwrap_or_default(),
             Err(_) => {
                 if !fault::on("eta-unreadable-status-ignored") {
                     out.extend(trace_files(sample_dir, None).iter().map(|t| basename(t)));
@@ -779,13 +779,10 @@ pub fn live_traces(outdir: &Path) -> IndexSet<String> {
                 continue;
             }
         };
-        if meta.contains_key("finished_utc") {
+        if st.meta.contains_key("finished_utc") {
             continue;
         }
-        let Some(started) = meta
-            .get("started_epoch")
-            .and_then(|v| pycompat::num::parse_float(v).ok())
-        else {
+        let Some(started) = st.started() else {
             continue;
         };
         out.extend(
