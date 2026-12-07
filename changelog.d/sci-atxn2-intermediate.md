@@ -1,0 +1,1 @@
+- Explain in the results guide that an ATXN2 count of 29-32, which the STRchive catalog flags as `pre_mutation` with no locus note, is in or next to the GeneReviews normal range for SCA2 (31 or fewer; 32 uncertain), and that the ALS risk linked to intermediate lengths is not assessed.
