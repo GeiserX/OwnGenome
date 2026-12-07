@@ -245,7 +245,7 @@ Imputation predicts untyped genotypes from a population reference panel, so far 
 
 1. Prepare per-chromosome VCFs from the hg19 data
 2. Upload to the [TOPMed Imputation Server](https://imputation.biodatacatalyst.nhlbi.nih.gov/) — accepts single-sample submissions and outputs GRCh38 natively. This sends your genotypes off your machine: read the server's data policy first (see [step 14](14-imputation-prep.md#your-data-leaves-the-machine-here))
-3. Download the imputed VCF, filter to R2 > 0.3, and use it as the input for PRS (step 25). Keep running PharmCAT (step 7) on the chip VCF: imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured
+3. Download the imputed VCF, filter to R2 > 0.3, and use it as the input of [step 25](25-prs.md) (PRS) only. Do not use it for the ClinVar screen or other clinical steps: R2 is an estimate of how well a marker imputes across the whole batch, not the chance that your own predicted genotype is right, and it can overstate accuracy for ancestries the reference panel covers poorly. An imputed rare allele needs clinical confirmation before it guides anything (Limitation 4 below). Keep running PharmCAT (step 7) on the chip VCF: imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured
 
 > **Note on Michigan Imputation Server:** MIS may require multiple samples per job (see [step 14 docs](14-imputation-prep.md)). TOPMed is generally more accessible for single-sample chip data. Check each server's current policies before uploading.
 
@@ -308,7 +308,7 @@ Imputation predicts untyped genotypes from a population reference panel, so far 
 | Analysis | Usefulness | Confidence |
 |---|---|---|
 | **PRS** | High | Comparable to WGS for well-imputed regions |
-| **ClinVar screening** | Low | Imputed rare variants are predictions that impute poorly (limitation 4 below): confirm any hit in a clinical lab |
+| **ClinVar screening** | Not recommended | Imputed rare variants are predictions that impute poorly, and an R2 score cannot confirm one person's genotype (limitation 4 below): confirm any hit in a clinical lab |
 | **PharmCAT** | Not improved | Run it on the chip VCF, not the imputed one. Imputed genotypes at drug-response positions are predictions, and PharmCAT reads them as if they were measured. |
 
 ### What you cannot learn regardless of imputation
