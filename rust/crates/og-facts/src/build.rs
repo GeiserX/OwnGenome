@@ -1767,29 +1767,45 @@ fn apoe_fact(ctx: &mut Ctx<'_>, summary: &Value) -> bool {
     }
     let e4 = pair.contains("e4");
     let reading = rule.and_then(|r| text(r, &["reading"])).unwrap_or_default();
+    // The cited studies estimate the Alzheimer's odds of the e2, e3 and e4
+    // pairs only; a pair with the rare e1 allele keeps its genotype and
+    // says its risk is not interpreted.
+    let evaluated = !pair.contains("e1");
+    let mut value = obj([("haplotype", s(&pair))]);
+    let evidence = if evaluated {
+        obj([
+            ("level", s("E2")),
+            ("native", s("replicated association with effect size")),
+            (
+                "pmids",
+                Value::Array(vec![Value::Int(8346443), Value::Int(9343467)]),
+            ),
+        ])
+    } else {
+        put(&mut value, "alzheimer_risk", s("not interpreted"));
+        obj([
+            ("level", s("E4")),
+            (
+                "native",
+                s(
+                    "genotype only: the cited studies give no Alzheimer's risk estimate for a pair with the rare e1 allele",
+                ),
+            ),
+        ])
+    };
     let fact = obj([
         ("id", s(&fact_id("risk_marker", "APOE", "APOE"))),
         ("category", s("risk_marker")),
         ("gene", s("APOE")),
         ("variants", Value::Array(variants)),
-        ("value", obj([("haplotype", s(&pair))])),
+        ("value", value),
         (
             "summary",
             s(&clean_text(&format!(
                 "APOE {pair}. {reading} It is not a diagnosis."
             ))),
         ),
-        (
-            "evidence",
-            obj([
-                ("level", s("E2")),
-                ("native", s("replicated association with effect size")),
-                (
-                    "pmids",
-                    Value::Array(vec![Value::Int(8346443), Value::Int(9343467)]),
-                ),
-            ]),
-        ),
+        ("evidence", evidence),
         (
             "confidence",
             obj([
