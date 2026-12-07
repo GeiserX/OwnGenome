@@ -104,6 +104,24 @@ const CAVEAT: &str = "Closeness on a PCA is genetic similarity, not descent: a g
 shares ancestry with it, it does not descend from those people.";
 const QPADM_NOTE: &str = "qpAdm models of ancestry proportions are not part of this step.";
 
+/// The line under the site count when the person's genome overlaps the
+/// panel at fewer sites than an ancient person must to be projected, or
+/// when the count is unknown: the placement is then imprecise, or its
+/// precision unchecked. `None` for a count at or above the floor.
+pub fn site_warning(sites_used: &str) -> Option<String> {
+    match sites_used.parse::<i64>() {
+        Ok(n) if n >= MIN_ANCIENT_SNPS => None,
+        Ok(n) => Some(format!(
+            "WARNING: only {n} sites used, fewer than the 100,000 an ancient person needs here: \
+             the placement is imprecise and the nearest groups can change, so do not read the \
+             ranking closely."
+        )),
+        Err(_) => Some(
+            "Sites used: unknown, so the precision of the placement is not checked.".to_owned(),
+        ),
+    }
+}
+
 /// The `.anno` columns read, matched by the start of the header cell (the
 /// AADR writes long explanations after the name).
 const ANNO_COLUMNS: [(Col, &str); 13] = [
@@ -1443,11 +1461,14 @@ fn cmd_report(a: &Args, out: &mut dyn Write) -> Result<()> {
             stat("sites_used"),
             stat("panel_sites")
         ),
+    ];
+    lines.extend(site_warning(&stat("sites_used")));
+    lines.extend([
         format!(
             "Distance: the first {n_pcs} PCs, each weighted by the square root of its eigenvalue."
         ),
         String::new(),
-    ];
+    ]);
     for r in nearest.iter().take(10) {
         lines.push(format!(
             "  {}. {} {} {} n={} d={}",

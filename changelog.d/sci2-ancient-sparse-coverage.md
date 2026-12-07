@@ -1,0 +1,1 @@
+- Ancient populations (step 44): when your genome covers fewer than 100,000 of the panel's sites, `og ancient report`, the text and HTML reports and the live card now warn that the placement is imprecise and the nearest groups can change. When the site count is unknown, they say the precision was not checked. Before, a genome with a handful of sites was ranked with no warning.

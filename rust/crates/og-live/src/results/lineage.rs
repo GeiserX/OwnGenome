@@ -1,6 +1,6 @@
 use super::*;
 use crate::widgets;
-use og_render::sections::{ancestry_fine, archaic, haplogroups, roh, y_tree, ystr};
+use og_render::sections::{ancestry_fine, ancient, archaic, haplogroups, roh, y_tree, ystr};
 use pycompat::fmt::fixed;
 
 fn share(v: &Value) -> String {
@@ -148,6 +148,7 @@ pub(super) fn card(id: &str, summary: &Summary) -> Read<Adapter> {
                     text(val(d, "panel_sites"))
                 ),
             );
+            out.lines.extend(ancient::site_line(d)?);
             let svg = string(d, "plot_svg");
             if !svg.trim().is_empty() {
                 let body = if svg.trim_start().starts_with('<') {
