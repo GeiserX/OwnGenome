@@ -55,7 +55,7 @@ With `run-all.sh`: `TOOLS=...,chip`. It is opt-in, so a run lists step 49 only w
 | JAK2 | V617F | 25426837, 15858187 |
 | TP53 | truncating anywhere; missense in the DNA-binding core domain, residues 102 to 292 | 25426837, 8023157 |
 | PPM1D | truncating in the last exon (6) | 23242139, 29954749 |
-| SF3B1 | missense at K700 | 21995386, 23335386 |
+| SF3B1 | missense at K666 and K700 | 21995386, 23335386, 25426837 |
 | SRSF2 | missense at P95 | 21909114, 23335386 |
 | U2AF1 | missense at S34 and Q157 | 22158538, 23335386 |
 | CBL | missense candidates at residues 366 to 420 in the studied linker and RING-finger region ([UniProt P22681](https://www.uniprot.org/uniprotkb/P22681/entry)) | 19620960, 19276253 |
