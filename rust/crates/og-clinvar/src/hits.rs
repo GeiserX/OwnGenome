@@ -10,13 +10,17 @@
 //!   absent); COMBINED_ALLELE from [`combined_note`].
 //! - DP and GQ are FORMAT/DP and FORMAT/GQ when they are whole numbers,
 //!   else `.`; LOW_CONFIDENCE is `yes` for array probes, when both metrics
-//!   are absent, or when either is below the call floor
-//!   (`##PGP_CALL_FLOOR=GQ=..,DP=..`, GQ 30 and DP 10 without the line).
+//!   are absent, when the sample's FORMAT/FT names a failed filter, or
+//!   when either is below the call floor (`##PGP_CALL_FLOOR=GQ=..,DP=..`,
+//!   GQ 30 and DP 10 without the line).
 
 use std::io::{self, BufRead, Write};
 
 use crate::text::{is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, array_source, combined_note, unverified_call, zygosity};
+use crate::{
+    CallFloor, ReviewStatus, SAMPLE_FILTER_FAILED, array_source, combined_note,
+    failed_sample_filter, unverified_call, zygosity,
+};
 
 /// `_` as spaces, or `.` for an empty value.
 fn words(v: &[u8]) -> Vec<u8> {
@@ -62,19 +66,24 @@ fn row_with_source(line: &[u8], floor: &CallFloor, array: bool, show_evidence: b
     let gene = if gene.is_empty() { b".".to_vec() } else { gene };
     let sample = split(nth(&f, 10), b':');
     let gt = nth(&sample, 1);
-    let (mut dp, mut gq): (&[u8], &[u8]) = (b".", b".");
+    let (mut dp, mut gq, mut ft): (&[u8], &[u8], Option<&[u8]>) = (b".", b".", None);
     for (i, k) in split(nth(&f, 9), b':').into_iter().enumerate() {
         let v = nth(&sample, i + 1);
         if k == b"DP" && is_digits(v) {
             dp = v;
         } else if k == b"GQ" && is_digits(v) {
             gq = v;
+        } else if k == b"FT" {
+            ft = Some(v);
         }
     }
     let gq_value = (gq != b".").then_some(gq);
     let dp_value = (dp != b".").then_some(dp);
     let evidence = (!gt.is_empty())
-        .then(|| unverified_call(array, gq_value.is_some(), dp_value.is_some()))
+        .then(|| {
+            unverified_call(array, gq_value.is_some(), dp_value.is_some())
+                .or(failed_sample_filter(ft).then_some(SAMPLE_FILTER_FAILED))
+        })
         .flatten();
     let low = evidence.is_some() || floor.low(gq_value, dp_value);
     let mut row = [
@@ -196,6 +205,25 @@ chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP\t0/1:60:35\n";
             let columns: Vec<_> = out.trim_end().split('\t').collect();
             assert_eq!(columns.len(), 14);
             assert_eq!(&columns[12..], &["yes", expected]);
+        }
+    }
+
+    #[test]
+    fn a_failed_sample_filter_is_low_confidence() {
+        let header = "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\n";
+        let row = "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1\tGT:GQ:DP:FT";
+        for (ft, low, expected) in [
+            ("LowGQ", "yes", crate::SAMPLE_FILTER_FAILED),
+            ("LowDP;LowGQ", "yes", crate::SAMPLE_FILTER_FAILED),
+            ("PASS", "no", "."),
+            (".", "no", "."),
+        ] {
+            let vcf = format!("##fileformat=VCFv4.2\n{header}{row}\t0/1:60:35:{ft}\n");
+            let mut out = Vec::new();
+            write_hits(vcf.as_bytes(), &mut out, true).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            let columns: Vec<_> = out.trim_end().split('\t').collect();
+            assert_eq!(&columns[10..], &["35", "60", low, expected], "FT {ft}");
         }
     }
 

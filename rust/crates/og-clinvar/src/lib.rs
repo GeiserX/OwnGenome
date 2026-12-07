@@ -159,6 +159,16 @@ pub const ARRAY_REVIEW: &str = "Genotyping array call. Confirm with clinical tes
 pub const MISSING_READ_QUALITY: &str =
     "No genotype quality or read depth. Confirm with clinical testing";
 
+pub const SAMPLE_FILTER_FAILED: &str =
+    "The caller's sample filter (FORMAT/FT) failed this genotype. Confirm with clinical testing";
+
+/// True when a sample's FORMAT/FT value names a failed filter: anything
+/// but no value, `.` or `PASS` (VCF 4.5, section 1.6.2). The site FILTER
+/// can pass while the caller rejects this sample's genotype.
+pub fn failed_sample_filter(ft: Option<&[u8]>) -> bool {
+    ft.is_some_and(|v| !matches!(v, b"" | b"." | b"PASS"))
+}
+
 /// A reason to keep a genotype available for review without counting it
 /// as a read-supported clinical finding.
 pub fn unverified_call(array: bool, has_gq: bool, has_dp: bool) -> Option<&'static str> {

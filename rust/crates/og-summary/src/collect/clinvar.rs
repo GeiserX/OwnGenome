@@ -13,7 +13,10 @@
 use super::text::{self, ReadError, digits, format_map, gt_of, info_map, py_max};
 use indexmap::IndexMap;
 pub use og_clinvar::array_source;
-use og_clinvar::{ReviewStatus, combined_note, unverified_call, zygosity};
+use og_clinvar::{
+    ReviewStatus, SAMPLE_FILTER_FAILED, combined_note, failed_sample_filter, unverified_call,
+    zygosity,
+};
 use pycompat::json::Value;
 use std::collections::HashMap;
 
@@ -306,7 +309,9 @@ impl Hit {
         let dp = digits(fmt.get("DP").copied());
         let gq = digits(fmt.get("GQ").copied());
         let array = array || r[7].split(';').any(|item| item == ARRAY_ROW);
-        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some());
+        let call_evidence = unverified_call(array, gq.is_some(), dp.is_some())
+            .or(failed_sample_filter(fmt.get("FT").map(|v| v.as_bytes()))
+                .then_some(SAMPLE_FILTER_FAILED));
         let pos = text::pos(r)?;
         let s = |v: &str| v.replace('_', " ");
         let or_dot = |v: String| if v.is_empty() { ".".to_owned() } else { v };
@@ -1134,6 +1139,29 @@ mod tests {
         let bare = conditions(&info_map("CLNDN=Medullary_thyroid_carcinoma")).unwrap();
         assert_eq!(bare[0].name, "Medullary thyroid carcinoma");
         assert!(bare[0].ids.is_empty());
+    }
+
+    /// A genotype the caller's sample filter (FORMAT/FT) failed is held for
+    /// review even with a passing GQ and DP, so it leaves the headline count.
+    #[test]
+    fn a_failed_sample_filter_holds_the_hit() {
+        let rec = |ft: &str| -> Vec<String> {
+            format!(
+                "chr1\t10\t5\tC\tT\t.\tPASS\tGENEINFO=A:1;CLNSIG=Pathogenic;\
+                 CLNREVSTAT=reviewed_by_expert_panel\tGT:GQ:DP:FT\t0/1:60:35:{ft}"
+            )
+            .split('\t')
+            .map(str::to_owned)
+            .collect()
+        };
+        let failed = Hit::parse(&rec("LowGQ"), Floor::default()).unwrap();
+        assert!(failed.low_confidence);
+        assert_eq!(failed.call_evidence, Some(SAMPLE_FILTER_FAILED));
+        for ft in ["PASS", "."] {
+            let passed = Hit::parse(&rec(ft), Floor::default()).unwrap();
+            assert!(!passed.low_confidence, "FT {ft}");
+            assert_eq!(passed.call_evidence, None, "FT {ft}");
+        }
     }
 
     #[test]

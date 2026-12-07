@@ -20,7 +20,7 @@
 use std::io::{self, BufRead, Write};
 
 use crate::text::{info_get, is_digits, nth, split};
-use crate::{CallFloor, ReviewStatus, zygosity};
+use crate::{CallFloor, ReviewStatus, failed_sample_filter, zygosity};
 
 /// The columns of step 06's `<sample>_clinvar_conflicting.tsv`.
 pub const COLUMNS: &str = "chrom\tpos\tref\talt\tgenotype\tgene\tclinvar_id\tstars\treview_status\tsubmissions\tplp_submissions\tcondition\tcondition_ids\tdp\tgq\tlow_confidence";
@@ -211,16 +211,19 @@ pub fn row(line: &[u8], floor: &CallFloor) -> Vec<u8> {
     let (names, ids) = condition(get(b"CLNDN"), get(b"CLNDISDB"));
     let sample = split(nth(&f, 10), b':');
     let gt = nth(&sample, 1);
-    let (mut dp, mut gq): (&[u8], &[u8]) = (b".", b".");
+    let (mut dp, mut gq, mut ft): (&[u8], &[u8], Option<&[u8]>) = (b".", b".", None);
     for (i, k) in split(nth(&f, 9), b':').into_iter().enumerate() {
         let v = nth(&sample, i + 1);
         if k == b"DP" && is_digits(v) {
             dp = v;
         } else if k == b"GQ" && is_digits(v) {
             gq = v;
+        } else if k == b"FT" {
+            ft = Some(v);
         }
     }
-    let low = floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
+    let low = failed_sample_filter(ft)
+        || floor.low((gq != b".").then_some(gq), (dp != b".").then_some(dp));
     [
         nth(&f, 1),
         nth(&f, 2),
@@ -406,6 +409,18 @@ mod tests {
             String::from_utf8(row(old.as_bytes(), &CallFloor::default())).unwrap(),
             got
         );
+    }
+
+    /// A genotype the caller's sample filter failed is low confidence even
+    /// with a passing GQ and DP; a passing or empty FT changes nothing.
+    #[test]
+    fn a_failed_sample_filter_is_low_confidence() {
+        let real = REAL[6].trim_end().replacen("22\t", "chr22\t", 1);
+        for (ft, low) in [("LowGQ", "yes"), ("PASS", "no"), (".", "no")] {
+            let line = format!("{real}\tGT:GQ:DP:FT\t0/1:60:35:{ft}");
+            let got = String::from_utf8(row(line.as_bytes(), &CallFloor::default())).unwrap();
+            assert!(got.ends_with(&format!("\t35\t60\t{low}")), "FT {ft}: {got}");
+        }
     }
 
     #[test]

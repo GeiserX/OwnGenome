@@ -1,0 +1,1 @@
+- The ClinVar screen now reads the sample's genotype filter (`FORMAT/FT`). A hit whose call the caller failed for this sample (`FT=LowGQ`, for example) was a confident P/LP hit when the site FILTER passed. It is now a low-confidence call held for clinical confirmation, outside the headline count, and a low-confidence row in the conflicting table.
