@@ -9,7 +9,6 @@
 //! `port_live_auth_ingest_d12.rs`; the login form in Chrome is
 //! `port_live_auth_ingest_browser.rs`.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_live::auth::{self, Auth};

@@ -36,7 +36,7 @@ rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
 regex.workspace = true
-# tests/port_viewer.rs: the synthetic BAM and VCFs (BGZF), and the page in Chrome.
+# Gzip in the tests; og-browser writes port_viewer.rs's synthetic BAM and VCFs and drives Chrome.
 flate2.workspace = true
 og-browser = { path = "../og-browser" }
 

@@ -3,7 +3,6 @@
 //! goes to the login form, and the form leads back to that page, which
 //! loads. Ported from check 7 of `tests/test_owngenome_live.py`.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_browser::{Browser, Value, chrome_or_skip, js_str};

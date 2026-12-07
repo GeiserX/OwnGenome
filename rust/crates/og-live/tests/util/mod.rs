@@ -1,7 +1,8 @@
 //! What the `port_live_server*` tests share: the synthetic DEMO-001 run of
 //! `tests/fixtures/live` in a scratch genome folder, `og live serve` on it
 //! in this process, and plain HTTP requests to it. Each test file includes
-//! it with `#[path]`; on its own it holds no test.
+//! it with `mod util;`. It sits in a folder, so cargo does not build it as
+//! a test binary of its own.
 #![allow(dead_code)]
 
 use og_live::server::{Config, Server};

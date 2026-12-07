@@ -1,6 +1,5 @@
 //! The journal's wording, caveats, levels, lead and widgets on synthetic runs.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use flate2::read::GzDecoder;

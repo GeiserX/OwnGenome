@@ -1,6 +1,5 @@
 //! The report and its links must come from the same run publication.
 
-#[path = "port_live_server_util.rs"]
 mod util;
 
 use og_summary::publication;

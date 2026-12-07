@@ -19,6 +19,7 @@
 //! The PR records the failing baseline for each check. Without Chrome the test says SKIP, and fails
 //! in CI. Set `OG_BROWSER_SHOTS` to a folder to save a screenshot of each view there.
 
+use og_browser::synthetic::{sequence, write_fasta};
 use og_browser::{Browser, Scratch, Value, chrome_or_skip, js_str, repo_root};
 use pycompat::json;
 use std::collections::HashMap;
@@ -176,37 +177,14 @@ fn byte_range(header: &str, size: usize) -> Option<(usize, usize)> {
     (a <= b).then_some((a, b))
 }
 
-/// A random sequence of `n` bases from `seed`.
-fn sequence(seed: &mut u64, n: usize) -> String {
-    (0..n)
-        .map(|_| {
-            *seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            b"ACGT"[(*seed >> 62) as usize] as char
-        })
-        .collect()
-}
-
 /// The sample in `dir` (reference/synthetic.fasta with its .fai, S.vcf) and the stub's file routes.
 fn make_sample(dir: &Path) -> HashMap<String, PathBuf> {
     let mut seed = 7;
     let contigs = [
-        ("chr1", sequence(&mut seed, 3000)),
-        ("chr2", sequence(&mut seed, 1000)),
+        ("chr1".to_owned(), sequence(&mut seed, 3000)),
+        ("chr2".to_owned(), sequence(&mut seed, 1000)),
     ];
-    let (mut fasta, mut fai, mut off) = (String::new(), String::new(), 0);
-    for (n, s) in &contigs {
-        off += n.len() + 2;
-        fai.push_str(&format!("{n}\t{}\t{off}\t60\t61\n", s.len()));
-        let lines: Vec<&str> = s
-            .as_bytes()
-            .chunks(60)
-            .map(|c| std::str::from_utf8(c).unwrap())
-            .collect();
-        fasta.push_str(&format!(">{n}\n{}\n", lines.join("\n")));
-        off += s.len() + lines.len();
-    }
+    write_fasta(&dir.join("synthetic.fasta"), &contigs);
     let r = &contigs[0].1[450..451];
     let alt = "ACGT".replace(r, "")[..1].to_owned();
     let vcf = format!(
@@ -214,8 +192,6 @@ fn make_sample(dir: &Path) -> HashMap<String, PathBuf> {
          ##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">\n\
          #CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS\nchr1\t451\t.\t{r}\t{alt}\t50\tPASS\t.\tGT\t0/1\n"
     );
-    fs::write(dir.join("synthetic.fasta"), fasta).unwrap();
-    fs::write(dir.join("synthetic.fasta.fai"), fai).unwrap();
     fs::write(dir.join("S.vcf"), vcf).unwrap();
     let assets = repo_root().join("assets/viewer");
     HashMap::from([
