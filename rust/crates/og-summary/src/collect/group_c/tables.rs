@@ -417,6 +417,10 @@ pub fn ancient(c: &Ctx<'_>) -> Out {
 
 const GENOME_BASES: f64 = 3.1e9;
 const TELOMERE_FLOOR_PER_30X: f64 = 2000.0;
+/// The floor never drops below this count: on a shallow BAM the
+/// depth-scaled floor falls toward zero, while the Poisson noise of a count
+/// depends on the count itself (500 reads: about 9% either way at 95%).
+const TELOMERE_FLOOR_MIN: f64 = 500.0;
 
 pub fn telomere(c: &Ctx<'_>) -> Out {
     let s_ = c.s();
@@ -475,7 +479,13 @@ pub fn telomere(c: &Ctx<'_>) -> Out {
     };
     let longest = lengths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let depth = total * longest / GENOME_BASES;
-    let floor = TELOMERE_FLOOR_PER_30X * depth / 30.0;
+    let scaled = TELOMERE_FLOOR_PER_30X * depth / 30.0;
+    // Not f64::max: a depth that is not a number stays one, as before.
+    let floor = if scaled < TELOMERE_FLOOR_MIN {
+        TELOMERE_FLOOR_MIN
+    } else {
+        scaled
+    };
     out.put("depth", round(depth, 1));
     let fl = pycompat::fmt::round_int(floor)
         .map_err(|e| py_error(e.exception(), "cannot round"))

@@ -922,6 +922,22 @@ fn telomere_counts_require_enough_reads_at_the_observed_depth() {
     assert!(matches!(telomere, Value::Object(o) if !o.contains_key("low_reads")));
 }
 
+/// A shallow BAM: 20 million 150 bp reads are about 1x, where the
+/// depth-scaled floor is 65 reads. 80 reads are too few to be stable, so the
+/// floor stays at 500.
+#[test]
+fn telomere_floor_has_a_minimum_on_a_shallow_bam() {
+    let d = Sample::new("telomere-shallow", "S");
+    for (count, low) in [(80, "true"), (499, "true"), (500, "false")] {
+        d.put(TELOMERE, format!("PID\tsample\ttotal_reads\tread_lengths\tintratel_reads\ttotal_reads_with_tel_gc\ttel_content\nS\ttumor\t20000000\t150\t{count}\t5000000\t16\n"));
+        let summary = d.collect();
+        let telomere = data(&summary, "telomere");
+        expect(telomere, "depth", "1.0");
+        expect(telomere, "read_floor", "500");
+        expect(telomere, "low_reads", low);
+    }
+}
+
 #[test]
 fn the_readers_agree_on_clinvar_stars() {
     let statuses = [
