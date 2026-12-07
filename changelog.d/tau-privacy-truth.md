@@ -1,0 +1,1 @@
+- The privacy pages now name each way your data can leave the machine, and each happens only if you choose it: an imputation upload, an AI client on `og mcp`, or the live site opened to your network. They also tell you to read "Before you share outputs" before you send a result to anyone.
