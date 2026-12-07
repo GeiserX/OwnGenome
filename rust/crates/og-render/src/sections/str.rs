@@ -225,7 +225,12 @@ pub fn penetrance_alleles(l: &Value) -> Result<Option<(Vec<String>, bool)>, Malf
     let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) else {
         return Ok(None);
     };
-    let range = py(p)?;
+    alleles_in(l, &py(p)?)
+}
+
+/// The sized counts of a locus inside `range` (`min-max`), and whether
+/// another allele may be more severe.
+fn alleles_in(l: &Value, range: &str) -> Result<Option<(Vec<String>, bool)>, Malformed> {
     let bound = |s: &str| s.trim().parse::<i64>().ok();
     let Some((min, max)) = range
         .split_once('-')
@@ -254,10 +259,23 @@ pub fn penetrance_alleles(l: &Value) -> Result<Option<(Vec<String>, bool)>, Malf
 /// allele of a pair keeps Stranger's reading. Stranger reads such a count
 /// as a plain full mutation; `None` without the key.
 pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
-    let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) else {
-        return Ok(None);
-    };
     let path = format!("{PATH}.loci[]");
+    let Some(p) = at(l, "penetrance")?.filter(|v| truthy(v)) else {
+        // A count in the range whose interval reaches outside it: the
+        // summary names no band, and neither does the report.
+        let Some(u) = at(l, "penetrance_unresolved")?.filter(|v| truthy(v)) else {
+            return Ok(None);
+        };
+        let range = py(u)?;
+        let label = py(need(l, "penetrance_label", &path)?)?;
+        let ci = py(need(l, "penetrance_interval", &path)?)?;
+        let counts = alleles_in(l, &range)?.map_or_else(String::new, |(inside, _)| {
+            format!("{} repeats, but ", inside.join(" and "))
+        });
+        return Ok(Some(format!(
+            "{counts}the interval {ci} reaches outside {range}, so the band is not resolved; {range} is {label}"
+        )));
+    };
     let label = py(need(l, "penetrance_label", &path)?)?;
     Ok(Some(match penetrance_alleles(l)? {
         Some((inside, _)) => format!("{} repeats in {}: {label}", inside.join(" and "), py(p)?),

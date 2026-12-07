@@ -501,6 +501,35 @@ fn the_ends_of_the_range_and_their_neighbours() {
 }
 
 #[test]
+fn an_interval_reaching_outside_the_range_names_no_band() {
+    // 39 inside 38-39 is reduced penetrance; 39 with 37-41 may be 40 or
+    // more, and 36 with 34-38 may be below the range: neither is named.
+    for (cn, ci, band) in [
+        ("20/39", "20-20/38-39", Some("36-39")),
+        ("20/39", "20-20/37-41", None),
+        ("20/36", "20-20/34-38", None),
+    ] {
+        let ls = loci(
+            &format!("interval-{}", ci.replace('/', "_")),
+            &rec("HTT", SPAN2, cn, ci, ["10/8", "0/0", "0/0"], "normal"),
+        );
+        let htt = locus(&ls, "HTT");
+        assert_eq!(text(at(htt, &["sizing"])), "sized", "{ci}: {htt:?}");
+        assert_eq!(get(htt, "penetrance").map(text), band, "{ci}: {htt:?}");
+        match band {
+            Some(_) => assert!(get(htt, "penetrance_unresolved").is_none(), "{htt:?}"),
+            None => {
+                assert_eq!(text(at(htt, &["penetrance_unresolved"])), "36-39");
+                let allele = ci.split('/').nth(1).unwrap();
+                assert_eq!(text(at(htt, &["penetrance_interval"])), allele);
+                assert!(text(at(htt, &["penetrance_label"])).starts_with("reduced"));
+                assert!(text(at(htt, &["penetrance_citation"])).contains("NBK1305"));
+            }
+        }
+    }
+}
+
+#[test]
 fn only_a_sized_allele_earns_the_label_and_only_at_its_locus() {
     // A low-confidence 37 (one spanning read), and 37 at another locus.
     let ls = loci(

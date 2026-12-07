@@ -694,6 +694,8 @@ const FLAGGED_FIELDS: &[&str] = &[
     "status",
     "sizing",
     "penetrance",
+    "penetrance_unresolved",
+    "penetrance_interval",
     "penetrance_label",
     "penetrance_citation",
     "clinical_status",
@@ -900,7 +902,30 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
             .iter()
             .find(|p| p.locus == rep && sized.iter().any(|c| p.min <= *c && *c <= p.max))
         {
-            item.put("penetrance", s(&format!("{}-{}", p.min, p.max)));
+            // An allele in the range whose interval reaches outside it may
+            // belong to the next band (HTT 39, interval 37-41, may be 40 or
+            // more): the band is then not resolved, and no band is named.
+            let crossing: Vec<&str> = counts
+                .iter()
+                .zip(&sizing)
+                .zip(&intervals)
+                .filter(|((c, z), _)| {
+                    z.read() && str_int(c).is_some_and(|c| p.min <= c && c <= p.max)
+                })
+                .map(|(_, ci)| ci.as_str())
+                .filter(|ci| {
+                    ci.split_once('-').is_some_and(|(lo, hi)| {
+                        matches!((str_int(lo), str_int(hi)), (Some(lo), Some(hi)) if lo < p.min || hi > p.max)
+                    })
+                })
+                .collect();
+            let range = format!("{}-{}", p.min, p.max);
+            if crossing.is_empty() {
+                item.put("penetrance", s(&range));
+            } else {
+                item.put("penetrance_unresolved", s(&range));
+                item.put("penetrance_interval", s(&crossing.join(" and ")));
+            }
             item.put("penetrance_label", s(&p.label));
             item.put("penetrance_citation", s(&p.citation));
         }

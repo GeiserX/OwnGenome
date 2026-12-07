@@ -1,0 +1,1 @@
+- Stop naming the HTT reduced-penetrance range (36-39) for a count whose sizing interval reaches outside it, such as 39 with an interval of 37-41: the summary marks the band as not resolved (`penetrance_unresolved`, `penetrance_interval`), and both reports say the interval reaches outside the range.

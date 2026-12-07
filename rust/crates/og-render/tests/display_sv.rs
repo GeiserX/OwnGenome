@@ -328,6 +328,31 @@ fn an_htt_count_of_reduced_penetrance_says_so() {
     assert!(!page.contains("reduced penetrance"), "{page}");
 }
 
+/// A count inside the range whose interval reaches outside it: the summary
+/// names no band (`penetrance_unresolved`), and the reports say so.
+const HTT_UNRESOLVED: &str = r#", "penetrance_unresolved": "36-39", "penetrance_interval": "37-41",
+    "penetrance_label": "reduced penetrance (may or may not cause Huntington disease; full penetrance from 40)",
+    "penetrance_citation": "GeneReviews: Huntington Disease, https://www.ncbi.nlm.nih.gov/books/NBK1305/""#;
+
+const HTT_UNRESOLVED_LINE: &str = "39 repeats, but the interval 37-41 reaches outside 36-39, so the \
+     band is not resolved; 36-39 is reduced penetrance (may or may not cause Huntington disease; \
+     full penetrance from 40)";
+
+#[test]
+fn an_htt_interval_across_the_penetrance_boundary_names_no_band() {
+    let (txt, page) = reports(&htt("17/39", HTT_UNRESOLVED));
+    assert!(txt.contains(HTT_UNRESOLVED_LINE), "{txt}");
+    assert!(!txt.contains("repeats in 36-39"), "{txt}");
+    let card = frame(&page, "expansions");
+    assert!(
+        card.contains(&format!(
+            "<p class=\"note\">HTT {}</p>",
+            e(HTT_UNRESOLVED_LINE)
+        )),
+        "{card}"
+    );
+}
+
 /// The invented counts of a mixed HTT pair: one allele in the range of
 /// reduced penetrance, the other above it, a full mutation.
 const MIXED: &str = "38/42";
