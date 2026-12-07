@@ -1,0 +1,1 @@
+- `og run state` no longer shows a step as done while its next process still runs, for example step 13 while VEP runs after its normalisation.

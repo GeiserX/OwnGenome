@@ -48,7 +48,9 @@ A `waiting` or `running` step whose report file is older than the run start has 
 
 Only tasks tagged with the sample count. A task shared by every sample has no tag, so it never moves its step. Step 28's `MULTIQC` and step 33's `SOMALIER_RELATE` are tagged with their sample. `MULTIQC_COHORT` and `SOMALIER_RELATE_COHORT`, which work across the samples of a run of two or more, have no tag, so they never move their steps. The same holds for the shared preparation processes (`T1K_BUILD`, `KIR_BUILD`, `Y_POSITIONS`, `LPA_REGIONS`, `BLOODTYPE_REGIONS`, `CHIP_PREPARE`) and for `SOMALIER_RELATE_COHORT`: they never count toward their steps. `MINIMAP2_INDEX` and `PRS_PREPARE` run once per run under the reference or score-set name, so they never count either, even when that name equals the sample id.
 
-While the run goes, a step whose tasks have all finished shows `done`. If a later process of the same step then starts, the step shows `running` again. Times are in UTC; a step's start and end come from its tasks.
+A trace has a row for a task only once that task has ended. So while a step's second process runs, the trace shows only the first one. For example, during step 13 the trace has the row of `VEP_NORM` but none for `VEP`, which can run for hours. When the run's tasks come from the trace alone, a step is therefore not `done` while a process of it that always follows one of its ended processes has no row yet: it is `running` while the run goes, and `not finished` once the run has ended. `FOLLOWS` in `rust/crates/og-runlog/src/state.rs` lists these pairs, such as `VEP_NORM` then `VEP`. A process that runs only with some inputs or switches, such as `KIR_TYPING` or `CRAM_TO_BAM`, is not in that list.
+
+With an events file, a task shows from the moment Nextflow submits it. A step whose tasks have all finished then shows `done` until Nextflow submits its next process; when that task appears, the step shows `running` again. Times are in UTC; a step's start and end come from its tasks.
 
 ## How long is left
 

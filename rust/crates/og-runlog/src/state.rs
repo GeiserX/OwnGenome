@@ -148,7 +148,85 @@ pub fn counts_of<'t>(ts: impl IntoIterator<Item = &'t Task>) -> Counts {
     c
 }
 
-fn state_from_tasks(ts: &[&Task]) -> Option<StepState> {
+/// Pairs `(first, next)` of one step's processes where a task of `next`
+/// always follows once a task of `first` has ended well: `next` reads
+/// `first`'s output, and nothing in main.nf or workflows/*.nf can leave it
+/// out after that. A trace has a row only for a task that has ended, so
+/// while `next` waits or runs, the trace shows `first` alone; these pairs
+/// keep such a step from reading done before its last process ends. They
+/// apply when the run's tasks come from the trace alone: weblog messages
+/// show a task from the moment Nextflow submits it.
+pub const FOLLOWS: &[(&str, &str)] = &[
+    ("DEEPVARIANT", "VCF_PRECHECK"),
+    ("GVCF_PRECHECK", "VCF_PRECHECK"),
+    ("CLINVAR_SCREEN", "CLINVAR_CDNA_CHECK"),
+    ("PHARMCAT_PREPROCESS", "PHARMCAT"),
+    ("HLA_QC_READS", "HLA_QC"),
+    ("STRANGER", "STRANGER_RFC1"),
+    ("MITO_EXTRACT_CHRM", "MITO_HAPLOGROUP"),
+    ("VEP_NORM", "VEP"),
+    ("DUPHOLD", "DUPHOLD_FILTER"),
+    ("CPSR", "CPSR_CDNA_CHECK"),
+    ("CNVPYTOR", "CNVPYTOR_VCF"),
+    ("DELLY", "DELLY_BCF2VCF"),
+    ("MITO_VARIANTS", "MITO_VARIANTS_ANNOTATE"),
+    ("SURVIVOR_MERGE", "SURVIVOR_SORT"),
+    ("PRS_SCORE_SITES", "PRS"),
+    ("PRS", "PRS_SUMMARY"),
+    ("ANCESTRY_FINE_GENOTYPE", "ANCESTRY_FINE_FRACTIONS"),
+    ("ANCESTRY_FINE_FRACTIONS", "ANCESTRY_FINE_PHASE"),
+    ("ANCESTRY_FINE_PHASE", "ANCESTRY_FINE_PAINT"),
+    ("ANCESTRY_FINE_PAINT", "ANCESTRY_FINE_REPORT"),
+    ("VCFANNO", "VCFANNO_INDEX"),
+    ("SLIVAR_PRIORITIZE", "SLIVAR"),
+    ("SLIVAR", "COMPHET_PHASE"),
+    ("SOMALIER", "SOMALIER_RELATE"),
+    ("PARAPHASE_CHECK", "PARAPHASE"),
+    ("PARAPHASE", "PARAPHASE_REPORT"),
+    ("Y_PILEUP", "Y_HAPLOGROUP"),
+    ("TRAITS_SITES", "TRAITS"),
+    ("TRAITS_PHASE", "TRAITS"),
+    ("ARCHAIC_GENOTYPES", "ARCHAIC_IBDMIX"),
+    ("ARCHAIC_IBDMIX", "ARCHAIC_REPORT"),
+    ("ANCIENT_SITES", "ANCIENT_GENO"),
+    ("ANCIENT_GENO", "ANCIENT_PCA"),
+    ("ANCIENT_PCA", "ANCIENT_REPORT"),
+    ("LPA_DEPTH", "LPA"),
+    ("VIRAL_READS", "VIRAL_REPORT"),
+    ("EXOMISER_PREPARE", "EXOMISER"),
+    ("EXOMISER", "EXOMISER_REPORT"),
+    ("CHIP_MUTECT2", "CHIP_ANNOTATE"),
+    ("CHIP_ANNOTATE", "CHIP_REPORT"),
+    ("MEI_DEPTH", "MEI"),
+    ("MEI", "MEI_REPORT"),
+    ("MOCHA_PREP", "MOCHA_PHASE"),
+    ("MOCHA_PHASE", "MOCHA_CALL"),
+    ("MOCHA_CALL", "MOCHA_REPORT"),
+];
+
+/// A process of the step that has no task yet, though a task of a process
+/// of the same step it always follows ([`FOLLOWS`]) has ended well.
+fn next_due(procs: &[String], ts: &[&Task]) -> bool {
+    let mine = |p: &str| procs.iter().any(|x| x == p);
+    let has = |p: &str| ts.iter().any(|t| t.process == p);
+    let ended_well = |p: &str| {
+        ts.iter()
+            .any(|t| t.process == p && tasks::done_ok(&t.status))
+    };
+    FOLLOWS
+        .iter()
+        .any(|(first, next)| mine(first) && mine(next) && ended_well(first) && !has(next))
+}
+
+/// The step from its tasks so far. With `trace_only`, when its tasks all
+/// ended well but a process that always follows has no task yet, it is
+/// running while the run goes and not finished once the run has ended.
+fn state_from_tasks(
+    procs: &[String],
+    ts: &[&Task],
+    trace_only: bool,
+    finished: bool,
+) -> Option<StepState> {
     if ts.is_empty() {
         return None;
     }
@@ -159,6 +237,12 @@ fn state_from_tasks(ts: &[&Task]) -> Option<StepState> {
         StepState::Running
     } else if c.waiting > 0 {
         StepState::Waiting
+    } else if trace_only && next_due(procs, ts) {
+        if finished {
+            StepState::NotFinished
+        } else {
+            StepState::Running
+        }
     } else {
         StepState::Done
     })
@@ -264,7 +348,7 @@ pub fn build<'a>(
             });
             let live = match inp.process_status {
                 Some(all) if !ps.is_empty() => Some(state_from_process_status(&ps, all)),
-                _ => state_from_tasks(&mine),
+                _ => state_from_tasks(&s.processes, &mine, inp.event_tasks.is_empty(), finished),
             };
             state = Some(match live {
                 Some(l) => l,
@@ -639,6 +723,76 @@ mod tests {
             Some("1970-01-01T00:02:50Z")
         );
         assert_eq!(st.steps[1].ended_utc, None);
+    }
+
+    /// A VCF run while step 13 goes: the trace has VEP_NORM's row, as
+    /// that task has ended, and none for VEP, which runs. Nextflow writes a
+    /// trace row only when a task ends.
+    #[test]
+    fn a_step_is_not_done_while_its_next_process_has_no_row() {
+        let dir = std::env::temp_dir().join(format!("og-runlog-follows-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let trace = dir.join("trace_1.txt");
+        let head = "task_id\thash\tname\tstatus\texit\tsubmit\tduration\n";
+        std::fs::write(
+            &trace,
+            format!(
+                "{head}1\taa/01\tW:VCF_PRECHECK (S1)\tCOMPLETED\t0\t2026-01-02 10:00:00.000\t1m\n\
+                 2\taa/02\tW:VEP_NORM (S1)\tCOMPLETED\t0\t2026-01-02 10:01:00.000\t2m\n"
+            ),
+        )
+        .unwrap();
+        let steps = [
+            step(
+                "03",
+                &["DEEPVARIANT", "VCF_PRECHECK", "GVCF_PRECHECK"],
+                None,
+            ),
+            step("13", &["VEP_NORM", "VEP"], None),
+        ];
+        let mut status = RunStatus::default();
+        status.meta.insert("started_epoch".into(), "100".into());
+        status.steps.insert("13".into(), "planned".into());
+        let mut inp = Inputs {
+            status: Some(&status),
+            trace_tasks: tasks::trace_tasks(&[&trace], "S1", &TimeZone::UTC),
+            ..Inputs::default()
+        };
+        let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+        // Step 03 of a VCF input has VCF_PRECHECK alone: done.
+        assert_eq!(states(&st), ["done", "running"]);
+        assert_eq!(st.steps[1].ended_utc, None);
+        // VEP's row arrives: now the step is done.
+        let mut vep = task("3", "VEP", "COMPLETED", Some(1_767_348_300.0));
+        vep.name = "W:VEP (S1)".into();
+        inp.trace_tasks.push(vep);
+        let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+        assert_eq!(states(&st), ["done", "done"]);
+        // A run that ended without VEP's task did not finish step 13.
+        inp.trace_tasks.pop();
+        let mut ended = status.clone();
+        ended
+            .meta
+            .insert("finished_utc".into(), "2026-01-03 05:12:00 UTC".into());
+        inp.status = Some(&ended);
+        let st = build("S1", &steps, &inp, 1000.0, &TimeZone::UTC);
+        assert_eq!(states(&st), ["done", "not finished"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Each pair of [`FOLLOWS`] names two processes of one step in
+    /// assets/steps.tsv.
+    #[test]
+    fn each_follows_pair_is_inside_one_step() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets/steps.tsv");
+        let steps = crate::steps::read_steps(&path).unwrap();
+        for (first, next) in FOLLOWS {
+            assert!(
+                steps.iter().any(|s| s.processes.iter().any(|p| p == first)
+                    && s.processes.iter().any(|p| p == next)),
+                "{first} and {next} are not processes of one step"
+            );
+        }
     }
 
     #[test]
