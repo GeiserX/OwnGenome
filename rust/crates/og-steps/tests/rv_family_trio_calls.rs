@@ -215,6 +215,52 @@ fn a_two_alt_call_from_both_parents_is_one_pair_in_trans() {
 }
 
 #[test]
+fn a_substitution_padded_by_a_deletion_at_the_same_site_still_matches() {
+    // GLnexus writes the site's alleles against one REF: the child's A>C
+    // SNV beside the father's AT>A deletion reads AT>CT in the joint call.
+    // The sample's own VCF holds the minimal A>C. An ALT the joint call
+    // does not hold (A>G) does not match.
+    let d = scratch("padded-alt");
+    let m = members(&d, "female");
+    let vcf = joint_vcf(
+        &d,
+        &[(
+            "chr1",
+            1_000_000,
+            "AT",
+            "CT,A",
+            [
+                "1/2:0,15,15:30:99",
+                "0/2:15,0,15:30:99",
+                "0/1:15,15,0:30:99",
+            ],
+        )],
+    );
+    let c = candidates(
+        &d,
+        &[
+            ("chr1", 1_000_000, "A", "C", "G1"),
+            ("chr1", 1_000_000, "AT", "A", "G1"),
+            ("chr1", 1_000_000, "A", "G", "G1"),
+        ],
+    );
+    let out = report(&d, &m, &vcf, Some(&c));
+    assert_eq!(
+        pairs(&out),
+        vec![vec![
+            "kid".to_owned(),
+            "G1".into(),
+            "chr1:1000000:A>C".into(),
+            "chr1:1000000:AT>A".into(),
+            "mother".into(),
+            "father".into(),
+            "in trans".into(),
+        ]],
+        "the padded AT>CT is the candidate A>C: one pair in trans, and A>G is not in it"
+    );
+}
+
+#[test]
 fn a_two_alt_call_is_in_trans_even_when_the_parents_do_not_tell() {
     // both parents 1/2: the origin of each ALT is unknown, but the two ALTs
     // of one diploid call are on different copies by definition
