@@ -283,10 +283,18 @@ if [ -n "$GVCF" ]; then
 else
   INPUT_KIND=vcf
   echo "[3/5] No gVCF beside the VCF: scoring the variant sites only (sites where you match the reference are missing)..."
+  # A chip VCF (scripts/chip-to-vcf.sh) writes a 0/0 probe with ALT '.',
+  # which pgsc_calc cannot match to a two-allele score row. The same helper
+  # as the gVCF path gives it the score's (or panel's) other allele; a
+  # variant-only VCF has no such record and passes unchanged. Without the
+  # reference windows an unoriented insertion is not filled.
   # shellcheck disable=SC2016  # $1 and $2 belong to the inner bash
   run_in --cpus 1 --memory 4g "${BCFTOOLS_IMAGE}" \
     bash -euo pipefail -c 'bcftools view -f PASS,. -T "$1" -Ov "$2"' \
-    _ "$(cpath "$SITES")" "$(cpath "$VCF")" | gzip -c > "${TARGET}.tmp"
+    _ "$(cpath "$SITES")" "$(cpath "$VCF")" \
+  | awk -v pairs="$ALLELES" -v reference_windows= \
+      -v with_panel="$($USE_PANEL && printf 1 || printf 0)" \
+      -f "${PGP_ROOT}/scripts/lib/prs-reference-alleles.awk" | gzip -c > "${TARGET}.tmp"
 fi
 mv -f "${TARGET}.tmp" "$TARGET"
 rm -f "$ALLELES" "$SITES"
