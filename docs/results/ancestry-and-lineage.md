@@ -49,7 +49,7 @@ Mitochondrial haplogroups have weak associations with some diseases (Parkinson's
 
 ### Exploring Your Branch
 
-Both reports link your haplogroup to FamilyTreeDNA Discover (free, no upload) and to YFull's tree. Discover shows the branch's age, where its testers live and the ancient DNA samples on it. For the Y haplogroup of step 37 the reports add the same two links, along with the current-tree placement's path breadth and any competing-lineage conflict, and step 45's Y-STR counts on the FamilyTreeDNA scale with their confidence counts. The free and paid routes, what each one takes and what an upload shares: [step 12](../12-mito-haplogroup.md#explore-your-branch-further) and [step 37](../37-y-haplogroup.md#explore-your-branch-further). The pipeline never uploads anything.
+Both reports link your haplogroup to FamilyTreeDNA Discover (free, no upload) and to YFull's tree. Discover shows the branch's age, where its testers live and the ancient DNA samples on it. For the Y haplogroup of step 37 the reports add the same two links, along with the current-tree placement's path breadth and any competing-lineage conflict, and step 45's Y-STR counts with their confidence counts. Only the 24 markers with a published counting rule are on FamilyTreeDNA's scale; the other called markers are on the reference's scale and can differ from FamilyTreeDNA's count by a fixed number of repeats ([step 45](../45-y-str.md#comparing-with-familytreedna)). The free and paid routes, what each one takes and what an upload shares: [step 12](../12-mito-haplogroup.md#explore-your-branch-further) and [step 37](../37-y-haplogroup.md#explore-your-branch-further). The pipeline never uploads anything.
 
 ---
 
