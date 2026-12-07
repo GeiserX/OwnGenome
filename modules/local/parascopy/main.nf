@@ -124,15 +124,22 @@ process PARASCOPY {
         region=\${rest%%|*} name=\${rest#*|}
         out=${meta.id}_\${name}_copy_number.tsv
         reason="" reads=x
+        # SMN1 exon 7 (as scripts/35-paralogs.sh): with no SMN1 copy left the reads there align
+        # to SMN2's exon 7 (chr5:70076526), and Parascopy reads both copies together
+        count_at=\$region where=\$region
+        if [ "\$model" = SMN1.gz ]; then
+            count_at="\$region chr5:70076526-70076526" where="\$region or chr5:70076526-70076526"
+        fi
         if [ -f "\$models/\$model" ]; then
-            reads=\$(samtools view -c -F 0x904 ${bam} "\$region") || reads=x
+            # shellcheck disable=SC2086  # one or two regions, no spaces in either
+            reads=\$(samtools view -c -F 0x904 ${bam} \$count_at) || reads=x
         fi
         if [ ! -f "\$models/\$model" ]; then
             reason="no model \$model in the installed Parascopy data (${params.parascopy_population})"
         elif ! [ "\$reads" -ge 0 ] 2>/dev/null; then
             reason="could not count reads over \$region (samtools failed)"
         elif [ "\$reads" -eq 0 ]; then
-            reason="no read over \$region"
+            reason="no read over \$where"
         elif parascopy cn-using "\$models/\$model" -i ${bam}::${meta.id} -f ${reference} \\
                 -t ${parascopy_data}/homology_table/GRCh38.bed.gz -d depth -o ${meta.id}_parascopy/\$name -@ ${task.cpus}; then
             # no result file although Parascopy exited 0: not assessed, as in step 35
