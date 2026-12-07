@@ -333,7 +333,8 @@ fn type_search(b: &mut Browser, term: &str) -> String {
     .to_owned()
 }
 
-/// Open every closed act of the page. The last opening loads the page again.
+/// Open every closed act of the page. The last opening shows its record with
+/// the control that opens the report, which loads the page again.
 fn open_gate(b: &mut Browser) {
     wait(b, READY);
     let closed = "document.querySelectorAll('[data-opening^=closed]').length";
@@ -344,6 +345,8 @@ fn open_gate(b: &mut Browser) {
         };
         let _ = b.eval("document.querySelector('[data-opening^=closed]').click(); true");
         if n == 1 {
+            wait(b, "!!document.querySelector('[data-release]')");
+            let _ = b.eval("document.querySelector('[data-release]').click(); true");
             return;
         }
         wait(b, &format!("{closed} < {n}"));
@@ -735,10 +738,20 @@ impl Guards<'_> {
                 );
                 let ok = b
                     .wait(
-                        &format!("({CLOSED}) && document.querySelectorAll('[data-opening^=closed]').length === 1"),
+                        &format!("({CLOSED}) && document.querySelectorAll('[data-opening^=closed]').length === 1 && !document.querySelector('[data-release]')"),
                         Duration::from_secs(2),
                     )
                     .is_some();
+                // An early release offers the report's control at once.
+                if !ok
+                    && b.wait(
+                        "!!document.querySelector('[data-release]')",
+                        Duration::from_secs(5),
+                    )
+                    .is_some()
+                {
+                    let _ = b.eval("document.querySelector('[data-release]').click(); true");
+                }
                 let released = !ok
                     && b.wait(
                         "!!document.documentElement.dataset.pgpResults && !document.documentElement.dataset.pgpGated",
@@ -1481,7 +1494,7 @@ const CAPTURE: &str = r#"(() => {
   const first = reads.filter(r => /\/(snapshot|state|frames|family|results)\.json$|\/events$/.test(r[1]));
   return [clone.outerHTML, location.href, Array.from(document.querySelectorAll('canvas'), c => c.toDataURL()),
     performance.getEntriesByType('resource').map(r => new URL(r.name).pathname)
-      .filter(path => path !== '/favicon.ico').sort(),
+      .filter(path => path !== '/favicon.ico' && !path.endsWith('/assets/favicon.svg')).sort(),
     reads.map(r => JSON.stringify(r)).sort(), first];
 })()"#;
 
@@ -1897,9 +1910,11 @@ fn slow_open(b: &mut Browser, base: &str) -> bool {
             js_str(&format!("{base}{CHILD_URL}results.json")),
         ),
     );
+    eval(b, &format!("{closed}[0].click(); true"));
+    wait(b, "!!document.querySelector('[data-release]')");
     eval(
         b,
-        &format!("setTimeout(() => {closed}[0].click(), 0); true"),
+        "setTimeout(() => document.querySelector('[data-release]').click(), 0); true",
     );
     let outcome = b.wait(
         &format!("location.pathname === '{CHILD_URL}' && window.gateClockMoved && (({OPEN}) ? 'open' : ({CLOSED}) ? 'closed' : '')"),

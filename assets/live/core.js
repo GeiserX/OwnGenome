@@ -171,6 +171,12 @@
   var livePerson = document.body.classList.contains('page-person') && root.getAttribute('data-mode') === 'live';
   var snapshot = null;
   var findingPath = /\/finding\//.test(location.pathname) ? location.pathname : null;
+  // What a closed page keeps of the page's own frame, read before anything changes the address: where the brand
+  // link goes (the people's page), the run's name the address already carries, and a demo's note. The closed page
+  // draws its own masthead from these alone, so it keeps a way back and names nothing the report holds.
+  var brand = document.querySelector('.mast .brand'), band = document.querySelector('.demo-band');
+  var frame = { home: new URL(brand ? brand.getAttribute('href') : '/', location.href).pathname,
+    run: root.getAttribute('data-run') || '', note: band ? band.textContent : '' };
   // The opening ticket of the navigation that replaced the last document (transfer below): read and removed at
   // once, before any network load, and valid only for this navigation (its one-use nonce in window.name).
   var ticket = null;
@@ -305,9 +311,11 @@
     add(box, plan, facts(f.evidence), caveat(f.caveat));
     return box;
   }
-  // The controls of a closed report: the fixed text, the count, one block of identical closed controls, then each
-  // opened act's own record, in the order it was opened. PREFIX keeps element ids apart on a page with two children.
-  function controls(rec, changed, prefix) {
+  // The controls of a closed report: the fixed text, the count, each opened act's own record in the order it was
+  // opened, then one block of identical closed controls. An opened record takes the place of the control that
+  // opened it at the top of the list, never below the controls still closed. RELEASE, once every act is opened,
+  // adds the one control that opens the report. PREFIX keeps element ids apart on a page with two children.
+  function controls(rec, changed, prefix, release) {
     var p = projection(rec), box = el('section', { 'class': 'report-gate' }), n = (rec.acts || []).length;
     add(box, el('p', { 'class': 'lede' }, rec.unread ? UNREAD_TEXT : CLOSED_TEXT));
     add(box, el('p', {}, rec.acts ? n + (n === 1 ? ' result' : ' results') + ' to act on' : 'The results cannot be read yet. Reload to try again.'));
@@ -315,11 +323,16 @@
       var art = el('article', { id: prefix + 'f-' + a.handle, 'data-finding': a.handle, 'class': 'finding' });
       if (open) { add(art, actRecord(a.finding)); }
       var b = el('button', { type: 'button', 'class': 'btn', 'data-opening': a.handle }, open ? 'Close it again' : 'Show the result');
-      b.addEventListener('click', function () { toggle(rec, a.id, open, changed, !prefix); });
+      b.addEventListener('click', function () { if (!prefix) { opening = open ? null : a.id; } toggle(rec, a.id, open, changed, !prefix); });
       return add(art, b);
     }
-    if (p.closed.length) { add(box, add.apply(null, [el('div', { 'class': 'closed-acts' })].concat(p.closed.map(function (a) { return row(a, false); })))); }
     p.opened.forEach(function (a) { add(box, row(a, true)); });
+    if (p.closed.length) { add(box, add.apply(null, [el('div', { 'class': 'closed-acts' })].concat(p.closed.map(function (a) { return row(a, false); })))); }
+    if (release && !shut(rec)) {
+      var go = el('button', { type: 'button', 'class': 'btn', 'data-release': 'report' }, 'Show the full report');
+      go.addEventListener('click', function () { go.disabled = true; release(); });
+      add(box, add(el('p', { 'class': 'release' }), go));
+    }
     return box;
   }
   function toggle(rec, id, open, changed, addressed) {
@@ -345,15 +358,37 @@
     document.title = 'Results closed: OwnGenome';
   }
   function runPath() { return new URL('../../', absolute(findingPath)).pathname; }
+  // The masthead of a closed page: the brand and the crumbs back to the people's page, the run's name, and a
+  // demo's note. No search, no live badge, no report link.
+  function masthead() {
+    var top = el('header', { 'class': 'top mast' }), inner = el('div', { 'class': 'mast-in' });
+    var brandLink = el('a', { 'class': 'brand wordmark', href: frame.home }, 'Own');
+    add(brandLink, el('i', {}, 'Genome'));
+    var crumbs = el('nav', { 'class': 'crumbs', 'aria-label': 'Where you are' });
+    add(crumbs, el('a', { href: frame.home }, 'People'), el('span', { 'class': 'sep', 'aria-hidden': 'true' }, '/'),
+      el('span', { 'class': 'here' }, frame.run));
+    add(inner, brandLink, crumbs, add(el('nav', { 'class': 'links' }), el('a', { href: frame.home }, 'All runs')));
+    add(document.body, add(top, inner));
+    if (frame.note) { add(document.body, el('p', { 'class': 'demo-band', role: 'note' }, frame.note)); }
+  }
+  // The act a closed control of this page opened last, so the redrawn page moves the focus to its record.
+  var opening = null;
   function renderGate() {
     cleanPage();
     // A finding's address names its finding: a closed page shows the run's address instead, the same for any id.
     if (findingPath) { history.replaceState(null, '', runPath() + location.hash); }
     normalizeHash(current);
+    masthead();
     var wrap = el('main', { 'class': 'wrap', id: 'report-gate' });
     add(wrap, el('h1', {}, current.unread ? 'Results not loaded' : 'Results about a child'));
-    add(wrap, controls(current, function () { if (shut(current)) { renderGate(); } else { transfer(); } }, ''));
+    // The last act opened shows its record here, with the control that opens the report: the report never
+    // replaces the page in the same click that opens an act.
+    add(wrap, controls(current, renderGate, '', function () { transfer(); }));
     add(document.body, wrap);
+    var mine = opening && projection(current).opened.filter(function (a) { return a.id === opening; })[0];
+    opening = null;
+    var card = mine && document.getElementById('f-' + mine.handle);
+    if (card) { card.setAttribute('tabindex', '-1'); card.focus({ preventScroll: true }); card.scrollIntoView({ block: 'nearest' }); }
     root.setAttribute('data-pgp-status', current.unread && livePerson ? 'offline' : 'ready');
     root.setAttribute('data-pgp-gated', 'true');
   }
@@ -363,7 +398,9 @@
   }
   // Replacing the document discards every view closure, image, chart, search cache and in-flight callback. Only
   // which acts are open crosses it, with a digest of their records and a nonce for the next navigation only.
-  function transfer(reload, allowReload) {
+  // TO, a URL of another page of the run, is a link the reader followed: that page gets the ticket, and the
+  // navigation keeps its place in the history.
+  function transfer(reload, allowReload, to) {
     return proof(current).then(function (stamp) {
       if (allowReload && !allowReload()) { return; }
       var ids = current.acts.map(function (f) { return f.id; }), b = new Uint8Array(16);
@@ -373,11 +410,11 @@
       // goes to the run's page, as the server answers 404 for it once the report is open.
       var id = null;
       try { id = findingPath ? decodeURIComponent(findingPath.split('/finding/')[1].replace(/\/$/, '')) : null; } catch (e) { id = null; }
-      var target = !findingPath ? location.pathname : (current.ids || []).indexOf(id) >= 0 ? findingPath : runPath();
+      var target = to ? to.pathname : !findingPath ? location.pathname : (current.ids || []).indexOf(id) >= 0 ? findingPath : runPath();
       sessionStorage.setItem(TRANSFER, JSON.stringify({ path: target, stamp: stamp, nonce: nonce,
         name: window.name.indexOf(NONCE) === 0 ? '' : window.name, order: current.order.map(function (id) { return ids.indexOf(id); }) }));
       window.name = NONCE + nonce;
-      if (reload) { location.reload(); } else { location.replace(target); }
+      if (reload) { location.reload(); } else if (to) { location.assign(to.pathname + to.search + to.hash); } else { location.replace(target); }
     });
   }
   function consume(rec) {
@@ -659,6 +696,20 @@
     if (current && current.child && current.acts && current.acts.length) { ownsPage = true; cleaned = true; cleanPage(); }
   });
   window.addEventListener('pageshow', function (e) { if (e.persisted && cleaned) { location.reload(); } });
+  // A link from a child's open report to another page of the same run (a finding's page, the run's page) takes the
+  // opening along, as the release does: one ticket, for that navigation only. A reload, a new tab, Back or an
+  // address typed later still finds the page closed.
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { return; }
+    if (ownsPage || !current || !current.child || !current.acts || !current.acts.length || shut(current)) { return; }
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) { return; }
+    var to = new URL(a.href, location.href), run = new URL(current.url).pathname;
+    if (to.origin !== location.origin || to.pathname === location.pathname) { return; }
+    if (to.pathname !== run && to.pathname.indexOf(run + 'finding/') !== 0) { return; }
+    e.preventDefault();
+    transfer(false, null, to).catch(function () { location.assign(to.href); });
+  });
   window.PGPUI.ready = ready;
   window.PGPUI.snapshot = function () { return ownsPage ? null : snapshot; };
   window.PGPUI.reloadSnapshot = function (allowReload) {
