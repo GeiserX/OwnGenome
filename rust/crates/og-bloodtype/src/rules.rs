@@ -896,6 +896,14 @@ fn system_abo(sites: &Genotyped) -> Row {
                 if let Some(n_a2) = a2 {
                     alleles.extend(rep("A1", n_a - n_a2).chain(rep("A2", n_a2)));
                     a_label = if n_a > n_a2 { "A1" } else { "A2" };
+                    if n_a > n_a2 {
+                        // c.1061delC marks the common A2 allele (A2.01) only:
+                        // the ISBT table lists rarer A2 alleles without it.
+                        extra.push(format!(
+                            "A1 is read from the absence of {}, so a rarer A2 allele without it also reads A1",
+                            s1061.row.hgvs
+                        ));
+                    }
                 } else {
                     alleles.extend(rep("A", n_a));
                     a_label = "A";
