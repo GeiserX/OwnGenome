@@ -373,7 +373,7 @@ fn run(a: &args::Args, said: &mut Vec<String>) -> Result<(), Die> {
                 ));
             }
             if let Some(p) = of("eh", s) {
-                let (r, uncalled) = findings::repeats_called(p, s, &list)?;
+                let (r, uncalled) = findings::repeats(p, s, &list)?;
                 let expanded = r.iter().filter(|f| f.copies > 0 && !f.low).count();
                 let unresolved = r.iter().filter(|f| f.low).count();
                 info.eh = if unresolved == 0 {

@@ -730,14 +730,10 @@ pub fn delly(
     Ok((out, skip))
 }
 
-/// FMR1 and FXN alleles in their expanded range (ExpansionHunter).
-pub fn repeats(path: &str, sample: &str, list: &CarrierList) -> Result<Vec<Finding>, Die> {
-    repeats_called(path, sample, list).map(|(f, _)| f)
-}
-
-/// [`repeats`], with the listed loci that had no record with a repeat
-/// estimate: those were not assessed, which "0 expanded" must not hide.
-pub fn repeats_called(
+/// FMR1 and FXN alleles in their expanded range (ExpansionHunter), with
+/// the listed loci that had no record with a repeat estimate: those were
+/// not assessed, which "0 expanded" must not hide.
+pub fn repeats(
     path: &str,
     sample: &str,
     list: &CarrierList,
