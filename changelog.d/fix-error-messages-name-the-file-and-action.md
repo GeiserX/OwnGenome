@@ -1,1 +1,1 @@
-- `og couple genes` now says "cannot write" instead of "cannot read" when it cannot write its `--out` file. A BAM read error in `og cdna check`, `og comphet phase` or `og str motif` now names the region it was reading.
+- `og couple genes` now says "cannot write" instead of "cannot read" when it cannot write its `--out` file. A BAM read error in `og cdna check` or `og comphet phase` now names the region it was reading, and a failed mate lookup in `og str motif` now says it was the mate lookup.
