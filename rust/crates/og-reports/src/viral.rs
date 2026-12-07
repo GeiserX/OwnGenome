@@ -732,13 +732,22 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
             length: c.length,
             relative,
         };
-        let (call, note) = if assessed {
-            call_row(acc, &e)
-        } else {
-            (
+        // A BAM with no unplaced unmapped read was cut or filtered: a
+        // negative there rules nothing out, but reads it still gave (on
+        // chrEBV, or unmapped beside a mapped mate) are evidence.
+        let (call, note) = match call_row(acc, &e) {
+            row if assessed => row,
+            (ViralCall::NotFound | ViralCall::BelowThreshold, _) => (
                 ViralCall::NotAssessed,
                 "The BAM holds no unplaced unmapped read (cut to regions or filtered): nothing could be found, so nothing is ruled out.".into(),
-            )
+            ),
+            (call, note) => (
+                call,
+                format!(
+                    "{note}{}The BAM holds no unplaced unmapped read (cut to regions or filtered): these are only the reads it kept, so the counts are a floor.",
+                    if note.is_empty() { "" } else { " " }
+                ),
+            ),
         };
         let virus = short_name(acc, title);
         rows.push(Row {
@@ -796,15 +805,9 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
         w.write_row(cells).map_err(io)?;
     }
     crate::write_atomic(f.out, &w.into_inner())?;
-    if !assessed {
-        return Ok(format!(
-            "{sample}: {} viral genomes; not assessed: the BAM has no unplaced unmapped read\n",
-            rows.len()
-        ));
-    }
     let found: Vec<String> = rows
         .iter()
-        .filter(|r| r.call != ViralCall::NotFound)
+        .filter(|r| r.call != ViralCall::NotFound && r.call != ViralCall::NotAssessed)
         .map(|r| match r.call {
             ViralCall::BelowThreshold => {
                 format!("{} (below threshold, {} reads)", r.virus, r.reads)
@@ -812,6 +815,17 @@ pub fn report(sample: &str, f: &Files<'_>) -> Result<String, Error> {
             _ => format!("{} ({})", r.virus, r.call.text()),
         })
         .collect();
+    if !assessed {
+        return Ok(format!(
+            "{sample}: {} viral genomes; {}not assessed: the BAM has no unplaced unmapped read\n",
+            rows.len(),
+            if found.is_empty() {
+                String::new()
+            } else {
+                format!("{}; the rest ", found.join("; "))
+            }
+        ));
+    }
     Ok(format!(
         "{sample}: {} viral genomes; {}\n",
         rows.len(),

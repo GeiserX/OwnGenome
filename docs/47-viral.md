@@ -59,7 +59,7 @@ With `run-all.sh`: `TOOLS=...,viral`; a run lists step 47 only when `TOOLS` name
 2. minimap2 aligns them to the viral genomes as single reads (`--frag=no`, so two mates that sit next to each other in the FASTQ are not paired), with no secondary alignments.
 3. `samtools coverage` gives each viral genome's length and its aligned records, `samtools depth -aa` the depth at every base, zero included, and `samtools view -F 4` the alignments themselves.
 4. `samtools coverage` over the sample's BAM gives the human depth: chr1 to chr22, over the bases with at least one read. Both coverages count duplicates and leave out unmapped, secondary and QC-failed reads, so the two depths are measured the same way.
-5. `samtools idxstats` of the sample's BAM gives its unplaced unmapped reads, the pairs where neither read mapped. A whole-genome BAM always has many. None means the BAM was cut to regions or filtered (`samtools view -F 4`), so the step had nothing to look in.
+5. `samtools idxstats` of the sample's BAM gives its unplaced unmapped reads, the pairs where neither read mapped. A whole-genome BAM always has many. None means the BAM was cut to regions or filtered (`samtools view -F 4`), so the step had little to look in: only reads on chrEBV and unmapped reads kept beside a mapped mate.
 
 `og viral report` counts a read as evidence for a virus only when all of these hold:
 
@@ -83,7 +83,7 @@ Per genome, `og viral report` writes:
 
 The calls:
 
-- **not assessed**: every genome, when the BAM has no unplaced unmapped read. Nothing could be found, so nothing is ruled out.
+- **not assessed**: a genome with no call above the threshold, when the BAM has no unplaced unmapped read. Nothing could be found, so nothing is ruled out. A genome whose kept reads still make a call keeps it, with a note that the counts are a floor.
 - **inherited integrated HHV-6 likely**: HHV-6A or HHV-6B with `relative_depth` of 0.30 or more. This is the rule of [Liu et al. 2020](https://doi.org/10.1371/journal.pgen.1008915): the mode of the per-base depth over the viral genome against the genome's sequencing depth, here the mean depth over chr1 to chr22, with integration at 0.30 or more. One integrated copy gives about 0.5; viraemia gives 10 to 1000 times less, by the studies they cite. The mode is used, not the mean, so a pile of reads on a short repeat (HHV-6's ends carry the same TTAGGG repeat as human telomeres) cannot lift a genome that has no reads elsewhere. When both species pass, both are called: one integrated genome does not bring the other species near this depth, as the reads they share are a small part of each genome. A laboratory test tells them apart.
 - **lab control (phiX)**: any counted phiX read. It was added in the lab and says nothing about the sample.
 - **viral DNA found**: at least 10 counted reads, over at least 10% of the genome.
@@ -118,5 +118,5 @@ Not measured on a whole genome. samtools reads the BAM twice from end to end, on
 - [Liu et al. 2020](https://doi.org/10.1371/journal.pgen.1008915) also describe people who carry only one direct repeat (DR) of HHV-6B, a "solo-DR": reads on the genome's ends only. Such a pattern gives a low mode depth here and is not called integrated; look at the BAM when HHV-6 has reads but no call.
 - A negative is narrower than "no virus". "Not found" and "below threshold" mean no counted read, or too few, at this sequencing depth, among the 24 genomes, at the strains of their RefSeq records. A strain far from its record can be missed.
 - Only the reads the human alignment left unmapped are realigned, and the reads on chrEBV. Viral sequence that maps to the human genome stays there: the human end of an integration junction, and HHV-6's TTAGGG ends, which map to the telomeres.
-- A BAM cut to a few regions, or filtered to its mapped reads, has no unplaced unmapped read, and the step says "not assessed" for every genome.
+- A BAM cut to a few regions, or filtered to its mapped reads, has no unplaced unmapped read, and the step says "not assessed" for every genome without a call from the reads it kept.
 - On the e2e fixture the case plants synthetic reads drawn from the HHV-6B genome at half the human depth as unmapped reads, and the call is integration; at a tenth of the human depth over the same genome it is not. It plants CMV at a low level and phiX too, and three decoys that must not count: three HBV molecules read four times each, which give 3 counted reads and "below threshold"; simple repeats (poly-A, TTAGGG and AT); and the HHV-6A reads an HHV-6B genome brings with it, which read "not found". A copy of the BAM without its unmapped reads reads "not assessed". Nothing in the case is a finding about the fixture's own sample.
