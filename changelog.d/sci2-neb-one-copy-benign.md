@@ -1,0 +1,1 @@
+- The Parascopy reading for NEB's triplicate repeat no longer ties every one-copy change to nemaline myopathy. It says 5 or 7 copies are seen in healthy people and appear tolerated, gains of 2 or more were found in recessive nemaline myopathy in one small study, and the total cannot tell which chromosome carries a change.
