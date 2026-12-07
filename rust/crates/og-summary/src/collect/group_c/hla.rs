@@ -6,7 +6,9 @@
 
 use super::util::{Obj, at, bin_rows, count, key_error, lines, s, strs, table};
 use super::{Ctx, Out};
-use og_steps::pgx_rules::{Allele, HLA_GENES, pharmcat_ambiguity, same_t1k_evidence};
+use og_steps::pgx_rules::{
+    Allele, HLA_GENES, pharmcat_ambiguity, same_t1k_evidence, secondary_drug_alleles,
+};
 use pycompat::json::Value;
 use sha2::{Digest, Sha256};
 
@@ -24,6 +26,10 @@ pub struct Locus {
     pub candidates: Vec<usize>,
     pub one_allele_type: bool,
     conflicting_t1k_rows: bool,
+    /// The alleles PharmCAT acts on (`B*57:01`) that T1K keeps only as
+    /// secondary candidates: step 36 withholds the gene, and the table
+    /// marks them uncertain, never absent.
+    secondary_drug: Vec<String>,
 }
 
 impl Locus {
@@ -50,6 +56,7 @@ impl Locus {
         self.conflicting_t1k_rows
             || self.low_confidence
             || pharmcat_ambiguity(&self.gene, &names).is_some()
+            || !self.secondary_drug.is_empty()
     }
 
     fn json(&self) -> Value {
@@ -139,6 +146,7 @@ fn locus(gene: &str, alleles: Vec<String>, quals: Vec<String>, n_diff: &str) -> 
         candidates: counts,
         one_allele_type: one,
         conflicting_t1k_rows: false,
+        secondary_drug: Vec::new(),
     }
 }
 
@@ -192,7 +200,10 @@ fn carries(l: &Locus, group: &str) -> Match {
     let m: Vec<Match> = l.alleles.iter().map(|a| matches(a, group)).collect();
     if m.contains(&Match::Yes) {
         Match::Yes
-    } else if m.contains(&Match::Mixed) || l.alleles.len() < 2 {
+    } else if m.contains(&Match::Mixed)
+        || l.alleles.len() < 2
+        || l.secondary_drug.iter().any(|a| a == name(group))
+    {
         Match::Mixed
     } else {
         Match::No
@@ -511,18 +522,39 @@ pub fn hla(c: &Ctx<'_>) -> Out {
             })
             .collect();
         let gene = name(c[0]);
-        if let Some((_, first)) = calls.get_mut(gene) {
-            if first
-                .as_ref()
-                .is_some_and(|first| !same_t1k_evidence(first, &evidence))
-            {
+        let names: Vec<String> = a
+            .iter()
+            .map(|x| {
+                candidates(x)
+                    .iter()
+                    .map(|n| format!("HLA-{n}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let secondary: Vec<String> = secondary_drug_alleles(
+            &format!("HLA-{gene}"),
+            &names,
+            c.get(8).copied().unwrap_or(""),
+        )
+        .into_iter()
+        .map(|risk| format!("{gene}{risk}"))
+        .collect();
+        if let Some((row, first)) = calls.get_mut(gene) {
+            if first.as_ref().is_some_and(|first| {
+                !same_t1k_evidence(first, &evidence) || row.secondary_drug != secondary
+            }) {
                 *first = None;
             }
         } else {
             calls.insert(
                 gene.to_owned(),
                 (
-                    locus(c[0], a, q, c.get(1).copied().unwrap_or("")),
+                    Locus {
+                        secondary_drug: secondary,
+                        ..locus(c[0], a, q, c.get(1).copied().unwrap_or(""))
+                    },
                     Some(evidence),
                 ),
             );
@@ -709,5 +741,31 @@ mod tests {
         let (st, withheld) = state(&sec, "B*57:01");
         assert_eq!(st, Value::Str("present".into()));
         assert_eq!(withheld, Value::Bool(false));
+    }
+
+    /// T1K's ninth column holds the allele groups that passed its abundance
+    /// filter but lost the tie-break (`names;abundance;quality`). A drug
+    /// allele kept only there is uncertain, never absent, and HLA-B is
+    /// withheld as step 36 withholds it; one of quality 0 changes nothing.
+    #[test]
+    fn a_drug_allele_kept_as_a_t1k_secondary_is_uncertain_and_withheld() {
+        let d = Dir::new("hla-secondary");
+        let row = |secondary: &str| {
+            format!("HLA-B\t2\tHLA-B*08:01:01\t10\t60\tHLA-B*44:02:01\t9\t60\t{secondary}\n")
+        };
+        let sec = hla(&d, &row("HLA-B*57:01:01;12.0;60"));
+        assert_eq!(
+            state(&sec, "B*57:01"),
+            (Value::Str("uncertain".into()), Value::Bool(true))
+        );
+        assert_eq!(state(&sec, "B*58:01").0, Value::Str("absent".into()));
+        for secondary in ["HLA-B*57:01:01;12.0;0", "HLA-B*07:02:01;12.0;60", ""] {
+            let sec = hla(&d, &row(secondary));
+            assert_eq!(
+                state(&sec, "B*57:01"),
+                (Value::Str("absent".into()), Value::Bool(false)),
+                "{secondary}"
+            );
+        }
     }
 }

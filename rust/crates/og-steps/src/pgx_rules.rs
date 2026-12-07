@@ -325,16 +325,63 @@ pub fn same_t1k_evidence(left: &[Allele], right: &[Allele]) -> bool {
 
 /// T1K's alleles per gene, for the genes asked for. T1K's genotype TSV:
 /// gene, number of distinct alleles, then allele, abundance, quality twice
-/// (`.` when there is no second allele). A conflicting locus stores `None`.
-pub type T1k = Vec<(String, Option<Vec<Allele>>)>;
+/// (`.` when there is no second allele), then the secondary alleles. A
+/// conflicting locus stores `None`. The third item: the alleles PharmCAT
+/// acts on that T1K keeps only as secondary candidates
+/// ([`secondary_drug_alleles`]).
+pub type T1k = Vec<(String, Option<Vec<Allele>>, Vec<String>)>;
+
+/// The alleles of [`PHARMCAT_HLA`] (`*57:01`) that T1K's secondary-alleles
+/// column (the ninth) holds with a quality above 0 and that no candidate of
+/// the two reported alleles names. T1K writes there the allele groups that
+/// passed its abundance filter but lost the tie-break for the two reported
+/// slots: `names;abundance;quality`, `|`-separated, the names
+/// comma-separated. Such an allele may be there, so PharmCAT must not read
+/// it as absent.
+pub fn secondary_drug_alleles(gene: &str, alleles: &[&str], secondary: &str) -> Vec<String> {
+    let primary: Vec<String> = alleles
+        .iter()
+        .flat_map(|a| candidates(gene, a))
+        .map(|c| expressed(&c).to_owned())
+        .collect();
+    let mut out = Vec::new();
+    for entry in secondary.split('|') {
+        let mut parts = entry.split(';');
+        let names = parts.next().unwrap_or("");
+        let quality = parts
+            .nth(1)
+            .and_then(|q| pycompat::num::parse_float(strip(q)).ok())
+            .unwrap_or(-1.0);
+        if !(quality.is_finite() && quality > 0.0) || matches!(strip(names), "" | ".") {
+            continue;
+        }
+        for c in candidates(gene, names) {
+            let c = expressed(&c);
+            let drug = PHARMCAT_HLA
+                .iter()
+                .any(|(g, risk)| *g == gene && *risk == c);
+            if drug && !primary.iter().any(|p| p == c) && !out.iter().any(|o| o == c) {
+                out.push(c.to_owned());
+            }
+        }
+    }
+    out
+}
 
 const CONFLICTING_T1K_ROWS: &str = "T1K reported conflicting rows for this locus";
 
 /// A missing row has an empty slice. Conflicting rows have no usable call.
 fn alleles_of<'a>(t1k: &'a T1k, gene: &str) -> Option<&'a [Allele]> {
     t1k.iter()
-        .find(|(g, _)| g == gene)
-        .map_or(Some(&[]), |(_, alleles)| alleles.as_deref())
+        .find(|(g, _, _)| g == gene)
+        .map_or(Some(&[]), |(_, alleles, _)| alleles.as_deref())
+}
+
+/// The drug alleles T1K keeps only as secondary candidates of `gene`.
+fn secondary_of<'a>(t1k: &'a T1k, gene: &str) -> &'a [String] {
+    t1k.iter()
+        .find(|(g, _, _)| g == gene)
+        .map_or(&[], |(_, _, secondary)| secondary.as_slice())
 }
 
 /// Reads T1K's genotype TSV for `genes`.
@@ -367,16 +414,18 @@ pub fn read_t1k(path: &str, genes: &[&str]) -> Result<T1k, Error> {
                 Some(Allele { name, quality })
             })
             .collect::<Vec<_>>();
-        match out.iter_mut().find(|(g, _)| g == fields[0]) {
-            Some((_, recorded)) => {
-                if recorded
-                    .as_ref()
-                    .is_some_and(|first| !same_t1k_evidence(first, &alleles))
-                {
+        let names: Vec<&str> = alleles.iter().map(|a| a.name.as_str()).collect();
+        let secondary =
+            secondary_drug_alleles(fields[0], &names, fields.get(8).copied().unwrap_or(""));
+        match out.iter_mut().find(|(g, _, _)| g == fields[0]) {
+            Some((_, recorded, first_secondary)) => {
+                if recorded.as_ref().is_some_and(|first| {
+                    !same_t1k_evidence(first, &alleles) || *first_secondary != secondary
+                }) {
                     *recorded = None;
                 }
             }
-            None => out.push((fields[0].to_owned(), Some(alleles))),
+            None => out.push((fields[0].to_owned(), Some(alleles), secondary)),
         }
     }
     Ok(out)
@@ -649,6 +698,21 @@ pub fn hla_row(
     // decide what PharmCAT reads.
     let names: Vec<&str> = alleles.iter().map(|a| a.name.as_str()).collect();
     if let Some(why) = pharmcat_ambiguity(gene, &names) {
+        return Row::withheld(gene, "indeterminate", &why, &evidence);
+    }
+    // A drug allele T1K kept as a secondary candidate may be there: passing
+    // the two reported alleles would make PharmCAT call it negative.
+    let secondary = secondary_of(t1k, gene);
+    if !secondary.is_empty() {
+        let bare = &gene["HLA-".len()..];
+        let possible: Vec<String> = secondary
+            .iter()
+            .map(|a| format!("{bare}{a} possible"))
+            .collect();
+        let why = format!(
+            "ambiguous: {} (T1K keeps it as a secondary allele beside the two it reports)",
+            possible.join(", ")
+        );
         return Row::withheld(gene, "indeterminate", &why, &evidence);
     }
     if optitype.is_none() && need_optitype {

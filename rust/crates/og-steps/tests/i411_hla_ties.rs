@@ -501,3 +501,54 @@ fn conflicting_duplicate_t1k_rows_withhold_the_locus_in_either_order() {
         );
     }
 }
+
+/// T1K writes the allele groups that passed its abundance filter but lost
+/// the tie-break in its ninth column, `names;abundance;quality`. A drug
+/// allele kept only there may be present, so HLA-B is not passed, even when
+/// OptiType agrees with the two reported alleles; a secondary allele
+/// PharmCAT does not act on, or one of quality 0, changes nothing.
+#[test]
+fn a_drug_allele_t1k_keeps_as_a_secondary_candidate_withholds_the_gene() {
+    let d = Scratch::new("secondary");
+    let row = |secondary: &str| {
+        format!("HLA-B\t2\tHLA-B*08:01:01\t10\t60\tHLA-B*44:02:01\t9\t60\t{secondary}\n")
+    };
+    let ot = read_optitype(&d.put(
+        "o.tsv",
+        &optitype(("A*01:01", "A*02:01"), ("B*08:01", "B*44:02")),
+    ))
+    .unwrap();
+    for (secondary, withheld) in [
+        ("HLA-B*57:01:01;12.0;60", true),
+        (
+            "HLA-B*07:02:01;5.0;3|HLA-B*57:01:01,HLA-B*57:01:02;4.1;12",
+            true,
+        ),
+        ("HLA-B*07:02:01;12.0;60", false),
+        ("HLA-B*57:01:01;12.0;0", false),
+        ("", false),
+    ] {
+        let hla = d.put("t.tsv", &row(secondary));
+        let t1k = read_t1k(&hla, &HLA_GENES).unwrap();
+        for optitype in [None, Some(&ot)] {
+            let got = hla_row("HLA-B", Some(&t1k), optitype, false);
+            if withheld {
+                assert_eq!(
+                    got.decision,
+                    Decision::Withheld("indeterminate"),
+                    "{secondary}: {got:?}"
+                );
+                assert_eq!(
+                    got.reason,
+                    "ambiguous: B*57:01 possible (T1K keeps it as a secondary allele beside the two it reports)"
+                );
+            } else {
+                assert_eq!(
+                    got.decision,
+                    Decision::Passed("*08:01/*44:02".to_owned()),
+                    "{secondary}: {got:?}"
+                );
+            }
+        }
+    }
+}

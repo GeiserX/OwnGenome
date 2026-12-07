@@ -1,0 +1,1 @@
+- Step 36 and the HLA section now read T1K's secondary alleles: when HLA-A\*31:01 or HLA-B\*15:02, \*57:01 or \*58:01 is there only as a secondary candidate, the gene is not passed to PharmCAT and the allele reads uncertain, so PharmCAT no longer calls it negative.

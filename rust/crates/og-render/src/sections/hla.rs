@@ -72,7 +72,7 @@ pub fn hla_text(locus: &Value) -> Result<String, Malformed> {
     } else if get(locus, "low_confidence", p)?.is_some_and(truthy) {
         txt += "; low confidence (T1K quality 0 or below)";
     } else if withheld {
-        txt += "; ambiguous for PharmCAT (tied candidates or an expression suffix)";
+        txt += "; ambiguous for PharmCAT (tied candidates, an expression suffix or a T1K secondary allele)";
     }
     if withheld {
         txt += ", not passed to PharmCAT";
