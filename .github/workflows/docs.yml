@@ -119,7 +119,7 @@ jobs:
 
       # What the strict build does not check: a page in no nav entry, a nav
       # entry for a missing file, a missing image, a /rooted link, a raw <title>
-      # in a page (og dev site-check, rust/crates/og-dev/src/site_check.rs; its
+      # in a page (og dev site-check, rust/crates/og-dev/src/site_check/; its
       # tests plant each fault in rust/crates/og-dev/tests/site_check.rs).
       # Skip checking HTML inside demo/, which is a JS-rendered live-site app
       # tested by og-browser; links from docs into demo/ are still verified.
