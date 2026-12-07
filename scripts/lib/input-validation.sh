@@ -48,10 +48,13 @@ contig_map() {
     }
     FILENAME == ARGV[1] { reference[$1] = $2; next }
     FILENAME == ARGV[2] {
-      if (kind == "gVCF" &&
-          (/^##(reference|assembly)=/ || /^##contig=</) &&
-          tolower($0) ~ /(grch37|hg19)([^0-9]|$)/)
-        error("gVCF declares GRCh37/hg19; a GRCh38 companion is required")
+      if ((/^##(reference|assembly)=/ || /^##contig=</) &&
+          tolower($0) ~ /(grch37|hg19)([^0-9]|$)/) {
+        if (kind == "gVCF")
+          error("gVCF declares GRCh37/hg19; a GRCh38 companion is required")
+        else
+          error(kind " declares GRCh37/hg19 in its header (" substr($0, 1, 120) "); the pipeline reads GRCh38 positions only")
+      }
       if ($0 !~ /^##contig=</ || !match($0, /[<,]ID=[^,>]+/)) next
       id = substr($0, RSTART + 4, RLENGTH - 4)
       key = register(id)

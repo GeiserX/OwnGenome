@@ -3,9 +3,10 @@
 # is refused at intake, with the count and the names, and a single-sample VCF
 # goes on. The same block refuses a VCF whose ##contig lengths are not
 # GRCh38's (a GRCh37 file named the chr way or the Ensembl way), and lets a
-# GRCh38 header through. A header without contig lengths gets its REF bases
-# compared with the reference instead: more than 5% of the first 1000
-# records different stops the run, 5% or less goes on. A GT key after
+# GRCh38 header through. Every VCF, whatever its header lengths, also gets
+# its REF bases compared with the reference: more than 5% of the first 1000
+# records different stops the run, 5% or less goes on. So a GRCh37 file
+# given GRCh38 lengths (reheadered without a liftover) stops. A GT key after
 # another FORMAT key stops the run with exit 2 before a reader can mistake
 # depth or quality for a genotype.
 #
@@ -381,10 +382,24 @@ fi
 } > "${WORK}/grch38-all.vcf"
 [ "$(grep -c '^##contig' "${WORK}/grch38-all.vcf")" -eq 24 ] || fail "the GRCh38 test header does not have 24 contigs"
 run_precheck "${WORK}/grch38-all.vcf"
-if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=3' <<<"$OUT" && ! grep -q 'REF bases' <<<"$OUT"; then
-  pass "VCF_PRECHECK accepts GRCh38's 24 lengths (the demo sample's NCBI table), with no REF spot-check"
+if [ "$RC" -eq 0 ] && grep -q 'FILTER counts PASS=3' <<<"$OUT" \
+   && grep -q 'the header gives GRCh38 contig lengths; REF bases differ from the reference in 0 of the first 3 records (0.0%)' <<<"$OUT"; then
+  pass "VCF_PRECHECK accepts GRCh38's 24 lengths (the demo sample's NCBI table) and REF bases that match"
 else
   fail "VCF_PRECHECK on a full GRCh38 header: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
+fi
+
+# The same GRCh38 lengths over records whose REF bases are not the
+# reference's (GRCh37 records under a header reheadered to GRCh38): the
+# lengths do not skip the REF check, and the run stops.
+awk -F'\t' -v OFS='\t' '!/^#/ { $4 = ($1 == "chrM" ? "A" : "T") } { print }' \
+  "${WORK}/grch38-all.vcf" > "${WORK}/grch38-lengths-wrong-ref.vcf"
+run_precheck "${WORK}/grch38-lengths-wrong-ref.vcf"
+if [ "$RC" -ne 0 ] && grep -q "Sample 'S1': input.vcf.gz is not on GRCh38. Its header gives GRCh38 contig lengths, but its" <<<"$OUT" \
+   && grep -q 'they differ in 3 of the first 3 records (100.0%)' <<<"$OUT"; then
+  pass "VCF_PRECHECK compares REF bases under GRCh38 lengths and stops a file whose REF bases differ"
+else
+  fail "VCF_PRECHECK on GRCh38 lengths over other REF bases: rc=${RC}, output: $(tr '\n' '|' <<<"$OUT")"
 fi
 
 # --- build: REF bases, when the header gives no contig length ------------------------

@@ -107,6 +107,20 @@ reject 'gVCF index has no contigs with records' \
 printf 'chr1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n1\t25\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n' |
   make_vcf chr1-collision.vcf.gz DeepVariant TEST "$chr1" '##contig=<ID=1,length=248956422>'
 reject 'contig alias collision: chr1 and 1' bash "$checker" normalize chr1-collision.vcf.gz ref.fa.fai VCF rejected.vcf.gz tbi
+# A VCF whose header names GRCh37/hg19 as its reference or assembly is refused,
+# even with GRCh38 contig lengths (a header given GRCh38 lengths by reheader
+# keeps GRCh37 positions). The same header naming GRCh38 goes on.
+printf 'chr1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n' |
+  make_vcf hg19-declared.vcf.gz DeepVariant TEST '##reference=file:///data/hg19.fa' "$chr1"
+reject 'VCF declares GRCh37/hg19 in its header (##reference=file:///data/hg19.fa)' \
+  bash "$checker" normalize hg19-declared.vcf.gz ref.fa.fai VCF rejected.vcf.gz tbi
+printf 'chr1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n' |
+  make_vcf grch37-assembly.vcf.gz DeepVariant TEST '##assembly=GRCh37' "$chr1"
+reject 'VCF declares GRCh37/hg19 in its header (##assembly=GRCh37)' \
+  bash "$checker" normalize grch37-assembly.vcf.gz ref.fa.fai VCF rejected.vcf.gz tbi
+printf 'chr1\t20\t.\tA\tG\t60\tPASS\t.\tGT\t0/1\n' |
+  make_vcf grch38-declared.vcf.gz DeepVariant TEST '##reference=file:///data/GRCh38_no_alt_analysis_set.fasta' "$chr1"
+bash "$checker" normalize grch38-declared.vcf.gz ref.fa.fai VCF grch38-normalized.vcf.gz tbi
 printf 'chrM\t20\t.\tA\tT\t60\tPASS\t.\tGT\t0/1\nMT\t25\t.\tA\tT\t60\tPASS\t.\tGT\t0/1\n' |
   make_vcf mito-collision.vcf.gz DeepVariant TEST "$chrM" '##contig=<ID=MT,length=16569>'
 reject 'contig alias collision: chrM and MT' bash "$checker" normalize mito-collision.vcf.gz ref.fa.fai VCF rejected.vcf.gz tbi

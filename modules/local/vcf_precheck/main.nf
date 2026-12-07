@@ -153,42 +153,48 @@ process VCF_PRECHECK {
         exit 1
     fi
 
-    # Build, when the header gives no length for chr1-22, X or Y: compare the
-    # REF bases of the first 1000 records with the reference, leaving out
-    # those on a contig the reference lacks (bcftools norm stops on one).
+    # Build, from the records: compare the REF bases of the first 1000
+    # records with the reference, leaving out those on a contig the
+    # reference lacks (bcftools norm stops on one). It runs whatever the
+    # header lengths say: a length is a header line, and a GRCh37 file given
+    # GRCh38 lengths (bcftools reheader --fai without a liftover), or one
+    # GRCh38 length beside contigs without one, keeps GRCh37 positions.
     # bcftools head stops reading by itself, so nothing dies of SIGPIPE. The
     # spot VCF declares the reference's contigs, which bcftools norm needs to
     # write a record.
     if [ "\$(cat build_lengths.txt)" -eq 0 ]; then
-        bcftools head -h 0 -n 1000 "checked/${vcf.name}" \\
-            | awk -F'\\t' 'NR == FNR { ref[\$1] = 1; next } (\$1 in ref)' ${reference_fai} - \\
-            > spot_records.txt
-        awk -F'\\t' 'NR == FNR { c = c "##contig=<ID=" \$1 ",length=" \$2 ">\\n"; next }
-                     /^##contig=/ { next } /^#CHROM/ { printf "%s", c } { print }' ${reference_fai} header.txt > spot.vcf
-        cat spot_records.txt >> spot.vcf
-        N_SPOT=\$(wc -l < spot_records.txt | tr -d ' ')
-        if [ "\${N_SPOT}" -eq 0 ]; then
-            echo "${meta.id}: the header gives no contig lengths and no record is on a reference contig: REF bases not compared"
-        elif bcftools norm -c x -f ${reference} -o spot_kept.vcf spot.vcf 2> spot_norm.log; then
-            N_KEPT=\$(grep -vc '^#' spot_kept.vcf || true)
-            N_DIFF=\$((N_SPOT - N_KEPT))
-            PCT=\$(awk -v d="\${N_DIFF}" -v n="\${N_SPOT}" 'BEGIN { printf "%.1f", 100 * d / n }')
-            echo "${meta.id}: the header gives no contig lengths; REF bases differ from the reference in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)"
-            if [ \$((N_DIFF * 20)) -gt "\${N_SPOT}" ]; then
-                {
-                    echo "ERROR: Sample '${meta.id}': ${vcf.name} is not on GRCh38. Its header gives no contig lengths, so its"
-                    echo "REF bases were compared with the reference: they differ in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)."
-                    echo "On GRCh38 none or almost none differ; more than 5% stops the run. The file is on another build"
-                    echo "(GRCh37, hg19, for example), and every position would be read on the wrong one. Renaming the"
-                    echo "contigs does not fix that. Get a GRCh38 VCF from your provider, or start from the FASTQ so the"
-                    echo "pipeline aligns and calls the reads on GRCh38 (docs/vendor-guide.md, Genome Build)."
-                } >&2
-                exit 1
-            fi
-        else
-            echo "WARNING: ${meta.id}: could not compare the REF bases of ${vcf.name} with the reference (bcftools norm failed):" >&2
-            head -n 5 spot_norm.log >&2
+        LENGTHS="no contig lengths"; SO="so"
+    else
+        LENGTHS="GRCh38 contig lengths"; SO="but"
+    fi
+    bcftools head -h 0 -n 1000 "checked/${vcf.name}" \\
+        | awk -F'\\t' 'NR == FNR { ref[\$1] = 1; next } (\$1 in ref)' ${reference_fai} - \\
+        > spot_records.txt
+    awk -F'\\t' 'NR == FNR { c = c "##contig=<ID=" \$1 ",length=" \$2 ">\\n"; next }
+                 /^##contig=/ { next } /^#CHROM/ { printf "%s", c } { print }' ${reference_fai} header.txt > spot.vcf
+    cat spot_records.txt >> spot.vcf
+    N_SPOT=\$(wc -l < spot_records.txt | tr -d ' ')
+    if [ "\${N_SPOT}" -eq 0 ]; then
+        echo "${meta.id}: the header gives \${LENGTHS} and no record is on a reference contig: REF bases not compared"
+    elif bcftools norm -c x -f ${reference} -o spot_kept.vcf spot.vcf 2> spot_norm.log; then
+        N_KEPT=\$(grep -vc '^#' spot_kept.vcf || true)
+        N_DIFF=\$((N_SPOT - N_KEPT))
+        PCT=\$(awk -v d="\${N_DIFF}" -v n="\${N_SPOT}" 'BEGIN { printf "%.1f", 100 * d / n }')
+        echo "${meta.id}: the header gives \${LENGTHS}; REF bases differ from the reference in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)"
+        if [ \$((N_DIFF * 20)) -gt "\${N_SPOT}" ]; then
+            {
+                echo "ERROR: Sample '${meta.id}': ${vcf.name} is not on GRCh38. Its header gives \${LENGTHS}, \${SO} its"
+                echo "REF bases were compared with the reference: they differ in \${N_DIFF} of the first \${N_SPOT} records (\${PCT}%)."
+                echo "On GRCh38 none or almost none differ; more than 5% stops the run. The file is on another build"
+                echo "(GRCh37, hg19, for example), and every position would be read on the wrong one. Renaming the"
+                echo "contigs does not fix that. Get a GRCh38 VCF from your provider, or start from the FASTQ so the"
+                echo "pipeline aligns and calls the reads on GRCh38 (docs/vendor-guide.md, Genome Build)."
+            } >&2
+            exit 1
         fi
+    else
+        echo "WARNING: ${meta.id}: could not compare the REF bases of ${vcf.name} with the reference (bcftools norm failed):" >&2
+        head -n 5 spot_norm.log >&2
     fi
 
     if grep -q '^##GVCFBlock' header.txt; then
