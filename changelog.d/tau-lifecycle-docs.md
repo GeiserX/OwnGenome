@@ -1,0 +1,1 @@
+- Document how to back up and restore results, download setup data again, and uninstall OwnGenome.

@@ -499,21 +499,29 @@ See [docs/vendor-guide.md](vendor-guide.md) for detailed conversion instructions
 
 ## Directory Structure
 
-The pipeline expects this layout (created automatically by the scripts):
+Setup and a full run create this layout. Some folders appear only when their steps run or their data is installed. See [Back up and uninstall OwnGenome](backup-and-uninstall.md) for what to keep and what setup can rebuild.
 
 ```
 ${GENOME_DIR}/
-  reference/
-    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
-    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
-  clinvar/
+  annotsv_annotations/                 # Shared AnnotSV annotation data
+  clinvar/                             # Shared ClinVar database
     clinvar.vcf.gz                     # ClinVar database, as downloaded
     clinvar.vcf.gz.tbi                 # ClinVar index
     clinvar_pathogenic_chr.vcf.gz      # chr-prefixed pathogenic subset that step 6 reads
     clinvar_pathogenic_chr.vcf.gz.tbi  # its index
-  vep_cache/                           # VEP annotation cache (~30 GB)
+  downloads/                           # Archives kept by setup
+  gnomad_mito/                         # gnomAD mitochondrial variant reference
+  hla/                                 # HLA reference files
   pcgr_data/                           # CPSR/PCGR data bundle (~7 GB)
-  ${SAMPLE}/
+  pipeline_info/                       # Nextflow run reports, traces and tool versions
+  prs_scores/                          # Downloaded scoring files for step 25
+  reference/                           # Reference genome, indexes and shared data
+    GRCh38_no_alt_analysis_set.fasta      # GRCh38 reference genome (no ALT contigs)
+    GRCh38_no_alt_analysis_set.fasta.fai  # FASTA index
+  roh_af/                              # Allele-frequency panel for step 11
+  tools/                               # Downloaded tools such as pgsc_calc
+  vep_cache/                           # VEP annotation cache (~30 GB)
+  ${SAMPLE}/                           # Inputs and results for one sample
     fastq/                             # Raw FASTQ files (R1 + R2)
     nextflow/                          # run-all.sh: samplesheet.csv, .nextflow.log, work/
     logs/                              # run-all.sh: run_status.tsv, script and report logs
