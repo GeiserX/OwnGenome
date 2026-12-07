@@ -149,7 +149,7 @@ process CHIP_ANNOTATE {
     bcftools reheader -h as_status.hdr ${vcf} \\
         | bcftools norm -m -any --old-rec-tag OG_SPLIT -f ${reference} -Ou - \\
         | bcftools csq -v 0 -f ${reference} -g ${gff} -s - --local-csq -Ou \\
-        | bcftools query -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t%INFO/BCSQ\\t[%AD]\\t[%AF]\\t[%DP]\\t%INFO/AS_FilterStatus\\t%INFO/OG_SPLIT\\n' > ${meta.id}_chip_calls.tsv
+        | bcftools query -u -f '%CHROM\\t%POS\\t%REF\\t%ALT\\t%FILTER\\t%INFO/BCSQ\\t[%AD]\\t[%AF]\\t[%DP]\\t%INFO/AS_FilterStatus\\t%INFO/OG_SPLIT\\n' > ${meta.id}_chip_calls.tsv
     bcftools mpileup -f ${reference} -R ${bed} -q 20 -Q 10 -B -d 100000 -a FORMAT/DP -Ou ${bam} \\
         | bcftools query -f '%CHROM\\t%POS\\t[%DP]\\n' > ${meta.id}_chip_pileup.tsv
 

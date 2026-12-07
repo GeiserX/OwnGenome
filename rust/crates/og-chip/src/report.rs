@@ -420,7 +420,9 @@ fn float_int(x: f64, what: &str) -> Result<i128, Error> {
 /// OG_SPLIT` names the allele's index, the last `|` field. A passing site
 /// gives an allele its own entry: `SITE` keeps the site's FILTER, a filter
 /// list replaces it, and an allele whose entry cannot be found (no index on a
-/// split site, or an index past the list) reads as not passed. A split line
+/// split site, or an index past the list) reads as not passed. An entry that
+/// is neither (`PASS`, or a list with an empty, `.`, `PASS` or `SITE` item)
+/// reads `allele_status_unknown:<entry>`: not passed, the entry kept. A split line
 /// without the status reads as not passed too: its site's PASS may come from
 /// the other allele. A line that was not split and has no status (a calls
 /// table of nine columns, or a VCF without the field) keeps the site's FILTER.
@@ -450,7 +452,20 @@ pub fn allele_filter(flt: &str, as_status: &str, split: &str) -> String {
         .and_then(|i| entries.get(i))
     {
         Some(&"SITE") => flt.to_owned(),
-        Some(e) if !e.is_empty() && *e != "." => e.replace(',', ";"),
+        Some(e) if !e.is_empty() && *e != "." => {
+            // Only SITE passes an allele. An entry that is not a list of
+            // filters (PASS, or an empty or "." item) is kept as evidence
+            // but does not pass.
+            let list: Vec<&str> = e.split(',').collect();
+            if list
+                .iter()
+                .any(|f| f.is_empty() || matches!(*f, "." | "PASS" | "SITE"))
+            {
+                format!("allele_status_unknown:{e}")
+            } else {
+                list.join(";")
+            }
+        }
         _ => "allele_status_unknown".to_owned(),
     }
 }
