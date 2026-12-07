@@ -15,6 +15,12 @@
 //!
 //! `--basecaller-only` prints the basecaller model of a BAM's header (step
 //! 02b reads an unaligned BAM's this way) and maps nothing.
+//!
+//! `--platform hifi` picks a PacBio HiFi model the same way, from the
+//! instrument: Clair3 has `hifi_revio` for Revio and `hifi_sequel2` for
+//! Sequel II and IIe, trained on different samples. The instrument is the
+//! `PM` (platform model) field of the BAM's `@RG` lines, which PacBio's
+//! tools write; with none, the step stops and asks for `CLAIR3_MODEL`.
 
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -22,12 +28,58 @@ use std::path::Path;
 
 use crate::paraphase::bam_header;
 
-const USAGE: &str = "usage: og longread clair3-model [--bam BAM] [--basecaller NAME] [--model DIR] [--models-dir DIR] [--basecaller-only]
+const USAGE: &str = "usage: og longread clair3-model [--platform ont|hifi] [--bam BAM] [--basecaller NAME] [--model DIR] [--models-dir DIR] [--basecaller-only]
   Prints the Clair3 model directory for an ONT sample. --model (CLAIR3_MODEL)
   wins; else --basecaller (BASECALL_MODEL); else the basecall_model= of the
   BAM's @RG DS fields. Exit 1 when no model fits or the directory is missing.
-  --basecaller-only prints the BAM's basecaller model (nothing when none).
+  With --platform hifi, the model follows the instrument of the BAM's @RG PM
+  fields (REVIO: hifi_revio; SEQUELII, SEQUELIIE: hifi_sequel2).
+  --basecaller-only prints the BAM's basecaller model (nothing when none);
+  --instrument-only its PacBio instrument (PM), for step 02b to carry.
 ";
+
+/// The Clair3 HiFi model directory for a PacBio `@RG` `PM` value, or
+/// `None` for an instrument Clair3 has no HiFi model of.
+pub fn hifi_model_for(instrument: &str) -> Option<&'static str> {
+    match instrument.trim().to_ascii_uppercase().as_str() {
+        "REVIO" => Some("hifi_revio"),
+        "SEQUELII" | "SEQUELIIE" => Some("hifi_sequel2"),
+        _ => None,
+    }
+}
+
+/// The one instrument (`PM`) of every read group of the header; `None`
+/// when no read group names one. Read groups that name different
+/// instruments, or some that name one and some none, are an error.
+pub fn bam_instrument(header: &str) -> Result<Option<String>, String> {
+    let mut found = BTreeSet::new();
+    let mut unnamed = 0;
+    for line in header.split('\n').filter(|l| l.starts_with("@RG\t")) {
+        match line
+            .trim_end_matches('\r')
+            .split('\t')
+            .skip(1)
+            .find_map(|tag| tag.strip_prefix("PM:").filter(|v| !v.is_empty()))
+        {
+            Some(v) => {
+                found.insert(v.to_owned());
+            }
+            None => unnamed += 1,
+        }
+    }
+    let found: Vec<String> = found.into_iter().collect();
+    match found.as_slice() {
+        [] => Ok(None),
+        [one] if unnamed == 0 => Ok(Some(one.clone())),
+        [one] => Err(format!(
+            "{unnamed} read group(s) name no instrument (PM) while others name {one}, so the instrument of every read is not known"
+        )),
+        many => Err(format!(
+            "the read groups name more than one instrument ({}), and one Clair3 model cannot fit them all",
+            many.join(", ")
+        )),
+    }
+}
 
 /// The Clair3 model directory name for a basecaller model name, or `None`
 /// when Clair3 has no model for it.
@@ -153,7 +205,9 @@ struct Opts {
     basecaller: Option<String>,
     model: Option<String>,
     models_dir: Option<String>,
+    platform: Option<String>,
     basecaller_only: bool,
+    instrument_only: bool,
 }
 
 fn parse(args: &[String]) -> Result<Opts, String> {
@@ -169,10 +223,15 @@ fn parse(args: &[String]) -> Result<Opts, String> {
                 o.basecaller_only = true;
                 continue;
             }
+            "--instrument-only" if inline.is_none() => {
+                o.instrument_only = true;
+                continue;
+            }
             "--bam" => &mut o.bam,
             "--basecaller" => &mut o.basecaller,
             "--model" => &mut o.model,
             "--models-dir" => &mut o.models_dir,
+            "--platform" => &mut o.platform,
             _ => return Err(format!("unrecognized arguments: {a}")),
         };
         let value = match inline {
@@ -230,6 +289,13 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
         }
         return from_bam();
     }
+    if o.instrument_only {
+        let Some(path) = &o.bam else {
+            return Err("--instrument-only needs --bam".to_owned());
+        };
+        return bam_instrument(&bam_header(path).map_err(|e| e.0)?)
+            .map_err(|e| format!("{bam}: {e}"));
+    }
     let models_dir = o.models_dir.as_deref().unwrap_or("/opt/models");
     let available = || {
         let names = models_in(models_dir);
@@ -239,8 +305,36 @@ fn run(o: &Opts) -> Result<Option<String>, String> {
             format!("models in {models_dir}: {}", names.join(" "))
         }
     };
+    let hifi = match o.platform.as_deref() {
+        None | Some("ont") => false,
+        Some("hifi") => true,
+        Some(other) => return Err(format!("--platform must be ont or hifi, not {other}")),
+    };
     let (path, why) = if let Some(model) = o.model.as_deref().filter(|m| !m.is_empty()) {
         (model.to_owned(), "set by CLAIR3_MODEL".to_owned())
+    } else if hifi {
+        let pick = "Set CLAIR3_MODEL to /opt/models/hifi_revio for Revio reads or /opt/models/hifi_sequel2 for Sequel II and IIe reads";
+        let instrument = match &o.bam {
+            Some(path) => bam_instrument(&bam_header(path).map_err(|e| e.0)?)
+                .map_err(|e| format!("{bam}: {e}. {pick}; {}.", available()))?,
+            None => None,
+        };
+        let Some(instrument) = instrument else {
+            return Err(format!(
+                "{bam} names no PacBio instrument (no PM in an @RG line), so the Clair3 HiFi model cannot be chosen: Clair3 has one for Revio and one for Sequel II. {pick}; {}.",
+                available()
+            ));
+        };
+        let Some(dir) = hifi_model_for(&instrument) else {
+            return Err(format!(
+                "Clair3 has no HiFi model for the instrument {instrument} (from the BAM's read group), only for Revio and Sequel II. {pick} if you know which fits; {}.",
+                available()
+            ));
+        };
+        (
+            format!("{}/{dir}", models_dir.trim_end_matches('/')),
+            format!("instrument {instrument}, from the BAM's read group"),
+        )
     } else {
         let (basecaller, source) = if let Some(b) =
             o.basecaller.as_deref().filter(|b| !b.is_empty())
@@ -410,6 +504,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("r1041_e82_400bps_sup_v500")).unwrap();
         std::fs::create_dir_all(d.join("hifi_revio")).unwrap();
+        std::fs::create_dir_all(d.join("hifi_sequel2")).unwrap();
         d
     }
 
@@ -442,6 +537,64 @@ mod tests {
     }
 
     #[test]
+    fn hifi_follows_the_instrument_of_the_read_groups() {
+        let d = scratch("hifi");
+        let models = d.to_string_lossy().into_owned();
+        let pick = |header: &str, name: &str| {
+            let b = bam(&d, name, header);
+            cli(&["--platform", "hifi", "--bam", &b, "--models-dir", &models])
+        };
+        let (code, out, _) = pick("@RG\tID:a\tPL:PACBIO\tPM:REVIO\n", "revio.bam");
+        assert_eq!((code, out), (0, format!("{models}/hifi_revio\n")));
+        for (pm, name) in [("SEQUELII", "s2.bam"), ("SEQUELIIE", "s2e.bam")] {
+            let (code, out, _) = pick(&format!("@RG\tID:a\tPL:PACBIO\tPM:{pm}\n"), name);
+            assert_eq!((code, out), (0, format!("{models}/hifi_sequel2\n")), "{pm}");
+        }
+        // No instrument: stop and name both models, rather than guess Revio.
+        let (code, out, err) = pick("@RG\tID:a\tPL:PACBIO\n", "none.bam");
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(err.contains("names no PacBio instrument"), "{err}");
+        assert!(
+            err.contains("hifi_revio")
+                && err.contains("hifi_sequel2")
+                && err.contains("CLAIR3_MODEL"),
+            "{err}"
+        );
+        // An instrument with no HiFi model, and read groups that disagree.
+        let (code, _, err) = pick("@RG\tID:a\tPM:SEQUEL\n", "s1.bam");
+        assert_eq!(code, 1);
+        assert!(
+            err.contains("no HiFi model for the instrument SEQUEL"),
+            "{err}"
+        );
+        let (code, _, err) = pick("@RG\tID:a\tPM:REVIO\n@RG\tID:b\tPM:SEQUELII\n", "mix.bam");
+        assert_eq!(code, 1);
+        assert!(err.contains("more than one instrument"), "{err}");
+        // --instrument-only prints what the header names, or nothing.
+        let b = bam(&d, "s2-only.bam", "@RG\tID:a\tPM:SEQUELII\n");
+        let (code, out, _) = cli(&["--bam", &b, "--instrument-only"]);
+        assert_eq!((code, out.as_str()), (0, "SEQUELII\n"));
+        let b = bam(&d, "none-only.bam", "@RG\tID:a\tPL:PACBIO\n");
+        let (code, out, _) = cli(&["--bam", &b, "--instrument-only"]);
+        assert_eq!((code, out.as_str()), (0, ""));
+        // CLAIR3_MODEL still wins.
+        let own = format!("{models}/hifi_sequel2");
+        let b = bam(&d, "own.bam", "@RG\tID:a\tPM:REVIO\n");
+        let (code, out, _) = cli(&[
+            "--platform",
+            "hifi",
+            "--bam",
+            &b,
+            "--model",
+            &own,
+            "--models-dir",
+            &models,
+        ]);
+        assert_eq!((code, out), (0, format!("{own}\n")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn the_cli_picks_checks_and_refuses() {
         let d = scratch("cli");
         let models = d.to_string_lossy().into_owned();
@@ -467,7 +620,7 @@ mod tests {
         assert!(err.contains("r1041_e82_400bps_hac_v410"), "{err}");
         assert!(err.contains("is not in the image"), "{err}");
         assert!(
-            err.contains("hifi_revio r1041_e82_400bps_sup_v500"),
+            err.contains("hifi_revio hifi_sequel2 r1041_e82_400bps_sup_v500"),
             "{err}"
         );
 

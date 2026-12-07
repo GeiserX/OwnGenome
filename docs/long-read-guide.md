@@ -171,13 +171,17 @@ SEX=male   # Use female for a known XX complement.
 # For ONT
 PLATFORM=ont ./scripts/03e-clair3.sh your_sample "$SEX"
 
-# For PacBio HiFi
+# For PacBio HiFi: the model follows the instrument in the BAM's read group
 PLATFORM=hifi ./scripts/03e-clair3.sh your_sample "$SEX"
+
+# PacBio HiFi from FASTQ, which names no instrument: say which one
+PLATFORM=hifi CLAIR3_MODEL=/opt/models/hifi_revio ./scripts/03e-clair3.sh your_sample "$SEX"    # Revio
+PLATFORM=hifi CLAIR3_MODEL=/opt/models/hifi_sequel2 ./scripts/03e-clair3.sh your_sample "$SEX"  # Sequel II, IIe
 ```
 
 Output: `${GENOME_DIR}/your_sample/vcf_clair3/your_sample.vcf.gz`
 
-Clair3 uses deep-learning models trained on long-read error profiles, one per platform and, for ONT, one per basecaller model. HiFi uses `hifi_revio`. For ONT the step picks the model that matches the reads' basecaller (`og longread clair3-model`):
+Clair3 uses deep-learning models trained on long-read error profiles, one per platform and, for ONT, one per basecaller model. HiFi has two, trained on different samples: `hifi_revio` for Revio and `hifi_sequel2` for Sequel II and IIe. The step picks one from the `PM` (instrument) field of the BAM's read group: `REVIO`, or `SEQUELII` and `SEQUELIIE`. Step 2b carries it from an unaligned PacBio BAM; FASTQ has none, so set `CLAIR3_MODEL`. With no instrument, read groups that name different ones, or one Clair3 has no HiFi model for, the step stops with exit 1 rather than guess. For ONT the step picks the model that matches the reads' basecaller (`og longread clair3-model`):
 
 1. `CLAIR3_MODEL`, a model directory, when you set it.
 2. Else `BASECALL_MODEL`, a Dorado model name such as `dna_r10.4.1_e8.2_400bps_sup@v5.0.0`.
