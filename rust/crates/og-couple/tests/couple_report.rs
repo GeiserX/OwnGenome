@@ -977,6 +977,87 @@ fn ivrow(locus: &str, chrom: &str, s: i64, e: i64, kv: &[(&str, &str)]) -> Strin
 
 const DEL1: &[(&str, &str)] = &[("copies", "1"), ("change", "deletion")];
 
+/// The CNVpytor cross-check counts only a deletion that passes CNVpytor's
+/// quality screen (FILTER PASS, pytorP1 under 0.01, pytorQ0 under 0.5),
+/// and says it is unavailable when the call has neither field.
+#[test]
+fn the_cnvpytor_cross_check_reads_only_passing_deletions() {
+    let f = Fixture::new();
+    let t = Dir::new("cnv-quality");
+    let ped = t.put("pedigree.tsv", PED);
+    let none = t.put("none.vcf", HEAD);
+    let iv = t.put(
+        "A_cn_intervals.tsv",
+        &[
+            IVH.to_owned(),
+            ivrow("GJB6_D13S1830", "chr13", 20223037, 20531806, DEL1),
+            ivrow("CFTR_dele2_3", "chr7", 117498312, 117519392, &[]),
+        ]
+        .concat(),
+    );
+    let head = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
+    let screen = |name: &str, filter: &str, quality: &str| {
+        let cnv = t.put(
+            &format!("{name}.vcf"),
+            &format!(
+                "{head}chr7\t117498001\tCNV1\tN\t<DEL>\t.\t{filter}\tSVTYPE=DEL;END=117520000{quality}\n\
+                 chr13\t20223001\tCNV2\tN\t<DEL>\t.\t{filter}\tSVTYPE=DEL;END=20532000{quality}\n"
+            ),
+        );
+        let out = t.path(name);
+        let (rc, log) = og(
+            "screen",
+            &[
+                "--pedigree",
+                &ped,
+                "--genes",
+                &f.genes,
+                "--clinvar",
+                &format!("A={none}"),
+                "--clinvar",
+                &format!("B={none}"),
+                "--cn-intervals",
+                &format!("A={iv}"),
+                "--cnvpytor",
+                &format!("A={cnv}"),
+                "--out-dir",
+                &out,
+            ],
+        );
+        assert_eq!(rc, 0, "{log}");
+        read(&format!("{out}/couple_A_B.md"))
+    };
+    let cftr = "- A, CFTRdele2,3: **absent** (read depth, step 35: 2 of 2 copies)";
+    let gjb6 = "- A, del(GJB6-D13S1830): **present** (read depth, step 35: 1 of 2 copies)";
+    let md = screen("pass", "PASS", ";pytorP1=1e-05;pytorQ0=0.1");
+    assert!(
+        md.contains(&format!("{cftr}; CNVpytor (step 18) calls a deletion here")),
+        "{md}"
+    );
+    assert!(md.contains(&format!("{gjb6}\n")), "{md}");
+    for (name, filter, quality) in [
+        ("evalue", "PASS", ";pytorP1=0.5;pytorQ0=0.1"),
+        ("q0", "PASS", ";pytorP1=1e-05;pytorQ0=0.9"),
+        ("filter", "LowQual", ";pytorP1=1e-05;pytorQ0=0.1"),
+    ] {
+        let md = screen(name, filter, quality);
+        assert!(md.contains(&format!("{cftr}\n")), "{name}: {md}");
+        assert!(
+            md.contains(&format!(
+                "{gjb6}; CNVpytor (step 18) calls no deletion here that passes its quality screen"
+            )),
+            "{name}: {md}"
+        );
+    }
+    let md = screen("unknown", "PASS", "");
+    assert!(
+        md.contains(&format!(
+            "{cftr}; CNVpytor (step 18) cross-check unavailable here: its deletion call has no pytorP1 or pytorQ0 to judge it by"
+        )),
+        "{md}"
+    );
+}
+
 #[test]
 fn carrier_deletion_alleles_and_azf() {
     let f = Fixture::new();
@@ -1057,7 +1138,7 @@ fn carrier_deletion_alleles_and_azf() {
     let cnv_head = "##fileformat=VCFv4.2\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n";
     let b_cnv = t.put(
         "B_cnvs.vcf",
-        &format!("{cnv_head}chr7\t117498001\tCNV1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=117520000\n"),
+        &format!("{cnv_head}chr7\t117498001\tCNV1\tN\t<DEL>\t.\tPASS\tSVTYPE=DEL;END=117520000;pytorP1=1e-05;pytorQ0=0.1\n"),
     );
     let a_cnv = t.put("A_cnvs.vcf", cnv_head);
     let out = t.path("cn");

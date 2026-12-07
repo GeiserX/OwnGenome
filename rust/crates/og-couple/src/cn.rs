@@ -7,6 +7,7 @@ use crate::findings::Finding;
 use crate::list::CarrierList;
 use og_io::Utf8;
 use og_pedigree::Die;
+use og_steps::sv::add_callers::{MAX_EVAL, MAX_Q0};
 use std::collections::HashMap;
 
 /// The rows of `bin/cn_loci.tsv` the screen reads, with their names here.
@@ -46,8 +47,20 @@ const CNV_MIN_SPAN: i64 = 2000;
 pub type Row = HashMap<String, String>;
 /// The interval table: rows by locus, a later row over an earlier one.
 pub type Intervals = HashMap<String, Row>;
-/// Step 18's deletions: (chrom, 0-based start, end).
-pub type Deletions = Vec<(String, i64, i64)>;
+/// Whether a CNVpytor deletion passes the quality screen step 05 and step
+/// 22 apply (`og_steps::sv::add_callers`): FILTER PASS, e-value
+/// (`pytorP1`) under [`MAX_EVAL`] and MAPQ 0 share (`pytorQ0`) under
+/// [`MAX_Q0`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CnvQuality {
+    Pass,
+    Fail,
+    /// `pytorP1` or `pytorQ0` is missing: the call cannot be judged.
+    Unknown,
+}
+
+/// Step 18's deletions: (chrom, 0-based start, end, quality).
+pub type Deletions = Vec<(String, i64, i64, CnvQuality)>;
 
 /// Reads step 35's interval table.
 pub fn read_intervals(path: &str) -> Result<Intervals, Die> {
@@ -92,7 +105,7 @@ pub fn read_intervals(path: &str) -> Result<Intervals, Die> {
     Ok(out)
 }
 
-/// The deletions in step 18's CNVpytor VCF.
+/// The deletions in step 18's CNVpytor VCF, each with its quality.
 pub fn cnvpytor_deletions(path: &str) -> Result<Deletions, Die> {
     let mut out = Vec::new();
     each_record(path, |r| {
@@ -106,7 +119,22 @@ pub fn cnvpytor_deletions(path: &str) -> Result<Deletions, Die> {
         if kind != "DEL" || !is_digits(end) {
             return Ok(());
         }
-        out.push((r[0].to_owned(), int(r[1], path)? - 1, int(end, path)?));
+        let number = |k: &str| info_get(r[7], k).and_then(|v| v.parse::<f64>().ok());
+        let quality = if !matches!(r[6], "PASS" | "." | "") {
+            CnvQuality::Fail
+        } else {
+            match (number("pytorP1"), number("pytorQ0")) {
+                (Some(e), Some(q0)) if e < MAX_EVAL && q0 < MAX_Q0 => CnvQuality::Pass,
+                (Some(_), Some(_)) => CnvQuality::Fail,
+                _ => CnvQuality::Unknown,
+            }
+        };
+        out.push((
+            r[0].to_owned(),
+            int(r[1], path)? - 1,
+            int(end, path)?,
+            quality,
+        ));
         Ok(())
     })?;
     Ok(out)
@@ -161,6 +189,9 @@ fn state(row: Option<&Row>) -> (State, String) {
 }
 
 /// The CNVpytor cross-check of a row when it disagrees with the depth call.
+/// Only a deletion that passes CNVpytor's quality screen counts; one that
+/// cannot be judged (no `pytorP1` or `pytorQ0`) leaves the cross-check
+/// unavailable.
 fn cnv_note(row: Option<&Row>, dels: Option<&Deletions>) -> Result<&'static str, Die> {
     let (Some(row), Some(dels)) = (row, dels) else {
         return Ok("");
@@ -168,10 +199,18 @@ fn cnv_note(row: Option<&Row>, dels: Option<&Deletions>) -> Result<&'static str,
     let what = "step 35's interval table";
     let (s, e) = (int(cell(row, "start"), what)?, int(cell(row, "end"), what)?);
     let chrom = cell(row, "chrom");
-    let hit = dels
-        .iter()
-        .any(|(c, ds, de)| c == chrom && 2 * (e.min(*de) - s.max(*ds)) >= e - s);
+    let over = |q: CnvQuality| {
+        dels.iter()
+            .any(|(c, ds, de, dq)| *dq == q && c == chrom && 2 * (e.min(*de) - s.max(*ds)) >= e - s)
+    };
+    let (hit, unknown) = (over(CnvQuality::Pass), over(CnvQuality::Unknown));
     Ok(match state(Some(row)).0 {
+        State::Present | State::Absent if !hit && unknown => {
+            "CNVpytor (step 18) cross-check unavailable here: its deletion call has no pytorP1 or pytorQ0 to judge it by"
+        }
+        State::Present if !hit && e - s >= CNV_MIN_SPAN && over(CnvQuality::Fail) => {
+            "CNVpytor (step 18) calls no deletion here that passes its quality screen"
+        }
         State::Present if !hit && e - s >= CNV_MIN_SPAN => {
             "CNVpytor (step 18) calls no deletion here"
         }

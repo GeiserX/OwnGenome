@@ -1,0 +1,1 @@
+- The couple screen's CNVpytor cross-check of the carrier deletion alleles counts only CNVpytor deletions that pass step 18's quality rule (FILTER PASS, e-value under 0.01, MAPQ 0 share under 0.5). A failing call no longer reads as "CNVpytor calls a deletion here", and a call without those fields makes the line say the cross-check is unavailable.
