@@ -85,6 +85,7 @@
       The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test. (https://doi.org/10.1038/s41436-021-01115-y)
       FMR1 motif count: interrupted: AGG
     RFC1     >=400/>=500  full_mutation
+      Autosomal recessive: the disease association depends on the repeat motif, not its size alone, and the motif evidence is not resolved, so the size does not show a disease-associated allele or carrier status. (Stranger grade: full_mutation)
       RFC1 motif count: pathogenic: AAGGG dominant
     ATXN1    30/37  clinical significance uncertain (Stranger: normal)
       The repeat count or its interval does not resolve a clinical size range. Confirm with a clinical test. (https://www.ncbi.nlm.nih.gov/books/NBK1184/)
@@ -107,7 +108,7 @@
     CFTR_T   5/7        -
     CFTR_TG  11/12      -
     EXTRA1   8/9        not graded  low confidence (fewer than 2 spanning reads, or the interval reaches the disease range), interval 8-8/9-9; no thresholds in the catalog (no published range)
-    RFC1     >=400/>=500 full_mutation  longer than a read (in-repeat reads only): shown as at least the interval's lower end, interval 400-700/500-800
+    RFC1     >=400/>=500 full_mutation  longer than a read (in-repeat reads only): shown as at least the interval's lower end, interval 400-700/500-800; Autosomal recessive: the disease association depends on the repeat motif, not its size alone, and the motif evidence is not resolved, so the size does not show a disease-associated allele or carrier status. (Stranger grade: full_mutation)
     UGT1A1   7/8        normal
   RFC1: Stranger's catalog sizes the degenerate AARRG unit and flags a low count, so the motif decides. The motif count reads the reads at the locus; it cannot size a long expansion.
   Repeat-expansion calls from short reads can be wrong at some loci, and a long expansion cannot be sized. Disease thresholds: docs/results/structural-and-repeats.md.

@@ -608,19 +608,22 @@ fn apply_clinical_policy(
             if supported == 1 {
                 let other = allele_status.iter().position(|s| *s != "action");
                 let other_n = other.and_then(|i| alleles.get(i)).and_then(|a| str_int(a));
-                // A second allele of normal size: sized, passed, and its
-                // whole interval below the borderline range.
-                let normal_second = other.is_some_and(|i| {
-                    passed
-                        && sizing.get(i) == Some(&Sizing::Sized)
-                        && other_n.is_some_and(|n| {
-                            intervals[i].split_once('-').is_some_and(|(lo, hi)| {
-                                matches!((str_int(lo), str_int(hi)),
-                                    (Some(lo), Some(hi)) if lo <= n && n <= hi && hi < 44)
-                            })
-                        })
-                });
-                notes.push(if other_n.is_some_and(|n| (44..=65).contains(&n)) {
+                // The second allele's interval, when the allele is sized,
+                // passed and its count lies inside the interval; never its
+                // point estimate alone.
+                let second = other
+                    .filter(|&i| passed && sizing.get(i) == Some(&Sizing::Sized))
+                    .and_then(|i| {
+                        let n = other_n?;
+                        let (lo, hi) = intervals.get(i)?.split_once('-')?;
+                        let (lo, hi) = (str_int(lo)?, str_int(hi)?);
+                        (lo <= n && n <= hi).then_some((lo, hi))
+                    });
+                // Normal size: the whole interval below the borderline range.
+                let normal_second = second.is_some_and(|(_, hi)| hi < 44);
+                // Borderline: the whole interval inside 44-65 GAA.
+                let borderline_second = second.is_some_and(|(lo, hi)| lo >= 44 && hi <= 65);
+                notes.push(if borderline_second {
                     FXN_BORDERLINE_PAIR
                 } else if normal_second {
                     FXN_RECESSIVE
@@ -936,6 +939,12 @@ pub fn expansions(c: &Ctx<'_>) -> Out {
         // Stranger copies the catalog's inheritance (AD, AR, XR, AD/AR ...).
         if let Some(mode) = get("InheritanceMode").filter(|m| *m != ".") {
             item.put("inheritance", s(mode));
+        }
+        // The caller's FILTER when it did not pass the record (`LowDepth`,
+        // or `.` when no filter was applied): such a call supports no
+        // carrier or biallelic reading.
+        if r[6] != "PASS" {
+            item.put("filter", s(if r[6].is_empty() { "." } else { &r[6] }));
         }
         let sized: Vec<i128> = counts
             .iter()

@@ -625,7 +625,9 @@ pub(super) fn findings(summary: &Summary, page: bool, found: &mut Vec<Finding>) 
                 } else {
                     inheritance.split('/').all(|m| m.trim() == "AR")
                 };
-            let expansion_count = if recessive {
+            // A call the caller did not pass (or never filtered) supports
+            // no expanded allele.
+            let expansion_count = if recessive && string(l, "filter").is_empty() {
                 supported_expansions(l)
             } else {
                 0
@@ -1308,6 +1310,41 @@ mod tests {
             let found = findings_of(&repeat(inheritance));
             assert_eq!(found.len(), 1);
             assert!(matches!(found[0].level, Level::Act), "{inheritance}");
+        }
+    }
+
+    /// Two expansion-sized estimates from a call the caller did not pass
+    /// (or never filtered) support nothing: review, never act.
+    #[test]
+    fn a_filtered_recessive_call_never_counts_its_expansions() {
+        let repeat = |filter: &str| {
+            parse(&format!(
+                r#""expansions": {{"state": "ok", "data": {{"records": 1, "stranger": true,
+                    "loci": [{{"locus": "CSTB", "repeat_count": "35/40", "status": "full_mutation",
+                    "normal_max": "3", "pathologic_min": "30", "ci": "34-36/39-41",
+                    "sizing": "sized", "allele_sizing": "sized/sized", "zone": "",
+                    "inheritance": "AR"{filter}}}],
+                    "unsized": [], "intermediate": [], "withheld_by_source": true}}}}"#
+            ))
+        };
+        let passed = findings_of(&repeat(""));
+        assert_eq!(passed.len(), 1);
+        assert!(
+            matches!(passed[0].level, Level::Act),
+            "{:?}",
+            passed[0].level
+        );
+        for filter in [r#", "filter": "LowDepth""#, r#", "filter": ".""#] {
+            let found = findings_of(&repeat(filter));
+            assert_eq!(found.len(), 1);
+            assert!(matches!(found[0].level, Level::Review), "{filter}");
+            assert!(
+                found[0]
+                    .text
+                    .contains("cannot establish how many alleles are expanded"),
+                "{}",
+                found[0].text
+            );
         }
     }
 

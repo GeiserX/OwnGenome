@@ -331,14 +331,21 @@ fn an_htt_count_of_reduced_penetrance_says_so() {
 /// An expansions section with one flagged recessive-locus row, `extra`
 /// keys added (an invented count, kept apart from any real genotype).
 fn recessive_locus(locus: &str, extra: &str) -> Summary {
-    recessive_alleles(locus, "2/35", "sized/sized", extra)
+    recessive_alleles(locus, "2/35", "2-2/34-36", "sized/sized", extra)
 }
 
-/// [`recessive_locus`] with the counts and each allele's sizing given.
-fn recessive_alleles(locus: &str, counts: &str, allele_sizing: &str, extra: &str) -> Summary {
+/// [`recessive_locus`] with the counts, their intervals and each allele's
+/// sizing given.
+fn recessive_alleles(
+    locus: &str,
+    counts: &str,
+    ci: &str,
+    allele_sizing: &str,
+    extra: &str,
+) -> Summary {
     let row = format!(
         r#"{{"locus": "{locus}", "repeat_count": "{counts}", "status": "full_mutation", "normal_max": "3",
-            "pathologic_min": "30", "support": "SPANNING/SPANNING", "adsp": "9/8", "ci": "2-2/34-36",
+            "pathologic_min": "30", "support": "SPANNING/SPANNING", "adsp": "9/8", "ci": "{ci}",
             "sizing": "sized", "allele_sizing": "{allele_sizing}", "zone": "", "zone_label": "",
             "zone_citation": ""{extra}}}"#
     );
@@ -358,40 +365,89 @@ const RECESSIVE_LINE: &str = "Autosomal recessive: one supported expanded allele
      allele of normal size are consistent with carrier status. Short reads cannot rule out another \
      disease-causing change on the second copy. (Stranger grade: full_mutation)";
 
-/// Only a sized allele is evidence: an unsized one makes the line say the
-/// evidence is unresolved, and two sized expansions say both are expanded.
-/// The raw Stranger grade is named apart in each.
+const UNRESOLVED: &str = "Autosomal recessive: the allele evidence is unresolved (an allele is \
+     not sized, its call did not pass the caller's filter, or its interval is not clearly in the \
+     normal or the expanded range), so it is not known whether one or both copies are expanded. \
+     Confirm with a clinical test. (Stranger grade: full_mutation)";
+
+/// Only a sized allele whose whole interval is on one side of the catalog's
+/// boundaries is evidence: an unsized, filtered, intermediate or crossing
+/// allele makes the line say the evidence is unresolved, and two sized
+/// expansions say both are expanded. The raw Stranger grade is named apart
+/// in each.
 #[test]
 fn the_recessive_line_follows_the_allele_evidence() {
-    for (counts, sizing, want) in [
+    let ar = r#", "inheritance": "AR""#;
+    let filtered = r#", "inheritance": "AR", "filter": "LowDepth""#;
+    for (counts, ci, sizing, extra, want) in [
+        ("2/35", "2-2/34-36", "sized/low_confidence", ar, UNRESOLVED),
+        ("2/35", "2-2/34-36", "flanking/sized", ar, UNRESOLVED),
+        // An intermediate allele (above the normal maximum, below the
+        // pathologic minimum) is not of normal size.
+        ("10/35", "10-10/34-36", "sized/sized", ar, UNRESOLVED),
+        // An interval crossing the pathologic minimum is not an expansion.
+        ("2/35", "2-2/28-36", "sized/sized", ar, UNRESOLVED),
+        // A count outside its own interval is not supported.
+        ("2/35", "2-2/36-40", "sized/sized", ar, UNRESOLVED),
+        // A call the caller did not pass sizes nothing.
+        ("2/35", "2-2/34-36", "sized/sized", filtered, UNRESOLVED),
         (
-            "2/35",
-            "sized/low_confidence",
-            "Autosomal recessive: the allele evidence is unresolved (not every allele was sized), \
-             so it is not known whether one or both copies are expanded. Confirm with a clinical \
-             test. (Stranger grade: full_mutation)",
-        ),
-        (
-            "2/35",
-            "flanking/sized",
-            "Autosomal recessive: the allele evidence is unresolved",
-        ),
-        (
-            "33/35",
+            "31/35",
+            "31-32/34-36",
             "sized/sized",
+            ar,
             "Autosomal recessive: both alleles are sized in the expanded range. Confirm with a \
              clinical test. (Stranger grade: full_mutation)",
         ),
     ] {
-        let (txt, page) = reports(&recessive_alleles(
-            "CSTB",
-            counts,
-            sizing,
-            r#", "inheritance": "AR""#,
-        ));
-        assert!(txt.contains(want), "{counts} {sizing}\n{txt}");
+        let (txt, page) = reports(&recessive_alleles("CSTB", counts, ci, sizing, extra));
+        assert!(txt.contains(want), "{counts} {ci} {sizing} {extra}\n{txt}");
         assert!(!txt.contains("consistent with carrier status"), "{txt}");
-        assert!(frame(&page, "expansions").contains(want), "{page}");
+        assert!(
+            frame(&page, "expansions").contains(e(want).as_ref()),
+            "{page}"
+        );
+    }
+}
+
+/// RFC1's disease association rests on its motif: the size alone gives no
+/// carrier reading beside a benign or unresolved motif count.
+#[test]
+fn the_rfc1_recessive_line_needs_a_pathogenic_motif() {
+    for (motif, want) in [
+        (
+            r#", "rfc1_motif": {"verdict": "benign_motif", "note": "Synthetic"}"#,
+            "Autosomal recessive: the disease association depends on the repeat motif, not its \
+             size alone, and the motif count reads it as a benign motif, so the size does not show \
+             a disease-associated allele or carrier status. (Stranger grade: full_mutation)",
+        ),
+        (
+            r#", "rfc1_motif": {"verdict": "not_resolved", "note": "Synthetic"}"#,
+            "the motif evidence is not resolved, so the size does not show a disease-associated \
+             allele or carrier status",
+        ),
+        // A saved summary without the motif count.
+        (
+            "",
+            "the motif evidence is not resolved, so the size does not show a disease-associated \
+             allele or carrier status",
+        ),
+        (
+            r#", "rfc1_motif": {"verdict": "pathogenic_motif", "note": "Synthetic"}"#,
+            RECESSIVE_LINE,
+        ),
+    ] {
+        let (txt, page) = reports(&recessive_locus("RFC1", motif));
+        assert!(txt.contains(want), "{motif}\n{txt}");
+        assert!(
+            frame(&page, "expansions").contains(e(want).as_ref()),
+            "{motif}\n{page}"
+        );
+        assert_eq!(
+            txt.contains("consistent with carrier status"),
+            want == RECESSIVE_LINE,
+            "{motif}\n{txt}"
+        );
     }
 }
 

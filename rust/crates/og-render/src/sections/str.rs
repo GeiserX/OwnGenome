@@ -272,7 +272,8 @@ pub fn penetrance_text(l: &Value) -> Result<Option<String>, Malformed> {
 /// already speaks for it. Only a sized allele counts as evidence: one
 /// supported expansion beside a sized allele of normal size is consistent
 /// with carrier status, two are both expanded, and anything else is
-/// unresolved. Stranger's raw grade is named apart.
+/// unresolved. A motif-defined locus (RFC1) needs a pathogenic motif
+/// verdict for either reading. Stranger's raw grade is named apart.
 pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
     let raw = text_or_empty(l, "status")?;
     if !clinical_status(l)?.is_empty() || !raw.split(',').any(|s| s == "full_mutation") {
@@ -287,37 +288,73 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
     if !recessive {
         return Ok(None);
     }
-    let counts = text_or_empty(l, "repeat_count")?;
-    let counts: Vec<&str> = counts.split('/').collect();
+    let raw_counts = text_or_empty(l, "repeat_count")?;
+    let counts: Vec<&str> = raw_counts.split('/').map(str::trim).collect();
     let sizing = text_or_empty(l, "allele_sizing")?;
     let sizing: Vec<&str> = sizing.split('/').collect();
-    let statuses: Vec<&str> = raw.split(',').collect();
-    let path_min = text_or_empty(l, "pathologic_min")?
-        .trim()
-        .parse::<i64>()
-        .ok();
-    // A record ExpansionHunter did not pass sizes nothing.
+    let cis = text_or_empty(l, "ci")?;
+    let cis: Vec<&str> = cis.split('/').collect();
+    let bound = |k: &str| -> Result<Option<i64>, Malformed> {
+        Ok(text_or_empty(l, k)?.trim().parse::<i64>().ok())
+    };
+    let (normal_max, path_min) = (bound("normal_max")?, bound("pathologic_min")?);
+    // A record the caller did not pass (or never filtered) sizes nothing.
     let filtered = !text_or_empty(l, "filter")?.is_empty();
-    // Each allele: Some(true) a sized expansion, Some(false) a sized allele
-    // below it, None not sized.
+    // Each allele, from its whole interval against both catalog
+    // boundaries: Some(true) a sized allele whose interval starts at the
+    // pathologic minimum or above, Some(false) one whose interval ends at
+    // the normal maximum or below, None anything else (not sized, filtered,
+    // no interval, intermediate or crossing a boundary).
     let alleles: Vec<Option<bool>> = counts
         .iter()
         .enumerate()
         .map(|(i, c)| {
-            let n = c.trim().parse::<i64>().ok()?;
             if filtered || sizing.get(i).copied() != Some("sized") {
                 return None;
             }
-            Some(if statuses.len() == counts.len() {
-                statuses[i] == "full_mutation"
+            let n = c.parse::<i64>().ok()?;
+            let ci = if cis.len() == counts.len() {
+                cis[i]
+            } else if cis.len() == 1 && counts.iter().all(|x| x == c) {
+                cis[0]
             } else {
-                path_min.is_some_and(|m| n >= m)
-            })
+                return None;
+            };
+            let (lo, hi) = ci.split_once('-')?;
+            let (lo, hi) = (
+                lo.trim().parse::<i64>().ok()?,
+                hi.trim().parse::<i64>().ok()?,
+            );
+            if !(lo <= n && n <= hi) {
+                None
+            } else if path_min.is_some_and(|m| lo >= m) {
+                Some(true)
+            } else if normal_max.is_some_and(|m| hi <= m) {
+                Some(false)
+            } else {
+                None
+            }
         })
         .collect();
     let expanded = alleles.iter().filter(|a| **a == Some(true)).count();
     let normal = alleles.iter().filter(|a| **a == Some(false)).count();
-    let line = if alleles.len() == 2 && expanded == 1 && normal == 1 {
+    // A locus whose disease association rests on the repeat motif (RFC1's
+    // AAGGG) is read from the motif count, never from its size alone.
+    let motif = match at(l, "rfc1_motif")?.or(at(l, "motif")?) {
+        Some(m) => Some(text_or_empty(m, "verdict")?),
+        None if is_str(at(l, "locus")?, "RFC1") => Some(String::new()),
+        None => None,
+    };
+    let line = if let Some(verdict) = motif.filter(|v| v != "pathogenic_motif") {
+        let why = if verdict == "benign_motif" {
+            "the motif count reads it as a benign motif"
+        } else {
+            "the motif evidence is not resolved"
+        };
+        format!(
+            "Autosomal recessive: the disease association depends on the repeat motif, not its size alone, and {why}, so the size does not show a disease-associated allele or carrier status. (Stranger grade: {raw})"
+        )
+    } else if alleles.len() == 2 && expanded == 1 && normal == 1 {
         format!(
             "Autosomal recessive: one supported expanded allele and a second allele of normal size are consistent with carrier status. Short reads cannot rule out another disease-causing change on the second copy. (Stranger grade: {raw})"
         )
@@ -327,7 +364,7 @@ pub fn recessive_text(l: &Value) -> Result<Option<String>, Malformed> {
         )
     } else {
         format!(
-            "Autosomal recessive: the allele evidence is unresolved (not every allele was sized), so it is not known whether one or both copies are expanded. Confirm with a clinical test. (Stranger grade: {raw})"
+            "Autosomal recessive: the allele evidence is unresolved (an allele is not sized, its call did not pass the caller's filter, or its interval is not clearly in the normal or the expanded range), so it is not known whether one or both copies are expanded. Confirm with a clinical test. (Stranger grade: {raw})"
         )
     };
     Ok(Some(line))

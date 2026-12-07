@@ -349,6 +349,16 @@ fn one_fxn_expansion_is_a_carrier_result_and_two_need_confirmation() {
             "uncertain/review",
             "This combination can cause Friedreich ataxia, often with a later onset",
         ),
+        // A borderline point estimate whose interval crosses both
+        // clinical boundaries is unresolved, not borderline.
+        (
+            "PASS",
+            "50/80",
+            "43-66/78-82",
+            "review",
+            "uncertain/review",
+            "the size of the second allele is not resolved",
+        ),
         // A second allele without an interval is unresolved.
         (
             "PASS",
@@ -393,6 +403,11 @@ fn one_fxn_expansion_is_a_carrier_result_and_two_need_confirmation() {
         assert!(text(at(locus, &["clinical_citation"])).contains("NBK1281"));
         // Stranger's own grade stays as it wrote it.
         assert_eq!(text(at(locus, &["status"])), "normal,full_mutation");
+        // The caller's filter is kept for a record it did not pass.
+        match locus {
+            Value::Object(m) if filter == "PASS" => assert!(!m.contains_key("filter")),
+            _ => assert_eq!(text(at(locus, &["filter"])), filter),
+        }
     }
 }
 
