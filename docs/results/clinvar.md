@@ -50,7 +50,7 @@ Not all ClinVar classifications are equally reliable. Each entry has a **review 
 
 **Follow up with a clinician or genetic counsellor if** (examples, not a complete list):
 - Pathogenic variant in a **dominant** gene (one copy is enough to cause disease)
-- **Two** pathogenic variants in the same recessive gene on different copies (one from each parent). The genotypes alone do not show which copy each sits on; step 31 reads the phase of close pairs ([step 31](secondary-findings.md#variant-prioritization-step-31))
+- **Two** pathogenic variants for the same recessive condition. They cause it only when they sit on different copies of the gene; two variants on the same copy leave you a carrier. The genotypes alone do not show which copy each sits on. Step 31 phases some close pairs ([step 31](secondary-findings.md#variant-prioritization-step-31)); for other pairs ask for help to establish the phase, which can need clinical testing (testing the parents, or long-read sequencing)
 - Pathogenic variant on the **X chromosome**: a man has one X, so one variant can cause the condition; a woman with one copy can still have signs for some conditions (for example GLA in Fabry disease, OTC, DMD), and each child has a 50% chance to inherit it
 - Pathogenic **mitochondrial** (chrM) variant: read it with the mitochondrial screen ([step 20](ancestry-and-lineage.md#mitochondrial-variants-step-20)), which measures the share of mtDNA copies that carry it
 - Pathogenic variant in a cancer predisposition gene, high or moderate risk (BRCA1, BRCA2, MLH1, MSH2, CHEK2, ATM, etc.). MUTYH is recessive: the high colorectal cancer risk needs two copies
