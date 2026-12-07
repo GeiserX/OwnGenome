@@ -154,7 +154,7 @@ og live family svg "$GENOME_DIR/my_family" > pedigree.svg   # the same drawing, 
 
 ## Carrier Screening for Partners
 
-The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If so, each child has a 25% chance of being affected.
+The most immediately useful multi-sample analysis: checking whether both partners carry pathogenic variants in the **same recessive gene**. If both are heterozygous carriers, each child has a 25% chance of inheriting two pathogenic copies; the chance is higher when a partner has two (see below).
 
 [Step 39](39-couple.md) does this for two partners of a pedigree: the recessive genes where both carry a change, counting ClinVar hits, Delly deletions of 50 bp or more over an exon (a long one only when read depth shows the loss, and none that matches a common deletion of AnnotSV's benign set), SMN1 copy loss and FMR1 and FXN expansions, the X-linked findings, and what the screen does not see. The cross-check below is the same comparison by hand, for ClinVar hits only.
 
@@ -194,7 +194,7 @@ comm -12 /tmp/${PARTNER_A}_genes.txt /tmp/${PARTNER_B}_genes.txt
 1. Both variants are in the **same gene** (not just nearby genes)
 2. Both are classified as **Pathogenic** or **Likely pathogenic** (not VUS)
 3. The gene follows **autosomal recessive** inheritance (check OMIM or ClinVar)
-4. Both partners are **heterozygous** (carriers), not homozygous
+4. Each partner's genotype, from the `GT` column. Both heterozygous (`0/1`, carriers): a 1 in 4 chance per pregnancy that a child inherits two pathogenic copies. A partner with two pathogenic copies, homozygous (`1/1`) or two different variants in the gene on different copies (in trans, which needs phasing or the partner's parents to confirm) and for the same condition, passes one on to every child: 1 in 2 with a carrier partner, every child with another such partner. That partner may also be affected. Do not set such a pair aside: it is the higher risk. Whether a child with two copies is affected, and how, depends on the condition's penetrance. See a genetic counsellor.
 
 ### Common Carrier Genes (Not Usually a Concern)
 
