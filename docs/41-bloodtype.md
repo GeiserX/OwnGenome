@@ -52,7 +52,7 @@ With `run-all.sh`: `TOOLS=...,bloodtype`. It is opt-in and needs no data, so a r
 
 | System | Variants | Rule |
 |---|---|---|
-| ABO | c.261delG, c.802G>A, c.803G>C, c.796C>A, c.1061delC | GRCh38 carries c.261delG (O.01): each insertion there is a functional allele. c.802G>A makes one of them O.02, c.803G>C makes one B, the rest are A; c.1061delC can mark A2. With one c.261 insertion and one c.1061 deletion, shared phase distinguishes whether c.1061delC sits on A or on a deletional O allele such as ABO*O.01.22. Unresolved phase leaves the A subtype undetermined. A1 with A2 reads A1 |
+| ABO | c.261delG, c.802G>A, c.803G>C, c.796C>A, c.1061delC | GRCh38 carries c.261delG (O.01): each insertion there is a functional allele. c.802G>A makes one of them O.02, c.803G>C makes one B, the rest are A; c.1061delC can mark A2. With one c.261 insertion and one c.1061 deletion, shared phase distinguishes whether c.1061delC sits on A or on a deletional O allele such as ABO*O.01.22. Unresolved phase leaves the A subtype undetermined. With one c.261 insertion, a single copy of c.802G>A, c.803G>C or c.796C>A could also sit on the c.261delG chromosome, where it makes no O.02 or B (ABO\*O.01.57 carries c.802G>A, ABO\*O.01.41 carries c.796C>A and c.803G>C). Shared phase with c.261 places it, and a copy on the c.261delG chromosome is not counted. Without shared phase it is taken to be on the functional chromosome, and confidence is at most medium. A1 with A2 reads A1 |
 | RhD | read depth over RHD; c.487-19_504dup with c.609G>A | Copies = 2 x RHD depth / depth of the two flanks outside the RHD deletion (0 under 0.5, 1 under 1.5, else 2). The RHD pseudogene (RHD*08N.01) is an inactive copy. When there is an RHD copy, a missing or weak pseudogene marker, or disagreement between the two markers, leaves RhD undetermined. An RHD-RHCE hybrid pattern also leaves RhD undetermined |
 | RhCE | c.307C>T (C/c), c.676G>C (E/e) | one allele per copy of the variant |
 | Kell | c.578C>T (K/k), c.841C>T (Kp), c.1790T>C (Js) | the same |
@@ -110,7 +110,7 @@ When several records cover one site, each one is read and their order does not m
 Confidence:
 
 - **high**: required marker genotypes were called and passed the confidence checks
-- **medium**: the system uses a prediction with incomplete null-marker evidence
+- **medium**: the system uses a prediction with incomplete null-marker evidence, or an ABO call where phase does not place a single exon 7 variant (c.802G>A, c.803G>C, c.796C>A) relative to c.261delG
 - **low**: a site in a region where short reads are unreliable, named in the note (RHCE exon 2 for C/c, which is RHD-like on a C allele; GYPA, GYPB and GYPE, which are near copies), markers that disagree, another allele at a site of a two-antigen pair, a weak call (see [Weak calls](#weak-calls)), or an ABO A allele (no variant shows A: it is a functional allele with neither c.802G>A nor c.803G>C, so a rare O allele that keeps c.261 or a weak A subgroup reads A too)
 - **not determined**: a required genotype was missing, null-marker phase was ambiguous, or RhD had insufficient depth or unresolved pseudogene or hybrid evidence
 - **not assessed**: no VCF genotype or coverage evidence at any of the system's sites

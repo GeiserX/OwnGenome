@@ -844,7 +844,43 @@ fn system_abo(sites: &Genotyped) -> Row {
     if !missing.is_empty() {
         return unknown("ABO", &missing, "");
     }
-    let [n_func, n_o2, n_b] = [0, 1, 2].map(|i| need[i].n.unwrap_or(0));
+    let n_func = need[0].n.unwrap_or(0);
+    let s796 = site(sites, "ABO_796");
+    // With one c.261delG chromosome, a lone exon 7 variant could sit on it
+    // (a deletional O allele such as ABO*O.01.41 or ABO*O.01.57), where it
+    // makes no B and no O.02.
+    let exon7 = [need[1], need[2], s796].map(|s| on_intact(need[0], s, n_func));
+    let [n_o2, n_b] = [exon7[0].0, exon7[1].0];
+    let mut extra = Vec::new();
+    let on_o: Vec<&str> = [need[1], need[2], s796]
+        .iter()
+        .zip(&exon7)
+        .filter(|(_, e)| e.1 == Placed::OnDeleted)
+        .map(|(s, _)| short_hgvs(s))
+        .collect();
+    if !on_o.is_empty() {
+        extra.push(format!(
+            "phase places {} on the chromosome with c.261delG, a deletional O allele (such as ABO*O.01.41 or ABO*O.01.57): not counted",
+            on_o.join(" and ")
+        ));
+    }
+    let assumed: Vec<&str> = [need[1], need[2], s796]
+        .iter()
+        .zip(&exon7)
+        .filter(|(_, e)| e.1 == Placed::Assumed)
+        .map(|(s, _)| short_hgvs(s))
+        .collect();
+    if !assumed.is_empty() {
+        extra.push(format!(
+            "{} taken to be on the chromosome without c.261delG (no shared phase); a deletional O allele that carries {} (such as ABO*O.01.41 with c.796C>A and c.803G>C, or ABO*O.01.57 with c.802G>A) would change the group",
+            if assumed.len() > 1 {
+                format!("{} are", assumed.join(" and "))
+            } else {
+                format!("{} is", assumed[0])
+            },
+            if assumed.len() > 1 { "them" } else { "it" }
+        ));
+    }
     let non_o = n_func - n_o2;
     if non_o < 0 || n_b > non_o {
         return unknown(
@@ -856,7 +892,7 @@ fn system_abo(sites: &Genotyped) -> Row {
         );
     }
     let n_a = non_o - n_b;
-    let (mut used, mut extra) = (need.clone(), Vec::new());
+    let mut used = need.clone();
     let mut alleles: Vec<&str> = Vec::new();
     let mut a_label = "";
     if n_a != 0 {
@@ -909,14 +945,12 @@ fn system_abo(sites: &Genotyped) -> Row {
             .chain(rep("O.01", 2 - n_func))
             .chain(rep("O.02", n_o2)),
     );
-    let s796 = site(sites, "ABO_796");
     if s796.n.is_some() {
         used.push(s796);
     }
     let mut low = false;
-    if let Some(n796) = s796.n
-        && n796 != n_b
-    {
+    let n796 = exon7[2].0;
+    if s796.n.is_some() && n796 != n_b {
         low = true;
         extra.push(format!(
             "c.796C>A (x{n796}) and c.803G>C (x{n_b}) disagree: a rare A or B allele"
@@ -939,7 +973,11 @@ fn system_abo(sites: &Genotyped) -> Row {
         "ABO alleles outside these five variants (weak A and B subgroups, cis-AB, O alleles other than O.01 and O.02) are not assessed"
             .to_owned(),
     );
-    let conf = if low { "low" } else { level_of(&used) };
+    let conf = match (low, level_of(&used)) {
+        (true, _) => "low",
+        (false, "high") if !assumed.is_empty() => "medium",
+        (_, level) => level,
+    };
     if n_b != 0 && n_a != 0 {
         extra.push("A and B on different chromosomes assumed (no phase)".to_owned());
     }
@@ -950,6 +988,49 @@ fn system_abo(sites: &Genotyped) -> Row {
         conf,
         notes_of(&used, extra),
     )
+}
+
+/// Where an exon 7 variant sits relative to c.261delG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placed {
+    /// No question: no lone copy beside one c.261delG chromosome.
+    Plain,
+    /// Shared phase puts the copy on the chromosome without c.261delG.
+    OnIntact,
+    /// Shared phase puts the copy on the c.261delG chromosome.
+    OnDeleted,
+    /// No shared phase: the copy is taken to be on the intact chromosome.
+    Assumed,
+}
+
+/// The copies of an ABO exon 7 variant (c.802G>A, c.803G>C, c.796C>A) that
+/// count toward the functional alleles, and how they were placed. With one
+/// c.261 insertion (`n_func` 1), a lone copy counts only when it is on the
+/// chromosome without c.261delG: shared phase with ABO_261 decides, and
+/// without it the copy is assumed there.
+fn on_intact(s261: &Site, s: &Site, n_func: i64) -> (i64, Placed) {
+    let n = s.n.unwrap_or(0);
+    if n_func != 1 || n != 1 {
+        return (n, Placed::Plain);
+    }
+    match (&s261.phase, &s.phase) {
+        (Some(p), Some(q)) if p.block == q.block => {
+            if p.alt_on == q.alt_on {
+                (1, Placed::OnIntact)
+            } else {
+                (0, Placed::OnDeleted)
+            }
+        }
+        _ => (1, Placed::Assumed),
+    }
+}
+
+/// The c. change of a marker without its gene (`c.803G>C`).
+fn short_hgvs(s: &Site) -> &str {
+    s.row
+        .hgvs
+        .split_once(' ')
+        .map_or(s.row.hgvs.as_str(), |(_, c)| c)
 }
 
 /// True for orientations that agree with every pair of heterozygous calls in

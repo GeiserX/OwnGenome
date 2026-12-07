@@ -1,0 +1,1 @@
+- Blood groups (step 41): ABO now reads phase between c.261delG and the exon 7 variants. A c.803G>C, c.796C>A or c.802G>A copy that phase puts on the c.261delG chromosome (a deletional O allele such as ABO\*O.01.41 or O.01.57) no longer turns A into B or O. Without shared phase the call keeps its group, says so in the note, and its confidence is at most medium.

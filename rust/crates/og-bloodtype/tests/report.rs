@@ -895,6 +895,52 @@ fn a_subtype_distinguishes_a2_from_c1061delc_on_the_o_chromosome() {
 }
 
 #[test]
+fn exon_7_variants_on_the_c261delg_chromosome_make_no_b_and_no_o02() {
+    // ABO*O.01.41 carries c.796C>A and c.803G>C with c.261delG, and
+    // ABO*O.01.57 carries c.802G>A with it: on that chromosome they make no
+    // B and no O.02. ABO_261 0|1 puts the c.261 insertion (the functional
+    // allele) on the second chromosome.
+    let d = dir("abo-exon7-phase");
+    let abo = |o2: &str, b: &str| {
+        let fmt = |gt: &str| if gt.contains(':') { "GT:PS" } else { "GT" };
+        run(
+            &d,
+            &[
+                recf("ABO_261", "GT:PS", "0|1:7"),
+                recf("ABO_802", fmt(o2), o2),
+                recf("ABO_803", fmt(b), b),
+                recf("ABO_796", fmt(b), b),
+                rec("ABO_1061", "0/0"),
+            ],
+            None,
+        )["ABO"]
+            .clone()
+    };
+    // A/O.01.41: the B variants on the c.261delG chromosome.
+    let o0141 = abo("0/0", "1|0:7");
+    assert_eq!(o0141[..3], ["A1", "A1/O.01", "low"]);
+    assert!(
+        o0141[3].contains("phase places c.803G>C and c.796C>A on the chromosome with c.261delG")
+    );
+    // B/O.01: the B variants on the functional chromosome.
+    assert_eq!(abo("0/0", "0|1:7")[..3], ["B", "B/O.01", "high"]);
+    // A/O.01.57: c.802G>A on the c.261delG chromosome.
+    assert_eq!(abo("1|0:7", "0/0")[..3], ["A1", "A1/O.01", "low"]);
+    // O.01/O.02: c.802G>A on the other chromosome.
+    assert_eq!(abo("0|1:7", "0/0")[..3], ["O", "O.01/O.02", "high"]);
+    // No shared phase (unphased, or another phase set): the variant is
+    // taken to be on the functional chromosome, at confidence medium.
+    for gt in ["0/1", "1|0:9"] {
+        let b = abo("0/0", gt);
+        assert_eq!(b[..3], ["B", "B/O.01", "medium"], "{gt}");
+        assert!(b[3].contains("ABO*O.01.41"), "{gt}");
+        let o = abo(gt, "0/0");
+        assert_eq!(o[..3], ["O", "O.01/O.02", "medium"], "{gt}");
+        assert!(o[3].contains("ABO*O.01.57"), "{gt}");
+    }
+}
+
+#[test]
 fn an_abo_a_allele_reads_low_and_o_or_b_keeps_its_confidence() {
     let d = dir("abo-a-low");
     let reads = || Some(depth(&d, 2.0, &HashMap::new()));
@@ -920,7 +966,9 @@ fn an_abo_a_allele_reads_low_and_o_or_b_keeps_its_confidence() {
         ],
         reads(),
     );
-    assert_eq!(t["ABO"][..3], ["B", "B/O.01", "high"]);
+    // Unphased, c.803G>C could sit on the c.261delG chromosome
+    // (ABO*O.01.41): confidence medium, not low.
+    assert_eq!(t["ABO"][..3], ["B", "B/O.01", "medium"]);
     assert!(t["ABO"][3].contains("ABO alleles outside these five variants"));
     assert!(!t["ABO"][3].contains("an A allele is read"));
 }
