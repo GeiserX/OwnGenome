@@ -248,6 +248,15 @@ fn passing(assessment: &str) -> bool {
     PASSING.iter().any(|p| a.starts_with(p))
 }
 
+/// A Group ID the AADR marks as not for group analyses (an `Ignore` prefix)
+/// or as contaminated (`contam`, also `possible.contam`). Such a person can
+/// still carry a passing ASSESSMENT, so the assessment alone does not drop
+/// them. Outliers (`-o`) and relatives keep their own labelled groups.
+fn flagged_group(group: &str) -> bool {
+    let g = group.to_ascii_lowercase();
+    g.starts_with("ignore") || g.contains("contam")
+}
+
 /// What [`choose`] keeps of one genetic id.
 #[derive(Debug, Clone)]
 enum Chosen {
@@ -287,7 +296,10 @@ fn choose(path: &str, min_snps: i64) -> Result<HashMap<String, Chosen>> {
             && r.get(Col::DataType) == MODERN_DATA_TYPE
         {
             true
-        } else if bp.is_some_and(|b| b > 0.0) && float_ge_int(snps, min_snps) {
+        } else if bp.is_some_and(|b| b > 0.0)
+            && float_ge_int(snps, min_snps)
+            && !flagged_group(r.get(Col::Group))
+        {
             let (Some(lat), Some(lon)) = (to_float(r.get(Col::Lat)), to_float(r.get(Col::Lon)))
             else {
                 continue;
@@ -1538,6 +1550,40 @@ pub fn cli(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_the_aadr_flags_ignore_or_contaminated_is_not_projected() {
+        // The AADR marks people to leave out of group analyses with an
+        // Ignore_ prefix and contaminated ones with contam in the Group ID,
+        // also when their ASSESSMENT passes. An outlier (-o) keeps its own
+        // labelled group.
+        let d = std::env::temp_dir().join(format!("og-ancient-flags-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let header: Vec<&str> = ANNO_COLUMNS.iter().map(|(_, n)| *n).collect();
+        let mut anno = header.join("\t") + "\n";
+        for (id, group) in [
+            ("A1", "Spain_IA"),
+            ("A2", "Spain_IA-o"),
+            ("A3", "Ignore_Germany_Medieval"),
+            ("A4", "Italy_Imperial_contam"),
+            ("A5", "Italy_Imperial_possible.contam"),
+            ("A6", "ignore_lowercase_group"),
+        ] {
+            let row = [
+                id, id, "3000", "50", "1050 BCE", group, "Site", "Spain", "40.0", "-3.0", "1240K",
+                "500000", "PASS",
+            ];
+            anno += &(row.join("\t") + "\n");
+        }
+        let path = d.join("x.anno");
+        std::fs::write(&path, anno).unwrap();
+        let chosen = choose(path.to_str().unwrap(), MIN_ANCIENT_SNPS).unwrap();
+        let mut ids: Vec<&str> = chosen.keys().map(String::as_str).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, ["A1", "A2"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn dosages() {

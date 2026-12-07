@@ -1,0 +1,1 @@
+- Step 44 (ancient genomes) no longer projects people whose AADR Group ID starts with `Ignore` or holds `contam`, even when the AADR assessment passes, so they cannot show as a nearest ancient group. The docs now say that a `-o` group holds site outliers.
