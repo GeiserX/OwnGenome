@@ -52,17 +52,25 @@ These steps take a VCF or BAM and work identically regardless of read technology
 | 5 | AnnotSV | Takes any SV VCF — point it at Sniffles2 output |
 | 6 | ClinVar Screen | VCF-only, technology-independent |
 | 7 | PharmCAT | VCF-only — requires VCF + `.tbi` symlinked to `vcf/` (see below) |
-| 11 | ROH Analysis | VCF-only via plink2 |
+| 11 | ROH Analysis | VCF-only via bcftools roh |
 | 12 | Mito Haplogroup | VCF-only via haplogrep3 |
 | 13 | VEP Annotation | VCF-only |
-| 14 | Imputation Prep | VCF-only |
 | 17 | CPSR | VCF-only |
 | 22 | SURVIVOR Merge | Takes any SV VCF set |
 | 23 | Clinical Filter | VCF-only |
 | 24 | HTML Report | Aggregates existing outputs |
-| 25 | PRS | VCF-only via pgsc_calc |
-| 26 | Ancestry | VCF-only via pgsc_calc (with the ancestry panel) |
 | 27 | CPIC Lookup | Reads PharmCAT JSON output |
+
+### Runs, Reduced Without a gVCF
+
+Step 3e (Clair3) writes a VCF of variant sites only, with no gVCF. A site where you match the reference is then missing, the same as a site with no reads. These steps run on it but say less. DeepVariant's long-read mode (Option B under Step 3) writes the VCF and gVCF pair they use for reference calls.
+
+| Step | Tool | Without a gVCF |
+|---|---|---|
+| 14 | Imputation Prep | The variant-only split runs. Panel-site mode (`IMPUTATION_SITES`) needs a gVCF and stops without one. |
+| 25 | PRS | Scores the variant sites only. Many scores miss pgsc_calc's 75% match rate, and each percentile is withheld (`percentile withheld: the input lists variants only`). See [step 25](25-prs.md#hom-ref-sites-come-from-the-gvcf). |
+| 26 | Ancestry | Runs through step 25 on the sites the VCF and the panel share. Without reference calls, fewer panel sites count. |
+| - | `owngenome-lookup.sh` | A reference site with no variant call reads as a no call. |
 
 ### Needs Long-Read Specific Scripts
 
@@ -177,6 +185,8 @@ PLATFORM=hifi ./scripts/03e-clair3.sh your_sample "$SEX"
 
 Output: `${GENOME_DIR}/your_sample/vcf_clair3/your_sample.vcf.gz`
 
+Step 3e writes no gVCF, so steps that use reference calls run reduced (see [Runs, Reduced Without a gVCF](#runs-reduced-without-a-gvcf)). Use Option B when PRS, ancestry, imputation panel sites or the lookup tool matter.
+
 Clair3 uses deep-learning models trained on long-read error profiles, one per platform and, for ONT, one per basecaller model. HiFi uses `hifi_revio`. For ONT the step picks the model that matches the reads' basecaller (`og longread clair3-model`):
 
 1. `CLAIR3_MODEL`, a model directory, when you set it.
@@ -219,6 +229,7 @@ The wrapper writes the indexed VCF and gVCF in the sample's `vcf/` directory. Th
 | Indel calling | Very good | Very good |
 | Community support | Active (HKU) | Active (Google) |
 | Model updates | Frequent (matches new chemistries) | Periodic |
+| gVCF (reference calls) | Not written by step 3e | Written beside the VCF |
 
 For PacBio HiFi data, both tools perform comparably. For ONT data, Clair3 tends to have an edge because its models are updated more frequently to match new ONT basecalling improvements.
 

@@ -1,0 +1,1 @@
+- The long-read guide now lists imputation panel sites, PRS, ancestry and the lookup tool as reduced on Clair3's variant-only VCF (step 3e writes no gVCF), points to DeepVariant's long-read mode for a gVCF, and names bcftools roh as step 11's tool.
